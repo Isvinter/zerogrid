@@ -13,6 +13,9 @@ use flight_core::flight_phase::{FlightPhaseDetector, HISTORY_S, Phase, PhaseEven
 use flight_core::flightlog;
 use flight_core::geo;
 use flight_core::glide::{self, Glide, GlideEstimator, GlideSample};
+use flight_core::hotspots::{
+    DEFAULT_AIRSPEED_MPS, DEFAULT_SINK_MPS, GlideModel, Hotspot, Performance, Position,
+};
 use flight_core::igc::FlightMeta;
 use flight_core::landing::{LandingPoint, LandingQuery};
 use flight_core::sensor::{GpsFix, SensorEvent};
@@ -28,6 +31,7 @@ use serde::Serialize;
 use vario_audio::alert::Alert;
 use vario_audio::voice::ToneControl;
 
+use crate::HotspotLayer;
 use crate::flights;
 
 /// Number of summary lines kept for display.
@@ -45,6 +49,27 @@ const BUFFER_S: f64 = HISTORY_S + 30.0;
 /// Distance (metres) to the last thermal from which "back to the thermal" shows. Closer,
 /// the glider is still at the thermal, and the direction would only jump around.
 const MIN_BACK_DISTANCE_M: f64 = 50.0;
+/// Shortest time (s) between two choices of the next thermal point: each one checks the
+/// ground along glide paths, which must not run at the pace of the vario.
+const HOTSPOT_INTERVAL_S: f64 = 1.0;
+/// At takeoff, the first layer with a thermal point this close (m) to the takeoff is the
+/// layer of the flight: as far as a choice ever reaches ([`hotspots::MAX_DISTANCE_M`]).
+///
+/// [`hotspots::MAX_DISTANCE_M`]: flight_core::hotspots::MAX_DISTANCE_M
+const LAYER_RADIUS_M: f64 = 15_000.0;
+/// How long (s) a measured glide performance is used: after 30 minutes the air (and the
+/// pilot's speed bar) may have changed.
+const PERFORMANCE_VALID_S: f64 = 1800.0;
+/// Least sink (m/s) of a glide whose performance is remembered; less is a glide in rising
+/// air, which would promise far too much reach.
+const MIN_PERFORMANCE_SINK_MPS: f64 = 0.5;
+/// Airspeeds (m/s) of a glide whose performance is remembered: 18 to 72 km/h covers every
+/// paraglider from minimum sink to full speed bar; outside, the wind estimate is off.
+const PERFORMANCE_AIRSPEED_MPS: std::ops::RangeInclusive<f64> = 5.0..=20.0;
+/// Below this speed over ground (m/s, about 7 km/h) the glider counts as standing still.
+const GROUND_STILL_SPEED_MPS: f64 = 2.0;
+/// How long (s) it must stay that slow on the ground before it counts as standing still.
+const GROUND_STILL_S: f64 = 10.0;
 
 /// State of the flight recording.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -191,6 +216,16 @@ pub struct BackInfo {
     pub mean_climb_mps: f64,
 }
 
+/// The next thermal point in reach.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextInfo {
+    pub latitude_deg: f64,
+    pub longitude_deg: f64,
+    /// Distance from the last fix.
+    pub distance_m: f64,
+}
+
 /// What the thermal assistant shows.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -200,6 +235,56 @@ pub struct ThermalInfo {
     pub back: Option<BackInfo>,
     /// The thermals of this flight, newest first.
     pub thermals: Vec<ThermalPointInfo>,
+    /// The nearest thermal point in reach, while gliding with the thermal points on.
+    pub next: Option<NextInfo>,
+    /// Key of the layer the points of this flight come from; None on the ground.
+    pub hotspot_layer: Option<String>,
+}
+
+/// One choice of the next thermal point, for the thread that makes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotspotQuery {
+    /// Time of the fix (s).
+    pub now_s: f64,
+    /// Where the glider is (GPS altitude); `None` with a 2D fix: then the choice only
+    /// notes that it could not run.
+    pub position: Option<Position>,
+    /// `None` while circling or without anything to compute the reach with.
+    pub model: Option<GlideModel>,
+    /// Height (m) above the ground the glider must arrive with at least.
+    pub reserve_m: f64,
+}
+
+/// Work for the thread that chooses the next thermal point, in the order it arises. The
+/// thread must get it in this order: a note belongs between the choices around it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum HotspotJob {
+    /// Forget everything (takeoff, landing, switched off); no points until the next
+    /// [`HotspotJob::Points`].
+    Reset,
+    /// The points of this flight's layer. `Arc` shares the list without copying it.
+    Points(Arc<Vec<Hotspot>>),
+    /// A thermal of this flight was noted where the glider circled.
+    OwnThermal {
+        latitude_deg: f64,
+        longitude_deg: f64,
+    },
+    /// The glider circles here now.
+    Circling {
+        now_s: f64,
+        latitude_deg: f64,
+        longitude_deg: f64,
+    },
+    Choose(HotspotQuery),
+}
+
+/// The layer of thermal points of the current flight.
+#[derive(Debug, Clone)]
+enum FlightLayer {
+    /// Not chosen yet: chosen at the next fix in the air with the thermal points on.
+    Open,
+    /// Chosen; `None` if no layer had points near the place it was chosen at.
+    Fixed(Option<HotspotLayer>),
 }
 
 /// A snapshot of the engine state for the user interface.
@@ -242,6 +327,8 @@ pub struct Status {
     pub landing: Option<LandingInfo>,
     /// The thermal assistant; `None` while it is switched off or not in the air.
     pub thermal: Option<ThermalInfo>,
+    /// Phase ready or landed, and slower than 2 m/s over ground for the last 10 s.
+    pub ground_still: bool,
 }
 
 /// Phase of the flight, as the user interface receives it (`"ready"` ...).
@@ -550,6 +637,27 @@ pub struct Processor {
     assistant_enabled: bool,
     /// Minutes "back to the thermal" is shown after the last circle; 0 turns it off.
     thermal_return_min: f64,
+    /// The setting "Thermikpunkte".
+    hotspots_enabled: bool,
+    /// Height (m) above the ground a thermal point must be reached with.
+    hotspot_reserve_m: f64,
+    /// The layers to use, best first; taken over at a takeoff (see [`FlightLayer`]).
+    hotspot_layers: Vec<HotspotLayer>,
+    flight_layer: FlightLayer,
+    /// Where the flight in the air took off; the layer is chosen around it.
+    layer_anchor: Option<(f64, f64)>,
+    /// Glide performance measured in this flight, and the fix time it was measured at.
+    performance: Option<(Performance, f64)>,
+    /// Fix time of the last choice handed out.
+    last_hotspot_query_s: Option<f64>,
+    /// Work for the choosing thread not yet handed out by `take_hotspot_jobs`.
+    hotspot_jobs: Vec<HotspotJob>,
+    /// The point the choosing thread delivered last, if it may be shown.
+    next_hotspot: Option<Hotspot>,
+    /// Fix time since which the fixes have been slower than [`GROUND_STILL_SPEED_MPS`].
+    slow_since_s: Option<f64>,
+    /// Time of the last fix counted for `slow_since_s`.
+    still_fix_s: Option<f64>,
 }
 
 impl Processor {
@@ -593,6 +701,17 @@ impl Processor {
             thermal_memory: ThermalMemory::new(),
             assistant_enabled: settings.assistant_enabled,
             thermal_return_min: settings.thermal_return_min,
+            hotspots_enabled: settings.hotspots_enabled,
+            hotspot_reserve_m: settings.hotspot_reserve_m,
+            hotspot_layers: Vec::new(),
+            flight_layer: FlightLayer::Open,
+            layer_anchor: None,
+            performance: None,
+            last_hotspot_query_s: None,
+            hotspot_jobs: Vec::new(),
+            next_hotspot: None,
+            slow_since_s: None,
+            still_fix_s: None,
         }
     }
 
@@ -614,6 +733,7 @@ impl Processor {
         if gps_age_s.is_none_or(|age| age > glide::MAX_GAP_S) {
             self.landing_query = None;
         }
+        self.drop_hidden_hotspot();
         let stale = gps_age_s.is_none_or(|age| age > WARNING_GPS_TIMEOUT_S);
         if stale && !self.warnings.is_empty() {
             self.warnings.clear();
@@ -806,9 +926,16 @@ impl Processor {
         self.thermal.set_climb_lag(climb_lag_s(settings.damping_s));
         self.assistant_enabled = settings.assistant_enabled;
         self.thermal_return_min = settings.thermal_return_min;
+        self.hotspots_enabled = settings.hotspots_enabled;
+        self.hotspot_reserve_m = settings.hotspot_reserve_m;
         // Switched off, it forgets everything: switched on again it starts from nothing.
         if !settings.assistant_enabled {
             self.reset_thermals();
+        }
+        // The thermal points as well, also when only they are switched off; switched on
+        // again in the air, they choose a layer at the next fix.
+        if !settings.assistant_enabled || !settings.hotspots_enabled {
+            self.reset_hotspots();
         }
         self.update_tone();
         self.update_alert();
@@ -819,6 +946,18 @@ impl Processor {
         self.thermal.reset();
         self.thermal_fix_s = None;
         self.thermal_memory.reset();
+    }
+
+    /// Forgets everything about the thermal points of a flight (takeoff, landing,
+    /// switched off), here and, through the reset job, in the choosing thread. Work not
+    /// handed out yet belongs to what is forgotten.
+    fn reset_hotspots(&mut self) {
+        self.hotspot_jobs.clear();
+        self.hotspot_jobs.push(HotspotJob::Reset);
+        self.flight_layer = FlightLayer::Open;
+        self.performance = None;
+        self.last_hotspot_query_s = None;
+        self.next_hotspot = None;
     }
 
     /// See [`crate::Engine::set_test_climb`].
@@ -860,6 +999,7 @@ impl Processor {
                 self.update_phase(fix);
                 // After the phase: the fix of a takeoff is already the flight's first.
                 self.update_thermal(fix);
+                self.update_hotspots(fix);
             }
             // The other sensors keep running when the GPS fails: their time tells how
             // old the last fix is.
@@ -871,6 +1011,7 @@ impl Processor {
             }
         }
         self.update_tone();
+        self.drop_hidden_hotspot();
 
         let written = match &mut self.logs {
             Some(logs) => write_raw(&mut logs.raw, event),
@@ -897,14 +1038,21 @@ impl Processor {
             height_above_terrain_m,
         };
         match self.phase.push(sample) {
-            Some(PhaseEvent::Takeoff { time_s, .. }) => {
+            Some(PhaseEvent::Takeoff {
+                time_s,
+                latitude_deg,
+                longitude_deg,
+            }) => {
                 self.push_summary(format!(
                     "takeoff detected, {:.0} s ago",
                     sample.time_s - time_s
                 ));
                 self.start_flight(time_s);
-                // Every flight starts without the circles and thermals of another.
+                // Every flight starts without the circles and thermals of another, and
+                // without its thermal points (ticked off, layer, glide performance).
                 self.reset_thermals();
+                self.reset_hotspots();
+                self.layer_anchor = Some((latitude_deg, longitude_deg));
             }
             Some(PhaseEvent::Landing { time_s }) => {
                 self.push_summary(format!(
@@ -913,6 +1061,8 @@ impl Processor {
                 ));
                 self.end_flight(time_s);
                 self.reset_thermals();
+                self.reset_hotspots();
+                self.layer_anchor = None;
             }
             None => return,
         }
@@ -1032,8 +1182,173 @@ impl Processor {
         // The memory first moves its thermals to now, then takes the new circle.
         self.thermal_memory.advance(now_s, drift);
         if let Some(circle) = self.thermal.push(sample, drift) {
-            self.thermal_memory.note_circle(circle);
+            // A thermal for the thermal points too: where the glider circled, at the time
+            // of the circle. Unlike the memory's thermal it never drifts on with the wind,
+            // because a thermal point near this place is the same lift.
+            if self.thermal_memory.note_circle(circle) && self.hotspots_active() {
+                self.hotspot_jobs.push(HotspotJob::OwnThermal {
+                    latitude_deg: circle.latitude_deg,
+                    longitude_deg: circle.longitude_deg,
+                });
+            }
         }
+        if self.thermal.is_circling() && self.hotspots_active() {
+            self.hotspot_jobs.push(HotspotJob::Circling {
+                now_s,
+                latitude_deg: fix.latitude_deg,
+                longitude_deg: fix.longitude_deg,
+            });
+        }
+    }
+
+    /// The thermal assistant and the thermal points are on, and the glider is in the air.
+    fn hotspots_active(&self) -> bool {
+        self.assistant_enabled && self.hotspots_enabled && self.phase.phase() == Phase::Airborne
+    }
+
+    /// Prepares the thermal points with a fix: notes whether the glider stands still,
+    /// fixes the layer of the flight, remembers the glide performance, and hands out a
+    /// choice at most once per [`HOTSPOT_INTERVAL_S`].
+    ///
+    /// A choice is handed out also while nothing may be shown — circling, or a 2D fix —
+    /// but then without a glide model (or without a position): it checks no ground, it
+    /// only lets the chooser tick off the points circled near and count how long it went
+    /// without a full choice (after [`SHOWN_KEPT_S`] it forgets the point shown before).
+    ///
+    /// [`SHOWN_KEPT_S`]: flight_core::hotspots::SHOWN_KEPT_S
+    fn update_hotspots(&mut self, fix: &GpsFix) {
+        let now_s = fix.time.as_secs();
+        self.update_ground_still(fix, now_s);
+        if !self.hotspots_active() {
+            return;
+        }
+        if let FlightLayer::Open = self.flight_layer {
+            // Around the takeoff, also when switched on later in the flight. The takeoff is
+            // always known in the air; the glider's place is only a fallback.
+            let (latitude_deg, longitude_deg) = self
+                .layer_anchor
+                .unwrap_or((fix.latitude_deg, fix.longitude_deg));
+            let layer = self
+                .hotspot_layers
+                .iter()
+                .find(|layer| {
+                    layer.points.iter().any(|point| {
+                        geo::distance_m(
+                            latitude_deg,
+                            longitude_deg,
+                            point.latitude_deg,
+                            point.longitude_deg,
+                        ) <= LAYER_RADIUS_M
+                    })
+                })
+                .cloned();
+            if let Some(layer) = &layer {
+                self.hotspot_jobs
+                    .push(HotspotJob::Points(Arc::clone(&layer.points)));
+            }
+            self.flight_layer = FlightLayer::Fixed(layer);
+        }
+        // No layer with points: nothing to choose from in this flight.
+        if !matches!(self.flight_layer, FlightLayer::Fixed(Some(_))) {
+            return;
+        }
+        self.remember_performance(now_s);
+
+        // A fix time earlier than the last choice (the clock jumped back) starts anew.
+        let due = self
+            .last_hotspot_query_s
+            .is_none_or(|last_s| now_s - last_s >= HOTSPOT_INTERVAL_S || now_s < last_s);
+        if !due {
+            return;
+        }
+        self.last_hotspot_query_s = Some(now_s);
+        let position = fix.fix_3d.then_some(Position {
+            latitude_deg: fix.latitude_deg,
+            longitude_deg: fix.longitude_deg,
+            altitude_m: fix.altitude_m,
+        });
+        let model = if fix.fix_3d && !self.thermal.is_circling() {
+            self.glide_model(now_s)
+        } else {
+            None
+        };
+        self.hotspot_jobs.push(HotspotJob::Choose(HotspotQuery {
+            now_s,
+            position,
+            model,
+            reserve_m: self.hotspot_reserve_m,
+        }));
+    }
+
+    /// The wind estimate at `now_s` as the movement of the air, if it is usable.
+    fn drift_at(&self, now_s: f64) -> Option<Drift> {
+        self.wind
+            .estimate(now_s)
+            .map(Drift::from)
+            .filter(|d| d.east_mps.is_finite() && d.north_mps.is_finite())
+    }
+
+    /// Remembers the glider's performance from the shown glide, if there is one and a
+    /// wind estimate: its sink, and its speed through the air (the velocity over ground
+    /// along the glide's course minus the wind).
+    fn remember_performance(&mut self, now_s: f64) {
+        let (Some(glide), Some(drift)) = (self.shown_glide(), self.drift_at(now_s)) else {
+            return;
+        };
+        let course = glide.course_deg.to_radians();
+        let air_east = glide.ground_speed_mps * course.sin() - drift.east_mps;
+        let air_north = glide.ground_speed_mps * course.cos() - drift.north_mps;
+        let airspeed_mps = air_east.hypot(air_north);
+        // Comparisons with NaN are false: a glide with NaN in it is never remembered.
+        if glide.sink_mps >= MIN_PERFORMANCE_SINK_MPS
+            && PERFORMANCE_AIRSPEED_MPS.contains(&airspeed_mps)
+        {
+            let performance = Performance {
+                airspeed_mps,
+                sink_mps: glide.sink_mps,
+            };
+            self.performance = Some((performance, now_s));
+        }
+    }
+
+    /// How far the glider gets in each direction now. With a wind estimate: the
+    /// performance measured in the last 30 minutes (else a school glider's) in that wind.
+    /// Without one: only the glide just measured, near its course. Else nothing.
+    fn glide_model(&self, now_s: f64) -> Option<GlideModel> {
+        let Some(drift) = self.drift_at(now_s) else {
+            return self.shown_glide().map(|glide| GlideModel::Measured {
+                ratio: glide.ratio,
+                course_deg: glide.course_deg,
+            });
+        };
+        let performance = self
+            .performance
+            .filter(|&(_, since_s)| (0.0..PERFORMANCE_VALID_S).contains(&(now_s - since_s)))
+            .map_or(
+                Performance {
+                    airspeed_mps: DEFAULT_AIRSPEED_MPS,
+                    sink_mps: DEFAULT_SINK_MPS,
+                },
+                |(performance, _)| performance,
+            );
+        Some(GlideModel::Wind { performance, drift })
+    }
+
+    /// Counts how long the fixes have been slow. A fix without a speed, or after a gap
+    /// longer than [`glide::MAX_GAP_S`], starts again.
+    fn update_ground_still(&mut self, fix: &GpsFix, now_s: f64) {
+        let slow = fix
+            .ground_speed_mps
+            .is_some_and(|speed| speed < GROUND_STILL_SPEED_MPS);
+        let continues = self
+            .still_fix_s
+            .is_some_and(|last_s| now_s >= last_s && now_s - last_s <= glide::MAX_GAP_S);
+        self.still_fix_s = Some(now_s);
+        self.slow_since_s = match (slow, self.slow_since_s) {
+            (false, _) => None,
+            (true, Some(since_s)) if continues => Some(since_s),
+            (true, _) => Some(now_s),
+        };
     }
 
     /// What the thermal assistant shows: nothing while switched off or not in the air.
@@ -1075,6 +1390,8 @@ impl Processor {
                 .into_iter()
                 .map(ThermalPointInfo::from)
                 .collect(),
+            next: self.next_info(),
+            hotspot_layer: self.hotspot_layer_key(),
         })
     }
 
@@ -1129,6 +1446,75 @@ impl Processor {
     /// Hands out the landing query of the last fix, once. `Option::take` leaves `None`.
     pub fn take_landing_query(&mut self) -> Option<LandingQuery> {
         self.landing_query.take()
+    }
+
+    /// The layers of thermal points to use, best first. A flight in the air keeps the
+    /// layer it took off with; the list counts from the next takeoff on.
+    pub fn set_hotspot_layers(&mut self, layers: Vec<HotspotLayer>) {
+        self.hotspot_layers = layers;
+    }
+
+    /// Hands out the work for the choosing thread since the last call, in order.
+    pub fn take_hotspot_jobs(&mut self) -> Vec<HotspotJob> {
+        std::mem::take(&mut self.hotspot_jobs)
+    }
+
+    /// Whether a thermal point may be shown right now: in the air with the thermal
+    /// assistant and the thermal points on, not circling, with a fresh 3D fix (like the
+    /// glide). The engine loop drops the choosing thread's result otherwise.
+    pub fn shows_hotspots(&self) -> bool {
+        let fix_fresh = self.fix_age_s.is_some_and(|age| age <= glide::MAX_GAP_S);
+        let fix_3d = self.last_fix.is_some_and(|fix| fix.fix_3d);
+        self.hotspots_active() && fix_fresh && fix_3d && !self.thermal.is_circling()
+    }
+
+    /// The point the choosing thread delivered. Kept only while a point may be shown.
+    pub fn set_next_hotspot(&mut self, point: Option<Hotspot>) {
+        self.next_hotspot = point.filter(|_| self.shows_hotspots());
+    }
+
+    /// Forgets the delivered point as soon as none may be shown, so that it cannot come
+    /// back when showing is allowed again before the next choice has arrived.
+    fn drop_hidden_hotspot(&mut self) {
+        if !self.shows_hotspots() {
+            self.next_hotspot = None;
+        }
+    }
+
+    /// The point to show, with its distance from the last fix (the thread only delivers
+    /// the point; the glider has moved on since).
+    fn next_info(&self) -> Option<NextInfo> {
+        let point = self.next_hotspot.filter(|_| self.shows_hotspots())?;
+        let fix = self.last_fix?;
+        Some(NextInfo {
+            latitude_deg: point.latitude_deg,
+            longitude_deg: point.longitude_deg,
+            distance_m: geo::distance_m(
+                fix.latitude_deg,
+                fix.longitude_deg,
+                point.latitude_deg,
+                point.longitude_deg,
+            ),
+        })
+    }
+
+    /// Key of the layer of this flight, while the thermal points are on in the air.
+    fn hotspot_layer_key(&self) -> Option<String> {
+        match &self.flight_layer {
+            FlightLayer::Fixed(Some(layer)) if self.hotspots_active() => Some(layer.key.clone()),
+            _ => None,
+        }
+    }
+
+    /// Phase ready or landed, and the fixes slower than [`GROUND_STILL_SPEED_MPS`] for
+    /// the last [`GROUND_STILL_S`]; never without a fresh fix.
+    fn ground_still(&self) -> bool {
+        let fix_fresh = self.fix_age_s.is_some_and(|age| age <= glide::MAX_GAP_S);
+        let slow_long_enough = match (self.slow_since_s, self.last_fix_time_s) {
+            (Some(since_s), Some(now_s)) => now_s - since_s >= GROUND_STILL_S,
+            _ => false,
+        };
+        self.phase.phase() != Phase::Airborne && fix_fresh && slow_long_enough
     }
 
     fn add_track_point(&mut self, fix: &GpsFix) {
@@ -1244,6 +1630,7 @@ impl Processor {
                 }),
             landing: None,
             thermal: self.thermal_info(),
+            ground_still: self.ground_still(),
         }
     }
 
@@ -2768,5 +3155,583 @@ mod tests {
         let wind_without = run_until(&mut without, thermal_flight(4.0), 120.0).wind;
         assert!(wind_with.is_some());
         assert_eq!(wind_with, wind_without);
+    }
+
+    // ---- Thermal points ----
+
+    /// Stands in for the engine loop and the choosing thread: carries out the processor's
+    /// jobs at once, in order, with the state the thread holds, and hands the result
+    /// back as the loop does.
+    struct ChooserLoop {
+        state: crate::hotspot_worker::HotspotState,
+        terrain: flight_core::terrain::FlatTerrain,
+        result: Option<Hotspot>,
+    }
+
+    impl ChooserLoop {
+        fn new(ground_m: f64) -> Self {
+            ChooserLoop {
+                state: crate::hotspot_worker::HotspotState::new(),
+                terrain: flight_core::terrain::FlatTerrain(ground_m),
+                result: None,
+            }
+        }
+
+        fn step(&mut self, processor: &mut Processor) {
+            for job in processor.take_hotspot_jobs() {
+                if job == HotspotJob::Reset {
+                    self.result = None;
+                }
+                if let Some(point) = self.state.apply(job, &self.terrain) {
+                    self.result = point;
+                }
+            }
+            if processor.shows_hotspots() {
+                processor.set_next_hotspot(self.result);
+            } else {
+                self.result = None;
+                processor.set_next_hotspot(None);
+            }
+        }
+    }
+
+    /// Settings of the thermal point tests: thermal assistant and thermal points on.
+    fn hotspot_settings() -> VarioSettings {
+        VarioSettings {
+            damping_s: 0.0,
+            tone_after_takeoff: false,
+            hotspots_enabled: true,
+            ..VarioSettings::default()
+        }
+    }
+
+    /// A processor with these settings over flat ground at `ground_m`, with these layers.
+    fn hotspot_processor(
+        settings: &VarioSettings,
+        ground_m: f64,
+        layers: Vec<HotspotLayer>,
+    ) -> Processor {
+        let mut processor = Processor::new(ToneControl::new(settings), settings);
+        processor.set_terrain(Arc::new(flight_core::terrain::FlatTerrain(ground_m)));
+        processor.set_hotspot_layers(layers);
+        processor
+    }
+
+    fn layer(key: &str, points: Vec<Hotspot>) -> HotspotLayer {
+        HotspotLayer {
+            key: key.to_owned(),
+            points: Arc::new(points),
+        }
+    }
+
+    /// A thermal point `north_m` and `east_m` from a fix.
+    fn point_from(fix: &GpsFix, north_m: f64, east_m: f64) -> Hotspot {
+        let (latitude_deg, longitude_deg) =
+            geo::offset_position(fix.latitude_deg, fix.longitude_deg, north_m, east_m);
+        Hotspot {
+            latitude_deg,
+            longitude_deg,
+            probability: 0.3,
+        }
+    }
+
+    /// The last fix of `events` at or before `time_s`.
+    fn fix_at(events: &[SensorEvent], time_s: f64) -> GpsFix {
+        events
+            .iter()
+            .filter_map(|event| match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() <= time_s => Some(*fix),
+                _ => None,
+            })
+            // The last one: `next_back` takes it from the end, without walking the list.
+            .next_back()
+            .expect("a fix")
+    }
+
+    fn sim_events(mut simulation: Simulation<sensor_sim::sources::SimGps>) -> Vec<SensorEvent> {
+        let mut events = Vec::new();
+        simulation.run_fast(|event| events.push(event));
+        events
+    }
+
+    /// Feeds the events after `from_s` up to and including `to_s`, with the engine loop's
+    /// step after each fix.
+    fn fly(
+        processor: &mut Processor,
+        chooser: &mut ChooserLoop,
+        events: &[SensorEvent],
+        from_s: f64,
+        to_s: f64,
+    ) {
+        for event in events {
+            let t = event.time().as_secs();
+            if t > from_s && t <= to_s {
+                processor.handle(event);
+                if matches!(event, SensorEvent::Gps(_)) {
+                    chooser.step(processor);
+                }
+            }
+        }
+    }
+
+    fn next_of(processor: &Processor) -> Option<NextInfo> {
+        processor.status(0.0, true).thermal.and_then(|t| t.next)
+    }
+
+    fn assert_next_is(processor: &Processor, point: &Hotspot, label: &str) -> NextInfo {
+        let next = next_of(processor).unwrap_or_else(|| panic!("{label}: no point"));
+        assert_eq!(
+            (next.latitude_deg, next.longitude_deg),
+            (point.latitude_deg, point.longitude_deg),
+            "{label}"
+        );
+        next
+    }
+
+    fn has_choice(jobs: &[HotspotJob]) -> bool {
+        jobs.iter().any(|job| matches!(job, HotspotJob::Choose(_)))
+    }
+
+    /// 60 s straight glide north at ratio 8 from 1700 m, 1000 m above the ground.
+    fn sixty_s_glide() -> Vec<SensorEvent> {
+        sim_events(glide_flight(vec![Segment::straight(60.0, -1.25)], None))
+    }
+
+    #[test]
+    fn a_reachable_point_is_shown_in_the_glide() {
+        let all = sixty_s_glide();
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let mut processor = hotspot_processor(
+            &hotspot_settings(),
+            700.0,
+            vec![layer("jul_10", vec![target])],
+        );
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        let next = assert_next_is(&processor, &target, "60 s");
+        assert!((next.distance_m - 2000.0).abs() <= 50.0, "{next:?}");
+        let thermal = processor.status(60.0, true).thermal.unwrap();
+        assert_eq!(thermal.hotspot_layer.as_deref(), Some("jul_10"));
+    }
+
+    #[test]
+    fn no_point_on_the_ground_while_circling_or_with_the_setting_off() {
+        // Standing at launch (the ground 1 m below): nothing is chosen, nothing shown.
+        let standing = sim_events(glide_flight(vec![Segment::on_ground(60.0, 0.0)], None));
+        let target = point_from(&fix_at(&standing, 0.0), 2000.0, 0.0);
+        let layers = || vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 1699.0, layers());
+        let mut chooser = ChooserLoop::new(1699.0);
+        for event in &standing {
+            processor.handle(event);
+            assert!(!has_choice(&processor.take_hotspot_jobs()));
+            assert_eq!(processor.status(0.0, true).thermal, None);
+        }
+        chooser.step(&mut processor);
+        assert_eq!(processor.status(60.0, true).thermal, None);
+
+        // A glide, then circling: the point goes while circling.
+        let all = sim_events(glide_flight(
+            vec![
+                Segment::straight(60.0, -1.25),
+                Segment::circling(60.0, -1.0, 20.0),
+            ],
+            None,
+        ));
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let layers = || vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers());
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        assert_next_is(&processor, &target, "before circling");
+        let mut circling_fixes = 0;
+        for event in all.iter().filter(|e| e.time().as_secs() > 60.0) {
+            processor.handle(event);
+            if matches!(event, SensorEvent::Gps(_)) {
+                chooser.step(&mut processor);
+                if processor.thermal.is_circling() {
+                    circling_fixes += 1;
+                    let t = event.time().as_secs();
+                    assert_eq!(next_of(&processor), None, "circling at {t} s");
+                }
+            }
+        }
+        assert!(circling_fixes >= 40, "{circling_fixes} fixes circling");
+
+        // The setting off: never a choice, never a point, no layer.
+        let all = sixty_s_glide();
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        for settings in [
+            VarioSettings {
+                hotspots_enabled: false,
+                ..hotspot_settings()
+            },
+            VarioSettings {
+                assistant_enabled: false,
+                ..hotspot_settings()
+            },
+        ] {
+            let layers = vec![layer("jul_10", vec![target])];
+            let mut processor = hotspot_processor(&settings, 700.0, layers);
+            let mut chooser = ChooserLoop::new(700.0);
+            for event in &all {
+                processor.handle(event);
+                assert!(!has_choice(&processor.take_hotspot_jobs()));
+                chooser.step(&mut processor);
+                if let Some(thermal) = processor.status(0.0, true).thermal {
+                    assert_eq!(thermal.next, None);
+                    assert_eq!(thermal.hotspot_layer, None);
+                }
+            }
+            assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
+        }
+    }
+
+    #[test]
+    fn without_a_wind_estimate_only_points_near_the_course_are_shown() {
+        let all = sixty_s_glide();
+        let end = fix_at(&all, 60.0);
+        for (target, shown) in [
+            (point_from(&end, 2000.0, 0.0), true),
+            (point_from(&end, 0.0, 2000.0), false),
+        ] {
+            let layers = vec![layer("jul_10", vec![target])];
+            let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers);
+            let mut chooser = ChooserLoop::new(700.0);
+            fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+            assert_eq!(processor.status(60.0, true).wind, None);
+            assert_eq!(next_of(&processor).is_some(), shown, "{target:?}");
+        }
+    }
+
+    /// 30 s glide north, 80 s circling at +1 m/s, 40 s glide, in wind from the west; from
+    /// 1700 m over ground at 1100 m.
+    fn circling_in_wind(wind_mps: f64) -> Vec<SensorEvent> {
+        sim_events(glide_flight(
+            vec![
+                Segment::straight(30.0, -1.25),
+                Segment::circling(80.0, 1.0, 20.0),
+                Segment::straight(40.0, -1.25),
+            ],
+            Some((270.0, wind_mps)),
+        ))
+    }
+
+    #[test]
+    fn with_a_wind_estimate_a_point_against_strong_wind_is_not_shown() {
+        // A point 2 km upwind of where the flight in strong wind ends.
+        let target = point_from(&fix_at(&circling_in_wind(6.0), 150.0), 0.0, -2000.0);
+        for (wind_mps, shown) in [(0.0, true), (6.0, false)] {
+            let all = circling_in_wind(wind_mps);
+            let layers = vec![layer("jul_10", vec![target])];
+            let mut processor = hotspot_processor(&hotspot_settings(), 1100.0, layers);
+            let mut chooser = ChooserLoop::new(1100.0);
+            fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 150.0);
+            let status = processor.status(150.0, true);
+            assert!(status.wind.is_some(), "wind {wind_mps}: no estimate");
+            let next = status.thermal.unwrap().next;
+            assert_eq!(next.is_some(), shown, "wind {wind_mps}: {next:?}");
+        }
+    }
+
+    #[test]
+    fn switching_the_points_off_in_flight_removes_the_point_at_once() {
+        let all = sim_events(glide_flight(vec![Segment::straight(90.0, -1.25)], None));
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let layers = vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers);
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        assert_next_is(&processor, &target, "on");
+
+        processor.set_settings(&VarioSettings {
+            hotspots_enabled: false,
+            ..hotspot_settings()
+        });
+        let thermal = processor.status(60.0, true).thermal.unwrap();
+        assert_eq!(thermal.next, None, "at once");
+        assert_eq!(thermal.hotspot_layer, None);
+        fly(&mut processor, &mut chooser, &all, 60.0, 65.0);
+        assert_eq!(next_of(&processor), None, "while off");
+
+        processor.set_settings(&hotspot_settings());
+        fly(&mut processor, &mut chooser, &all, 65.0, 70.0);
+        assert_next_is(&processor, &target, "on again");
+    }
+
+    /// Two flights north from 47° N 11° E over ground at 999 m, with a landing between:
+    /// 30 s standing, 70 s climbing at 8 m/s (takeoff), 50 s glide at ratio 8 (100 s to
+    /// 150 s), 62 s down at 8 m/s, 60 s standing (landing), the same climb and a 40 s glide
+    /// (342 s to 382 s).
+    fn two_flights() -> Vec<SensorEvent> {
+        sim_events(simulate(
+            SyntheticFlight::builder()
+                .start(47.0, 11.0, 1000.0)
+                .segment(Segment::on_ground(30.0, 0.0))
+                .segment(Segment::straight(70.0, 8.0))
+                .segment(Segment::straight(50.0, -1.25))
+                .segment(Segment::straight(62.0, -8.0))
+                .segment(Segment::on_ground(60.0, 0.0))
+                .segment(Segment::straight(70.0, 8.0))
+                .segment(Segment::straight(40.0, -1.25))
+                .build(),
+        ))
+    }
+
+    #[test]
+    fn the_layer_is_fixed_at_takeoff() {
+        let all = two_flights();
+        let start = fix_at(&all, 0.0);
+        // A has no point within 15 km of the takeoff, B has one ahead of the first glide.
+        let far = point_from(&start, 100_000.0, 0.0);
+        let p = point_from(&start, 3000.0, 0.0);
+        // C, given in flight: a point the first glide would take at once (it is much
+        // nearer than P), and one ahead of the second glide.
+        let q1 = point_from(&start, 2000.0, 0.0);
+        let q2 = point_from(&start, 4400.0, 0.0);
+
+        let layers = vec![layer("A", vec![far]), layer("B", vec![p])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 999.0, layers);
+        let mut chooser = ChooserLoop::new(999.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 140.0);
+        assert_next_is(&processor, &p, "first glide");
+        let layer_of =
+            |processor: &Processor| processor.status(0.0, true).thermal.unwrap().hotspot_layer;
+        assert_eq!(layer_of(&processor).as_deref(), Some("B"));
+
+        processor.set_hotspot_layers(vec![layer("C", vec![q1, q2])]);
+        fly(&mut processor, &mut chooser, &all, 140.0, 148.0);
+        assert_next_is(&processor, &p, "after the new list");
+        assert_eq!(layer_of(&processor).as_deref(), Some("B"));
+
+        fly(&mut processor, &mut chooser, &all, 148.0, 270.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Landed);
+        assert_eq!(processor.status(270.0, true).thermal, None);
+        fly(&mut processor, &mut chooser, &all, 270.0, 382.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
+        assert_eq!(layer_of(&processor).as_deref(), Some("C"));
+        assert_next_is(&processor, &q2, "second glide");
+    }
+
+    /// Two flights north from 47° N 11° E over ground at 999 m, each with two circles in
+    /// calm air (a wind estimate, so the reach holds in every direction): 30 s standing,
+    /// 70 s climbing at 8 m/s, 40 s circling (100 s to 140 s), 100 s glide at ratio 8 (to
+    /// 240 s), 54 s down, 60 s standing (landing), the same climb and circles, 30 s glide
+    /// (464 s to 494 s).
+    fn two_flights_with_circles() -> Vec<SensorEvent> {
+        sim_events(simulate(
+            SyntheticFlight::builder()
+                .start(47.0, 11.0, 1000.0)
+                .segment(Segment::on_ground(30.0, 0.0))
+                .segment(Segment::straight(70.0, 8.0))
+                .segment(Segment::circling(40.0, 0.0, 20.0))
+                .segment(Segment::straight(100.0, -1.25))
+                .segment(Segment::straight(54.0, -8.0))
+                .segment(Segment::on_ground(60.0, 0.0))
+                .segment(Segment::straight(70.0, 8.0))
+                .segment(Segment::circling(40.0, 0.0, 20.0))
+                .segment(Segment::straight(30.0, -1.25))
+                .build(),
+        ))
+    }
+
+    #[test]
+    fn a_second_flight_starts_without_ticked_off_points() {
+        let all = two_flights_with_circles();
+        // 200 m east of the first glide: passed (and ticked off) at about 190 s.
+        let target = point_from(&fix_at(&all, 0.0), 1200.0, 200.0);
+        let layers = vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 999.0, layers);
+        let mut chooser = ChooserLoop::new(999.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 160.0);
+        assert!(processor.status(160.0, true).wind.is_some());
+        assert_next_is(&processor, &target, "before passing");
+        // Once passed, it stays away, although it is again farther than 300 m and in
+        // reach (the glide goes on to 240 s).
+        for event in all
+            .iter()
+            .filter(|e| (160.0..=240.0).contains(&e.time().as_secs()))
+        {
+            processor.handle(event);
+            if matches!(event, SensorEvent::Gps(_)) {
+                chooser.step(&mut processor);
+            }
+        }
+        let fix = processor.last_fix.unwrap();
+        let away = geo::distance_m(
+            fix.latitude_deg,
+            fix.longitude_deg,
+            target.latitude_deg,
+            target.longitude_deg,
+        );
+        assert!(away > 400.0, "{away} m away");
+        assert_eq!(next_of(&processor), None, "after passing");
+
+        // The second flight, within the 10 minutes, starts without the tick.
+        fly(&mut processor, &mut chooser, &all, 240.0, 494.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
+        assert!(processor.phase.takeoff_time_s().unwrap() > 300.0);
+        assert_next_is(&processor, &target, "second flight");
+    }
+
+    /// [`thermal_flight_builder`] in 2 m/s wind from the west, with or without the
+    /// thermal (without it the circles sink at 1 m/s and leave no thermal).
+    fn thermal_flight_with(lift: bool) -> SyntheticFlight {
+        if lift {
+            return thermal_flight_builder(2.0, 120.0).build();
+        }
+        SyntheticFlight::builder()
+            .wind(270.0, 2.0)
+            .segment(Segment::straight(30.0, -1.0))
+            .segment(Segment::circling(100.0, -1.0, 20.0))
+            .segment(Segment::straight(120.0, -1.0))
+            .build()
+    }
+
+    #[test]
+    fn a_point_at_a_thermal_of_this_flight_is_not_shown() {
+        // The circles start about 300 m north of the start and 60 m east of it (the wind,
+        // 2 m/s from the west, carried the glider); the first full circle in the thermal
+        // is noted about 140 m east of the start. P lies 290 m west of the start, so about
+        // 430 m from where the glider circled, but more than 300 m from every circle and
+        // from the track. The remembered thermal drifts on to the east, away from P (more
+        // than 500 m): P must be kept out by the place of the circles, not by the drifted
+        // thermal. Q lies farther out (about 890 m from the circles).
+        let start = fix_at(&events(thermal_flight_with(true)), 0.0);
+        let p = point_from(&start, 300.0, -290.0);
+        let q = point_from(&start, 300.0, -750.0);
+        for (lift, expected) in [(false, p), (true, q)] {
+            let layers = vec![layer("jul_10", vec![p, q])];
+            let mut processor = hotspot_processor(&hotspot_settings(), 900.0, layers);
+            let mut chooser = ChooserLoop::new(900.0);
+            let all = events(thermal_flight_with(lift));
+            fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 200.0);
+            let thermal = processor.status(200.0, true).thermal.unwrap();
+            assert_eq!(thermal.thermals.is_empty(), !lift);
+            if lift {
+                let drifted = &thermal.thermals[0];
+                let apart = geo::distance_m(
+                    drifted.latitude_deg,
+                    drifted.longitude_deg,
+                    p.latitude_deg,
+                    p.longitude_deg,
+                );
+                assert!(apart > 500.0, "the drifted thermal is {apart} m from P");
+            }
+            assert_next_is(&processor, &expected, &format!("lift {lift}"));
+        }
+    }
+
+    #[test]
+    fn ground_still_needs_ten_slow_seconds_and_is_false_in_flight() {
+        let all = sim_events(simulate(
+            SyntheticFlight::builder()
+                .segment(Segment::on_ground(30.0, 0.0))
+                .segment(Segment::on_ground(20.0, 3.0))
+                .segment(Segment::straight(40.0, -1.0))
+                .segment(Segment::on_ground(90.0, 0.0))
+                .build(),
+        ));
+        let mut processor = hotspot_processor(&hotspot_settings(), 0.0, Vec::new());
+        // No terrain: takeoff by speed, landing after 60 s calm.
+        processor.set_terrain(Arc::new(NoTerrain));
+        let mut still = Vec::new();
+        for event in &all {
+            processor.handle(event);
+            if let SensorEvent::Gps(fix) = event {
+                let status = processor.status(0.0, true);
+                still.push((fix.time.as_secs(), status.flight.phase, status.ground_still));
+            }
+        }
+        for (t, phase, ground_still) in still {
+            let expected = match t {
+                // Standing: after 10 s.
+                t if t < 9.5 => false,
+                t if t < 30.0 => true,
+                // Walking at 3 m/s, then the flight.
+                t if t < 140.0 => false,
+                // Standing after the landing: from the landing on (60 s calm).
+                _ => phase == FlightPhase::Landed,
+            };
+            assert_eq!(ground_still, expected, "{t} s, {phase:?}");
+            if phase == FlightPhase::Airborne {
+                assert!(!ground_still, "{t} s");
+            }
+        }
+        assert_eq!(processor.flight_info().phase, FlightPhase::Landed);
+        assert!(processor.status(0.0, true).ground_still);
+        // Without a fresh fix: not standing still as far as anyone knows.
+        processor.note_gps_age(Some(3.5));
+        assert!(!processor.status(0.0, true).ground_still);
+    }
+
+    #[test]
+    fn the_gps_lost_or_2d_removes_the_point() {
+        use flight_core::sensor::AccelSample;
+        let all = sixty_s_glide();
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let layers = || vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers());
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        assert_next_is(&processor, &target, "before");
+        let last_fix_s = processor.last_fix.unwrap().time.as_secs();
+
+        // Only the accelerometer goes on.
+        let accel = |t: f64| {
+            SensorEvent::Accel(AccelSample {
+                time: Timestamp::from_secs(t),
+                vertical_mps2: 0.0,
+            })
+        };
+        processor.handle(&accel(last_fix_s + 2.5));
+        chooser.step(&mut processor);
+        assert_next_is(&processor, &target, "2.5 s without GPS");
+        processor.handle(&accel(last_fix_s + 3.5));
+        assert_eq!(next_of(&processor), None, "3.5 s without GPS");
+        chooser.step(&mut processor);
+        assert_eq!(
+            next_of(&processor),
+            None,
+            "3.5 s without GPS, after the loop"
+        );
+
+        // The engine's own clock, when no sample arrives at all: the same.
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers());
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        assert_next_is(&processor, &target, "before");
+        processor.note_gps_age(Some(3.5));
+        assert_eq!(next_of(&processor), None, "3.5 s by the engine's clock");
+
+        // Fixes that turn 2D: gone with the first one.
+        let all_2d: Vec<SensorEvent> = all
+            .iter()
+            .map(|event| match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() > 50.0 => SensorEvent::Gps(GpsFix {
+                    fix_3d: false,
+                    ..*fix
+                }),
+                other => *other,
+            })
+            .collect();
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers());
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(
+            &mut processor,
+            &mut chooser,
+            &all_2d,
+            f64::NEG_INFINITY,
+            50.0,
+        );
+        assert!(next_of(&processor).is_some(), "before the 2D fixes");
+        for event in all_2d.iter().filter(|e| e.time().as_secs() > 50.0) {
+            processor.handle(event);
+            if let SensorEvent::Gps(fix) = event {
+                assert_eq!(next_of(&processor), None, "2D at {} s", fix.time.as_secs());
+                chooser.step(&mut processor);
+                assert_eq!(next_of(&processor), None, "2D at {} s", fix.time.as_secs());
+            }
+        }
     }
 }
