@@ -159,8 +159,11 @@ pub const MAX_DISTANCE_M: f64 = 15_000.0;
 /// A point closer than this (m) to a thermal noted in this flight is the same lift;
 /// „Zurück zum Bart“ already leads there.
 pub const OWN_THERMAL_RADIUS_M: f64 = 500.0;
-/// Flying this close (m) past a point means it was tried.
-pub const PASSED_RADIUS_M: f64 = 150.0;
+/// Flying this close (m) past a point means it was reached. The same value as
+/// [`MIN_DISTANCE_M`] on purpose: a point that leaves the candidates by coming closer is
+/// ticked off at the same moment, so it cannot come back as the nearest point once it
+/// is behind the glider (or flicker in and out around that distance).
+pub const PASSED_RADIUS_M: f64 = 300.0;
 /// Circling closer than this (m) to a point means it was tried, even in weak lift.
 pub const CIRCLED_RADIUS_M: f64 = 300.0;
 /// A tried point is no candidate for this long (s, 10 min).
@@ -173,6 +176,10 @@ pub const SWITCH_MIN_S: f64 = 10.0;
 /// A shown point that became unreachable stays out this long (s) against flicker at
 /// the reserve.
 pub const DROPPED_OUT_S: f64 = 30.0;
+/// Without a full choice (no glide model or no usable fix) the shown point is remembered
+/// this long (s), so a short gap does not let another point skip the calm switch rules.
+/// After that the next choice starts fresh.
+pub const SHOWN_KEPT_S: f64 = 30.0;
 /// Circling notes closer than this (m) to an earlier one not yet used are merged into it,
 /// so a long climb without a choice in between does not pile up notes. Small against
 /// [`CIRCLED_RADIUS_M`].
@@ -223,6 +230,9 @@ pub struct HotspotChooser {
     shown: Option<Hotspot>,
     /// When the shown point last changed (a point appeared or replaced another).
     last_switch_s: Option<f64>,
+    /// When the current run of choices without a usable fix or glide model began;
+    /// `None` after a full choice.
+    gap_since_s: Option<f64>,
 }
 
 impl HotspotChooser {
@@ -278,8 +288,11 @@ impl HotspotChooser {
         .iter()
         .all(|v| v.is_finite());
         if !usable {
-            // Rather no point than a wrong one.
-            self.shown = None;
+            // Rather no point than a wrong one. The shown point is kept for the next
+            // choice, which checks it again against all conditions.
+            if now.is_finite() {
+                self.note_gap(now);
+            }
             return None;
         }
 
@@ -291,9 +304,19 @@ impl HotspotChooser {
             .retain_mut(|m| still_running(&mut m.since_s, now, DROPPED_OUT_S));
 
         let Some(model) = input.model else {
-            self.shown = None;
+            // As above: nothing now, but the shown point is kept for the next choice.
+            self.note_gap(now);
             return None;
         };
+        // After a long gap without a full choice, start fresh. `take` reads the value
+        // and leaves `None` behind; `is_some_and` is true only for `Some` that passes.
+        let gap_too_long = self
+            .gap_since_s
+            .take()
+            .is_some_and(|mut since| !still_running(&mut since, now, SHOWN_KEPT_S));
+        if gap_too_long {
+            self.shown = None;
+        }
 
         // Cheap conditions first, then nearest first. A tuple `(distance, point)`.
         let mut candidates: Vec<(f64, Hotspot)> = input
@@ -403,6 +426,11 @@ impl HotspotChooser {
                 mark(&mut self.ticked_off, h, now);
             }
         }
+    }
+
+    /// Notes that a choice could not run, from `now` on if this starts a gap.
+    fn note_gap(&mut self, now: f64) {
+        self.gap_since_s.get_or_insert(now);
     }
 
     /// Whether a calm switch may happen now (not within [`SWITCH_MIN_S`] of the last one).
@@ -879,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn passing_a_point_within_150_m_ticks_it_off_for_10_minutes() {
+    fn passing_a_point_within_300_m_ticks_it_off_for_10_minutes() {
         // At 3000 m both points are within reach from everywhere in this test.
         let points = [spot(2000.0, 0.0), spot(-6000.0, 0.0)];
         let mut chooser = HotspotChooser::new();
@@ -889,15 +917,112 @@ mod tests {
                 .map(|c| c.hotspot)
         };
         assert_eq!(at(0.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
-        // Fly past 200 m beside it: not ticked off.
-        assert_eq!(at(100.0, glider(2000.0, 200.0, 3000.0)), Some(points[1]));
+        // Fly past 350 m beside it: not ticked off, still the nearest.
+        assert_eq!(at(100.0, glider(2000.0, 350.0, 3000.0)), Some(points[0]));
         assert_eq!(at(110.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
-        // Fly past 100 m beside it: ticked off, also once far away again.
-        let _ = at(200.0, glider(2000.0, 100.0, 3000.0));
+        // Fly past 250 m beside it: ticked off, also once far away again.
+        assert_eq!(at(200.0, glider(2000.0, 250.0, 3000.0)), Some(points[1]));
         assert_eq!(at(210.0, glider(0.0, 0.0, 3000.0)), Some(points[1]));
         assert_eq!(at(799.0, glider(0.0, 0.0, 3000.0)), Some(points[1]));
         // 10 minutes after passing it counts again (and is 20 % closer than the other).
         assert_eq!(at(800.0, glider(0.0, 0.0, 3000.0)), Some(points[0]));
+    }
+
+    #[test]
+    fn flying_past_a_point_at_200_m_does_not_turn_the_display_back() {
+        // A in 2 km north, B in 5 km south; at 3000 m both stay within reach.
+        let (a, b) = (spot(2000.0, 0.0), spot(-5000.0, 0.0));
+        let points = [a, b];
+        let mut chooser = HotspotChooser::new();
+        let mut passed = false;
+        // Fly north 200 m east of A at 100 m/s, then stay 2 km beyond it. A is within
+        // 300 m from second 18 to 22, so it stays ticked off until second 622.
+        for second in 0..622 {
+            let north = (second as f64 * 100.0).min(4000.0);
+            let here = glider(north, 200.0, 3000.0);
+            let shown = chooser
+                .choose(&input(second as f64, here, &points), &flat())
+                .map(|c| c.hotspot);
+            passed |= north >= 2000.0;
+            if passed {
+                assert_eq!(shown, Some(b), "second {second}");
+            }
+        }
+    }
+
+    #[test]
+    fn hovering_about_300_m_from_a_point_does_not_alternate() {
+        // Headwind, no progress: 300 m south of A, the distance jitters by ± 20 m.
+        let (a, b) = (spot(2000.0, 0.0), spot(-5000.0, 0.0));
+        let points = [a, b];
+        let mut chooser = HotspotChooser::new();
+        let mut changes = 0;
+        let mut last = None;
+        for second in 0..120 {
+            let north = if second % 2 == 0 { 1680.0 } else { 1720.0 };
+            let shown = chooser
+                .choose(
+                    &input(second as f64, glider(north, 0.0, 3000.0), &points),
+                    &flat(),
+                )
+                .map(|c| c.hotspot);
+            if second > 0 && shown != last {
+                changes += 1;
+            }
+            last = shown;
+        }
+        assert!(changes <= 1, "{changes} changes");
+    }
+
+    #[test]
+    fn a_shown_point_ticked_off_by_circling_is_replaced_at_once() {
+        let (a, b) = (spot(2000.0, 0.0), spot(-3000.0, 0.0));
+        let points = [a, b];
+        let here = glider(0.0, 0.0, 2000.0);
+        let mut chooser = HotspotChooser::new();
+        let shown = |c: Option<Chosen>| c.map(|c| c.hotspot);
+        assert_eq!(
+            shown(chooser.choose(&input(0.0, here, &points), &flat())),
+            Some(a)
+        );
+        let (lat, lon) = offset(2000.0, 250.0);
+        chooser.note_circling(1.0, lat, lon);
+        // Only 2 s after A appeared: B anyway, because A is no candidate any more.
+        assert_eq!(
+            shown(chooser.choose(&input(2.0, here, &points), &flat())),
+            Some(b)
+        );
+    }
+
+    #[test]
+    fn a_short_gap_without_a_model_keeps_the_shown_point() {
+        // B is only 5 % closer than A.
+        let (a, b) = (spot(2000.0, 0.0), spot(-1900.0, 0.0));
+        let here = glider(0.0, 0.0, 2000.0);
+        let mut chooser = HotspotChooser::new();
+        let shown = |c: Option<Chosen>| c.map(|c| c.hotspot);
+        let without_model = |now_s: f64| {
+            let mut i = input(now_s, here, &[]);
+            i.model = None;
+            i
+        };
+        assert_eq!(
+            shown(chooser.choose(&input(0.0, here, &[a]), &flat())),
+            Some(a)
+        );
+        assert_eq!(chooser.choose(&without_model(1.0), &flat()), None);
+        assert_eq!(
+            shown(chooser.choose(&input(2.0, here, &[a, b]), &flat())),
+            Some(a)
+        );
+        // 40 s without a model: the next choice starts fresh with the nearest.
+        for second in 3..43 {
+            assert_eq!(chooser.choose(&without_model(second as f64), &flat()), None);
+        }
+        assert_eq!(
+            shown(chooser.choose(&input(43.0, here, &[a, b]), &flat())),
+            Some(b)
+        );
     }
 
     #[test]
