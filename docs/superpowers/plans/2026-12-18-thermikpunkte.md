@@ -16,7 +16,7 @@
 - Code, Kommentare, Commits auf Englisch; sichtbare Texte auf Deutsch, genau wie unten angegeben.
 - Keine neuen Abhängigkeiten. `flight-core` bleibt ohne JSON, ohne Systemuhr, ohne Netz: Zeit kommt nur aus den Messwerten.
 - **Nie eine echte Anfrage an kk7** in Tests oder im Selbsttest (nur mit `VARIO_SMOKE_KK7=1`, und das führt in diesem Vorhaben niemand aus). Tests benutzen einen falschen `Fetch`.
-- Feste Werte aus der Spec, als benannte Konstanten mit Einheit und Begründung: Wahrscheinlichkeit ab **0,15**; Entfernung **300 m bis 15 km**; eigener Bart **500 m**; Reserve **100/150/200/300 m**, Vorgabe **150**; Gleitbahn überall **≥ 50 m** über Gelände, Schritt **50 m**; Gleitzahl höchstens **9**; Schulschirm **10 m/s** (36 km/h) durch die Luft, **1,2 m/s** Sinken; ohne Wind nur **± 30°** um den Kurs; gemerkte Gleitleistung gilt **30 min**; Wechsel erst bei **20 %** näher und frühestens nach **10 s**; herausgefallener Punkt bleibt **30 s** draußen; abgehakt bei **150 m** Vorbeiflug oder Kreisen näher als **300 m**, für **10 min**; Rechnung höchstens **1 × je Sekunde**.
+- Feste Werte aus der Spec, als benannte Konstanten mit Einheit und Begründung: Wahrscheinlichkeit ab **0,15**; Entfernung **300 m bis 15 km**; eigener Bart **500 m**; Reserve **100/150/200/300 m**, Vorgabe **150**; Gleitbahn überall **≥ 50 m** über Gelände, Schritt **50 m**; Gleitzahl höchstens **9**; Schulschirm **10 m/s** (36 km/h) durch die Luft, **1,2 m/s** Sinken; ohne Wind nur **± 30°** um den Kurs; gemerkte Gleitleistung gilt **30 min**; Wechsel erst bei **20 %** näher und frühestens nach **10 s**; herausgefallener Punkt bleibt **30 s** draußen; abgehakt bei **300 m** Vorbeiflug oder Kreisen näher als **300 m**, für **10 min**; Rechnung höchstens **1 × je Sekunde**.
 - Anfragen: nur mit „Thermikpunkte“ an, am Boden (Phase bereit oder gelandet **und** seit **10 s** unter **2 m/s**), höchstens eine alle **2 s**; Standort-Rechteck **± 30 km**, `limit=250`; frisch = jünger als **30 Tage**; neuer Standort-Abruf erst ab **10 km** Abstand vom Mittelpunkt des letzten; Karten-Abruf nur ab Zoom **9**; Pausen **30 s** (kein Netz) und **10 min** (HTTP-Fehler). Die Schnittstelle der Punkte bekommt **kein** `?src=` (sie lehnt es mit 400 ab), nur den User-Agent des bestehenden `UreqFetch`.
 - Lieber kein Punkt als ein falscher: fehlt Gelände, Höhe, 3D-Fix oder die Gleitrechnung, gibt es keinen Punkt.
 - `#assist` bleibt 56 px hoch. Reihenfolge der Zeile: Berechtigung, Unterbrechung, Hinweis, Zentrierhilfe, **Bart, Thermik, Landepunkt**.
@@ -146,7 +146,7 @@ Dazu: zweiter Flug in derselben Sitzung (abgehakte Punkte, Kreisorte und festgeh
   pub const MIN_DISTANCE_M: f64 = 300.0;
   pub const MAX_DISTANCE_M: f64 = 15_000.0;
   pub const OWN_THERMAL_RADIUS_M: f64 = 500.0;
-  pub const PASSED_RADIUS_M: f64 = 150.0;
+  pub const PASSED_RADIUS_M: f64 = 300.0;
   pub const CIRCLED_RADIUS_M: f64 = 300.0;
   pub const TICKED_OFF_S: f64 = 600.0;
   pub const SWITCH_CLOSER_FACTOR: f64 = 0.8;

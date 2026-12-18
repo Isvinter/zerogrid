@@ -154,7 +154,7 @@ Gezeigt wird der **nächste** Kandidat. Damit die Anzeige ruhig bleibt:
 - Die Bedingungen für Kandidaten gelten hart, auch für den gezeigten Punkt: Unter der
   Reserve verschwindet er sofort. Gegen Flackern an der Grenze bleibt ein Punkt, der so
   herausgefallen ist, 30 s lang draußen.
-- **Abgehakt:** Kommt der Schirm einem Punkt auf 150 m nahe, oder erkennt Sky Kreisen
+- **Abgehakt:** Kommt der Schirm einem Punkt auf 300 m nahe (die Mindestentfernung der Kandidaten; Festlegung Claude nach der Prüfung von Aufgabe 2: bei 150 m zeigte die Zeile nach einem Vorbeiflug in 200 m zurück auf den Punkt), oder erkennt Sky Kreisen
   näher als 300 m an einem Punkt (auch in schwachem Steigen, das keinen Bart ergibt), gilt
   der Punkt für 10 Minuten nicht mehr als Kandidat.
 
