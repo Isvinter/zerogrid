@@ -2029,24 +2029,19 @@ Versionsnummer (`versionCode`) ist die Zahl der Commits, jeder Bau geht also üb
 
 1. Am Handy: **Einstellungen → Über das Telefon → Softwareinformationen**, siebenmal auf
    „Build-Nummer“ tippen, dann **Einstellungen → Entwickleroptionen → USB-Debugging** einschalten.
-   Bei Samsung gibt es außerdem **Automatische Sperre** (je nach Version unter **Einstellungen →
-   Sicherheit und Datenschutz → Weitere Sicherheitseinstellungen**).
-   Sie verbietet, Apps vom Computer aus zu installieren; solange man installiert, ausschalten,
-   danach wieder an.
+   Bei Samsung gibt es außerdem den **Auto Blocker** (auf manchen Geräten **Automatische Sperre**
+   genannt; je nach Version unter **Einstellungen → Sicherheit und Datenschutz → Auto Blocker**).
+   Am schnellsten findet man ihn mit der Suche in den Einstellungen. Er verbietet, Apps vom
+   Computer aus zu installieren; solange man installiert, ausschalten, danach wieder an.
 2. Handy per Kabel anstecken, die Frage „USB-Debugging zulassen?“ bestätigen.
 3. Am Rechner: `apps/trail-android/scripts/install-phone.sh`. Es baut den Kern und die signierte
-   App, schiebt das Kartenpaket nach `/data/local/tmp/isarwinkel-achensee`, installiert die App
-   über eine vorhandene (deinstalliert nie, löscht keine Daten) und startet sie. Es nimmt das
+   App, installiert sie über eine vorhandene (deinstalliert nie, löscht keine Daten) und startet
+   sie. Karten lädt man danach in der App aus Base oder vom Server. Es nimmt das
    eine angeschlossene Handy, keinen Emulator; bei keinem, mehreren oder einem noch nicht
    freigegebenen Handy sagt es, was zu tun ist. Eine Kennung als Argument wählt ein bestimmtes
    Gerät (`adb devices` zeigt sie).
 
-Die Prüfseite „Geräteprüfung“ (unter „Über ZeroGrid“, oder gleich beim Start mit
-`--es trial true`) ist nur für den ersten Versuch gedacht: sie meldet Kern, Karte, Route und
-Seitengröße. Die App kopiert das Paket aus `/data/local/tmp` selbst in ihren Ordner; kann sie den
-Pfad nicht lesen, steht das samt Pfad auf der Seite. Nach dem Versuch wird sie entfernt.
-
-**WireGuard auf Android:** Unterwegs erreicht das Handy den Server (und Base) nur durch das VPN
+**WireGuard auf Android:** Unterwegs erreicht das Handy den Server nur durch das VPN
 des Heimnetzes. Der Zugang wird wie für das iPhone angelegt, am Server (als root, siehe „Geräte
 zulassen und sperren“ unter ZeroGrid Server):
 

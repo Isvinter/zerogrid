@@ -7,8 +7,9 @@ Stand: 2026-12-18 · Branch `feature/trail-android` · Plan
 **Reihenfolge:** Alle Aufgaben der Stufe sind gebaut und auf dem Emulator geprüft. **Auf einem
 echten Handy lief die App noch nie.** Jetzt folgen der Schlüssel, die erste Installation und der
 Versuch (Teil 1 und 2), dann die Prüfliste (Teil 3). Erst danach gibt es einen Pull Request und
-den Merge. Findet der Versuch in Teil 2 einen Fehler (Kern, Karte oder Route), stoppen wir dort
-und reden, bevor weitergemacht wird.
+den Merge. Findet der Versuch einen Fehler (Kern, Karte oder Route), stoppen wir dort und reden,
+bevor weitergemacht wird. (Der Versuch vom 2026-12-18 auf dem S23+ ist bestanden; diese Übergabe
+bleibt als Anleitung für eine Wiederholung auf einem anderen Handy.)
 
 Der Server, die Datenbank, die iPhone-App, Base und Sky sind unverändert. Am Kern kam nur eine
 Funktion dazu (`crates/core-ffi/src/transfer.rs`).
@@ -52,40 +53,28 @@ Alles an **zwei** Geräten: dem Rechner (Linux, Terminal im Ordner des Repositor
    Schlüssel verloren, lässt sich die App nur nach dem Löschen neu installieren, und mit ihr gehen
    ihre Daten verloren.
 2. **Handy: Entwickleroptionen.** Einstellungen → Über das Telefon → Softwareinformationen, siebenmal
-   auf „Build-Nummer“ tippen. Dann Einstellungen → Entwickleroptionen → **USB-Debugging** an.
-3. **Handy: „Automatische Sperre“ aus.** Sie verbietet, Apps vom Computer aus zu installieren, auch per
-   Kabel; das Skript scheitert sonst (Einstellungen → Sicherheit und Datenschutz → Weitere Sicherheitseinstellungen →
-   Automatische Sperre; die Menüs heißen je nach Version leicht anders). **Nach der Installation
-   wieder an.**
-4. **Handy per Kabel an den Rechner**, am Handy „USB-Debugging zulassen?“ mit OK bestätigen. Am
+   auf „Build-Nummer“ tippen. Dann Einstellungen → Entwickleroptionen → **USB-Debugging** von Hand
+   einschalten; ohne das kommt die Frage „USB-Debugging zulassen?“ in Schritt 4 nie.
+3. **Handy: „Auto Blocker“ aus** (auf manchen Geräten „Automatische Sperre“ genannt). Er verbietet,
+   Apps vom Computer aus zu installieren, auch per Kabel; das Skript scheitert sonst. Am
+   schnellsten findet man ihn mit der Suche in den Einstellungen (sonst Einstellungen → Sicherheit
+   und Datenschutz → Auto Blocker; die Menüs heißen je nach Version leicht anders). **Nach der
+   Installation wieder an.**
+4. **Handy per Kabel an den Rechner.** Ist USB-Debugging (Schritt 2) an, fragt das Handy
+   „USB-Debugging zulassen?“; mit OK bestätigen. Am
    Rechner prüfen: `source apps/trail-android/scripts/env.sh && adb devices` zeigt eine Zeile mit
    `device` (nicht `unauthorized`).
 5. **Rechner:** `apps/trail-android/scripts/install-phone.sh`. Es baut Kern und signierte App,
-   schiebt das Kartenpaket `isarwinkel-achensee` aufs Handy, installiert und startet die App auf der Seite
-   „Geräteprüfung“. Meldet es etwas, steht dabei, was zu tun ist.
-6. **Handy: Automatische Sperre wieder an.**
+   installiert sie über eine vorhandene und startet sie. Meldet es etwas, steht dabei, was zu tun
+   ist.
+6. **Handy: Auto Blocker wieder an.**
 
-### Teil 2: Der Versuch („Geräteprüfung“)
+### Teil 2: Der Versuch (erledigt)
 
-Die Seite ist unter „Über ZeroGrid“ (und beim Start durch das Skript) zu sehen. **Diese Zeilen
-vorlesen oder fotografieren und mitteilen:**
-
-- die Zeile mit dem System (Android-Version, Hersteller, Modell),
-- „Seitengröße: …/… KB“ (auf dem S23 erwartet 4/16: das Handy hat 4-KB-Seiten, die Bibliotheken
-  der App sind 16 KB ausgerichtet; wichtig ist, dass die zweite Zahl 16 ist),
-- „Kern: ok (Valhalla 3.9.1)“,
-- „Karte: gezeichnet nach … s“ (Zeit, bis die erste Kachel da ist),
-- „Route: …“ (die Referenzroute, erwartet rund 12,35 km; die Seite schreibt Kilometer, auf dem
-  iPhone waren es 12 353 m),
-- die Versionszeile.
-
-**Bestanden**, wenn Kern, Karte und Route ohne „Fehler“ dastehen. Sonst: stehen lassen, die Zeilen
-mitteilen. Dann wird nichts weitergebaut. (Die Seite wird nach dem Versuch wieder entfernt.)
-
-Hat die Geräteprüfung das Kartenpaket installiert, schließt man sie mit „Schließen“. Zeigt die
-App danach die Karte, aber mitten darin steht trotzdem der Knopf „Karten laden“ (oder der Reiter
-Karten sagt „Noch keine Region geladen“), bitte mitteilen: das wäre ein Fehler, der nicht mehr
-vorkommen soll.
+Für den ersten Versuch gab es eine vorläufige Seite „Geräteprüfung“ (Kern, Karte, Route,
+Seitengröße). Sie hat ihren Zweck erfüllt und ist entfernt; die gemessenen Werte stehen im Plan
+unter „Stand nach Aufgabe 4“. Nach der Installation lädt man eine Karte aus Base oder vom Server
+(Teil 3) und sieht damit, ob Karte, Route und Suche laufen.
 
 ### Teil 2b: VPN (Schritt 6 der Aufgabe 4)
 
@@ -103,12 +92,6 @@ Nötig, damit der Server auch unterwegs erreichbar ist (Punkt 4 der Prüfliste).
 ### Teil 3: Prüfliste für das S23
 
 Vorbereitung: Kartenpaket auf dem Rechner (Base oder der Server) bereit, Handy im Heim-WLAN.
-
-**Vor Punkt 2: die Region vom Handy löschen.** Die Geräteprüfung hat `isarwinkel-achensee` aus
-`/data/local/tmp` schon installiert, und der Reiter Karten bietet nur Regionen an, die nicht
-installiert sind. Am Handy also: Karten → die Region antippen → **Löschen** (die App fragt vorher
-nach, bestätigen). Danach steht sie unter „Karte laden“ wieder, sobald Base oder der Server sie
-anbietet. Das gilt auch für Punkt 3, 4 und 10.
 
 **Für Punkt 5 braucht die Suche ein Paket mit Suchindex.** Das Paket
 `data/regions/isarwinkel-achensee` ist vor der Suche gebaut worden und hat keinen. Soll es einen
@@ -132,7 +115,7 @@ Danach das Paket neu laden (Punkt 2 oder 3). Ohne Index geht die Prüfliste bis 
    anhalten; wenn doch, aufschreiben, welche Einstellung.
 3. **Abbrechen und fortsetzen; Flugmodus mitten im Laden.** Laden starten, „Abbrechen“; erneut
    laden: es setzt dort fort, wo es war (der Fortschritt springt nicht auf null). Dann noch
-   einmal laden und mitten im Laden den Flugmodus einschalten: die Zeile sagt „Laden fehlgeschlagen – Verbindung unterbrochen“ statt
+   einmal laden und mitten im Laden den Flugmodus einschalten: der Reiter „Karten“ zeigt oben in Rot „Laden fehlgeschlagen – Verbindung unterbrochen“ statt
    eines Absturzes; Flugmodus aus, die Region noch einmal antippen und **„Laden“** tippen: es führt
    zu Ende. („Erneut versuchen“ gibt es nur, wenn die Liste der Pakete nicht gelesen werden konnte.)
 4. **Mobilfunk durch das VPN (kleines Paket).** WLAN aus, mobile Daten und WireGuard an. Adresse
@@ -148,7 +131,7 @@ Danach das Paket neu laden (Punkt 2 oder 3). Ohne Index geht die Prüfliste bis 
    „Apotheke“; es gibt Unterkunft, Essen, Lebensmittel, Apotheke, Tankstelle, Camping, Parken und Sehenswertes), eigene Position. Alles geht ohne Netz. (Suche nur mit Suchindex, siehe oben.)
 6. **Aussehen:** Sommer, Winter, Hell, Dunkel, Relief, Hangneigung, Höhenlinien nacheinander.
    Die Zeichen vor den Zeilen in den Optionen (⇄ ◐ ⓘ) sehen gleichmäßig aus. Verschieben und
-   Zoomen der Karte ist flüssig. Am rechten Rand der Karte der Geräteprüfung fehlte im Emulator
+   Zoomen der Karte ist flüssig. Am rechten Rand der Karte fehlte im Emulator
    ein Streifen von etwa 3 mm ohne Schummerung (Hillshade): nachsehen, ob das echte Handy ihn
    auch zeigt.
 7. **Position draußen:**
@@ -169,7 +152,9 @@ Danach das Paket neu laden (Punkt 2 oder 3). Ohne Index geht die Prüfliste bis 
    - Die Kamera ist wieder frei, wenn man die Seite verlässt oder Trail in den Hintergrund legt
      (Kamera-App öffnen: sie geht).
 9. **Zurück-Geste** (von links oder rechts wischen) aus der Suche, aus den Seiten der Optionen und
-   aus dem Blatt: sie geht jeweils einen Schritt zurück, schließt nie die App zu früh.
+   aus dem Blatt: sie geht jeweils einen Schritt zurück, schließt nie die App zu früh. Bei Handys
+   mit der Bedienung mit drei Tasten gilt stattdessen die Zurück-Taste „<“ (die Wischgeste gibt es
+   dort nicht).
 10. **Region ausblenden, einblenden, löschen.** Ausgeblendet fehlt sie in Karte und Suche, bleibt
     aber auf dem Handy; eingeblendet ist sie wieder da; gelöscht muss sie neu geladen werden
     (vorher Punkt 2 oder 3 gemacht haben, sonst ist das Paket weg).
@@ -179,9 +164,7 @@ Danach das Paket neu laden (Punkt 2 oder 3). Ohne Index geht die Prüfliste bis 
 ## Nach der Prüfliste
 
 Ergebnisse (Versuch, Punkte 1–11, das Urteil) kommen in den Plan, Abschnitt „Stand nach Aufgabe 4“,
-und in die Erinnerung. Dann: Pull Request (nach Rückfrage), Merge mit `--no-ff` nach Freigabe. Die
-Prüfseite „Geräteprüfung“ (`TrialScreen.kt`, die Zeile unter „Über ZeroGrid“, der Startparameter
-`trial`) wird nach dem bestandenen Versuch entfernt.
+und in die Erinnerung. Dann: Pull Request (nach Rückfrage), Merge mit `--no-ff` nach Freigabe.
 
 ## Noch offen
 
@@ -193,7 +176,3 @@ Prüfseite „Geräteprüfung“ (`TrialScreen.kt`, die Zeile unter „Über Zer
   Flüssigkeit, Laden bei gesperrtem Bildschirm, „Akku“-Einstellungen. Sie stehen alle in Teil 3.
 - Das Handy hat Android 17 und die Bedienung mit drei Tasten: Zurück ist dort die Taste „<“, die Wischgeste gibt es nicht.
 - Die App hat noch kein eigenes Symbol (Icon); das kommt später.
-- **Vor dem Merge:** Die vorläufige Prüfseite muss weg: `TrialScreen.kt`, die Zeile
-  „Geräteprüfung“ unter „Über ZeroGrid“, der Startparameter `trial` (`AppStart.opensTrial`, die
-  Zeile in `MainActivity`), `--es trial true` in `apps/trail-android/scripts/install-phone.sh` und
-  der Absatz über die Geräteprüfung im README (Abschnitt „Android“).
