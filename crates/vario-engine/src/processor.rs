@@ -1266,23 +1266,33 @@ impl Processor {
     }
 }
 
+/// Seconds per circle of a typical thermalling paraglider (18°/s). The delay of the
+/// damping depends on how fast the climb changes, which on a circle is the circle period.
+const TYPICAL_CIRCLE_S: f64 = 20.0;
+
 /// Delay of the vario's climb rate behind the GPS position in seconds, for the thermal
 /// assistant (it places each climb where it was flown, not where it was read).
 ///
 /// - The filter adds nothing worth counting: it moves the climb rate forward with every
-///   accelerometer sample (50 per second) and replays late barometer samples, so its raw
-///   climb rate follows the true one within one sample (fitted against the simulator:
-///   0.00 s).
-/// - The damping is an exponential average with the time constant `damping_s`; it delays
-///   a slowly changing climb rate by exactly that. On a 20 s circle the climb changes
-///   faster and the delay comes out a little shorter (fitted: 0.48 s for 0.5 s, 1.76 s
-///   for 2 s); `damping_s` is at most a quarter second too much, about 5° on the circle.
+///   accelerometer sample (50 per second), so its raw climb rate follows the true one
+///   within one sample (fitted against the simulator: 0.00 s).
+/// - The damping is an exponential average with the time constant `damping_s`. Around a
+///   circle the climb rises and falls once per circle, like a wave of angular frequency
+///   ω = 2π / circle period; an exponential average delays such a wave by
+///   atan(ω · damping) / ω. That is about `damping_s` for short damping, but never more
+///   than a quarter circle (5 s): 0.49 s for 0.5 s, 1.79 s for 2 s (fitted against the
+///   simulator: 0.48 s and 1.76 s), 3.2 s for 5 s, 4.0 s for 10 s. Circles of 15 to 30 s
+///   instead of [`TYPICAL_CIRCLE_S`] turn the advice by up to about 3° with 2 s of
+///   damping, but up to about 20° with 10 s. Strong damping also flattens the climb
+///   around the circle, so the advice then often says "centred".
 ///
-/// Not in the simulator: how late the phone delivers its fixes. A fix dated back to its
-/// measurement time meets a climb rate read later, which works against this delay; only a
-/// real flight can tell how much.
+/// Not in the simulator, to be settled in a real flight: the barometer's own delay on the
+/// phone (the filter replays late samples, but the sensor may smooth inside), and how late
+/// the phone delivers its fixes (a fix dated back to its measurement time meets a climb
+/// rate read later, which works against this delay).
 fn climb_lag_s(damping_s: f64) -> f64 {
-    damping_s.max(0.0)
+    let omega = std::f64::consts::TAU / TYPICAL_CIRCLE_S;
+    (omega * damping_s.max(0.0)).atan() / omega
 }
 
 fn write_raw(out: &mut impl Write, event: &SensorEvent) -> io::Result<()> {
@@ -2341,10 +2351,27 @@ mod tests {
 
     #[test]
     fn the_advice_holds_for_every_damping() {
-        for damping_s in [0.0, 0.5, 2.0] {
+        for damping_s in [0.0, 0.5, 2.0, 5.0] {
             let mut processor = thermal_processor(damping_s, 5.0);
             let status = run_until(&mut processor, thermal_flight(0.0), 100.0);
             assert_shift_east(&status, &format!("damping {damping_s}"));
+        }
+        // 10 s of damping also flattens the climb around the circle (here to a spread of
+        // about 0.3 m/s, below the 0.5 m/s of an advice): "centred" is then right, but a
+        // shift must never point elsewhere.
+        let mut processor = thermal_processor(10.0, 5.0);
+        let status = run_until(&mut processor, thermal_flight(0.0), 100.0);
+        let view = status.thermal.unwrap().view.unwrap();
+        match view.advice {
+            "centred" => {}
+            "shift" => {
+                let bearing = shift_bearing_deg(&view);
+                assert!(
+                    (bearing - 90.0).abs() <= 25.0,
+                    "damping 10: bearing {bearing}"
+                );
+            }
+            other => panic!("damping 10: advice {other}"),
         }
         // The damping changed while running: the lag follows it. (Left at the 0 s of the
         // start, the advice would point about 120°, outside the tolerance.)
