@@ -120,6 +120,7 @@ class MainActivity : ComponentActivity() {
                             locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                         },
                         attribution = state.attribution,
+                        sources = state.sources,
                         savedState = saved,
                         startCamera = { it.startCamera(camera.centre, camera.zoom) },
                         onMapView = { map, view -> this.map = map; mapView = view },

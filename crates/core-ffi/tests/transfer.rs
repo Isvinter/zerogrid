@@ -574,6 +574,32 @@ fn pause_that_arrives_as_the_call_begins_takes_effect() {
 }
 
 #[test]
+fn pair_code_address_reads_only_the_address() {
+    let world = World::new("code-address");
+    let phone = &world.phone;
+    let code = world.code();
+    assert_eq!(phone.pair_code_address(code.clone()), Some(world.address()));
+    // Any address in a well-formed code, as a Base on the home network has.
+    let own = code.replace(&world.address(), "http://192.0.2.1:8080/");
+    assert_ne!(own, code);
+    assert_eq!(
+        phone.pair_code_address(own),
+        Some("http://192.0.2.1:8080/".to_string())
+    );
+    for text in [
+        "zerogrid://pair",
+        "zerogrid://pair?v=2&a=http://192.0.2.1:1/&b=x&d=y&k=z",
+        "http://192.0.2.1/",
+        "",
+    ] {
+        assert_eq!(phone.pair_code_address(text.into()), None, "{text}");
+    }
+    assert_eq!(phone.pair_code_address(format!("{code}&k=00")), None);
+    // Reading the address pairs nothing.
+    assert_eq!(phone.paired_base().unwrap(), None);
+}
+
+#[test]
 fn pair_code_is_recognised() {
     let world = World::new("code");
     let phone = &world.phone;

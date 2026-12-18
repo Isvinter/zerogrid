@@ -12,6 +12,8 @@ import de.zeibig.zerogrid.trail.location.SystemLocationSource
 import de.zeibig.zerogrid.trail.map.LookStore
 import de.zeibig.zerogrid.trail.map.MapLook
 import de.zeibig.zerogrid.trail.map.installMapNetwork
+import de.zeibig.zerogrid.trail.settings.CoreMapSources
+import de.zeibig.zerogrid.trail.settings.MapSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +35,8 @@ sealed interface StartState {
         val engine: ValhallaMobileEngine,
         /** The one GPS of the process, on this core. */
         val location: LocationService,
+        /** Where the maps come from; one for the process. */
+        val sources: MapSources,
         val bounds: List<Double>?,
         val attribution: List<String>,
     ) : StartState
@@ -102,7 +106,7 @@ class TrailApp : Application() {
             val host = AppStart.run(this@TrailApp, options, engine, Dispatchers.Main)
             val overview = host.core.overview()
             val location = LocationService(host.core, locationSource, scope)
-            StartState.Ready(host, engine, location, overview.bounds, overview.attribution)
+            StartState.Ready(host, engine, location, CoreMapSources(host.core, scope), overview.bounds, overview.attribution)
         }
         // MapLibre insists on the main thread.
         withContext(Dispatchers.Main) {

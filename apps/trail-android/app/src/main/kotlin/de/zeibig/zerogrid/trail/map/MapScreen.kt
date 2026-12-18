@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZG
 import de.zeibig.zerogrid.trail.design.panelBackground
+import de.zeibig.zerogrid.trail.settings.MapSources
 import de.zeibig.zerogrid.trail.sheet.SheetLayout
 import de.zeibig.zerogrid.trail.sheet.SheetModel
 import de.zeibig.zerogrid.trail.sheet.TrailSheet
@@ -64,6 +65,7 @@ fun MapScreen(
     askPermission: () -> Unit,
     canAskAgain: () -> Boolean,
     attribution: List<String>,
+    sources: MapSources,
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
     onMapView: (MapLibreMap?, MapView?) -> Unit,
@@ -173,7 +175,7 @@ fun MapScreen(
                 }
             }
         }
-        TrailSheet(sheet, map, attribution, onTrial)
+        TrailSheet(sheet, map, attribution, sources, onTrial)
         // Above the sheet, moving with it up to the half step.
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val navigationBarDp = with(density) { navigationBar.toDp() }

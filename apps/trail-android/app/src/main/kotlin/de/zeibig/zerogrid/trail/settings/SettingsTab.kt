@@ -54,7 +54,7 @@ private fun PageHeader(title: String, onBack: () -> Unit) {
  * elsewhere lands on its page.
  */
 @Composable
-fun SettingsTab(sheet: SheetModel, map: MapController, attribution: List<String>, onTrial: () -> Unit) {
+fun SettingsTab(sheet: SheetModel, map: MapController, attribution: List<String>, sources: MapSources, onTrial: () -> Unit) {
     val path by sheet.settingsPath.collectAsState()
     val page = path.lastOrNull()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(ZG.Space.s2)) {
@@ -63,7 +63,7 @@ fun SettingsTab(sheet: SheetModel, map: MapController, attribution: List<String>
         } else {
             PageHeader(page.title) { sheet.back() }
             when (page) {
-                SettingsPage.CONNECTIONS -> ConnectionsPage()
+                SettingsPage.CONNECTIONS -> ConnectionsPage(sources)
                 SettingsPage.MAP_LOOK -> MapLookPage(map)
                 SettingsPage.ABOUT -> AboutPage(attribution, onTrial)
             }
