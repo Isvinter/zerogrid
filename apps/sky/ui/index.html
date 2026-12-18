@@ -39,7 +39,11 @@
       <!-- One line of fixed height: the most important of a missing permission, an
            interrupted recording, the thermal assistant, the landing point. -->
       <div id="assist" data-kind="empty">
-        <span id="assist-arrow" hidden>▲</span>
+        <!-- Points up at 0°; app.js turns it by the direction relative to the course. -->
+        <span id="assist-arrow" hidden><svg viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="12" y1="22" x2="12" y2="9" />
+          <polygon points="12,2 17.5,11 6.5,11" />
+        </svg></span>
         <span id="assist-text"></span>
         <button id="assist-button" class="zg-btn" type="button" hidden></button>
       </div>

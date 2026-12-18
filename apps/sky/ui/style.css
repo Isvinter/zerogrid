@@ -234,12 +234,28 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* An arrow with a shaft and a narrow head, so that its direction reads clearly when
+   turned (a bare triangle turned by 45° looks like it points elsewhere). */
 #assist-arrow {
   flex: none;
-  width: 24px;
-  text-align: center;
-  font-size: 20px;
-  line-height: 1;
+  width: 28px;
+  height: 28px;
+}
+#assist-arrow svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+#assist-arrow line {
+  stroke: currentColor;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+#assist-arrow polygon {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 #assist-button {
   flex: none;
