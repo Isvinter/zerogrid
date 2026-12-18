@@ -79,7 +79,7 @@ class SearchController(
     private val worker = thread.asCoroutineDispatcher()
 
     /** Counts the searches, so that a slow answer cannot replace a newer one. */
-    private var request = 0
+    @Volatile private var request = 0
     private var typing: Job? = null
     private var released = false
 
@@ -155,7 +155,10 @@ class SearchController(
         val current = anchor ?: Anchor(map.searchCentre, map.searchRadiusM).also { anchor = it }
         scope.launch {
             val answer = try {
-                withContext(worker) { work(current.centre, current.radiusM) }
+                withContext(worker) {
+                    // Queued behind another search and superseded meanwhile: the core is not asked.
+                    if (number != request) null else work(current.centre, current.radiusM)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {

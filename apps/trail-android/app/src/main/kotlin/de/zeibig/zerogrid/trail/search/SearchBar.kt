@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -62,6 +63,7 @@ private val LIST_MAX = 220.dp
  * The search above the map: the field, the quick choices, the list of hits and the card of the
  * chosen one (`SearchBar` on the iPhone). The map stays visible below it.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun SearchBar(search: SearchController, modifier: Modifier = Modifier) {
     // Every state the panel shows is read here, whatever the branches below do: the derived flags of
@@ -94,6 +96,8 @@ fun SearchBar(search: SearchController, modifier: Modifier = Modifier) {
             .padding(8.dp)
             // A chosen hit is shown below the panel, not under it.
             .onGloballyPositioned { search.topInset = (it.positionInRoot().y + it.size.height) / density.toDouble() }
+            // The tags are resource ids for the checks that look at the screen from outside.
+            .semantics { testTagsAsResourceId = true }
             .testTag("search-panel"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

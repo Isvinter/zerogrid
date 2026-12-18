@@ -42,6 +42,7 @@ import de.zeibig.zerogrid.trail.map.MapScreen
 import de.zeibig.zerogrid.trail.map.MapStyle
 import de.zeibig.zerogrid.trail.search.SearchBackend
 import de.zeibig.zerogrid.trail.search.SearchController
+import de.zeibig.zerogrid.trail.search.keepSheetClear
 import de.zeibig.zerogrid.trail.sheet.SheetModel
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
@@ -73,6 +74,7 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
         // A move of the map that is not the search's own ends the area searched; a dot is a hit.
         map.search.onOtherMove = { search.mapMoved() }
         map.onDotTap = search::tappedDot
+        keepSheetClear(search, sheet, viewModelScope)
         // The back gesture asks the search first, then the sheet.
         sheet.beforeBack = search::backGesture
         // What the regions screen installs, deletes or hides reaches the map here.

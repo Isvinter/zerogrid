@@ -1,7 +1,10 @@
 package de.zeibig.zerogrid.trail.search
 
 import de.zeibig.zerogrid.core.LatLon
+import de.zeibig.zerogrid.core.RouteFrom
 import de.zeibig.zerogrid.core.SearchResults
+import de.zeibig.zerogrid.trail.sheet.SheetModel
+import de.zeibig.zerogrid.trail.sheet.SheetStep
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -49,8 +52,10 @@ private class Calls {
     val all = CopyOnWriteArrayList<Pair<String, LatLon>>()
     val radii = CopyOnWriteArrayList<Double>()
     val threads = CopyOnWriteArrayList<Thread>()
+    val from = CopyOnWriteArrayList<RouteFrom?>()
 
-    fun add(text: String, near: LatLon, radius: Double) {
+    fun add(text: String, near: LatLon, radius: Double, start: RouteFrom? = null) {
+        from += start
         all += text to near
         radii += radius
         threads += Thread.currentThread()
@@ -74,12 +79,12 @@ class SearchControllerTest {
         text: (String) -> SearchResults = { answer(listOf(hit("A"), hit("B", lat = -13.52))) },
     ): SearchController {
         val backend = SearchBackend(
-            text = { query, near, radius, _, _ ->
-                calls.add(query, near, radius)
+            text = { query, near, radius, _, from ->
+                calls.add(query, near, radius, from)
                 text(query)
             },
-            category = { key, near, radius, _, _ ->
-                calls.add(key, near, radius)
+            category = { key, near, radius, _, from ->
+                calls.add(key, near, radius, from)
                 answer(listOf(hit("Kategorie")))
             },
         )
@@ -330,5 +335,57 @@ class SearchControllerTest {
         // The late answer must not open its list over the card.
         assertEquals("B", search.selected.value?.name)
         assertFalse(search.showsList)
+    }
+
+    @Test fun routesOffPassesNoRouteStart() = runTest {
+        val calls = Calls()
+        val search = controller(FakeMap(), calls)
+        search.setText("Hostel")
+        settle("text search") { calls.all.size == 1 }
+        search.chooseCategory("lodging")
+        settle("category search") { calls.all.size == 2 }
+        assertEquals(listOf(null, null), calls.from.toList())
+    }
+
+    @Test fun aSearchSupersededBeforeItStartsNeverCallsTheCore() = runTest {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = Calls()
+        val search = controller(FakeMap(), calls) { query ->
+            if (query == "alt") {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            answer(listOf(hit(query)))
+        }
+        search.setText("alt")
+        settle("the first search to block the thread") { entered.count == 0L }
+        // "mitte" queues behind "alt" and is superseded by "neu" before the thread is free.
+        search.setText("mitte")
+        testScheduler.advanceTimeBy(50)
+        runCurrent()
+        search.setText("neu")
+        testScheduler.advanceTimeBy(50)
+        runCurrent()
+        release.countDown()
+        settle("the newest answer") { search.results.value?.hits?.firstOrNull()?.name == "neu" }
+        assertEquals(listOf("alt", "neu"), calls.all.map { it.first })
+    }
+
+    @Test fun openingOrChoosingCollapsesTheSheet() = runTest {
+        val sheet = SheetModel()
+        val map = FakeMap()
+        val search = controller(map)
+        keepSheetClear(search, sheet, backgroundScope)
+        sheet.setStep(SheetStep.HALF)
+        search.setOpen(true)
+        runCurrent()
+        assertEquals(SheetStep.COLLAPSED, sheet.step.value)
+        search.setText("Hostel")
+        settle("hits") { map.dots.size == 2 }
+        sheet.setStep(SheetStep.HALF)
+        search.tappedDot(0)
+        runCurrent()
+        assertEquals("a chosen hit is not left behind a raised sheet", SheetStep.COLLAPSED, sheet.step.value)
     }
 }

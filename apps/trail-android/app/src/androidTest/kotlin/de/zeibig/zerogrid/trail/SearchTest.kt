@@ -6,7 +6,6 @@ import android.view.MotionEvent
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.ViewCompat
 import androidx.test.core.app.ActivityScenario
@@ -72,8 +71,17 @@ class SearchTest {
         }
     }
 
+    /** A real finger on the middle of the node with [tag], where the screen shows it. */
+    private fun tapTag(tag: String) {
+        val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+        tap(bounds.center.x, bounds.center.y)
+    }
+
+    /** The real BACK key; the system routes it to the keyboard first, then to the screen. */
+    private fun pressBack() = TestSupport.instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+
     private fun typeInField(text: String) {
-        compose.onNodeWithTag("search-field").performClick()
+        tapTag("search-field")
         TestSupport.instrumentation.sendStringSync(text)
     }
 
@@ -112,7 +120,7 @@ class SearchTest {
 
             val overview = scenario.camera()
             val hit = scenario.read { it.search.results.value!!.hits[0] }
-            compose.onNodeWithTag("search-hit-0").performClick()
+            tapTag("search-hit-0")
             TestSupport.waitFor("the card", 10) { scenario.read { it.search.selected.value } != null }
             compose.waitForIdle()
             compose.onNodeWithTag("search-card-title").assertExists()
@@ -124,7 +132,7 @@ class SearchTest {
             assertTrue("and inside the width: x=${at.x}", at.x in 0f..width.toFloat())
             assertNotNull("the chosen dot is on the map", scenario.read { it.controller.search.onMap.takeIf { on -> on } })
 
-            compose.onNodeWithTag("search-back").performClick()
+            tapTag("search-back")
             TestSupport.waitFor("the list again", 10) { scenario.read { it.search.selected.value == null && it.search.showsList } }
             scenario.rest()
             val after = scenario.camera()
@@ -138,9 +146,9 @@ class SearchTest {
 
     @Test fun categoryShowsDotsAndADotIsTappable() {
         launch().use { scenario ->
-            compose.onNodeWithTag("search-field").performClick()
+            tapTag("search-field")
             compose.waitForIdle()
-            compose.onNodeWithTag("search-category-lodging").performClick()
+            tapTag("search-category-lodging")
             TestSupport.waitFor("dots", 20) { scenario.read { it.controller.search.dotCount > 0 } }
             scenario.rest()
             // The map really draws them.
@@ -171,11 +179,11 @@ class SearchTest {
         launch().use { scenario ->
             typeInField("Lenggries")
             waitForList(scenario)
-            compose.onNodeWithTag("search-hit-0").performClick()
+            tapTag("search-hit-0")
             TestSupport.waitFor("the card", 10) { scenario.read { it.search.selected.value } != null }
             scenario.read { it.sheet.open(SheetTab.MAPS) }
             TestSupport.waitFor("the sheet up", 10) { scenario.read { it.sheet.step.value } == SheetStep.FULL }
-            fun back() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            fun back() = pressBack()
             back()
             TestSupport.waitFor("back to the list", 5) { scenario.read { it.search.selected.value == null && it.search.showsList } }
             assertEquals(SheetStep.FULL, scenario.read { it.sheet.step.value })
@@ -190,7 +198,7 @@ class SearchTest {
 
     @Test fun tappingTheMapPutsTheKeyboardAway() {
         launch().use { scenario ->
-            compose.onNodeWithTag("search-field").performClick()
+            tapTag("search-field")
             TestSupport.waitFor("the keyboard", 10) {
                 scenario.read { ViewCompat.getRootWindowInsets(it.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true }
             }
@@ -207,7 +215,7 @@ class SearchTest {
         launch().use { scenario ->
             typeInField("Lenggries")
             waitForList(scenario)
-            compose.onNodeWithTag("search-hit-0").performClick()
+            tapTag("search-hit-0")
             TestSupport.waitFor("the card", 10) { scenario.read { it.search.selected.value } != null }
             val chosen = scenario.read { it.search.selected.value!! }
             scenario.rest()
@@ -220,9 +228,27 @@ class SearchTest {
             assertEquals(chosen, scenario.read { it.search.selected.value })
             TestSupport.waitFor("the dots in the new style", 20) { scenario.read { it.controller.search.onMap } }
             compose.onNodeWithTag("search-card-title").assertExists()
-            compose.onNodeWithTag("search-back").performClick()
+            tapTag("search-back")
             TestSupport.waitFor("the list", 10) { scenario.read { it.search.showsList } }
             assertNull(scenario.read { it.search.selected.value })
+        }
+    }
+
+    @Test fun aRaisedSheetGoesDownAndTheChosenHitStaysInTheFreePart() {
+        launch().use { scenario ->
+            scenario.read { it.sheet.setStep(SheetStep.HALF) }
+            typeInField("Lenggries")
+            waitForList(scenario)
+            TestSupport.waitFor("the sheet down for the open search", 10) { scenario.read { it.sheet.step.value } == SheetStep.COLLAPSED }
+            scenario.read { it.sheet.setStep(SheetStep.HALF) }
+            val hit = scenario.read { it.search.results.value!!.hits[0] }
+            tapTag("search-hit-0")
+            TestSupport.waitFor("the card", 10) { scenario.read { it.search.selected.value } != null }
+            TestSupport.waitFor("the sheet down for the chosen hit", 10) { scenario.read { it.sheet.step.value } == SheetStep.COLLAPSED }
+            scenario.rest()
+            val (top, bottom) = freeBand()
+            val at = scenario.screenOf(hit.lat, hit.lon)
+            assertTrue("the hit is in the free part: y=${at.y} in $top..$bottom", at.y in top..bottom)
         }
     }
 }
