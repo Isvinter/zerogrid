@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
-import de.zeibig.zerogrid.trail.TrialRow
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZG
 
@@ -27,7 +26,7 @@ fun mapDataLines(attribution: List<String>): List<String> =
 
 /** "Über ZeroGrid": the version and where the map data come from. */
 @Composable
-fun AboutPage(attribution: List<String>, onTrial: () -> Unit) {
+fun AboutPage(attribution: List<String>) {
     val zg = LocalZG.current
     val context = LocalContext.current
     val version = remember { appVersion(context) }
@@ -37,7 +36,5 @@ fun AboutPage(attribution: List<String>, onTrial: () -> Unit) {
         for (line in mapDataLines(attribution)) {
             Text(line, color = zg.muted, fontSize = 14.sp, modifier = Modifier.padding(bottom = ZG.Space.s2))
         }
-        // Trial page: remove after the trial on the S23
-        TrialRow(onTrial)
     }
 }

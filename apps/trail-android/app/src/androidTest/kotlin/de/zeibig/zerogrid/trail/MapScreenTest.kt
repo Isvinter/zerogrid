@@ -202,7 +202,6 @@ class MapScreenTest {
         launch().use { scenario ->
             scenario.onActivity { it.sheet.openSettings(SettingsPage.ABOUT) }
             compose.onNodeWithText("Kartendaten").assertExists()
-            compose.onNodeWithText("Geräteprüfung").assertExists()
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             TestSupport.waitFor("the overview", 5) { scenario.read { it.sheet.settingsPath.value }.isEmpty() }
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

@@ -2,7 +2,6 @@ package de.zeibig.zerogrid.trail.map
 
 import android.graphics.PointF
 import android.graphics.RectF
-import android.os.SystemClock
 import androidx.compose.ui.graphics.toArgb
 import de.zeibig.zerogrid.trail.core.describe
 import de.zeibig.zerogrid.trail.design.ZG
@@ -76,10 +75,6 @@ class MapController(
     private val _rendered = MutableStateFlow(false)
     val rendered: StateFlow<Boolean> = _rendered.asStateFlow()
 
-    /** Seconds from the first map of this screen until a style was drawn completely. */
-    private val _firstRenderedAfter = MutableStateFlow<Double?>(null)
-    val firstRenderedAfter: StateFlow<Double?> = _firstRenderedAfter.asStateFlow()
-
     /** The user moved the map by hand. */
     var onUserMove: (() -> Unit)? = null
 
@@ -102,7 +97,6 @@ class MapController(
     private var map: MapLibreMap? = null
     private var view: MapView? = null
     private var style: Style? = null
-    private var attachedAt = 0L
     private var loadTicket = 0
     private var ornamentTop = 0
     private var ornamentBottom = 0
@@ -136,7 +130,6 @@ class MapController(
         this.view = view
         style = null
         attributionLeft = null
-        attachedAt = SystemClock.elapsedRealtime()
         map.setMaxZoomPreference(MapCamera.MAX_ZOOM)
         search.attach(map, view)
         map.addOnCameraMoveStartedListener { reason ->
@@ -161,9 +154,6 @@ class MapController(
         view.addOnDidFinishRenderingMapListener { fully ->
             if (fully && style != null && !_rendered.value) {
                 _rendered.value = true
-                if (_firstRenderedAfter.value == null) {
-                    _firstRenderedAfter.value = (SystemClock.elapsedRealtime() - attachedAt) / 1000.0
-                }
             }
         }
         if (logCamera) {

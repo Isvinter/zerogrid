@@ -92,22 +92,6 @@ class RegionsControllerTest {
         assertTrue(rig.forgotten.all { it.id == "mini" } && rig.forgotten.size >= 2)
     }
 
-    @Test fun rescanSeesARegionInstalledBehindTheBack() {
-        val rig = rig()
-        val reloads = mutableListOf<List<Double>?>()
-        scope.launch { rig.controller.reloads.collect { synchronized(reloads) { reloads += it } } }
-        assertTrue(rig.controller.installed.value.isEmpty())
-        val pkg = folder.newFolder("pkg")
-        File("../../../fixtures/regions/mini").copyRecursively(pkg, overwrite = true)
-        rig.host.core.installLocalRegion(pkg.path)
-        assertTrue("the controller does not know yet", rig.controller.installed.value.isEmpty())
-        rig.controller.rescan()
-        until("the region to show") { rig.controller.installed.value.any { it.id == "mini" } && rig.controller.bounds.value != null }
-        assertTrue(rig.controller.attribution.value.isNotEmpty())
-        until("the map to be told") { synchronized(reloads) { reloads.isNotEmpty() } }
-        assertTrue("the engine was told: ${rig.forgotten.map { it.id }}", rig.forgotten.any { it.id == "mini" })
-    }
-
     @Test fun hiddenRegionStaysInstalled() {
         val share = server("mini")
         val rig = rig()

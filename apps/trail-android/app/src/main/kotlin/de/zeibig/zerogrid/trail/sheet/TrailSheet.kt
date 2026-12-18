@@ -70,7 +70,6 @@ fun TrailSheet(
     map: MapController,
     attribution: List<String>,
     regions: RegionsController,
-    onTrial: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val step by sheet.step.collectAsState()
@@ -139,7 +138,7 @@ fun TrailSheet(
                 when (step) {
                     SheetStep.COLLAPSED -> CollapsedButtons(sheet)
                     SheetStep.HALF -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { MapLookControls(map) }
-                    SheetStep.FULL -> Tabs(sheet, map, attribution, regions, onTrial)
+                    SheetStep.FULL -> Tabs(sheet, map, attribution, regions)
                 }
             }
         }
@@ -175,7 +174,7 @@ private fun CollapsedButtons(sheet: SheetModel) {
 }
 
 @Composable
-private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String>, regions: RegionsController, onTrial: () -> Unit) {
+private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String>, regions: RegionsController) {
     val tab by sheet.tab.collectAsState()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ZG.Space.s2)) {
         SegmentedBar(
@@ -186,7 +185,7 @@ private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String
         )
         when (tab) {
             SheetTab.MAPS -> MapsTab(regions, sheet)
-            SheetTab.SETTINGS -> SettingsTab(sheet, map, attribution, regions, onTrial)
+            SheetTab.SETTINGS -> SettingsTab(sheet, map, attribution, regions)
         }
     }
 }

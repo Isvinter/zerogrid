@@ -132,8 +132,6 @@ class MainActivity : ComponentActivity() {
                 DownloadService.start(this@MainActivity)
             }
         }
-        // Trial page: remove after the trial on the S23
-        if (savedInstanceState == null && AppStart.opensTrial(intent)) TrialHook.open.value = true
         val camera = AppStart.camera(this, intent)
         val saved = savedInstanceState?.getBundle(MAP_STATE)
         setContent {
@@ -156,14 +154,10 @@ class MainActivity : ComponentActivity() {
                         savedState = saved,
                         startCamera = { it.startCamera(camera.centre, camera.zoom) },
                         onMapView = { map, view -> this.map = map; mapView = view },
-                        onTrial = { TrialHook.open.value = true },
                     )
                     is StartState.Failed -> StartFailed(state.message)
                     StartState.Starting -> Box(Modifier.fillMaxSize().background(LocalZG.current.ground))
                 }
-                // Trial page: remove after the trial on the S23
-                val ready = start is StartState.Ready
-                TrialOverlay(start, if (ready) model.map.firstRenderedAfter else null)
             }
         }
     }

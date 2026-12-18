@@ -49,10 +49,6 @@ object AppStart {
         )
     }
 
-    // Trial page: remove after the trial on the S23
-    /** `--es trial true` opens the page "Geräteprüfung" at once; honoured in every build, it only opens that page. */
-    fun opensTrial(intent: Intent): Boolean = intent.hasExtra("trial")
-
     /** A failure at the start that the screen tells in German. */
     class StartFailure(message: String) : Exception(message)
 

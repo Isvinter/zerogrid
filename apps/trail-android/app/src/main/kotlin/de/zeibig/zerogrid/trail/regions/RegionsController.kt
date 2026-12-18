@@ -279,17 +279,6 @@ class RegionsController(
         for (id in _downloads.value.keys) cancel(id)
     }
 
-    /**
-     * Reads the installed regions anew, for a region that came in behind this controller's back
-     * (the trial page of the first phone test). The engine lets go of their tiles and the map follows.
-     */
-    fun rescan() {
-        scope.launch(changes) {
-            runCatching { core.overview() }.onSuccess { overview -> overview.regions.forEach { letGo(it.id) } }
-            reload()
-        }
-    }
-
     fun delete(id: String) = change(before = { letGo(id) }, work = { core.deleteRegion(id) }, after = { letGo(id) })
 
     /** A region that is not active stays on the phone, but the map, the elevations and the routing leave it out. */

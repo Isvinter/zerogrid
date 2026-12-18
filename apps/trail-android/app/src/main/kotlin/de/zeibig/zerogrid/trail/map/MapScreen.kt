@@ -82,7 +82,6 @@ fun MapScreen(
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
     onMapView: (MapLibreMap?, MapView?) -> Unit,
-    onTrial: () -> Unit,
 ) {
     val density = LocalDensity.current
     val statusBar = WindowInsets.statusBars.getTop(density)
@@ -230,6 +229,6 @@ fun MapScreen(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = inset),
             )
         }
-        TrailSheet(sheet, map, attribution, regions, onTrial)
+        TrailSheet(sheet, map, attribution, regions)
     }
 }
