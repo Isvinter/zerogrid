@@ -324,18 +324,22 @@ function tilesHiddenByCircle() {
 }
 
 /**
- * For the smoke test: the picture is gone and the three tiles are laid out again. By the
- * computed style, so that it also holds while another page is shown (the flight leaves its
- * thermal while the smoke test looks at the map).
+ * For the smoke test: the picture is gone and the three tiles are back. On the instruments
+ * page by the layout; on another page (the flight leaves its thermal while the smoke test
+ * looks at the map) the page is not laid out, and WebKitGTK then even reports a stale
+ * computed `display: none` for the tiles, so there only the state can tell: no `circling`
+ * class (the one rule that hides them) and no `hidden` tile.
  */
 function tilesBackAfterCircle() {
   const tiles = document.querySelector("#page-instruments .tiles");
-  return (
+  const back = [...tiles.querySelectorAll(".not-circling")];
+  const state =
     $("circle-view").hasAttribute("hidden") &&
     !tiles.classList.contains("circling") &&
     !$("instruments-main").classList.contains("circling") &&
-    [...tiles.querySelectorAll(".not-circling")].every((tile) => getComputedStyle(tile).display !== "none")
-  );
+    back.every((tile) => !tile.hidden);
+  if (!state || activePage !== "instruments") return state;
+  return back.every((tile) => tile.offsetParent !== null);
 }
 
 /** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
