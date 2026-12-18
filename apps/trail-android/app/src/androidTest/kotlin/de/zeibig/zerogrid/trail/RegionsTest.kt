@@ -24,7 +24,7 @@ import org.junit.Test
 
 /**
  * Loading and managing map packages, with real input, against the two `share-serve` that
- * `scripts/test.sh` starts on the PC: the fast one with `mini`, the throttled one with
+ * `scripts/test.sh` starts on the PC: the fast one with `mini`, the throttled one (50 KiB/s) with
  * `mini-contours`. The emulator reaches the PC at 10.0.2.2. Killing the process in the middle
  * of a download cannot be done from inside the process; `scripts/kill-download-check.sh` does it.
  */
@@ -144,6 +144,13 @@ class RegionsTest {
             TestSupport.shell("input keyevent KEYCODE_HOME")
             TestSupport.waitFor("the app to leave the screen", 10) { scenario.state < Lifecycle.State.RESUMED }
             scenario.close()
+            // The brief: still going after 10 s in the background (the slow server needs about 20 s for it).
+            val atHome = regions.downloads.value["mini-contours"]!!.done
+            val end = android.os.SystemClock.elapsedRealtime() + 10_000
+            TestSupport.waitFor("10 seconds in the background", 30) { android.os.SystemClock.elapsedRealtime() >= end }
+            val later = checkNotNull(regions.downloads.value["mini-contours"]) { "the download ended or stopped in the background" }
+            assertTrue("no progress in the background: $atHome -> ${later.done}", later.done > atHome)
+            assertTrue("the notification was gone", notificationShown())
             TestSupport.waitFor("the download to end in the background", 60) { installed("mini-contours") }
         }
         // The service ends with the last download, and its notification with it.

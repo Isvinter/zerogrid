@@ -18,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -85,7 +88,6 @@ class RegionsController(
     private val _attribution = MutableStateFlow<List<String>>(emptyList())
     private val _bounds = MutableStateFlow<List<Double>?>(null)
     private val _list = MutableStateFlow<RegionList?>(null)
-    private val _offered = MutableStateFlow<List<RegionEntry>>(emptyList())
     private val _source = MutableStateFlow(runCatching { core.catalogSource() }.getOrDefault(""))
     private val _serverSource = MutableStateFlow(runCatching { core.serverSource() }.getOrDefault(""))
     private val _sourceError = MutableStateFlow<String?>(null)
@@ -107,7 +109,10 @@ class RegionsController(
     val list: StateFlow<RegionList?> = _list.asStateFlow()
 
     /** The regions of the catalogs that are not on the phone. */
-    val offered: StateFlow<List<RegionEntry>> = _offered.asStateFlow()
+    val offered: StateFlow<List<RegionEntry>> = combine(_installed, _list) { installed, list ->
+        val have = installed.map { it.id }.toSet()
+        list?.regions.orEmpty().filter { it.id !in have }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The running downloads, by region. */
     val downloads: StateFlow<Map<String, Download>> = _downloads.asStateFlow()
@@ -127,6 +132,9 @@ class RegionsController(
 
     /** Deleting, switching and every reading of the installed regions, one after the other. */
     private val changes = io.limitedParallelism(1)
+
+    /** Downloads the user stopped; a stop that the core could not take yet is repeated with the next report. */
+    private val cancelled = mutableSetOf<String>()
 
     /** Counts the readings of the catalogs, so that a slow one cannot replace a newer one. */
     private var reads = 0
@@ -150,12 +158,6 @@ class RegionsController(
         _installed.value = overview.regions
         _attribution.value = overview.attribution
         _bounds.value = overview.bounds
-        offerNew()
-    }
-
-    private fun offerNew() {
-        val have = _installed.value.map { it.id }.toSet()
-        _offered.value = _list.value?.regions.orEmpty().filter { it.id !in have }
     }
 
     // The catalogs
@@ -180,7 +182,6 @@ class RegionsController(
         _serverSource.value = list.serverSource
         _sourceError.value = list.catalogError
         _serverError.value = list.serverError
-        offerNew()
     }
 
     /** Stores the address of Base (the core puts it into shape; blank removes it) and reads the catalogs there. */
@@ -200,7 +201,6 @@ class RegionsController(
         scope.launch(io) {
             runCatching(change).onSuccess {
                 _list.value = null
-                offerNew()
                 refresh()
             }.onFailure { error.value = RegionTexts.error(it) }
         }
@@ -221,18 +221,32 @@ class RegionsController(
         if (!started) return
         error.value = null
         scope.launch(io) {
-            // An update replaces the routing data; the engine must not hold the old file meanwhile.
-            forget(id)
-            val result = runCatching { core.installRegion(id) }
-            // The new data lies where the engine reads. At once, before the catalog is read, which may take long.
-            forget(id)
-            val list = if (result.isSuccess) runCatching { core.regions() }.getOrNull() else null
-            finished(id, result, list)
+            var result = Result.failure<RegionSummary>(IllegalStateException("the install did not run"))
+            var list: RegionList? = null
+            try {
+                // An update replaces the routing data; the engine must not hold the old file meanwhile.
+                letGo(id)
+                result = runCatching { core.installRegion(id) }
+                // The new data lies where the engine reads. At once, before the catalog is read, which may take long.
+                letGo(id)
+                if (result.isSuccess) list = runCatching { core.regions() }.getOrNull()
+            } finally {
+                // Whatever went wrong above, the download must leave the list: the service stops with it.
+                finished(id, result, list)
+            }
         }
     }
 
+    /** The engine lets go of the tiles; a failure of that must not stop what the caller does. */
+    private fun letGo(id: String) {
+        runCatching { forget(id) }.onFailure { android.util.Log.w("RegionsController", "forget failed", it) }
+    }
+
     private suspend fun finished(id: String, result: Result<RegionSummary>, list: RegionList?) {
-        _downloads.update { it - id }
+        synchronized(cancelled) {
+            cancelled.remove(id)
+            _downloads.update { it - id }
+        }
         val failure = result.exceptionOrNull()
         when {
             failure == null -> {
@@ -248,10 +262,16 @@ class RegionsController(
     private fun progress(report: RegionProgress) {
         // A report that arrives after the end of its download belongs to nothing.
         _downloads.update { if (report.region in it) it + (report.region to Download(report.done, report.total)) else it }
+        // The core only knows a download from the moment it started loading; a cancel before that was lost.
+        if (synchronized(cancelled) { report.region in cancelled }) core.cancelRegionDownload(report.region)
     }
 
-    /** Stops a download; what is there stays, and the next one goes on from it. */
+    /** Stops a download; what is there stays, and the next one goes on from it. The bar stays until the core confirms. */
     fun cancel(id: String) {
+        synchronized(cancelled) {
+            if (id !in _downloads.value) return
+            cancelled += id
+        }
         core.cancelRegionDownload(id)
     }
 
@@ -260,7 +280,7 @@ class RegionsController(
         for (id in _downloads.value.keys) cancel(id)
     }
 
-    fun delete(id: String) = change(before = { forget(id) }, work = { core.deleteRegion(id) }, after = { forget(id) })
+    fun delete(id: String) = change(before = { letGo(id) }, work = { core.deleteRegion(id) }, after = { letGo(id) })
 
     /** A region that is not active stays on the phone, but the map, the elevations and the routing leave it out. */
     fun setEnabled(id: String, enabled: Boolean) {

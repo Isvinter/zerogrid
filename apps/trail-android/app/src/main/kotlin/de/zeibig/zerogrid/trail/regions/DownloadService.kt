@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -38,7 +39,18 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val regions = (application as TrailApp).regions()
         // Also for a restart by the system with no intent: a service started as foreground must say so first.
-        startForeground(NOTIFICATION, notification(regions), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        try {
+            startForeground(NOTIFICATION, notification(regions), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            // Not allowed now: the download goes on in the process, only without the service.
+            Log.w("DownloadService", "no foreground service allowed", e)
+            stopSelf()
+            return START_NOT_STICKY
+        } catch (e: SecurityException) {
+            Log.w("DownloadService", "no foreground service permitted", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (regions == null || regions.downloads.value.isEmpty()) {
             // Nothing is loading (the process was restarted, or the download ended meanwhile).
             stop()
@@ -78,6 +90,7 @@ class DownloadService : Service() {
 
     override fun onDestroy() {
         scope.cancel()
+        super.onDestroy()
     }
 
     private fun notify(regions: RegionsController) {

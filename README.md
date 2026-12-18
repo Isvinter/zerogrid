@@ -1936,7 +1936,8 @@ der Karte werden beim Bau aus `styles/` und `assets/map/fonts/` kopiert.
 
 **Testen:** `scripts/test.sh` startet den Emulator `trail` ohne Fenster (läuft schon einer, nimmt
 es den), schiebt das Kartenpaket `data/regions/isarwinkel-achensee` hinzu und führt die
-Gerätetests aus; `./gradlew testDebugUnitTest` testet ohne Gerät. Ein angeschlossenes Handy
+Gerätetests aus; `./gradlew testDebugUnitTest` testet ohne Gerät (dafür vorher `scripts/build-core.sh`, das auch
+`share-serve` baut, oder nur `cargo build -p core-share --bin share-serve`). Ein angeschlossenes Handy
 rühren die Skripte nicht an, denn sie sprechen den Emulator über seine Kennung an.
 
 **Schlüssel:** Das Handy nimmt ein Update nur an, wenn es mit demselben Schlüssel signiert ist wie

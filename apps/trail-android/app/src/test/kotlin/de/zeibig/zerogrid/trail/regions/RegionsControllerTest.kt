@@ -225,4 +225,30 @@ class RegionsControllerTest {
         assertEquals(before, rig.controller.installed.value)
         assertTrue(File(rig.host.regionsDir, "mini").isDirectory)
     }
+
+    @Test fun cancelBeforeTheCoreHasStartedLoadingStillCancels() {
+        // The core registers its cancel flag only after it read the catalogs; a cancel in that window is lost there.
+        val share = server("mini-contours", throttle = 200)
+        val release = CountDownLatch(1)
+        val rig = rig { real ->
+            object : RegionCore by real {
+                override fun installRegion(id: String): de.zeibig.zerogrid.core.RegionSummary {
+                    release.await(30, TimeUnit.SECONDS)
+                    return real.installRegion(id)
+                }
+            }
+        }
+        rig.controller.setSource(share.address)
+        rig.offered("mini-contours")
+        rig.controller.install("mini-contours")
+        rig.controller.cancel("mini-contours")
+        release.countDown()
+        until("the download to end") { rig.controller.downloads.value.isEmpty() }
+        assertNull(rig.controller.error.value)
+        assertTrue("it ran to the end", rig.controller.installed.value.isEmpty())
+        // A later load works and goes on from what is there.
+        rig.controller.install("mini-contours")
+        rig.installed("mini-contours")
+        assertNull(rig.controller.error.value)
+    }
 }

@@ -18,7 +18,7 @@ class ShareServer private constructor(private val process: Process, val port: In
 
     companion object {
         private val root = File("../../..").canonicalFile
-        private val binary = File(root, "target/debug/share-serve")
+        private val binary = File(System.getenv("CARGO_TARGET_DIR") ?: File(root, "target").path, "debug/share-serve")
 
         fun freePort(): Int = ServerSocket(0).use { it.localPort }
 

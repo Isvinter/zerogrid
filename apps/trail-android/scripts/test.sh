@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the device tests on the emulator `trail`. Starts it headless if none runs and stops
 # only one it started itself. It also starts two `share-serve` on this machine (8766 fast with
-# `mini`, 8767 throttled to 200 KiB/s with `mini-contours`; the emulator reaches them at 10.0.2.2)
+# `mini`, 8767 throttled to 50 KiB/s (about 22 s for the package, so that a download is still going after 10 s in the background) with `mini-contours`; the emulator reaches them at 10.0.2.2)
 # and stops those. At the end it runs scripts/process-death-check.sh and scripts/kill-download-check.sh. Every adb call names the emulator by serial, so a phone that is
 # attached is never touched. Extra arguments go to Gradle, e.g.
 #   scripts/test.sh -Pandroid.testInstrumentationRunnerArguments.class=de.zeibig.zerogrid.trail.ValhallaEngineTest
@@ -63,7 +63,7 @@ serve() { # <port> <seed> [extra share-serve arguments...]
   done
 }
 serve 8766 mini
-serve 8767 mini-contours --throttle 200
+serve 8767 mini-contours --throttle 50
 
 adb -s "$serial" wait-for-device
 until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done

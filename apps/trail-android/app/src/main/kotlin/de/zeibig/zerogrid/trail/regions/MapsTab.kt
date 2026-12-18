@@ -135,6 +135,8 @@ fun MapsTab(regions: RegionsController, sheet: SheetModel) {
             SectionTitle("Karte laden")
             if (source.isEmpty() && serverSource.isEmpty()) {
                 NoConnection(sheet)
+            } else if (reading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().testTag("regions-reading"), color = zg.accent, trackColor = zg.line)
             }
             list?.catalogError?.let { Unreachable(it, reading, regions::refresh) { sheet.openSettings(SettingsPage.CONNECTIONS) } }
             list?.serverError?.let { ServerUnreachable(it, reading, regions::refresh) { sheet.openSettings(SettingsPage.CONNECTIONS) } }

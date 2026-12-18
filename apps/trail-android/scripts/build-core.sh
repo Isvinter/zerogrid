@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds the Rust core for Android (jniLibs, arm64-v8a and x86_64), for this
 # machine (app/build/host, for the unit tests) and the Kotlin bindings
-# (app/build/generated/uniffi). `--host-only` skips the Android targets.
+# (app/build/generated/uniffi), and `share-serve`, the server that the unit tests of the
+# region manager start. `--host-only` skips the Android targets.
 # Needs: rustup target add aarch64-linux-android x86_64-linux-android
 set -euo pipefail
 
@@ -53,3 +54,6 @@ cargo run -p core-ffi --features bindgen --bin uniffi-bindgen -- generate \
   --language kotlin --no-format \
   --config crates/core-ffi/uniffi.kotlin.toml \
   --out-dir "$generated"
+
+# The unit tests of the region manager start it (target/debug/share-serve).
+cargo build -p core-share --bin share-serve
