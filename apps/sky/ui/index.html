@@ -25,6 +25,9 @@
 
     <!-- Instruments -->
     <section id="page-instruments" class="page active">
+      <!-- Vario, assist row, circle picture and tiles. While the circle picture is shown
+           this part fills the screen and the rest moves below it (class "circling"). -->
+      <div id="instruments-main">
       <div class="vario">
         <div class="bar"><div id="bar-fill"></div></div>
         <div class="vario-number">
@@ -33,21 +36,28 @@
         </div>
       </div>
 
-      <!-- One line of fixed height: the place of the thermal assistant. Until then the
-           most important of a missing permission, an interrupted recording, the landing
-           point. -->
+      <!-- One line of fixed height: the most important of a missing permission, an
+           interrupted recording, the thermal assistant, the landing point. -->
       <div id="assist" data-kind="empty">
-        <span id="assist-arrow" hidden>▲</span>
+        <!-- Points up at 0°; app.js turns it by the direction relative to the course. -->
+        <span id="assist-arrow" hidden><svg viewBox="0 0 24 24" aria-hidden="true">
+          <line x1="12" y1="22" x2="12" y2="9" />
+          <polygon points="12,2 17.5,11 6.5,11" />
+        </svg></span>
         <span id="assist-text"></span>
         <button id="assist-button" class="zg-btn" type="button" hidden></button>
       </div>
 
+      <!-- The thermal assistant's picture of the last circle, drawn by renderThermal. -->
+      <svg id="circle-view" viewBox="0 0 200 200" hidden></svg>
+
       <div class="tiles">
         <div><b id="altitude">–</b><span>Höhe m</span></div>
-        <div><b id="speed">–</b><span>km/h</span></div>
-        <div><b id="course">–</b><span id="course-label">Kurs</span></div>
-        <div><b id="glide">–</b><span>Gleitzahl</span></div>
+        <div class="not-circling"><b id="speed">–</b><span>km/h</span></div>
+        <div class="not-circling"><b id="course">–</b><span id="course-label">Kurs</span></div>
+        <div class="not-circling"><b id="glide">–</b><span>Gleitzahl</span></div>
         <div><b id="wind">–</b><span id="wind-label">Wind km/h</span></div>
+      </div>
       </div>
 
       <div id="interrupted" hidden>
@@ -221,6 +231,13 @@
           <span class="zg-row-text">
             <span class="zg-row-title">Start und Landung</span>
             <span class="zg-row-value" id="settings-takeoff-value"></span>
+          </span>
+        </button>
+        <button id="settings-assistant" class="zg-row" type="button">
+          <span class="zg-row-icon" data-icon="thermal"></span>
+          <span class="zg-row-text">
+            <span class="zg-row-title">Thermikassistent</span>
+            <span class="zg-row-value" id="settings-assistant-value"></span>
           </span>
         </button>
       </div>
@@ -476,6 +493,36 @@
       <div id="takeoff-message"></div>
       <div class="row" style="margin-top: 14px">
         <button id="reset-takeoff" class="button">Standardwerte</button>
+      </div>
+      </div>
+      <div class="subpage" id="sub-assistant" hidden>
+        <button class="zg-back" type="button">‹ Einstellungen</button>
+        <h2>Thermikassistent</h2>
+      <div class="setting">
+        <button id="set-assistant" class="button">Thermikassistent</button>
+      </div>
+      <div class="setting">
+        <label for="set-circle-hold">Kreisansicht bleibt</label>
+        <select id="set-circle-hold">
+          <option value="10">10 s</option><option value="20">20 s</option>
+          <option value="30">30 s</option><option value="60">60 s</option>
+        </select>
+      </div>
+      <div class="setting">
+        <label for="set-thermal-return">Zurück zum Bart</label>
+        <select id="set-thermal-return">
+          <option value="0">Aus</option><option value="2">2 min</option>
+          <option value="5">5 min</option><option value="10">10 min</option>
+        </select>
+      </div>
+      <small class="hint">
+        Beim Kreisen zeigt Sky den letzten Kreis: große Punkte sind starkes Steigen, der Pfeil
+        zeigt, wohin der Kreis verlagert werden sollte. Nur eine Hilfe neben dem, was du spürst
+        und hörst.
+      </small>
+      <div id="assistant-message"></div>
+      <div class="row" style="margin-top: 14px">
+        <button id="reset-assistant" class="button">Standardwerte</button>
       </div>
       </div>
       <div class="subpage" id="sub-maps" hidden>

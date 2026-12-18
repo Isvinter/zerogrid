@@ -21,6 +21,8 @@ const FlightMap = (() => {
   const AIRSPACE_SOURCE = "airspace";
   const LANDING_SOURCE = "landing";
   const THERMAL_SOURCE = "thermals";
+  // The thermals of the current flight (points with the mean climb), not the kk7 tiles.
+  const FLIGHT_THERMALS = "flight-thermals";
   // How far inside the map edge a landing point must lie to count as visible, in px.
   const EDGE_INSET = 20;
 
@@ -126,6 +128,7 @@ const FlightMap = (() => {
   // Thermal tiles that arrived as images, and those that failed; for the smoke test.
   const thermalTiles = { loaded: 0, failed: 0 };
   let landing = null; // { latitudeDeg, longitudeDeg, distanceM } or null
+  let thermalPoints = []; // [{ latitudeDeg, longitudeDeg, meanClimbMps, ageS }] of this flight
   let formatDistance = (metres) => Math.round(metres) + " m";
 
   /** Map symbols by name, drawn on a canvas; `null` for unknown names. */
@@ -255,6 +258,8 @@ const FlightMap = (() => {
     addAirspaceLayers();
     // Under labels and airspaces, so it needs the airspace layers to exist already.
     addThermalLayer();
+    // The thermals of the flight lie under the track and the landing cross.
+    addFlightThermalLayers();
     addTrackLayers();
     // Above the track; the own position is an HTML marker and stays on top of all.
     addLandingLayer();
@@ -281,7 +286,7 @@ const FlightMap = (() => {
     // itself (airspaces, track, landing), whichever comes first. Then labels, airspaces,
     // track and landing cross stay readable, also in a style without symbol layers.
     const ownIds = [SAVED_SOURCE, TRACK_SOURCE].flatMap((source) => [source + "-casing", source + "-line"]);
-    ownIds.push(LANDING_SOURCE);
+    ownIds.push(LANDING_SOURCE, FLIGHT_THERMALS, FLIGHT_THERMALS + "-label");
     const isOwn = (id) => id.startsWith("airspace-") || ownIds.includes(id);
     const first = map.getStyle().layers.find((layer) => layer.type === "symbol" || isOwn(layer.id));
     const beforeId = first ? first.id : undefined;
@@ -319,6 +324,62 @@ const FlightMap = (() => {
         }]
         : [],
     };
+  }
+
+  // Points fade with their age: full strength when new, down to a quarter after 30 min.
+  const thermalOpacityOf = (ageS) => Math.max(0.25, 1 - ageS / 1800);
+
+  function flightThermalData() {
+    return {
+      type: "FeatureCollection",
+      features: thermalPoints.map((point) => ({
+        type: "Feature",
+        properties: {
+          label: SkyLogic.thermalLabel(point.meanClimbMps),
+          opacity: thermalOpacityOf(point.ageS),
+        },
+        geometry: { type: "Point", coordinates: [point.longitudeDeg, point.latitudeDeg] },
+      })),
+    };
+  }
+
+  function addFlightThermalLayers() {
+    if (map.getSource(FLIGHT_THERMALS)) return;
+    map.addSource(FLIGHT_THERMALS, { type: "geojson", data: flightThermalData() });
+    // Black with a white edge like the landing cross, so it reads on the light and the dark map.
+    map.addLayer({
+      id: FLIGHT_THERMALS,
+      type: "circle",
+      source: FLIGHT_THERMALS,
+      paint: {
+        "circle-radius": 9,
+        "circle-color": "#000",
+        "circle-stroke-color": "#fff",
+        "circle-stroke-width": 2,
+        "circle-opacity": ["get", "opacity"],
+        "circle-stroke-opacity": ["get", "opacity"],
+      },
+    });
+    // The number needs glyphs, which the fallback style does not have.
+    if (!map.getStyle().glyphs) return;
+    map.addLayer({
+      id: FLIGHT_THERMALS + "-label",
+      type: "symbol",
+      source: FLIGHT_THERMALS,
+      layout: {
+        "text-field": ["get", "label"],
+        "text-font": ["Noto Sans Regular"],
+        "text-size": 11,
+        "text-allow-overlap": true,
+        "text-ignore-placement": true,
+      },
+      paint: {
+        "text-color": "#fff",
+        "text-halo-color": "#000",
+        "text-halo-width": 1,
+        "text-opacity": ["get", "opacity"],
+      },
+    });
   }
 
   function addLandingLayer() {
@@ -784,6 +845,15 @@ const FlightMap = (() => {
       if (source) source.setData(landingData());
       updateLandingHint();
     },
+
+    /** The thermals of the flight ([{ latitudeDeg, longitudeDeg, meanClimbMps, ageS }]); an empty list or null clears. */
+    setThermals(points) {
+      thermalPoints = points ? points.map((point) => ({ ...point })) : [];
+      const source = map && map.getSource(FLIGHT_THERMALS);
+      if (source) source.setData(flightThermalData());
+    },
+
+    thermalPointCount: () => thermalPoints.length,
 
     /** Shows the thermal layer for this tile URL template; null removes layer and source. */
     setThermal(url) {

@@ -21,6 +21,8 @@ pub mod sensor;
 pub mod settings;
 pub mod sun;
 pub mod terrain;
+pub mod thermal;
+pub mod thermal_memory;
 pub mod time;
 pub mod track;
 pub mod vario;

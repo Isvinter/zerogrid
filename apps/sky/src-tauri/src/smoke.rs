@@ -94,6 +94,7 @@ pub fn maybe_run(app: &AppHandle) {
         }
         std::thread::sleep(run_time() / 2);
         check_instruments(&window);
+        check_banner_with_circle(&window);
         // Visit the map so that errors in creating it are caught as well.
         let _ = window.eval("document.querySelector('[data-page=map]').click()");
         std::thread::sleep(run_time() / 2);
@@ -205,6 +206,7 @@ pub fn maybe_run(app: &AppHandle) {
             "\nmarker: " + flight.marker +
             "\nassist: " + flight.assist +
             "\nflight phase: " + flight.phase +
+            "\nthermal: " + flight.thermal +
             "\ntakeoff detected: " + (document.querySelectorAll("#flights .flight").length === 0 ? "no flight" :
               [...document.querySelectorAll("#flights .flight-facts")].map((facts) =>
                 facts.innerText.includes("ohne erkannten Start") ? "no" : "yes").join(",")) +
@@ -221,7 +223,7 @@ pub fn maybe_run(app: &AppHandle) {
 
 /// Defines `flightLines()`: the values of the report lines that describe the flight
 /// (`airspace warning`, `warned on map`, `glide/wind/landing`, `marker`, `assist`,
-/// `flight phase`) and the text of the instruments page, as they are now. Stopping
+/// `flight phase`, `thermal`) and the text of the instruments page, as they are now. Stopping
 /// clears them, so they are taken by `keep_flight` while the flight runs.
 const FLIGHT_LINES_JS: &str = r##"
           const flightLines = () => ({
@@ -239,6 +241,12 @@ const FLIGHT_LINES_JS: &str = r##"
               ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform),
             phase: lastFlight ? lastFlight.phase + " · " +
               (lastFlight.flightS == null ? "–" : Math.round(lastFlight.flightS) + " s") : "none",
+            thermal: ["view", "shift", "hold", "back"]
+              .map((key) => key + " " + (thermalSeen[key] ? "ja" : "nein"))
+              .concat("tiles hidden " + (thermalSeen.tilesHidden ? "ja" : "nein"),
+                      "tiles back " + (thermalSeen.tilesBack ? "ja" : "nein"),
+                      "map points " + thermalSeen.mapPoints,
+                      "circle svg dots " + thermalSeen.dots).join(" | "),
           });"##;
 
 /// What `keep_flight` took from the page while the flight ran, as a JSON object.
@@ -472,6 +480,9 @@ static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
+        if let Some(clear) = banner_clear(&text) {
+            BANNER_CLEAR.store(clear, Ordering::Relaxed);
+        }
     }
 }
 
@@ -692,6 +703,10 @@ fn check_instruments(window: &tauri::WebviewWindow) {
           lastPermissions = null;
           const landing = lastLanding;
           const fix = lastCourseFix;
+          // While circling the thermal assistant outranks the landing point: leave it out
+          // here, it is checked on its own below.
+          const thermal = lastThermal;
+          lastThermal = null;
           lastLanding = null;
           showAssist();
           const empty = height();
@@ -703,6 +718,24 @@ fn check_instruments(window: &tauri::WebviewWindow) {
           const toLanding = line() + " | arrow " +
             ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform) +
             " | button " + !$("assist-button").hidden;
+          // The thermal assistant's lines, with a made-up status: circling with a shift,
+          // circling centred, and the way back to the thermal (240 m north while flying
+          // east). The next status sets `lastThermal` again.
+          const circling = (advice) => ({ view: { circling: true, headingDeg: 90, radiusM: 25,
+            dots: [], ownEastM: 0, ownNorthM: 25, advice, shiftEastM: advice === "shift" ? 10 : null,
+            shiftNorthM: advice === "shift" ? 5 : null, meanClimbMps: 1.4 }, back: null, thermals: [] });
+          const thermalLines = [];
+          const thermalTexts = [];
+          for (const made of [circling("shift"), circling("centred"),
+              { view: null, back: { latitudeDeg: 47.00216, longitudeDeg: 11, distanceM: 240, meanClimbMps: 1.8 },
+                thermals: [] }]) {
+            lastThermal = made;
+            showAssist();
+            thermalTexts.push($("assist-text").textContent + " " + height());
+            thermalLines.push(line() + " | arrow " +
+              ($("assist-arrow").hidden ? "none" : $("assist-arrow").style.transform));
+          }
+          lastThermal = thermal;
           lastCourseFix = fix;
           lastPermissions = real;
           lastLanding = landing;
@@ -713,6 +746,9 @@ fn check_instruments(window: &tauri::WebviewWindow) {
             "\nassist: " + denied +
             "\nassist height while empty: " + empty +
             "\nassist with a landing point: " + toLanding +
+            "\nassist thermal: " + thermalLines.join(" || ") +
+            "\nassist thermal as expected: " + (JSON.stringify(thermalTexts) ===
+              JSON.stringify(["Verlagern 56", "Zentriert · Ø +1,4 56", "Bart +1,8 · 240 m 56"]) ? "ja" : "nein") +
             "\norder: " + order +
             "\ntile labels: " + labels +
             "\nboxes hidden while running: " + boxes +
@@ -721,6 +757,89 @@ fn check_instruments(window: &tauri::WebviewWindow) {
           { text: "instruments check failed: " + error }));"##,
     );
     wait_for_note(Duration::from_secs(10), "instruments report");
+}
+
+/// The airspace warning over the circle picture: with a made-up circling status and a
+/// made-up warning shown (a title, a detail line, "+1 weitere" and the button, as a real
+/// warning has them), the banner must cover none of the circle picture, the altitude and
+/// wind tiles and the vario number. Reports `banner with circle: clear ja|nein`; `nein`
+/// fails the run (see `smoke_report`). Everything it changed is put back at once, and the
+/// next status sets the real state again.
+fn check_banner_with_circle(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(() => {
+          const banner = $("warning");
+          const texts = ["warning-title", "warning-detail", "warning-more"];
+          const saved = {
+            hidden: banner.hidden,
+            className: banner.className,
+            warning: document.body.classList.contains("warning"),
+            texts: texts.map((id) => $(id).textContent),
+            button: $("warning-acknowledge").hidden,
+            thermal: lastThermal,
+            radius: shownRadius,
+            seen: { ...thermalSeen },
+          };
+          // 20 dots on a circle of 25 m, the lift strongest to the east.
+          const dots = Array.from({ length: 20 }, (_, i) => {
+            const angle = (i * 18 * Math.PI) / 180;
+            return { eastM: 25 * Math.sin(angle), northM: 25 * Math.cos(angle),
+              climbRateMps: 1 + Math.sin(angle) };
+          });
+          renderThermal({ view: { circling: true, headingDeg: 0, radiusM: 25, dots, ownEastM: 0,
+            ownNorthM: -25, advice: "shift", shiftEastM: 8, shiftNorthM: 0, meanClimbMps: 1 },
+            back: null, thermals: [] });
+          // As `renderWarnings` shows a warning, with the room to scroll it needs.
+          banner.hidden = false;
+          banner.className = "";
+          document.body.classList.add("warning");
+          $("warning-title").textContent = "CTR München";
+          $("warning-detail").textContent = "in 1,2 km · 300 m darunter";
+          $("warning-more").textContent = "+1 weitere";
+          $("warning-acknowledge").hidden = false;
+          const rect = (element) => element.getBoundingClientRect();
+          const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+          const bannerRect = rect(banner);
+          const parts = { circle: $("circle-view"), altitude: $("altitude").parentElement,
+            wind: $("wind").parentElement, vario: $("climb") };
+          const shown = tilesHiddenByCircle();
+          const hit = Object.entries(parts)
+            .filter(([, element]) => meets(bannerRect, rect(element)))
+            .map(([name]) => name);
+          const sizes = Object.entries(parts)
+            .map(([name, element]) => name + " " + Math.round(rect(element).top) + "-" +
+              Math.round(rect(element).bottom)).join(", ");
+          // Put everything back.
+          banner.hidden = saved.hidden;
+          banner.className = saved.className;
+          document.body.classList.toggle("warning", saved.warning);
+          texts.forEach((id, i) => { $(id).textContent = saved.texts[i]; });
+          $("warning-acknowledge").hidden = saved.button;
+          renderThermal(saved.thermal);
+          shownRadius = saved.radius;
+          Object.assign(thermalSeen, saved.seen);
+          window.__TAURI__.core.invoke("smoke_note", { text:
+            "banner with circle: clear " + (shown && hit.length === 0 ? "ja" : "nein") +
+            " | picture shown " + shown + " | covers " + (hit.join(", ") || "nothing") +
+            " | banner " + Math.round(bannerRect.top) + "-" + Math.round(bannerRect.bottom) +
+            " | " + sizes + " | window " + innerWidth + "×" + innerHeight +
+            "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+        })();"##,
+    );
+    wait_for_note(Duration::from_secs(10), "banner report");
+}
+
+/// Set by `smoke_note` from the line `banner with circle: clear ja|nein`; the final
+/// report fails unless it said `ja`.
+static BANNER_CLEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `Some(true)` for `banner with circle: clear ja`, `Some(false)` for `… nein`, `None`
+/// if the text has no such line.
+fn banner_clear(text: &str) -> Option<bool> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("banner with circle: clear "))
+        .map(|rest| rest.starts_with("ja"))
 }
 
 /// Goes through "Einstellungen → Konto / Verbindungen" while the flight runs: the two
@@ -756,6 +875,8 @@ fn check_settings(window: &tauri::WebviewWindow) {
                       "alert-alarm", "reset-warning"],
             takeoff: ["set-tone-after-takeoff", "set-takeoff-speed", "set-glide-window",
                       "takeoff-message", "reset-takeoff"],
+            assistant: ["set-assistant", "set-circle-hold", "set-thermal-return",
+                        "assistant-message", "reset-assistant"],
             maps: ["offline-style", "map-look", "map-relief", "regions", "regions-none",
                    "regions-message", "set-map-style", "save-map-style", "maps-message"],
             thermal: ["set-thermal-season", "set-thermal-daytime", "set-thermal-opacity",
@@ -792,7 +913,29 @@ fn check_settings(window: &tauri::WebviewWindow) {
           $("reset-takeoff").click();
           await wait(500);
           const afterTakeoff = await invoke("get_settings");
-          const resets = "reset vario: climb " + afterVario.climbThresholdMps +
+          // "Thermikassistent": off and on again with its button, then a changed value and
+          // "Standardwerte" there.
+          press("#settings-assistant");
+          await wait(150);
+          press("#set-assistant");
+          await wait(500);
+          const assistantOff = (await invoke("get_settings")).assistantEnabled + " (" + $("set-assistant").textContent + ")";
+          press("#set-assistant");
+          await wait(500);
+          const assistantOn = (await invoke("get_settings")).assistantEnabled + " (" + $("set-assistant").textContent + ")";
+          await change("set-circle-hold", "60");
+          await change("set-thermal-return", "10");
+          const assistantChanged = await invoke("get_settings");
+          press("#reset-assistant");
+          await wait(500);
+          const afterAssistant = await invoke("get_settings");
+          press("#sub-assistant .zg-back");
+          await wait(100);
+          const resets = "assistant: off " + assistantOff + " -> on " + assistantOn +
+            " | changed hold " + assistantChanged.circleViewHoldS + " s back " + assistantChanged.thermalReturnMin + " min" +
+            " -> reset hold " + afterAssistant.circleViewHoldS + " s back " + afterAssistant.thermalReturnMin + " min" +
+            " enabled " + afterAssistant.assistantEnabled + " shown " + $("set-circle-hold").value + "/" + $("set-thermal-return").value +
+            "\nreset vario: climb " + afterVario.climbThresholdMps +
             " takeoff speed " + afterVario.takeoffSpeedKmh +
             "\nreset takeoff: takeoff speed " + afterTakeoff.takeoffSpeedKmh +
             " shown " + $("out-takeoff-speed").textContent;
@@ -1565,6 +1708,113 @@ pub fn smoke_report(app: AppHandle, text: String) {
             crate::maps::TILES_SERVED.load(std::sync::atomic::Ordering::Relaxed)
         );
         println!("--- end ---");
-        finish(&app, 0);
+        let missing = thermal_missing(&text, run_time().as_secs());
+        let banner_clear = BANNER_CLEAR.load(Ordering::Relaxed);
+        if !missing.is_empty() {
+            eprintln!(
+                "smoke test: the thermal assistant did not show: {}",
+                missing.join(", ")
+            );
+        }
+        if !banner_clear {
+            eprintln!(
+                "smoke test: the warning banner and the circle picture overlap (or were not checked)"
+            );
+        }
+        finish(
+            &app,
+            if missing.is_empty() && banner_clear {
+                0
+            } else {
+                1
+            },
+        );
+    }
+}
+
+/// From this many seconds of simulated flight on, the first thermal of the desktop flight
+/// (`sim::long_flight`, circling from 50 s on) must have shown the circle picture, a shift
+/// and the hidden tiles.
+const THERMAL_SHOWN_FROM_S: u64 = 150;
+/// From this many seconds on, the picture must also have been held after the circling
+/// (which ends at 250 s), the tiles must have come back after the hold, the way back to
+/// the thermal shown and the thermal put on the map.
+const THERMAL_LEFT_FROM_S: u64 = 300;
+
+/// What the `thermal:` line of the final report lacks for a run of `run_s` seconds; empty
+/// if nothing is missing. The line reads `thermal: view ja | shift nein | … | map points 1`.
+fn thermal_missing(report: &str, run_s: u64) -> Vec<String> {
+    if run_s < THERMAL_SHOWN_FROM_S {
+        return Vec::new();
+    }
+    let Some(line) = report
+        .lines()
+        .find_map(|line| line.strip_prefix("thermal: "))
+    else {
+        return vec!["the thermal line".to_owned()];
+    };
+    // Each part is a name and a value after its last space, e.g. "tiles hidden ja".
+    let value = |name: &str| {
+        line.split(" | ")
+            .filter_map(|part| part.rsplit_once(' '))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+    };
+    let mut wanted = vec!["view", "shift", "tiles hidden"];
+    if run_s >= THERMAL_LEFT_FROM_S {
+        wanted.extend(["hold", "tiles back", "back"]);
+    }
+    let mut missing: Vec<String> = wanted
+        .into_iter()
+        .filter(|name| value(name) != Some("ja"))
+        .map(str::to_owned)
+        .collect();
+    let points = value("map points").and_then(|count| count.parse::<u32>().ok());
+    if run_s >= THERMAL_LEFT_FROM_S && points.unwrap_or(0) < 1 {
+        missing.push("map points".to_owned());
+    }
+    missing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SEEN_ALL: &str = "flight phase: airborne\nthermal: view ja | shift ja | hold ja | back ja | \
+                            tiles hidden ja | tiles back ja | map points 1 | circle svg dots 20\n";
+
+    #[test]
+    fn a_short_run_needs_no_thermal() {
+        assert!(thermal_missing("no such line", 14).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_saw_everything_passes() {
+        assert!(thermal_missing(SEEN_ALL, 150).is_empty());
+        assert!(thermal_missing(SEEN_ALL, 450).is_empty());
+    }
+
+    #[test]
+    fn what_was_not_seen_is_named() {
+        let report = "thermal: view ja | shift nein | hold nein | back ja | tiles hidden nein | \
+                      tiles back nein | map points 0 | circle svg dots 0";
+        assert_eq!(thermal_missing(report, 150), ["shift", "tiles hidden"]);
+        assert_eq!(
+            thermal_missing(report, 300),
+            ["shift", "tiles hidden", "hold", "tiles back", "map points"]
+        );
+        assert_eq!(thermal_missing("", 150), ["the thermal line"]);
+    }
+
+    #[test]
+    fn the_banner_line_is_read() {
+        let note =
+            "banner with circle: clear ja | picture shown true | covers nothing\nscript errors: []";
+        assert_eq!(banner_clear(note), Some(true));
+        assert_eq!(
+            banner_clear("banner with circle: clear nein | covers wind"),
+            Some(false)
+        );
+        assert_eq!(banner_clear("assist now: empty"), None);
     }
 }

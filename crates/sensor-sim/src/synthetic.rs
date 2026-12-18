@@ -2,7 +2,9 @@
 //!
 //! Everything is computed with closed formulas, so the true altitude, climb rate and
 //! vertical acceleration are known exactly at every instant. That makes these flights the
-//! reference for testing the vario filter.
+//! reference for testing the vario filter. (Closed formulas hold for flights without a
+//! [`Thermal`]; a thermal's lift depends on where the glider is, so its altitude gain is
+//! summed up in a table when the flight is built.)
 
 use std::f64::consts::TAU;
 
@@ -64,6 +66,31 @@ impl Segment {
     }
 }
 
+/// A thermal as a field of lift in the air mass (it drifts with the wind).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Thermal {
+    /// Core position relative to the start of the flight, in the air-mass frame, metres.
+    pub north_m: f64,
+    pub east_m: f64,
+    /// Lift in the core in m/s, added to the segment's climb rate.
+    pub peak_mps: f64,
+    /// Distance from the core at which the lift has dropped to exp(-1/2) of the peak.
+    pub radius_m: f64,
+}
+
+impl Thermal {
+    /// Lift in m/s at a position given in the air-mass frame: a Gaussian bell around
+    /// the core, `peak * exp(-d^2 / (2 * radius^2))`.
+    fn lift_mps(&self, north_m: f64, east_m: f64) -> f64 {
+        let d_squared = (north_m - self.north_m).powi(2) + (east_m - self.east_m).powi(2);
+        self.peak_mps * (-d_squared / (2.0 * self.radius_m * self.radius_m)).exp()
+    }
+}
+
+/// Step in seconds of the table that sums up the altitude a thermal adds. 0.05 s keeps
+/// the trapezoid rule's error far below a centimetre for lift that changes over seconds.
+const LIFT_TABLE_STEP_S: f64 = 0.05;
+
 /// Builds a [`SyntheticFlight`] segment by segment.
 #[derive(Debug, Clone)]
 pub struct SyntheticFlightBuilder {
@@ -75,6 +102,7 @@ pub struct SyntheticFlightBuilder {
     wind_speed_mps: f64,
     transition_s: f64,
     segments: Vec<Segment>,
+    thermal: Option<Thermal>,
 }
 
 impl SyntheticFlightBuilder {
@@ -111,6 +139,13 @@ impl SyntheticFlightBuilder {
 
     pub fn segment(mut self, segment: Segment) -> Self {
         self.segments.push(segment);
+        self
+    }
+
+    /// Adds a thermal (at most one per flight; a second call replaces the first). It
+    /// lifts the glider only in the air, never in an `on_ground` segment.
+    pub fn thermal(mut self, thermal: Thermal) -> Self {
+        self.thermal = Some(thermal);
         self
     }
 
@@ -151,7 +186,7 @@ impl SyntheticFlightBuilder {
             legs.push(leg);
         }
 
-        SyntheticFlight {
+        let mut flight = SyntheticFlight {
             latitude_deg: self.latitude_deg,
             longitude_deg: self.longitude_deg,
             // Wind vector pointing where the air moves to, as (north, east) in m/s.
@@ -159,7 +194,11 @@ impl SyntheticFlightBuilder {
             wind_east_mps: -self.wind_from_deg.to_radians().sin() * self.wind_speed_mps,
             duration_s: state.time_s,
             legs,
-        }
+            thermal: self.thermal,
+            lift_gain_m: Vec::new(),
+        };
+        flight.sum_up_lift_gain();
+        flight
     }
 }
 
@@ -173,6 +212,10 @@ pub struct SyntheticFlight {
     wind_east_mps: f64,
     duration_s: f64,
     legs: Vec<Leg>,
+    thermal: Option<Thermal>,
+    /// Altitude in metres the thermal has added since the start, at every
+    /// `LIFT_TABLE_STEP_S`. Empty without a thermal.
+    lift_gain_m: Vec<f64>,
 }
 
 impl SyntheticFlight {
@@ -186,7 +229,67 @@ impl SyntheticFlight {
             wind_speed_mps: 0.0,
             transition_s: 2.0,
             segments: Vec::new(),
+            thermal: None,
         }
+    }
+
+    /// The leg that is flown at `t` and the leg's state there (`t` is clamped to the
+    /// flight).
+    fn leg_state_at(&self, t: f64) -> (&Leg, LegState) {
+        let t = t.clamp(0.0, self.duration_s);
+        // Index of the last leg that starts at or before `t`.
+        let index = self
+            .legs
+            .partition_point(|leg| leg.start.time_s <= t)
+            .saturating_sub(1);
+        let leg = &self.legs[index];
+        (leg, leg.at(t - leg.start.time_s))
+    }
+
+    /// Lift of the thermal in m/s at time `t`: zero without a thermal and on the ground.
+    fn lift_at(&self, t: f64) -> f64 {
+        match self.thermal {
+            Some(thermal) => {
+                let (leg, local) = self.leg_state_at(t);
+                if leg.segment.on_ground {
+                    0.0
+                } else {
+                    thermal.lift_mps(local.north_m, local.east_m)
+                }
+            }
+            None => 0.0,
+        }
+    }
+
+    /// Fills `lift_gain_m` with the trapezoid rule: the altitude a thermal adds depends
+    /// on the path through its field, so it has no closed formula.
+    fn sum_up_lift_gain(&mut self) {
+        if self.thermal.is_none() {
+            return;
+        }
+        let steps = (self.duration_s / LIFT_TABLE_STEP_S).ceil() as usize + 1;
+        let mut table = Vec::with_capacity(steps + 1);
+        let mut gain = 0.0;
+        let mut previous = self.lift_at(0.0);
+        table.push(gain);
+        for step in 1..=steps {
+            let lift = self.lift_at(step as f64 * LIFT_TABLE_STEP_S);
+            gain += 0.5 * (previous + lift) * LIFT_TABLE_STEP_S;
+            table.push(gain);
+            previous = lift;
+        }
+        self.lift_gain_m = table;
+    }
+
+    /// Altitude the thermal has added at `t`, read linearly between table entries.
+    fn lift_gain_at(&self, t: f64) -> f64 {
+        if self.lift_gain_m.is_empty() {
+            return 0.0;
+        }
+        let position = t / LIFT_TABLE_STEP_S;
+        let index = (position.floor() as usize).min(self.lift_gain_m.len() - 2);
+        let fraction = position - index as f64;
+        self.lift_gain_m[index] * (1.0 - fraction) + self.lift_gain_m[index + 1] * fraction
     }
 
     /// Straight flight with a constant climb (or sink) rate.
@@ -232,13 +335,7 @@ impl Trajectory for SyntheticFlight {
 
     fn state_at(&self, t: f64) -> TruthState {
         let t = t.clamp(0.0, self.duration_s);
-        // Index of the last leg that starts at or before `t`.
-        let index = self
-            .legs
-            .partition_point(|leg| leg.start.time_s <= t)
-            .saturating_sub(1);
-        let leg = &self.legs[index];
-        let local = leg.at(t - leg.start.time_s);
+        let (leg, local) = self.leg_state_at(t);
 
         // The legs describe the path through the air; the wind carries the whole air
         // mass along, so its drift grows with the time spent in the air so far. On the
@@ -265,12 +362,27 @@ impl Trajectory for SyntheticFlight {
         let air_east = leg.segment.airspeed_mps * local.heading_rad.sin();
         let ground_north = air_north + wind_north;
         let ground_east = air_east + wind_east;
+        // Without a thermal the values stay exactly the closed formulas.
+        let (altitude_m, vertical_speed_mps, vertical_accel_mps2) = if self.thermal.is_some() {
+            let h = LIFT_TABLE_STEP_S;
+            (
+                local.altitude_m + self.lift_gain_at(t),
+                local.climb_rate_mps + self.lift_at(t),
+                local.vertical_accel_mps2 + (self.lift_at(t + h) - self.lift_at(t - h)) / (2.0 * h),
+            )
+        } else {
+            (
+                local.altitude_m,
+                local.climb_rate_mps,
+                local.vertical_accel_mps2,
+            )
+        };
         TruthState {
             latitude_deg,
             longitude_deg,
-            altitude_m: local.altitude_m,
-            vertical_speed_mps: local.climb_rate_mps,
-            vertical_accel_mps2: local.vertical_accel_mps2,
+            altitude_m,
+            vertical_speed_mps,
+            vertical_accel_mps2,
             ground_speed_mps: ground_north.hypot(ground_east),
             course_deg: ground_east
                 .atan2(ground_north)
@@ -380,6 +492,73 @@ impl Leg {
 mod tests {
     use super::*;
     use flight_core::geo::distance_m;
+
+    const R: f64 = 8.0 * 20.0 / std::f64::consts::TAU; // circle radius
+
+    fn offset_thermal_flight(wind: f64) -> SyntheticFlight {
+        // The core lies 20 m east of the circle's centre.
+        SyntheticFlight::builder()
+            .wind(270.0, wind)
+            .segment(Segment::circling(120.0, -1.0, 20.0))
+            .thermal(Thermal {
+                north_m: 0.0,
+                east_m: R + 20.0,
+                peak_mps: 3.0,
+                radius_m: 50.0,
+            })
+            .build()
+    }
+
+    #[test]
+    fn a_thermal_lifts_most_on_the_side_of_its_core() {
+        let flight = offset_thermal_flight(0.0);
+        // Half a circle after each start (10 s into every 20 s) the glider is at the east
+        // side, a whole circle after it at the west side.
+        let east = flight.state_at(50.0).vertical_speed_mps;
+        let west = flight.state_at(60.0).vertical_speed_mps;
+        assert!(east > west + 0.5, "{east} {west}");
+        assert!(
+            (east - (-1.0 + 3.0 * (-(5.46f64 * 5.46) / 5000.0).exp())).abs() < 0.01,
+            "{east}"
+        );
+    }
+
+    #[test]
+    fn altitude_is_the_integral_of_the_climb_rate_in_a_thermal() {
+        let flight = offset_thermal_flight(4.0);
+        let mut altitude = flight.state_at(0.0).altitude_m;
+        let dt = 0.01;
+        for step in 0..12_000 {
+            altitude += flight.state_at((step as f64 + 0.5) * dt).vertical_speed_mps * dt;
+        }
+        assert!((altitude - flight.state_at(120.0).altitude_m).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_thermal_drifts_with_the_wind() {
+        // Same lift with and without wind: the field moves along with the glider.
+        let calm = offset_thermal_flight(0.0).state_at(50.0).vertical_speed_mps;
+        let windy = offset_thermal_flight(4.0).state_at(50.0).vertical_speed_mps;
+        assert!((calm - windy).abs() < 1e-9);
+    }
+
+    #[test]
+    fn no_lift_on_the_ground() {
+        let flight = SyntheticFlight::builder()
+            .segment(Segment::on_ground(30.0, 0.0))
+            .thermal(Thermal {
+                north_m: 0.0,
+                east_m: 0.0,
+                peak_mps: 3.0,
+                radius_m: 50.0,
+            })
+            .build();
+        assert_eq!(flight.state_at(20.0).vertical_speed_mps, 0.0);
+        assert_eq!(
+            flight.state_at(30.0).altitude_m,
+            flight.state_at(0.0).altitude_m
+        );
+    }
 
     #[test]
     fn standing_on_the_ground_does_not_drift_with_the_wind() {

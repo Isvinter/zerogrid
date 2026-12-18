@@ -11,12 +11,15 @@ use flight_core::airspace::Airspace;
 use flight_core::airspace_warning::{Altitudes, Fix, Level, Warner, Warning, WarningSettings};
 use flight_core::flight_phase::{FlightPhaseDetector, HISTORY_S, Phase, PhaseEvent, PhaseSample};
 use flight_core::flightlog;
+use flight_core::geo;
 use flight_core::glide::{self, Glide, GlideEstimator, GlideSample};
 use flight_core::igc::FlightMeta;
 use flight_core::landing::{LandingPoint, LandingQuery};
 use flight_core::sensor::{GpsFix, SensorEvent};
 use flight_core::settings::VarioSettings;
 use flight_core::terrain::{NoTerrain, Terrain};
+use flight_core::thermal::{Advice, CircleView, Drift, ThermalAssistant, ThermalSample};
+use flight_core::thermal_memory::{RememberedThermal, ThermalMemory};
 use flight_core::time::Timestamp;
 use flight_core::track::TrackRecorder;
 use flight_core::vario::VarioFilter;
@@ -39,6 +42,9 @@ const TRACK_INTERVAL_S: f64 = 0.9;
 /// later than it happened: the takeoff is dated back at most [`HISTORY_S`], the landing
 /// at most a minute.
 const BUFFER_S: f64 = HISTORY_S + 30.0;
+/// Distance (metres) to the last thermal from which "back to the thermal" shows. Closer,
+/// the glider is still at the thermal, and the direction would only jump around.
+const MIN_BACK_DISTANCE_M: f64 = 50.0;
 
 /// State of the flight recording.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -91,6 +97,111 @@ impl From<LandingPoint> for LandingInfo {
     }
 }
 
+/// One dot of the circle picture: where a climb rate was measured, in metres from the
+/// circle's centre.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DotInfo {
+    pub east_m: f64,
+    pub north_m: f64,
+    pub climb_rate_mps: f64,
+}
+
+/// The picture of the last circle, for the user interface. Metres are relative to the
+/// circle's centre, in the frame of the air (see [`flight_core::thermal`]).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircleViewInfo {
+    /// `false` while the picture is held after circling ended.
+    pub circling: bool,
+    /// Direction of flight through the air, degrees: "up" in the picture.
+    pub heading_deg: f64,
+    pub radius_m: f64,
+    pub dots: Vec<DotInfo>,
+    pub own_east_m: f64,
+    pub own_north_m: f64,
+    /// "none", "centred" or "shift".
+    pub advice: &'static str,
+    /// The shift, for "shift" only.
+    pub shift_east_m: Option<f64>,
+    pub shift_north_m: Option<f64>,
+    pub mean_climb_mps: Option<f64>,
+}
+
+impl From<CircleView> for CircleViewInfo {
+    fn from(view: CircleView) -> Self {
+        let (advice, shift) = match view.advice {
+            Advice::None => ("none", None),
+            Advice::Centred => ("centred", None),
+            Advice::Shift { east_m, north_m } => ("shift", Some((east_m, north_m))),
+        };
+        CircleViewInfo {
+            circling: view.circling,
+            heading_deg: view.heading_deg,
+            radius_m: view.radius_m,
+            dots: view
+                .dots
+                .iter()
+                .map(|dot| DotInfo {
+                    east_m: dot.east_m,
+                    north_m: dot.north_m,
+                    climb_rate_mps: dot.climb_rate_mps,
+                })
+                .collect(),
+            own_east_m: view.own_east_m,
+            own_north_m: view.own_north_m,
+            advice,
+            shift_east_m: shift.map(|(east_m, _)| east_m),
+            shift_north_m: shift.map(|(_, north_m)| north_m),
+            mean_climb_mps: view.mean_climb_mps,
+        }
+    }
+}
+
+/// A thermal of this flight, for the map.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThermalPointInfo {
+    pub latitude_deg: f64,
+    pub longitude_deg: f64,
+    pub mean_climb_mps: f64,
+    /// Seconds since its last counted circle.
+    pub age_s: f64,
+}
+
+impl From<RememberedThermal> for ThermalPointInfo {
+    fn from(thermal: RememberedThermal) -> Self {
+        ThermalPointInfo {
+            latitude_deg: thermal.latitude_deg,
+            longitude_deg: thermal.longitude_deg,
+            mean_climb_mps: thermal.mean_climb_mps,
+            age_s: thermal.age_s,
+        }
+    }
+}
+
+/// "Back to the thermal": the thermal circled last.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackInfo {
+    pub latitude_deg: f64,
+    pub longitude_deg: f64,
+    /// Distance from the last fix.
+    pub distance_m: f64,
+    pub mean_climb_mps: f64,
+}
+
+/// What the thermal assistant shows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThermalInfo {
+    /// The circle picture while circling and for the hold time after it.
+    pub view: Option<CircleViewInfo>,
+    pub back: Option<BackInfo>,
+    /// The thermals of this flight, newest first.
+    pub thermals: Vec<ThermalPointInfo>,
+}
+
 /// A snapshot of the engine state for the user interface.
 ///
 /// `Serialize` lets the UI layer turn this into JSON; `rename_all` makes the field names
@@ -129,6 +240,8 @@ pub struct Status {
     pub wind: Option<WindInfo>,
     /// Filled by the engine loop (it needs the terrain search), never by the processor.
     pub landing: Option<LandingInfo>,
+    /// The thermal assistant; `None` while it is switched off or not in the air.
+    pub thermal: Option<ThermalInfo>,
 }
 
 /// Phase of the flight, as the user interface receives it (`"ready"` ...).
@@ -425,6 +538,18 @@ pub struct Processor {
     warnings: Vec<Warning>,
     /// Warning sound that overrides the real warnings, for testing the sound.
     test_alert: Option<Alert>,
+    /// Circle picture and advice; fed once per fix while in the air.
+    thermal: ThermalAssistant,
+    /// Time of the last fix fed to the thermal assistant (a 3D fix in the air); `None`
+    /// before the first one of a flight. Its age decides what the picture still shows
+    /// while the GPS is lost or only 2D.
+    thermal_fix_s: Option<f64>,
+    /// The thermals of the current flight.
+    thermal_memory: ThermalMemory,
+    /// The thermal assistant is switched on.
+    assistant_enabled: bool,
+    /// Minutes "back to the thermal" is shown after the last circle; 0 turns it off.
+    thermal_return_min: f64,
 }
 
 impl Processor {
@@ -432,6 +557,8 @@ impl Processor {
         control.set_settings(settings);
         let mut filter = VarioFilter::default();
         filter.set_damping(settings.damping_s);
+        let mut thermal = ThermalAssistant::new(settings.circle_view_hold_s);
+        thermal.set_climb_lag(climb_lag_s(settings.damping_s));
         Processor {
             control,
             filter,
@@ -461,6 +588,11 @@ impl Processor {
             landing_query: None,
             warnings: Vec::new(),
             test_alert: None,
+            thermal,
+            thermal_fix_s: None,
+            thermal_memory: ThermalMemory::new(),
+            assistant_enabled: settings.assistant_enabled,
+            thermal_return_min: settings.thermal_return_min,
         }
     }
 
@@ -662,15 +794,31 @@ impl Processor {
     }
 
     /// Applies changed settings: thresholds and volume to the tone, damping to the
-    /// filter. Takes effect immediately, without restarting anything.
+    /// filter (and its delay to the thermal assistant). Takes effect immediately, without
+    /// restarting anything.
     pub fn set_settings(&mut self, settings: &VarioSettings) {
         self.control.set_settings(settings);
         self.filter.set_damping(settings.damping_s);
         self.glide.set_window(settings.glide_window_s);
         self.phase.set_takeoff_speed(settings.takeoff_speed_mps);
         self.tone_after_takeoff = settings.tone_after_takeoff;
+        self.thermal.set_view_hold(settings.circle_view_hold_s);
+        self.thermal.set_climb_lag(climb_lag_s(settings.damping_s));
+        self.assistant_enabled = settings.assistant_enabled;
+        self.thermal_return_min = settings.thermal_return_min;
+        // Switched off, it forgets everything: switched on again it starts from nothing.
+        if !settings.assistant_enabled {
+            self.reset_thermals();
+        }
         self.update_tone();
         self.update_alert();
+    }
+
+    /// Forgets the circle picture and the thermals (takeoff, landing, switched off).
+    fn reset_thermals(&mut self) {
+        self.thermal.reset();
+        self.thermal_fix_s = None;
+        self.thermal_memory.reset();
     }
 
     /// See [`crate::Engine::set_test_climb`].
@@ -710,6 +858,8 @@ impl Processor {
                 self.check_airspaces(fix);
                 self.update_glide_and_wind(fix);
                 self.update_phase(fix);
+                // After the phase: the fix of a takeoff is already the flight's first.
+                self.update_thermal(fix);
             }
             // The other sensors keep running when the GPS fails: their time tells how
             // old the last fix is.
@@ -753,6 +903,8 @@ impl Processor {
                     sample.time_s - time_s
                 ));
                 self.start_flight(time_s);
+                // Every flight starts without the circles and thermals of another.
+                self.reset_thermals();
             }
             Some(PhaseEvent::Landing { time_s }) => {
                 self.push_summary(format!(
@@ -760,6 +912,7 @@ impl Processor {
                     sample.time_s - time_s
                 ));
                 self.end_flight(time_s);
+                self.reset_thermals();
             }
             None => return,
         }
@@ -834,6 +987,122 @@ impl Processor {
             }),
             _ => None,
         };
+    }
+
+    /// Feeds the thermal assistant and the memory of thermals with a fix: only in the air,
+    /// only while switched on, only a 3D fix (a 2D position can be hundreds of metres
+    /// off, far more than a circle) and only with a climb rate from the vario.
+    fn update_thermal(&mut self, fix: &GpsFix) {
+        if !self.assistant_enabled || self.phase.phase() != Phase::Airborne || !fix.fix_3d {
+            return;
+        }
+        let Some(reading) = self.filter.reading() else {
+            return;
+        };
+        let now_s = fix.time.as_secs();
+        // Back after a longer time without a usable fix than the picture is held: the
+        // picture is gone (see `thermal_info`), so the assistant starts from nothing; the
+        // thermals stay.
+        if self
+            .thermal_fix_s
+            .is_some_and(|last_s| now_s - last_s > self.thermal.view_hold_s())
+        {
+            self.thermal.reset();
+        }
+        self.thermal_fix_s = Some(now_s);
+        // Any estimate helps, even one with a single star (without one the assistant takes
+        // the drift from its own circle). Filtered here once, so that the memory and the
+        // assistant get the same: a drift with NaN in it would spoil every place.
+        let drift = self
+            .wind
+            .estimate(now_s)
+            .map(Drift::from)
+            .filter(|d| d.east_mps.is_finite() && d.north_mps.is_finite());
+        let sample = ThermalSample {
+            time_s: now_s,
+            latitude_deg: fix.latitude_deg,
+            longitude_deg: fix.longitude_deg,
+            // The vario's pressure altitude: its differences are accurate, which is all
+            // the mean climb of a thermal needs.
+            altitude_m: reading.altitude_m,
+            climb_rate_mps: reading.climb_rate_mps,
+            ground_speed_mps: fix.ground_speed_mps,
+            course_deg: fix.course_deg,
+        };
+        // The memory first moves its thermals to now, then takes the new circle.
+        self.thermal_memory.advance(now_s, drift);
+        if let Some(circle) = self.thermal.push(sample, drift) {
+            self.thermal_memory.note_circle(circle);
+        }
+    }
+
+    /// What the thermal assistant shows: nothing while switched off or not in the air.
+    ///
+    /// While the last fix is older than [`glide::MAX_GAP_S`] or only 2D, the assistant
+    /// gets nothing new: the picture is frozen as in the hold (not circling, no advice)
+    /// and there is no way back to the thermal, rather than an arrow that no longer holds
+    /// while the pilot keeps turning. Once the last fix the assistant got is older than
+    /// the hold time, the picture is gone. The thermals on the map stay.
+    fn thermal_info(&self) -> Option<ThermalInfo> {
+        if !self.assistant_enabled || self.phase.phase() != Phase::Airborne {
+            return None;
+        }
+        // Seconds since the last fix fed to the assistant: the age of the newest fix plus
+        // how much older the fed one is (they differ while the fixes are 2D).
+        let fed_age_s = match (self.fix_age_s, self.last_fix_time_s, self.thermal_fix_s) {
+            (Some(age_s), Some(last_s), Some(fed_s)) => Some(age_s + last_s - fed_s),
+            _ => None,
+        };
+        let fix_fresh = self.fix_age_s.is_some_and(|age| age <= glide::MAX_GAP_S);
+        let fix_3d = self.last_fix.is_some_and(|fix| fix.fix_3d);
+        let (view, back) = if fix_fresh && fix_3d {
+            (self.thermal.view(), self.back_info())
+        } else {
+            let held = fed_age_s.is_some_and(|age| age <= self.thermal.view_hold_s());
+            let view = self.thermal.view().filter(|_| held).map(|view| CircleView {
+                circling: false,
+                advice: Advice::None,
+                ..view
+            });
+            (view, None)
+        };
+        Some(ThermalInfo {
+            view: view.map(CircleViewInfo::from),
+            back,
+            thermals: self
+                .thermal_memory
+                .thermals()
+                .into_iter()
+                .map(ThermalPointInfo::from)
+                .collect(),
+        })
+    }
+
+    /// "Back to the thermal": the thermal circled last, unless the setting is off, the
+    /// glider is circling, the thermal is older than the set time, or the glider is still
+    /// at it.
+    fn back_info(&self) -> Option<BackInfo> {
+        if self.thermal_return_min <= 0.0 || self.thermal.is_circling() {
+            return None;
+        }
+        let latest = self.thermal_memory.latest()?;
+        if latest.age_s > self.thermal_return_min * 60.0 {
+            return None;
+        }
+        let fix = self.last_fix?;
+        let distance_m = geo::distance_m(
+            fix.latitude_deg,
+            fix.longitude_deg,
+            latest.latitude_deg,
+            latest.longitude_deg,
+        );
+        // `then_some` gives `Some(value)` if the condition holds, else `None`.
+        (distance_m >= MIN_BACK_DISTANCE_M).then_some(BackInfo {
+            latitude_deg: latest.latitude_deg,
+            longitude_deg: latest.longitude_deg,
+            distance_m,
+            mean_climb_mps: latest.mean_climb_mps,
+        })
     }
 
     /// The glide, unless it says nothing right now: not in the air (no takeoff detected,
@@ -974,6 +1243,7 @@ impl Processor {
                     stars: estimate.stars,
                 }),
             landing: None,
+            thermal: self.thermal_info(),
         }
     }
 
@@ -1040,6 +1310,35 @@ impl Processor {
             self.push_summary(format!("logging stopped: {error}"));
         }
     }
+}
+
+/// Seconds per circle of a typical thermalling paraglider (18°/s). The delay of the
+/// damping depends on how fast the climb changes, which on a circle is the circle period.
+const TYPICAL_CIRCLE_S: f64 = 20.0;
+
+/// Delay of the vario's climb rate behind the GPS position in seconds, for the thermal
+/// assistant (it places each climb where it was flown, not where it was read).
+///
+/// - The filter adds nothing worth counting: it moves the climb rate forward with every
+///   accelerometer sample (50 per second), so its raw climb rate follows the true one
+///   within one sample (fitted against the simulator: 0.00 s).
+/// - The damping is an exponential average with the time constant `damping_s`. Around a
+///   circle the climb rises and falls once per circle, like a wave of angular frequency
+///   ω = 2π / circle period; an exponential average delays such a wave by
+///   atan(ω · damping) / ω. That is about `damping_s` for short damping, but never more
+///   than a quarter circle (5 s): 0.49 s for 0.5 s, 1.79 s for 2 s (fitted against the
+///   simulator: 0.48 s and 1.76 s), 3.2 s for 5 s, 4.0 s for 10 s. Circles of 15 to 30 s
+///   instead of [`TYPICAL_CIRCLE_S`] turn the advice by up to about 3° with 2 s of
+///   damping, but up to about 20° with 10 s. Strong damping also flattens the climb
+///   around the circle, so the advice then often says "centred".
+///
+/// Not in the simulator, to be settled in a real flight: the barometer's own delay on the
+/// phone (the filter replays late samples, but the sensor may smooth inside), and how late
+/// the phone delivers its fixes (a fix dated back to its measurement time meets a climb
+/// rate read later, which works against this delay).
+fn climb_lag_s(damping_s: f64) -> f64 {
+    let omega = std::f64::consts::TAU / TYPICAL_CIRCLE_S;
+    (omega * damping_s.max(0.0)).atan() / omega
 }
 
 fn write_raw(out: &mut impl Write, event: &SensorEvent) -> io::Result<()> {
@@ -1960,5 +2259,514 @@ mod tests {
         });
         assert_eq!(processor.status(30.0, true).glide_ratio, None);
         assert_eq!(processor.take_landing_query(), None);
+    }
+
+    /// Radius in metres of the circles of [`thermal_flight`]: 8 m/s airspeed, 20 s per
+    /// circle, so 8 · 20 / 2π.
+    const CIRCLE_RADIUS_M: f64 = 8.0 * 20.0 / std::f64::consts::TAU;
+
+    /// Like [`thermal_flight`], with the glide after the thermal lasting `glide_s`.
+    fn thermal_flight_builder(
+        wind_mps: f64,
+        glide_s: f64,
+    ) -> sensor_sim::synthetic::SyntheticFlightBuilder {
+        use sensor_sim::synthetic::Thermal;
+        // Heading north, a right circle has its centre `CIRCLE_RADIUS_M` east of where it
+        // starts (300 m north of the start, in the frame of the air).
+        SyntheticFlight::builder()
+            .wind(270.0, wind_mps)
+            .segment(Segment::straight(30.0, -1.0))
+            .segment(Segment::circling(100.0, -1.0, 20.0))
+            .segment(Segment::straight(glide_s, -1.0))
+            .thermal(Thermal {
+                north_m: 300.0,
+                east_m: CIRCLE_RADIUS_M + 20.0,
+                peak_mps: 3.0,
+                radius_m: 50.0,
+            })
+    }
+
+    /// 30 s glide north, 100 s of right circles whose centre lies 20 m west of the core
+    /// of a thermal (peak 3 m/s on -1 m/s, radius 50 m), 120 s glide. Wind from the west.
+    fn thermal_flight(wind_mps: f64) -> SyntheticFlight {
+        thermal_flight_builder(wind_mps, 120.0).build()
+    }
+
+    /// All sensor events of a flight, in the order they arrive.
+    fn events(flight: SyntheticFlight) -> Vec<SensorEvent> {
+        let mut events = Vec::new();
+        simulate(flight).run_fast(|event| events.push(event));
+        events
+    }
+
+    /// Feeds the events after `from_s` up to and including `to_s`.
+    fn feed(processor: &mut Processor, events: &[SensorEvent], from_s: f64, to_s: f64) {
+        for event in events {
+            let t = event.time().as_secs();
+            if t > from_s && t <= to_s {
+                processor.handle(event);
+            }
+        }
+    }
+
+    /// Flies `flight` up to `seconds` and returns the status there.
+    fn run_until(processor: &mut Processor, flight: SyntheticFlight, seconds: f64) -> Status {
+        feed(processor, &events(flight), f64::NEG_INFINITY, seconds);
+        processor.status(seconds, true)
+    }
+
+    /// Like [`processor`], with the damping and the thermal settings given.
+    fn thermal_processor(damping_s: f64, return_min: f64) -> Processor {
+        let settings = VarioSettings {
+            damping_s,
+            thermal_return_min: return_min,
+            ..VarioSettings::default()
+        };
+        Processor::new(ToneControl::new(&settings), &settings)
+    }
+
+    /// Direction (degrees true, 0..360) of the advised shift.
+    fn shift_bearing_deg(view: &CircleViewInfo) -> f64 {
+        let (east, north) = (view.shift_east_m.unwrap(), view.shift_north_m.unwrap());
+        east.atan2(north).to_degrees().rem_euclid(360.0)
+    }
+
+    fn assert_shift_east(status: &Status, label: &str) {
+        let view = status.thermal.as_ref().unwrap().view.as_ref().unwrap();
+        assert!(view.circling, "{label}");
+        assert_eq!(view.advice, "shift", "{label}: {view:?}");
+        let bearing = shift_bearing_deg(view);
+        assert!((bearing - 90.0).abs() <= 25.0, "{label}: bearing {bearing}");
+    }
+
+    #[test]
+    fn no_thermal_info_on_the_ground() {
+        let (mut processor, _) = processor();
+        let standing = SyntheticFlight::builder()
+            .segment(Segment::on_ground(60.0, 0.0))
+            .build();
+        assert_eq!(run_until(&mut processor, standing, 60.0).thermal, None);
+
+        // The thermal flight, then standing: the landing (60 s calm without terrain)
+        // ends the assistant.
+        let (mut processor, _) = self::processor();
+        let flight = thermal_flight_builder(0.0, 30.0)
+            .segment(Segment::on_ground(90.0, 0.0))
+            .build();
+        let all = events(flight);
+        feed(&mut processor, &all, f64::NEG_INFINITY, 150.0);
+        assert!(processor.status(150.0, true).thermal.is_some());
+        feed(&mut processor, &all, 150.0, 250.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Landed);
+        assert_eq!(processor.status(250.0, true).thermal, None);
+        // The landing reset both (the status would hide them anyway).
+        assert_eq!(processor.thermal.view(), None);
+        assert!(processor.thermal_memory.thermals().is_empty());
+
+        // Never in the air (takeoff speed above the airspeed): never fed.
+        let (mut processor, _) = self::processor();
+        processor.set_settings(&VarioSettings {
+            takeoff_speed_mps: 15.0,
+            ..VarioSettings::default()
+        });
+        run_until(&mut processor, thermal_flight(0.0), 120.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Ready);
+        assert_eq!(processor.thermal.view(), None);
+        assert!(processor.thermal_memory.thermals().is_empty());
+    }
+
+    #[test]
+    fn the_circle_view_appears_while_circling_and_advises_towards_the_core() {
+        for wind in [0.0, 4.0] {
+            let (mut processor, _) = processor();
+            let status = run_until(&mut processor, thermal_flight(wind), 100.0);
+            assert_shift_east(&status, &format!("wind {wind}"));
+            let view = status.thermal.unwrap().view.unwrap();
+            assert!(
+                (15..=25).contains(&view.dots.len()),
+                "wind {wind}: {} dots",
+                view.dots.len()
+            );
+            for dot in &view.dots {
+                assert!(dot.east_m.is_finite() && dot.north_m.is_finite());
+                assert!(dot.climb_rate_mps.is_finite());
+            }
+            assert!(view.radius_m.is_finite() && view.heading_deg.is_finite());
+        }
+    }
+
+    #[test]
+    fn the_advice_holds_for_every_damping() {
+        for damping_s in [0.0, 0.5, 2.0, 5.0] {
+            let mut processor = thermal_processor(damping_s, 5.0);
+            let status = run_until(&mut processor, thermal_flight(0.0), 100.0);
+            assert_shift_east(&status, &format!("damping {damping_s}"));
+        }
+        // 10 s of damping also flattens the climb around the circle (here to a spread of
+        // about 0.3 m/s, below the 0.5 m/s of an advice): "centred" is then right, but a
+        // shift must never point elsewhere.
+        let mut processor = thermal_processor(10.0, 5.0);
+        let status = run_until(&mut processor, thermal_flight(0.0), 100.0);
+        let view = status.thermal.unwrap().view.unwrap();
+        match view.advice {
+            "centred" => {}
+            "shift" => {
+                let bearing = shift_bearing_deg(&view);
+                assert!(
+                    (bearing - 90.0).abs() <= 25.0,
+                    "damping 10: bearing {bearing}"
+                );
+            }
+            other => panic!("damping 10: advice {other}"),
+        }
+        // The damping changed while running: the lag follows it. (Left at the 0 s of the
+        // start, the advice would point about 120°, outside the tolerance.)
+        let mut processor = thermal_processor(0.0, 5.0);
+        processor.set_settings(&VarioSettings {
+            damping_s: 2.0,
+            ..VarioSettings::default()
+        });
+        let status = run_until(&mut processor, thermal_flight(0.0), 100.0);
+        assert_shift_east(&status, "damping 2.0 set later");
+    }
+
+    #[test]
+    fn the_view_holds_and_then_the_tiles_come_back() {
+        let (mut processor, _) = processor();
+        let all = events(thermal_flight(0.0));
+        feed(&mut processor, &all, f64::NEG_INFINITY, 145.0);
+        let view = processor.status(145.0, true).thermal.unwrap().view.unwrap();
+        assert!(!view.circling);
+        assert_eq!(view.advice, "none");
+        assert_eq!((view.shift_east_m, view.shift_north_m), (None, None));
+        feed(&mut processor, &all, 145.0, 165.0);
+        assert_eq!(processor.status(165.0, true).thermal.unwrap().view, None);
+    }
+
+    /// The view of a status; panics without one.
+    fn view_at(processor: &Processor, label: &str) -> CircleViewInfo {
+        let thermal = processor.status(0.0, true).thermal;
+        let thermal = thermal.unwrap_or_else(|| panic!("{label}: no thermal info"));
+        thermal.view.unwrap_or_else(|| panic!("{label}: no view"))
+    }
+
+    /// Frozen without advice: what the picture shows while the GPS gives nothing usable.
+    fn assert_frozen(processor: &Processor, label: &str) {
+        let view = view_at(processor, label);
+        assert!(!view.circling, "{label}");
+        assert_eq!(view.advice, "none", "{label}");
+        assert_eq!(
+            (view.shift_east_m, view.shift_north_m),
+            (None, None),
+            "{label}"
+        );
+        assert_eq!(
+            processor.status(0.0, true).thermal.unwrap().back,
+            None,
+            "{label}"
+        );
+    }
+
+    /// 30 s glide north, then 200 s of right circles beside the core of
+    /// [`thermal_flight`], in calm air.
+    fn long_thermal_flight() -> SyntheticFlight {
+        use sensor_sim::synthetic::Thermal;
+        SyntheticFlight::builder()
+            .segment(Segment::straight(30.0, -1.0))
+            .segment(Segment::circling(200.0, -1.0, 20.0))
+            .thermal(Thermal {
+                north_m: 300.0,
+                east_m: CIRCLE_RADIUS_M + 20.0,
+                peak_mps: 3.0,
+                radius_m: 50.0,
+            })
+            .build()
+    }
+
+    #[test]
+    fn losing_the_gps_while_circling_ends_the_advice_and_then_the_picture() {
+        let (mut processor, _) = processor();
+        let all = events(long_thermal_flight());
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        assert_shift_east(&processor.status(100.0, true), "before");
+        let thermals = processor.status(100.0, true).thermal.unwrap().thermals;
+        assert!(!thermals.is_empty());
+
+        // From 100 s on only the vario's sensors go on.
+        let others: Vec<SensorEvent> = all
+            .iter()
+            .filter(|event| !matches!(event, SensorEvent::Gps(_)))
+            .copied()
+            .collect();
+        feed(&mut processor, &others, 100.0, 102.5);
+        assert_eq!(view_at(&processor, "2.5 s").advice, "shift");
+        feed(&mut processor, &others, 102.5, 103.5);
+        assert_frozen(&processor, "3.5 s without GPS");
+        // The hold time (20 s) after the last fix: still there, frozen; then gone.
+        feed(&mut processor, &others, 103.5, 120.0);
+        assert_frozen(&processor, "20 s without GPS");
+        feed(&mut processor, &others, 120.0, 121.0);
+        let thermal = processor.status(121.0, true).thermal.unwrap();
+        assert_eq!(thermal.view, None, "21 s without GPS");
+        assert_eq!(
+            thermal.thermals.len(),
+            thermals.len(),
+            "the map keeps its thermals"
+        );
+
+        // The engine loop's own clock, when no sample arrives at all: the same.
+        let (mut processor, _) = self::processor();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        processor.note_gps_age(Some(3.5));
+        assert_frozen(&processor, "3.5 s by the engine's clock");
+        processor.note_gps_age(Some(21.0));
+        assert_eq!(processor.status(0.0, true).thermal.unwrap().view, None);
+    }
+
+    #[test]
+    fn fixes_that_turn_2d_end_the_advice_at_once_and_then_the_picture() {
+        let (mut processor, _) = processor();
+        let all: Vec<SensorEvent> = events(long_thermal_flight())
+            .into_iter()
+            .map(|event| match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() > 100.0 => SensorEvent::Gps(GpsFix {
+                    fix_3d: false,
+                    ..fix
+                }),
+                other => other,
+            })
+            .collect();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        assert_shift_east(&processor.status(100.0, true), "before");
+        feed(&mut processor, &all, 100.0, 101.0);
+        assert_frozen(&processor, "the first 2D fix");
+        feed(&mut processor, &all, 101.0, 120.0);
+        assert_frozen(&processor, "20 s of 2D fixes");
+        feed(&mut processor, &all, 120.0, 121.0);
+        assert_eq!(processor.status(121.0, true).thermal.unwrap().view, None);
+    }
+
+    #[test]
+    fn after_a_gps_outage_the_assistant_starts_again_without_the_old_dots() {
+        let (mut processor, _) = processor();
+        // No fixes from 100 s to 125 s (longer than the hold time of 20 s).
+        let all: Vec<SensorEvent> = events(long_thermal_flight())
+            .into_iter()
+            .filter(|event| match event {
+                SensorEvent::Gps(fix) => !(100.0..125.0).contains(&fix.time.as_secs()),
+                _ => true,
+            })
+            .collect();
+        feed(&mut processor, &all, f64::NEG_INFINITY, 124.0);
+        assert_eq!(processor.status(124.0, true).thermal.unwrap().view, None);
+
+        // Back at 125 s: the picture after 270° (15 s), the advice after a full circle
+        // (20 s), both from the fixes after the gap only.
+        let mut first_advice_s = None;
+        for event in all.iter().filter(|event| event.time().as_secs() >= 125.0) {
+            processor.handle(event);
+            let t = event.time().as_secs();
+            if t > 170.0 {
+                break;
+            }
+            // Looked at after each fix (the other sensors come before the fix of a second).
+            if !matches!(event, SensorEvent::Gps(_)) {
+                continue;
+            }
+            let Some(view) = processor.status(t, true).thermal.unwrap().view else {
+                assert!(t < 125.0 + 15.0, "no picture at {t} s");
+                continue;
+            };
+            assert!(t >= 125.0 + 14.0, "a picture at {t} s");
+            if view.advice != "none" && first_advice_s.is_none() {
+                first_advice_s = Some(t);
+                // One circle of dots after the gap, none from before it.
+                assert!(view.dots.len() <= 21, "{} dots at {t} s", view.dots.len());
+            }
+        }
+        let first = first_advice_s.expect("advice again");
+        assert!(
+            (125.0 + 19.0..=125.0 + 22.0).contains(&first),
+            "first advice at {first} s"
+        );
+        assert_shift_east(&processor.status(170.0, true), "after the outage");
+    }
+
+    #[test]
+    fn in_wind_the_advice_points_at_the_core_before_the_wind_is_known() {
+        // The GPS speed jumps by ±3 m/s from fix to fix after the takeoff glide: the wind
+        // estimate rejects every circle (the velocities fit no circle), so `status.wind`
+        // stays empty. The assistant takes the drift from its own circle.
+        let (mut processor, _) = processor();
+        let mut jump = 3.0;
+        let mut checked = 0;
+        for event in events(thermal_flight(4.0)) {
+            let event = match event {
+                SensorEvent::Gps(fix) if fix.time.as_secs() > 30.0 => {
+                    jump = -jump;
+                    SensorEvent::Gps(GpsFix {
+                        ground_speed_mps: fix.ground_speed_mps.map(|speed| speed + jump),
+                        ..fix
+                    })
+                }
+                other => other,
+            };
+            processor.handle(&event);
+            let t = event.time().as_secs();
+            if matches!(event, SensorEvent::Gps(_)) && (55.0..=130.0).contains(&t) {
+                let status = processor.status(t, true);
+                assert_eq!(status.wind, None, "{t} s");
+                assert_shift_east(&status, &format!("{t} s"));
+                checked += 1;
+            }
+        }
+        assert!(checked >= 70, "{checked} fixes checked");
+    }
+
+    #[test]
+    fn back_to_the_thermal_shows_after_leaving_and_ends_after_the_set_time() {
+        let (mut processor, _) = processor();
+        let thermal = run_until(&mut processor, thermal_flight(0.0), 145.0)
+            .thermal
+            .unwrap();
+        let back = thermal.back.unwrap();
+        assert!(back.distance_m > 50.0, "{back:?}");
+        assert!(back.mean_climb_mps > 0.5, "{back:?}");
+        assert_eq!(thermal.thermals.len(), 1);
+
+        // Two minutes: shown until 120 s after the last circle (130 s), then gone; the
+        // point on the map stays.
+        let mut processor = thermal_processor(0.0, 2.0);
+        let all = events(thermal_flight_builder(0.0, 200.0).build());
+        feed(&mut processor, &all, f64::NEG_INFINITY, 245.0);
+        assert!(
+            processor
+                .status(245.0, true)
+                .thermal
+                .unwrap()
+                .back
+                .is_some()
+        );
+        feed(&mut processor, &all, 245.0, 255.0);
+        let thermal = processor.status(255.0, true).thermal.unwrap();
+        assert_eq!(thermal.back, None);
+        assert_eq!(thermal.thermals.len(), 1);
+
+        // Switched off: never shown.
+        let mut processor = thermal_processor(0.0, 0.0);
+        for event in events(thermal_flight(0.0)) {
+            processor.handle(&event);
+            if let Some(thermal) = processor.status(0.0, true).thermal {
+                assert_eq!(thermal.back, None, "at {} s", event.time().as_secs());
+            }
+        }
+    }
+
+    #[test]
+    fn the_thermal_point_drifts_with_the_wind() {
+        let (mut processor, _) = processor();
+        let all = events(thermal_flight(4.0));
+        feed(&mut processor, &all, f64::NEG_INFINITY, 150.0);
+        let before = processor.status(150.0, true).thermal.unwrap().thermals[0].clone();
+        feed(&mut processor, &all, 150.0, 200.0);
+        let after = processor.status(200.0, true).thermal.unwrap().thermals[0].clone();
+        let east_m = (after.longitude_deg - before.longitude_deg).to_radians()
+            * flight_core::geo::EARTH_RADIUS_M
+            * before.latitude_deg.to_radians().cos();
+        let speed = east_m / 50.0;
+        assert!((speed - 4.0).abs() <= 0.5, "{speed} m/s east");
+    }
+
+    #[test]
+    fn switching_the_assistant_off_and_on_starts_from_nothing() {
+        let (mut processor, _) = processor();
+        let all = events(thermal_flight(0.0));
+        feed(&mut processor, &all, f64::NEG_INFINITY, 100.0);
+        let on = VarioSettings {
+            damping_s: 0.0,
+            tone_after_takeoff: false,
+            ..VarioSettings::default()
+        };
+        assert!(
+            processor
+                .status(100.0, true)
+                .thermal
+                .unwrap()
+                .view
+                .is_some()
+        );
+
+        processor.set_settings(&VarioSettings {
+            assistant_enabled: false,
+            ..on
+        });
+        assert_eq!(processor.status(100.0, true).thermal, None);
+        // While off, nothing is fed.
+        feed(&mut processor, &all, 100.0, 105.0);
+        assert_eq!(processor.thermal.view(), None);
+
+        processor.set_settings(&on);
+        let thermal = processor.status(105.0, true).thermal.unwrap();
+        assert_eq!(thermal.view, None);
+        assert!(thermal.thermals.is_empty());
+        // Circling on, the picture needs 270° again: none of the old dots come back.
+        feed(&mut processor, &all, 105.0, 115.0);
+        assert_eq!(processor.status(115.0, true).thermal.unwrap().view, None);
+    }
+
+    #[test]
+    fn a_second_flight_starts_without_the_thermals_of_the_first() {
+        let (mut processor, _) = processor();
+        // The thermal flight, 120 s standing (landing after 60 s calm), a second launch.
+        let flight = thermal_flight_builder(0.0, 30.0)
+            .segment(Segment::on_ground(120.0, 0.0))
+            .segment(Segment::straight(30.0, -1.0))
+            .build();
+        let all = events(flight);
+        feed(&mut processor, &all, f64::NEG_INFINITY, 150.0);
+        assert_eq!(
+            processor
+                .status(150.0, true)
+                .thermal
+                .unwrap()
+                .thermals
+                .len(),
+            1
+        );
+        feed(&mut processor, &all, 150.0, 270.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Landed);
+        assert!(processor.thermal_memory.thermals().is_empty(), "landing");
+        // Something left in the memory on the ground is gone with the next takeoff.
+        processor
+            .thermal_memory
+            .note_circle(flight_core::thermal::CircleSummary {
+                time_s: 260.0,
+                latitude_deg: 47.0,
+                longitude_deg: 11.0,
+                altitude_m: 1500.0,
+                mean_climb_mps: 2.0,
+            });
+
+        feed(&mut processor, &all, 270.0, 310.0);
+        assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
+        let thermal = processor.status(310.0, true).thermal.unwrap();
+        assert!(thermal.thermals.is_empty(), "{thermal:?}");
+        assert_eq!(thermal.back, None);
+        assert_eq!(thermal.view, None);
+    }
+
+    #[test]
+    fn the_wind_estimate_is_unchanged_by_the_assistant() {
+        let (mut with, _) = processor();
+        let mut without = thermal_processor(0.0, 5.0);
+        without.set_settings(&VarioSettings {
+            damping_s: 0.0,
+            assistant_enabled: false,
+            ..VarioSettings::default()
+        });
+        let wind_with = run_until(&mut with, thermal_flight(4.0), 120.0).wind;
+        let wind_without = run_until(&mut without, thermal_flight(4.0), 120.0).wind;
+        assert!(wind_with.is_some());
+        assert_eq!(wind_with, wind_without);
     }
 }

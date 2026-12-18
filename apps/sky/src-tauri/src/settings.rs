@@ -35,6 +35,9 @@ pub struct SettingsDto {
     tone_after_takeoff: bool,
     /// km/h here, m/s in `VarioSettings`: the page shows km/h.
     takeoff_speed_kmh: f64,
+    assistant_enabled: bool,
+    circle_view_hold_s: f64,
+    thermal_return_min: f64,
 }
 
 impl From<VarioSettings> for SettingsDto {
@@ -47,6 +50,9 @@ impl From<VarioSettings> for SettingsDto {
             glide_window_s: settings.glide_window_s,
             tone_after_takeoff: settings.tone_after_takeoff,
             takeoff_speed_kmh: settings.takeoff_speed_mps * 3.6,
+            assistant_enabled: settings.assistant_enabled,
+            circle_view_hold_s: settings.circle_view_hold_s,
+            thermal_return_min: settings.thermal_return_min,
         }
     }
 }
@@ -61,6 +67,9 @@ impl From<SettingsDto> for VarioSettings {
             glide_window_s: dto.glide_window_s,
             tone_after_takeoff: dto.tone_after_takeoff,
             takeoff_speed_mps: dto.takeoff_speed_kmh / 3.6,
+            assistant_enabled: dto.assistant_enabled,
+            circle_view_hold_s: dto.circle_view_hold_s,
+            thermal_return_min: dto.thermal_return_min,
         }
     }
 }

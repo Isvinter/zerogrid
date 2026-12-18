@@ -135,6 +135,21 @@ body {
   display: flex;
   flex-direction: column;
 }
+/* Vario, assist row, circle picture and tiles. Normally it takes the free height and the
+   vario grows; while circling it is exactly as high as the page, so the circle picture
+   gets all the room between assist row and tiles, and "Stopp" moves below (scrolling). */
+#instruments-main {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+#instruments-main.circling {
+  /* Plus the page's bottom padding: "Stopp" starts just below the visible part. */
+  flex: 0 0 calc(100% + 16px);
+}
+#instruments-main.circling .vario {
+  flex: none;
+}
 .vario {
   flex: 1;
   min-height: 150px;
@@ -219,12 +234,28 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* An arrow with a shaft and a narrow head, so that its direction reads clearly when
+   turned (a bare triangle turned by 45° looks like it points elsewhere). */
 #assist-arrow {
   flex: none;
-  width: 24px;
-  text-align: center;
-  font-size: 20px;
-  line-height: 1;
+  width: 28px;
+  height: 28px;
+}
+#assist-arrow svg {
+  display: block;
+  width: 28px;
+  height: 28px;
+}
+#assist-arrow line {
+  stroke: currentColor;
+  stroke-width: 3.5;
+  stroke-linecap: round;
+}
+#assist-arrow polygon {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1;
+  stroke-linejoin: round;
 }
 #assist-button {
   flex: none;
@@ -239,6 +270,46 @@ body {
   gap: 8px;
   margin: 10px 0 14px;
   text-align: center;
+}
+/* While the circle picture is shown only altitude and wind stay, side by side. */
+.tiles.circling {
+  grid-template-columns: 1fr 1fr;
+}
+.tiles.circling .not-circling {
+  display: none;
+}
+/* The circle picture: square (viewBox 200 × 200), centred in the whole width of the
+   screen (over the page's padding) and the whole height left between assist row and
+   tiles; hard black on white like the rest of the page, no colours. */
+#circle-view {
+  display: block;
+  flex: 1 1 0;
+  min-height: 0;
+  width: auto;
+  margin: 6px -16px 0;
+}
+#circle-view .dot {
+  fill: var(--ink);
+}
+#circle-view .dot.hollow {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+#circle-view .shift {
+  stroke: var(--ink);
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+#circle-view .shift-head,
+#circle-view .middle {
+  fill: var(--ink);
+}
+#circle-view .own {
+  fill: var(--paper);
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linejoin: round;
 }
 .tiles div {
   border: 1.5px solid var(--line);
@@ -635,6 +706,7 @@ body {
 }
 #settings-message:empty,
 #takeoff-message:empty,
+#assistant-message:empty,
 #maps-message:empty,
 #warning-message:empty {
   display: none;
@@ -949,6 +1021,7 @@ input[type="password"] {
 }
 #settings-message,
 #takeoff-message,
+#assistant-message,
 #maps-message {
   min-height: 1.4em;
   margin: 8px 0;
