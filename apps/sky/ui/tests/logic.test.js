@@ -58,22 +58,22 @@ test("assist line: the order of what it shows", () => {
     interrupted: true, landing, fix,
   };
   assert.deepEqual(L.assistLine(all), {
-    kind: "permission", text: "Kein Standortzugriff", button: "Einstellungen", arrowDeg: null,
+    kind: "permission", text: "Kein Standortzugriff", button: "Einstellungen", arrowDeg: null, cycle: false,
   });
   const hintOnly = { ...all, permission: { ...ALLOWED, location: "whenInUse" } };
   assert.deepEqual(L.assistLine(hintOnly), {
-    kind: "interrupted", text: "Letzte Aufzeichnung wurde unerwartet beendet", button: "OK", arrowDeg: null,
+    kind: "interrupted", text: "Letzte Aufzeichnung wurde unerwartet beendet", button: "OK", arrowDeg: null, cycle: false,
   });
   assert.deepEqual(L.assistLine({ ...hintOnly, interrupted: false }), {
-    kind: "hint", text: "Standort nur beim Verwenden", button: "Einstellungen", arrowDeg: null,
+    kind: "hint", text: "Standort nur beim Verwenden", button: "Einstellungen", arrowDeg: null, cycle: false,
   });
   // The landing point lies north, the course is east: to the left.
   assert.deepEqual(L.assistLine({ permission: ALLOWED, interrupted: false, landing, fix }), {
-    kind: "landing", text: "Landepunkt 1,2 km", button: null, arrowDeg: 270,
+    kind: "landing", text: "Landepunkt 1,2 km", button: null, arrowDeg: 270, cycle: false,
   });
   assert.equal(L.assistLine({ permission: ALLOWED, interrupted: false, landing, fix: { ...fix, courseDeg: null } }).arrowDeg, null);
   assert.equal(L.assistLine({ permission: ALLOWED, interrupted: false, landing, fix: null }).arrowDeg, null);
-  const empty = { kind: "empty", text: "", button: null, arrowDeg: null };
+  const empty = { kind: "empty", text: "", button: null, arrowDeg: null, cycle: false };
   assert.deepEqual(L.assistLine({ permission: ALLOWED, interrupted: false, landing: null, fix }), empty);
   assert.deepEqual(L.assistLine({ permission: null, interrupted: false, landing: null, fix: null }), empty);
   assert.deepEqual(L.assistLine({}), empty);
@@ -190,7 +190,7 @@ const CIRCLING = { circling: true, headingDeg: 0, advice: "shift", shiftEastM: 1
 
 test("the assist line advises a shift relative to the heading", () => {
   assert.deepEqual(L.assistLine({ thermal: { view: CIRCLING, back: null } }),
-    { kind: "thermal", text: "Verlagern", button: null, arrowDeg: 45 });
+    { kind: "thermal", text: "Verlagern", button: null, arrowDeg: 45, cycle: false });
   assert.equal(L.assistLine({ thermal: { view: { ...CIRCLING, headingDeg: 90 }, back: null } }).arrowDeg, 315);
 });
 
@@ -212,7 +212,7 @@ test("during the hold time the line goes back to the thermal, then the landing p
   const fix = { latitudeDeg: 47, longitudeDeg: 11, courseDeg: 90 };
   const thermal = { view: { ...CIRCLING, circling: false }, back };
   assert.deepEqual(L.assistLine({ thermal, fix }),
-    { kind: "back", text: "Bart +1,8 · 240 m", button: null, arrowDeg: 270 });
+    { kind: "back", text: "Bart +1,8 · 240 m", button: null, arrowDeg: 270, cycle: false });
   assert.equal(L.assistLine({ thermal, fix: { ...fix, courseDeg: null } }).arrowDeg, null);
   const landing = { latitudeDeg: 47.001, longitudeDeg: 11, distanceM: 111 };
   assert.equal(L.assistLine({ thermal: { view: null, back }, fix }).kind, "back");
@@ -233,7 +233,7 @@ test("a missing thermal changes nothing", () => {
   assert.equal(expected.kind, "landing");
   assert.deepEqual(L.assistLine({ landing, thermal: null }), expected);
   assert.deepEqual(L.assistLine({ landing, thermal: undefined }), expected);
-  assert.deepEqual(L.assistLine({ thermal: null }), { kind: "empty", text: "", button: null, arrowDeg: null });
+  assert.deepEqual(L.assistLine({ thermal: null }), { kind: "empty", text: "", button: null, arrowDeg: null, cycle: false });
 });
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 0.01, `${actual} is not ${expected}`);
@@ -331,4 +331,103 @@ test("a shift of (0, 0) gives no arrow, in the line or in the picture", () => {
   assert.equal(line.arrowDeg, null);
   const picture = L.circlePicture({ ...VIEW, advice: "shift", shiftEastM: 0, shiftNorthM: 0 }, 200, 25);
   assert.equal(picture.arrow, null);
+});
+
+// ---- The next thermal point in the assist row ----
+const NEXT_FIX = { latitudeDeg: 47, longitudeDeg: 11, courseDeg: 90 };
+const NEXT_BACK = { latitudeDeg: 47.002, longitudeDeg: 11, distanceM: 238, meanClimbMps: 1.84 };
+const NEXT_POINT = { latitudeDeg: 47.01, longitudeDeg: 11, distanceM: 1234 };
+const NEXT_LANDING = { latitudeDeg: 47.001, longitudeDeg: 11, distanceM: 111 };
+const rowState = (extra = {}) => ({
+  permission: ALLOWED, interrupted: false, fix: NEXT_FIX, landing: NEXT_LANDING,
+  thermal: { view: { ...CIRCLING, circling: false }, back: NEXT_BACK, next: NEXT_POINT }, ...extra,
+});
+const withThermal = (thermal, extra = {}) => rowState({ thermal: { view: null, ...thermal }, ...extra });
+
+test("assist row order without a pick: Bart, Thermik, Landepunkt", () => {
+  assert.equal(L.assistLine(rowState()).kind, "back");
+  const noBack = L.assistLine(withThermal({ back: null, next: NEXT_POINT }));
+  assert.deepEqual(noBack, { kind: "next", text: "Thermik 1,2 km", button: null, arrowDeg: 270, cycle: true });
+  const noNext = L.assistLine(withThermal({ back: null, next: null }));
+  assert.equal(noNext.kind, "landing");
+  assert.equal(noNext.cycle, false);
+});
+
+test("assist row: pick chooses the line, a missing one falls back to the first", () => {
+  assert.equal(L.assistLine(rowState({ pick: "landing" })).kind, "landing");
+  assert.equal(L.assistLine(rowState({ pick: "next" })).kind, "next");
+  assert.equal(L.assistLine(rowState({ pick: "back" })).kind, "back");
+  assert.equal(L.assistLine(withThermal({ back: null, next: NEXT_POINT }, { pick: "back" })).kind, "next");
+  assert.equal(L.assistLine(withThermal({ back: NEXT_BACK, next: null }, { pick: "next" })).kind, "back");
+});
+
+test("assist row: cycle is true with two or three lines only", () => {
+  assert.equal(L.assistLine(rowState()).cycle, true);
+  assert.equal(L.assistLine(withThermal({ back: NEXT_BACK, next: null })).cycle, true);
+  assert.equal(L.assistLine(withThermal({ back: null, next: NEXT_POINT })).cycle, true);
+  assert.equal(L.assistLine(withThermal({ back: NEXT_BACK, next: NEXT_POINT }, { landing: null })).cycle, true);
+  assert.equal(L.assistLine(withThermal({ back: NEXT_BACK, next: null }, { landing: null })).cycle, false);
+  assert.equal(L.assistLine(withThermal({ back: null, next: NEXT_POINT }, { landing: null })).cycle, false);
+  // Permission, interruption, hint and the centring help never cycle, whatever is available.
+  assert.equal(L.assistLine(rowState({ permission: { ...ALLOWED, location: "denied" } })).cycle, false);
+  assert.equal(L.assistLine(rowState({ interrupted: true })).cycle, false);
+  assert.equal(L.assistLine(rowState({ permission: { ...ALLOWED, location: "whenInUse" } })).cycle, false);
+  const circling = rowState({ pick: "landing", thermal: { view: CIRCLING, back: NEXT_BACK, next: NEXT_POINT } });
+  const line = L.assistLine(circling);
+  assert.equal(line.kind, "thermal");
+  assert.equal(line.cycle, false);
+  assert.deepEqual(L.assistKinds(circling), []);
+});
+
+test("assistKinds lists the available lines in order", () => {
+  assert.deepEqual(L.assistKinds(rowState()), ["back", "next", "landing"]);
+  assert.deepEqual(L.assistKinds(withThermal({ back: null, next: NEXT_POINT })), ["next", "landing"]);
+  assert.deepEqual(L.assistKinds(withThermal({ back: NEXT_BACK, next: null }, { landing: null })), ["back"]);
+  assert.deepEqual(L.assistKinds({}), []);
+  assert.deepEqual(L.assistKinds(rowState({ interrupted: true })), []);
+});
+
+test("nextAssistPick goes round and needs two lines", () => {
+  const all = ["back", "next", "landing"];
+  assert.equal(L.nextAssistPick(all, "back"), "next");
+  assert.equal(L.nextAssistPick(all, "next"), "landing");
+  assert.equal(L.nextAssistPick(all, "landing"), "back");
+  assert.equal(L.nextAssistPick(["next", "landing"], "landing"), "next");
+  assert.equal(L.nextAssistPick(["next", "landing"], "next"), "landing");
+  assert.equal(L.nextAssistPick(["next"], "next"), null);
+  assert.equal(L.nextAssistPick([], "next"), null);
+});
+
+test("keepAssistPick drops a pick whose line is gone or after a new thermal", () => {
+  const all = ["back", "next", "landing"];
+  assert.equal(L.keepAssistPick("next", all, "k1", "k1"), "next");
+  assert.equal(L.keepAssistPick("next", ["back", "landing"], "k1", "k1"), null);
+  assert.equal(L.keepAssistPick("next", all, "k2", "k1"), null);
+  assert.equal(L.keepAssistPick(null, all, "k1", "k1"), null);
+});
+
+test("the next thermal point never shows a broken number or a wrong arrow", () => {
+  const broken = [
+    { ...NEXT_POINT, distanceM: null }, { ...NEXT_POINT, distanceM: NaN },
+    { distanceM: 500 }, { latitudeDeg: 47, distanceM: 500 }, { latitudeDeg: NaN, longitudeDeg: 11, distanceM: 500 },
+  ];
+  for (const next of broken) {
+    const state = withThermal({ back: null, next });
+    assert.deepEqual(L.assistKinds(state), ["landing"]);
+    assert.ok(!/NaN|undefined|Thermik/.test(L.assistLine(state).text));
+  }
+  const noCourse = L.assistLine(withThermal({ back: null, next: NEXT_POINT }, { fix: { ...NEXT_FIX, courseDeg: null } }));
+  assert.equal(noCourse.kind, "next");
+  assert.equal(noCourse.text, "Thermik 1,2 km");
+  assert.equal(noCourse.arrowDeg, null);
+});
+
+test("the next thermal point's distance is rounded like the landing point's", () => {
+  const text = (distanceM) => L.assistLine(withThermal({ back: null, next: { ...NEXT_POINT, distanceM } })).text;
+  assert.equal(text(840), "Thermik 840 m");
+  assert.equal(text(844), "Thermik 840 m");
+  // distanceText rounds to 10 m first: 999 m becomes 1000 m, which is shown as kilometres.
+  assert.equal(text(999), "Thermik 1,0 km");
+  assert.equal(L.distanceText(999), "1,0 km");
+  assert.equal(text(1234), "Thermik 1,2 km");
 });

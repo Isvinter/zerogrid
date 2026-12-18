@@ -86,55 +86,112 @@ const SkyLogic = (() => {
     return Math.round(relativeDeg(bearing, fix.courseDeg));
   }
 
-  /**
-   * The thermal assistant's part of the line, or null. While the view is circling it
-   * advises; after circling (the hold time) the way back to the thermal takes over.
-   */
-  function thermalLine(thermal, fix, line) {
+  /** The centring help while circling, or null. It owns the row: nothing else shows, nothing cycles. */
+  function circlingLine(thermal, line) {
     const view = thermal?.view;
-    if (view?.circling) {
-      if (view.advice === "shift") {
-        const east = view.shiftEastM;
-        const north = view.shiftNorthM;
-        let arrow = null;
-        if (realShift(east, north) && Number.isFinite(view.headingDeg)) {
-          // atan2(east, north) is the compass direction of the shift.
-          arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
-        }
-        return line("thermal", "Verlagern", null, arrow);
+    if (!view?.circling) return null;
+    if (view.advice === "shift") {
+      const east = view.shiftEastM;
+      const north = view.shiftNorthM;
+      let arrow = null;
+      if (realShift(east, north) && Number.isFinite(view.headingDeg)) {
+        // atan2(east, north) is the compass direction of the shift.
+        arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
       }
-      if (view.advice === "centred") {
-        const mean = Number.isFinite(view.meanClimbMps) ? ` · Ø ${signedComma(view.meanClimbMps)}` : "";
-        return line("thermal", "Zentriert" + mean);
-      }
-      return line("thermal", "");
+      return line("thermal", "Verlagern", null, arrow);
     }
-    const back = thermal?.back;
-    if (back && Number.isFinite(back.distanceM)) {
-      const climb = Number.isFinite(back.meanClimbMps) ? ` ${signedComma(back.meanClimbMps)}` : "";
-      const text = `Bart${climb} · ${distanceText(back.distanceM)}`;
-      return line("back", text, null, arrowToward(fix, back.latitudeDeg, back.longitudeDeg));
+    if (view.advice === "centred") {
+      const mean = Number.isFinite(view.meanClimbMps) ? ` · Ø ${signedComma(view.meanClimbMps)}` : "";
+      return line("thermal", "Zentriert" + mean);
     }
-    return null;
+    return line("thermal", "");
+  }
+
+  /** True for a point with finite coordinates and distance (the way back, the next thermal, the landing point). */
+  const usablePoint = (p) =>
+    !!p && Number.isFinite(p.distanceM) && Number.isFinite(p.latitudeDeg) && Number.isFinite(p.longitudeDeg);
+
+  /** The three lines the pilot can cycle through, in this order. */
+  const ASSIST_ORDER = ["back", "next", "landing"];
+
+  /** Which of the cycling lines have something to show now. */
+  function availableKinds(state) {
+    const { landing = null, thermal = null } = state ?? {};
+    const have = {
+      // The way back only needs a distance (as before); its arrow also needs coordinates.
+      back: !!thermal?.back && Number.isFinite(thermal.back.distanceM),
+      next: usablePoint(thermal?.next),
+      landing: !!landing && Number.isFinite(landing.distanceM),
+    };
+    return ASSIST_ORDER.filter((kind) => have[kind]);
+  }
+
+  /** True when the row shows a permission problem, an interruption, a hint or the centring help. */
+  function rowIsTaken(state) {
+    const { permission = null, interrupted = false, thermal = null } = state ?? {};
+    return !!permissionShort(permission) || interrupted || !!thermal?.view?.circling;
+  }
+
+  /**
+   * The lines the tap cycles through right now, in order "back", "next", "landing".
+   * Empty while something more important owns the row.
+   */
+  function assistKinds(state) {
+    return rowIsTaken(state) ? [] : availableKinds(state);
+  }
+
+  /** The line after `shown`, wrapping round; null with fewer than two lines (no cycle). */
+  function nextAssistPick(kinds, shown) {
+    if (!kinds || kinds.length < 2) return null;
+    const at = kinds.indexOf(shown);
+    return kinds[(at + 1) % kinds.length];
+  }
+
+  /**
+   * Keeps the pilot's pick only while its line exists and no new thermal was noted
+   * since (`thermalsKey` now against `pickedAtKey` at the time of the tap).
+   */
+  function keepAssistPick(pick, kinds, thermalsKey, pickedAtKey) {
+    if (!pick || !kinds || !kinds.includes(pick)) return null;
+    return thermalsKey === pickedAtKey ? pick : null;
   }
 
   /**
    * The one line between the vario and the tiles: the most important of a missing
-   * permission, an interrupted recording, a recommendation, the thermal assistant, the
-   * landing point, nothing.
+   * permission, an interrupted recording, a recommendation, the centring help, then
+   * the way back, the next thermal point or the landing point (`pick` chooses among
+   * these; without it or without that line the first one), nothing. `cycle` says that
+   * more than one of the three is available, so a tap can change the line.
    */
   function assistLine(state) {
-    const { permission = null, interrupted = false, landing = null, fix = null, thermal = null } = state ?? {};
-    const line = (kind, text, button = null, arrowDeg = null) => ({ kind, text, button, arrowDeg });
+    const { permission = null, interrupted = false, landing = null, fix = null, thermal = null, pick = null } =
+      state ?? {};
+    const line = (kind, text, button = null, arrowDeg = null, cycle = false) => ({
+      kind, text, button, arrowDeg, cycle,
+    });
     const problem = permissionShort(permission);
     if (problem && !problem.hint) return line("permission", problem.text, "Einstellungen");
     if (interrupted) return line("interrupted", "Letzte Aufzeichnung wurde unerwartet beendet", "OK");
     if (problem) return line("hint", problem.text, "Einstellungen");
-    const assist = thermalLine(thermal, fix, line);
-    if (assist) return assist;
-    if (landing && Number.isFinite(landing.distanceM)) {
+    const circling = circlingLine(thermal, line);
+    if (circling) return circling;
+    const kinds = availableKinds(state);
+    const cycle = kinds.length > 1;
+    const shown = kinds.includes(pick) ? pick : kinds[0];
+    if (shown === "back") {
+      const back = thermal.back;
+      const climb = Number.isFinite(back.meanClimbMps) ? ` ${signedComma(back.meanClimbMps)}` : "";
+      const text = `Bart${climb} · ${distanceText(back.distanceM)}`;
+      return line("back", text, null, arrowToward(fix, back.latitudeDeg, back.longitudeDeg), cycle);
+    }
+    if (shown === "next") {
+      const next = thermal.next;
+      const arrow = arrowToward(fix, next.latitudeDeg, next.longitudeDeg);
+      return line("next", "Thermik " + distanceText(next.distanceM), null, arrow, cycle);
+    }
+    if (shown === "landing") {
       const arrow = arrowToward(fix, landing.latitudeDeg, landing.longitudeDeg);
-      return line("landing", "Landepunkt " + distanceText(landing.distanceM), null, arrow);
+      return line("landing", "Landepunkt " + distanceText(landing.distanceM), null, arrow, cycle);
     }
     return line("empty", "");
   }
@@ -444,7 +501,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { thermalLabel, thermalPointsKey, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, circlePicture, smoothRadius, rowValues, resetPage, sendView,
+  return { thermalLabel, thermalPointsKey, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };
