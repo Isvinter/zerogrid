@@ -9,7 +9,9 @@
 //! All places are computed in local metres around the newest fix (flat earth, fine for the
 //! few hundred metres of a circle) and moved with the drift of the air into the air-mass
 //! frame of the newest fix: a thermal drifts with the wind, so a dot measured 20 s ago lies
-//! 20 s · wind further downwind now.
+//! 20 s · wind further downwind now. Without a drift from the wind estimate the assistant
+//! takes it from its own full circle: what the glider moved over ground during the last
+//! 360° (see `compute`).
 
 use std::collections::VecDeque;
 
@@ -49,6 +51,10 @@ const MAX_CLIMB_LAG_S: f64 = 10.0;
 /// Tolerance (degrees) when comparing summed course changes with 270° or 360°: sums of
 /// floating point numbers are not exact (20 · 18° may come out as 359.999999…).
 const EPS_DEG: f64 = 1e-6;
+/// Fastest drift (m/s) the assistant believes when it takes the drift from its own window
+/// (no drift given). Faster means the window is broken (a jump of the GPS, a circle that
+/// was none): no advice. The strongest winds a paraglider circles in are far below.
+const MAX_OWN_DRIFT_MPS: f64 = 25.0;
 
 /// One GPS fix with the vario's climb rate at that moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -204,6 +210,8 @@ struct Picture {
     centre_latitude_deg: f64,
     centre_longitude_deg: f64,
     time_s: f64,
+    /// The drift the picture was drawn with (given, or taken from the window).
+    drift: Option<Drift>,
 }
 
 /// The picture held after circling ended.
@@ -321,13 +329,15 @@ impl ThermalAssistant {
             }
         }
 
-        let heading_deg = heading_deg(speed, course, drift);
         if self.circling {
-            let (picture, summary) = self.compute(heading_deg, drift);
+            let (picture, summary) = self.compute(speed, course, drift);
             self.picture = Some(picture);
             return summary;
         }
         if let Some(hold) = self.hold.as_mut() {
+            // Without a drift given, the one the held picture was drawn with.
+            let drift = drift.or(hold.picture.drift);
+            let heading_deg = heading_deg(speed, course, drift);
             hold.update_own(self.fixes.back().unwrap(), heading_deg, drift);
         }
         None
@@ -468,11 +478,14 @@ impl ThermalAssistant {
         }
     }
 
-    /// The picture at the newest fix, and a summary if another full circle is complete.
+    /// The picture at the newest fix (with its course `course_deg` and speed `speed_mps`),
+    /// and a summary if another full circle is complete. `given` is the drift from outside
+    /// (the wind estimate); without it the drift is taken from the window itself.
     fn compute(
         &mut self,
-        heading_deg: f64,
-        drift: Option<Drift>,
+        speed_mps: f64,
+        course_deg: f64,
+        given: Option<Drift>,
     ) -> (Picture, Option<CircleSummary>) {
         // `circling` is only true while there is a turn and a fix.
         let turn = self.turn.expect("circling without a turn");
@@ -481,16 +494,17 @@ impl ThermalAssistant {
 
         // Window: back from the newest fix until the course change reaches 360°, at most
         // 60 s and not before the turn started. The fix that would complete 360° is left
-        // out, so the dots cover the circle once and none twice.
+        // out, so the dots cover the circle once and none twice. `full_at` keeps where the
+        // 360° were reached: between fix `j - 1` and fix `j`, `over_deg` beyond 360°.
         let n = self.fixes.len();
         let mut first = n - 1;
         let mut turned = 0.0;
-        let mut full = false;
+        let mut full_at = None;
         let mut gap = false;
         for j in (1..n).rev() {
             let step = self.fixes[j].turn_deg * turn.sign;
             if turned + step >= 360.0 - EPS_DEG {
-                full = true;
+                full_at = Some((j, step, turned + step - 360.0));
                 break;
             }
             let older = &self.fixes[j - 1];
@@ -501,6 +515,7 @@ impl ThermalAssistant {
             gap |= self.fixes[j].after_gap;
             first = j - 1;
         }
+        let full = full_at.is_some();
 
         // Places in local metres around the newest fix, in the air-mass frame of now.
         let (cos_lat, lat0, lon0) = (
@@ -508,6 +523,43 @@ impl ThermalAssistant {
             newest.latitude_deg,
             newest.longitude_deg,
         );
+
+        // Without a drift given, the window's own: a glider that has turned a full circle
+        // through the air is back where it started in the air mass, so what it moved over
+        // ground in that time is the drift. Only from a full window without a gap; a given
+        // drift always wins. Faster than MAX_OWN_DRIFT_MPS, the window is broken.
+        let mut broken = false;
+        let own = match full_at {
+            Some((j, step, over_deg)) if given.is_none() && !gap => {
+                // The 360° point lies `over_deg / step` of the way from fix j - 1 to fix j
+                // (read linearly; `step` is at least `over_deg`, so this is 0..=1).
+                let (a, b) = (&self.fixes[j - 1], &self.fixes[j]);
+                let k = if step > 0.0 { over_deg / step } else { 0.0 };
+                let (north, east) = local_m(
+                    a.latitude_deg + k * (b.latitude_deg - a.latitude_deg),
+                    a.longitude_deg + k * (b.longitude_deg - a.longitude_deg),
+                    lat0,
+                    lon0,
+                    cos_lat,
+                );
+                let seconds = now - (a.time_s + k * (b.time_s - a.time_s));
+                // From there to the newest fix (the origin): minus its local metres.
+                let drift = Drift {
+                    east_mps: -east / seconds,
+                    north_mps: -north / seconds,
+                };
+                let speed = drift.east_mps.hypot(drift.north_mps);
+                if seconds > 0.0 && speed <= MAX_OWN_DRIFT_MPS {
+                    Some(drift)
+                } else {
+                    broken = true;
+                    None
+                }
+            }
+            _ => None,
+        };
+        let drift = given.or(own);
+        let heading_deg = heading_deg(speed_mps, course_deg, drift);
         let mut points: Vec<Dot> = Vec::with_capacity(n - first);
         for i in first..n {
             let fix = self.fixes[i];
@@ -571,7 +623,8 @@ impl ThermalAssistant {
             (0.0, 0.0)
         };
 
-        let advice = if !full || gap || dots.len() < 2 {
+        // Radius 0 (all dots on one spot) has no circle to shift.
+        let advice = if !full || gap || broken || dots.len() < 2 || radius_m <= 0.0 {
             Advice::None
         } else if max - min < MIN_CLIMB_SPREAD_MPS
             || shift_e.hypot(shift_n) < MIN_SHIFT_RATIO * radius_m
@@ -601,6 +654,7 @@ impl ThermalAssistant {
             centre_latitude_deg: centre_lat,
             centre_longitude_deg: centre_lon,
             time_s: now,
+            drift,
         };
 
         let summary = if full && turn.net_deg >= turn.next_summary_deg - EPS_DEG {
@@ -984,13 +1038,144 @@ mod tests {
             path.heading_deg
         );
 
-        let mut without = ThermalAssistant::new(20.0);
-        feed(&mut without, &path.out, None);
-        let view = circling_view(&without);
+        // In this wind course and heading really differ, so the checks mean something.
         let course = path.out.last().unwrap().course_deg.unwrap();
-        assert!(angle_diff(view.heading_deg, course) < 1e-9, "{view:?}");
-        // In this wind the two really differ, so the first check means something.
         assert!(angle_diff(course, path.heading_deg) > 10.0);
+
+        // Without a drift given, the drift of its own window: once a full window exists
+        // (20 · 18° from the first fix), the heading is the one through the air too.
+        let mut without = ThermalAssistant::new(20.0);
+        for (i, sample) in path.out.iter().enumerate() {
+            without.push(*sample, None);
+            if i >= 20 {
+                let heading = circling_view(&without).heading_deg;
+                // The path turns 18° per fix from heading 0.
+                let truth = i as f64 * 18.0;
+                assert!(
+                    angle_diff(heading, truth) <= 5.0,
+                    "fix {i}: {heading} vs {truth}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_drift_the_advice_points_at_the_core_in_wind() {
+        // The right circles have their centre `r` east of the start, in the air. The core
+        // 20 m beyond it along the wind (east, bearing 90°) or across it (north, 0°).
+        // At 18°/s a full circle ends exactly on a fix; at 17°/s and 15.5°/s the 360° lie
+        // between two fixes and the drift is read there.
+        for rate in [18.0_f64, 17.0, 15.5] {
+            let r = AIRSPEED / rate.to_radians();
+            // The first full circle is complete at this fix.
+            let first_full = (360.0 / rate).ceil() as usize;
+            for wind_mps in [4.0, 6.0] {
+                for (core, want) in [((0.0, r + 20.0), 90.0), ((20.0, r), 0.0)] {
+                    let mut path = Path::new(270.0, wind_mps);
+                    path.core = core;
+                    path.fly(80.0, rate);
+                    let mut a = ThermalAssistant::new(20.0);
+                    let mut worst: f64 = 0.0;
+                    for (i, sample) in path.out.iter().enumerate() {
+                        a.push(*sample, None);
+                        if i < first_full {
+                            continue;
+                        }
+                        let view = circling_view(&a);
+                        let label = format!("{rate}°/s, wind {wind_mps}, core {core:?}, fix {i}");
+                        assert_ne!(view.advice, Advice::Centred, "{label}");
+                        let bearing = shift_bearing_deg(&view);
+                        worst = worst.max(angle_diff(bearing, want));
+                        assert!(angle_diff(bearing, want) <= 20.0, "{label}: {bearing}");
+                    }
+                    println!(
+                        "{rate}°/s, wind {wind_mps} m/s, core towards {want}°: worst {worst:.1}°"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_drift_in_calm_air_the_result_stays() {
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(60.0, 18.0);
+        let mut own = ThermalAssistant::new(20.0);
+        let mut zero = ThermalAssistant::new(20.0);
+        let calm = Drift {
+            east_mps: 0.0,
+            north_mps: 0.0,
+        };
+        for sample in &path.out {
+            own.push(*sample, None);
+            zero.push(*sample, Some(calm));
+            let (Some(a), Some(b)) = (own.view(), zero.view()) else {
+                assert_eq!(own.view(), zero.view());
+                continue;
+            };
+            let t = sample.time_s;
+            assert_eq!(a.dots.len(), b.dots.len(), "{t}");
+            for (x, y) in a.dots.iter().zip(&b.dots) {
+                assert!((x.east_m - y.east_m).abs() < 1e-6, "{t}: {x:?} {y:?}");
+                assert!((x.north_m - y.north_m).abs() < 1e-6, "{t}: {x:?} {y:?}");
+            }
+            assert!(angle_diff(a.heading_deg, b.heading_deg) < 1e-6, "{t}");
+            match (a.advice, b.advice) {
+                (Advice::Shift { .. }, Advice::Shift { .. }) => {
+                    assert!(angle_diff(shift_bearing_deg(&a), shift_bearing_deg(&b)) < 1e-6);
+                }
+                (x, y) => assert_eq!(x, y, "{t}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_circle_of_radius_zero_gives_no_shift() {
+        // The course turns, but every fix lies on the same spot: no circle to shift.
+        let mut a = ThermalAssistant::new(20.0);
+        for i in 0..=30 {
+            a.push(
+                ThermalSample {
+                    time_s: i as f64,
+                    latitude_deg: BASE_LAT,
+                    longitude_deg: BASE_LON,
+                    altitude_m: 1000.0,
+                    climb_rate_mps: if i % 4 == 0 { 3.0 } else { 0.0 },
+                    ground_speed_mps: Some(8.0),
+                    course_deg: Some((i as f64 * 18.0).rem_euclid(360.0)),
+                },
+                Some(Drift {
+                    east_mps: 0.0,
+                    north_mps: 0.0,
+                }),
+            );
+        }
+        let view = circling_view(&a);
+        assert_eq!(view.radius_m, 0.0);
+        assert_eq!(view.advice, Advice::None);
+    }
+
+    #[test]
+    fn a_jump_of_the_gps_in_the_window_gives_no_advice() {
+        // From fix 30 on every position lies 600 m further north: the window across the
+        // jump would make a drift of about 30 m/s.
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(40.0, 18.0);
+        let mut a = ThermalAssistant::new(20.0);
+        for (i, sample) in path.out.iter().enumerate() {
+            let mut sample = *sample;
+            if i >= 30 {
+                (sample.latitude_deg, sample.longitude_deg) =
+                    geo::offset_position(sample.latitude_deg, sample.longitude_deg, 600.0, 0.0);
+            }
+            a.push(sample, None);
+            if i == 29 {
+                assert_ne!(circling_view(&a).advice, Advice::None);
+            }
+            if i >= 30 {
+                assert_eq!(circling_view(&a).advice, Advice::None, "fix {i}");
+            }
+        }
     }
 
     #[test]
