@@ -2064,8 +2064,8 @@ bleibt „Verbindungen ohne VPN blockieren“ aus. Base zu Hause erreicht das Ha
 nicht durch den Tunnel.
 
 Anders als beim iPhone gibt es kein „Bei Bedarf aktivieren“ nach WLAN; mit Durchgehend aktiv
-läuft der Tunnel auch zu Hause. Ob der Router das von innen erlaubt, ist noch nicht erprobt (die
-Prüfliste hat dafür einen Punkt); geht es nicht, schaltet man den Tunnel zu Hause von Hand aus.
+läuft der Tunnel auch zu Hause. Mit dem Router hier geht das (erprobt am 2026-12-18); erlaubt ein
+anderer Router den Weg von innen nicht, schaltet man den Tunnel zu Hause von Hand aus.
 
 ## Entwickeln
 

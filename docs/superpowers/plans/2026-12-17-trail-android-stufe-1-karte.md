@@ -389,7 +389,7 @@ Prüfliste der Übergabe:
 - Bestanden: 1 (Update ohne Löschen), 2 (Laden aus Base per QR-Code, im Hintergrund und bei gesperrtem Bildschirm, Mitteilung bleibt), 3 (Abbrechen, Fortsetzen, Flugmodus), 5 (ohne Netz: Karte, Suche, Position), 6 (Aussehen in allen Einstellungen), 9 (mit der Zurück-Taste, in allen vier Fällen), 10 (Ausblenden, Einblenden, Löschen).
 - 7: Punkt und Kegel gehen; der Hinweis zum ungefähren Standort kommt, führt in die Einstellungen und verschwindet wieder. Offen: Kegel draußen bei gedrehter Karte, Akku über eine Stunde.
 - 8: Code aus Base gescannt; ein fremder QR-Code gibt einen Hinweis und ändert nichts; die Kamera-App geht danach. Offen: Anmeldecode eines Server-Kontos. Rechteckige Codes (DataMatrix) liest die App nicht, die Kamera sucht dann weiter; das ist so gewollt.
-- 4 und 4a nicht gemacht: Auf dem Handy ist kein WireGuard eingerichtet. Kommt spätestens mit Stufe 3.
+- 4 und 4a bestanden (nach dem Einrichten von WireGuard am selben Abend): Laden vom Server über Mobilfunk durch den Tunnel geht, und im Heim-WLAN mit eingeschaltetem Tunnel ebenso. Der Tunnel steht auf „Durchgehend aktives VPN“.
 - 11 (Urteil der Nutzerin) steht aus.
 
 Beobachtungen:

@@ -168,7 +168,7 @@ und in die Erinnerung. Dann: Pull Request (nach Rückfrage), Merge mit `--no-ff`
 
 ## Noch offen
 
-- Schlüssel, Versuch und der größte Teil der Prüfliste sind am 2026-12-18 gemacht; die Ergebnisse stehen im Plan unter „Stand nach Aufgabe 4“. Offen: Punkt 4 und 4a (auf dem Handy ist kein WireGuard eingerichtet), der Anmeldecode eines Kontos (Punkt 8), Kegel draußen und Akku (Punkt 7), das Urteil der Nutzerin (Punkt 11).
+- Schlüssel, Versuch und der größte Teil der Prüfliste sind am 2026-12-18 gemacht; die Ergebnisse stehen im Plan unter „Stand nach Aufgabe 4“. Offen: der Anmeldecode eines Kontos (Punkt 8), Kegel draußen und Akku (Punkt 7), das Urteil der Nutzerin (Punkt 11).
 - Leichte Mikroruckler beim Zoomen und Drehen der Karte auf dem S23+; Ursache nicht untersucht.
 - Das Kartenpaket hat keinen Suchindex (siehe Teil 3); ob es neu gebaut wird, entscheidet der Nutzer.
 - Hinweise aus den Prüfungen der Aufgaben, die nur ein echtes Handy zeigt: Kompass (gedrehte Karte,
