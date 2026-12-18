@@ -45,9 +45,11 @@ import androidx.compose.ui.unit.sp
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZG
 import de.zeibig.zerogrid.trail.design.panelBackground
-import de.zeibig.zerogrid.trail.settings.MapSources
+import de.zeibig.zerogrid.trail.regions.RegionsController
 import de.zeibig.zerogrid.trail.sheet.SheetLayout
 import de.zeibig.zerogrid.trail.sheet.SheetModel
+import de.zeibig.zerogrid.trail.sheet.SheetStep
+import de.zeibig.zerogrid.trail.sheet.SheetTab
 import de.zeibig.zerogrid.trail.sheet.TrailSheet
 import androidx.compose.foundation.shape.RoundedCornerShape
 import org.maplibre.android.maps.MapLibreMap
@@ -65,7 +67,7 @@ fun MapScreen(
     askPermission: () -> Unit,
     canAskAgain: () -> Boolean,
     attribution: List<String>,
-    sources: MapSources,
+    regions: RegionsController,
     savedState: Bundle?,
     startCamera: (MapController) -> Unit,
     onMapView: (MapLibreMap?, MapView?) -> Unit,
@@ -77,6 +79,7 @@ fun MapScreen(
     val dark by map.dark.collectAsState()
     val message by map.message.collectAsState()
     val step by sheet.step.collectAsState()
+    val installed by regions.installed.collectAsState()
     val locating by position.locating.collectAsState()
     val accuracy by position.accuracy.collectAsState()
     val hint by position.hint.collectAsState()
@@ -175,8 +178,15 @@ fun MapScreen(
                 }
             }
         }
-        TrailSheet(sheet, map, attribution, sources, onTrial)
-        // Above the sheet, moving with it up to the half step.
+        // Without a region the map is empty; this leads to where one is loaded. The sheet covers it when drawn up.
+        if (installed.isEmpty() && step == SheetStep.COLLAPSED) {
+            ZGButton(
+                onClick = { sheet.open(SheetTab.MAPS) },
+                kind = de.zeibig.zerogrid.trail.design.ZGButtonKind.PRIMARY,
+                modifier = Modifier.align(Alignment.Center).testTag("map-load-maps"),
+            ) { Text("Karten laden") }
+        }
+        // Rises with the sheet up to the half step. Drawn under the sheet: at the full step the sheet covers it.
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val navigationBarDp = with(density) { navigationBar.toDp() }
             val inset by animateDpAsState(
@@ -191,5 +201,6 @@ fun MapScreen(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = inset),
             )
         }
+        TrailSheet(sheet, map, attribution, regions, onTrial)
     }
 }

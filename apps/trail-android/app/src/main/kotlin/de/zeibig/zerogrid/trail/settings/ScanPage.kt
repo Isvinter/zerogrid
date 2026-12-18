@@ -2,6 +2,7 @@ package de.zeibig.zerogrid.trail.settings
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -145,6 +146,8 @@ private fun CameraPreview(
     val executor = remember { Executors.newSingleThreadExecutor() }
     val main = remember { ContextCompat.getMainExecutor(context) }
     val done = remember { AtomicBoolean(false) }
+    // Set when the page closes: a code found a moment before must not be applied after "Abbrechen".
+    val gone = remember { AtomicBoolean(false) }
     val view = remember { PreviewView(context) }
     var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     DisposableEffect(lifecycle) {
@@ -173,9 +176,12 @@ private fun CameraPreview(
                             if (found == null) {
                                 main.execute { onRefused() }
                             } else if (done.compareAndSet(false, true)) {
-                                main.execute { onFound(found) }
+                                main.execute { if (!gone.get()) onFound(found) }
                             }
                         }
+                    } catch (e: Exception) {
+                        // The core or the reader failed on this frame; the next one may do. Never end the app from here.
+                        Log.w("ScanPage", "reading a frame failed", e)
                     } finally {
                         image.close()
                     }
@@ -188,6 +194,8 @@ private fun CameraPreview(
         }, main)
         onDispose {
             closed = true
+            gone.set(true)
+            done.set(true)
             provider?.unbindAll()
             executor.shutdown()
         }

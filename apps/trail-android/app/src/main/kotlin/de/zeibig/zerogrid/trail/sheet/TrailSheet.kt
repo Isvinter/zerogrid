@@ -48,7 +48,8 @@ import de.zeibig.zerogrid.trail.design.ZGButton
 import de.zeibig.zerogrid.trail.design.panelBackground
 import de.zeibig.zerogrid.trail.map.MapController
 import de.zeibig.zerogrid.trail.map.MapLookControls
-import de.zeibig.zerogrid.trail.settings.MapSources
+import de.zeibig.zerogrid.trail.regions.MapsTab
+import de.zeibig.zerogrid.trail.regions.RegionsController
 import de.zeibig.zerogrid.trail.settings.SettingsTab
 import kotlin.math.abs
 import kotlinx.coroutines.launch
@@ -69,7 +70,7 @@ fun TrailSheet(
     sheet: SheetModel,
     map: MapController,
     attribution: List<String>,
-    sources: MapSources,
+    regions: RegionsController,
     onTrial: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -140,7 +141,7 @@ fun TrailSheet(
                 when (step) {
                     SheetStep.COLLAPSED -> CollapsedButtons(sheet)
                     SheetStep.HALF -> Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { MapLookControls(map) }
-                    SheetStep.FULL -> Tabs(sheet, map, attribution, sources, onTrial)
+                    SheetStep.FULL -> Tabs(sheet, map, attribution, regions, onTrial)
                 }
             }
         }
@@ -176,7 +177,7 @@ private fun CollapsedButtons(sheet: SheetModel) {
 }
 
 @Composable
-private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String>, sources: MapSources, onTrial: () -> Unit) {
+private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String>, regions: RegionsController, onTrial: () -> Unit) {
     val tab by sheet.tab.collectAsState()
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(ZG.Space.s2)) {
         SegmentedBar(
@@ -186,9 +187,8 @@ private fun Tabs(sheet: SheetModel, map: MapController, attribution: List<String
             modifier = Modifier.fillMaxWidth().testTag("sheet-tabs"),
         )
         when (tab) {
-            // Stage 1: empty; the list of the regions comes with the stage that installs them.
-            SheetTab.MAPS -> Box(Modifier.fillMaxSize().testTag("maps-tab"))
-            SheetTab.SETTINGS -> SettingsTab(sheet, map, attribution, sources, onTrial)
+            SheetTab.MAPS -> MapsTab(regions, sheet)
+            SheetTab.SETTINGS -> SettingsTab(sheet, map, attribution, regions, onTrial)
         }
     }
 }

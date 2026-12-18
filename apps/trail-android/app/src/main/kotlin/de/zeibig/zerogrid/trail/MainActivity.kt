@@ -28,6 +28,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZGTheme
 import de.zeibig.zerogrid.trail.location.DeclinationCache
@@ -46,7 +47,7 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
     val map = MapController(
         styles = { base, dark -> MapStyle(app.assets, ready.host.core).json(base, dark) },
         look = app.look,
-        bounds = ready.bounds,
+        bounds = ready.regions.bounds.value,
         scope = viewModelScope,
         density = app.resources.displayMetrics.density,
         logCamera = app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
@@ -59,6 +60,11 @@ class ScreenModel(app: TrailApp, ready: StartState.Ready) : ViewModel() {
         compass = SystemHeading(app) { declination.at(ready.location.last.value) },
         scope = viewModelScope,
     )
+
+    init {
+        // What the regions screen installs, deletes or hides reaches the map here.
+        viewModelScope.launch { ready.regions.reloads.collect { map.reloadRegions(it) } }
+    }
 
     override fun onCleared() {
         // The screen is gone for good: no demand and no compass stay behind.
@@ -119,8 +125,8 @@ class MainActivity : ComponentActivity() {
                         askPermission = {
                             locationPermission.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
                         },
-                        attribution = state.attribution,
-                        sources = state.sources,
+                        attribution = state.regions.attribution.collectAsState().value,
+                        regions = state.regions,
                         savedState = saved,
                         startCamera = { it.startCamera(camera.centre, camera.zoom) },
                         onMapView = { map, view -> this.map = map; mapView = view },

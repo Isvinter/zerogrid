@@ -12,7 +12,8 @@ import de.zeibig.zerogrid.trail.location.SystemLocationSource
 import de.zeibig.zerogrid.trail.map.LookStore
 import de.zeibig.zerogrid.trail.map.MapLook
 import de.zeibig.zerogrid.trail.map.installMapNetwork
-import de.zeibig.zerogrid.trail.settings.CoreMapSources
+import de.zeibig.zerogrid.trail.regions.CoreRegions
+import de.zeibig.zerogrid.trail.regions.RegionsController
 import de.zeibig.zerogrid.trail.settings.MapSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,17 +30,17 @@ import kotlinx.coroutines.withContext
 sealed interface StartState {
     data object Starting : StartState
 
-    /** [bounds] and [attribution] are those of the installed regions at the start. */
     class Ready(
         val host: CoreHost,
         val engine: ValhallaMobileEngine,
         /** The one GPS of the process, on this core. */
         val location: LocationService,
-        /** Where the maps come from; one for the process. */
-        val sources: MapSources,
-        val bounds: List<Double>?,
-        val attribution: List<String>,
-    ) : StartState
+        /** The regions and their downloads; one for the process, so that a download outlives the screen. */
+        val regions: RegionsController,
+    ) : StartState {
+        /** Where the maps come from. */
+        val sources: MapSources get() = regions
+    }
 
     /** [message] is German and carries the reason. */
     class Failed(val message: String) : StartState
@@ -104,9 +105,14 @@ class TrailApp : Application() {
         val ready = withContext(Dispatchers.IO) {
             val engine = engine ?: ValhallaMobileEngine(this@TrailApp).also { engine = it }
             val host = AppStart.run(this@TrailApp, options, engine, Dispatchers.Main)
-            val overview = host.core.overview()
             val location = LocationService(host.core, locationSource, scope)
-            StartState.Ready(host, engine, location, CoreMapSources(host.core, scope), overview.bounds, overview.attribution)
+            val regions = RegionsController(
+                core = CoreRegions(host.core),
+                progress = host.regionProgress,
+                forget = { id -> engine.forget(host.routingTiles(id)) },
+                scope = scope,
+            )
+            StartState.Ready(host, engine, location, regions)
         }
         // MapLibre insists on the main thread.
         withContext(Dispatchers.Main) {
