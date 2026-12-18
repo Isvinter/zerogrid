@@ -38,6 +38,22 @@ pub struct SettingsDto {
     assistant_enabled: bool,
     circle_view_hold_s: f64,
     thermal_return_min: f64,
+    // `#[serde(default)]` (serde = Rust's data conversion library) fills a field that
+    // is missing from the incoming JSON with the value of this function, so objects
+    // from before the thermal points still load.
+    #[serde(default = "default_hotspots_enabled")]
+    hotspots_enabled: bool,
+    #[serde(default = "default_hotspot_reserve_m")]
+    hotspot_reserve_m: f64,
+}
+
+// The defaults come from `VarioSettings::default()`, so there is one source of truth.
+fn default_hotspots_enabled() -> bool {
+    VarioSettings::default().hotspots_enabled
+}
+
+fn default_hotspot_reserve_m() -> f64 {
+    VarioSettings::default().hotspot_reserve_m
 }
 
 impl From<VarioSettings> for SettingsDto {
@@ -53,6 +69,8 @@ impl From<VarioSettings> for SettingsDto {
             assistant_enabled: settings.assistant_enabled,
             circle_view_hold_s: settings.circle_view_hold_s,
             thermal_return_min: settings.thermal_return_min,
+            hotspots_enabled: settings.hotspots_enabled,
+            hotspot_reserve_m: settings.hotspot_reserve_m,
         }
     }
 }
@@ -70,6 +88,8 @@ impl From<SettingsDto> for VarioSettings {
             assistant_enabled: dto.assistant_enabled,
             circle_view_hold_s: dto.circle_view_hold_s,
             thermal_return_min: dto.thermal_return_min,
+            hotspots_enabled: dto.hotspots_enabled,
+            hotspot_reserve_m: dto.hotspot_reserve_m,
         }
     }
 }
@@ -217,6 +237,33 @@ pub(crate) fn write_file(path: PathBuf, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thermal_point_settings_travel_through_the_dto_as_camel_case() {
+        let settings = VarioSettings {
+            hotspots_enabled: true,
+            hotspot_reserve_m: 200.0,
+            ..VarioSettings::default()
+        };
+        let json = serde_json::to_value(SettingsDto::from(settings)).unwrap();
+        assert_eq!(json["hotspotsEnabled"], true);
+        assert_eq!(json["hotspotReserveM"], 200.0);
+        let back: SettingsDto = serde_json::from_value(json).unwrap();
+        assert_eq!(VarioSettings::from(back), settings);
+    }
+
+    #[test]
+    fn a_dto_without_the_thermal_point_fields_gets_their_defaults() {
+        // What an older page or stored object without the two fields looks like.
+        let mut json = serde_json::to_value(SettingsDto::from(VarioSettings::default())).unwrap();
+        let object = json.as_object_mut().unwrap();
+        object.remove("hotspotsEnabled");
+        object.remove("hotspotReserveM");
+        let dto: SettingsDto = serde_json::from_value(json).unwrap();
+        let settings = VarioSettings::from(dto);
+        assert!(!settings.hotspots_enabled);
+        assert_eq!(settings.hotspot_reserve_m, 150.0);
+    }
 
     #[test]
     fn map_style_must_be_a_web_address_and_not_the_osm_tile_server() {
