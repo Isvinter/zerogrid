@@ -21,6 +21,7 @@ pub mod sensor;
 pub mod settings;
 pub mod sun;
 pub mod terrain;
+pub mod thermal;
 pub mod time;
 pub mod track;
 pub mod vario;
