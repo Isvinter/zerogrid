@@ -73,6 +73,72 @@ const SkyLogic = (() => {
     return `${points.length}|${parts.join(";")}`;
   }
 
+  /**
+   * A key that changes when Sky notes a new thermal, for keeping the pilot's pick in the
+   * assist row (`keepAssistPick`): the count and the mean climb of each thermal, newest
+   * first, to one decimal. Not their positions: the wind moves every remembered thermal
+   * with each status, which would drop the pick every few seconds. A new thermal raises
+   * the count or, with the memory full, shifts the climbs by one. Not the age either (it
+   * grows all the time). A missing number never throws; it becomes "–".
+   */
+  function notedThermalsKey(points) {
+    if (!points || points.length === 0) return "0";
+    const climbs = points.map((p) => (Number.isFinite(p?.meanClimbMps) ? p.meanClimbMps.toFixed(1) : "–"));
+    return `${points.length}|${climbs.join(";")}`;
+  }
+
+  // The markers of the kk7 thermal points: the weakest point shown (probability 0.15, the
+  // lower limit of the candidates) gets WEAK_OPACITY, and from STRONG_PROBABILITY on they
+  // are fully opaque; linear in between. Faint points stay visible, strong ones stand out.
+  const WEAK_PROBABILITY = 0.15;
+  const STRONG_PROBABILITY = 0.4;
+  const WEAK_OPACITY = 0.45;
+
+  /** Opacity (0.45–1) of a thermal point's marker by its probability; 0.45 for a missing one. */
+  function hotspotOpacity(probability) {
+    if (!Number.isFinite(probability)) return WEAK_OPACITY;
+    const share = Math.min(1, Math.max(0, (probability - WEAK_PROBABILITY) / (STRONG_PROBABILITY - WEAK_PROBABILITY)));
+    return WEAK_OPACITY + share * (1 - WEAK_OPACITY);
+  }
+
+  /**
+   * The stock line on the page "Thermikassistent": "412 Punkte · Umgebung zuletzt heute
+   * 9:40", on another day with the date as in the statistics ("17.12.2026"); without a
+   * fetch around a position only the count. `info` as from `hotspots_info`, `now` a Date.
+   */
+  function hotspotInfoText(info, now) {
+    const points = info?.points ?? 0;
+    if (!(points > 0)) return "Noch keine Punkte. Braucht Netz am Boden.";
+    const count = points === 1 ? "1 Punkt" : `${points} Punkte`;
+    const fetched = info.positionFetchedUnixS;
+    if (!Number.isFinite(fetched)) return count;
+    const at = new Date(fetched * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() &&
+      at.getDate() === now.getDate();
+    const when = sameDay
+      ? `heute ${at.getHours()}:${pad(at.getMinutes())}`
+      : `${pad(at.getDate())}.${pad(at.getMonth() + 1)}.${at.getFullYear()}`;
+    return `${count} · Umgebung zuletzt ${when}`;
+  }
+
+  // How often the page asks Rust to hand the thermal points to the engine and maybe fetch
+  // around the position, while Sky stands still on the ground (ms). Rust itself limits the
+  // requests to kk7; this only keeps the calls few.
+  const HOTSPOT_TICK_MS = 10000;
+
+  /**
+   * Whether the page calls `hotspots_tick` now: at once when the status first says
+   * `groundStill` (so a pilot who launches soon after "Start" still flies with points),
+   * then every 10 s while it stays so. Not on the ground: no call, and the timer starts
+   * over. Returns the time of the last call to keep (null: none yet).
+   */
+  function hotspotTickStep(lastTickMs, groundStill, nowMs) {
+    if (!groundStill) return { tick: false, lastTickMs: null };
+    const due = lastTickMs === null || nowMs - lastTickMs >= HOTSPOT_TICK_MS || nowMs < lastTickMs;
+    return due ? { tick: true, lastTickMs: nowMs } : { tick: false, lastTickMs };
+  }
+
   /** A shift with finite numbers that goes somewhere: (0, 0) has no direction. */
   const realShift = (east, north) => Number.isFinite(east) && Number.isFinite(north) && (east !== 0 || north !== 0);
 
@@ -285,7 +351,7 @@ const SkyLogic = (() => {
   const PAGE_FIELDS = {
     vario: ["climbThresholdMps", "sinkThresholdMps", "volume", "dampingS"],
     takeoff: ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"],
-    assistant: ["assistantEnabled", "circleViewHoldS", "thermalReturnMin"],
+    assistant: ["assistantEnabled", "circleViewHoldS", "thermalReturnMin", "hotspotsEnabled", "hotspotReserveM"],
   };
 
   /** A copy of `current` with only the values of `page` taken from `defaults`. */
@@ -501,7 +567,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { thermalLabel, thermalPointsKey, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
+  return { thermalLabel, thermalPointsKey, notedThermalsKey, hotspotOpacity, hotspotInfoText, hotspotTickStep, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };

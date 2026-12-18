@@ -9,6 +9,7 @@ const SETTINGS = {
   climbThresholdMps: 0.2, sinkThresholdMps: -2.5, volume: 0.8, dampingS: 1.5,
   toneAfterTakeoff: true, takeoffSpeedKmh: 15, glideWindowS: 20,
   assistantEnabled: true, circleViewHoldS: 20, thermalReturnMin: 5,
+  hotspotsEnabled: false, hotspotReserveM: 150,
 };
 
 test("bearing: north, east, across the date line", () => {
@@ -134,6 +135,7 @@ test("reset per page", () => {
     climbThresholdMps: 1, sinkThresholdMps: -4, volume: 0.1, dampingS: 3,
     toneAfterTakeoff: false, takeoffSpeedKmh: 30, glideWindowS: 60,
     assistantEnabled: false, circleViewHoldS: 60, thermalReturnMin: 10,
+    hotspotsEnabled: true, hotspotReserveM: 300,
   };
   const before = JSON.stringify(current);
   assert.deepEqual(L.resetPage("vario", current, SETTINGS), {
@@ -144,6 +146,7 @@ test("reset per page", () => {
   });
   assert.deepEqual(L.resetPage("assistant", current, SETTINGS), {
     ...current, assistantEnabled: true, circleViewHoldS: 20, thermalReturnMin: 5,
+    hotspotsEnabled: false, hotspotReserveM: 150,
   });
   assert.deepEqual(L.resetPage("nothing", current, SETTINGS), current);
   assert.notEqual(L.resetPage("nothing", current, SETTINGS), current);
@@ -430,4 +433,74 @@ test("the next thermal point's distance is rounded like the landing point's", ()
   assert.equal(text(999), "Thermik 1,0 km");
   assert.equal(L.distanceText(999), "1,0 km");
   assert.equal(text(1234), "Thermik 1,2 km");
+});
+
+// ---- Thermal points (kk7): the page ----
+
+test("the defaults of the assistant page also reset the thermal points", () => {
+  const defaults = { ...SETTINGS, hotspotsEnabled: false, hotspotReserveM: 150 };
+  const current = { ...defaults, hotspotsEnabled: true, hotspotReserveM: 300, assistantEnabled: false, volume: 0.1 };
+  assert.deepEqual(L.resetPage("assistant", current, defaults), { ...defaults, volume: 0.1 });
+  for (const page of ["vario", "takeoff"]) {
+    const reset = L.resetPage(page, current, defaults);
+    assert.deepEqual([reset.hotspotsEnabled, reset.hotspotReserveM], [true, 300]);
+  }
+  // The overview row of the page stays as it is.
+  assert.equal(L.rowValues({ settings: current }).assistant, "Aus");
+});
+
+test("noted thermals key: a new thermal changes it, wind drift and age do not", () => {
+  const a = { latitudeDeg: 47.1234, longitudeDeg: 11.5678, meanClimbMps: 1.84, ageS: 60 };
+  const b = { latitudeDeg: 47.1500, longitudeDeg: 11.6000, meanClimbMps: 1.2, ageS: 400 };
+  const key = L.notedThermalsKey([a, b]);
+  // The wind moves every remembered thermal; the age grows.
+  const drift = (p, s) => ({ ...p, latitudeDeg: p.latitudeDeg + 0.003, longitudeDeg: p.longitudeDeg + 0.002, ageS: p.ageS + s });
+  assert.equal(L.notedThermalsKey([drift(a, 30), drift(b, 30)]), key);
+  // A new thermal in front of them.
+  const c = { latitudeDeg: 47.2, longitudeDeg: 11.7, meanClimbMps: 2.1, ageS: 5 };
+  assert.notEqual(L.notedThermalsKey([c, a, b]), key);
+  // The memory is full: the oldest falls out, the count stays the same.
+  assert.notEqual(L.notedThermalsKey([c, a]), key);
+  assert.equal(L.notedThermalsKey([]), L.notedThermalsKey(null));
+  assert.notEqual(L.notedThermalsKey([a]), L.notedThermalsKey([]));
+  // A missing number never throws.
+  assert.equal(typeof L.notedThermalsKey([{}]), "string");
+});
+
+test("the stock line of the thermal points", () => {
+  const now = new Date(2026, 11, 18, 14, 5);
+  const at = (date) => Math.round(date.getTime() / 1000);
+  assert.equal(L.hotspotInfoText({ points: 0, positionFetchedUnixS: null }, now),
+    "Noch keine Punkte. Braucht Netz am Boden.");
+  assert.equal(L.hotspotInfoText(null, now), "Noch keine Punkte. Braucht Netz am Boden.");
+  assert.equal(L.hotspotInfoText({ points: 412, positionFetchedUnixS: at(new Date(2026, 11, 18, 9, 40)) }, now),
+    "412 Punkte · Umgebung zuletzt heute 9:40");
+  assert.equal(L.hotspotInfoText({ points: 412, positionFetchedUnixS: at(new Date(2026, 11, 17, 18, 3)) }, now),
+    "412 Punkte · Umgebung zuletzt 17.12.2026");
+  assert.equal(L.hotspotInfoText({ points: 412, positionFetchedUnixS: null }, now), "412 Punkte");
+  assert.equal(L.hotspotInfoText({ points: 1, positionFetchedUnixS: null }, now), "1 Punkt");
+});
+
+test("the opacity of a thermal point on the map follows its probability", () => {
+  const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
+  near(L.hotspotOpacity(0.15), 0.45);
+  near(L.hotspotOpacity(0.275), 0.725);
+  near(L.hotspotOpacity(0.4), 1);
+  near(L.hotspotOpacity(0.9), 1);
+  near(L.hotspotOpacity(NaN), 0.45);
+  near(L.hotspotOpacity(0.05), 0.45);
+});
+
+test("the thermal points tick: at once on the ground, then every 10 s, reset in the air", () => {
+  // First true: tick at once.
+  assert.deepEqual(L.hotspotTickStep(null, true, 1000), { tick: true, lastTickMs: 1000 });
+  // Within 10 s: no tick, the time of the last one stays.
+  assert.deepEqual(L.hotspotTickStep(1000, true, 10999), { tick: false, lastTickMs: 1000 });
+  // After 10 s: tick.
+  assert.deepEqual(L.hotspotTickStep(1000, true, 11000), { tick: true, lastTickMs: 11000 });
+  // Not on the ground: no tick, the timer resets, so the next ground status ticks at once.
+  assert.deepEqual(L.hotspotTickStep(11000, false, 12000), { tick: false, lastTickMs: null });
+  assert.deepEqual(L.hotspotTickStep(null, true, 12200), { tick: true, lastTickMs: 12200 });
+  // A clock that went back never blocks the tick for long.
+  assert.deepEqual(L.hotspotTickStep(50000, true, 20000), { tick: true, lastTickMs: 20000 });
 });
