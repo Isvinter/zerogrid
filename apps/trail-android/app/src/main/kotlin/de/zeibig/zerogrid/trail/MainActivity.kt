@@ -27,7 +27,10 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
+import de.zeibig.zerogrid.trail.regions.DownloadService
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import de.zeibig.zerogrid.trail.design.LocalZG
 import de.zeibig.zerogrid.trail.design.ZGTheme
@@ -107,6 +110,14 @@ class MainActivity : ComponentActivity() {
         // A task restored after the process died brings its first intent back; its start options
         // (reset, import) must not run again over the data of the meantime.
         app.start(if (savedInstanceState == null) AppStart.options(this, intent) else AppStart.Options())
+        // The checks that kill the process mid-download start the download like a tap on "Laden".
+        if (savedInstanceState == null) AppStart.loadRegion(this, intent)?.let { id ->
+            lifecycleScope.launch {
+                val ready = app.state.first { it is StartState.Ready } as StartState.Ready
+                ready.regions.install(id)
+                DownloadService.start(this@MainActivity)
+            }
+        }
         // Trial page: remove after the trial on the S23
         if (savedInstanceState == null && AppStart.opensTrial(intent)) TrialHook.open.value = true
         val camera = AppStart.camera(this, intent)

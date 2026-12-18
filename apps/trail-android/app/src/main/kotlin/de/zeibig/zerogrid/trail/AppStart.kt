@@ -17,6 +17,8 @@ object AppStart {
         val resetData: Boolean = false,
         /** A region package on the device; it is copied inside the app first, as the core moves the files. */
         val importFixture: String? = null,
+        /** The address of Base's share, as typed in the connections page. */
+        val catalogSource: String? = null,
     )
 
     /** Where the camera of one screen starts, as asked for by a device test. */
@@ -30,8 +32,13 @@ object AppStart {
         return Options(
             resetData = intent.getStringExtra("resetData") == "true",
             importFixture = intent.getStringExtra("importFixture"),
+            catalogSource = intent.getStringExtra("catalogSource"),
         )
     }
+
+    /** The region that a script has the app load as soon as it is up (`--es loadRegion <id>`); debug builds only. */
+    fun loadRegion(context: Context, intent: Intent): String? =
+        if (debuggable(context)) intent.getStringExtra("loadRegion") else null
 
     fun camera(context: Context, intent: Intent): Camera {
         if (!debuggable(context)) return Camera(null, null)
@@ -63,6 +70,7 @@ object AppStart {
         if (options.resetData) data.deleteRecursively()
         val host = CoreHost(data, main)
         host.core.setValhallaEngine(engine)
+        options.catalogSource?.let { host.core.setCatalogSource(it) }
         options.importFixture?.let { fixture ->
             val copy = File(context.cacheDir, "import/${File(fixture).name}")
             copy.deleteRecursively()

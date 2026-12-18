@@ -1,6 +1,8 @@
 #!/bin/bash
 # Runs the device tests on the emulator `trail`. Starts it headless if none runs and stops
-# only one it started itself. At the end it runs scripts/process-death-check.sh. Every adb call names the emulator by serial, so a phone that is
+# only one it started itself. It also starts two `share-serve` on this machine (8766 fast with
+# `mini`, 8767 throttled to 200 KiB/s with `mini-contours`; the emulator reaches them at 10.0.2.2)
+# and stops those. At the end it runs scripts/process-death-check.sh and scripts/kill-download-check.sh. Every adb call names the emulator by serial, so a phone that is
 # attached is never touched. Extra arguments go to Gradle, e.g.
 #   scripts/test.sh -Pandroid.testInstrumentationRunnerArguments.class=de.zeibig.zerogrid.trail.ValhallaEngineTest
 set -euo pipefail
@@ -24,13 +26,44 @@ if [ -z "$serial" ]; then
     >"${TMPDIR:-/tmp}/trail-emulator.log" 2>&1 &
   started_pid=$!
 fi
+server_pids=()
+server_data="$(mktemp -d)"
 cleanup() {
+  # Only the servers started here, by their pids.
+  for pid in "${server_pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  for pid in "${server_pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+  rm -rf "$server_data"
   if [ -n "$started_pid" ]; then
     adb -s "$serial" emu kill >/dev/null 2>&1 || true
     wait "$started_pid" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT
+
+# The two map servers of the region tests. A port that is taken belongs to something else: stop, do not guess.
+(cd "$root" && cargo build -q -p core-share --bin share-serve)
+serve() { # <port> <seed> [extra share-serve arguments...]
+  local port="$1" seed="$2"; shift 2
+  if (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+    echo "port $port is already in use; the region tests need it" >&2
+    exit 1
+  fi
+  "$root/target/debug/share-serve" --data "$server_data/$port" --port "$port" \
+    --seed-region "$root/fixtures/regions/$seed" "$@" >"$server_data/$port.log" 2>&1 &
+  server_pids+=($!)
+  local waited=0
+  until grep -q '^serving ' "$server_data/$port.log" 2>/dev/null; do
+    waited=$((waited + 1))
+    if [ "$waited" -gt 600 ] || ! kill -0 "${server_pids[-1]}" 2>/dev/null; then
+      echo "share-serve on $port did not start:" >&2
+      cat "$server_data/$port.log" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+}
+serve 8766 mini
+serve 8767 mini-contours --throttle 200
 
 adb -s "$serial" wait-for-device
 until [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
@@ -59,6 +92,7 @@ if adb -s "$serial" shell test -d /data/local/tmp/mini; then :; else
 fi
 ANDROID_SERIAL="$serial" ./gradlew installDebug installDebugAndroidTest -q
 scripts/process-death-check.sh "$serial"
+scripts/kill-download-check.sh "$serial"
 
 # LocationPermissionTest needs the app without the exact position, and taking a permission away
 # kills the app's process, which the instrumentation cannot survive. So the permission is taken
