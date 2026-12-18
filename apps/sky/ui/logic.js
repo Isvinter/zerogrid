@@ -57,14 +57,24 @@ const SkyLogic = (() => {
    * A key of the thermal points that only changes when something visible does: the count
    * and per point the position to about 10 m (4 decimals of a degree), the climb to one
    * decimal and the age to 10 s. The points move a little with every status while there
-   * is wind; the map is only set again when this key changes.
+   * is wind; the map is only set again when this key changes. A missing number never
+   * throws (that would stop the whole status from being shown); it becomes "–".
    */
   function thermalPointsKey(points) {
     if (!points || points.length === 0) return "0";
+    const fixed = (value, digits) => (Number.isFinite(value) ? value.toFixed(digits) : "–");
     const parts = points.map((p) =>
-      [p.latitudeDeg.toFixed(4), p.longitudeDeg.toFixed(4), p.meanClimbMps.toFixed(1), Math.round(p.ageS / 10)].join(","));
+      [
+        fixed(p?.latitudeDeg, 4),
+        fixed(p?.longitudeDeg, 4),
+        fixed(p?.meanClimbMps, 1),
+        Number.isFinite(p?.ageS) ? Math.round(p.ageS / 10) : "–",
+      ].join(","));
     return `${points.length}|${parts.join(";")}`;
   }
+
+  /** A shift with finite numbers that goes somewhere: (0, 0) has no direction. */
+  const realShift = (east, north) => Number.isFinite(east) && Number.isFinite(north) && (east !== 0 || north !== 0);
 
   /** The bearing from the glider's fix to a point, as seen along its course; null without a course. */
   function arrowToward(fix, latitudeDeg, longitudeDeg) {
@@ -87,7 +97,7 @@ const SkyLogic = (() => {
         const east = view.shiftEastM;
         const north = view.shiftNorthM;
         let arrow = null;
-        if (Number.isFinite(east) && Number.isFinite(north) && Number.isFinite(view.headingDeg)) {
+        if (realShift(east, north) && Number.isFinite(view.headingDeg)) {
           // atan2(east, north) is the compass direction of the shift.
           arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
         }
@@ -163,7 +173,7 @@ const SkyLogic = (() => {
       const r = hollow ? size * 0.015 : size * (0.015 + 0.0125 * clamp(climb, 0, 4));
       picture.dots.push({ x: spot.x, y: spot.y, r, hollow });
     }
-    if (view.advice === "shift" && Number.isFinite(view.shiftEastM) && Number.isFinite(view.shiftNorthM)) {
+    if (view.advice === "shift" && realShift(view.shiftEastM, view.shiftNorthM)) {
       const end = place(view.shiftEastM, view.shiftNorthM);
       picture.arrow = { x1: middle, y1: middle, x2: end.x, y2: end.y };
     }

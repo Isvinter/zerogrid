@@ -309,3 +309,26 @@ test("thermal points key: stable below the rounding, changes above it, empty equ
   assert.notEqual(L.thermalPointsKey([p, p]), key);
   assert.equal(L.thermalPointsKey([]), L.thermalPointsKey(null));
 });
+
+test("thermal points key: missing numbers neither throw nor match a real point", () => {
+  const p = { latitudeDeg: 47.12341, longitudeDeg: 11.56781, meanClimbMps: 1.84, ageS: 61 };
+  const key = L.thermalPointsKey([p]);
+  for (const field of ["latitudeDeg", "longitudeDeg", "meanClimbMps", "ageS"]) {
+    for (const value of [null, undefined, NaN, Infinity]) {
+      const odd = L.thermalPointsKey([{ ...p, [field]: value }]);
+      assert.equal(typeof odd, "string");
+      assert.notEqual(odd, key, `${field} ${value}`);
+    }
+  }
+  assert.equal(typeof L.thermalPointsKey([null]), "string");
+});
+
+test("a shift of (0, 0) gives no arrow, in the line or in the picture", () => {
+  const still = { ...CIRCLING, shiftEastM: 0, shiftNorthM: 0 };
+  const line = L.assistLine({ thermal: { view: still, back: null } });
+  assert.equal(line.kind, "thermal");
+  assert.equal(line.text, "Verlagern");
+  assert.equal(line.arrowDeg, null);
+  const picture = L.circlePicture({ ...VIEW, advice: "shift", shiftEastM: 0, shiftNorthM: 0 }, 200, 25);
+  assert.equal(picture.arrow, null);
+});

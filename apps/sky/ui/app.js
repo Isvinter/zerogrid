@@ -13,8 +13,9 @@ window.addEventListener("unhandledrejection", (event) =>
 // What the thermal assistant showed during the flight: set by render and renderThermal,
 // never reset (the smoke test reports it once at the end). `tilesHidden`: the tiles of
 // speed, course and glide ratio were really hidden behind the circle picture on the
-// instruments page; `mapPoints` and `dots` are the most thermal points on the map and
-// dots in the picture seen at once.
+// instruments page; `tilesBack`: after the hold they were back in place of the picture;
+// `mapPoints` and `dots` are the most thermal points on the map and dots in the picture
+// seen at once.
 const thermalSeen = {
   view: false,
   shift: false,
@@ -22,6 +23,7 @@ const thermalSeen = {
   hold: false,
   back: false,
   tilesHidden: false,
+  tilesBack: false,
   mapPoints: 0,
   dots: 0,
 };
@@ -175,15 +177,17 @@ function render(status) {
   FlightMap.setLanding(status?.landing ?? null);
   lastLanding = status?.landing ?? null;
   lastCourseFix = fix ?? null;
+
+  renderRecording(status?.recording ?? null, status?.flight ?? null);
+  renderWarnings(status?.airspaceWarnings ?? []);
+  if (activePage === "settings" && !$("sub-sensors").hidden) renderSensors(status);
+
+  // The thermal assistant last: nothing of it can keep an airspace warning from showing.
   renderThermal(status?.thermal ?? null);
   renderThermalPoints(status?.thermal?.thermals ?? []);
   showAssist();
   thermalSeen.back ||= $("assist").dataset.kind === "back";
   thermalSeen.mapPoints = Math.max(thermalSeen.mapPoints, FlightMap.thermalPointCount());
-
-  renderRecording(status?.recording ?? null, status?.flight ?? null);
-  renderWarnings(status?.airspaceWarnings ?? []);
-  if (activePage === "settings" && !$("sub-sensors").hidden) renderSensors(status);
 }
 
 // ---- Assist row ----
@@ -319,6 +323,21 @@ function tilesHiddenByCircle() {
   );
 }
 
+/**
+ * For the smoke test: the picture is gone and the three tiles are laid out again. By the
+ * computed style, so that it also holds while another page is shown (the flight leaves its
+ * thermal while the smoke test looks at the map).
+ */
+function tilesBackAfterCircle() {
+  const tiles = document.querySelector("#page-instruments .tiles");
+  return (
+    $("circle-view").hasAttribute("hidden") &&
+    !tiles.classList.contains("circling") &&
+    !$("instruments-main").classList.contains("circling") &&
+    [...tiles.querySelectorAll(".not-circling")].every((tile) => getComputedStyle(tile).display !== "none")
+  );
+}
+
 /** The thermal assistant of a status (`status.thermal`): shows or hides the circle picture. */
 function renderThermal(thermal) {
   lastThermal = thermal ?? null;
@@ -333,6 +352,7 @@ function renderThermal(thermal) {
   }
   if (!visible) {
     shownRadius = null;
+    if (thermalSeen.hold && !thermalSeen.tilesBack) thermalSeen.tilesBack = tilesBackAfterCircle();
     return;
   }
   if (Number.isFinite(view.radiusM)) shownRadius = SkyLogic.smoothRadius(shownRadius, view.radiusM);
