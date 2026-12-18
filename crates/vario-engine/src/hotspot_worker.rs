@@ -90,6 +90,10 @@ struct Shared {
     result: Mutex<Option<Hotspot>>,
     terrain: Mutex<Arc<dyn Terrain>>,
     stop: AtomicBool,
+    /// `true` from taking a job (under the jobs lock) until it is done; lets the tests
+    /// wait for real completion. `#[cfg(test)]`: only built for the tests.
+    #[cfg(test)]
+    busy: AtomicBool,
 }
 
 /// The choosing thread. Stops when the value is dropped.
@@ -107,6 +111,8 @@ impl HotspotWorker {
             result: Mutex::new(None),
             terrain: Mutex::new(Arc::new(NoTerrain)),
             stop: AtomicBool::new(false),
+            #[cfg(test)]
+            busy: AtomicBool::new(false),
         });
         let thread_shared = Arc::clone(&shared);
         let thread = std::thread::Builder::new()
@@ -234,6 +240,8 @@ fn run(shared: &Shared) {
                     return;
                 }
                 if let Some(next) = jobs.pop_front() {
+                    #[cfg(test)]
+                    shared.busy.store(true, Ordering::SeqCst);
                     break next;
                 }
                 // `wait` releases the lock while sleeping and takes it again on waking.
@@ -252,6 +260,8 @@ fn run(shared: &Shared) {
                 *lock(&shared.result) = point;
             }
         }
+        #[cfg(test)]
+        shared.busy.store(false, Ordering::SeqCst);
     }
 }
 
@@ -293,15 +303,22 @@ mod tests {
         }
     }
 
-    /// Waits until the thread has done everything handed over so far.
+    /// Waits until the thread has done everything handed over so far: the queue is
+    /// empty and no job is running. Both are looked at under the jobs lock, and the
+    /// thread marks itself busy under that lock when it takes a job, so a job cannot be
+    /// between the two.
     fn settled(worker: &HotspotWorker) {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !lock(&worker.shared.jobs).is_empty() {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            {
+                let jobs = lock(&worker.shared.jobs);
+                if jobs.is_empty() && !worker.shared.busy.load(Ordering::SeqCst) {
+                    return;
+                }
+            }
             assert!(Instant::now() < deadline, "jobs not done in time");
-            std::thread::sleep(Duration::from_millis(2));
+            std::thread::sleep(Duration::from_millis(1));
         }
-        // The last job may still be running: wait a little more.
-        std::thread::sleep(Duration::from_millis(20));
     }
 
     #[test]
@@ -363,6 +380,7 @@ mod tests {
                 result: Mutex::new(None),
                 terrain: Mutex::new(Arc::new(NoTerrain)),
                 stop: AtomicBool::new(false),
+                busy: AtomicBool::new(false),
             }),
             // No thread: only the queue is looked at.
             thread: None,

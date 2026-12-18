@@ -50,8 +50,10 @@ const BUFFER_S: f64 = HISTORY_S + 30.0;
 /// the glider is still at the thermal, and the direction would only jump around.
 const MIN_BACK_DISTANCE_M: f64 = 50.0;
 /// Shortest time (s) between two choices of the next thermal point: each one checks the
-/// ground along glide paths, which must not run at the pace of the vario.
-const HOTSPOT_INTERVAL_S: f64 = 1.0;
+/// ground along glide paths, which must not run at the pace of the vario. "At most once
+/// per second" is a cost limit; like [`TRACK_INTERVAL_S`] it is slightly below one second
+/// so that a GPS delivering at 1 Hz with a little jitter does not lose every other choice.
+const HOTSPOT_INTERVAL_S: f64 = 0.9;
 /// At takeoff, the first layer with a thermal point this close (m) to the takeoff is the
 /// layer of the flight: as far as a choice ever reaches ([`hotspots::MAX_DISTANCE_M`]).
 ///
@@ -1295,43 +1297,19 @@ impl Processor {
         let (Some(glide), Some(drift)) = (self.shown_glide(), self.drift_at(now_s)) else {
             return;
         };
-        let course = glide.course_deg.to_radians();
-        let air_east = glide.ground_speed_mps * course.sin() - drift.east_mps;
-        let air_north = glide.ground_speed_mps * course.cos() - drift.north_mps;
-        let airspeed_mps = air_east.hypot(air_north);
-        // Comparisons with NaN are false: a glide with NaN in it is never remembered.
-        if glide.sink_mps >= MIN_PERFORMANCE_SINK_MPS
-            && PERFORMANCE_AIRSPEED_MPS.contains(&airspeed_mps)
-        {
-            let performance = Performance {
-                airspeed_mps,
-                sink_mps: glide.sink_mps,
-            };
+        if let Some(performance) = measured_performance(&glide, drift) {
             self.performance = Some((performance, now_s));
         }
     }
 
-    /// How far the glider gets in each direction now. With a wind estimate: the
-    /// performance measured in the last 30 minutes (else a school glider's) in that wind.
-    /// Without one: only the glide just measured, near its course. Else nothing.
+    /// How far the glider gets in each direction now (see [`glide_model_from`]).
     fn glide_model(&self, now_s: f64) -> Option<GlideModel> {
-        let Some(drift) = self.drift_at(now_s) else {
-            return self.shown_glide().map(|glide| GlideModel::Measured {
-                ratio: glide.ratio,
-                course_deg: glide.course_deg,
-            });
-        };
-        let performance = self
-            .performance
-            .filter(|&(_, since_s)| (0.0..PERFORMANCE_VALID_S).contains(&(now_s - since_s)))
-            .map_or(
-                Performance {
-                    airspeed_mps: DEFAULT_AIRSPEED_MPS,
-                    sink_mps: DEFAULT_SINK_MPS,
-                },
-                |(performance, _)| performance,
-            );
-        Some(GlideModel::Wind { performance, drift })
+        glide_model_from(
+            self.drift_at(now_s),
+            self.shown_glide(),
+            self.performance,
+            now_s,
+        )
     }
 
     /// Counts how long the fixes have been slow. A fix without a speed, or after a gap
@@ -1697,6 +1675,52 @@ impl Processor {
             self.push_summary(format!("logging stopped: {error}"));
         }
     }
+}
+
+/// The glider's performance in a glide, if it is worth remembering: its sink, and its
+/// speed through the air (the velocity over ground along the glide's course minus the
+/// movement of the air). `None` for a sink below [`MIN_PERFORMANCE_SINK_MPS`] or an
+/// airspeed outside [`PERFORMANCE_AIRSPEED_MPS`].
+fn measured_performance(glide: &Glide, drift: Drift) -> Option<Performance> {
+    let course = glide.course_deg.to_radians();
+    let air_east = glide.ground_speed_mps * course.sin() - drift.east_mps;
+    let air_north = glide.ground_speed_mps * course.cos() - drift.north_mps;
+    let airspeed_mps = air_east.hypot(air_north);
+    // Comparisons with NaN are false: a glide with NaN in it is never remembered.
+    let usable = glide.sink_mps >= MIN_PERFORMANCE_SINK_MPS
+        && PERFORMANCE_AIRSPEED_MPS.contains(&airspeed_mps);
+    usable.then_some(Performance {
+        airspeed_mps,
+        sink_mps: glide.sink_mps,
+    })
+}
+
+/// How far the glider gets in each direction at `now_s`. With a wind estimate (`drift`):
+/// the performance remembered at most [`PERFORMANCE_VALID_S`] ago (else a school
+/// glider's) in that wind. Without one: only the glide just measured (`shown`), near its
+/// course. Else nothing.
+fn glide_model_from(
+    drift: Option<Drift>,
+    shown: Option<Glide>,
+    remembered: Option<(Performance, f64)>,
+    now_s: f64,
+) -> Option<GlideModel> {
+    let Some(drift) = drift else {
+        return shown.map(|glide| GlideModel::Measured {
+            ratio: glide.ratio,
+            course_deg: glide.course_deg,
+        });
+    };
+    let performance = remembered
+        .filter(|&(_, since_s)| (0.0..PERFORMANCE_VALID_S).contains(&(now_s - since_s)))
+        .map_or(
+            Performance {
+                airspeed_mps: DEFAULT_AIRSPEED_MPS,
+                sink_mps: DEFAULT_SINK_MPS,
+            },
+            |(performance, _)| performance,
+        );
+    Some(GlideModel::Wind { performance, drift })
 }
 
 /// Seconds per circle of a typical thermalling paraglider (18°/s). The delay of the
@@ -3732,6 +3756,184 @@ mod tests {
                 chooser.step(&mut processor);
                 assert_eq!(next_of(&processor), None, "2D at {} s", fix.time.as_secs());
             }
+        }
+    }
+
+    /// A glide of 12 m/s over ground with ratio 8 on this course.
+    fn glide_on(course_deg: f64, sink_mps: f64) -> Glide {
+        Glide {
+            ratio: 8.0,
+            course_deg,
+            ground_speed_mps: 12.0,
+            sink_mps,
+        }
+    }
+
+    /// The air moving east at 4 m/s (wind from the west).
+    const EAST_4: Drift = Drift {
+        east_mps: 4.0,
+        north_mps: 0.0,
+    };
+
+    fn airspeed_of(glide: &Glide) -> Option<f64> {
+        measured_performance(glide, EAST_4).map(|p| p.airspeed_mps)
+    }
+
+    #[test]
+    fn the_remembered_airspeed_is_the_ground_velocity_minus_the_wind() {
+        // Downwind: 12 m/s over ground is 8 m/s through the air.
+        let downwind = airspeed_of(&glide_on(90.0, 1.0)).unwrap();
+        assert!((downwind - 8.0).abs() < 1e-9, "{downwind}");
+        // Upwind: 12 m/s over ground is 16 m/s through the air.
+        let upwind = airspeed_of(&glide_on(270.0, 1.0)).unwrap();
+        assert!((upwind - 16.0).abs() < 1e-9, "{upwind}");
+        // Across: crabbing, sqrt(12² + 4²).
+        let across = airspeed_of(&glide_on(0.0, 1.0)).unwrap();
+        assert!((across - 160f64.sqrt()).abs() < 1e-9, "{across}");
+        let sink = measured_performance(&glide_on(90.0, 1.3), EAST_4)
+            .unwrap()
+            .sink_mps;
+        assert_eq!(sink, 1.3);
+    }
+
+    #[test]
+    fn only_a_plausible_glide_is_remembered() {
+        // Sink: 0.5 m/s is enough, less is not.
+        assert!(airspeed_of(&glide_on(90.0, 0.5)).is_some());
+        assert_eq!(airspeed_of(&glide_on(90.0, 0.49)), None);
+        assert_eq!(airspeed_of(&glide_on(90.0, f64::NAN)), None);
+        // Airspeed: 5 to 20 m/s.
+        let ground = |speed: f64, course_deg: f64| Glide {
+            ground_speed_mps: speed,
+            ..glide_on(course_deg, 1.0)
+        };
+        assert!(airspeed_of(&ground(9.0, 90.0)).is_some(), "5 m/s");
+        assert_eq!(airspeed_of(&ground(8.9, 90.0)), None, "4.9 m/s");
+        assert!(airspeed_of(&ground(16.0, 270.0)).is_some(), "20 m/s");
+        assert_eq!(airspeed_of(&ground(16.1, 270.0)), None, "20.1 m/s");
+    }
+
+    #[test]
+    fn the_glide_model_uses_the_remembered_performance_for_30_minutes() {
+        let defaults = Performance {
+            airspeed_mps: 10.0,
+            sink_mps: 1.2,
+        };
+        let measured = measured_performance(&glide_on(90.0, 1.0), EAST_4).unwrap();
+        let wind = |performance| {
+            Some(GlideModel::Wind {
+                performance,
+                drift: EAST_4,
+            })
+        };
+        let remembered = Some((measured, 100.0));
+        let at = |now_s| glide_model_from(Some(EAST_4), None, remembered, now_s);
+        assert_eq!(at(100.0), wind(measured));
+        assert_eq!(at(100.0 + 1799.0), wind(measured));
+        assert_eq!(at(100.0 + 1801.0), wind(defaults));
+        // Nothing remembered yet: the school glider.
+        assert_eq!(
+            glide_model_from(Some(EAST_4), None, None, 0.0),
+            wind(defaults)
+        );
+
+        // Without a wind estimate: the glide just measured, or nothing.
+        let shown = glide_on(45.0, 1.25);
+        assert_eq!(
+            glide_model_from(None, Some(shown), remembered, 200.0),
+            Some(GlideModel::Measured {
+                ratio: 8.0,
+                course_deg: 45.0
+            })
+        );
+        assert_eq!(glide_model_from(None, None, remembered, 200.0), None);
+    }
+
+    #[test]
+    fn a_glide_sinking_too_little_keeps_the_performance_remembered_before() {
+        // Circles in calm air (a wind estimate), a glide sinking at 1.25 m/s (remembered),
+        // then 60 s sinking only 0.2 m/s: the glide is shown, but not remembered.
+        let all = sim_events(glide_flight(
+            vec![
+                Segment::straight(30.0, -1.25),
+                Segment::circling(80.0, 1.0, 20.0),
+                Segment::straight(40.0, -1.25),
+                Segment::straight(60.0, -0.2),
+            ],
+            None,
+        ));
+        let target = point_from(&fix_at(&all, 150.0), 2000.0, 0.0);
+        let layers = vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 1100.0, layers);
+        let mut chooser = ChooserLoop::new(1100.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 150.0);
+        let (before, since_s) = processor.performance.expect("remembered");
+        assert!((before.sink_mps - 1.25).abs() < 0.1, "{before:?}");
+        assert!((before.airspeed_mps - 10.0).abs() < 0.5, "{before:?}");
+        assert!(since_s > 140.0, "{since_s}");
+
+        fly(&mut processor, &mut chooser, &all, 150.0, 210.0);
+        assert!(processor.status(210.0, true).glide_ratio.is_some());
+        let (after, since_s) = processor.performance.unwrap();
+        // The window (20 s) still held some of the faster sink until about 175 s; after
+        // that nothing new was remembered.
+        assert!(since_s < 180.0, "remembered at {since_s} s: {after:?}");
+        assert!(after.sink_mps >= 0.5, "{after:?}");
+    }
+
+    /// The events of `events` with every time multiplied by `factor`.
+    fn scaled(events: &[SensorEvent], factor: f64) -> Vec<SensorEvent> {
+        let at = |time: Timestamp| Timestamp::from_secs(time.as_secs() * factor);
+        events
+            .iter()
+            .map(|event| match *event {
+                SensorEvent::Accel(sample) => {
+                    SensorEvent::Accel(flight_core::sensor::AccelSample {
+                        time: at(sample.time),
+                        ..sample
+                    })
+                }
+                SensorEvent::Pressure(sample) => {
+                    SensorEvent::Pressure(flight_core::sensor::PressureSample {
+                        time: at(sample.time),
+                        ..sample
+                    })
+                }
+                SensorEvent::Gps(fix) => SensorEvent::Gps(GpsFix {
+                    time: at(fix.time),
+                    ..fix
+                }),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_choice_on_every_fix_also_when_the_fixes_come_a_little_early() {
+        // Fixes 0.98 s apart instead of 1 s.
+        let all = scaled(&sixty_s_glide(), 0.98);
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let mut processor = hotspot_processor(
+            &hotspot_settings(),
+            700.0,
+            vec![layer("jul_10", vec![target])],
+        );
+        let mut choices_per_fix = Vec::new();
+        for event in &all {
+            processor.handle(event);
+            if let SensorEvent::Gps(fix) = event {
+                let jobs = processor.take_hotspot_jobs();
+                let choices = jobs
+                    .iter()
+                    .filter(|job| matches!(job, HotspotJob::Choose(_)))
+                    .count();
+                choices_per_fix.push((fix.time.as_secs(), choices));
+            }
+        }
+        // From the first choice (the takeoff) on, one choice per fix.
+        let first = choices_per_fix.iter().position(|&(_, n)| n > 0).unwrap();
+        assert!(choices_per_fix[first].0 < 10.0, "{choices_per_fix:?}");
+        for &(t, n) in &choices_per_fix[first..] {
+            assert_eq!(n, 1, "fix at {t} s");
         }
     }
 }
