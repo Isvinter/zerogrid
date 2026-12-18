@@ -707,6 +707,19 @@ Update und Löschen verwirft die App ihre Valhalla-Instanz für die Region. Im S
 von Hand abgenommen, mit QR-Scan von der Desktop-App. Siehe
 `docs/superpowers/plans/2026-11-16-ios-i4-freigabe.md` und `docs/MESSPROTOKOLL.md`.
 
+**Stand 2026-12-18, Android Stufe 1:** Trail für Android (`apps/trail-android/`, Kotlin, Compose,
+MapLibre Native, valhalla-mobile 0.6.4, ohne Google-Dienste) ist in Stufe 1 gebaut: Karte offline
+aus dem Kern (Sommer, Winter, Dunkel, Relief, Hangneigung, Höhenlinien), Blatt mit Karten und
+Optionen, eigene Position mit Blickrichtung, Verbindungen mit QR-Scan, Kartenpakete laden und
+verwalten (Vordergrunddienst, fortsetzbar) und Offline-Suche. Der Kern wurde nur ergänzt
+(`crates/core-ffi/src/transfer.rs`), die Routenplanung läuft in der App, hat aber noch keine
+Oberfläche. Auf dem Emulator geprüft; **der Versuch auf dem Samsung Galaxy S23 steht noch aus**,
+ebenso die Abnahme nach der Prüfliste. Es folgen Stufe 2 Radfahren (Planen, Führung), 3 Nachrichten
+(Konto, Abgleich, Gespräche, Live-Standort), 4 Touren, 5 Statistik und Packen, 6 Push. Entwurf:
+`docs/superpowers/specs/2026-12-17-trail-android-design.md`, Plan
+`docs/superpowers/plans/2026-12-17-trail-android-stufe-1-karte.md`, Übergabe und Prüfliste
+`docs/superpowers/plans/2026-12-18-uebergabe-trail-android-1.md`.
+
 | | A: Tauri Mobile | B: Native UI + UniFFI |
 |---|---|---|
 | UI | dasselbe TypeScript-Frontend im WebView | SwiftUI bzw. Jetpack Compose |

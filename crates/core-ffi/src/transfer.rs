@@ -324,6 +324,14 @@ impl CoreApp {
         PairCode::parse(&text).is_ok()
     }
 
+    /// The address of Base in `text`, if it is the content of the QR code of a
+    /// Base. For apps that only read maps from Base and never pair. Does not
+    /// need the network, pairs nothing and never returns, keeps or shows the
+    /// key.
+    pub fn pair_code_address(&self, text: String) -> Option<String> {
+        PairCode::parse(&text).ok().map(|code| code.address)
+    }
+
     /// Where the packages are that are being sent; the folder is created. It
     /// need not be backed up. Touches the disk only.
     pub fn outbox_dir(&self) -> String {

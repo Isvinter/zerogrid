@@ -6,7 +6,7 @@ the shared icon set (`design/icons.json`) for both.
     python3 scripts/make-tokens.py           write every output
     python3 scripts/make-tokens.py --check   exit 1 if an output is stale
 
-Base and Sky get CSS variables, Trail gets Swift constants. The outputs are
+Base and Sky get CSS variables, Trail gets Swift constants and Trail for Android Kotlin ones. The outputs are
 checked in; never edit them by hand.
 """
 
@@ -150,6 +150,46 @@ def render_swift(tokens: dict) -> str:
     return "\n".join(lines)
 
 
+def argb(color: str) -> str:
+    """`#7fd1a6` as `Color(0xFF7FD1A6)`; `transparent` has no alpha."""
+    if color == "transparent":
+        return "Color(0x00000000)"
+    red, green, blue = channels(color)
+    return f"Color(0xFF{red:02X}{green:02X}{blue:02X})"
+
+
+def render_kotlin(tokens: dict) -> str:
+    """Trail for Android: both themes as values of `ZGColors`, the shapes as dp and sp."""
+    lines = [
+        f"// {NOTICE}",
+        "",
+        "package de.zeibig.zerogrid.trail.design",
+        "",
+        "import androidx.compose.runtime.Immutable",
+        "import androidx.compose.ui.graphics.Color",
+        "import androidx.compose.ui.unit.dp",
+        "import androidx.compose.ui.unit.sp",
+        "",
+        "/** The colours of one theme. */",
+        "@Immutable",
+        "class ZGColors(",
+    ]
+    lines += [f"    val {role}: Color," for role in ROLES]
+    lines += [")", "", "/** The design tokens of ZeroGrid. Dark is the OLED theme: black surfaces. */", "object ZG {"]
+    for name, theme in (("light", "light"), ("dark", "oled")):
+        lines.append(f"    val {name} = ZGColors(")
+        lines += [f"        {role} = {argb(tokens['themes'][theme][role])}," for role in ROLES]
+        lines += ["    )", ""]
+    lines.append("    object Radius {")
+    lines += [f"        val {name} = {value}.dp" for name, value in tokens["radius"].items()]
+    lines += ["    }", "", "    object Space {"]
+    lines += [f"        val s{name} = {value}.dp" for name, value in tokens["space"].items()]
+    lines += ["    }", "", "    object FontSize {"]
+    lines += [f"        val {name} = {value}.sp" for name, value in tokens["font"].items()]
+    lines += ["    }", "}", ""]
+    return "\n".join(lines)
+
+
 def render_components() -> str:
     """The shared components as they are, under a notice."""
     source = COMPONENTS.read_text(encoding="utf-8")
@@ -217,6 +257,7 @@ def outputs(tokens: dict) -> dict[str, str]:
         "apps/base/ui/src/design/icons.ts": render_icons_ts(icons),
         "apps/sky/ui/design/icons.js": render_icons_js(icons),
         "apps/trail/ZeroGridTrail/Design/Tokens.swift": render_swift(tokens),
+        "apps/trail-android/app/src/main/kotlin/de/zeibig/zerogrid/trail/design/Tokens.kt": render_kotlin(tokens),
     }
 
 

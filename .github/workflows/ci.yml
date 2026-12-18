@@ -71,6 +71,34 @@ jobs:
           cargo check -p core-track -p core-gpx -p core-location -p core-maps -p core-storage -p core-routing -p core-app -p core-ffi -p sky-sync \
             --target ${{ matrix.target }}
 
+  android-app:
+    # The Android app: the core for the phone and for this machine, the unit tests, a debug
+    # build and lint. No signing and no secrets; the release build is made on the user's machine.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The runner's NDK (scripts/env.sh leaves variables that are set alone)
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          # The JDK the Gradle toolchain of the app asks for.
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: |
+            apps/trail-android/**/*.gradle*
+            apps/trail-android/gradle/libs.versions.toml
+            apps/trail-android/gradle/wrapper/gradle-wrapper.properties
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android,aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Core and Kotlin bindings
+        run: apps/trail-android/scripts/build-core.sh
+      - name: Unit tests, debug build and lint
+        working-directory: apps/trail-android
+        run: ./gradlew testDebugUnitTest assembleDebug lintDebug
+
   ios-check:
     # Same for iOS; needs Xcode's compiler for SQLite, hence a macOS runner.
     runs-on: macos-latest
