@@ -7,9 +7,6 @@
 mod airspace;
 mod airspace_update;
 mod audio;
-// `allow(dead_code)`: the store is only used by its tests until the Tauri commands
-// call it (next step of the thermal points); remove the attribute then.
-#[allow(dead_code)]
 mod hotspot_store;
 mod maps;
 mod send;
@@ -33,18 +30,21 @@ use flight_core::settings::VarioSettings;
 use serde::Serialize;
 
 use crate::settings::{SettingsDto, WarningDto};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_vario_sensors::{Permissions, SensorStart, VarioSensorsExt};
 use vario_audio::alert::Alert;
 use vario_audio::voice::ToneControl;
 use vario_engine::flights::{self, FlightEntry};
-use vario_engine::{Engine, Status, TrackPoint};
+use vario_engine::{Engine, HotspotLayer, Status, TrackPoint};
 
 use crate::audio::AudioThread;
 
 /// Everything that exists only while the vario is running. Dropping it stops it all.
 struct Session {
     engine: Engine,
+    /// The layers of thermal points this engine got last; `None` until the first. Kept
+    /// per session, so a new engine after "Stopp"/"Start" gets them at the next tick.
+    hotspot_layers: Option<Vec<HotspotLayer>>,
     // The two fields below are never read; they are kept because dropping them stops
     // the audio output and the simulator.
     _audio: Option<AudioThread>,
@@ -160,6 +160,7 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     let mut session = state.session();
     *session = Some(Session {
         engine,
+        hotspot_layers: None,
         _audio: audio,
         #[cfg(desktop)]
         _simulator: sim::Simulator::start(),
@@ -475,9 +476,16 @@ async fn thermal_cache_size(app: AppHandle) -> u64 {
     .unwrap_or(0)
 }
 
+/// Clears the tiles of the thermal map and the stock of thermal points.
 #[tauri::command]
 async fn clear_thermal_cache(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // The points first: their files lie inside the tile folder.
+        if let Some(store) = app.state::<hotspot_store::HotspotState>().get(&app) {
+            store.clear()?;
+            refresh_hotspot_layers(&app, &store);
+            let _ = app.emit(HOTSPOTS_CHANGED, ());
+        }
         match app.state::<thermal_cache::ThermalState>().get(&app) {
             Some(cache) => cache.clear(),
             None => Ok(()),
@@ -485,6 +493,198 @@ async fn clear_thermal_cache(app: AppHandle) -> Result<(), String> {
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Event to the page after the stock of thermal points changed (no payload).
+const HOTSPOTS_CHANGED: &str = "hotspots-changed";
+/// The map shows at most this many points of a view, the strongest: more markers would
+/// hide the map and slow it down, and weaker points add little.
+const VIEW_POINTS_LIMIT: usize = 300;
+
+/// A thermal point for the map.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HotspotDto {
+    latitude_deg: f64,
+    longitude_deg: f64,
+    probability: f64,
+}
+
+/// Seconds since 1970 (0 if the clock is before that).
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+/// The gate for requests, from the settings and the engine status. Holds no lock
+/// afterwards.
+fn hotspot_gate(state: &AppState) -> hotspot_store::Gate {
+    let settings = *state.settings();
+    // The status is copied out; the session lock is released at the end of the statement.
+    let status = state
+        .session()
+        .as_ref()
+        .map(|session| session.engine.status());
+    hotspot_store::gate(&settings, status.as_ref())
+}
+
+/// Hands the layers to the running engine if they differ from what it got last.
+/// Holds the session lock only for the comparison and the hand-over (both quick).
+fn hand_hotspot_layers(state: &AppState, layers: Vec<HotspotLayer>) {
+    let mut session = state.session();
+    if let Some(session) = session.as_mut()
+        && !session
+            .hotspot_layers
+            .as_deref()
+            .is_some_and(|last| hotspot_store::same_layers(last, &layers))
+    {
+        session.engine.set_hotspot_layers(layers.clone());
+        session.hotspot_layers = Some(layers);
+    }
+}
+
+/// After the stock changed: the engine gets the same layers as last time with the
+/// stored points as they are now.
+fn refresh_hotspot_layers(app: &AppHandle, store: &hotspot_store::HotspotStore) {
+    let state = app.state::<AppState>();
+    // The keys are copied out first: the store is not read under the session lock.
+    let keys: Option<Vec<thermal_layer::LayerKey>> = state.session().as_ref().and_then(|s| {
+        s.hotspot_layers.as_ref().map(|layers| {
+            layers
+                .iter()
+                .filter_map(|layer| thermal_layer::LayerKey::parse(&layer.key))
+                .collect()
+        })
+    });
+    if let Some(keys) = keys {
+        let layers = keys
+            .into_iter()
+            .map(|key| HotspotLayer {
+                key: key.as_string(),
+                points: store.points(key),
+            })
+            .collect();
+        hand_hotspot_layers(&state, layers);
+    }
+}
+
+/// Runs a request of the store on a thread of its own (it may wait for the network for
+/// seconds) and does not wait for it. After a successful one the engine gets the new
+/// points, and the page hears of new ones.
+fn spawn_hotspot_fetch(
+    app: AppHandle,
+    store: Arc<hotspot_store::HotspotStore>,
+    // `FnOnce`: a closure that is called once; `Send + 'static` so it may go to another
+    // thread and outlive this function.
+    fetch: impl FnOnce(&hotspot_store::HotspotStore) -> hotspot_store::Outcome + Send + 'static,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let hotspot_store::Outcome::Fetched { new_points } = fetch(&store) {
+            refresh_hotspot_layers(&app, &store);
+            if new_points > 0 {
+                let _ = app.emit(HOTSPOTS_CHANGED, ());
+            }
+        }
+    });
+}
+
+/// Called by the UI every 10 s while the status says groundStill. Hands the layers
+/// to the engine and fetches around the position if allowed and needed.
+#[tauri::command]
+async fn hotspots_tick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    latitude: f64,
+    longitude: f64,
+) -> Result<(), String> {
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err("no valid position".to_owned());
+    }
+    let store = app
+        .state::<hotspot_store::HotspotState>()
+        .get(&app)
+        .ok_or("no data folder")?;
+    let key = thermal_layer::choose(&thermal_layer::load(&app), unix_now(), latitude, longitude);
+    hand_hotspot_layers(
+        &state,
+        hotspot_store::layer_list(key, |key| store.points(key)),
+    );
+    let gate = hotspot_gate(&state);
+    let now = std::time::SystemTime::now();
+    spawn_hotspot_fetch(app.clone(), store, move |store| {
+        store.fetch_around(key, latitude, longitude, gate, now)
+    });
+    Ok(())
+}
+
+/// The stored points of the layer shown now inside the view (strongest 300), and a
+/// request for the view if allowed and needed. `map_on`: the "Thermik" button is on.
+/// `layer`: the layer of the flight (`status.thermal.hotspotLayer`), else `null`.
+// `allow`: a Tauri command takes its arguments one by one, as the page names them.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn hotspots_in_view(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+    zoom: f64,
+    map_on: bool,
+    layer: Option<String>,
+) -> Result<Vec<HotspotDto>, String> {
+    let mut gate = hotspot_gate(&state);
+    if !gate.enabled {
+        // Points or assistant off: nothing shown, nothing requested.
+        return Ok(Vec::new());
+    }
+    // Requests for the view only while the "Thermik" button is on.
+    gate.enabled = map_on;
+    let view = hotspot_store::Bounds {
+        south,
+        west,
+        north,
+        east,
+    };
+    let (latitude, longitude) = ((south + north) / 2.0, (west + east) / 2.0);
+    if !latitude.is_finite() || !longitude.is_finite() {
+        return Err("no valid view".to_owned());
+    }
+    let chosen = thermal_layer::choose(&thermal_layer::load(&app), unix_now(), latitude, longitude);
+    let key = hotspot_store::shown_layer(layer.as_deref(), chosen)?;
+    let store = app
+        .state::<hotspot_store::HotspotState>()
+        .get(&app)
+        .ok_or("no data folder")?;
+    let points = store
+        .points_in(key, &view, VIEW_POINTS_LIMIT)
+        .into_iter()
+        .map(|point| HotspotDto {
+            latitude_deg: point.latitude_deg,
+            longitude_deg: point.longitude_deg,
+            probability: point.probability,
+        })
+        .collect();
+    let now = std::time::SystemTime::now();
+    spawn_hotspot_fetch(app.clone(), store, move |store| {
+        store.fetch_view(key, &view, zoom, gate, now)
+    });
+    Ok(points)
+}
+
+/// How many points are stored and when the surroundings were fetched last. `async`: the
+/// first call reads the stored files, which the main thread should not wait for.
+#[tauri::command]
+async fn hotspots_info(app: AppHandle) -> hotspot_store::StoreInfo {
+    match app.state::<hotspot_store::HotspotState>().get(&app) {
+        Some(store) => store.info(),
+        None => hotspot_store::StoreInfo {
+            points: 0,
+            position_fetched_unix_s: None,
+        },
+    }
 }
 
 #[tauri::command]
@@ -614,6 +814,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(maps::Maps::default())
         .manage(thermal_cache::ThermalState::default())
+        .manage(hotspot_store::HotspotState::default())
         .manage(airspace::Loaded::default())
         .manage(share::Downloads::default())
         .manage(stats::Cache::default())
@@ -646,6 +847,9 @@ pub fn run() {
             thermal_tiles,
             thermal_cache_size,
             clear_thermal_cache,
+            hotspots_tick,
+            hotspots_in_view,
+            hotspots_info,
             permissions,
             open_settings,
             interrupted_session,

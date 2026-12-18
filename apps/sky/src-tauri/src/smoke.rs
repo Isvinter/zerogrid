@@ -441,11 +441,14 @@ fn check_thermal(window: &tauri::WebviewWindow) {
     eprintln!("smoke test: the thermal report did not arrive");
 }
 
-/// How often the tile handler answered a thermal tile and how often it asked kk7.
+/// How often the tile handler answered a thermal tile and how often it asked kk7, and
+/// how many requests for thermal points the store sent (to its test fetcher).
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThermalCounts {
     requests: u64,
     fetches: u64,
+    hotspot_requests: u64,
 }
 
 /// Counters for the smoke test's thermal check.
@@ -455,6 +458,10 @@ pub fn smoke_thermal_counts(app: AppHandle) -> ThermalCounts {
     ThermalCounts {
         requests: cache.as_ref().map_or(0, |cache| cache.requests()),
         fetches: cache.as_ref().map_or(0, |cache| cache.fetches()),
+        hotspot_requests: app
+            .state::<crate::hotspot_store::HotspotState>()
+            .get(&app)
+            .map_or(0, |store| store.requests()),
     }
 }
 

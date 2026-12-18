@@ -4,19 +4,26 @@
 //! in this order: the gate (setting on, standing on the ground), whether the request is
 //! needed at all, and then the pacing (one request at a time, at most one every 2 s,
 //! pauses after errors). Only then is `Fetch::get` called. The tests count those calls.
+//!
+//! Also here: the Tauri state holding the store (`HotspotState`) and the decisions of the
+//! commands in `lib.rs` that need no window (the gate, the layer list for the engine,
+//! whether that list changed, which layer the map shows).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use flight_core::geo;
 use flight_core::hotspots::Hotspot;
+use flight_core::settings::VarioSettings;
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+use vario_engine::{HotspotLayer, Status};
 
-use crate::thermal_cache::{Fetch, FetchError};
-use crate::thermal_layer::LayerKey;
+use crate::thermal_cache::{Fetch, FetchError, UreqFetch};
+use crate::thermal_layer::{LayerKey, fallbacks};
 
 /// Half the side of the rectangle fetched around the position (m): 30 km in every
 /// direction, so the 250 strongest points of the whole flying area arrive in one request.
@@ -602,6 +609,112 @@ fn write_layer(dir: &Path, key: &str, layer: &Layer) -> std::io::Result<()> {
 }
 
 /// Locks a mutex; a panic in another thread must not block the store forever.
+/// Tauri state holding the store. It is created on first use, because the folder needs
+/// the `AppHandle`, which does not exist yet when the state is set up (as `ThermalState`).
+#[derive(Default)]
+pub struct HotspotState {
+    // `OnceLock`: set once, then shared; the first caller fills it.
+    store: OnceLock<Arc<HotspotStore>>,
+}
+
+impl HotspotState {
+    /// The store; `None` if the app data folder is unknown (then there are no points).
+    pub fn get(&self, app: &AppHandle) -> Option<Arc<HotspotStore>> {
+        if let Some(store) = self.store.get() {
+            return Some(store.clone());
+        }
+        let smoke_offline = std::env::var_os("VARIO_SMOKE_TEST").is_some()
+            && std::env::var_os("VARIO_SMOKE_KK7").is_none();
+        let (dir, fetch): (PathBuf, Box<dyn Fetch>) = if smoke_offline {
+            // Own folder, emptied first, so test points never mix with real ones.
+            let dir = std::env::temp_dir().join("vario-smoke-hotspots");
+            let _ = std::fs::remove_dir_all(&dir);
+            (dir, smoke_fetch())
+        } else {
+            // Next to the tiles of the thermal map, so clearing those removes the files too.
+            let dir = app
+                .path()
+                .app_data_dir()
+                .ok()?
+                .join("thermals")
+                .join("hotspots");
+            (dir, Box::new(UreqFetch::new()))
+        };
+        // If two threads race, one value wins and the other is dropped.
+        Some(
+            self.store
+                .get_or_init(|| Arc::new(HotspotStore::new(dir, fetch)))
+                .clone(),
+        )
+    }
+}
+
+/// The fetcher of the self-test: it never reaches the network.
+fn smoke_fetch() -> Box<dyn Fetch> {
+    Box::new(SmokeOffline)
+}
+
+/// Answers every request with "no network", without sending anything.
+struct SmokeOffline;
+
+impl Fetch for SmokeOffline {
+    fn get(&self, _url: &str) -> Result<Vec<u8>, FetchError> {
+        Err(FetchError::Offline)
+    }
+
+    fn reaches_network(&self) -> bool {
+        false
+    }
+}
+
+/// The gate from the settings and the engine status (`None` while the vario is stopped:
+/// then Sky has no position and does not count as standing on the ground).
+pub fn gate(settings: &VarioSettings, status: Option<&Status>) -> Gate {
+    Gate {
+        // Without the thermal assistant there are no thermal points at all.
+        enabled: settings.assistant_enabled && settings.hotspots_enabled,
+        ground_still: status.is_some_and(|status| status.ground_still),
+    }
+}
+
+/// The layers for the engine, best first: the chosen layer, then its fallbacks, each
+/// with its stored points (`points_of`, usually `HotspotStore::points`). Layers without
+/// points stay in the list; the engine takes the first one with points near the takeoff.
+pub fn layer_list(
+    chosen: LayerKey,
+    points_of: impl Fn(LayerKey) -> Arc<Vec<Hotspot>>,
+) -> Vec<HotspotLayer> {
+    // `std::iter::once`: an iterator over just this one value, put before the fallbacks.
+    std::iter::once(chosen)
+        .chain(fallbacks(chosen))
+        .map(|key| HotspotLayer {
+            key: key.as_string(),
+            points: points_of(key),
+        })
+        .collect()
+}
+
+/// The same keys in the same order, each with the same stock: the same list of points
+/// (`Arc::ptr_eq`: the very same allocation, as every fetch makes a new one) or none in
+/// both. Comparing the allocation instead of the content keeps this cheap.
+pub fn same_layers(a: &[HotspotLayer], b: &[HotspotLayer]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.key == b.key
+                && (Arc::ptr_eq(&a.points, &b.points)
+                    || (a.points.is_empty() && b.points.is_empty()))
+        })
+}
+
+/// The layer whose points the map shows: in flight the layer of the flight (the map then
+/// shows the same points as the assist row), otherwise the layer chosen now.
+pub fn shown_layer(flight_layer: Option<&str>, chosen: LayerKey) -> Result<LayerKey, String> {
+    match flight_layer {
+        None => Ok(chosen),
+        Some(text) => LayerKey::parse(text).ok_or_else(|| format!("unknown layer '{text}'")),
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1445,5 +1558,134 @@ mod tests {
         let again = HotspotStore::new(dir, Box::new(fake));
         assert_eq!(rects(&again, k).len(), 2);
         assert_eq!(again.points(k).len(), 5);
+    }
+
+    // ---- Wiring into the app: the decisions the Tauri commands make ----
+
+    fn hotspot(probability: f64) -> Hotspot {
+        Hotspot {
+            latitude_deg: LAT,
+            longitude_deg: LON,
+            probability,
+        }
+    }
+
+    fn keys(layers: &[HotspotLayer]) -> Vec<String> {
+        layers.iter().map(|layer| layer.key.clone()).collect()
+    }
+
+    #[test]
+    fn the_layer_list_has_the_chosen_layer_first_then_its_fallbacks() {
+        let jul = Arc::new(vec![hotspot(0.4)]);
+        let all = Arc::new(vec![hotspot(0.3), hotspot(0.2)]);
+        let layers = layer_list(key("jul_10"), |k| match k.as_string().as_str() {
+            "jul_10" => jul.clone(),
+            "all_all" => all.clone(),
+            _ => Arc::default(),
+        });
+        assert_eq!(
+            keys(&layers),
+            ["jul_10", "jul_07", "jul_04", "jul_all", "all_all"]
+        );
+        assert!(Arc::ptr_eq(&layers[0].points, &jul));
+        assert!(Arc::ptr_eq(&layers[4].points, &all));
+        // Layers without points stay in the list (the engine skips them at takeoff).
+        assert!(layers[1..4].iter().all(|layer| layer.points.is_empty()));
+    }
+
+    #[test]
+    fn the_layer_list_of_the_whole_year_has_no_duplicate() {
+        let layers = layer_list(key("all_all"), |_| Arc::default());
+        assert_eq!(keys(&layers), ["all_all", "all_07", "all_04", "all_10"]);
+    }
+
+    fn settings(assistant: bool, hotspots: bool) -> VarioSettings {
+        VarioSettings {
+            assistant_enabled: assistant,
+            hotspots_enabled: hotspots,
+            ..VarioSettings::default()
+        }
+    }
+
+    fn standing(still: bool) -> Status {
+        Status {
+            ground_still: still,
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn the_gate_opens_only_with_both_settings_on_and_standing_still() {
+        let still = standing(true);
+        // Both on, standing still: open.
+        let open = gate(&settings(true, true), Some(&still));
+        assert!(open.enabled && open.ground_still);
+        // Assistant off: no thermal points, so no requests.
+        assert!(!gate(&settings(false, true), Some(&still)).enabled);
+        // "Thermikpunkte" off.
+        assert!(!gate(&settings(true, false), Some(&still)).enabled);
+        // Moving, or the vario not running (no status): not on the ground.
+        let moving = gate(&settings(true, true), Some(&standing(false)));
+        assert!(moving.enabled && !moving.ground_still);
+        let stopped = gate(&settings(true, true), None);
+        assert!(stopped.enabled && !stopped.ground_still);
+    }
+
+    fn layer(key: &str, points: &Arc<Vec<Hotspot>>) -> HotspotLayer {
+        HotspotLayer {
+            key: key.to_owned(),
+            points: points.clone(),
+        }
+    }
+
+    #[test]
+    fn the_list_counts_as_changed_when_a_key_or_a_stock_changed() {
+        let a = Arc::new(vec![hotspot(0.4)]);
+        let same_content = Arc::new(vec![hotspot(0.4)]);
+        let list = vec![layer("jul_10", &a), layer("all_all", &Arc::default())];
+        // The same lists; empty layers are equal even as two different `Arc`s.
+        assert!(same_layers(
+            &list,
+            &[layer("jul_10", &a), layer("all_all", &Arc::default())]
+        ));
+        // A new fetch gives a new list of points (a new `Arc`), even with equal content.
+        assert!(!same_layers(
+            &list,
+            &[
+                layer("jul_10", &same_content),
+                layer("all_all", &Arc::default())
+            ]
+        ));
+        // Points arrived in a layer that was empty.
+        assert!(!same_layers(
+            &list,
+            &[layer("jul_10", &a), layer("all_all", &a)]
+        ));
+        // Another layer chosen (time of day changed).
+        assert!(!same_layers(
+            &list,
+            &[layer("jul_04", &a), layer("all_all", &Arc::default())]
+        ));
+        assert!(!same_layers(&list, &list[..1]));
+    }
+
+    #[test]
+    fn the_view_shows_the_flight_layer_or_else_the_chosen_one() {
+        assert_eq!(
+            shown_layer(Some("all_all"), key("jul_10")),
+            Ok(key("all_all"))
+        );
+        assert_eq!(shown_layer(None, key("jul_10")), Ok(key("jul_10")));
+        assert!(shown_layer(Some("../jul_10"), key("jul_10")).is_err());
+    }
+
+    #[test]
+    fn the_smoke_fetch_never_reaches_the_network() {
+        let fetch = smoke_fetch();
+        assert!(!fetch.reaches_network());
+        assert_eq!(
+            fetch.get("https://thermal.kk7.ch/api/hotspots/geojson/jul_10/0,0,1,1?limit=250"),
+            Err(FetchError::Offline)
+        );
     }
 }
