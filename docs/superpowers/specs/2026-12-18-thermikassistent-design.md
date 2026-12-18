@@ -188,8 +188,8 @@ Rangfolge neu (fett = neu), sonst wie bisher:
 
 ### Einstellungen
 
-Neue Zeile „Thermikassistent“ in der Übersicht der Einstellungen (neben „Thermikkarte“),
-mit eigener Unterseite:
+Neue Zeile „Thermikassistent“ in der Übersicht der Einstellungen (in der Gruppe mit
+„Vario“ und „Start und Landung“, nicht bei der Karte), mit eigener Unterseite:
 
 | Einstellung | Werte | Vorgabe |
 |---|---|---|
