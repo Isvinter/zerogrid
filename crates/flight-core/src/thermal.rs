@@ -238,6 +238,7 @@ impl ThermalAssistant {
     /// Feeds one fix. Returns a summary each time the turn passes another 360°.
     pub fn push(&mut self, sample: ThermalSample, drift: Option<Drift>) -> Option<CircleSummary> {
         let t = sample.time_s;
+        // `is_some_and` is true if there is a value and the closure says yes to it.
         if !t.is_finite() || self.last_time_s.is_some_and(|last| t <= last) {
             return None;
         }
@@ -259,12 +260,15 @@ impl ThermalAssistant {
             }
             _ => None,
         };
+        // `let … else`: take the value out of the `Some`, or run the `else` block, which
+        // must leave the function.
         let Some((speed, course)) = motion else {
             self.mark_time(t);
             return None;
         };
 
-        // Course change since the previous fix with a course.
+        // Course change since the previous fix with a course. `Option::replace` stores the
+        // new value and hands back the old one.
         let (turn_deg, after_gap, rate) = match self.last_course.replace((t, course)) {
             Some((prev_t, _)) if t - prev_t > MAX_GAP_S => (0.0, true, 0.0),
             Some((prev_t, prev_course)) => {
@@ -331,7 +335,8 @@ impl ThermalAssistant {
 
     /// Forgets everything (takeoff, landing, switched off).
     pub fn reset(&mut self) {
-        // Keeps the two settings, drops everything learnt from the fixes.
+        // Keeps the two settings, drops everything learnt from the fixes. `..Self::new(..)`
+        // (struct update syntax) takes every field not named before it from a new value.
         *self = Self {
             climb_lag_s: self.climb_lag_s,
             ..Self::new(self.view_hold_s)
@@ -343,6 +348,8 @@ impl ThermalAssistant {
         let gap = self
             .last_course
             .is_some_and(|(course_s, _)| t - course_s > MAX_GAP_S);
+        // `if a && let Some(x) = …` (a let chain): runs only if `gap` is true and there is
+        // a picture, which is then available as `picture`.
         if gap && let Some(picture) = self.picture.as_mut() {
             // The next fix with a course will carry the gap into the window; until then
             // the advice of the last picture no longer holds either.
@@ -382,11 +389,16 @@ impl ThermalAssistant {
             turn.peak_deg = turn.net_deg;
             turn.last_progress_s = t;
         }
-        if turn.peak_deg - turn.net_deg >= RETURN_DEG - EPS_DEG {
+        let back_deg = turn.peak_deg - turn.net_deg;
+        if back_deg >= RETURN_DEG - EPS_DEG {
+            // The turn back is a turn of its own in the other direction: it starts at the
+            // fix where the old turn had turned furthest and already has `back_deg` behind
+            // it. Ending the old turn starts the hold, and the hold's shorter threshold
+            // (RESUME_DEG, below in `push`) makes it circling again at once: no flicker
+            // in the assist line, but no advice until a full circle the new way.
+            let start_s = turn.last_progress_s;
             self.end_turn(t);
-            // The new turn starts here, from nothing: right after a change of direction
-            // there is a short hold before the circling counts again.
-            self.turn = Some(Turn::new(diff.signum(), 0.0, t, t));
+            self.turn = Some(Turn::new(diff.signum(), back_deg, start_s, t));
         }
     }
 
@@ -543,6 +555,7 @@ impl ThermalAssistant {
                 own_east_m: -centre_e,
                 own_north_m: -centre_n,
                 advice,
+                // `then_some` gives `Some(mean_climb)` if `full` is true, else `None`.
                 mean_climb_mps: full.then_some(mean_climb),
             },
             centre_latitude_deg: centre_lat,
@@ -1200,5 +1213,78 @@ mod tests {
         feed(&mut a, &path.out[start..], None);
         assert!(!a.is_circling());
         assert_eq!(a.view(), None);
+    }
+
+    #[test]
+    fn jiggling_back_less_than_60_degrees_keeps_the_circling() {
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(40.0, 18.0);
+        let circle = path.out.len();
+        // 36° back, then on to the right.
+        path.fly(2.0, -18.0).fly(5.0, 18.0);
+        let mut a = ThermalAssistant::new(20.0);
+        feed(&mut a, &path.out[..circle], None);
+        for sample in &path.out[circle..] {
+            a.push(*sample, None);
+            assert!(a.is_circling(), "{}", sample.time_s);
+            assert!(circling_view(&a).circling);
+        }
+    }
+
+    #[test]
+    fn a_reversal_of_60_degrees_is_recognised_and_the_view_stays() {
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(40.0, 18.0);
+        let circle = path.out.len();
+        path.fly(4.0, -18.0);
+        let mut a = ThermalAssistant::new(20.0);
+        feed(&mut a, &path.out[..circle], None);
+        assert_ne!(circling_view(&a).advice, Advice::None);
+        // 54° back: still the right circle.
+        feed(&mut a, &path.out[circle..circle + 3], None);
+        assert_ne!(circling_view(&a).advice, Advice::None);
+        // 72° back: a left turn now, circling at once, but no advice and no mean yet.
+        a.push(path.out[circle + 3], None);
+        assert!(a.is_circling());
+        let view = circling_view(&a);
+        assert_eq!(view.advice, Advice::None, "{view:?}");
+        assert_eq!(view.mean_climb_mps, None, "{view:?}");
+        assert_eq!(
+            view.dots.len(),
+            5,
+            "only the left turn, from 40 s on: {view:?}"
+        );
+    }
+
+    #[test]
+    fn circling_the_other_way_resumes_at_once_and_advises_after_a_full_circle() {
+        let mut path = Path::new(0.0, 0.0);
+        path.fly(40.0, 18.0).fly(40.0, -18.0);
+        let mut a = ThermalAssistant::new(20.0);
+        let mut summaries = Vec::new();
+        for (i, sample) in path.out.iter().enumerate() {
+            summaries.extend(a.push(*sample, None));
+            let t = sample.time_s;
+            // 270° to the right after 15 s; the circling never stops from there.
+            if i >= 15 {
+                assert!(a.is_circling(), "{t}");
+            }
+            let view = a.view();
+            // The reversal is recognised at 44 s (72° back); the left turn started at
+            // 40 s, so 360° to the left are complete at 60 s.
+            if (44.0..60.0).contains(&t) {
+                assert_eq!(view.as_ref().unwrap().advice, Advice::None, "{t}");
+            }
+            if t >= 60.0 {
+                let view = view.unwrap();
+                let bearing = shift_bearing_deg(&view);
+                // The left circle is centred 25.46 m west of the start; the core lies
+                // 70.9 m east of it.
+                assert!(angle_diff(bearing, 90.0) <= 20.0, "{t}: {bearing}");
+            }
+        }
+        // Two full circles each way, none for the right turn after the reversal.
+        let times: Vec<f64> = summaries.iter().map(|s| s.time_s).collect();
+        assert_eq!(times, vec![20.0, 40.0, 60.0, 80.0]);
     }
 }
