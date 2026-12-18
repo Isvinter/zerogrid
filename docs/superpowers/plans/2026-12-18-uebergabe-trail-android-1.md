@@ -185,12 +185,13 @@ Prüfseite „Geräteprüfung“ (`TrialScreen.kt`, die Zeile unter „Über Zer
 
 ## Noch offen
 
-- Der Schlüssel (Teil 1) und der Versuch (Teil 2) sind nicht gemacht.
+- Schlüssel, Versuch und der größte Teil der Prüfliste sind am 2026-12-18 gemacht; die Ergebnisse stehen im Plan unter „Stand nach Aufgabe 4“. Offen: Punkt 4 und 4a (auf dem Handy ist kein WireGuard eingerichtet), der Anmeldecode eines Kontos (Punkt 8), Kegel draußen und Akku (Punkt 7), das Urteil der Nutzerin (Punkt 11).
+- Leichte Mikroruckler beim Zoomen und Drehen der Karte auf dem S23+; Ursache nicht untersucht.
 - Das Kartenpaket hat keinen Suchindex (siehe Teil 3); ob es neu gebaut wird, entscheidet der Nutzer.
 - Hinweise aus den Prüfungen der Aufgaben, die nur ein echtes Handy zeigt: Kompass (gedrehte Karte,
   flach und aufrecht), Dialog für den ungefähren Standort, Akku, echte Kamera, Glyphen,
   Flüssigkeit, Laden bei gesperrtem Bildschirm, „Akku“-Einstellungen. Sie stehen alle in Teil 3.
-- Android 16 und Samsung One UI sind unbekannt; Einstellungsmenüs können anders heißen.
+- Das Handy hat Android 17 und die Bedienung mit drei Tasten: Zurück ist dort die Taste „<“, die Wischgeste gibt es nicht.
 - Die App hat noch kein eigenes Symbol (Icon); das kommt später.
 - **Vor dem Merge:** Die vorläufige Prüfseite muss weg: `TrialScreen.kt`, die Zeile
   „Geräteprüfung“ unter „Über ZeroGrid“, der Startparameter `trial` (`AppStart.opensTrial`, die

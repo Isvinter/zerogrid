@@ -380,7 +380,27 @@ Base zeigt nur noch den Kopplungscode als QR-Code. Trail auf Android koppelt nic
 
 ## Stand nach Aufgabe 4
 
-(Stand 2026-12-18: Der Versuch auf dem S23 ist noch nicht gemacht; die Aufgaben 5–11 sind schon gebaut. Das Ergebnis des Versuchs wird nach der Prüfliste in `docs/superpowers/plans/2026-12-18-uebergabe-trail-android-1.md` hier eingetragen.)
+Versuch am 2026-12-18 auf dem Handy der Nutzerin. Es ist ein Galaxy S23+ (SM-S916B) mit Android 17 (API 37), Bedienung mit drei Tasten.
+
+Geräteprüfung: Kern ok (Valhalla 3.9.1), Karte gezeichnet nach 0,5 s, Route 12,35 km (erster Lauf rund 1,4 s, Wiederholung 1 ms), Seitengröße 4/16 KB, Version 0.1 (1160).
+
+Prüfliste der Übergabe:
+
+- Bestanden: 1 (Update ohne Löschen), 2 (Laden aus Base per QR-Code, im Hintergrund und bei gesperrtem Bildschirm, Mitteilung bleibt), 3 (Abbrechen, Fortsetzen, Flugmodus), 5 (ohne Netz: Karte, Suche, Position), 6 (Aussehen in allen Einstellungen), 9 (mit der Zurück-Taste, in allen vier Fällen), 10 (Ausblenden, Einblenden, Löschen).
+- 7: Punkt und Kegel gehen; der Hinweis zum ungefähren Standort kommt, führt in die Einstellungen und verschwindet wieder. Offen: Kegel draußen bei gedrehter Karte, Akku über eine Stunde.
+- 8: Code aus Base gescannt; ein fremder QR-Code gibt einen Hinweis und ändert nichts; die Kamera-App geht danach. Offen: Anmeldecode eines Server-Kontos. Rechteckige Codes (DataMatrix) liest die App nicht, die Kamera sucht dann weiter; das ist so gewollt.
+- 4 und 4a nicht gemacht: Auf dem Handy ist kein WireGuard eingerichtet. Kommt spätestens mit Stufe 3.
+- 11 (Urteil der Nutzerin) steht aus.
+
+Beobachtungen:
+
+- Zoomen und Drehen der Karte haben leichte Mikroruckler (unregelmäßige Bildabstände, keine niedrige Bildrate); auf dem iPhone läuft es weicher. Ursache nicht untersucht.
+- Der Streifen ohne Schummerung am rechten Rand aus dem Emulator ist die Grenze der Region, kein Fehler.
+- Die Wischgeste für Zurück ist auf dem echten Gerät ungeprüft (das Handy hat sie nicht eingeschaltet); im Emulator geht sie.
+- Die Pakete aus Base haben einen Suchindex; nur `data/regions/isarwinkel-achensee` auf dem Rechner hat keinen.
+- Der Samsung-Schalter aus Teil 1 der Übergabe heißt je nach Version „Auto Blocker“ oder „Automatische Sperre“.
+
+Urteil: Kern, Karte und Route laufen auf dem echten Gerät; nichts hält die weiteren Stufen auf.
 
 ## Entscheidungen im Plan, die der Entwurf offen lässt
 
