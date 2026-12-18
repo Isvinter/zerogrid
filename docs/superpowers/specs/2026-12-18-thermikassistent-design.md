@@ -78,6 +78,16 @@ damit in Thermik geflogen ist.
   Pfeil, das eigene Dreieck nur, solange es im Bild liegt. Dreht der Pilot in der Haltezeit
   wieder (auch andersherum), gilt das Bild sofort wieder als Kreisen; die Empfehlung kommt,
   sobald wieder ein ganzer Kreis vorliegt. Sonst kommen danach die Kacheln zurück.
+  Genauer (Festlegung Claude nach der Schlussprüfung): Ein solches Wiedereindrehen (ab 60°,
+  auch das Gegendrehen eines Richtungswechsels) ist vorläufig, bis es 270° erreicht. Solange
+  bleibt das eingefrorene Bild stehen, ohne Pfeil. Erreicht es 270°, ist es gewöhnliches
+  Kreisen mit neuem Bild. Endet es vorher, läuft die alte Haltezeit mit ihrem ursprünglichen
+  Ende weiter (ist sie schon um, verschwindet das Bild sofort); ein vorläufiges Eindrehen
+  startet oder verlängert nie eine Haltezeit. Sonst hielten S-Kurven oder Hangsoaring nach
+  einem Kreis das Bild ohne Ende fest.
+- **GPS-Ausfall oder nur 2D:** Ist der letzte Fix älter als 3 s oder nur 2D, zeigt das Bild
+  keinen Pfeil mehr (eingefroren wie in der Haltezeit) und „Zurück zum Bart“ ruht; nach der
+  Haltezeit ohne brauchbaren Fix verschwindet es (Festlegung Claude nach der Schlussprüfung).
 - Mit der Landung verschwindet es sofort.
 
 ### Was das Kreisbild zeigt
@@ -114,7 +124,9 @@ am Entwurf so gewünscht: kein verschenkter Rand).
   Nutzer bestätigt; im gezeigten Entwurf zeigte sie noch nach rechts.) Gemeint ist die
   Richtung, in die der Schirm durch die Luft fliegt: Kennt Sky einen Wind, ist „oben“ die
   Bewegung über Grund minus Wind, sonst der Kurs über Grund. Im Wind weichen beide beim
-  Kreisen um 30° und mehr voneinander ab (Festlegung Claude nach der Prüfung). Rust liefert
+  Kreisen um 30° und mehr voneinander ab (Festlegung Claude nach der Prüfung). Ohne
+  Windschätzung gilt ab dem ersten ganzen Kreis die eigene Drift (siehe „Windversatz“) wie
+  ein Wind (Festlegung Claude nach der Schlussprüfung). Rust liefert
   diese Richtung in `Status` mit.
 - **Maßstab:** Der Kreis füllt das Bild; der Maßstab folgt dem Kreisdurchmesser und ändert
   sich nur gedämpft, damit das Bild nicht pumpt.
@@ -128,7 +140,15 @@ am Entwurf so gewünscht: kein verschenkter Rand).
   sprunghaft).
 - **Windversatz:** Der Bart zieht mit dem Wind. Kennt Sky einen Wind (die bestehende
   Schätzung aus Kreisen, egal mit wie vielen Sternen), werden ältere Punkte um Wind × Alter
-  verschoben, bevor gerechnet und gezeichnet wird. Ohne Wind wird nichts verschoben.
+  verschoben, bevor gerechnet und gezeichnet wird. Ohne Windschätzung nimmt der Assistent
+  die Drift aus seinem eigenen letzten ganzen Kreis: die Strecke über Grund vom Ort vor 360°
+  Kursänderung bis jetzt, geteilt durch die Zeit dazwischen (wer einen ganzen Kreis durch die
+  Luft gedreht hat, ist in der Luftmasse wieder am Anfang). Eine Windschätzung geht immer
+  vor; ohne ganzen Kreis wird nichts verschoben (dann gibt es auch keine Empfehlung). Ohne
+  diese Regel schwenkte der Pfeil im ersten Bart bei 4 m/s Wind je Kreis um bis zu 45° und
+  zeigte bei 6 m/s zeitweise entgegengesetzt, solange die Windschätzung noch keinen
+  sauberen Kreis hatte (Festlegung Claude nach der Schlussprüfung; vorher hieß es „Ohne
+  Wind wird nichts verschoben.“).
 - **Verzug des Varios:** Der Steigwert hinkt dem Ort hinterher (Filter und Dämpfung). Jeder
   Steigwert wird dem Ort zugeordnet, an dem der Pilot kurz vorher war. Die Größe des
   Verzugs legt der Builder aus dem Filter fest und prüft sie im Simulator.

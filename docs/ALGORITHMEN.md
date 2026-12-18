@@ -701,18 +701,31 @@ nur aus den Messwerten. Spezifikation: `docs/superpowers/specs/2026-12-18-thermi
   Kreisen erhalten: lang genug zum Aufrichten und Verlagern (genau das empfiehlt der Assistent),
   kurz genug, dass das Verlassen des Barts das Kreisen bald beendet.
 - **Richtungswechsel:** Dreht der Schirm **60°** oder mehr gegen die Kreisrichtung zurück
-  (`RETURN_DEG`), endet der Turn; das Zurückdrehen ist ein neuer Turn in die andere Richtung,
-  und das Kreisen geht sofort in der neuen Richtung weiter (die Haltezeit braucht nur 60°,
-  `RESUME_DEG`). Eine Empfehlung kommt erst wieder nach einem ganzen Kreis in der neuen
-  Richtung; das Fenster reicht nie vor den Beginn des neuen Turns.
+  (`RETURN_DEG`), endet der Turn und die Haltezeit beginnt; das Zurückdrehen ist ein neuer
+  Turn in die andere Richtung, der die schon gedrehten Grad mitbringt und darum sofort als
+  vorläufiges Kreisen gilt (siehe Haltezeit). Eine Empfehlung kommt erst wieder nach einem
+  ganzen Kreis in der neuen Richtung; das Fenster reicht nie vor den Beginn des neuen Turns.
 - **GPS-Lücke:** Liegen zwei Fixe mit Kurs mehr als **3 s** auseinander (`MAX_GAP_S`), ist die
   Kursänderung dazwischen unbekannt. Solange eine solche Lücke im letzten Kreis liegt, gibt es
   keine Empfehlung (kein Pfeil, kein „Zentriert“).
 - **Haltezeit:** Endet das Kreisen, bleibt das Bild eingefroren für die eingestellte Zeit
   („Kreisansicht bleibt“, 10/20/30/60 s, Vorgabe 20 s): die Punkte des letzten Kreises, kein
   Pfeil; das eigene Dreieck und die Flugrichtung folgen dem Schirm, die eingefrorene Mitte zieht
-  mit dem Wind weiter. So springt die Ansicht beim Wiedereinkreisen nicht hin und her. Dreht
-  der Pilot in der Haltezeit 60° (in eine der beiden Richtungen), gilt sofort wieder Kreisen.
+  mit dem Wind weiter. So springt die Ansicht beim Wiedereinkreisen nicht hin und her. Das
+  eingefrorene Bild ist das des letzten Fixes, an dem noch gekreist wurde; da das Kreisen erst
+  nach 8 s Pause endet, enthält es bis zu 8 s des Ausflugs (einige Punkte auf einer Geraden
+  vom Kreis weg).
+- **Vorläufiges Kreisen in der Haltezeit** (`Turn::provisional`): Dreht der Pilot in der
+  Haltezeit **60°** (`RESUME_DEG`, in eine der beiden Richtungen; auch das Gegendrehen eines
+  Richtungswechsels), gilt das sofort als Kreisen, damit die Assistenzzeile nicht flackert.
+  Bis dieser Turn **270°** erreicht, bleibt aber das eingefrorene Bild stehen, ohne Empfehlung
+  und ohne mittleres Steigen. Erreicht er 270°, ist es ein gewöhnliches Kreisen mit dem neuen
+  Fenster. Endet er vorher (Pause über 8 s oder ein Richtungswechsel), geht die alte Haltezeit
+  mit ihrem ursprünglichen Ende und ihrem Bild weiter; ist sie schon um, verschwindet das Bild
+  sofort. Ein vorläufiger Turn startet nie eine neue Haltezeit und verlängert die alte nicht;
+  solange er läuft, hält er nur das Bild. So halten S-Kurven oder Hangsoaring nach einem Kreis
+  das Bild nicht auf: Nach Ende der Haltezeit ist es spätestens mit dem nächsten
+  Richtungswechsel oder 8 s Pause weg (Festlegung Claude nach der Schlussprüfung).
 
 ### Fenster, Windversatz, Verzug (`ThermalAssistant::compute`)
 
@@ -726,9 +739,26 @@ nur aus den Messwerten. Spezifikation: `docs/superpowers/specs/2026-12-18-thermi
   geflogen. Jeder Punkt liegt darum am Ort zur Zeit `t − Verzug` (zwischen zwei Fixen linear
   gelesen) und wird mit dem Wind um `Drift · (jetzt − (t − Verzug))` in das Luftmassen-System
   von jetzt getragen: Der Bart zieht mit dem Wind, die Luft, in der vor 20 s gemessen wurde, ist
-  jetzt 20 s · Wind weiter. Ohne Windschätzung wird nichts verschoben; jede Schätzung hilft,
-  auch eine mit einem Stern (ohne verschmieren die Punkte eines Kreises im Wind um bis zu eine
-  Minute Drift).
+  jetzt 20 s · Wind weiter. Jede Windschätzung hilft, auch eine mit einem Stern.
+- **Eigene Drift ohne Windschätzung:** Ohne Wind würden die Punkte eines Kreises im Wind um
+  bis zu eine Minute Drift verschmieren: Bei 4 m/s schwenkte der Pfeil je Kreis um bis zu 45°
+  oder sprang zwischen „Verlagern“ und „Zentriert“, bei 6 m/s zeigte er einige Sekunden je
+  Kreis entgegengesetzt. Das passiert im ersten Bart, solange die Windschätzung ihren ersten
+  sauberen Kreis noch nicht hat (sie verwirft Kreise mit Pausen oder schlechter Anpassung, der
+  Assistent nicht). Darum nimmt der Assistent dann die Drift aus seinem eigenen ganzen
+  Fenster: die Strecke über Grund vom Ort vor 360° Kursänderung bis jetzt, geteilt durch die
+  Zeit dazwischen. Wer einen ganzen Kreis durch die Luft gedreht hat, ist in der Luftmasse
+  wieder am Anfang; was über Grund bleibt, ist die Drift. Der Ort der 360° liegt meist
+  zwischen zwei Fixen und wird linear gelesen. Diese Drift gilt für Punkte, Empfehlung und
+  Flugrichtung wie eine geschätzte; eine Windschätzung geht immer vor. Ohne ganzes Fenster
+  gibt es ohnehin keine Empfehlung, die Punkte bleiben dann unverschoben; mit einer Lücke im
+  Fenster auch. Über **25 m/s** (`MAX_OWN_DRIFT_MPS`) ist das Fenster kaputt (Sprung des GPS):
+  keine Empfehlung. Gemessen an gleichmäßigen Kreisen (Unit-Test, Kern 20 m neben der
+  Kreismitte, längs und quer zum Wind, 4 und 6 m/s): Abweichung des Pfeils höchstens 0,0° bei
+  18°/s (der Kreis endet genau auf einem Fix) und 2,2° bei 17 und 15,5°/s, verlangt sind
+  ± 20°. Ungleichmäßig gedrehte Kreise (ein Aufrichten im Fenster) verfälschen diese Drift, bis
+  das Fenster darüber hinweg ist: Die Strecke des Aufrichtens zählt mit (Festlegung Claude
+  nach der Schlussprüfung).
 - **Größe des Verzugs** (`climb_lag_s` in `crates/vario-engine/src/processor.rs`): die
   Phasenverschiebung der Dämpfung (ein exponentielles Mittel mit der Zeitkonstante d =
   eingestellte Dämpfung) auf einem typischen Kreis von 20 s (`TYPICAL_CIRCLE_S`): Steigen und
@@ -748,8 +778,9 @@ nur aus den Messwerten. Spezifikation: `docs/superpowers/specs/2026-12-18-thermi
 
 ### Empfehlung
 
-- **Keine:** ohne ganzen Kreis, mit einer Lücke im Kreis, mit weniger als 2 Punkten und in der
-  Haltezeit.
+- **Keine:** ohne ganzen Kreis, mit einer Lücke im Kreis, mit weniger als 2 Punkten, mit
+  Radius 0 (alle Punkte an einer Stelle), mit einer eigenen Drift über 25 m/s, in der Haltezeit
+  und während eines vorläufigen Kreisens.
 - **„Zentriert“:** Unterschied zwischen stärkstem und schwächstem Steigen im Kreis unter
   **0,5 m/s** (`MIN_CLIMB_SPREAD_MPS`; darunter ist das Steigen rundum etwa gleich, kleinere
   Unterschiede sind Rauschen und Böen) oder Versatz unter **15 %** des Radius
@@ -761,8 +792,23 @@ nur aus den Messwerten. Spezifikation: `docs/superpowers/specs/2026-12-18-thermi
   Kern) nur 0,30 m/s Unterschied übrig, weniger als die 0,5 m/s, die eine Empfehlung braucht;
   die Zeile sagt dann „Zentriert“. Für den Piloten heißt das: **Mit einer hohen Dämpfung gibt
   die Zentrierhilfe keine Empfehlung.**
-- **Flugrichtung („oben“ im Bild):** Bewegung über Grund minus Wind, ohne Wind der Kurs über
-  Grund. Im Wind weichen beide beim Kreisen um 30° und mehr voneinander ab.
+- **Flugrichtung („oben“ im Bild):** Bewegung über Grund minus Drift (geschätzter Wind, sonst
+  die eigene Drift des Fensters), ohne beides der Kurs über Grund. Im Wind weichen Kurs und
+  Flugrichtung beim Kreisen um 30° und mehr voneinander ab. In der Haltezeit gilt ohne
+  Windschätzung die Drift, mit der das eingefrorene Bild gerechnet wurde.
+
+### GPS-Ausfall und 2D-Fix (`Processor::thermal_info`)
+
+Der Assistent bekommt nur 3D-Fixe. Ist der letzte Fix älter als **3 s** (`glide::MAX_GAP_S`,
+wie bei der Gleitzahl) oder nur 2D, meldet die Engine das Bild als nicht kreisend, ohne
+Empfehlung und ohne Verlagerung, und kein „Zurück zum Bart“: lieber kein Pfeil als ein
+eingefrorener falscher, während der Pilot weiterdreht. Die Punkte bleiben stehen, damit die
+Seite nicht springt; die Bärte auf der Karte bleiben. Ist der letzte vom Assistenten genutzte
+Fix älter als die Haltezeit („Kreisansicht bleibt“), verschwindet das Bild, und die Kacheln
+kommen zurück. Kommen nach so langer Zeit wieder 3D-Fixe, beginnt der Assistent von vorn (die
+Bärte bleiben): Das Bild braucht wieder 270°, die Empfehlung einen ganzen Kreis nach der
+Lücke. Nach einer kürzeren Lücke sorgt die Lücke im Fenster dafür, dass erst ein ganzer Kreis
+nach ihr wieder eine Empfehlung gibt (Festlegung Claude nach der Schlussprüfung).
 
 ### Bärte und ihr Versatz (`ThermalMemory`)
 

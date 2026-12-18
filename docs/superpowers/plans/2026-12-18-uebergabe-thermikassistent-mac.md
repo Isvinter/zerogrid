@@ -40,15 +40,24 @@ iPhone; der Flug kann danach kommen.
   das mit dem Wind zieht): Kreisen mit Pausen und Richtungswechsel, Pfeil zum Kern bei Wind und
   ohne, mit 0 s bis 5 s Dämpfung (bei 10 s „Zentriert“ oder ein Pfeil nach Osten), „Zentriert“,
   GPS-Lücken, Haltezeit, Bärte merken und versetzen, „Zurück zum Bart“.
+- **Nach der Schlussprüfung dazu:** S-Kurven nach einem Kreis halten das Bild nicht mehr fest
+  (ein Wiedereindrehen in der Haltezeit ist bis 270° nur vorläufig); ohne Windschätzung nimmt
+  der Assistent die Drift aus seinem eigenen letzten Kreis (Pfeil in 4 und 6 m/s Wind höchstens
+  2,2° neben dem Kern, auch in der Engine, solange die Kachel Wind noch leer ist); bei GPS-Ausfall
+  oder 2D-Fix verschwindet der Pfeil nach 3 s und das Bild nach der Haltezeit, danach beginnt
+  der Assistent von vorn. Regeln: `docs/ALGORITHMEN.md`, Abschnitt 12.
 - **Desktop-Selbsttest** nur auf Linux (WebKitGTK), in Wegwerf-Ordnern, mit 150 s, 300 s,
   150 s dunkel und 450 s, jeweils ohne Skriptfehler. Der erste Bart des simulierten Flugs ist
   jetzt ein Steigfeld (Kern 20 m östlich der Kreismitte, 2 m/s). Neu im Bericht:
   `thermal: view … | shift … | hold … | back … | tiles hidden … | map points <n> | circle svg dots <n>`
   (was im Flug zu sehen war), `assist thermal: …` und `assist thermal as expected: ja` (die drei
   Zeilen mit gesetztem Zustand), `assistant: off … -> on … | … -> reset hold 20 s back 5 min …`
-  (die Unterseite). Ab 150 s endet der Lauf mit einem Fehler, wenn Kreisbild, „Verlagern“ oder die
-  versteckten Kacheln fehlen; ab 300 s auch Haltezeit, „Zurück zum Bart“ oder ein Kartenpunkt.
-- Das Aussehen des Kreisbilds nur als Bild aus Chromium mit Platzhalterdaten (390 px breit, hell
+  (die Unterseite), `banner with circle: clear ja | …` (Luftraumwarnung und Kreisbild zugleich,
+  mit gesetztem Zustand: Der Balken verdeckt weder Kreis noch Höhe, Wind oder Steigwert). Ab
+  150 s endet der Lauf mit einem Fehler, wenn Kreisbild, „Verlagern“ oder die versteckten Kacheln
+  fehlen; ab 300 s auch Haltezeit, die danach zurückgekehrten Kacheln (`tiles back`), „Zurück zum
+  Bart“ oder ein Kartenpunkt; in jedem Lauf bei `banner with circle: clear nein`.
+- Das Aussehen des Kreisbilds nur als Bild aus Chromium mit Platzhalterdaten (375 × 667 px, hell
   und dunkel) und im Selbsttest unter WebKitGTK.
 
 **Nicht geprüft, nur am Mac, auf dem iPhone oder im Flug möglich:**
@@ -131,7 +140,8 @@ Alles im **Terminal des Macs**, im Ordner des Repositorys.
    ```
 
    Jeder Lauf muss mit `Ende: 0` aufhören. Steht dort `Ende: 1`, nennt die Zeile
-   `smoke test: the thermal assistant did not show: …` davor, was fehlte.
+   `smoke test: the thermal assistant did not show: …` davor, was fehlte, oder
+   `smoke test: the warning banner and the circle picture overlap …`.
 
 4. **iOS bauen und installieren** (iPhone per Kabel, entsperrt; Einzelheiten:
    `docs/sky/ios-test.md`, Abschnitt 3). Als Update über die installierte App, die Daten bleiben:
@@ -146,13 +156,18 @@ Alles im **Terminal des Macs**, im Ordner des Repositorys.
 
 Unter Linux mit leerem HOME gesehen (die Zahlen der Punkte können am Mac etwas abweichen):
 
-- `VARIO_SMOKE_RUN_S=150`: `thermal: view ja | shift ja | hold nein | back nein | tiles hidden ja | map points 1 | circle svg dots 20`
-  (bei 150 s wird noch gekreist: keine Haltezeit, kein „Zurück zum Bart“).
-- `VARIO_SMOKE_RUN_S=300`: `thermal: view ja | shift ja | hold ja | back ja | tiles hidden ja | map points 1 | circle svg dots 28`.
+- `VARIO_SMOKE_RUN_S=150`: `thermal: view ja | shift ja | hold nein | back nein | tiles hidden ja | tiles back nein | map points 1 | circle svg dots 20`
+  (bei 150 s wird noch gekreist: keine Haltezeit, kein „Zurück zum Bart“, keine zurückgekehrten
+  Kacheln).
+- `VARIO_SMOKE_RUN_S=300`: `thermal: view ja | shift ja | hold ja | back ja | tiles hidden ja | tiles back ja | map points 1 | circle svg dots 28`
+  (die Kacheln sind zwischen dem Ende der Haltezeit und dem zweiten Bart, etwa 280 s bis 295 s,
+  wieder da).
 - `VARIO_SMOKE_RUN_S=450`: dieselbe Zeile wie bei 300, dazu wie bisher `takeoff detected: yes`,
   `flight phase: airborne · 454 s` und `glide/wind/landing: 8,8|14 km/h ★★★|0` (vor dem Bart im
   Simulator 8,6; Landepunkt 0: ohne Region gibt es keinen). Gelandet wird erst nach gut 19 min.
-- In jedem Lauf: `assist thermal as expected: ja`, `assist thermal: thermal | Verlagern | height 56 … ||
+- In jedem Lauf: `banner with circle: clear ja | picture shown true | covers nothing | banner 701-792 | circle 238-585, altitude 595-682, wind 595-682, vario 12-141 | window 430×860`
+  (unter Linux; am Mac sind Fenster und Lagen anders, entscheidend ist `clear ja`),
+  `assist thermal as expected: ja`, `assist thermal: thermal | Verlagern | height 56 … ||
   thermal | Zentriert · Ø +1,4 | height 56 … || back | Bart +1,8 · 240 m | height 56 | arrow rotate(270deg)`,
   `assistant: off false (Thermikassistent: aus) -> on true (Thermikassistent: an) | changed hold 60 s back 10 min -> reset hold 20 s back 5 min enabled true shown 20/5`,
   `assist with a landing point: landing | Landepunkt 2,0 km | height 56 | arrow rotate(270deg) …`,
@@ -174,8 +189,15 @@ Ergebnisse nach `docs/superpowers/plans/2026-12-18-ergebnis-thermikassistent-mac
    und Landung“ in Ruhe.
 3. **Kreisbild im simulierten Flug.** Am iPhone gibt es keinen simulierten Flug; dafür dient der
    Desktop-Selbsttest am Mac (Schritt 3 oben) mit einem Bildschirmfoto. Am Mac ohne Selbsttest
-   `cargo run -p vario-app` starten, „Start“ drücken und nach gut 1 min (der Flug kreist von
-   50 s bis 250 s) ansehen, hell und dunkel (Einstellungen → „Karten und Darstellung“):
+   die App mit Wegwerf-Ordnern starten, damit kein simulierter Flug im echten Flugbuch landet
+   (und beim „Stopp“ nicht an Base geschickt wird):
+
+   ```sh
+   cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) target/debug/vario-app
+   ```
+
+   „Start“ drücken und nach gut 1 min (der Flug kreist von 50 s bis 250 s) ansehen, hell und
+   dunkel (Einstellungen → „Karten und Darstellung“):
    - Der Kreis ist so groß wie möglich, ohne verschenkten Platz oben, unten und an den Seiten.
    - Höhe und Wind stehen sichtbar darunter, Tempo, Kurs und Gleitzahl sind weg.
    - Punkte, Pfeil und Dreieck sind deutlich, der Pfeil zeigt in die Richtung, in der die großen
@@ -186,12 +208,19 @@ Ergebnisse nach `docs/superpowers/plans/2026-12-18-ergebnis-thermikassistent-mac
    sieht aus wie vorher; „Thermikassistent“ in den Einstellungen.
 5. **Ablesbarkeit:** Kreisbild und Zeile (Bildschirmfoto vom Mac auf dem iPhone ansehen, oder im
    ersten Flug) im Cockpit vor dir und am Klettstreifen auf dem Oberschenkel, in der Sonne.
-6. **„Stopp“ beim Kreisen:** Ist es in Ordnung, dass „Stopp“ während des Kreisens nur nach
+6. **Luftraumwarnung über dem Kreisbild:** Am Mac im Selbsttest die Zeile
+   `banner with circle: clear ja` (sie nennt auch die Lagen von Balken, Kreis, Höhe, Wind und
+   Steigwert in Pixeln). Am iPhone lässt sich das am Boden nicht zeigen (kein Kreisen); im ersten
+   Flug mit einer Warnung ansehen (Prüfliste unten). Die Linux-Messung galt für ein Fenster von
+   430 × 860 px und einen Balken mit einer Titelzeile (91 px hoch, 19 px Luft zu den Kacheln).
+   Nach der Schlussprüfung (gelesen, nicht gemessen) kann ein Titel über zwei Zeilen am
+   schmalen iPhone die Kacheln berühren, mit und ohne Kreisbild.
+7. **„Stopp“ beim Kreisen:** Ist es in Ordnung, dass „Stopp“ während des Kreisens nur nach
    Scrollen erreichbar ist, oder soll das Bild kleiner werden?
-7. **Karte:** Die Bärte als Punkte mit Zahl, hell und dunkel (am Mac nach dem simulierten Bart;
+8. **Karte:** Die Bärte als Punkte mit Zahl, hell und dunkel (am Mac nach dem simulierten Bart;
    am iPhone im ersten Flug): Ist die Zahl lesbar, obwohl sie breiter als der Punkt ist? Liegen
    die Punkte richtig unter Track und Landekreuz? Verblassen sie?
-8. **Hinweis am Kartenrand zum Landepunkt** (mit einer Region, Landepunkt außerhalb des
+9. **Hinweis am Kartenrand zum Landepunkt** (mit einer Region, Landepunkt außerhalb des
    Ausschnitts): Liest sich das ▲ schräg gedreht richtig, oder soll es den Pfeil mit Schaft wie
    die Assistenzzeile bekommen?
 
@@ -211,5 +240,19 @@ Mit der Dämpfung, mit der du sonst fliegst (unter „Vario und Ton“ notieren,
 6. **Zurück zum Bart und Karte:** Stimmt Richtung und Entfernung von „Bart … · … m“ ungefähr, wenn
    du zurückfliegst? Liegen die Punkte auf der Karte dort, wo du gekreist hast (etwas mit dem
    Wind versetzt)?
-7. Den Flug in Base aufheben (Sky → Base wie immer); ein Sensorlog des Flugs hilft beim
-   Nachstellen, falls der Pfeil falsch zeigt.
+7. **Das Kreisbild am iPhone selbst:** Ist der Kreis groß, stehen Höhe und Wind sichtbar
+   darunter, ist nichts abgeschnitten (oben, unten, an den Seiten)?
+8. **Die ersten Kreise, bevor die Kachel Wind einen Wind zeigt:** Ergibt der Pfeil Sinn? Ohne
+   Windschätzung nimmt der Assistent die Drift aus seinem eigenen letzten Kreis; ein unruhiger
+   erster Kreis (Aufrichten darin) kann den Pfeil dann verdrehen, bis ein ganzer Kreis danach
+   geflogen ist.
+9. **S-Kurven oder Soaren nach einem Kreis:** Verschwindet das Bild nach der Haltezeit und bleibt
+   es weg (die Kacheln Tempo, Kurs, Gleitzahl kommen zurück)?
+10. **Kreisbild mit Luftraumwarnung:** Falls eine Warnung kommt, während das Bild steht: Ist der
+    Balken ganz lesbar, und verdeckt er nichts von Kreis, Höhe, Wind oder Steigwert?
+11. **Nach der Landung:** Zwischen dem Aufsetzen und der erkannten Landung (bis etwa 1 min)
+    darf kein Kreisbild erscheinen, auch nicht beim Herumgehen mit dem Schirm.
+12. **GPS-Ausfall:** Falls das GPS beim Kreisen kurz aussetzt, verschwindet der Pfeil nach 3 s
+    (das Bild bleibt eingefroren) und das Bild nach der Haltezeit.
+13. Den Flug in Base aufheben (Sky → Base wie immer); ein Sensorlog des Flugs hilft beim
+    Nachstellen, falls der Pfeil falsch zeigt.
