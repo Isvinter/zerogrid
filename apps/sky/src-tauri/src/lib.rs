@@ -493,20 +493,31 @@ async fn thermal_cache_size(app: AppHandle) -> u64 {
     .unwrap_or(0)
 }
 
-/// Clears the tiles of the thermal map and the stock of thermal points.
+/// Clears the tiles of the thermal map and the stock of thermal points. Every step runs,
+/// also when one fails (a half-cleared stock must still reach the engine and the page);
+/// the first error is returned.
 #[tauri::command]
 async fn clear_thermal_cache(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let store = app.state::<hotspot_store::HotspotState>().get(&app);
+        let cache = app.state::<thermal_cache::ThermalState>().get(&app);
         // The points first: their files lie inside the tile folder.
-        if let Some(store) = app.state::<hotspot_store::HotspotState>().get(&app) {
-            store.clear()?;
-            refresh_hotspot_layers(&app, &store);
-            let _ = app.emit(HOTSPOTS_CHANGED, ());
-        }
-        match app.state::<thermal_cache::ThermalState>().get(&app) {
-            Some(cache) => cache.clear(),
-            None => Ok(()),
-        }
+        run_every_step(vec![
+            Box::new(|| store.as_ref().map_or(Ok(()), |store| store.clear())),
+            Box::new(|| {
+                if let Some(store) = &store {
+                    refresh_hotspot_layers(&app, store);
+                }
+                Ok(())
+            }),
+            Box::new(|| {
+                if store.is_some() {
+                    let _ = app.emit(HOTSPOTS_CHANGED, ());
+                }
+                Ok(())
+            }),
+            Box::new(|| cache.map_or(Ok(()), |cache| cache.clear())),
+        ])
     })
     .await
     .map_err(|error| error.to_string())?
@@ -987,6 +998,20 @@ pub fn run() {
         });
 }
 
+/// Runs every step in order, also after one failed, and returns the first error.
+// `Box<dyn FnOnce() -> …>`: any closure that is called once, boxed so different ones fit in
+// one list; `'_` lets them borrow from the caller.
+fn run_every_step(steps: Vec<Box<dyn FnOnce() -> Result<(), String> + '_>>) -> Result<(), String> {
+    let mut first = Ok(());
+    for step in steps {
+        let result = step();
+        if first.is_ok() {
+            first = result;
+        }
+    }
+    first
+}
+
 /// The app is about to end without the user having pressed "Stop": the window was
 /// closed, or iOS terminates the app (e.g. swiped away in the app switcher, also while
 /// running in the background). Ends the session like "Stop" does, so the flight file
@@ -1006,5 +1031,33 @@ pub(crate) fn end_session_on_exit(app: &AppHandle) {
         drop(session);
         session_marker::remove(app);
         eprintln!("session ended on exit, flights and logs saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn every_step_runs_and_the_first_error_is_returned() {
+        // `RefCell`: lets the closures below note what ran through a shared reference.
+        let ran = RefCell::new(Vec::new());
+        let step = |name: &'static str, result: Result<(), String>| {
+            let ran = &ran;
+            Box::new(move || {
+                ran.borrow_mut().push(name);
+                result
+            }) as Box<dyn FnOnce() -> Result<(), String> + '_>
+        };
+        let result = run_every_step(vec![
+            step("points", Err("points failed".to_owned())),
+            step("engine", Ok(())),
+            step("page", Ok(())),
+            step("tiles", Err("tiles failed".to_owned())),
+        ]);
+        assert_eq!(result, Err("points failed".to_owned()));
+        assert_eq!(*ran.borrow(), ["points", "engine", "page", "tiles"]);
+        assert_eq!(run_every_step(vec![step("a", Ok(()))]), Ok(()));
     }
 }

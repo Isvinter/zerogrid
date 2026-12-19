@@ -2442,30 +2442,35 @@ function showHotspots() {
   FlightMap.setHotspots(on && thermalSettings.enabled ? viewHotspots : [], on ? hotspotChosen : null);
 }
 
-/** Asks Rust for the stored points in the view of the map (and so maybe for a request). */
+/**
+ * Asks Rust for the stored points in the view of the map (and so maybe for a request).
+ * Called from timers and events that do not wait for it: everything is inside the `try`,
+ * so no error (of the map, of drawing, of the call) becomes an unhandled rejection.
+ */
 async function refreshHotspotsInView() {
-  clearTimeout(hotspotViewTimer);
-  hotspotViewTimer = null;
-  hotspotViewWaitSince = null;
-  const request = ++hotspotViewRequest;
-  if (!hotspotsOn()) {
-    viewHotspots = [];
-    showHotspots();
-    return;
-  }
-  const view = activePage === "map" ? FlightMap.view() : null;
-  if (!view) return;
   try {
+    clearTimeout(hotspotViewTimer);
+    hotspotViewTimer = null;
+    hotspotViewWaitSince = null;
+    const request = ++hotspotViewRequest;
+    if (!hotspotsOn()) {
+      viewHotspots = [];
+      showHotspots();
+      return;
+    }
+    const view = activePage === "map" ? FlightMap.view() : null;
+    if (!view) return;
     const points = await invoke("hotspots_in_view", {
       ...view, mapOn: thermalSettings.enabled, layer: hotspotLayer,
     });
     // Switched off, or asked again, while waiting for the answer.
     if (request !== hotspotViewRequest || !hotspotsOn()) return;
     viewHotspots = points;
-  } catch {
-    return;
+    showHotspots();
+  } catch (error) {
+    // Nothing about it is shown (see above); the console keeps a trace.
+    console.warn("hotspots_in_view", error);
   }
-  showHotspots();
 }
 
 /** After the map moved: asks once it stands still for 500 ms, but at least every 2 s. */
