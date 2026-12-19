@@ -110,3 +110,32 @@ Die Prüfliste für den ersten Flug der Übergabe, dazu Schritt 5 (Ring) und 6 (
 Handschuh) von oben. Außerdem am Startplatz auf Fund 2 achten: Meldet Sky vor dem Abflug
 „in der Luft“, gibt es keinen neuen Abruf (der gespeicherte Bestand geht trotzdem an die
 Rechnung).
+
+## Nachprüfung nach den Korrekturen (19.12.2026)
+
+Geprüft ab `e3011fd` (Fund 1 und 3 auf Linux behoben), Abschnitt „Nachprüfung nach dem
+Gerätetest“ der Übergabe.
+
+| Prüfung | Ergebnis |
+|---|---|
+| `cargo test -p vario-app` | 146 von 146 bestanden. |
+| `cargo test -p flight-core -p vario-engine -p sensor-sim` | 371 bestanden, 0 gescheitert. |
+| `node --test apps/sky/ui/tests/*.test.js` | 58 von 58 bestanden. |
+| Selbsttest 300 s | `Ende: 0`, `script errors: []`; `hotspots:` und `hotspots off:` wie oben (Layer jetzt `jan_07`). |
+| iOS-Build und Installation als Update | Bestanden. |
+| A. Abruf im Haus | Grün. Nach „Thermik-Speicher leeren“ kamen im Haus Punkte für den angesehenen Ausschnitt auf die Karte. |
+| B. Abruf am Standort mit leerem Layer | Grün an einer Stelle mit freiem Himmel. Auf der Terrasse erkannte Sky wieder zweimal einen Start (Fund 2), dort ging B nicht. |
+| C. Aus/An, „Thermik-Speicher leeren“ | Grün. |
+
+**Mehr zu Fund 2:** Der Vergleich der GPS-Höhen aller Sitzungen des Tages, alle innerhalb von
+etwa 25 m um denselben Ort, zeigt, dass es das GPS an dieser Stelle ist und nicht das
+Geländemodell: im Haus 530 m, an der freien Stelle 527 m (839 Fixe, kein Start), auf der Terrasse
+550–551 m (Vormittag, drei Sitzungen) und 555–556 m (Nachprüfung, zwei Sitzungen), jeweils mit
+Start. Die Terrasse liegt in einer Ecke mit zwei Stockwerken an zwei Seiten und einem Balkon mit
+Stahlgeländer darüber; der Himmel direkt über dem Telefon war frei. Die Höhe ist dort um 25 bis
+30 m zu hoch und dabei ruhig (eine feste Verschiebung, kein Zittern), so dass „20 m über dem
+Gelände“ dauerhaft gilt und keine Landung kommt. An Startplätzen mit freiem Himmel ist das selten
+zu erwarten; bisher gab es nie einen falschen Start außer hier. Idee für den eigenen Branch:
+die vertikale Genauigkeit von iOS (`verticalAccuracy`, schon an Rust übergeben, nicht im
+Sensorlog) mitschreiben und Höhen mit großer Unsicherheit für den Start nicht zählen, statt die
+Erkennung allgemein strenger zu machen.
