@@ -387,10 +387,10 @@ Geräteprüfung: Kern ok (Valhalla 3.9.1), Karte gezeichnet nach 0,5 s, Route 12
 Prüfliste der Übergabe:
 
 - Bestanden: 1 (Update ohne Löschen), 2 (Laden aus Base per QR-Code, im Hintergrund und bei gesperrtem Bildschirm, Mitteilung bleibt), 3 (Abbrechen, Fortsetzen, Flugmodus), 5 (ohne Netz: Karte, Suche, Position), 6 (Aussehen in allen Einstellungen), 9 (mit der Zurück-Taste, in allen vier Fällen), 10 (Ausblenden, Einblenden, Löschen).
-- 7: Punkt und Kegel gehen; der Hinweis zum ungefähren Standort kommt, führt in die Einstellungen und verschwindet wieder. Offen: Kegel draußen bei gedrehter Karte, Akku über eine Stunde.
+- 7 bestanden: Punkt und Kegel gehen, draußen auch bei gedrehter Karte und in jeder Lage des Handys (2026-12-19); der Hinweis zum ungefähren Standort kommt, führt in die Einstellungen und verschwindet wieder. Akku: eine Stunde mit Standort kostete 4 Prozentpunkte (70 % → 66 %).
 - 8: Code aus Base gescannt; ein fremder QR-Code gibt einen Hinweis und ändert nichts; die Kamera-App geht danach. Offen: Anmeldecode eines Server-Kontos. Rechteckige Codes (DataMatrix) liest die App nicht, die Kamera sucht dann weiter; das ist so gewollt.
 - 4 und 4a bestanden (nach dem Einrichten von WireGuard am selben Abend): Laden vom Server über Mobilfunk durch den Tunnel geht, und im Heim-WLAN mit eingeschaltetem Tunnel ebenso. Der Tunnel steht auf „Durchgehend aktives VPN“.
-- 11 (Urteil der Nutzerin) steht aus.
+- 11, Urteil der Nutzerin (2026-12-19): zufrieden; die App reagiert flott und tut, was sie soll.
 
 Beobachtungen:
 
