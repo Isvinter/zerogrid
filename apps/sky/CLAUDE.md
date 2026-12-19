@@ -205,21 +205,25 @@ VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
 #   hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing ja | map markers 3 |
 #   chosen ring ja | off clears ja
 # heißt: `stock` Punkte im Bestand; `requests` Aufrufe des falschen Abrufs (1 bis 3 erlaubt);
-# `next` die Zeile zeigte „Thermik …“; `cycle` „⇄“ war zu sehen; `picked landing` die Tipps
+# `next` die Zeile zeigte „Thermik …“; `cycle` „⇄“ war zu sehen, solange „Thermik“ eine der
+# Zeilen war; `picked landing` die Tipps
 # auf die Zeile (echte Zeigerereignisse) führten bis zum Landepunkt und zurück; `map markers`
 # die meisten Marker auf einmal; `chosen ring` der Ring war zu sehen; `off clears` nach dem
 # Ausschalten von „Thermikpunkte“ sind Marker, Ring und die Zeile „Thermik“ weg und es kommt
-# keine Anfrage mehr (3 s lang beobachtet), danach wird wieder eingeschaltet. Dazu `hotspots
+# keine Anfrage mehr (3 s lang beobachtet), danach wird wieder eingeschaltet. Ab 300 s
+# geschieht das im Gleitflug bei etwa 281 s, wenn Bart, Thermik und Landepunkt zugleich in der
+# Zeile stehen, und `off clears` gilt nur, wenn davor Marker (mindestens 1), Ring und die Zeile
+# „Thermik“ alle da waren; unter 300 s wird erst am Ende ausgeschaltet und nur geprüft, dass nichts
+# bleibt. Die Zeile `hotspots off: in the glide|at the end at page <s> | present before
+# all|not all | …` nennt Zeit, Ort und davor/danach von Marken, Ring, Zeile und Anfragen. Der
+# Sammler der Seite (`hotspotSeen`) läuft nur im Selbsttest (`window.smokeTest`). Dazu `hotspots
 # shown: …` und `hotspots shown before a thermal: …` (welche Testpunkte die Engine nach und
 # vor dem ersten Bart wählte: danach nur `reachable`; davor nie `weak` und nie ein fremder
-# Ort, `own thermal` ist vor dem ersten Bart eine gültige Wahl), `hotspots taps:` und
-# `hotspots off:` (Einzelheiten). Ab 150 s schlägt der Lauf fehl, wenn Bestand (mindestens 3),
-# Anfragen (1 bis 3) oder `off clears` fehlen; ab 300 s auch `next`, `cycle`, `picked
-# landing`, ein Marker oder der Ring. „Zeile Thermik weg“ nach dem Ausschalten wird nur im
-# 450-s-Lauf wirklich geprüft (`next ja -> nein`): Bei 300 s kreist der Schirm gerade schwach
-# (285 s bis 325 s), die Zeile „Thermik“ gibt es dann nicht, dort tragen die Marker
-# (`3 -> 0`) die Prüfung. Die drei Testpunkte (`SMOKE_POINTS` in `hotspot_store.rs`):
-# `reachable` (0,5), `weak` (0,10, unter 0,15) und `own thermal` (0,65, 425 m vom ersten
+# Ort, `own thermal` ist vor dem ersten Bart eine gültige Wahl) und `hotspots taps:`. Ab 150 s
+# schlägt der Lauf fehl, wenn Bestand (mindestens 3), Anfragen (1 bis 3) oder `off clears`
+# fehlen; ab 300 s auch `next`, `cycle`, `picked landing`, ein Marker oder der Ring. Die drei
+# Testpunkte (`SMOKE_POINTS` in `hotspot_store.rs`): `reachable` (0,5), `weak` (0,10, unter
+# 0,15) und `own thermal` (0,65, 425 m vom ersten
 # Bart, also dessen Steigen); jeder hat eine eigene Wahrscheinlichkeit, damit der Test am
 # Bestand erkennt, welcher gewählt wurde. Der Bestand liegt im Selbsttest in
 # `$TMPDIR/vario-smoke-hotspots` und wird zu Beginn geleert; mit Wegwerf-`HOME` bleiben auch die

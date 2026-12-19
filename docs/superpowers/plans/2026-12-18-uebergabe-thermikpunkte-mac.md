@@ -140,22 +140,31 @@ Alles im **Terminal des Macs**, im Ordner des Repositorys.
    ```sh
    cargo build -p vario-app
    HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=150 target/debug/vario-app > ~/sky-150.txt 2>&1; echo "Ende: $?"
-   grep -E 'hotspots|^thermal:|script errors' ~/sky-150.txt
+   grep -E 'smoke test|hotspots|^thermal:|script errors' ~/sky-150.txt
    HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=300 target/debug/vario-app > ~/sky-300.txt 2>&1; echo "Ende: $?"
-   grep -E 'hotspots|^thermal:|script errors' ~/sky-300.txt
+   grep -E 'smoke test|hotspots|^thermal:|script errors' ~/sky-300.txt
    HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=300 VARIO_SMOKE_DARK=1 target/debug/vario-app > ~/sky-300-dunkel.txt 2>&1; echo "Ende: $?"
-   grep -E 'hotspots|^thermal:|script errors' ~/sky-300-dunkel.txt
+   grep -E 'smoke test|hotspots|^thermal:|script errors' ~/sky-300-dunkel.txt
    HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 target/debug/vario-app > ~/sky-450.txt 2>&1; echo "Ende: $?"
-   grep -E 'hotspots|^thermal:|script errors|takeoff detected|glide/wind/landing' ~/sky-450.txt
+   grep -E 'smoke test|hotspots|^thermal:|script errors|takeoff detected|glide/wind/landing' ~/sky-450.txt
    ```
 
    Jeder Lauf muss mit `Ende: 0` aufhören. Steht dort `Ende: 1`, nennt eine Zeile
    `smoke test: the thermal points lacked: …` (oder `smoke test: the thermal assistant did not
-   show: …`), was fehlte.
+   show: …`), was fehlte; das `grep` zeigt sie mit. Der ganze Bericht steht in der Datei
+   (`~/sky-150.txt` usw.); ansehen mit `less ~/sky-150.txt` (verlassen mit `q`).
 
-   **Nicht** von Hand starten und dabei „Thermikpunkte“ einschalten: Ohne `VARIO_SMOKE_TEST`
-   hat die App den echten Abruf, und er ginge von deinem Mac an kk7. Die Punkte sind in der
-   App von Hand am Mac auch nicht zu sehen, weil das erfundene Gelände fehlt.
+   **Von Hand starten** (nur zum Ansehen, ohne Selbsttest) nur mit Wegwerf-Ordnern, damit kein
+   simulierter Flug im echten Flugbuch landet:
+
+   ```sh
+   HOME=$(mktemp -d) TMPDIR=$(mktemp -d) target/debug/vario-app
+   ```
+
+   Dabei „Thermikpunkte“ **nicht** einschalten: Ohne `VARIO_SMOKE_TEST` hat die App den echten
+   Abruf, und er ginge von deinem Mac an kk7, für den **simulierten Ort** des Desktop-Flugs
+   (Brauneck), nicht für deinen. Marker und Ring der Karte gäbe es auch ohne Gelände; nur der
+   Punkt in der Zeile fehlt dort, weil das erfundene Gelände des Selbsttests fehlt.
 
 4. **iOS bauen und installieren** (iPhone per Kabel, entsperrt; Einzelheiten:
    `docs/sky/ios-test.md`, Abschnitt 3). Als Update über die installierte App, die Daten bleiben:
@@ -171,32 +180,42 @@ Alles im **Terminal des Macs**, im Ordner des Repositorys.
 Unter Linux mit leerem HOME gesehen (die Zahlen können am Mac etwas abweichen; entscheidend sind
 `Ende: 0` und `script errors: []`):
 
+Die Zeilen unten sind der Lauf unter Linux mit dem Code vor den Dokumenten (die Dokumente haben
+keinen Code geändert).
+
 - `VARIO_SMOKE_RUN_S=150`:
   `hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing nein | map markers 3 | chosen ring nein | off clears ja`
-  dazu `hotspots shown: none` und `hotspots shown before a thermal: own thermal`. Bei 150 s
-  kreist der Schirm noch im ersten Bart: Landepunkt und Ring gibt es noch nicht.
+  dazu `hotspots shown: none`, `hotspots shown before a thermal: own thermal` und
+  `hotspots off: at the end at page 167 s | present before not all | …`. Bei 150 s kreist der
+  Schirm noch im ersten Bart: Landepunkt und Ring gibt es noch nicht, geprüft wird nur, dass nach
+  dem Ausschalten (am Ende) nichts bleibt.
 - `VARIO_SMOKE_RUN_S=300` (hell und dunkel):
   `hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing ja | map markers 3 | chosen ring ja | off clears ja`
   dazu `hotspots shown: reachable` (nur dieser Testpunkt, `weak` und `own thermal` dürfen nach
-  dem ersten Bart nie gewählt werden) und `hotspots taps: back -> next -> landing -> back | …`.
+  dem ersten Bart nie gewählt werden), `hotspots taps: back -> next -> landing -> back | …` und
+  `hotspots off: in the glide at page 281 s | present before all | setting false | markers 3 -> 0 | ring true -> false | next ja -> nein | requests 1 -> 1 -> 1 (3 s later) | on again true`.
+  Der Selbsttest schaltet „Thermikpunkte“ im Gleitflug bei etwa 281 s aus, wenn Bart, Thermik
+  und Landepunkt zugleich in der Zeile stehen, und wieder ein; `off clears ja` heißt: Marker
+  (mindestens 1), Ring und die Zeile „Thermik“ waren vorher alle da und danach alle weg, und es
+  kam keine Anfrage mehr.
   Die Zeile `thermal:` wie beim Thermikassistenten (`… hold ja | back ja | tiles hidden ja |
   tiles back ja | map points 1 | circle svg dots 28`).
-- `VARIO_SMOKE_RUN_S=450`: dieselbe `hotspots:`-Zeile wie bei 300 s, dazu
-  `hotspots off: … | next ja -> nein | …`: Nur dieser Lauf prüft wirklich, dass die Zeile
-  „Thermik“ nach dem Ausschalten verschwindet (bei 300 s kreist der Schirm gerade schwach, dort
-  gibt es keine Zeile; es zählt `markers 3 -> 0`). Dazu `takeoff detected: yes`,
+- `VARIO_SMOKE_RUN_S=450`: dieselben Zeilen `hotspots:` und `hotspots off:` wie bei 300 s,
+  dazu `takeoff detected: yes`,
   `flight phase: airborne · 454 s` und `glide/wind/landing: 8,5|14 km/h ★★★|1`. Der Landepunkt
   ist jetzt **1** statt 0 (erfundenes Gelände), das ist gewollt.
-- In jedem Lauf `requests` zwischen 1 und 3 (Aufrufe des falschen Abrufs, nie das Netz),
+- In jedem Lauf (gilt auch für 450 s) `requests` zwischen 1 und 3 (Aufrufe des falschen Abrufs, nie das Netz),
   `banner with circle: clear ja`, `assist thermal as expected: ja`, überall
   `script errors: []`.
 
 ## Ergebnis eintragen
 
-Das Ergebnis wird auf dem Mac in eine Datei geschrieben und mit dem Branch auf GitHub
-hochgeladen wie beim Thermikassistenten. Die Datei:
+Die Datei gibt es noch nicht: Sie entsteht in der Sitzung am Mac gemeinsam mit Claude, wie beim
+Thermikassistenten, aus den Ergebnissen dieser Schritte und der Prüfliste. Erst danach wird sie
+mit dem Branch auf GitHub hochgeladen. Die Datei heißt
 `docs/superpowers/plans/2026-12-18-ergebnis-thermikpunkte-mac.md`. Sie enthält die Tabelle
-unten (ausgefüllt), die Zeilen `hotspots:` der vier Läufe und die Funde. Auf dem Mac:
+unten (ausgefüllt), die Zeilen `hotspots:` und `hotspots off:` der vier Läufe und die Funde.
+Wenn sie da ist, auf dem Mac:
 
 ```sh
 cd ~/Coding/zerogrid
