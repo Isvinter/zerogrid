@@ -39,6 +39,14 @@ const REFETCH_DISTANCE_M: f64 = 10_000.0;
 /// The viewed map section is fetched only from this zoom on; further out a section
 /// would be so large that 250 points say little about it.
 const MIN_VIEW_ZOOM: f64 = 9.0;
+/// A viewed section is grown outward to a grid of this size (degrees, about 5.5 km north
+/// to south) before it is checked, requested and stored, so that a map following the GPS
+/// by centimetres does not ask again for every new position (see `Bounds::snapped_outward`).
+/// It adds at most 0.05° on each side: a section stays about as large as seen.
+const VIEW_GRID_DEG: f64 = 0.05;
+/// How close (in grid steps; a few micrometres) a value must be to a grid line to count as
+/// on it: only floating point rounding, never a real position.
+const GRID_TOLERANCE: f64 = 1e-9;
 /// At most one request every 2 s, both triggers together.
 const REQUEST_SPACING: Duration = Duration::from_secs(2);
 /// No request for 30 s after the network was unreachable (as for the tiles).
@@ -88,6 +96,25 @@ impl Bounds {
     fn contains_point(&self, point: &Hotspot) -> bool {
         (self.south..=self.north).contains(&point.latitude_deg)
             && (self.west..=self.east).contains(&point.longitude_deg)
+    }
+
+    /// This rectangle grown outward to the next lines of a [`VIEW_GRID_DEG`] grid (south
+    /// and west down, north and east up), at most to ±90° / ±180°. A map that follows the
+    /// own position moves by centimetres with every status; on the grid such a view is
+    /// the same rectangle again, and the one stored for it still covers it.
+    pub fn snapped_outward(&self) -> Bounds {
+        // In grid steps; `GRID_TOLERANCE` lets a value that lies on a line (up to rounding)
+        // stay on it instead of going one whole step further out.
+        let steps = 1.0 / VIEW_GRID_DEG;
+        let down = |value: f64| (value * steps + GRID_TOLERANCE).floor() / steps;
+        let up = |value: f64| (value * steps - GRID_TOLERANCE).ceil() / steps;
+        // `clamp` keeps a value inside the range; NaN stays NaN (and is never valid).
+        Bounds {
+            south: down(self.south).clamp(-90.0, 90.0),
+            west: down(self.west).clamp(-180.0, 180.0),
+            north: up(self.north).clamp(-90.0, 90.0),
+            east: up(self.east).clamp(-180.0, 180.0),
+        }
     }
 
     /// Finite, inside ±90° / ±180° and not empty; anything else is never requested,
@@ -273,20 +300,25 @@ impl HotspotStore {
         now: SystemTime,
     ) -> Outcome {
         let now_s = unix_s(now);
+        // The view as seen must be valid: the clamp of the snapping must not turn a view
+        // out of range into a valid one. Checked, requested and stored is the snapped one.
+        let valid = view.is_valid();
+        let snapped = view.snapped_outward();
         // Covered means: inside ONE fresh rectangle. A section that is only covered by
         // two rectangles together is fetched once more; afterwards its own rectangle is
         // stored and covers it, so the same view never asks twice.
         let needed = |layer: Option<&Layer>| {
             zoom >= MIN_VIEW_ZOOM
-                && view.is_valid()
+                && valid
+                && snapped.is_valid()
                 && !layer.is_some_and(|layer| {
                     layer
                         .rects
                         .iter()
-                        .any(|rect| rect.is_fresh(now_s) && rect.bounds.contains(view))
+                        .any(|rect| rect.is_fresh(now_s) && rect.bounds.contains(&snapped))
                 })
         };
-        self.request(key, *view, None, gate, now, needed)
+        self.request(key, snapped, None, gate, now, needed)
     }
 
     /// All points of a layer, strongest first. An `Arc` so readers share the list
@@ -608,7 +640,6 @@ fn write_layer(dir: &Path, key: &str, layer: &Layer) -> std::io::Result<()> {
     std::fs::rename(&temp, target)
 }
 
-/// Locks a mutex; a panic in another thread must not block the store forever.
 /// Tauri state holding the store. It is created on first use, because the folder needs
 /// the `AppHandle`, which does not exist yet when the state is set up (as `ThermalState`).
 #[derive(Default)]
@@ -831,6 +862,7 @@ pub fn shown_layer(flight_layer: Option<&str>, chosen: LayerKey) -> Result<Layer
     }
 }
 
+/// Locks a mutex; a panic in another thread must not block the store forever.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -1158,6 +1190,137 @@ mod tests {
             );
         }
         assert_eq!(fake.calls(), 1);
+    }
+
+    /// The four numbers of a URL of [`hotspots_url`].
+    fn url_bounds(url: &str) -> Bounds {
+        bounds_of_url(url).expect("a rectangle in the URL")
+    }
+
+    /// A view of about 10 × 15 km around (LAT, LON) that is not wholly inside the
+    /// rectangle around the position: it reaches north of it.
+    fn view_at(south: f64, west: f64) -> Bounds {
+        Bounds {
+            south,
+            west,
+            north: south + 0.0937,
+            east: west + 0.1913,
+        }
+    }
+
+    #[test]
+    fn a_view_that_jitters_by_centimetres_asks_once() {
+        let (s, fake, _dir) = store("jitter", Ok(three_points()));
+        let k = key("jul_10");
+        let first = view_at(46.9012, 7.8123);
+        assert!(matches!(
+            s.fetch_view(k, &first, 9.2, OPEN, t0()),
+            Outcome::Fetched { .. }
+        ));
+        // GPS jitter moves the followed map by about 10 cm every status.
+        for i in 1..20u64 {
+            let shift = 1e-6 * if i % 2 == 0 { 1.0 } else { -1.0 };
+            let jittered = view_at(46.9012 + shift, 7.8123 - shift);
+            assert_eq!(
+                s.fetch_view(k, &jittered, 9.2, OPEN, after(3 * i)),
+                Outcome::NotNeeded,
+                "step {i}"
+            );
+        }
+        assert_eq!(fake.calls(), 1);
+    }
+
+    #[test]
+    fn a_view_jittering_across_a_grid_line_asks_at_most_once_more() {
+        let (s, fake, _dir) = store("gridline", Ok(three_points()));
+        let k = key("jul_10");
+        // The south edge sits right on the line 46.90; jitter of up to 2e-6° (about 20 cm)
+        // moves it above and below (first above), every status somewhere else.
+        for i in 0..20u64 {
+            let shift = 1e-6 * (2.0 - (i * 7 % 5) as f64);
+            let view = view_at(46.9 + shift, 7.8123 + shift);
+            s.fetch_view(k, &view, 9.2, OPEN, after(3 * i));
+        }
+        assert_eq!(fake.calls(), 2);
+    }
+
+    #[test]
+    fn a_view_is_snapped_outward_to_the_grid() {
+        let (s, fake, _dir) = store("snap", Ok(three_points()));
+        let k = key("jul_10");
+        s.fetch_view(k, &view_at(46.9012, 7.8123), 9.2, OPEN, t0());
+        let url = fake.last_url();
+        assert!(
+            url.ends_with("/jul_10/46.90000,7.80000,47.00000,8.05000?limit=250"),
+            "{url}"
+        );
+        // Outward by at most 0.05° on every side.
+        let sent = url_bounds(&url);
+        let view = view_at(46.9012, 7.8123);
+        assert!(sent.contains(&view));
+        for (a, b) in [
+            (view.south, sent.south),
+            (sent.west, view.west),
+            (sent.north, view.north),
+            (sent.east, view.east),
+        ] {
+            assert!((a - b).abs() <= 0.05 + 1e-9, "{a} {b}");
+        }
+        // The stored rectangle is the snapped one.
+        assert_eq!(rects(&s, k)[0].bounds, sent);
+        // A grid value stays where it is.
+        let on_grid = Bounds {
+            south: 45.0,
+            west: 6.0,
+            north: 45.1,
+            east: 6.2,
+        };
+        assert_eq!(on_grid.snapped_outward(), on_grid);
+        // At the edges of the world the grid stops at ±90° / ±180°.
+        let edge = Bounds {
+            south: -89.99,
+            west: -179.99,
+            north: 89.99,
+            east: 179.99,
+        };
+        assert_eq!(
+            edge.snapped_outward(),
+            Bounds {
+                south: -90.0,
+                west: -180.0,
+                north: 90.0,
+                east: 180.0
+            }
+        );
+    }
+
+    #[test]
+    fn snapping_keeps_the_zoom_and_validity_rules() {
+        let (s, fake, _dir) = store("snaprules", Ok(three_points()));
+        let k = key("jul_10");
+        // Zoomed out too far: still nothing.
+        assert_eq!(
+            s.fetch_view(k, &view_at(46.9012, 7.8123), 8.9, OPEN, t0()),
+            Outcome::NotNeeded
+        );
+        // A view out of range is not made valid by the clamp at ±180°.
+        let beyond = Bounds {
+            east: 180.02,
+            ..view_at(46.9, 179.9)
+        };
+        assert_eq!(
+            s.fetch_view(k, &beyond, 12.0, OPEN, after(10)),
+            Outcome::NotNeeded
+        );
+        let broken = Bounds {
+            north: f64::NAN,
+            ..view_at(46.9012, 7.8123)
+        };
+        assert_eq!(
+            s.fetch_view(k, &broken, 12.0, OPEN, after(20)),
+            Outcome::NotNeeded
+        );
+        assert_eq!(fake.calls(), 0);
     }
 
     #[test]
