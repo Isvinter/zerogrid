@@ -149,13 +149,16 @@ eingestellte Reserve (Vorgabe 150 m).
   Wind zu diesem Zeitpunkt). Beides gilt 30 Minuten. Mit dem aktuellen Wind ergibt sich die
   Geschwindigkeit über Grund in Richtung des Punkts, geteilt durch das Sinken die Gleitzahl.
   Kommt der Schirm gegen den Wind nicht voran, ist der Punkt nicht erreichbar. Gibt es kein
-  gemerktes Gleiten, rechnet Sky mit üblichen Werten eines Schulschirms: 36 km/h durch die
-  Luft, 1,2 m/s Sinken.
-  *Spätere Festlegung (Abschlussprüfung, 19.12.2026):* Das gemerkte Sinken zählt nie
-  günstiger als das des Schulschirms: gerechnet wird mit dem größeren von gemessenem Sinken
-  und 1,2 m/s. Ein Gleiten durch steigende Luft (gemessen ab 0,5 m/s) versprach sonst gegen
-  den Wind etwa die doppelte Reichweite. Eine Messung kann die Reichweite nur vorsichtiger
-  machen. (Der Weg ohne Windschätzung, ± 30° um den Kurs, bleibt unverändert.)
+  gemerktes Gleiten, rechnet Sky mit üblichen Werten eines Schulschirms (EN-A): 36 km/h
+  durch die Luft, 1,2 m/s Sinken.
+  *Spätere Festlegung (Abschlussprüfung, 19.12.2026, vom Nutzer bestätigt):* Die Gleitzahl
+  mit Wind ist in jeder Richtung nie besser als die des Schulschirms im selben Wind:
+  gerechnet wird mit der kleineren von beiden. Kommt der Schulschirm gegen den Wind nicht
+  voran, ist in dieser Richtung nichts erreichbar, was auch immer gemessen wurde. Sonst
+  versprachen ein Gleiten durch steigende Luft (0,6 m/s Sinken: 8,3 statt 4,2 bei 5 m/s
+  Gegenwind) oder ein schnelles Gleiten (13 m/s durch die Luft: 6,7 statt 4,2) Reichweite,
+  die es nicht gibt. Eine schlechtere Messung macht die Reichweite weiter kleiner. (Der Weg
+  ohne Windschätzung, ± 30° um den Kurs, bleibt unverändert.)
 - **Ohne Windschätzung** (typisch vor dem ersten Bart) nimmt Sky keine Windstille an. Es
   zählt nur die gerade gemessene Gleitzahl über Grund (sie enthält den Wind in Flugrichtung),
   und Kandidaten sind nur Punkte innerhalb von 30° beiderseits des Kurses. Ohne gültiges

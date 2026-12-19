@@ -64,8 +64,8 @@ const LAYER_RADIUS_M: f64 = 15_000.0;
 /// pilot's speed bar) may have changed.
 const PERFORMANCE_VALID_S: f64 = 1800.0;
 /// Least sink (m/s) of a glide whose performance is remembered; less is a glide in rising
-/// air, which would promise far too much reach. (A remembered sink below the school
-/// glider's is still not used as it is, see `glide_model_from`; this keeps its airspeed.)
+/// air, which would promise far too much reach. (The reach is never better than the school
+/// glider's anyway, see `glide_model_from`.)
 const MIN_PERFORMANCE_SINK_MPS: f64 = 0.5;
 /// Airspeeds (m/s) of a glide whose performance is remembered: 18 to 72 km/h covers every
 /// paraglider from minimum sink to full speed bar; outside, the wind estimate is off.
@@ -1755,8 +1755,10 @@ fn measured_performance(glide: &Glide, drift: Drift) -> Option<Performance> {
 
 /// How far the glider gets in each direction at `now_s`. With a wind estimate (`drift`):
 /// the performance remembered at most [`PERFORMANCE_VALID_S`] ago (else a school
-/// glider's) in that wind, its sink never below the school glider's. Without one: only
-/// the glide just measured (`shown`), near its course. Else nothing.
+/// glider's) in that wind. In every direction its ratio is never better than the school
+/// glider's in the same wind (`hotspots::ratio_towards` takes the smaller of the two): a
+/// fast glide or one through rising air can only make the reach smaller. Without a wind
+/// estimate: only the glide just measured (`shown`), near its course. Else nothing.
 fn glide_model_from(
     drift: Option<Drift>,
     shown: Option<Glide>,
@@ -1776,13 +1778,7 @@ fn glide_model_from(
                 airspeed_mps: DEFAULT_AIRSPEED_MPS,
                 sink_mps: DEFAULT_SINK_MPS,
             },
-            // Never better than the school glider: a glide measured through rising air
-            // sinks too little and would promise reach that is not there against the
-            // wind. A measurement can only make the reach more cautious.
-            |(performance, _)| Performance {
-                sink_mps: performance.sink_mps.max(DEFAULT_SINK_MPS),
-                ..performance
-            },
+            |(performance, _)| performance,
         );
     Some(GlideModel::Wind { performance, drift })
 }
@@ -4022,8 +4018,8 @@ mod tests {
             airspeed_mps: 10.0,
             sink_mps: 1.2,
         };
-        // Sinking faster than the school glider, so it is used as measured (see
-        // `a_remembered_performance_never_reaches_farther_than_the_school_glider`).
+        // Sinking faster than the school glider (a remembered performance is used as it is;
+        // the reach is limited to the school glider's in `ratio_towards`).
         let measured = measured_performance(&glide_on(90.0, 1.3), EAST_4).unwrap();
         let wind = |performance| {
             Some(GlideModel::Wind {
@@ -4074,6 +4070,24 @@ mod tests {
         // 10 m/s through the air, 5 m/s over ground, sinking 1.2 m/s: about 4.2.
         assert!((school - 5.0 / 1.2).abs() < 1e-9, "{school}");
         // A glide through rising air (0.6 m/s) would promise 8.3: the school glider counts.
+        // So does a fast glide: 13 m/s through the air would give (13 - 5) / 1.2 = 6.7.
+        let fast = glide_model_from(
+            Some(headwind),
+            None,
+            Some((
+                Performance {
+                    airspeed_mps: 13.0,
+                    sink_mps: 1.2,
+                },
+                0.0,
+            )),
+            10.0,
+        )
+        .unwrap();
+        assert_eq!(
+            flight_core::hotspots::ratio_towards(&fast, 270.0),
+            Some(school)
+        );
         assert_eq!(upwind(0.6), school);
         assert_eq!(upwind(0.5), school);
         // A glider sinking faster reaches less.

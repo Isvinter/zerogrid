@@ -986,17 +986,20 @@ und wie schnell er sinkt. Gemerkt wird das nur, wenn
   nicht).
 
 Die gemerkte Leistung gilt **30 min** (`PERFORMANCE_VALID_S`; dann können sich Luft und
-Beschleuniger geändert haben). Ohne gemerkte Leistung rechnet der **Schulschirm**: **10 m/s**
+Beschleuniger geändert haben). Ohne gemerkte Leistung rechnet der **Schulschirm (EN-A)**: **10 m/s**
 (36 km/h) durch die Luft bei **1,2 m/s** Sinken (`DEFAULT_AIRSPEED_MPS`, `DEFAULT_SINK_MPS`),
 also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ oben.
 
-**Nie besser als der Schulschirm** (spätere Festlegung der Abschlussprüfung,
-`glide_model_from`): Das Windmodell rechnet mit dem größeren von gemerktem Sinken und
-**1,2 m/s**. Ein Gleiten durch steigende Luft (ab 0,5 m/s gemerkt) versprach sonst gegen den
-Wind etwa doppelt so viel: 10 m/s durch die Luft, 5 m/s Gegenwind, 0,6 m/s Sinken ergibt 8,3,
-in Wahrheit mit 1,2 m/s etwa 4,2. Eine Messung kann die Reichweite nur vorsichtiger machen
-(mehr Sinken), die gemessene Fluggeschwindigkeit gilt weiter. Der Weg ohne Wind (± 30° um den
-Kurs) bleibt, wie er ist.
+**Nie besser als der Schulschirm** (spätere Festlegung der Abschlussprüfung, vom Nutzer
+bestätigt; `ratio_towards`): Mit Wind gilt in jeder Richtung die **kleinere** von zwei
+Gleitzahlen: der aus der gemerkten Leistung und der des Schulschirms (10 m/s, 1,2 m/s) im
+selben Wind. Kommt der Schulschirm in einer Richtung nicht voran, ist dort nichts erreichbar,
+was auch immer gemessen wurde (11 m/s Gegenwind: auch mit gemerkten 15 m/s nichts gegen den
+Wind). Beispiele bei 5 m/s Gegenwind: Ein Gleiten durch steigende Luft (10 m/s, 0,6 m/s
+Sinken) ergäbe 8,3, ein schnelles (13 m/s, 1,2 m/s) 6,7; gerechnet wird beide Male mit 4,2. Eine
+schlechtere Messung (z. B. 8 m/s, 2,0 m/s) macht die Reichweite weiter kleiner. Weil die Regel
+in `ratio_towards` sitzt, gilt sie für die Vorprüfung und das Ablaufen der Gleitbahn gleich.
+Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
 
 ### Takt, Zeitpunkt, Anzeige
 

@@ -60,33 +60,25 @@ pub struct Position {
     pub altitude_m: f64,
 }
 
+/// The school glider (EN-A): what the reach is computed with until a better value is
+/// known, and what it is never better than (see [`ratio_towards`]).
+const SCHOOL_GLIDER: Performance = Performance {
+    airspeed_mps: DEFAULT_AIRSPEED_MPS,
+    sink_mps: DEFAULT_SINK_MPS,
+};
+
 /// Glide ratio over ground towards `bearing` (degrees), capped at [`MAX_REACH_RATIO`].
 /// `None`: no progress against the wind, outside the cone, or values that are not finite.
+///
+/// With wind, the ratio is never better than the school glider's in the same wind: a
+/// measured performance (a fast glide, a glide through rising air) can only make the reach
+/// smaller. Where the school glider makes no headway, nothing is reachable.
 pub fn ratio_towards(model: &GlideModel, bearing: f64) -> Option<f64> {
     let ratio = match *model {
         GlideModel::Wind { performance, drift } => {
-            let (air, sink) = (performance.airspeed_mps, performance.sink_mps);
-            let all_finite = [air, sink, drift.east_mps, drift.north_mps, bearing]
-                .iter()
-                .all(|v| v.is_finite());
-            if !all_finite || sink <= 0.0 || air <= 0.0 {
-                return None;
-            }
-            // Unit vector (east, north) of the wanted direction.
-            let (east, north) = (bearing.to_radians().sin(), bearing.to_radians().cos());
-            // Wind along the direction (positive = tailwind) and across it.
-            let along = drift.east_mps * east + drift.north_mps * north;
-            let across = drift.east_mps * north - drift.north_mps * east;
-            // The glider must cancel the cross wind with part of its airspeed.
-            let rest = air * air - across * across;
-            if rest < 0.0 {
-                return None;
-            }
-            let over_ground = along + rest.sqrt();
-            if over_ground <= 0.0 {
-                return None;
-            }
-            over_ground / sink
+            let measured = ratio_in_wind(performance, drift, bearing)?;
+            let school = ratio_in_wind(SCHOOL_GLIDER, drift, bearing)?;
+            measured.min(school)
         }
         GlideModel::Measured { ratio, course_deg } => {
             if !ratio.is_finite() || ratio <= 0.0 || !course_deg.is_finite() {
@@ -101,6 +93,33 @@ pub fn ratio_towards(model: &GlideModel, bearing: f64) -> Option<f64> {
         }
     };
     Some(ratio.min(MAX_REACH_RATIO))
+}
+
+/// Glide ratio over ground towards `bearing` for this performance in this wind, without
+/// cap. `None`: no progress against the wind or values that are not finite.
+fn ratio_in_wind(performance: Performance, drift: Drift, bearing: f64) -> Option<f64> {
+    let (air, sink) = (performance.airspeed_mps, performance.sink_mps);
+    let all_finite = [air, sink, drift.east_mps, drift.north_mps, bearing]
+        .iter()
+        .all(|v| v.is_finite());
+    if !all_finite || sink <= 0.0 || air <= 0.0 {
+        return None;
+    }
+    // Unit vector (east, north) of the wanted direction.
+    let (east, north) = (bearing.to_radians().sin(), bearing.to_radians().cos());
+    // Wind along the direction (positive = tailwind) and across it.
+    let along = drift.east_mps * east + drift.north_mps * north;
+    let across = drift.east_mps * north - drift.north_mps * east;
+    // The glider must cancel the cross wind with part of its airspeed.
+    let rest = air * air - across * across;
+    if rest < 0.0 {
+        return None;
+    }
+    let over_ground = along + rest.sqrt();
+    if over_ground <= 0.0 {
+        return None;
+    }
+    Some(over_ground / sink)
 }
 
 /// Height above the ground at `to` when gliding there from `from`. `None` if the glide
@@ -599,6 +618,54 @@ mod tests {
     fn crosswind_is_crabbed_against() {
         let m = wind_model(6.0, 0.0, 1.25);
         near(ratio_towards(&m, 0.0), 6.4);
+    }
+
+    /// A wind model with this airspeed and sink, the air moving east at `east` m/s.
+    fn measured_in_wind(airspeed: f64, sink: f64, east: f64) -> GlideModel {
+        GlideModel::Wind {
+            performance: Performance {
+                airspeed_mps: airspeed,
+                sink_mps: sink,
+            },
+            drift: Drift {
+                east_mps: east,
+                north_mps: 0.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_measured_performance_never_reaches_farther_than_the_school_glider() {
+        let school = measured_in_wind(DEFAULT_AIRSPEED_MPS, DEFAULT_SINK_MPS, 5.0);
+        let fast = measured_in_wind(13.0, 1.2, 5.0);
+        // Into the 5 m/s headwind (west): (10 - 5) / 1.2, not (13 - 5) / 1.2 = 6.7.
+        near(ratio_towards(&fast, 270.0), 5.0 / 1.2);
+        // Every other direction (downwind, across, in between): never above the school glider.
+        for bearing in (0..360).step_by(15).map(f64::from) {
+            let (f, s) = (
+                ratio_towards(&fast, bearing),
+                ratio_towards(&school, bearing),
+            );
+            assert!(f.unwrap() <= s.unwrap() + 1e-12, "{bearing}: {f:?} {s:?}");
+        }
+        // A worse glider stays worse: 8 m/s, sinking 2 m/s.
+        let worse = measured_in_wind(8.0, 2.0, 5.0);
+        near(ratio_towards(&worse, 270.0), 1.5);
+        for bearing in (0..360).step_by(15).map(f64::from) {
+            let (w, s) = (
+                ratio_towards(&worse, bearing),
+                ratio_towards(&school, bearing),
+            );
+            assert!(w.unwrap() < s.unwrap(), "{bearing}: {w:?} {s:?}");
+        }
+        // 11 m/s headwind: the school glider makes no headway, so nothing upwind is
+        // reachable, even with a remembered 15 m/s.
+        assert_eq!(
+            ratio_towards(&measured_in_wind(15.0, 1.2, 11.0), 270.0),
+            None
+        );
+        // Downwind it still goes (capped at 9).
+        near(ratio_towards(&measured_in_wind(15.0, 1.2, 11.0), 90.0), 9.0);
     }
 
     #[test]

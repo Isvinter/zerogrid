@@ -48,7 +48,7 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   gemerkte Gleitleistung, Bestand und alle Abrufregeln (Sperre, Takt 2 s, Pausen 30 s und
   10 min, Rechtecke, Frische 30 Tage, Pol und 180°-Meridian), Zeile, Tippen reihum und Karte.
   Seit der letzten Runde auch: Raster von 0,05° für Kartenausschnitte (Zittern fragt nicht neu),
-  Punkte, die erst nach dem Start an die Rechnung kommen, Sinken nie unter 1,2 m/s, die
+  Punkte, die erst nach dem Start an die Rechnung kommen, Gleitzahl nie besser als der Schulschirm, die
   Vorprüfung (gleiche Wahl wie ohne, weniger Geländelesen) und die 5-s-Regel bei einem
   hängenden Thread.
 - **Desktop-Selbsttest** nur auf Linux (WebKitGTK), in Wegwerf-Ordnern, mit 150 s, 300 s,
@@ -116,10 +116,11 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   Startplatz). Hat beim Start noch keiner Punkte dort, bleibt die Wahl offen, bis einer welche
   hat; Punkte können also auch erst einige Zeit nach dem Start erscheinen.
 - **Gleitleistung:** Sky merkt sich Fluggeschwindigkeit und Sinken aus dem Gleiten mit
-  Windschätzung 30 min lang; davor rechnet es mit einem Schulschirm (36 km/h, 1,2 m/s Sinken),
-  und ohne Windschätzung nur mit der gerade gemessenen Gleitzahl ± 30° um den Kurs. Das gemerkte
-  Sinken zählt nie günstiger als 1,2 m/s: Ein Gleiten durch steigende Luft verspricht so keine
-  Reichweite gegen den Wind, die es nicht gibt.
+  Windschätzung 30 min lang; davor rechnet es mit einem Schulschirm (EN-A: 36 km/h, 1,2 m/s
+  Sinken), und ohne Windschätzung nur mit der gerade gemessenen Gleitzahl ± 30° um den Kurs.
+  Mit Wind ist die Gleitzahl in jeder Richtung nie besser als die des Schulschirms im selben
+  Wind: Ein schnelles Gleiten oder eines durch steigende Luft verspricht so keine Reichweite,
+  die es nicht gibt.
 - **Kein stehengebliebener Punkt:** Antwortet der Thread der Wahl länger als 5 s nicht, ist der
   Punkt aus der Zeile weg.
 
@@ -195,7 +196,7 @@ Unter Linux mit leerem HOME gesehen (die Zahlen können am Mac etwas abweichen; 
 `Ende: 0` und `script errors: []`):
 
 Die Zeilen unten sind die Läufe unter Linux nach der letzten Runde von Korrekturen (19.12.2026:
-Raster der Kartenausschnitte, Übergabe der Punkte ohne Boden, Sinken nie unter 1,2 m/s,
+Raster der Kartenausschnitte, Übergabe der Punkte ohne Boden, Gleitzahl nie besser als der Schulschirm,
 Vorprüfung, 5-s-Regel); die Zeilen `hotspots:`, `hotspots off:` und `thermal:` sind dieselben
 wie vorher.
 
@@ -335,10 +336,11 @@ Eine Region mit Gelände sollte installiert sein (ohne sie gibt es keinen Punkt 
    Reichweite **15 km**, **300 m** zum Abhaken, Wechselregel **20 % / 10 s**, Gleitleistung des
    **Schulschirms** (36 km/h, 1,2 m/s) vor der ersten gemessenen Gleitstrecke. Welcher Schirm
    fliegt wirklich? Stimmt die Reichweite eher zu optimistisch oder zu vorsichtig?
-   **Sinken nie unter 1,2 m/s:** Auch nach einem Gleiten durch steigende Luft rechnet Sky gegen
-   den Wind mit mindestens 1,2 m/s Sinken. Fliegt dein Schirm deutlich besser, wirkt die
-   Reichweite gegen den Wind vorsichtig; das ist gewollt. Erscheint dir ein Punkt gegen den
-   Wind trotzdem zu weit, notieren (Zeit, Wind, Höhe).
+   **Nie besser als der Schulschirm:** Mit Wind rechnet Sky in jeder Richtung höchstens mit der
+   Gleitzahl des Schulschirms im selben Wind, auch nach einem schnellen Gleiten oder einem
+   durch steigende Luft; kommt der Schulschirm gegen den Wind nicht voran, zeigt Sky dort
+   nichts. Fliegt dein Schirm deutlich besser, wirkt die Reichweite vorsichtig; das ist
+   gewollt. Erscheint dir ein Punkt trotzdem zu weit, notieren (Zeit, Wind, Höhe).
 8. **Der Pfeil zum Punkt:** Ist der Pfeil bei Wind brauchbar, oder zeigt er eher in die falsche
    Richtung? Hilft die Entfernung allein mehr?
 9. **Der Ring und die Namensnennung auf der Karte** im Flug: Liegt der Ring auf dem Punkt der
