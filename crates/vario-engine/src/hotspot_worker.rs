@@ -44,7 +44,10 @@ impl HotspotState {
                 self.chooser.reset();
                 self.points = Arc::new(Vec::new());
             }
-            HotspotJob::Points(points) => self.points = points,
+            HotspotJob::Points(points) => {
+                self.points = points;
+                self.chooser.forget_ground();
+            }
             HotspotJob::OwnThermal {
                 latitude_deg,
                 longitude_deg,
@@ -65,6 +68,12 @@ impl HotspotState {
             }
         }
         None
+    }
+
+    /// The ground changed (regions installed, removed, shown or hidden): the heights
+    /// remembered at the points no longer hold.
+    pub fn terrain_changed(&mut self) {
+        self.chooser.forget_ground();
     }
 
     fn choose(&mut self, query: &HotspotQuery, terrain: &dyn Terrain) -> Option<Hotspot> {
@@ -99,7 +108,8 @@ struct Shared {
     /// points off), but its result is thrown away.
     generation: Mutex<u64>,
     result: Mutex<Option<HotspotResult>>,
-    terrain: Mutex<Arc<dyn Terrain>>,
+    /// The ground, and how often it was replaced (so the thread notices a change).
+    terrain: Mutex<(Arc<dyn Terrain>, u64)>,
     stop: AtomicBool,
     /// `true` from taking a job (under the jobs lock) until it is done; lets the tests
     /// wait for real completion. `#[cfg(test)]`: only built for the tests.
@@ -120,7 +130,7 @@ impl HotspotWorker {
             wake: Condvar::new(),
             generation: Mutex::new(0),
             result: Mutex::new(None),
-            terrain: Mutex::new(Arc::new(NoTerrain)),
+            terrain: Mutex::new((Arc::new(NoTerrain), 0)),
             stop: AtomicBool::new(false),
             #[cfg(test)]
             busy: AtomicBool::new(false),
@@ -137,7 +147,8 @@ impl HotspotWorker {
 
     /// Replaces the ground the choices run against. Never waits for a running choice.
     pub fn set_terrain(&self, terrain: Arc<dyn Terrain>) {
-        *lock(&self.shared.terrain) = terrain;
+        let mut current = lock(&self.shared.terrain);
+        *current = (terrain, current.1 + 1);
     }
 
     /// Hands a job of the processor over, to the method for it.
@@ -243,6 +254,7 @@ impl Drop for HotspotWorker {
 
 fn run(shared: &Shared) {
     let mut state = HotspotState::new();
+    let mut terrain_version = 0;
     loop {
         let (job, generation) = {
             let mut jobs = lock(&shared.jobs);
@@ -263,7 +275,14 @@ fn run(shared: &Shared) {
             }
         };
         // Clone the `Arc` (cheap: only a counter goes up) and release the lock at once.
-        let terrain = Arc::clone(&*lock(&shared.terrain));
+        let (terrain, version) = {
+            let current = lock(&shared.terrain);
+            (Arc::clone(&current.0), current.1)
+        };
+        if version != terrain_version {
+            terrain_version = version;
+            state.terrain_changed();
+        }
         if let Some(point) = state.apply(job, terrain.as_ref()) {
             // Hold the generation lock while storing, so `clear` cannot slip in between.
             let current = lock(&shared.generation);
@@ -359,6 +378,38 @@ mod tests {
     }
 
     #[test]
+    fn new_ground_or_new_points_forget_the_ground_at_the_points() {
+        // From 2000 m at ratio 8 the point 2 km north costs 250 m: over ground at 1900 m
+        // it is out of reach, over ground at 1000 m in reach.
+        let worker = HotspotWorker::start().unwrap();
+        worker.set_terrain(Arc::new(FlatTerrain(1900.0)));
+        worker.send(HotspotJob::Points(Arc::new(vec![point(2000.0)])));
+        worker.submit(query(1.0));
+        settled(&worker);
+        assert_eq!(worker.result(), None);
+        worker.set_terrain(Arc::new(FlatTerrain(1000.0)));
+        worker.submit(query(2.0));
+        settled(&worker);
+        assert_eq!(worker.result().map(|r| r.point), Some(point(2000.0)));
+
+        // The same in the thread's state: a new list of points forgets as well.
+        let mut state = HotspotState::new();
+        let high = FlatTerrain(1900.0);
+        state.apply(HotspotJob::Points(Arc::new(vec![point(2000.0)])), &high);
+        assert_eq!(
+            state.apply(HotspotJob::Choose(query(1.0)), &high),
+            Some(None)
+        );
+        // Other ground and a new list (as after a new flight): the list alone forgets.
+        let low = FlatTerrain(1000.0);
+        state.apply(HotspotJob::Points(Arc::new(vec![point(2000.0)])), &low);
+        assert!(matches!(
+            state.apply(HotspotJob::Choose(query(2.0)), &low),
+            Some(Some(_))
+        ));
+    }
+
+    #[test]
     fn a_result_carries_the_fix_time_of_its_query() {
         let worker = HotspotWorker::start().unwrap();
         worker.set_terrain(Arc::new(FlatTerrain(1000.0)));
@@ -405,7 +456,7 @@ mod tests {
                 wake: Condvar::new(),
                 generation: Mutex::new(0),
                 result: Mutex::new(None),
-                terrain: Mutex::new(Arc::new(NoTerrain)),
+                terrain: Mutex::new((Arc::new(NoTerrain), 0)),
                 stop: AtomicBool::new(false),
                 busy: AtomicBool::new(false),
             }),

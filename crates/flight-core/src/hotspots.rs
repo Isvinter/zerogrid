@@ -1,6 +1,8 @@
 //! Thermal points (hotspots): how far the glider gets towards a point, and how high
 //! above the ground it would arrive. Pure maths, the ground comes in through [`Terrain`].
 
+use std::collections::HashMap;
+
 use crate::geo::{bearing_deg, destination, distance_m};
 use crate::terrain::Terrain;
 use crate::thermal::Drift;
@@ -233,6 +235,12 @@ pub struct HotspotChooser {
     /// When the current run of choices without a usable fix or glide model began;
     /// `None` after a full choice.
     gap_since_s: Option<f64>,
+    /// The ground at each point (by its position, as the bits of latitude and longitude),
+    /// read once: the points do not move. `None` where the ground is unknown. Forgotten
+    /// with [`HotspotChooser::forget_ground`] when the ground or the points change.
+    point_ground: HashMap<(u64, u64), Option<f64>>,
+    /// Only the tests set it, to compare the choices with and without the pre-check.
+    no_precheck: bool,
 }
 
 impl HotspotChooser {
@@ -274,7 +282,8 @@ impl HotspotChooser {
 
     /// The point to show now, or `None`. Call at most about once a second: it checks the
     /// ground along the glide path (expensive) for the nearest points until one is
-    /// reachable, plus the point shown so far.
+    /// reachable, plus the point shown so far. A point too low already at its own place
+    /// is thrown out before that walk (see `may_arrive`), with the same result.
     pub fn choose(&mut self, input: &ChooserInput, terrain: &dyn Terrain) -> Option<Chosen> {
         let now = input.now_s;
         let here = input.position;
@@ -344,8 +353,25 @@ impl HotspotChooser {
         // `total_cmp` orders floating point numbers without failing (all are finite here).
         candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-        // `Some(chosen)` if the point arrives at or above the reserve.
-        let reach = |distance_m: f64, hotspot: Hotspot| -> Option<Chosen> {
+        // `Some(chosen)` if the point arrives at or above the reserve. The pre-check first
+        // throws out points too low at the point itself, without walking the path.
+        // `&mut self.point_ground`: only this field is borrowed, the others stay usable.
+        let point_ground = &mut self.point_ground;
+        let precheck = !self.no_precheck;
+        let mut reach = |distance_m: f64, hotspot: Hotspot| -> Option<Chosen> {
+            if precheck
+                && !may_arrive(
+                    &here,
+                    &hotspot,
+                    distance_m,
+                    &model,
+                    input.reserve_m,
+                    point_ground,
+                    terrain,
+                )
+            {
+                return None;
+            }
             let arrival = arrival_height_m(&here, &hotspot, &model, terrain)?;
             (arrival >= input.reserve_m).then_some(Chosen {
                 hotspot,
@@ -400,6 +426,12 @@ impl HotspotChooser {
         *self = Self::default();
     }
 
+    /// Forgets the ground remembered at the points: call it when the ground (the terrain)
+    /// or the list of points changes.
+    pub fn forget_ground(&mut self) {
+        self.point_ground.clear();
+    }
+
     /// Ticks off the points circled near since the last choice and those passed now.
     fn tick_off(&mut self, now: f64, here: &Position, hotspots: &[Hotspot]) {
         // `std::mem::take` moves the list out and leaves an empty one in its place.
@@ -440,6 +472,50 @@ impl HotspotChooser {
             None => true,
         }
     }
+}
+
+/// Slack (m) of the pre-check: the walk reads the ground at the end of the glide path,
+/// which lies within a hair of the point but not exactly on it (rounding). Only points
+/// lower than the reserve by more than this are thrown out before the walk, so the
+/// choice is the same as with the walk alone.
+const PRECHECK_SLACK_M: f64 = 1.0;
+
+/// Cheap test before [`arrival_height_m`] walks the glide path: `false` if the point is
+/// out of reach anyway — no glide ratio towards it, or over the ground at the point alone
+/// the glider would arrive lower than the reserve (less [`PRECHECK_SLACK_M`]). `true`
+/// means only "walk the path". The ground at the point is read once and kept in
+/// `point_ground`. Unknown ground at the point is out as well: the walk ends with a read
+/// at the point and gives nothing there either.
+fn may_arrive(
+    from: &Position,
+    to: &Hotspot,
+    distance: f64,
+    model: &GlideModel,
+    reserve_m: f64,
+    point_ground: &mut HashMap<(u64, u64), Option<f64>>,
+    terrain: &dyn Terrain,
+) -> bool {
+    if distance <= 0.0 {
+        return true;
+    }
+    let bearing = bearing_deg(
+        from.latitude_deg,
+        from.longitude_deg,
+        to.latitude_deg,
+        to.longitude_deg,
+    );
+    // No ratio: the walk would give nothing either, and reads no ground for it.
+    let Some(ratio) = ratio_towards(model, bearing) else {
+        return false;
+    };
+    // `entry(..).or_insert_with`: the stored value, or read and store it the first time.
+    let ground = *point_ground
+        .entry((to.latitude_deg.to_bits(), to.longitude_deg.to_bits()))
+        .or_insert_with(|| terrain.elevation_m(to.latitude_deg, to.longitude_deg));
+    // `is_some_and`: false for `None`.
+    ground.is_some_and(|ground| {
+        from.altitude_m - distance / ratio - ground >= reserve_m - PRECHECK_SLACK_M
+    })
 }
 
 /// Two points are the same if latitude and longitude are equal.
@@ -1121,6 +1197,180 @@ mod tests {
         assert!(
             chooser
                 .choose(&input(1e12 + 2.0, here, &points), &flat())
+                .is_some()
+        );
+    }
+
+    // ---- The pre-check before the walk along the glide path ----
+
+    /// Ground made from a function of metres north and east of (LAT, LON).
+    struct Ground2D<F: Fn(f64, f64) -> Option<f64>>(F);
+
+    impl<F: Fn(f64, f64) -> Option<f64> + Send + Sync> Terrain for Ground2D<F> {
+        fn elevation_m(&self, lat_deg: f64, lon_deg: f64) -> Option<f64> {
+            let north_m = (lat_deg - LAT).to_radians() * 6_371_000.0;
+            let east_m = (lon_deg - LON).to_radians() * 6_371_000.0 * LAT.to_radians().cos();
+            (self.0)(north_m, east_m)
+        }
+    }
+
+    /// Counts the reads of the ground.
+    struct Counting<T: Terrain> {
+        inner: T,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl<T: Terrain> Counting<T> {
+        fn new(inner: T) -> Self {
+            Counting {
+                inner,
+                reads: std::sync::atomic::AtomicUsize::new(0),
+            }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl<T: Terrain> Terrain for Counting<T> {
+        fn elevation_m(&self, lat_deg: f64, lon_deg: f64) -> Option<f64> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.elevation_m(lat_deg, lon_deg)
+        }
+    }
+
+    /// A valley 3 km wide running north at 1000 m, with ridges rising to 1900 m east and
+    /// west of it, a hill north and a patch without known ground in the south-east.
+    fn valley(north: f64, east: f64) -> Option<f64> {
+        if north < -3000.0 && east > 2000.0 {
+            return None;
+        }
+        let ridge = ((east.abs() - 1500.0) / 1000.0).clamp(0.0, 1.0) * 900.0;
+        let hill = if (north - 4000.0).hypot(east) < 800.0 {
+            300.0
+        } else {
+            0.0
+        };
+        Some(1000.0 + ridge + hill)
+    }
+
+    #[test]
+    fn the_pre_check_changes_no_choice() {
+        let mut points = Vec::new();
+        for n in -6..=6 {
+            for e in -6..=6 {
+                // Off the grid a little, so the points do not line up with the glide.
+                points.push(spot(
+                    n as f64 * 900.0 + 37.0 * e as f64,
+                    e as f64 * 700.0 - 23.0 * n as f64,
+                ));
+            }
+        }
+        let models = [
+            wind_model(0.0, 0.0, 1.25),
+            wind_model(4.0, 0.0, 1.2),
+            wind_model(-3.0, 5.0, 1.6),
+            GlideModel::Measured {
+                ratio: 7.0,
+                course_deg: 0.0,
+            },
+            GlideModel::Measured {
+                ratio: 9.0,
+                course_deg: 100.0,
+            },
+        ];
+        let mut cases = 0;
+        let mut shown = 0;
+        let ground_fns: [fn(f64, f64) -> Option<f64>; 2] = [|_, _| Some(1000.0), valley];
+        for ground in ground_fns {
+            let ground = Ground2D(ground);
+            for altitude in [1100.0, 1300.0, 1500.0, 1800.0, 2200.0, 2600.0] {
+                for model in models {
+                    for reserve_m in [100.0, 150.0, 300.0] {
+                        let mut with = HotspotChooser::new();
+                        let mut without = HotspotChooser::new();
+                        without.no_precheck = true;
+                        // A glide north, 40 m a second, sinking 5 m a second.
+                        for step in 0..12 {
+                            let input = ChooserInput {
+                                now_s: step as f64,
+                                position: glider(
+                                    40.0 * step as f64,
+                                    0.0,
+                                    altitude - 5.0 * step as f64,
+                                ),
+                                model: Some(model),
+                                reserve_m,
+                                hotspots: &points,
+                            };
+                            let a = with.choose(&input, &ground);
+                            let b = without.choose(&input, &ground);
+                            assert_eq!(a, b, "{altitude} {model:?} {reserve_m} step {step}");
+                            cases += 1;
+                            shown += usize::from(a.is_some());
+                        }
+                    }
+                }
+            }
+        }
+        // Both outcomes occur often enough to mean something.
+        assert!(
+            shown > cases / 5 && shown < cases * 4 / 5,
+            "{shown} of {cases}"
+        );
+
+        // Right at the reserve: 1300 m north at ratio 8 costs 162.5 m, so over flat ground
+        // at 1687.5 m - delta the point is reached with 150 m + delta from 2000 m.
+        let point = [spot(1300.0, 0.0)];
+        for delta in [-1.5, -1.0, -0.5, -0.01, 0.0, 0.01, 0.5, 1.0, 1.5] {
+            let ground = TestGround(move |_| Some(1687.5 - delta));
+            let input = input(0.0, glider(0.0, 0.0, 2000.0), &point);
+            let mut without = HotspotChooser::new();
+            without.no_precheck = true;
+            let expected = without.choose(&input, &ground);
+            if delta.abs() >= 0.5 {
+                assert_eq!(expected.is_some(), delta > 0.0, "{delta}");
+            }
+            assert_eq!(HotspotChooser::new().choose(&input, &ground), expected);
+        }
+    }
+
+    #[test]
+    fn the_pre_check_reads_the_ground_once_per_unreachable_point() {
+        // Mid-valley at 1500 m, the points on the ridges (1900 m): none in reach.
+        let mut points = Vec::new();
+        for n in -4..=4 {
+            points.push(spot(n as f64 * 1000.0, 3000.0));
+            points.push(spot(n as f64 * 1000.0, -3000.0));
+        }
+        let here = glider(0.0, 0.0, 1500.0);
+        let ground = Counting::new(Ground2D(valley));
+        let mut chooser = HotspotChooser::new();
+        assert_eq!(chooser.choose(&input(0.0, here, &points), &ground), None);
+        assert_eq!(ground.reads(), points.len());
+        // The ground at the points is known now: the next choices read nothing.
+        assert_eq!(chooser.choose(&input(1.0, here, &points), &ground), None);
+        assert_eq!(chooser.choose(&input(2.0, here, &points), &ground), None);
+        assert_eq!(ground.reads(), points.len());
+
+        // Without the pre-check every path is walked, every second.
+        let ground = Counting::new(Ground2D(valley));
+        let mut walking = HotspotChooser::new();
+        walking.no_precheck = true;
+        assert_eq!(walking.choose(&input(0.0, here, &points), &ground), None);
+        assert!(ground.reads() > 20 * points.len(), "{}", ground.reads());
+
+        // Other ground, all at 1000 m, and the glider higher: in reach, but only once the
+        // remembered heights of the ridges are forgotten.
+        let lower = Ground2D(|_, _| Some(1000.0));
+        let higher = glider(0.0, 0.0, 2000.0);
+        let mut stale = chooser.clone();
+        assert_eq!(stale.choose(&input(3.0, higher, &points), &lower), None);
+        chooser.forget_ground();
+        assert!(
+            chooser
+                .choose(&input(3.0, higher, &points), &lower)
                 .is_some()
         );
     }
