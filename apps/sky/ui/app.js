@@ -27,6 +27,27 @@ const thermalSeen = {
   mapPoints: 0,
   dots: 0,
 };
+// What the thermal points showed during the flight, for the smoke test as `thermalSeen`,
+// but collected only while the smoke test runs (smoke.rs sets `window.smokeTest`):
+// `next` ("Thermik …" stood in the assist row), `cycle` (its „⇄“ was visible while the
+// row could show "Thermik"), the most markers on the map at once, the ring around the
+// chosen point, every point the engine chose (`status.thermal.next`, as [latitude,
+// longitude], each once) before the first thermal of the flight was noted and after
+// (`thermalNoted` stays true once one was), with the layer of the flight, and what the
+// smoke test's taps on the row and its switching off showed (`clicks`, `off`, set by
+// smoke.rs).
+const hotspotSeen = {
+  next: false,
+  cycle: false,
+  markers: 0,
+  ring: false,
+  thermalNoted: false,
+  chosenBefore: [],
+  chosen: [],
+  layer: null,
+  clicks: null,
+  off: null,
+};
 
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
@@ -76,6 +97,7 @@ function showSettings(sub) {
     $("base-address").hidden = true;
     showRowValues();
   }
+  if (sub === "assistant") showHotspotInfo();
   $("page-settings").scrollTop = 0;
   window.scrollTo(0, 0);
 }
@@ -112,6 +134,7 @@ function showPage(name) {
     FlightMap.show();
     // Regions copied in meanwhile show up when the map is opened.
     updateMapStyle();
+    refreshHotspotsInView();
   }
   if (name === "settings") {
     showSettings(null);
@@ -188,6 +211,27 @@ function render(status) {
   showAssist();
   thermalSeen.back ||= $("assist").dataset.kind === "back";
   thermalSeen.mapPoints = Math.max(thermalSeen.mapPoints, FlightMap.thermalPointCount());
+  renderHotspots(status);
+  if (window.smokeTest) noteHotspotsSeen(status?.thermal ?? null);
+}
+
+/** Fills `hotspotSeen` from a status's thermal assistant and the page as it is now. */
+function noteHotspotsSeen(thermal) {
+  const next = thermal?.next;
+  // A latch: thermals leave the list after 30 min, the flight still had one.
+  hotspotSeen.thermalNoted ||= (thermal?.thermals ?? []).length > 0;
+  const chosen = hotspotSeen.thermalNoted ? hotspotSeen.chosen : hotspotSeen.chosenBefore;
+  if (next && !chosen.some(([lat, lon]) => lat === next.latitudeDeg && lon === next.longitudeDeg)) {
+    chosen.push([next.latitudeDeg, next.longitudeDeg]);
+  }
+  if (thermal?.hotspotLayer) hotspotSeen.layer = thermal.hotspotLayer;
+  hotspotSeen.next ||= $("assist").dataset.kind === "next";
+  // Only while "Thermik" is one of the lines (back and landing alone show „⇄“ too).
+  // `offsetParent` is null while the instruments page is hidden; asked only until seen.
+  hotspotSeen.cycle ||= SkyLogic.assistKinds(assistState()).includes("next") &&
+    !$("assist-cycle").hidden && $("assist-cycle").offsetParent !== null;
+  hotspotSeen.markers = Math.max(hotspotSeen.markers, FlightMap.hotspotCount());
+  hotspotSeen.ring ||= FlightMap.hotspotChosenShown();
 }
 
 // ---- Assist row ----
@@ -203,14 +247,33 @@ let lastLanding = null; // the landing point of the last status, or null
 let lastCourseFix = null; // the fix of the last status, or null
 let lastThermal = null; // the thermal assistant of the last status (`status.thermal`), or null
 
-function showAssist() {
-  const line = SkyLogic.assistLine({
+// The pilot's pick among "Bart", "Thermik" and the landing point (a tap on the row), or
+// null for the first one there is; and the noted thermals at the time of the tap (a new
+// thermal drops the pick, see SkyLogic.keepAssistPick).
+let assistPick = null;
+let assistPickedAt = null;
+
+/** What SkyLogic needs to work out the row, with the pick as it stands. */
+function assistState() {
+  return {
     permission: lastPermissions,
     interrupted: interruptedShown,
     landing: lastLanding,
     fix: lastCourseFix,
     thermal: lastThermal,
-  });
+    pick: assistPick,
+  };
+}
+
+function showAssist() {
+  // The pick holds only while its line exists and no new thermal was noted.
+  assistPick = SkyLogic.keepAssistPick(
+    assistPick,
+    SkyLogic.assistKinds(assistState()),
+    SkyLogic.notedThermalsKey(lastThermal?.thermals),
+    assistPickedAt,
+  );
+  const line = SkyLogic.assistLine(assistState());
   const row = $("assist");
   // Called five times a second: touch the page only when something changed.
   const shown = JSON.stringify(line);
@@ -222,10 +285,41 @@ function showAssist() {
     $("assist-button").textContent = line.button ?? "";
     $("assist-arrow").hidden = line.arrowDeg === null;
     $("assist-arrow").style.transform = line.arrowDeg === null ? "" : `rotate(${line.arrowDeg}deg)`;
+    $("assist-cycle").hidden = !line.cycle;
+    // A control only while a tap changes something; otherwise plain text again.
+    if (line.cycle) {
+      row.setAttribute("role", "button");
+      row.tabIndex = 0;
+      row.setAttribute("aria-label", `${line.text}. Tippen zeigt die nächste Anzeige.`);
+    } else {
+      row.removeAttribute("role");
+      row.removeAttribute("tabindex");
+      row.removeAttribute("aria-label");
+    }
   }
   $("interrupted").hidden = running || !interruptedShown;
   $("permissions").hidden = running || $("permission-problems").childElementCount === 0;
 }
+
+/** One tap on the row: the next of "Bart", "Thermik" and landing point; nothing if there is only one. */
+function cycleAssist() {
+  const next = SkyLogic.nextAssistPick(SkyLogic.assistKinds(assistState()), $("assist").dataset.kind);
+  if (next === null) return;
+  assistPick = next;
+  assistPickedAt = SkyLogic.notedThermalsKey(lastThermal?.thermals);
+  showAssist();
+}
+
+// The whole row is the tap target (gloves); its button keeps doing only what it does.
+$("assist").addEventListener("click", (event) => {
+  if (event.target.closest("#assist-button")) return;
+  cycleAssist();
+});
+$("assist").addEventListener("keydown", (event) => {
+  if (event.target !== $("assist") || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  cycleAssist();
+});
 
 $("assist-button").addEventListener("click", () => {
   if ($("assist").dataset.kind === "interrupted") {
@@ -2155,6 +2249,10 @@ function showSettingValues() {
   const assistant = $("set-assistant");
   assistant.classList.toggle("on", settings.assistantEnabled);
   assistant.textContent = settings.assistantEnabled ? "Thermikassistent: an" : "Thermikassistent: aus";
+  const hotspots = $("set-hotspots");
+  hotspots.classList.toggle("on", settings.hotspotsEnabled);
+  hotspots.textContent = settings.hotspotsEnabled ? "Thermikpunkte: an" : "Thermikpunkte: aus";
+  $("set-hotspot-reserve").value = String(settings.hotspotReserveM);
   showRowValues();
 }
 
@@ -2164,8 +2262,10 @@ const TAKEOFF_FIELDS = ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"];
 async function applySettings(changed, message = "settings-message") {
   try {
     await invoke("set_settings", { settings: changed });
+    const hotspotsWereOn = hotspotsOn();
     settings = changed;
     $(message).textContent = "";
+    hotspotSettingsApplied(hotspotsWereOn);
   } catch (error) {
     // Rust rejected the values (or could not save them): show why.
     $(message).textContent = "Nicht übernommen: " + error;
@@ -2202,6 +2302,12 @@ $("set-circle-hold").addEventListener("change", () => {
 });
 $("set-thermal-return").addEventListener("change", () => {
   applySettings({ ...settings, thermalReturnMin: Number($("set-thermal-return").value) }, "assistant-message");
+});
+$("set-hotspots").addEventListener("click", () => {
+  applySettings({ ...settings, hotspotsEnabled: !settings.hotspotsEnabled }, "assistant-message");
+});
+$("set-hotspot-reserve").addEventListener("change", () => {
+  applySettings({ ...settings, hotspotReserveM: Number($("set-hotspot-reserve").value) }, "assistant-message");
 });
 
 // "Standardwerte" stands on several pages and resets the values of its own page only.
@@ -2260,6 +2366,7 @@ FlightMap.configure({
     $("map-message").style.display = text ? "block" : "none";
   },
   onTap: showAirspacesAt,
+  onMoveEnd: hotspotsAfterMove,
   formatDistance: distance,
 });
 $("follow").addEventListener("click", () => FlightMap.toggleFollow());
@@ -2278,7 +2385,129 @@ async function saveThermalSettings() {
   }
   showThermalSettings();
   refreshThermal();
+  // The kk7 points show with the "Thermik" button, and a view may need a request now.
+  showHotspots();
+  refreshHotspotsInView();
 }
+
+// ---- Thermal points of kk7 ----
+//
+// Rust stores the points and chooses the one in reach (hotspot_store.rs, the engine); the
+// page ticks with every fix (the stored points reach the engine, a request may follow on
+// the ground) and draws them. Requests to kk7 are only ever made by
+// Rust, which checks the settings and the ground again. Errors of these calls (no valid
+// position or view, no data folder) are dropped: nothing about them is ever shown.
+
+// The settings "Thermikpunkte" and "Thermikassistent" are both on: without the assistant
+// there are no thermal points.
+const hotspotsOn = () => Boolean(settings?.hotspotsEnabled && settings?.assistantEnabled);
+// What the map waits after it stopped moving before it asks for the points in view (ms),
+// and how long it lets itself be put off by a map that keeps moving (following the own
+// position moves it with every status).
+const HOTSPOT_VIEW_DEBOUNCE_MS = 500;
+const HOTSPOT_VIEW_MAX_WAIT_MS = 2000;
+
+let hotspotTickAt = null; // when hotspots_tick was called last (ms), null: not since there is a fix
+let hotspotPlace = null; // { latitude, longitude } of the last status's fix, else null
+let hotspotLayer = null; // the layer of the flight (`status.thermal.hotspotLayer`), null on the ground
+let hotspotChosen = null; // the point in the assist row (`status.thermal.next`) or null
+let viewHotspots = []; // the answer of the last hotspots_in_view
+let hotspotViewRequest = 0; // a slow answer cannot overwrite a newer one
+let hotspotViewTimer = null;
+let hotspotViewWaitSince = null;
+
+/** The points of the status: the tick with a fix and the chosen point on the map. */
+function renderHotspots(status) {
+  hotspotPlace = SkyLogic.hotspotTickPlace(status);
+  hotspotLayer = status?.thermal?.hotspotLayer ?? null;
+  hotspotChosen = status?.thermal?.next ?? null;
+  tickHotspots();
+  showHotspots();
+}
+
+/** Calls hotspots_tick at once with a fix, then every 10 s (SkyLogic.hotspotTickStep). */
+function tickHotspots() {
+  if (!hotspotsOn()) {
+    hotspotTickAt = null;
+    return;
+  }
+  const step = SkyLogic.hotspotTickStep(hotspotTickAt, hotspotPlace !== null, Date.now());
+  hotspotTickAt = step.lastTickMs;
+  if (step.tick) invoke("hotspots_tick", hotspotPlace).catch(() => {});
+}
+
+/** Hands the points to the map: the markers with the "Thermik" button, the chosen point always. */
+function showHotspots() {
+  const on = hotspotsOn();
+  FlightMap.setHotspots(on && thermalSettings.enabled ? viewHotspots : [], on ? hotspotChosen : null);
+}
+
+/**
+ * Asks Rust for the stored points in the view of the map (and so maybe for a request).
+ * Called from timers and events that do not wait for it: everything is inside the `try`,
+ * so no error (of the map, of drawing, of the call) becomes an unhandled rejection.
+ */
+async function refreshHotspotsInView() {
+  try {
+    clearTimeout(hotspotViewTimer);
+    hotspotViewTimer = null;
+    hotspotViewWaitSince = null;
+    const request = ++hotspotViewRequest;
+    if (!hotspotsOn()) {
+      viewHotspots = [];
+      showHotspots();
+      return;
+    }
+    const view = activePage === "map" ? FlightMap.view() : null;
+    if (!view) return;
+    const points = await invoke("hotspots_in_view", {
+      ...view, mapOn: thermalSettings.enabled, layer: hotspotLayer,
+    });
+    // Switched off, or asked again, while waiting for the answer.
+    if (request !== hotspotViewRequest || !hotspotsOn()) return;
+    viewHotspots = points;
+    showHotspots();
+  } catch (error) {
+    // Nothing about it is shown (see above); the console keeps a trace.
+    console.warn("hotspots_in_view", error);
+  }
+}
+
+/** After the map moved: asks once it stands still for 500 ms, but at least every 2 s. */
+function hotspotsAfterMove() {
+  const now = Date.now();
+  hotspotViewWaitSince ??= now;
+  clearTimeout(hotspotViewTimer);
+  if (now - hotspotViewWaitSince >= HOTSPOT_VIEW_MAX_WAIT_MS) {
+    refreshHotspotsInView();
+    return;
+  }
+  hotspotViewTimer = setTimeout(refreshHotspotsInView, HOTSPOT_VIEW_DEBOUNCE_MS);
+}
+
+/** The stock line on "Thermikassistent". */
+async function showHotspotInfo() {
+  try {
+    $("hotspot-info").textContent = SkyLogic.hotspotInfoText(await invoke("hotspots_info"), new Date());
+  } catch {
+    // Keeps the line as it was.
+  }
+}
+
+/** After the settings changed: a tick at once when the points were switched on, the map anew. */
+function hotspotSettingsApplied(wasOn) {
+  if (hotspotsOn() && !wasOn) {
+    hotspotTickAt = null;
+    tickHotspots();
+  }
+  showHotspots();
+  refreshHotspotsInView();
+}
+
+window.__TAURI__.event.listen("hotspots-changed", () => {
+  refreshHotspotsInView();
+  if (!$("sub-assistant").hidden) showHotspotInfo();
+});
 
 function showThermalSettings() {
   $("thermal").classList.toggle("on", thermalSettings.enabled);
@@ -2371,6 +2600,11 @@ $("clear-thermal").addEventListener("click", async () => {
     console.warn("clear_thermal_cache", error);
   }
   showThermalSize();
+  // The thermal points went with it: the stock line and the markers anew.
+  viewHotspots = [];
+  showHotspots();
+  showHotspotInfo();
+  refreshHotspotsInView();
 });
 
 // Offline regions win over the online style. The style text is compared so the map is

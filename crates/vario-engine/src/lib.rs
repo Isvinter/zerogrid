@@ -8,8 +8,11 @@
 //! * [`Engine`] wraps it in a thread.
 //! * `landing_worker` searches the landing point on a second thread, so a slow terrain
 //!   search never delays the tone.
+//! * `hotspot_worker` chooses the next thermal point on a third thread, for the same
+//!   reason.
 
 pub mod flights;
+mod hotspot_worker;
 mod landing_worker;
 pub mod processor;
 
@@ -23,6 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flight_core::airspace::Airspace;
 use flight_core::airspace_warning::WarningSettings;
+use flight_core::hotspots::Hotspot;
 use flight_core::sensor::SensorEvent;
 use flight_core::settings::VarioSettings;
 use flight_core::terrain::Terrain;
@@ -30,11 +34,21 @@ use flight_core::time::UtcDateTime;
 use vario_audio::alert::Alert;
 use vario_audio::voice::ToneControl;
 
+use crate::hotspot_worker::HotspotWorker;
 use crate::landing_worker::LandingWorker;
 pub use crate::processor::{
-    AirspaceWarning, FixInfo, LandingInfo, Processor, RecordingInfo, SensorStats, Status,
-    TrackPoint, WindInfo,
+    AirspaceWarning, FixInfo, HotspotJob, HotspotQuery, HotspotResult, LandingInfo, NextInfo,
+    Processor, RecordingInfo, SensorStats, Status, ThermalInfo, TrackPoint, WindInfo,
 };
+
+/// The thermal points of one layer.
+#[derive(Debug, Clone)]
+pub struct HotspotLayer {
+    /// The layer's key at kk7 (`jul_10`, `all_all` …).
+    pub key: String,
+    /// `Arc` shares the list with the store and the choosing thread without copying it.
+    pub points: Arc<Vec<Hotspot>>,
+}
 
 /// How often a summary line is written and the sensor rates are refreshed.
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(10);
@@ -60,6 +74,7 @@ struct Shared {
     pending_warning_settings: Mutex<Option<WarningSettings>>,
     /// Warnings the user silenced, by airspace index.
     pending_acknowledged: Mutex<Vec<usize>>,
+    pending_hotspot_layers: Mutex<Option<Vec<HotspotLayer>>>,
 }
 
 /// A running engine. Stops when [`Engine::stop`] is called or the value is dropped.
@@ -94,11 +109,14 @@ impl Engine {
 
         let shared = Arc::new(Shared::default());
         let thread_shared = Arc::clone(&shared);
-        // Moved into the engine thread; it stops when that thread ends.
-        let landing = LandingWorker::start()?;
+        // Moved into the engine thread; they stop when that thread ends.
+        let workers = Workers {
+            landing: LandingWorker::start()?,
+            hotspots: HotspotWorker::start()?,
+        };
         let thread = std::thread::Builder::new()
             .name("vario-engine".to_owned())
-            .spawn(move || run(processor, events, &thread_shared, &landing))?;
+            .spawn(move || run(processor, events, &thread_shared, &workers))?;
 
         Ok(Engine {
             shared,
@@ -157,6 +175,13 @@ impl Engine {
         *lock(&self.shared.pending_warning_settings) = Some(settings);
     }
 
+    /// The layers of thermal points to use, best first (the chosen layer, then its
+    /// fallbacks). A flight in the air keeps the layer it took off with; the new list
+    /// counts from the next takeoff on.
+    pub fn set_hotspot_layers(&self, layers: Vec<HotspotLayer>) {
+        *lock(&self.shared.pending_hotspot_layers) = Some(layers);
+    }
+
     /// Silences the near warning of the airspace with this index until it ends.
     pub fn acknowledge_warning(&self, index: usize) {
         lock(&self.shared.pending_acknowledged).push(index);
@@ -184,12 +209,19 @@ impl Drop for Engine {
     }
 }
 
+/// The threads working for the engine thread.
+struct Workers {
+    landing: LandingWorker,
+    hotspots: HotspotWorker,
+}
+
 fn run(
     mut processor: Processor,
     events: Receiver<SensorEvent>,
     shared: &Shared,
-    landing: &LandingWorker,
+    workers: &Workers,
 ) {
+    let Workers { landing, hotspots } = workers;
     let started = Instant::now();
     let mut last_summary = Instant::now();
 
@@ -198,7 +230,7 @@ fn run(
         if let Some(settings) = lock(&shared.pending_settings).take() {
             processor.set_settings(&settings);
         }
-        apply_airspace_changes(&mut processor, shared, landing);
+        apply_data_changes(&mut processor, shared, workers);
         processor.set_test_alert(*lock(&shared.test_alert));
         // Covers the case that no sensor delivers at all any more.
         processor.note_gps_age(processor.gps_age_s());
@@ -229,6 +261,18 @@ fn run(
         if let Some(query) = processor.take_landing_query() {
             landing.submit(query);
         }
+        for job in processor.take_hotspot_jobs() {
+            hotspots.send(job);
+        }
+        // A point is shown only while the processor allows it; otherwise the worker's
+        // result is dropped, so it cannot come back later (after switching off, landing,
+        // circling or losing the GPS).
+        if processor.shows_hotspots() {
+            processor.set_next_hotspot(hotspots.result());
+        } else {
+            hotspots.clear();
+            processor.set_next_hotspot(None);
+        }
         let mut status = processor.status(started.elapsed().as_secs_f64(), true);
         // The landing point belongs to the shown glide: no glide, no point.
         if status.glide_ratio.is_none() {
@@ -245,13 +289,17 @@ fn run(
     *lock(&shared.status) = processor.status(started.elapsed().as_secs_f64(), false);
 }
 
-fn apply_airspace_changes(processor: &mut Processor, shared: &Shared, landing: &LandingWorker) {
+fn apply_data_changes(processor: &mut Processor, shared: &Shared, workers: &Workers) {
     if let Some(airspaces) = lock(&shared.pending_airspaces).take() {
         processor.set_airspaces(airspaces);
     }
     if let Some(terrain) = lock(&shared.pending_terrain).take() {
-        landing.set_terrain(Arc::clone(&terrain));
+        workers.landing.set_terrain(Arc::clone(&terrain));
+        workers.hotspots.set_terrain(Arc::clone(&terrain));
         processor.set_terrain(terrain);
+    }
+    if let Some(layers) = lock(&shared.pending_hotspot_layers).take() {
+        processor.set_hotspot_layers(layers);
     }
     if let Some(settings) = lock(&shared.pending_warning_settings).take() {
         processor.set_warning_settings(settings);
@@ -455,6 +503,72 @@ mod tests {
         // No sample arrives any more: after 3 s by the engine's clock both disappear.
         let status = wait_for(&engine, |status| status.glide_ratio.is_none());
         assert_eq!(status.landing, None);
+        assert!(status.gps.age_s.unwrap() > 3.0, "{:?}", status.gps.age_s);
+        engine.stop();
+    }
+
+    #[test]
+    fn engine_shows_the_next_thermal_point_of_its_thread() {
+        use flight_core::geo;
+        use flight_core::terrain::FlatTerrain;
+        use flight_core::time::{Date, TimeOfDay};
+        use sensor_sim::synthetic::{Segment, SyntheticFlight};
+        use sensor_sim::{SimConfig, Simulation};
+
+        let (sender, receiver) = mpsc::channel();
+        let settings = VarioSettings {
+            hotspots_enabled: true,
+            ..VarioSettings::default()
+        };
+        let engine =
+            Engine::start(receiver, ToneControl::new(&settings), &settings, None, None).unwrap();
+        engine.set_terrain(Arc::new(FlatTerrain(700.0)));
+        // 2.6 km north of the start: about 2 km ahead after the 60 s glide north.
+        let (latitude_deg, longitude_deg) = geo::offset_position(47.665, 11.526, 2600.0, 0.0);
+        let target = Hotspot {
+            latitude_deg,
+            longitude_deg,
+            probability: 0.3,
+        };
+        engine.set_hotspot_layers(vec![HotspotLayer {
+            key: "jul_10".to_owned(),
+            points: Arc::new(vec![target]),
+        }]);
+        // The layers and the terrain are taken over at the start of a loop round: wait for
+        // two rounds, so that one began after they were set, before the flight arrives
+        // (the whole flight is handled within one round).
+        for _ in 0..2 {
+            let before = engine.status().uptime_s;
+            wait_for(&engine, |status| status.uptime_s > before);
+        }
+
+        let flight = SyntheticFlight::builder()
+            .start(47.665, 11.526, 1700.0)
+            .segment(Segment::straight(60.0, -1.25))
+            .build();
+        let utc = UtcDateTime::new(
+            Date::new(2026, 7, 28).unwrap(),
+            TimeOfDay::new(10, 0, 0).unwrap(),
+        );
+        // `sender` stays alive until the end: a closed channel would stop the engine.
+        Simulation::synthetic(flight, utc, &SimConfig::default())
+            .run_fast(|event| sender.send(event).unwrap());
+
+        let status = wait_for(&engine, |status| {
+            status.thermal.as_ref().is_some_and(|t| t.next.is_some())
+        });
+        let thermal = status.thermal.unwrap();
+        let next = thermal.next.unwrap();
+        assert_eq!(
+            (next.latitude_deg, next.longitude_deg),
+            (target.latitude_deg, target.longitude_deg)
+        );
+        assert!((next.distance_m - 2000.0).abs() < 100.0, "{next:?}");
+        assert_eq!(thermal.hotspot_layer.as_deref(), Some("jul_10"));
+        // No sample arrives any more: after 3 s by the engine's clock the point goes.
+        let status = wait_for(&engine, |status| {
+            status.thermal.as_ref().is_some_and(|t| t.next.is_none())
+        });
         assert!(status.gps.age_s.unwrap() > 3.0, "{:?}", status.gps.age_s);
         engine.stop();
     }

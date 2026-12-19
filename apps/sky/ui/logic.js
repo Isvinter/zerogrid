@@ -73,6 +73,84 @@ const SkyLogic = (() => {
     return `${points.length}|${parts.join(";")}`;
   }
 
+  /**
+   * A key that changes when Sky notes a new thermal, for keeping the pilot's pick in the
+   * assist row (`keepAssistPick`): the count and the mean climb of each thermal, newest
+   * first, to one decimal. Not their positions: the wind moves every remembered thermal
+   * with each status, which would drop the pick every few seconds. A new thermal raises
+   * the count or, with the memory full, shifts the climbs by one. Not the age either (it
+   * grows all the time). A missing number never throws; it becomes "–".
+   */
+  function notedThermalsKey(points) {
+    if (!points || points.length === 0) return "0";
+    const climbs = points.map((p) => (Number.isFinite(p?.meanClimbMps) ? p.meanClimbMps.toFixed(1) : "–"));
+    return `${points.length}|${climbs.join(";")}`;
+  }
+
+  // The markers of the kk7 thermal points: the weakest point shown (probability 0.15, the
+  // lower limit of the candidates) gets WEAK_OPACITY, and from STRONG_PROBABILITY on they
+  // are fully opaque; linear in between. Faint points stay visible, strong ones stand out.
+  const WEAK_PROBABILITY = 0.15;
+  const STRONG_PROBABILITY = 0.4;
+  const WEAK_OPACITY = 0.45;
+
+  /** Opacity (0.45–1) of a thermal point's marker by its probability; 0.45 for a missing one. */
+  function hotspotOpacity(probability) {
+    if (!Number.isFinite(probability)) return WEAK_OPACITY;
+    const share = Math.min(1, Math.max(0, (probability - WEAK_PROBABILITY) / (STRONG_PROBABILITY - WEAK_PROBABILITY)));
+    return WEAK_OPACITY + share * (1 - WEAK_OPACITY);
+  }
+
+  /**
+   * The stock line on the page "Thermikassistent": "412 Punkte · Umgebung zuletzt heute
+   * 9:40", on another day with the date as in the statistics ("17.12.2026"); without a
+   * fetch around a position only the count. `info` as from `hotspots_info`, `now` a Date.
+   */
+  function hotspotInfoText(info, now) {
+    const points = info?.points ?? 0;
+    if (!(points > 0)) return "Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.";
+    const count = points === 1 ? "1 Punkt" : `${points} Punkte`;
+    const fetched = info.positionFetchedUnixS;
+    if (!Number.isFinite(fetched)) return count;
+    const at = new Date(fetched * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() &&
+      at.getDate() === now.getDate();
+    const when = sameDay
+      ? `heute ${at.getHours()}:${pad(at.getMinutes())}`
+      : `${pad(at.getDate())}.${pad(at.getMonth() + 1)}.${at.getFullYear()}`;
+    return `${count} · Umgebung zuletzt ${when}`;
+  }
+
+  // How often the page asks Rust to hand the thermal points to the engine and maybe fetch
+  // around the position, while there is a fix (ms). Rust itself asks kk7 only standing
+  // still on the ground and limits the requests; this only keeps the calls few.
+  const HOTSPOT_TICK_MS = 10000;
+
+  /**
+   * The place for `hotspots_tick`: the fix of the status, on the ground and in the air, or
+   * null without a usable one. Not tied to `groundStill`: the stored points must reach the
+   * engine also when it took off soon after "Start" or was started in the air (the engine
+   * takes a list in flight until the flight has a layer). Requests stay on the ground:
+   * Rust checks that itself.
+   */
+  function hotspotTickPlace(status) {
+    const fix = status?.fix;
+    if (!Number.isFinite(fix?.latitudeDeg) || !Number.isFinite(fix?.longitudeDeg)) return null;
+    return { latitude: fix.latitudeDeg, longitude: fix.longitudeDeg };
+  }
+
+  /**
+   * Whether the page calls `hotspots_tick` now: at once when a status first has a place,
+   * then every 10 s while it has one. Without a place: no call, and the timer starts over.
+   * Returns the time of the last call to keep (null: none yet).
+   */
+  function hotspotTickStep(lastTickMs, hasPlace, nowMs) {
+    if (!hasPlace) return { tick: false, lastTickMs: null };
+    const due = lastTickMs === null || nowMs - lastTickMs >= HOTSPOT_TICK_MS || nowMs < lastTickMs;
+    return due ? { tick: true, lastTickMs: nowMs } : { tick: false, lastTickMs };
+  }
+
   /** A shift with finite numbers that goes somewhere: (0, 0) has no direction. */
   const realShift = (east, north) => Number.isFinite(east) && Number.isFinite(north) && (east !== 0 || north !== 0);
 
@@ -86,55 +164,112 @@ const SkyLogic = (() => {
     return Math.round(relativeDeg(bearing, fix.courseDeg));
   }
 
-  /**
-   * The thermal assistant's part of the line, or null. While the view is circling it
-   * advises; after circling (the hold time) the way back to the thermal takes over.
-   */
-  function thermalLine(thermal, fix, line) {
+  /** The centring help while circling, or null. It owns the row: nothing else shows, nothing cycles. */
+  function circlingLine(thermal, line) {
     const view = thermal?.view;
-    if (view?.circling) {
-      if (view.advice === "shift") {
-        const east = view.shiftEastM;
-        const north = view.shiftNorthM;
-        let arrow = null;
-        if (realShift(east, north) && Number.isFinite(view.headingDeg)) {
-          // atan2(east, north) is the compass direction of the shift.
-          arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
-        }
-        return line("thermal", "Verlagern", null, arrow);
+    if (!view?.circling) return null;
+    if (view.advice === "shift") {
+      const east = view.shiftEastM;
+      const north = view.shiftNorthM;
+      let arrow = null;
+      if (realShift(east, north) && Number.isFinite(view.headingDeg)) {
+        // atan2(east, north) is the compass direction of the shift.
+        arrow = Math.round(relativeDeg(wrap(Math.atan2(east, north) / RAD), view.headingDeg));
       }
-      if (view.advice === "centred") {
-        const mean = Number.isFinite(view.meanClimbMps) ? ` · Ø ${signedComma(view.meanClimbMps)}` : "";
-        return line("thermal", "Zentriert" + mean);
-      }
-      return line("thermal", "");
+      return line("thermal", "Verlagern", null, arrow);
     }
-    const back = thermal?.back;
-    if (back && Number.isFinite(back.distanceM)) {
-      const climb = Number.isFinite(back.meanClimbMps) ? ` ${signedComma(back.meanClimbMps)}` : "";
-      const text = `Bart${climb} · ${distanceText(back.distanceM)}`;
-      return line("back", text, null, arrowToward(fix, back.latitudeDeg, back.longitudeDeg));
+    if (view.advice === "centred") {
+      const mean = Number.isFinite(view.meanClimbMps) ? ` · Ø ${signedComma(view.meanClimbMps)}` : "";
+      return line("thermal", "Zentriert" + mean);
     }
-    return null;
+    return line("thermal", "");
+  }
+
+  /** True for a point with finite coordinates and distance (the way back, the next thermal, the landing point). */
+  const usablePoint = (p) =>
+    !!p && Number.isFinite(p.distanceM) && Number.isFinite(p.latitudeDeg) && Number.isFinite(p.longitudeDeg);
+
+  /** The three lines the pilot can cycle through, in this order. */
+  const ASSIST_ORDER = ["back", "next", "landing"];
+
+  /** Which of the cycling lines have something to show now. */
+  function availableKinds(state) {
+    const { landing = null, thermal = null } = state ?? {};
+    const have = {
+      // The way back only needs a distance (as before); its arrow also needs coordinates.
+      back: !!thermal?.back && Number.isFinite(thermal.back.distanceM),
+      next: usablePoint(thermal?.next),
+      landing: !!landing && Number.isFinite(landing.distanceM),
+    };
+    return ASSIST_ORDER.filter((kind) => have[kind]);
+  }
+
+  /** True when the row shows a permission problem, an interruption, a hint or the centring help. */
+  function rowIsTaken(state) {
+    const { permission = null, interrupted = false, thermal = null } = state ?? {};
+    return !!permissionShort(permission) || interrupted || !!thermal?.view?.circling;
+  }
+
+  /**
+   * The lines the tap cycles through right now, in order "back", "next", "landing".
+   * Empty while something more important owns the row.
+   */
+  function assistKinds(state) {
+    return rowIsTaken(state) ? [] : availableKinds(state);
+  }
+
+  /** The line after `shown`, wrapping round; null with fewer than two lines (no cycle). */
+  function nextAssistPick(kinds, shown) {
+    if (!kinds || kinds.length < 2) return null;
+    const at = kinds.indexOf(shown);
+    return kinds[(at + 1) % kinds.length];
+  }
+
+  /**
+   * Keeps the pilot's pick only while its line exists and no new thermal was noted
+   * since (`thermalsKey` now against `pickedAtKey` at the time of the tap).
+   */
+  function keepAssistPick(pick, kinds, thermalsKey, pickedAtKey) {
+    if (!pick || !kinds || !kinds.includes(pick)) return null;
+    return thermalsKey === pickedAtKey ? pick : null;
   }
 
   /**
    * The one line between the vario and the tiles: the most important of a missing
-   * permission, an interrupted recording, a recommendation, the thermal assistant, the
-   * landing point, nothing.
+   * permission, an interrupted recording, a recommendation, the centring help, then
+   * the way back, the next thermal point or the landing point (`pick` chooses among
+   * these; without it or without that line the first one), nothing. `cycle` says that
+   * more than one of the three is available, so a tap can change the line.
    */
   function assistLine(state) {
-    const { permission = null, interrupted = false, landing = null, fix = null, thermal = null } = state ?? {};
-    const line = (kind, text, button = null, arrowDeg = null) => ({ kind, text, button, arrowDeg });
+    const { permission = null, interrupted = false, landing = null, fix = null, thermal = null, pick = null } =
+      state ?? {};
+    const line = (kind, text, button = null, arrowDeg = null, cycle = false) => ({
+      kind, text, button, arrowDeg, cycle,
+    });
     const problem = permissionShort(permission);
     if (problem && !problem.hint) return line("permission", problem.text, "Einstellungen");
     if (interrupted) return line("interrupted", "Letzte Aufzeichnung wurde unerwartet beendet", "OK");
     if (problem) return line("hint", problem.text, "Einstellungen");
-    const assist = thermalLine(thermal, fix, line);
-    if (assist) return assist;
-    if (landing && Number.isFinite(landing.distanceM)) {
+    const circling = circlingLine(thermal, line);
+    if (circling) return circling;
+    const kinds = availableKinds(state);
+    const cycle = kinds.length > 1;
+    const shown = kinds.includes(pick) ? pick : kinds[0];
+    if (shown === "back") {
+      const back = thermal.back;
+      const climb = Number.isFinite(back.meanClimbMps) ? ` ${signedComma(back.meanClimbMps)}` : "";
+      const text = `Bart${climb} · ${distanceText(back.distanceM)}`;
+      return line("back", text, null, arrowToward(fix, back.latitudeDeg, back.longitudeDeg), cycle);
+    }
+    if (shown === "next") {
+      const next = thermal.next;
+      const arrow = arrowToward(fix, next.latitudeDeg, next.longitudeDeg);
+      return line("next", "Thermik " + distanceText(next.distanceM), null, arrow, cycle);
+    }
+    if (shown === "landing") {
       const arrow = arrowToward(fix, landing.latitudeDeg, landing.longitudeDeg);
-      return line("landing", "Landepunkt " + distanceText(landing.distanceM), null, arrow);
+      return line("landing", "Landepunkt " + distanceText(landing.distanceM), null, arrow, cycle);
     }
     return line("empty", "");
   }
@@ -228,7 +363,7 @@ const SkyLogic = (() => {
   const PAGE_FIELDS = {
     vario: ["climbThresholdMps", "sinkThresholdMps", "volume", "dampingS"],
     takeoff: ["toneAfterTakeoff", "takeoffSpeedKmh", "glideWindowS"],
-    assistant: ["assistantEnabled", "circleViewHoldS", "thermalReturnMin"],
+    assistant: ["assistantEnabled", "circleViewHoldS", "thermalReturnMin", "hotspotsEnabled", "hotspotReserveM"],
   };
 
   /** A copy of `current` with only the values of `page` taken from `defaults`. */
@@ -444,7 +579,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { thermalLabel, thermalPointsKey, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, circlePicture, smoothRadius, rowValues, resetPage, sendView,
+  return { thermalLabel, thermalPointsKey, notedThermalsKey, hotspotOpacity, hotspotInfoText, hotspotTickPlace, hotspotTickStep, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };

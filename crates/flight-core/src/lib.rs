@@ -14,6 +14,7 @@ pub mod flight_times;
 pub mod flightlog;
 pub mod geo;
 pub mod glide;
+pub mod hotspots;
 pub mod igc;
 pub mod landing;
 pub mod openaip;
