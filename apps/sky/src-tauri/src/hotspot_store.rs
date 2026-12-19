@@ -342,6 +342,25 @@ impl HotspotStore {
             .collect()
     }
 
+    /// Where the stock was fetched last: the position of the newest rectangle around a
+    /// position, or the middle of the newest viewed section, whichever is newer. `None`
+    /// without any. Lets a new session choose its layers before it has a fix.
+    pub fn last_place(&self) -> Option<[f64; 2]> {
+        let state = lock(&self.state);
+        state
+            .layers
+            .values()
+            .flat_map(|layer| &layer.rects)
+            // `max_by_key`: the rectangle with the largest fetch time.
+            .max_by_key(|rect| rect.fetched_unix_s)
+            .map(|rect| {
+                rect.center.unwrap_or([
+                    (rect.bounds.south + rect.bounds.north) / 2.0,
+                    (rect.bounds.west + rect.bounds.east) / 2.0,
+                ])
+            })
+    }
+
     pub fn info(&self) -> StoreInfo {
         let state = lock(&self.state);
         StoreInfo {
@@ -1321,6 +1340,29 @@ mod tests {
             Outcome::NotNeeded
         );
         assert_eq!(fake.calls(), 0);
+    }
+
+    #[test]
+    fn the_last_place_is_the_middle_of_the_newest_rectangle() {
+        let (s, _fake, _dir) = store("lastplace", Ok(three_points()));
+        assert_eq!(s.last_place(), None);
+        s.fetch_around(key("jul_10"), LAT, LON, OPEN, t0());
+        assert_eq!(s.last_place(), Some([LAT, LON]));
+        // A viewed section fetched later, in another layer: its middle.
+        let elsewhere = Bounds {
+            south: 45.0,
+            west: 6.0,
+            north: 45.1,
+            east: 6.2,
+        };
+        s.fetch_view(key("jul_07"), &elsewhere, 10.0, OPEN, after(10));
+        let [lat, lon] = s.last_place().unwrap();
+        assert!(
+            (lat - 45.05).abs() < 1e-9 && (lon - 6.1).abs() < 1e-9,
+            "{lat} {lon}"
+        );
+        s.clear().unwrap();
+        assert_eq!(s.last_place(), None);
     }
 
     #[test]

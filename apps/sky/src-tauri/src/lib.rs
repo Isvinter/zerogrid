@@ -43,7 +43,8 @@ use crate::audio::AudioThread;
 struct Session {
     engine: Engine,
     /// The layers of thermal points this engine got last; `None` until the first. Kept
-    /// per session, so a new engine after "Stopp"/"Start" gets them at the next tick.
+    /// per session: a new engine gets them at its start (see `hand_layers_at_start`) and
+    /// again with the page's next tick.
     hotspot_layers: Option<Vec<HotspotLayer>>,
     // The two fields below are never read; they are kept because dropping them stops
     // the audio output and the simulator.
@@ -170,6 +171,7 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     app.state::<send::Transfer>().gate.pause_for_start();
     app.state::<sync::AccountSync>().gate.cancel();
     drop(session);
+    hand_layers_at_start(&app);
 
     Ok(StartInfo {
         sensors,
@@ -559,6 +561,36 @@ fn hand_hotspot_layers(state: &AppState, layers: Vec<HotspotLayer>) {
     }
 }
 
+/// The layer list for this place and now, with the stored points (no request).
+fn layers_at(
+    app: &AppHandle,
+    store: &hotspot_store::HotspotStore,
+    latitude: f64,
+    longitude: f64,
+) -> (thermal_layer::LayerKey, Vec<HotspotLayer>) {
+    let key = thermal_layer::choose(&thermal_layer::load(app), unix_now(), latitude, longitude);
+    (key, hotspot_store::layer_list(key, |key| store.points(key)))
+}
+
+/// A new session gets the stored points at once, before the page's first tick and without
+/// waiting for the ground: a takeoff right after "Start", a page that is asleep (locked
+/// screen) or a vario started again in the air still has them. Without a fix yet the
+/// layers are chosen for where the stock was fetched last; the page's tick hands over the
+/// layers for the own position soon after. Handing over is no request.
+fn hand_layers_at_start(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let settings = *state.settings();
+    if !(settings.assistant_enabled && settings.hotspots_enabled) {
+        return;
+    }
+    let Some(store) = app.state::<hotspot_store::HotspotState>().get(app) else {
+        return;
+    };
+    if let Some([latitude, longitude]) = store.last_place() {
+        hand_hotspot_layers(&state, layers_at(app, &store, latitude, longitude).1);
+    }
+}
+
 /// After the stock changed: the engine gets the same layers as last time with the
 /// stored points as they are now.
 fn refresh_hotspot_layers(app: &AppHandle, store: &hotspot_store::HotspotStore) {
@@ -604,8 +636,9 @@ fn spawn_hotspot_fetch(
     });
 }
 
-/// Called by the UI every 10 s while the status says groundStill. Hands the layers
-/// to the engine and fetches around the position if allowed and needed.
+/// Called by the UI every 10 s while there is a fix, on the ground and in the air. Hands
+/// the layers to the engine and fetches around the position if allowed and needed (the
+/// gate allows it only standing on the ground).
 #[tauri::command]
 async fn hotspots_tick(
     app: AppHandle,
@@ -620,11 +653,8 @@ async fn hotspots_tick(
         .state::<hotspot_store::HotspotState>()
         .get(&app)
         .ok_or("no data folder")?;
-    let key = thermal_layer::choose(&thermal_layer::load(&app), unix_now(), latitude, longitude);
-    hand_hotspot_layers(
-        &state,
-        hotspot_store::layer_list(key, |key| store.points(key)),
-    );
+    let (key, layers) = layers_at(&app, &store, latitude, longitude);
+    hand_hotspot_layers(&state, layers);
     let gate = hotspot_gate(&state);
     let now = std::time::SystemTime::now();
     spawn_hotspot_fetch(app.clone(), store, move |store| {

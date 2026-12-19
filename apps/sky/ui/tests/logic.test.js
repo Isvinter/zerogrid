@@ -491,14 +491,28 @@ test("the opacity of a thermal point on the map follows its probability", () => 
   near(L.hotspotOpacity(0.05), 0.45);
 });
 
-test("the thermal points tick: at once on the ground, then every 10 s, reset in the air", () => {
+test("the thermal points tick with any fix, not only on the ground", () => {
+  const fix = { latitudeDeg: 47.1, longitudeDeg: 11.2 };
+  const place = { latitude: 47.1, longitude: 11.2 };
+  // Standing still, walking, in the air: the stored points reach the engine all the same
+  // (Rust asks kk7 only on the ground).
+  assert.deepEqual(L.hotspotTickPlace({ groundStill: true, fix }), place);
+  assert.deepEqual(L.hotspotTickPlace({ groundStill: false, fix }), place);
+  assert.deepEqual(L.hotspotTickPlace({ groundStill: false, fix, flight: { phase: "airborne" } }), place);
+  // Without a usable fix there is no place to choose the layer for.
+  assert.equal(L.hotspotTickPlace({ groundStill: true, fix: null }), null);
+  assert.equal(L.hotspotTickPlace({ groundStill: true, fix: { latitudeDeg: NaN, longitudeDeg: 11 } }), null);
+  assert.equal(L.hotspotTickPlace(null), null);
+});
+
+test("the thermal points tick: at once with a place, then every 10 s, reset without one", () => {
   // First true: tick at once.
   assert.deepEqual(L.hotspotTickStep(null, true, 1000), { tick: true, lastTickMs: 1000 });
   // Within 10 s: no tick, the time of the last one stays.
   assert.deepEqual(L.hotspotTickStep(1000, true, 10999), { tick: false, lastTickMs: 1000 });
   // After 10 s: tick.
   assert.deepEqual(L.hotspotTickStep(1000, true, 11000), { tick: true, lastTickMs: 11000 });
-  // Not on the ground: no tick, the timer resets, so the next ground status ticks at once.
+  // No place (no fix): no tick, the timer resets, so the next status with one ticks at once.
   assert.deepEqual(L.hotspotTickStep(11000, false, 12000), { tick: false, lastTickMs: null });
   assert.deepEqual(L.hotspotTickStep(null, true, 12200), { tick: true, lastTickMs: 12200 });
   // A clock that went back never blocks the tick for long.

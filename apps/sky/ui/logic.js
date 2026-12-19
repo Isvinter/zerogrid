@@ -123,18 +123,30 @@ const SkyLogic = (() => {
   }
 
   // How often the page asks Rust to hand the thermal points to the engine and maybe fetch
-  // around the position, while Sky stands still on the ground (ms). Rust itself limits the
-  // requests to kk7; this only keeps the calls few.
+  // around the position, while there is a fix (ms). Rust itself asks kk7 only standing
+  // still on the ground and limits the requests; this only keeps the calls few.
   const HOTSPOT_TICK_MS = 10000;
 
   /**
-   * Whether the page calls `hotspots_tick` now: at once when the status first says
-   * `groundStill` (so a pilot who launches soon after "Start" still flies with points),
-   * then every 10 s while it stays so. Not on the ground: no call, and the timer starts
-   * over. Returns the time of the last call to keep (null: none yet).
+   * The place for `hotspots_tick`: the fix of the status, on the ground and in the air, or
+   * null without a usable one. Not tied to `groundStill`: the stored points must reach the
+   * engine also when it took off soon after "Start" or was started in the air (the engine
+   * takes a list in flight until the flight has a layer). Requests stay on the ground:
+   * Rust checks that itself.
    */
-  function hotspotTickStep(lastTickMs, groundStill, nowMs) {
-    if (!groundStill) return { tick: false, lastTickMs: null };
+  function hotspotTickPlace(status) {
+    const fix = status?.fix;
+    if (!Number.isFinite(fix?.latitudeDeg) || !Number.isFinite(fix?.longitudeDeg)) return null;
+    return { latitude: fix.latitudeDeg, longitude: fix.longitudeDeg };
+  }
+
+  /**
+   * Whether the page calls `hotspots_tick` now: at once when a status first has a place,
+   * then every 10 s while it has one. Without a place: no call, and the timer starts over.
+   * Returns the time of the last call to keep (null: none yet).
+   */
+  function hotspotTickStep(lastTickMs, hasPlace, nowMs) {
+    if (!hasPlace) return { tick: false, lastTickMs: null };
     const due = lastTickMs === null || nowMs - lastTickMs >= HOTSPOT_TICK_MS || nowMs < lastTickMs;
     return due ? { tick: true, lastTickMs: nowMs } : { tick: false, lastTickMs };
   }
@@ -567,7 +579,7 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
-  return { thermalLabel, thermalPointsKey, notedThermalsKey, hotspotOpacity, hotspotInfoText, hotspotTickStep, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
+  return { thermalLabel, thermalPointsKey, notedThermalsKey, hotspotOpacity, hotspotInfoText, hotspotTickPlace, hotspotTickStep, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
   };

@@ -2393,7 +2393,8 @@ async function saveThermalSettings() {
 // ---- Thermal points of kk7 ----
 //
 // Rust stores the points and chooses the one in reach (hotspot_store.rs, the engine); the
-// page asks for them on the ground and draws them. Requests to kk7 are only ever made by
+// page ticks with every fix (the stored points reach the engine, a request may follow on
+// the ground) and draws them. Requests to kk7 are only ever made by
 // Rust, which checks the settings and the ground again. Errors of these calls (no valid
 // position or view, no data folder) are dropped: nothing about them is ever shown.
 
@@ -2406,8 +2407,8 @@ const hotspotsOn = () => Boolean(settings?.hotspotsEnabled && settings?.assistan
 const HOTSPOT_VIEW_DEBOUNCE_MS = 500;
 const HOTSPOT_VIEW_MAX_WAIT_MS = 2000;
 
-let hotspotTickAt = null; // when hotspots_tick was called last (ms), null: not since on the ground
-let hotspotGround = null; // { latitude, longitude } while the last status said groundStill, else null
+let hotspotTickAt = null; // when hotspots_tick was called last (ms), null: not since there is a fix
+let hotspotPlace = null; // { latitude, longitude } of the last status's fix, else null
 let hotspotLayer = null; // the layer of the flight (`status.thermal.hotspotLayer`), null on the ground
 let hotspotChosen = null; // the point in the assist row (`status.thermal.next`) or null
 let viewHotspots = []; // the answer of the last hotspots_in_view
@@ -2415,27 +2416,24 @@ let hotspotViewRequest = 0; // a slow answer cannot overwrite a newer one
 let hotspotViewTimer = null;
 let hotspotViewWaitSince = null;
 
-/** The points of the status: the tick on the ground and the chosen point on the map. */
+/** The points of the status: the tick with a fix and the chosen point on the map. */
 function renderHotspots(status) {
-  const fix = status?.fix;
-  const still = Boolean(status?.groundStill) && Number.isFinite(fix?.latitudeDeg) &&
-    Number.isFinite(fix?.longitudeDeg);
-  hotspotGround = still ? { latitude: fix.latitudeDeg, longitude: fix.longitudeDeg } : null;
+  hotspotPlace = SkyLogic.hotspotTickPlace(status);
   hotspotLayer = status?.thermal?.hotspotLayer ?? null;
   hotspotChosen = status?.thermal?.next ?? null;
   tickHotspots();
   showHotspots();
 }
 
-/** Calls hotspots_tick at once on the ground, then every 10 s (SkyLogic.hotspotTickStep). */
+/** Calls hotspots_tick at once with a fix, then every 10 s (SkyLogic.hotspotTickStep). */
 function tickHotspots() {
   if (!hotspotsOn()) {
     hotspotTickAt = null;
     return;
   }
-  const step = SkyLogic.hotspotTickStep(hotspotTickAt, hotspotGround !== null, Date.now());
+  const step = SkyLogic.hotspotTickStep(hotspotTickAt, hotspotPlace !== null, Date.now());
   hotspotTickAt = step.lastTickMs;
-  if (step.tick) invoke("hotspots_tick", hotspotGround).catch(() => {});
+  if (step.tick) invoke("hotspots_tick", hotspotPlace).catch(() => {});
 }
 
 /** Hands the points to the map: the markers with the "Thermik" button, the chosen point always. */

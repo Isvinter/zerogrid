@@ -54,8 +54,9 @@ const MIN_BACK_DISTANCE_M: f64 = 50.0;
 /// per second" is a cost limit; like [`TRACK_INTERVAL_S`] it is slightly below one second
 /// so that a GPS delivering at 1 Hz with a little jitter does not lose every other choice.
 const HOTSPOT_INTERVAL_S: f64 = 0.9;
-/// At takeoff, the first layer with a thermal point this close (m) to the takeoff is the
-/// layer of the flight: as far as a choice ever reaches ([`hotspots::MAX_DISTANCE_M`]).
+/// In the air, the first layer with a thermal point this close (m) to the takeoff is the
+/// layer of the flight (looked for at every fix until one has such a point): as far as a
+/// choice ever reaches ([`hotspots::MAX_DISTANCE_M`]).
 ///
 /// [`hotspots::MAX_DISTANCE_M`]: flight_core::hotspots::MAX_DISTANCE_M
 const LAYER_RADIUS_M: f64 = 15_000.0;
@@ -284,10 +285,12 @@ pub enum HotspotJob {
 /// The layer of thermal points of the current flight.
 #[derive(Debug, Clone)]
 enum FlightLayer {
-    /// Not chosen yet: chosen at the next fix in the air with the thermal points on.
+    /// Not chosen yet: at every fix in the air with the thermal points on, the first layer
+    /// with a point near the takeoff is taken. Stays open while no layer has one, so that
+    /// points handed over later in the flight are still used.
     Open,
-    /// Chosen; `None` if no layer had points near the place it was chosen at.
-    Fixed(Option<HotspotLayer>),
+    /// Chosen; kept for the rest of the flight.
+    Fixed(HotspotLayer),
 }
 
 /// A snapshot of the engine state for the user interface.
@@ -1208,7 +1211,12 @@ impl Processor {
                 }
             }
         }
-        if self.thermal.is_circling() && self.hotspots_active() {
+        // Only with a layer: without points there is nothing to tick off, and the notes
+        // would pile up for the whole flight (the choosing thread gets them only at a choice).
+        if self.thermal.is_circling()
+            && self.hotspots_active()
+            && matches!(self.flight_layer, FlightLayer::Fixed(_))
+        {
             self.hotspot_jobs.push(HotspotJob::Circling {
                 now_s,
                 latitude_deg: fix.latitude_deg,
@@ -1258,7 +1266,9 @@ impl Processor {
                     })
                 })
                 .cloned();
-            if let Some(layer) = &layer {
+            // No layer with a point near the takeoff (yet): the layer stays open, and a
+            // list handed over later in the flight is looked at with the next fix.
+            if let Some(layer) = layer {
                 self.hotspot_jobs
                     .push(HotspotJob::Points(Arc::clone(&layer.points)));
                 // The thermals circled so far in this flight, also before the points were
@@ -1269,11 +1279,11 @@ impl Processor {
                         longitude_deg,
                     });
                 }
+                self.flight_layer = FlightLayer::Fixed(layer);
             }
-            self.flight_layer = FlightLayer::Fixed(layer);
         }
-        // No layer with points: nothing to choose from in this flight.
-        if !matches!(self.flight_layer, FlightLayer::Fixed(Some(_))) {
+        // No layer with points: nothing to choose from (yet).
+        if !matches!(self.flight_layer, FlightLayer::Fixed(_)) {
             return;
         }
         self.remember_performance(now_s);
@@ -1448,8 +1458,9 @@ impl Processor {
         self.landing_query.take()
     }
 
-    /// The layers of thermal points to use, best first. A flight in the air keeps the
-    /// layer it took off with; the list counts from the next takeoff on.
+    /// The layers of thermal points to use, best first. A flight in the air keeps its
+    /// layer once it has one; a flight without one yet (no layer had a point near the
+    /// takeoff) looks at the new list with the next fix.
     pub fn set_hotspot_layers(&mut self, layers: Vec<HotspotLayer>) {
         self.hotspot_layers = layers;
     }
@@ -1501,7 +1512,7 @@ impl Processor {
     /// Key of the layer of this flight, while the thermal points are on in the air.
     fn hotspot_layer_key(&self) -> Option<String> {
         match &self.flight_layer {
-            FlightLayer::Fixed(Some(layer)) if self.hotspots_active() => Some(layer.key.clone()),
+            FlightLayer::Fixed(layer) if self.hotspots_active() => Some(layer.key.clone()),
             _ => None,
         }
     }
@@ -3563,6 +3574,65 @@ mod tests {
         assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
         assert_eq!(layer_of(&processor).as_deref(), Some("C"));
         assert_next_is(&processor, &q2, "second glide");
+    }
+
+    #[test]
+    fn layers_that_arrive_after_a_takeoff_without_points_are_used() {
+        let all = sixty_s_glide();
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let far = point_from(&fix_at(&all, 0.0), 100_000.0, 0.0);
+        // Nothing near the takeoff: no list at all, or one with a point far away.
+        for before in [Vec::new(), vec![layer("far", vec![far])]] {
+            let mut processor = hotspot_processor(&hotspot_settings(), 700.0, before);
+            let mut chooser = ChooserLoop::new(700.0);
+            fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 30.0);
+            assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
+            let thermal = processor.status(30.0, true).thermal.unwrap();
+            assert_eq!(thermal.hotspot_layer, None);
+            assert_eq!(thermal.next, None);
+
+            // The stored points reach the engine in the air (the app hands them over
+            // without the ground): the flight takes them.
+            processor.set_hotspot_layers(vec![layer("jul_10", vec![target])]);
+            fly(&mut processor, &mut chooser, &all, 30.0, 60.0);
+            assert_next_is(&processor, &target, "after the list came");
+            let thermal = processor.status(60.0, true).thermal.unwrap();
+            assert_eq!(thermal.hotspot_layer.as_deref(), Some("jul_10"));
+        }
+    }
+
+    #[test]
+    fn circling_is_noted_only_while_the_flight_has_a_layer() {
+        let all = sim_events(glide_flight(
+            vec![
+                Segment::straight(30.0, -1.25),
+                Segment::circling(60.0, -1.0, 20.0),
+            ],
+            None,
+        ));
+        let circling_notes = |processor: &mut Processor| {
+            let mut notes = 0;
+            for event in &all {
+                processor.handle(event);
+                notes += processor
+                    .take_hotspot_jobs()
+                    .iter()
+                    .filter(|job| matches!(job, HotspotJob::Circling { .. }))
+                    .count();
+            }
+            notes
+        };
+        // No points anywhere: nothing piles up.
+        let mut without = hotspot_processor(&hotspot_settings(), 700.0, Vec::new());
+        assert_eq!(circling_notes(&mut without), 0);
+        // With a layer they are noted (they tick points off).
+        let near = point_from(&fix_at(&all, 0.0), 2000.0, 0.0);
+        let mut with = hotspot_processor(
+            &hotspot_settings(),
+            700.0,
+            vec![layer("jul_10", vec![near])],
+        );
+        assert!(circling_notes(&mut with) >= 40);
     }
 
     /// Two flights north from 47° N 11° E over ground at 999 m, each with two circles in
