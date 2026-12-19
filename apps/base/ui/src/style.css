@@ -263,6 +263,9 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 #flight-chart svg { display: block; width: 100%; height: 62px; }
 :is(#route-chart, #flight-chart) .area { fill: rgba(11, 99, 206, 0.18); stroke: #0b63ce; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 :is(#route-chart, #flight-chart) .hair { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke; }
+/* The moment of the 3D replay; a click into the profile jumps there. */
+#flight-chart .mark { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
+#flight-chart svg.pickable { cursor: pointer; }
 #route-chart .stage { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 2; vector-effect: non-scaling-stroke; }
 #route-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 2px 0 0; font-size: 12px; color: var(--muted); }
 #route-legend span, .stages .name { display: inline-flex; align-items: center; gap: 4px; }
@@ -518,6 +521,25 @@ button.icon svg { display: block; margin: auto; }
 #flight-values dd { margin-top: auto; }
 @media (max-width: 1200px) { #flight-values dd { font-size: 14px; } }
 #flight-photos #filmstrip { position: static; background: none; box-shadow: none; padding: 8px 0; }
+#flight-replay { padding: 2px 10px; }
+#flight-replay[aria-pressed="true"] { background: var(--zg-selected); border-color: var(--accent); color: var(--zg-accent); }
+
+/* The bar of the 3D replay, over the foot of the map just above the line of sources. */
+#replay-bar {
+  left: 50%; bottom: 30px; transform: translateX(-50%); width: min(860px, calc(100% - 24px));
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2) var(--zg-space-3);
+  padding: var(--zg-space-2) var(--zg-space-3);
+}
+#replay-play { min-width: 96px; }
+.replay-speed { display: flex; align-items: center; gap: var(--zg-space-1); color: var(--muted); }
+#replay-time { flex: 1; min-width: 120px; margin: 0; accent-color: var(--accent); }
+#replay-camera { flex: none; }
+#replay-camera > button { flex: none; }
+#replay-camera > button[aria-pressed="true"] { background: var(--zg-selected); color: var(--zg-accent); font-weight: 600; }
+#replay-close { border: none; background: none; }
+#replay-values { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+/* In 3D the scale holds only in the middle of the picture, and the bar lies there. */
+#map-wrap.replaying .maplibregl-ctrl-scale { display: none; }
 
 .airspace-popup {
   position: absolute; z-index: 5; max-width: 320px; max-height: 70%; overflow-y: auto;

@@ -762,6 +762,20 @@
           <div class="photo-resize" data-edge="corner"></div>
         </div>
         <div id="photo-hover" class="floating" hidden></div>
+        <div id="replay-bar" class="floating" role="group" hidden>
+          <button id="replay-play" type="button" class="primary"></button>
+          <label class="replay-speed">
+            <span data-i18n="replay.speed"></span>
+            <select id="replay-speed"></select>
+          </label>
+          <input id="replay-time" type="range" min="0" step="1000" value="0" />
+          <div id="replay-camera" class="zg-seg">
+            <button id="replay-follow" type="button" aria-pressed="true" data-i18n="replay.follow"></button>
+            <button id="replay-free" type="button" aria-pressed="false" data-i18n="replay.free"></button>
+          </div>
+          <button id="replay-close" type="button" class="icon"></button>
+          <p id="replay-values"></p>
+        </div>
         <div id="filmstrip" class="floating" hidden></div>
         <details id="map-menu">
           <summary data-i18n="maps.menu"></summary>
@@ -824,6 +838,8 @@
             <button id="flight-tab-data" type="button" role="tab" aria-controls="flight-data" data-i18n="pane.title"></button>
             <button id="flight-tab-photos" type="button" role="tab" aria-controls="flight-photos" data-i18n="pane.tab.photos"></button>
           </div>
+          <button id="flight-replay" type="button" aria-pressed="false" aria-describedby="flight-replay-reason" data-i18n="replay.open" hidden></button>
+          <span id="flight-replay-reason" hidden></span>
           <button id="flight-photos-add" type="button" data-i18n="pane.add_photos"></button>
           <button id="flight-pane-toggle" type="button" class="icon" aria-controls="flight-pane-body"></button>
         </header>

@@ -28,6 +28,7 @@ import { IncomingPanel, type MessageAction } from "./incoming";
 import { autoStyle, lineInBounds, type AutoState } from "./flight-map";
 import { FlightLog } from "./flight-log";
 import { FlightPane } from "./flight-pane";
+import { ReplayBar } from "./replay-bar";
 import { SharePanel } from "./share";
 import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
@@ -518,6 +519,7 @@ const regions = new RegionsPanel(view, {
       JSON.stringify(o?.regions.filter((r) => r.installed_version !== null).map((r) => [r.id, r.installed_version]));
     const versionsChanged = !first && installed(next) !== installed(overview);
     overview = next;
+    if (changed) flightPane.regionsChanged();
     if (versionsChanged) void publish.refresh();
     $("about-attribution").replaceChildren(
       ...next.attribution.map((line) => {
@@ -645,7 +647,13 @@ const photos = new PhotoStrip(view, tours, {
   showError,
   send: (id) => sendTo.open({ kind: "photo", id }),
 });
-const flightPane = new FlightPane(view, tours, photos);
+// After the photos: their `Escape` and arrows come first.
+const replayBar = new ReplayBar(view);
+const flightPane = new FlightPane(view, tours, photos, {
+  replay: replayBar,
+  regions: () => ({ bounds: overview?.installed_bounds ?? null, hasDem: (overview?.dem_regions.length ?? 0) > 0 }),
+  showError,
+});
 const speech = new SpeechSettings({
   showMessage: (text) => showMessage(text),
   showError,
