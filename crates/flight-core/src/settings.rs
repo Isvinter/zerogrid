@@ -30,6 +30,12 @@ pub struct VarioSettings {
     /// Minutes "back to the thermal" is shown after its last circle; 0 turns it off.
     /// One of [`THERMAL_RETURNS_MIN`].
     pub thermal_return_min: f64,
+    /// Show thermal points from kk7 (known thermal spots) on the map and as a
+    /// target on the instruments. Off by default: it needs the network.
+    pub hotspots_enabled: bool,
+    /// Height in metres that should be left above the ground at a thermal point
+    /// when arriving there. One of [`HOTSPOT_RESERVES_M`].
+    pub hotspot_reserve_m: f64,
 }
 
 /// Allowed takeoff speeds in m/s (about 4 to 54 km/h).
@@ -45,6 +51,10 @@ pub const CIRCLE_VIEW_HOLDS_S: [f64; 4] = [10.0, 20.0, 30.0, 60.0];
 /// 0 turns it off.
 pub const THERMAL_RETURNS_MIN: [f64; 4] = [0.0, 2.0, 5.0, 10.0];
 
+/// The reserve heights above a thermal point the user can choose from, in metres:
+/// from tight (100) to cautious (300).
+pub const HOTSPOT_RESERVES_M: [f64; 4] = [100.0, 150.0, 200.0, 300.0];
+
 impl Default for VarioSettings {
     fn default() -> Self {
         VarioSettings {
@@ -58,6 +68,8 @@ impl Default for VarioSettings {
             assistant_enabled: true,
             circle_view_hold_s: 20.0,
             thermal_return_min: 5.0,
+            hotspots_enabled: false,
+            hotspot_reserve_m: 150.0,
         }
     }
 }
@@ -78,6 +90,8 @@ pub enum SettingsError {
     CircleViewHoldInvalid,
     #[error("the time for back to the thermal must be 0, 2, 5 or 10 minutes")]
     ThermalReturnInvalid,
+    #[error("the reserve height at a thermal point must be 100, 150, 200 or 300 metres")]
+    HotspotReserveInvalid,
     #[error("settings must be finite numbers")]
     NotFinite,
     #[error("line {line} of the settings file is not `name = value`")]
@@ -96,6 +110,7 @@ impl VarioSettings {
             self.takeoff_speed_mps,
             self.circle_view_hold_s,
             self.thermal_return_min,
+            self.hotspot_reserve_m,
         ];
         if values.iter().any(|value| !value.is_finite()) {
             return Err(SettingsError::NotFinite);
@@ -121,6 +136,9 @@ impl VarioSettings {
         if !THERMAL_RETURNS_MIN.contains(&self.thermal_return_min) {
             return Err(SettingsError::ThermalReturnInvalid);
         }
+        if !HOTSPOT_RESERVES_M.contains(&self.hotspot_reserve_m) {
+            return Err(SettingsError::HotspotReserveInvalid);
+        }
         Ok(())
     }
 }
@@ -137,6 +155,8 @@ const KEY_TAKEOFF_SPEED: &str = "takeoff_speed_mps";
 const KEY_ASSISTANT: &str = "assistant_enabled";
 const KEY_CIRCLE_VIEW_HOLD: &str = "circle_view_hold_s";
 const KEY_THERMAL_RETURN: &str = "thermal_return_min";
+const KEY_HOTSPOTS: &str = "hotspots_enabled";
+const KEY_HOTSPOT_RESERVE: &str = "hotspot_reserve_m";
 
 impl VarioSettings {
     /// The settings as the text of a settings file. Read it back with
@@ -146,7 +166,8 @@ impl VarioSettings {
             "# ZeroGrid Sky settings\n\
              {KEY_CLIMB} = {}\n{KEY_SINK} = {}\n{KEY_VOLUME} = {}\n{KEY_DAMPING} = {}\n\
              {KEY_GLIDE_WINDOW} = {}\n{KEY_TONE_AFTER_TAKEOFF} = {}\n{KEY_TAKEOFF_SPEED} = {}\n\
-             {KEY_ASSISTANT} = {}\n{KEY_CIRCLE_VIEW_HOLD} = {}\n{KEY_THERMAL_RETURN} = {}\n",
+             {KEY_ASSISTANT} = {}\n{KEY_CIRCLE_VIEW_HOLD} = {}\n{KEY_THERMAL_RETURN} = {}\n\
+             {KEY_HOTSPOTS} = {}\n{KEY_HOTSPOT_RESERVE} = {}\n",
             self.climb_threshold_mps,
             self.sink_threshold_mps,
             self.volume,
@@ -156,7 +177,9 @@ impl VarioSettings {
             self.takeoff_speed_mps,
             self.assistant_enabled,
             self.circle_view_hold_s,
-            self.thermal_return_min
+            self.thermal_return_min,
+            self.hotspots_enabled,
+            self.hotspot_reserve_m
         )
     }
 
@@ -192,6 +215,10 @@ impl VarioSettings {
                 }
                 KEY_CIRCLE_VIEW_HOLD => settings.circle_view_hold_s = number()?,
                 KEY_THERMAL_RETURN => settings.thermal_return_min = number()?,
+                KEY_HOTSPOTS => {
+                    settings.hotspots_enabled = value.parse().map_err(|_| malformed)?;
+                }
+                KEY_HOTSPOT_RESERVE => settings.hotspot_reserve_m = number()?,
                 _ => {}
             }
         }
@@ -217,6 +244,8 @@ mod tests {
             assistant_enabled: false,
             circle_view_hold_s: 60.0,
             thermal_return_min: 0.0,
+            hotspots_enabled: true,
+            hotspot_reserve_m: 100.0,
         };
         assert_eq!(VarioSettings::from_text(&settings.to_text()), Ok(settings));
     }
@@ -325,6 +354,67 @@ mod tests {
                 .unwrap()
                 .tone_after_takeoff
         );
+    }
+
+    #[test]
+    fn thermal_point_settings_have_their_defaults() {
+        let defaults = VarioSettings::default();
+        assert!(!defaults.hotspots_enabled);
+        assert_eq!(defaults.hotspot_reserve_m, 150.0);
+    }
+
+    #[test]
+    fn hotspot_reserve_accepts_only_the_listed_heights() {
+        for reserve in HOTSPOT_RESERVES_M {
+            let settings = VarioSettings {
+                hotspot_reserve_m: reserve,
+                ..VarioSettings::default()
+            };
+            assert_eq!(settings.validate(), Ok(()));
+        }
+        let odd = VarioSettings {
+            hotspot_reserve_m: 120.0,
+            ..VarioSettings::default()
+        };
+        assert_eq!(odd.validate(), Err(SettingsError::HotspotReserveInvalid));
+        let nan = VarioSettings {
+            hotspot_reserve_m: f64::NAN,
+            ..VarioSettings::default()
+        };
+        assert_eq!(nan.validate(), Err(SettingsError::NotFinite));
+        assert_eq!(
+            VarioSettings::from_text("hotspot_reserve_m = 120"),
+            Err(SettingsError::HotspotReserveInvalid)
+        );
+        assert_eq!(
+            VarioSettings::from_text("hotspots_enabled = maybe"),
+            Err(SettingsError::Malformed { line: 1 })
+        );
+    }
+
+    #[test]
+    fn thermal_point_settings_survive_the_text_round_trip() {
+        let settings = VarioSettings {
+            hotspots_enabled: true,
+            hotspot_reserve_m: 300.0,
+            ..VarioSettings::default()
+        };
+        assert_eq!(VarioSettings::from_text(&settings.to_text()), Ok(settings));
+    }
+
+    #[test]
+    fn a_file_without_the_thermal_point_values_loads_with_their_defaults() {
+        // Text as the version before the thermal points wrote it: 10 keys.
+        let old = "# ZeroGrid Sky settings\n\
+                   climb_threshold_mps = 0.35\nsink_threshold_mps = -3.1\nvolume = 0.45\n\
+                   damping_s = 1.25\nglide_window_s = 60\ntone_after_takeoff = false\n\
+                   takeoff_speed_mps = 5.5\nassistant_enabled = false\n\
+                   circle_view_hold_s = 30\nthermal_return_min = 2\n";
+        let parsed = VarioSettings::from_text(old).unwrap();
+        assert!(!parsed.hotspots_enabled);
+        assert_eq!(parsed.hotspot_reserve_m, 150.0);
+        assert_eq!(parsed.volume, 0.45);
+        assert_eq!(parsed.thermal_return_min, 2.0);
     }
 
     #[test]

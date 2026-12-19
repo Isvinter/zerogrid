@@ -46,6 +46,8 @@
         </svg></span>
         <span id="assist-text"></span>
         <button id="assist-button" class="zg-btn" type="button" hidden></button>
+        <!-- Shown while a tap on the row changes the line (way back, thermal point, landing point). -->
+        <span id="assist-cycle" aria-hidden="true" hidden>⇄</span>
       </div>
 
       <!-- The thermal assistant's picture of the last circle, drawn by renderThermal. -->
@@ -520,6 +522,20 @@
         zeigt, wohin der Kreis verlagert werden sollte. Nur eine Hilfe neben dem, was du spürst
         und hörst.
       </small>
+      <div class="setting">
+        <button id="set-hotspots" class="button">Thermikpunkte</button>
+        <small class="hint">
+          Sky holt dafür am Boden Punkte von thermal.kk7.ch für die Umgebung und die angesehene Karte.
+        </small>
+      </div>
+      <div class="setting">
+        <label for="set-hotspot-reserve">Reserve am Thermikpunkt</label>
+        <select id="set-hotspot-reserve">
+          <option value="100">100 m</option><option value="150">150 m</option>
+          <option value="200">200 m</option><option value="300">300 m</option>
+        </select>
+      </div>
+      <div id="hotspot-info" class="hint"></div>
       <div id="assistant-message"></div>
       <div class="row" style="margin-top: 14px">
         <button id="reset-assistant" class="button">Standardwerte</button>

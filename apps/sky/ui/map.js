@@ -23,6 +23,11 @@ const FlightMap = (() => {
   const THERMAL_SOURCE = "thermals";
   // The thermals of the current flight (points with the mean climb), not the kk7 tiles.
   const FLIGHT_THERMALS = "flight-thermals";
+  // The thermal points of kk7 (one source): small markers, and a ring around the point the
+  // assist row shows.
+  const HOTSPOTS = "kk7-hotspots";
+  const HOTSPOT_RING = HOTSPOTS + "-chosen";
+  const KK7_ATTRIBUTION = "Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)";
   // How far inside the map edge a landing point must lie to count as visible, in px.
   const EDGE_INSET = 20;
 
@@ -67,6 +72,7 @@ const FlightMap = (() => {
       saved: "#1a4fd6",
       alarm: "#d7191c",
       near: "#f28e1c",
+      ring: "#000",
     },
     dark: {
       airspace: AIRSPACE_COLORS_DARK,
@@ -77,6 +83,7 @@ const FlightMap = (() => {
       saved: "#6f9bff",
       alarm: "#ff6b6b",
       near: "#ffb04d",
+      ring: "#fff",
     },
   };
   // The layers of the relief, as in `RELIEF_LAYERS` of core-maps.
@@ -129,6 +136,9 @@ const FlightMap = (() => {
   const thermalTiles = { loaded: 0, failed: 0 };
   let landing = null; // { latitudeDeg, longitudeDeg, distanceM } or null
   let thermalPoints = []; // [{ latitudeDeg, longitudeDeg, meanClimbMps, ageS }] of this flight
+  let hotspots = []; // kk7 points with a marker: [{ latitudeDeg, longitudeDeg, probability }]
+  let chosenHotspot = null; // the point of the assist row: { latitudeDeg, longitudeDeg } or null
+  let onMoveEnd = () => {};
   let formatDistance = (metres) => Math.round(metres) + " m";
 
   /** Map symbols by name, drawn on a canvas; `null` for unknown names. */
@@ -258,6 +268,8 @@ const FlightMap = (() => {
     addAirspaceLayers();
     // Under labels and airspaces, so it needs the airspace layers to exist already.
     addThermalLayer();
+    // The kk7 points lie above airspaces and thermal tiles, under the thermals of the flight.
+    addHotspotLayers();
     // The thermals of the flight lie under the track and the landing cross.
     addFlightThermalLayers();
     addTrackLayers();
@@ -280,13 +292,13 @@ const FlightMap = (() => {
       tiles: [thermalUrl],
       tileSize: 256,
       maxzoom: 10,
-      attribution: "Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)",
+      attribution: KK7_ATTRIBUTION,
     });
     // Below the first label (symbol layer) of the style or the first layer of the app
     // itself (airspaces, track, landing), whichever comes first. Then labels, airspaces,
     // track and landing cross stay readable, also in a style without symbol layers.
     const ownIds = [SAVED_SOURCE, TRACK_SOURCE].flatMap((source) => [source + "-casing", source + "-line"]);
-    ownIds.push(LANDING_SOURCE, FLIGHT_THERMALS, FLIGHT_THERMALS + "-label");
+    ownIds.push(LANDING_SOURCE, FLIGHT_THERMALS, FLIGHT_THERMALS + "-label", HOTSPOTS, HOTSPOT_RING);
     const isOwn = (id) => id.startsWith("airspace-") || ownIds.includes(id);
     const first = map.getStyle().layers.find((layer) => layer.type === "symbol" || isOwn(layer.id));
     const beforeId = first ? first.id : undefined;
@@ -380,6 +392,66 @@ const FlightMap = (() => {
         "text-opacity": ["get", "opacity"],
       },
     });
+  }
+
+  function hotspotData() {
+    const point = (p, properties) => ({
+      type: "Feature",
+      properties,
+      geometry: { type: "Point", coordinates: [p.longitudeDeg, p.latitudeDeg] },
+    });
+    const features = hotspots.map((p) =>
+      point(p, { chosen: false, opacity: SkyLogic.hotspotOpacity(p.probability) }));
+    if (chosenHotspot) features.push(point(chosenHotspot, { chosen: true, opacity: 1 }));
+    return { type: "FeatureCollection", features };
+  }
+
+  /**
+   * Hides a layer without anything to draw: a hidden layer does not count its source as
+   * used, so the kk7 attribution stands exactly while points are to be seen.
+   */
+  function showHotspotLayers() {
+    if (!map) return;
+    const visible = (layer, shown) => {
+      if (map.getLayer(layer)) map.setLayoutProperty(layer, "visibility", shown ? "visible" : "none");
+    };
+    visible(HOTSPOTS, hotspots.length > 0);
+    visible(HOTSPOT_RING, chosenHotspot !== null);
+  }
+
+  function addHotspotLayers() {
+    if (map.getSource(HOTSPOTS)) return;
+    map.addSource(HOTSPOTS, { type: "geojson", data: hotspotData(), attribution: KK7_ATTRIBUTION });
+    // Small and white with a dark edge: clearly not a thermal of the flight (black, larger,
+    // with a number). Stronger points are more opaque.
+    map.addLayer({
+      id: HOTSPOTS,
+      type: "circle",
+      source: HOTSPOTS,
+      filter: ["!=", ["get", "chosen"], true],
+      paint: {
+        "circle-radius": 4,
+        "circle-color": "#fff",
+        "circle-stroke-color": "#1a1a1a",
+        "circle-stroke-width": 1.5,
+        "circle-opacity": ["get", "opacity"],
+        "circle-stroke-opacity": ["get", "opacity"],
+      },
+    });
+    // The point of the assist row: a ring, in the colour that reads on the map below.
+    map.addLayer({
+      id: HOTSPOT_RING,
+      type: "circle",
+      source: HOTSPOTS,
+      filter: ["==", ["get", "chosen"], true],
+      paint: {
+        "circle-radius": 9,
+        "circle-color": "rgba(0, 0, 0, 0)",
+        "circle-stroke-color": colors().ring,
+        "circle-stroke-width": 2.5,
+      },
+    });
+    showHotspotLayers();
   }
 
   function addLandingLayer() {
@@ -479,6 +551,7 @@ const FlightMap = (() => {
     paint(SAVED_SOURCE + "-line", "line-color", colors().saved);
     paint(TRACK_SOURCE + "-casing", "line-color", colors().casing);
     paint(TRACK_SOURCE + "-line", "line-color", colors().track);
+    paint(HOTSPOT_RING, "circle-stroke-color", colors().ring);
     if (usingFallback) paint("background", "background-color", colors().fallback);
   }
 
@@ -659,6 +732,8 @@ const FlightMap = (() => {
     // Moving the map by hand stops following; the "Folgen" button turns it back on.
     map.on("dragstart", () => setFollow(false));
     map.on("move", updateLandingHint);
+    // The page asks for the kk7 points of the view once the map stands still.
+    map.on("moveend", () => onMoveEnd());
     // A tap (not a drag) asks for the airspaces at that place.
     map.on("click", (event) => onTap(event.lngLat.lat, event.lngLat.lng));
     map.on("data", (event) => {
@@ -696,6 +771,7 @@ const FlightMap = (() => {
       onFollowChange = options.onFollowChange;
       onMessage = options.onMessage;
       onTap = options.onTap ?? (() => {});
+      onMoveEnd = options.onMoveEnd ?? (() => {});
       formatDistance = options.formatDistance ?? formatDistance;
     },
 
@@ -854,6 +930,49 @@ const FlightMap = (() => {
     },
 
     thermalPointCount: () => thermalPoints.length,
+
+    /**
+     * The kk7 points with a marker ([{ latitudeDeg, longitudeDeg, probability }], empty
+     * while the "Thermik" button is off) and the point of the assist row
+     * ({ latitudeDeg, longitudeDeg } or null), which gets a ring in any case. Called with
+     * every status: the map is only touched when something changed.
+     */
+    setHotspots(points, chosen) {
+      const nextPoints = points ?? [];
+      const nextChosen = chosen && Number.isFinite(chosen.latitudeDeg) && Number.isFinite(chosen.longitudeDeg)
+        ? { latitudeDeg: chosen.latitudeDeg, longitudeDeg: chosen.longitudeDeg }
+        : null;
+      const sameChosen = (chosenHotspot === null && nextChosen === null) || (chosenHotspot && nextChosen &&
+        chosenHotspot.latitudeDeg === nextChosen.latitudeDeg &&
+        chosenHotspot.longitudeDeg === nextChosen.longitudeDeg);
+      const samePoints = nextPoints === hotspots || (nextPoints.length === 0 && hotspots.length === 0);
+      if (samePoints && sameChosen) return;
+      hotspots = nextPoints;
+      chosenHotspot = nextChosen;
+      const source = map && map.getSource(HOTSPOTS);
+      if (source) source.setData(hotspotData());
+      showHotspotLayers();
+    },
+
+    /** How many kk7 markers the map has; for the smoke test. */
+    hotspotCount: () => hotspots.length,
+
+    /** Whether the ring of the point in the assist row is on the map; for the smoke test. */
+    hotspotChosenShown: () => Boolean(chosenHotspot && map && map.getLayer(HOTSPOT_RING) &&
+      map.getLayoutProperty(HOTSPOT_RING, "visibility") !== "none"),
+
+    /** The visible part of the map for hotspots_in_view, or null before the map exists. */
+    view() {
+      if (!map) return null;
+      const bounds = map.getBounds();
+      return {
+        south: bounds.getSouth(),
+        west: bounds.getWest(),
+        north: bounds.getNorth(),
+        east: bounds.getEast(),
+        zoom: map.getZoom(),
+      };
+    },
 
     /** Shows the thermal layer for this tile URL template; null removes layer and source. */
     setThermal(url) {

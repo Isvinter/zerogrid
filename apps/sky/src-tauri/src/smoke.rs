@@ -87,16 +87,20 @@ pub fn maybe_run(app: &AppHandle) {
         // "Start" and further attempts do nothing.
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(1500));
+            // `smokeTest`: the page collects what only the self-test reports (app.js).
             let _ = window.eval(
-                "{ const b = document.getElementById('toggle'); \
+                "{ window.smokeTest = true; const b = document.getElementById('toggle'); \
                  if (b && b.textContent === 'Start') b.click(); }",
             );
         }
+        switch_hotspots_on(&window);
+        watch_assist_taps(&window);
         std::thread::sleep(run_time() / 2);
         check_instruments(&window);
         check_banner_with_circle(&window);
         // Visit the map so that errors in creating it are caught as well.
         let _ = window.eval("document.querySelector('[data-page=map]').click()");
+        show_hotspots_on_map(&window);
         std::thread::sleep(run_time() / 2);
         // The flight list, then the first flight on the map.
         let _ = window.eval("document.querySelector('[data-page=flights]').click()");
@@ -147,6 +151,7 @@ pub fn maybe_run(app: &AppHandle) {
         if std::env::var_os(DARK_ENV_VAR).is_some() {
             check_look(&window);
         }
+        check_hotspots(&window);
         check_thermal(&window);
         if std::env::var_os("VARIO_SMOKE_OPENAIP").is_some() {
             update_from_openaip(&window);
@@ -368,6 +373,254 @@ fn check_look(window: &tauri::WebviewWindow) {
     eprintln!("smoke test: the look report did not arrive");
 }
 
+/// Switches "Thermikpunkte" on (they are off by default) with its button under
+/// "Einstellungen → Thermikassistent", early enough for the request on the ground before
+/// the simulated takeoff, and goes back to the instruments.
+fn switch_hotspots_on(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let _ = window.eval(
+        r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const press = (selector) => document.querySelector(selector).click();
+          const invoke = window.__TAURI__.core.invoke;
+          press("[data-page=settings]");
+          await wait(300);
+          press("#settings-assistant");
+          await wait(200);
+          const before = (await invoke("get_settings")).hotspotsEnabled;
+          if (!before) press("#set-hotspots");
+          await wait(500);
+          const after = (await invoke("get_settings")).hotspotsEnabled;
+          const shown = $("set-hotspots").textContent;
+          press("#sub-assistant .zg-back");
+          await wait(100);
+          press("[data-page=instruments]");
+          invoke("smoke_note", { text: "hotspots switched on: " + before + " -> " + after + " (" + shown + ")" +
+            " at page " + Math.round(performance.now() / 1000) + " s" });
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "switching the thermal points on failed: " + error }));"##,
+    );
+    wait_for_note(Duration::from_secs(10), "switching the thermal points on");
+}
+
+/// Waits in the page, for the whole flight, until the assist row can show all three of
+/// its lines at once: the way back to the thermal, the next thermal point and the landing
+/// point (only after the first thermal, in the glide after it). Then it opens the
+/// instruments (if another page is open), taps the middle of the row with real pointer
+/// events until the row is back at the line it started with, notes in `hotspotSeen.clicks`
+/// the lines it saw and whether „⇄“ was visible. Right after that, while the row still has
+/// the line „Thermik“ and the map its markers and ring, it switches „Thermikpunkte“ off and
+/// on again (`smokeHotspotsOff`, noted in `hotspotSeen.off`), and goes back to the page it
+/// found. Reported by `check_hotspots`; it cannot note anything itself, as a note may
+/// arrive while another step waits for its own.
+///
+/// Also defines `window.smokeHotspotsOff`, which `check_hotspots` uses at the end of a run
+/// in which the watcher never got that far.
+fn watch_assist_taps(window: &tauri::WebviewWindow) {
+    let _ = window.eval(
+        r##"(() => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          // The same event sequence as the map tap, at the middle of the element.
+          const tap = async (element) => {
+            const box = element.getBoundingClientRect();
+            const at = { bubbles: true, button: 0, clientX: box.left + box.width / 2,
+                         clientY: box.top + box.height / 2 };
+            const target = document.elementFromPoint(at.clientX, at.clientY);
+            if (!target || !element.contains(target)) return false;
+            target.dispatchEvent(new PointerEvent("pointerdown", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mousedown", at));
+            await wait(80);
+            target.dispatchEvent(new PointerEvent("pointerup", { ...at, pointerType: "mouse", isPrimary: true }));
+            target.dispatchEvent(new MouseEvent("mouseup", at));
+            target.dispatchEvent(new MouseEvent("click", at));
+            return true;
+          };
+          // „Thermikpunkte“ off with its button: what was there before, what is left 2 s
+          // later, the requests 3 s after that; then on again and back to the page found.
+          window.smokeHotspotsOff = async (when) => {
+            const press = (selector) => document.querySelector(selector).click();
+            const invoke = window.__TAURI__.core.invoke;
+            const requests = async () => (await invoke("smoke_thermal_counts")).hotspotRequests;
+            const nextShown = () => SkyLogic.assistKinds(assistState()).includes("next") ||
+              $("assist").dataset.kind === "next" || (lastThermal?.next ?? null) !== null;
+            const page = activePage;
+            const off = { when, markersBefore: FlightMap.hotspotCount(),
+              ringBefore: FlightMap.hotspotChosenShown(), nextBefore: nextShown(),
+              requestsBefore: await requests() };
+            press("[data-page=settings]");
+            await wait(300);
+            press("#settings-assistant");
+            await wait(200);
+            press("#set-hotspots");
+            await wait(2000);
+            off.settingOff = (await invoke("get_settings")).hotspotsEnabled;
+            off.markersOff = FlightMap.hotspotCount();
+            off.ringOff = FlightMap.hotspotChosenShown();
+            off.nextOff = nextShown();
+            off.requestsOff = await requests();
+            await wait(3000);
+            off.requestsLater = await requests();
+            press("#set-hotspots");
+            await wait(500);
+            off.onAgain = (await invoke("get_settings")).hotspotsEnabled;
+            press("#sub-assistant .zg-back");
+            await wait(100);
+            document.querySelector(`[data-page=${page}]`).click();
+            await wait(300);
+            off.atS = Math.round(performance.now() / 1000);
+            return off;
+          };
+          let busy = false;
+          const timer = setInterval(async () => {
+            if (busy || hotspotSeen.clicks) return;
+            const kinds = SkyLogic.assistKinds(assistState());
+            if (!["back", "next", "landing"].every((kind) => kinds.includes(kind))) return;
+            busy = true;
+            try {
+              const page = activePage;
+              if (page !== "instruments") {
+                document.querySelector("[data-page=instruments]").click();
+                await wait(300);
+              }
+              const row = $("assist");
+              const start = row.dataset.kind;
+              const cycleVisible = !$("assist-cycle").hidden && $("assist-cycle").offsetParent !== null;
+              const seen = [start];
+              let tapped = true;
+              // One tap per line at most, plus one: then it must be back at the start.
+              for (let i = 0; i <= kinds.length && tapped; i++) {
+                tapped = await tap(row);
+                await wait(150);
+                seen.push(row.dataset.kind);
+                if (row.dataset.kind === start) break;
+              }
+              hotspotSeen.clicks = { kinds, seen, cycleVisible, tapped,
+                atS: Math.round(performance.now() / 1000) };
+              clearInterval(timer);
+              // Now the line „Thermik“, the markers and the ring are there to be cleared.
+              hotspotSeen.off = await window.smokeHotspotsOff("in the glide");
+              if (page !== "instruments") document.querySelector(`[data-page=${page}]`).click();
+            } finally {
+              busy = false;
+            }
+          }, 250);
+        })();"##,
+    );
+}
+
+/// Turns the "Thermik" button of the map on, so that the map shows the thermal points
+/// during the flight (they show only with it). `check_hotspots` turns it off again before
+/// `check_thermal`, which wants to find it as the user left it.
+fn show_hotspots_on_map(window: &tauri::WebviewWindow) {
+    let _ = window.eval(
+        "setTimeout(() => { if (!$('thermal').classList.contains('on')) { \
+           $('thermal').click(); window.smokeThermalPressed = true; } }, 500)",
+    );
+}
+
+/// The thermal points at the end of the run, while the flight still goes on: the stock,
+/// the requests, what the flight showed (`hotspotSeen`, the taps of `watch_assist_taps`),
+/// the names of the test points the engine chose, and "Thermikpunkte" off and on again
+/// (done in the glide by `watch_assist_taps`, else here): the line „Thermik“, the markers
+/// and the ring go, no request follows. From [`HOTSPOTS_SHOWN_FROM_S`] all three must have
+/// been there before, or `off clears` says `nein`. Prints `hotspots: …`, `hotspots shown: …` and `hotspots shown before a thermal:
+/// …`, which `hotspots_missing` reads, and turns the map's "Thermik" button off again if
+/// `show_hotspots_on_map` turned it on.
+fn check_hotspots(window: &tauri::WebviewWindow) {
+    NOTED.store(false, Ordering::Relaxed);
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const invoke = window.__TAURI__.core.invoke;
+          const yes = (flag) => (flag ? "ja" : "nein");
+          try {
+            const stock = (await invoke("hotspots_info")).points;
+            // Switched off in the glide by the tap watcher, else now.
+            const off = hotspotSeen.off ?? await window.smokeHotspotsOff("at the end");
+            // From 300 s the line „Thermik“, the markers and the ring must have been there
+            // to be cleared; a shorter run only checks that nothing is left.
+            const present = off.markersBefore >= 1 && off.ringBefore && off.nextBefore;
+            const cleared = off.settingOff === false && off.markersOff === 0 && !off.ringOff &&
+              !off.nextOff && off.requestsLater === off.requestsOff && off.onAgain === true;
+            const clears = cleared && (present || RUN_S < SHOWN_FROM_S);
+            const names = async (points) => [...new Set(await invoke("smoke_hotspot_names",
+              { layer: hotspotSeen.layer, points }))].join(", ") || "none";
+            const shown = await names(hotspotSeen.chosen);
+            const shownBefore = await names(hotspotSeen.chosenBefore);
+            const clicks = hotspotSeen.clicks;
+            const picked = clicks !== null && clicks.seen.includes("next") && clicks.seen.includes("landing") &&
+              clicks.seen.length > 1 && clicks.seen[clicks.seen.length - 1] === clicks.seen[0];
+            const cycle = hotspotSeen.cycle || (clicks?.cycleVisible ?? false);
+            invoke("smoke_note", { text:
+              "hotspots: stock " + stock + " | requests " + (await invoke("smoke_thermal_counts")).hotspotRequests + " | next " + yes(hotspotSeen.next) +
+              " | cycle " + yes(cycle) + " | picked landing " + yes(picked) + " | map markers " + hotspotSeen.markers +
+              " | chosen ring " + yes(hotspotSeen.ring) + " | off clears " + yes(clears) +
+              "\nhotspots shown: " + shown +
+              "\nhotspots shown before a thermal: " + shownBefore +
+              "\nhotspots chosen points: " + JSON.stringify(hotspotSeen.chosen) + " before a thermal " +
+                JSON.stringify(hotspotSeen.chosenBefore) + " layer " + hotspotSeen.layer +
+              "\nhotspots taps: " + (clicks === null ? "(none: back, next point and landing point never at once)"
+                : clicks.seen.join(" -> ") + " | lines " + clicks.kinds.join(",") + " | ⇄ visible " +
+                  clicks.cycleVisible + " | tapped " + clicks.tapped + " | page at " + clicks.atS + " s") +
+              "\nhotspots off: " + off.when + " at page " + off.atS + " s | present before " +
+                (present ? "all" : "not all") + " | setting " + off.settingOff +
+                " | markers " + off.markersBefore + " -> " + off.markersOff +
+                " | ring " + off.ringBefore + " -> " + off.ringOff +
+                " | next " + yes(off.nextBefore) + " -> " + yes(off.nextOff) +
+                " | requests " + off.requestsBefore + " -> " + off.requestsOff + " -> " + off.requestsLater +
+                " (3 s later) | on again " + off.onAgain +
+              "\nscript errors: " + JSON.stringify(window.scriptErrors) });
+          } finally {
+            // Also after a failure: `check_thermal` must find the button as the user left it.
+            if (window.smokeThermalPressed && $("thermal").classList.contains("on")) $("thermal").click();
+            window.smokeThermalPressed = false;
+            await wait(300);
+          }
+        })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
+          { text: "hotspots check failed: " + error +
+                  "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##;
+    let _ = window.eval(
+        script
+            .replace("RUN_S", &run_time().as_secs().to_string())
+            .replace("SHOWN_FROM_S", &HOTSPOTS_SHOWN_FROM_S.to_string()),
+    );
+    wait_for_note(Duration::from_secs(30), "hotspots report");
+}
+
+/// The names of the test points (`SMOKE_POINTS`) at these places, as `[latitude,
+/// longitude]`, looked up in the stock of `layer` by their probability; "unknown" for a
+/// place that is not a stored point.
+#[tauri::command]
+pub fn smoke_hotspot_names(
+    app: AppHandle,
+    layer: Option<String>,
+    points: Vec<[f64; 2]>,
+) -> Vec<String> {
+    let stock = layer
+        .as_deref()
+        .and_then(crate::thermal_layer::LayerKey::parse)
+        .zip(app.state::<crate::hotspot_store::HotspotState>().get(&app))
+        .map(|(key, store)| store.points(key));
+    points
+        .iter()
+        .map(|&[latitude, longitude]| {
+            stock
+                .iter()
+                .flat_map(|points| points.iter())
+                .find(|point| {
+                    flight_core::geo::distance_m(
+                        latitude,
+                        longitude,
+                        point.latitude_deg,
+                        point.longitude_deg,
+                    ) < 1.0
+                })
+                .and_then(|point| crate::hotspot_store::smoke_point_name(point.probability))
+                .unwrap_or("unknown")
+                .to_owned()
+        })
+        .collect()
+}
+
 /// Presses the "Thermik" button on the map twice with real pointer events and prints
 /// what the map and the tile handler did, including whether tiles reached the map as
 /// images. Without `VARIO_SMOKE_KK7=1` nothing reaches kk7: the tiles are a built-in test
@@ -441,11 +694,14 @@ fn check_thermal(window: &tauri::WebviewWindow) {
     eprintln!("smoke test: the thermal report did not arrive");
 }
 
-/// How often the tile handler answered a thermal tile and how often it asked kk7.
+/// How often the tile handler answered a thermal tile and how often it asked kk7, and
+/// how many requests for thermal points the store sent (to its test fetcher).
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThermalCounts {
     requests: u64,
     fetches: u64,
+    hotspot_requests: u64,
 }
 
 /// Counters for the smoke test's thermal check.
@@ -455,6 +711,10 @@ pub fn smoke_thermal_counts(app: AppHandle) -> ThermalCounts {
     ThermalCounts {
         requests: cache.as_ref().map_or(0, |cache| cache.requests()),
         fetches: cache.as_ref().map_or(0, |cache| cache.fetches()),
+        hotspot_requests: app
+            .state::<crate::hotspot_store::HotspotState>()
+            .get(&app)
+            .map_or(0, |store| store.requests()),
     }
 }
 
@@ -482,6 +742,11 @@ pub fn smoke_note(text: String) {
         println!("{text}");
         if let Some(clear) = banner_clear(&text) {
             BANNER_CLEAR.store(clear, Ordering::Relaxed);
+        }
+        if text.lines().any(|line| line.starts_with("hotspots: "))
+            && let Ok(mut kept) = HOTSPOTS_NOTE.lock()
+        {
+            *kept = text.clone();
         }
     }
 }
@@ -829,6 +1094,10 @@ fn check_banner_with_circle(window: &tauri::WebviewWindow) {
     );
     wait_for_note(Duration::from_secs(10), "banner report");
 }
+
+/// The note of `check_hotspots` (with its lines `hotspots: …` and `hotspots shown: …`),
+/// kept by `smoke_note` for `hotspots_missing` at the end; empty while none came.
+static HOTSPOTS_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
 /// Set by `smoke_note` from the line `banner with circle: clear ja|nein`; the final
 /// report fails unless it said `ja`.
@@ -1716,6 +1985,16 @@ pub fn smoke_report(app: AppHandle, text: String) {
                 missing.join(", ")
             );
         }
+        let hotspots = HOTSPOTS_NOTE
+            .lock()
+            .map(|note| hotspots_missing(&note, run_time().as_secs()))
+            .unwrap_or_else(|_| vec!["the hotspots line".to_owned()]);
+        if !hotspots.is_empty() {
+            eprintln!(
+                "smoke test: the thermal points lacked: {}",
+                hotspots.join(", ")
+            );
+        }
         if !banner_clear {
             eprintln!(
                 "smoke test: the warning banner and the circle picture overlap (or were not checked)"
@@ -1723,7 +2002,7 @@ pub fn smoke_report(app: AppHandle, text: String) {
         }
         finish(
             &app,
-            if missing.is_empty() && banner_clear {
+            if missing.is_empty() && hotspots.is_empty() && banner_clear {
                 0
             } else {
                 1
@@ -1776,6 +2055,98 @@ fn thermal_missing(report: &str, run_s: u64) -> Vec<String> {
     missing
 }
 
+/// From this many seconds on, the thermal points must have been fetched on the ground
+/// (one to three requests, at least the three test points stored), switching them off
+/// must have cleared them, and the weak point and the one at the own thermal must never
+/// have been chosen.
+const HOTSPOTS_STOCKED_FROM_S: u64 = 150;
+/// From this many seconds on, after the first thermal (it ends at 250 s), a point must
+/// also have been shown in the assist row, with "⇄", a tap must have led on to the
+/// landing point and back, and the map must have shown the markers and the ring.
+const HOTSPOTS_SHOWN_FROM_S: u64 = 300;
+/// At least this many points in stock: the three test points (`SMOKE_POINTS`).
+const HOTSPOTS_MIN_STOCK: u32 = 3;
+/// Requests to the test fetcher: at least the one around the launch, and few, as one
+/// around the launch covers the whole flight.
+const HOTSPOTS_REQUESTS: std::ops::RangeInclusive<u32> = 1..=3;
+
+/// What the lines `hotspots: …`, `hotspots shown: …` and `hotspots shown before a
+/// thermal: …` of the self-test lack for a run of `run_s` seconds; empty if nothing is
+/// missing. The first reads `hotspots: stock 3 | requests 1 | next ja | … | off clears
+/// ja`, the other two name every test point the engine chose during the flight after and
+/// before the first noted thermal (`reachable`, …, or `none`).
+fn hotspots_missing(report: &str, run_s: u64) -> Vec<String> {
+    if run_s < HOTSPOTS_STOCKED_FROM_S {
+        return Vec::new();
+    }
+    let line = |prefix: &str| report.lines().find_map(|line| line.strip_prefix(prefix));
+    let Some(counts) = line("hotspots: ") else {
+        return vec!["the hotspots line".to_owned()];
+    };
+    // Each part is a name and a value after its last space, e.g. "map markers 3".
+    let value = |name: &str| {
+        counts
+            .split(" | ")
+            .filter_map(|part| part.rsplit_once(' '))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| value)
+    };
+    let number = |name: &str| value(name).and_then(|count| count.parse::<u32>().ok());
+    let mut missing = Vec::new();
+    if number("stock").is_none_or(|stock| stock < HOTSPOTS_MIN_STOCK) {
+        missing.push("stock".to_owned());
+    }
+    if !number("requests").is_some_and(|requests| HOTSPOTS_REQUESTS.contains(&requests)) {
+        missing.push("requests".to_owned());
+    }
+    let mut wanted = vec!["off clears"];
+    if run_s >= HOTSPOTS_SHOWN_FROM_S {
+        wanted.extend(["next", "cycle", "picked landing"]);
+    }
+    for name in wanted {
+        if value(name) != Some("ja") {
+            missing.push(name.to_owned());
+        }
+    }
+    if run_s >= HOTSPOTS_SHOWN_FROM_S {
+        if number("map markers").unwrap_or(0) < 1 {
+            missing.push("map markers".to_owned());
+        }
+        if value("chosen ring") != Some("ja") {
+            missing.push("chosen ring".to_owned());
+        }
+    }
+    // Once a thermal is noted, only the reachable point may be chosen. Before that the
+    // point at the first thermal is a fair choice (the glider has not circled there yet),
+    // but never the weak one, nor a place that is no test point.
+    let shown = [
+        (
+            "hotspots shown: ",
+            "the shown points",
+            "never shown",
+            &["reachable", "none"][..],
+        ),
+        (
+            "hotspots shown before a thermal: ",
+            "the points shown before a thermal",
+            "never shown before a thermal",
+            &["reachable", "own thermal", "none"][..],
+        ),
+    ];
+    for (prefix, absent, refused, allowed) in shown {
+        match line(prefix) {
+            None => missing.push(absent.to_owned()),
+            Some(names) => missing.extend(
+                names
+                    .split(", ")
+                    .filter(|name| !allowed.contains(name))
+                    .map(|name| format!("{refused}: {name}")),
+            ),
+        }
+    }
+    missing
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1804,6 +2175,73 @@ mod tests {
             ["shift", "tiles hidden", "hold", "tiles back", "map points"]
         );
         assert_eq!(thermal_missing("", 150), ["the thermal line"]);
+    }
+
+    const HOTSPOTS_ALL: &str = "hotspots switched on: false -> true\n\
+        hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing ja | \
+        map markers 3 | chosen ring ja | off clears ja\nhotspots shown: reachable\n\
+        hotspots shown before a thermal: own thermal\n";
+
+    #[test]
+    fn a_short_run_needs_no_thermal_points() {
+        assert!(hotspots_missing("no such line", 14).is_empty());
+        assert!(hotspots_missing("no such line", 149).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_saw_all_thermal_points_passes() {
+        assert!(hotspots_missing(HOTSPOTS_ALL, 150).is_empty());
+        assert!(hotspots_missing(HOTSPOTS_ALL, 300).is_empty());
+        assert!(hotspots_missing(HOTSPOTS_ALL, 450).is_empty());
+    }
+
+    #[test]
+    fn a_short_run_checks_only_the_stock_the_requests_and_switching_off() {
+        // At 150 s the glider still circles in the first thermal: no point can be shown.
+        let report = "hotspots: stock 3 | requests 1 | next nein | cycle nein | \
+                      picked landing nein | map markers 0 | chosen ring nein | off clears ja\n\
+                      hotspots shown: none\nhotspots shown before a thermal: none";
+        assert!(hotspots_missing(report, 150).is_empty());
+        assert_eq!(
+            hotspots_missing(report, 300),
+            [
+                "next",
+                "cycle",
+                "picked landing",
+                "map markers",
+                "chosen ring"
+            ]
+        );
+    }
+
+    #[test]
+    fn what_the_thermal_points_lacked_is_named() {
+        let report = "hotspots: stock 2 | requests 4 | next ja | cycle ja | picked landing ja | \
+                      map markers 3 | chosen ring ja | off clears nein\n\
+                      hotspots shown: reachable, weak, own thermal\n\
+                      hotspots shown before a thermal: reachable, own thermal, weak, unknown";
+        assert_eq!(
+            hotspots_missing(report, 150),
+            [
+                "stock",
+                "requests",
+                "off clears",
+                "never shown: weak",
+                "never shown: own thermal",
+                "never shown before a thermal: weak",
+                "never shown before a thermal: unknown"
+            ]
+        );
+        let none = HOTSPOTS_ALL.replace("requests 1", "requests 0");
+        assert_eq!(hotspots_missing(&none, 150), ["requests"]);
+        assert_eq!(hotspots_missing("", 150), ["the hotspots line"]);
+        let unshown = HOTSPOTS_ALL.replace("hotspots shown: reachable\n", "");
+        assert_eq!(hotspots_missing(&unshown, 150), ["the shown points"]);
+        let unshown = HOTSPOTS_ALL.replace("hotspots shown before a thermal: own thermal\n", "");
+        assert_eq!(
+            hotspots_missing(&unshown, 150),
+            ["the points shown before a thermal"]
+        );
     }
 
     #[test]
