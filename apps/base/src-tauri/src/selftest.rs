@@ -51,14 +51,14 @@ use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
 
 /// Set to the address of a ZeroGrid server with accounts and sync, with
 /// `OUTDOOR_SELFTEST_SYNC_CODE=<code>` an invitation for `alex`, to run the
-/// sync self-test on start, report and exit (see README).
+/// sync self-test on start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_SYNC_ENV: &str = "OUTDOOR_SELFTEST_SYNC";
 const SELFTEST_SYNC_CODE_ENV: &str = "OUTDOOR_SELFTEST_SYNC_CODE";
 /// `account` or `tours`: which part the picture of `OUTDOOR_SNAPSHOT` shows.
 const SELFTEST_SYNC_SHOT_ENV: &str = "OUTDOOR_SELFTEST_SYNC_SHOT";
 /// The fixtures of the repository this program was compiled in.
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
-/// The login of the account of the sync self-test, see README.
+/// The login of the account of the sync self-test, see docs/ENTWICKELN.md.
 const PEER_LOGIN: &str = "alex";
 
 /// Where the build script keeps its files, see `region-builder`.

@@ -23,9 +23,9 @@ use crate::account::{self, Accounts};
 use crate::error::{CommandError, CommandResult};
 use crate::publish::AppPublisher;
 
-/// Set to run the rendering benchmark on start and exit (see README).
+/// Set to run the rendering benchmark on start and exit (see docs/ENTWICKELN.md).
 const PROBE_ENV: &str = "OUTDOOR_FPS_PROBE";
-/// Set to a GPX file to run the UI self-test on start and exit (see README).
+/// Set to a GPX file to run the UI self-test on start and exit (see docs/ENTWICKELN.md).
 const SELFTEST_ENV: &str = "OUTDOOR_SELFTEST";
 /// Set to a PNG path to save a picture of the map after start and exit; with
 /// `OUTDOOR_SNAPSHOT_VIEW=<lon>,<lat>,<zoom>` the map shows that place first.
@@ -440,7 +440,7 @@ pub fn probe_enabled() -> bool {
     std::env::var_os(PROBE_ENV).is_some()
 }
 
-/// Set to run the self-test of the sections in the rail on start and exit (see README).
+/// Set to run the self-test of the sections in the rail on start and exit (see docs/ENTWICKELN.md).
 const SELFTEST_SHELL_ENV: &str = "OUTDOOR_SELFTEST_SHELL";
 
 #[tauri::command]
@@ -449,7 +449,7 @@ pub fn selftest_shell() -> bool {
 }
 
 /// Set to a tour package (ZIP from Trail) to import it twice through the
-/// "Touren" section on start, report and exit (see README).
+/// "Touren" section on start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_TOURS_ENV: &str = "OUTDOOR_SELFTEST_TOURS";
 
 #[tauri::command]
@@ -458,7 +458,7 @@ pub fn selftest_tours() -> Option<String> {
 }
 
 /// Set to the folder `fixtures/flights` to import its flights and go through
-/// the flight log in "Touren" on start, report and exit (see README).
+/// the flight log in "Touren" on start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_FLIGHTS_ENV: &str = "OUTDOOR_SELFTEST_FLIGHTS";
 
 #[tauri::command]
@@ -468,7 +468,7 @@ pub fn selftest_flights() -> Option<String> {
 
 /// Set to `<tour package>;<folder>` (`fixtures/tours/zugspitze-mini.zip` and
 /// `fixtures/flights`) to import them and go through "Statistik" on start,
-/// report and exit (see README).
+/// report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_STATS_ENV: &str = "OUTDOOR_SELFTEST_STATS";
 
 #[tauri::command]
@@ -477,7 +477,7 @@ pub fn selftest_stats() -> Option<String> {
 }
 
 /// Set to `1` to go through "Ausrüstung" on start (items, modules, deleting),
-/// report and exit (see README).
+/// report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_GEAR_ENV: &str = "OUTDOOR_SELFTEST_GEAR";
 
 #[tauri::command]
@@ -486,10 +486,10 @@ pub fn selftest_gear() -> bool {
 }
 
 /// Set to `1` to plan and save a route and go through its "Packliste" on
-/// start, report and exit (see README).
+/// start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_PACK_ENV: &str = "OUTDOOR_SELFTEST_PACK";
 /// Which state of the packing list the picture of `OUTDOOR_SNAPSHOT` shows:
-/// `fresh`, `modules`, `ticked`, `removed`, `add` or `list` (see README).
+/// `fresh`, `modules`, `ticked`, `removed`, `add` or `list` (see docs/ENTWICKELN.md).
 const SELFTEST_PACK_SHOT_ENV: &str = "OUTDOOR_SELFTEST_PACK_SHOT";
 
 /// What the packing list self-test needs to know.
@@ -528,7 +528,7 @@ pub fn selftest_flight_file(name: String, text: String) -> CommandResult<String>
 }
 
 /// Set to the folder `fixtures` to run the self-test of the flight map on start,
-/// report and exit (see README).
+/// report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_FLIGHTMAP_ENV: &str = "OUTDOOR_SELFTEST_FLIGHTMAP";
 
 #[tauri::command]
@@ -561,7 +561,7 @@ fn copy_mini_region(fixtures: &Path, data: &Path) -> Result<(), String> {
 
 /// Set to the address of a ZeroGrid server (with `OUTDOOR_SELFTEST_PUBLISH_KEY`
 /// its upload key) to publish a test region to it through the "Server" part
-/// of "Karten" on start, report and exit (see README).
+/// of "Karten" on start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_PUBLISH_ENV: &str = "OUTDOOR_SELFTEST_PUBLISH";
 const SELFTEST_PUBLISH_KEY_ENV: &str = "OUTDOOR_SELFTEST_PUBLISH_KEY";
 /// The fixtures of the repository this program was compiled in.
@@ -584,7 +584,7 @@ pub fn selftest_publish() -> Option<SelftestPublish> {
 /// Set to the address of a ZeroGrid server with accounts, with
 /// `OUTDOOR_SELFTEST_ACCOUNTS_CODES=<code>,<code>` invitations for `alex` and
 /// `kim`, to sign in, switch and lock through the page on start, report and
-/// exit (see README).
+/// exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_ACCOUNTS_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS";
 const SELFTEST_ACCOUNTS_CODES_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_CODES";
 /// `signin` or `account`: which page the picture of `OUTDOOR_SNAPSHOT` shows.
@@ -592,7 +592,7 @@ const SELFTEST_ACCOUNTS_SHOT_ENV: &str = "OUTDOOR_SELFTEST_ACCOUNTS_SHOT";
 
 /// Set to `1` to run the self-test of "Nachrichten" on start, report and exit:
 /// Base starts a test server of its own (the `zerogrid-server` built next to
-/// it) in the data folder on a free local port, see `selftest.rs` and README.
+/// it) in the data folder on a free local port, see `selftest.rs` and docs/ENTWICKELN.md.
 pub(crate) const SELFTEST_MESSAGES_ENV: &str = "OUTDOOR_SELFTEST_MESSAGES";
 
 /// What the accounts self-test types in and imports. Address and codes are
@@ -699,7 +699,7 @@ pub fn selftest_flightmap_prepare(fixtures: String) -> CommandResult<()> {
 }
 
 /// Set to `<zip>;<mode>` to type into a note of the tour package on start and
-/// close the window at once (see README).
+/// close the window at once (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_CLOSE_ENV: &str = "OUTDOOR_SELFTEST_CLOSE";
 
 #[tauri::command]
@@ -726,7 +726,7 @@ pub fn selftest_close_window(window: tauri::WebviewWindow, after_ms: Vec<u64>) {
     }
 }
 
-/// Set to a catalog location to run the region self-test on start and exit (see README).
+/// Set to a catalog location to run the region self-test on start and exit (see docs/ENTWICKELN.md).
 const SELFTEST_REGIONS_ENV: &str = "OUTDOOR_SELFTEST_REGIONS";
 
 #[tauri::command]
@@ -735,7 +735,7 @@ pub fn selftest_regions() -> Option<String> {
 }
 
 /// Set to `<lat>,<lon>;<lat>,<lon>[;…]` to plan a hike between these points
-/// through the user interface on start, report and exit (see README).
+/// through the user interface on start, report and exit (see docs/ENTWICKELN.md).
 const SELFTEST_ROUTE_ENV: &str = "OUTDOOR_SELFTEST_ROUTE";
 
 #[tauri::command]
@@ -744,7 +744,7 @@ pub fn selftest_route() -> Option<String> {
 }
 
 /// Set to `<text>;<lat>,<lon>` to go through search and "Route hierher" with
-/// real mouse events on start, report and exit (see README).
+/// real mouse events on start, report and exit (see docs/ENTWICKELN.md).
 const SELFTEST_SEARCH_ENV: &str = "OUTDOOR_SELFTEST_SEARCH";
 
 #[tauri::command]
@@ -758,7 +758,7 @@ pub fn selftest_speed() -> Option<f64> {
     std::env::var("OUTDOOR_SELFTEST_SPEED").ok()?.parse().ok()
 }
 
-/// Set to report how long the page took to start and exit (see README).
+/// Set to report how long the page took to start and exit (see docs/ENTWICKELN.md).
 #[tauri::command]
 pub fn startup_probe() -> bool {
     std::env::var_os("OUTDOOR_STARTUP_PROBE").is_some()

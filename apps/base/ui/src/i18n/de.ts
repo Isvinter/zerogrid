@@ -297,7 +297,7 @@ export const de = {
 
   "speech.program": "whisper-cli gefunden: {path}",
   "speech.missing": "whisper-cli nicht gefunden",
-  "speech.help": "whisper.cpp mit CUDA bauen und whisper-cli in den PATH legen,\nAnleitung im README",
+  "speech.help": "whisper.cpp mit CUDA bauen und whisper-cli in den PATH legen,\nAnleitung in docs/BASE.md",
   "speech.model": "Sprachmodell vorhanden ({size})",
   "speech.model_missing": "Sprachmodell fehlt",
   "speech.download": "Sprachmodell laden (1,6 GB)",

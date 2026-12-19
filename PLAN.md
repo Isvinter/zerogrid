@@ -827,7 +827,7 @@ Konsequenzen schon jetzt:
 > Rechner zu Hause (Debian 13, systemd) und ist von unterwegs über ein eigenes WireGuard
 > erreichbar: eine Adresse für zu Hause und unterwegs, nur der Server ist durch den Tunnel
 > erreichbar, DynDNS-Name, Firewall, tägliche Sicherung von `data`. Vorlagen in
-> `apps/server/deploy/`, Anleitung im README („Dauerbetrieb zu Hause mit VPN“), Entwurf
+> `apps/server/deploy/`, Anleitung in `docs/SERVER.md` („Dauerbetrieb zu Hause mit VPN“), Entwurf
 > `docs/superpowers/specs/2026-12-09-server-dauerbetrieb-vpn-design.md`, Ergebnis
 > `docs/superpowers/plans/2026-12-09-ergebnis-server-vpn.md`. Kein Code des Servers oder der
 > Apps hat sich geändert.

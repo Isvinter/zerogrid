@@ -239,7 +239,7 @@ cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TE
 cargo run --release -p core-share --bin share-serve -- --data /tmp/share --port 8765 --seed-region /tmp/kopie-der-region
 cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_SHARE=127.0.0.1:8765 target/debug/vario-app
 # Region vom ZeroGrid Server laden: Server mit Wegwerf-Ordnern auf 127.0.0.1:18770 starten
-# und eine Region veröffentlichen (README, Abschnitt „ZeroGrid Server“: per Base oder curl);
+# und eine Region veröffentlichen (`docs/SERVER.md`: per Base oder curl);
 # der Selbsttest trägt die Adresse über das Feld „ZeroGrid Server“ ein, drückt „Verbinden“,
 # lädt die erste angebotene Region und gibt danach `region list: …` (beide Kataloge,
 # `serverError`), die gezeigte Liste und `server message:` aus
@@ -258,7 +258,7 @@ cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TE
 cargo run --release -p core-share --bin share-serve -- --data "$(mktemp -d)" --port 18765 --pair
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_PAIR='<code>' target/debug/vario-app
 # Konto und Abgleich: Server mit Wegwerf-Ordnern (library und data in einem mktemp-Ordner,
-# freier Port, z. B. 18774; README, Abschnitt „Abgleich“), ein Nutzer, die Einladung vorher
+# freier Port, z. B. 18774; `docs/SERVER.md`, Abschnitt „Abgleich“), ein Nutzer, die Einladung vorher
 # einlösen (setzt das Passwort). Der Selbsttest stoppt den Flug, meldet sich unter „Konto“ an,
 # lädt die Seite bei offener Rückfrage neu (danach abgemeldet, kein Flug am Server: `after the
 # restart: …`), meldet sich wieder an (Rückfrage zu den Flügen: „Ja“), gibt Stand und Zeichen der Flüge aus, löscht den Flug über
