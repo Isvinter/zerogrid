@@ -848,3 +848,179 @@ Telefon seine GPS-Fixe liefert (ein auf die Messzeit zurückdatierter Fix trifft
 später gelesenen Steigwert, das wirkt gegen den Verzug), ob der Pfeil im echten Bart mit der
 Dämpfung des Piloten in die richtige Richtung zeigt, und ob 20 s Haltezeit und 5 min „Zurück
 zum Bart“ passen.
+
+## 13. Thermikpunkte von kk7 (`flight-core`, Modul `hotspots`; `vario-engine`; `apps/sky/src-tauri`, `hotspot_store`)
+
+Der Assistent zeigt in der Zeile „Thermik 1,8 km“ den nächsten Punkt von kk7, den der Schirm
+mit Reserve erreicht, und einen Ring um ihn auf der Karte. Die Punkte kommen von
+`thermal.kk7.ch` (siehe `docs/DATENQUELLEN.md`); jeder hat eine Wahrscheinlichkeit von 0 bis 1,
+dort Thermik anzutreffen, aber keine Höhe. Spezifikation:
+`docs/superpowers/specs/2026-12-18-thermikpunkte-design.md`. Gerechnet wird nur in der Luft,
+nur mit „Thermikassistent“ **und** „Thermikpunkte“ an (Vorgabe: Thermikpunkte aus), nur mit
+3D-Fix. Lieber kein Punkt als ein falscher: Fehlt Gelände, Höhe, 3D-Fix oder die Gleitrechnung,
+gibt es keinen Punkt.
+
+### Gleitzahl in eine Richtung (`ratio_towards`)
+
+Wie weit der Schirm je Meter Höhe kommt, hängt von der Richtung ab. Zwei Fälle, je nachdem, ob
+die Engine eine Windschätzung hat:
+
+- **Mit Wind** (`GlideModel::Wind`): Der Schirm fliegt `airspeed` durch die Luft und sinkt
+  `sink`; die Luft zieht mit dem Verzug `drift` (Ost, Nord). Für die Peilung zum Punkt wird der
+  Wind in Anteil **längs** (`along`, positiv = Rückenwind) und **quer** (`across`) zerlegt. Der
+  Querwind kostet einen Teil der Fluggeschwindigkeit (der Schirm krabbelt gegen ihn an):
+  `Geschwindigkeit über Grund = along + Wurzel(airspeed² − across²)`; ist `airspeed² < across²`
+  oder das Ergebnis ≤ 0, gibt es keine Gleitzahl (kein Fortkommen gegen den Wind). Die
+  Gleitzahl ist `Geschwindigkeit über Grund / sink`.
+- **Ohne Wind** (`GlideModel::Measured`): Nur die eben gemessene Gleitzahl der Kachel „GZ“
+  (Abschnitt 8) gilt, und nur nahe ihrem Kurs: Weicht die Peilung um mehr als **30°** ab
+  (`NO_WIND_CONE_DEG`, 30° selbst zählt noch), gibt es keine Gleitzahl. Die Messung gilt auf
+  dem Kurs, auf dem sie gemacht wurde, und sagt nichts über den Rückenwind oder Gegenwind in
+  einer anderen Richtung. Ohne gemessene Gleitzahl und ohne Wind gibt es kein Modell, also
+  keinen Punkt.
+- **Kappe: höchstens 9** (`MAX_REACH_RATIO`). Eine bessere Gleitzahl ist ein Messfehler oder
+  ein Rückenwind, auf den man sich nicht verlassen kann; der Schulschirm kommt auf etwa 8.
+- Nicht endliche Werte, `sink ≤ 0` oder `airspeed ≤ 0` ergeben keine Gleitzahl.
+
+### Ankunftshöhe und Gleitbahn (`arrival_height_m`)
+
+- Die Gleitbahn ist eine gerade Linie vom Standort zum Punkt, mit der Gleitzahl der Peilung.
+  Alle **50 m** (`PATH_STEP_M`, wie die Landeplatzsuche) wird das Gelände gelesen; die Bahn
+  darf an keinem dieser Schritte weniger als **50 m** über dem Gelände liegen
+  (`PATH_CLEARANCE_M`: Sicherheitsabstand gegen Fehler im Geländemodell). Der Startpunkt
+  zählt mit, der Punkt selbst nicht: Dort zählt nur die Reserve.
+- Fehlt das Gelände an irgendeinem Schritt, gibt es keine Ankunftshöhe.
+- **Ankunftshöhe** = Höhe (GPS) − Strecke / Gleitzahl − Gelände am Punkt. Ein Punkt gilt als
+  erreichbar, wenn sie mindestens der **Reserve** entspricht (Einstellung 100/150/200/300 m,
+  Vorgabe **150 m**). Die Reserve ist Höhe über dem Gelände am Punkt: Dort will man den Bart
+  noch finden und zentrieren können.
+- Das Gelände kommt aus den installierten Regionen (`dem.pmtiles`). Ohne Region gibt es kein
+  Gelände und damit keine Thermikpunkte.
+
+### Welche Punkte infrage kommen (`HotspotChooser::choose`)
+
+Ein Punkt ist **Kandidat**, wenn alle Bedingungen gelten:
+
+| Bedingung | Wert | Begründung |
+|---|---|---|
+| Wahrscheinlichkeit | ab **0,15** (`MIN_PROBABILITY`) | Schwächere Punkte sind keinen Umweg wert; die stärksten Punkte bei Interlaken lagen am 18.12.2026 bei 0,28 bis 0,37. |
+| Entfernung | **300 m bis 15 km** (`MIN_DISTANCE_M`, `MAX_DISTANCE_M`) | Näher ist man schon dort; weiter liegt jenseits jeder Gleitstrecke, die etwas bedeutet, und die Reichweite wäre geraten. |
+| nicht abgehakt | siehe unten | |
+| nicht herausgefallen | siehe unten | |
+| kein eigener Bart nahe | nicht näher als **500 m** an einem Bart dieses Flugs (`OWN_THERMAL_RADIUS_M`) | Es ist dasselbe Steigen; „Zurück zum Bart“ führt schon hin. Der Ort ist der des Kreises zur Zeit des Kreises, er zieht nicht mit dem Wind weiter. |
+
+Dann wird nach Entfernung sortiert; der **nächste erreichbare** Kandidat gewinnt. Die
+teure Geländeprüfung läuft nur, bis ein Punkt erreichbar ist.
+
+### Ruhe: Wechsel und Herausfallen
+
+- **Wechsel:** Ein anderer Punkt ersetzt den gezeigten erst, wenn er höchstens **80 %** von
+  dessen Entfernung hat (`SWITCH_CLOSER_FACTOR`, also mindestens 20 % näher) **und** der
+  letzte Wechsel mindestens **10 s** her ist (`SWITCH_MIN_S`). So wechseln zwei fast gleich
+  weite Punkte nicht hin und her. Ist nichts gezeigt, gilt der nächste sofort.
+- **Herausfallen:** Wird der gezeigte Punkt unerreichbar (Reserve nicht mehr erreicht), ist er
+  sofort weg und bleibt **30 s** draußen (`DROPPED_OUT_S`), damit er an der Grenze der Reserve
+  nicht aufblitzt und verschwindet.
+- **Lücken:** Scheitert eine Wahl ganz (kein Windmodell, kein Fix), bleibt der gezeigte Punkt
+  bis zu **30 s** gemerkt (`SHOWN_KEPT_S`) und wird bei der nächsten Wahl gegen alle Bedingungen
+  neu geprüft; erst danach beginnt die Wahl von vorn und ein Wechsel unterliegt keiner Ruhe-Regel.
+  Gezeigt wird in einer Lücke trotzdem nichts.
+
+### Abhaken (`tick_off`)
+
+Ein Punkt ist **abgehakt**, also kein Kandidat, für **10 min** (`TICKED_OFF_S`, 600 s), wenn
+
+- der Schirm **näher als 300 m** an ihm vorbeigeflogen ist (`PASSED_RADIUS_M`), oder
+- der Pilot **näher als 300 m** an ihm gekreist hat (`CIRCLED_RADIUS_M`), auch in schwachem
+  Steigen: Dann wurde er probiert.
+
+Beide Werte sind absichtlich gleich `MIN_DISTANCE_M`: Ein Punkt, der durch Näherkommen als
+Kandidat wegfällt, ist im selben Augenblick abgehakt und kann nicht als nächster Punkt
+zurückkehren, wenn er hinter dem Schirm liegt, oder um diese Entfernung flackern. Das Kreisen
+merkt die Engine bei jedem Fix, auch ohne Wahl (Auftrag `Circling`); Kreisorte näher als 50 m
+beieinander werden bis zur nächsten Wahl zu einem zusammengefasst (`CIRCLING_MERGE_M`).
+
+### Der Layer wird festgehalten (`update_hotspots`)
+
+Der Layer (Jahres- und Tageszeit, Abschnitt 10) gilt für den ganzen Flug. Beim ersten Fix in
+der Luft nimmt die Engine aus der Liste der Layer (gewählter, dann Ersatz-Layer) den ersten,
+der einen Punkt höchstens 15 km vom Startplatz hat (`LAYER_RADIUS_M`), und bleibt dabei; Karte
+und Zeile zeigen so dieselben Punkte (`status.thermal.hotspotLayer`). Ist „Thermikpunkte“ erst
+später im Flug eingeschaltet worden, geschieht das dann, immer um den Startplatz. Gibt es
+keinen Layer mit Punkten, gibt es im Flug keine Thermikpunkte. Alle Bärte des Flugs werden dem
+Wähler dabei nachgereicht, auch wenn die Punkte vorher aus waren.
+
+### Wann die Gleitleistung gemerkt wird (`remember_performance`)
+
+Mit einer Windschätzung und einer gezeigten Gleitzahl berechnet die Engine, wie schnell der
+Schirm **durch die Luft** fliegt (Geschwindigkeit über Grund längs des Gleitkurses minus Wind)
+und wie schnell er sinkt. Gemerkt wird das nur, wenn
+
+- das Sinken mindestens **0,5 m/s** beträgt (`MIN_PERFORMANCE_SINK_MPS`; weniger ist ein Gleiten
+  in steigender Luft und verspräche viel zu viel Reichweite) und
+- die Fluggeschwindigkeit zwischen **5 und 20 m/s** liegt (`PERFORMANCE_AIRSPEED_MPS`, 18 bis
+  72 km/h: vom Minimalsinken bis zum vollen Beschleuniger; außerhalb stimmt die Windschätzung
+  nicht).
+
+Die gemerkte Leistung gilt **30 min** (`PERFORMANCE_VALID_S`; dann können sich Luft und
+Beschleuniger geändert haben). Ohne gemerkte Leistung rechnet der **Schulschirm**: **10 m/s**
+(36 km/h) durch die Luft bei **1,2 m/s** Sinken (`DEFAULT_AIRSPEED_MPS`, `DEFAULT_SINK_MPS`),
+also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ oben.
+
+### Takt, Zeitpunkt, Anzeige
+
+- Die Wahl läuft höchstens alle **0,9 s** (`HOTSPOT_INTERVAL_S`; „höchstens einmal je Sekunde“,
+  knapp darunter, damit ein GPS mit 1 Hz und etwas Zittern nicht jeden zweiten Fix verliert) auf
+  einem eigenen Thread (`hotspot_worker`), nicht auf dem der Engine: Das Gelände entlang jeder
+  Gleitbahn zu prüfen ist teuer.
+- Gezeigt wird ein Punkt nur mit frischem 3D-Fix (nicht älter als 3 s), nicht beim Kreisen und
+  nur in der Luft; sonst wirft die Engine die Antwort des Threads weg und vergisst den
+  Punkt, damit er nicht ungeprüft wiederkehrt, wenn das Zeigen wieder erlaubt ist. Während des Kreisens und bei 2D-Fix läuft die Wahl nur
+  „leer“ mit: Sie hakt ab und zählt die Lücke (30 s, siehe oben), prüft aber kein Gelände.
+- Die Entfernung in der Zeile ist die vom letzten Fix, nicht die zur Zeit der Wahl.
+- **Reihenfolge der Zeile:** Berechtigung, Unterbrechung, Hinweis, Zentrierhilfe, dann **Bart,
+  Thermik, Landepunkt**. Ein Tipp auf die Zeile wechselt reihum zwischen den vorhandenen dreien
+  („⇄“). Die Wahl gilt, bis ein **neuer Bart** erkannt wird (an der Zahl und den Steigwerten
+  der gemerkten Bärte erkannt, nicht an ihrem Ort, der mit dem Wind wandert); dann fällt sie
+  heraus. Die Zeile bleibt 56 px hoch.
+- **Karte:** Mit „Thermik“ an zeigt die Karte kleine weiße Punkte mit dunklem Rand (bis zu 300,
+  die stärksten des Ausschnitts), ihre Deckkraft steigt linear von 0,45 bei Wahrscheinlichkeit
+  0,15 auf 1 ab 0,4. Der Punkt der Zeile hat immer einen Ring, auch ohne den Knopf. Die
+  Namensnennung „Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)“ steht, solange Punkte oder Ring
+  zu sehen sind. Folgt die Karte dem Flug, bewegt sie sich ständig; die Seite wartet dann
+  nicht auf Ruhe, sondern liest die Punkte des Ausschnitts spätestens alle **2 s** aus dem
+  Bestand. Ins Netz geht im Flug nichts, weil die Sperre „am Boden“ jede Anfrage verhindert.
+
+### Bestand und Anfragen (`hotspot_store`)
+
+- Anfragen gibt es nur mit „Thermikpunkte“ an, **am Boden** (Phase „bereit“ oder „gelandet“
+  **und** seit **10 s** langsamer als **2 m/s**) und mit Netz; nie im Flug. Die Seite ruft
+  `hotspots_tick` sofort auf, wenn der Status zum ersten Mal „Stillstand am Boden“ meldet,
+  danach alle **10 s**, und einmal, wenn „Thermikpunkte“ im Stillstand eingeschaltet wird.
+- Zwei Auslöser: (1) **am Standort** ein Rechteck von **± 30 km** (`AROUND_HALF_SIDE_M`) mit
+  `limit=250`, also die 250 stärksten Punkte der Umgebung; (2) **angesehene Karte**: ein
+  Ausschnitt ab Zoom **9** (`MIN_VIEW_ZOOM`), nur mit dem Knopf „Thermik“ an.
+- **Frisch** heißt jünger als **30 Tage** (`FRESH_FOR_S`). Eine Anfrage am Standort ist nur
+  nötig, wenn kein frisches Rechteck um einen Standort höchstens **10 km**
+  (`REFETCH_DISTANCE_M`) vom jetzigen entfernt liegt. Ein Kartenausschnitt gilt nur dann als
+  gedeckt, wenn er ganz in **einem** frischen Rechteck liegt, nicht erst in zweien zusammen
+  (dann wird einmal mehr geholt, und das neue Rechteck deckt ihn ab).
+- Höchstens eine Anfrage zugleich und eine alle **2 s**. Pausen nach Fehlern: **30 s** ohne
+  Netz, **10 min** bei HTTP-Fehler oder unlesbarer Antwort; sie zählen ab Ankunft der Antwort.
+  Eine Antwort ohne Punkte zählt als geholt. Keine Anfrage näher als 1° am Pol (Breite
+  über 89°) und keine über den 180°-Meridian.
+- Alte Rechtecke werden beim Speichern aufgeräumt, ihre **Punkte bleiben**; gleiche Punkte aus
+  mehreren Rechtecken zählen einmal und behalten die neuere Wahrscheinlichkeit. Der Bestand
+  liegt in `thermals/hotspots` im Datenordner, wird nie von selbst gelöscht und mit
+  „Thermik-Speicher leeren“ gelöscht.
+
+### Nur im Simulator geprüft
+
+Alles oben ist mit Unit-Tests (falsches `Fetch`, erfundenes Gelände) und im Desktop-Selbsttest
+mit drei Testpunkten und erfundenem Gelände geprüft (`apps/sky/CLAUDE.md`). Nie gesehen wurden:
+Marker und Ring im echten Kartenstil mit Schrift, die Namensnennung von kk7, wenn nur der Ring
+zu sehen ist, die Zeit einer Wahl auf dem iPhone mit vollem Bestand (träge Seite, warmes
+Telefon), das Verhalten mit und ohne installierte Region, und alle Werte im echten Flug:
+Reserve 150 m, Abhaken bei 300 m, Reichweite 15 km, Wahrscheinlichkeit 0,15, die Wechselregel
+20 % / 10 s, und ob der Pfeil zu einem Punkt brauchbar ist. Festlegungen ohne Vorbild liegen bei
+Claude und sind in der Spezifikation genannt.

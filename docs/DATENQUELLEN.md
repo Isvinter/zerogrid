@@ -73,6 +73,35 @@ User-Agent nennt die App, höchstens 10 Anfragen je Sekunde. Base lädt nichts v
 verteilt nichts davon. Wird Sky je verkauft oder mit Werbung angeboten, braucht es eine
 eigene Vereinbarung mit kk7.
 
+### Thermikpunkte (nur ZeroGrid Sky)
+
+| Inhalt | Quelle | Lizenz | Nennung | Verwendung |
+|---|---|---|---|---|
+| Thermikpunkte (Ort und Wahrscheinlichkeit, 0 bis 1, dort Thermik anzutreffen; GeoJSON, ohne Höhe) | kk7 Thermal Maps, `thermal.kk7.ch/api/hotspots/geojson/…` (M. von Känel), aus denselben Streckenflügen wie die Kacheln | CC BY-NC-SA 4.0 (nicht-kommerziell, wie die Thermikkarte) | „Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)“, in der Karte, solange Punkte oder der Ring des gewählten Punkts zu sehen sind, und in den Einstellungen | Anzeige und Rechnung auf dem Gerät (nächster erreichbarer Punkt, Ring auf der Karte), keine Weitergabe; Base lädt und verteilt nichts davon |
+
+Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src/hotspot_store.rs`):
+
+- **Wann:** nur mit „Thermikpunkte“ an (Vorgabe: aus), nur am Boden (Phase „bereit“ oder
+  „gelandet“ und seit 10 s langsamer als 2 m/s), nie im Flug und nie im Selbsttest oder in
+  Tests (dort ein falscher Abruf; echt nur mit `VARIO_SMOKE_KK7=1`, das in diesem Vorhaben
+  niemand ausführt). Höchstens eine Anfrage alle 2 s, nie zwei zugleich; Pause 30 s ohne Netz
+  und 10 min nach einem HTTP-Fehler oder einer unlesbaren Antwort.
+- **Wie viele:** (1) eine Anfrage am Standort: ein Rechteck von 30 km in jede Richtung um den
+  Standort mit `limit=250`, erneut erst bei einem Bestand über 30 Tage, anderem Layer oder
+  einem Standort mehr als 10 km vom Mittelpunkt des letzten Rechtecks entfernt; (2) eine
+  Anfrage für den angesehenen Kartenausschnitt, nur ab Zoom 9, nur mit dem Knopf „Thermik“ an
+  und nur, wenn er nicht ganz in einem frischen gespeicherten Rechteck liegt. Zwischenspeichern
+  auf dem Gerät: Bestand je Layer, Lebensdauer 30 Tage, ein alter Bestand wird bis zu einem
+  neuen weiter benutzt.
+- **Kein `src`:** Die Schnittstelle der Punkte lehnt `?src=` mit 400 ab; die App nennt sich nur
+  im User-Agent (`ZeroGrid/<Version> (Sky)`, wie bei den Kacheln).
+- **Auslegung dieses Projekts:** Die Regeln von kk7 nennen nur Kacheln für den angesehenen
+  Ausschnitt. Die **eine** Anfrage am Standort (30 km um den Startplatz) werten wir als Nutzung
+  für den eigenen Flug und nicht als Vorabladen ganzer Regionen; kk7 hat dem nicht ausdrücklich
+  zugestimmt. Sollte kk7 widersprechen, **entfällt diese Anfrage am Standort**; die Anfrage für
+  den angesehenen Ausschnitt bleibt, und im Flug gäbe es nur Punkte, die der Nutzer zuvor am
+  Boden auf der Karte angesehen hat.
+
 ## Software
 
 | Komponente | Zweck | Lizenz |

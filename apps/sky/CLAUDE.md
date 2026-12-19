@@ -50,6 +50,7 @@ Phasen strikt nacheinander, nach jeder Phase auf Freigabe warten.
 | – | UI-Runde, Meilenstein 2 (Sky): Instrumente mit fester Assistenzzeile (`#assist`: fehlende Berechtigung, unterbrochene Aufzeichnung, Landepunkt) und Kacheln im neuen Aussehen; Einstellungen als Übersicht mit neun Unterseiten und „Standardwerte“ je Unterseite; Flüge, Regionen und Luftraumdateien als Zeilen, die beim Antippen aufklappen (`.zg-list-row`); Statuszeile auf „Flüge“; Standortpunkt mit Kegel für den Kurs; Reiterleiste und Überlagerungen der Karte im neuen Aussehen. Rechenbares in `ui/logic.js` mit Tests (`node --test`). Plan: `docs/superpowers/plans/2026-12-07-ui-runde-meilenstein-2-sky.md` | gebaut, mit `node --test`, Unit-Tests und dem Desktop-Selbsttest auf Linux geprüft (ohne alles, dunkel, mit `VARIO_SMOKE_PAIR`, `VARIO_SMOKE_ACCOUNT`, `VARIO_SMOKE_SERVER` mit Region); das Aussehen nur als Bild aus Chromium mit Platzhalterdaten angesehen, nicht in WebKit; der Landepunkt in der Assistenzzeile nur mit gesetztem Wert (ohne Region gibt es keinen); iOS-Build und alles am iPhone noch nicht geprüft, nicht im Flug. Übergabe: `docs/superpowers/plans/2026-12-07-uebergabe-ui-sky-mac.md` |
 | – | Statistik der Flüge (Statistik, Meilenstein 3): Knopf „Statistik“ auf „Flüge“ öffnet eine Unterseite mit Kacheln, Aktivität (Flugzeit oder Zahl der Flüge), Rekorden und Meilensteinen; gerechnet in `src-tauri/src/stats.rs` aus den IGC-Dateien des Geräts mit `core-stats`, Zeiträume und Texte in `ui/logic.js`. Spec: `docs/superpowers/specs/2026-12-10-statistik-design.md`, Plan: `docs/superpowers/plans/2026-12-10-statistik-meilenstein-3-sky.md` | gebaut, mit Unit-Tests (`cargo test -p vario-app`, `node --test`) und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft, das Aussehen nur als Bild, teils aus Chromium mit Platzhalterdaten; späte Antwort, Fehler und leerer Zustand im Selbsttest über eine Prüfstelle erzwungen; am 11.12.2026 auf macOS (Unit-Tests, Selbsttest mit 30 s und 450 s, iOS-Build) und auf dem iPhone geprüft: 10 von 13 Prüfungen bestanden, am Code nichts geändert; offen: ein laufender Flug mit erkanntem Start zählt mit (am Boden nicht prüfbar), die Statistik nach einem Abgleich, der einen Flug bringt oder löscht, und der leere Zustand am Gerät (nur im Selbsttest); nicht im echten Flug geprüft. Ergebnis: `docs/superpowers/plans/2026-12-10-ergebnis-statistik-sky-mac.md` |
 | – | Thermikassistent: Kreisbild des letzten Kreises statt der Kacheln Tempo, Kurs und Gleitzahl (Punkte nach Steigen, Pfeil zum Steig-Schwerpunkt, Flugrichtung oben), Assistenzzeile „Verlagern“ / „Zentriert · Ø +1,4“ / „Bart +1,8 · 240 m“, Bärte des Flugs als Punkte auf der Karte, Unterseite „Thermikassistent“ (Ein/Aus, „Kreisansicht bleibt“ 10/20/30/60 s, „Zurück zum Bart“ Aus/2/5/10 min). Rechnung in `flight-core` (`thermal`, `thermal_memory`), Verzug aus der Dämpfung in `vario-engine`; der erste Bart des Desktop-Flugs ist ein Steigfeld (`sensor-sim`, `Thermal`). Spec: `docs/superpowers/specs/2026-12-18-thermikassistent-design.md`, Plan: `docs/superpowers/plans/2026-12-18-thermikassistent.md` | gebaut, mit Unit-Tests gegen synthetische Flüge mit Bart, `node --test` und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft (150 s, 300 s, dunkel, 450 s: Bild, Verlagern, versteckte Kacheln, Haltezeit, „Zurück zum Bart“, Kartenpunkt; nach der Schlussprüfung auch die zurückgekehrten Kacheln und Luftraumwarnung über dem Kreisbild); nach der Schlussprüfung: vorläufiges Wiedereindrehen in der Haltezeit (S-Kurven halten das Bild nicht mehr), eigene Drift ohne Windschätzung, kein Pfeil bei GPS-Ausfall oder 2D-Fix (`docs/ALGORITHMEN.md`, Abschnitt 12); das Aussehen nur als Bild aus Chromium und im Selbsttest; iOS-Build, WebKit am iPhone, Karte mit Glyphen und alles im echten Flug noch nicht geprüft (Verzug von Barometer und GPS am Gerät unbekannt). Übergabe: `docs/superpowers/plans/2026-12-18-uebergabe-thermikassistent-mac.md` |
+| – | Thermikpunkte von kk7 (Schritt 2 des Thermikassistenten): Punkte mit Wahrscheinlichkeit von `thermal.kk7.ch`, am Boden geholt und auf dem Gerät gespeichert (Einstellung „Thermikpunkte“, Vorgabe aus, Reserve 100/150/200/300 m, Vorgabe 150 m); in der Zeile „Thermik 1,8 km“ der nächste Punkt, den der Schirm mit Reserve erreicht (Gleitzahl je Richtung, Gleitbahn mindestens 50 m über Gelände), Ring um ihn auf der Karte, kleine Marker mit dem Knopf „Thermik“, Namensnennung von kk7. Rechnung in `flight-core` (`hotspots`), Wahl auf eigenem Thread in `vario-engine` (`hotspot_worker`), Bestand und Anfragen in `src-tauri/src/hotspot_store.rs`. Spec: `docs/superpowers/specs/2026-12-18-thermikpunkte-design.md`, Plan: `docs/superpowers/plans/2026-12-18-thermikpunkte.md`, Rechenweg: `docs/ALGORITHMEN.md`, Abschnitt 13, Quelle und Regeln: `docs/DATENQUELLEN.md` | gebaut, mit Unit-Tests (falsches `Fetch`, erfundenes Gelände), `node --test` und dem Desktop-Selbsttest nur auf Linux (WebKitGTK) geprüft, mit drei Testpunkten, ohne Netz und mit erfundenem Gelände (150 s, 300 s, dunkel, 450 s); **nie eine echte Anfrage an kk7**, die ersten gehen erst auf dem iPhone des Nutzers; Marker und Ring im echten Kartenstil, die Namensnennung, die Zeit einer Wahl auf dem iPhone und alles im echten Flug nicht geprüft. Übergabe: `docs/superpowers/plans/2026-12-18-uebergabe-thermikpunkte-mac.md` |
 
 Den Status hier nach jeder Freigabe aktualisieren.
 
@@ -193,6 +194,36 @@ VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
 # `assist thermal as expected: ja`) und schaltet ihn unter „Thermikassistent“ aus und wieder
 # ein (`assistant: …`). Ausschalten vergisst die Bärte: `assist:` im Schlussbericht zeigt
 # danach keinen Bart mehr, `thermal:` behält, was vorher zu sehen war.
+# Thermikpunkte: Der Selbsttest schaltet „Thermikpunkte“ unter „Thermikassistent“ über den
+# echten Knopf ein und holt die Punkte von einem falschen Abruf (`SmokeHotspots`, drei
+# Testpunkte um die Mitte des angefragten Rechtecks, nie das Netz; nur mit `VARIO_SMOKE_KK7=1`
+# ginge er wirklich zu kk7, das niemand tut). Er hat dafür ein erfundenes Gelände
+# (`sim::SmokeGround`, nur mit `VARIO_SMOKE_TEST`, eine installierte Region gewinnt dort, wo sie
+# das Gelände kennt): Hang vom Startplatz (1470,9 m) mit 0,5 m je m bis zum flachen Tal
+# (719,6 m). Folgen: der Start wird nach der Höhe erkannt, es gibt einen Landepunkt, die
+# Landung wird nach 30 s erkannt. Die Zeile
+#   hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing ja | map markers 3 |
+#   chosen ring ja | off clears ja
+# heißt: `stock` Punkte im Bestand; `requests` Aufrufe des falschen Abrufs (1 bis 3 erlaubt);
+# `next` die Zeile zeigte „Thermik …“; `cycle` „⇄“ war zu sehen; `picked landing` die Tipps
+# auf die Zeile (echte Zeigerereignisse) führten bis zum Landepunkt und zurück; `map markers`
+# die meisten Marker auf einmal; `chosen ring` der Ring war zu sehen; `off clears` nach dem
+# Ausschalten von „Thermikpunkte“ sind Marker, Ring und die Zeile „Thermik“ weg und es kommt
+# keine Anfrage mehr (3 s lang beobachtet), danach wird wieder eingeschaltet. Dazu `hotspots
+# shown: …` und `hotspots shown before a thermal: …` (welche Testpunkte die Engine nach und
+# vor dem ersten Bart wählte: danach nur `reachable`; davor nie `weak` und nie ein fremder
+# Ort, `own thermal` ist vor dem ersten Bart eine gültige Wahl), `hotspots taps:` und
+# `hotspots off:` (Einzelheiten). Ab 150 s schlägt der Lauf fehl, wenn Bestand (mindestens 3),
+# Anfragen (1 bis 3) oder `off clears` fehlen; ab 300 s auch `next`, `cycle`, `picked
+# landing`, ein Marker oder der Ring. „Zeile Thermik weg“ nach dem Ausschalten wird nur im
+# 450-s-Lauf wirklich geprüft (`next ja -> nein`): Bei 300 s kreist der Schirm gerade schwach
+# (285 s bis 325 s), die Zeile „Thermik“ gibt es dann nicht, dort tragen die Marker
+# (`3 -> 0`) die Prüfung. Die drei Testpunkte (`SMOKE_POINTS` in `hotspot_store.rs`):
+# `reachable` (0,5), `weak` (0,10, unter 0,15) und `own thermal` (0,65, 425 m vom ersten
+# Bart, also dessen Steigen); jeder hat eine eigene Wahrscheinlichkeit, damit der Test am
+# Bestand erkennt, welcher gewählt wurde. Der Bestand liegt im Selbsttest in
+# `$TMPDIR/vario-smoke-hotspots` und wird zu Beginn geleert; mit Wegwerf-`HOME` bleiben auch die
+# Einstellungen des Rechners unberührt.
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=150 target/debug/vario-app
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=300 target/debug/vario-app
 # Region per WLAN laden: Freigabe von ZeroGrid Base nachstellen (share-serve;
@@ -270,7 +301,12 @@ nur beim Verwenden“; solange gekreist wird der Thermikassistent („Verlagern�
 zur Flugrichtung durch die Luft, keine Meterzahl; „Zentriert · Ø +1,4“; oder leer); nach dem
 Kreisen „Zurück zum Bart“ („Bart +1,8 · 240 m“, Pfeil relativ zum Kurs, ab 50 m, bis die
 eingestellte Zeit um ist); sonst Richtung (Pfeil relativ zum Kurs) und Entfernung zum
-Landepunkt, sonst nichts. Der Pfeil ist ein gezeichneter Pfeil mit Schaft (`#assist-arrow`, ein
+nächsten Thermikpunkt („Thermik 1,8 km“, nur mit „Thermikpunkte“ an und einem erreichbaren
+Punkt) und zum Landepunkt, sonst nichts. **Reihenfolge der Zeile:** Berechtigung,
+Unterbrechung, Hinweis, Zentrierhilfe, dann Bart, Thermik, Landepunkt (`ASSIST_ORDER` in
+`logic.js`; die erste vorhandene zeigt die Zeile). Gibt es mehr als eine der drei, steht „⇄“
+in der Zeile, und ein Tipp wechselt reihum (`#assist-cycle`); die Wahl gilt, bis ein neuer
+Bart erkannt wird oder ihre Zeile fehlt. Der Landepunkt bleibt so immer einen Tipp entfernt. Der Pfeil ist ein gezeichneter Pfeil mit Schaft (`#assist-arrow`, ein
 `<span>` mit Inline-SVG), weil das alte ▲ schräg gedreht wie eine andere Richtung aussah. Beim
 Kreisen und in der Haltezeit danach („Kreisansicht bleibt“; was ein Wiedereindrehen in der
 Haltezeit, S-Kurven und ein GPS-Ausfall damit machen: `docs/ALGORITHMEN.md`, Abschnitt 12)
@@ -290,6 +326,27 @@ Ein Fehler darin kann keine Warnung verhindern. Die ausführlichen Kästen `#per
 `#interrupted` stehen nur noch bei gestopptem Vario unter den Kacheln. „Instrumente“ und die Karte
 behalten Skys kontraststarke Farben (`--ink` auf `--paper`, 7:1); „Flüge“, „Einstellungen“, die
 Reiter und „Start“ nehmen die gemeinsamen Werte (`--zg-*`).
+Thermikpunkte (Aufbau; die Rechenregeln stehen in `docs/ALGORITHMEN.md`, Abschnitt 13):
+`crates/flight-core/src/hotspots.rs` rechnet rein (Gleitzahl je Richtung, Ankunftshöhe, die
+Wahl des Punkts mit Abhaken und Ruhe-Regeln, `HotspotChooser`). `vario-engine` hat in
+`processor.rs` die Aufträge (`HotspotJob`: Reset, Punkte, eigener Bart, Kreisen, Wahl) und
+`hotspot_worker.rs`: einen eigenen Thread `vario-hotspots`, der die Aufträge der Reihe nach
+ausführt und höchstens alle 0,9 s wählt (die Geländeprüfung ist teuer). `src-tauri/src/
+hotspot_store.rs` ist der Bestand auf dem Gerät (`thermals/hotspots/<layer>.json` im
+Datenordner) und der **einzige Weg zu kk7** (`HotspotStore::request`: Sperre, Bedarf, Takt,
+erst dann `Fetch::get`). Befehle an die Seite: `hotspots_tick(latitude, longitude)` (am Boden,
+reicht die Layer an die Engine und holt am Standort), `hotspots_in_view(…)` (Punkte des
+Kartenausschnitts, höchstens 300, und holt den Ausschnitt ab Zoom 9, nur mit „Thermik“ an) und
+`hotspots_info` (Zahl der Punkte, Zeit des letzten Abrufs für die Zeile unter der Einstellung);
+nur im Selbsttest `smoke_hotspot_names`. Ereignis `hotspots-changed` (ohne Inhalt) kommt nach
+jedem Abruf mit neuen Punkten und nach „Thermik-Speicher leeren“; die Seite liest dann neu.
+Die Seite ruft `hotspots_tick` sofort auf, wenn der Status zum ersten Mal `groundStill` meldet,
+danach alle 10 s und einmal beim Einschalten im Stillstand (`SkyLogic.hotspotTickStep`).
+`status.thermal` trägt `next` (Punkt mit Entfernung) und `hotspotLayer`; die Karte zeigt Marker
+(`FlightMap.setHotspots`, Deckkraft nach `SkyLogic.hotspotOpacity`) und den Ring. Die Seite
+„Thermikassistent“ der Einstellungen hat den Knopf „Thermikpunkte“, die Reserve und darunter die
+Zeile „412 Punkte · Umgebung zuletzt heute 9:40“ (`SkyLogic.hotspotInfoText`).
+
 Die Statistik der Flüge (Knopf „Statistik“ neben der Überschrift von „Flüge“, Unterseite
 `#flights-stats`, „‹ Flüge“ führt zurück; `showFlightStats`, `loadStats`) gilt für das Gerät: alle
 lesbaren IGC-Dateien im Flugordner, gleich von welchem Konto, nur Aufzeichnungen mit erkanntem Start;
