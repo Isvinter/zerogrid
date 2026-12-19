@@ -471,8 +471,8 @@ test("the stock line of the thermal points", () => {
   const now = new Date(2026, 11, 18, 14, 5);
   const at = (date) => Math.round(date.getTime() / 1000);
   assert.equal(L.hotspotInfoText({ points: 0, positionFetchedUnixS: null }, now),
-    "Noch keine Punkte. Braucht Netz am Boden.");
-  assert.equal(L.hotspotInfoText(null, now), "Noch keine Punkte. Braucht Netz am Boden.");
+    "Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.");
+  assert.equal(L.hotspotInfoText(null, now), "Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.");
   assert.equal(L.hotspotInfoText({ points: 412, positionFetchedUnixS: at(new Date(2026, 11, 18, 9, 40)) }, now),
     "412 Punkte · Umgebung zuletzt heute 9:40");
   assert.equal(L.hotspotInfoText({ points: 412, positionFetchedUnixS: at(new Date(2026, 11, 17, 18, 3)) }, now),

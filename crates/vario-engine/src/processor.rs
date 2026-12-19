@@ -74,9 +74,9 @@ const PERFORMANCE_AIRSPEED_MPS: std::ops::RangeInclusive<f64> = 5.0..=20.0;
 /// the choice it answers. The choosing thread answers about every second; a thread that
 /// died or hangs must not leave its last point standing while the glider flies on.
 const HOTSPOT_RESULT_MAX_AGE_S: f64 = 5.0;
-/// Below this speed over ground (m/s, about 7 km/h) the glider counts as standing still.
+/// From this speed over ground (m/s, about 7 km/h) a fix shows that Sky is moving.
 const GROUND_STILL_SPEED_MPS: f64 = 2.0;
-/// How long (s) it must stay that slow on the ground before it counts as standing still.
+/// How long (s) no fix may have shown that speed before Sky counts as standing still.
 const GROUND_STILL_S: f64 = 10.0;
 
 /// State of the flight recording.
@@ -344,7 +344,8 @@ pub struct Status {
     pub landing: Option<LandingInfo>,
     /// The thermal assistant; `None` while it is switched off or not in the air.
     pub thermal: Option<ThermalInfo>,
-    /// Phase ready or landed, and slower than 2 m/s over ground for the last 10 s.
+    /// Phase ready or landed, and no fix with 2 m/s or more over ground for the last 10 s
+    /// (also without any fix).
     pub ground_still: bool,
 }
 
@@ -676,10 +677,12 @@ pub struct Processor {
     hotspot_jobs: Vec<HotspotJob>,
     /// The point the choosing thread delivered last, if it may be shown.
     next_hotspot: Option<HotspotResult>,
-    /// Fix time since which the fixes have been slower than [`GROUND_STILL_SPEED_MPS`].
-    slow_since_s: Option<f64>,
-    /// Time of the last fix counted for `slow_since_s`.
-    still_fix_s: Option<f64>,
+    /// Time of the newest sample of any sensor: the clock of [`Self::ground_still`], which
+    /// keeps running in a house where hardly a fix arrives.
+    sensor_time_s: Option<f64>,
+    /// Since when nothing has shown that Sky is moving: the time of the first sample, or
+    /// of the last fix with at least [`GROUND_STILL_SPEED_MPS`].
+    still_since_s: Option<f64>,
 }
 
 impl Processor {
@@ -733,8 +736,8 @@ impl Processor {
             last_hotspot_query_s: None,
             hotspot_jobs: Vec::new(),
             next_hotspot: None,
-            slow_since_s: None,
-            still_fix_s: None,
+            sensor_time_s: None,
+            still_since_s: None,
         }
     }
 
@@ -991,6 +994,12 @@ impl Processor {
     }
 
     pub fn handle(&mut self, event: &SensorEvent) {
+        let time_s = event.time().as_secs();
+        // `is_none_or`: true without a value yet, else what the closure says.
+        if self.sensor_time_s.is_none_or(|newest_s| time_s > newest_s) {
+            self.sensor_time_s = Some(time_s);
+        }
+        self.still_since_s.get_or_insert(time_s);
         match event {
             SensorEvent::Accel(sample) => self.accel.record(sample.time),
             SensorEvent::Pressure(sample) => self.pressure.record(sample.time),
@@ -1355,21 +1364,16 @@ impl Processor {
         )
     }
 
-    /// Counts how long the fixes have been slow. A fix without a speed, or after a gap
-    /// longer than [`glide::MAX_GAP_S`], starts again.
+    /// Notes a fix that shows Sky moving. A fix without a speed shows nothing: in a house
+    /// the phone delivers few fixes and none with a speed, and that must not keep the
+    /// thermal points from being fetched.
     fn update_ground_still(&mut self, fix: &GpsFix, now_s: f64) {
-        let slow = fix
+        if fix
             .ground_speed_mps
-            .is_some_and(|speed| speed < GROUND_STILL_SPEED_MPS);
-        let continues = self
-            .still_fix_s
-            .is_some_and(|last_s| now_s >= last_s && now_s - last_s <= glide::MAX_GAP_S);
-        self.still_fix_s = Some(now_s);
-        self.slow_since_s = match (slow, self.slow_since_s) {
-            (false, _) => None,
-            (true, Some(since_s)) if continues => Some(since_s),
-            (true, _) => Some(now_s),
-        };
+            .is_some_and(|speed| speed >= GROUND_STILL_SPEED_MPS)
+        {
+            self.still_since_s = Some(now_s);
+        }
     }
 
     /// What the thermal assistant shows: nothing while switched off or not in the air.
@@ -1542,15 +1546,15 @@ impl Processor {
         }
     }
 
-    /// Phase ready or landed, and the fixes slower than [`GROUND_STILL_SPEED_MPS`] for
-    /// the last [`GROUND_STILL_S`]; never without a fresh fix.
+    /// Phase ready or landed, and no fix with [`GROUND_STILL_SPEED_MPS`] or more for the
+    /// last [`GROUND_STILL_S`] of sensor time (counted from the first sample on). Fixes are
+    /// not needed: a flight keeps its phase without them, so it stays shut out.
     fn ground_still(&self) -> bool {
-        let fix_fresh = self.fix_age_s.is_some_and(|age| age <= glide::MAX_GAP_S);
-        let slow_long_enough = match (self.slow_since_s, self.last_fix_time_s) {
+        let quiet_long_enough = match (self.still_since_s, self.sensor_time_s) {
             (Some(since_s), Some(now_s)) => now_s - since_s >= GROUND_STILL_S,
             _ => false,
         };
-        self.phase.phase() != Phase::Airborne && fix_fresh && slow_long_enough
+        self.phase.phase() != Phase::Airborne && quiet_long_enough
     }
 
     fn add_track_point(&mut self, fix: &GpsFix) {
@@ -3890,9 +3894,73 @@ mod tests {
         }
         assert_eq!(processor.flight_info().phase, FlightPhase::Landed);
         assert!(processor.status(0.0, true).ground_still);
-        // Without a fresh fix: not standing still as far as anyone knows.
+        // Losing the GPS on the ground changes nothing.
         processor.note_gps_age(Some(3.5));
-        assert!(!processor.status(0.0, true).ground_still);
+        assert!(processor.status(0.0, true).ground_still);
+    }
+
+    /// In a house: the pressure sensor runs, a fix comes once a minute and has no speed.
+    #[test]
+    fn ground_still_needs_no_fix_and_no_speed() {
+        let all = sim_events(simulate(
+            SyntheticFlight::builder()
+                .segment(Segment::on_ground(200.0, 0.0))
+                .build(),
+        ));
+        let mut processor = hotspot_processor(&hotspot_settings(), 0.0, Vec::new());
+        let mut fixes = 0;
+        for event in &all {
+            let t = event.time().as_secs();
+            match event {
+                SensorEvent::Gps(fix) if t < 100.0 => {
+                    // No fix at all in the first 100 s.
+                    let _ = fix;
+                    continue;
+                }
+                SensorEvent::Gps(fix) if (t as u64).is_multiple_of(60) => {
+                    fixes += 1;
+                    processor.handle(&SensorEvent::Gps(GpsFix {
+                        ground_speed_mps: None,
+                        course_deg: None,
+                        ..*fix
+                    }));
+                }
+                SensorEvent::Gps(_) => continue,
+                other => processor.handle(other),
+            }
+            let still = processor.status(0.0, true).ground_still;
+            assert_eq!(still, t >= 10.0, "{t} s");
+        }
+        assert!(fixes >= 1);
+    }
+
+    /// A flight that lost its GPS stays a flight: no request for thermal points.
+    #[test]
+    fn ground_still_stays_false_in_a_flight_without_fixes() {
+        let all = sim_events(simulate(
+            SyntheticFlight::builder()
+                .segment(Segment::on_ground(20.0, 0.0))
+                .segment(Segment::straight(120.0, -1.0))
+                .build(),
+        ));
+        let mut processor = hotspot_processor(&hotspot_settings(), 0.0, Vec::new());
+        processor.set_terrain(Arc::new(NoTerrain));
+        for event in &all {
+            let t = event.time().as_secs();
+            // From 60 s on the GPS is gone; the other sensors go on.
+            if t >= 60.0 && matches!(event, SensorEvent::Gps(_)) {
+                continue;
+            }
+            processor.handle(event);
+            if t >= 60.0 {
+                assert_eq!(
+                    processor.flight_info().phase,
+                    FlightPhase::Airborne,
+                    "{t} s"
+                );
+                assert!(!processor.status(0.0, true).ground_still, "{t} s");
+            }
+        }
     }
 
     #[test]

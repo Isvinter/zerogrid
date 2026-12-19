@@ -363,7 +363,11 @@ Abrufs), ohne auf die Seite zu warten; Übergeben ist nie eine Anfrage. Folgt di
 eigenen Standort, liest die Seite die Punkte des Ausschnitts spätestens alle 2 s, auch am
 Boden; das Raster von 0,05° sorgt dafür, dass das GPS-Zittern dabei keine Anfragen in Folge
 auslöst. Eine leere Antwort für die Umgebung sperrt dort 30 Tage lang eine neue Anfrage;
-„Thermik-Speicher leeren“ ist der Ausweg.
+„Thermik-Speicher leeren“ ist der Ausweg. Hat am Standort kein Layer der Liste einen Punkt im
+Umkreis von 15 km, holt `fetch_around` danach den ganzen Tag der Jahreszeit und dann das ganze
+Jahr (`wider_layers`, je Aufruf eine Anfrage). „Am Boden“ (`Status::ground_still`) heißt: nicht
+in der Luft und seit 10 s kein Fix mit 2 m/s oder mehr; Fixe braucht es nicht (im Haus gibt es
+kaum welche).
 `status.thermal` trägt `next` (Punkt mit Entfernung) und `hotspotLayer`; die Karte zeigt Marker
 (`FlightMap.setHotspots`, Deckkraft nach `SkyLogic.hotspotOpacity`) und den Ring. Die Seite
 „Thermikassistent“ der Einstellungen hat den Knopf „Thermikpunkte“, die Reserve und darunter die

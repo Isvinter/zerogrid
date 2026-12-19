@@ -87,11 +87,14 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
 - **Einstellungen → „Thermikassistent“:** Knopf „Thermikpunkte“ (Vorgabe **aus**), „Reserve am
   Thermikpunkt“ 100/150/200/300 m (Vorgabe 150 m) und darunter eine Zeile mit dem Bestand,
   z. B. „412 Punkte · Umgebung zuletzt heute 9:40“ oder „Noch keine Punkte. Braucht Netz am
-  Boden.“. „Standardwerte“ stellt auch diese beiden wieder her. Die Punkte gibt es nur bei
+  Boden, bei laufendem Vario.“. „Standardwerte“ stellt auch diese beiden wieder her. Die Punkte gibt es nur bei
   **eingeschaltetem Thermikassistenten**.
 - **Abruf am Boden:** Sky holt die Punkte nur, wenn „Thermikpunkte“ an ist, das Vario läuft
   („Start“ gedrückt, sonst hat Sky keinen Standort), Netz da ist und Sky **10 s lang ruhig
-  steht** (langsamer als 2 m/s, Phase „bereit“ oder „gelandet“). Nie im Flug. Ein Rechteck von
+  steht** (seit 10 s kein GPS-Fix mit 2 m/s oder mehr, Phase „bereit“ oder „gelandet“; GPS ist
+  dafür nicht nötig, es geht also auch im Haus). Nie im Flug. Bringt der Layer am Standort
+  keine Punkte im Umkreis von 15 km, folgen bis zu zwei Anfragen für weiter gefasste Layer
+  (ganzer Tag der Jahreszeit, dann ganzes Jahr). Ein Rechteck von
   30 km in jede Richtung, die 250 stärksten Punkte. Die Seite fragt Rust, sobald es einen
   GPS-Fix gibt, dann alle 10 s und einmal beim Einschalten; Rust fragt kk7 nur, wenn Sky ruhig
   am Boden steht. Die gespeicherten Punkte gehen dabei auch im Flug an die Rechnung (und
@@ -255,16 +258,38 @@ git push
 | Installation als Update | |
 | iPhone 1 bis 8 (unten, je Zeile) | |
 
+## Nachprüfung nach dem Gerätetest (19.12.2026)
+
+Der erste Gerätetest steht in `docs/superpowers/plans/2026-12-18-ergebnis-thermikpunkte-mac.md`.
+Danach wurden Fund 1 (kein Abruf im Haus) und Fund 3 (leere Antwort im Winter) behoben. Am Mac
+wie unter „Schritte am Mac“ neu bauen und installieren, dann am iPhone nur diese Punkte:
+
+A. **Abruf im Haus.** Vorher „Thermik-Speicher leeren“ (Einstellungen), damit der Bestand leer
+   ist. Im Haus mit WLAN: „Start“, Thermikassistent an, „Thermikpunkte“ an, Karte öffnen, Knopf
+   „Thermik“ an, auf Zoom 9 oder näher in ein Fluggebiet schieben (z. B. Brauneck) und 20 s
+   warten. Erwartet: Punkte erscheinen auf der Karte, auch wenn das iPhone noch keinen Standort
+   hat. Die Zeile in den Einstellungen zeigt danach eine Zahl („… Punkte“).
+B. **Abruf am Standort mit leerem Layer.** Draußen oder am Fenster, sobald Sky einen Standort
+   hat, etwa 40 s ruhig liegen lassen. Erwartet: Die Zeile zeigt „… Punkte · Umgebung zuletzt
+   heute …“. Bringt der Layer der Tageszeit am Wohnort nichts, kommen nach etwa 10 und 20 s die
+   weiter gefassten Layer nach; die Karte zeigt am Wohnort dann deren Punkte. Bleibt es bei
+   „Noch keine Punkte“, hat kk7 dort für keinen Layer Punkte im Umkreis von 30 km.
+C. **Nichts anderes hat sich geändert:** Aus und wieder an, „Thermik-Speicher leeren“ kurz
+   gegenprüfen.
+
+Fund 2 (falscher Start auf der Terrasse) ist auf diesem Branch **nicht** behoben; er kommt als
+eigener Branch danach. Meldet Sky „in der Luft“, gibt es weiter keinen Abruf.
+
 ## Prüfliste am iPhone
 
-Am Boden, in einem Raum mit WLAN oder Mobilfunk. Hier gehen die **ersten echten Anfragen an
+Am Boden, mit WLAN oder Mobilfunk (seit der Nachprüfung oben geht es auch im Haus). Hier gehen die **ersten echten Anfragen an
 kk7**. Bildschirmfotos ohne Wohnort und Namen (öffentliches Repository). Ergebnisse in die Datei
 oben.
 
 1. **Update über `main`: alles ist noch da.** Alle Werte der Einstellungen, Kopplung, Konto,
    Regionen, Lufträume, Flüge. „Thermikpunkte“ steht auf **aus**, die Reserve auf 150 m.
 2. **Einstellungen → „Thermikassistent“.** „Thermikpunkte“ und „Reserve am Thermikpunkt“ sind da,
-   die Zeile darunter sagt „Noch keine Punkte. Braucht Netz am Boden.“. Reserve ändern und die
+   die Zeile darunter sagt „Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.“. Reserve ändern und die
    App neu starten: Der Wert bleibt. „Standardwerte“ stellt aus und 150 m wieder her.
    Aussehen hell und dunkel.
 3. **Einschalten mit Netz am Boden.** „Start“ drücken (Standort erlauben, falls gefragt),

@@ -23,7 +23,7 @@ use tauri::{AppHandle, Manager};
 use vario_engine::{HotspotLayer, Status};
 
 use crate::thermal_cache::{Fetch, FetchError, UreqFetch};
-use crate::thermal_layer::{LayerKey, fallbacks};
+use crate::thermal_layer::{DayTime, LayerKey, Season, fallbacks};
 
 /// Half the side of the rectangle fetched around the position (m): 30 km in every
 /// direction, so the 250 strongest points of the whole flying area arrive in one request.
@@ -59,6 +59,9 @@ const SAME_POINT_DEG: f64 = 1e-7;
 /// No rectangle around a position closer to a pole than this (degrees latitude): there the
 /// east-west extent of ±30 km grows without bound (it divides by the cosine of the latitude).
 const MAX_AROUND_LATITUDE_DEG: f64 = 89.0;
+/// A stored point this close to the position (m) means the engine has something to choose
+/// from there: its own radius for the layer of a flight.
+const NEAR_M: f64 = flight_core::hotspots::MAX_DISTANCE_M;
 
 /// A rectangle in degrees. Does not handle sections across the 180° meridian.
 // `Serialize`/`Deserialize`: serde can turn it into JSON and back (for the stock file).
@@ -258,6 +261,12 @@ impl HotspotStore {
     }
 
     /// One request for ±30 km around the position, if allowed and needed.
+    ///
+    /// Asked for is the chosen layer. Once that is fetched and neither it nor one of its
+    /// fallbacks has a stored point within [`NEAR_M`] of the position (kk7 has few or no
+    /// points for a winter morning in flat country), the next call asks for the whole day
+    /// of the season instead, and the one after that for the whole year: at most two
+    /// more requests per place. The engine knows these layers as fallbacks already.
     pub fn fetch_around(
         &self,
         key: LayerKey,
@@ -286,7 +295,34 @@ impl HotspotStore {
                     })
                 })
         };
-        self.request(key, bounds, Some(center), gate, now, needed)
+        let outcome = self.request(key, bounds, Some(center), gate, now, needed);
+        if outcome != Outcome::NotNeeded || !usable {
+            return outcome;
+        }
+        let has_point_near = |key: LayerKey| {
+            self.points(key).iter().any(|point| {
+                geo::distance_m(
+                    latitude_deg,
+                    longitude_deg,
+                    point.latitude_deg,
+                    point.longitude_deg,
+                ) <= NEAR_M
+            })
+        };
+        if std::iter::once(key)
+            .chain(fallbacks(key))
+            .any(has_point_near)
+        {
+            return Outcome::NotNeeded;
+        }
+        for wider in wider_layers(key) {
+            let outcome = self.request(wider, bounds, Some(center), gate, now, needed);
+            // Fetched already (and empty near here, as checked above): the next wider one.
+            if outcome != Outcome::NotNeeded {
+                return outcome;
+            }
+        }
+        Outcome::NotNeeded
     }
 
     /// One request for the viewed section, if allowed and not covered by a fresh stored
@@ -340,6 +376,26 @@ impl HotspotStore {
             .take(limit)
             .copied()
             .collect()
+    }
+
+    /// What the map shows inside `bounds`: the points of the flight's layer if the flight
+    /// has one (`flight_layer`), else those of the chosen layer or, if it has none in the
+    /// view, of its first fallback that has some, as the engine would choose in a flight.
+    pub fn points_shown(
+        &self,
+        chosen: LayerKey,
+        flight_layer: Option<LayerKey>,
+        bounds: &Bounds,
+        limit: usize,
+    ) -> Vec<Hotspot> {
+        if let Some(key) = flight_layer {
+            return self.points_in(key, bounds, limit);
+        }
+        std::iter::once(chosen)
+            .chain(fallbacks(chosen))
+            .map(|key| self.points_in(key, bounds, limit))
+            .find(|points| !points.is_empty())
+            .unwrap_or_default()
     }
 
     /// Where the stock was fetched last: the position of the newest rectangle around a
@@ -831,6 +887,24 @@ fn bounds_of_url(url: &str) -> Option<Bounds> {
         }),
         _ => None,
     }
+}
+
+/// The layers asked for around a position when the chosen one has nothing near, in this
+/// order: the whole day of the season, then the whole year.
+pub fn wider_layers(key: LayerKey) -> Vec<LayerKey> {
+    let mut wider = vec![
+        LayerKey {
+            season: key.season,
+            day_time: DayTime::All,
+        },
+        LayerKey {
+            season: Season::All,
+            day_time: DayTime::All,
+        },
+    ];
+    wider.dedup();
+    wider.retain(|&layer| layer != key);
+    wider
 }
 
 /// The gate from the settings and the engine status (`None` while the vario is stopped:
@@ -1580,18 +1654,144 @@ mod tests {
             s.fetch_around(k, LAT, LON, OPEN, t0()),
             Outcome::Fetched { new_points: 0 }
         );
+        assert_eq!(s.info().position_fetched_unix_s, Some(1_800_000_000));
+        // The two wider layers follow, one per call; after that nothing more.
+        for seconds in [10, 20] {
+            assert_eq!(
+                s.fetch_around(k, LAT, LON, OPEN, after(seconds)),
+                Outcome::Fetched { new_points: 0 }
+            );
+        }
         assert_eq!(
-            s.fetch_around(k, LAT, LON, OPEN, after(10)),
+            s.fetch_around(k, LAT, LON, OPEN, after(30)),
             Outcome::NotNeeded
         );
-        assert_eq!(s.info().position_fetched_unix_s, Some(1_800_000_000));
         drop(s);
         let again = HotspotStore::new(dir, Box::new(fake.clone()));
         assert_eq!(
-            again.fetch_around(k, LAT, LON, OPEN, after(20)),
+            again.fetch_around(k, LAT, LON, OPEN, after(40)),
             Outcome::NotNeeded
         );
+        assert_eq!(fake.calls(), 3);
+    }
+
+    /// The layer keys of the requests so far, in order.
+    fn asked_layers(fake: &Fake) -> Vec<String> {
+        lock(&fake.urls)
+            .iter()
+            .map(|url| {
+                let rest = url.split("/geojson/").nth(1).unwrap();
+                rest.split('/').next().unwrap().to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_layer_is_followed_by_the_whole_day_then_the_whole_year() {
+        let (s, fake, _dir) = store("wider", Ok(answer(&[])));
+        let k = key("jan_04");
+        for seconds in [0, 10, 20, 30] {
+            s.fetch_around(k, LAT, LON, OPEN, after(seconds));
+        }
+        assert_eq!(asked_layers(&fake), ["jan_04", "jan_all", "all_all"]);
+        // Each for the same rectangle around the position.
+        let urls = lock(&fake.urls).clone();
+        assert_eq!(url_bounds(&urls[0]), url_bounds(&urls[1]));
+        assert_eq!(url_bounds(&urls[0]), url_bounds(&urls[2]));
+        // The gate and the pacing hold for them too.
+        let (s, fake, _dir) = store("widergate", Ok(answer(&[])));
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        let flying = Gate {
+            enabled: true,
+            ground_still: false,
+        };
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, flying, after(10)),
+            Outcome::NotAllowed
+        );
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(1)),
+            Outcome::Waiting
+        );
         assert_eq!(fake.calls(), 1);
+    }
+
+    #[test]
+    fn the_wider_layers_stop_at_the_first_with_a_point_near() {
+        let (s, fake, _dir) = store("widerstop", Ok(answer(&[])));
+        let k = key("jan_04");
+        s.fetch_around(k, LAT, LON, OPEN, t0());
+        fake.set_reply(Ok(three_points()));
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(10)),
+            Outcome::Fetched { new_points: 3 }
+        );
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(20)),
+            Outcome::NotNeeded
+        );
+        assert_eq!(asked_layers(&fake), ["jan_04", "jan_all"]);
+    }
+
+    #[test]
+    fn points_far_from_the_position_do_not_count_as_near() {
+        // 25 km north: inside the rectangle, but further than the engine looks (15 km).
+        let (far_lat, far_lon) = geo::offset_position(LAT, LON, 25_000.0, 0.0);
+        let (s, fake, _dir) = store("widerfar", Ok(answer(&[(far_lat, far_lon, 0.3)])));
+        let k = key("jan_04");
+        for seconds in [0, 10, 20, 30] {
+            s.fetch_around(k, LAT, LON, OPEN, after(seconds));
+        }
+        assert_eq!(asked_layers(&fake), ["jan_04", "jan_all", "all_all"]);
+    }
+
+    #[test]
+    fn another_time_of_day_with_points_near_needs_no_wider_layer() {
+        let (s, fake, _dir) = store("widersibling", Ok(three_points()));
+        // The morning brought points; midday is empty.
+        s.fetch_around(key("jan_04"), LAT, LON, OPEN, t0());
+        fake.set_reply(Ok(answer(&[])));
+        s.fetch_around(key("jan_07"), LAT, LON, OPEN, after(10));
+        assert_eq!(
+            s.fetch_around(key("jan_07"), LAT, LON, OPEN, after(20)),
+            Outcome::NotNeeded
+        );
+        assert_eq!(asked_layers(&fake), ["jan_04", "jan_07"]);
+    }
+
+    #[test]
+    fn the_map_shows_a_fallback_layer_where_the_chosen_one_is_empty() {
+        let (s, fake, _dir) = store("shown", Ok(answer(&[])));
+        let (chosen, wider) = (key("jan_04"), key("jan_all"));
+        let view = Bounds::around(LAT, LON, 20_000.0);
+        s.fetch_around(chosen, LAT, LON, OPEN, t0());
+        assert!(s.points_shown(chosen, None, &view, 300).is_empty());
+        fake.set_reply(Ok(three_points()));
+        s.fetch_around(chosen, LAT, LON, OPEN, after(10));
+        assert_eq!(s.points_shown(chosen, None, &view, 300).len(), 3);
+        // A flight shows its own layer and nothing else.
+        assert!(s.points_shown(chosen, Some(chosen), &view, 300).is_empty());
+        assert_eq!(s.points_shown(chosen, Some(wider), &view, 2).len(), 2);
+        // The chosen layer wins as soon as it has points in the view.
+        fake.set_reply(Ok(answer(&[(46.70, 7.90, 0.5)])));
+        s.fetch_around(key("jan_07"), LAT, LON, OPEN, after(20));
+        let shown = s.points_shown(key("jan_07"), None, &view, 300);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].probability, 0.5);
+    }
+
+    #[test]
+    fn the_wider_layers_never_repeat_the_chosen_one() {
+        let names = |text: &str| -> Vec<String> {
+            wider_layers(key(text))
+                .into_iter()
+                .map(LayerKey::as_string)
+                .collect()
+        };
+        assert_eq!(names("jan_04"), ["jan_all", "all_all"]);
+        assert_eq!(names("jan_all"), ["all_all"]);
+        assert_eq!(names("all_07"), ["all_all"]);
+        assert!(names("all_all").is_empty());
     }
 
     #[test]

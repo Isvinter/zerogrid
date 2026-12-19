@@ -1044,8 +1044,12 @@ Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
 ### Bestand und Anfragen (`hotspot_store`)
 
 - Anfragen gibt es nur mit „Thermikpunkte“ an, **am Boden** (Phase „bereit“ oder „gelandet“
-  **und** seit **10 s** langsamer als **2 m/s**) und mit Netz; nie im Flug. Diese Sperre prüft
-  Rust bei jeder Anfrage selbst. Die Seite ruft `hotspots_tick` sofort auf, wenn ein Status zum
+  **und** seit **10 s** kein GPS-Fix mit **2 m/s** oder mehr, gezählt ab dem ersten Messwert
+  irgendeines Sensors) und mit Netz; nie im Flug. Fixe braucht die Sperre nicht: Im Haus
+  liefert das Telefon kaum welche und keine Geschwindigkeit, und gerade dort sieht man sich
+  das Fluggebiet vorher auf der Karte an (ein Fix ohne Geschwindigkeit zählt deshalb nicht als
+  Bewegung). Ein Flug bleibt auch ohne GPS in der Phase „in der Luft“ und damit gesperrt.
+  Diese Sperre prüft Rust bei jeder Anfrage selbst. Die Seite ruft `hotspots_tick` sofort auf, wenn ein Status zum
   ersten Mal einen GPS-Fix hat, danach alle **10 s**, solange es einen gibt (am Boden und in
   der Luft: so erreicht der Bestand die Engine, siehe oben), und einmal, wenn „Thermikpunkte“
   eingeschaltet wird. Im Flug fragt `hotspots_tick` deshalb nie an.
@@ -1063,7 +1067,17 @@ Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
   Netz, **10 min** bei HTTP-Fehler oder unlesbarer Antwort; sie zählen ab Ankunft der Antwort.
   Eine Antwort ohne Punkte zählt als geholt: Eine leere Antwort für die Umgebung sperrt eine
   neue Anfrage dort für **30 Tage**. Wer sicher ist, dass es dort inzwischen Punkte gibt (oder
-  die Antwort falsch leer war), hat als Ausweg „Thermik-Speicher leeren“. Keine Anfrage näher
+  die Antwort falsch leer war), hat als Ausweg „Thermik-Speicher leeren“.
+- **Weiter gefasste Layer am Standort:** kk7 hat für manche Layer wenige oder keine Punkte (ein
+  Wintermorgen im Flachland). Ist der gewählte Layer am Standort geholt und hat weder er noch
+  einer seiner Ersatz-Layer einen gespeicherten Punkt höchstens **15 km** vom Standort (der
+  Umkreis, in dem die Engine den Layer eines Flugs sucht), fragt der nächste `hotspots_tick`
+  dasselbe Rechteck für den ganzen Tag der Jahreszeit an (`jan_all`), und wenn auch das nichts
+  in der Nähe bringt, der übernächste für das ganze Jahr (`all_all`): höchstens zwei Anfragen
+  mehr je Ort in 30 Tagen, mit derselben Sperre und denselben Pausen. Für angesehene
+  Kartenausschnitte gilt das nicht. Am Boden zeigt die Karte den gewählten Layer und, wo er im
+  Ausschnitt keine Punkte hat, den ersten Ersatz-Layer mit Punkten dort
+  (`HotspotStore::points_shown`); im Flug nur den Layer des Flugs. Keine Anfrage näher
   als 1° am Pol (Breite über 89°) und keine über den 180°-Meridian.
 - Alte Rechtecke werden beim Speichern aufgeräumt, ihre **Punkte bleiben**; gleiche Punkte aus
   mehreren Rechtecken zählen einmal und behalten die neuere Wahrscheinlichkeit. Der Bestand

@@ -714,8 +714,10 @@ async fn hotspots_in_view(
         .state::<hotspot_store::HotspotState>()
         .get(&app)
         .ok_or("no data folder")?;
+    // In a flight only its layer; on the ground a fallback where the chosen one is empty.
+    let flight_layer = layer.is_some().then_some(key);
     let points = store
-        .points_in(key, &view, VIEW_POINTS_LIMIT)
+        .points_shown(chosen, flight_layer, &view, VIEW_POINTS_LIMIT)
         .into_iter()
         .map(|point| HotspotDto {
             latitude_deg: point.latitude_deg,

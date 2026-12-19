@@ -72,6 +72,12 @@ aus). Eine Anfrage wird nie begonnen, wenn das nicht gilt; eine Antwort, die ers
 Start eintrifft, wird noch gespeichert. Einen Standort hat Sky nur, während das Vario läuft
 (nach „Start“). Zwei Auslöser:
 
+*Spätere Festlegung (Gerätetest, 19.12.2026):* „Langsamer als 2 m/s“ heißt: seit 10 s kein
+GPS-Fix mit 2 m/s oder mehr. Fixe sind dafür nicht nötig. Im Haus liefert das iPhone kaum
+Fixe und keine Geschwindigkeit; die alte Regel (10 s lang Fixe mit Geschwindigkeit) sperrte
+dort jeden Abruf, also auch das Ansehen des Fluggebiets am Vorabend. Ein erkannter Flug
+bleibt auch ohne GPS gesperrt.
+
 1. **Am Standort (Weg B):** Hat Sky am Boden einen GPS-Fix und für diesen Ort und den
    aktuellen Layer noch keinen frischen Bestand, holt es **eine** Anfrage: ein Rechteck von
    30 km in jede Richtung um den Standort, `limit=250`. Das sind die 250 stärksten Punkte
@@ -87,6 +93,13 @@ Start eintrifft, wird noch gespeichert. Einen Standort hat Sky nur, während das
    Rechteck. Sonst fragte eine Karte, die am Boden dem eigenen Standort folgt, bei jedem
    GPS-Zittern neu an, wenn der Ausschnitt nicht ganz in einem gespeicherten Rechteck lag.
    Der Ausschnitt wächst so je Seite um höchstens 0,05°.
+
+*Spätere Festlegung (Gerätetest, 19.12.2026):* Im Januar brachte der Morgen-Layer am
+Wohnort 0 Punkte. Hat am Standort weder der gewählte Layer noch einer seiner Ersatz-Layer
+einen gespeicherten Punkt im Umkreis von 15 km, holt Sky dasselbe Rechteck für den ganzen
+Tag der Jahreszeit und, wenn auch das nichts bringt, für das ganze Jahr (höchstens zwei
+Anfragen mehr je Ort in 30 Tagen). Für angesehene Ausschnitte nicht. Am Boden zeigt die
+Karte, wo der gewählte Layer leer ist, den ersten Ersatz-Layer mit Punkten.
 
 Zusammen höchstens eine Anfrage alle 2 Sekunden. Fehler (kein Netz, HTTP-Fehler) führen zu
 einer Pause wie bei den Kacheln (30 s ohne Netz, 10 min bei HTTP-Fehler), nie zu einer
@@ -229,7 +242,7 @@ Auf der Unterseite „Thermikassistent“, unter den Einstellungen von Schritt 1
 - **Reserve am Thermikpunkt:** 100 / 150 / 200 / 300 m über Grund, Vorgabe 150.
 - Eine Zeile zum Bestand: Zahl der gespeicherten Punkte und wann zuletzt für den Standort
   geholt wurde („412 Punkte · Umgebung zuletzt heute 9:40“), damit der Nutzer am Startplatz
-  sieht, dass es geklappt hat. Ohne Bestand: „Noch keine Punkte. Braucht Netz am Boden.“
+  sieht, dass es geklappt hat. Ohne Bestand: „Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.“
 
 „Standardwerte“ der Unterseite setzt auch diese Werte zurück (Thermikpunkte aus).
 

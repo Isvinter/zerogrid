@@ -108,7 +108,7 @@ const SkyLogic = (() => {
    */
   function hotspotInfoText(info, now) {
     const points = info?.points ?? 0;
-    if (!(points > 0)) return "Noch keine Punkte. Braucht Netz am Boden.";
+    if (!(points > 0)) return "Noch keine Punkte. Braucht Netz am Boden, bei laufendem Vario.";
     const count = points === 1 ? "1 Punkt" : `${points} Punkte`;
     const fetched = info.positionFetchedUnixS;
     if (!Number.isFinite(fetched)) return count;
