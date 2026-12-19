@@ -1044,11 +1044,17 @@ Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
 ### Bestand und Anfragen (`hotspot_store`)
 
 - Anfragen gibt es nur mit „Thermikpunkte“ an, **am Boden** (Phase „bereit“ oder „gelandet“
-  **und** seit **10 s** kein GPS-Fix mit **2 m/s** oder mehr, gezählt ab dem ersten Messwert
-  irgendeines Sensors) und mit Netz; nie im Flug. Fixe braucht die Sperre nicht: Im Haus
+  **und** seit **10 s** kein GPS-Fix mit **2 m/s** oder mehr und kein Steigen oder Sinken des
+  Varios von **0,7 m/s** oder mehr, gezählt ab dem ersten Messwert irgendeines Sensors) und mit
+  Netz; nie im Flug. Fixe braucht die Sperre nicht: Im Haus
   liefert das Telefon kaum welche und keine Geschwindigkeit, und gerade dort sieht man sich
   das Fluggebiet vorher auf der Karte an (ein Fix ohne Geschwindigkeit zählt deshalb nicht als
-  Bewegung). Ein Flug bleibt auch ohne GPS in der Phase „in der Luft“ und damit gesperrt.
+  Bewegung). Ein erkannter Flug bleibt auch ohne GPS in der Phase „in der Luft“ und damit gesperrt. Ein
+  noch nicht erkannter (Sky in der Luft gestartet, der erste Fix fehlt noch; die
+  Starterkennung läuft nur mit Fixen) zeigt sich am Vario: Ein Gleitschirm sinkt etwa 1 m/s,
+  ein liegendes Telefon zeigt etwa 0. Bekannte Grenzen: Wer ohne Fix länger als 10 s fast ohne
+  Steigen und Sinken fliegt, könnte in dieser Zeit eine Anfrage auslösen; und fällt das GPS
+  bei einer Autofahrt länger als 10 s aus, gilt Sky als stehend und fragt für den letzten Ort.
   Diese Sperre prüft Rust bei jeder Anfrage selbst. Die Seite ruft `hotspots_tick` sofort auf, wenn ein Status zum
   ersten Mal einen GPS-Fix hat, danach alle **10 s**, solange es einen gibt (am Boden und in
   der Luft: so erreicht der Bestand die Engine, siehe oben), und einmal, wenn „Thermikpunkte“
@@ -1077,7 +1083,9 @@ Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
   mehr je Ort in 30 Tagen, mit derselben Sperre und denselben Pausen. Für angesehene
   Kartenausschnitte gilt das nicht. Am Boden zeigt die Karte den gewählten Layer und, wo er im
   Ausschnitt keine Punkte hat, den ersten Ersatz-Layer mit Punkten dort
-  (`HotspotStore::points_shown`); im Flug nur den Layer des Flugs. Keine Anfrage näher
+  (`HotspotStore::points_shown`); im Flug nur den Layer des Flugs. Die Wahl fällt je
+  Ausschnitt: Beim Verschieben kann die Karte deshalb zwischen den wenigen Punkten des
+  gewählten Layers und den vielen eines Ersatz-Layers wechseln. Keine Anfrage näher
   als 1° am Pol (Breite über 89°) und keine über den 180°-Meridian.
 - Alte Rechtecke werden beim Speichern aufgeräumt, ihre **Punkte bleiben**; gleiche Punkte aus
   mehreren Rechtecken zählen einmal und behalten die neuere Wahrscheinlichkeit. Der Bestand

@@ -366,7 +366,7 @@ auslöst. Eine leere Antwort für die Umgebung sperrt dort 30 Tage lang eine neu
 „Thermik-Speicher leeren“ ist der Ausweg. Hat am Standort kein Layer der Liste einen Punkt im
 Umkreis von 15 km, holt `fetch_around` danach den ganzen Tag der Jahreszeit und dann das ganze
 Jahr (`wider_layers`, je Aufruf eine Anfrage). „Am Boden“ (`Status::ground_still`) heißt: nicht
-in der Luft und seit 10 s kein Fix mit 2 m/s oder mehr; Fixe braucht es nicht (im Haus gibt es
+in der Luft und seit 10 s kein Fix mit 2 m/s oder mehr und kein Steigen oder Sinken ab 0,7 m/s; Fixe braucht es nicht (im Haus gibt es
 kaum welche).
 `status.thermal` trägt `next` (Punkt mit Entfernung) und `hotspotLayer`; die Karte zeigt Marker
 (`FlightMap.setHotspots`, Deckkraft nach `SkyLogic.hotspotOpacity`) und den Ring. Die Seite

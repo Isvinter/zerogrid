@@ -59,7 +59,7 @@ const HOTSPOT_INTERVAL_S: f64 = 0.9;
 /// choice ever reaches ([`hotspots::MAX_DISTANCE_M`]).
 ///
 /// [`hotspots::MAX_DISTANCE_M`]: flight_core::hotspots::MAX_DISTANCE_M
-const LAYER_RADIUS_M: f64 = 15_000.0;
+pub const LAYER_RADIUS_M: f64 = 15_000.0;
 /// How long (s) a measured glide performance is used: after 30 minutes the air (and the
 /// pilot's speed bar) may have changed.
 const PERFORMANCE_VALID_S: f64 = 1800.0;
@@ -78,6 +78,11 @@ const HOTSPOT_RESULT_MAX_AGE_S: f64 = 5.0;
 const GROUND_STILL_SPEED_MPS: f64 = 2.0;
 /// How long (s) no fix may have shown that speed before Sky counts as standing still.
 const GROUND_STILL_S: f64 = 10.0;
+/// From this climb or sink of the vario (m/s) Sky counts as moving, too. A paraglider
+/// sinks about 1 m/s; a phone lying in a house shows about 0. This keeps the thermal
+/// points from being fetched in a flight whose takeoff is not detected yet because no fix
+/// has arrived (the takeoff detection runs on fixes only).
+const GROUND_STILL_CLIMB_MPS: f64 = 0.7;
 
 /// State of the flight recording.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -344,8 +349,8 @@ pub struct Status {
     pub landing: Option<LandingInfo>,
     /// The thermal assistant; `None` while it is switched off or not in the air.
     pub thermal: Option<ThermalInfo>,
-    /// Phase ready or landed, and no fix with 2 m/s or more over ground for the last 10 s
-    /// (also without any fix).
+    /// Phase ready or landed, and for the last 10 s no fix with 2 m/s or more over ground
+    /// and no climb or sink of 0.7 m/s or more (also without any fix).
     pub ground_still: bool,
 }
 
@@ -680,8 +685,9 @@ pub struct Processor {
     /// Time of the newest sample of any sensor: the clock of [`Self::ground_still`], which
     /// keeps running in a house where hardly a fix arrives.
     sensor_time_s: Option<f64>,
-    /// Since when nothing has shown that Sky is moving: the time of the first sample, or
-    /// of the last fix with at least [`GROUND_STILL_SPEED_MPS`].
+    /// Since when nothing has shown that Sky is moving: the time of the first sample, of
+    /// the last fix with at least [`GROUND_STILL_SPEED_MPS`], or of the last sample with a
+    /// climb or sink of at least [`GROUND_STILL_CLIMB_MPS`].
     still_since_s: Option<f64>,
 }
 
@@ -1010,6 +1016,13 @@ impl Processor {
             }
         }
         self.filter.handle(event);
+        if self
+            .filter
+            .reading()
+            .is_some_and(|reading| reading.climb_rate_mps.abs() >= GROUND_STILL_CLIMB_MPS)
+        {
+            self.still_since_s = Some(time_s);
+        }
         if !matches!(event, SensorEvent::Accel(_)) {
             self.buffer.push_back(*event);
             let newest = event.time();
@@ -1546,9 +1559,11 @@ impl Processor {
         }
     }
 
-    /// Phase ready or landed, and no fix with [`GROUND_STILL_SPEED_MPS`] or more for the
-    /// last [`GROUND_STILL_S`] of sensor time (counted from the first sample on). Fixes are
-    /// not needed: a flight keeps its phase without them, so it stays shut out.
+    /// Phase ready or landed, and for the last [`GROUND_STILL_S`] of sensor time (counted
+    /// from the first sample on) no fix with [`GROUND_STILL_SPEED_MPS`] or more and no
+    /// climb or sink of [`GROUND_STILL_CLIMB_MPS`] or more. Fixes are not needed: a
+    /// detected flight keeps its phase without them, and one not detected yet shows in
+    /// the vario.
     fn ground_still(&self) -> bool {
         let quiet_long_enough = match (self.still_since_s, self.sensor_time_s) {
             (Some(since_s), Some(now_s)) => now_s - since_s >= GROUND_STILL_S,
@@ -3932,6 +3947,30 @@ mod tests {
             assert_eq!(still, t >= 10.0, "{t} s");
         }
         assert!(fixes >= 1);
+    }
+
+    /// Started in the air (or at launch) before the GPS has its first fix: no takeoff can
+    /// be detected, but the vario shows the sink.
+    #[test]
+    fn ground_still_stays_false_in_a_flight_before_the_first_fix() {
+        let all = sim_events(simulate(
+            SyntheticFlight::builder()
+                .segment(Segment::straight(120.0, -1.0))
+                .build(),
+        ));
+        let mut processor = hotspot_processor(&hotspot_settings(), 0.0, Vec::new());
+        let mut checked = 0;
+        for event in all.iter().filter(|e| !matches!(e, SensorEvent::Gps(_))) {
+            processor.handle(event);
+            assert_eq!(processor.flight_info().phase, FlightPhase::Ready);
+            assert!(
+                !processor.status(0.0, true).ground_still,
+                "{} s",
+                event.time().as_secs()
+            );
+            checked += 1;
+        }
+        assert!(checked > 100);
     }
 
     /// A flight that lost its GPS stays a flight: no request for thermal points.

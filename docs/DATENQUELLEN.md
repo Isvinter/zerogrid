@@ -82,7 +82,7 @@ eigene Vereinbarung mit kk7.
 Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src/hotspot_store.rs`):
 
 - **Wann:** nur mit „Thermikpunkte“ an (Vorgabe: aus), nur am Boden (Phase „bereit“ oder
-  „gelandet“ und seit 10 s kein GPS-Fix mit 2 m/s oder mehr), nie im Flug und nie im Selbsttest oder in
+  „gelandet“ und seit 10 s kein GPS-Fix mit 2 m/s oder mehr und kein Steigen oder Sinken ab 0,7 m/s), nie im Flug und nie im Selbsttest oder in
   Tests (dort ein falscher Abruf; echt nur mit `VARIO_SMOKE_KK7=1`, das in diesem Vorhaben
   niemand ausführt). Höchstens eine Anfrage alle 2 s, nie zwei zugleich; Pause 30 s ohne Netz
   und 10 min nach einem HTTP-Fehler oder einer unlesbaren Antwort.

@@ -61,7 +61,7 @@ const SAME_POINT_DEG: f64 = 1e-7;
 const MAX_AROUND_LATITUDE_DEG: f64 = 89.0;
 /// A stored point this close to the position (m) means the engine has something to choose
 /// from there: its own radius for the layer of a flight.
-const NEAR_M: f64 = flight_core::hotspots::MAX_DISTANCE_M;
+const NEAR_M: f64 = vario_engine::processor::LAYER_RADIUS_M;
 
 /// A rectangle in degrees. Does not handle sections across the 180° meridian.
 // `Serialize`/`Deserialize`: serde can turn it into JSON and back (for the stock file).
@@ -1698,9 +1698,15 @@ mod tests {
         let urls = lock(&fake.urls).clone();
         assert_eq!(url_bounds(&urls[0]), url_bounds(&urls[1]));
         assert_eq!(url_bounds(&urls[0]), url_bounds(&urls[2]));
-        // The gate and the pacing hold for them too.
+        // The pacing holds for the wider request itself: the chosen layer is fetched, so
+        // this call is about `jan_all`, less than 2 s after the last request.
         let (s, fake, _dir) = store("widergate", Ok(answer(&[])));
         s.fetch_around(k, LAT, LON, OPEN, t0());
+        assert_eq!(
+            s.fetch_around(k, LAT, LON, OPEN, after(1)),
+            Outcome::Waiting
+        );
+        // And the gate.
         let flying = Gate {
             enabled: true,
             ground_still: false,
@@ -1709,11 +1715,18 @@ mod tests {
             s.fetch_around(k, LAT, LON, flying, after(10)),
             Outcome::NotAllowed
         );
+        assert_eq!(fake.calls(), 1);
+        // An error pauses the wider requests like any other.
+        fake.set_reply(Err(FetchError::Offline));
+        assert!(matches!(
+            s.fetch_around(k, LAT, LON, OPEN, after(10)),
+            Outcome::Failed(_)
+        ));
         assert_eq!(
-            s.fetch_around(k, LAT, LON, OPEN, after(1)),
+            s.fetch_around(k, LAT, LON, OPEN, after(20)),
             Outcome::Waiting
         );
-        assert_eq!(fake.calls(), 1);
+        assert_eq!(asked_layers(&fake), ["jan_04", "jan_all"]);
     }
 
     #[test]

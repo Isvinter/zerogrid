@@ -91,7 +91,8 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   **eingeschaltetem Thermikassistenten**.
 - **Abruf am Boden:** Sky holt die Punkte nur, wenn „Thermikpunkte“ an ist, das Vario läuft
   („Start“ gedrückt, sonst hat Sky keinen Standort), Netz da ist und Sky **10 s lang ruhig
-  steht** (seit 10 s kein GPS-Fix mit 2 m/s oder mehr, Phase „bereit“ oder „gelandet“; GPS ist
+  steht** (seit 10 s kein GPS-Fix mit 2 m/s oder mehr und kein Steigen oder Sinken ab 0,7 m/s, Phase
+  „bereit“ oder „gelandet“; GPS ist
   dafür nicht nötig, es geht also auch im Haus). Nie im Flug. Bringt der Layer am Standort
   keine Punkte im Umkreis von 15 km, folgen bis zu zwei Anfragen für weiter gefasste Layer
   (ganzer Tag der Jahreszeit, dann ganzes Jahr). Ein Rechteck von

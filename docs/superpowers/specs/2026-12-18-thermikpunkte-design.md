@@ -73,7 +73,9 @@ Start eintrifft, wird noch gespeichert. Einen Standort hat Sky nur, während das
 (nach „Start“). Zwei Auslöser:
 
 *Spätere Festlegung (Gerätetest, 19.12.2026):* „Langsamer als 2 m/s“ heißt: seit 10 s kein
-GPS-Fix mit 2 m/s oder mehr. Fixe sind dafür nicht nötig. Im Haus liefert das iPhone kaum
+GPS-Fix mit 2 m/s oder mehr und kein Steigen oder Sinken des Varios ab 0,7 m/s (das hält
+einen Flug gesperrt, dessen Start mangels Fix noch nicht erkannt ist). Fixe sind dafür nicht
+nötig. Im Haus liefert das iPhone kaum
 Fixe und keine Geschwindigkeit; die alte Regel (10 s lang Fixe mit Geschwindigkeit) sperrte
 dort jeden Abruf, also auch das Ansehen des Fluggebiets am Vorabend. Ein erkannter Flug
 bleibt auch ohne GPS gesperrt.
