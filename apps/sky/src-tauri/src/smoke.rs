@@ -1016,7 +1016,9 @@ fn check_settings(window: &tauri::WebviewWindow) {
           { text: "connections check failed: " + error +
                   "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##,
     );
-    if !wait_for_note(Duration::from_secs(20), "connections report") {
+    // The check itself takes well under 20 s on Linux; on the Mac in a 450 s run the report
+    // came just after 20 s. The wait ends as soon as the report is there.
+    if !wait_for_note(Duration::from_secs(60), "connections report") {
         eprintln!("smoke test: the connections report did not arrive");
     }
 }

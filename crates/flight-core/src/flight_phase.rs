@@ -9,6 +9,12 @@
 //!   [`TAKEOFF_HOLD_S`]. A car stays on the ground, so driving never starts a flight;
 //!   a launch in strong wind with hardly any speed over ground still does. Without
 //!   terrain: the takeoff speed for [`TAKEOFF_HOLD_S`], as on the Flymaster.
+//!
+//!   GPS altitude and terrain model can disagree by 20 m and more (a phone on a terrace
+//!   was "airborne" for whole sessions). So the height counts from where the glider last
+//!   stood still: the height above terrain measured there (up to
+//!   [`MAX_REST_OFFSET_M`]) is taken off. Flying at the takeoff speed with the plain
+//!   height counts as well, for the case that "standing still" was a hover in the air.
 //! - **Landing**: slower than [`LANDING_SPEED_MPS`] and climb within
 //!   ±[`LANDING_CLIMB_MPS`], with terrain also below [`LANDING_HEIGHT_M`] above it, for
 //!   [`LANDING_HOLD_S`] ([`LANDING_HOLD_NO_TERRAIN_S`] without terrain). Being close to
@@ -44,6 +50,14 @@ pub const MAX_GAP_S: f64 = 3.0;
 /// Standing still before a launch the climb rate stays close to zero; a glider being
 /// lifted off by strong wind climbs although it hardly moves over ground.
 const REST_CLIMB_MPS: f64 = 0.5;
+/// How long the glider must stand still before the height above terrain measured there
+/// counts as the disagreement of GPS and terrain model, in seconds. Shorter than
+/// [`TAKEOFF_HOLD_S`]: a phone lying still is known to stand before a takeoff could count.
+pub const REST_HOLD_S: f64 = 3.0;
+/// The largest disagreement of GPS altitude and terrain model that is believed, in
+/// metres. Standing still further above (or below) the terrain than this is not standing
+/// on the ground: a hover in strong wind, or a tower.
+pub const MAX_REST_OFFSET_M: f64 = 50.0;
 
 /// One sample per GPS fix.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,9 +87,12 @@ impl PhaseSample {
                 .is_none_or(|height| height < LANDING_HEIGHT_M)
     }
 
-    /// Standing still on the ground, the last moment before a takeoff.
-    fn is_at_rest(&self) -> bool {
-        self.is_calm()
+    /// Not moving, as far as the sample tells: slow or without a speed (a phone in a
+    /// house), and hardly any climb. The height does not count; see
+    /// [`FlightPhaseDetector`] for what it is used for.
+    fn is_still(&self) -> bool {
+        self.ground_speed_mps
+            .is_none_or(|speed| speed < LANDING_SPEED_MPS)
             && self
                 .climb_rate_mps
                 .is_none_or(|climb| climb.abs() < REST_CLIMB_MPS)
@@ -120,6 +137,11 @@ pub struct FlightPhaseDetector {
     last_time_s: Option<f64>,
     takeoff_time_s: Option<f64>,
     landing_time_s: Option<f64>,
+    /// Since when every sample has been still, while waiting for a takeoff.
+    still_since_s: Option<f64>,
+    /// Height above terrain measured while standing still for [`REST_HOLD_S`]: how much
+    /// GPS altitude and terrain model disagree at this place.
+    rest_height_m: Option<f64>,
 }
 
 impl FlightPhaseDetector {
@@ -133,6 +155,8 @@ impl FlightPhaseDetector {
             last_time_s: None,
             takeoff_time_s: None,
             landing_time_s: None,
+            still_since_s: None,
+            rest_height_m: None,
         }
     }
 
@@ -161,11 +185,16 @@ impl FlightPhaseDetector {
             .is_some_and(|last| sample.time_s - last > MAX_GAP_S)
         {
             self.run_start_s = None;
+            self.still_since_s = None;
         }
         self.last_time_s = Some(sample.time_s);
 
         let event = match self.phase {
-            Phase::Ready | Phase::Landed => self.check_takeoff(&sample),
+            Phase::Ready | Phase::Landed => {
+                // First, so that standing still wins over a takeoff counted as long.
+                self.note_rest(&sample);
+                self.check_takeoff(&sample)
+            }
             Phase::Airborne => self.check_landing(&sample),
         };
 
@@ -180,12 +209,38 @@ impl FlightPhaseDetector {
         event
     }
 
+    /// Remembers the height above terrain where the glider stands still.
+    fn note_rest(&mut self, sample: &PhaseSample) {
+        if !sample.is_still() {
+            self.still_since_s = None;
+            return;
+        }
+        let since_s = *self.still_since_s.get_or_insert(sample.time_s);
+        if sample.time_s - since_s >= REST_HOLD_S
+            && let Some(height) = sample.height_above_terrain_m
+        {
+            self.rest_height_m = Some(height);
+        }
+    }
+
+    /// How much GPS altitude and terrain model disagree where the glider last stood
+    /// still; 0 while unknown or beyond belief.
+    fn rest_offset_m(&self) -> f64 {
+        self.rest_height_m
+            .filter(|height| height.abs() <= MAX_REST_OFFSET_M)
+            .unwrap_or(0.0)
+    }
+
     fn takeoff_condition(&self, sample: &PhaseSample) -> bool {
+        let fast = sample
+            .ground_speed_mps
+            .is_some_and(|speed| speed >= self.takeoff_speed_mps);
         match sample.height_above_terrain_m {
-            Some(height) => height >= TAKEOFF_HEIGHT_M,
-            None => sample
-                .ground_speed_mps
-                .is_some_and(|speed| speed >= self.takeoff_speed_mps),
+            Some(height) => {
+                height - self.rest_offset_m() >= TAKEOFF_HEIGHT_M
+                    || (fast && height >= TAKEOFF_HEIGHT_M)
+            }
+            None => fast,
         }
     }
 
@@ -205,12 +260,15 @@ impl FlightPhaseDetector {
             .iter()
             .rev()
             .filter(|earlier| earlier.time_s < run_start_s)
-            .find(|earlier| earlier.is_at_rest())
+            .find(|earlier| earlier.is_still())
             .or(self.history.front())
             .copied()
             .unwrap_or(*sample);
         self.phase = Phase::Airborne;
         self.run_start_s = None;
+        // The next place to stand still is the landing field.
+        self.still_since_s = None;
+        self.rest_height_m = None;
         self.takeoff_time_s = Some(start.time_s);
         self.landing_time_s = None;
         Some(PhaseEvent::Takeoff {
@@ -309,6 +367,150 @@ mod tests {
         );
         assert!(events.is_empty());
         assert_eq!(detector.phase(), Phase::Ready);
+    }
+
+    /// The terrace of the device test: the phone lies still, GPS altitude and terrain
+    /// model disagree by more than the takeoff height.
+    #[test]
+    fn standing_where_gps_and_terrain_disagree_stays_ready() {
+        for offset in [25.0, 45.0, -30.0] {
+            let mut detector = detector();
+            let events = run(
+                &mut detector,
+                (0..600).map(|t| {
+                    let t = t as f64;
+                    sample(
+                        t,
+                        0.0,
+                        0.2 * (t * 0.7).sin(),
+                        Some(offset + 3.0 * (t * 0.3).sin()),
+                    )
+                }),
+            );
+            assert!(events.is_empty(), "{offset} m: {events:?}");
+            assert_eq!(detector.phase(), Phase::Ready, "{offset} m");
+        }
+    }
+
+    /// In a house the fixes are rare and have no speed.
+    #[test]
+    fn standing_without_a_speed_stays_ready() {
+        let mut detector = detector();
+        let events = run(
+            &mut detector,
+            (0..600).map(|t| PhaseSample {
+                ground_speed_mps: None,
+                ..sample(t as f64, 0.0, 0.1, Some(25.0))
+            }),
+        );
+        assert!(events.is_empty(), "{events:?}");
+        // Also with a fix only once a minute (each one after a gap).
+        let mut detector = FlightPhaseDetector::new(DEFAULT_TAKEOFF_SPEED_MPS);
+        let events = run(
+            &mut detector,
+            (0..20).map(|i| PhaseSample {
+                ground_speed_mps: None,
+                ..sample(i as f64 * 60.0, 0.0, 0.1, Some(25.0))
+            }),
+        );
+        assert!(events.is_empty(), "{events:?}");
+    }
+
+    /// 30 s at rest where GPS and terrain disagree by `offset`, then away from the slope
+    /// with 2 m/s height gain.
+    fn launch_with_offset(detector: &mut FlightPhaseDetector, offset: f64) -> Vec<PhaseEvent> {
+        let rest = (0..30).map(|t| sample(t as f64, 0.2, 0.0, Some(offset)));
+        let away = (30..70).map(|t| {
+            let s = (t - 30) as f64;
+            sample(t as f64, 9.0, -0.5, Some(offset + 2.0 * s))
+        });
+        run(detector, rest.chain(away))
+    }
+
+    #[test]
+    fn a_launch_counts_from_the_height_at_rest() {
+        for offset in [25.0, -30.0, 0.0] {
+            let mut detector = detector();
+            let events = launch_with_offset(&mut detector, offset);
+            assert_eq!(events.len(), 1, "{offset} m: {events:?}");
+            let PhaseEvent::Takeoff { time_s, .. } = events[0] else {
+                panic!("{offset} m: {events:?}");
+            };
+            // Dated back to the last sample at rest.
+            assert_eq!(time_s, 29.0, "{offset} m");
+            assert_eq!(detector.phase(), Phase::Airborne);
+        }
+    }
+
+    /// 20 m above the place at rest for 5 s: with 2 m/s gain that is 15 s after leaving,
+    /// whatever the disagreement.
+    #[test]
+    fn the_takeoff_comes_as_soon_with_a_disagreement_as_without() {
+        let when = |offset: f64| {
+            let mut detector = detector();
+            let rest = (0..30).map(|t| sample(t as f64, 0.2, 0.0, Some(offset)));
+            // Slow over ground, so only the height counts.
+            let away = (30..70).map(|t| {
+                let s = (t - 30) as f64;
+                sample(t as f64, 2.0, 2.0, Some(offset + 2.0 * s))
+            });
+            rest.chain(away)
+                .find(|&sample| detector.push(sample).is_some())
+                .map(|sample| sample.time_s)
+        };
+        assert_eq!(when(0.0), Some(45.0));
+        assert_eq!(when(25.0), Some(45.0));
+        assert_eq!(when(-30.0), Some(45.0));
+    }
+
+    /// Started in the air, hovering in strong wind 100 m above the slope: that is no
+    /// place to stand, the plain height counts.
+    #[test]
+    fn a_hover_high_above_the_terrain_is_a_flight() {
+        let mut detector = detector();
+        let events = run(
+            &mut detector,
+            (0..20).map(|t| sample(t as f64, 0.5, 0.1, Some(100.0))),
+        );
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(detector.phase(), Phase::Airborne);
+    }
+
+    /// Lifted off so gently that it looked like standing (the height at rest followed up
+    /// to 40 m), then flying along the slope at that height: the speed tells.
+    #[test]
+    fn flying_fast_counts_with_the_plain_height() {
+        let mut detector = detector();
+        let lifted = (0..100).map(|t| sample(t as f64, 0.5, 0.4, Some(0.4 * t as f64)));
+        let hover = (100..130).map(|t| sample(t as f64, 0.5, 0.0, Some(40.0)));
+        let events = run(&mut detector, lifted.chain(hover));
+        assert!(events.is_empty(), "{events:?}");
+        let along = (130..140).map(|t| sample(t as f64, 9.0, 0.0, Some(40.0)));
+        let events = run(&mut detector, along);
+        assert_eq!(events.len(), 1, "{events:?}");
+        // Walking speed is not enough for that.
+        let mut detector = FlightPhaseDetector::new(DEFAULT_TAKEOFF_SPEED_MPS);
+        let rest = (0..30).map(|t| sample(t as f64, 0.2, 0.0, Some(25.0)));
+        let walk = (30..90).map(|t| sample(t as f64, 1.4, 0.2, Some(25.0)));
+        assert!(run(&mut detector, rest.chain(walk)).is_empty());
+    }
+
+    /// After a landing the next launch counts from the landing field's height at rest.
+    #[test]
+    fn a_second_launch_counts_from_the_landing_field() {
+        let mut detector = detector();
+        launch_with_offset(&mut detector, 0.0);
+        // Landed where GPS and terrain disagree by 18 m (below the landing height).
+        let landed = (70..200).map(|t| sample(t as f64, 0.2, 0.0, Some(18.0)));
+        let events = run(&mut detector, landed);
+        assert!(
+            matches!(events[..], [PhaseEvent::Landing { .. }]),
+            "{events:?}"
+        );
+        // The GPS drifts by 5 m while standing: no takeoff.
+        let drift = (200..300).map(|t| sample(t as f64, 0.2, 0.0, Some(23.0)));
+        assert!(run(&mut detector, drift).is_empty());
+        assert_eq!(detector.phase(), Phase::Landed);
     }
 
     #[test]

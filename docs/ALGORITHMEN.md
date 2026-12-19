@@ -474,11 +474,27 @@ das Gelände bekannt ist, entscheidet Sky über die Höhe statt über die Geschw
 - **Start mit Gelände:** mindestens 20 m über Gelände, 5 s lang. Eine Autofahrt bleibt am
   Boden und startet keinen Flug; ein Start im starken Wind mit kaum Fahrt über Grund wird
   trotzdem erkannt.
+- **Die Höhe zählt ab dem Ort, an dem der Schirm zuletzt stand.** GPS-Höhe und Geländemodell
+  liegen leicht 20 m und mehr auseinander (Gerätetest 19.12.2026: Ein still liegendes Telefon
+  auf einer Terrasse war ganze Sitzungen lang „in der Luft“). Steht der Schirm **3 s** still
+  (`REST_HOLD_S`: langsamer als 5 km/h oder ohne Geschwindigkeit, Steigwert innerhalb
+  ±0,5 m/s), merkt sich Sky die dort gemessene Höhe über Gelände als Abweichung und zieht sie
+  ab; sie folgt jedem weiteren Fix im Stand, auch einer langsam driftenden GPS-Höhe. Geglaubt
+  wird eine Abweichung bis **50 m** (`MAX_REST_OFFSET_M`); wer weiter über dem Gelände
+  „steht“, schwebt im starken Wind, und dann zählt die Höhe ohne Abzug. Nach einem Start ist
+  die Abweichung vergessen (der nächste Stand ist der Landeplatz).
+- **Schnell mit der Höhe ohne Abzug** zählt ebenfalls als Startbedingung: mindestens die
+  Startgeschwindigkeit und mindestens 20 m über Gelände. Das fängt den Fall, dass der „Stand“
+  ein Schweben in geringer Höhe war und der Schirm danach in dieser Höhe weiterfliegt.
+- **Nicht gelöst** ist die Landung an einem Ort mit so einer Abweichung: Dort liegt die
+  gemessene Höhe über 20 m, die Landung wird nicht erkannt, und der Flug endet erst mit
+  „Stopp“. In der Luft gibt es keinen Stand, an dem sich die Abweichung messen ließe.
 - **Start ohne Gelände** (wie Flymaster „Start Speed“): mindestens die Startgeschwindigkeit
   (Einstellung, Standard 15 km/h), 5 s lang. Kurze Ausreißer der GPS-Geschwindigkeit starten
   nichts.
 - **Zurückdatieren des Starts:** auf den letzten Fix „in Ruhe“ vor Beginn der Startbedingung:
-  langsamer als 5 km/h, Steigwert innerhalb ±0,5 m/s, mit Gelände unter 20 m darüber. Der
+  langsamer als 5 km/h (oder ohne Geschwindigkeit), Steigwert innerhalb ±0,5 m/s; die Höhe
+  zählt dafür nicht mehr, weil sie am Ort einer Abweichung nie unter 20 m läge. Der
   Steigwert gehört dazu, weil beim Start im starken Wind die Fahrt über Grund so klein ist wie
   am Boden, der Schirm aber schon steigt. Gibt es in den letzten 60 s keinen solchen Fix,
   gilt der älteste gemerkte.
