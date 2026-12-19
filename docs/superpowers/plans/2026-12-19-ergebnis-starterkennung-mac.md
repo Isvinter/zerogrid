@@ -48,3 +48,14 @@ im Selbsttest (unten), die Wiederholung war grün.
    auch am Gerät bewiesen; das Sensorlog dieser Sitzung zeigt es.
 3. **Nicht gelöst (laut `docs/ALGORITHMEN.md`):** Eine Landung an einem Ort mit so einer
    Abweichung wird weiterhin nicht erkannt; der Flug endet dort erst mit „Stopp“.
+
+## Nachtrag von Linux (19.12.2026)
+
+Zu Fund 1: Die Ursache war nicht die Geschwindigkeit des Macs. Im simulierten Flug gilt „ruhig
+am Boden“ erst ab etwa 14 s (10 s, nachdem sich das Vario eingeschwungen hat) und endet mit den
+ersten Schritten bei 20 s; das Fenster ist also nur 6 s lang, und die Seite fragt alle 10 s an.
+Ob eine Anfrage hineinfiel, hing vom Zeitpunkt des Einschaltens ab. Der Selbsttest wartet jetzt
+mit dem Einschalten der Thermikpunkte, bis das Vario „ruhig am Boden“ meldet; die Seite fragt
+beim Einschalten sofort an. Der simulierte Flug blieb unverändert. Geprüft mit einem Lauf über
+300 s (`Ende: 0`, `hotspots switched on: … at page 17 s, calm on the ground ja`, `requests 1`).
+In der App selbst ändert das nichts: Dort steht man länger als 6 s am Startplatz.
