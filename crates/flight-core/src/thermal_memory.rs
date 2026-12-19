@@ -64,10 +64,11 @@ impl ThermalMemory {
         Self::default()
     }
 
-    /// A completed circle; counted if its mean climb is at least 0.5 m/s.
-    pub fn note_circle(&mut self, circle: CircleSummary) {
+    /// A completed circle; counted if its mean climb is at least 0.5 m/s. Returns whether
+    /// it was counted (filed under a thermal).
+    pub fn note_circle(&mut self, circle: CircleSummary) -> bool {
         if circle.mean_climb_mps < MIN_MEAN_CLIMB_MPS {
-            return;
+            return false;
         }
         self.now_s = self.now_s.max(circle.time_s);
         // `back_mut` gives the newest entry, if there is one, as a mutable reference.
@@ -96,6 +97,7 @@ impl ThermalMemory {
                 }
             }
         }
+        true
     }
 
     /// Moves the remembered positions with the wind up to `now_s` and drops thermals
@@ -186,7 +188,7 @@ mod tests {
     #[test]
     fn a_sinking_circle_is_not_a_thermal() {
         let mut memory = ThermalMemory::new();
-        memory.note_circle(circle(20.0, 1000.0, 0.4));
+        assert!(!memory.note_circle(circle(20.0, 1000.0, 0.4)));
         assert!(memory.thermals().is_empty());
         assert_eq!(memory.latest(), None);
     }
@@ -194,8 +196,8 @@ mod tests {
     #[test]
     fn circles_within_120_s_are_one_thermal() {
         let mut memory = ThermalMemory::new();
-        memory.note_circle(circle(20.0, 1000.0, 1.5));
-        memory.note_circle(circle(40.0, 1030.0, 1.5));
+        assert!(memory.note_circle(circle(20.0, 1000.0, 1.5)));
+        assert!(memory.note_circle(circle(40.0, 1030.0, 1.5)));
         let mut last = circle(60.0, 1060.0, 1.5);
         last.latitude_deg = LAT + 0.001;
         memory.note_circle(last);

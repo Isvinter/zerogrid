@@ -7,6 +7,7 @@
 mod airspace;
 mod airspace_update;
 mod audio;
+mod hotspot_store;
 mod maps;
 mod send;
 mod session_marker;
@@ -29,18 +30,22 @@ use flight_core::settings::VarioSettings;
 use serde::Serialize;
 
 use crate::settings::{SettingsDto, WarningDto};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_vario_sensors::{Permissions, SensorStart, VarioSensorsExt};
 use vario_audio::alert::Alert;
 use vario_audio::voice::ToneControl;
 use vario_engine::flights::{self, FlightEntry};
-use vario_engine::{Engine, Status, TrackPoint};
+use vario_engine::{Engine, HotspotLayer, Status, TrackPoint};
 
 use crate::audio::AudioThread;
 
 /// Everything that exists only while the vario is running. Dropping it stops it all.
 struct Session {
     engine: Engine,
+    /// The layers of thermal points this engine got last; `None` until the first. Kept
+    /// per session: a new engine gets them at its start (see `hand_layers_at_start`) and
+    /// again with the page's next tick.
+    hotspot_layers: Option<Vec<HotspotLayer>>,
     // The two fields below are never read; they are kept because dropping them stops
     // the audio output and the simulator.
     _audio: Option<AudioThread>,
@@ -147,8 +152,8 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     .inspect_err(|_| sensor_bridge::disconnect())?;
     engine.set_warning_settings(state.warning().clone());
     engine.set_airspaces(airspace::loaded(&app));
-    if let Some(store) = maps::store(&app) {
-        engine.set_terrain(Arc::new(maps::RegionTerrain(store)));
+    if let Some(terrain) = engine_terrain(&app) {
+        engine.set_terrain(terrain);
     }
 
     session_marker::create(&app);
@@ -156,6 +161,7 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     let mut session = state.session();
     *session = Some(Session {
         engine,
+        hotspot_layers: None,
         _audio: audio,
         #[cfg(desktop)]
         _simulator: sim::Simulator::start(),
@@ -165,12 +171,28 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     app.state::<send::Transfer>().gate.pause_for_start();
     app.state::<sync::AccountSync>().gate.cancel();
     drop(session);
+    hand_layers_at_start(&app);
 
     Ok(StartInfo {
         sensors,
         audio: audio_info,
         log_dir: log_dir.map(|dir| dir.to_string_lossy().into_owned()),
     })
+}
+
+/// The ground for the engine: the installed regions. In the desktop self-test also the
+/// made-up ground under the simulated flight where no region knows the ground
+/// (`sim::SmokeGround`), so that it can check the landing point and the thermal points.
+// `Arc<dyn Terrain>`: a shared terrain of any type that implements the trait.
+fn engine_terrain(app: &AppHandle) -> Option<Arc<dyn flight_core::terrain::Terrain>> {
+    let regions = maps::store(app).map(|store| {
+        Arc::new(maps::RegionTerrain(store)) as Arc<dyn flight_core::terrain::Terrain>
+    });
+    #[cfg(desktop)]
+    if smoke::enabled() {
+        return Some(Arc::new(sim::SmokeGround { regions }));
+    }
+    regions
 }
 
 #[tauri::command]
@@ -229,9 +251,9 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
 async fn offline_maps(app: AppHandle) -> Result<maps::OfflineMaps, String> {
     let maps = maps::reload(&app)?;
     // Regions may have changed: the engine gets the new ground elevations.
-    if let Some(store) = maps::store(&app) {
+    if let Some(terrain) = engine_terrain(&app) {
         app.state::<AppState>()
-            .with_engine(|engine| engine.set_terrain(Arc::new(maps::RegionTerrain(store))));
+            .with_engine(|engine| engine.set_terrain(terrain));
     }
     Ok(maps)
 }
@@ -471,16 +493,256 @@ async fn thermal_cache_size(app: AppHandle) -> u64 {
     .unwrap_or(0)
 }
 
+/// Clears the tiles of the thermal map and the stock of thermal points. Every step runs,
+/// also when one fails (a half-cleared stock must still reach the engine and the page);
+/// the first error is returned.
 #[tauri::command]
 async fn clear_thermal_cache(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        match app.state::<thermal_cache::ThermalState>().get(&app) {
-            Some(cache) => cache.clear(),
-            None => Ok(()),
-        }
+        let store = app.state::<hotspot_store::HotspotState>().get(&app);
+        let cache = app.state::<thermal_cache::ThermalState>().get(&app);
+        // The points first: their files lie inside the tile folder.
+        run_every_step(vec![
+            Box::new(|| store.as_ref().map_or(Ok(()), |store| store.clear())),
+            Box::new(|| {
+                if let Some(store) = &store {
+                    refresh_hotspot_layers(&app, store);
+                }
+                Ok(())
+            }),
+            Box::new(|| {
+                if store.is_some() {
+                    let _ = app.emit(HOTSPOTS_CHANGED, ());
+                }
+                Ok(())
+            }),
+            Box::new(|| cache.map_or(Ok(()), |cache| cache.clear())),
+        ])
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Event to the page after the stock of thermal points changed (no payload).
+const HOTSPOTS_CHANGED: &str = "hotspots-changed";
+/// The map shows at most this many points of a view, the strongest: more markers would
+/// hide the map and slow it down, and weaker points add little.
+const VIEW_POINTS_LIMIT: usize = 300;
+
+/// A thermal point for the map.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HotspotDto {
+    latitude_deg: f64,
+    longitude_deg: f64,
+    probability: f64,
+}
+
+/// Seconds since 1970 (0 if the clock is before that).
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() as i64)
+}
+
+/// The gate for requests, from the settings and the engine status. Holds no lock
+/// afterwards.
+fn hotspot_gate(state: &AppState) -> hotspot_store::Gate {
+    let settings = *state.settings();
+    // The status is copied out; the session lock is released at the end of the statement.
+    let status = state
+        .session()
+        .as_ref()
+        .map(|session| session.engine.status());
+    hotspot_store::gate(&settings, status.as_ref())
+}
+
+/// Hands the layers to the running engine if they differ from what it got last.
+/// Holds the session lock only for the comparison and the hand-over (both quick).
+fn hand_hotspot_layers(state: &AppState, layers: Vec<HotspotLayer>) {
+    let mut session = state.session();
+    if let Some(session) = session.as_mut()
+        && !session
+            .hotspot_layers
+            .as_deref()
+            .is_some_and(|last| hotspot_store::same_layers(last, &layers))
+    {
+        session.engine.set_hotspot_layers(layers.clone());
+        session.hotspot_layers = Some(layers);
+    }
+}
+
+/// The layer list for this place and now, with the stored points (no request).
+fn layers_at(
+    app: &AppHandle,
+    store: &hotspot_store::HotspotStore,
+    latitude: f64,
+    longitude: f64,
+) -> (thermal_layer::LayerKey, Vec<HotspotLayer>) {
+    let key = thermal_layer::choose(&thermal_layer::load(app), unix_now(), latitude, longitude);
+    (key, hotspot_store::layer_list(key, |key| store.points(key)))
+}
+
+/// A new session gets the stored points at once, before the page's first tick and without
+/// waiting for the ground: a takeoff right after "Start", a page that is asleep (locked
+/// screen) or a vario started again in the air still has them. Without a fix yet the
+/// layers are chosen for where the stock was fetched last; the page's tick hands over the
+/// layers for the own position soon after. Handing over is no request.
+fn hand_layers_at_start(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let settings = *state.settings();
+    if !(settings.assistant_enabled && settings.hotspots_enabled) {
+        return;
+    }
+    let Some(store) = app.state::<hotspot_store::HotspotState>().get(app) else {
+        return;
+    };
+    if let Some([latitude, longitude]) = store.last_place() {
+        hand_hotspot_layers(&state, layers_at(app, &store, latitude, longitude).1);
+    }
+}
+
+/// After the stock changed: the engine gets the same layers as last time with the
+/// stored points as they are now.
+fn refresh_hotspot_layers(app: &AppHandle, store: &hotspot_store::HotspotStore) {
+    let state = app.state::<AppState>();
+    // The keys are copied out first: the store is not read under the session lock.
+    let keys: Option<Vec<thermal_layer::LayerKey>> = state.session().as_ref().and_then(|s| {
+        s.hotspot_layers.as_ref().map(|layers| {
+            layers
+                .iter()
+                .filter_map(|layer| thermal_layer::LayerKey::parse(&layer.key))
+                .collect()
+        })
+    });
+    if let Some(keys) = keys {
+        let layers = keys
+            .into_iter()
+            .map(|key| HotspotLayer {
+                key: key.as_string(),
+                points: store.points(key),
+            })
+            .collect();
+        hand_hotspot_layers(&state, layers);
+    }
+}
+
+/// Runs a request of the store on a thread of its own (it may wait for the network for
+/// seconds) and does not wait for it. After a successful one the engine gets the new
+/// points, and the page hears of new ones.
+fn spawn_hotspot_fetch(
+    app: AppHandle,
+    store: Arc<hotspot_store::HotspotStore>,
+    // `FnOnce`: a closure that is called once; `Send + 'static` so it may go to another
+    // thread and outlive this function.
+    fetch: impl FnOnce(&hotspot_store::HotspotStore) -> hotspot_store::Outcome + Send + 'static,
+) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let hotspot_store::Outcome::Fetched { new_points } = fetch(&store) {
+            refresh_hotspot_layers(&app, &store);
+            if new_points > 0 {
+                let _ = app.emit(HOTSPOTS_CHANGED, ());
+            }
+        }
+    });
+}
+
+/// Called by the UI every 10 s while there is a fix, on the ground and in the air. Hands
+/// the layers to the engine and fetches around the position if allowed and needed (the
+/// gate allows it only standing on the ground).
+#[tauri::command]
+async fn hotspots_tick(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    latitude: f64,
+    longitude: f64,
+) -> Result<(), String> {
+    if !(-90.0..=90.0).contains(&latitude) || !(-180.0..=180.0).contains(&longitude) {
+        return Err("no valid position".to_owned());
+    }
+    let store = app
+        .state::<hotspot_store::HotspotState>()
+        .get(&app)
+        .ok_or("no data folder")?;
+    let (key, layers) = layers_at(&app, &store, latitude, longitude);
+    hand_hotspot_layers(&state, layers);
+    let gate = hotspot_gate(&state);
+    let now = std::time::SystemTime::now();
+    spawn_hotspot_fetch(app.clone(), store, move |store| {
+        store.fetch_around(key, latitude, longitude, gate, now)
+    });
+    Ok(())
+}
+
+/// The stored points of the layer shown now inside the view (strongest 300), and a
+/// request for the view if allowed and needed. `map_on`: the "Thermik" button is on.
+/// `layer`: the layer of the flight (`status.thermal.hotspotLayer`), else `null`.
+// `allow`: a Tauri command takes its arguments one by one, as the page names them.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn hotspots_in_view(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+    zoom: f64,
+    map_on: bool,
+    layer: Option<String>,
+) -> Result<Vec<HotspotDto>, String> {
+    let mut gate = hotspot_gate(&state);
+    if !gate.enabled {
+        // Points or assistant off: nothing shown, nothing requested.
+        return Ok(Vec::new());
+    }
+    // Requests for the view only while the "Thermik" button is on.
+    gate.enabled = map_on;
+    let view = hotspot_store::Bounds {
+        south,
+        west,
+        north,
+        east,
+    };
+    let (latitude, longitude) = ((south + north) / 2.0, (west + east) / 2.0);
+    if !latitude.is_finite() || !longitude.is_finite() {
+        return Err("no valid view".to_owned());
+    }
+    let chosen = thermal_layer::choose(&thermal_layer::load(&app), unix_now(), latitude, longitude);
+    let key = hotspot_store::shown_layer(layer.as_deref(), chosen)?;
+    let store = app
+        .state::<hotspot_store::HotspotState>()
+        .get(&app)
+        .ok_or("no data folder")?;
+    // In a flight only its layer; on the ground a fallback where the chosen one is empty.
+    let flight_layer = layer.is_some().then_some(key);
+    let points = store
+        .points_shown(chosen, flight_layer, &view, VIEW_POINTS_LIMIT)
+        .into_iter()
+        .map(|point| HotspotDto {
+            latitude_deg: point.latitude_deg,
+            longitude_deg: point.longitude_deg,
+            probability: point.probability,
+        })
+        .collect();
+    let now = std::time::SystemTime::now();
+    spawn_hotspot_fetch(app.clone(), store, move |store| {
+        store.fetch_view(key, &view, zoom, gate, now)
+    });
+    Ok(points)
+}
+
+/// How many points are stored and when the surroundings were fetched last. `async`: the
+/// first call reads the stored files, which the main thread should not wait for.
+#[tauri::command]
+async fn hotspots_info(app: AppHandle) -> hotspot_store::StoreInfo {
+    match app.state::<hotspot_store::HotspotState>().get(&app) {
+        Some(store) => store.info(),
+        None => hotspot_store::StoreInfo {
+            points: 0,
+            position_fetched_unix_s: None,
+        },
+    }
 }
 
 #[tauri::command]
@@ -610,6 +872,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(maps::Maps::default())
         .manage(thermal_cache::ThermalState::default())
+        .manage(hotspot_store::HotspotState::default())
         .manage(airspace::Loaded::default())
         .manage(share::Downloads::default())
         .manage(stats::Cache::default())
@@ -642,6 +905,9 @@ pub fn run() {
             thermal_tiles,
             thermal_cache_size,
             clear_thermal_cache,
+            hotspots_tick,
+            hotspots_in_view,
+            hotspots_info,
             permissions,
             open_settings,
             interrupted_session,
@@ -689,7 +955,8 @@ pub fn run() {
             smoke::smoke_report,
             smoke::smoke_note,
             smoke::smoke_keep_flight,
-            smoke::smoke_thermal_counts
+            smoke::smoke_thermal_counts,
+            smoke::smoke_hotspot_names
         ])
         .setup(|app| {
             *app.state::<AppState>().settings() = settings::load(app.handle());
@@ -733,6 +1000,20 @@ pub fn run() {
         });
 }
 
+/// Runs every step in order, also after one failed, and returns the first error.
+// `Box<dyn FnOnce() -> …>`: any closure that is called once, boxed so different ones fit in
+// one list; `'_` lets them borrow from the caller.
+fn run_every_step(steps: Vec<Box<dyn FnOnce() -> Result<(), String> + '_>>) -> Result<(), String> {
+    let mut first = Ok(());
+    for step in steps {
+        let result = step();
+        if first.is_ok() {
+            first = result;
+        }
+    }
+    first
+}
+
 /// The app is about to end without the user having pressed "Stop": the window was
 /// closed, or iOS terminates the app (e.g. swiped away in the app switcher, also while
 /// running in the background). Ends the session like "Stop" does, so the flight file
@@ -752,5 +1033,33 @@ pub(crate) fn end_session_on_exit(app: &AppHandle) {
         drop(session);
         session_marker::remove(app);
         eprintln!("session ended on exit, flights and logs saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[test]
+    fn every_step_runs_and_the_first_error_is_returned() {
+        // `RefCell`: lets the closures below note what ran through a shared reference.
+        let ran = RefCell::new(Vec::new());
+        let step = |name: &'static str, result: Result<(), String>| {
+            let ran = &ran;
+            Box::new(move || {
+                ran.borrow_mut().push(name);
+                result
+            }) as Box<dyn FnOnce() -> Result<(), String> + '_>
+        };
+        let result = run_every_step(vec![
+            step("points", Err("points failed".to_owned())),
+            step("engine", Ok(())),
+            step("page", Ok(())),
+            step("tiles", Err("tiles failed".to_owned())),
+        ]);
+        assert_eq!(result, Err("points failed".to_owned()));
+        assert_eq!(*ran.borrow(), ["points", "engine", "page", "tiles"]);
+        assert_eq!(run_every_step(vec![step("a", Ok(()))]), Ok(()));
     }
 }

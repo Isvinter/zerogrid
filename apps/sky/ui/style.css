@@ -257,6 +257,26 @@ body {
   stroke-width: 1;
   stroke-linejoin: round;
 }
+/* The whole row is the tap target while it can change its line (gloves): no small button,
+   no flash of the web view's tap highlight. */
+#assist[role="button"] {
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#assist[role="button"]:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+/* The mark that a tap changes the line; it never shrinks, the text gives way instead. */
+#assist-cycle {
+  flex: none;
+  padding: 0 6px;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1;
+}
 #assist-button {
   flex: none;
   min-height: 40px;

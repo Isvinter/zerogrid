@@ -43,6 +43,9 @@ pub struct Glide {
     pub course_deg: f64,
     /// Mean ground speed over the window in m/s.
     pub ground_speed_mps: f64,
+    /// Height lost per second over the window in m/s (positive = sinking), measured from
+    /// the altitudes, not derived from the capped ratio.
+    pub sink_mps: f64,
 }
 
 /// Collects samples and evaluates the glide over the last `window_s` seconds.
@@ -142,6 +145,7 @@ impl GlideEstimator {
                 newest.longitude_deg,
             ),
             ground_speed_mps,
+            sink_mps: height_lost / span,
         })
     }
 }
@@ -184,6 +188,17 @@ mod tests {
         assert!((g.ratio - 8.0).abs() < 0.05, "{}", g.ratio);
         assert!(g.course_deg < 0.5 || g.course_deg > 359.5);
         assert!((g.ground_speed_mps - 10.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn sink_is_measured_from_the_altitudes() {
+        // 30 m lost over 20 s.
+        let g = fed(20.0, &line(0.0, 30, 0.0, 10.0, 1.5)).glide().unwrap();
+        assert!((g.sink_mps - 1.5).abs() < 0.01, "{}", g.sink_mps);
+        // The ratio is capped at 40 here, the sink is not affected by the cap.
+        let g = fed(20.0, &line(0.0, 30, 0.0, 10.0, 0.2)).glide().unwrap();
+        assert_eq!(g.ratio, 40.0);
+        assert!((g.sink_mps - 0.2).abs() < 0.01, "{}", g.sink_mps);
     }
 
     #[test]
