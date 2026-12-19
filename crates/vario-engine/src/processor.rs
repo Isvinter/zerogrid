@@ -648,6 +648,11 @@ pub struct Processor {
     flight_layer: FlightLayer,
     /// Where the flight in the air took off; the layer is chosen around it.
     layer_anchor: Option<(f64, f64)>,
+    /// Where the glider circled in a thermal of this flight (latitude, longitude of each
+    /// counted circle), for the whole flight: the choosing thread gets them again when the
+    /// thermal points are switched on later in the flight (it forgets them when they are
+    /// switched off). Forgotten with the thermals (takeoff, landing, assistant off).
+    own_thermal_places: Vec<(f64, f64)>,
     /// Glide performance measured in this flight, and the fix time it was measured at.
     performance: Option<(Performance, f64)>,
     /// Fix time of the last choice handed out.
@@ -708,6 +713,7 @@ impl Processor {
             hotspot_layers: Vec::new(),
             flight_layer: FlightLayer::Open,
             layer_anchor: None,
+            own_thermal_places: Vec::new(),
             performance: None,
             last_hotspot_query_s: None,
             hotspot_jobs: Vec::new(),
@@ -948,6 +954,7 @@ impl Processor {
         self.thermal.reset();
         self.thermal_fix_s = None;
         self.thermal_memory.reset();
+        self.own_thermal_places.clear();
     }
 
     /// Forgets everything about the thermal points of a flight (takeoff, landing,
@@ -1186,12 +1193,18 @@ impl Processor {
         if let Some(circle) = self.thermal.push(sample, drift) {
             // A thermal for the thermal points too: where the glider circled, at the time
             // of the circle. Unlike the memory's thermal it never drifts on with the wind,
-            // because a thermal point near this place is the same lift.
-            if self.thermal_memory.note_circle(circle) && self.hotspots_active() {
-                self.hotspot_jobs.push(HotspotJob::OwnThermal {
-                    latitude_deg: circle.latitude_deg,
-                    longitude_deg: circle.longitude_deg,
-                });
+            // because a thermal point near this place is the same lift. Kept also while the
+            // points are off; once their layer is fixed the choosing thread has the earlier
+            // ones (see `update_hotspots`) and gets each new one here.
+            if self.thermal_memory.note_circle(circle) {
+                self.own_thermal_places
+                    .push((circle.latitude_deg, circle.longitude_deg));
+                if self.hotspots_active() && matches!(self.flight_layer, FlightLayer::Fixed(_)) {
+                    self.hotspot_jobs.push(HotspotJob::OwnThermal {
+                        latitude_deg: circle.latitude_deg,
+                        longitude_deg: circle.longitude_deg,
+                    });
+                }
             }
         }
         if self.thermal.is_circling() && self.hotspots_active() {
@@ -1247,6 +1260,14 @@ impl Processor {
             if let Some(layer) = &layer {
                 self.hotspot_jobs
                     .push(HotspotJob::Points(Arc::clone(&layer.points)));
+                // The thermals circled so far in this flight, also before the points were
+                // switched on (switching them off made the choosing thread forget them).
+                for &(latitude_deg, longitude_deg) in &self.own_thermal_places {
+                    self.hotspot_jobs.push(HotspotJob::OwnThermal {
+                        latitude_deg,
+                        longitude_deg,
+                    });
+                }
             }
             self.flight_layer = FlightLayer::Fixed(layer);
         }
@@ -3644,6 +3665,47 @@ mod tests {
             }
             assert_next_is(&processor, &expected, &format!("lift {lift}"));
         }
+    }
+
+    #[test]
+    fn a_thermal_of_this_flight_stays_known_when_the_points_are_switched_on_later() {
+        // As above with lift: P lies about 430 m from where the glider circled (30 s to
+        // 130 s), Q farther out. The thermal is known for the whole flight, also to points
+        // switched off and on again after the circles, or on only after them (found by the
+        // desktop self-test: switching off forgot the thermals, and P came back).
+        let start = fix_at(&events(thermal_flight_with(true)), 0.0);
+        let p = point_from(&start, 300.0, -290.0);
+        let q = point_from(&start, 300.0, -750.0);
+        let off = VarioSettings {
+            hotspots_enabled: false,
+            ..hotspot_settings()
+        };
+        for (label, first) in [("off and on again", hotspot_settings()), ("on later", off)] {
+            let layers = vec![layer("jul_10", vec![p, q])];
+            let mut processor = hotspot_processor(&first, 900.0, layers);
+            let mut chooser = ChooserLoop::new(900.0);
+            let all = events(thermal_flight_with(true));
+            fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 150.0);
+            processor.set_settings(&off);
+            fly(&mut processor, &mut chooser, &all, 150.0, 155.0);
+            processor.set_settings(&hotspot_settings());
+            fly(&mut processor, &mut chooser, &all, 155.0, 200.0);
+            assert_next_is(&processor, &q, label);
+        }
+        // Switching the assistant off forgets the thermals (and so does a new flight).
+        let layers = vec![layer("jul_10", vec![p, q])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 900.0, layers);
+        let mut chooser = ChooserLoop::new(900.0);
+        let all = events(thermal_flight_with(true));
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 150.0);
+        processor.set_settings(&VarioSettings {
+            assistant_enabled: false,
+            ..hotspot_settings()
+        });
+        fly(&mut processor, &mut chooser, &all, 150.0, 155.0);
+        processor.set_settings(&hotspot_settings());
+        fly(&mut processor, &mut chooser, &all, 155.0, 200.0);
+        assert_next_is(&processor, &p, "assistant off and on again");
     }
 
     #[test]

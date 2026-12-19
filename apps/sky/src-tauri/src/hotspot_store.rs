@@ -651,19 +651,135 @@ impl HotspotState {
 
 /// The fetcher of the self-test: it never reaches the network.
 fn smoke_fetch() -> Box<dyn Fetch> {
-    Box::new(SmokeOffline)
+    Box::new(SmokeHotspots)
 }
 
-/// Answers every request with "no network", without sending anything.
-struct SmokeOffline;
+/// A test point of the self-test: where it lies from the middle of the requested
+/// rectangle (m north, m east) and its probability, which no other test point has, so
+/// that the self-test can tell from the stock which one was shown.
+pub struct SmokePoint {
+    pub name: &'static str,
+    pub north_m: f64,
+    pub east_m: f64,
+    pub probability: f64,
+}
 
-impl Fetch for SmokeOffline {
-    fn get(&self, _url: &str) -> Result<Vec<u8>, FetchError> {
-        Err(FetchError::Offline)
+/// The test points around the middle of every requested rectangle. The self-test fetches
+/// once, standing at the launch of the desktop flight (`sim::long_flight`), so the middle
+/// is the launch (the rectangle is ±30 km around the position) and these are places in
+/// that flight. The flight (ground track, with 4 m/s of wind from the west; north and east
+/// of the launch) circles in the first thermal from 50 s to 250 s, drifting east along
+/// north ≈ -25 m from east 420 m to 1220 m; it glides on east along north 0 to east 1640 m
+/// (285 s), circles weakly at east 1680–1800 m (to 325 s) and in lift at east 1830–2060 m,
+/// north -5 to -45 m (to 385 s), then glides south along east ≈ 2040 m (north -640 m at
+/// 450 s, -1420 m at 545 s). Where the self-test looks for the points (from 255 s on, and
+/// at 385–450 s), the two that must never be shown are nearer than the reachable one, so
+/// that a broken filter would show them instead:
+///
+/// - "reachable", probability 0.5, 800 m north, 1500 m east: about 830 m from the glider
+///   when it leaves the first thermal at 1920 m, and reachable with a school glider in the
+///   wind with more than 1000 m to spare over the valley (the ground of the self-test is
+///   `sim::SmokeGround`). It stays more than 800 m from every circle of the flight, and
+///   the flight never passes within 300 m of it, so it is never ticked off.
+/// - "weak", probability 0.10, under the 0.15 a point needs: 550 m north, 1300 m east,
+///   about 550 m from the glider at 255 s; more than 500 m from every circle and 300 m
+///   from the track, so only its probability keeps it out.
+/// - "own thermal", probability 0.65: 450 m south, 1100 m east, about 425 m from the
+///   circles of the first thermal (closer than the 500 m that make it the same lift) and
+///   about 400 m from the track while circling (more than the 300 m that tick a point
+///   off), so only the rule about the own thermal keeps it out. Before the first thermal
+///   it is a fair choice and is chosen: without a wind estimate the glide holds ±30°
+///   around the course east, and it lies about 28° off it; the glider has not circled
+///   there yet. The self-test allows it there and only there.
+///
+/// The test `the_test_points_lie_as_the_self_test_needs` in `sim.rs` checks all of this
+/// against the flight.
+pub const SMOKE_POINTS: [SmokePoint; 3] = [
+    SmokePoint {
+        name: "reachable",
+        north_m: 800.0,
+        east_m: 1500.0,
+        probability: 0.5,
+    },
+    SmokePoint {
+        name: "weak",
+        north_m: 550.0,
+        east_m: 1300.0,
+        probability: 0.10,
+    },
+    SmokePoint {
+        name: "own thermal",
+        north_m: -450.0,
+        east_m: 1100.0,
+        probability: 0.65,
+    },
+];
+
+/// The name of the test point with this probability, `None` for any other.
+pub fn smoke_point_name(probability: f64) -> Option<&'static str> {
+    SMOKE_POINTS
+        .iter()
+        .find(|point| point.probability == probability)
+        .map(|point| point.name)
+}
+
+/// Answers every request with [`SMOKE_POINTS`] around the middle of the requested
+/// rectangle, as a GeoJSON feature collection like kk7's, without sending anything.
+struct SmokeHotspots;
+
+impl Fetch for SmokeHotspots {
+    fn get(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        let bounds = bounds_of_url(url)
+            .filter(Bounds::is_valid)
+            .ok_or_else(|| FetchError::Other(format!("no rectangle in {url}")))?;
+        let (latitude, longitude) = (
+            (bounds.south + bounds.north) / 2.0,
+            (bounds.west + bounds.east) / 2.0,
+        );
+        let features: Vec<serde_json::Value> = SMOKE_POINTS
+            .iter()
+            .map(|point| {
+                let (lat, lon) =
+                    geo::offset_position(latitude, longitude, point.north_m, point.east_m);
+                // `json!` builds a JSON value from this literal, in kk7's shape.
+                serde_json::json!({
+                    "type": "Feature",
+                    "geometry": { "type": "Point", "coordinates": [lon, lat] },
+                    "properties": { "probability": point.probability },
+                })
+            })
+            .collect();
+        serde_json::to_vec(&serde_json::json!({
+            "type": "FeatureCollection",
+            "features": features,
+        }))
+        .map_err(|error| FetchError::Other(error.to_string()))
     }
 
     fn reaches_network(&self) -> bool {
         false
+    }
+}
+
+/// The rectangle of a URL made by [`hotspots_url`]: the four numbers after the last `/`
+/// and before `?`.
+fn bounds_of_url(url: &str) -> Option<Bounds> {
+    let last = url.rsplit('/').next()?;
+    let numbers: Vec<f64> = last
+        .split('?')
+        .next()?
+        .split(',')
+        .map(|part| part.parse().ok())
+        // `collect` into `Option<Vec<_>>`: `None` as soon as one part is not a number.
+        .collect::<Option<_>>()?;
+    match numbers[..] {
+        [south, west, north, east] => Some(Bounds {
+            south,
+            west,
+            north,
+            east,
+        }),
+        _ => None,
     }
 }
 
@@ -1681,11 +1797,46 @@ mod tests {
 
     #[test]
     fn the_smoke_fetch_never_reaches_the_network() {
-        let fetch = smoke_fetch();
-        assert!(!fetch.reaches_network());
-        assert_eq!(
-            fetch.get("https://thermal.kk7.ch/api/hotspots/geojson/jul_10/0,0,1,1?limit=250"),
-            Err(FetchError::Offline)
-        );
+        assert!(!smoke_fetch().reaches_network());
+    }
+
+    #[test]
+    fn the_smoke_fetch_answers_its_points_around_the_middle_of_the_rectangle() {
+        let bounds = Bounds::around(47.664, 11.527, AROUND_HALF_SIDE_M);
+        let body = smoke_fetch()
+            .get(&hotspots_url(key("jul_10"), &bounds))
+            .expect("an answer");
+        let points = parse_hotspots(&body).expect("parsable points");
+        assert_eq!(points.len(), SMOKE_POINTS.len());
+        for (point, wanted) in points.iter().zip(&SMOKE_POINTS) {
+            // The URL has five decimals (about 1 m), so the middle is known to about 1 m.
+            let (lat, lon) = geo::offset_position(47.664, 11.527, wanted.north_m, wanted.east_m);
+            assert!(geo::distance_m(lat, lon, point.latitude_deg, point.longitude_deg) < 2.0);
+            assert_eq!(point.probability, wanted.probability);
+            assert_eq!(smoke_point_name(point.probability), Some(wanted.name));
+        }
+        // Another rectangle, other places: the points move with its middle.
+        let body = smoke_fetch()
+            .get(&hotspots_url(
+                key("jul_10"),
+                &Bounds::around(46.0, 8.0, 5000.0),
+            ))
+            .expect("an answer");
+        let moved = parse_hotspots(&body).expect("parsable points");
+        assert!((moved[0].latitude_deg - 46.0).abs() < 0.02);
+        assert!((moved[0].longitude_deg - 8.0).abs() < 0.03);
+    }
+
+    #[test]
+    fn the_smoke_fetch_refuses_a_url_without_a_rectangle() {
+        assert!(matches!(
+            smoke_fetch().get("https://thermal.kk7.ch/api/hotspots/geojson/jul_10/x?limit=250"),
+            Err(FetchError::Other(_))
+        ));
+        assert!(matches!(
+            smoke_fetch().get("https://thermal.kk7.ch/api/hotspots/geojson/jul_10/1,0,0,1"),
+            Err(FetchError::Other(_))
+        ));
+        assert_eq!(smoke_point_name(0.42), None);
     }
 }

@@ -151,8 +151,8 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
     .inspect_err(|_| sensor_bridge::disconnect())?;
     engine.set_warning_settings(state.warning().clone());
     engine.set_airspaces(airspace::loaded(&app));
-    if let Some(store) = maps::store(&app) {
-        engine.set_terrain(Arc::new(maps::RegionTerrain(store)));
+    if let Some(terrain) = engine_terrain(&app) {
+        engine.set_terrain(terrain);
     }
 
     session_marker::create(&app);
@@ -176,6 +176,21 @@ async fn start(app: AppHandle, state: State<'_, AppState>) -> Result<StartInfo, 
         audio: audio_info,
         log_dir: log_dir.map(|dir| dir.to_string_lossy().into_owned()),
     })
+}
+
+/// The ground for the engine: the installed regions. In the desktop self-test also the
+/// made-up ground under the simulated flight where no region knows the ground
+/// (`sim::SmokeGround`), so that it can check the landing point and the thermal points.
+// `Arc<dyn Terrain>`: a shared terrain of any type that implements the trait.
+fn engine_terrain(app: &AppHandle) -> Option<Arc<dyn flight_core::terrain::Terrain>> {
+    let regions = maps::store(app).map(|store| {
+        Arc::new(maps::RegionTerrain(store)) as Arc<dyn flight_core::terrain::Terrain>
+    });
+    #[cfg(desktop)]
+    if smoke::enabled() {
+        return Some(Arc::new(sim::SmokeGround { regions }));
+    }
+    regions
 }
 
 #[tauri::command]
@@ -234,9 +249,9 @@ async fn open_settings(app: AppHandle) -> Result<(), String> {
 async fn offline_maps(app: AppHandle) -> Result<maps::OfflineMaps, String> {
     let maps = maps::reload(&app)?;
     // Regions may have changed: the engine gets the new ground elevations.
-    if let Some(store) = maps::store(&app) {
+    if let Some(terrain) = engine_terrain(&app) {
         app.state::<AppState>()
-            .with_engine(|engine| engine.set_terrain(Arc::new(maps::RegionTerrain(store))));
+            .with_engine(|engine| engine.set_terrain(terrain));
     }
     Ok(maps)
 }
@@ -897,7 +912,8 @@ pub fn run() {
             smoke::smoke_report,
             smoke::smoke_note,
             smoke::smoke_keep_flight,
-            smoke::smoke_thermal_counts
+            smoke::smoke_thermal_counts,
+            smoke::smoke_hotspot_names
         ])
         .setup(|app| {
             *app.state::<AppState>().settings() = settings::load(app.handle());

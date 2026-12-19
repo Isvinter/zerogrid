@@ -27,6 +27,22 @@ const thermalSeen = {
   mapPoints: 0,
   dots: 0,
 };
+// What the thermal points showed during the flight, for the smoke test as `thermalSeen`:
+// `next` ("Thermik …" stood in the assist row), `cycle` (its „⇄“ was visible), the most
+// markers on the map at once, the ring around the chosen point, every point the engine
+// chose (`status.thermal.next`, as [latitude, longitude], each once) before a thermal of
+// the flight was noted and after, with the layer of the flight, and what the smoke
+// test's taps on the row showed (`clicks`, set by smoke.rs).
+const hotspotSeen = {
+  next: false,
+  cycle: false,
+  markers: 0,
+  ring: false,
+  chosenBefore: [],
+  chosen: [],
+  layer: null,
+  clicks: null,
+};
 
 const invoke = window.__TAURI__.core.invoke;
 const $ = (id) => document.getElementById(id);
@@ -191,6 +207,22 @@ function render(status) {
   thermalSeen.back ||= $("assist").dataset.kind === "back";
   thermalSeen.mapPoints = Math.max(thermalSeen.mapPoints, FlightMap.thermalPointCount());
   renderHotspots(status);
+  noteHotspotsSeen(status?.thermal ?? null);
+}
+
+/** Fills `hotspotSeen` from a status's thermal assistant and the page as it is now. */
+function noteHotspotsSeen(thermal) {
+  const next = thermal?.next;
+  const chosen = (thermal?.thermals ?? []).length > 0 ? hotspotSeen.chosen : hotspotSeen.chosenBefore;
+  if (next && !chosen.some(([lat, lon]) => lat === next.latitudeDeg && lon === next.longitudeDeg)) {
+    chosen.push([next.latitudeDeg, next.longitudeDeg]);
+  }
+  if (thermal?.hotspotLayer) hotspotSeen.layer = thermal.hotspotLayer;
+  hotspotSeen.next ||= $("assist").dataset.kind === "next";
+  // `offsetParent` is null while the instruments page is hidden; asked only until seen.
+  hotspotSeen.cycle ||= !$("assist-cycle").hidden && $("assist-cycle").offsetParent !== null;
+  hotspotSeen.markers = Math.max(hotspotSeen.markers, FlightMap.hotspotCount());
+  hotspotSeen.ring ||= FlightMap.hotspotChosenShown();
 }
 
 // ---- Assist row ----
