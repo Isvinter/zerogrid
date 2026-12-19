@@ -353,3 +353,61 @@ test("every change reports the state", () => {
   assert.equal(states.at(-1).camera, "free");
   assert.equal(states.at(-1).speed, 30);
 });
+
+/** A WebGL2 context that only counts calls: every create gives a new object, every check passes. */
+function fakeGl() {
+  const counts = {};
+  const gl = new Proxy(
+    {},
+    {
+      get: (_, name) => {
+        if (typeof name !== "string") return undefined;
+        if (/^[A-Z_]+$/.test(name)) return 1;
+        if (name === "counts") return counts;
+        return () => {
+          counts[name] = (counts[name] ?? 0) + 1;
+          if (name.startsWith("create")) return { made: name };
+          if (name.endsWith("Parameter")) return true;
+          if (name === "getAttribLocation") return 0;
+          return undefined;
+        };
+      },
+    },
+  );
+  return gl;
+}
+
+test("a style change adds the same layer again, which frees its old GL resources", () => {
+  const { map, replay } = open();
+  const layer = map.getLayer("replay-flight");
+  const gl = fakeGl();
+  layer.onAdd(map, gl);
+  assert.equal(gl.counts.deleteProgram, undefined);
+
+  // setStyle(…, { diff: false }) drops the layer without onRemove; style.load adds it back.
+  map.layers.clear();
+  map.fire("style.load");
+  assert.equal(map.getLayer("replay-flight"), layer);
+  layer.onAdd(map, gl);
+  assert.equal(gl.counts.deleteProgram, 2);
+  assert.equal(gl.counts.deleteVertexArray, 3);
+  assert.equal(gl.counts.deleteBuffer, 3);
+
+  layer.onRemove(map, gl);
+  assert.equal(gl.counts.deleteProgram, 4);
+  layer.onRemove(map, gl);
+  assert.equal(gl.counts.deleteProgram, 4);
+  replay.close();
+});
+
+test("closing frees the layer's GL resources when the style has dropped it", () => {
+  const { map, replay } = open();
+  const layer = map.getLayer("replay-flight");
+  const gl = fakeGl();
+  layer.onAdd(map, gl);
+  map.layers.clear();
+  replay.close();
+  assert.equal(map.named("removeLayer").length, 0);
+  assert.equal(gl.counts.deleteProgram, 2);
+  assert.equal(gl.counts.deleteBuffer, 3);
+});

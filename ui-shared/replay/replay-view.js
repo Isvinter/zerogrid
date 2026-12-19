@@ -65,6 +65,8 @@ const SKY = {
 const LINE_PX = 3;
 const PLUMB_PX = 1.5;
 const GLIDER_PX = 16;
+/** Per plumb vertex: 1 where it lies at the glider, 0 where it lies at altitude 0 (as `ribbon` orders them). */
+const PLUMB_AT_GLIDER = [1, 1, 0, 0, 1, 0];
 
 const LINE_VS = `#version 300 es
 uniform mat4 u_matrix;
@@ -148,7 +150,7 @@ function program(gl, vs, fs) {
 /**
  * The flight in the air: ribbon, glider and its plumb line down to altitude 0 (the terrain hides
  * the rest). Positions are relative to the first fix: whole-world mercator coordinates as 32-bit
- * floats would jitter by metres. Only MapLibre calls onAdd/render/onRemove.
+ * floats would jitter by metres. MapLibre calls onAdd/render/onRemove; the replay may call release.
  * @implements {CustomLayer}
  */
 class FlightLayer {
@@ -167,12 +169,21 @@ class FlightLayer {
     this.matrix = new Float32Array(16);
     // The plumb line as one ribbon segment; colour white, time -1 so it always counts as flown.
     this.plumb = new Float32Array(6 * STRIDE);
-    for (let v = 0; v < 6; v++) this.plumb.set([1, 1, 1], v * STRIDE + 8);
-    for (let v = 0; v < 6; v++) this.plumb[v * STRIDE + 7] = -1;
+    for (let v = 0; v < 6; v++) {
+      this.plumb[v * STRIDE + 6] = v === 1 || v === 5 ? -1 : 1;
+      this.plumb[v * STRIDE + 7] = -1;
+      this.plumb.set([1, 1, 1], v * STRIDE + 8);
+    }
+    /** The context of the last onAdd while resources are held, for a release without MapLibre. */
+    /** @type {WebGL2RenderingContext | null} */
+    this.gl = null;
   }
 
   /** @param {unknown} _map @param {WebGL2RenderingContext} gl */
   onAdd(_map, gl) {
+    // MapLibre adds the same layer again after a style change without calling onRemove first.
+    this.release();
+    this.gl = gl;
     this.line = program(gl, LINE_VS, LINE_FS);
     this.dot = program(gl, DOT_VS, DOT_FS);
     const line = this.line;
@@ -234,15 +245,15 @@ class FlightLayer {
     for (let row = 0; row < 4; row++) matrix[12 + row] = m[row] * x + m[4 + row] * y + m[12 + row];
     const ratio = globalThis.devicePixelRatio || 1;
 
-    // Plumb line from the glider down to altitude 0, the same side pattern as `ribbon`.
-    const [gx, gy, gz] = glider;
-    const ends = [gz, gz, 0, 0, gz, 0];
-    const others = [0, 0, gz, gz, 0, gz];
+    // Plumb line from the glider down to altitude 0; sides and colour are set once.
+    const gx = glider[0];
+    const gy = glider[1];
+    const gz = glider[2];
     for (let v = 0; v < 6; v++) {
       const o = v * STRIDE;
-      plumb[o] = gx; plumb[o + 1] = gy; plumb[o + 2] = ends[v];
-      plumb[o + 3] = gx; plumb[o + 4] = gy; plumb[o + 5] = others[v];
-      plumb[o + 6] = v === 1 || v === 5 ? -1 : 1;
+      const top = PLUMB_AT_GLIDER[v];
+      plumb[o] = gx; plumb[o + 1] = gy; plumb[o + 2] = top * gz;
+      plumb[o + 3] = gx; plumb[o + 4] = gy; plumb[o + 5] = (1 - top) * gz;
     }
 
     gl.enable(gl.DEPTH_TEST);
@@ -279,8 +290,14 @@ class FlightLayer {
     gl.bindVertexArray(null);
   }
 
-  /** @param {unknown} _map @param {WebGL2RenderingContext} gl */
-  onRemove(_map, gl) {
+  onRemove() {
+    this.release();
+  }
+
+  /** Deletes the programs, buffers and VAOs of the last onAdd, if any. */
+  release() {
+    const { gl } = this;
+    if (!gl) return;
     for (const p of [this.line, this.dot]) if (p) gl.deleteProgram(p);
     for (const part of [this.trackGl, this.plumbGl, this.dotGl]) {
       if (!part) continue;
@@ -289,6 +306,8 @@ class FlightLayer {
     }
     this.line = this.dot = undefined;
     this.trackGl = this.plumbGl = this.dotGl = undefined;
+    this.u = undefined;
+    this.gl = null;
   }
 }
 
@@ -325,8 +344,8 @@ export class Replay {
     const first = flight.fixes[0];
     this.origin = MercatorCoordinate.fromLngLat([first.lon, first.lat], 0);
     this.track = ribbon(flight.fixes, (fix) => this.relative(fix.lon, fix.lat, fix.shown));
-    /** @type {FlightLayer | null} */
-    this.layer = null;
+    // One layer for the whole replay: it is added again after a style change.
+    this.layer = new FlightLayer(this.origin, this.track);
 
     this.before = { pitch: map.getPitch(), maxPitch: map.getMaxPitch(), sky: map.getSky?.() };
     this.onStyle = () => this.install();
@@ -426,6 +445,7 @@ export class Replay {
     map.off("style.load", this.onStyle);
     map.off("dragstart", this.onDrag);
     if (map.getLayer(LAYER)) map.removeLayer(LAYER);
+    else this.layer.release();
     if (map.getSource(SOURCE)) {
       map.setTerrain(null);
       map.removeSource(SOURCE);
@@ -435,7 +455,6 @@ export class Replay {
     this.setHook(null);
     map.jumpTo({ pitch: before.pitch });
     map.setMaxPitch(before.maxPitch);
-    this.layer = null;
   }
 
   /** One played frame; times come from `env.now` so tests can set the clock. */
@@ -471,7 +490,6 @@ export class Replay {
   /** Hands the moment to the layer. */
   updateLayer() {
     const { layer, moment } = this;
-    if (!layer) return;
     layer.nowS = this.ms / 1000;
     layer.glider.set(this.relative(moment.lon, moment.lat, moment.shown));
   }
@@ -499,7 +517,6 @@ export class Replay {
     }
     map.setSky(SKY);
     if (!map.getLayer(LAYER)) {
-      this.layer = new FlightLayer(this.origin, this.track);
       map.addLayer(this.layer);
       this.updateLayer();
     }
