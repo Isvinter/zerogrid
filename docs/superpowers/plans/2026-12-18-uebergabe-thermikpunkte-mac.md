@@ -118,9 +118,9 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
 - **Gleitleistung:** Sky merkt sich Fluggeschwindigkeit und Sinken aus dem Gleiten mit
   Windschätzung 30 min lang; davor rechnet es mit einem Schulschirm (EN-A: 36 km/h, 1,2 m/s
   Sinken), und ohne Windschätzung nur mit der gerade gemessenen Gleitzahl ± 30° um den Kurs.
-  Mit Wind ist die Gleitzahl in jeder Richtung nie besser als die des Schulschirms im selben
-  Wind: Ein schnelles Gleiten oder eines durch steigende Luft verspricht so keine Reichweite,
-  die es nicht gibt.
+  Das gemerkte Sinken zählt nie günstiger als 1,2 m/s, und mit Wind ist die Gleitzahl in jeder
+  Richtung nie besser als die des Schulschirms im selben Wind: Ein schnelles Gleiten oder eines
+  durch steigende Luft verspricht so keine Reichweite, die es nicht gibt.
 - **Kein stehengebliebener Punkt:** Antwortet der Thread der Wahl länger als 5 s nicht, ist der
   Punkt aus der Zeile weg.
 
@@ -336,10 +336,10 @@ Eine Region mit Gelände sollte installiert sein (ohne sie gibt es keinen Punkt 
    Reichweite **15 km**, **300 m** zum Abhaken, Wechselregel **20 % / 10 s**, Gleitleistung des
    **Schulschirms** (36 km/h, 1,2 m/s) vor der ersten gemessenen Gleitstrecke. Welcher Schirm
    fliegt wirklich? Stimmt die Reichweite eher zu optimistisch oder zu vorsichtig?
-   **Nie besser als der Schulschirm:** Mit Wind rechnet Sky in jeder Richtung höchstens mit der
-   Gleitzahl des Schulschirms im selben Wind, auch nach einem schnellen Gleiten oder einem
-   durch steigende Luft; kommt der Schulschirm gegen den Wind nicht voran, zeigt Sky dort
-   nichts. Fliegt dein Schirm deutlich besser, wirkt die Reichweite vorsichtig; das ist
+   **Nie besser als der Schulschirm:** Mit Wind rechnet Sky mit mindestens 1,2 m/s Sinken und
+   in jeder Richtung höchstens mit der Gleitzahl des Schulschirms im selben Wind, auch nach
+   einem schnellen Gleiten oder einem durch steigende Luft; kommt der Schulschirm gegen den
+   Wind nicht voran, zeigt Sky dort nichts. Fliegt dein Schirm deutlich besser, wirkt die Reichweite vorsichtig; das ist
    gewollt. Erscheint dir ein Punkt trotzdem zu weit, notieren (Zeit, Wind, Höhe).
 8. **Der Pfeil zum Punkt:** Ist der Pfeil bei Wind brauchbar, oder zeigt er eher in die falsche
    Richtung? Hilft die Entfernung allein mehr?

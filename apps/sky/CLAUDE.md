@@ -342,8 +342,9 @@ Gelände am Punkt, je Punkt einmal gelesen, wirft zu tief liegende Punkte vorher
 demselben Ergebnis). Jede Antwort trägt die Fix-Zeit ihrer Wahl; der Prozessor zeigt einen
 Punkt nur, solange sie höchstens 5 s alt ist (ein hängender Thread lässt nichts stehen). Der
 Layer eines Flugs bleibt offen, bis ein Layer einen Punkt bis 15 km um den Startplatz hat; eine
-Liste, die erst im Flug kommt, zählt also noch. Mit Wind ist die Gleitzahl in jeder Richtung
-nie besser als die des Schulschirms (EN-A, 10 m/s, 1,2 m/s) im selben Wind (`ratio_towards`). `src-tauri/src/
+Liste, die erst im Flug kommt, zählt also noch. Das gemerkte Sinken zählt nie günstiger als
+1,2 m/s (`glide_model_from`), und mit Wind ist die Gleitzahl in jeder Richtung nie besser als
+die des Schulschirms (EN-A, 10 m/s, 1,2 m/s) im selben Wind (`ratio_towards`). `src-tauri/src/
 hotspot_store.rs` ist der Bestand auf dem Gerät (`thermals/hotspots/<layer>.json` im
 Datenordner) und der **einzige Weg zu kk7** (`HotspotStore::request`: Sperre, Bedarf, Takt,
 erst dann `Fetch::get`). Befehle an die Seite: `hotspots_tick(latitude, longitude)` (mit jedem

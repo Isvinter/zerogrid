@@ -991,14 +991,19 @@ Beschleuniger geändert haben). Ohne gemerkte Leistung rechnet der **Schulschirm
 also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ oben.
 
 **Nie besser als der Schulschirm** (spätere Festlegung der Abschlussprüfung, vom Nutzer
-bestätigt; `ratio_towards`): Mit Wind gilt in jeder Richtung die **kleinere** von zwei
-Gleitzahlen: der aus der gemerkten Leistung und der des Schulschirms (10 m/s, 1,2 m/s) im
-selben Wind. Kommt der Schulschirm in einer Richtung nicht voran, ist dort nichts erreichbar,
+bestätigt), zwei Teile zusammen. Erstens rechnet das Windmodell mit dem größeren von
+gemerktem Sinken und **1,2 m/s** (`glide_model_from`). Zweitens gilt mit Wind in jeder
+Richtung die **kleinere** von zwei Gleitzahlen: der aus der gemerkten Leistung und der des
+Schulschirms (10 m/s, 1,2 m/s) im selben Wind (`ratio_towards`). Der zweite Teil allein
+reicht nicht: Ein langsames Gleiten durch steigende Luft (7 m/s, 0,6 m/s Sinken, 5 m/s
+Gegenwind) ergäbe 3,3, mehr als der Schirm mit 1,2 m/s schafft (1,7), aber weniger als der
+Schulschirm (4,2). Kommt der Schulschirm in einer Richtung nicht voran, ist dort nichts erreichbar,
 was auch immer gemessen wurde (11 m/s Gegenwind: auch mit gemerkten 15 m/s nichts gegen den
 Wind). Beispiele bei 5 m/s Gegenwind: Ein Gleiten durch steigende Luft (10 m/s, 0,6 m/s
 Sinken) ergäbe 8,3, ein schnelles (13 m/s, 1,2 m/s) 6,7; gerechnet wird beide Male mit 4,2. Eine
 schlechtere Messung (z. B. 8 m/s, 2,0 m/s) macht die Reichweite weiter kleiner. Weil die Regel
-in `ratio_towards` sitzt, gilt sie für die Vorprüfung und das Ablaufen der Gleitbahn gleich.
+in `ratio_towards` sitzt, gilt sie für die Vorprüfung und das Ablaufen der Gleitbahn gleich
+(beide bekommen dasselbe Modell aus `glide_model_from`).
 Der Weg ohne Wind (± 30° um den Kurs, Kappe 9) bleibt, wie er ist.
 
 ### Takt, Zeitpunkt, Anzeige
