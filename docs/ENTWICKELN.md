@@ -39,6 +39,8 @@ Nach Änderungen am Frontend `pnpm build` wiederholen. Die rechenbaren Teile der
 node --test apps/base/ui/tests/*.test.mjs
 ```
 
+Der Kern des Flug-Replays liegt in `ui-shared/replay/` und wird über die Tests von Base geprüft.
+
 ## Umgebungsvariablen und Selbsttests von Base
 
 | Umgebungsvariable | Wirkung |
