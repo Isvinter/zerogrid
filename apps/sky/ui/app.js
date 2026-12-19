@@ -27,21 +27,26 @@ const thermalSeen = {
   mapPoints: 0,
   dots: 0,
 };
-// What the thermal points showed during the flight, for the smoke test as `thermalSeen`:
-// `next` ("Thermik …" stood in the assist row), `cycle` (its „⇄“ was visible), the most
-// markers on the map at once, the ring around the chosen point, every point the engine
-// chose (`status.thermal.next`, as [latitude, longitude], each once) before a thermal of
-// the flight was noted and after, with the layer of the flight, and what the smoke
-// test's taps on the row showed (`clicks`, set by smoke.rs).
+// What the thermal points showed during the flight, for the smoke test as `thermalSeen`,
+// but collected only while the smoke test runs (smoke.rs sets `window.smokeTest`):
+// `next` ("Thermik …" stood in the assist row), `cycle` (its „⇄“ was visible while the
+// row could show "Thermik"), the most markers on the map at once, the ring around the
+// chosen point, every point the engine chose (`status.thermal.next`, as [latitude,
+// longitude], each once) before the first thermal of the flight was noted and after
+// (`thermalNoted` stays true once one was), with the layer of the flight, and what the
+// smoke test's taps on the row and its switching off showed (`clicks`, `off`, set by
+// smoke.rs).
 const hotspotSeen = {
   next: false,
   cycle: false,
   markers: 0,
   ring: false,
+  thermalNoted: false,
   chosenBefore: [],
   chosen: [],
   layer: null,
   clicks: null,
+  off: null,
 };
 
 const invoke = window.__TAURI__.core.invoke;
@@ -207,20 +212,24 @@ function render(status) {
   thermalSeen.back ||= $("assist").dataset.kind === "back";
   thermalSeen.mapPoints = Math.max(thermalSeen.mapPoints, FlightMap.thermalPointCount());
   renderHotspots(status);
-  noteHotspotsSeen(status?.thermal ?? null);
+  if (window.smokeTest) noteHotspotsSeen(status?.thermal ?? null);
 }
 
 /** Fills `hotspotSeen` from a status's thermal assistant and the page as it is now. */
 function noteHotspotsSeen(thermal) {
   const next = thermal?.next;
-  const chosen = (thermal?.thermals ?? []).length > 0 ? hotspotSeen.chosen : hotspotSeen.chosenBefore;
+  // A latch: thermals leave the list after 30 min, the flight still had one.
+  hotspotSeen.thermalNoted ||= (thermal?.thermals ?? []).length > 0;
+  const chosen = hotspotSeen.thermalNoted ? hotspotSeen.chosen : hotspotSeen.chosenBefore;
   if (next && !chosen.some(([lat, lon]) => lat === next.latitudeDeg && lon === next.longitudeDeg)) {
     chosen.push([next.latitudeDeg, next.longitudeDeg]);
   }
   if (thermal?.hotspotLayer) hotspotSeen.layer = thermal.hotspotLayer;
   hotspotSeen.next ||= $("assist").dataset.kind === "next";
+  // Only while "Thermik" is one of the lines (back and landing alone show „⇄“ too).
   // `offsetParent` is null while the instruments page is hidden; asked only until seen.
-  hotspotSeen.cycle ||= !$("assist-cycle").hidden && $("assist-cycle").offsetParent !== null;
+  hotspotSeen.cycle ||= SkyLogic.assistKinds(assistState()).includes("next") &&
+    !$("assist-cycle").hidden && $("assist-cycle").offsetParent !== null;
   hotspotSeen.markers = Math.max(hotspotSeen.markers, FlightMap.hotspotCount());
   hotspotSeen.ring ||= FlightMap.hotspotChosenShown();
 }
