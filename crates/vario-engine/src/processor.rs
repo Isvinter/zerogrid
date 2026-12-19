@@ -70,6 +70,10 @@ const MIN_PERFORMANCE_SINK_MPS: f64 = 0.5;
 /// Airspeeds (m/s) of a glide whose performance is remembered: 18 to 72 km/h covers every
 /// paraglider from minimum sink to full speed bar; outside, the wind estimate is off.
 const PERFORMANCE_AIRSPEED_MPS: std::ops::RangeInclusive<f64> = 5.0..=20.0;
+/// A delivered thermal point is shown at most this long (s of fix time) after the fix of
+/// the choice it answers. The choosing thread answers about every second; a thread that
+/// died or hangs must not leave its last point standing while the glider flies on.
+const HOTSPOT_RESULT_MAX_AGE_S: f64 = 5.0;
 /// Below this speed over ground (m/s, about 7 km/h) the glider counts as standing still.
 const GROUND_STILL_SPEED_MPS: f64 = 2.0;
 /// How long (s) it must stay that slow on the ground before it counts as standing still.
@@ -257,6 +261,13 @@ pub struct HotspotQuery {
     pub model: Option<GlideModel>,
     /// Height (m) above the ground the glider must arrive with at least.
     pub reserve_m: f64,
+}
+
+/// A point the choosing thread delivered, with the fix time (s) of the query it answers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HotspotResult {
+    pub point: Hotspot,
+    pub fix_time_s: f64,
 }
 
 /// Work for the thread that chooses the next thermal point, in the order it arises. The
@@ -664,7 +675,7 @@ pub struct Processor {
     /// Work for the choosing thread not yet handed out by `take_hotspot_jobs`.
     hotspot_jobs: Vec<HotspotJob>,
     /// The point the choosing thread delivered last, if it may be shown.
-    next_hotspot: Option<Hotspot>,
+    next_hotspot: Option<HotspotResult>,
     /// Fix time since which the fixes have been slower than [`GROUND_STILL_SPEED_MPS`].
     slow_since_s: Option<f64>,
     /// Time of the last fix counted for `slow_since_s`.
@@ -1479,23 +1490,37 @@ impl Processor {
         self.hotspots_active() && fix_fresh && fix_3d && !self.thermal.is_circling()
     }
 
-    /// The point the choosing thread delivered. Kept only while a point may be shown.
-    pub fn set_next_hotspot(&mut self, point: Option<Hotspot>) {
-        self.next_hotspot = point.filter(|_| self.shows_hotspots());
+    /// The point the choosing thread delivered. Kept only while a point may be shown and
+    /// the result is fresh.
+    pub fn set_next_hotspot(&mut self, result: Option<HotspotResult>) {
+        self.next_hotspot = result.filter(|result| self.may_show(result));
     }
 
-    /// Forgets the delivered point as soon as none may be shown, so that it cannot come
-    /// back when showing is allowed again before the next choice has arrived.
+    /// Forgets the delivered point as soon as none may be shown or it is too old, so that
+    /// it cannot come back when showing is allowed again before the next choice has arrived.
     fn drop_hidden_hotspot(&mut self) {
-        if !self.shows_hotspots() {
+        if !self
+            .next_hotspot
+            .is_some_and(|result| self.may_show(&result))
+        {
             self.next_hotspot = None;
         }
+    }
+
+    /// A point may be shown now (see [`Processor::shows_hotspots`]) and its result answers
+    /// a fix at most [`HOTSPOT_RESULT_MAX_AGE_S`] older than the last one. A result from
+    /// a later fix than the last (the clock jumped back) does not count either.
+    fn may_show(&self, result: &HotspotResult) -> bool {
+        let fresh = self.last_fix_time_s.is_some_and(|now_s| {
+            (0.0..=HOTSPOT_RESULT_MAX_AGE_S).contains(&(now_s - result.fix_time_s))
+        });
+        fresh && self.shows_hotspots()
     }
 
     /// The point to show, with its distance from the last fix (the thread only delivers
     /// the point; the glider has moved on since).
     fn next_info(&self) -> Option<NextInfo> {
-        let point = self.next_hotspot.filter(|_| self.shows_hotspots())?;
+        let point = self.next_hotspot.filter(|r| self.may_show(r))?.point;
         let fix = self.last_fix?;
         Some(NextInfo {
             latitude_deg: point.latitude_deg,
@@ -3228,7 +3253,9 @@ mod tests {
     struct ChooserLoop {
         state: crate::hotspot_worker::HotspotState,
         terrain: flight_core::terrain::FlatTerrain,
-        result: Option<Hotspot>,
+        result: Option<HotspotResult>,
+        /// The thread hangs: jobs are taken but never answered, the last result stays.
+        hung: bool,
     }
 
     impl ChooserLoop {
@@ -3237,11 +3264,15 @@ mod tests {
                 state: crate::hotspot_worker::HotspotState::new(),
                 terrain: flight_core::terrain::FlatTerrain(ground_m),
                 result: None,
+                hung: false,
             }
         }
 
         fn step(&mut self, processor: &mut Processor) {
             for job in processor.take_hotspot_jobs() {
+                if self.hung {
+                    continue;
+                }
                 if job == HotspotJob::Reset {
                     self.result = None;
                 }
@@ -3574,6 +3605,39 @@ mod tests {
         assert_eq!(processor.flight_info().phase, FlightPhase::Airborne);
         assert_eq!(layer_of(&processor).as_deref(), Some("C"));
         assert_next_is(&processor, &q2, "second glide");
+    }
+
+    #[test]
+    fn a_point_of_a_chooser_that_stopped_answering_goes_after_5_s() {
+        let all = sim_events(glide_flight(vec![Segment::straight(90.0, -1.25)], None));
+        let target = point_from(&fix_at(&all, 60.0), 2000.0, 0.0);
+        let layers = vec![layer("jul_10", vec![target])];
+        let mut processor = hotspot_processor(&hotspot_settings(), 700.0, layers);
+        let mut chooser = ChooserLoop::new(700.0);
+        fly(&mut processor, &mut chooser, &all, f64::NEG_INFINITY, 60.0);
+        assert_next_is(&processor, &target, "answering");
+        let answered_s = chooser.result.unwrap().fix_time_s;
+        assert!(answered_s > 59.0, "{answered_s}");
+
+        // From now on the thread answers nothing; its last result stands.
+        chooser.hung = true;
+        fly(&mut processor, &mut chooser, &all, 60.0, answered_s + 5.0);
+        assert_next_is(&processor, &target, "5 s after the last answer");
+        fly(
+            &mut processor,
+            &mut chooser,
+            &all,
+            answered_s + 5.0,
+            answered_s + 6.0,
+        );
+        assert_eq!(next_of(&processor), None, "6 s after the last answer");
+        fly(&mut processor, &mut chooser, &all, answered_s + 6.0, 75.0);
+        assert_eq!(next_of(&processor), None, "later");
+
+        // It answers again: the point is back.
+        chooser.hung = false;
+        fly(&mut processor, &mut chooser, &all, 75.0, 80.0);
+        assert_next_is(&processor, &target, "answering again");
     }
 
     #[test]

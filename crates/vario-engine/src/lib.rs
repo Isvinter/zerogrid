@@ -37,8 +37,8 @@ use vario_audio::voice::ToneControl;
 use crate::hotspot_worker::HotspotWorker;
 use crate::landing_worker::LandingWorker;
 pub use crate::processor::{
-    AirspaceWarning, FixInfo, HotspotJob, HotspotQuery, LandingInfo, NextInfo, Processor,
-    RecordingInfo, SensorStats, Status, ThermalInfo, TrackPoint, WindInfo,
+    AirspaceWarning, FixInfo, HotspotJob, HotspotQuery, HotspotResult, LandingInfo, NextInfo,
+    Processor, RecordingInfo, SensorStats, Status, ThermalInfo, TrackPoint, WindInfo,
 };
 
 /// The thermal points of one layer.

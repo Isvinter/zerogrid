@@ -16,7 +16,7 @@ use flight_core::hotspots::{ChooserInput, Hotspot, HotspotChooser, Position};
 use flight_core::terrain::{NoTerrain, Terrain};
 
 use crate::lock;
-use crate::processor::{HotspotJob, HotspotQuery};
+use crate::processor::{HotspotJob, HotspotQuery, HotspotResult};
 
 /// What the thread holds: the chooser and the points of this flight. Without threads, so
 /// the processor's tests can run the jobs directly.
@@ -31,9 +31,14 @@ impl HotspotState {
         Self::default()
     }
 
-    /// Carries out one job. Returns the choice for [`HotspotJob::Choose`], `None` for
-    /// the others (they only change what is remembered).
-    pub fn apply(&mut self, job: HotspotJob, terrain: &dyn Terrain) -> Option<Option<Hotspot>> {
+    /// Carries out one job. Returns the choice for [`HotspotJob::Choose`], stamped with
+    /// the fix time of its query; `None` for the others (they only change what is
+    /// remembered).
+    pub fn apply(
+        &mut self,
+        job: HotspotJob,
+        terrain: &dyn Terrain,
+    ) -> Option<Option<HotspotResult>> {
         match job {
             HotspotJob::Reset => {
                 self.chooser.reset();
@@ -51,7 +56,13 @@ impl HotspotState {
             } => self
                 .chooser
                 .note_circling(now_s, latitude_deg, longitude_deg),
-            HotspotJob::Choose(query) => return Some(self.choose(&query, terrain)),
+            HotspotJob::Choose(query) => {
+                let point = self.choose(&query, terrain);
+                return Some(point.map(|point| HotspotResult {
+                    point,
+                    fix_time_s: query.now_s,
+                }));
+            }
         }
         None
     }
@@ -87,7 +98,7 @@ struct Shared {
     /// Bumped by `clear` and `reset`: a choice handed over before is still made (it ticks
     /// points off), but its result is thrown away.
     generation: Mutex<u64>,
-    result: Mutex<Option<Hotspot>>,
+    result: Mutex<Option<HotspotResult>>,
     terrain: Mutex<Arc<dyn Terrain>>,
     stop: AtomicBool,
     /// `true` from taking a job (under the jobs lock) until it is done; lets the tests
@@ -201,8 +212,8 @@ impl HotspotWorker {
         *lock(&self.shared.result) = None;
     }
 
-    /// The point of the latest choice, if any.
-    pub fn result(&self) -> Option<Hotspot> {
+    /// The point of the latest choice, if any, with the fix time of its query.
+    pub fn result(&self) -> Option<HotspotResult> {
         *lock(&self.shared.result)
     }
 
@@ -328,14 +339,14 @@ mod tests {
         worker.send(HotspotJob::Points(Arc::new(vec![point(2000.0)])));
         worker.submit(query(1.0));
         settled(&worker);
-        assert_eq!(worker.result(), Some(point(2000.0)));
+        assert_eq!(worker.result().map(|r| r.point), Some(point(2000.0)));
 
         worker.clear();
         assert_eq!(worker.result(), None);
         // A choice after the clear counts again.
         worker.submit(query(2.0));
         settled(&worker);
-        assert_eq!(worker.result(), Some(point(2000.0)));
+        assert_eq!(worker.result().map(|r| r.point), Some(point(2000.0)));
 
         // A reset also drops the points: nothing to choose from any more.
         worker.reset();
@@ -345,6 +356,22 @@ mod tests {
         assert_eq!(worker.result(), None);
         // Dropping joins the thread; the test would hang here if it did not stop.
         drop(worker);
+    }
+
+    #[test]
+    fn a_result_carries_the_fix_time_of_its_query() {
+        let worker = HotspotWorker::start().unwrap();
+        worker.set_terrain(Arc::new(FlatTerrain(1000.0)));
+        worker.send(HotspotJob::Points(Arc::new(vec![point(2000.0)])));
+        worker.submit(query(7.5));
+        settled(&worker);
+        assert_eq!(
+            worker.result(),
+            Some(HotspotResult {
+                point: point(2000.0),
+                fix_time_s: 7.5
+            })
+        );
     }
 
     #[test]
