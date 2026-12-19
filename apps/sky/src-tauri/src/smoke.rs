@@ -374,8 +374,12 @@ fn check_look(window: &tauri::WebviewWindow) {
 }
 
 /// Switches "Thermikpunkte" on (they are off by default) with its button under
-/// "Einstellungen → Thermikassistent", early enough for the request on the ground before
-/// the simulated takeoff, and goes back to the instruments.
+/// "Einstellungen → Thermikassistent" and goes back to the instruments. The page asks for
+/// the points at once when they are switched on and then every 10 s, and the engine lets a
+/// request through only while it is "calm on the ground": in the desktop flight
+/// (`sim::long_flight`) from about 14 s (10 s after the vario has settled) to the first
+/// steps at 20 s. So the switch waits for that calm; switched on earlier, the request
+/// depended on a later tick falling into those 6 s, which failed once on the Mac.
 fn switch_hotspots_on(window: &tauri::WebviewWindow) {
     NOTED.store(false, Ordering::Relaxed);
     let _ = window.eval(
@@ -383,6 +387,11 @@ fn switch_hotspots_on(window: &tauri::WebviewWindow) {
           const wait = (ms) => new Promise((done) => setTimeout(done, ms));
           const press = (selector) => document.querySelector(selector).click();
           const invoke = window.__TAURI__.core.invoke;
+          let calm = false;
+          for (let tries = 0; tries < 50 && !calm; tries += 1) {
+            calm = (await invoke("status"))?.groundStill === true;
+            if (!calm) await wait(500);
+          }
           press("[data-page=settings]");
           await wait(300);
           press("#settings-assistant");
@@ -396,11 +405,12 @@ fn switch_hotspots_on(window: &tauri::WebviewWindow) {
           await wait(100);
           press("[data-page=instruments]");
           invoke("smoke_note", { text: "hotspots switched on: " + before + " -> " + after + " (" + shown + ")" +
-            " at page " + Math.round(performance.now() / 1000) + " s" });
+            " at page " + Math.round(performance.now() / 1000) + " s, calm on the ground " +
+            (calm ? "ja" : "nein") });
         })().catch((error) => window.__TAURI__.core.invoke("smoke_note",
           { text: "switching the thermal points on failed: " + error }));"##,
     );
-    wait_for_note(Duration::from_secs(10), "switching the thermal points on");
+    wait_for_note(Duration::from_secs(40), "switching the thermal points on");
 }
 
 /// Waits in the page, for the whole flight, until the assist row can show all three of
@@ -1285,7 +1295,9 @@ fn check_settings(window: &tauri::WebviewWindow) {
           { text: "connections check failed: " + error +
                   "\nscript errors: " + JSON.stringify(window.scriptErrors) }));"##,
     );
-    if !wait_for_note(Duration::from_secs(20), "connections report") {
+    // The check itself takes well under 20 s on Linux; on the Mac in a 450 s run the report
+    // came just after 20 s. The wait ends as soon as the report is there.
+    if !wait_for_note(Duration::from_secs(60), "connections report") {
         eprintln!("smoke test: the connections report did not arrive");
     }
 }
