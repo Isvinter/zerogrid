@@ -3,21 +3,35 @@
 Offline-Ökosystem für draußen, mit drei Apps in einem Repository:
 
 - **ZeroGrid Base** (`apps/base`, Desktop): Planung, Karten bauen und für die mobilen Apps bereitstellen.
-- **ZeroGrid Trail** (`apps/trail`, iOS): Karte und Routenplanung für Rad, Longboard, MTB, Wandern und Skitouren.
-- **ZeroGrid Sky** (`apps/sky`, iOS): Flugcomputer für Gleitschirme, siehe [apps/sky/CLAUDE.md](apps/sky/CLAUDE.md).
+- **ZeroGrid Trail** (`apps/trail`, iOS; `apps/trail-android`, Android, im Aufbau): Karte und Routenplanung für Rad, Longboard, MTB, Wandern und Skitouren.
+- **ZeroGrid Sky** (`apps/sky`, iOS): Flugcomputer für Gleitschirme, siehe [ZeroGrid Sky](#zerogrid-sky).
+
+Dazu kommt der **ZeroGrid Server** (`apps/server`) für zu Hause: Kartenbibliothek, Konten, Abgleich
+und Nachrichten, siehe [ZeroGrid Server](#zerogrid-server).
 
 | Dokument | Inhalt |
 |---|---|
 | [PLAN.md](PLAN.md) | Architektur, Entscheidungen, Meilensteine, Risiken |
-| [docs/ALGORITHMEN.md](docs/ALGORITHMEN.md) | wie Statistik, Höhenmeter, Hangneigung und Routen berechnet werden |
+| [docs/ALGORITHMEN.md](docs/ALGORITHMEN.md) | wie Statistik, Höhenmeter, Hangneigung, Routen und die Flugwerte von Sky berechnet werden |
 | [docs/DATENQUELLEN.md](docs/DATENQUELLEN.md) | Kartendaten, Lizenzen, Attribution, verwendete Software |
 | [docs/MESSPROTOKOLL.md](docs/MESSPROTOKOLL.md) | Startzeit, CPU, Speicher, Bildrate, Rechenzeiten |
 
-Stand: **Meilenstein 6 (Phase 1 abgeschlossen)** – Desktop-App mit Offline-Karte (herunterladbare Regionen,
-Topo-Sommerstil mit Schummerung, Höhenlinien, Wanderwegen und MTB-Trails; Winterstil mit
-Hangneigungsklassen, Pisten und Skirouten), Offline-Routenplanung (Wandern, MTB, Trekkingrad,
-Rennrad, Longboard, Auto, manuelle Skitour) mit Höhenprofil, Positionsanzeige, Live-Aufzeichnung
-(absturzsicher), GPX-Import/-Export.
+**Stand (Dezember 2026):**
+
+- **Base** (Desktop, Linux): Offline-Karte aus Regionen (Sommer- und Winterstil, Hangneigung,
+  Höhenlinien, Lufträume), Routenplanung ohne Netz, [Touren](#touren), [Flugbuch](#flugbuch),
+  [Statistik](#statistik), [Ausrüstung](#ausrüstung) und [Packliste](#packliste); baut Regionen
+  und gibt sie im Heimnetz frei, nimmt Touren von Trail und Flüge von Sky an.
+- **Trail** (iPhone): Karte, Routenplanung und Führung ohne Netz, Aufzeichnung von Touren,
+  Nachrichten mit Anhängen und Live-Standort, siehe [iOS](#ios). Für Android ist die erste
+  Stufe (die Karte) gebaut, siehe [Android](#android).
+- **Sky** (iPhone): Vario mit Ton, Aufzeichnung als IGC, Flugkarte mit Lufträumen und
+  Warnungen, Gleitzahl, Wind und Landepunkt, Thermikkarte, Thermikassistent und Thermikpunkte,
+  siehe [ZeroGrid Sky](#zerogrid-sky). Bisher wenig im Flug erprobt.
+- **Server** (zu Hause, erreichbar über ein VPN): Kartenbibliothek, Konten, Abgleich von Touren,
+  Routen und Flügen zwischen den Geräten, Nachrichten.
+
+Alle Apps arbeiten draußen ohne Netz; was Netz braucht, steht jeweils dabei.
 
 ## Voraussetzungen (Ubuntu 24.04 / 26.04)
 
@@ -1517,6 +1531,97 @@ unset ZEROGRID_TEST_PHONE_DIR
 Statt `share-serve` lässt sich auch Base selbst nehmen
 (`OUTDOOR_DATA_DIR=$(mktemp -d)`, „Einstellungen → Verbindungen → Gerät verbinden“, mit
 `OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).
+
+## ZeroGrid Sky
+
+Sky ist ein Flugcomputer für Gleitschirme auf dem iPhone: Vario mit Ton, Aufzeichnung, Flugkarte
+und Hilfen für Thermik und Landung. **Sky ist kein zertifiziertes Instrument** und ersetzt weder
+Luftfahrtkarten noch NOTAMs noch den eigenen Blick. Vieles ist bisher nur am Boden, in Tests und
+im Simulator geprüft und kaum im Flug; die Werte sind als Hilfe gedacht, nicht als Entscheidung.
+
+Die App hat vier Seiten: **Instrumente**, **Karte**, **Flüge** und **Einstellungen**. „Start“ auf
+„Instrumente“ schaltet das Vario ein, „Stopp“ beendet die Sitzung. Vario, Ton und Aufzeichnung
+laufen bei gesperrtem Bildschirm weiter; dafür braucht Sky die Standortberechtigung „Immer“
+(fehlt etwas, sagt es die Assistenzzeile).
+
+- **Vario und Ton:** Der Steigwert kommt aus Luftdruck und Beschleunigung. Steigton ab +0,2 m/s,
+  Sinkton ab −2,5 m/s, dazwischen Stille; Schwellen, Lautstärke und Dämpfung sind einstellbar.
+  Der Ton spielt trotz Stummschalter und mischt sich mit anderen Apps. Mit „Ton erst ab Start“
+  (Vorgabe an) bleibt er am Boden stumm.
+- **Instrumente:** Steigwert, Höhe, Tempo, Kurs, Gleitzahl über Grund und Wind. Den Wind schätzt
+  Sky aus geflogenen Kreisen, die Sterne daneben sagen, wie sicher die Schätzung ist. Zwischen
+  Vario und Kacheln steht die **Assistenzzeile** mit dem gerade Wichtigsten (siehe unten).
+- **Start und Landung** erkennt Sky selbst: Start ab 20 m über dem Gelände einer installierten
+  Region, gezählt ab der Höhe, die im Stand gemessen wurde; ohne Gelände ab 15 km/h. Landung nach
+  30 s Ruhe am Boden (ohne Gelände 60 s). Eine Sitzung kann mehrere Flüge enthalten. Sky zeigt dazu
+  „Bereit“, „In der Luft“ oder „Gelandet“. Bekannte Grenzen: In der
+  Seilbahn entsteht ein Scheinflug, und wo GPS-Höhe und Geländemodell 20 m und mehr
+  auseinanderliegen, wird die Landung nicht erkannt; der Flug endet dann mit „Stopp“.
+- **Aufzeichnung:** Jeder Flug wird eine IGC-Datei (1 Punkt je Sekunde, alle 10 s gesichert) im
+  Ordner `flights`, sichtbar in der App „Dateien“. Die Dateien sind nicht signiert, also nichts
+  für Wettbewerbe oder Rekorde. „Flüge“ listet sie, „Statistik“ dort zählt sie zusammen (siehe
+  [Statistik](#statistik)).
+- **Karte:** die Flugkarte aus installierten Regionen, ohne Netz, hell oder dunkel (echtes Schwarz
+  für OLED), mit Stromleitungen, Seilbahnen, Start- und Landeplätzen, dem eigenen Weg und dem
+  Landepunkt. Regionen lädt Sky von Base im WLAN oder vom eigenen Server (siehe
+  [Offline-Karten](#offline-karten)). Ohne Region zeigt Sky eine Online-Karte, aber kein
+  Gelände: Dann fehlen Landepunkt und Thermikpunkte, und Start und Landung gehen nach der
+  Geschwindigkeit.
+- **Landepunkt:** Mit der aktuellen Gleitzahl rechnet Sky, wo der Schirm in Flugrichtung das
+  Gelände erreicht, zeigt ein Kreuz auf der Karte und Richtung und Entfernung in der
+  Assistenzzeile.
+- **Lufträume:** „Lufträume aktualisieren“ lädt die gewählten Länder von openAIP (CC BY-NC 4.0,
+  nur auf Knopfdruck). Die Karte zeigt sie, ein Tipp listet die Lufträume an der Stelle. Im Flug
+  warnt Sky in zwei Stufen (Vorwarnung, Alarm) mit Ton und Banner; Abstände und Vorwarnzeit sind
+  einstellbar. Die Daten sind zum Lernen gedacht, maßgeblich bleiben die amtlichen Karten.
+- **Thermikkarte:** Der Knopf „Thermik“ auf der Karte legt die Thermikkarte von
+  [thermal.kk7.ch](https://thermal.kk7.ch) halb durchsichtig darüber (Vorgabe aus). Den Layer
+  wählt Sky nach Jahreszeit und Tageszeit oder man legt ihn fest. Kacheln, die einmal zu sehen
+  waren, bleiben auf dem Gerät und sind danach ohne Netz da.
+
+### Thermikassistent
+
+Unter „Einstellungen → Thermikassistent“ ein- und ausschaltbar.
+
+- **Beim Kreisen** ersetzt ein Kreisbild die Kacheln Tempo, Kurs und Gleitzahl: ein Punkt je
+  GPS-Messung des letzten Kreises, groß bei starkem Steigen, hohl bei Sinken, die Flugrichtung oben,
+  ein Pfeil zum Schwerpunkt des Steigens. Die Assistenzzeile sagt „Verlagern“ mit Pfeil oder
+  „Zentriert · Ø +1,4“. Wie lange das Bild nach dem Kreisen bleibt, ist einstellbar (10 bis 60 s).
+- **Nach dem Kreisen** zeigt die Zeile den Weg zurück, etwa „Bart +1,8 · 240 m“ mit Pfeil, für
+  die eingestellte Zeit (2, 5 oder 10 Minuten, oder aus). Die Bärte des Flugs stehen als Punkte
+  mit ihrem mittleren Steigen auf der Karte.
+- **Thermikpunkte** (eigener Schalter, Vorgabe aus): Orte, an denen laut kk7 oft Thermik steht.
+  Die Zeile zeigt den nächsten Punkt, den der Schirm mit Reserve erreicht, etwa „Thermik 1,8 km“
+  mit Pfeil; auf der Karte hat er einen Ring. Gerechnet wird mit der gemessenen Gleitzahl je
+  Richtung und dem Wind, nie besser als ein Schulschirm, mit der eingestellten Reserve über dem
+  Punkt (Vorgabe 150 m) und einer Gleitbahn mindestens 50 m über dem Gelände. Was Sky nicht sicher
+  rechnen kann, zeigt es nicht.
+- **Umschalten:** Gibt es mehrere Zeilen (Bart, Thermik, Landepunkt), steht „⇄“ in der Zeile,
+  und ein Tipp wechselt reihum. Der Landepunkt ist so immer einen Tipp entfernt.
+
+**Wann Sky die Thermikpunkte holt:** nur am Boden und nie im Flug. Mit laufendem Vario holt Sky
+einmal die Umgebung des Standorts (30 km in jede Richtung) und dazu die Ausschnitte, die man sich
+mit „Thermik“ auf der Karte ansieht. Die Punkte bleiben 30 Tage auf dem Gerät. Wer in einem
+Fluggebiet ohne Netz startet, sieht sich die Gegend also vorher zu Hause auf der Karte an oder
+startet das Vario einmal dort, wo es Netz gibt. „Thermik-Speicher leeren“ löscht Kacheln und
+Punkte. Die Daten von kk7 stehen unter CC BY-NC-SA 4.0 (nur nicht-kommerziell); Quelle und
+Regeln: [docs/DATENQUELLEN.md](docs/DATENQUELLEN.md).
+
+### Netz, Daten und Bau
+
+- **Ohne Netz** gehen Vario, Aufzeichnung, Karte aus Regionen, Lufträume, Warnungen und alle
+  Rechnungen. **Netz brauchen** nur das Laden von Regionen, Lufträumen, Thermikkacheln und
+  Thermikpunkten, das Senden an Base und der Abgleich mit dem Server.
+- **Flüge weitergeben:** direkt an Base im WLAN (siehe
+  [Touren von Trail empfangen](#touren-von-trail-empfangen), „Flüge von Sky“) oder über ein Konto
+  am eigenen Server (siehe [Abgleich](#abgleich)). Beides nur, während das Vario gestoppt ist.
+- **Wie gerechnet wird:** [docs/ALGORITHMEN.md](docs/ALGORITHMEN.md), Abschnitte 8 (Gleitzahl,
+  Landepunkt, Wind), 9 (Start und Landung), 10 (Thermikkarte), 12 (Thermikassistent) und 13
+  (Thermikpunkte).
+- **Bauen und testen:** Sky ist eine Tauri-App (Rust, Oberfläche in HTML und JavaScript). Der Bau
+  für das iPhone geschieht auf einem Mac, siehe [docs/sky/ios-test.md](docs/sky/ios-test.md). Auf
+  dem Desktop läuft Sky nur als Entwicklungswerkzeug mit einem simulierten Flug; Aufbau, Befehle
+  und Selbsttests stehen in [apps/sky/CLAUDE.md](apps/sky/CLAUDE.md).
 
 ## iOS
 
