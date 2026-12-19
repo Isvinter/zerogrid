@@ -1,0 +1,117 @@
+# Kommandozeile
+
+Werkzeuge von [ZeroGrid](../README.md) ohne Fenster, zum Auswerten, Bauen und Testen.
+
+```sh
+cargo run --release -p track-cli -- stats tour.gpx                  # Aktivität aus <type>
+cargo run --release -p track-cli -- stats tour.gpx --activity mtb   # bike | longboard | mtb | hike | ski_tour
+cargo run --release -p track-cli -- stats tour.gpx --json
+cargo run --release -p track-cli -- stats tour.gpx --set ele_threshold_m=5   # Parameter überschreiben
+cargo run --release -p track-cli -- record tour.gpx --db test.sqlite         # GPX in eine Datenbank aufzeichnen
+```
+
+Eine Sportart in allen Touren eines Kontos einmalig umstellen (etwa „Rad“ auf „Longboard“; nur
+Abschnitte dieser Sportart, keine Pausen, keine Flüge; eine Tour, deren Name auf die alte
+Sportart endet wie „2026-12-09 13:24 Rad“, heißt danach nach der neuen). Vorher alle Geräte abgleichen, Base
+schließen und den Datenordner sichern; alle Geräte brauchen eine Version, die die neue Sportart
+kennt, bevor Base wieder abgleicht. Ohne `--apply` listet der Lauf nur auf:
+
+```sh
+cargo run -p core-app --example retag_activity -- ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login <name>
+cargo run -p core-app --example retag_activity -- ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite bike longboard --login <name> --apply
+```
+
+**Touren senden ohne iPhone:** Zwei Testprogramme aus `crates/core-share` ersetzen Trail und Base.
+Beide arbeiten nur in einem Ordner, den man angibt; nimm dafür immer einen neuen Ordner aus
+`mktemp -d`, nie den Datenordner von Base.
+
+- `share-serve --data <ordner> --port <port> --pair` ist eine Base ohne Oberfläche. Es gibt
+  `serving <adresse>` und `pair <code>` aus, wartet dann und nimmt Touren an. **Der Code enthält den
+  Schlüssel und gilt einmal und 10 Minuten.** Die Adresse im Code ist `127.0.0.1`: Er taugt für
+  `tour-send` auf demselben Rechner, nicht für ein echtes iPhone. Der Server lauscht auf allen
+  Schnittstellen, also nicht in fremden Netzen laufen lassen.
+- `tour-send --data <ordner>` ist ein „iPhone“ mit eigenem Ordner. `--pair <code>` koppelt; besser
+  steht der Code in `ZEROGRID_PAIR_CODE`, dann taucht der Schlüssel nicht in der Liste der Prozesse
+  auf (jeder Aufruf mit dem Code koppelt neu). `--import <tour.zip>` legt eine Tour im Ordner des
+  „iPhone“ an, `--send-all` sendet alle Touren, die für das Sammelsenden zählen, und
+  `--stop-after <bytes>` hält an, sobald Base so viele Bytes bestätigt hat. Ein zweiter Aufruf setzt
+  das Unterbrochene fort. Ein leerer `--data`-Wert wird bei beiden Programmen abgelehnt, bevor etwas
+  angelegt wird.
+- `tour-send --data <ordner> --sky` ist stattdessen ein „Sky“ und sendet IGC-Dateien; sein Ordner ist
+  `<ordner>/sky`. `--flight <datei.igc>` (mehrmals möglich) sendet die Dateien einzeln, mit
+  `--send-all` alle zusammen als Sammelsenden; `--pair`, der Code in `ZEROGRID_PAIR_CODE` und
+  `--stop-after` gelten wie oben, `--import` nicht; `--send-all` braucht mindestens ein `--flight`.
+  Je Datei steht `<name>: <status>` da, bei einem Fehler mit seinem Code in Klammern. Eine Datei, die
+  fehlt oder keine normale Datei ist, wird nicht gesendet und steht als `<name>: not_sent (flight_file)`
+  da. Nach einem Halt (`--stop-after`) oder einem Fehler wird keine weitere Datei gesendet. Nimm nur
+  erfundene IGC-Dateien.
+
+Beide Terminals starten im Projektordner (der Pfad der ZIP ist relativ). Jedes legt seinen eigenen
+Ordner an und löscht ihn am Ende; ohne gesetzte Variable bricht der Befehl ab, bevor ein Programm
+startet. Jeder Block unten ist ein Schritt, wird für sich kopiert (ohne den Text drumherum) und lässt sich als
+Ganzes einfügen; Erklärungen stehen zwischen den Blöcken, weil Kommentare in einer interaktiven zsh nicht
+gelten. Wer von vorn beginnt, führt zuerst die Blöcke „am Ende“ aus; sonst bleibt der alte Ordner, in dem
+der Schlüssel liegt, auf der Platte. Läuft ein Block nach dem Einfügen nicht los, einmal Enter drücken
+(nicht bei der Frage nach dem Code).
+
+**Terminal 1 (Base).** Dieser Block legt den Ordner an und startet den Server. Er läuft im Vordergrund und
+zeigt `serving …` und `pair …`:
+
+```sh
+ZEROGRID_TEST_BASE_DIR=$(mktemp -d)
+cargo run --release -p core-share --bin share-serve -- --data "${ZEROGRID_TEST_BASE_DIR:?}" --port 18765 --pair
+```
+
+Strg-C beendet den Server. Erst danach, am Ende, den Ordner löschen (ein Befehl, der während des Servers
+schon eingefügt wäre, ginge mit Strg-C verloren):
+
+```sh
+rm -rf "${ZEROGRID_TEST_BASE_DIR:?}"
+unset ZEROGRID_TEST_BASE_DIR
+```
+
+**Terminal 2 („iPhone“).** Zuerst der Ordner:
+
+```sh
+ZEROGRID_TEST_PHONE_DIR=$(mktemp -d)
+```
+
+Dann koppeln und senden. Dieser Block prüft zuerst den Ordner und fragt dann nach dem Code. Erst wenn die
+Zeile „Code einfügen, dann Enter …“ dasteht, den Code aus der Zeile `pair …` von Terminal 1 kopieren,
+einfügen und Enter drücken; er wird nicht angezeigt. `--stop-after 1` hält an, sobald Base ein Byte
+bestätigt hat:
+
+```sh
+(
+  : "${ZEROGRID_TEST_PHONE_DIR:?}"
+  printf 'Code einfügen, dann Enter (er wird nicht angezeigt): '
+  read -r -s ZEROGRID_PAIR_CODE
+  echo
+  export ZEROGRID_PAIR_CODE
+  cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" \
+    --import fixtures/tours/zugspitze-mini.zip --send-all --stop-after 1
+)
+```
+
+Der Block läuft in einer Subshell `( … )`: Der Code steht nur dort in der Variablen. Er kommt weder in die
+Befehlsliste (History) noch in die Argumentliste der Prozesse; solange die Programme laufen, steht er in
+deren Umgebung, und derselbe Benutzer kann ihn dort lesen (`ps e`, `/proc/<pid>/environ`). Wenn die
+Subshell endet, auch mit Strg-C, ist er weg; ein `unset` braucht es nicht. Jeder Aufruf mit dem Code koppelt
+neu, deshalb bekommt der zweite Aufruf ihn nicht.
+
+Ein zweiter Aufruf setzt das Unterbrochene fort:
+
+```sh
+cargo run --release -p core-share --bin tour-send -- --data "${ZEROGRID_TEST_PHONE_DIR:?}" --send-all
+```
+
+Am Ende den Ordner löschen:
+
+```sh
+rm -rf "${ZEROGRID_TEST_PHONE_DIR:?}"
+unset ZEROGRID_TEST_PHONE_DIR
+```
+
+Statt `share-serve` lässt sich auch Base selbst nehmen
+(`OUTDOOR_DATA_DIR=$(mktemp -d)`, „Einstellungen → Verbindungen → Gerät verbinden“, mit
+`OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).

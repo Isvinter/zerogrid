@@ -1,6 +1,6 @@
 /**
  * Developer diagnostics, inactive unless requested through environment
- * variables of the host process (see README):
+ * variables of the host process (see docs/ENTWICKELN.md):
  *  - OUTDOOR_FPS_PROBE: animate the map, report frame timing, exit.
  *  - OUTDOOR_STARTUP_PROBE: report when the page was ready and the map drawn, exit.
  *  - OUTDOOR_SELFTEST_SPEED=<factor>: replay speed of OUTDOOR_SELFTEST (default 100).
@@ -1612,7 +1612,7 @@ function pageState(view: MapView, tours: ToursPanel): string {
  * controls, lets it send tours, and checks what Base shows of what it
  * receives: list, message, questions. It looks at the page, not at the pairing
  * key: the phone gets the code on the Rust side. Around a restart it runs in
- * two parts, see OUTDOOR_SELFTEST_TRANSFER_PHASE in the README.
+ * two parts, see OUTDOOR_SELFTEST_TRANSFER_PHASE in docs/ENTWICKELN.md.
  */
 async function transferSelfTest(tools: TransferTools): Promise<void> {
   const phase = await invoke<string | null>("selftest_transfer_phase");
@@ -4456,7 +4456,7 @@ async function notesSelfTest(
       transcribe_disabled: transcribe().disabled,
       row_value: text("settings-speech-value"),
       speech_status: text("speech-status"),
-      help_shown: !el("speech-help").hidden && text("speech-help").includes("README"),
+      help_shown: !el("speech-help").hidden && text("speech-help").includes("BASE.md"),
       download_shown: !el("whisper-download").hidden,
     };
     report.settings_layout_problems = layoutProblems();

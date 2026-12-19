@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::error::{CommandError, CommandResult};
 use crate::transfer::Transfer;
 
-/// Set to run the share self-test on start and exit (see README).
+/// Set to run the share self-test on start and exit (see docs/ENTWICKELN.md).
 const SELFTEST_SHARE_ENV: &str = "OUTDOOR_SELFTEST_SHARE";
 /// `OUTDOOR_SELFTEST_CONNECTIONS=1`: go through "Einstellungen → Verbindungen".
 const SELFTEST_CONNECTIONS_ENV: &str = "OUTDOOR_SELFTEST_CONNECTIONS";

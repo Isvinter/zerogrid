@@ -1,0 +1,381 @@
+# ZeroGrid Trail für iOS
+
+Teil von [ZeroGrid](../README.md). Trail für Android: [TRAIL-ANDROID.md](TRAIL-ANDROID.md).
+
+Die iOS-App (`apps/trail/`, SwiftUI und MapLibre Native) zeigt die Sommer- und Winterkarte
+samt Hangneigung und Höhenlinien offline aus installierten Regionen, dazu die eigene
+Position. Routen plant sie ohne Netz, mit Valhalla in der App (valhalla-mobile) und der
+Planungslogik des Rust-Kerns. Regionen und Routen holt sie im Heimnetz vom Desktop, ohne
+Kabel. Touren zeichnet sie mit Abschnitten je Sportart und erkannten Rasten auf und sendet sie
+im Heimnetz an Base.
+
+**Das Blatt:** Unten liegt ein Blatt in drei Stufen, das sich hochziehen lässt. **Unten** steht
+eine Zeile (zwei bei der Aufzeichnung: Art und Dauer, darunter Strecke, Aufstieg und Tempo; sonst
+die Summen der Route oder ein Hinweis) mit Profil, Führen, Rückgängig, Leeren und „Aufzeichnen“.
+**Halb** zeigt darunter „Unterwegs“ (sechs Kacheln, Pause und Beenden), solange aufgezeichnet
+oder geführt wird, und immer „Route“ (Relief und Hangneigung, Wegewahl, Höhenprofil, Zahlen,
+Etappen, Speichern), auch bei einer Aufzeichnung ohne Route; gibt es beides, wählt ein
+Umschalter. **Ganz oben** gehört das Blatt den fünf Reitern **Routen**, **Touren**, **Karten**,
+**Packen** und **Einstellungen**; die Zeile mit Werten und Knöpfen fehlt dort, auch während einer
+Aufzeichnung und über einer offenen Tour. Solange geführt wird, steht über den Reitern die
+Führungsleiste mit denselben Angaben wie auf der Karte und dem Beenden. Über dem Blatt liegen
+rechts „Wegpunkte setzen“, der Knopf der Nachrichten, der Kamera- und der Standort-Knopf; bei
+laufender Aufzeichnung steht statt der Kamera die Reihe **Foto · Sprachnotiz · Text**, die mit dem
+Blatt wandert und bei ganz hochgezogenem Blatt oder offener Suche verschwindet (eine laufende
+Sprachnotiz bleibt sichtbar, damit „Stopp“ erreichbar ist; ganz oben steht sie unten im Blatt).
+
+**Unterwegs-Daten:** Sechs Kacheln, die Aufzeichnung oder Führung zeigt: Tempo, Ø Tempo, Höhe,
+Aufstieg, Abstieg, Strecke, Zeit, Zeit in Bewegung, „Noch bis Ziel“, „Ankunft etwa“ und Uhrzeit
+stehen zur Wahl (Voreinstellung: Tempo, Höhe, Aufstieg, Ø Tempo, Strecke, Noch bis Ziel). Unter
+den Kacheln führt „Anpassen“ zu **Einstellungen → Unterwegs-Daten**: bis zu sechs anhaken, zum
+Sortieren ziehen; die Auswahl gilt für alle Aktivitäten. Ein Wert, den es gerade nicht gibt,
+zeigt „–“. Bei Führung ohne Aufzeichnung zählen die Kacheln ab Beginn der Führung, gespeichert
+wird davon nichts. Gerechnet wird im Rust-Kern (`trip_status`), Swift fragt einmal je Sekunde.
+
+**Blickrichtung:** Der Standortpunkt hat einen Kegel, der zeigt, wohin das iPhone zeigt (Kompass).
+Ohne verlässlichen Kompasswert (schlechter als 30°, oder neben einem Magneten) gibt es keinen
+Kegel; der Kompass läuft nur, solange die Karte sichtbar ist. Im Querformat zeigt der Kegel noch
+90° daneben.
+
+**Kamera:** Der runde Knopf rechts über dem Blatt und „Foto“ in der Reihe öffnen eine eigene
+Aufnahmeansicht, die nach jedem Foto offen bleibt, bis man „Fertig“ tippt. Sie hat Zoomstufen
+(0,5×, 1× und Tele, je nach Gerät), Zwei-Finger-Zoom, den Wechsel zur Frontkamera (das Foto ist
+nicht gespiegelt) und zählt die Fotos. Sie nimmt in der größten Auflösung des Geräts. Blitz und
+Live Photos gibt es dort nicht; dafür die Kamera-App.
+
+**Statistik:** Im Reiter „Touren“ öffnet der Knopf **„Statistik“** ganz oben in der Liste eine
+Seite mit den Zahlen aller Touren (mit Konto die des Kontos; übernommene nur, wenn sie mitzählen
+sollen), wie in Base (siehe [Statistik](BASE.md#statistik)); gerechnet wird aus den gespeicherten Werten
+der Touren, ohne Netz. Trail zeigt nur Touren, keine Flüge.
+
+- **Zeitraum:** „4 Wochen“ (Balken je Tag), das Jahr (Balken je Monat, mit „‹ ›“ zwischen dem
+  ersten Jahr mit Touren und diesem Jahr) oder „Gesamt“ (Balken je Jahr). In den Kacheln steht
+  klein der Wert des Zeitraums davor.
+- **Kacheln** Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren; darunter
+  „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg, und „Sportarten“ mit
+  den Summen je Sportart.
+- **Rekorde und Meilensteine** gelten immer über alles („immer gesamt“). Ein Tipp auf einen
+  Rekord schließt die Seite und öffnet die Tour auf der Karte.
+- **„x Touren werden noch berechnet“:** Nach dem Start, nach jedem Abgleich und nach einem
+  Kontowechsel rechnet Trail im Hintergrund Touren nach, deren Werte fehlen oder nach älteren
+  Regeln gerechnet sind; die Seite zieht von selbst nach. Dabei können sich Distanz, Höhenmeter
+  und Zeiten alter Touren leicht ändern. Touren, deren Punkte noch nicht vom Server geholt sind,
+  warten.
+
+**Packen:** Der vierte Reiter hat drei Zeilen mit Zahl: **Packlisten**, **Ausrüstung** und
+**Module**, mit denselben Regeln und Wörtern wie in Base (siehe [Ausrüstung](BASE.md#ausrüstung) und
+[Packliste](BASE.md#packliste)); gerechnet wird im Rust-Kern, alles geht ohne Netz. „Packlisten“ öffnet
+eine Seite mit den Packlisten des Kontos (je Route „3 von 28“). Ohne Module erklärt der Reiter,
+dass zuerst Gegenstände und Module nötig sind, und führt dorthin.
+
+- **Packliste einer Route:** im Reiter „Routen“ die Route aufklappen und „Packliste“ tippen; eine
+  Liste, die es schon gibt, öffnet auch ihre Zeile auf der Seite „Packlisten“, und „Fertig“ oder
+  Wegwischen führt dorthin zurück. Schließt eine angetippte Mitteilung die Liste, öffnet sich das
+  Gespräch statt der Packlisten. Oben Sportarten (die der
+  Route mit einem kleinen Kartenzeichen), Dauer und Module, dann Gewicht, „ohne: …“ (höchstens
+  drei Namen, nicht aufklappbar) und „n von m gepackt“. Ein Tipp auf eine Zeile hakt ab; nach
+  links wischen (oder lange drücken) bietet „Streichen“, „Gestrichene zeigen (n)“ holt mit
+  „Zurückholen“ zurück. Dazu „Gegenstand hinzufügen“ (mit Anzahl, auch „Neuen Gegenstand
+  anlegen“), „Haken zurücksetzen“ und „Packliste entfernen“.
+- **Ausrüstung und Module** wie in Base, je mit Formular („Speichern“, „Abbrechen“, „Löschen“
+  mit Rückfrage). Ein Gegenstand mit einer Kategorie, die Trail nicht kennt, steht ganz unten
+  (Base blendet ihn aus).
+- **Abgleich:** Nach einer Runde lesen die Seiten neu, ein offenes Formular behält das Getippte;
+  wurde sein Eintrag woanders gelöscht, schließt es mit Hinweis. Verschwindet die Route der
+  offenen Liste, schließt die Seite und meldet „Die Route gibt es nicht mehr.“ Nach einem
+  Kontowechsel zeigt der Reiter nichts vom alten Konto; von Hand ist dabei keine Packseite offen
+  (sie liegen über dem Blatt mit „Einstellungen“), wäre doch eine offen, schließt sie ohne
+  Meldung.
+
+**Nachrichten:** Der runde Knopf mit Sprechblase rechts über der Karte (über Kamera und
+Standort-Knopf, bei Blatt unten und halb, auch während einer Aufzeichnung) öffnet die
+Nachrichten des Kontos, mit denselben Regeln und Wörtern wie in Base (siehe
+[Abgleich](SERVER.md#abgleich)); an ihm steht die Zahl der ungelesenen. Gerechnet wird im Rust-Kern, Trail
+zeigt nur an.
+
+- **„Nachrichten“:** die Gespräche, neueste zuerst, mit Name, Vorschau, Zeit und Zahl;
+  **„Neue Nachricht“** bietet die Konten des Servers, mit denen es noch kein Gespräch gibt.
+  Abgemeldet (oder ohne Zugang) steht dort, dass man sich anmelden muss, mit „Zum Konto“.
+- **Das Gespräch:** Nachrichten nach Tagen, eigene rechts; wartende mit „Wartet auf den Server“,
+  abgelehnte mit „Nicht gesendet“, „Erneut versuchen“ und „Löschen“. Das Feld hat bis zu fünf
+  Zeilen, die Eingabetaste macht einen Zeilenumbruch, gesendet wird mit „Senden“. Langes Drücken
+  auf eine Nachricht: „Bei mir löschen“; „⋯“: „Unterhaltung leeren“ (beides mit Rückfrage, beides
+  nur im eigenen Konto). Entwürfe bleiben je Gespräch, solange die App läuft.
+- **Ankunft:** Bei offener App kommt eine Nachricht über die offen gehaltene Anfrage in etwa einer
+  Sekunde an; eine fremde zeigt 8 Sekunden einen Hinweis „Kim: …“ unter der Suche (bei ganz
+  hochgezogenem Blatt oben im Blatt), Antippen öffnet das Gespräch. Gelesen ist ein Gespräch nur,
+  solange es offen und die App vorn ist; der Lesestand geht an die anderen Geräte des Kontos.
+- **Mitteilungen:** Weckt der Server über Apple (siehe [Weckruf über Apple](SERVER.md#weckruf-über-apple)),
+  kommt eine neue Nachricht auch bei geschlossener App und gesperrtem iPhone als Mitteilung: oben der
+  Name, darunter der Text; ohne Text die Art des Anhangs wie in der Liste („📷 Bild“,
+  „📍 Kartenpunkt“, „Route“, „Tour“, „📍 Live-Standort“, „Live-Standort beendet“). Die Erweiterung
+  `ZeroGridTrailWake` holt beides beim Server, höchstens 3 Sekunden je Versuch und 15 Sekunden
+  insgesamt; erreicht sie ihn nicht, steht dort „ZeroGrid“ und „Neue Nachricht“. Serveradresse und
+  Vorschau-Schlüssel liest sie aus einem gemeinsamen Schlüsselbund, lesbar nach dem ersten
+  Entsperren und nur auf diesem iPhone; den Kern und die Datenbank benutzt sie nicht. Ob der Text bei
+  gesperrtem Bildschirm zu sehen ist, regelt „Vorschauen zeigen“ in den iOS-Einstellungen.
+  - **Erlaubnis:** Trail fragt beim ersten Öffnen von „Nachrichten“, nie beim Start, und nur, wenn der
+    Server für Trail weckt. Hat Trail die Erlaubnis schon (von der Navigation), meldet es sich ohne
+    Frage an, danach bei jedem Start neu.
+  - **Schalter:** **Einstellungen → Konto → „Mitteilungen bei neuen Nachrichten“**, je Gerät,
+    voreingestellt an; darunter „Apple erfährt nur, dass und wann eine Nachricht kam.“ Aus nimmt die
+    Meldung am Server zurück. Wurde iOS noch nie gefragt, fragt das Einschalten. Hat iOS die
+    Erlaubnis nicht, steht dort „In den iPhone-Einstellungen ausgeschaltet“ mit „Einstellungen
+    öffnen“. Weckt der Server nicht für Trail, fehlt die Zeile.
+  - **Antippen** öffnet das Gespräch, bei „Neue Nachricht“ die Liste, auch wenn Trail dabei erst
+    startet. Seiten, die nur etwas zeigen (Statistik, Packliste, Ausrüstung, Module, „Routen von
+    Base“, ein Foto oder Bild groß, die Kartenseite einer Nachricht), schließen sich. Seiten mit
+    Eingabe, Kamera, Fotoauswahl, eine laufende Sprachnotiz und jede offene Rückfrage halten das
+    Gespräch zurück, bis man sie schließt; so geht nichts verloren. Aus einem anderen Gespräch wird
+    gewechselt, sein Entwurf bleibt.
+  - **Trail vorn:** keine Mitteilung, wenn das Gespräch offen ist oder der Hinweis zu sehen sein kann
+    (Karte und Blatt); verdeckt eine andere Seite ihn, ein Banner ohne Ton. Mitteilungen der Führung
+    bleiben wie bisher.
+  - **Aufräumen,** solange Trail vorn ist: Mitteilungen eines Gesprächs verschwinden, wenn es gelesen
+    ist (auch in Base) und Trail das nach ihrem Eintreffen bei einem Abgleich erfahren hat;
+    „Neue Nachricht“ verschwindet, sobald Trail vorn ist.
+  - **Abmelden, Kontowechsel, entzogener Zugang:** Trail löscht den Eintrag im Schlüsselbund und
+    seine Mitteilungen und meldet sich bei Apple ab, auch ohne Netz. Ein Start ohne Konto tut
+    dasselbe, denn der Schlüsselbund überlebt das Löschen der App.
+- **Anhänge senden:** Das „+“ neben dem Feld bietet „Kamera“,
+  „Bilder …“ (höchstens 10 auf einmal), „Mein Standort“, „Punkt von der Karte“, „Tour …“ und
+  „Route …“. Bilder zeigt Trail vor dem Senden noch einmal; jedes wird eine eigene Nachricht, der
+  Text im Feld geht mit dem ersten mit. Ein Bild aus der Kamera landet weder in „Fotos“ noch in einer
+  laufenden Aufzeichnung. Ein Bild geht verkleinert (höchstens 2048 Pixel an der langen Kante, als
+  JPEG) und ohne Aufnahmeort hinaus; mit **Einstellungen → Konto → „Bilder in voller Auflösung
+  senden“** geht die Datei, wie sie ist, samt Aufnahmeort. Rohbilder (ProRAW/DNG) kann Base dann
+  nicht zeigen.
+- **„Senden an …“** gibt es auch an der Tour, in der aufgeklappten Zeile einer Route, am Suchtreffer,
+  am Punkt der Karte und am großen Foto einer Tour.
+- **Anhänge bekommen:** Ein Tipp öffnet ein Bild groß. „Auf Karte“ und „Ansehen“ zeigen Punkt, Route
+  oder Tour auf einer eigenen Kartenseite; geplante Route, Aufzeichnung und Führung bleiben, wie sie
+  sind. „Übernehmen“, „Öffnen“ und „Ergänzen“ wie in Base. Fotos einer Tour warten unterwegs auf
+  WLAN, „Jetzt laden“ holt sie trotzdem. Eine übernommene Tour zeigt „Übernommen von …“ und zählt erst
+  mit „Zählt in meiner Statistik“.
+- **Live-Standort senden:** über „+“ → „Live-Standort“ im Gespräch oder die Zeile ganz oben in
+  „Nachrichten“; einen oder mehrere Kontakte und 1 Stunde, 4 Stunden oder „Bis ich ausschalte“ wählen.
+  Zum Einschalten muss der Server erreichbar sein. Trail ortet dann auch mit gesperrtem iPhone (auf etwa
+  10 m genau, das kostet Akku) und meldet alle 15 Sekunden, wenn man sich mindestens 15 m bewegt hat, sonst
+  jede Minute; ohne Netz wird nichts nachgereicht. Solange gesendet wird, steht oben über der Karte und auf
+  jeder Seite, die sie verdeckt (nicht in der Kamera), eine Leiste mit „Beenden“. Ein Tipp auf die Leiste
+  öffnet das Blatt mit den bisherigen Empfängern; „Senden“ ersetzt dann das laufende Senden. Wer dabei
+  bleibt, bekommt nur die Zeile „gestartet“ mit dem neuen Ende, wer herausfällt, „beendet“. Nach der gewählten Zeit
+  endet es von selbst, auch nach 12 Stunden, in denen keine Meldung durchkam. Wird die App weggewischt,
+  meldet sie nichts mehr; beim nächsten Öffnen geht es sichtbar weiter, wenn die Zeit noch nicht um ist.
+  Erfährt der Server ohne Netz nichts vom Beenden, steht statt der Leiste „Beendet. Deine letzte Position
+  ist noch sichtbar, bis wieder Netz da ist.“ Eine Aufzeichnung läuft davon unberührt.
+- **Live-Standort der anderen:** wie in Base (siehe [Abgleich](SERVER.md#abgleich)): ein Punkt mit Name und Alter auf
+  der Karte, solange die App vorn ist, und ein fester Knopf am Namen im Gespräch. Antippen des Punkts bietet
+  „Route hierher“, „Hierher führen“ und „Hier starten“ bzw. „Neue Route ab hier“ (siehe „Routen
+  planen auf dem iPhone“ weiter unten).
+- **App verlassen:** Eigene Nachrichten und ihre Dateien gehen in der Zeit weiter hinaus, die iOS
+  gewährt (etwa eine halbe Minute); der Rest beim nächsten Öffnen.
+- **Konto:** Nach einem Kontowechsel schließen die Seiten, und nichts vom alten Konto bleibt
+  sichtbar, auch kein Entwurf. Die Rückfrage beim Abmelden nennt Nachrichten, die noch nicht am
+  Server sind.
+
+Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
+`rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
+
+```sh
+apps/trail/scripts/build-core.sh               # Rust-Kern als XCFramework und Swift-Bindings (nach jeder Änderung am Kern)
+(cd apps/trail && xcodegen generate)           # erzeugt ZeroGridTrail.xcodeproj, dann in Xcode das Schema „ZeroGridTrail“ starten
+apps/trail/scripts/test.sh                     # Unit- und UI-Tests im Simulator (iPhone 17)
+```
+
+Die Tests mit echten Routingdaten (Referenzwanderung, Abnahme) brauchen ein Paket von
+`isarwinkel-achensee`. `test.sh` nimmt `data/regions/isarwinkel-achensee` oder den Pfad in
+`ISARWINKEL_PACKAGE`. Liegt dort nur die `routing.tar`, baut das Skript daraus ein Paket nur
+mit Routing (die Karte bleibt dann leer). Ohne Paket werden diese Tests übersprungen. Auf dem
+iPhone läuft die Abnahme mit der dort installierten Region:
+`DEVICE=<udid> apps/trail/scripts/test.sh -only-testing:ZeroGridTrailUITests/AcceptanceUITests`.
+
+Die Tests der Regionsverwaltung und der Routen vom Desktop laden über echtes HTTP: `test.sh`
+startet dafür zweimal `share-serve` (die Freigabe ohne Desktop-App, aus `crates/core-share`)
+mit der Testregion `mini` und einer Route, auf Port 8766 und gedrosselt auf 8767
+(`SHARE_PORT` wählt einen anderen ersten Port). Für die Tests des Sendens an Base startet es je
+Test einen eigenen `share-serve --pair` mit eigenem Ordner, ab Port `SHARE_PORT + 2` (8768), und
+gibt den Kopplungscode nur an diesen Test weiter. Im Simulator geht das von selbst; mit
+`DEVICE` werden diese Tests übersprungen. Diese Tests beginnen mit `-resetData` und
+löschen damit Regionen und Routen der App. Im Simulator ist das gewollt, auf einem iPhone mit
+eigenen Daten nicht: dort nur gezielt mit `-only-testing:` laufen lassen.
+
+Die UI-Tests der Nachrichten (`MessagesUITests`) starten die App mit `-messageFakes` (nur mit
+`-selftest` im Debug-Build): Die Nachrichten kommen dann ohne Server aus einem Ersatz im
+Arbeitsspeicher, angemeldet, mit den Kontakten Kim und Sam und einem Gespräch mit Kim. Ankunft,
+Lesestand und gesperrte Konten prüft man von Hand gegen einen echten Server. Die Tests der Anhänge
+(`AttachmentsUITests`) nehmen `-messageAttachmentFakes`, dazu ein Gespräch mit Lea mit Bild, Punkt,
+Route und Tour; `-accountFake` zeigt die Seite „Konto“ angemeldet, ohne Server. Die Tests des
+Live-Standorts (`LiveUITests`) nehmen `-liveFakes` (schließt `-messageFakes` ein): Kim sendet, und der eigene
+Live-Standort läuft ohne Server. Gesperrtes iPhone, Netz und Ende prüft man von Hand.
+
+Signiert wird mit dem Team aus `project.yml` (`DEVELOPMENT_TEAM`). Auf dem iPhone muss der
+Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut werden. Zwei
+Ziele werden signiert: die App (`de.zeibig.zerogrid.trail`, mit „Push Notifications“ und „Keychain
+Sharing“) und die Erweiterung für die Mitteilungen (`de.zeibig.zerogrid.trail.wake`, mit „Keychain
+Sharing“), beide mit der Gruppe `de.zeibig.zerogrid.trail.shared`. Xcode meldet die beiden Kennungen
+mit „Automatically manage signing“ selbst bei Apple an. „Push Notifications“ gibt es nur mit einem
+bezahlten Entwicklerkonto, nicht mit einem „Personal Team“. Die Dateien `Info.plist` und
+`.entitlements` beider Ziele schreibt `xcodegen` aus `project.yml`; sie sind eingecheckt, und was
+`xcodegen generate` daran ändert, gilt.
+
+**Einstellungen:** Der fünfte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
+„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit acht Seiten, oben wie in Sky und
+Base **Konto** und **Verbindungen**, dann unter „Diese App“ **Darstellung** (Sommer/Winter,
+Hell/Dunkel, Hangneigung, Relief), **Wegewahl** (je Sportart mit Reglern dieselben Regler wie
+beim Planen und „Zurücksetzen“ auf die Standardwerte; in der Übersicht „Standard“ oder etwa
+„Angepasst: MTB, Wandern“), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung**
+(Rast nach, Rastumkreis, Drosseln bei Rast, Fotos auch in der Mediathek sichern),
+**Unterwegs-Daten**, und ganz unten **Über ZeroGrid** (Version, Namensnennung der Kartendaten). „Verbindungen“ hat zwei Karten
+mit je einem Satz und einem Zustand: **Server** („Für unterwegs: gleicht Touren mit deinem Konto
+ab und bietet Karten zum Laden an.“) und **Base zu Hause** („Im selben WLAN: lädt Karten und
+Routen direkt vom Rechner und schickt Touren hin – ohne Server.“). Der eine Scan-Knopf nimmt jeden
+Code von ZeroGrid und reicht ihn weiter: Ein Code für ein Konto, unter „Verbindungen“ gescannt,
+öffnet „Konto“, und umgekehrt.
+
+**Regionen vom Desktop laden:** In Base unter **Einstellungen → Verbindungen** „Gerät verbinden“
+wählen und in Trail unter **Einstellungen → Verbindungen** mit **„QR-Code in Base scannen“**
+lesen: Das koppelt und trägt die Adresse ein. Wer nur Karten will, nimmt **„Adresse eingeben“**
+(`192.0.2.20:8765` genügt); die Karte zeigt dann „◐ nur Karten – zum Senden den QR-Code in
+Base scannen“. Beim ersten Mal fragt iOS nach dem Zugriff auf das lokale Netzwerk und auf die
+Kamera. Danach den Reiter **Karten** öffnen: über den Knopf im Hinweis auf der Karte, solange noch
+keine Region da ist, sonst im ganz hochgezogenen Blatt. Ohne Adresse steht dort
+„Noch keine Verbindung. Einstellungen → Verbindungen.“ mit dem Knopf „Verbindungen öffnen“.
+
+- **Vom Desktop:** die Regionen, die der Desktop anbietet. „Laden“ holt eine, mit
+  Fortschrittsbalken. „Abbrechen“ oder ein ausgeschalteter Desktop verwirft nichts: Das
+  nächste „Laden“ setzt dort fort. Ist der Desktop nicht erreichbar, steht das dort mit dem
+  Grund. Karte und Planung laufen davon unberührt weiter.
+- **Auf dem iPhone:** die geladenen Regionen mit Größe und Stand. Ein Tipp klappt die Zeile auf.
+  „Ausblenden“ nimmt eine Region aus Karte, Höhen und Routing heraus, ohne sie zu löschen, auch
+  über ein Update hinweg (Marke „ausgeblendet“, dann „Einblenden“). „Aktualisieren“ erscheint,
+  wenn der Desktop eine neuere Fassung hat. „Löschen“ fragt nach.
+- **Server:** Unter **Einstellungen → Verbindungen** nimmt die Karte „Server“ über **„Adresse
+  eingeben“** die Adresse des eigenen [ZeroGrid Servers](SERVER.md) (z. B.
+  `10.8.0.1:8770`, über das VPN; leer entfernt sie). Seine Regionen stehen mit denen von Base unter „Vom Desktop und vom Server“; geladen
+  wird jeweils die neueste Version. Ist er nicht erreichbar, steht „Server nicht erreichbar.“
+  mit dem Grund da. Routen und Touren gehen weiter nur an Base.
+- Den Katalog liest die App nur, wenn „Regionen“ geöffnet oder die Liste heruntergezogen
+  wird. Der Start und die Karte brauchen nie ein Netz.
+
+**Routen von Base holen:** Im Reiter „Routen“ steht am Ende
+**„Route von Base holen“**, solange kein Konto auf dem iPhone ist (mit Konto kommen die
+Routen über den [Abgleich](SERVER.md#abgleich)). Die Liste zeigt je Route, was „Übernehmen“ täte: „Neu“,
+„Aktuell“ (kein Knopf), „Am Desktop geändert“ (ersetzt die Fassung auf dem iPhone), „Auf dem
+iPhone gelöscht“ (holt sie zurück) oder „Auf dem iPhone geändert“. Im letzten Fall kommt die
+Desktop-Fassung als Kopie „… (Desktop)“ dazu, und die eigene Fassung bleibt.
+
+**Touren an Base senden:** Einmal verbinden, wie oben: In Base „Gerät verbinden“, in Trail unter
+**Einstellungen → Verbindungen** **„QR-Code in Base scannen“**. Danach steht in der Karte „Base zu
+Hause“ „● verbunden“ mit der Adresse. „Verbindung aufheben“ (nach Rückfrage, nicht während des
+Sendens) beendet das Senden; Adresse, Karten und Routen bleiben.
+
+- **Einzeln:** In der aufgeklappten Zeile im Reiter „Touren“ und in der Tour selbst sendet
+  **„An Base senden“** diese eine Tour. Ohne Kopplung öffnet der Knopf „Einstellungen →
+  Verbindungen“; nach dem Scan noch einmal tippen.
+- **Gesammelt:** Über der Liste „Touren“ sendet **„Neue an Base senden (n)“** alle Touren, die
+  noch nicht gesendet sind oder seit dem Senden Neues haben. Eine Tour mit offener Rückfrage
+  nimmt es nur mit, wenn sie seit der Frage Neues hat. In Base gelöschte Touren überspringt es.
+  Danach steht eine Zusammenfassung da, etwa „3 gesendet · 1 in Base bestätigen“.
+- **Mit Konto zählt der Abgleich:** Eine Tour, die ein Konto mit dem Server abgleicht, kommt
+  von selbst zu Base. Sie zeigt nur das Zeichen des Abgleichs (nicht mehr „nicht gesendet“ oder
+  „Neues seit dem Senden“), zählt nicht für „Neue an Base senden“ (der Knopf erscheint nur,
+  solange es Touren ohne Abgleich gibt) und hat in der Liste kein „An Base senden“. In der Tour
+  selbst bleibt, wenn Trail gekoppelt ist, der Nebenweg **„Direkt an Base senden“** für den
+  Betrieb ohne Server. Das Paket einer übernommenen Tour nennt ihre Herkunft; kennt Base die Tour
+  schon, bleiben dort Herkunft und Schalter, wie sie sind. Trail weiß, dass eine Tour am Server
+  liegt, nicht, ob Base sie schon geholt hat.
+- **Während des Sendens** zeigt Trail die Phase („Wird mit Base abgeglichen …“, „Paket wird
+  gebaut …“, „Wird gesendet … 42 %“, „Base importiert …“) und „Abbrechen“. Der Bildschirm bleibt
+  an. Im Hintergrund nutzt Trail die Zeit, die iOS gewährt, und pausiert dann. Eine
+  unterbrochene Tour (WLAN weg, App im Hintergrund, Base neu gestartet) setzt beim nächsten
+  Senden dort fort, wo sie stand. Nach dem Abschalten des WLANs dauert es etwa 10–20 s, bis
+  Trail die Unterbrechung meldet.
+- **Stand je Tour** (nur mit Kopplung, in der Liste und in der Tour): „nicht gesendet“,
+  „gesendet“, „Unvollständig gesendet“ (in der Tour mit der Zahl der Fotos oder Notizen, die
+  Base nicht übernommen hat), „Neues seit dem Senden“, „In Base bestätigen“ (Base wartet auf
+  „Ja“ oder „Nein“) und „In Base gelöscht“.
+- **Fehler** stehen unter dem Knopf, etwa wenn Base nicht erreichbar ist, das Gerät in Base
+  entfernt wurde (dann neu koppeln) oder der Zugriff aufs lokale Netzwerk verboten ist (dann in
+  den Einstellungen von iOS erlauben).
+- Die Pakete im Ausgang landen nicht im iCloud-Backup. Es geht unverschlüsselt durchs Heimnetz,
+  siehe [Touren von Trail empfangen](BASE.md#touren-von-trail-empfangen).
+
+Mit einem echten iPhone und Base getestet sind Touren bis etwa 250 MB; größere Pakete (ab
+1 GB) sind noch nicht getestet.
+
+**Region per Kabel aufs iPhone bringen:** Das iPhone anschließen und im Finder unter dem Gerät →
+Dateien → Outdoor den Regionsordner (mit `manifest.json` und allen dort genannten Dateien)
+in den Ordner `Import` ziehen, oder die Dateien direkt hinein. Das geht auch in der App „Dateien“ unter Auf meinem iPhone → Outdoor → Import.
+Dann die App beenden (im App-Umschalter wegwischen) und neu starten: Sie prüft die Dateien,
+installiert die Region und entfernt den Ordner. Schlägt die Prüfung fehl, meldet die App das, und der Ordner bleibt liegen.
+
+**Routen planen auf dem iPhone:** Unten liegt ein Bereich, der sich in drei Stufen hochziehen
+lässt. Ein Tipp auf die Karte ändert die Route nur, wenn der runde Knopf **„Wegpunkte setzen“**
+(Stecknadel, rechts über dem Blatt, über dem Knopf der Nachrichten) an ist; an ist er in der
+Akzentfarbe gefüllt. Nach jedem Start ist er aus. Ganz hochgezogen und bei offener Suche fehlt er.
+
+- **Aus:** Ein Tipp auf die Route wählt ein Teilstück (eigene Sportart, „In der Mitte teilen“),
+  ein Tipp auf einen Track einen Abschnitt, ein Tipp auf einen Menschen mit Live-Standort öffnet
+  seine Karte; Tippen daneben hebt die Wahl auf und tut sonst nichts. Ohne Route sagt das Blatt
+  „Halte den Finger auf die Karte oder schalte „Wegpunkte setzen“ ein.“
+- **An:** Jeder Tipp setzt einen Wegpunkt, auch auf der Route oder einem Track (etwa für den
+  Rückweg auf demselben Weg); ohne Route sagt das Blatt „Tippen auf die Karte setzt einen
+  Wegpunkt.“ Beim ersten Punkt bietet die App mit bekannter Position „Route hierher“, „Hierher
+  führen“ und „Hier starten“ an; „Hier starten“ schließt nur die Karte, und man tippt weiter.
+  Wählt man einen Abschnitt in der Liste einer Tour, geht der Knopf aus.
+- **Langer Druck** auf eine freie Stelle öffnet „Punkt auf der Karte“ mit „Punkt senden an …“,
+  „Hier starten“ und, mit bekannter Position, „Route hierher“ und „Hierher führen“, ob der Knopf
+  an oder aus ist.
+  Er setzt keinen Wegpunkt. Solange die Suche benutzt wird, gibt es ihn nicht.
+- **„Hier starten“** auf der Karte eines Ortes (langer Druck, Suchtreffer, Mensch), mit und ohne
+  bekannte Position, beginnt dort eine neue Route und schaltet „Wegpunkte setzen“ ein. Gibt es
+  schon eine Route, heißt der Knopf „Neue Route ab hier“ und ersetzt sie ohne Rückfrage, wie
+  „Route hierher“. Solange geführt wird, fehlt er.
+- Einen Wegpunkt **ziehen** verschiebt ihn, nur wenn „Wegpunkte setzen“ an ist. **Tippen** auf
+  einen Wegpunkt öffnet immer ein Menü mit „Etappenende hier“ (nur innere Punkte), „Ab hier
+  führen“ (mit berechneter Route) und „Entfernen“.
+- Das **Sportart-Menü** und die Regler gelten für das letzte und alle neuen Teilstücke, ist ein
+  Teilstück gewählt, für dieses. ↶ nimmt den letzten Punkt weg, ⌫ leert die Planung und beginnt
+  eine neue Route.
+- **Wegewahl:** Nimmt die Planung eine Sportart neu an (Wechsel der Sportart, neue Route, „Route
+  hierher“, „Hier starten“), bekommt das Teilstück die Voreinstellung aus **Einstellungen →
+  Wegewahl**, soweit sie von den Standardwerten abweicht. Die Route trägt diese Werte selbst: Eine
+  geänderte Voreinstellung ändert keine gespeicherte, geladene oder gerade geplante Route.
+- Ein Teilstück, das sich nicht berechnen lässt, ist rot gestrichelt und zählt in der
+  Statistik nicht mit. Oben steht der Grund.
+- Halb hochgezogen zeigt der Bereich (Seite „Route“) oben die Regler „Relief“ (nur bei
+  „Dunkel“) und „Hangneigung“ (nur bei „Winter“), auch ohne Route, mit demselben Wert wie unter
+  **Einstellungen → Darstellung**. Darunter die zugeklappte Zeile „Wegewahl“ mit den Reglern für
+  Belag, Steigungen, Straßen und Wanderschwierigkeit (mit „angepasst“, wenn ein Wert von der
+  Voreinstellung abweicht; bei „Manuell“ fehlt sie), dann Höhenprofil, Statistik und Etappen. Ein
+  Finger auf dem Profil setzt eine Marke auf die Karte. Sie bleibt stehen, bis sich die Route
+  ändert.
+- **„Speichern“** überschreibt die geladene oder zuletzt gespeicherte Route, **„Als neue Route
+  speichern“** legt eine neue an. Ganz hochgezogen steht der Reiter „Routen“: Tippen klappt eine
+  Route auf („Laden“, „Packliste“, „Umbenennen“, „Löschen“, darunter „Senden an …“),
+  Wischen nach links bietet „Umbenennen“ und „Löschen“ wie bisher. Mit Konto zeigt jede Zeile
+  das Zeichen ihres [Abgleichs](SERVER.md#abgleich).
+
+**Touren aufzeichnen:** „Aufzeichnen“ in der unteren Stufe des Blatts fragt nach der Sportart und
+startet. In der halben Stufe wechselt die Auswahl über den Kacheln die Sportart; jeder Wechsel
+beginnt einen Abschnitt. „Pause“ und „Beenden“ stehen unter den Kacheln. Nach „Beenden“ zeigt
+„Track speichern?“ ein Feld mit dem Namen, gefüllt mit dem Vorschlag (etwa „2026-12-12 09:14
+Wandern“); „Speichern“ übernimmt ihn ohne Leerzeichen am Rand, ein leeres Feld nimmt den
+Vorschlag. Gespeichert ist der Track schon vorher; scheitert das Umbenennen, bleibt die Frage
+offen und sagt es. „Verwerfen“ fragt noch einmal nach. Bleibt man 5 min innerhalb von 50 m, beginnt ein Rast-Abschnitt, und
+das GPS wird gedrosselt („Stark“, „Mäßig“ oder „Aus“; nie während der Führung); „Drosseln bei
+Rast“, „Rast nach“ und „Rastumkreis“ stehen unter **Einstellungen → Aufzeichnung**. Im Track
+(Reiter „Touren“) stehen die Abschnitte; ist „Wegpunkte setzen“ aus, sind
+Grenzen und Rasten auf der Karte eingezeichnet, ein Abschnitt lässt sich dort oder in der Liste
+wählen und seine Sportart ändern.
+
+- **Werte einer Tour:** Aktivität, Start, Distanz, „Gesamt / in Bewegung“, „Aufstieg / Abstieg“,
+  „Ø / Höchsttempo“ (Ø ist Distanz durch Zeit in Bewegung) und „Höchster Punkt“. Fehlt ein Wert
+  eines Paares, steht dort „–“; fehlen beide, fehlt die Zeile.
+- **Fotos löschen:** In der offenen Tour steht bei den Fotos „Auswählen“, sobald sie eines hat.
+  Dann wählt ein Tipp Fotos an und ab, über alle Abschnitte hinweg, auch solche, deren Datei nicht
+  auf dem iPhone ist; unten stehen „Fertig“ und etwa „3 löschen“. Die Rückfrage nennt die Zahl, mit
+  Konto „Mit Konto werden sie auf allen Geräten gelöscht.“, und immer „Bilder in deiner Mediathek
+  werden nicht gelöscht.“ Ein einzelnes Foto löscht man auch in der großen Ansicht. Scheitert das
+  Löschen bei einem Teil, nennt eine Meldung die Zahl der nicht gelöschten.

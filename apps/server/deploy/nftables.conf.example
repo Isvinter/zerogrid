@@ -2,7 +2,7 @@
 # Firewall of the machine that runs zerogrid-server behind WireGuard.
 # Copy to /etc/nftables.conf, set LAN to the home network, then
 # `systemctl enable --now nftables`. Try it with a timed way back first
-# (see the README): a mistake here locks SSH out.
+# (see docs/SERVER.md): a mistake here locks SSH out.
 
 define LAN = 192.0.2.0/24   # the home network
 define VPN_PORT = 51820     # WireGuard, the only port open to the internet

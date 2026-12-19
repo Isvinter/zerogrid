@@ -16,7 +16,7 @@ use crate::error::{CommandError, CommandResult};
 use crate::publish;
 
 /// Set to `<west>,<south>,<east>,<north>;<name>` to build a region through the
-/// user interface on start, report and exit (see README).
+/// user interface on start, report and exit (see docs/ENTWICKELN.md).
 const SELFTEST_BUILD_ENV: &str = "OUTDOOR_SELFTEST_BUILD";
 /// How long closing the app waits for a cancelled build to stop.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(15);

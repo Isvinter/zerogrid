@@ -25,7 +25,7 @@ use crate::share::{self, blocking};
 
 /// Set to `1` to let the page copy the pairing code ("Code kopieren").
 const COPY_ENV: &str = "OUTDOOR_PAIR_CODE_COPY";
-/// Set to a tour package to run the pairing self-test (see README).
+/// Set to a tour package to run the pairing self-test (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_TRANSFER_ENV: &str = "OUTDOOR_SELFTEST_TRANSFER";
 /// `prepare` or `verify`: runs the part of that self-test around a restart.
 pub(crate) const SELFTEST_PHASE_ENV: &str = "OUTDOOR_SELFTEST_TRANSFER_PHASE";

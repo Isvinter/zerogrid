@@ -1,0 +1,637 @@
+# ZeroGrid Base
+
+Base ist die Desktop-App von [ZeroGrid](../README.md): planen am großen Bildschirm, Touren und
+Flüge sammeln und auswerten, Offline-Karten bauen und an Trail und Sky verteilen. Bauen und
+Starten steht in [ENTWICKELN.md](ENTWICKELN.md), Konten und Abgleich mit dem Server in
+[SERVER.md](SERVER.md#konten-in-base), die Werkzeuge ohne Fenster in
+[KOMMANDOZEILE.md](KOMMANDOZEILE.md).
+
+## Überblick
+
+In der App wählt die Leiste links einen von sechs Bereichen (Planen, Touren, Statistik,
+Ausrüstung, Karten, Einstellungen), jeder mit Symbol und Namen
+(„Einstellungen“ heißt dort „Einstell.“ und „Ausrüstung“ „Packen“, wenn das ganze Wort unter dem
+Symbol keinen Platz hat).
+Base startet immer mit „Touren“. Unter „Einstellungen“ steht in der Leiste der Name der
+angemeldeten Person; ein Klick darauf öffnet **Einstellungen → Konto**, dort steht auch
+„Abmelden“. „Karten“ und „Einstellungen“ sind Übersichten aus Zeilen; jede Zeile
+öffnet ihre Seite, „‹ Karten“ bzw. „‹ Einstellungen“ führt zurück. „Statistik“ zeigt die Zahlen der
+Touren und, wenn das Konto Flüge hat, auf einem eigenen Reiter die der Flüge; ein Rekord öffnet
+seine Tour bzw. seinen Flug in „Touren“.
+
+Die Seitenleiste lässt sich an ihrem rechten Rand ziehen, zwischen 280 px und der halben
+Fensterbreite (mit dem Rand im Fokus auch mit den Pfeiltasten, `Home` stellt zurück). Ein
+Doppelklick auf den Rand stellt die Standardbreite von 340 px her; Base merkt sich die Breite.
+Je Ansicht ist höchstens ein Knopf grün hinterlegt: die Hauptaktion.
+
+**Listen** (Regionen, Routen): Ein Klick wählt eine Zeile, unten in der Seitenleiste erscheint
+dann eine Leiste mit ihrem Namen, der Hauptaktion, bis zu zwei weiteren Aktionen und „⋯“ für
+Seltenes und Löschen. Ein zweiter Klick auf die Zeile oder `Escape` nimmt die Auswahl zurück.
+Was gerade läuft (Laden, Hochladen, Bauen), zeigt seinen Fortschritt mit „Abbrechen“ in der
+Zeile selbst. Touren und Flüge sind die Ausnahme: Ein Klick öffnet sie.
+
+Die Karte gehört allen Bereichen: geplante Route und laufende Aufzeichnung sind
+überall zu sehen, Suchtreffer nur in „Planen“, die Tracks der gewählten und der angehakten
+Touren nur in „Touren“.
+Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links auf der Karte.
+
+- **Planen** – Suche mit „Route hierher“ und **Route planen**: Profil wählen, „Wegpunkte
+  setzen“, in die Karte klicken (siehe [Routenplanung](#routenplanung)). Wer den Bereich
+  verlässt, beendet das Setzen von Wegpunkten.
+- **Touren** – Liste (neueste zuerst; Häkchen blenden weitere Touren auf der Karte
+  ein: die gewählte ist violett, die anderen haben andere Farben, alle einen weißen Rand). Ein
+  Klick öffnet die Tour an Stelle der Liste: oben „‹“ (zurück zur Liste), der Name (zum
+  Umbenennen hineinklicken) und „⋯“ mit „Löschen“; darunter Sportart (bei Touren eine Auswahl) · Datum · Person (bei Flügen
+  der Pilot, sonst das angemeldete Konto), vier Kacheln mit Strecke, Aufstieg, Dauer und Tempo
+  (bei Flügen Flugzeit, Höchster Punkt, Höhenunterschied, Strecke), eingeklappt „Alle Werte“,
+  die Reiter **Fotos (n)**, **Notizen** und **Abschnitte** (ein Klick hebt einen Abschnitt auf
+  der Karte hervor; bei Flügen steht **Flugbuch** davor) und unten „Als GPX exportieren …“.
+  Rückfragen zu empfangenen Touren und zu Flügen stehen über der Liste und über einer offenen
+  Tour. „Importieren …“ oder Dateien auf das Fenster ziehen: Tourpakete aus
+  Trail (ZIP), GPX-Dateien und Fotos in die gewählte Tour. Ein zweiter Import desselben Pakets
+  übernimmt nur neue Fotos und Notizen. Die Fotos aller angezeigten Touren (der gewählten und der
+  angehakten) stehen als Pins auf der Karte (die Fotos einer Pause an einem Pin, nahe Pins je
+  nach Zoom zusammengefasst; die Maus über einem Pin zeigt Vorschaubilder),
+  die der gewählten Tour auch im Filmstreifen unter der Karte und im Reiter „Fotos“. Ein Klick öffnet das Foto groß
+  rechts neben der Karte; die Pfeile oder die Pfeiltasten blättern, Escape schließt, der
+  Papierkorb löscht nach Rückfrage. Notizen lassen sich lesen, anhören, transkribieren
+  und bearbeiten (siehe [Touren](#touren)). Liegt der Track in einer installierten Region, erscheinen zusätzlich Auf- und Abstieg mit Höhen aus dem
+  Geländemodell („Gelände“) – GPS-Höhen rauschen; der Track selbst bleibt unverändert.
+  Auch die Flüge stehen hier: IGC-Dateien importieren, Flüge von Hand eintragen, nach „Flüge“ und
+  Zeitraum filtern, Summe ansehen (siehe [Flugbuch](#flugbuch)).
+- **Karten** – drei Zeilen: **Meine Karten** (Regionen herunterladen, anzeigen, aus- und
+  einblenden, löschen, auf den eigenen Server veröffentlichen; darunter „Nur auf dem Server“ und
+  eingeklappt der Katalog), **Neue Karte bauen** (Gebiet auf der Karte wählen, Vorlage, bauen)
+  und **Lufträume** (siehe [Offline-Karten](#offline-karten) und
+  [Auf den Server veröffentlichen](SERVER.md#auf-den-server-veröffentlichen)).
+- **Einstellungen** – oben **Konto** und **Verbindungen**, an derselben Stelle wie in Trail und
+  Sky. „Verbindungen“ hat zwei Karten: **Server** (Adresse, Schlüssel, Zustand) und **Geräte im
+  Heimnetz** (Freigabe, „Gerät verbinden“, gekoppelte Geräte; siehe
+  [Im Heimnetz freigeben](#im-heimnetz-freigeben)). Jede Karte sagt in einem Satz, wofür sie da
+  ist, und zeigt ihren Zustand („● verbunden“, „○ nicht verbunden“). Es gibt zwei Codes zum
+  Scannen: „Gerät verbinden“ („im Heimnetz, ohne Server“) und unter **Konto** „Gerät
+  hinzufügen“ („am Konto, über den Server“); jeder Dialog sagt im ersten Satz, wofür sein Code
+  ist, und nennt am Ende den anderen.
+- **Einstellungen → Erweitert**
+  - **Aufzeichnung → Start / Pause / Fortsetzen / Stopp.** Jeder Punkt wird sofort
+    gespeichert. Wird die App während einer Aufzeichnung beendet, bietet sie beim nächsten
+    Start „Fortsetzen“ oder „Abschließen“ an. Solange eine Aufzeichnung läuft oder
+    unterbrochen ist, trägt das Symbol der Einstellungen einen Punkt, und die Zeile
+    „Erweitert“ sagt es.
+  - **Position → „GPX-Simulation …“** spielt eine GPX-Datei als GPS-Empfänger ab (1× bis
+    100×). Beispiele liegen in `fixtures/gpx/real/`.
+- **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
+  lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
+- **Einstellungen → Über ZeroGrid** – Attribution der installierten Regionen und der
+  Software.
+
+## Daten und Backup
+
+Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `outdoor.sqlite`,
+Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
+`region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
+Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
+Sprachmodell in `models/`.
+
+**Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
+`flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base von den
+Originalen nur die, deren Flug in der Datenbank als gelöscht steht, außerdem eigene unfertige
+Zwischendateien in `flights/`. Originale, die die Datenbank nicht kennt, bleiben;
+importiert man eine solche Datei noch einmal, kommt ihre Aufzeichnung als neuer Flug zurück,
+ohne die früheren Einträge, Fotos und Notizen (überschneidet er sich mit einem anderen Flug, fragt Base
+vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
+ältere Datenbank zurückgespielt, in der ein Flug noch als gelöscht steht, den man später durch
+einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
+eine ältere Version von Base die Datenbank nicht mehr öffnen. Vorsicht nach dem Empfang von
+Flügen aus Sky: Das Schema bleibt dasselbe, aber eine ältere Version von Base kann gespeicherte
+Übertragungen von Flügen womöglich nicht lesen. Solange Flüge von Sky noch übertragen werden oder
+in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base zurückkehren.
+
+## Touren
+
+- **Import:** „Importieren …“ oder Dateien auf das Fenster ziehen. Ein Tourpaket aus Trail (ZIP)
+  legt die Tour mit Abschnitten, Fotos und Notizen an. Nach dem ersten Import gilt, was in Base
+  steht: Ein zweiter Import bringt nur neue Fotos und Notizen dazu. Base fragt, bevor es einen
+  geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
+  Fotos kommen in die Tour, die mit ihnen importiert wird, sonst in die gerade gezeigte. Eine
+  Datei mit Fehler hält die anderen nicht auf; am Ende steht da, welche fehlen.
+- **Löschen:** „⋯ → Löschen“ in der offenen Tour fragt vorher und nennt, wie viele Fotos und
+  Notizen die Tour enthält.
+- **Sportart:** In der offenen Tour steht die Sportart als Auswahl vor dem Datum; sie stellt
+  alle Abschnitte außer den Pausen auf einmal um. Haben die Abschnitte verschiedene Sportarten,
+  zeigt sie „Gemischt“. Im Reiter „Abschnitte“ hat jeder Abschnitt außer den Pausen seine eigene
+  Auswahl. Base rechnet die Werte der Tour neu, der Abgleich bringt die Änderung auf die anderen
+  Geräte, die Statistik zieht nach. Ein Name oder eine Notiz, die gerade getippt wird, wird
+  vorher gespeichert. Sind die Punkte einer abgeglichenen Tour noch nicht auf diesem Rechner,
+  sind beide Auswahlen gesperrt, bis der Abgleich sie geholt hat. Flüge haben keine Auswahl.
+- **Fotos:** Die Fotos der offenen Tour stehen im Reiter „Fotos (n)“ als Raster und im
+  Filmstreifen über der Karte, die aller angezeigten Touren als Pins auf der Karte. Ein Klick auf
+  ein Foto im Raster oder im Filmstreifen öffnet dieselbe große Fotoansicht; das offene Foto ist
+  in beiden gleich markiert. „+ Foto hinzufügen“ (letzte Kachel im Raster) und ＋ im Filmstreifen
+  fügen der offenen Tour Fotos hinzu; ihr Ort kommt aus dem Foto oder aus der Aufnahmezeit und dem Track.
+  Die große Fotoansicht lässt sich am linken und unteren Rand oder an der Ecke dazwischen ziehen;
+  Base merkt sich die Größe, ein Doppelklick auf die Ecke setzt sie zurück.
+  Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
+  iPhone, getestet mit Version 8).
+- **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
+  eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
+  Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
+  gewählt ist, sonst zur ganzen Tour. Mikrofon und Stift in der Liste zeigen, ob es eine Aufnahme und
+  einen Text gibt. Notizen mit Ort stehen als Pins über ihrer Stelle auf der Karte mit
+  denselben Symbolen; ein Klick darauf öffnet die Notiz.
+- **Transkription:** „Transkribieren“ wandelt eine Sprachnotiz auf diesem Rechner in Text um.
+  „Audio löschen“ entfernt danach nach Rückfrage die Aufnahme, der Text bleibt. Nötig sind
+  `ffmpeg`, whisper.cpp und das Sprachmodell.
+
+whisper.cpp mit CUDA bauen (braucht Git, CMake, einen C++-Compiler und das CUDA-Toolkit):
+
+```sh
+git clone https://github.com/ggml-org/whisper.cpp && cd whisper.cpp
+cmake -B build -DGGML_CUDA=1 && cmake --build build -j --config Release
+```
+
+CUDA 12.8 und eine neuere glibc (aufgefallen mit 2.43) vertragen sich nicht: CMake bricht mit „exception
+specification is incompatible“ bei `sinpi`, `cospi` und `rsqrt` ab. Dann im Ordner `whisper.cpp`
+mit einer angepassten Kopie der CUDA-Header bauen; das installierte CUDA bleibt unverändert.
+CUDA 12.8 braucht außerdem GCC 14 oder älter (hier `g++-14`). `120` steht für die RTX-50-Reihe:
+
+```sh
+CUDA=/usr/local/cuda/targets/x86_64-linux/include
+mkdir -p cuda-headers/crt
+ln -s "$CUDA"/*.h "$CUDA"/*.hpp cuda-headers/
+cp "$CUDA"/crt/* cuda-headers/crt/
+sed -i -E '/^extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(sinpi|cospi|rsqrt)f?\((double|float) x\);/ s/\);/) noexcept(true);/' cuda-headers/crt/math_functions.h
+cmake --fresh -B build -DGGML_CUDA=1 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++-14 -DCMAKE_CUDA_ARCHITECTURES=120 \
+  -DCMAKE_CUDA_FLAGS="-I$PWD/cuda-headers"
+cmake --build build -j
+```
+
+Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das Programm seine
+Bibliotheken im Ordner `build` findet) oder `OUTDOOR_WHISPER` auf das Programm setzen. Das
+Sprachmodell (1,6 GB) lädt Base einmalig unter **Einstellungen → Spracherkennung**; danach geht
+alles offline. Dort steht auch die Sprache: Deutsch oder automatisch erkennen.
+
+## Flugbuch
+
+Flüge stehen in „Touren“ neben den Touren. Das Flugbuch ist **kein amtlicher Nachweis**; Base
+behauptet das nirgends.
+
+- **Import:** „Importieren …“ oder Dateien auf das Fenster ziehen, wie bei Touren; IGC-Dateien werden
+  Flüge (höchstens 16 MiB je Datei). Base erkennt Start und Landung selbst, dabei hilft das Gelände
+  einer installierten Region; steht im Dateikopf, dass die GPS-Höhe über dem Ellipsoid gemessen
+  ist, nutzt es kein Gelände. Pilot und Schirm kommen aus der Datei, sonst vom zuletzt bearbeiteten
+  Flug. Dieselbe Datei ein zweites Mal ändert nichts („schon vorhanden“). Eine Datei ohne gültiges
+  Datum oder mit weniger als zwei gültigen Punkten lehnt Base ab, beschädigte Zeilen überspringt es
+  und nennt ihre Zahl.
+- **Originale:** Base legt die Datei unverändert in `flights/` ab. „IGC speichern …“ schreibt eine
+  Kopie an einen Ort nach Wahl, aber nie in `flights/` selbst.
+- **Von Hand:** „+ Flug“ trägt einen Flug ohne Track ein: Datum, dazu optional Startzeit und Dauer
+  (bis 24 Stunden). Er zählt und wird im Reiter „Flugbuch“ ergänzt. Trägt man einen Flug von Hand
+  ein, fragt Base dabei nicht, auch wenn zur selben Zeit schon ein anderer eingetragen ist. Eine
+  später importierte Aufzeichnung fragt nach ihm, wenn er Startzeit und Dauer hat und beide sich
+  genug überschneiden (siehe „Derselbe Flug?“).
+- **Reiter „Flugbuch“:** Pilot, Schirm, Startart (Hangstart, Windenschlepp oder eigener Text), Startplatz
+  und Landeplatz. Änderungen speichert Base beim Verlassen des Felds, auch beim Schließen des
+  Fensters; ein unvollständiges Datum oder eine unvollständige Uhrzeit nimmt es nicht an, und
+  „Gespeicherter Wert“ geht zum gespeicherten zurück.
+- **Filter und Summe:** Über der Liste wählt „Tourart“ Alle, Flüge oder eine Aktivität, „Zeitraum“ den
+  gesamten Zeitraum, dieses oder das letzte Jahr oder „Von – bis“. Bei „Flüge“ steht darunter die
+  Summe aus Zahl und Flugzeit der bestätigten Flüge im Zeitraum; fehlt bei einem die Dauer, steht
+  „mindestens“. **Ändern** setzt den **Startwert**: Flüge und, wenn bekannt, Flugzeit vor dem
+  Flugbuch. Er zählt nur im gesamten Zeitraum und steht dort als „davon … vor dem Flugbuch“. Er sagt
+  nichts darüber, wie viele Flüge in den letzten 24 Monaten dabei waren.
+- **Derselbe Flug?** Überschneidet sich eine neue Aufzeichnung mit einem bestätigten Flug um mindestens
+  die Hälfte der kürzeren, fragt Base über der Liste: „Ja, derselbe Flug“ legt sie zu seinen
+  Aufzeichnungen, „Nein, eigener Flug“ macht einen eigenen Flug. Bis dahin ist sie importiert, aber
+  noch kein Flug und zählt nicht. Die Fragen bleiben auch nach einem Neustart.
+  **Zurück:** Ein falsches „Ja“ macht „Vom Flug trennen“ rückgängig (Fotos und Notizen bleiben beim
+  alten Flug). Bei einem falschen „Nein“ oder einem doppelten Eintrag den überzähligen Flug löschen
+  und seine IGC-Datei noch einmal importieren („Neu anlegen“); dann fragt Base wieder. **Das Löschen
+  entfernt auch die Eingaben, Fotos und Notizen dieses Flugs und das Original in Base.** Die
+  IGC-Datei vorher sichern, etwa mit „IGC speichern …“; die gespeicherte Datei ist das Original,
+  Byte für Byte, und gilt beim Importieren als dieselbe Aufzeichnung. Hat der überzählige Flug
+  mehrere Aufzeichnungen, jede einzeln wählen und speichern oder sie vorher abtrennen. Ein von
+  Hand eingetragener Flug hat keine Datei; löscht man ihn, sind seine Eingaben endgültig weg.
+- **Mehrere Aufzeichnungen:** Im Reiter „Flugbuch“ listet „Aufzeichnungen“ die zu einem Flug. Der
+  Punkt wählt, welche seinen Track und seine Daten liefert; „Vom Flug trennen“ macht eine Aufzeichnung
+  nach Rückfrage zu einem eigenen Flug (Fotos, Notizen und Felder bleiben beim alten). Start und
+  Landung der gewählten lassen sich ändern („Zeiten ändern“, „Verwerfen“, „Erkannte Zeiten“ zurück);
+  Base weist Zeiten außerhalb der Aufzeichnung ab. Getippte, aber nicht übernommene Zeiten
+  hält Base beim Schließen des Fensters einmal auf, statt sie zu verlieren.
+- **Unbestätigte Flüge:** Hat Sky eine Datei als Sitzung ohne Start markiert, wird sie ein Flug
+  „Kein Start erkannt“. Er zählt erst nach „Als Flug bestätigen“. Bis dahin sind Name, Felder und
+  Zeiten gesperrt; Fotos und Notizen gehen und ziehen mit um, wenn sich beim Bestätigen
+  herausstellt, dass es derselbe Flug wie ein anderer ist.
+- **Unter der Karte** zeigt ein Flug mit Track das Höhenprofil und seine Daten (Flugzeit, Start und
+  Landung, Höhen, höchster Punkt, Strecke, Geschwindigkeit, größtes Steigen und Sinken) und in einem
+  zweiten Reiter die Fotos. Der Bereich lässt sich einklappen; Base merkt es sich.
+- **Löschen:** fragt vorher und nennt Fotos, Notizen und die originalen IGC-Dateien, die mit dem Flug
+  verschwinden. Importiert man danach eine dieser Dateien noch einmal, fragt Base, ob es den Flug neu
+  anlegen soll; nur diese Aufzeichnung kommt zurück, als neuer Flug ohne die früheren Einträge, Fotos und Notizen,
+  nicht die anderen Aufzeichnungen des Flugs (jede kommt mit ihrer eigenen Datei zurück; dann kann
+  Base fragen, ob es derselbe Flug ist).
+
+Die Sicherung der Flüge steht unter [Daten und Backup](#daten-und-backup). Mit einem Konto gleicht Base die Flüge mit dem
+Server und mit Sky ab (siehe [Flüge im Abgleich](SERVER.md#flüge-im-abgleich)); das ersetzt keine
+Sicherung.
+
+## Statistik
+
+„Statistik“ in der Leiste zeigt die Zahlen des angemeldeten Kontos (auf einem Rechner, der nie
+angemeldet war, die aller Touren und Flüge). Base rechnet sie aus den gespeicherten Werten der Touren und Flüge; es braucht
+dafür weder Netz noch die Punkte jeder Tour.
+
+- **Reiter:** „Touren“ und „Flüge“; „Flüge“ erscheint nur, wenn das Konto Flüge oder einen
+  Startwert hat.
+- **Zeitraum:** „4 Wochen“ (die letzten 28 Tage, Balken je Tag), ein Jahr (Balken je Monat; mit
+  „‹ ›“ zwischen dem ersten Jahr mit Daten und diesem Jahr) oder „Gesamt“ (Balken je Jahr).
+  Das laufende Jahr zählt bis heute; Monate, die noch nicht begonnen haben, bleiben leer.
+  Unter den Kacheln steht klein der Wert des Zeitraums davor („2025: …“, „davor: …“).
+- **Touren:** Kacheln Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren;
+  „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg; „Sportarten“ mit
+  den Summen je Sportart, nach der gewählten Messgröße geordnet. Eine Tour mit mehreren
+  Sportarten zählt je Abschnitt bei dessen Sportart; Rasten zählen nur zu den Pausen.
+  Höhenmeter kommen aus dem Gelände, wenn eine installierte Region mit Höhendaten die ganze Tour
+  abdeckt, sonst vom GPS.
+- **Flüge:** darüber „Eigene Auswertung, kein amtlicher Flugnachweis“; Kacheln Flüge,
+  Flugzeit, Längster Flug und Startplätze; „Aktivität“ mit Flugzeit oder Zahl der Flüge. Es
+  zählen nur bestätigte Flüge, von Hand eingetragene an ihrem Datum. Der Startwert aus dem
+  Flugbuch zählt nur bei „Gesamt“ und steht dort als „davon … Startwert“. Er gehört zum Konto
+  auf diesem Rechner: Wird das Konto unter einer anderen Serveradresse neu angelegt, muss er
+  dort noch einmal eingetragen werden.
+- **Rekorde und Meilensteine** gelten immer über alles („immer gesamt“). Ein Klick auf einen
+  Rekord öffnet seine Tour bzw. seinen Flug in „Touren“.
+- **„x Touren werden noch berechnet“:** Nach dem Start, nach jedem Abgleich und nach einem
+  Import rechnet Base im Hintergrund Touren nach, deren Werte fehlen oder nach älteren Regeln
+  gerechnet sind, und ergänzt dabei Geländehöhen, wenn eine installierte Region die Tour
+  inzwischen abdeckt; die Seite zieht von selbst nach. Dabei bekommen alte Touren auch in „Touren“ die Werte nach den heutigen
+  Regeln; Distanz, Höhenmeter und Zeiten können sich dadurch leicht ändern. Touren, deren
+  Punkte noch nicht vom Server geholt sind, warten. **Vor dem ersten Start einer Version mit
+  Statistik den Datenordner sichern** (siehe [Daten und Backup](#daten-und-backup)).
+
+Wie die Zahlen entstehen, steht in [docs/ALGORITHMEN.md](ALGORITHMEN.md), Abschnitt 11.
+
+**Statistik in Sky:** Auch Sky zeigt eine Statistik der Flüge („Flüge“ → „Statistik“, gleiche Zeiträume,
+Kacheln, Rekorde und Meilensteine wie hier). Sie unterscheidet sich von der in Base: Sie gilt für das
+Gerät und rechnet nur die dort aufgezeichneten Flüge (alle IGC-Dateien im Flugordner, gleich von
+welchem Konto), und zwar nur solche mit erkanntem Start; überlappen sich zwei Aufzeichnungen,
+zählt die längere. Es gibt keinen Startwert, keine von Hand eingetragenen Flüge und keine Startplätze;
+das vollständige Flugbuch steht in Base. Start und Landung erkennt Sky je Datei ohne Gelände, die
+Flugzeit kann daher leicht von der in Base abweichen. Die Werte je Datei merkt Sky nur im Speicher:
+Das erste Öffnen nach dem Start der App liest alle Dateien einmal.
+
+## Ausrüstung
+
+„Ausrüstung“ in der Leiste (dort „Packen“) hält die eigene Ausrüstung des angemeldeten Kontos und
+die Module, aus denen später die Packlisten an den Routen entstehen. Eine neue Datenbank hat
+keine Gegenstände und keine Module; alles legt man selbst an. Ein Klick auf eine Zeile öffnet ihr
+Formular an ihrer Stelle; „Speichern“, „Abbrechen“ (oder `Escape`) und „Löschen“ stehen darunter.
+
+- **Gegenstände:** Name, Kategorie, Gewicht in Gramm (frei lassen, wenn es noch unbekannt ist;
+  die Zeile zeigt dann „–“) und „trage ich am Körper“. Die Liste ist nach den festen Kategorien
+  geordnet: Bekleidung, Schuhe, Schutz & Sicherheit, Sportgerät, Werkzeug & Ersatzteile, Technik,
+  Übernachtung, Verpflegung, Sonstiges. Unter dem Namen steht „am Körper“ und, in wie vielen
+  Modulen der Gegenstand steckt („in 2 Modulen“). Ein neuer Gegenstand beginnt mit der Kategorie
+  des zuletzt angelegten. Das Gewicht sind nur Ziffern („1,2 kg“ geht nicht, sondern „1200“),
+  zwischen 1 g und 100 kg.
+- **Module:** eine Auswahl von Gegenständen mit der Angabe, wann sie mitkommt. Das Formular hat
+  den Namen, die **Bedingungen** und die Gegenstände nach Kategorie zum Anhaken, jeder mit einer
+  Anzahl (1 bis 99). Bedingungen: Sportarten (Rennrad, Trekkingrad, MTB, Longboard, Wandern,
+  Skitour; keine angehakt heißt jede), Dauer („egal“, „Mehrtagestour“, „Mehrtagestour mit Zelt“)
+  und Höhe („ab … m“, leer heißt egal). „nur von Hand anhaken“ schließt die anderen Bedingungen
+  aus (sie werden grau); ein solches Modul kommt nur in eine Packliste, wenn man es dort selbst
+  wählt. Ohne Gegenstände ist „Modul hinzufügen“ gesperrt.
+- **Gewicht eines Moduls:** Die Zeile zeigt die Bedingungen, die Zahl der Gegenstände (jeder
+  Gegenstand einmal, gleich welche Anzahl) und das Gewicht aller Gegenstände mit Gewicht, mal ihrer
+  Anzahl, die am Körper getragenen eingeschlossen. Gegenstände ohne Gewicht zählen nicht mit und
+  stehen in einer zweiten Zeile: „ohne: Schlauch“, bei mehr als drei „ohne: a, b, c und 2 weitere“.
+- **Löschen:** Ein Gegenstand verschwindet nach einer Rückfrage, die nennt, in wie vielen Modulen er
+  steht, auch aus diesen Modulen (ihre Zeilen zählen ihn dann nicht mehr). Ein gelöschtes Modul
+  lässt seine Gegenstände in der Ausrüstung.
+- **Konto:** Jedes Konto hat seine eigene Ausrüstung und seine eigenen Module; nach einem Wechsel
+  des Kontos zeigt die Seite die des neuen. Ohne Konto bleibt alles auf diesem Rechner. Mit Konto
+  wandern Gegenstände und Module über den [Abgleich](SERVER.md#abgleich) zu den anderen Geräten des Kontos;
+  die Seite liest nach einer Runde von selbst neu, ein offenes Formular bleibt mit dem Getippten.
+  Wurde sein Gegenstand oder Modul auf einem anderen Gerät gelöscht, schließt es sich; das
+  Getippte geht verloren, und es erscheint „Dieser Gegenstand wurde auf einem anderen Gerät
+  gelöscht.“ bzw. „Dieses Modul wurde auf einem anderen Gerät gelöscht.“
+- **Trail:** Ausrüstung und Module stehen dort im Reiter „Packen“, mit denselben Regeln (siehe
+  [iOS](TRAIL-IOS.md)).
+
+**Vor dem ersten Start dieser Version den Datenordner sichern** (siehe [Daten und Backup](#daten-und-backup)): Die Datenbank
+geht auf Schema 14 (nur neue Tabellen); eine ältere Base öffnet sie danach nicht mehr.
+
+## Packliste
+
+Jede gespeicherte Route hat eine Packliste: in **Planen** die Route in der Liste wählen und in der
+Leiste „Packliste“ klicken; „‹ Planen“ führt zurück. Ohne Module zeigt die Seite nur einen Hinweis
+und „Zur Ausrüstung“. Die Packliste wird erst mit der ersten Änderung gespeichert; bis dahin
+rechnet sie sich bei jedem Öffnen neu aus Route und Modulen.
+
+- **Angaben:** Oben stehen Sport, Dauer und Module. Die Sportarten der Route (aus den Profilen ihrer
+  Teilstücke) sind angehakt, die Dauer ist zuerst „Tagestour“. Module, deren Bedingungen passen,
+  sind von selbst an („Mehrtagestour“ greift auch bei „Mehrtagestour mit Zelt“); jedes lässt sich
+  von Hand an- und abhaken, auch die „nur von Hand“.
+- **Liste:** Die Gegenstände der angehakten Module nach Kategorie, jeder genau einmal, mit der
+  größten Anzahl („2 × Schlauch“), darunter die Module, aus denen er kommt, und „von Hand“, wenn er
+  dazugenommen wurde. Darüber das Gewicht („Rucksack 310 g · gesamt 610 g“; am Körper Getragenes
+  zählt nur zum Gesamtgewicht), „ohne: …“ für Gegenstände ohne Gewicht und „2 von 4 gepackt“.
+- **Abhaken:** Ein Klick auf das Kästchen hakt ab; die Haken bleiben, auch wenn sich ein Modul in
+  „Ausrüstung“ ändert. „Haken zurücksetzen“ nimmt nach einer Rückfrage alle Haken weg.
+- **Streichen und Hinzufügen:** Das × streicht einen Gegenstand nur aus dieser Liste, ohne Rückfrage;
+  „Gestrichene zeigen (n)“ holt ihn mit „Zurückholen“ wieder. „Gegenstand hinzufügen“ bietet die
+  Ausrüstung an, die die Liste noch nicht zeigt, mit einer Anzahl, oder legt mit „Neuen Gegenstand
+  anlegen“ einen neuen an, der dann auch in „Ausrüstung“ steht.
+- **Entfernen:** „Packliste entfernen“ löscht nach einer Rückfrage alle Angaben und Haken dieser
+  Liste; die Route bleibt. Wird die Route gelöscht, verschwindet ihre Packliste mit ihr.
+
+Mit Konto wird die Packliste mit abgeglichen (siehe [Abgleich](SERVER.md#abgleich)): Haken und Angaben
+eines anderen Geräts erscheinen nach der Runde ohne Neuladen; was hier gerade offen ist (etwa
+„Gegenstand hinzufügen“), bleibt offen, und ein dort gelöschter Gegenstand verschwindet ohne
+Meldung aus dem Angebot. Trail zeigt und bearbeitet Packlisten im Reiter „Packen“ (siehe
+[iOS](TRAIL-IOS.md)).
+
+## Offline-Karten
+
+Die App zeigt Karten aus **Regionspaketen**, die einmal heruntergeladen werden und danach ohne
+Netz funktionieren. Ein Paket besteht aus Basiskarte, Outdoor-Overlay (Wege mit
+Schwierigkeit, markierte Wander-/Rad-/MTB-Routen, Pisten, Gipfel, Hütten), Höhendaten,
+Hangneigung, Höhenlinien (für die Handy-Apps) und Routingdaten.
+Einen öffentlichen Server mit fertigen Paketen gibt es noch nicht (Phase 3) – Pakete werden
+lokal gebaut und aus einem Ordner (oder von einem eigenen Webserver) geladen. Für das private
+Netz gibt es ein eigenes Programm, den [ZeroGrid Server](SERVER.md); Base veröffentlicht
+Regionen dorthin (siehe [Auf den Server veröffentlichen](SERVER.md#auf-den-server-veröffentlichen)).
+Trail und Sky haben dafür neben der Adresse von Base ein zweites Feld **Server** (Trail: unter
+„Regionen“, Sky: „ZeroGrid Server“ in den Einstellungen; getippt, z. B. `10.8.0.1:8770`, ohne
+QR-Code und ohne Schlüssel, leer entfernt es die Adresse). Die Regionsliste zeigt dann die
+Angebote beider zusammen; bieten beide eine Region an, wird die neuere Version geladen, bei
+gleicher die von Base. Ist eine der beiden nicht erreichbar, steht das unter der Liste („Server
+nicht erreichbar.“), die Angebote der anderen bleiben ladbar. Routen, Koppeln, Touren und Flüge
+gehen weiter nur an Base.
+
+### Lufträume
+
+Base zeigt Lufträume von openAIP auf der Karte, im Kartenmenü an- und abschaltbar. Sie liegen im
+Ordner `airspace` des Datenordners: OpenAir-Dateien (`.txt`) oder openAIP-Exporte
+(`<land>_asp.geojson`). Unter **Karten → Lufträume** lädt „Lufträume laden“ die gewählten Länder aus dem öffentlichen
+Export von openAIP (`https://storage.openaip.net/openaip-system-exports/`), nur auf Knopfdruck und
+nur, wenn sich die Version (ETag, gemerkt in `airspace-etags.txt`) geändert hat; ein zweiter Klick
+meldet dann „aktuell“. Ein Klick auf die Karte erklärt die Lufträume an der Stelle. Die Anzeige ist
+zum Lernen gedacht; für den Flug gelten die amtlichen Luftfahrtkarten und NOTAMs. Lizenz
+CC BY-NC 4.0 (nur nicht-kommerzielle Nutzung), die Quelle „openAIP“ steht an der Karte. Die Dateien
+gehören nicht ins Repository.
+
+Ist „Bei Flügen Flugkarte zeigen“ an, zeigt Base beim Wählen eines Flugs in „Touren“ den Kartenstil
+„Flugkarte (offline)“, sofern der Flug in den installierten Regionen liegt, und danach wieder den
+vorherigen Stil. Ein Stil von Hand gewinnt für diesen Flug.
+
+### Region bauen
+
+Braucht zusätzlich Docker, Java ≥ 21, curl und python3. Lädt beim ersten Mal rund 2,5 GB
+Quelldaten nach `data/sources/` (OSM-Auszüge, Küstenlinien, Natural Earth); `data/` ist nicht
+Teil des Repositories.
+
+```sh
+scripts/build-region.sh isarwinkel-achensee      # Testregion, Ergebnis ~90 MB, Dauer ~3 min
+scripts/build-region.sh isarwinkel-achensee --steps outdoor,manifest --force   # einzelne Schritte neu
+scripts/build-region.sh isarwinkel-achensee --steps contours,manifest   # vorhandenes Paket um Höhenlinien ergänzen
+```
+
+Schritte: `osm,basemap,outdoor,dem,slope,contours,routing,manifest`. Ein vorhandenes Paket lässt
+sich so um einzelne Schritte ergänzen; fehlt `routing.json` (installierte Pakete), übernimmt
+der Schritt `manifest` die Routing-Angaben aus dem bisherigen Manifest.
+
+Ergebnis: `data/regions/<id>/` (vier `.pmtiles`-Dateien, `routing.tar` und `manifest.json`) sowie
+`data/regions/catalog.json` mit allen gebauten Regionen. Weitere Regionen entstehen aus einer
+Beschreibung in `regions/<id>.json` (Name, Begrenzung, OSM-Auszüge, Zoomstufen).
+
+Weitere Schalter: `--config <datei>` nimmt die Beschreibung von dort, `--package-dir <ordner>`
+schreibt das Paket nach `<ordner>/<id>/` (ohne den Katalog in `data/regions` zu ändern),
+`--refresh-osm` lädt die OSM-Auszüge neu. Jeder Schritt wird als
+`== step <name> (<n>/<gesamt>)` angekündigt.
+
+### Region in der App bauen
+
+Am Desktop geht das auch ohne Terminal, solange die App aus diesem Projektordner gebaut wurde
+und Docker, Java ≥ 21, python3, curl und cargo vorhanden sind (sonst nennt die App, was fehlt):
+
+1. **Karten → Neue Karte bauen → Gebiet auf Karte wählen.** Die Karte wechselt dafür auf den
+   Online-Stil. Rechteck aufziehen, danach an Ecken und Kanten anpassen.
+2. Namen eintragen und die **Vorlage** wählen: **Outdoor** (alles, mit Höhen und Wanderkarte)
+   oder **Urlaub** (Karte, Suche und Routing; etwa halb so groß). Die Liste zeigt die Vorlage
+   jeder Region, Varianten desselben Gebiets stehen untereinander. Die App zeigt Kantenlängen, geschätzte Paketgröße und wie viele
+   OSM-Auszüge sie lädt; die passenden Geofabrik-Auszüge sucht sie selbst, auch über
+   Ländergrenzen. Ab geschätzten 5 GB fragt sie nach.
+3. **Bauen.** Die Region steht mit „Schritt n/7“ in **Meine Karten** und lässt sich dort in der
+   Zeile abbrechen; ein
+   neuer Versuch setzt bei den fertigen Schritten fort. Am Ende wird das Paket geprüft, in
+   `regions/` verschoben (nicht kopiert) und angezeigt.
+
+Selbst gebaute Regionen haben in der Leiste zusätzlich **Neu bauen** (frische OSM-Daten);
+**Löschen** (unter „⋯“, mit Rückfrage) entfernt auch ihre Beschreibung. Downloads und Zwischendateien teilt die App mit dem Skript
+(`data/` im Projektordner). Schlägt ein Bau fehl, zeigt die Leiste der gewählten Region die letzten Zeilen der
+Ausgabe; das ganze Protokoll liegt in `region-build/<id>/build.log`.
+
+Jede installierte Region hat unter „⋯“ **Ausblenden** bzw. **Einblenden**; **Anzeigen** (die
+Hauptaktion) zoomt die Karte auf sie. Ausgeblendet bleibt sie installiert und
+in der Liste (blass, „ausgeblendet“), liefert aber keine Kacheln, kein Routing, keine Höhen und
+keine Suchtreffer mehr; die Wahl bleibt über Neustart, Aktualisieren und „Neu bauen“ erhalten. Im Heimnetz
+bietet Base sie weiter an; iPhone und Sky haben ihren eigenen Schalter.
+
+### Region in der App laden
+
+1. Unter **Karten → Meine Karten**, eingeklappt am Ende unter **Katalog**, den Ordner
+   `data/regions` wählen („Ordner …“) oder die Adresse eines Webservers eintragen, der diesen
+   Ordner ausliefert, und „Laden“ drücken.
+2. Die Region in der Liste wählen und in der Leiste **Herunterladen** drücken. Der Download lässt sich abbrechen und wird beim
+   nächsten Mal fortgesetzt; jede Datei wird per SHA-256 geprüft, bevor die Region erscheint.
+3. Kartenstil **Topo Sommer (offline)** – ab jetzt wird kein Netz mehr gebraucht.
+
+### Im Heimnetz freigeben
+
+**Einstellungen → Verbindungen → Geräte im Heimnetz**: Der Schalter „Im Heimnetz freigeben“ startet einen kleinen Server, der die installierten
+Regionen und die gespeicherten Routen ausliefert. Ohne gekoppeltes Gerät und ohne offene
+Kopplung ist das alles: nur lesen, nur `GET`. Mit einem gekoppelten Gerät oder einer offenen
+Kopplung nimmt er außerdem Touren und Flüge von diesem Gerät an, siehe
+[Touren von Trail empfangen](#touren-von-trail-empfangen). Er lauscht auf
+allen Schnittstellen auf dem Port aus dem Feld **Port** (Standard 8765, nur bei ausgeschaltetem
+Schalter änderbar; ein geänderter Port wird gespeichert). Die App zeigt die Adresse als Text;
+hat der Rechner mehrere Heimnetz-Adressen, lässt sich die gezeigte wählen. Einen QR-Code gibt es
+nur noch einen: den von **Gerät verbinden**. Er koppelt das Gerät und trägt dort zugleich diese
+Adresse für Karten und Routen ein. Wer nur Karten laden will, tippt die Adresse am Gerät ein. Lässt die
+Firewall den Port nicht durch, nennt die App den passenden Befehl, z. B.
+`sudo ufw allow from 192.168.x.0/24 to any port 8765 proto tcp`. Ist der Port belegt, bleibt der
+Schalter aus. Schalter aus oder App beenden stoppt den Server sofort, auch laufende Downloads.
+Das iPhone holt sich von dort Regionen und Routen, siehe [Trail für iOS](TRAIL-IOS.md).
+
+### Touren von Trail empfangen
+
+Base nimmt Touren von gekoppelten Geräten an: von Trail auf dem iPhone (siehe [iOS](TRAIL-IOS.md)) und
+vom Testprogramm `tour-send` (siehe [Kommandozeile](KOMMANDOZEILE.md)). Von Sky nimmt es Flüge an, siehe **Flüge von Sky**
+weiter unten; `tour-send --sky` sendet wie Sky.
+
+**Einrichten:** Unter **Einstellungen → Verbindungen** auf **Gerät verbinden** klicken (darunter
+steht „im Heimnetz, ohne Server“). Ist die Freigabe aus, schaltet der Knopf sie ein. „Beim Start von
+Base einschalten“ lässt sie bei jedem Start von Base an; sonst bleibt sie nach einem Neustart aus.
+Der Dialog sagt zuerst, wofür der Code ist (Trail oder Sky mit dieser Base im selben WLAN
+verbinden, ohne Server), und nennt am Ende den anderen Code („Gerät hinzufügen“ unter
+**Konto**). Er zeigt einen QR-Code, den Trail oder Sky unter „Einstellungen → Verbindungen“ mit
+**QR-Code in Base scannen** liest. Der Code koppelt das Gerät und setzt dort die Adresse von Base
+für die Karten; eine andere Adresse, die dort stand, wird ersetzt, aber erst, wenn Base die
+Kopplung bestätigt hat. Er gilt für ein Gerät und 10 Minuten;
+„Neuer Code“ macht einen neuen, „Schließen“ schließt den Dialog und macht einen noch
+nicht benutzten Code ungültig. Danach steht „Gekoppelt mit
+„Name““ da, und das Gerät erscheint unter „Gekoppelte Geräte“ mit dem Tag der Kopplung und
+dem letzten Senden. Ein Sky steht dort mit „(Sky)“ hinter seinem Namen, etwa „Mein iPhone (Sky)“. **Entfernen** (nach Rückfrage) nimmt es wieder heraus; es kann dann nichts mehr
+senden. Der QR-Code enthält den Schlüssel des Geräts. Er steht sonst nirgends als Text; nur mit
+`OUTDOOR_PAIR_CODE_COPY=1` kommt „Code kopieren“ dazu (für Tests), und `share-serve --pair` gibt ihn aus.
+
+**Empfangen:** Eine neue oder aktualisierte Tour erscheint in „Touren“, mit einer Meldung
+(„Tour „…“ von „…“ empfangen“) und dem Knopf **Anzeigen**. Konnten Fotos oder Notizen nicht
+übernommen werden, steht auch das dort. Eine unfertige oder abgebrochene Übertragung hinterlässt
+keine halbe Tour.
+
+**Rückfragen:** Base ersetzt nichts ohne Rückfrage. Hat sich der Track einer Tour in Trail
+geändert, fragt es „Track aus Trail übernehmen? Fotos und Notizen bleiben.“. Bei einer Tour, die in
+Base gelöscht wurde, fragt es, ob es sie neu anlegen soll. Die Fragen stehen über der Liste, bis
+man **Ja** oder **Nein** wählt, auch nach einem Neustart von Base. Bei einem geänderten Track gilt:
+Bei „Nein“ fragt Base dieselbe Änderung nicht noch einmal, übernimmt aber neue Fotos und Notizen.
+Bei einer gelöschten Tour bedeutet „Nein“, dass sie gelöscht bleibt und Base auch keine neuen Fotos
+übernimmt; Trail zeigt sie als „In Base gelöscht“. Das Sammelsenden überspringt sie; sendet man sie
+einzeln, fragt Base erneut.
+
+**Flüge von Sky:** Base nimmt eine IGC-Datei von Sky ins Flugbuch auf wie einen Import von Hand.
+Dazu kommt eine Meldung („Flug vom <Tag>, <Uhrzeit> von „<Gerät>“ empfangen“) mit dem Knopf
+**Anzeigen**. Er öffnet den Flug in „Touren“ mit dem Filter „Flüge“. Überschneidet sich die
+Aufzeichnung mit einem Flug, den Base schon hat, ist sie noch kein Flug: Sie wartet auf die Frage
+„derselbe Flug?“ über der Liste (siehe [Flugbuch](#flugbuch)), und **Anzeigen** führt dorthin.
+Kennt Base die Datei schon, gibt es keine Meldung; nur „zuletzt gesendet“ ändert sich. Wurde ihr
+Flug in Base gelöscht, fragt Base über der Liste: „Der Flug vom … von „…“ wurde in Base gelöscht.
+Neu anlegen?“. **Neu anlegen** holt nur diese Aufzeichnung als neuen Flug zurück, ohne die
+früheren Einträge, Fotos und Notizen, wie beim erneuten Import. **Nein** lässt den Flug gelöscht.
+
+**Senden aus Sky:** In Sky unter **Einstellungen → Verbindungen**, Karte „Base zu Hause“, scannt
+**QR-Code in Base scannen** den Code aus „Gerät verbinden“ in Base. Danach steht dort
+„● verbunden · <Adresse>“ mit **Verbindung aufheben** (zweimal tippen; nicht während des Sendens
+und nicht im Flug). Aufheben beendet nur das Senden: Die Adresse bleibt, die Karte zeigt dann
+„◐ nur Karten – zum Senden den QR-Code in Base scannen“. Auf der Seite **Flüge** sendet
+**Neue an Base senden (n)** alle Flüge mit erkanntem Start, die noch nicht gesendet sind (Flüge, die ein
+Konto mit dem Server abgleicht, zählen nicht dazu und zeigen kein „nicht gesendet“; ihr Knopf in der
+Zeile heißt „Direkt an Base senden“, und mit Konto verschwindet der Sammelknopf, solange nichts wartet); ohne Kopplung
+heißt der Knopf „Mit Base koppeln“ und führt zu „Verbindungen“. **An Base senden** sendet einen
+Flug einzeln, auch einen ohne erkannten Start oder einen, der in Base gelöscht wurde (dann fragt
+Base wieder). Bei jedem Flug steht, ob er „nicht gesendet“, „gesendet“, „In Base bestätigen“
+(wartet in Base auf die Antwort auf „… wurde in Base gelöscht. Neu anlegen?“; auf „derselbe Flug?“
+wartet Sky nicht, der Flug gilt dann schon als „gesendet“) oder „In Base gelöscht“ ist; eine Datei, die Sky nicht lesen
+kann oder die zu groß ist, „kann nicht gesendet werden“. Beim Senden stehen dort der Fortschritt und
+**Abbrechen**, am Ende eine Zusammenfassung wie „3 gesendet, 1 in Base gelöscht, 1 Fehler“ mit dem Grund, falls es
+vorher aufgehört hat. **Gesendet wird nur, während das Vario gestoppt ist** („Senden geht nur, wenn
+Sky gestoppt ist.“): **Start** oder das Verlassen der App hält ein laufendes Senden sofort an, das
+nächste Senden macht dort weiter. Zum Testen ohne iPhone sendet `tour-send --sky` wie Sky (siehe
+[Kommandozeile](KOMMANDOZEILE.md)); der Desktop-Selbsttest von Sky koppelt und sendet gegen
+`share-serve --pair` (siehe [apps/sky/CLAUDE.md](../apps/sky/CLAUDE.md)).
+
+**Keine Verschlüsselung:** Wie bei Karten und Routen geht alles im Heimnetz **unverschlüsselt**
+über das Netz; wer im selben Netz mitliest, kann Touren und Fotos sehen. Die Signaturen schützen
+anderes: Base nimmt nur Anfragen von gekoppelten Geräten an, jede Anfrage ist mit dem Schlüssel
+des Geräts bestätigt und lässt sich nicht wiederholen, und Trail sendet erst, wenn sich Base mit
+demselben Schlüssel ausgewiesen hat. Ein anderes Gerät unter der alten Adresse von Base bekommt
+deshalb keine Tour von Trail. Das Mitlesen verhindern sie nicht. Ein kleiner Rest bleibt:
+Übernimmt ein anderes Gerät die Adresse von Base, unmittelbar nachdem sich Base ausgewiesen hat,
+kann es den Inhalt von höchstens einer Anfrage bekommen (höchstens 4 MiB), nie den einer zweiten. **Schalte die Freigabe in Netzen aus, die nicht deine
+eigenen sind.**
+
+Kartenstil: Wanderwege nach SAC-Skala (braun gestrichelt = Wanderweg, rot = Bergwanderweg,
+blau gepunktet = alpin), MTB-Trails farbig hinterlegt nach Singletrail-Skala (grün S0, blau
+S1, orange S2, schwarz ab S3), markierte Routen als breite Linien (rot Wandern, blau Rad,
+orange MTB).
+
+**Topo Winter (offline)** zeigt statt der Sommerrouten die Hangneigung in den Klassen der
+Lawinenkarten (gelb 30–35°, orange 35–40°, rot 40–45°, violett über 45°; Deckkraft per
+Regler), dazu Pisten nach Schwierigkeit, Loipen (türkis gestrichelt) und Skirouten (magenta
+gestrichelt). Die Hangneigung wird beim Bau der Region mit `tools/slope-tiles` aus den
+Höhendaten berechnet (Gradient nach Horn auf Zoom 13, ca. 6,5 m je Pixel; gröbere Stufen
+gemittelt). Sie ist eine Planungshilfe aus einem Geländemodell und ersetzt weder
+Lawinenlagebericht noch Beurteilung im Gelände.
+
+```sh
+cargo run --release -p slope-tiles -- dem.pmtiles slope.pmtiles   # einzeln aufrufen; --help zeigt Optionen
+```
+
+**Höhenlinien** zeichnet die Desktop-App selbst aus den Höhendaten (`maplibre-contour`). Für
+MapLibre Native auf dem Handy, das das nicht kann, berechnet `tools/contour-tiles` sie beim Bau
+als Vektorkacheln (`contours.pmtiles`, Zoom 11–14, Abstände wie am Desktop; darüber vergrößert
+die Karte).
+
+```sh
+cargo run --release -p contour-tiles -- dem.pmtiles contours.pmtiles   # --bounds w,s,o,n für einen Ausschnitt
+```
+
+Die Stile werden aus `scripts/make-style.py` erzeugt (`styles/topo-summer.json`,
+`styles/topo-winter.json`).
+
+**Dunkelmodus für OLED:** Trail und Sky schalten Karte und Bedienung zwischen Hell und Dunkel
+um. `core-maps` färbt die hellen Stile dafür zur Laufzeit um (`crates/core-maps/src/dark.rs`),
+der Grund ist echt schwarz. Das Relief ist zuschaltbar, in Trail als Regler, in Sky als
+Schalter. Die Hangneigungsfarben der Winterkarte bleiben unverändert. Eine neue Farbe in
+einem Stil braucht einen Eintrag in der Palette, sonst schlägt der Test fehl. Base hat keinen
+Umschalter: Die Bedienung ist nur dunkel, die Karte behält die hellen Stile.
+
+Kartendaten: © OpenStreetMap-Mitwirkende (ODbL), Schema © OpenMapTiles (CC BY), Höhendaten
+über Mapterhorn (u. a. Bayerische Vermessungsverwaltung, geoland.at, Copernicus); die genauen
+Angaben stehen im Manifest jeder Region und in der Karte unten rechts.
+
+## Routenplanung
+
+Routen werden vollständig auf dem Gerät berechnet (Valhalla im Prozess, Routingdaten aus dem
+Regionspaket). Eine Route besteht aus **Teilstücken** zwischen je zwei Wegpunkten; jedes
+Teilstück hat sein eigenes Profil und muss in einer installierten Region liegen. So lassen
+sich lange und gemischte Touren planen (z. B. mit dem Rad zum Berg, dann zu Fuß weiter).
+
+1. Unter **Route planen** ein Profil wählen. Die Regler darunter gehören zum Profil
+   (z. B. Wandern: Schwierigkeit bis T1–T6 nach SAC-Skala, Steigungen meiden ↔ egal).
+2. **Wegpunkte setzen** drücken und in die Karte klicken: erster Klick Start, weitere Klicks
+   Zwischenziele und Ziel. Jeder neue Punkt bekommt ein Teilstück mit dem gewählten Profil;
+   ein Wechsel von Profil oder Reglern gilt für das letzte Teilstück und alle neuen.
+   Nur geänderte Teilstücke werden neu berechnet; **Letzten entfernen** nimmt nur das
+   letzte Teilstück weg.
+3. Punkte lassen sich ziehen. Ein Klick auf einen Punkt öffnet ein Menü: **Etappenende**
+   (z. B. ein Nachtlager; eckiger Marker) oder **Entfernen** (die Nachbarn werden mit dem
+   Profil des Teilstücks davor verbunden).
+4. Angezeigt werden Distanz, Zeit, Auf- und Abstieg, niedrigster/höchster Punkt, bei mehreren
+   Etappen eine Zeile je Etappe, und das Höhenprofil (Zeiger über dem Profil zeigt die Stelle
+   in der Karte). Karte und Höhenprofil sind nach Profil eingefärbt, darunter steht die
+   Legende; Etappengrenzen sind gestrichelt. Höhen kommen aus dem Geländemodell der Region,
+   nicht aus dem Router. Ein Teilstück, das sich nicht berechnen lässt, erscheint als
+   gestrichelte rote Luftlinie und zählt nicht mit; die übrigen bleiben stehen.
+5. **Speichern** legt die Route in der Liste darunter ab. Ein Klick wählt sie, in der Leiste
+   lädt **Laden** sie wieder (ein Doppelklick auf die Zeile ebenso), „⋯ → Löschen“ löscht sie
+   (mit Konto nach Rückfrage, weil sie dann auf allen Geräten verschwindet).
+   **Als GPX exportieren** schreibt sie mit Höhen: je Etappe ein Track, je Aktivität ein
+   Abschnitt, Etappenenden als Wegpunkte. Routen aus älteren Versionen werden beim Öffnen neu
+   berechnet.
+
+Valhalla begrenzt je Anfrage die Summe der Luftlinien (Wandern 250 km, Rad 500 km, Auto
+5 000 km). Weil jedes Teilstück einzeln gerechnet wird, gilt das nur noch je Teilstück.
+
+| Profil | Rechnet mit |
+|---|---|
+| Wandern | Fußwege bis zur gewählten SAC-Schwierigkeit; Gehzeit zusätzlich nach DIN 33466 (4 km/h, 300 Hm/h auf, 500 Hm/h ab) – die Zeit des Routers ist im Gebirge zu kurz |
+| MTB | unbefestigte Wege und Pfade, wenig Straße |
+| Trekkingrad | Radwege und ruhige Straßen, mäßig schlechter Belag |
+| Rennrad | Asphalt |
+| Longboard | wie ein Rad, nur wo Räder fahren dürfen: meidet Steigungen und schlechten Belag, bevorzugt Radwege; Zeit mit 15 km/h |
+| Auto | Straßen |
+| Skitour (manuell) | gerade Linien zwischen den Wegpunkten, Höhenprofil und DIN-Gehzeit aus dem Gelände; braucht keine Routingdaten |
+
+**MTB-Schwierigkeit:** Wege schwerer als S2 (`mtb:scale` ≥ 3) sind für alle Radprofile
+gesperrt. Die Grenze wird beim Bau der Routingdaten festgelegt, nicht pro Route:
+
+```sh
+scripts/build-region.sh isarwinkel-achensee --steps routing,manifest --max-mtb-scale 3 --force
+```
+
+Danach die Region in der App aktualisieren. Was Valhalla für MTB kann und was nicht (keine
+aktive Bevorzugung von Trails, keine Schwierigkeitsgrenze pro Route), steht mit Beispielrouten
+in [PLAN.md](../PLAN.md), Abschnitt 3.3.
