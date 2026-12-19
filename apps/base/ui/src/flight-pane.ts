@@ -203,6 +203,8 @@ export class FlightPane {
 
   /** What is installed changed: the replay button may be able to do more or less now. */
   regionsChanged(): void {
+    // Ground may be there now for a flight that had none: it may try again.
+    this.host.replay.forgetRefusal();
     this.renderReplayButton();
   }
 

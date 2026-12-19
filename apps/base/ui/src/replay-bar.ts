@@ -101,6 +101,11 @@ export class ReplayBar {
     return this.refusal?.id === id ? this.refusal.reason : null;
   }
 
+  /** Forgets why a replay could not be opened, e.g. once other maps are installed. */
+  forgetRefusal(): void {
+    this.refusal = null;
+  }
+
   /**
    * Opens the replay of the flight: loads the ground below it and puts it on
    * the map. `false` if it has no height or no ground below any point (see
