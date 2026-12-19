@@ -153,6 +153,7 @@ fn main() -> ExitCode {
             commands::recording_finish_interrupted,
             commands::tracks_list,
             commands::track_detail,
+            commands::flight_ground,
             commands::track_rename,
             commands::track_delete,
             commands::track_import_gpx,

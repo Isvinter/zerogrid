@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use core_storage::{
     FlightFields, FlightRow, HandTime, RecordingRow, Storage, StorageError, TrackRecord,
 };
-use core_track::{Activity, TourValues, Track};
+use core_track::{Activity, TourValues, Track, TrackPoint};
 use flight_core::flight_data::FlightData;
 use flight_core::flight_times::TimesNote;
 use serde::{Deserialize, Serialize};
@@ -174,6 +174,17 @@ impl App {
     }
 }
 
+/// The points of a flight's profile: those with a time, in track order. The
+/// profile and the ground below it are both taken from here, so their
+/// indices always agree.
+pub(crate) fn profile_points(track: &Track) -> impl Iterator<Item = &TrackPoint> {
+    track
+        .segments
+        .iter()
+        .flat_map(|s| &s.points)
+        .filter(|point| point.time_ms.is_some())
+}
+
 /// What a flight has beyond its track; `None` for a tour.
 pub(crate) fn flight_detail(
     storage: &Storage,
@@ -191,7 +202,6 @@ pub(crate) fn flight_detail(
     let data = data
         .transpose()
         .map_err(|e| StorageError::Corrupt(format!("data of flight {id}: {e}")))?;
-    let points = track.segments.iter().flat_map(|s| &s.points);
     Ok(Some(FlightDetail {
         entry: entry(&flight, &recordings)?,
         recordings: recordings
@@ -199,7 +209,7 @@ pub(crate) fn flight_detail(
             .map(|recording| recording_info(recording, flight.active))
             .collect::<Result<_, _>>()?,
         data,
-        profile: points
+        profile: profile_points(track)
             .filter_map(|point| {
                 Some(FlightProfilePoint {
                     time_ms: point.time_ms?,
@@ -336,6 +346,37 @@ fn label(recording: &RecordingRow) -> String {
         .find(|name| !name.is_empty())
         .unwrap_or("IGC")
         .to_owned()
+}
+
+impl App {
+    /// The ground elevation below each point of the flight's profile
+    /// ([`FlightDetail::profile`]), same points and order, from the enabled
+    /// regions; `None` where they have no data or a tile cannot be read.
+    /// Empty for a tour.
+    pub fn flight_ground(&self, id: Uuid) -> Result<Vec<Option<f64>>, AppError> {
+        let track = {
+            let inner = self.shared.inner();
+            let track = inner.storage.load_track(id)?;
+            if flight_detail_exists(&inner.storage, id, &track)? {
+                track
+            } else {
+                return Ok(Vec::new());
+            }
+        };
+        let store = self.shared.maps.store();
+        Ok(profile_points(&track)
+            .map(|point| {
+                let ground = store.elevation(point.lat, point.lon).ok()?;
+                ground.map(f64::from)
+            })
+            .collect())
+    }
+}
+
+/// Whether the track is a flight with a row of its own, as for
+/// [`flight_detail`].
+fn flight_detail_exists(storage: &Storage, id: Uuid, track: &Track) -> Result<bool, AppError> {
+    Ok(track.activity == Some(Activity::Flight) && storage.flight(id)?.is_some())
 }
 
 #[cfg(test)]
