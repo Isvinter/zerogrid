@@ -344,6 +344,8 @@ export class Replay {
     this.frame = null;
     this.lastFrame = 0;
     this.closed = false;
+    /** @type {number | undefined} The zoom of the last camera while following, see `setCamera`. */
+    this.followZoom = undefined;
 
     const first = flight.fixes[0];
     this.origin = MercatorCoordinate.fromLngLat([first.lon, first.lat], 0);
@@ -357,11 +359,14 @@ export class Replay {
       if (this.camera === "follow") this.setCamera("free");
     };
     /** @type {CameraHook} */
-    this.hook = (next) => ({
-      // A LngLat of the map's own class: MapLibre is not imported here.
-      center: new (/** @type {any} */ (next.center).constructor)(this.moment.lon, this.moment.lat),
-      elevation: this.moment.shown,
-    });
+    this.hook = (next) => {
+      this.followZoom = next.zoom;
+      return {
+        // A LngLat of the map's own class: MapLibre is not imported here.
+        center: new (/** @type {any} */ (next.center).constructor)(this.moment.lon, this.moment.lat),
+        elevation: this.moment.shown,
+      };
+    };
 
     map.setMaxPitch(MAX_PITCH);
     this.install();
@@ -428,6 +433,7 @@ export class Replay {
   /** @param {CameraMode} camera */
   setCamera(camera) {
     if (this.closed) return;
+    const back = camera === "follow" && this.camera === "free";
     this.camera = camera;
     if (camera === "follow") {
       this.map.setCenterClampedToGround(false);
@@ -436,7 +442,9 @@ export class Replay {
       this.setHook(null);
       this.map.setCenterClampedToGround(true);
     }
-    this.show();
+    // "Free" clamps the centre to the ground, and MapLibre changes the zoom to keep the camera
+    // where it is: back on the glider, the distance to it is the one from before.
+    this.show(back ? this.followZoom : undefined);
     this.report();
   }
 
@@ -501,14 +509,18 @@ export class Replay {
     layer.plumbBottom = this.relative(moment.lon, moment.lat, ground)[2];
   }
 
-  /** Updates the layer and, when following at rest, moves the camera along. */
-  show() {
+  /**
+   * Updates the layer and, when following at rest, moves the camera along.
+   * @param {number} [zoom] a zoom to go to as well
+   */
+  show(zoom) {
     const { moment, map } = this;
     this.updateLayer();
     // While a gesture or its easing runs, the camera hook keeps the glider in the centre;
     // a jumpTo then would cut the movement off.
     if (this.camera === "follow" && !map.isMoving()) {
-      map.jumpTo({ center: [moment.lon, moment.lat], elevation: moment.shown });
+      const at = { center: /** @type {[number, number]} */ ([moment.lon, moment.lat]), elevation: moment.shown };
+      map.jumpTo(zoom === undefined ? at : { ...at, zoom });
     }
     map.triggerRepaint();
   }

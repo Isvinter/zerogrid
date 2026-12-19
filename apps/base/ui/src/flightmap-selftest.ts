@@ -1,7 +1,8 @@
 /**
  * OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map in Base. The folder is `fixtures` of
  * the repository. Goes through the automatic switch, the airspaces (hint, drawing, popup) and
- * the order of clicks with real mouse events, reports, exits.
+ * the order of clicks with real mouse events, then the 3D replay of the imported flight
+ * (replay-selftest.ts), reports, exits.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "./api";
@@ -11,6 +12,8 @@ import { AUTO_CASES, autoStyle } from "./flight-map";
 import { t } from "./i18n";
 import type { MapView } from "./map";
 import type { RegionsPanel } from "./regions";
+import type { ReplayBar } from "./replay-bar";
+import { replaySelfTest } from "./replay-selftest";
 import type { ToursPanel } from "./tours";
 
 const STYLE_KEY = "outdoor.map-style";
@@ -25,10 +28,11 @@ export interface FlightMapTools {
   tours: ToursPanel;
   regions: RegionsPanel;
   airspace: AirspacePanel;
+  replay: ReplayBar;
   dir: string;
 }
 
-export async function flightMapSelfTest({ view, tours, regions, airspace, dir }: FlightMapTools): Promise<void> {
+export async function flightMapSelfTest({ view, tours, regions, airspace, replay, dir }: FlightMapTools): Promise<void> {
   const report: Record<string, unknown> = {};
   const run = checksInto(report);
   const idle = async () => {
@@ -166,6 +170,8 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, dir }:
       await styleIs("topo");
       return !el<HTMLInputElement>("auto-flying").checked;
     });
+
+    await replaySelfTest({ view, replay, flight: sylvenstein }, report);
     report.ok = Object.values(report).every((value) => value === true);
   } catch (e) {
     report.ok = false;

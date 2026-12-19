@@ -277,8 +277,10 @@ test("panning switches to free", () => {
   assert.equal(map.named("triggerRepaint").length, 1);
 });
 
-test("back to follow keeps bearing, pitch and zoom", () => {
+test("back to follow keeps bearing and pitch and the zoom it had while following", () => {
   const { map, replay } = open();
+  // The last camera seen while following; free clamps the centre to the ground, which changes the zoom.
+  map.hook()({ center: new LngLat(0, 0), zoom: 15.2, roll: 0, pitch: 70, bearing: 30, elevation: 0 });
   replay.setCamera("free");
   replay.seek(30_000);
   map.calls.length = 0;
@@ -286,7 +288,8 @@ test("back to follow keeps bearing, pitch and zoom", () => {
   assert.equal(replay.state.camera, "follow");
   const jumps = map.named("jumpTo");
   assert.equal(jumps.length, 1);
-  assert.deepEqual(keysOf(jumps[0]), ["center", "elevation"]);
+  const now = replay.state.moment;
+  assert.deepEqual(jumps[0][1], { center: [now.lon, now.lat], elevation: now.shown, zoom: 15.2 });
   assert.deepEqual(map.named("setCenterClampedToGround"), [["setCenterClampedToGround", false]]);
   assert.equal(typeof map.hook(), "function");
 });

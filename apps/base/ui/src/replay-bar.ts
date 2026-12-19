@@ -17,6 +17,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 /** Keys of a step: the arrows jump 10 s, with Shift 60 s. */
 const STEP_S = 10;
 const BIG_STEP_S = 60;
+/** Room between the bar and the line of sources below it. */
+const ABOVE_SOURCES_PX = 8;
 
 /** Whether a key there belongs to the element: text is typed, a list chosen, a dialog used. */
 function keyTaken(target: EventTarget | null): boolean {
@@ -43,6 +45,13 @@ export class ReplayBar {
   private dragging = false;
   /** Whether the map's own keys were on before the replay took the arrows. */
   private mapKeys = false;
+  /** Keeps the bar above the line of sources, which takes two lines with long ones. */
+  private readonly sources = new ResizeObserver((entries) => {
+    const line = entries.at(-1)?.target;
+    if (!line) return;
+    const above = $("map-wrap").getBoundingClientRect().bottom - line.getBoundingClientRect().top;
+    $("replay-bar").style.bottom = `${Math.round(above) + ABOVE_SOURCES_PX}px`;
+  });
 
   constructor(private readonly view: MapView) {
     const bar = $("replay-bar");
@@ -139,6 +148,8 @@ export class ReplayBar {
     map.keyboard.disable();
     $("map-wrap").classList.add("replaying");
     $("replay-bar").hidden = false;
+    const sources = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+    if (sources) this.sources.observe(sources);
     this.flight = flight;
     const time = $<HTMLInputElement>("replay-time");
     time.max = String(flight.durationMs);
@@ -168,6 +179,7 @@ export class ReplayBar {
     replay.close();
     if (this.mapKeys) this.view.map.keyboard.enable();
     $("map-wrap").classList.remove("replaying");
+    this.sources.disconnect();
     bar.hidden = true;
     this.emit(null);
     // The focus goes back to the button that opened it, if that is still there.
@@ -212,7 +224,8 @@ export class ReplayBar {
     if (e.key === " ") {
       // A button pressed by the space bar does its own thing, e.g. play/pause.
       if (pressable(e.target)) return;
-      replay.toggle();
+      // A held key repeats; it toggles once.
+      if (!e.repeat) replay.toggle();
     } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       const seconds = e.shiftKey ? BIG_STEP_S : STEP_S;
       replay.step(e.key === "ArrowLeft" ? -seconds : seconds);
