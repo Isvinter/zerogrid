@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Single-colour version for themed icons: snow cap, flanks and the dotted trail. 108 dp canvas, motif inside the 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M54,30 L72.5,54 L54,44 L35.5,54 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M31,60 L20,74 M77,60 L88,74" />
+    <path android:fillColor="#FFFFFF" android:pathData="M45.40,92.00a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M47.65,86.47a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M52.26,82.58a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M57.23,79.11a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M60.87,74.26a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M58.73,68.58a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M53.73,65.29a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M48.66,61.89a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M48.40,56.00a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z" />
+</vector>
