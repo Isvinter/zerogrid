@@ -175,4 +175,3 @@ und in die Erinnerung. Dann: Pull Request (nach Rückfrage), Merge mit `--no-ff`
   flach und aufrecht), Dialog für den ungefähren Standort, Akku, echte Kamera, Glyphen,
   Flüssigkeit, Laden bei gesperrtem Bildschirm, „Akku“-Einstellungen. Sie stehen alle in Teil 3.
 - Das Handy hat Android 17 und die Bedienung mit drei Tasten: Zurück ist dort die Taste „<“, die Wischgeste gibt es nicht.
-- Die App hat noch kein eigenes Symbol (Icon); das kommt später.

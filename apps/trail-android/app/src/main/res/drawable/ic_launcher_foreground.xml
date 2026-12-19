@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mountain of the ZeroGrid Base icon with a dotted trail. 108 dp canvas, motif inside the 66 dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#2E7D50" android:pathData="M54,30 L115,109 L-7,109 Z" />
+    <path android:fillColor="#F0F0F5" android:pathData="M54,30 L72.5,54 L54,44 L35.5,54 Z" />
+    <path android:fillColor="#F0F0F5" android:pathData="M45.40,92.00a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M47.65,86.47a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M52.26,82.58a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M57.23,79.11a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M60.87,74.26a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M58.73,68.58a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M53.73,65.29a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M48.66,61.89a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z M48.40,56.00a1.6,1.6 0 1,0 3.2,0a1.6,1.6 0 1,0 -3.2,0z" />
+</vector>

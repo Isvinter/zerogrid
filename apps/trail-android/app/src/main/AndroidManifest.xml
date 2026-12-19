@@ -24,6 +24,7 @@
         android:name=".TrailApp"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:icon="@mipmap/ic_launcher"
         android:label="ZeroGrid Trail"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
