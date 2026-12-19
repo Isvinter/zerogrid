@@ -411,3 +411,19 @@ test("closing frees the layer's GL resources when the style has dropped it", () 
   assert.equal(gl.counts.deleteProgram, 2);
   assert.equal(gl.counts.deleteBuffer, 3);
 });
+
+test("the plumb line ends at the ground below the glider, at altitude 0 where it is unknown", () => {
+  const grounded = prepare(
+    Array.from({ length: 10 }, (_, i) => ({ t: i * 10_000, lon: 13 + i * 0.001, lat: 47, ele: 1000 + i * 10, ground: i < 5 ? 900 : null })),
+    { startMs: 0, endMs: 0, startGrounded: false, endGrounded: false },
+  );
+  const map = fakeMap();
+  const replay = new Replay(map, MercatorCoordinate, grounded, () => {}, fakeEnv());
+  const layer = map.getLayer("replay-flight");
+  replay.seek(20_000);
+  assert.equal(layer.glider[2], replay.state.moment.shown);
+  assert.equal(layer.plumbBottom, 900);
+  replay.seek(80_000);
+  assert.equal(layer.plumbBottom, 0);
+  replay.close();
+});

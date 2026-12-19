@@ -65,7 +65,7 @@ const SKY = {
 const LINE_PX = 3;
 const PLUMB_PX = 1.5;
 const GLIDER_PX = 16;
-/** Per plumb vertex: 1 where it lies at the glider, 0 where it lies at altitude 0 (as `ribbon` orders them). */
+/** Per plumb vertex: 1 where it lies at the glider, 0 where it lies at the ground (as `ribbon` orders them). */
 const PLUMB_AT_GLIDER = [1, 1, 0, 0, 1, 0];
 
 const LINE_VS = `#version 300 es
@@ -148,9 +148,10 @@ function program(gl, vs, fs) {
 }
 
 /**
- * The flight in the air: ribbon, glider and its plumb line down to altitude 0 (the terrain hides
- * the rest). Positions are relative to the first fix: whole-world mercator coordinates as 32-bit
- * floats would jitter by metres. MapLibre calls onAdd/render/onRemove; the replay may call release.
+ * The flight in the air: ribbon, glider and its plumb line down to the ground below it (down to
+ * altitude 0 where the ground is unknown). Positions are relative to the first fix: whole-world
+ * mercator coordinates as 32-bit floats would jitter by metres. The terrain hides what lies
+ * behind or below it. MapLibre calls onAdd/render/onRemove; the replay may call release.
  * @implements {CustomLayer}
  */
 class FlightLayer {
@@ -161,6 +162,8 @@ class FlightLayer {
   nowS = 0;
   /** The glider relative to the origin. */
   glider = new Float32Array(3);
+  /** Mercator z of the lower end of the plumb line. */
+  plumbBottom = 0;
 
   /** @param {Mercator} origin @param {Float32Array} track */
   constructor(origin, track) {
@@ -245,15 +248,16 @@ class FlightLayer {
     for (let row = 0; row < 4; row++) matrix[12 + row] = m[row] * x + m[4 + row] * y + m[12 + row];
     const ratio = globalThis.devicePixelRatio || 1;
 
-    // Plumb line from the glider down to altitude 0; sides and colour are set once.
+    // Plumb line from the glider down to the ground; sides and colour are set once.
     const gx = glider[0];
     const gy = glider[1];
     const gz = glider[2];
+    const bz = this.plumbBottom;
     for (let v = 0; v < 6; v++) {
       const o = v * STRIDE;
       const top = PLUMB_AT_GLIDER[v];
-      plumb[o] = gx; plumb[o + 1] = gy; plumb[o + 2] = top * gz;
-      plumb[o + 3] = gx; plumb[o + 4] = gy; plumb[o + 5] = (1 - top) * gz;
+      plumb[o] = gx; plumb[o + 1] = gy; plumb[o + 2] = top ? gz : bz;
+      plumb[o + 3] = gx; plumb[o + 4] = gy; plumb[o + 5] = top ? bz : gz;
     }
 
     gl.enable(gl.DEPTH_TEST);
@@ -492,6 +496,9 @@ export class Replay {
     const { layer, moment } = this;
     layer.nowS = this.ms / 1000;
     layer.glider.set(this.relative(moment.lon, moment.lat, moment.shown));
+    // `agl` is the height above the ground below (0 where the point was lifted onto it).
+    const ground = moment.agl == null ? 0 : moment.shown - moment.agl;
+    layer.plumbBottom = this.relative(moment.lon, moment.lat, ground)[2];
   }
 
   /** Updates the layer and, when following at rest, moves the camera along. */
