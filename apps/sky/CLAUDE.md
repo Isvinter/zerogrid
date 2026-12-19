@@ -210,7 +210,9 @@ VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=450 cargo run -p vario-app
 # auf die Zeile (echte Zeigerereignisse) führten bis zum Landepunkt und zurück; `map markers`
 # die meisten Marker auf einmal; `chosen ring` der Ring war zu sehen; `off clears` nach dem
 # Ausschalten von „Thermikpunkte“ sind Marker, Ring und die Zeile „Thermik“ weg und es kommt
-# keine Anfrage mehr (3 s lang beobachtet), danach wird wieder eingeschaltet. Ab 300 s
+# keine Anfrage mehr (3 s lang beobachtet; das geschieht im Flug, wo die Sperre „am Boden“
+# ohnehin jede Anfrage verbietet: dass Ausschalten und Sperre Anfragen verhindern, beweisen
+# die Unit-Tests von `hotspot_store.rs`), danach wird wieder eingeschaltet. Ab 300 s
 # geschieht das im Gleitflug bei etwa 281 s, wenn Bart, Thermik und Landepunkt zugleich in der
 # Zeile stehen, und `off clears` gilt nur, wenn davor Marker (mindestens 1), Ring und die Zeile
 # „Thermik“ alle da waren; unter 300 s wird erst am Ende ausgeschaltet und nur geprüft, dass nichts
@@ -335,17 +337,32 @@ Thermikpunkte (Aufbau; die Rechenregeln stehen in `docs/ALGORITHMEN.md`, Abschni
 Wahl des Punkts mit Abhaken und Ruhe-Regeln, `HotspotChooser`). `vario-engine` hat in
 `processor.rs` die Aufträge (`HotspotJob`: Reset, Punkte, eigener Bart, Kreisen, Wahl) und
 `hotspot_worker.rs`: einen eigenen Thread `vario-hotspots`, der die Aufträge der Reihe nach
-ausführt und höchstens alle 0,9 s wählt (die Geländeprüfung ist teuer). `src-tauri/src/
+ausführt und höchstens alle 0,9 s wählt (die Geländeprüfung ist teuer; eine Vorprüfung mit dem
+Gelände am Punkt, je Punkt einmal gelesen, wirft zu tief liegende Punkte vorher hinaus, mit
+demselben Ergebnis). Jede Antwort trägt die Fix-Zeit ihrer Wahl; der Prozessor zeigt einen
+Punkt nur, solange sie höchstens 5 s alt ist (ein hängender Thread lässt nichts stehen). Der
+Layer eines Flugs bleibt offen, bis ein Layer einen Punkt bis 15 km um den Startplatz hat; eine
+Liste, die erst im Flug kommt, zählt also noch. Das gemerkte Sinken zählt nie günstiger als
+1,2 m/s (Schulschirm). `src-tauri/src/
 hotspot_store.rs` ist der Bestand auf dem Gerät (`thermals/hotspots/<layer>.json` im
 Datenordner) und der **einzige Weg zu kk7** (`HotspotStore::request`: Sperre, Bedarf, Takt,
-erst dann `Fetch::get`). Befehle an die Seite: `hotspots_tick(latitude, longitude)` (am Boden,
-reicht die Layer an die Engine und holt am Standort), `hotspots_in_view(…)` (Punkte des
-Kartenausschnitts, höchstens 300, und holt den Ausschnitt ab Zoom 9, nur mit „Thermik“ an) und
+erst dann `Fetch::get`). Befehle an die Seite: `hotspots_tick(latitude, longitude)` (mit jedem
+Fix, auch im Flug: reicht die Layer an die Engine und holt am Standort, wenn die Sperre es
+erlaubt, also nur am Boden), `hotspots_in_view(…)` (Punkte des Kartenausschnitts, höchstens 300,
+und holt den Ausschnitt ab Zoom 9, nur mit „Thermik“ an; der Ausschnitt wird vorher nach außen
+auf ein Raster von 0,05° erweitert) und
 `hotspots_info` (Zahl der Punkte, Zeit des letzten Abrufs für die Zeile unter der Einstellung);
 nur im Selbsttest `smoke_hotspot_names`. Ereignis `hotspots-changed` (ohne Inhalt) kommt nach
 jedem Abruf mit neuen Punkten und nach „Thermik-Speicher leeren“; die Seite liest dann neu.
-Die Seite ruft `hotspots_tick` sofort auf, wenn der Status zum ersten Mal `groundStill` meldet,
-danach alle 10 s und einmal beim Einschalten im Stillstand (`SkyLogic.hotspotTickStep`).
+Die Seite ruft `hotspots_tick` sofort auf, wenn ein Status zum ersten Mal einen Fix hat, danach
+alle 10 s, solange es einen gibt (am Boden und in der Luft), und einmal beim Einschalten
+(`SkyLogic.hotspotTickPlace`, `SkyLogic.hotspotTickStep`). Bei „Start“ bekommt die Engine die
+gespeicherten Layer schon in Rust (`hand_layers_at_start`, gewählt für den Ort des letzten
+Abrufs), ohne auf die Seite zu warten; Übergeben ist nie eine Anfrage. Folgt die Karte dem
+eigenen Standort, liest die Seite die Punkte des Ausschnitts spätestens alle 2 s, auch am
+Boden; das Raster von 0,05° sorgt dafür, dass das GPS-Zittern dabei keine Anfragen in Folge
+auslöst. Eine leere Antwort für die Umgebung sperrt dort 30 Tage lang eine neue Anfrage;
+„Thermik-Speicher leeren“ ist der Ausweg.
 `status.thermal` trägt `next` (Punkt mit Entfernung) und `hotspotLayer`; die Karte zeigt Marker
 (`FlightMap.setHotspots`, Deckkraft nach `SkyLogic.hotspotOpacity`) und den Ring. Die Seite
 „Thermikassistent“ der Einstellungen hat den Knopf „Thermikpunkte“, die Reserve und darunter die

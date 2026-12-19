@@ -1755,8 +1755,8 @@ fn measured_performance(glide: &Glide, drift: Drift) -> Option<Performance> {
 
 /// How far the glider gets in each direction at `now_s`. With a wind estimate (`drift`):
 /// the performance remembered at most [`PERFORMANCE_VALID_S`] ago (else a school
-/// glider's) in that wind, its sink never below the school glider's. Without one: only the glide just measured (`shown`), near its
-/// course. Else nothing.
+/// glider's) in that wind, its sink never below the school glider's. Without one: only
+/// the glide just measured (`shown`), near its course. Else nothing.
 fn glide_model_from(
     drift: Option<Drift>,
     shown: Option<Glide>,

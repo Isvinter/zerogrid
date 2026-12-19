@@ -17,8 +17,7 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
 
 ## Vorbereitung
 
-- **Nur Sky ändert sich** (Rust der App, `flight-core`, `vario-engine`, `sensor-sim`,
-  Oberfläche). Server, Base und Trail bleiben, wie sie auf `main` sind. Am Swift-Teil von Sky
+- **Nur Sky ändert sich** (Rust der App, `flight-core`, `vario-engine`, Oberfläche). Server, Base und Trail bleiben, wie sie auf `main` sind. Am Swift-Teil von Sky
   ändert sich nichts.
 - **Keine Migration.** Zwei neue Einstellungen (`hotspots_enabled`, Vorgabe aus, und
   `hotspot_reserve_m`, Vorgabe 150) kommen mit ihren Vorgaben dazu, wenn sie in der Datei
@@ -48,6 +47,10 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   Punkts mit Abhaken (300 m, 10 min), Wechselregel (20 % / 10 s), Herausfallen (30 s),
   gemerkte Gleitleistung, Bestand und alle Abrufregeln (Sperre, Takt 2 s, Pausen 30 s und
   10 min, Rechtecke, Frische 30 Tage, Pol und 180°-Meridian), Zeile, Tippen reihum und Karte.
+  Seit der letzten Runde auch: Raster von 0,05° für Kartenausschnitte (Zittern fragt nicht neu),
+  Punkte, die erst nach dem Start an die Rechnung kommen, Sinken nie unter 1,2 m/s, die
+  Vorprüfung (gleiche Wahl wie ohne, weniger Geländelesen) und die 5-s-Regel bei einem
+  hängenden Thread.
 - **Desktop-Selbsttest** nur auf Linux (WebKitGTK), in Wegwerf-Ordnern, mit 150 s, 300 s,
   300 s dunkel und 450 s, jeweils ohne Skriptfehler. Er schaltet „Thermikpunkte“ über den
   echten Knopf ein, holt drei Testpunkte (`reachable` 0,5, `weak` 0,10, `own thermal` 0,65)
@@ -70,8 +73,10 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   die Marker müssen sich nach dem ersten echten Abruf von selbst füllen.
 - **Die Zeit einer Wahl auf dem iPhone mit vollem Bestand** (bis 250 Punkte je Rechteck, mehrere
   Rechtecke): Jede Wahl liest das Gelände entlang mehrerer Gleitbahnen, einmal je Sekunde auf
-  einem eigenen Thread. Auf dem Linux-Rechner war das unauffällig; am Telefon auf eine träge
-  Seite oder ein warmes Telefon achten.
+  einem eigenen Thread. Punkte, die schon an ihrem eigenen Ort zu tief liegen, wirft eine
+  Vorprüfung vorher hinaus (das Gelände am Punkt wird je Punkt nur einmal gelesen); teuer
+  bleibt es, wenn viele Punkte knapp erreichbar sind. Auf dem Linux-Rechner war das
+  unauffällig; am Telefon auf eine träge Seite oder ein warmes Telefon achten.
 - **Verhalten mit installierter Region und ohne.** Ohne Region gibt es kein Gelände und deshalb
   nie einen Punkt in der Zeile (Marker und Ring der Karte gibt es trotzdem, soweit Punkte im
   Bestand sind); im Selbsttest ersetzt das erfundene Gelände die Region.
@@ -87,11 +92,15 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
 - **Abruf am Boden:** Sky holt die Punkte nur, wenn „Thermikpunkte“ an ist, das Vario läuft
   („Start“ gedrückt, sonst hat Sky keinen Standort), Netz da ist und Sky **10 s lang ruhig
   steht** (langsamer als 2 m/s, Phase „bereit“ oder „gelandet“). Nie im Flug. Ein Rechteck von
-  30 km in jede Richtung, die 250 stärksten Punkte. Die Seite fragt, sobald Sky zum ersten Mal
-  ruhig steht, dann alle 10 s und einmal beim Einschalten im Stillstand.
+  30 km in jede Richtung, die 250 stärksten Punkte. Die Seite fragt Rust, sobald es einen
+  GPS-Fix gibt, dann alle 10 s und einmal beim Einschalten; Rust fragt kk7 nur, wenn Sky ruhig
+  am Boden steht. Die gespeicherten Punkte gehen dabei auch im Flug an die Rechnung (und
+  gleich bei „Start“), das ist keine Anfrage.
 - **Karte:** Mit dem Knopf „Thermik“ an zeigt die Karte kleine weiße Punkte (je stärker, desto
   deutlicher) und holt beim Verschieben ab Zoom 9 den angesehenen Ausschnitt, **ebenfalls nur,
-  solange das Vario läuft und Sky ruhig am Boden steht**. Der gewählte Punkt hat einen Ring,
+  solange das Vario läuft und Sky ruhig am Boden steht**. Der Ausschnitt wird dafür nach außen
+  auf ein Raster von 0,05° erweitert, damit eine Karte, die dem Standort folgt, nicht bei jedem
+  GPS-Zittern neu fragt. Der gewählte Punkt hat einen Ring,
   auch ohne den Knopf. Die Namensnennung „Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)“ steht
   unten in der Karte, solange Punkte oder der Ring zu sehen sind.
 - **Assistenzzeile:** In der Luft zeigt sie nach „Bart“ den Punkt „Thermik 1,8 km“ mit Pfeil
@@ -104,10 +113,15 @@ du ansiehst). Wer das am Wohnort nicht will, macht den ersten Versuch woanders.
   10 s vergangen sind. Ein Punkt, an dem du vorbeifliegst oder kreist (näher als 300 m), ist für
   10 min abgehakt. Ein Punkt näher als 500 m an einem Bart dieses Flugs entfällt.
 - **Layer:** Er gilt für den ganzen Flug (der erste mit Punkten im Umkreis von 15 km um den
-  Startplatz).
+  Startplatz). Hat beim Start noch keiner Punkte dort, bleibt die Wahl offen, bis einer welche
+  hat; Punkte können also auch erst einige Zeit nach dem Start erscheinen.
 - **Gleitleistung:** Sky merkt sich Fluggeschwindigkeit und Sinken aus dem Gleiten mit
   Windschätzung 30 min lang; davor rechnet es mit einem Schulschirm (36 km/h, 1,2 m/s Sinken),
-  und ohne Windschätzung nur mit der gerade gemessenen Gleitzahl ± 30° um den Kurs.
+  und ohne Windschätzung nur mit der gerade gemessenen Gleitzahl ± 30° um den Kurs. Das gemerkte
+  Sinken zählt nie günstiger als 1,2 m/s: Ein Gleiten durch steigende Luft verspricht so keine
+  Reichweite gegen den Wind, die es nicht gibt.
+- **Kein stehengebliebener Punkt:** Antwortet der Thread der Wahl länger als 5 s nicht, ist der
+  Punkt aus der Zeile weg.
 
 ## Schritte am Mac
 
@@ -180,8 +194,10 @@ Alles im **Terminal des Macs**, im Ordner des Repositorys.
 Unter Linux mit leerem HOME gesehen (die Zahlen können am Mac etwas abweichen; entscheidend sind
 `Ende: 0` und `script errors: []`):
 
-Die Zeilen unten sind der Lauf unter Linux mit dem Code vor den Dokumenten (die Dokumente haben
-keinen Code geändert).
+Die Zeilen unten sind die Läufe unter Linux nach der letzten Runde von Korrekturen (19.12.2026:
+Raster der Kartenausschnitte, Übergabe der Punkte ohne Boden, Sinken nie unter 1,2 m/s,
+Vorprüfung, 5-s-Regel); die Zeilen `hotspots:`, `hotspots off:` und `thermal:` sind dieselben
+wie vorher.
 
 - `VARIO_SMOKE_RUN_S=150`:
   `hotspots: stock 3 | requests 1 | next ja | cycle ja | picked landing nein | map markers 3 | chosen ring nein | off clears ja`
@@ -202,7 +218,8 @@ keinen Code geändert).
   tiles back ja | map points 1 | circle svg dots 28`).
 - `VARIO_SMOKE_RUN_S=450`: dieselben Zeilen `hotspots:` und `hotspots off:` wie bei 300 s,
   dazu `takeoff detected: yes`,
-  `flight phase: airborne · 454 s` und `glide/wind/landing: 8,5|14 km/h ★★★|1`. Der Landepunkt
+  `flight phase: airborne · 456 s` und `glide/wind/landing: 8,9|14 km/h ★★★|1` (Gleitzahl und
+  Sekunden schwanken von Lauf zu Lauf etwas; ein früherer Lauf zeigte 8,5 und 454 s). Der Landepunkt
   ist jetzt **1** statt 0 (erfundenes Gelände), das ist gewollt.
 - In jedem Lauf (gilt auch für 450 s) `requests` zwischen 1 und 3 (Aufrufe des falschen Abrufs, nie das Netz),
   `banner with circle: clear ja`, `assist thermal as expected: ja`, überall
@@ -265,6 +282,19 @@ oben.
      aus: Die Punkte und die Namensnennung verschwinden.
    - Ein Stück weiter zu einem Ort schieben, der nicht im Bestand liegt: Nach kurzer Ruhe der
      Karte kommen Punkte nach. Ist das spürbar träge?
+   - **Weit herausgezoomt mit „Folgen“, ruhig stehend** (Zoom 9 bis 9,4; die Karte zeigt die
+     Zahl nicht: so weit herauszoomen, dass die Breite des Bildschirms etwa 60 bis 80 km zeigt,
+     aber Punkte noch nachkommen), „Folgen“ an, Telefon 2 min ruhig liegen lassen. Früher fragte
+     Sky hier bei jedem GPS-Zittern alle 2 bis 4 s neu an. Zu sehen ist das nur indirekt: Die
+     Marker dürfen nicht flackern oder neu aufgebaut werden, und die Zahl in der Zeile „… Punkte“
+     (Einstellungen → „Thermikassistent“, vorher und nachher ansehen) bleibt gleich. Beides
+     bliebe allerdings auch bei wiederholten Anfragen für denselben Ort gleich, weil sie keine
+     neuen Punkte bringen. Wer es genauer will: nur über Mobilfunk (WLAN aus), unter
+     iOS-Einstellungen → „Mobilfunk“ den Verbrauch von „ZeroGrid Sky“ vor und nach den 2 min
+     notieren; er darf höchstens um einige zehn kB wachsen (eine Antwort), nicht um Hunderte.
+     Bewiesen ist die Regel in den Unit-Tests (`hotspot_store.rs`: Zittern um Zentimeter fragt
+     einmal, Zittern über eine Rasterlinie höchstens einmal mehr); auf dem Telefon gibt es keinen
+     Zähler der Anfragen.
    - Hell und dunkel ansehen (Einstellungen → „Karten und Darstellung“), mit und ohne
      installierte Region.
 5. **Der Ring.** Am Boden gibt es keinen gewählten Punkt, der Ring zeigt sich erst im Flug
@@ -282,6 +312,8 @@ oben.
 
 Mit „Thermikassistent“ und „Thermikpunkte“ an, Netz und **Start am Boden vor dem Abflug**,
 mindestens 20 s ruhig stehen, damit der Bestand da ist und der Layer beim Start festgelegt wird.
+(Ohne diese 20 s bekommt die Rechnung den gespeicherten Bestand trotzdem, gleich bei „Start“;
+neu geholt wird dann nichts.)
 Eine Region mit Gelände sollte installiert sein (ohne sie gibt es keinen Punkt in der Zeile).
 
 1. **Einleuchtend?** Zeigt die Zeile einen Punkt, der dir einleuchtet (ein Hang, ein Grat, ein
@@ -303,14 +335,25 @@ Eine Region mit Gelände sollte installiert sein (ohne sie gibt es keinen Punkt 
    Reichweite **15 km**, **300 m** zum Abhaken, Wechselregel **20 % / 10 s**, Gleitleistung des
    **Schulschirms** (36 km/h, 1,2 m/s) vor der ersten gemessenen Gleitstrecke. Welcher Schirm
    fliegt wirklich? Stimmt die Reichweite eher zu optimistisch oder zu vorsichtig?
+   **Sinken nie unter 1,2 m/s:** Auch nach einem Gleiten durch steigende Luft rechnet Sky gegen
+   den Wind mit mindestens 1,2 m/s Sinken. Fliegt dein Schirm deutlich besser, wirkt die
+   Reichweite gegen den Wind vorsichtig; das ist gewollt. Erscheint dir ein Punkt gegen den
+   Wind trotzdem zu weit, notieren (Zeit, Wind, Höhe).
 8. **Der Pfeil zum Punkt:** Ist der Pfeil bei Wind brauchbar, oder zeigt er eher in die falsche
    Richtung? Hilft die Entfernung allein mehr?
 9. **Der Ring und die Namensnennung auf der Karte** im Flug: Liegt der Ring auf dem Punkt der
    Zeile? Steht die Namensnennung von kk7, auch wenn nur der Ring zu sehen ist (Knopf „Thermik“
    aus)?
-10. **Gerät:** Wird die Seite träge oder das Telefon warm, wenn der Bestand voll ist? Bleibt das
-    Vario (Ton) unberührt?
-11. **Keine Anfragen im Flug:** In der Luft darf nichts nachgeladen werden; die Karte zeigt nur,
+10. **Gerät:** Wird die Seite träge oder das Telefon warm, wenn der Bestand voll ist, besonders
+    mitten im Tal mit vielen Punkten auf den Graten ringsum (dort wirft die Vorprüfung die
+    meisten hinaus)? Bleibt das Vario (Ton) unberührt? Verschwindet der Punkt der Zeile ohne
+    Grund für einige Sekunden, kann das die 5-s-Regel sein (Thread der Wahl zu langsam):
+    Zeit notieren.
+11. **Punkte erst nach dem Start:** Wurde das Vario erst kurz vor dem Abflug oder in der Luft
+    gestartet, oder „Thermikpunkte“ erst im Flug eingeschaltet: Erscheint der Punkt in der Zeile
+    nach einiger Zeit trotzdem (der gespeicherte Bestand reicht, Netz braucht es nicht)? Wie
+    lange hat es gedauert?
+12. **Keine Anfragen im Flug:** In der Luft darf nichts nachgeladen werden; die Karte zeigt nur,
     was am Boden geholt wurde (Netz in der Luft ist egal).
-12. Den Flug in Base aufheben (Sky → Base wie immer); ein Sensorlog des Flugs hilft beim
+13. Den Flug in Base aufheben (Sky → Base wie immer); ein Sensorlog des Flugs hilft beim
     Nachstellen, falls ein Punkt oder die Reichweite nicht stimmt.

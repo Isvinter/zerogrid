@@ -81,6 +81,12 @@ Start eintrifft, wird noch gespeichert. Einen Standort hat Sky nur, während das
    „Thermik“ an ist, holt Sky nach dem Stillstand der Karte (Zoom 9 oder näher) eine Anfrage
    für den sichtbaren Ausschnitt, wenn dieser nicht schon ganz in einem frischen
    gespeicherten Rechteck desselben Layers liegt.
+   *Spätere Festlegung (Abschlussprüfung, 19.12.2026):* Der Ausschnitt wird vorher nach
+   außen auf ein Raster von 0,05° erweitert (Süden und Westen abgerundet, Norden und Osten
+   aufgerundet, höchstens bis ±90°/±180°); geprüft, angefragt und gespeichert wird dieses
+   Rechteck. Sonst fragte eine Karte, die am Boden dem eigenen Standort folgt, bei jedem
+   GPS-Zittern neu an, wenn der Ausschnitt nicht ganz in einem gespeicherten Rechteck lag.
+   Der Ausschnitt wächst so je Seite um höchstens 0,05°.
 
 Zusammen höchstens eine Anfrage alle 2 Sekunden. Fehler (kein Netz, HTTP-Fehler) führen zu
 einer Pause wie bei den Kacheln (30 s ohne Netz, 10 min bei HTTP-Fehler), nie zu einer
@@ -104,6 +110,16 @@ Stunden seit Sonnenaufgang, oder fest eingestellt), **festgehalten beim Start** 
 ganzen Flug, damit die Punkte nicht mitten im Flug wechseln. Hat dieser Layer im Umkreis
 von 15 km um den Startort keine Punkte, nimmt Sky den ersten Ersatz-Layer der Thermikkarte
 (`thermal_layer::fallbacks`), der dort welche hat, ebenfalls für den ganzen Flug.
+
+*Spätere Festlegung (Abschlussprüfung, 19.12.2026):* Die gespeicherten Punkte erreichen
+die Rechnung nicht nur am Boden: gleich bei „Start“ des Varios (Layer gewählt für den Ort,
+an dem zuletzt geholt wurde) und danach alle 10 s, solange es einen GPS-Fix gibt, auch im Flug. Das ist
+keine Anfrage; angefragt wird weiter nur am Boden. Hat beim Start noch kein Layer einen
+Punkt im Umkreis von 15 km um den Startort, bleibt die Wahl offen und wird beim ersten Fix
+getroffen, zu dem einer einen hat (weiter um den Startort beurteilt); danach gilt sie für den
+ganzen Flug. So fliegt auch mit Punkten, wer kurz nach „Start“ abhebt, wessen Seite
+schläft (gesperrter Bildschirm), wer das Vario in der Luft neu startet oder „Thermikpunkte“
+erst im Flug einschaltet.
 
 ### Welcher Punkt gezeigt wird
 
@@ -135,6 +151,11 @@ eingestellte Reserve (Vorgabe 150 m).
   Kommt der Schirm gegen den Wind nicht voran, ist der Punkt nicht erreichbar. Gibt es kein
   gemerktes Gleiten, rechnet Sky mit üblichen Werten eines Schulschirms: 36 km/h durch die
   Luft, 1,2 m/s Sinken.
+  *Spätere Festlegung (Abschlussprüfung, 19.12.2026):* Das gemerkte Sinken zählt nie
+  günstiger als das des Schulschirms: gerechnet wird mit dem größeren von gemessenem Sinken
+  und 1,2 m/s. Ein Gleiten durch steigende Luft (gemessen ab 0,5 m/s) versprach sonst gegen
+  den Wind etwa die doppelte Reichweite. Eine Messung kann die Reichweite nur vorsichtiger
+  machen. (Der Weg ohne Windschätzung, ± 30° um den Kurs, bleibt unverändert.)
 - **Ohne Windschätzung** (typisch vor dem ersten Bart) nimmt Sky keine Windstille an. Es
   zählt nur die gerade gemessene Gleitzahl über Grund (sie enthält den Wind in Flugrichtung),
   und Kandidaten sind nur Punkte innerhalb von 30° beiderseits des Kurses. Ohne gültiges

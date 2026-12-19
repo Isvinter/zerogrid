@@ -912,6 +912,18 @@ Ein Punkt ist **Kandidat**, wenn alle Bedingungen gelten:
 Dann wird nach Entfernung sortiert; der **nächste erreichbare** Kandidat gewinnt. Die
 teure Geländeprüfung läuft nur, bis ein Punkt erreichbar ist.
 
+**Vorprüfung** (`may_arrive`, spätere Festlegung der Abschlussprüfung): Vor dem Ablaufen der
+Gleitbahn rechnet der Wähler die Ankunftshöhe nur mit dem Gelände **am Punkt**: Höhe − Strecke /
+Gleitzahl − Gelände am Punkt. Liegt das mehr als **1 m** (`PRECHECK_SLACK_M`) unter der
+Reserve, ist der Punkt draußen, ohne einen Schritt der Bahn zu lesen; ebenso ohne Gleitzahl
+in seine Richtung oder ohne Gelände am Punkt. Das Gelände am Punkt wird je Punkt nur einmal
+gelesen und gemerkt (die Punkte bewegen sich nicht); der Thread vergisst es, wenn sich das
+Gelände (Regionen) oder die Liste der Punkte ändert. Das Ergebnis ist dasselbe wie ohne
+Vorprüfung, denn die Bahn endet mit demselben Wert am Punkt; der 1 m Spielraum fängt nur
+Rundung ab (das Ende der Bahn liegt um Bruchteile eines Millimeters neben dem Punkt). Ein Test
+vergleicht beide Wege über viele Fälle. Mitten im Tal mit den Punkten auf den Graten las jede
+Wahl sonst jede Bahn in 50-m-Schritten, bis zu 250 Punkte je Sekunde.
+
 ### Ruhe: Wechsel und Herausfallen
 
 - **Wechsel:** Ein anderer Punkt ersetzt den gezeigten erst, wenn er höchstens **80 %** von
@@ -937,18 +949,29 @@ Ein Punkt ist **abgehakt**, also kein Kandidat, für **10 min** (`TICKED_OFF_S`,
 Beide Werte sind absichtlich gleich `MIN_DISTANCE_M`: Ein Punkt, der durch Näherkommen als
 Kandidat wegfällt, ist im selben Augenblick abgehakt und kann nicht als nächster Punkt
 zurückkehren, wenn er hinter dem Schirm liegt, oder um diese Entfernung flackern. Das Kreisen
-merkt die Engine bei jedem Fix, auch ohne Wahl (Auftrag `Circling`); Kreisorte näher als 50 m
-beieinander werden bis zur nächsten Wahl zu einem zusammengefasst (`CIRCLING_MERGE_M`).
+merkt die Engine bei jedem Fix, auch ohne Wahl (Auftrag `Circling`), aber nur, solange der Flug
+einen Layer hat (ohne Punkte gibt es nichts abzuhaken, und die Notizen sammelten sich sonst den
+ganzen Flug an); Kreisorte näher als 50 m beieinander werden bis zur nächsten Wahl zu einem
+zusammengefasst (`CIRCLING_MERGE_M`).
 
 ### Der Layer wird festgehalten (`update_hotspots`)
 
-Der Layer (Jahres- und Tageszeit, Abschnitt 10) gilt für den ganzen Flug. Beim ersten Fix in
-der Luft nimmt die Engine aus der Liste der Layer (gewählter, dann Ersatz-Layer) den ersten,
-der einen Punkt höchstens 15 km vom Startplatz hat (`LAYER_RADIUS_M`), und bleibt dabei; Karte
-und Zeile zeigen so dieselben Punkte (`status.thermal.hotspotLayer`). Ist „Thermikpunkte“ erst
-später im Flug eingeschaltet worden, geschieht das dann, immer um den Startplatz. Gibt es
-keinen Layer mit Punkten, gibt es im Flug keine Thermikpunkte. Alle Bärte des Flugs werden dem
-Wähler dabei nachgereicht, auch wenn die Punkte vorher aus waren.
+Der Layer (Jahres- und Tageszeit, Abschnitt 10) gilt für den ganzen Flug. Bei jedem Fix in
+der Luft, solange der Flug noch keinen hat, nimmt die Engine aus der Liste der Layer
+(gewählter, dann Ersatz-Layer) den ersten, der einen Punkt höchstens 15 km vom Startplatz hat
+(`LAYER_RADIUS_M`), und bleibt dann dabei; Karte und Zeile zeigen so dieselben Punkte
+(`status.thermal.hotspotLayer`). Hat noch kein Layer einen solchen Punkt, bleibt die Wahl offen
+(spätere Festlegung der Abschlussprüfung): Eine Liste, die erst im Flug kommt, zählt noch,
+immer um den Startplatz beurteilt. Ist „Thermikpunkte“ im Flug aus- und wieder eingeschaltet
+worden, ist die Wahl wieder offen, und es zählt die Liste, die die Engine dann hat. Alle Bärte
+des Flugs werden dem Wähler beim Festlegen nachgereicht, auch wenn die Punkte vorher aus waren.
+
+Woher die Engine die Liste hat (`apps/sky/src-tauri`, `lib.rs`): gleich bei „Start“ des Varios
+(`hand_layers_at_start`, gewählt für den Ort, an dem der Bestand zuletzt geholt wurde) und
+danach mit jedem Aufruf von `hotspots_tick`, den die Seite alle 10 s macht, solange es einen
+GPS-Fix gibt, **am Boden und in der Luft**, sowie nach jeder neuen Anfrage. Übergeben ist keine
+Anfrage; angefragt wird weiter nur am Boden. So fliegt auch mit Punkten, wer kurz nach „Start“
+abhebt, wessen Seite schläft, oder wer das Vario in der Luft neu startet.
 
 ### Wann die Gleitleistung gemerkt wird (`remember_performance`)
 
@@ -967,6 +990,14 @@ Beschleuniger geändert haben). Ohne gemerkte Leistung rechnet der **Schulschirm
 (36 km/h) durch die Luft bei **1,2 m/s** Sinken (`DEFAULT_AIRSPEED_MPS`, `DEFAULT_SINK_MPS`),
 also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ oben.
 
+**Nie besser als der Schulschirm** (spätere Festlegung der Abschlussprüfung,
+`glide_model_from`): Das Windmodell rechnet mit dem größeren von gemerktem Sinken und
+**1,2 m/s**. Ein Gleiten durch steigende Luft (ab 0,5 m/s gemerkt) versprach sonst gegen den
+Wind etwa doppelt so viel: 10 m/s durch die Luft, 5 m/s Gegenwind, 0,6 m/s Sinken ergibt 8,3,
+in Wahrheit mit 1,2 m/s etwa 4,2. Eine Messung kann die Reichweite nur vorsichtiger machen
+(mehr Sinken), die gemessene Fluggeschwindigkeit gilt weiter. Der Weg ohne Wind (± 30° um den
+Kurs) bleibt, wie er ist.
+
 ### Takt, Zeitpunkt, Anzeige
 
 - Die Wahl läuft höchstens alle **0,9 s** (`HOTSPOT_INTERVAL_S`; „höchstens einmal je Sekunde“,
@@ -978,6 +1009,12 @@ also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ o
   Punkt, damit er nicht ungeprüft wiederkehrt, wenn das Zeigen wieder erlaubt ist. Während des Kreisens und bei 2D-Fix läuft die Wahl nur
   „leer“ mit: Sie hakt ab und zählt die Lücke (30 s, siehe oben), prüft aber kein Gelände.
 - Die Entfernung in der Zeile ist die vom letzten Fix, nicht die zur Zeit der Wahl.
+- **5-s-Regel** (spätere Festlegung der Abschlussprüfung): Jede Antwort des Threads trägt die
+  Fix-Zeit der Wahl, die sie beantwortet. Gezeigt wird ein Punkt nur, solange diese höchstens
+  **5 s** vor dem letzten Fix liegt (`HOTSPOT_RESULT_MAX_AGE_S`). Der Thread antwortet etwa
+  jede Sekunde; hängt er oder ist er tot, verschwindet sein letzter Punkt nach 5 s, statt bis
+  zur Landung stehen zu bleiben. (Das stößt sich nicht mit den 30 s, die der Wähler einen
+  gezeigten Punkt in einer Lücke merkt: In einer Lücke antwortet der Thread mit „kein Punkt“.)
 - **Reihenfolge der Zeile:** Berechtigung, Unterbrechung, Hinweis, Zentrierhilfe, dann **Bart,
   Thermik, Landepunkt**. Ein Tipp auf die Zeile wechselt reihum zwischen den vorhandenen dreien
   („⇄“). Die Wahl gilt, bis ein **neuer Bart** erkannt wird (an der Zahl und den Steigwerten
@@ -987,19 +1024,28 @@ also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ o
   die stärksten des Ausschnitts), ihre Deckkraft steigt linear von 0,45 bei Wahrscheinlichkeit
   0,15 auf 1 ab 0,4. Der Punkt der Zeile hat immer einen Ring, auch ohne den Knopf. Die
   Namensnennung „Thermik © thermal.kk7.ch (CC BY-NC-SA 4.0)“ steht, solange Punkte oder Ring
-  zu sehen sind. Folgt die Karte dem Flug, bewegt sie sich ständig; die Seite wartet dann
-  nicht auf Ruhe, sondern liest die Punkte des Ausschnitts spätestens alle **2 s** aus dem
-  Bestand. Ins Netz geht im Flug nichts, weil die Sperre „am Boden“ jede Anfrage verhindert.
+  zu sehen sind. Folgt die Karte dem eigenen Standort, bewegt sie sich ständig; die Seite
+  wartet dann nicht auf Ruhe, sondern liest die Punkte des Ausschnitts spätestens alle **2 s**
+  aus dem Bestand, **auch am Boden**. Im Flug geht dabei nichts ins Netz, weil die Sperre „am
+  Boden“ jede Anfrage verhindert. Am Boden kann es keine Anfragen in Folge auslösen: Rust
+  erweitert jeden Ausschnitt vor der Prüfung nach außen auf ein Raster von **0,05°**
+  (`VIEW_GRID_DEG`); eine Karte, die mit dem GPS um Zentimeter zittert, ergibt dasselbe
+  Rechteck, und das gespeicherte deckt es. Liegt ein Rand genau auf einer Rasterlinie, kostet
+  das Zittern höchstens eine Anfrage mehr, danach keine.
 
 ### Bestand und Anfragen (`hotspot_store`)
 
 - Anfragen gibt es nur mit „Thermikpunkte“ an, **am Boden** (Phase „bereit“ oder „gelandet“
-  **und** seit **10 s** langsamer als **2 m/s**) und mit Netz; nie im Flug. Die Seite ruft
-  `hotspots_tick` sofort auf, wenn der Status zum ersten Mal „Stillstand am Boden“ meldet,
-  danach alle **10 s**, und einmal, wenn „Thermikpunkte“ im Stillstand eingeschaltet wird.
+  **und** seit **10 s** langsamer als **2 m/s**) und mit Netz; nie im Flug. Diese Sperre prüft
+  Rust bei jeder Anfrage selbst. Die Seite ruft `hotspots_tick` sofort auf, wenn ein Status zum
+  ersten Mal einen GPS-Fix hat, danach alle **10 s**, solange es einen gibt (am Boden und in
+  der Luft: so erreicht der Bestand die Engine, siehe oben), und einmal, wenn „Thermikpunkte“
+  eingeschaltet wird. Im Flug fragt `hotspots_tick` deshalb nie an.
 - Zwei Auslöser: (1) **am Standort** ein Rechteck von **± 30 km** (`AROUND_HALF_SIDE_M`) mit
   `limit=250`, also die 250 stärksten Punkte der Umgebung; (2) **angesehene Karte**: ein
-  Ausschnitt ab Zoom **9** (`MIN_VIEW_ZOOM`), nur mit dem Knopf „Thermik“ an.
+  Ausschnitt ab Zoom **9** (`MIN_VIEW_ZOOM`), nur mit dem Knopf „Thermik“ an, nach außen auf das
+  Raster von 0,05° erweitert (siehe „Karte“ oben; geprüft, angefragt und gespeichert wird das
+  erweiterte Rechteck, je Seite höchstens 0,05° größer).
 - **Frisch** heißt jünger als **30 Tage** (`FRESH_FOR_S`). Eine Anfrage am Standort ist nur
   nötig, wenn kein frisches Rechteck um einen Standort höchstens **10 km**
   (`REFETCH_DISTANCE_M`) vom jetzigen entfernt liegt. Ein Kartenausschnitt gilt nur dann als
@@ -1007,8 +1053,10 @@ also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ o
   (dann wird einmal mehr geholt, und das neue Rechteck deckt ihn ab).
 - Höchstens eine Anfrage zugleich und eine alle **2 s**. Pausen nach Fehlern: **30 s** ohne
   Netz, **10 min** bei HTTP-Fehler oder unlesbarer Antwort; sie zählen ab Ankunft der Antwort.
-  Eine Antwort ohne Punkte zählt als geholt. Keine Anfrage näher als 1° am Pol (Breite
-  über 89°) und keine über den 180°-Meridian.
+  Eine Antwort ohne Punkte zählt als geholt: Eine leere Antwort für die Umgebung sperrt eine
+  neue Anfrage dort für **30 Tage**. Wer sicher ist, dass es dort inzwischen Punkte gibt (oder
+  die Antwort falsch leer war), hat als Ausweg „Thermik-Speicher leeren“. Keine Anfrage näher
+  als 1° am Pol (Breite über 89°) und keine über den 180°-Meridian.
 - Alte Rechtecke werden beim Speichern aufgeräumt, ihre **Punkte bleiben**; gleiche Punkte aus
   mehreren Rechtecken zählen einmal und behalten die neuere Wahrscheinlichkeit. Der Bestand
   liegt in `thermals/hotspots` im Datenordner, wird nie von selbst gelöscht und mit
@@ -1017,7 +1065,11 @@ also zunächst vorsichtig. Ohne Windschätzung gilt das Modell „ohne Wind“ o
 ### Nur im Simulator geprüft
 
 Alles oben ist mit Unit-Tests (falsches `Fetch`, erfundenes Gelände) und im Desktop-Selbsttest
-mit drei Testpunkten und erfundenem Gelände geprüft (`apps/sky/CLAUDE.md`). Nie gesehen wurden:
+mit drei Testpunkten und erfundenem Gelände geprüft (`apps/sky/CLAUDE.md`). Dass nach dem
+Ausschalten keine Anfrage folgt, sieht der Selbsttest nur im Flug, wo die Sperre „am Boden“
+ohnehin jede Anfrage verbietet; dass Ausschalten und die Sperre am Boden Anfragen verhindern,
+beweisen die Unit-Tests von `hotspot_store` (`no_request_unless_enabled_and_standing`,
+`the_gate_opens_only_with_both_settings_on_and_standing_still`). Nie gesehen wurden:
 Marker und Ring im echten Kartenstil mit Schrift, die Namensnennung von kk7, wenn nur der Ring
 zu sehen ist, die Zeit einer Wahl auf dem iPhone mit vollem Bestand (träge Seite, warmes
 Telefon), das Verhalten mit und ohne installierte Region, und alle Werte im echten Flug:

@@ -90,9 +90,16 @@ Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src
   Standort mit `limit=250`, erneut erst bei einem Bestand über 30 Tage, anderem Layer oder
   einem Standort mehr als 10 km vom Mittelpunkt des letzten Rechtecks entfernt; (2) eine
   Anfrage für den angesehenen Kartenausschnitt, nur ab Zoom 9, nur mit dem Knopf „Thermik“ an
-  und nur, wenn er nicht ganz in einem frischen gespeicherten Rechteck liegt. Zwischenspeichern
-  auf dem Gerät: Bestand je Layer, Lebensdauer 30 Tage, ein alter Bestand wird bis zu einem
-  neuen weiter benutzt.
+  und nur, wenn er nicht ganz in einem frischen gespeicherten Rechteck liegt. Der Ausschnitt
+  wird vorher nach außen auf ein Raster von 0,05° erweitert (je Seite höchstens 0,05° mehr);
+  so fragt eine Karte, die am Boden dem eigenen Standort folgt, nicht bei jedem GPS-Zittern
+  neu an (sie liest die Punkte dabei alle 2 s aus dem Bestand). Zwischenspeichern auf dem
+  Gerät: Bestand je Layer, Lebensdauer 30 Tage, ein alter Bestand wird bis zu einem neuen
+  weiter benutzt. Auch eine leere Antwort zählt als geholt: Für die Umgebung gibt es dann 30
+  Tage keine neue Anfrage; „Thermik-Speicher leeren“ in den Einstellungen ist der Ausweg.
+- **Keine Anfrage durch die Übergabe an die Rechnung:** Die gespeicherten Punkte gehen bei
+  „Start“ und alle 10 s (solange es einen GPS-Fix gibt, auch im Flug) an die Engine. Das liest
+  nur den Bestand; angefragt wird weiter nur am Boden.
 - **Kein `src`:** Die Schnittstelle der Punkte lehnt `?src=` mit 400 ab; die App nennt sich nur
   im User-Agent (`ZeroGrid/<Version> (Sky)`, wie bei den Kacheln).
 - **Auslegung dieses Projekts:** Die Regeln von kk7 nennen nur Kacheln für den angesehenen
