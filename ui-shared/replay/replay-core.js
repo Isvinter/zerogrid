@@ -23,7 +23,8 @@ const M_PER_DEG = 111_320;
  * @typedef {{ startMs: number, endMs: number, startGrounded: boolean, endGrounded: boolean }} Ends
  *   Times of the two ground measurements (ms since 1970) and whether the pilot stood on the ground then.
  * @typedef {{ t: number, lon: number, lat: number, ele: number, shown: number,
- *   ground: number | null, climb: number, gap: boolean }} Fix
+ *   ground: number | null, agl: number | null, climb: number, gap: boolean }} Fix
+ *   `agl` is the height above ground before any lift (0 for a lifted point).
  *   `ele` is the recorded altitude (holes filled), `shown` the altitude to draw, `climb` in m/s,
  *   `gap` says the step from the previous fix is a gap.
  * @typedef {{ fixes: Fix[], durationMs: number, aligned: boolean }} Flight
@@ -56,7 +57,7 @@ export function prepare(points, ends) {
   const fixes = kept.map((p, i) => {
     if (p.ele != null && Number.isFinite(p.ele)) last = p.ele;
     const gap = i > 0 && p.t - kept[i - 1].t > GAP_MS;
-    return { t: p.t, lon: p.lon, lat: p.lat, ele: last, shown: last, ground: p.ground, climb: 0, gap };
+    return { t: p.t, lon: p.lon, lat: p.lat, ele: last, shown: last, ground: p.ground, agl: null, climb: 0, gap };
   });
 
   const t0 = fixes[0].t;
@@ -71,8 +72,11 @@ export function prepare(points, ends) {
       fix.shown = fix.ele - mix(start.offset, end.offset, f);
     } else if (start || end) {
       fix.shown = fix.ele - /** @type {{ offset: number }} */ (start ?? end).offset;
-    } else if (fix.ground != null) {
-      fix.shown = Math.max(fix.ele, fix.ground + LIFT_M);
+    }
+    if (fix.ground != null) {
+      fix.agl = Math.max(0, fix.shown - fix.ground);
+      // A point that would still lie below the ground is lifted to just above it.
+      if (fix.shown < fix.ground) fix.shown = fix.ground + LIFT_M;
     }
   }
 
@@ -151,8 +155,7 @@ export function momentAt(flight, ms) {
   const lat = b ? mix(a.lat, b.lat, f) : a.lat;
   const ele = b ? mix(a.ele, b.ele, f) : a.ele;
   const shown = b ? mix(a.shown, b.shown, f) : a.shown;
-  const ground = f === 0 || !b ? a.ground : a.ground != null && b.ground != null ? mix(a.ground, b.ground, f) : null;
-  const agl = ground == null ? null : Math.max(0, (flight.aligned ? shown : ele) - ground);
+  const agl = !b || f === 0 ? a.agl : a.agl != null && b.agl != null ? mix(a.agl, b.agl, f) : null;
 
   let climb = 0;
   let speedMps = 0;

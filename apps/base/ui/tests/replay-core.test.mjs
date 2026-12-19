@@ -62,7 +62,7 @@ test("both ends on the ground: the offset is mixed over time", () => {
 });
 
 test("one end on the ground: its offset holds for the whole flight", () => {
-  const f = grounded(11, 1000, 1020, { endGrounded: false });
+  const f = grounded(11, 1000, 1000, { endGrounded: false });
   assert.equal(f.aligned, true);
   for (const x of f.fixes) assert.equal(x.shown, x.ele - 40);
 });
@@ -89,6 +89,18 @@ test("a point below the ground is lifted to 2 m above it", () => {
   assert.equal(f.fixes[1].ele, 990);
   assert.equal(f.fixes[1].shown, 1002);
   assert.equal(momentAt(f, 1000).agl, 0);
+});
+
+test("an aligned fix still below its ground is lifted to 2 m above it", () => {
+  const f = grounded(11, 1000, 1000, {});
+  assert.equal(f.aligned, true);
+  // aligned height here is 1040 - 40 = 1000; make ground 1010 mid-flight
+  const g = prepare(
+    line(11, 60_000, (i) => ({ ele: 1040, ground: i === 0 || i === 10 ? 1000 : i === 5 ? 1010 : null })),
+    { startMs: 0, endMs: 600_000, startGrounded: true, endGrounded: true },
+  );
+  assert.equal(g.fixes[5].shown, 1012);
+  assert.equal(momentAt(g, 300_000).agl, 0);
 });
 
 test("unknown ground gives no height above ground", () => {
