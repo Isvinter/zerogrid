@@ -213,7 +213,7 @@ fn a_list_waits_for_a_live_route() {
     db.put_pack_list(route, "{}", 1_000).unwrap();
     let list = pack_list_id(route);
     assert_eq!(changed(&db), [(SyncKind::PackList, list)]);
-    assert_eq!(db.unsynced().unwrap().lists, 1);
+    assert_eq!(db.unsynced(None).unwrap().lists, 1);
 
     // A live list of a deleted route (left by an older version) is not sent.
     execute(
@@ -222,7 +222,7 @@ fn a_list_waits_for_a_live_route() {
         route,
     );
     assert!(changed(&db).is_empty());
-    assert_eq!(db.unsynced().unwrap().lists, 0);
+    assert_eq!(db.unsynced(None).unwrap().lists, 0);
 
     // A deleted list the server had goes up.
     execute(
@@ -244,7 +244,7 @@ fn a_list_waits_for_a_live_route() {
     let (rev, server_rev, deleted) = row(&path, "pack_lists", pack_list_id(other)).unwrap();
     assert_eq!((rev, server_rev, deleted.is_some()), (2, 0, true));
     assert!(!changed(&db).contains(&(SyncKind::PackList, pack_list_id(other))));
-    assert_eq!(db.unsynced().unwrap().lists, 0);
+    assert_eq!(db.unsynced(None).unwrap().lists, 0);
     remove(path);
 }
 
@@ -259,12 +259,12 @@ fn a_list_waits_until_its_route_is_at_the_server() {
     // as to be sent, and still counted as not at the server.
     assert_eq!(changed(&db), [(SyncKind::Route, route)]);
     assert_eq!(db.sync_backlog().unwrap().entries, 1);
-    assert_eq!(db.unsynced().unwrap().lists, 1);
+    assert_eq!(db.unsynced(None).unwrap().lists, 1);
 
     accept(&mut db, SyncKind::Route, route);
     assert_eq!(changed(&db), [(SyncKind::PackList, list)]);
     assert_eq!(db.sync_backlog().unwrap().entries, 1);
-    assert_eq!(db.unsynced().unwrap().lists, 1);
+    assert_eq!(db.unsynced(None).unwrap().lists, 1);
 
     // A deletion of a list the server had goes up whatever its route.
     accept(&mut db, SyncKind::PackList, list);
@@ -800,19 +800,19 @@ fn unsynced_counts_changed_entries_only() {
     let module = db.save_module("Regen", "{}", 1_000).unwrap();
     db.put_pack_list(route, "{}", 1_000).unwrap();
     let list = pack_list_id(route);
-    let unsynced = db.unsynced().unwrap();
+    let unsynced = db.unsynced(None).unwrap();
     assert_eq!((unsynced.gear, unsynced.modules, unsynced.lists), (1, 1, 1));
 
     accept(&mut db, SyncKind::Gear, gear);
     accept(&mut db, SyncKind::PackModule, module);
     accept(&mut db, SyncKind::PackList, list);
-    let unsynced = db.unsynced().unwrap();
+    let unsynced = db.unsynced(None).unwrap();
     assert_eq!((unsynced.gear, unsynced.modules, unsynced.lists), (0, 0, 0));
 
     db.update_gear(gear, &jacket(), 2_000).unwrap();
     db.update_module(module, "Kälte", "{}", 2_000).unwrap();
     db.put_pack_list(route, r#"{"x":1}"#, 2_000).unwrap();
-    let unsynced = db.unsynced().unwrap();
+    let unsynced = db.unsynced(None).unwrap();
     assert_eq!((unsynced.gear, unsynced.modules, unsynced.lists), (1, 1, 1));
     assert_eq!(db.sync_backlog().unwrap().entries, 3);
     remove(path);

@@ -316,7 +316,7 @@ fn parts_go_up_after_a_deletion_here() {
         files.iter().map(|f| f.item).collect()
     };
     assert_eq!(items(&db), [id(1), id(12)]);
-    assert_eq!(db.unsynced().unwrap().messages, 1);
+    assert_eq!(db.unsynced(None).unwrap().messages, 1);
 
     // Nothing is sent yet, so nothing goes.
     db.release_sent().unwrap();
@@ -342,7 +342,7 @@ fn parts_go_up_after_a_deletion_here() {
     db.release_sent().unwrap();
     assert_eq!(rows(&path), (0, 0));
     assert!(changed(&db).is_empty());
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
     remove(path);
 }
 
@@ -375,7 +375,7 @@ fn a_deletion_from_the_server_keeps_what_is_to_be_sent() {
     .unwrap();
     assert_eq!(rows(&path), (0, 0));
     assert_eq!(db.sync_backlog().unwrap().problems, 0);
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
     remove(path);
 }
 
@@ -389,7 +389,7 @@ fn deleted_while_offered(name: &str) -> (Storage, PathBuf) {
     // Nothing goes up before the server is known to have the message.
     assert!(changed(&db).is_empty());
     assert!(db.message_uploads().unwrap().is_empty());
-    assert_eq!(db.unsynced().unwrap().messages, 1);
+    assert_eq!(db.unsynced(None).unwrap().messages, 1);
     (db, path)
 }
 
@@ -448,7 +448,7 @@ fn deleted_while_offered_then_refused() {
     let (mut db, path) = deleted_while_offered("offered-refused");
     db.set_message_problem(id(1), 1, "no_recipient").unwrap();
     assert_eq!(rows(&path), (0, 0));
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
 
     // Refused first, deleted then.
     send_tour(&mut db, id(2), &[id(21)]);
@@ -509,7 +509,7 @@ fn a_failed_upload_waits_to_be_cleared() {
     assert!(db.message_uploads().unwrap().is_empty());
     let backlog = db.sync_backlog().unwrap();
     assert_eq!((backlog.uploads, backlog.problems), (0, 1));
-    assert_eq!(db.unsynced().unwrap().messages, 1);
+    assert_eq!(db.unsynced(None).unwrap().messages, 1);
     db.clear_failed_files().unwrap();
     assert_eq!(db.message_uploads().unwrap().len(), 1);
     remove(path);
@@ -589,7 +589,7 @@ fn an_unsent_message_takes_everything_with_it() {
     db.delete_message(id(1), 200).unwrap();
     assert_eq!(rows(&path), (0, 0));
     assert!(changed(&db).is_empty());
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
 
     send_tour(&mut db, id(2), &[id(21)]);
     assert_eq!(db.clear_chat(chat(), 300).unwrap(), 1);
@@ -847,7 +847,7 @@ fn counts_is_a_local_change() {
 #[test]
 fn unsynced_counts_missing_files() {
     let (mut db, path) = file_db("unsynced");
-    let unsynced = |db: &Storage| db.unsynced().unwrap().messages;
+    let unsynced = |db: &Storage| db.unsynced(None).unwrap().messages;
     send_tour(&mut db, id(1), &[id(11)]);
     assert_eq!(unsynced(&db), 1);
     accept(&mut db, SyncKind::Message, id(1));

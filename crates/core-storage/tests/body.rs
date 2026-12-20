@@ -193,6 +193,8 @@ fn stored_weights_are_normalised_and_damage_is_an_error() {
     let err = db.body().unwrap_err();
     assert!(err.is_damage(), "{err}");
     assert!(!err.to_string().contains("77.5"));
+    // Removing the account would lose them as well: the warning says so.
+    assert!(db.unsynced(None).unwrap().body);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -442,4 +444,73 @@ fn a_noted_server_body_keeps_the_local_change() {
     db.set_scope(Scope::Owner(kim()));
     db.note_server_body(None).unwrap();
     assert!(db.body().unwrap().is_none());
+}
+
+/// Alex with body data that the server has under `mark`, sealed with the key
+/// here (whose mark the caller passes to `unsynced`), nothing changed.
+fn body_at_server(mark: &str) -> Storage {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.set_profile_key(alex(), &[7; 32], false).unwrap();
+    db.put_server_body(&profile(64.0), 10, mark, false).unwrap();
+    db
+}
+
+#[test]
+fn body_safely_at_the_server_is_no_warning() {
+    let db = body_at_server("own");
+    let unsynced = db.unsynced(Some("own")).unwrap();
+    assert!(!unsynced.body);
+    assert_eq!(unsynced, core_storage::Unsynced::default());
+    // No body data at all, or a row that only holds an entry of the server: nothing to lose.
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(kim()));
+    assert!(!db.unsynced(None).unwrap().body);
+    db.hold_server_body("{}", "other").unwrap();
+    assert!(!db.unsynced(None).unwrap().body);
+}
+
+#[test]
+fn changed_body_is_a_warning() {
+    let mut db = body_at_server("own");
+    db.save_body(&profile(65.0), 20).unwrap();
+    assert!(db.unsynced(Some("own")).unwrap().body);
+}
+
+#[test]
+fn body_without_a_key_is_a_warning() {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.put_server_body(&profile(64.0), 10, "own", false)
+        .unwrap();
+    assert!(db.body().unwrap().is_some_and(|row| !row.changed));
+    assert!(db.unsynced(Some("own")).unwrap().body);
+}
+
+#[test]
+fn body_with_a_held_entry_is_a_warning() {
+    let mut db = body_at_server("own");
+    db.hold_server_body("{}", "own").unwrap();
+    assert!(db.unsynced(Some("own")).unwrap().body);
+}
+
+#[test]
+fn body_whose_server_entry_is_of_another_key_is_a_warning() {
+    let db = body_at_server("other");
+    assert!(db.unsynced(Some("own")).unwrap().body);
+    let mut db = body_at_server("own");
+    db.note_server_body(None).unwrap();
+    assert!(db.unsynced(Some("own")).unwrap().body);
+    // Without a usable key the server's mark cannot be its own.
+    let db = body_at_server("own");
+    assert!(db.unsynced(None).unwrap().body);
+}
+
+#[test]
+fn body_of_another_account_is_no_warning() {
+    let mut db = body_at_server("other");
+    db.set_scope(Scope::Owner(kim()));
+    assert!(!db.unsynced(Some("own")).unwrap().body);
+    db.set_scope(Scope::Nobody);
+    assert!(!db.unsynced(None).unwrap().body);
 }

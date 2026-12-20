@@ -597,3 +597,35 @@ fn damaged_local_body_does_not_settle_a_fresh_key() {
         AppError::BodyDamaged
     ));
 }
+
+#[test]
+fn removal_warns_while_body_data_are_not_safely_at_the_server() {
+    let world = World::new("body-unsynced");
+    let body = |app: &App| app.account_unsynced().unwrap().body;
+    assert!(!body(&world.b));
+    world.b.save_body(&fields(63.25), DAY_ONE).unwrap();
+    assert!(body(&world.b));
+    world.round(&world.b);
+    assert!(!body(&world.b));
+    world.round(&world.a);
+    assert!(!body(&world.a));
+
+    // The password changed on `a`: the server's entry is of another key for `b`.
+    world
+        .a
+        .change_account_password(PASSWORD, NEW_PASSWORD)
+        .unwrap();
+    assert!(body(&world.a));
+    world.round(&world.a);
+    assert!(!body(&world.a));
+    world.round(&world.b);
+    assert!(body(&world.b));
+    world.b.give_body_password(NEW_PASSWORD).unwrap();
+    world.round(&world.b);
+    assert!(!body(&world.b));
+
+    // Added by code, a device has no key and no body data: nothing to lose.
+    let (c, _dir) = added_by_code(&world, "c");
+    core_app::testing::sync_round(&c, world.user, WIFI, MAX_FILE_BYTES).unwrap();
+    assert!(!body(&c));
+}

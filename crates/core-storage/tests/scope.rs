@@ -310,7 +310,7 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_downloads()),
             format!("{sync_states:?}"),
             out(db.sync_backlog()),
-            out(db.unsynced()),
+            out(db.unsynced(None)),
         ]
     })
 }

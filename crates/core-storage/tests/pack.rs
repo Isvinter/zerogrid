@@ -207,10 +207,10 @@ fn unsynced_counts_the_live_gear_and_modules_of_the_account() {
         modules: 1,
         ..Unsynced::default()
     };
-    assert_eq!(db.unsynced().unwrap(), expected);
+    assert_eq!(db.unsynced(None).unwrap(), expected);
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 

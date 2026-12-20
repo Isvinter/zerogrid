@@ -197,6 +197,8 @@ pub struct Unsynced {
     /// Live messages changed since the server last had them, and own ones,
     /// also deleted, with a part or a file here that is not at the server.
     pub messages: u64,
+    /// The body data here are not safely at the server: see [`Storage::unsynced`].
+    pub body: bool,
 }
 
 /// The ids of the tracks that are synchronised in `scope`, deleted ones included.
@@ -1292,7 +1294,14 @@ impl Storage {
     /// lives here; so do live messages. A message of the owner also counts
     /// while a part or a file of it here is not at the server, even deleted:
     /// its recipient is still owed it.
-    pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
+    ///
+    /// The body data count (`body`) while there are some here and they are
+    /// not safely at the server: changed here, or the account has no key
+    /// here, or an entry of the server is held here (of another key or
+    /// format), or the server's entry is not known to be of the key here:
+    /// its mark is none or not `own_mark`, the mark of the key here (`None`
+    /// if there is no usable key). Body data that cannot be read count too.
+    pub fn unsynced(&self, own_mark: Option<&str>) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
         let unsent = |alias: &str| {
@@ -1329,7 +1338,32 @@ impl Storage {
             modules: count(&self.conn, &unsent_entries("pack_modules", scope))?,
             lists: count(&self.conn, &unsent_lists(scope))?,
             messages: count(&self.conn, &unsent_messages(scope))?,
+            body: self.body_unsynced(own_mark)?,
         })
+    }
+
+    /// `body` of [`Storage::unsynced`].
+    fn body_unsynced(&self, own_mark: Option<&str>) -> Result<bool, StorageError> {
+        let Scope::Owner(user) = self.scope else {
+            return Ok(false);
+        };
+        let row = match self.body() {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok(false),
+            // Removal loses them as well; better said once too often.
+            Err(e) if e.is_damage() => return Ok(true),
+            Err(e) => return Err(e),
+        };
+        // A row made only to hold an entry of the server has no body data.
+        if row.profile == core_track::BodyProfile::new() {
+            return Ok(false);
+        }
+        let has_key = self.profile_key(user)?.is_some();
+        let own_at_server = match (row.server_mark.as_deref(), own_mark) {
+            (Some(server), Some(own)) => server == own,
+            _ => false,
+        };
+        Ok(row.changed || !has_key || row.held_json.is_some() || !own_at_server)
     }
 
     /// Removes everything `owner` owns and the account row; returns the media files (relative paths)

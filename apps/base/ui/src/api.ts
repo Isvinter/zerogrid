@@ -1226,6 +1226,8 @@ export interface Unsynced {
   gear: number;
   modules: number;
   lists: number;
+  /** The body data here are not safely at the server (changed, no key here, or the server's entry is of another key). */
+  body: boolean;
 }
 
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */

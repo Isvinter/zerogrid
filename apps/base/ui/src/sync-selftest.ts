@@ -178,8 +178,8 @@ export async function syncSelfTest(
     // One and two of each, as the page writes them.
     await run("count_texts", async () => {
       const backlog = (n: number) => syncBacklogText({ entries: n, uploads: n, downloads: n, elsewhere: n, problems: n });
-      const warning = (n: number) =>
-        unsyncedWarning({ tours: n, media: n, routes: n, flights: n, gear: n, modules: n, lists: n });
+      const warning = (n: number, body = false) =>
+        unsyncedWarning({ tours: n, media: n, routes: n, flights: n, gear: n, modules: n, lists: n, body });
       return (
         backlog(1) ===
           "1 Änderung wird hochgeladen · 1 Datei wird hochgeladen · 1 Datei wird noch geholt · " +
@@ -195,6 +195,13 @@ export async function syncSelfTest(
         warning(2) ===
           "Noch nicht am Server: 2 Touren, 2 Fotos und Notizen, 2 Routen, 2 Flüge, 2 Gegenstände, 2 Module, 2 Packlisten. " +
             "Das geht dabei verloren." &&
+        warning(0) === "" &&
+        warning(0, true) ===
+          "Die Körperdaten auf diesem Rechner liegen nicht sicher lesbar am Server und gehen dabei verloren." &&
+        warning(1, true) ===
+          "Noch nicht am Server: 1 Tour, 1 Foto oder Notiz, 1 Route, 1 Flug, 1 Gegenstand, 1 Modul, 1 Packliste. " +
+            "Das geht dabei verloren. " +
+            "Die Körperdaten auf diesem Rechner liegen nicht sicher lesbar am Server und gehen dabei verloren." &&
         t("flights.delete.everywhere") === "Er wird auch am Server und in Sky gelöscht." &&
         t("pane.pending") === "Die Aufzeichnung wird noch geholt …" &&
         t("route.changed_elsewhere") ===

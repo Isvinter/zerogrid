@@ -613,6 +613,7 @@ export const de = {
   "account.remove.text":
     "Alle Touren, Routen, Flüge und die Ausrüstung von ‚{name}‘ werden von diesem Rechner gelöscht. Was am Server liegt, bleibt dort.",
   "account.remove.unsynced": "Noch nicht am Server: {what}. Das geht dabei verloren.",
+  "account.remove.body": "Die Körperdaten auf diesem Rechner liegen nicht sicher lesbar am Server und gehen dabei verloren.",
   "account.remove.tours.one": "{n} Tour",
   "account.remove.tours.many": "{n} Touren",
   "account.remove.media.one": "{n} Foto oder Notiz",

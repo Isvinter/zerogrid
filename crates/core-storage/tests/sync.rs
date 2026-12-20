@@ -1177,10 +1177,10 @@ fn unsynced_counts_unsent_routes_and_flights() {
         flights: 2,
         ..Unsynced::default()
     };
-    assert_eq!(db.unsynced().unwrap(), expected);
+    assert_eq!(db.unsynced(None).unwrap(), expected);
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 

@@ -499,7 +499,10 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
 - **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
   Passwort und löscht dann alle Touren, Routen, Flüge und die Ausrüstung des Kontos von diesem
   Rechner; was am Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog
-  vorher, was dabei verloren geht (etwa „2 Flüge“, „1 Gegenstand“ oder „3 Packlisten“).
+  vorher, was dabei verloren geht (etwa „2 Flüge“, „1 Gegenstand“ oder „3 Packlisten“). Ebenso
+  warnt er, wenn die Körperdaten dieses Rechners nicht sicher lesbar am Server liegen: hier
+  geändert, ohne Schlüssel auf diesem Rechner (etwa per Code angemeldet), oder der Eintrag am
+  Server ist mit einem anderen Passwort verschlüsselt.
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.

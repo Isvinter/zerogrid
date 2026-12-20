@@ -392,7 +392,7 @@ fn server_time_arrives_for_an_own_message() {
     );
     assert_eq!(db.chat_messages(chat()).unwrap()[0].server_at_ms, Some(70));
     assert!(changed(&db).is_empty());
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
     remove(path);
 }
 
@@ -454,7 +454,7 @@ fn changed_lists_messages_and_states() {
         changed(&db),
         [(SyncKind::Message, id), (SyncKind::ChatState, state_id())]
     );
-    assert_eq!(db.unsynced().unwrap().messages, 1);
+    assert_eq!(db.unsynced(None).unwrap().messages, 1);
     assert_eq!(db.sync_backlog().unwrap().entries, 2);
 
     let rev = db.sync_mark(SyncKind::Message, id).unwrap().unwrap().rev;
@@ -464,7 +464,7 @@ fn changed_lists_messages_and_states() {
     assert_eq!(row.problem.as_deref(), Some("no_recipient"));
     assert_eq!(db.sync_backlog().unwrap().problems, 1);
     // Still not at the server.
-    assert_eq!(db.unsynced().unwrap().messages, 1);
+    assert_eq!(db.unsynced(None).unwrap().messages, 1);
 
     db.retry_message(id).unwrap();
     assert_eq!(
@@ -480,7 +480,7 @@ fn changed_lists_messages_and_states() {
     accept(&mut db, SyncKind::ChatState, state_id());
     assert!(changed(&db).is_empty());
     assert_eq!(db.chat_messages(chat()).unwrap()[1].problem, None);
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
 
     // A touched message goes up again.
     db.touch_synced(SyncKind::Message, id, 400).unwrap();
@@ -496,7 +496,7 @@ fn a_deleted_unsent_message_is_never_sent() {
     db.delete_message(id, 200).unwrap();
 
     assert!(changed(&db).is_empty());
-    assert_eq!(db.unsynced().unwrap().messages, 0);
+    assert_eq!(db.unsynced(None).unwrap().messages, 0);
     assert_eq!(db.sync_backlog().unwrap().entries, 0);
     remove(path);
 }
@@ -550,7 +550,7 @@ fn without_an_account_there_is_nothing() {
         assert!(db.chat_messages(chat()).unwrap().is_empty(), "{scope:?}");
         assert_eq!(db.unread_messages().unwrap(), 0, "{scope:?}");
         assert!(changed(&db).is_empty(), "{scope:?}");
-        assert_eq!(db.unsynced().unwrap().messages, 0, "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap().messages, 0, "{scope:?}");
         let new = NewMessage {
             id: Uuid::from_u128(9),
             chat: chat(),

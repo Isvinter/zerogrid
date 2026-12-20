@@ -85,6 +85,12 @@ fn key_of(storage: &Storage, user: Uuid) -> Result<Option<(ProfileKey, bool)>, S
     Ok(stored.and_then(|(bytes, fresh)| ProfileKey::from_bytes(&bytes).map(|key| (key, fresh))))
 }
 
+/// The mark of the key of the body data of `user` on this device; `None`
+/// without a usable key.
+pub(crate) fn own_mark(storage: &Storage, user: Uuid) -> Result<Option<String>, StorageError> {
+    Ok(key_of(storage, user)?.map(|(key, _)| key.mark()))
+}
+
 /// Whether an entry of the server is of a format newer than this app's: it
 /// is never replaced from here, see [`step_of`].
 fn is_newer(item: &Item) -> bool {

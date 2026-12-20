@@ -189,10 +189,11 @@ impl App {
     /// What of the open account is not at the server yet.
     pub fn account_unsynced(&self) -> Result<Unsynced, AppError> {
         let inner = self.shared.inner();
-        if !matches!(inner.storage.scope(), Scope::Owner(_)) {
+        let Scope::Owner(user) = inner.storage.scope() else {
             return Err(AppError::NotSignedIn);
-        }
-        Ok(inner.storage.unsynced()?)
+        };
+        let own_mark = profile::own_mark(&inner.storage, user)?;
+        Ok(inner.storage.unsynced(own_mark.as_deref())?)
     }
 }
 

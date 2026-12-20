@@ -1653,7 +1653,7 @@ fn a_revival_uploads_files_the_server_dropped_meanwhile() {
     let report = world.round(&world.b);
     assert_eq!(report.uploaded, 1, "{report:?}");
     assert!(world.stored(&photo).exists());
-    let unsynced = world.b_storage().unsynced().unwrap();
+    let unsynced = world.b_storage().unsynced(None).unwrap();
     assert_eq!((unsynced.tours, unsynced.media), (0, 0));
 }
 
