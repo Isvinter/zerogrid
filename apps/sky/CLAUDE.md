@@ -277,22 +277,26 @@ HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_RUN_S=30 VA
 kill %1
 # Lufträume von openAIP laden (zweimal: erst neu, dann „aktuell“), mit leerem HOME
 cargo build -p vario-app && HOME=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_OPENAIP=1 target/debug/vario-app
-# 3D-Replay: kopiert die Region in den maps-Ordner (vor dem Laden der Seite) und am Ende den
-# Flug in den Flugordner des Selbsttests, öffnet ihn über die Flugliste und geht mit den echten
-# Knöpfen (und einem Mausziehen) durch das Replay. Die Zeile
+# 3D-Replay: kopiert die Region in den maps-Ordner (vor dem Laden der Seite; hat sie einen
+# Unterordner, endet der Lauf sofort mit Exit 1) und am Ende den Flug in den Flugordner des
+# Selbsttests, öffnet ihn über die Flugliste und geht mit den echten Knöpfen (und einem
+# Mausziehen) durch das Replay. Die Zeile
 #   replay: open ok | play ok | pause ok | still ok | drag ok | follow ok | dark ok | live ok |
 #   close ok | start ok | errors ok
-# heißt: `open` Gelände, Layer `replay-flight`, Neigung über 60°, Leiste da, Kasten des Flugs weg,
-# eine offene Luftraumliste zu; `play` der Schieber läuft; `pause` er steht; `still` nach `idle`
-# 1 s lang kein `render`; `drag` Ziehen schaltet auf „Frei“; `follow` „Frei“ → „Verfolgen“, der
-# Schirm danach höchstens 5 m neben der Kartenmitte; `dark` Dunkel bei offenem Replay (neuer Stil,
-# Replay, Layer und die Höhe der Kamera am Schirm bleiben) und zurück; `live` während des Replays keine Abfrage der Thermikpunkte
-# des Ausschnitts und „Folgen“ danach wie vorher; `close` kein Gelände, kein Layer, Neigung und
-# Richtung 0, Drehen per Geste aus, Kasten wieder da; `start` erneut öffnen, dann „Start“ (mit einem
-# Kern, der beim Schließen einen Fehler wirft): Replay zu, Vario läuft, Knopf „Stopp“; `errors`
-# keine Skriptfehler. Ein Punkt ohne `ok` steht als `FAIL (<was zu sehen war>)` da und lässt den
-# Lauf fehlschlagen (Exit 1). Die Region `mini` hat Höhen nur bis Zoom 2: Das Gelände ist dort
-# flach, für die Prüfungen reicht das; das Aussehen braucht eine echte Region.
+# heißt: `open` Gelände, Layer `replay-flight`, Neigung über 60°, Leiste da, Kasten des Flugs
+# weg, eine offene Luftraumliste zu; `play` der Schieber läuft; `pause` er steht; `still` nach
+# `idle` 1 s lang kein `render`; `drag` Ziehen schaltet auf „Frei“; `follow` „Frei“ →
+# „Verfolgen“, der Schirm danach höchstens 5 m neben der Kartenmitte; `dark` Dunkel bei offenem
+# Replay (neuer Stil, Replay, Layer und die Höhe der Kamera am Schirm bleiben) und zurück;
+# `live` mit „Thermik“ an: während des Replays ist der Layer der Thermikkarte verborgen (auch
+# nach dem neuen Stil), der Kachel-Handler bekommt keine Anfrage, es gibt keine Abfrage der
+# Thermikpunkte des Ausschnitts und der Kasten „– m/s · – m“ ist weg; danach sind Layer, Kasten
+# und „Folgen“ wie vorher; `close` kein Gelände, kein Layer, Neigung und Richtung 0, Drehen
+# per Geste aus, Kasten wieder da; `start` erneut öffnen, dann „Start“ (mit einem Kern, der
+# beim Schließen einen Fehler wirft): Replay zu, Vario läuft, Knopf „Stopp“; `errors` keine
+# Skriptfehler. Ein Punkt ohne `ok` steht als `FAIL (<was zu sehen war>)` da und lässt den
+# Lauf fehlschlagen (Exit 1). Die Region `mini` hat Höhen nur bis Zoom 2: Das Gelände ist
+# dort flach, für die Prüfungen reicht das; das Aussehen braucht eine echte Region.
 cargo build -p vario-app && HOME=$(mktemp -d) TMPDIR=$(mktemp -d) VARIO_SMOKE_TEST=1 VARIO_SMOKE_REPLAY='fixtures/regions/mini;fixtures/flights-map/sylvenstein.igc' target/debug/vario-app
 ```
 

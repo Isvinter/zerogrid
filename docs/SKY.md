@@ -90,7 +90,7 @@ Ein gespeicherter Flug läuft noch einmal in 3D über dem Gelände ab, wie in Ba
   Geschwindigkeit über Grund. Am Ende hält es an; „Abspielen“ beginnt dann wieder vorn.
 - **Gesten:** Ein Finger verschiebt die Karte und schaltet auf „Frei“; der Schirm fliegt dann durchs
   Bild. Zwei Finger zoomen, drehen und kippen; bei „Verfolgen“ bleibt der Schirm dabei in der Mitte.
-  „Verfolgen“ holt ihn zurück in die Mitte, mit dem Zoom von vorher.
+  „Verfolgen“ holt ihn zurück in die Mitte, mit dem Zoom, den du zuletzt hattest.
 - **Linie:** Die Linie in der Luft ist der geflogene Weg, nach Steigen gefärbt (blau Sinken, hell um
   null, rot Steigen); der kommende Teil ist blass, ein weißes Lot führt vom Schirm zum Boden. Die
   Linie des Flugs auf dem Boden bleibt in ihrer Farbe, ist während des Replays aber dünn und halb
@@ -98,12 +98,16 @@ Ein gespeicherter Flug läuft noch einmal in 3D über dem Gelände ab, wie in Ba
 - **„ca. … ü. G.“:** die Höhe über Grund als Schätzwert. GPS- und Druckhöhe liegen oft Dutzende
   Meter neben dem Höhenmodell; Sky gleicht die Linie an Start und Landung an das Gelände an, wie
   Base (Einzelheiten unter [3D-Replay in Base](BASE.md#3d-replay)). Ohne Höhendaten steht „– ü. G.“.
-- **Während des Replays** fehlen der eigene Standort, „Folgen“, „Thermik“, Windbox und
-  Landepunkt-Hinweis; ein Tipp auf die Karte listet keine Lufträume. Geht Sky in den Hintergrund
+- **Während des Replays** fehlen der eigene Standort, der Kasten mit Steigen und Höhe oben
+  links, „Folgen“, „Thermik“ (auch die Thermikkarte ist dann verborgen, damit nichts aus dem Netz
+  geladen wird), Windbox und Landepunkt-Hinweis; ein Tipp auf die Karte listet keine Lufträume. Geht Sky in den Hintergrund
   (Bildschirm gesperrt, andere App), hält das Replay an.
-- **Schließen:** mit ×, einem anderen Reiter, einem anderen Flug oder „Start“. Mit laufendem Vario
-  gibt es kein Replay: „Start“ schließt es sofort. Danach ist die Karte wie vorher: flach, nach
-  Norden, mit dem Ausschnitt des Flugs; eigener Standort und „Folgen“ wie vor dem Öffnen.
+- **Schließen:** mit ×, mit einem anderen Reiter (das Replay gehört zur Seite „Karte“; wer zu
+  „Instrumente“ wechselt, um „Start“ zu drücken, hat es damit schon geschlossen) oder mit einem
+  anderen Flug. Danach ist die Karte wie vorher: flach, nach Norden, mit dem Ausschnitt des
+  Flugs; eigener Standort und „Folgen“ wie vor dem Öffnen.
+- **Mit laufendem Vario** gibt es kein Replay: „3D“ sagt dann „Während der Aufzeichnung nicht
+  möglich“.
 - **Akku:** Das Abspielen zeichnet die Karte in 3D und kostet spürbar Akku und Wärme. Steht das
   Replay still, zeichnet Sky nichts neu.
 
