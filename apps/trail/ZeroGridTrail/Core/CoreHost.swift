@@ -28,6 +28,7 @@ private final class Listener: CoreListener, @unchecked Sendable {
     let messagesChanged = PassthroughSubject<Void, Never>()
     let live = PassthroughSubject<LiveNews, Never>()
     let livePositionsChanged = PassthroughSubject<Void, Never>()
+    let bodyChanged = PassthroughSubject<Void, Never>()
 
     var progress: Progress? {
         get { lock.withLock { watcher } }
@@ -73,6 +74,11 @@ private final class Listener: CoreListener, @unchecked Sendable {
     /// A round took gear, packing modules or packing lists from the server.
     func onPackChanged() {
         DispatchQueue.main.async { self.packChanged.send() }
+    }
+
+    /// The body data changed: saved here, opened with the password or taken from the server.
+    func onBodyChanged() {
+        DispatchQueue.main.async { self.bodyChanged.send() }
     }
 
     /// A round took messages or contacts, or the server refused one of one's own messages.
@@ -173,6 +179,9 @@ final class CoreHost {
 
     /// A round of the synchronisation took gear, packing modules or packing lists, on the main thread.
     var packChanges: AnyPublisher<Void, Never> { listener.packChanged.eraseToAnyPublisher() }
+
+    /// The body data changed (saved, password given, or taken from the server), on the main thread.
+    var bodyChanges: AnyPublisher<Void, Never> { listener.bodyChanged.eraseToAnyPublisher() }
 
     /// A round took messages or contacts, or the server refused an own message, on the main thread.
     var messagesChanges: AnyPublisher<Void, Never> { listener.messagesChanged.eraseToAnyPublisher() }

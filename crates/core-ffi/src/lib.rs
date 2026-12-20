@@ -17,6 +17,7 @@ use core_storage::StorageError;
 
 mod account;
 mod attachments;
+mod body;
 mod guide;
 mod live;
 mod media;
@@ -36,6 +37,7 @@ pub use attachments::{
     AttachmentInfo, PointInput, PreviewMediaInfo, SentMessageTourInfo, TakenOverInfo,
     TourPreviewInfo,
 };
+pub use body::{BodyFieldsInfo, BodyInfo};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use live::{LiveInfo, LivePositionInfo};
 pub use media::{MediaInput, MediaItem};
@@ -59,8 +61,8 @@ pub use stats::{
 };
 pub use sync::{SyncInfo, UnsyncedInfo};
 pub use track::{
-    FixInput, LineVertex, RecordingInfo, RestSettings, TrackSection, TrackSummary, TrackView,
-    TripInfo,
+    FixInput, LineVertex, RecordingInfo, RestSettings, TourEnergyInfo, TrackSection, TrackSummary,
+    TrackView, TripInfo,
 };
 pub use transfer::{
     PairedBaseInfo, SendObserver, SendProgressInfo, SendSummaryInfo, SentTourInfo, TourToSendInput,
@@ -115,6 +117,10 @@ pub trait CoreListener: Send + Sync {
     /// Something changed in what `live_positions` gives; read it again. Called
     /// from any thread, with no lock held.
     fn on_live_positions(&self);
+    /// The body data of the account changed: saved here, opened with the
+    /// password or taken from the server in a round; read them and the energy
+    /// of the open tours again. Called from any thread, with no lock held.
+    fn on_body_changed(&self);
 }
 
 /// A failure, with a stable code for a translated message. The codes of the
@@ -390,6 +396,9 @@ impl AppListener for Listener {
     }
     fn on_live_positions(&self) {
         self.0.on_live_positions();
+    }
+    fn on_body_changed(&self) {
+        self.0.on_body_changed();
     }
 }
 

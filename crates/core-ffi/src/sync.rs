@@ -53,6 +53,8 @@ pub struct UnsyncedInfo {
     /// Messages changed since the server last had them; deleted ones do
     /// not count.
     pub messages: u64,
+    /// The body data are not safely at the server.
+    pub body: bool,
 }
 
 /// The snake_case serde name of a unit variant of the core; the one place
@@ -109,6 +111,7 @@ impl From<Unsynced> for UnsyncedInfo {
             modules: unsynced.modules,
             lists: unsynced.lists,
             messages: unsynced.messages,
+            body: unsynced.body,
         }
     }
 }
@@ -411,5 +414,15 @@ mod tests {
             ["here", "fetching", "on_demand", "not_uploaded", "missing"]
         );
         distinct(names);
+    }
+
+    #[test]
+    fn unsynced_info_carries_the_body_flag() {
+        let unsynced = core_app::Unsynced {
+            body: true,
+            ..core_app::Unsynced::default()
+        };
+        assert!(super::UnsyncedInfo::from(unsynced).body);
+        assert!(!super::UnsyncedInfo::from(core_app::Unsynced::default()).body);
     }
 }

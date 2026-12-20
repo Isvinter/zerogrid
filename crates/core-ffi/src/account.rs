@@ -208,6 +208,7 @@ pub(crate) mod tests {
         fn on_messages_changed(&self) {}
         fn on_live(&self, _status: Option<crate::LiveInfo>, _ended: String) {}
         fn on_live_positions(&self) {}
+        fn on_body_changed(&self) {}
     }
 
     /// A throwaway folder, removed again at the end.
