@@ -2,6 +2,7 @@
 
 mod account;
 mod airspace;
+mod body;
 mod build;
 mod close;
 mod commands;
@@ -221,6 +222,10 @@ fn main() -> ExitCode {
             pack::pack_restore_item,
             pack::pack_add_item,
             pack::pack_delete_list,
+            body::body_state,
+            body::body_save,
+            body::body_give_password,
+            tours::track_set_extra_load,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,

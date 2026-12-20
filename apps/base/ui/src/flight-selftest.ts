@@ -79,6 +79,7 @@ function trackOf(id: string, activity: Activity, started_at_ms: number | null): 
     updated_at_ms: 0,
     taken_from: null,
     counts: true,
+    extra_load_g: null,
   };
 }
 
