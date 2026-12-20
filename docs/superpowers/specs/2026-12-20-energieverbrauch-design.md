@@ -447,7 +447,7 @@ Je Meilenstein ein eigener Zweig und PR, Halt und Vorführung nach jedem.
 6. Ein Gerät ohne gültigen Schlüssel behält und nutzt seine lokalen Körperdaten.
 7. Zusatzgewicht je Tour (nicht je Abschnitt), Vorbelegung je Sportart und Gerät.
 8. Skitour: Gehformel × 1,3 bergauf, 4 MET über Ruhe bergab.
-9. Rad: Rollen ohne Treten zählt 0; Bergab-Regel mit 90 kg Bezugsmasse.
+9. Rad: Rollen ohne Treten zählt 0; Bergab-Regel mit 110 kg Bezugsmasse.
 10. Keine Energie in Rekorden und Meilensteinen; keine in Exporten und geteilten Touren.
 11. Packliste als Momentaufnahme des Rucksackgewichts an der Tour, eigener Abgleich vor dem Bau.
 12. Körperdaten auch ohne Konto (Base ohne Server).

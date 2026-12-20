@@ -102,7 +102,9 @@ ohne die früheren Einträge, Fotos und Notizen (überschneidet er sich mit eine
 vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
 ältere Datenbank zurückgespielt, in der ein Flug noch als gelöscht steht, den man später durch
 einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
-eine ältere Version von Base die Datenbank nicht mehr öffnen. Vorsicht nach dem Empfang von
+eine ältere Version von Base die Datenbank nicht mehr öffnen. Mit der Energie (Körperdaten und
+Zusatzgewicht) geht die Datenbank auf Schema 17; auch danach öffnet eine ältere Base sie nicht
+mehr, also vor dem ersten Start dieser Version den Datenordner sichern. Vorsicht nach dem Empfang von
 Flügen aus Sky: Das Schema bleibt dasselbe, aber eine ältere Version von Base kann gespeicherte
 Übertragungen von Flügen womöglich nicht lesen. Solange Flüge von Sky noch übertragen werden oder
 in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base zurückkehren.

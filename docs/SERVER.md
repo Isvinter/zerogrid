@@ -610,7 +610,8 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   schwaches Passwort lässt sich durch Durchprobieren finden, auch wenn jeder Versuch teuer ist. Die
   Kennung des Schlüssels zeigt, ob ein Eintrag mit demselben Passwort gemacht ist wie ein
   früherer desselben Kontos, und die Zeit des Eintrags, wann die Körperdaten zuletzt geändert
-  wurden.
+  wurden. Die Länge des verschlüsselten Inhalts zeigt ungefähr, wie viele Gewichtseinträge es
+  gibt.
 - **Zusatzgewicht:** Das Zusatzgewicht einer Tour (Rucksack, Taschen, Einkauf) geht als Feld
   `extra_load_g` (Gramm) unverschlüsselt mit der Tour an die anderen Geräte des Kontos, wie ihr
   Name. Es verrät nichts über den Körper. Mit einer Nachricht, einem Tourpaket oder einer
@@ -626,10 +627,12 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   IGC-Dateien, das Flugbuch und die Nachrichten.
 - **Base:** der ganze Datenordner (siehe [Daten und Backup](BASE.md#daten-und-backup)),
   mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
-  Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16; auch
-  danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
-  Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, ein älteres Trail
-  öffnet sie danach nicht mehr.
+  Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16, mit
+  den Körperdaten und dem Zusatzgewicht auf Schema 17; auch danach öffnet eine ältere Base sie
+  nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
+  Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, mit den
+  Körperdaten auf Schema 17 (sobald es mit dieser Version gebaut ist), ein älteres Trail öffnet
+  sie danach nicht mehr.
 - **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
   „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
   Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts
