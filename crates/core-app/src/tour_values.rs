@@ -248,7 +248,7 @@ impl App {
         // added where they lack.
         let has_terrain = values.sections.has_terrain();
         if !has_terrain || values.sections.lacks_terrain_energy() {
-            match self.dem_stats(track) {
+            match self.dem_stats(track, true) {
                 Ok(Some((_, sections, energy))) => {
                     if has_terrain {
                         let before = values.sections.clone();
@@ -274,8 +274,13 @@ impl App {
 
     /// Statistics of a track and its sections with the elevations taken from the
     /// terrain model, and the energy blocks of its sections from the same
-    /// elevations; `None` unless the model covers the track.
-    pub(crate) fn dem_stats(&self, track: &Track) -> Result<Option<TerrainValues>, AppError> {
+    /// elevations (left out, as `None` per section, unless `with_blocks`);
+    /// `None` unless the model covers the track.
+    pub(crate) fn dem_stats(
+        &self,
+        track: &Track,
+        with_blocks: bool,
+    ) -> Result<Option<TerrainValues>, AppError> {
         let store = self.shared.maps.store();
         let mut corrected = track.clone();
         let (mut total, mut known) = (0usize, 0usize);
@@ -295,7 +300,10 @@ impl App {
             }
         };
         let (total, sections) = compute_section_stats(&corrected, params);
-        let energy = section_blocks(&corrected, params);
+        let energy = match with_blocks {
+            true => section_blocks(&corrected, params),
+            false => vec![None; sections.len()],
+        };
         Ok(Some((total, sections, energy)))
     }
 }

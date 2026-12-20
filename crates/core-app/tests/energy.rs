@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::chat::chat;
 use common::sync::{PASSWORD, World, now_ms, quiet};
-use common::{open, open_with, temp_dir};
+use common::{app_with_ramp, open, open_with, position, temp_dir};
+use core_app::testing::terrain_values;
 use core_app::{
     App, AppError, AppKind, AppListener, EnergyStatus, FlightImport, FlightMode, RecordingStatus,
     SignIn,
@@ -23,7 +24,9 @@ use core_location::{Fix, SourceStatus};
 use core_storage::{Storage, StorageError};
 use core_sync::items::{PushOutcome, ROLE_POINTS};
 use core_sync::link::{CodeLink, parse_code_link};
-use core_track::{Activity, BodyError, BodyFields, Segment, Sex, TourValues, Track, TrackPoint};
+use core_track::{
+    Activity, BodyError, BodyFields, Segment, SegmentReason, Sex, TourValues, Track, TrackPoint,
+};
 use uuid::Uuid;
 
 const DAY: i64 = 86_400_000;
@@ -152,6 +155,162 @@ fn longboard_tour_has_no_model() {
     assert!(!view.asks_load);
     assert_eq!(view.net_kcal, None);
     assert_eq!(view.sections, vec![None]);
+}
+
+/// A track on the elevation ramp with one section for each of `parts`, in a
+/// row from west to east, with times.
+fn sectioned_track(parts: &[(Activity, SegmentReason)]) -> Track {
+    let mut index = 0u32;
+    let segments = parts
+        .iter()
+        .map(|(activity, reason)| Segment {
+            points: (0..=60)
+                .map(|_| {
+                    let at = position(10.0 + f64::from(index) / 10.0, 32.0);
+                    index += 1;
+                    TrackPoint {
+                        lat: at.lat,
+                        lon: at.lon,
+                        ele: Some(500.0),
+                        time_ms: Some(1_700_000_000_000 + i64::from(index) * 8000),
+                        h_accuracy_m: None,
+                        speed_mps: None,
+                    }
+                })
+                .collect(),
+            activity: Some(*activity),
+            reason: *reason,
+        })
+        .collect();
+    Track {
+        name: Some("Ramp".into()),
+        activity: Some(Activity::Hike),
+        segments,
+    }
+}
+
+fn import_track(app: &App, track: &Track) -> Uuid {
+    let xml = write_gpx(&GpxDocument {
+        name: None,
+        waypoints: Vec::new(),
+        tracks: vec![track.clone()],
+    })
+    .unwrap();
+    app.import_gpx(&xml, None).unwrap()[0].id
+}
+
+#[test]
+fn load_activity_is_the_first_section_with_a_model() {
+    let dir = temp_dir("energy-load-activity");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let track = sectioned_track(&[
+        (Activity::Longboard, SegmentReason::Resume),
+        (Activity::Hike, SegmentReason::Rest),
+        (Activity::Bike, SegmentReason::ActivityChange),
+        (Activity::Hike, SegmentReason::ActivityChange),
+    ]);
+    let id = import_track(&app, &track);
+
+    let view = app.tour_energy(id).unwrap();
+
+    assert_eq!(view.load_activity, Some(Activity::Bike));
+    assert!(view.asks_load);
+    assert_eq!(app.track_detail(id).unwrap().energy, view);
+    // Waiting for body data or blocks, the activity is told all the same.
+    let other = open(&temp_dir("energy-load-activity-no-body"));
+    let id = import_track(&other, &track);
+    let view = other.tour_energy(id).unwrap();
+    assert_eq!(view.status, EnergyStatus::NoBody);
+    assert_eq!(view.load_activity, Some(Activity::Bike));
+    assert_eq!(
+        serde_json::to_value(view.load_activity).unwrap(),
+        serde_json::json!("bike")
+    );
+}
+
+#[test]
+fn load_activity_is_none_without_a_model() {
+    let dir = temp_dir("energy-load-activity-none");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let id = import(&app, Activity::Longboard);
+
+    let view = app.tour_energy(id).unwrap();
+
+    assert!(!view.asks_load);
+    assert_eq!(view.load_activity, None);
+}
+
+#[test]
+fn load_activity_is_none_for_a_tour_that_does_not_count() {
+    let (world, kim) = chat("energy-load-activity-taken");
+    let track = import(&world.b, Activity::Hike);
+    let message = world.b.send_tour(kim.user, track, true, "").unwrap().id;
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    let taken = kim.one.take_over(message).unwrap().item;
+
+    let view = kim.one.tour_energy(taken).unwrap();
+
+    assert_eq!(view.status, EnergyStatus::NotCounted);
+    assert!(!view.asks_load);
+    assert_eq!(view.load_activity, None);
+}
+
+#[test]
+fn track_detail_computes_no_blocks() {
+    let app = app_with_ramp("energy-no-blocks");
+    let track = sectioned_track(&[
+        (Activity::Hike, SegmentReason::Resume),
+        (Activity::Bike, SegmentReason::ActivityChange),
+    ]);
+    import_track(&app, &track);
+
+    let (total, sections, blocks) = terrain_values(&app, &track, true).unwrap().unwrap();
+    let (total_without, sections_without, none) =
+        terrain_values(&app, &track, false).unwrap().unwrap();
+
+    assert_eq!(total_without, total);
+    assert_eq!(sections_without, sections);
+    assert_eq!(blocks.len(), 2);
+    assert!(blocks.iter().all(Option::is_some));
+    assert_eq!(none, vec![None, None]);
+}
+
+#[test]
+fn track_detail_is_unchanged() {
+    let app = app_with_ramp("energy-detail-unchanged");
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let track = sectioned_track(&[
+        (Activity::Hike, SegmentReason::Resume),
+        (Activity::Bike, SegmentReason::ActivityChange),
+    ]);
+    let id = import_track(&app, &track);
+    app.refresh_tour_values().unwrap();
+
+    let detail = app.track_detail(id).unwrap();
+
+    let (total, sections, _) = terrain_values(&app, &track, true).unwrap().unwrap();
+    // Distance, times and the climb come from the terrain model; the GPX
+    // import rounds the coordinates a little.
+    let dem = detail.dem_stats.as_ref().unwrap();
+    assert!((dem.distance_m - total.distance_m).abs() < 1.0);
+    assert!((dem.ascent_m - total.ascent_m).abs() < 0.5);
+    assert!(dem.ascent_m > 15.0, "{}", dem.ascent_m);
+    assert_eq!(dem.moving_time_s, total.moving_time_s);
+    assert_eq!(dem.total_time_s, total.total_time_s);
+    assert_eq!(detail.sections.len(), 2);
+    for (section, stats) in detail.sections.iter().zip(&sections) {
+        assert!((section.stats.ascent_m - stats.ascent_m).abs() < 0.5);
+        assert_eq!(section.stats.moving_time_s, stats.moving_time_s);
+    }
+    assert_eq!(detail.energy, app.tour_energy(id).unwrap());
+    assert_eq!(detail.energy.status, EnergyStatus::Value);
+    assert_eq!(detail.energy.sections.len(), 2);
+    assert!(detail.energy.net_kcal.is_some());
+    // Reading the tour leaves the stored blocks as they were.
+    assert_eq!(detail.record, app.track_detail(id).unwrap().record);
 }
 
 #[test]

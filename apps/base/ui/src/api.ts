@@ -697,6 +697,8 @@ export interface TourEnergyView {
   extra_load_g: number | null;
   /** The extra load can be given for this tour. */
   asks_load: boolean;
+  /** The activity an extra load is preset by; null when asks_load is false. */
+  load_activity: string | null;
 }
 
 export type SourceStatus =

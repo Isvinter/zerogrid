@@ -135,6 +135,16 @@ pub mod testing {
         app.open_unchecked(user)
     }
 
+    /// What the terrain model makes of `track`: statistics and, with
+    /// `with_blocks`, the energy blocks of its sections.
+    pub fn terrain_values(
+        app: &App,
+        track: &core_track::Track,
+        with_blocks: bool,
+    ) -> Result<Option<crate::tour_values::TerrainValues>, crate::AppError> {
+        app.dem_stats(track, with_blocks)
+    }
+
     /// With `true`, the app starts no round by itself.
     pub fn set_sync_manual(app: &App, manual: bool) {
         crate::sync::set_manual(app, manual);

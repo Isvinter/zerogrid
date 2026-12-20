@@ -52,6 +52,9 @@ pub struct TourEnergyView {
     pub extra_load_g: Option<u32>,
     /// A section has an activity with a model: the extra load can be given.
     pub asks_load: bool,
+    /// The activity of the first section that is not a rest and has a model:
+    /// the one an extra load is preset by. `Some` exactly when `asks_load`.
+    pub load_activity: Option<Activity>,
 }
 
 /// The numbers follow from the body data: they stay out of logs.
@@ -61,6 +64,7 @@ impl std::fmt::Debug for TourEnergyView {
             .field("status", &self.status)
             .field("partial", &self.partial)
             .field("asks_load", &self.asks_load)
+            .field("load_activity", &self.load_activity)
             .finish_non_exhaustive()
     }
 }
@@ -70,7 +74,7 @@ impl TourEnergyView {
         status: EnergyStatus,
         segments: usize,
         extra_load_g: Option<u32>,
-        asks_load: bool,
+        load_activity: Option<Activity>,
     ) -> Self {
         TourEnergyView {
             status,
@@ -80,7 +84,8 @@ impl TourEnergyView {
             sections: vec![None; segments],
             partial: false,
             extra_load_g,
-            asks_load,
+            asks_load: load_activity.is_some(),
+            load_activity,
         }
     }
 }
@@ -107,7 +112,7 @@ pub(crate) fn energy_view(
             EnergyStatus::NotCounted,
             segments,
             load,
-            false,
+            None,
         ));
     }
     // Values that do not belong to the sections here say nothing about them.
@@ -118,34 +123,43 @@ pub(crate) fn energy_view(
     // Values of older rules get their blocks later; current ones have theirs.
     let current = fitting.is_some_and(|s| s.v >= SECTION_RULES_VERSION);
     let values: Option<&[SectionValues]> = fitting.map(|s| s.sections.as_slice());
-    let modelled = match values {
-        Some(values) => values.iter().any(|s| !s.rest && has_model(s.activity)),
-        None => has_model(record.activity),
+    let load_activity = match values {
+        Some(values) => values
+            .iter()
+            .find(|s| !s.rest && has_model(s.activity))
+            .map(|s| s.activity),
+        None => Some(record.activity).filter(|a| has_model(*a)),
     };
-    if !modelled {
+    let Some(load_activity) = load_activity else {
         return Ok(TourEnergyView::without(
             EnergyStatus::NoModel,
             segments,
             load,
-            false,
+            None,
         ));
-    }
+    };
     let Some(profile) = complete_body(storage)? else {
         return Ok(TourEnergyView::without(
             EnergyStatus::NoBody,
             segments,
             load,
-            true,
+            Some(load_activity),
         ));
     };
-    let waiting = TourEnergyView::without(EnergyStatus::Waiting, segments, load, true);
+    let waiting =
+        TourEnergyView::without(EnergyStatus::Waiting, segments, load, Some(load_activity));
     let Some(values) = values else {
         return Ok(waiting);
     };
     let energy = tour_energy(values, &profile, load.unwrap_or(0));
     let Some(total) = energy.total else {
         return Ok(match current {
-            true => TourEnergyView::without(EnergyStatus::Unavailable, segments, load, true),
+            true => TourEnergyView::without(
+                EnergyStatus::Unavailable,
+                segments,
+                load,
+                Some(load_activity),
+            ),
             false => waiting,
         });
     };
@@ -166,6 +180,7 @@ pub(crate) fn energy_view(
         partial: energy.partial,
         extra_load_g: load,
         asks_load: true,
+        load_activity: Some(load_activity),
     })
 }
 
