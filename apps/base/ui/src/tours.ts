@@ -23,8 +23,20 @@ import {
   type TrackStats,
 } from "./api";
 import { closeMenu, listRow, openMenu, rowToFocus, visible } from "./action-bar";
+import { bodyErrorCode, energyLine, kgText, loadGrams, sectionEnergy } from "./body-logic";
 import { flightTiles } from "./flight-pane";
-import { dateTime, distance, elevation, hours, kilometres, originText, renderRows, speed, statsRows } from "./format";
+import {
+  bodyWords,
+  dateTime,
+  distance,
+  elevation,
+  hours,
+  kilometres,
+  originText,
+  renderRows,
+  speed,
+  statsRows,
+} from "./format";
 import { currentLocale, t, type MessageKey } from "./i18n";
 import { ATTACHMENT_ICONS, icon } from "./icons";
 import type { MapView } from "./map";
@@ -72,6 +84,8 @@ export interface ToursHost {
   send(tour: string): void;
   /** A tour began or ceased to count: the statistics are computed anew. */
   countsChanged(): void;
+  /** "Körperdaten fehlen" at a tour: the body data are to be entered. */
+  openBody(): void;
 }
 
 export type TourTab = "logbook" | "photos" | "notes" | "sections";
@@ -305,6 +319,12 @@ export class ToursPanel {
   /** Whether a change of sport is under way: the choices are locked meanwhile. */
   private changingActivity = false;
   private changingCounts: { id: string; counts: boolean } | null = null;
+  /** The tour whose extra load is in its field. */
+  private loadOf: string | null = null;
+  /** Whether the user typed what is in the field of the extra load and it is not stored yet. */
+  private loadTyped = false;
+  /** The extra load being stored, so that Enter and leaving the field store it once. */
+  private storingLoad: { id: string; grams: number | null } | null = null;
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -380,6 +400,18 @@ export class ToursPanel {
         if (this.detail?.record.id === id && visible($("track-send"))) this.host.send(id);
       }),
     );
+    $("energy-body").addEventListener("click", () => this.host.openBody());
+    const load = $<HTMLInputElement>("energy-load");
+    load.addEventListener("input", () => {
+      this.loadTyped = true;
+    });
+    // Like the name: stored with Enter and when the field is left.
+    load.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      void this.commitLoad();
+    });
+    load.addEventListener("change", () => void this.commitLoad());
     $("tour-origin-icon").innerHTML = ATTACHMENT_ICONS.origin;
     const counts = $<HTMLInputElement>("tour-counts");
     counts.addEventListener("change", () => {
@@ -556,6 +588,9 @@ export class ToursPanel {
     for (const id of [...this.ticked]) this.untick(id);
     this.details.clear();
     this.lastSelected = null;
+    // An extra load typed for a tour of the last account is not stored for it.
+    this.loadOf = null;
+    this.loadTyped = false;
     this.resetFilters();
     await this.select(null);
     await this.refresh();
@@ -1643,6 +1678,7 @@ export class ToursPanel {
     }
     renderRows($("track-stats"), rows);
     $("track-dem-hint").textContent = dem ? t("tracks.dem_hint") : "";
+    this.renderEnergy(detail);
     this.renderSections(detail);
     this.showActivityChoices();
   }
@@ -1704,13 +1740,119 @@ export class ToursPanel {
     if (field.value !== title) field.value = title;
   }
 
+  /**
+   * "Energie" and "Zusatzgewicht" under "Alle Werte": the line of the energy
+   * (or the way to the body data), and the extra load where the tour asks for
+   * one. What the user typed for this tour stays in the field.
+   */
+  private renderEnergy(detail: TrackDetail): void {
+    const { energy, record } = detail;
+    const line = isFlight(record) ? null : energyLine(energy, bodyWords());
+    $("energy-row").hidden = line === null;
+    const missing = energy.status === "no_body";
+    $("energy-main").hidden = missing;
+    $("energy-main").textContent = missing ? "" : (line?.main ?? "");
+    $("energy-body").hidden = !missing;
+    $("energy-sub").textContent = line?.sub ?? "";
+    $("energy-sub").hidden = !line?.sub;
+    const asks = !isFlight(record) && energy.asks_load;
+    $("energy-load-row").hidden = !asks;
+    if (this.loadOf === record.id && this.loadTyped) return;
+    this.loadOf = record.id;
+    this.loadTyped = false;
+    this.showLoadError(null);
+    const field = $<HTMLInputElement>("energy-load");
+    const shown = record.extra_load_g ? kgText(record.extra_load_g / 1000) : "";
+    if (field.value !== shown) field.value = shown;
+  }
+
+  /** The error of the extra load under its field, which is marked invalid; `null` takes both back. */
+  private showLoadError(text: string | null): void {
+    const field = $<HTMLInputElement>("energy-load");
+    const error = $("energy-load-error");
+    error.textContent = text ?? "";
+    error.hidden = text === null;
+    if (text === null) {
+      field.removeAttribute("aria-invalid");
+      field.setAttribute("aria-describedby", "energy-load-hint");
+    } else {
+      field.setAttribute("aria-invalid", "true");
+      field.setAttribute("aria-describedby", "energy-load-hint energy-load-error");
+    }
+  }
+
+  /**
+   * Stores the extra load typed for the tour of the field. Something that is
+   * no weight from 0 to 100 kg stays in the field with the error under it.
+   */
+  private async commitLoad(): Promise<void> {
+    const id = this.loadOf;
+    if (id === null || !this.loadTyped) return;
+    const grams = loadGrams($<HTMLInputElement>("energy-load").value);
+    if (grams === "invalid") {
+      this.showLoadError(t("error.body_extra_load"));
+      return;
+    }
+    this.showLoadError(null);
+    // What the field was filled from: the tour shown, else what is loaded of it; unknown, it is stored.
+    const known = this.detail?.record.id === id ? this.detail : this.details.get(id);
+    // 0 is none, as the core keeps it.
+    const wanted = grams === 0 ? null : grams;
+    if (known !== undefined && wanted === (known.record.extra_load_g ?? null)) {
+      this.loadTyped = false;
+      if (this.detail?.record.id === id) this.renderEnergy(this.detail);
+      return;
+    }
+    if (this.storingLoad?.id === id && this.storingLoad.grams === wanted) return;
+    const epoch = this.accountEpoch;
+    const storing = { id, grams: wanted };
+    this.storingLoad = storing;
+    try {
+      const detail = await api.trackSetExtraLoad(id, wanted);
+      if (epoch !== this.accountEpoch) return;
+      // Typed again meanwhile: that stays in the field and is stored next.
+      const field = $<HTMLInputElement>("energy-load").value;
+      if (this.loadOf === id && loadGrams(field) === grams) this.loadTyped = false;
+      this.loadChanged(detail);
+    } catch (e) {
+      if (epoch !== this.accountEpoch) return;
+      if (bodyErrorCode(e) === "body_extra_load" && this.loadOf === id) this.showLoadError(t("error.body_extra_load"));
+      else this.host.showError(e);
+    } finally {
+      if (this.storingLoad === storing) this.storingLoad = null;
+    }
+  }
+
+  /** Takes over the tour as the core returned it after its extra load changed. */
+  private loadChanged(detail: TrackDetail): void {
+    const { id } = detail.record;
+    // A list read or a load that began before does not know it.
+    this.reads.changed();
+    this.replaced += 1;
+    const item = this.item(id);
+    if (item) item.record = detail.record;
+    if (this.take(id, ++this.loads)) {
+      this.details.set(id, detail);
+      if (this.selectedId === id) this.setDetail(detail);
+    }
+  }
+
+  /**
+   * Reads every tour loaded again: their energy follows the body data and the
+   * values computed in the background (a tour waiting with "wird berechnet").
+   */
+  async reloadLoaded(): Promise<void> {
+    const loads = await Promise.allSettled([...this.details.keys()].map((id) => this.loadAgain(id)));
+    for (const load of loads) if (load.status === "rejected") throw load.reason;
+  }
+
   /** The sections, each with the choice of its sport; rests only named. */
   private renderSections(detail: TrackDetail): void {
     const list = $("tab-sections");
     const focus = document.activeElement;
     const focused = focus instanceof HTMLSelectElement && list.contains(focus) ? focus.dataset.index : undefined;
     list.replaceChildren(
-      ...detail.sections.map((section) => {
+      ...detail.sections.map((section, position) => {
         const rest = section.reason === "rest";
         const item = document.createElement("li");
         item.dataset.index = String(section.index);
@@ -1724,6 +1866,9 @@ export class ToursPanel {
         if (section.start_ms > 0) parts.push(`${clock(section.start_ms)}–${clock(section.end_ms)}`);
         parts.push(hours(section.stats.total_time_s));
         if (!rest) parts.push(distance(section.stats.distance_m));
+        // The energy comes in the order of the sections of the tour.
+        const energy = rest ? null : sectionEnergy(detail.energy.sections[position], bodyWords());
+        if (energy !== null) parts.push(energy);
         meta.textContent = parts.join(" · ");
         item.append(name, meta);
         item.addEventListener("click", () => this.highlight(section.index));

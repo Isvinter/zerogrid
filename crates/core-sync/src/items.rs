@@ -18,6 +18,8 @@ pub const KIND_MESSAGE: &str = "message";
 pub const KIND_MESSAGE_PART: &str = "message_part";
 /// What one user has read in one chat.
 pub const KIND_CHAT_STATE: &str = "chat_state";
+/// The encrypted body data of an account; its parent is none.
+pub const KIND_PROFILE: &str = "profile";
 pub const ROLE_POINTS: &str = "points";
 pub const ROLE_FILE: &str = "file";
 pub const ROLE_PLAN: &str = "plan";

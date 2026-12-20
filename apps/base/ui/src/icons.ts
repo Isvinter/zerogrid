@@ -2,7 +2,7 @@
  * Icons drawn after Lucide (https://lucide.dev, ISC licence). The shared set
  * (rail, rows of the overviews, "⋯") comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
  * chevron-left, chevron-right, trash-2; sync state of a tour: check,
- * arrow-up, cloud-download, circle-alert.
+ * arrow-up, cloud-download, circle-alert; the row "Körperdaten": activity.
  */
 import { ZG_ICONS, type ZgIcon } from "./design/icons";
 import type { ViewName } from "./shell";
@@ -33,6 +33,7 @@ export const SETTINGS_ICONS = {
   speech: icon("speech", 18),
   advanced: icon("advanced", 18),
   about: icon("about", 18),
+  body: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 18),
 };
 
 /** The rows of "Karten". */

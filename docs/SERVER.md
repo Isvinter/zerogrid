@@ -429,7 +429,8 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
 - **Was abgeglichen wird:** Touren mit Namen, Track, Abschnitten, Fotos und Notizen (auch
   Sprachnotizen), gespeicherte Routen mit Namen und Plan und Flüge (siehe
   [Flüge](#flüge-im-abgleich)), Gegenstände, Module und die Packlisten der Routen (Angaben, Haken,
-  Gestrichenes, von Hand Dazugenommenes), auch das Löschen. Base holt alle Fotos und Sprachnotizen selbst.
+  Gestrichenes, von Hand Dazugenommenes), auch das Löschen, und die
+  [Körperdaten](#körperdaten) verschlüsselt. Base holt alle Fotos und Sprachnotizen selbst.
   Eine Route erscheint auf einem anderen Gerät erst, wenn ihr Plan dort angekommen ist; eine
   Packliste erst mit ihrer Route. Wird eine Route gelöscht, geht ihre Packliste überall mit.
 - **Ausrüstung und Packlisten gleichzeitig geändert:** Je Gegenstand, Modul und Packliste gilt
@@ -498,7 +499,10 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
 - **Konto entfernen:** **Konto → Dieses Konto von diesem Rechner entfernen** fragt nach dem
   Passwort und löscht dann alle Touren, Routen, Flüge und die Ausrüstung des Kontos von diesem
   Rechner; was am Server liegt, bleibt dort. Liegt etwas noch nicht am Server, sagt der Dialog
-  vorher, was dabei verloren geht (etwa „2 Flüge“, „1 Gegenstand“ oder „3 Packlisten“).
+  vorher, was dabei verloren geht (etwa „2 Flüge“, „1 Gegenstand“ oder „3 Packlisten“). Ebenso
+  warnt er, wenn die Körperdaten dieses Rechners nicht sicher lesbar am Server liegen: hier
+  geändert, ohne Schlüssel auf diesem Rechner (etwa per Code angemeldet), oder der Eintrag am
+  Server ist mit einem anderen Passwort verschlüsselt.
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.
@@ -559,16 +563,76 @@ Version (Schema 12).
   anderes Konto anmelden. Eine andere Serveradresse unter „Verbindungen“ meldet Sky ebenfalls ab.
 - Das Senden an Base mit Kopplung bleibt daneben, wie unter [Touren von Trail empfangen](BASE.md#touren-von-trail-empfangen) beschrieben.
 
+### Körperdaten
+
+Die Körperdaten eines Kontos (Geschlecht, Geburtsjahr, Größe, Radgewicht und der Verlauf des
+Gewichts, für die geschätzte Energie einer Tour) gehen nur verschlüsselt an den Server. Dafür
+braucht es kein neues Serverprogramm; Base und Trail müssen in der neuen Version laufen (sie holen
+beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übersehen).
+
+- **Was der Server sieht:** je Konto einen Eintrag mit Versionsnummer, einer kurzen Kennung des
+  Schlüssels (16 Zeichen, aus dem Schlüssel abgeleitet, sie verrät weder ihn noch das Passwort),
+  einer Zufallszahl und dem verschlüsselten Inhalt; dazu wie bei jedem Eintrag, wann er zuletzt
+  geändert wurde. Weder Gewicht noch Geburtsjahr noch Größe stehen dort lesbar. Die errechnete
+  Energie einer Tour wird nie gespeichert und nie übertragen; jedes Gerät rechnet sie selbst.
+- **Der Schlüssel** entsteht auf dem Gerät aus dem Passwort des Kontos (Argon2id, wie der
+  Prüfwert fürs Entsperren, XChaCha20-Poly1305 für den Inhalt), beim Anmelden mit Passwort, beim
+  Einlösen einer Einladung und beim Entsperren in Base, wenn er noch fehlt oder (Passwort am
+  Server geprüft) aus einem älteren Passwort stammt. Er liegt auf dem
+  Gerät beim Konto, offen wie dessen Zugang; das Passwort selbst wird nicht gespeichert. Ohne
+  Konto bleiben die Körperdaten auf dem Gerät; beim ersten Anmelden gehen sie mit ins Konto, wenn
+  es noch keine hat.
+- **Einmal nach dem Passwort fragen:** Ein Gerät, das per Code („Gerät hinzufügen“) angemeldet
+  wurde oder schon vor dieser Version angemeldet war, hat keinen Schlüssel (Base bildet ihn beim
+  nächsten Entsperren); die Seite der Körperdaten fragt einmal nach dem Passwort. Geprüft wird es wie beim Entsperren (am Server,
+  ohne Verbindung am Prüfwert auf dem Gerät); ein falsches Passwort ändert nichts.
+- **Passwort ändern** auf einem Gerät: Es bildet den neuen Schlüssel und lädt die Körperdaten neu
+  verschlüsselt hoch. Die anderen Geräte können den neuen Eintrag nicht lesen, laden nichts hoch,
+  rechnen mit ihren eigenen Körperdaten weiter (auch geänderte) und fragen einmal nach dem
+  Passwort. Danach werden ihre und die Daten des Servers zusammengeführt: der Gewichtsverlauf als
+  Vereinigung (je Tag gilt der später geänderte Eintrag), die übrigen Angaben vom später
+  geänderten Stand. Ein Gerät lädt nur hoch, wenn es in derselben Runde den Stand des Servers
+  geholt hat und dort kein Eintrag oder einer mit seinem Schlüssel liegt; einen Eintrag mit einem
+  anderen Schlüssel ersetzt nur ein Gerät, dessen Schlüssel eben aus einem vom Server geprüften
+  Passwort entstanden ist und das seither keinen zu ihm passenden Stand gesehen hat.
+- **Passwort vergessen** (`user invite <name>`, neues Passwort beim Einlösen): Die Kopie am Server
+  ist mit dem alten Passwort verschlüsselt und für niemanden mehr lesbar. Ein Gerät, das die
+  Daten noch hat, fragt nach dem neuen Passwort und lädt sie dann neu hoch (zusammengeführt mit
+  dem, was ein anderes Gerät inzwischen neu eingetragen hat). Hat keines sie mehr, sagt die Seite
+  auf einem neuen Gerät, dass die Daten am Server nicht lesbar sind, und lässt sie neu eintragen.
+- **Grenzen:** Die Verschlüsselung schützt vor dem, der nur an den Ordner `data` des Servers
+  kommt, nicht vor dem Betreiber eines Servers, der das Programm verändert: Beim Anmelden geht das
+  Passwort an den Server (wie heute zum Prüfen), ein verändertes Programm könnte es mitlesen. Auch
+  wer im Netz mitlesen kann, sieht das Passwort beim Anmelden: Der Server spricht HTTP ohne
+  Verschlüsselung (kein TLS); im eigenen Netz oder über das VPN ist das der Schutz, den es gibt. Auf
+  den Geräten liegen die Körperdaten und der Schlüssel unverschlüsselt in der Datenbank; wer die
+  Dateien eines Geräts öffnen kann, sieht sie (wie unter [Konten in Base](#konten-in-base)). Ein
+  schwaches Passwort lässt sich durch Durchprobieren finden, auch wenn jeder Versuch teuer ist. Die
+  Kennung des Schlüssels zeigt, ob ein Eintrag mit demselben Passwort gemacht ist wie ein
+  früherer desselben Kontos, und die Zeit des Eintrags, wann die Körperdaten zuletzt geändert
+  wurden. Die Länge des verschlüsselten Inhalts zeigt ungefähr, wie viele Gewichtseinträge es
+  gibt.
+- **Zusatzgewicht:** Das Zusatzgewicht einer Tour (Rucksack, Taschen, Einkauf) geht als Feld
+  `extra_load_g` (Gramm) unverschlüsselt mit der Tour an die anderen Geräte des Kontos, wie ihr
+  Name. Es verrät nichts über den Körper. Mit einer Nachricht, einem Tourpaket oder einer
+  GPX-Datei geht es nicht mit; eine übernommene Tour beginnt ohne. Die fertige Energiezahl wird
+  auf jedem Gerät neu gerechnet und nie gespeichert oder abgeglichen. Bekannte Grenze: Ein Gerät
+  mit einer App von vor dem Zusatzgewicht, das eine Tour ändert, lädt sie ohne das Feld hoch;
+  danach hat die Tour überall keins mehr. Alle Geräte eines Kontos sollten deshalb auf dem neuen
+  Stand sein, bevor das Zusatzgewicht benutzt wird.
+
 ### Was zu sichern ist
 
 - **Server:** der Ordner `data` als Ganzes (siehe [Konten](#konten)). Dort liegen jetzt auch die
   IGC-Dateien, das Flugbuch und die Nachrichten.
 - **Base:** der ganze Datenordner (siehe [Daten und Backup](BASE.md#daten-und-backup)),
   mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
-  Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16; auch
-  danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
-  Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, ein älteres Trail
-  öffnet sie danach nicht mehr.
+  Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16, mit
+  den Körperdaten und dem Zusatzgewicht auf Schema 17; auch danach öffnet eine ältere Base sie
+  nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
+  Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, mit den
+  Körperdaten auf Schema 17 (sobald es mit dieser Version gebaut ist), ein älteres Trail öffnet
+  sie danach nicht mehr.
 - **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
   „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
   Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts

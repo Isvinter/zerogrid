@@ -1,5 +1,6 @@
 /** Presentation of numbers and dates. Values come from the core as SI units. */
 import type { TrackStats } from "./api";
+import type { Words } from "./body-logic";
 import { currentLocale, t, type MessageKey } from "./i18n";
 import { localDay } from "./tour-filter";
 
@@ -42,6 +43,11 @@ export function totalKilometres(metres: number): string {
 export function totalKilometresAmount(metres: number): Amount {
   const km = metres / 1000;
   return { value: number(km, Math.abs(km) < 100 ? 1 : 0), unit: "km" };
+}
+
+/** The texts and the locale for the lines of `body-logic.ts`, whose numbers are written as `whole` writes them. */
+export function bodyWords(): Words {
+  return { say: t, locale: currentLocale() };
 }
 
 /** A whole number with thousands separators, such as "12.500". */

@@ -1,5 +1,7 @@
 //! Accounts on this device: signing in at the server, locking and unlocking,
-//! and taking over the entries that have no owner yet.
+//! and taking over the entries that have no owner yet; and the key of the
+//! body data of each account, made from its password whenever the device
+//! has one that was checked.
 //!
 //! Whose entries the app sees is the scope of the storage (see
 //! [`core_storage::Scope`]): `Unowned` while the device has no account,
@@ -30,14 +32,16 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use crate::app::{Inner, now_ms};
+use crate::body::crypt::ProfileKey;
 use crate::farewell::{self, Farewell};
-use crate::{App, AppError};
+use crate::sync::open_held;
+use crate::{App, AppError, BodyState};
 
 /// Argon2id cost of the local check value, the same as the server's: memory
 /// in KiB, passes, lanes.
-const ARGON_MEMORY_KIB: u32 = 19456;
-const ARGON_PASSES: u32 = 2;
-const ARGON_LANES: u32 = 1;
+pub(crate) const ARGON_MEMORY_KIB: u32 = 19456;
+pub(crate) const ARGON_PASSES: u32 = 2;
+pub(crate) const ARGON_LANES: u32 = 1;
 const SALT_LEN: usize = 16;
 
 /// Wrong passwords in a row after which an account waits.
@@ -248,7 +252,7 @@ fn overview(storage: &Storage) -> Result<AccountsOverview, AppError> {
     })
 }
 
-fn argon2() -> Result<Argon2<'static>, AppError> {
+pub(crate) fn argon2() -> Result<Argon2<'static>, AppError> {
     let params = Params::new(ARGON_MEMORY_KIB, ARGON_PASSES, ARGON_LANES, None)
         .map_err(|_| crate::TransferError::Internal)?;
     Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
@@ -415,7 +419,12 @@ impl App {
                 return Err(AppError::OtherAccountOnDevice);
             }
             let verifier = password.as_deref().map(verifier).transpose()?;
-            self.store_session(&client, &session, verifier, claim)
+            // The server checked the password just now: the key is fresh.
+            let key = password
+                .as_deref()
+                .map(|password| ProfileKey::derive(session.user.id, password))
+                .transpose()?;
+            self.store_session(&client, &session, verifier, key.as_ref(), claim)
         })();
         let (info, earlier) = match stored {
             Ok(stored) => stored,
@@ -438,14 +447,17 @@ impl App {
         Ok(info)
     }
 
-    /// Stores the account of a new session, takes over the entries without
-    /// owner and opens it, all in one transaction. Returns what was stored of
-    /// the account before, if anything.
+    /// Stores the account of a new session, the fresh key of its body data
+    /// if there is one (a sign-in by code has none and keeps one stored
+    /// before), takes over the entries without owner and opens it, all in one
+    /// transaction. Returns what was stored of the account before, if
+    /// anything.
     fn store_session(
         &self,
         client: &AccountClient,
         session: &Session,
         verifier: Option<String>,
+        key: Option<&ProfileKey>,
         claim: bool,
     ) -> Result<(AccountInfo, Option<AccountRow>), AppError> {
         let mut inner = self.shared.inner();
@@ -478,6 +490,9 @@ impl App {
                 return Err(AppError::ClaimNeeded(unowned));
             }
             storage.save_account(&row)?;
+            if let Some(key) = key {
+                storage.set_profile_key(user, key.bytes(), true)?;
+            }
             storage.claim_unowned(user)?;
             Ok(())
         });
@@ -522,10 +537,81 @@ impl App {
         self.shared.live_changed();
         // A round of the account open before stops.
         self.shared.sync.wait_cancelled();
-        if result.is_ok() {
+        if let Ok(how) = result {
+            // Without a key the page of the body data asks for the password:
+            // a failure here is not one of the unlocking.
+            let _ = self.key_after_unlock(user, password, how);
             self.shared.settle_flights();
         }
         result
+    }
+
+    /// Makes the key of the body data of `user` from the password just
+    /// checked (`how`), if the account has none here. Checked by the server,
+    /// the password is the current one: a key of an older password (changed
+    /// or reset elsewhere) is replaced, as fresh, like after a sign-in.
+    fn key_after_unlock(&self, user: Uuid, password: &str, how: Unlocked) -> Result<(), AppError> {
+        let online = how == Unlocked::Online;
+        let stored = self.shared.inner().storage.profile_key(user)?;
+        if stored.is_some() && !online {
+            return Ok(());
+        }
+        let key = ProfileKey::derive(user, password)?;
+        if stored.is_some_and(|(bytes, _)| bytes.as_slice() == key.bytes()) {
+            return Ok(());
+        }
+        self.keep_profile_key(user, &key, online)
+    }
+
+    /// Stores `key` as the key of the body data of `user`; `fresh`: made from
+    /// a password the server checked just now (the same key keeps being fresh
+    /// if it was). An entry of the server held here opens with it if it can.
+    fn keep_profile_key(&self, user: Uuid, key: &ProfileKey, fresh: bool) -> Result<(), AppError> {
+        let mut inner = self.shared.inner_as(Some(Scope::Owner(user)));
+        let stored = inner.storage.profile_key(user)?;
+        let fresh =
+            fresh || stored.is_some_and(|(bytes, was)| was && bytes.as_slice() == key.bytes());
+        inner.storage.set_profile_key(user, key.bytes(), fresh)?;
+        open_held(&mut inner.storage, user, key, now_ms())?;
+        Ok(())
+    }
+
+    /// The password of the open account for its body data: checked like at
+    /// [`App::unlock`] (at the server, without a connection with the check
+    /// value on this device), then the key is made from it and an entry of
+    /// the server held here is opened and merged with the body data here. A
+    /// wrong password changes nothing. The key is fresh, and may replace an
+    /// entry of another key, only if the server checked the password.
+    pub fn give_body_password(&self, password: &str) -> Result<BodyState, AppError> {
+        let (row, address) = {
+            let mut inner = self.shared.inner();
+            let Scope::Owner(user) = inner.storage.scope() else {
+                return Err(AppError::NotSignedIn);
+            };
+            let row = inner.storage.account(user)?.ok_or(AppError::NotSignedIn)?;
+            inner.account_state.check_pause(user)?;
+            let address = address_in(&inner.storage, inner.account_state.kind)?;
+            (row, address)
+        };
+        let user = row.user_id;
+        let result = self.check_password(&row, &address, password);
+        {
+            let mut inner = self.shared.inner();
+            match &result {
+                Ok(_) => {
+                    inner.account_state.failures.remove(&user);
+                }
+                Err(AppError::WrongPassword) => inner.account_state.failed(user),
+                Err(_) => {}
+            }
+        }
+        let how = result?;
+        let key = ProfileKey::derive(user, password)?;
+        self.keep_profile_key(user, &key, how == Unlocked::Online)?;
+        self.shared.changed_locally();
+        // A held entry of the server may have opened.
+        self.shared.listener.on_body_changed();
+        self.body_state()
     }
 
     /// Decides whether `password` opens the account of `row`, see `unlock`.
@@ -721,21 +807,52 @@ impl App {
         ))
     }
 
+    /// Changes the password at the server. The new check value and the new
+    /// key of the body data (and the key of the old password if an entry is
+    /// held here) are made before (they follow from the passwords alone) and
+    /// stored in one go once the server took the change; the body
+    /// data then go up sealed with the new key, in place of the entry of the
+    /// old one. An entry of another device held here is first opened with the
+    /// key of the old password, which the server just checked, so that its
+    /// changes are merged rather than replaced.
     pub fn change_account_password(&self, old: &str, new: &str) -> Result<(), AppError> {
         let old = normalize_password(old).ok_or(AppError::WrongPassword)?;
         let new = normalize_password(new).ok_or(AppError::Sync(SyncError::WeakPassword))?;
         let access = self.access()?;
-        let change = ChangePassword {
-            old,
-            new: new.clone(),
+        let user = access.row.user_id;
+        let new_verifier = verifier(&new)?;
+        let key = ProfileKey::derive(user, &new)?;
+        // The key of the old password too, before the server's change: once
+        // the server took it, only the storage writes follow, so that a crash
+        // can hardly leave the device with the old key and check value.
+        let held = {
+            let inner = self.shared.inner_as(Some(Scope::Owner(user)));
+            let body = inner.storage.body();
+            body.is_ok_and(|row| row.is_some_and(|row| row.held_json.is_some()))
         };
+        let old_key = match held {
+            true => ProfileKey::derive(user, &old).ok(),
+            false => None,
+        };
+        let change = ChangePassword { old, new };
         match access.client.change_password(&access.token, &change) {
             Ok(()) => {}
             Err(SyncError::WrongCredentials) => return Err(AppError::WrongPassword),
             Err(error) => return Err(self.refused(&access, error)),
         }
-        let verifier = verifier(&new)?;
-        self.change_account(access.row.user_id, |row| row.verifier = Some(verifier))
+        if let Some(old_key) = old_key {
+            // At best: without it the held entry is replaced, as it would be anyway.
+            let mut inner = self.shared.inner_as(Some(Scope::Owner(user)));
+            let _ = open_held(&mut inner.storage, user, &old_key, now_ms());
+        }
+        self.shared.inner().storage.store_new_password(
+            user,
+            &new_verifier,
+            key.bytes(),
+            now_ms(),
+        )?;
+        self.shared.changed_locally();
+        Ok(())
     }
 }
 

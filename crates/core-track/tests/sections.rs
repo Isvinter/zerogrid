@@ -1,8 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use core_track::{
-    Activity, RulesVersion, SECTION_RULES_VERSION, Segment, SegmentReason, TourSections,
-    TourValues, Track, TrackPoint, TrackStats, tour_values,
+    Activity, EnergyBlocks, RulesVersion, SECTION_RULES_VERSION, Segment, SegmentReason,
+    StatsParams, TourSections, TourValues, Track, TrackPoint, TrackStats, section_blocks,
+    tour_values,
 };
 
 const M_PER_DEG_LAT: f64 = 111_195.08;
@@ -157,18 +158,116 @@ fn terrain_replaces_receiver_elevation() {
     assert_eq!(s.sections[0].ascent(), gps);
     assert!(!s.has_terrain());
     let before = s.clone();
-    assert!(!s.set_terrain(&[dem_stats(1.0, 2.0)]));
+    assert!(!s.set_terrain(&[dem_stats(1.0, 2.0)], &[None]));
     assert_eq!(s, before);
-
-    assert!(s.set_terrain(&[
+    let dem = [
         dem_stats(11.0, 12.0),
         dem_stats(0.0, 0.0),
-        dem_stats(21.0, 22.0)
-    ]));
+        dem_stats(21.0, 22.0),
+    ];
+    assert!(!s.set_terrain(&dem, &[None]));
+    assert_eq!(s, before);
+
+    let gps_energy = s.sections[0].blocks();
+    assert!(gps_energy.is_some());
+    assert!(s.set_terrain(&dem, &[Some(blocks(1.0, 2.0)), None, None]));
     assert_eq!(s.sections[0].ascent(), 11.0);
     assert_eq!(s.sections[0].descent(), 12.0);
     assert_eq!(s.sections[2].ascent(), 21.0);
     assert!(s.has_terrain());
+    assert_eq!(s.sections[0].blocks(), Some(blocks(1.0, 2.0)));
+    assert_eq!(s.sections[0].energy, gps_energy);
+    assert_eq!(s.sections[2].blocks(), s.sections[2].energy);
+}
+
+fn blocks(per_kg_j: f64, fixed_j: f64) -> EnergyBlocks {
+    EnergyBlocks { per_kg_j, fixed_j }
+}
+
+/// The sample values as rules 1 left them: no energy blocks, terrain values.
+fn sections_of_rules_1() -> TourSections {
+    let mut s = sample_sections();
+    s.v = 1;
+    for (i, x) in s.sections.iter_mut().enumerate() {
+        x.energy = None;
+        x.dem_ascent_m = Some(10.0 + i as f64);
+        x.dem_descent_m = Some(20.0 + i as f64);
+    }
+    s
+}
+
+#[test]
+fn upgrade_keeps_every_old_value() {
+    let old = sections_of_rules_1();
+    assert!(old.needs_upgrade(3));
+    assert!(!old.needs_upgrade(2));
+    assert!(!old.fits(3));
+    let energy = section_blocks(&mixed_tour(), StatsParams::for_activity);
+    assert!(energy[0].is_some() && energy[1].is_none() && energy[2].is_some());
+
+    let mut s = old.clone();
+    assert!(!s.upgrade(&energy[..2]));
+    assert_eq!(s, old);
+    assert!(s.upgrade(&energy));
+    assert_eq!(s.v, SECTION_RULES_VERSION);
+    assert!(s.fits(3) && !s.needs_upgrade(3));
+    for (x, e) in s.sections.iter().zip(&energy) {
+        assert_eq!(x.energy, *e);
+        assert_eq!(x.dem_energy, None);
+    }
+    let mut back = s.clone();
+    back.v = old.v;
+    for x in &mut back.sections {
+        x.energy = None;
+    }
+    assert_eq!(back, old);
+}
+
+#[test]
+fn add_terrain_energy_fills_only_gaps() {
+    let mut s = sections_of_rules_1();
+    // Old values lack terrain blocks before the upgrade as well.
+    assert!(s.lacks_terrain_energy());
+    let energy = section_blocks(&mixed_tour(), StatsParams::for_activity);
+    assert!(s.upgrade(&energy));
+    s.sections[0].dem_energy = Some(blocks(1.0, 2.0));
+    // The rest has neither blocks nor a model and lacks nothing.
+    assert!(s.lacks_terrain_energy());
+
+    let before = s.clone();
+    let terrain = [Some(blocks(3.0, 4.0)), None, Some(blocks(5.0, 6.0))];
+    assert!(!s.add_terrain_energy(&terrain[..1]));
+    assert_eq!(s, before);
+    assert!(s.add_terrain_energy(&terrain));
+    assert!(!s.lacks_terrain_energy());
+    assert_eq!(s.sections[0].dem_energy, Some(blocks(1.0, 2.0)));
+    assert_eq!(s.sections[1].dem_energy, None);
+    assert_eq!(s.sections[2].dem_energy, Some(blocks(5.0, 6.0)));
+    assert_eq!(s.sections[2].blocks(), Some(blocks(5.0, 6.0)));
+    for (x, b) in s.sections.iter().zip(&before.sections) {
+        assert_eq!(x.energy, b.energy);
+        assert_eq!(x.dem_ascent_m, b.dem_ascent_m);
+        assert_eq!(x.dem_descent_m, b.dem_descent_m);
+    }
+}
+
+#[test]
+fn values_of_rules_1_read_without_blocks() {
+    let json = r#"{"v":1,"sections":[{"activity":"hike","rest":false,"start_ms":5,
+        "distance_m":1.0,"ascent_m":2.0,"descent_m":3.0,"dem_ascent_m":4.0,
+        "dem_descent_m":5.0,"total_time_s":4.0,"moving_time_s":3.0,
+        "max_speed_mps":5.0,"max_ele_m":600.0}]}"#;
+    let s: TourSections = serde_json::from_str(json).unwrap();
+    assert_eq!(s.v, 1);
+    let x = &s.sections[0];
+    assert_eq!((x.energy, x.dem_energy, x.blocks()), (None, None, None));
+    assert_eq!(x.dem_ascent_m, Some(4.0));
+    assert!(x.is_sound());
+    assert!(s.needs_upgrade(1));
+    // Written again, the values keep their old shape.
+    let again = serde_json::to_string(&s).unwrap();
+    assert!(!again.contains("energy"), "{again}");
+    assert_eq!(serde_json::from_str::<TourSections>(&again).unwrap(), s);
 }
 
 #[test]
@@ -249,5 +348,18 @@ fn non_finite_values_are_not_sound() {
     assert!(!x.is_sound());
     let mut x = s.sections[0].clone();
     x.dem_descent_m = Some(f64::INFINITY);
+    assert!(!x.is_sound());
+    let mut x = s.sections[0].clone();
+    x.energy = Some(blocks(f64::NAN, 0.0));
+    assert!(!x.is_sound());
+    let mut x = s.sections[0].clone();
+    x.dem_energy = Some(blocks(1.0, -1.0));
+    assert!(!x.is_sound());
+    // A gentle descent by bike: negative per kg, but nothing negative for 110 kg.
+    let mut x = s.sections[0].clone();
+    x.energy = Some(blocks(-500.0, 80_000.0));
+    x.dem_energy = Some(blocks(-500.0, 55_000.0));
+    assert!(x.is_sound());
+    x.dem_energy = Some(blocks(-500.0, 54_999.0));
     assert!(!x.is_sound());
 }

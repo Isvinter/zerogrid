@@ -174,6 +174,12 @@ pub enum AppError {
     /// The program that converts pictures (ffmpeg) does not run here.
     #[error("the pictures cannot be converted: {0}")]
     PictureTool(String),
+    /// A body value out of range; nothing was stored. Names the field, never the value.
+    #[error(transparent)]
+    Body(#[from] core_track::BodyError),
+    /// The stored body data cannot be read; they are not overwritten.
+    #[error("the stored body data cannot be read")]
+    BodyDamaged,
 }
 
 impl AppError {
@@ -254,6 +260,14 @@ impl AppError {
             AppError::NotATakeover => "not_a_takeover",
             AppError::NotAPicture(_) => "not_a_picture",
             AppError::PictureTool(_) => "picture_tool",
+            AppError::Body(e) => match e {
+                core_track::BodyError::BirthYear => "body_birth_year",
+                core_track::BodyError::Height => "body_height",
+                core_track::BodyError::Weight => "body_weight",
+                core_track::BodyError::Bike => "body_bike",
+                core_track::BodyError::ExtraLoad => "body_extra_load",
+            },
+            AppError::BodyDamaged => "body_damaged",
         }
     }
 }

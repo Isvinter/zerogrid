@@ -114,6 +114,12 @@ impl AppListener for EventForwarder {
         self.emit(crate::live::POSITIONS_EVENT, ());
     }
 
+    /// Always for the account the page shows (it is the open one). Nothing to
+    /// name: the pages read the body data and the open tour again.
+    fn on_body_changed(&self) {
+        self.emit(crate::body::CHANGED_EVENT, ());
+    }
+
     fn on_error(&self, message: &str) {
         eprintln!("error: {message}");
         self.emit("app:error", message.to_owned());

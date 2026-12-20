@@ -310,7 +310,7 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_downloads()),
             format!("{sync_states:?}"),
             out(db.sync_backlog()),
-            out(db.unsynced()),
+            out(db.unsynced(None)),
         ]
     })
 }
@@ -1185,6 +1185,7 @@ fn sync_puts_refuse_ids_of_another_owner() {
         values: None,
         taken_from: None,
         counts: true,
+        extra_load_g: None,
     };
     for seen in [None, Some(1)] {
         let put = db.put_synced_track(&track, seen);

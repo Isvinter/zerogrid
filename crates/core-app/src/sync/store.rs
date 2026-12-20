@@ -19,13 +19,13 @@ use std::time::Instant;
 use core_storage::{MessageFile, Scope, Storage, StorageError, SyncFile, SyncKind};
 use core_sync::content::{
     CHAT_STATE_FORMAT, GEAR_FORMAT, LOGBOOK_FORMAT, MEDIA_FORMAT, MESSAGE_FORMAT,
-    MESSAGE_PART_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT, RECORDING_FORMAT, ROUTE_FORMAT,
-    TRACK_FORMAT,
+    MESSAGE_PART_FORMAT, PACK_LIST_FORMAT, PACK_MODULE_FORMAT, PROFILE_FORMAT, RECORDING_FORMAT,
+    ROUTE_FORMAT, TRACK_FORMAT,
 };
 use core_sync::items::{
     FileRef, Item, KIND_CHAT_STATE, KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_MESSAGE,
-    KIND_MESSAGE_PART, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_RECORDING, KIND_ROUTE, KIND_TRACK,
-    ROLE_FILE, ROLE_IGC, ROLE_PLAN, ROLE_POINTS, ServerItem, reason, sha_hex,
+    KIND_MESSAGE_PART, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_PROFILE, KIND_RECORDING, KIND_ROUTE,
+    KIND_TRACK, ROLE_FILE, ROLE_IGC, ROLE_PLAN, ROLE_POINTS, ServerItem, reason, sha_hex,
 };
 use core_sync::points::{decode_points, encode_points};
 use core_sync::store::{
@@ -41,7 +41,7 @@ use super::files::{SYNC_DIR, file_ref, hash_file, place, safe_ext, sha_of, track
 use super::message_files::{self, Staged};
 use super::route::{self, route_plan_file};
 use super::runner::tell_messages;
-use super::{flight, message, pack, recording, richer};
+use super::{flight, message, pack, profile, recording, richer};
 use crate::app::{ScopedInner, Shared, now_ms};
 use crate::attachments::kind_of;
 use crate::flights::files as originals;
@@ -103,6 +103,11 @@ pub(crate) struct AppStore {
     by_runner: bool,
     /// Since when this round moves files.
     files_since: Option<Instant>,
+    /// This round fetched the server's state: body data may go (see
+    /// [`profile::step`]).
+    pulled: bool,
+    /// The mark of the key the body data sent in this round are sealed with.
+    profile_mark: Option<String>,
 }
 
 /// A store error for a full disk says only that, so that the runner can tell it.
@@ -178,6 +183,8 @@ impl AppStore {
             contacts_changed: false,
             by_runner: false,
             files_since: None,
+            pulled: false,
+            profile_mark: None,
         }
     }
 
@@ -213,6 +220,7 @@ impl AppStore {
             KIND_MESSAGE => Some(SyncKind::Message),
             KIND_MESSAGE_PART => Some(SyncKind::MessagePart),
             KIND_CHAT_STATE => Some(SyncKind::ChatState),
+            KIND_PROFILE => Some(SyncKind::Profile),
             _ => None,
         }
     }
@@ -225,7 +233,9 @@ impl AppStore {
             | SyncKind::Route
             | SyncKind::Gear
             | SyncKind::PackModule
-            | SyncKind::PackList => true,
+            | SyncKind::PackList
+            // Only once this round fetched the server's state, see `drafts`.
+            | SyncKind::Profile => true,
             SyncKind::Recording | SyncKind::Flight => self.flights,
             // Only to a server that delivers them; one with an attachment
             // waits besides, see `drafts`.
@@ -489,7 +499,7 @@ impl AppStore {
     /// left out, as are those that vanished meanwhile; their ids are added
     /// to `dropped`.
     fn drafts(
-        &self,
+        &mut self,
         ids: &[(SyncKind, Uuid)],
         dropped: &mut Vec<Uuid>,
     ) -> Result<Vec<LocalItem>, StoreError> {
@@ -497,6 +507,21 @@ impl AppStore {
         for (kind, id) in ids {
             // One entry at a time under the lock, read at the `rev` it is sent with.
             let draft = match kind {
+                SyncKind::Profile => {
+                    let drafted = {
+                        let inner = self.inner()?;
+                        profile::draft(&inner.storage, self.user, self.pulled).map_err(err)?
+                    };
+                    match drafted {
+                        Some((local, mark)) => {
+                            self.profile_mark = Some(mark);
+                            out.push(local);
+                        }
+                        // Waits for the password, or for the server's state.
+                        None => dropped.push(*id),
+                    }
+                    continue;
+                }
                 SyncKind::Recording => self.draft_recording(*id)?,
                 // It reads the rows of its recordings: before the lock of the app.
                 SyncKind::Flight => {
@@ -895,6 +920,10 @@ impl Store for AppStore {
                 SyncKind::Message => message::changed_message(mark),
                 // It never changes: the server's state is the same part.
                 SyncKind::MessagePart => false,
+                // The server's state is always taken: it is merged with the
+                // body data here, and the merge goes up if it differs. So a
+                // device learns of an entry of another key before it sends.
+                SyncKind::Profile => false,
                 _ => {
                     mark.rev > mark.synced_rev && !(packing && mark.deleted && mark.synced_rev == 0)
                 }
@@ -921,6 +950,7 @@ impl Store for AppStore {
             SyncKind::Message => MESSAGE_FORMAT,
             SyncKind::MessagePart => MESSAGE_PART_FORMAT,
             SyncKind::ChatState => CHAT_STATE_FORMAT,
+            SyncKind::Profile => PROFILE_FORMAT,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -973,6 +1003,9 @@ impl Store for AppStore {
             hashed,
         };
         let taken = match kind {
+            // Before the check of the format: a pending change here is never
+            // counted as sent by an entry this app cannot read.
+            SyncKind::Profile => profile::take(&mut inner.storage, self.user, remote, now_ms()),
             _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
@@ -1071,12 +1104,16 @@ impl Store for AppStore {
     }
 
     /// Now it is known which messages deleted here while they were sent the
-    /// server never had: nothing of them is owed to anybody.
+    /// server never had: nothing of them is owed to anybody. And the body
+    /// data may go now, see [`profile::after_pull`].
     fn pulled(&mut self) -> Result<(), StoreError> {
         let mut inner = self.inner()?;
         if inner.storage.settle_offers().map_err(err)? {
             message_files::remove_unnamed(&inner.storage, self.data_dir(), self.user);
         }
+        profile::after_pull(&mut inner.storage, self.user, now_ms()).map_err(err)?;
+        drop(inner);
+        self.pulled = true;
         Ok(())
     }
 
@@ -1125,6 +1162,12 @@ impl Store for AppStore {
             return Ok(());
         };
         let mut inner = self.inner()?;
+        if kind == SyncKind::Profile {
+            let Some(mark) = self.profile_mark.as_deref() else {
+                return Ok(());
+            };
+            return profile::accepted(&mut inner.storage, self.user, rev, mark).map_err(err);
+        }
         match inner.storage.set_synced(kind, id, rev) {
             Ok(()) => {}
             Err(StorageError::NotFound(_)) => return Ok(()),

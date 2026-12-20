@@ -1,10 +1,10 @@
 //! Synchronisation of tours, saved routes, gear, packing modules and lists,
-//! messages and read marks and (Base) flight recordings and the flight log
-//! with the server of the account: the store a round of `core_sync` works on
-//! (`store.rs`; routes in `route.rs`, recordings in `recording.rs`, the
-//! flight log in `flight.rs`, gear, modules and lists in `pack.rs`, messages,
-//! their parts, read marks and contacts in `message.rs`, the files of messages
-//! in `message_files.rs`), the
+//! messages and read marks, the sealed body data and (Base) flight recordings
+//! and the flight log with the server of the account: the store a round of
+//! `core_sync` works on (`store.rs`; routes in `route.rs`, recordings in
+//! `recording.rs`, the flight log in `flight.rs`, gear, modules and lists in
+//! `pack.rs`, messages, their parts, read marks and contacts in `message.rs`,
+//! the files of messages in `message_files.rs`, body data in `profile.rs`), the
 //! thread that runs the rounds by itself (`runner.rs`), the thread that keeps
 //! a request open at the server and asks for a round when something new
 //! arrives there (`watch.rs`), what the app tells of it (`status.rs`), and
@@ -16,6 +16,7 @@ mod flight;
 mod message;
 pub(crate) mod message_files;
 mod pack;
+mod profile;
 mod recording;
 mod remove;
 mod richer;
@@ -34,8 +35,8 @@ use std::time::Instant;
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
 use core_sync::items::{
-    KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_ROUTE, KIND_TRACK,
-    ROLE_FILE, ROLE_POINTS,
+    KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_PROFILE, KIND_ROUTE,
+    KIND_TRACK, ROLE_FILE, ROLE_POINTS,
 };
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
@@ -46,6 +47,7 @@ use uuid::Uuid;
 pub(crate) use entry::media_data;
 pub(crate) use files::{place as place_media, safe_ext, track_points};
 pub(crate) use message::ChatMemo;
+pub(crate) use profile::{body_sync, has_data as has_body_data, open_held};
 pub(crate) use route::{read_plan_file, route_plan_file};
 pub(crate) use runner::Runner;
 pub use runner::SyncTiming;
@@ -61,8 +63,8 @@ use crate::{App, AppError};
 
 /// What this version synchronises: 1 tours, 2 also routes, 3 also flights,
 /// 4 also gear, packing modules and lists, 5 also messages, 6 also their
-/// attachments.
-pub(crate) const SYNC_LEVEL: u32 = 6;
+/// attachments, 7 also body data.
+pub(crate) const SYNC_LEVEL: u32 = 7;
 
 /// Settings key of the switch "Fotos und Sprachnotizen auch über Mobilfunk".
 const MOBILE_DATA_SETTING: &str = "sync.mobile_data";
@@ -187,10 +189,11 @@ impl App {
     /// What of the open account is not at the server yet.
     pub fn account_unsynced(&self) -> Result<Unsynced, AppError> {
         let inner = self.shared.inner();
-        if !matches!(inner.storage.scope(), Scope::Owner(_)) {
+        let Scope::Owner(user) = inner.storage.scope() else {
             return Err(AppError::NotSignedIn);
-        }
-        Ok(inner.storage.unsynced()?)
+        };
+        let own_mark = profile::own_mark(&inner.storage, user)?;
+        Ok(inner.storage.unsynced(own_mark.as_deref())?)
     }
 }
 
@@ -361,7 +364,7 @@ struct Arrived {
 /// took gear, packing modules or lists, and the conversations it took.
 fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> Outcome {
     let messages = arrived.messages;
-    let (tours, routes, pack, messages) = {
+    let (tours, routes, pack, body, messages) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
@@ -375,9 +378,10 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> O
                 tours_of(&inner.storage, report, arrived.tours),
                 routes_of(report, arrived.routes),
                 took_pack(report),
+                took_body(report),
                 messages,
             ),
-            false => (Vec::new(), Vec::new(), false, None),
+            false => (Vec::new(), Vec::new(), false, false, None),
         }
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
@@ -387,6 +391,7 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> O
         tours,
         routes,
         pack,
+        body,
         messages,
         ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
     }
@@ -430,6 +435,12 @@ fn took_pack(report: &Report) -> bool {
         .touched
         .iter()
         .any(|(kind, _)| matches!(kind.as_str(), KIND_GEAR | KIND_PACK_MODULE | KIND_PACK_LIST))
+}
+
+/// Whether the round took the body data. An entry held for the password
+/// counts too: telling once more than needed does no harm.
+fn took_body(report: &Report) -> bool {
+    report.touched.iter().any(|(kind, _)| kind == KIND_PROFILE)
 }
 
 /// The server no longer knows this device: its access goes here too, unless

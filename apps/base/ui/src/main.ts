@@ -39,6 +39,9 @@ import { NotesTab, type FlushResult } from "./notes";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
+import { BodyForm } from "./body-form";
+import { syncLine as bodySyncLine } from "./body-logic";
+import { bodyWords } from "./format";
 import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
@@ -116,6 +119,7 @@ const shell = new Shell(
     // in "Einstellungen" and with the marks of the server in "Meine Karten".
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
     if (section === "settings") void pictureSetting.refresh();
+    if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
   () => {
@@ -633,6 +637,7 @@ const tours = new ToursPanel(view, {
   saveNotes: async () => (await notes.flush(NOTE_SAVE_WAIT_MS)) === "saved",
   send: (id) => sendTo.open({ kind: "tour", id }),
   countsChanged: () => void stats.refresh(),
+  openBody: () => openBody(),
 });
 let selectedId: string | null = null;
 tours.onSelect((detail) => {
@@ -874,12 +879,56 @@ const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
 
+// --- body data --------------------------------------------------------------
+
+const bodyForm = new BodyForm({
+  showError,
+  stateChanged: (state) => {
+    bodyRow =
+      state === null ? "" : state.complete ? bodySyncLine(state.sync, bodyWords()).text : t("settings.body.none");
+    settings.setBody(!signedIn, bodyRow);
+  },
+});
+/** What the row "Körperdaten" says. */
+let bodyRow = "";
+/** Whose body data the block shows: the open account, `""` for the computer without one, `null` for none yet. */
+let bodyOwner: string | null = null;
+
+/**
+ * The body data stand on "Konto" with an account, else on their own page under
+ * "Einstellungen". Another account (or none) closes the block and reads it anew.
+ */
+function placeBody(overview: AccountOverview): void {
+  const owner = signedIn ? (overview.current?.user_id ?? "") : overview.state === "no_accounts" ? "" : null;
+  bodyForm.mount(signedIn ? $("account-body") : $("body-page"), !signedIn);
+  settings.setBody(!signedIn, bodyRow);
+  if (shell.current() === "body" && signedIn) shell.show("settings");
+  if (owner !== bodyOwner) {
+    bodyOwner = owner;
+    bodyForm.reset();
+  }
+  void bodyForm.refresh();
+}
+
+/** "Körperdaten fehlen" at a tour: where they are entered. */
+function openBody(): void {
+  if (signedIn) {
+    shell.show("account");
+    void syncLine.refresh();
+    void accountPanel.refresh();
+  } else {
+    shell.show("body");
+  }
+  bodyForm.focus();
+}
+
 /** Who is signed in, in the row "Konto", at the foot of the rail and under the name of a tour. */
 function showAccountRow(overview: AccountOverview): void {
   signedIn = overview.state === "signed_in" && overview.current !== null;
   settings.setAccount(signedIn ? (overview.current?.display ?? "") : "");
   shell.setAccount(signedIn ? (overview.current?.display ?? "") : null);
   tours.setPerson(signedIn ? (overview.current?.display ?? null) : null);
+  placeBody(overview);
 }
 
 /** The two connections, on their cards and in the overview. */
@@ -1212,8 +1261,17 @@ async function start(): Promise<void> {
     if (parentOf(shell.current()) === "gear") void gear.refresh();
     packPage.synced();
   });
+  // The block and the energy of the tours loaded, whether in sight or not.
+  await events.onBodyChanged(() => {
+    void bodyForm.refresh();
+    tours.reloadLoaded().catch(showError);
+  });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
-  await events.onStatsChanged(() => void stats.refresh());
+  // Values computed in the background: also the energy of the tours loaded, which may wait for them.
+  await events.onStatsChanged(() => {
+    void stats.refresh();
+    tours.reloadLoaded().catch(showError);
+  });
 
   $("rec-start").addEventListener(
     "click",
@@ -1306,7 +1364,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm);
 }
 
 start().catch(showError);

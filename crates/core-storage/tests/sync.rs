@@ -109,6 +109,7 @@ fn remote(id: Uuid, sections: &[Uuid], updated_at_ms: i64) -> SyncTrack {
         values: Some(json(&values_of(sections.len()))),
         taken_from: None,
         counts: true,
+        extra_load_g: None,
     }
 }
 
@@ -132,6 +133,8 @@ fn values_of(n: usize) -> TourSections {
         moving_time_s: 540.0,
         max_speed_mps: 2.0,
         max_ele_m: Some(800.0),
+        energy: None,
+        dem_energy: None,
     };
     TourSections {
         v: SECTION_RULES_VERSION,
@@ -412,7 +415,7 @@ fn a_tour_from_an_old_client_counts_as_not_computed() {
     };
     db.put_synced_track(&old, None).unwrap();
     assert_eq!(db.track(id).unwrap().sections, None);
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 
     // An update without values takes away the ones it had.
     db.put_synced_track(&remote(id, &[a], 6_000), Some(1))
@@ -431,6 +434,37 @@ fn a_tour_from_an_old_client_counts_as_not_computed() {
 }
 
 #[test]
+fn the_extra_load_is_taken_like_the_name() {
+    let mut db = db();
+    let (id, a) = (Uuid::now_v7(), Uuid::now_v7());
+    let loaded = SyncTrack {
+        extra_load_g: Some(7_500),
+        ..remote(id, &[a], 5_000)
+    };
+    db.put_synced_track(&loaded, None).unwrap();
+    assert_eq!(db.track(id).unwrap().extra_load_g, Some(7_500));
+    assert_eq!(db.sync_track(id).unwrap().extra_load_g, Some(7_500));
+
+    // A change here is not overwritten by a state taken before it.
+    db.set_extra_load(id, Some(2_000), 5_500).unwrap();
+    let put = db.put_synced_track(&remote(id, &[a], 6_000), Some(1));
+    assert_eq!(put.unwrap(), PutSynced::Changed);
+    assert_eq!(db.track(id).unwrap().extra_load_g, Some(2_000));
+
+    // A state without it, as from an older app, has none: taken whole like
+    // the name.
+    let rev = rev(&db, SyncKind::Track, id);
+    let renamed = SyncTrack {
+        name: Some("Renamed".into()),
+        ..remote(id, &[a], 7_000)
+    };
+    db.put_synced_track(&renamed, Some(rev)).unwrap();
+    let record = db.track(id).unwrap();
+    assert_eq!(record.extra_load_g, None);
+    assert_eq!(record.name.as_deref(), Some("Renamed"));
+}
+
+#[test]
 fn receiving_clears_the_checked_mark() {
     let mut db = db();
     let (id, section) = tour(&mut db, 2_000);
@@ -440,7 +474,11 @@ fn receiving_clears_the_checked_mark() {
     };
     db.set_tour_values(id, &here, 7, 3_000).unwrap();
     sync_all(&mut db);
-    assert!(db.tours_to_check(7).unwrap().is_empty());
+    assert!(
+        db.tours_to_check(7, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
 
     let mut theirs = remote(id, &[section], 9_000);
     let mut sections = values_of(1);
@@ -452,7 +490,7 @@ fn receiving_clears_the_checked_mark() {
         PutSynced::Done
     );
     assert_eq!(db.track(id).unwrap().sections, Some(sections));
-    assert_eq!(db.tours_to_check(7).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(7, SECTION_RULES_VERSION).unwrap(), [id]);
     assert!(changed(&db).is_empty());
 }
 
@@ -1139,10 +1177,10 @@ fn unsynced_counts_unsent_routes_and_flights() {
         flights: 2,
         ..Unsynced::default()
     };
-    assert_eq!(db.unsynced().unwrap(), expected);
+    assert_eq!(db.unsynced(None).unwrap(), expected);
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 

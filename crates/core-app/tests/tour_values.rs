@@ -8,13 +8,16 @@ mod common;
 
 use std::path::Path;
 
-use common::sync::World;
+use common::sync::{World, quiet};
 use common::{app_with_ramp, open, position, ramp_routing_dir, temp_dir};
 use core_app::{App, AppError, MediaInput, ValuesRefresh};
 use core_gpx::{GpxDocument, write_gpx};
 use core_storage::{HandTime, MediaKind, MediaSource, Storage, TrackRecord};
 use core_sync::items::{PushOutcome, ROLE_POINTS};
-use core_track::{Activity, SECTION_RULES_VERSION, Segment, Track, TrackPoint, tour_values};
+use core_track::{
+    Activity, SECTION_RULES_VERSION, Segment, StatsParams, TourValues, Track, TrackPoint,
+    section_blocks, tour_values,
+};
 use rusqlite::types::Value;
 use serde_json::json;
 use uuid::Uuid;
@@ -237,6 +240,7 @@ fn terrain_is_filled_where_the_model_covers_the_tour() {
         done,
         ValuesRefresh {
             recomputed: 0,
+            upgraded: 0,
             terrain: 1,
             waiting: 0,
             failed: 0,
@@ -269,6 +273,8 @@ fn terrain_already_there_stays() {
     for section in &mut values.sections.sections {
         section.dem_ascent_m = Some(1.0);
         section.dem_descent_m = Some(1.0);
+        section.dem_energy = section.energy;
+        assert!(section.dem_energy.is_some());
     }
     storage(&dir)
         .set_tour_values(id, &values, 7, 1_800_000_000_000)
@@ -283,6 +289,7 @@ fn terrain_already_there_stays() {
     for section in after.sections.unwrap().sections {
         assert_eq!(section.dem_ascent_m, Some(1.0));
         assert_eq!(section.dem_descent_m, Some(1.0));
+        assert_eq!(section.dem_energy, section.energy);
     }
 }
 
@@ -373,6 +380,7 @@ fn tours_without_points_wait() {
         done,
         ValuesRefresh {
             recomputed: 0,
+            upgraded: 0,
             terrain: 0,
             waiting: 1,
             failed: 0,
@@ -439,16 +447,20 @@ fn a_new_region_makes_tours_checkable_again() {
 }
 
 #[test]
-fn values_of_old_rules_are_computed_anew_without_terrain_here() {
+fn values_of_old_rules_that_do_not_fit_are_computed_anew_without_terrain_here() {
     let dir = temp_dir("values-old-rules");
     let app = open(&dir);
     let id = import_ramp_tour(&app).id;
-    // Under older rules, with terrain values of a device that has the model.
+    // Under older rules, with terrain values of a device that has the model,
+    // but one section short: they cannot be completed.
     let mut values = tour_values(&ramp_track());
-    values.sections.v = 0;
-    values
-        .sections
-        .set_terrain(&[Default::default(), Default::default()]);
+    values.sections.v = 1;
+    assert!(
+        values
+            .sections
+            .set_terrain(&[Default::default(), Default::default()], &[None, None])
+    );
+    values.sections.sections.pop();
     storage(&dir)
         .set_tour_values(id, &values, 7, 1_800_000_000_000)
         .unwrap();
@@ -487,6 +499,7 @@ fn a_damaged_tour_waits_and_the_others_go_on() {
         done,
         ValuesRefresh {
             recomputed: 1,
+            upgraded: 0,
             terrain: 0,
             waiting: 1,
             failed: 0,
@@ -557,7 +570,7 @@ fn received_values_of_a_newer_version_are_only_marked() {
     assert!(
         world
             .b_storage()
-            .tours_to_check(checked)
+            .tours_to_check(checked, SECTION_RULES_VERSION)
             .unwrap()
             .is_empty()
     );
@@ -630,4 +643,335 @@ fn unreadable_terrain_is_counted_and_not_read_again() {
         assert!(sections.sections.iter().all(|s| s.dem_ascent_m.is_none()));
     }
     assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+}
+
+/// The values of the tour `id` as an app of rules 1 stored them: no energy
+/// blocks, with a distance of its own and terrain values of a device with the
+/// model, checked under the stamp 7.
+fn store_rules_1_values(dir: &Path, id: Uuid) -> TourValues {
+    store_rules_1_values_in(&mut storage(dir), id)
+}
+
+/// The same in an opened `storage` (one of an account, say).
+fn store_rules_1_values_in(storage: &mut Storage, id: Uuid) -> TourValues {
+    let mut values = tour_values(&storage.load_track(id).unwrap());
+    values.sections.v = 1;
+    values.stats.distance_m += 1000.0;
+    for section in &mut values.sections.sections {
+        section.distance_m += 500.0;
+        section.dem_ascent_m = Some(1.0);
+        section.dem_descent_m = Some(2.0);
+        section.energy = None;
+        section.dem_energy = None;
+    }
+    storage
+        .set_tour_values(id, &values, 7, 1_800_000_000_000)
+        .unwrap();
+    values
+}
+
+/// The stamp the tour `id` was last checked under.
+fn checked_mark(dir: &Path, id: Uuid) -> Option<i64> {
+    let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+    conn.query_row(
+        "SELECT sections_checked FROM tracks WHERE id = ?1",
+        [id],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn rules_1_tour_is_upgraded_not_recomputed() {
+    let dir = temp_dir("values-upgrade");
+    let app = open(&dir);
+    let id = import_ramp_tour(&app).id;
+    let before = store_rules_1_values(&dir, id);
+
+    let done = app.refresh_tour_values().unwrap();
+
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            upgraded: 1,
+            ..ValuesRefresh::default()
+        }
+    );
+    let after = record(&app, id);
+    assert_eq!(after.stats, Some(before.stats));
+    let sections = after.sections.unwrap();
+    assert_eq!(sections.v, SECTION_RULES_VERSION);
+    let blocks = section_blocks(
+        &storage(&dir).load_track(id).unwrap(),
+        StatsParams::for_activity,
+    );
+    assert_eq!(sections.sections.len(), before.sections.sections.len());
+    for ((now, then), blocks) in sections
+        .sections
+        .iter()
+        .zip(&before.sections.sections)
+        .zip(blocks)
+    {
+        assert!(now.energy.is_some());
+        assert_eq!(now.energy, blocks);
+        // Everything else stays as stored, bit for bit.
+        assert_eq!(now.distance_m.to_bits(), then.distance_m.to_bits());
+        assert_eq!(now.dem_ascent_m.map(f64::to_bits), Some(1f64.to_bits()));
+        assert_eq!(now.dem_descent_m.map(f64::to_bits), Some(2f64.to_bits()));
+        assert_eq!(now.dem_energy, None);
+        let mut rest = now.clone();
+        rest.energy = None;
+        assert_eq!(&rest, then);
+    }
+}
+
+#[test]
+fn checked_tour_of_rules_1_is_taken_again() {
+    let dir = temp_dir("values-rules-1-again");
+    let app = open(&dir);
+    let id = import_ramp_tour(&app).id;
+    store_rules_1_values(&dir, id);
+    assert_eq!(checked_mark(&dir, id), Some(7));
+
+    assert_eq!(
+        storage(&dir)
+            .tours_to_check(7, SECTION_RULES_VERSION)
+            .unwrap(),
+        [id]
+    );
+    // Under rules 1 itself it counts as checked.
+    assert!(storage(&dir).tours_to_check(7, 1).unwrap().is_empty());
+
+    app.refresh_tour_values().unwrap();
+    let stamp = checked_mark(&dir, id).unwrap();
+    assert!(
+        storage(&dir)
+            .tours_to_check(stamp, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn second_run_writes_nothing() {
+    let dir = ramp_routing_dir("values-upgrade-second");
+    let app = open(&dir);
+    let ids = [import_ramp_tour(&app).id, import_outside(&app).id];
+    for id in ids {
+        store_rules_1_values(&dir, id);
+    }
+
+    let done = app.refresh_tour_values().unwrap();
+
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            upgraded: 2,
+            terrain: 1,
+            ..ValuesRefresh::default()
+        }
+    );
+    let revs = |app: &App| ids.map(|id| record(app, id).rev);
+    let before = revs(&app);
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+    assert_eq!(revs(&app), before);
+    drop(app);
+    let app = open(&dir);
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+    assert_eq!(revs(&app), before);
+}
+
+#[test]
+fn terrain_blocks_are_added_where_terrain_values_exist() {
+    let dir = ramp_routing_dir("values-terrain-blocks");
+    let app = open(&dir);
+    let id = import_ramp_tour(&app).id;
+    // Rules 2, with the terrain values of another device but no terrain blocks.
+    let mut values = tour_values(&storage(&dir).load_track(id).unwrap());
+    for section in &mut values.sections.sections {
+        section.dem_ascent_m = Some(1.0);
+        section.dem_descent_m = Some(2.0);
+    }
+    storage(&dir)
+        .set_tour_values(id, &values, 7, 1_800_000_000_000)
+        .unwrap();
+
+    let done = app.refresh_tour_values().unwrap();
+
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            terrain: 1,
+            ..ValuesRefresh::default()
+        }
+    );
+    let after = record(&app, id);
+    assert_eq!(after.stats, Some(values.stats));
+    let sections = after.sections.unwrap();
+    assert_eq!(sections.v, SECTION_RULES_VERSION);
+    for (now, then) in sections.sections.iter().zip(&values.sections.sections) {
+        assert!(now.dem_energy.is_some());
+        assert_ne!(now.dem_energy, now.energy);
+        assert_eq!(now.dem_ascent_m.map(f64::to_bits), Some(1f64.to_bits()));
+        assert_eq!(now.dem_descent_m.map(f64::to_bits), Some(2f64.to_bits()));
+        let mut rest = now.clone();
+        rest.dem_energy = None;
+        assert_eq!(&rest, then);
+    }
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+}
+
+#[test]
+fn section_without_blocks_is_not_rewritten_forever() {
+    let dir = ramp_routing_dir("values-no-blocks");
+    let app = open(&dir);
+    // The bike section has no times: no energy blocks, by receiver or terrain.
+    let mut track = ramp_track();
+    for point in &mut track.segments[1].points {
+        point.time_ms = None;
+    }
+    let xml = write_gpx(&GpxDocument {
+        name: None,
+        waypoints: Vec::new(),
+        tracks: vec![track],
+    })
+    .unwrap();
+    let id = app.import_gpx(&xml, None).unwrap().remove(0).id;
+    assert_eq!(app.refresh_tour_values().unwrap().terrain, 1);
+    let sections = record(&app, id).sections.unwrap();
+    assert!(sections.lacks_terrain_energy());
+    assert!(sections.sections[0].dem_energy.is_some());
+    assert_eq!(sections.sections[1].dem_energy, None);
+    let before = record(&app, id);
+
+    // Checked again, as after a round that took the tour.
+    execute(
+        &dir,
+        "UPDATE tracks SET sections_checked = NULL WHERE id = ?1",
+        id,
+    );
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+
+    assert_eq!(record(&app, id), before);
+    let stamp = checked_mark(&dir, id).expect("marked as checked");
+    assert!(
+        storage(&dir)
+            .tours_to_check(stamp, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+    assert_eq!(record(&app, id), before);
+}
+
+#[test]
+fn tour_of_newer_rules_stays() {
+    let dir = ramp_routing_dir("values-rules-3");
+    let app = open(&dir);
+    let id = import_ramp_tour(&app).id;
+    // Values of rules 3, without terrain values and blocks, not checked yet.
+    execute(
+        &dir,
+        &format!(
+            "UPDATE tracks SET sections_json = json_set(sections_json, '$.v', {}),
+             sections_checked = NULL WHERE id = ?1",
+            SECTION_RULES_VERSION + 1
+        ),
+        id,
+    );
+    let stored = "SELECT stats_json, sections_json, rev, updated_at FROM tracks";
+    let before = rows(&dir, stored);
+
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+
+    assert_eq!(rows(&dir, stored), before);
+    let stamp = checked_mark(&dir, id).expect("marked as checked");
+    assert!(
+        storage(&dir)
+            .tours_to_check(stamp, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn tour_arriving_by_sync_without_terrain_blocks_gets_them() {
+    let world = World::new("values-sync-blocks");
+    // Base has the terrain model of the ramp.
+    let id = import_ramp_tour(&world.b).id;
+    assert_eq!(world.b.refresh_tour_values().unwrap().terrain, 1);
+    world.round(&world.b);
+    let stamp = checked_mark(&world.b_dir, id).expect("marked as checked");
+    assert!(
+        world
+            .b_storage()
+            .tours_to_check(stamp, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+    let terrain = world.b_storage().track(id).unwrap().sections.unwrap();
+    assert!(terrain.sections.iter().all(|s| s.dem_energy.is_some()));
+
+    // Another device sends the values with the terrain values but without
+    // their blocks, as one of rules 1 that has the model would after the upgrade.
+    let mut values = world.server_item(id).unwrap().data["values"].clone();
+    for section in values["sections"].as_array_mut().unwrap() {
+        section.as_object_mut().unwrap().remove("dem_energy");
+    }
+    push_values(&world, id, values);
+    world.round(&world.b);
+    let received = world.b_storage().track(id).unwrap().sections.unwrap();
+    assert!(received.lacks_terrain_energy());
+    assert_eq!(
+        world
+            .b_storage()
+            .tours_to_check(stamp, SECTION_RULES_VERSION)
+            .unwrap(),
+        [id]
+    );
+
+    let done = world.b.refresh_tour_values().unwrap();
+
+    assert_eq!(
+        done,
+        ValuesRefresh {
+            terrain: 1,
+            ..ValuesRefresh::default()
+        }
+    );
+    assert_eq!(world.b_storage().track(id).unwrap().sections, Some(terrain));
+}
+
+/// Two devices both bring the same old tour to rules 2 on their own: the
+/// round that follows asks nobody anything, leaves no problem behind, keeps
+/// name and sport, and settles.
+#[test]
+fn two_devices_upgrading_the_same_tour_settle_without_problems() {
+    let world = World::new("values-upgrade-both");
+    let id = import_ramp_tour(&world.b).id;
+    world.round(&world.b);
+    world.round(&world.a);
+    let name = record(&world.b, id).name;
+    let activity = record(&world.b, id).activity;
+    assert_eq!(record(&world.a, id).activity, activity);
+
+    store_rules_1_values_in(&mut world.a_storage(), id);
+    store_rules_1_values_in(&mut world.b_storage(), id);
+    world.a.refresh_tour_values().unwrap();
+    world.b.refresh_tour_values().unwrap();
+    for _ in 0..3 {
+        world.round(&world.a);
+        world.round(&world.b);
+    }
+
+    for (app, dir) in [(&world.a, world.a_dir()), (&world.b, world.b_dir.clone())] {
+        assert_eq!(World::problems(&dir, id), Vec::<String>::new());
+        let tour = record(app, id);
+        assert_eq!(tour.name, name);
+        assert_eq!(tour.activity, activity);
+        assert_eq!(tour.sections.unwrap().v, SECTION_RULES_VERSION);
+    }
+    assert_eq!(world.round(&world.a), quiet());
+    assert_eq!(world.round(&world.b), quiet());
+    assert_eq!(record(&world.a, id).stats, record(&world.b, id).stats);
 }

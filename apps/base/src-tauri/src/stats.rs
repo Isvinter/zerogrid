@@ -135,7 +135,7 @@ fn refresh_once(handle: &AppHandle) {
                     done.failed
                 );
             }
-            if done.recomputed + done.terrain > 0
+            if done.recomputed + done.upgraded + done.terrain > 0
                 && let Err(e) = handle.emit(CHANGED_EVENT, ())
             {
                 eprintln!("error: cannot emit {CHANGED_EVENT}: {e}");

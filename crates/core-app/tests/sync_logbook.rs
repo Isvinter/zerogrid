@@ -694,7 +694,7 @@ fn level_3_pulls_once() {
     wanted.sort_unstable();
     assert_eq!(listed, wanted);
     let account = bases.storage(&bases.b_dir).account(bases.user).unwrap();
-    assert_eq!(account.unwrap().sync_level, 6);
+    assert_eq!(account.unwrap().sync_level, 7);
     let mark = bases
         .storage(&bases.b_dir)
         .sync_mark(SyncKind::Flight, flight);

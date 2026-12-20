@@ -49,6 +49,13 @@ fn set_activity(app: &App, id: Uuid, activity: Activity) -> Result<TrackDetail, 
     app.track_detail(id)
 }
 
+/// Sets the extra load of a tour in grams (`None` for none); the detail
+/// carries the energy again.
+fn set_extra_load(app: &App, id: Uuid, grams: Option<u32>) -> Result<TrackDetail, AppError> {
+    app.set_tour_extra_load(id, grams)?;
+    app.track_detail(id)
+}
+
 fn set_section_activity(
     app: &App,
     id: Uuid,
@@ -84,6 +91,16 @@ pub async fn track_set_activity(
     let detail = blocking_job(handle.clone(), move |app| set_activity(app, id, activity)).await?;
     crate::stats::refresh_in_background(&handle);
     Ok(detail)
+}
+
+/// Sets the extra load carried on a tour (`None` or 0 for none).
+#[tauri::command]
+pub async fn track_set_extra_load(
+    handle: AppHandle,
+    id: Uuid,
+    grams: Option<u32>,
+) -> CommandResult<TrackDetail> {
+    blocking_job(handle, move |app| set_extra_load(app, id, grams)).await
 }
 
 /// Changes the sport of one section, which must not be a rest.
@@ -319,6 +336,41 @@ mod tests {
         assert_eq!(
             code(set_section_activity(&app, flight, 0, hike)),
             Some("flight_activity")
+        );
+    }
+
+    #[test]
+    fn set_extra_load_returns_the_detail_with_energy() {
+        let (app, track, _) = two_sections("extra-load");
+
+        let detail = set_extra_load(&app, track, Some(5000)).unwrap();
+
+        assert_eq!(detail.record.extra_load_g, Some(5000));
+        assert_eq!(detail.energy.extra_load_g, Some(5000));
+        assert_eq!(detail, app.track_detail(track).unwrap());
+        let cleared = set_extra_load(&app, track, None).unwrap();
+        assert_eq!(cleared.energy.extra_load_g, None);
+    }
+
+    #[test]
+    fn set_extra_load_of_a_flight_refuses() {
+        let (app, _, _) = two_sections("extra-load-flight");
+        let igc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/flights/sky.igc");
+        app.import_flight(&igc, core_app::FlightMode::Default)
+            .unwrap();
+        let flight = app
+            .list_tracks()
+            .unwrap()
+            .into_iter()
+            .find(|t| t.activity == core_track::Activity::Flight)
+            .unwrap()
+            .id;
+
+        let error = set_extra_load(&app, flight, Some(1000)).unwrap_err();
+
+        assert_eq!(
+            crate::error::CommandError::from(error).code,
+            "flight_activity"
         );
     }
 

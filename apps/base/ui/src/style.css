@@ -739,3 +739,26 @@ button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-m
 .pack-removed-row { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); padding: var(--zg-space-2) var(--zg-space-3); }
 .pack-removed-row .zg-list-title { min-width: 0; overflow-wrap: anywhere; }
 .pack-removed-row button { flex: none; }
+
+/* The body data ("Einstellungen → Konto", without an account "Einstellungen → Körperdaten"). */
+#body-block { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+#account-body #body-block { margin-top: var(--zg-space-3); }
+.body-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--zg-space-1) var(--zg-space-2); }
+.body-head h3 { margin: 0; font-size: 1em; }
+.body-head .hint, #body-block .body-sync { margin: 0; }
+#body-block .gear-form { padding: 0; }
+#body-block .gear-form select { align-self: flex-start; margin: 0; }
+#body-block .gear-form input { margin: 0; }
+#body-block .gear-actions button { align-self: flex-start; }
+#body-block .body-sync[hidden], #body-block .body-password[hidden] { display: none; }
+#body-password-open { align-self: flex-start; }
+
+/* "Energie" and "Zusatzgewicht" under "Alle Werte" of a tour. */
+#track-energy { display: flex; flex-direction: column; gap: 6px 12px; margin-top: 8px; }
+.energy-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.energy-row[hidden], .energy-row > [hidden] { display: none; }
+.energy-label { color: var(--muted); font-size: 12px; }
+.energy-main { font-size: 16px; font-variant-numeric: tabular-nums; }
+#energy-sub { margin: 0; }
+.energy-load-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-1) var(--zg-space-2); }
+#energy-load { flex: none; width: 72px; margin: 0; font-variant-numeric: tabular-nums; }

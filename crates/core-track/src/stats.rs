@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::filter::filter_segment;
@@ -165,49 +167,30 @@ fn segments_stats(segments: &[Segment], params: &StatsParams) -> TrackStats {
             s.total_time_s += (last - first) as f64 / 1000.0;
         }
 
-        // (distance along the segment, elevation) of every accepted point with elevation
-        let mut profile: Vec<(f64, f64)> = Vec::new();
-        let mut segment_distance = 0.0;
+        let way = SegmentWay::new(&runs, params.min_move_m);
         for run in &runs {
             s.points_used += run.len();
-            let along = cumulative_distance(run, params.min_move_m);
-            for (p, d) in run.iter().zip(&along) {
-                if let Some(ele) = p.ele.filter(|e| e.is_finite()) {
-                    profile.push((segment_distance + d, ele));
-                }
-            }
-            segment_distance += along.last().copied().unwrap_or(0.0);
-
-            if let Some(t) = run.iter().map(|p| p.time_ms).collect::<Option<Vec<i64>>>() {
-                // Speeds are evaluated between gaps; a window must not reach across one.
-                let mut start = 0;
-                for k in 1..=run.len() {
-                    let gap_s = (k < run.len())
-                        .then(|| (t[k] - t[k - 1]) as f64 / 1000.0)
-                        .filter(|dt| *dt > params.max_gap_s);
-                    if k < run.len() && gap_s.is_none() {
-                        continue;
-                    }
-                    let (chunk, times) = (&run[start..k], &t[start..k]);
+            if let Some(t) = run_times(run) {
+                for (chunk, gap_s) in gap_chunks(&t, params.max_gap_s) {
+                    let (points, times) = (&run[chunk.clone()], &t[chunk.clone()]);
                     let fastest = SpeedEstimate::MedianOfIntervals;
-                    let top = point_speeds(chunk, times, params.speed_window_s, fastest)
+                    let top = point_speeds(points, times, params.speed_window_s, fastest)
                         .into_iter()
                         .fold(0.0, f64::max);
                     s.max_speed_mps = s.max_speed_mps.max(top);
                     let net = SpeedEstimate::NetDisplacement;
-                    let speeds = point_speeds(chunk, times, params.move_window_s, net);
+                    let speeds = point_speeds(points, times, params.move_window_s, net);
                     s.moving_time_s += moving_time(times, &speeds, params);
                     if let Some(dt) = gap_s {
-                        let (a, b) = (&run[k - 1], &run[k]);
+                        let (a, b) = (&run[chunk.end - 1], &run[chunk.end]);
                         gaps.push((dt, haversine_m(a.lat, a.lon, b.lat, b.lon)));
                     }
-                    start = k;
                 }
             }
         }
-        s.distance_m += segment_distance;
+        s.distance_m += way.distance_m;
 
-        let smoothed = smooth_by_distance(&profile, params.ele_smooth_m);
+        let smoothed = smooth_by_distance(&way.profile, params.ele_smooth_m);
         let (up, down) = ascent_descent(&smoothed, params.ele_threshold_m);
         s.ascent_m += up;
         s.descent_m += down;
@@ -226,6 +209,64 @@ fn segments_stats(segments: &[Segment], params: &StatsParams) -> TrackStats {
     }
 
     with_averages(s)
+}
+
+/// The way along one segment, from its filtered runs.
+pub(crate) struct SegmentWay {
+    /// Per run, the distance of each point from the start of the segment
+    /// ([`cumulative_distance`] continued across runs; nothing counts between them).
+    pub along: Vec<Vec<f64>>,
+    /// `(distance along the segment, elevation)` of every point with a finite elevation.
+    pub profile: Vec<(f64, f64)>,
+    pub distance_m: f64,
+}
+
+impl SegmentWay {
+    pub(crate) fn new(runs: &[Vec<TrackPoint>], min_move_m: f64) -> SegmentWay {
+        let mut along = Vec::with_capacity(runs.len());
+        let mut profile = Vec::new();
+        let mut distance_m = 0.0;
+        for run in runs {
+            let run_along = cumulative_distance(run, min_move_m);
+            let from_start: Vec<f64> = run_along.iter().map(|d| distance_m + d).collect();
+            for (p, d) in run.iter().zip(&from_start) {
+                if let Some(ele) = p.ele.filter(|e| e.is_finite()) {
+                    profile.push((*d, ele));
+                }
+            }
+            distance_m += run_along.last().copied().unwrap_or(0.0);
+            along.push(from_start);
+        }
+        SegmentWay {
+            along,
+            profile,
+            distance_m,
+        }
+    }
+}
+
+/// The times of every point of a run, if all have one.
+pub(crate) fn run_times(run: &[TrackPoint]) -> Option<Vec<i64>> {
+    run.iter().map(|p| p.time_ms).collect()
+}
+
+/// Splits a run with times `t` at intervals longer than `max_gap_s`. Speeds are
+/// evaluated between gaps; a window must not reach across one. Each stretch
+/// comes with the duration of the gap that ends it, if one does.
+pub(crate) fn gap_chunks(t: &[i64], max_gap_s: f64) -> Vec<(Range<usize>, Option<f64>)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for k in 1..=t.len() {
+        let gap_s = (k < t.len())
+            .then(|| (t[k] - t[k - 1]) as f64 / 1000.0)
+            .filter(|dt| *dt > max_gap_s);
+        if k < t.len() && gap_s.is_none() {
+            continue;
+        }
+        out.push((start..k, gap_s));
+        start = k;
+    }
+    out
 }
 
 /// Distance travelled up to each point. Distance only advances once the position
@@ -250,7 +291,7 @@ fn cumulative_distance(run: &[TrackPoint], min_move_m: f64) -> Vec<f64> {
 
 /// How speed is derived from positions when the receiver reports none.
 #[derive(Clone, Copy)]
-enum SpeedEstimate {
+pub(crate) enum SpeedEstimate {
     /// Straight-line distance across the window divided by its duration. Position
     /// jitter while standing still cancels out, so this decides "moving or not".
     NetDisplacement,
@@ -269,7 +310,12 @@ enum SpeedEstimate {
 /// shorter): it reaches out to the nearest fixes beyond `±window_s / 2`. Real
 /// recordings have irregular timestamps, and two fixes a second apart would
 /// otherwise yield wildly wrong speeds.
-fn point_speeds(run: &[TrackPoint], t: &[i64], window_s: f64, estimate: SpeedEstimate) -> Vec<f64> {
+pub(crate) fn point_speeds(
+    run: &[TrackPoint],
+    t: &[i64],
+    window_s: f64,
+    estimate: SpeedEstimate,
+) -> Vec<f64> {
     let n = run.len();
     // intervals[i] is (speed, duration) between fix i and fix i + 1
     let intervals: Vec<(f64, f64)> = (1..n)
@@ -350,22 +396,41 @@ fn median(values: &[f64]) -> f64 {
     }
 }
 
-/// Time in motion within a stretch without gaps, with hysteresis: a slowdown shorter than `stop_delay_s` still
-/// counts as moving, a longer one does not count at all.
+/// Time in motion within a stretch without gaps, see [`moving_intervals`].
 fn moving_time(t: &[i64], speeds: &[f64], params: &StatsParams) -> f64 {
+    let dt = |k: usize| (t[k] - t[k - 1]) as f64 / 1000.0;
     let mut total = 0.0;
+    moving_intervals(t, speeds, params, |ks| {
+        total += ks.map(dt).fold(0.0, |sum, dt| sum + dt);
+    });
+    total
+}
+
+/// Decides which intervals of a stretch without gaps count as moving, with
+/// hysteresis: a slowdown shorter than `stop_delay_s` still counts as moving, a
+/// longer one does not count at all. Reports them in order as ranges of `k`, the
+/// interval from fix `k - 1` to fix `k`; a slowdown is reported once movement
+/// resumes.
+pub(crate) fn moving_intervals(
+    t: &[i64],
+    speeds: &[f64],
+    params: &StatsParams,
+    mut counted: impl FnMut(Range<usize>),
+) {
     let mut moving = false;
     let mut pending = 0.0;
+    let mut pending_from = 1;
     for k in 1..t.len() {
         let dt = (t[k] - t[k - 1]) as f64 / 1000.0;
         let v = (speeds[k - 1] + speeds[k]) / 2.0;
         if v >= params.v_move_mps {
             if moving {
-                total += pending;
+                counted(pending_from..k);
             }
             pending = 0.0;
             moving = true;
-            total += dt;
+            counted(k..k + 1);
+            pending_from = k + 1;
         } else if moving {
             pending += dt;
             if pending > params.stop_delay_s {
@@ -374,7 +439,6 @@ fn moving_time(t: &[i64], speeds: &[f64], params: &StatsParams) -> f64 {
             }
         }
     }
-    total
 }
 
 /// Total ascent and descent in metres of an elevation profile given as
@@ -391,7 +455,7 @@ pub fn elevation_gain(
 
 /// Moving average of elevation over a window of `window_m` metres of travelled
 /// distance, centred on each point. Independent of the recording interval.
-fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
+pub(crate) fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
     let half = window_m / 2.0;
     let mut prefix = Vec::with_capacity(profile.len() + 1);
     prefix.push(0.0);

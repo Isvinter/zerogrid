@@ -24,6 +24,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::body::{changed_body, waiting_body};
 use crate::flight_sync::{
     changed_flights, changed_recordings, flight_states, recording_time, restamp_flights,
     synced_flight, unsent_flights,
@@ -76,6 +77,8 @@ pub enum SyncKind {
     MessagePart,
     /// How far an account has read a conversation.
     ChatState,
+    /// The body data of an account; one entry, the id is the user id.
+    Profile,
 }
 
 /// Where an entry stands in the synchronisation.
@@ -116,6 +119,9 @@ pub struct SyncTrack {
     /// Whether it counts in statistics and records; of a state of the server
     /// only if that names an origin.
     pub counts: bool,
+    /// Extra load carried on the tour in grams; `None` for none. Taken from
+    /// the server's state like the name: a state without it has none.
+    pub extra_load_g: Option<u32>,
 }
 
 /// A medium as the synchronisation sees it, deleted ones included.
@@ -191,6 +197,8 @@ pub struct Unsynced {
     /// Live messages changed since the server last had them, and own ones,
     /// also deleted, with a part or a file here that is not at the server.
     pub messages: u64,
+    /// The body data here are not safely at the server: see [`Storage::unsynced`].
+    pub body: bool,
 }
 
 /// The ids of the tracks that are synchronised in `scope`, deleted ones included.
@@ -301,10 +309,13 @@ fn entry_table(kind: SyncKind, scope: Scope) -> Entry {
         SyncKind::Message => ("messages", "server_rev", scope.syncs("owner")),
         SyncKind::MessagePart => ("message_parts", "server_rev", scope.syncs("owner")),
         SyncKind::ChatState => ("chat_states", "server_rev", scope.syncs("owner")),
+        SyncKind::Profile => ("body_profiles", "server_rev", scope.syncs("owner")),
     };
     let (time, deleted) = match kind {
         SyncKind::Recording => (recording_time(""), "deleted <> 0"),
-        SyncKind::MessagePart | SyncKind::ChatState => ("updated_at".into(), "0"),
+        SyncKind::MessagePart | SyncKind::ChatState | SyncKind::Profile => {
+            ("updated_at".into(), "0")
+        }
         _ => ("updated_at".into(), "deleted_at IS NOT NULL"),
     };
     Entry {
@@ -385,6 +396,7 @@ impl Storage {
             (SyncKind::Message, changed_messages(self.scope)),
             (SyncKind::MessagePart, changed_message_parts(self.scope)),
             (SyncKind::ChatState, changed_chat_states(self.scope)),
+            (SyncKind::Profile, changed_body(self.scope)),
         ] {
             let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query([])?;
@@ -435,10 +447,11 @@ impl Storage {
             Option<String>,
             Option<String>,
             bool,
+            Option<u32>,
         );
         let sql = format!(
             "SELECT name, activity, ended_at, stats_json, created_at, updated_at,
-                 deleted_at IS NOT NULL, sections_json, taken_from, counts
+                 deleted_at IS NOT NULL, sections_json, taken_from, counts, extra_load_g
              FROM tracks WHERE id = ?1 AND {}",
             self.scope.syncs("owner")
         );
@@ -456,6 +469,7 @@ impl Storage {
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             })
             .optional()?;
@@ -470,6 +484,7 @@ impl Storage {
             sections_json,
             taken_from,
             counts,
+            extra_load_g,
         ) = raw.ok_or(StorageError::NotFound(id))?;
         let stats = stats_json
             .map(|json| serde_json::from_str(&json))
@@ -503,6 +518,7 @@ impl Storage {
             values: sections_json,
             taken_from,
             counts,
+            extra_load_g,
         })
     }
 
@@ -570,9 +586,9 @@ impl Storage {
                 tx.execute(
                     "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json,
                          created_at, updated_at, deleted_at, rev, synced_rev, owner,
-                         sections_json, taken_from, counts)
+                         sections_json, taken_from, counts, extra_load_g)
                      VALUES (?1, ?2, ?3, 'finished', ?4, ?5, ?6, ?7, ?8, 1, 1, ?9, ?10, ?11,
-                         ?12)",
+                         ?12, ?13)",
                     params![
                         track.id,
                         track.name,
@@ -585,7 +601,8 @@ impl Storage {
                         owner,
                         values,
                         track.taken_from,
-                        track.counts
+                        track.counts,
+                        track.extra_load_g
                     ],
                 )?;
                 PutSynced::Done
@@ -596,7 +613,8 @@ impl Storage {
                          created_at = ?6, updated_at = ?7, deleted_at = ?8, synced_rev = rev,
                          sections_json = ?9, sections_checked = NULL,
                          taken_from = COALESCE(?10, taken_from),
-                         counts = CASE WHEN ?10 IS NULL THEN counts ELSE ?11 END
+                         counts = CASE WHEN ?10 IS NULL THEN counts ELSE ?11 END,
+                         extra_load_g = ?12
                      WHERE id = ?1",
                     params![
                         track.id,
@@ -609,7 +627,8 @@ impl Storage {
                         deleted_at,
                         values,
                         track.taken_from,
-                        track.counts
+                        track.counts,
+                        track.extra_load_g
                     ],
                 )?;
                 match (was_deleted, deleted_at) {
@@ -774,7 +793,7 @@ impl Storage {
                     [id],
                 )?;
             }
-            SyncKind::ChatState => {}
+            SyncKind::ChatState | SyncKind::Profile => {}
             _ => {
                 tx.execute("DELETE FROM sync_problems WHERE item_id = ?1", [id])?;
             }
@@ -1221,7 +1240,9 @@ impl Storage {
                      OR EXISTS (SELECT 1 FROM pack_modules m
                          WHERE m.id = p.item_id AND m.rev = p.rev)
                      OR EXISTS (SELECT 1 FROM pack_lists l
-                         WHERE l.id = p.item_id AND l.rev = p.rev))",
+                         WHERE l.id = p.item_id AND l.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM body_profiles b
+                         WHERE b.id = p.item_id AND b.rev = p.rev))",
                 scope.syncs_item("p.item_id")
             ),
         )?;
@@ -1244,7 +1265,8 @@ impl Storage {
                 + entries(changed_lists(scope))?
                 + entries(changed_messages(scope))?
                 + entries(changed_message_parts(scope))?
-                + entries(changed_chat_states(scope))?,
+                + entries(changed_chat_states(scope))?
+                + entries(waiting_body(scope))?,
             uploads: files(&uploads(scope))? + count(&self.conn, &of_messages.uploads)?,
             // Files of deleted entries come back with their entry, see `AppStore::downloads`.
             downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?
@@ -1272,7 +1294,14 @@ impl Storage {
     /// lives here; so do live messages. A message of the owner also counts
     /// while a part or a file of it here is not at the server, even deleted:
     /// its recipient is still owed it.
-    pub fn unsynced(&self) -> Result<Unsynced, StorageError> {
+    ///
+    /// The body data count (`body`) while there are some here and they are
+    /// not safely at the server: changed here, or the account has no key
+    /// here, or an entry of the server is held here (of another key or
+    /// format), or the server's entry is not known to be of the key here:
+    /// its mark is none or not `own_mark`, the mark of the key here (`None`
+    /// if there is no usable key). Body data that cannot be read count too.
+    pub fn unsynced(&self, own_mark: Option<&str>) -> Result<Unsynced, StorageError> {
         let scope = self.scope;
         let owns = scope.syncs("owner");
         let unsent = |alias: &str| {
@@ -1309,7 +1338,32 @@ impl Storage {
             modules: count(&self.conn, &unsent_entries("pack_modules", scope))?,
             lists: count(&self.conn, &unsent_lists(scope))?,
             messages: count(&self.conn, &unsent_messages(scope))?,
+            body: self.body_unsynced(own_mark)?,
         })
+    }
+
+    /// `body` of [`Storage::unsynced`].
+    fn body_unsynced(&self, own_mark: Option<&str>) -> Result<bool, StorageError> {
+        let Scope::Owner(user) = self.scope else {
+            return Ok(false);
+        };
+        let row = match self.body() {
+            Ok(Some(row)) => row,
+            Ok(None) => return Ok(false),
+            // Removal loses them as well; better said once too often.
+            Err(e) if e.is_damage() => return Ok(true),
+            Err(e) => return Err(e),
+        };
+        // A row made only to hold an entry of the server has no body data.
+        if row.profile == core_track::BodyProfile::new() {
+            return Ok(false);
+        }
+        let has_key = self.profile_key(user)?.is_some();
+        let own_at_server = match (row.server_mark.as_deref(), own_mark) {
+            (Some(server), Some(own)) => server == own,
+            _ => false,
+        };
+        Ok(row.changed || !has_key || row.held_json.is_some() || !own_at_server)
     }
 
     /// Removes everything `owner` owns and the account row; returns the media files (relative paths)
@@ -1326,6 +1380,7 @@ impl Storage {
              OR item_id IN (SELECT id FROM gear WHERE owner = ?1)
              OR item_id IN (SELECT id FROM pack_modules WHERE owner = ?1)
              OR item_id IN (SELECT id FROM pack_lists WHERE owner = ?1)
+             OR item_id IN (SELECT id FROM body_profiles WHERE owner = ?1)
              OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
                  AND item_id NOT IN (SELECT id FROM flight_recordings)
                  AND item_id NOT IN (SELECT item_id FROM sync_awaited
@@ -1373,6 +1428,7 @@ impl Storage {
             "DELETE FROM message_parts WHERE owner = ?1".into(),
             "DELETE FROM messages WHERE owner = ?1".into(),
             "DELETE FROM chat_states WHERE owner = ?1".into(),
+            "DELETE FROM body_profiles WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),
             "DELETE FROM accounts WHERE user_id = ?1".into(),

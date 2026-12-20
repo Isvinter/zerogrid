@@ -3,11 +3,14 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Activity, StatsParams, Track, TrackStats, compute_section_stats};
+use crate::{
+    Activity, EnergyBlocks, StatsParams, Track, TrackStats, compute_section_stats, has_model,
+    section_blocks,
+};
 
 /// Version of the rules that produce [`SectionValues`]. Raise it when the numbers
 /// change meaning, so that stored values are recomputed.
-pub const SECTION_RULES_VERSION: u32 = 1;
+pub const SECTION_RULES_VERSION: u32 = 2;
 
 /// Values of one section (segment) of a tour.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,6 +33,12 @@ pub struct SectionValues {
     pub moving_time_s: f64,
     pub max_speed_mps: f64,
     pub max_ele_m: Option<f64>,
+    /// Energy building blocks by the receiver's elevation (rules 2 on).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy: Option<EnergyBlocks>,
+    /// Energy building blocks by terrain data, once computed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dem_energy: Option<EnergyBlocks>,
 }
 
 /// The section values of a tour, with the rules version they were made under.
@@ -85,12 +94,14 @@ impl TourValues {
 /// Total and section values from one computation, without terrain values.
 pub fn tour_values(track: &Track) -> TourValues {
     let (stats, per_section) = compute_section_stats(track, StatsParams::for_activity);
+    let energy = section_blocks(track, StatsParams::for_activity);
     let sections = track
         .segments
         .iter()
         .zip(&per_section)
+        .zip(energy)
         .enumerate()
-        .map(|(i, (segment, s))| SectionValues {
+        .map(|(i, ((segment, s), energy))| SectionValues {
             activity: track.segment_activity(i),
             rest: segment.is_rest(),
             start_ms: segment.points.iter().find_map(|p| p.time_ms),
@@ -103,6 +114,8 @@ pub fn tour_values(track: &Track) -> TourValues {
             moving_time_s: s.moving_time_s,
             max_speed_mps: s.max_speed_mps,
             max_ele_m: s.max_ele_m,
+            energy,
+            dem_energy: None,
         })
         .collect();
     TourValues {
@@ -115,15 +128,64 @@ pub fn tour_values(track: &Track) -> TourValues {
 }
 
 impl TourSections {
-    /// Sets the terrain ascent/descent of every section from `dem`, the
-    /// per-section result of a terrain computation; false if the lengths differ.
-    pub fn set_terrain(&mut self, dem: &[TrackStats]) -> bool {
-        if dem.len() != self.sections.len() {
+    /// Sets the terrain ascent/descent and energy blocks of every section from
+    /// `dem` and `energy`, the per-section results of a terrain computation;
+    /// false if a length differs.
+    pub fn set_terrain(&mut self, dem: &[TrackStats], energy: &[Option<EnergyBlocks>]) -> bool {
+        if dem.len() != self.sections.len() || energy.len() != self.sections.len() {
             return false;
         }
-        for (section, d) in self.sections.iter_mut().zip(dem) {
+        for ((section, d), e) in self.sections.iter_mut().zip(dem).zip(energy) {
             section.dem_ascent_m = Some(d.ascent_m);
             section.dem_descent_m = Some(d.descent_m);
+            section.dem_energy = *e;
+        }
+        true
+    }
+
+    /// Whether the values come from older rules but still have one entry per
+    /// segment, so that [`TourSections::upgrade`] can complete them instead of
+    /// computing them anew.
+    pub fn needs_upgrade(&self, segments: usize) -> bool {
+        self.v < SECTION_RULES_VERSION && self.sections.len() == segments
+    }
+
+    /// Brings values of older rules to the current ones by adding the energy
+    /// blocks by the receiver's elevation (`energy`, one per section). Every
+    /// other value stays as it is, terrain values included. False if the
+    /// lengths differ.
+    #[must_use]
+    pub fn upgrade(&mut self, energy: &[Option<EnergyBlocks>]) -> bool {
+        if energy.len() != self.sections.len() {
+            return false;
+        }
+        for (section, e) in self.sections.iter_mut().zip(energy) {
+            section.energy = *e;
+        }
+        self.v = SECTION_RULES_VERSION;
+        true
+    }
+
+    /// Whether a section with an energy model has terrain ascent but no energy
+    /// blocks by terrain yet (values of older rules, before or after
+    /// [`TourSections::upgrade`]).
+    pub fn lacks_terrain_energy(&self) -> bool {
+        self.sections.iter().any(|s| {
+            !s.rest && has_model(s.activity) && s.dem_ascent_m.is_some() && s.dem_energy.is_none()
+        })
+    }
+
+    /// Fills in the terrain energy blocks of the sections that have none, from
+    /// `energy` (one per section); present ones stay. Returns whether the
+    /// lengths fit (false: nothing changed), not whether a value changed; a
+    /// caller that needs to know compares the values itself.
+    #[must_use]
+    pub fn add_terrain_energy(&mut self, energy: &[Option<EnergyBlocks>]) -> bool {
+        if energy.len() != self.sections.len() {
+            return false;
+        }
+        for (section, e) in self.sections.iter_mut().zip(energy) {
+            section.dem_energy = section.dem_energy.or(*e);
         }
         true
     }
@@ -171,6 +233,11 @@ impl SectionValues {
         self.dem_descent_m.unwrap_or(self.descent_m)
     }
 
+    /// Energy blocks by terrain data if present, else by the receiver.
+    pub fn blocks(&self) -> Option<EnergyBlocks> {
+        self.dem_energy.or(self.energy)
+    }
+
     /// Time that was not spent moving.
     pub fn pause_s(&self) -> f64 {
         (self.total_time_s - self.moving_time_s).max(0.0)
@@ -192,5 +259,7 @@ impl SectionValues {
             && self.dem_ascent_m.is_none_or(ok)
             && self.dem_descent_m.is_none_or(ok)
             && self.max_ele_m.is_none_or(f64::is_finite)
+            && self.energy.is_none_or(|e| e.is_sound())
+            && self.dem_energy.is_none_or(|e| e.is_sound())
     }
 }

@@ -6,8 +6,8 @@ use std::path::Path;
 use std::str::FromStr;
 
 use core_storage::{
-    MediaKind, MediaRecord, MediaSource, PutSynced, Storage, StorageError, SyncFile, SyncKind,
-    SyncMark, SyncMedia, SyncTrack, TrackState,
+    MAX_EXTRA_LOAD_G, MediaKind, MediaRecord, MediaSource, PutSynced, Storage, StorageError,
+    SyncFile, SyncKind, SyncMark, SyncMedia, SyncTrack, TrackState,
 };
 use core_sync::content::{
     MEDIA_FORMAT, MediaData, SectionData, TRACK_FORMAT, TakenData, TrackData, TrackValues,
@@ -71,6 +71,10 @@ pub(super) fn draft(
         SyncKind::Message => draft_message(storage, id, mark),
         SyncKind::MessagePart => draft_message_part(storage, id, mark),
         SyncKind::ChatState => draft_chat_state(storage, id, mark),
+        // Drafted by `profile::draft`, which needs the state of the round.
+        SyncKind::Profile => Err(StorageError::Invalid(
+            "body data are drafted with the round".into(),
+        )),
     }
 }
 
@@ -106,6 +110,7 @@ fn draft_track(storage: &mut Storage, id: Uuid, mark: SyncMark) -> Result<Draft,
             // Unreadable stored values are not sent; those of newer rules as stored.
             values: track.values.as_deref().and_then(TrackValues::from_json),
             taken: track.taken_from.map(|from| TakenData { from, counts }),
+            extra_load_g: track.extra_load_g,
         };
         item.data = serde_json::to_value(data).map_err(corrupt)?;
         item.files.push(points_ref(storage, id)?);
@@ -439,6 +444,10 @@ pub(super) fn take_track(
                 .map_err(corrupt)?,
             counts: data.taken.as_ref().is_none_or(|taken| taken.counts),
             taken_from: data.taken.map(|taken| taken.from),
+            // A value out of range, which no app of the account sets, counts as none.
+            extra_load_g: data
+                .extra_load_g
+                .filter(|g| (1..=MAX_EXTRA_LOAD_G).contains(g)),
         }
     };
 

@@ -299,7 +299,7 @@ fn taken_deletion_and_revival_drop_the_plan_row() {
     assert!(!has_row(&db, id));
     assert!(!db.sync_route(id).unwrap().has_plan);
     assert!(db.sync_uploads().unwrap().is_empty());
-    assert_eq!(db.unsynced().unwrap().routes, 0);
+    assert_eq!(db.unsynced(None).unwrap().routes, 0);
     assert!(!db.sync_states().unwrap().contains_key(&id));
 
     // A deletion taken from the server drops the row as well.
@@ -554,7 +554,7 @@ fn unsynced_counts_only_unsent_routes() {
     db.delete_route(gone, 2_000).unwrap();
 
     assert_eq!(
-        db.unsynced().unwrap(),
+        db.unsynced(None).unwrap(),
         Unsynced {
             routes: 2,
             ..Unsynced::default()
@@ -562,7 +562,7 @@ fn unsynced_counts_only_unsent_routes() {
     );
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 

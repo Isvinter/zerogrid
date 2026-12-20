@@ -843,7 +843,7 @@ fn unsynced_counts_only_unsent_flights() {
     db.delete_track(gone, 2_000).unwrap();
 
     assert_eq!(
-        db.unsynced().unwrap(),
+        db.unsynced(None).unwrap(),
         Unsynced {
             flights: 3,
             ..Unsynced::default()
@@ -851,7 +851,7 @@ fn unsynced_counts_only_unsent_flights() {
     );
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 
@@ -1256,7 +1256,7 @@ fn media_of_flights_count_as_those_of_tours() {
     // Changed, to be sent, and counted as not at the server.
     assert_eq!(changed(&db), [(SyncKind::Media, photo)]);
     assert_eq!(db.sync_states().unwrap()[&f], SyncState::Waiting);
-    assert_eq!(db.unsynced().unwrap().media, 1);
+    assert_eq!(db.unsynced(None).unwrap().media, 1);
     assert_eq!(db.sync_backlog().unwrap().entries, 1);
     // Sent, its file held here and not at the server yet.
     accept(&mut db, SyncKind::Media, photo);
@@ -1268,7 +1268,7 @@ fn media_of_flights_count_as_those_of_tours() {
     db.put_sync_file(&file).unwrap();
     assert_eq!(db.sync_uploads().unwrap(), std::slice::from_ref(&file));
     assert_eq!(db.sync_states().unwrap()[&f], SyncState::Waiting);
-    assert_eq!(db.unsynced().unwrap().media, 1);
+    assert_eq!(db.unsynced(None).unwrap().media, 1);
     // At the server: nothing left.
     db.put_sync_file(&SyncFile {
         at_server: true,
@@ -1276,7 +1276,7 @@ fn media_of_flights_count_as_those_of_tours() {
     })
     .unwrap();
     assert_eq!(db.sync_states().unwrap()[&f], SyncState::Synced);
-    assert_eq!(db.unsynced().unwrap(), Unsynced::default());
+    assert_eq!(db.unsynced(None).unwrap(), Unsynced::default());
     // A problem of the medium is one of the flight.
     let rev = mark(&db, SyncKind::Media, photo).rev;
     db.set_sync_problem(photo, rev, "invalid").unwrap();

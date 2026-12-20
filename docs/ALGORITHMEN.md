@@ -575,8 +575,9 @@ und lesen keine Tour neu. Sky hat keine gespeicherten Werte und liest seine IGC-
   Bewegung, Höchstgeschwindigkeit, höchster Punkt (Empfängerhöhe). Es gelten genau die Regeln
   von Abschnitt 1, auch für Rast und die Zeit über Abschnittsgrenzen; die Abschnitte ergeben
   zusammen die Summe.
-- `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 1). Ändern sich
-  Filter oder Parameter, wird sie erhöht; das Nachrechnen (unten) nimmt dann alle Touren neu.
+- `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 2; Version 2 brachte
+  die Energie-Bausteine, Abschnitt 14). Ändern sich Filter oder Parameter, wird sie erhöht;
+  das Nachrechnen (unten) nimmt dann alle Touren neu (der Schritt von 1 auf 2 ergänzt nur).
   Werte passen nur, wenn `v` stimmt und es je Segment genau einen Eintrag gibt.
 - Geschrieben werden beide Spalten zusammen an jeder Stelle, die die Statistik einer Tour
   schreibt (Aufnahme beenden, Sportart von Tour oder Abschnitt ändern, Umstellen, GPX- und
@@ -594,16 +595,22 @@ Ein Durchgang im Hintergrund; Base stößt ihn nach dem Start, nach jedem Abglei
 Import oder Empfang von Touren und nach einem Kontowechsel an. Läuft schon einer, folgt genau
 einer nach. Danach meldet Base `stats:changed`, und die Seite lädt neu.
 
-- Er nimmt die fertigen Touren (keine Flüge) des offenen Kontos, deren Abschnittswerte fehlen
-  oder die unter dem jetzigen **Kartenstand** noch nicht geprüft sind (Spalte
-  `sections_checked`). Der Kartenstand ist ein Hash über die eingeschalteten Regionen mit
+- Er nimmt die fertigen Touren (keine Flüge) des offenen Kontos, deren Abschnittswerte fehlen,
+  deren `v` älter als die jetzige Regelversion ist (auch wenn sie schon geprüft sind) oder die
+  unter dem jetzigen **Kartenstand** noch nicht geprüft sind (Spalte `sections_checked`). Der Kartenstand ist ein Hash über die eingeschalteten Regionen mit
   Höhenkacheln (Id, Version, Prüfsumme der Höhendatei); er ändert sich, wenn so eine Region
   dazukommt, ersetzt, entfernt, ein- oder ausgeschaltet wird.
-- Passen die gespeicherten Werte nicht (fehlen, ältere `v`, andere Zahl von Segmenten), rechnet
-  er sie neu – auch `stats_json`, so dass überall eine Rechnung gilt.
-- Fehlen Geländewerte und deckt das Modell die Tour jetzt ab, füllt er sie nach. Vorhandene
-  Geländewerte überschreibt er nicht; sonst schöben sich zwei Geräte mit verschiedenen Karten
-  die Werte hin und her.
+- Werte von Version 1 mit je Segment einem Eintrag **ergänzt** er nur (`TourSections::upgrade`):
+  die GPS-Bausteine kommen dazu, `v` wird 2, alle übrigen Werte – auch `stats_json` und die
+  Geländewerte – bleiben bitgleich, auch auf Geräten ohne Karte. Zählt als `upgraded`.
+- Passen die gespeicherten Werte sonst nicht (fehlen, andere Zahl von Segmenten), rechnet er
+  sie neu – auch `stats_json`, so dass überall eine Rechnung gilt.
+- Fehlen Geländewerte und deckt das Modell die Tour jetzt ab, füllt er sie nach, mit den
+  Gelände-Bausteinen aus demselben Lauf (doppelte Glättung). Vorhandene Geländewerte
+  überschreibt er nicht; sonst schöben sich zwei Geräte mit verschiedenen Karten die Werte hin
+  und her. Fehlen bei vorhandenen Geländewerten nur die Gelände-Bausteine
+  (`lacks_terrain_energy`), ergänzt er nur diese (`add_terrain_energy`). Bleibt dabei alles
+  gleich (etwa ein Radabschnitt ohne Zeiten, der nie Bausteine hat), setzt er nur die Marke.
 - Ändert sich nichts, setzt er nur die Marke (`rev` bleibt, nichts wird abgeglichen); ein
   zweiter Lauf ohne neue Lage schreibt nichts. Er ändert nichts außer `stats_json`,
   `sections_json` und der Marke.
@@ -1122,3 +1129,204 @@ Telefon), das Verhalten mit und ohne installierte Region, und alle Werte im echt
 Reserve 150 m, Abhaken bei 300 m, Reichweite 15 km, Wahrscheinlichkeit 0,15, die Wechselregel
 20 % / 10 s, und ob der Pfeil zu einem Punkt brauchbar ist. Festlegungen ohne Vorbild liegen bei
 Claude und sind in der Spezifikation genannt.
+
+## 14. Energieverbrauch: Bausteine je Abschnitt (`core-track`, Modul `energy`)
+
+Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-20-energieverbrauch-design.md`.
+Hier steht nur, was aus den Punkten entsteht; Körperdaten und die fertige Zahl kommen später
+dazu.
+
+### Bausteine
+
+`core_track::section_blocks(Track, params_of)` gibt je Segment zwei Werte zurück
+(`EnergyBlocks`), beide schon Stoffwechselenergie über dem Ruhezustand:
+
+- `per_kg_j`: Joule je kg bewegter Masse (Körper, Rad, Zusatzgewicht),
+- `fixed_j`: Joule unabhängig von der Masse (Luftwiderstand beim Rad).
+
+Die fertige Zahl ist später `per_kg_j · bewegte Masse + fixed_j`. Die Bausteine hängen nur von
+den Punkten ab, nicht von den Körperdaten.
+
+Keine Bausteine (`None`) gibt es für Rasten, für Longboard, „Keine Angabe“ und Flüge, für
+Rad, MTB und Skitour ohne Zeitstempel, und wenn die Summe eines Abschnitts nicht stimmig ist.
+Stimmig (`EnergyBlocks::is_sound`) heißt: beide Werte endlich, `fixed_j ≥ 0` und
+`per_kg_j · 110 + fixed_j ≥ 0`. `per_kg_j` darf negativ sein: Auf einer sanften Abfahrt mit dem
+Rad schiebt die Schwerkraft (negativer Anteil je kg), während die Luft kostet; jedes zählende
+Wegstück erfüllt die Bedingung nach der Bergab-Regel, also auch ihre Summe. Wandern ohne
+Zeitstempel rechnet mit allen Wegstücken.
+
+### Wegstücke
+
+Gerechnet wird je Wegstück zwischen zwei Fixen, mit genau den Bausteinen von Abschnitt 1:
+
+- Filter (`filter_segment`), Weg und Höhenprofil des Segments (`SegmentWay`, derselbe wie für
+  Distanz und Höhenmeter; Stillstand unter 3 m zählt nicht), Lücken über `max_gap_s` trennen
+  (`gap_chunks`, ebenfalls geteilt).
+- **Nur Wegstücke in Bewegung**, nach derselben Entscheidung wie die Zeit in Bewegung
+  (`moving_intervals`, die auch `moving_time` nutzt; Fenster `move_window_s`). Ein kurzer
+  Abfall unter `v_move` zählt mit, ein langer nicht.
+- **Lücken** über 30 s zählen nicht (bei der Zeit in Bewegung werden sie geschätzt, hier nicht).
+- **Tempo** für Luft und Beschleunigen: wie die Höchstgeschwindigkeit der zeitgewichtete Median
+  der Einzelgeschwindigkeiten über `speed_window_s` (10 s), bzw. der Median der
+  Dopplergeschwindigkeit, wenn der Empfänger sie meldet. Einzelne falsche Zeitstempel heben es
+  nicht an (die Nettoverschiebung tat das an echten Komoot-Tracks bis über 90 km/h).
+- **Steigung:** aus dem Höhenprofil des Abschnitts, geglättet wie für die Höhenmeter
+  (`ele_smooth_m`), als Höhenunterschied über ein Fenster von mindestens 30 m Weg um die Mitte
+  des Wegstücks (an den Enden des Profils kürzer). Ohne Höhen: Steigung 0.
+- **Höhe** für die Luftdichte: das geglättete Profil in der Mitte des Wegstücks, ohne Höhen
+  0 m.
+- Die gerade Linie, die nach einer Rast zur Distanz kommt (Abschnitt 1), zählt hier nicht.
+
+### Wandern
+
+Gehkosten nach Minetti u. a. 2002 (J Appl Physiol 93: 1039), Steigung `i` begrenzt auf
+−0,45 … +0,45:
+
+```
+C(i) = 280,5·i⁵ − 58,7·i⁴ − 76,8·i³ + 51,9·i² + 19,6·i + 2,5     [J/(kg·m)]
+W(i) = 1,10 · C(i)                          für i ≥ 0
+W(i) = 1,10 · max(C(i), 0,65 · C(0))        für i < 0
+per_kg_j += W(i) · d          fixed_j = 0
+```
+
+- **Boden bergab** `HIKE_DOWNHILL_FLOOR = 0,65`: bergab nie weniger als 65 % der Kosten in der
+  Ebene (1,625 J/(kg·m)). Minetti ist eine Laufbandkurve; ihr Minimum (etwa 1,0 J/(kg·m) bei
+  −12 %, 40 % der Ebene) liegt weit unter dem, was ein Abstieg auf einem Bergweg kostet. Der Boden
+  greift etwa zwischen −6 % und −25 %; steiler steigt die Kurve wieder über ihn und gilt selbst.
+- **Geländefaktor** `HIKE_TERRAIN_FACTOR = 1,10` auf alles (echte Wege statt Laufband).
+- Beides nur für Wandern (`hiking_cost`); die Skitour rechnet mit `walking_cost`, also der reinen
+  Kurve.
+- Vom Nutzer nach dem Abschluss-Review entschieden (2026-12-20). Beispiele (Tests in
+  `energy.rs`): 5 km eben, 70 kg: rund 230 kcal netto. 5 km mit +12 % und 5 km mit −12 %, 80 kg
+  + 8 kg Last: rund 820 kcal (vorher 680), davon der Abstieg rund 190 kcal (vorher 106). Gegen
+  Feldwerte nach Pandolf mit Abstiegskorrektur und Geländefaktor 1,2 (rund 940 kcal) und das
+  Compendium (rund 850–1100 kcal) liegt die Zahl für Wanderungen damit immer noch eher zu niedrig
+  als zu hoch.
+
+Last zählt wie Körpermasse (übliche Näherung bis etwa ein Drittel des Körpergewichts).
+
+### Skitour
+
+Die gröbste der vier Schätzungen, keine eigene Studie dahinter:
+
+- Steigung ≥ −3 %: Gehformel `C(i)` (ohne Boden und Geländefaktor des Wanderns) × 1,3 (Schnee,
+  Ski an den Füßen).
+- Steigung < −3 % (Abfahrt): nach Zeit, 4,65 J je kg und Sekunde (etwa 4 MET über Ruhe).
+
+Alles in `per_kg_j`; die Ausrüstung gehört ins Zusatzgewicht.
+
+### Rad und MTB
+
+Mechanische Arbeit je Wegstück (Länge `d`, Dauer `dt`, Tempo `v₁`, `v₂` an seinen Enden,
+`v` ihr Mittel), Steigung begrenzt auf −0,25 … +0,25:
+
+```
+masse_j_je_kg = g·(Crr + i)·d + Δkin                       g = 9,81 m/s²
+luft_j        = 0,5 · ρ · CdA · v² · d                     ρ = 1,225 · exp(−Höhe / 8400 m)
+```
+
+- **Beschleunigen (`Δkin`)**: die Zunahme von v²/2 auf dem Wegstück, aber mit Hysterese wie
+  bei den Höhenmetern: Ein Anstieg zählt erst, wenn das Tempo 3 m/s (10,8 km/h) über dem
+  letzten Tiefpunkt liegt, dann ganz (vom Tiefpunkt an); jeder weitere Höchstwert zählt sofort.
+  Ein neuer Tiefpunkt gilt erst nach einem Abfall um ebenso viel. Anfahren nach einem Halt
+  zählt so voll, das Zittern eines verrauschten Tempos um ein gleichmäßiges nicht. Ohne
+  Hysterese machte GPS-Rauschen (σ 2–4 m) auf einer gleichmäßigen Fahrt 26–41 % des
+  `per_kg_j` aus; jetzt unter 3 % (Test `gps_noise_on_a_steady_ride_adds_little_kinetic_energy`).
+  Zehn Halte aus 18 km/h werden zu 91–104 % gezählt (`stop_and_go_counts_its_accelerations`).
+  Kleine Tempowechsel unter 3 m/s zählen nicht (eher zu wenig als zu viel).
+- **Bergab-Regel:** Ist `masse_j_je_kg · 110 kg + luft_j ≤ 0`, rollt das Rad von selbst; das
+  Wegstück zählt gar nicht. Sonst zählen beide Anteile voll, auch ein negativer Anteil je kg.
+  Ab 110 kg bewegter Masse kann ein Wegstück geringfügig negativ beitragen (hingenommen);
+  `section_energy` schneidet die Nettozahl eines Abschnitts bei 0 ab.
+- Stoffwechsel = mechanisch / (0,97 Antrieb · 0,24 Wirkungsgrad).
+- **Tretanteil:** je zählendes Wegstück 1,2 J je kg und Sekunde dazu (Beine bewegen ohne Last,
+  etwa 1 MET, wie in der ACSM-Radformel).
+- `per_kg_j += masse_j_je_kg / 0,2328 + 1,2 · dt`, `fixed_j += luft_j / 0,2328`.
+
+| | Crr | CdA |
+|---|---|---|
+| Rad (Trekking) | 0,008 | 0,55 m² |
+| MTB | 0,015 | 0,60 m² |
+
+Zum Vergleich (Tests in `energy.rs`): 10 km eben mit 18 km/h, 89 kg bewegt, ergeben rund
+210 kcal netto; 5 km eben zu Fuß 13 750 J je kg (70 kg: rund 230 kcal).
+
+### Zwei Sätze, Speichern und Nachrechnen
+
+- Wie bei Auf- und Abstieg gibt es je Abschnitt einen Satz aus den Empfängerhöhen
+  (`energy`, `tour_values` füllt ihn) und einen aus den Geländehöhen (`dem_energy`,
+  `TourSections::set_terrain`). Gerechnet wird mit dem Geländesatz, wenn es ihn gibt
+  (`SectionValues::blocks`).
+- Beide Felder sind optional und fehlen im JSON, wenn leer; Werte von Regelversion 1 lesen
+  sich ohne sie. `SECTION_RULES_VERSION` ist 2.
+- `TourSections::upgrade` bringt Werte von Version 1 auf 2: setzt nur `energy` und `v`, alle
+  übrigen Werte (auch die Geländewerte) bleiben. `needs_upgrade` sagt, ob das geht (ältere
+  Version, je Segment ein Eintrag). `add_terrain_energy` füllt nur fehlende Geländesätze;
+  `lacks_terrain_energy` meldet Abschnitte mit Geländewerten und GPS-Satz, aber ohne
+  Geländesatz.
+
+### Vom Baustein zur Zahl
+
+`section_energy` und `tour_energy` machen aus den Bausteinen, den Körperdaten (`BodyProfile`)
+und dem Zusatzgewicht die Zahl. Es sind reine Funktionen; die fertige Zahl wird nirgends
+gespeichert.
+
+```
+netto_j  = max(0, per_kg_j · bewegte_masse_kg + fixed_j)
+brutto_j = netto_j + grundumsatz_w · gesamtzeit_s
+```
+
+- Bewegte Masse: Körpergewicht + Zusatzgewicht, bei Rad und MTB zusätzlich das Radgewicht
+  (Vorgabe 14 kg). Das Körpergewicht ist das am Tag des Abschnittsbeginns gültige (letzter
+  Eintrag des Gewichtsverlaufs, dessen Tag nicht nach dem Beginn liegt; davor und ohne Zeit
+  der erste).
+- Grundumsatz nach Mifflin-St Jeor: `10·kg + 6,25·cm − 5·Alter + s` kcal je Tag mit `s = +5`
+  (männlich), `−161` (weiblich), `−78` (keine Angabe), umgerechnet in Watt (1 kcal = 4184 J).
+  Alter = Jahr (UTC) des Abschnittsbeginns − Geburtsjahr; ohne Zeit das Jahr des ersten
+  Gewichtseintrags. Der Grundumsatz rechnet mit dem Körpergewicht allein und ist nie kleiner
+  als 0 (bei den kleinsten und ältesten erlaubten Angaben ergäbe die Formel weniger).
+- Rast: netto 0, brutto nur Grundumsatz über die Gesamtzeit.
+- Kein Wert (`None`, nicht 0) ohne vollständige Körperdaten (Geburtsjahr, Größe, ein Gewicht),
+  bei Aktivitäten ohne Modell (Longboard, „Keine Angabe“) und bei einem Abschnitt ohne
+  Bausteine.
+- Tour: `total` ist die Summe aller Abschnitte mit Wert, `None`, wenn kein Abschnitt außer
+  Rasten einen hat. `partial` heißt: ein solcher Abschnitt hat keinen Wert, ein anderer schon.
+- Anzeige: `kcal = J / 4184`; `round_kcal` rundet auf 10, ab 1000 auf 50; `round_kj` auf 10,
+  ab 5000 auf 100.
+- Körperdaten: Eingaben außerhalb von Geburtsjahr 1900–laufendes Jahr, Größe 80–250 cm,
+  Gewicht 20–300 kg, Radgewicht 0–50 kg weist `BodyProfile::apply` ab. `merged` vereinigt zwei
+  Stände (je Tag gewinnt das spätere `changed_ms`, die vier Felder vom späteren
+  `fields_changed_ms`) und ist kommutativ und idempotent.
+
+### An der Tour
+
+`App::tour_energy` (und `TrackDetail::energy`) rechnet die Zahl einer Tour bei jedem Aufruf aus
+den gespeicherten Abschnittswerten, den Körperdaten des Kontos und dem Zusatzgewicht der Tour;
+Punkte braucht es nicht. Der Zustand (`EnergyStatus`) sagt, warum es keine Zahl gibt, in dieser
+Reihenfolge:
+
+- `not_counted`: aus einer Nachricht übernommen und nicht in der eigenen Statistik.
+- `no_model`: kein Abschnitt außer Rasten hat ein Modell (Longboard, „Keine Angabe“, Flug).
+  Passen die Werte nicht zu den Abschnitten, entscheidet die Sportart der Tour.
+- `no_body`: Körperdaten fehlen, sind unvollständig oder nicht lesbar.
+- `waiting`: kein Abschnitt mit Modell hat schon Bausteine, und sie kommen noch: Die Werte
+  sind nach älteren Regeln (Version unter `SECTION_RULES_VERSION`) oder passen nicht zu den
+  Abschnitten (Punkte noch nicht da).
+- `unavailable`: die Werte sind nach den aktuellen Regeln, aber kein Abschnitt mit Modell hat
+  Bausteine, und es kommen auch keine (eine Rad-Tour ohne Zeiten).
+- `value`: netto und brutto in kcal, netto in kJ, je Abschnitt netto in kcal (Rasten ohne
+  eigenen Wert), alles gerundet; `partial` wie bei `tour_energy`.
+
+`asks_load` sagt, ob die Zeile für das Zusatzgewicht erscheint (ein Abschnitt hat ein Modell und
+die Tour zählt). `App::set_tour_extra_load` setzt es (0 heißt keins, über 100 kg abgewiesen) als
+Änderung der Tour.
+
+### Bekannte Grenzen
+
+- Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie
+  liegt beim Rad deshalb eher unter als über den üblichen Tabellenwerten.
+- Der Beschleunigungsanteil ist an synthetischem Rauschen und zwei echten Komoot-Touren
+  geprüft (`fixtures/gpx/real`, ohne Doppler, Höhen entfernt): Sylvensteinsee 19 % (vorher
+  45 %), Rottach-Egern–Obergries 7 % (vorher 20 %). Wie viel davon echtes Anfahren ist, lässt
+  sich an diesen Tracks nicht trennen; Fahrten aus Trail mit Doppler stehen noch aus.
+- Lücken über 30 s und die Linie nach einer Rast fehlen in den Bausteinen.

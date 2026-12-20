@@ -67,13 +67,16 @@ export function accountErrorText(e: unknown): string {
 
 /**
  * "Noch nicht am Server: 2 Touren, 1 Route. Das geht dabei verloren.",
- * counts of 0 left out; empty if nothing would be lost.
+ * counts of 0 left out, and a sentence of its own for the body data; empty
+ * if nothing would be lost.
  */
 export function unsyncedWarning(unsynced: Unsynced): string {
   const parts = (["tours", "media", "routes", "flights", "gear", "modules", "lists"] as const)
     .filter((kind) => unsynced[kind] > 0)
     .map((kind) => t(`account.remove.${kind}.${unsynced[kind] === 1 ? "one" : "many"}`, { n: unsynced[kind] }));
-  return parts.length === 0 ? "" : t("account.remove.unsynced", { what: parts.join(", ") });
+  const sentences = parts.length === 0 ? [] : [t("account.remove.unsynced", { what: parts.join(", ") })];
+  if (unsynced.body) sentences.push(t("account.remove.body"));
+  return sentences.join(" ");
 }
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */

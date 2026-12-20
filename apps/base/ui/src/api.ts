@@ -54,6 +54,8 @@ export interface TrackRecord {
   taken_from: string | null;
   /** Whether it counts in statistics and records. */
   counts: boolean;
+  /** Extra load carried on the tour in grams; `null` for none. */
+  extra_load_g: number | null;
 }
 
 export interface RecordingState {
@@ -654,6 +656,47 @@ export interface TrackDetail {
   flight: FlightDetail | null;
   /** False while the points of a synchronised tour are not on this device yet. */
   points_here: boolean;
+  /** The energy estimate, computed from the body data of the account. */
+  energy: TourEnergyView;
+}
+
+export type Sex = "female" | "male" | "unspecified";
+
+/** What a person types in; the weight is the one of today. */
+export interface BodyFields {
+  sex: Sex;
+  birth_year: number | null;
+  height_cm: number | null;
+  bike_kg: number;
+  weight_kg: number | null;
+}
+
+/** Whether the body data go to the other devices of the account. */
+export type BodySync = "device_only" | "ready" | "needs_password" | "unreadable";
+
+export interface BodyState {
+  /** `null` until something was entered. */
+  fields: BodyFields | null;
+  /** Birth year, height and a weight are known. */
+  complete: boolean;
+  sync: BodySync;
+}
+
+/** `waiting`: the values get their building blocks later; `unavailable`: they never will (a bike tour without times). */
+export type EnergyStatus = "value" | "no_body" | "no_model" | "waiting" | "unavailable" | "not_counted";
+
+/** Energy above rest (net) except `gross_kcal`; kJ are the joules to show. */
+export interface TourEnergyView {
+  status: EnergyStatus;
+  net_kcal: number | null;
+  net_kj: number | null;
+  gross_kcal: number | null;
+  /** Net kcal per section; `null` for a rest and a section without a value. */
+  sections: (number | null)[];
+  partial: boolean;
+  extra_load_g: number | null;
+  /** The extra load can be given for this tour. */
+  asks_load: boolean;
 }
 
 export type SourceStatus =
@@ -1183,6 +1226,8 @@ export interface Unsynced {
   gear: number;
   modules: number;
   lists: number;
+  /** The body data here are not safely at the server (changed, no key here, or the server's entry is of another key). */
+  body: boolean;
 }
 
 /** "Gerät hinzufügen": the QR code of the link, the code to type, and how long it holds. */
@@ -1209,6 +1254,13 @@ export const api = {
   trackRename: (id: string, name: string) => invoke<void>("track_rename", { id, name }),
   /** Gives every section but the rests this sport; the values are computed anew. */
   trackSetActivity: (id: string, activity: Activity) => invoke<TrackDetail>("track_set_activity", { id, activity }),
+  trackSetExtraLoad: (id: string, grams: number | null) =>
+    invoke<TrackDetail>("track_set_extra_load", { id, grams }),
+  bodyState: () => invoke<BodyState>("body_state"),
+  /** `todayStartMs`: local midnight of today. Errors keep their code (`body_height`, `body_weight`, …). */
+  bodySave: (fields: BodyFields, todayStartMs: number) =>
+    invoke<BodyState>("body_save", { fields, todayStartMs }),
+  bodyGivePassword: (password: string) => invoke<BodyState>("body_give_password", { password }),
   trackSetSectionActivity: (id: string, index: number, activity: Activity) =>
     invoke<TrackDetail>("track_set_section_activity", { id, index, activity }),
   /** Whether a tour taken over from a message counts in statistics and records. */
@@ -1514,6 +1566,8 @@ export const events = {
     listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
   /** A round took gear, packing modules or packing lists from the server: changed, new or deleted. */
   onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
+  /** The body data changed (here, by the password, or by a round): read them and the open tour again. */
+  onBodyChanged: (handler: () => void): Promise<UnlistenFn> => listen("body:changed", () => handler()),
   /** A round took messages or read marks of these chats (chat ids; empty if only the contacts changed). */
   onSyncMessages: (handler: (chats: string[]) => void): Promise<UnlistenFn> =>
     listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),

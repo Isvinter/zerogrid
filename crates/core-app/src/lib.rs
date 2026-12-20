@@ -5,6 +5,8 @@
 mod accounts;
 mod app;
 mod attachments;
+mod body;
+mod energy;
 mod error;
 mod farewell;
 mod flights;
@@ -40,9 +42,11 @@ pub use app::{
 };
 // `SentTour` is the one of `transfer` (sent to a Base at home).
 pub use attachments::{AttachmentFile, AttachmentView, PlacePoint, SentTour as SentTourMessage};
+pub use body::{BodyState, BodySync};
 pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
 pub use core_sync::error::SyncError;
 pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};
+pub use energy::{EnergyStatus, TourEnergyView};
 pub use error::{AppError, TransferError};
 pub use flights::{
     FLIGHTS_DIR, FlightChange, FlightDetail, FlightEntry, FlightImport, FlightMode,

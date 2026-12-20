@@ -21,6 +21,7 @@ pub const MESSAGE_TEXT_FORMAT: u32 = 1;
 pub const MESSAGE_FORMAT: u32 = 2;
 pub const MESSAGE_PART_FORMAT: u32 = 1;
 pub const CHAT_STATE_FORMAT: u32 = 1;
+pub const PROFILE_FORMAT: u32 = 1;
 /// Longest message text, in Unicode scalars after `trim`.
 pub const MESSAGE_TEXT_MAX: usize = 4000;
 
@@ -46,6 +47,11 @@ pub struct TrackData {
     /// Where a tour taken from a message came from; `None` for own tours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<TakenData>,
+    /// Extra load carried on the tour in grams; `None` for none and from
+    /// older apps. Only between the devices of the account: never in a
+    /// message, a package or a GPX file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_load_g: Option<u32>,
 }
 
 /// The origin of a tour taken from a message.
@@ -388,6 +394,19 @@ pub struct ChatStateData {
     pub read_until_ms: i64,
 }
 
+/// The body data of an account, sealed on the device; kind `profile`. The
+/// server holds only this; `key` says which key sealed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileData {
+    pub v: u32,
+    /// Key mark (16 hex characters), not the key.
+    pub key: String,
+    /// Base64 (standard, padded) of the 24-byte nonce.
+    pub nonce: String,
+    /// Base64 (standard, padded) of the ciphertext with its tag.
+    pub ct: String,
+}
+
 #[cfg(test)]
 mod tests {
     use core_track::SectionValues;
@@ -432,9 +451,12 @@ mod tests {
                     moving_time_s: 50.0,
                     max_speed_mps: 1.5,
                     max_ele_m: Some(512.0),
+                    energy: None,
+                    dem_energy: None,
                 }],
             })),
             taken: None,
+            extra_load_g: None,
         }
     }
 
@@ -583,6 +605,19 @@ mod tests {
         let value = serde_json::to_value(&none).unwrap();
         assert_eq!(value["weight_g"], serde_json::Value::Null);
         assert_eq!(serde_json::from_value::<GearData>(value).unwrap(), none);
+    }
+
+    #[test]
+    fn profile_data_round_trips() {
+        let data = ProfileData {
+            v: PROFILE_FORMAT,
+            key: "0123456789abcdef".into(),
+            nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            ct: "c2VhbGVk".into(),
+        };
+        let text = serde_json::to_string(&data).unwrap();
+        let back: ProfileData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
     }
 
     #[test]
@@ -907,5 +942,26 @@ mod tests {
         let back: TrackData =
             serde_json::from_value(serde_json::to_value(&taken).unwrap()).unwrap();
         assert_eq!(back, taken);
+    }
+
+    #[test]
+    fn track_data_without_the_field_reads() {
+        // As an app from before the extra load sends it.
+        let mut value = serde_json::to_value(track()).unwrap();
+        assert!(value.get("extra_load_g").is_none());
+        value.as_object_mut().unwrap().remove("extra_load_g");
+        assert_eq!(
+            serde_json::from_value::<TrackData>(value)
+                .unwrap()
+                .extra_load_g,
+            None
+        );
+        let loaded = TrackData {
+            extra_load_g: Some(7_500),
+            ..track()
+        };
+        let value = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(value["extra_load_g"], 7_500);
+        assert_eq!(serde_json::from_value::<TrackData>(value).unwrap(), loaded);
     }
 }

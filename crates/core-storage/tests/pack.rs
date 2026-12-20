@@ -38,10 +38,10 @@ fn not_found<T: std::fmt::Debug>(result: Result<T, StorageError>, id: Uuid) {
 }
 
 #[test]
-fn schema_version_is_16() {
+fn schema_version_is_17() {
     let db = Storage::open_in_memory().unwrap();
-    assert_eq!(db.schema_version().unwrap(), 16);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 16);
+    assert_eq!(db.schema_version().unwrap(), 17);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 17);
 }
 
 #[test]
@@ -207,10 +207,10 @@ fn unsynced_counts_the_live_gear_and_modules_of_the_account() {
         modules: 1,
         ..Unsynced::default()
     };
-    assert_eq!(db.unsynced().unwrap(), expected);
+    assert_eq!(db.unsynced(None).unwrap(), expected);
     for scope in [Scope::Owner(kim()), Scope::Unowned, Scope::Nobody] {
         db.set_scope(scope);
-        assert_eq!(db.unsynced().unwrap(), Unsynced::default(), "{scope:?}");
+        assert_eq!(db.unsynced(None).unwrap(), Unsynced::default(), "{scope:?}");
     }
 }
 
