@@ -629,3 +629,41 @@ fn removal_warns_while_body_data_are_not_safely_at_the_server() {
     core_app::testing::sync_round(&c, world.user, WIFI, MAX_FILE_BYTES).unwrap();
     assert!(!body(&c));
 }
+
+#[test]
+fn online_unlock_replaces_a_key_of_an_older_password() {
+    let world = World::new("body-unlock-new-key");
+    body_on_both(&world);
+    let before = server_mark(&world);
+    let key = |dir: &std::path::Path| {
+        World::storage(dir, world.user)
+            .profile_key(world.user)
+            .unwrap()
+            .unwrap()
+    };
+    let (old_key, _) = key(&world.b_dir);
+    // The password reset and redeemed elsewhere; Base still has the old key.
+    let (c, _c_dir) = reset(&world);
+
+    world.b.lock().unwrap();
+    let how = world.b.unlock(world.user, NEW_PASSWORD).unwrap();
+    assert_eq!(how, Unlocked::Online);
+    let (new_key, fresh) = key(&world.b_dir);
+    assert!(new_key != old_key, "the old key stayed");
+    assert!(fresh);
+
+    // The body data go up sealed with the new key, readable with the new password.
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_ne!(server_mark(&world), before);
+    core_app::testing::sync_round(&c, world.user, WIFI, MAX_FILE_BYTES).unwrap();
+    let state = c.body_state().unwrap();
+    assert_eq!(state.sync, BodySync::Ready);
+    assert_eq!(state.fields, Some(fields(63.25)));
+
+    // The same key again: stored as it was, no longer fresh.
+    assert!(!key(&world.b_dir).1);
+    world.b.lock().unwrap();
+    world.b.unlock(world.user, NEW_PASSWORD).unwrap();
+    assert!(key(&world.b_dir) == (new_key, false), "the key changed");
+}

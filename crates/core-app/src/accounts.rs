@@ -540,20 +540,27 @@ impl App {
         if let Ok(how) = result {
             // Without a key the page of the body data asks for the password:
             // a failure here is not one of the unlocking.
-            let _ = self.key_if_missing(user, password, how);
+            let _ = self.key_after_unlock(user, password, how);
             self.shared.settle_flights();
         }
         result
     }
 
     /// Makes the key of the body data of `user` from the password just
-    /// checked (`how`), if the account has none here.
-    fn key_if_missing(&self, user: Uuid, password: &str, how: Unlocked) -> Result<(), AppError> {
-        if self.shared.inner().storage.profile_key(user)?.is_some() {
+    /// checked (`how`), if the account has none here. Checked by the server,
+    /// the password is the current one: a key of an older password (changed
+    /// or reset elsewhere) is replaced, as fresh, like after a sign-in.
+    fn key_after_unlock(&self, user: Uuid, password: &str, how: Unlocked) -> Result<(), AppError> {
+        let online = how == Unlocked::Online;
+        let stored = self.shared.inner().storage.profile_key(user)?;
+        if stored.is_some() && !online {
             return Ok(());
         }
         let key = ProfileKey::derive(user, password)?;
-        self.keep_profile_key(user, &key, how == Unlocked::Online)
+        if stored.is_some_and(|(bytes, _)| bytes.as_slice() == key.bytes()) {
+            return Ok(());
+        }
+        self.keep_profile_key(user, &key, online)
     }
 
     /// Stores `key` as the key of the body data of `user`; `fresh`: made from
@@ -801,8 +808,9 @@ impl App {
     }
 
     /// Changes the password at the server. The new check value and the new
-    /// key of the body data are made before (both follow from the password
-    /// alone) and stored in one go once the server took the change; the body
+    /// key of the body data (and the key of the old password if an entry is
+    /// held here) are made before (they follow from the passwords alone) and
+    /// stored in one go once the server took the change; the body
     /// data then go up sealed with the new key, in place of the entry of the
     /// old one. An entry of another device held here is first opened with the
     /// key of the old password, which the server just checked, so that its
@@ -814,21 +822,25 @@ impl App {
         let user = access.row.user_id;
         let new_verifier = verifier(&new)?;
         let key = ProfileKey::derive(user, &new)?;
-        let change = ChangePassword {
-            old: old.clone(),
-            new,
-        };
-        match access.client.change_password(&access.token, &change) {
-            Ok(()) => {}
-            Err(SyncError::WrongCredentials) => return Err(AppError::WrongPassword),
-            Err(error) => return Err(self.refused(&access, error)),
-        }
+        // The key of the old password too, before the server's change: once
+        // the server took it, only the storage writes follow, so that a crash
+        // can hardly leave the device with the old key and check value.
         let held = {
             let inner = self.shared.inner_as(Some(Scope::Owner(user)));
             let body = inner.storage.body();
             body.is_ok_and(|row| row.is_some_and(|row| row.held_json.is_some()))
         };
-        if held && let Ok(old_key) = ProfileKey::derive(user, &old) {
+        let old_key = match held {
+            true => ProfileKey::derive(user, &old).ok(),
+            false => None,
+        };
+        let change = ChangePassword { old, new };
+        match access.client.change_password(&access.token, &change) {
+            Ok(()) => {}
+            Err(SyncError::WrongCredentials) => return Err(AppError::WrongPassword),
+            Err(error) => return Err(self.refused(&access, error)),
+        }
+        if let Some(old_key) = old_key {
             // At best: without it the held entry is replaced, as it would be anyway.
             let mut inner = self.shared.inner_as(Some(Scope::Owner(user)));
             let _ = open_held(&mut inner.storage, user, &old_key, now_ms());

@@ -577,7 +577,8 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   Energie einer Tour wird nie gespeichert und nie übertragen; jedes Gerät rechnet sie selbst.
 - **Der Schlüssel** entsteht auf dem Gerät aus dem Passwort des Kontos (Argon2id, wie der
   Prüfwert fürs Entsperren, XChaCha20-Poly1305 für den Inhalt), beim Anmelden mit Passwort, beim
-  Einlösen einer Einladung und beim Entsperren in Base, wenn er noch fehlt. Er liegt auf dem
+  Einlösen einer Einladung und beim Entsperren in Base, wenn er noch fehlt oder (Passwort am
+  Server geprüft) aus einem älteren Passwort stammt. Er liegt auf dem
   Gerät beim Konto, offen wie dessen Zugang; das Passwort selbst wird nicht gespeichert. Ohne
   Konto bleiben die Körperdaten auf dem Gerät; beim ersten Anmelden gehen sie mit ins Konto, wenn
   es noch keine hat.
