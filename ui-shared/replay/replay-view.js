@@ -400,7 +400,12 @@ export class Replay {
     this.layer = new FlightLayer(this.origin, this.track);
 
     this.before = { pitch: map.getPitch(), maxPitch: map.getMaxPitch(), sky: map.getSky?.() };
-    this.onStyle = () => this.install();
+    this.onStyle = () => {
+      this.install();
+      // A new style drops the terrain, and MapLibre sets the centre's elevation to 0: following
+      // puts the camera back at the glider's height (at rest nothing else would).
+      if (this.camera === "follow") this.show(true);
+    };
     this.onDrag = (/** @type {any} */ event) => {
       // A pinch or a two-finger rotation fires dragstart too: the glider stays in the middle.
       if ((event?.originalEvent?.touches?.length ?? 0) > 1) return;

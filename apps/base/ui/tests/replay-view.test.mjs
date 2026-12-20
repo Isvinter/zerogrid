@@ -494,6 +494,21 @@ test("closing while a style loads still gives the camera back", () => {
   assert.equal(gl.counts.deleteProgram, 2);
 });
 
+test("a new style puts the camera back at the glider's height while following, not in free", () => {
+  // A new style drops the terrain and MapLibre sets the centre's elevation to 0; at rest
+  // nothing else would move the camera back up to the glider.
+  const { map, replay } = open();
+  replay.seek(42_000);
+  const now = momentAt(flight, 42_000);
+  map.calls.length = 0;
+  map.fire("style.load");
+  assert.deepEqual(map.named("jumpTo"), [["jumpTo", { center: [now.lon, now.lat], elevation: now.shown }]]);
+  replay.setCamera("free");
+  map.calls.length = 0;
+  map.fire("style.load");
+  assert.equal(map.named("jumpTo").length, 0);
+});
+
 test("opening while a style loads waits for it, then installs", () => {
   const map = loading(fakeMap());
   const replay = new Replay(map, MercatorCoordinate, flight, () => {}, fakeEnv());
