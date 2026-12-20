@@ -1204,6 +1204,8 @@ export const api = {
 
   tracksList: () => invoke<TrackRecord[]>("tracks_list"),
   trackDetail: (id: string) => invoke<TrackDetail>("track_detail", { id }),
+  /** Ground elevation below each point of the flight's profile, same order; null without data. */
+  flightGround: (id: string) => invoke<(number | null)[]>("flight_ground", { id }),
   trackRename: (id: string, name: string) => invoke<void>("track_rename", { id, name }),
   /** Gives every section but the rests this sport; the values are computed anew. */
   trackSetActivity: (id: string, activity: Activity) => invoke<TrackDetail>("track_set_activity", { id, activity }),

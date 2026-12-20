@@ -10,7 +10,10 @@ import { t, type MessageKey } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView } from "./map";
 import type { PhotoStrip } from "./photos";
-import { renderProfileChart } from "./profile-chart";
+import { renderProfileChart, type ProfileChart } from "./profile-chart";
+import type { ReplayBar } from "./replay-bar";
+import { blocked, nearestIndex, type ReplayRegions } from "./replay-logic";
+import type { ReplayState } from "../../../../ui-shared/replay/replay-view.js";
 import { SELECTED_TOUR_COLOR } from "./tour-colors";
 import { isFlight } from "./tour-filter";
 import { clock, type ToursPanel } from "./tours";
@@ -24,6 +27,15 @@ const STAY_MS = 400;
 
 type PaneTab = "data" | "photos";
 const TABS: PaneTab[] = ["data", "photos"];
+
+/** What the area needs besides the map and the lists. */
+export interface FlightPaneHost {
+  replay: ReplayBar;
+  /** What is installed, for the check of the replay button. */
+  regions(): ReplayRegions;
+  showMessage(text: string, kind?: "info" | "error"): void;
+  showError(error: unknown): void;
+}
 
 interface Content {
   /** `null` while the recording is still being fetched. */
@@ -101,6 +113,13 @@ export function flightTiles(detail: TrackDetail): [MessageKey, string][] {
   ];
 }
 
+/** Whether the same flight now has other times or another number of points than before. */
+function changed(before: TrackDetail | null, after: TrackDetail | null): boolean {
+  const [a, b] = [before?.flight, after?.flight];
+  if (!a || !b || before?.record.id !== after?.record.id) return false;
+  return a.data?.start_ms !== b.data?.start_ms || a.data?.end_ms !== b.data?.end_ms || a.profile.length !== b.profile.length;
+}
+
 export class FlightPane {
   /** What is shown of the open flight; `null` if it is none with a track or one being fetched. */
   private content: Content | null = null;
@@ -112,11 +131,18 @@ export class FlightPane {
   private staying: number | undefined;
   /** Whether the point on the map belongs to this profile. */
   private pointing = false;
+  /** The drawn profile of the open flight, for the mark of the replay. */
+  private chart: ProfileChart<FlightProfilePoint> | null = null;
+  /** The selected tour or flight, for opening its replay. */
+  private detail: TrackDetail | null = null;
+  /** Whether the button shows the replay as open. */
+  private replayShown = false;
 
   constructor(
     private readonly view: MapView,
     private readonly tours: ToursPanel,
     private readonly photos: PhotoStrip,
+    private readonly host: FlightPaneHost,
   ) {
     $("flight-pane").setAttribute("aria-label", t("pane.label"));
     $("flight-tabs").setAttribute("aria-label", t("pane.label"));
@@ -126,6 +152,12 @@ export class FlightPane {
     toggle.setAttribute("aria-label", t("pane.label"));
     toggle.addEventListener("click", () => this.collapse(!this.collapsed));
     $("flight-photos-add").addEventListener("click", () => photos.add());
+    $("flight-replay").addEventListener("click", () => this.toggleReplay());
+    host.replay.onState((state) => {
+      this.markReplay(state);
+      // Only an opening, a closing or a refusal changes the button, not every frame.
+      if (state === null || !this.replayShown) this.renderReplayButton();
+    });
     for (const tab of TABS) {
       $(`flight-tab-${tab}`).addEventListener("click", () => {
         this.tab = tab;
@@ -140,6 +172,7 @@ export class FlightPane {
   /** Shows the area only in the "Touren" section. */
   setActive(active: boolean): void {
     this.active = active;
+    if (!active) this.host.replay.close();
     this.stopStaying();
     this.render();
   }
@@ -150,8 +183,15 @@ export class FlightPane {
     this.stopStaying();
     const id = detail?.record.id ?? null;
     if (id !== this.id) this.tab = "data";
+    const content = this.contentOf(detail);
+    // Another flight, one without its profile now, or one with other times or points (e.g. after
+    // "Zeiten ändern": other ground measurements) ends the replay.
+    if (id !== this.id || !content || content.profile.length === 0 || changed(this.detail, detail)) {
+      this.host.replay.close();
+    }
     this.id = id;
-    this.content = this.contentOf(detail);
+    this.content = content;
+    this.detail = detail;
     if (stay && this.active) {
       this.staying = window.setTimeout(() => {
         this.stopStaying();
@@ -170,6 +210,53 @@ export class FlightPane {
     const hasPhotos = detail.media.some(({ record }) => record.kind === "photo");
     if (data && profile.length > 0) return { data, profile, hasPhotos };
     return pending ? { data: null, profile: [], hasPhotos } : null;
+  }
+
+  /** What is installed changed: the replay button may be able to do more or less now. */
+  regionsChanged(): void {
+    // Ground may be there now for a flight that had none: it may try again.
+    this.host.replay.forgetRefusal();
+    this.renderReplayButton();
+  }
+
+  private toggleReplay(): void {
+    const { replay } = this.host;
+    if (replay.isOpen) {
+      replay.close();
+      return;
+    }
+    const detail = this.detail;
+    if (detail === null) return;
+    replay
+      .open(detail)
+      .then(() => {
+        // The quick check let the click through, the one with the ground did not: say why.
+        const reason = replay.refused(detail.record.id);
+        if (reason !== null) this.host.showMessage(t(`replay.${reason}`), "error");
+      })
+      .catch((error: unknown) => this.host.showError(error));
+  }
+
+  /** The button is there for a flight with a profile, grey with the reason if it cannot have a replay. */
+  private renderReplayButton(): void {
+    const button = $<HTMLButtonElement>("flight-replay");
+    const profile = this.content?.data ? this.content.profile : [];
+    button.hidden = profile.length === 0;
+    const { replay } = this.host;
+    const reason = this.id === null ? null : (replay.refused(this.id) ?? blocked(profile, this.host.regions()));
+    const open = replay.isOpen;
+    button.disabled = !open && reason !== null && !button.hidden;
+    const why = button.disabled && reason !== null ? t(`replay.${reason}`) : "";
+    button.title = why;
+    $("flight-replay-reason").textContent = why;
+    button.setAttribute("aria-pressed", String(open));
+    this.replayShown = open;
+  }
+
+  /** Marks the moment of the replay in the profile: its nearest point in time. */
+  private markReplay(state: ReplayState | null): void {
+    const profile = this.content?.profile ?? [];
+    this.chart?.mark(state === null ? null : (profile[nearestIndex(profile, state.moment.t)] ?? null));
   }
 
   private stopStaying(): void {
@@ -193,6 +280,7 @@ export class FlightPane {
   private renderData({ data, profile }: Content): void {
     renderRows($("flight-values"), data ? dataRows(data) : []);
     const chart = $("flight-chart");
+    this.chart = null;
     if (data === null || profile.every(({ ele }) => ele === null)) {
       const none = document.createElement("p");
       none.className = "hint";
@@ -201,7 +289,8 @@ export class FlightPane {
       return;
     }
     const start = profile[0]!.time_ms;
-    renderProfileChart(
+    const { replay } = this.host;
+    this.chart = renderProfileChart(
       chart,
       profile,
       (point) => this.point(point),
@@ -210,9 +299,13 @@ export class FlightPane {
         label: hours,
         pointLabel: (point) => clock(point.time_ms),
         heights: (text) => shown(text, data.altitude_source === "pressure"),
+        onPick: (point) => {
+          if (replay.isOpen) replay.seekTo(point.time_ms);
+        },
       },
       { colorOf: () => SELECTED_TOUR_COLOR, stageEnds: [] },
     );
+    this.markReplay(replay.state);
   }
 
   /** Shows what there is to show now, and gives the map the rest. */
@@ -236,6 +329,7 @@ export class FlightPane {
     add.hidden = tabs;
     $("flight-pane-title").hidden = tabs;
     if (focused) next.focus({ preventScroll: true });
+    this.renderReplayButton();
 
     $("flight-pane-body").hidden = collapsed;
     for (const tab of TABS) {

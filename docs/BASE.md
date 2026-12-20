@@ -232,6 +232,41 @@ behauptet das nirgends.
   nicht die anderen Aufzeichnungen des Flugs (jede kommt mit ihrer eigenen Datei zurück; dann kann
   Base fragen, ob es derselbe Flug ist).
 
+### 3D-Replay
+
+Ein Flug mit Track läuft noch einmal in 3D über dem Gelände ab.
+
+- **Knopf:** „3D-Replay“ steht im Bereich unter der Karte neben „Flugdaten“. Grau ist er, wenn
+  der Flug keine Höhen hat oder unter keinem seiner Punkte eine installierte, nicht
+  ausgeblendete Region mit Höhendaten liegt; der Grund steht im Tooltip („Kein 3D-Replay: …“).
+  Kommt eine passende Region dazu oder wird sie wieder eingeblendet, geht er wieder.
+- **Leiste** über dem unteren Kartenrand: „Abspielen“/„Pause“, Tempo (1× bis 120×, Vorgabe 10×),
+  der Schieber für die Stelle im Flug, die Kamera-Art, darunter die Werte der Stelle (Uhrzeit,
+  Höhe, Höhe über Grund, Steigen/Sinken, Geschwindigkeit über Grund) und × zum Schließen. Am Ende
+  hält es an; „Abspielen“ beginnt dann wieder vorn. Ein Klick ins Höhenprofil springt an diese
+  Stelle; die Marke im Profil zeigt, wo das Replay gerade ist.
+- **Kamera „Verfolgen“** (beim Öffnen): Der Schirm bleibt in der Bildmitte. Das Mausrad zoomt,
+  Ziehen mit der rechten Maustaste dreht und kippt um ihn, auch während es läuft.
+  Ziehen mit der linken Maustaste verschiebt das Bild und schaltet auf „Frei“.
+- **Kamera „Frei“:** Die Karte bewegt sich wie sonst; der Schirm fliegt durchs Bild. „Verfolgen“
+  holt ihn sofort zurück in die Mitte, mit Richtung und Neigung von jetzt und dem Zoom von vorher;
+  was in „Frei“ mit dem Mausrad gezoomt wurde, kommt dazu.
+- **Tasten:** Leertaste startet und hält an, ← und → springen 10 s, mit Umschalt 60 s, `Escape`
+  schließt.
+- **Linie:** Der geflogene Teil ist nach Steigen gefärbt: blau Sinken, hell um null, rot Steigen
+  (voll ab 3 m/s), mit dunklem Rand. Der kommende Teil ist blass. Blasse, dünne gerade Stücke
+  sind Lücken der Aufzeichnung (mehr als 30 s ohne Punkt). Ein weißes Lot führt vom Schirm zum
+  Boden. Die Linie des Flugs auf dem Boden ist während des Replays dünn und halb durchsichtig.
+- **„ca. … über Grund“:** GPS- und Druckhöhe liegen oft Dutzende Meter neben dem Höhenmodell.
+  Steht der Flug an Start oder Landung am Boden, gleicht Base die Linie dort an das Gelände an
+  (höchstens 150 m, dazwischen über die Zeit gemischt). Die Höhe über Grund ist dann ein
+  Schätzwert, kein Messwert, und steht mit „ca.“. „Höhe“ bleibt der aufgezeichnete Wert wie im
+  Flugbuch. Wo keine Höhendaten sind, steht „– über Grund“ und die Karte ist dort flach.
+- **Schließen:** mit ×, dem Knopf „3D-Replay“, `Escape`, einer anderen Tour oder einem anderen
+  Bereich. Die Karte ist danach wie vorher: flach, mit Ausschnitt, Zoom, Richtung und Neigung von
+  vor dem Öffnen (bei einer anderen Tour zeigt sie dann diese). Ändern sich die Zeiten des Flugs
+  („Zeiten ändern“), schließt das Replay ebenfalls. Steht das Replay still, zeichnet Base nichts neu.
+
 Die Sicherung der Flüge steht unter [Daten und Backup](#daten-und-backup). Mit einem Konto gleicht Base die Flüge mit dem
 Server und mit Sky ab (siehe [Flüge im Abgleich](SERVER.md#flüge-im-abgleich)); das ersetzt keine
 Sicherung.

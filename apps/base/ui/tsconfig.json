@@ -10,7 +10,9 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowJs": true,
+    "checkJs": true,
     "types": ["vite/client"]
   },
-  "include": ["src"]
+  "include": ["src", "../../../ui-shared"]
 }

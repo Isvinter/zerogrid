@@ -359,6 +359,11 @@ pub async fn track_detail(app: State<'_, App>, id: Uuid) -> CommandResult<TrackD
 }
 
 #[tauri::command]
+pub async fn flight_ground(app: State<'_, App>, id: Uuid) -> CommandResult<Vec<Option<f64>>> {
+    Ok(app.flight_ground(id)?)
+}
+
+#[tauri::command]
 pub async fn track_rename(
     app: State<'_, App>,
     accounts: State<'_, Accounts>,

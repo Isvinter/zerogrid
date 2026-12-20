@@ -15,6 +15,8 @@ export interface ProfileAxis<P> {
   pointLabel?(point: P): string;
   /** Changes the text of heights, e.g. of approximate ones. */
   heights?(text: string): string;
+  /** A click on the profile picks its nearest point. */
+  onPick?(point: P): void;
 }
 
 export const DISTANCE_AXIS: ProfileAxis<{ distance_m: number }> = {
@@ -30,6 +32,12 @@ export interface ChartParts<P> {
   stageEnds: number[];
 }
 
+/** A drawn profile. */
+export interface ProfileChart<P> {
+  /** Marks a point with a line of its own, apart from the one under the pointer; `null` takes it away. */
+  mark(point: P | null): void;
+}
+
 /**
  * Draws `points` into `target`. While the pointer is over the chart, `onHover`
  * receives the nearest point of the profile, and `null` when it leaves. With
@@ -41,14 +49,14 @@ export function renderProfileChart<P extends LatLon & { ele: number | null }>(
   onHover: (point: P | null) => void,
   axis: ProfileAxis<P>,
   parts?: ChartParts<P>,
-): void {
+): ProfileChart<P> {
   const known = points.filter((p): p is P & { ele: number } => p.ele !== null);
   const first = known[0];
   const last = known[known.length - 1];
   const total = last ? axis.at(last) : 0;
   if (!first || !last || total <= 0) {
     target.replaceChildren();
-    return;
+    return { mark: () => {} };
   }
   // One by one: a long flight has too many points for the arguments of one call.
   const low = known.reduce((least, p) => Math.min(least, p.ele), Infinity);
@@ -98,12 +106,17 @@ export function renderProfileChart<P extends LatLon & { ele: number | null }>(
     line.setAttribute("y2", String(HEIGHT));
     return line;
   });
-  const hair = document.createElementNS(SVG, "line");
-  hair.setAttribute("class", "hair");
-  hair.setAttribute("y1", "0");
-  hair.setAttribute("y2", String(HEIGHT));
-  hair.setAttribute("visibility", "hidden");
-  svg.append(...areas, ...stages, hair);
+  const upright = (className: string) => {
+    const line = document.createElementNS(SVG, "line");
+    line.setAttribute("class", className);
+    line.setAttribute("y1", "0");
+    line.setAttribute("y2", String(HEIGHT));
+    line.setAttribute("visibility", "hidden");
+    return line;
+  };
+  const hair = upright("hair");
+  const mark = upright("mark");
+  svg.append(...areas, ...stages, mark, hair);
 
   const scale = document.createElement("div");
   scale.className = "scale";
@@ -115,13 +128,17 @@ export function renderProfileChart<P extends LatLon & { ele: number | null }>(
   right.textContent = axis.label(total);
   scale.append(left, right);
 
-  svg.addEventListener("pointermove", (e) => {
+  const nearestTo = (e: MouseEvent) => {
     const box = svg.getBoundingClientRect();
     const at = ((e.clientX - box.left) / box.width) * total;
     let nearest = first;
     for (const p of known) {
       if (Math.abs(axis.at(p) - at) < Math.abs(axis.at(nearest) - at)) nearest = p;
     }
+    return nearest;
+  };
+  svg.addEventListener("pointermove", (e) => {
+    const nearest = nearestTo(e);
     hair.setAttribute("x1", String(x(nearest)));
     hair.setAttribute("x2", String(x(nearest)));
     hair.setAttribute("visibility", "visible");
@@ -134,5 +151,23 @@ export function renderProfileChart<P extends LatLon & { ele: number | null }>(
     left.textContent = range;
     onHover(null);
   });
+  if (axis.onPick) {
+    const pick = axis.onPick;
+    svg.classList.add("pickable");
+    svg.addEventListener("click", (e) => pick(nearestTo(e)));
+  }
   target.replaceChildren(svg, scale);
+  return {
+    mark(point) {
+      if (point === null) {
+        mark.setAttribute("visibility", "hidden");
+        return;
+      }
+      // A point without height still has its place on the axis.
+      const at = String(x(point));
+      mark.setAttribute("x1", at);
+      mark.setAttribute("x2", at);
+      mark.setAttribute("visibility", "visible");
+    },
+  };
 }

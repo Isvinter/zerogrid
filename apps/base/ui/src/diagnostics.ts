@@ -52,7 +52,8 @@
  *    state OUTDOOR_SELFTEST_PACK_SHOT names.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
- *    for flights, report, exit, see flightmap-selftest.ts.
+ *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
+ *    (see replay-selftest.ts), report, exit, see flightmap-selftest.ts.
  *  - OUTDOOR_SELFTEST_CLOSE=<zip>;<mode>: type into a note and close the
  *    window at once, see `closeSelfTest`.
  *  - OUTDOOR_SELFTEST_PUBLISH=<address> with OUTDOOR_SELFTEST_PUBLISH_KEY=<key>:
@@ -83,6 +84,7 @@ import { messagesSelfTest, type MessagesSelftestSetup } from "./messages-selftes
 import type { MessagesView } from "./messages-view";
 import { flightSelfTest } from "./flight-selftest";
 import { flightMapSelfTest } from "./flightmap-selftest";
+import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
 import type { GearView } from "./gear-view";
@@ -3143,7 +3145,8 @@ async function snapshot(
 /**
  * Opens what a picture of the window is to show, with real clicks: a section
  * (`tours`, `maps-regions`, `connections`, …), `tour` or `flight` (the first
- * one of the list, open; `tour-sections` with its tab "Abschnitte"), `region` (the first row of "Meine Karten" selected),
+ * one of the list, open; `tour-sections` with its tab "Abschnitte"; `flight-3d` with its 3D replay
+ * played for 10 s and paused), `region` (the first row of "Meine Karten" selected),
  * `region-menu` (and its "⋯" open), `route` (the first saved route selected),
  * `pair` (the dialog "Gerät verbinden"), `stats-flights` (the statistics on
  * the tab "Flüge"; the statistics go back with "‹" to the latest year with
@@ -3162,11 +3165,22 @@ async function showForSnapshot(tours: ToursPanel, shown: string): Promise<void> 
     if (!id) throw new Error(`nothing to show in ${list}`);
     return id;
   };
-  if (what === "tour" || what === "tour-sections" || what === "flight") {
+  if (what === "tour" || what === "tour-sections" || what === "flight" || what === "flight-3d") {
+    const flight = what.startsWith("flight");
     await openView("tours");
     await until("tours listed", () => document.querySelector("#track-list > li[data-id]") !== null);
-    await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === (what === "flight")));
+    await openTour(firstRow("track-list", (id) => (tours.item(id)?.flight != null) === flight));
     if (what === "tour-sections") clickElement(el("tab-button-sections"));
+    if (what === "flight-3d") {
+      const replay = el("flight-replay") as HTMLButtonElement;
+      await until("replay button active", () => !replay.hidden && !replay.disabled);
+      clickElement(replay);
+      await until("replay open", () => !el("replay-bar").hidden);
+      const play = el("replay-play");
+      clickElement(play);
+      await sleep(10_000);
+      clickElement(play);
+    }
   } else if (what === "region" || what === "region-menu") {
     await openSection("maps-regions");
     await selectRow("region-list", firstRow("region-list"));
@@ -3243,12 +3257,19 @@ export async function windowPng(view: MapView): Promise<number[]> {
   });
   const mapPicture = await createImageBitmap(blob ?? new Blob());
   const mapBox = map.getContainer().getBoundingClientRect();
+  // What the canvas leaves undrawn shows the container's background (the haze of the 3D replay).
+  const mapBackground = getComputedStyle(map.getContainer()).backgroundColor;
   // Where the sidebar was scrolled to, as the copy is drawn from its top.
   const scrolled = (document.getElementById("sidebar") as HTMLElement).scrollTop;
-  const drawMap = (context: CanvasRenderingContext2D) =>
+  const drawMap = (context: CanvasRenderingContext2D) => {
+    context.fillStyle = mapBackground;
+    context.fillRect(mapBox.left, mapBox.top, mapBox.width, mapBox.height);
     context.drawImage(mapPicture, mapBox.left, mapBox.top, mapBox.width, mapBox.height);
+  };
   return drawPng(document.body, innerWidth, innerHeight, 0, (copy) => {
     copy.style.background = "transparent";
+    const mapCopy = copy.querySelector<HTMLElement>(`#${CSS.escape(map.getContainer().id)}`);
+    if (mapCopy) mapCopy.style.background = "transparent";
     const top = copy.querySelector<HTMLElement>("#sidebar > *");
     if (top && scrolled > 0) top.style.marginTop = `${-scrolled}px`;
     // A dialog opened as modal would lie in the middle above a dimmed window.
@@ -6179,6 +6200,7 @@ export async function runDiagnostics(
   gear: GearView,
   packPage: PackListPage,
   messages: MessagesView,
+  replay: ReplayBar,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6198,7 +6220,7 @@ export async function runDiagnostics(
   const packSetup = await invoke<PackSelftestSetup | null>("selftest_pack");
   if (packSetup) return packSelfTest(view, packPage, packSetup);
   const flightMap = await invoke<string | null>("selftest_flightmap");
-  if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, dir: flightMap });
+  if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");
   if (transfer) return transferSelfTest({ pairing, tours: toursPanel, notes, view, zip: transfer });
   const close = await invoke<string | null>("selftest_close");
