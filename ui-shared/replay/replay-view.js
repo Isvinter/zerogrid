@@ -45,8 +45,8 @@ import { DEFAULT_SPEED, SPEEDS, STRIDE, momentAt, ribbon } from "./replay-core.j
  * @property {() => void} triggerRepaint
  * @property {() => boolean} isMoving
  * @property {() => number} getZoom
- * @property {(name: string, listener: () => void) => void} on
- * @property {(name: string, listener: () => void) => void} off
+ * @property {(name: string, listener: (event?: any) => void) => void} on
+ * @property {(name: string, listener: (event?: any) => void) => void} off
  * @property {(hook: CameraHook | null) => void} [setTransformCameraUpdate] MapLibre 6
  * @property {CameraHook | null} [transformCameraUpdate] MapLibre 5
  */
@@ -364,14 +364,16 @@ export class Replay {
    * @param {MercatorCoordinateClass} MercatorCoordinate
    * @param {Flight} flight
    * @param {(state: ReplayState) => void} onState
-   * @param {Env} env
+   * @param {Env} [env]
+   * @param {{ sky?: object }} [look] `sky`: the sky to show instead of the default one
    */
   constructor(map, MercatorCoordinate, flight, onState, env = {
     requestFrame: (callback) => requestAnimationFrame(callback),
     cancelFrame: (id) => cancelAnimationFrame(id),
     now: () => performance.now(),
-  }) {
+  }, look = {}) {
     this.map = map;
+    this.sky = look.sky ?? SKY;
     this.Mercator = MercatorCoordinate;
     this.flight = flight;
     this.onState = onState;
@@ -399,7 +401,9 @@ export class Replay {
 
     this.before = { pitch: map.getPitch(), maxPitch: map.getMaxPitch(), sky: map.getSky?.() };
     this.onStyle = () => this.install();
-    this.onDrag = () => {
+    this.onDrag = (/** @type {any} */ event) => {
+      // A pinch or a two-finger rotation fires dragstart too: the glider stays in the middle.
+      if ((event?.originalEvent?.touches?.length ?? 0) > 1) return;
       if (this.camera === "follow") this.setCamera("free");
     };
     this.onSettled = () => {
@@ -614,7 +618,7 @@ export class Replay {
       if (!map.getSource(SOURCE)) map.addSource(SOURCE, { ...dem });
       map.setTerrain({ source: SOURCE, exaggeration: 1 });
     }
-    map.setSky(SKY);
+    map.setSky(this.sky);
     if (!map.getLayer(LAYER)) {
       map.addLayer(this.layer);
       this.updateLayer();

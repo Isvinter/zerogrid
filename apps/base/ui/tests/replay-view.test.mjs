@@ -57,8 +57,8 @@ function fakeMap({ setter = true } = {}) {
       listeners.get(name).add(fn);
     }),
     off: record("off", (name, fn) => void listeners.get(name)?.delete(fn)),
-    fire: (name) => {
-      for (const fn of [...(listeners.get(name) ?? [])]) fn({ type: name });
+    fire: (name, extra) => {
+      for (const fn of [...(listeners.get(name) ?? [])]) fn({ type: name, ...extra });
     },
     listening: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
     /** The installed camera hook, whichever way the map offers. */
@@ -96,11 +96,11 @@ const flight = prepare(
   { startMs: 0, endMs: 0, startGrounded: false, endGrounded: false },
 );
 
-function open(options) {
+function open(options, look) {
   const map = fakeMap(options);
   const env = fakeEnv();
   const states = [];
-  const replay = new Replay(map, MercatorCoordinate, flight, (s) => states.push(s), env);
+  const replay = new Replay(map, MercatorCoordinate, flight, (s) => states.push(s), env, look);
   return { map, env, states, replay };
 }
 
@@ -578,4 +578,26 @@ test("without a camera seen while following, the way back sets no zoom", () => {
   map.calls.length = 0;
   replay.setCamera("follow");
   assert.deepEqual(keysOf(map.named("jumpTo")[0]), ["center", "elevation"]);
+});
+
+test("a two-finger dragstart keeps following", () => {
+  const two = open();
+  two.map.fire("dragstart", { originalEvent: { touches: { length: 2 } } });
+  assert.equal(two.replay.state.camera, "follow");
+  const one = open();
+  one.map.fire("dragstart", { originalEvent: { touches: { length: 1 } } });
+  assert.equal(one.replay.state.camera, "free");
+  const none = open();
+  none.map.fire("dragstart");
+  assert.equal(none.replay.state.camera, "free");
+});
+
+test("a given sky is used and the old one restored", () => {
+  const sky = { "sky-color": "#000000" };
+  const { map, replay } = open(undefined, { sky });
+  assert.deepEqual(map.named("setSky"), [["setSky", sky]]);
+  assert.equal(map.named("setSky")[0][1], sky);
+  map.calls.length = 0;
+  replay.close();
+  assert.deepEqual(map.named("setSky"), [["setSky", undefined]]);
 });
