@@ -1237,6 +1237,38 @@ Zum Vergleich (Tests in `energy.rs`): 10 km eben mit 18 km/h, 89 kg bewegt, erge
   `lacks_terrain_energy` meldet Abschnitte mit Geländewerten und GPS-Satz, aber ohne
   Geländesatz.
 
+### Vom Baustein zur Zahl
+
+`section_energy` und `tour_energy` machen aus den Bausteinen, den Körperdaten (`BodyProfile`)
+und dem Zusatzgewicht die Zahl. Es sind reine Funktionen; die fertige Zahl wird nirgends
+gespeichert.
+
+```
+netto_j  = per_kg_j · bewegte_masse_kg + fixed_j
+brutto_j = netto_j + grundumsatz_w · gesamtzeit_s
+```
+
+- Bewegte Masse: Körpergewicht + Zusatzgewicht, bei Rad und MTB zusätzlich das Radgewicht
+  (Vorgabe 14 kg). Das Körpergewicht ist das am Tag des Abschnittsbeginns gültige (letzter
+  Eintrag des Gewichtsverlaufs, dessen Tag nicht nach dem Beginn liegt; davor und ohne Zeit
+  der erste).
+- Grundumsatz nach Mifflin-St Jeor: `10·kg + 6,25·cm − 5·Alter + s` kcal je Tag mit `s = +5`
+  (männlich), `−161` (weiblich), `−78` (keine Angabe), umgerechnet in Watt (1 kcal = 4184 J).
+  Alter = Jahr (UTC) des Abschnittsbeginns − Geburtsjahr; ohne Zeit das Jahr des ersten
+  Gewichtseintrags. Der Grundumsatz rechnet mit dem Körpergewicht allein.
+- Rast: netto 0, brutto nur Grundumsatz über die Gesamtzeit.
+- Kein Wert (`None`, nicht 0) ohne vollständige Körperdaten (Geburtsjahr, Größe, ein Gewicht),
+  bei Aktivitäten ohne Modell (Longboard, „Keine Angabe“) und bei einem Abschnitt ohne
+  Bausteine.
+- Tour: `total` ist die Summe aller Abschnitte mit Wert, `None`, wenn kein Abschnitt außer
+  Rasten einen hat. `partial` heißt: ein solcher Abschnitt hat keinen Wert, ein anderer schon.
+- Anzeige: `kcal = J / 4184`; `round_kcal` rundet auf 10, ab 1000 auf 50; `round_kj` auf 10,
+  ab 5000 auf 100.
+- Körperdaten: Eingaben außerhalb von Geburtsjahr 1900–laufendes Jahr, Größe 80–250 cm,
+  Gewicht 20–300 kg, Radgewicht 0–50 kg weist `BodyProfile::apply` ab. `merged` vereinigt zwei
+  Stände (je Tag gewinnt das spätere `changed_ms`, die vier Felder vom späteren
+  `fields_changed_ms`) und ist kommutativ und idempotent.
+
 ### Bekannte Grenzen
 
 - Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie

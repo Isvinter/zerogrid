@@ -7,12 +7,13 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::body::{BodyProfile, Sex};
 use crate::filter::filter_segment;
 use crate::stats::{
     SegmentWay, SpeedEstimate, gap_chunks, moving_intervals, point_speeds, run_times,
     smooth_by_distance,
 };
-use crate::{Activity, Segment, StatsParams, Track};
+use crate::{Activity, SectionValues, Segment, StatsParams, Track};
 
 /// Metabolic energy above rest of one section, in joules.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -340,6 +341,138 @@ impl Heights {
     }
 }
 
+/// Energy of a section or a tour in joules.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Energy {
+    /// Above rest: what the activity costs.
+    pub net_j: f64,
+    /// Net plus the basal metabolism over the whole time.
+    pub gross_j: f64,
+}
+
+const J_PER_KCAL: f64 = 4184.0;
+const SECONDS_PER_DAY: f64 = 86_400.0;
+
+/// Basal metabolic rate in watt (Mifflin-St Jeor), for the age in `year`.
+/// `None` without birth year or height.
+pub fn basal_w(profile: &BodyProfile, weight_kg: f64, year: i32) -> Option<f64> {
+    let age = f64::from(year - profile.birth_year?);
+    let constant = match profile.sex {
+        Sex::Male => 5.0,
+        Sex::Female => -161.0,
+        Sex::Unspecified => -78.0,
+    };
+    let kcal_per_day = 10.0 * weight_kg + 6.25 * profile.height_cm? - 5.0 * age + constant;
+    Some(kcal_per_day * J_PER_KCAL / SECONDS_PER_DAY)
+}
+
+/// Calendar year (UTC) of a time in milliseconds since the epoch.
+fn year_of(ms: i64) -> i32 {
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let year = yoe + era * 400 + i64::from(mp >= 10);
+    year as i32
+}
+
+/// The energy of one section. `None` without complete body data, without a
+/// model for the activity or, outside a rest, without building blocks. A rest
+/// costs nothing above rest, only the basal metabolism.
+pub fn section_energy(
+    section: &SectionValues,
+    profile: &BodyProfile,
+    extra_load_g: u32,
+) -> Option<Energy> {
+    if !profile.is_complete() || !has_model(section.activity) {
+        return None;
+    }
+    let body_kg = profile.weight_at(section.start_ms)?;
+    let year = match section.start_ms {
+        Some(ms) => year_of(ms),
+        None => year_of(profile.weights.first()?.from_ms),
+    };
+    let basal_j = basal_w(profile, body_kg, year)? * section.total_time_s;
+    if section.rest {
+        return Some(Energy {
+            net_j: 0.0,
+            gross_j: basal_j,
+        });
+    }
+    let blocks = section.blocks()?;
+    let bike_kg = match section.activity {
+        Activity::Bike | Activity::Mtb => profile.bike_kg,
+        _ => 0.0,
+    };
+    let mass_kg = body_kg + f64::from(extra_load_g) / 1000.0 + bike_kg;
+    let net_j = blocks.per_kg_j * mass_kg + blocks.fixed_j;
+    Some(Energy {
+        net_j,
+        gross_j: net_j + basal_j,
+    })
+}
+
+/// The energy of a tour: per section and summed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TourEnergy {
+    /// `None` if no section that is not a rest has a value.
+    pub total: Option<Energy>,
+    pub sections: Vec<Option<Energy>>,
+    /// A section that is not a rest has no value while another has one.
+    pub partial: bool,
+}
+
+/// The energy of all sections of a tour, with the same extra load on each.
+pub fn tour_energy(
+    sections: &[SectionValues],
+    profile: &BodyProfile,
+    extra_load_g: u32,
+) -> TourEnergy {
+    let values: Vec<Option<Energy>> = sections
+        .iter()
+        .map(|s| section_energy(s, profile, extra_load_g))
+        .collect();
+    let moving = || sections.iter().zip(&values).filter(|(s, _)| !s.rest);
+    let with = moving().filter(|(_, v)| v.is_some()).count();
+    let without = moving().filter(|(_, v)| v.is_none()).count();
+    let total = (with > 0).then(|| {
+        values.iter().flatten().fold(
+            Energy {
+                net_j: 0.0,
+                gross_j: 0.0,
+            },
+            |a, e| Energy {
+                net_j: a.net_j + e.net_j,
+                gross_j: a.gross_j + e.gross_j,
+            },
+        )
+    });
+    TourEnergy {
+        total,
+        sections: values,
+        partial: with > 0 && without > 0,
+    }
+}
+
+/// Joules to kilocalories.
+pub fn kcal(j: f64) -> f64 {
+    j / J_PER_KCAL
+}
+
+/// Rounded for display: to 10, from 1000 on to 50.
+pub fn round_kcal(kcal: f64) -> f64 {
+    let step = if kcal.abs() < 1000.0 { 10.0 } else { 50.0 };
+    (kcal / step).round() * step
+}
+
+/// Rounded for display: to 10, from 5000 on to 100.
+pub fn round_kj(kj: f64) -> f64 {
+    let step = if kj.abs() < 5000.0 { 10.0 } else { 100.0 };
+    (kj / step).round() * step
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
@@ -649,5 +782,184 @@ mod tests {
             (0.6..=1.2).contains(&ratio),
             "noisy: {ratio:.3} of the true kinetic energy"
         );
+    }
+
+    mod energy_numbers {
+        use super::*;
+        use crate::body::{BodyFields, Sex};
+
+        fn profile(weight: f64) -> BodyProfile {
+            let mut p = BodyProfile::new();
+            p.apply(
+                &BodyFields {
+                    sex: Sex::Female,
+                    birth_year: Some(1985),
+                    height_cm: Some(168.0),
+                    bike_kg: 14.0,
+                    weight_kg: Some(weight),
+                },
+                T0 - 10 * 86_400_000,
+                T0,
+                2026,
+            )
+            .unwrap();
+            p
+        }
+
+        fn section(activity: Activity, per_kg_j: f64, fixed_j: f64) -> SectionValues {
+            SectionValues {
+                activity,
+                rest: false,
+                start_ms: Some(T0),
+                distance_m: 5000.0,
+                ascent_m: 0.0,
+                descent_m: 0.0,
+                dem_ascent_m: None,
+                dem_descent_m: None,
+                total_time_s: 3600.0,
+                moving_time_s: 3600.0,
+                max_speed_mps: 2.0,
+                max_ele_m: None,
+                energy: Some(EnergyBlocks { per_kg_j, fixed_j }),
+                dem_energy: None,
+            }
+        }
+
+        fn net(s: &SectionValues, p: &BodyProfile, load_g: u32) -> f64 {
+            section_energy(s, p, load_g).unwrap().net_j
+        }
+
+        #[test]
+        fn walk_5_km_70_kg_is_about_210_kcal() {
+            let s = section(Activity::Hike, 12_500.0, 0.0);
+            let k = kcal(net(&s, &profile(70.0), 0));
+            assert!((180.0..=240.0).contains(&k), "{k}");
+        }
+
+        #[test]
+        fn load_scales_with_mass() {
+            let s = section(Activity::Hike, 12_500.0, 0.0);
+            let p = profile(70.0);
+            let r = net(&s, &p, 10_000) / net(&s, &p, 0);
+            assert!((r - 80.0 / 70.0).abs() < 1e-9, "{r}");
+        }
+
+        #[test]
+        fn bike_adds_bike_weight() {
+            let p = profile(70.0);
+            for a in [Activity::Bike, Activity::Mtb] {
+                let n = net(&section(a, 1000.0, 500.0), &p, 0);
+                assert!((n - (1000.0 * 84.0 + 500.0)).abs() < 1e-6);
+            }
+        }
+
+        #[test]
+        fn hike_ignores_bike_weight() {
+            let p = profile(70.0);
+            for a in [Activity::Hike, Activity::SkiTour] {
+                let n = net(&section(a, 1000.0, 500.0), &p, 0);
+                assert!((n - (1000.0 * 70.0 + 500.0)).abs() < 1e-6);
+            }
+        }
+
+        #[test]
+        fn basal_female_64_kg_168_cm_41_years() {
+            let p = profile(64.0);
+            let w = basal_w(&p, 64.0, 2026).unwrap();
+            assert!((w - 1324.0 * 4184.0 / 86_400.0).abs() < 0.01, "{w}");
+            let mut male = p.clone();
+            male.sex = Sex::Male;
+            assert!(
+                (basal_w(&male, 64.0, 2026).unwrap() - 1490.0 * 4184.0 / 86_400.0).abs() < 0.01
+            );
+            male.sex = Sex::Unspecified;
+            assert!(
+                (basal_w(&male, 64.0, 2026).unwrap() - 1407.0 * 4184.0 / 86_400.0).abs() < 0.01
+            );
+        }
+
+        #[test]
+        fn year_of_known_dates() {
+            assert_eq!(year_of(0), 1970);
+            assert_eq!(year_of(T0), 2023);
+            assert_eq!(year_of(1_767_225_599_999), 2025);
+            assert_eq!(year_of(1_767_225_600_000), 2026);
+        }
+
+        #[test]
+        fn gross_adds_basal_over_total_time() {
+            let p = profile(64.0);
+            let s = section(Activity::Hike, 12_500.0, 0.0);
+            let e = section_energy(&s, &p, 0).unwrap();
+            let basal = basal_w(&p, 64.0, 2023).unwrap() * 3600.0;
+            assert!((e.gross_j - e.net_j - basal).abs() < 1e-6);
+        }
+
+        #[test]
+        fn rest_has_no_net_but_gross() {
+            let p = profile(64.0);
+            let mut s = section(Activity::Hike, 0.0, 0.0);
+            s.rest = true;
+            s.energy = None;
+            let e = section_energy(&s, &p, 5000).unwrap();
+            assert_eq!(e.net_j, 0.0);
+            assert!((e.gross_j - basal_w(&p, 64.0, 2023).unwrap() * 3600.0).abs() < 1e-6);
+        }
+
+        #[test]
+        fn incomplete_profile_gives_none() {
+            let s = section(Activity::Hike, 12_500.0, 0.0);
+            assert!(section_energy(&s, &BodyProfile::new(), 0).is_none());
+            let mut p = profile(70.0);
+            p.height_cm = None;
+            assert!(section_energy(&s, &p, 0).is_none());
+        }
+
+        #[test]
+        fn longboard_gives_none() {
+            let s = section(Activity::Longboard, 12_500.0, 0.0);
+            assert!(section_energy(&s, &profile(70.0), 0).is_none());
+        }
+
+        #[test]
+        fn partial_tour_is_marked() {
+            let p = profile(70.0);
+            let mut none = section(Activity::Hike, 0.0, 0.0);
+            none.energy = None;
+            let ok = section(Activity::Hike, 12_500.0, 0.0);
+            let mut rest = section(Activity::Hike, 0.0, 0.0);
+            rest.rest = true;
+            let t = tour_energy(&[ok.clone(), none.clone(), rest.clone()], &p, 0);
+            assert!(t.partial);
+            assert!(t.total.is_some());
+            assert_eq!(t.sections.len(), 3);
+            assert!(t.sections[1].is_none());
+            let whole = tour_energy(&[ok.clone(), rest], &p, 0);
+            assert!(!whole.partial);
+            let sum = section_energy(&ok, &p, 0).unwrap();
+            assert!(whole.total.unwrap().net_j >= sum.net_j - 1e-9);
+        }
+
+        #[test]
+        fn tour_without_model_has_no_total() {
+            let p = profile(70.0);
+            let s = section(Activity::Longboard, 1.0, 0.0);
+            let t = tour_energy(&[s], &p, 0);
+            assert!(t.total.is_none());
+            assert!(!t.partial);
+            let mut rest = section(Activity::Hike, 0.0, 0.0);
+            rest.rest = true;
+            assert!(tour_energy(&[rest], &p, 0).total.is_none());
+        }
+
+        #[test]
+        fn rounding() {
+            assert_eq!(round_kcal(414.0), 410.0);
+            assert_eq!(round_kcal(1024.0), 1000.0);
+            assert_eq!(round_kcal(1030.0), 1050.0);
+            assert_eq!(round_kj(4996.0), 5000.0);
+            assert_eq!(round_kj(5040.0), 5000.0);
+            assert_eq!(round_kj(5060.0), 5100.0);
+        }
     }
 }
