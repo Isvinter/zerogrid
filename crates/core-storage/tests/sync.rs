@@ -132,6 +132,8 @@ fn values_of(n: usize) -> TourSections {
         moving_time_s: 540.0,
         max_speed_mps: 2.0,
         max_ele_m: Some(800.0),
+        energy: None,
+        dem_energy: None,
     };
     TourSections {
         v: SECTION_RULES_VERSION,

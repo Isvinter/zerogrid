@@ -575,8 +575,9 @@ und lesen keine Tour neu. Sky hat keine gespeicherten Werte und liest seine IGC-
   Bewegung, Höchstgeschwindigkeit, höchster Punkt (Empfängerhöhe). Es gelten genau die Regeln
   von Abschnitt 1, auch für Rast und die Zeit über Abschnittsgrenzen; die Abschnitte ergeben
   zusammen die Summe.
-- `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 1). Ändern sich
-  Filter oder Parameter, wird sie erhöht; das Nachrechnen (unten) nimmt dann alle Touren neu.
+- `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 2; Version 2 brachte
+  die Energie-Bausteine, Abschnitt 14). Ändern sich Filter oder Parameter, wird sie erhöht;
+  das Nachrechnen (unten) nimmt dann alle Touren neu.
   Werte passen nur, wenn `v` stimmt und es je Segment genau einen Eintrag gibt.
 - Geschrieben werden beide Spalten zusammen an jeder Stelle, die die Statistik einer Tour
   schreibt (Aufnahme beenden, Sportart von Tour oder Abschnitt ändern, Umstellen, GPX- und
@@ -1122,3 +1123,112 @@ Telefon), das Verhalten mit und ohne installierte Region, und alle Werte im echt
 Reserve 150 m, Abhaken bei 300 m, Reichweite 15 km, Wahrscheinlichkeit 0,15, die Wechselregel
 20 % / 10 s, und ob der Pfeil zu einem Punkt brauchbar ist. Festlegungen ohne Vorbild liegen bei
 Claude und sind in der Spezifikation genannt.
+
+## 14. Energieverbrauch: Bausteine je Abschnitt (`core-track`, Modul `energy`)
+
+Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-20-energieverbrauch-design.md`.
+Hier steht nur, was aus den Punkten entsteht; Körperdaten und die fertige Zahl kommen später
+dazu.
+
+### Bausteine
+
+`core_track::section_blocks(Track, params_of)` gibt je Segment zwei Werte zurück
+(`EnergyBlocks`), beide schon Stoffwechselenergie über dem Ruhezustand:
+
+- `per_kg_j`: Joule je kg bewegter Masse (Körper, Rad, Zusatzgewicht),
+- `fixed_j`: Joule unabhängig von der Masse (Luftwiderstand beim Rad).
+
+Die fertige Zahl ist später `per_kg_j · bewegte Masse + fixed_j`. Die Bausteine hängen nur von
+den Punkten ab, nicht von den Körperdaten.
+
+Keine Bausteine (`None`) gibt es für Rasten, für Longboard, „Keine Angabe“ und Flüge, für
+Rad, MTB und Skitour ohne Zeitstempel, und wenn die Summe eines Abschnitts nicht endlich und
+nicht negativ ist. Wandern ohne Zeitstempel rechnet mit allen Wegstücken.
+
+### Wegstücke
+
+Gerechnet wird je Wegstück zwischen zwei Fixen, mit genau den Bausteinen von Abschnitt 1:
+
+- Filter (`filter_segment`), Weg (`cumulative_distance`, Stillstand unter 3 m zählt nicht),
+  Lücken über `max_gap_s` trennen.
+- **Nur Wegstücke in Bewegung**, nach derselben Entscheidung wie die Zeit in Bewegung
+  (`moving_intervals`, die auch `moving_time` nutzt; Fenster `move_window_s`). Ein kurzer
+  Abfall unter `v_move` zählt mit, ein langer nicht.
+- **Lücken** über 30 s zählen nicht (bei der Zeit in Bewegung werden sie geschätzt, hier nicht).
+- **Tempo** für Luft und Beschleunigen: Nettoverschiebung über `speed_window_s` (10 s), bzw.
+  der Median der Dopplergeschwindigkeit, wenn der Empfänger sie meldet.
+- **Steigung:** aus dem Höhenprofil des Abschnitts, geglättet wie für die Höhenmeter
+  (`ele_smooth_m`), als Höhenunterschied über ein Fenster von mindestens 30 m Weg um die Mitte
+  des Wegstücks (an den Enden des Profils kürzer). Ohne Höhen: Steigung 0.
+- **Höhe** für die Luftdichte: das geglättete Profil in der Mitte des Wegstücks, ohne Höhen
+  0 m.
+- Die gerade Linie, die nach einer Rast zur Distanz kommt (Abschnitt 1), zählt hier nicht.
+
+### Wandern
+
+Gehkosten nach Minetti u. a. 2002 (J Appl Physiol 93: 1039), Steigung `i` begrenzt auf
+−0,45 … +0,45:
+
+```
+C(i) = 280,5·i⁵ − 58,7·i⁴ − 76,8·i³ + 51,9·i² + 19,6·i + 2,5     [J/(kg·m)]
+per_kg_j += C(i) · d          fixed_j = 0
+```
+
+Last zählt wie Körpermasse (übliche Näherung bis etwa ein Drittel des Körpergewichts).
+
+### Skitour
+
+Die gröbste der vier Schätzungen, keine eigene Studie dahinter:
+
+- Steigung ≥ −3 %: Gehformel × 1,3 (Schnee, Ski an den Füßen).
+- Steigung < −3 % (Abfahrt): nach Zeit, 4,65 J je kg und Sekunde (etwa 4 MET über Ruhe).
+
+Alles in `per_kg_j`; die Ausrüstung gehört ins Zusatzgewicht.
+
+### Rad und MTB
+
+Mechanische Arbeit je Wegstück (Länge `d`, Dauer `dt`, Tempo `v₁`, `v₂` an seinen Enden,
+`v` ihr Mittel), Steigung begrenzt auf −0,25 … +0,25:
+
+```
+masse_j_je_kg = g·(Crr + i)·d + max(0, (v₂² − v₁²)/2)      g = 9,81 m/s²
+luft_j        = 0,5 · ρ · CdA · v² · d                     ρ = 1,225 · exp(−Höhe / 8400 m)
+```
+
+- **Bergab-Regel:** Ist `masse_j_je_kg · 110 kg + luft_j ≤ 0`, rollt das Rad von selbst; das
+  Wegstück zählt gar nicht. Sonst zählen beide Anteile voll. Ab 110 kg bewegter Masse kann ein
+  Wegstück geringfügig negativ beitragen (hingenommen).
+- Stoffwechsel = mechanisch / (0,97 Antrieb · 0,24 Wirkungsgrad).
+- **Tretanteil:** je zählendes Wegstück 1,2 J je kg und Sekunde dazu (Beine bewegen ohne Last,
+  etwa 1 MET, wie in der ACSM-Radformel).
+- `per_kg_j += masse_j_je_kg / 0,2328 + 1,2 · dt`, `fixed_j += luft_j / 0,2328`.
+
+| | Crr | CdA |
+|---|---|---|
+| Rad (Trekking) | 0,008 | 0,55 m² |
+| MTB | 0,015 | 0,60 m² |
+
+Zum Vergleich (Tests in `energy.rs`): 10 km eben mit 18 km/h, 89 kg bewegt, ergeben rund
+210 kcal netto; 5 km eben zu Fuß 12 500 J je kg (70 kg: rund 210 kcal).
+
+### Zwei Sätze, Speichern und Nachrechnen
+
+- Wie bei Auf- und Abstieg gibt es je Abschnitt einen Satz aus den Empfängerhöhen
+  (`energy`, `tour_values` füllt ihn) und einen aus den Geländehöhen (`dem_energy`,
+  `TourSections::set_terrain`). Gerechnet wird mit dem Geländesatz, wenn es ihn gibt
+  (`SectionValues::blocks`).
+- Beide Felder sind optional und fehlen im JSON, wenn leer; Werte von Regelversion 1 lesen
+  sich ohne sie. `SECTION_RULES_VERSION` ist 2.
+- `TourSections::upgrade` bringt Werte von Version 1 auf 2: setzt nur `energy` und `v`, alle
+  übrigen Werte (auch die Geländewerte) bleiben. `needs_upgrade` sagt, ob das geht (ältere
+  Version, je Segment ein Eintrag). `add_terrain_energy` füllt nur fehlende Geländesätze;
+  `lacks_terrain_energy` meldet Abschnitte mit Geländewerten und GPS-Satz, aber ohne
+  Geländesatz.
+
+### Bekannte Grenzen
+
+- Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie
+  liegt beim Rad deshalb eher unter als über den üblichen Tabellenwerten.
+- Der Beschleunigungsanteil hängt am geglätteten Tempo; verrauschtes Tempo ohne Doppler kann ihn
+  erhöhen. An echten Touren noch nicht geprüft.
+- Lücken über 30 s und die Linie nach einer Rast fehlen in den Bausteinen.

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use serde::{Deserialize, Serialize};
 
 use crate::filter::filter_segment;
@@ -231,7 +233,7 @@ fn segments_stats(segments: &[Segment], params: &StatsParams) -> TrackStats {
 /// Distance travelled up to each point. Distance only advances once the position
 /// is at least `min_move_m` away from the last point that advanced it, so jitter
 /// while standing still adds nothing.
-fn cumulative_distance(run: &[TrackPoint], min_move_m: f64) -> Vec<f64> {
+pub(crate) fn cumulative_distance(run: &[TrackPoint], min_move_m: f64) -> Vec<f64> {
     let mut out = Vec::with_capacity(run.len());
     let mut total = 0.0;
     let mut anchor = run.first();
@@ -250,7 +252,7 @@ fn cumulative_distance(run: &[TrackPoint], min_move_m: f64) -> Vec<f64> {
 
 /// How speed is derived from positions when the receiver reports none.
 #[derive(Clone, Copy)]
-enum SpeedEstimate {
+pub(crate) enum SpeedEstimate {
     /// Straight-line distance across the window divided by its duration. Position
     /// jitter while standing still cancels out, so this decides "moving or not".
     NetDisplacement,
@@ -269,7 +271,12 @@ enum SpeedEstimate {
 /// shorter): it reaches out to the nearest fixes beyond `±window_s / 2`. Real
 /// recordings have irregular timestamps, and two fixes a second apart would
 /// otherwise yield wildly wrong speeds.
-fn point_speeds(run: &[TrackPoint], t: &[i64], window_s: f64, estimate: SpeedEstimate) -> Vec<f64> {
+pub(crate) fn point_speeds(
+    run: &[TrackPoint],
+    t: &[i64],
+    window_s: f64,
+    estimate: SpeedEstimate,
+) -> Vec<f64> {
     let n = run.len();
     // intervals[i] is (speed, duration) between fix i and fix i + 1
     let intervals: Vec<(f64, f64)> = (1..n)
@@ -350,22 +357,41 @@ fn median(values: &[f64]) -> f64 {
     }
 }
 
-/// Time in motion within a stretch without gaps, with hysteresis: a slowdown shorter than `stop_delay_s` still
-/// counts as moving, a longer one does not count at all.
+/// Time in motion within a stretch without gaps, see [`moving_intervals`].
 fn moving_time(t: &[i64], speeds: &[f64], params: &StatsParams) -> f64 {
+    let dt = |k: usize| (t[k] - t[k - 1]) as f64 / 1000.0;
     let mut total = 0.0;
+    moving_intervals(t, speeds, params, |ks| {
+        total += ks.map(dt).fold(0.0, |sum, dt| sum + dt);
+    });
+    total
+}
+
+/// Decides which intervals of a stretch without gaps count as moving, with
+/// hysteresis: a slowdown shorter than `stop_delay_s` still counts as moving, a
+/// longer one does not count at all. Reports them in order as ranges of `k`, the
+/// interval from fix `k - 1` to fix `k`; a slowdown is reported once movement
+/// resumes.
+pub(crate) fn moving_intervals(
+    t: &[i64],
+    speeds: &[f64],
+    params: &StatsParams,
+    mut counted: impl FnMut(Range<usize>),
+) {
     let mut moving = false;
     let mut pending = 0.0;
+    let mut pending_from = 1;
     for k in 1..t.len() {
         let dt = (t[k] - t[k - 1]) as f64 / 1000.0;
         let v = (speeds[k - 1] + speeds[k]) / 2.0;
         if v >= params.v_move_mps {
             if moving {
-                total += pending;
+                counted(pending_from..k);
             }
             pending = 0.0;
             moving = true;
-            total += dt;
+            counted(k..k + 1);
+            pending_from = k + 1;
         } else if moving {
             pending += dt;
             if pending > params.stop_delay_s {
@@ -374,7 +400,6 @@ fn moving_time(t: &[i64], speeds: &[f64], params: &StatsParams) -> f64 {
             }
         }
     }
-    total
 }
 
 /// Total ascent and descent in metres of an elevation profile given as
@@ -391,7 +416,7 @@ pub fn elevation_gain(
 
 /// Moving average of elevation over a window of `window_m` metres of travelled
 /// distance, centred on each point. Independent of the recording interval.
-fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
+pub(crate) fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
     let half = window_m / 2.0;
     let mut prefix = Vec::with_capacity(profile.len() + 1);
     prefix.push(0.0);

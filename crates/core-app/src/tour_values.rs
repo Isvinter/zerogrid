@@ -208,7 +208,11 @@ impl App {
         // otherwise push theirs back and forth.
         if !values.sections.has_terrain() {
             match self.dem_stats(track) {
-                Ok(Some((_, sections))) => terrain = values.sections.set_terrain(&sections),
+                Ok(Some((_, sections))) => {
+                    // Terrain energy blocks follow with the upgrade path.
+                    let energy = vec![None; sections.len()];
+                    terrain = values.sections.set_terrain(&sections, &energy);
+                }
                 Ok(None) => {}
                 // Without terrain values until the maps change; counted for Base to tell.
                 Err(_) => failed = true,

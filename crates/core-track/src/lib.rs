@@ -3,6 +3,7 @@
 //! This crate is platform independent: no I/O, no clock, no UI. Statistics are a
 //! pure function of the recorded points and a set of [`StatsParams`].
 
+mod energy;
 mod error;
 mod filter;
 pub mod geo;
@@ -13,6 +14,7 @@ mod rest;
 mod sections;
 mod stats;
 
+pub use energy::{EnergyBlocks, has_model, section_blocks};
 pub use error::TrackError;
 pub use filter::filter_segment;
 pub use model::{Activity, Segment, SegmentReason, Track, TrackPoint};

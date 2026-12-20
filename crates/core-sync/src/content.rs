@@ -432,6 +432,8 @@ mod tests {
                     moving_time_s: 50.0,
                     max_speed_mps: 1.5,
                     max_ele_m: Some(512.0),
+                    energy: None,
+                    dem_energy: None,
                 }],
             })),
             taken: None,

@@ -448,7 +448,7 @@ fn values_of_old_rules_are_computed_anew_without_terrain_here() {
     values.sections.v = 0;
     values
         .sections
-        .set_terrain(&[Default::default(), Default::default()]);
+        .set_terrain(&[Default::default(), Default::default()], &[None, None]);
     storage(&dir)
         .set_tour_values(id, &values, 7, 1_800_000_000_000)
         .unwrap();

@@ -30,6 +30,8 @@ fn section(
         moving_time_s: moving_s,
         max_speed_mps: 5.0,
         max_ele_m: Some(500.0),
+        energy: None,
+        dem_energy: None,
     }
 }
 
