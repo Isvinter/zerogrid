@@ -43,12 +43,13 @@ final class EnergyTextsTests: XCTestCase {
         assertLine(value(kj: nil), "wird berechnet", nil)
     }
 
-    func testATinyTourNeverShowsCaZero() {
+    func testATinyTourNeverShowsCaZero() throws {
         let tiny = EnergyTexts.line(value(net: 0, kj: 10, gross: 0))
         XCTAssertEqual(tiny?.main, "unter 10 kcal")
         XCTAssertEqual(tiny?.sub, "zusätzlich zum Grundumsatz · gesamt unter 10 kcal")
-        for text in [tiny?.main, tiny?.sub, EnergyTexts.section(0)] {
-            XCTAssertFalse(try XCTUnwrap(text).contains("ca. 0"))
+        let texts = [try XCTUnwrap(tiny?.main), try XCTUnwrap(tiny?.sub), try XCTUnwrap(EnergyTexts.section(0))]
+        for text in texts {
+            XCTAssertFalse(text.contains("ca. 0"))
         }
         assertLine(value(net: 10, kj: 40, gross: 30), "ca. 10 kcal · 40 kJ", "zusätzlich zum Grundumsatz · gesamt ca. 30 kcal")
         XCTAssertEqual(EnergyTexts.section(10), "ca. 10 kcal")
@@ -71,6 +72,8 @@ final class EnergyTextsTests: XCTestCase {
         XCTAssertEqual(EnergyTexts.number(1_720), "1.720")
         XCTAssertEqual(EnergyTexts.number(12_500), "12.500")
         XCTAssertEqual(EnergyTexts.number(1_234_567), "1.234.567")
+        XCTAssertEqual(EnergyTexts.number(1e300), "1.000.000.000.000.000")
+        XCTAssertEqual(EnergyTexts.number(-1_720), "-1.720")
     }
 
     func testSyncNamesEachStateAndOnlyPasswordStatesAskForIt() {
@@ -84,7 +87,8 @@ final class EnergyTextsTests: XCTestCase {
             EnergyTexts.sync("unreadable").text,
             "Die Körperdaten auf dem Server sind mit einem früheren Passwort verschlüsselt. "
                 + "Öffne ein Gerät, das sie noch hat, oder trage sie hier neu ein.")
-        XCTAssertTrue(EnergyTexts.sync("unreadable").asksPassword)
+        // Sealed with a former password: the current one cannot open it, so no prompt.
+        XCTAssertFalse(EnergyTexts.sync("unreadable").asksPassword)
     }
 
     func testBodyErrorsNameTheRangeAndOthersGoToTheAccountTexts() {

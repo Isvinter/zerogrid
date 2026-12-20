@@ -25,7 +25,13 @@ final class BodyInputTests: XCTestCase {
         XCTAssertEqual(BodyInput.loadGrams("2,5"), .value(2_500))
         XCTAssertEqual(BodyInput.loadGrams("0"), .value(0))
         XCTAssertEqual(BodyInput.loadGrams("100"), .value(100_000))
-        for bad in ["101", "100,1", "-1", "abc", "1e2", "3,55"] {
+        // The range is the core's to say: a number above 100 kg passes, so the page can show the core's text.
+        XCTAssertEqual(BodyInput.loadGrams("101"), .value(101_000))
+        XCTAssertEqual(BodyInput.loadGrams("100,1"), .value(100_100))
+        // Only what does not fit grams is invalid here.
+        XCTAssertEqual(BodyInput.loadGrams("4294967"), .value(4_294_967_000))
+        XCTAssertEqual(BodyInput.loadGrams("4294968"), .invalid)
+        for bad in ["-1", "abc", "1e2", "3,55"] {
             XCTAssertEqual(BodyInput.loadGrams(bad), .invalid, bad)
         }
     }
@@ -51,6 +57,10 @@ final class BodyInputTests: XCTestCase {
         XCTAssertEqual(BodyInput.kgText(64.5), "64,5")
         XCTAssertEqual(BodyInput.kgText(2.25), "2,3")
         XCTAssertEqual(BodyInput.kgText(70.04), "70")
+        // Nothing can crash: a negative weight writes as 0, a huge one is held, not a number is empty.
+        XCTAssertEqual(BodyInput.kgText(-5), "0")
+        XCTAssertEqual(BodyInput.kgText(1e300), "1000000000000")
+        XCTAssertEqual(BodyInput.kgText(.nan), "")
     }
 
     func testLoadTextIsEmptyForNoneAndZero() {

@@ -42,7 +42,7 @@ enum EnergyTexts {
     /// the language of the device is.
     static func number(_ value: Double) -> String {
         guard value.isFinite else { return "0" }
-        let digits = String(Int64(abs(value).rounded()))
+        let digits = String(Int64(min(abs(value), 1e15).rounded()))
         var grouped = ""
         for (index, digit) in digits.enumerated() {
             if index > 0, (digits.count - index) % 3 == 0 { grouped.append(".") }
@@ -58,7 +58,7 @@ enum EnergyTexts {
         case "needs_password": ("Passwort nötig, um mit dem Server abzugleichen", true)
         case "unreadable":
             ("Die Körperdaten auf dem Server sind mit einem früheren Passwort verschlüsselt. "
-                + "Öffne ein Gerät, das sie noch hat, oder trage sie hier neu ein.", true)
+                + "Öffne ein Gerät, das sie noch hat, oder trage sie hier neu ein.", false)
         default: ("Nur auf diesem Gerät", false)
         }
     }

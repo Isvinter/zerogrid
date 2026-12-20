@@ -4,12 +4,8 @@ import Foundation
 /// Base (`parseKg`, `loadGrams`, `kgText`, `todayStartMs` in
 /// `apps/base/ui/src/body-logic.ts`), except that a weight has at most one
 /// decimal. Blanks at the edge are dropped; empty → no value; anything that is
-/// no such number → invalid. Whether it is in range is the core's to say, apart
-/// from the extra load, whose range is the same as the core's.
+/// no such number → invalid. Whether it is in range is the core's to say.
 enum BodyInput {
-    /// The most extra load a tour can have (`MAX_EXTRA_LOAD_G` in `core-storage`), in kg.
-    private static let maxLoadKg = 100.0
-
     /// Kilograms typed by hand: "" → `.value(nil)`, "64,5" or "64.5" → 64.5, "70" → 70, "3,55" or "-1" → invalid.
     static func kg(_ text: String) -> Parsed<Double?> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -26,14 +22,16 @@ enum BodyInput {
         return .value(number)
     }
 
-    /// The extra load typed in kg, as grams: "" → `.value(nil)`, 0 to 100 kg → grams, anything else invalid.
+    /// The extra load typed in kg, as grams: "" → `.value(nil)`, a number → grams (the core checks the range).
     static func loadGrams(_ text: String) -> Parsed<UInt32?> {
         switch kg(text) {
         case .invalid: return .invalid
         case .value(nil): return .value(nil)
         case .value(let kg?):
-            guard kg <= maxLoadKg else { return .invalid }
-            return .value(UInt32((kg * 1000).rounded()))
+            // The range is the core's to say; only a number that does not fit grams is invalid here.
+            let grams = (kg * 1000).rounded()
+            guard grams <= Double(UInt32.max) else { return .invalid }
+            return .value(UInt32(grams))
         }
     }
 
@@ -54,7 +52,8 @@ enum BodyInput {
     /// Kilograms as typed into a field: one decimal with a comma, none if it is 0 ("3", "64,5").
     static func kgText(_ kg: Double) -> String {
         guard kg.isFinite else { return "" }
-        let tenths = Int64((kg * 10).rounded())
+        // A negative weight writes as 0; a huge one is held to what Int64 can count.
+        let tenths = Int64((min(max(kg, 0), 1e12) * 10).rounded())
         let rest = tenths % 10
         return rest == 0 ? String(tenths / 10) : "\(tenths / 10),\(rest)"
     }
