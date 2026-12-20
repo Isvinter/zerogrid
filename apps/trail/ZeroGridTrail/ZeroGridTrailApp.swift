@@ -36,7 +36,7 @@ private struct RootView: View {
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
             SyncController, SheetModel, TripController, StatsController, PackController, MessagesController,
-            LiveController)
+            LiveController, BodyController)
         case failed(String)
     }
 
@@ -58,11 +58,12 @@ private struct RootView: View {
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
             let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack,
-            let messages, let live):
+            let messages, let live, let bodyData):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live, start: start,
+                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live,
+                bodyData: bodyData, start: start,
                 pages: pages, delegate: delegate, signedIn: { account?.status?.state == "signed_in" })
                 // For the bar on every page, also on those presented over the map.
                 .environment(\.liveSight, LiveSight(live: live, messages: messages))
@@ -189,6 +190,8 @@ private struct RootView: View {
             let stats = StatsController(core: start.host.core)
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
+            // The body data for the energy of the tours; they count without an account too.
+            let bodyData = BodyController(core: start.host.core, host: start.host)
             // The messages between the accounts of the server; for the UI tests a stand-in.
             weak var faked: MessagesController?
             let messages = MessagesController(
@@ -354,8 +357,8 @@ private struct RootView: View {
             // A tapped notice waits while a voice note is spoken or an alert stands.
             pages.blocked = { [weak media] in media?.voiceRecording == true || SystemAlerts.showing() }
             account.onChanged = {
-                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake, pages,
-                 delegate] in
+                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake,
+                 weak bodyData, pages, delegate] in
                 // No message of the previous account may wake the phone; the new one registers.
                 wake?.accountChanged()
                 // Nor may a tap for it open anything.
@@ -374,6 +377,8 @@ private struct RootView: View {
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
+                // The body data are the new account's (or the device's again).
+                bodyData?.load()
             }
             // Opening a tour shows it, also the same one again below a tab a link drew up.
             tracks.onOpen = { [weak guide, weak sheet] in
@@ -386,7 +391,7 @@ private struct RootView: View {
             self.account = account
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats, pack, messages, live)
+                sheet, trip, stats, pack, messages, live, bodyData)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
             // The conversations and the count on the way in.

@@ -38,6 +38,8 @@ struct TrailSheet: View {
     let messages: MessagesController
     /// Not observed: the message pages observe it.
     let live: LiveController
+    /// Not observed: the row and the page "Körperdaten" observe it.
+    let bodyData: BodyController
     /// Shows a place of a message on the map and offers the way there.
     let routeHere: (CLLocationCoordinate2D) -> Void
     /// Shows somebody who sends the live position on the map.
@@ -214,7 +216,8 @@ struct TrailSheet: View {
                 openPackList: { route, name in
                     pack.open(route: route, name: name)
                     packPage = .list
-                })
+                },
+                bodyData: bodyData)
         }
     }
 

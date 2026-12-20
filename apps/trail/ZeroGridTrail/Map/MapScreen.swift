@@ -24,6 +24,8 @@ struct MapScreen: View {
     let messages: MessagesController
     /// Not observed: the bar and the message pages observe it.
     let live: LiveController
+    /// Not observed: the row and the page "Körperdaten" observe it.
+    let bodyData: BodyController
     let start: AppStart.Ready
     /// Not observed: asked when a notice of a message comes or is tapped.
     let pages: OpenPages
@@ -208,7 +210,8 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack, messages: messages, live: live, routeHere: offerWay, showPerson: showPerson)
+                pack: pack, messages: messages, live: live, bodyData: bodyData, routeHere: offerWay,
+                showPerson: showPerson)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))
                 // At the middle step a swipe scrolls its content (down to "Speichern") instead

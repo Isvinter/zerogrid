@@ -22,6 +22,8 @@ struct SheetTabs: View {
     let showPack: (PackPage) -> Void
     /// Opens the packing list of a route (id, name), from "Routen".
     let openPackList: (_ route: String, _ name: String) -> Void
+    /// Not observed here: the row and the page "Körperdaten" observe it.
+    let bodyData: BodyController
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -45,7 +47,7 @@ struct SheetTabs: View {
                     // Its own stack, which scrolls its pages itself.
                     SettingsScreen(
                         sheet: sheet, regions: regions, transfer: transfer, map: map, recording: recording,
-                        trip: trip, profiles: plan.profiles, presets: plan.presets)
+                        trip: trip, profiles: plan.profiles, presets: plan.presets, bodyData: bodyData)
                 }
             }
             .padding(.horizontal, -12)

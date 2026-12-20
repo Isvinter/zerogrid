@@ -84,8 +84,19 @@ final class RecordingController: ObservableObject {
     @Published var notice: String?
     /// A failure worth telling the user, in German.
     @Published var message: String?
-    /// The error of the last renaming that failed in `save(name:)`, while the question is open.
-    private var renameError: String?
+    /// The question asks for the extra load of the track just ended (an activity with an energy model).
+    @Published private(set) var asksLoad = false
+    /// What the field "Zusatzgewicht" starts with: the load last given on a tour of that activity.
+    @Published private(set) var proposedLoad = ""
+    /// Below the field "Zusatzgewicht": no number, or out of range; the typed text stays.
+    @Published private(set) var loadError: String?
+    /// The error of the last renaming or extra load that failed in `save(name:load:)`, while the question is
+    /// open.
+    private var saveError: String?
+    /// The activity the extra load of the track just ended is remembered for.
+    private var loadActivity: String?
+    /// The extra load the track just ended has already, in grams.
+    private var endedLoad: UInt32?
     /// A track was saved, renamed or discarded.
     var onTracksChanged: (() -> Void)?
     /// The recording is about to end: what still belongs to it goes in first.
@@ -326,7 +337,10 @@ final class RecordingController: ObservableObject {
             }
             // Named at once, so that it has a name even if the question stays unanswered.
             try core.renameTrack(id: track.id, name: Self.name(startedMs: track.startedMs, activity: track.activity))
-            endedMediaCount = (try? core.trackDetail(id: track.id))?.media.count ?? 0
+            let detail = try? core.trackDetail(id: track.id)
+            endedMediaCount = detail?.media.count ?? 0
+            // Read once: whether to ask for the extra load. Not readable: not asked, the save goes on.
+            askForLoad(detail?.energy)
             ended = track
             onTracksChanged?()
         } catch {
@@ -340,25 +354,80 @@ final class RecordingController: ObservableObject {
         ended.map { Self.name(startedMs: $0.startedMs, activity: $0.activity) } ?? ""
     }
 
-    /// "Speichern": keeps the track under `name`; blank, it is named as proposed. If
-    /// renaming fails, the question stays and `message` tells.
-    func save(name: String) {
+    /// The question about the extra load, from the energy of the track just ended.
+    private func askForLoad(_ energy: TourEnergyInfo?) {
+        loadError = nil
+        guard let energy, energy.asksLoad, let activity = energy.loadActivity else {
+            asksLoad = false
+            proposedLoad = ""
+            loadActivity = nil
+            endedLoad = nil
+            return
+        }
+        loadActivity = activity
+        endedLoad = energy.extraLoadG
+        proposedLoad = BodyInput.loadText(LoadPresets(defaults: defaults).grams(for: activity))
+        asksLoad = true
+    }
+
+    /// "Speichern": keeps the track under `name`; blank, it is named as proposed. Where
+    /// the question asks for it, `load` (kg, as typed) becomes the track's extra load and
+    /// the preset of its activity. A load that is no number: `loadError` tells, nothing
+    /// is done. If renaming or the extra load fails, the question stays and tells why.
+    func save(name: String, load: String) {
         guard let track = ended else { return }
+        // The load first: typed wrongly, nothing happens.
+        var grams: UInt32?
+        if asksLoad {
+            switch BodyInput.loadGrams(load) {
+            case .invalid:
+                loadError = "Bitte eine Zahl in kg eingeben, zum Beispiel 3,5."
+                return
+            case .value(let value):
+                grams = value.flatMap { $0 > 0 ? $0 : nil }
+            }
+        }
+        loadError = nil
         let proposed = proposedName
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosen = trimmed.isEmpty ? proposed : trimmed
-        if chosen != proposed {
+        let renamed = chosen != proposed
+        if renamed {
             do {
                 try core.renameTrack(id: track.id, name: chosen)
             } catch {
-                let text = "Der Name konnte nicht gespeichert werden: \(describe(error))"
-                message = text
-                renameError = text
+                fail("Der Name konnte nicht gespeichert werden: \(describe(error))")
                 return
             }
         }
+        if asksLoad, let activity = loadActivity {
+            // A track without a load that gets none needs no call.
+            if grams != endedLoad {
+                do {
+                    let energy = try core.setTrackExtraLoad(id: track.id, grams: grams)
+                    endedLoad = energy.extraLoadG
+                } catch {
+                    // Out of range: the range below the field; anything else as a message.
+                    if case CoreError.Failed(let code, _) = error, code == "body_extra_load" {
+                        loadError = EnergyTexts.error(error)
+                    } else {
+                        fail("Das Zusatzgewicht konnte nicht gespeichert werden: \(describe(error))")
+                    }
+                    // The new name is stored all the same: the lists show it.
+                    if renamed { onTracksChanged?() }
+                    return
+                }
+            }
+            LoadPresets(defaults: defaults).remember(grams, for: activity)
+        }
         closeQuestion()
         onTracksChanged?()
+    }
+
+    /// A step of "Speichern" failed: the question stays and `message` tells.
+    private func fail(_ text: String) {
+        message = text
+        saveError = text
     }
 
     /// "Verwerfen", after asking: the track is deleted.
@@ -373,11 +442,12 @@ final class RecordingController: ObservableObject {
         }
     }
 
-    /// "Track speichern?" is answered. The error of a renaming before goes with it; any other
-    /// message stays.
+    /// "Track speichern?" is answered. The error of a renaming or an extra load before goes
+    /// with it; any other message stays.
     private func closeQuestion() {
-        if let renameError, message == renameError { message = nil }
-        renameError = nil
+        if let saveError, message == saveError { message = nil }
+        saveError = nil
         ended = nil
+        askForLoad(nil)
     }
 }

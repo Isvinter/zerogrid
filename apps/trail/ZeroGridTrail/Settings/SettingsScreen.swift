@@ -16,12 +16,16 @@ struct SettingsScreen: View {
     /// The profiles of the planner, for "Wegewahl".
     let profiles: [ProfileChoice]
     let presets: RoutePresets
+    /// The body data; its row and page observe it.
+    let bodyData: BodyController
 
     var body: some View {
         NavigationStack(path: $sheet.settingsPath) {
             List {
                 Section {
                     AccountEntry(account: regions.account, hasServer: !regions.serverSource.isEmpty)
+                    // Below the account, not on its page: the body data count without one too.
+                    BodyRow(controller: bodyData)
                     NavigationLink(value: SettingsPage.connections) {
                         SettingsRow(
                             symbol: "antenna.radiowaves.left.and.right", title: "Verbindungen",
@@ -50,6 +54,8 @@ struct SettingsScreen: View {
                 switch page {
                 case .account:
                     AccountView(account: regions.account, scanner: scanner)
+                case .body:
+                    BodyPage(body: bodyData)
                 case .connections:
                     ConnectionsView(regions: regions, transfer: transfer, scanner: scanner)
                 case .mapLook:
@@ -70,6 +76,7 @@ struct SettingsScreen: View {
         .onAppear {
             regions.refresh()
             regions.account.refresh()
+            bodyData.load()
             transfer.refresh()
         }
     }
