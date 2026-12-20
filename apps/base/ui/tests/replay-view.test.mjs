@@ -57,8 +57,8 @@ function fakeMap({ setter = true } = {}) {
       listeners.get(name).add(fn);
     }),
     off: record("off", (name, fn) => void listeners.get(name)?.delete(fn)),
-    fire: (name) => {
-      for (const fn of [...(listeners.get(name) ?? [])]) fn({ type: name });
+    fire: (name, extra) => {
+      for (const fn of [...(listeners.get(name) ?? [])]) fn({ type: name, ...extra });
     },
     listening: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
     /** The installed camera hook, whichever way the map offers. */
@@ -96,11 +96,11 @@ const flight = prepare(
   { startMs: 0, endMs: 0, startGrounded: false, endGrounded: false },
 );
 
-function open(options) {
+function open(options, look) {
   const map = fakeMap(options);
   const env = fakeEnv();
   const states = [];
-  const replay = new Replay(map, MercatorCoordinate, flight, (s) => states.push(s), env);
+  const replay = new Replay(map, MercatorCoordinate, flight, (s) => states.push(s), env, look);
   return { map, env, states, replay };
 }
 
@@ -247,6 +247,36 @@ test("following centres the glider through the hook, and by jumpTo only at rest"
   const now = replay.state.moment;
   assert.deepEqual(jumps[2][1], { center: [now.lon, now.lat], elevation: now.shown });
   assert.equal(map.named("easeTo").length + map.named("stop").length, 0);
+});
+
+test("following does not jump while fingers lie on the map, so a pinch can start", () => {
+  const { map, env, replay } = open();
+  replay.play();
+  const frames = () => {
+    map.calls.length = 0;
+    for (let i = 0; i < 3; i++) {
+      env.advance(100);
+      env.runFrame();
+    }
+    return map.named("jumpTo").length;
+  };
+  map.fire("touchstart", { originalEvent: { touches: [{}, {}] } });
+  assert.equal(frames(), 0);
+  assert.equal(map.named("triggerRepaint").length, 3);
+  map.fire("touchend", { originalEvent: { touches: [{}] } });
+  assert.equal(frames(), 0);
+  map.fire("touchend", { originalEvent: { touches: [] } });
+  assert.equal(frames(), 3);
+  map.fire("touchstart", { originalEvent: { touches: [{}] } });
+  map.fire("touchcancel", { originalEvent: { touches: [] } });
+  assert.equal(frames(), 3);
+
+  // "Follow" pressed with a finger still down jumps at once.
+  replay.setCamera("free");
+  map.fire("touchstart", { originalEvent: { touches: [{}] } });
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  assert.equal(map.named("jumpTo").length, 1);
 });
 
 test("a map without the setter gets the hook as a property", () => {
@@ -494,6 +524,21 @@ test("closing while a style loads still gives the camera back", () => {
   assert.equal(gl.counts.deleteProgram, 2);
 });
 
+test("a new style puts the camera back at the glider's height while following, not in free", () => {
+  // A new style drops the terrain and MapLibre sets the centre's elevation to 0; at rest
+  // nothing else would move the camera back up to the glider.
+  const { map, replay } = open();
+  replay.seek(42_000);
+  const now = momentAt(flight, 42_000);
+  map.calls.length = 0;
+  map.fire("style.load");
+  assert.deepEqual(map.named("jumpTo"), [["jumpTo", { center: [now.lon, now.lat], elevation: now.shown }]]);
+  replay.setCamera("free");
+  map.calls.length = 0;
+  map.fire("style.load");
+  assert.equal(map.named("jumpTo").length, 0);
+});
+
 test("opening while a style loads waits for it, then installs", () => {
   const map = loading(fakeMap());
   const replay = new Replay(map, MercatorCoordinate, flight, () => {}, fakeEnv());
@@ -535,7 +580,7 @@ test("a zoom made in free after a drag carries over, the clamp's jump at the dra
   replay.setCamera("follow");
   const jump = map.named("jumpTo")[0][1];
   assert.ok(Math.abs(jump.zoom - 15.9) < 1e-9, String(jump.zoom));
-  assert.equal(map.listening(), 2);
+  assert.equal(map.listening(), 5); // style.load, dragstart and the three touch events
 });
 
 test("a zoom made in free after the button carries over", () => {
@@ -568,7 +613,7 @@ test("back to follow before the drag has ended keeps the follow zoom", () => {
   assert.equal(map.named("jumpTo")[0][1].zoom, 15.2);
   // The drag's end comes later and no longer counts.
   map.fire("moveend");
-  assert.equal(map.listening(), 2);
+  assert.equal(map.listening(), 5); // style.load, dragstart and the three touch events
 });
 
 test("without a camera seen while following, the way back sets no zoom", () => {
@@ -578,4 +623,44 @@ test("without a camera seen while following, the way back sets no zoom", () => {
   map.calls.length = 0;
   replay.setCamera("follow");
   assert.deepEqual(keysOf(map.named("jumpTo")[0]), ["center", "elevation"]);
+});
+
+test("a two-finger dragstart keeps following", () => {
+  const two = open();
+  two.map.fire("dragstart", { originalEvent: { touches: { length: 2 } } });
+  assert.equal(two.replay.state.camera, "follow");
+  const one = open();
+  one.map.fire("dragstart", { originalEvent: { touches: { length: 1 } } });
+  assert.equal(one.replay.state.camera, "free");
+  const none = open();
+  none.map.fire("dragstart");
+  assert.equal(none.replay.state.camera, "free");
+});
+
+test("a given sky is used and the old one restored", () => {
+  const sky = { "sky-color": "#000000" };
+  const { map, replay } = open(undefined, { sky });
+  assert.deepEqual(map.named("setSky"), [["setSky", sky]]);
+  assert.equal(map.named("setSky")[0][1], sky);
+  map.calls.length = 0;
+  replay.close();
+  assert.deepEqual(map.named("setSky"), [["setSky", undefined]]);
+});
+
+test("an opening that throws part-way gives the map back and rethrows", () => {
+  const map = fakeMap();
+  map.addLayer = () => {
+    throw new Error("shader did not compile");
+  };
+  assert.throws(
+    () => new Replay(map, MercatorCoordinate, flight, () => {}, fakeEnv()),
+    /shader did not compile/,
+  );
+  assert.equal(map.named("setTerrain").at(-1)[1], null);
+  assert.equal(map.sources.size, 0);
+  assert.deepEqual(map.named("setMaxPitch").at(-1), ["setMaxPitch", 60]);
+  assert.deepEqual(map.named("setSky").at(-1), ["setSky", undefined]);
+  assert.deepEqual(map.named("setCenterClampedToGround").at(-1), ["setCenterClampedToGround", true]);
+  assert.equal(map.hook(), null);
+  assert.equal(map.listening(), 0);
 });

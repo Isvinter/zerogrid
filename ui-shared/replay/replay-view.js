@@ -45,8 +45,8 @@ import { DEFAULT_SPEED, SPEEDS, STRIDE, momentAt, ribbon } from "./replay-core.j
  * @property {() => void} triggerRepaint
  * @property {() => boolean} isMoving
  * @property {() => number} getZoom
- * @property {(name: string, listener: () => void) => void} on
- * @property {(name: string, listener: () => void) => void} off
+ * @property {(name: string, listener: (event?: any) => void) => void} on
+ * @property {(name: string, listener: (event?: any) => void) => void} off
  * @property {(hook: CameraHook | null) => void} [setTransformCameraUpdate] MapLibre 6
  * @property {CameraHook | null} [transformCameraUpdate] MapLibre 5
  */
@@ -56,6 +56,8 @@ const LAYER = "replay-flight";
 const START_PITCH = 70;
 const START_ZOOM = 14.5;
 const MAX_PITCH = 85;
+/** The map's touch events that tell how many fingers lie on it. */
+const TOUCH_EVENTS = ["touchstart", "touchend", "touchcancel"];
 /** The most real time one played frame counts. */
 const MAX_FRAME_MS = 250;
 const SKY = {
@@ -364,14 +366,16 @@ export class Replay {
    * @param {MercatorCoordinateClass} MercatorCoordinate
    * @param {Flight} flight
    * @param {(state: ReplayState) => void} onState
-   * @param {Env} env
+   * @param {Env} [env]
+   * @param {{ sky?: object }} [look] `sky`: the sky to show instead of the default one
    */
   constructor(map, MercatorCoordinate, flight, onState, env = {
     requestFrame: (callback) => requestAnimationFrame(callback),
     cancelFrame: (id) => cancelAnimationFrame(id),
     now: () => performance.now(),
-  }) {
+  }, look = {}) {
     this.map = map;
+    this.sky = look.sky ?? SKY;
     this.Mercator = MercatorCoordinate;
     this.flight = flight;
     this.onState = onState;
@@ -398,9 +402,21 @@ export class Replay {
     this.layer = new FlightLayer(this.origin, this.track);
 
     this.before = { pitch: map.getPitch(), maxPitch: map.getMaxPitch(), sky: map.getSky?.() };
-    this.onStyle = () => this.install();
-    this.onDrag = () => {
+    this.onStyle = () => {
+      this.install();
+      // A new style drops the terrain, and MapLibre sets the centre's elevation to 0: following
+      // puts the camera back at the glider's height (at rest nothing else would).
+      if (this.camera === "follow") this.show(true);
+    };
+    this.onDrag = (/** @type {any} */ event) => {
+      // A pinch or a two-finger rotation fires dragstart too: the glider stays in the middle.
+      if ((event?.originalEvent?.touches?.length ?? 0) > 1) return;
       if (this.camera === "follow") this.setCamera("free");
+    };
+    /** @type {number} Fingers on the map, see `show`. */
+    this.touches = 0;
+    this.onTouch = (/** @type {any} */ event) => {
+      this.touches = event?.originalEvent?.touches?.length ?? 0;
     };
     this.onSettled = () => {
       map.off("moveend", this.onSettled);
@@ -416,14 +432,21 @@ export class Replay {
       };
     };
 
-    map.setMaxPitch(MAX_PITCH);
-    // Before the first install: while a style still loads, that one does nothing.
-    map.on("style.load", this.onStyle);
-    this.install();
-    map.on("dragstart", this.onDrag);
-    map.setCenterClampedToGround(false);
-    this.setHook(this.hook);
-    map.jumpTo({ center: [first.lon, first.lat], elevation: this.moment.shown, zoom: START_ZOOM, pitch: START_PITCH });
+    try {
+      map.setMaxPitch(MAX_PITCH);
+      // Before the first install: while a style still loads, that one does nothing.
+      map.on("style.load", this.onStyle);
+      this.install();
+      map.on("dragstart", this.onDrag);
+      for (const name of TOUCH_EVENTS) map.on(name, this.onTouch);
+      map.setCenterClampedToGround(false);
+      this.setHook(this.hook);
+      map.jumpTo({ center: [first.lon, first.lat], elevation: this.moment.shown, zoom: START_ZOOM, pitch: START_PITCH });
+    } catch (error) {
+      // A part that fails (a shader that does not compile, say) leaves nothing on the map.
+      this.close();
+      throw error;
+    }
     this.report();
   }
 
@@ -523,6 +546,7 @@ export class Replay {
     this.stopLoop();
     map.off("style.load", this.onStyle);
     map.off("dragstart", this.onDrag);
+    for (const name of TOUCH_EVENTS) map.off(name, this.onTouch);
     map.off("moveend", this.onSettled);
     // The camera first: it can be set while a new style loads, the style's parts cannot.
     this.setHook(null);
@@ -594,8 +618,10 @@ export class Replay {
     const { moment, map } = this;
     this.updateLayer();
     // While a gesture or its easing runs, the camera hook keeps the glider in the centre;
-    // a jumpTo then would cut the movement off.
-    if (this.camera === "follow" && (now || !map.isMoving())) {
+    // a jumpTo then would cut the movement off. A finger on the map counts too: MapLibre's
+    // jumpTo resets every gesture handler, and a pinch or a two-finger rotation only makes the
+    // map move once past its threshold, so jumping every frame would wipe it out before that.
+    if (this.camera === "follow" && (now || (!map.isMoving() && this.touches === 0))) {
       const at = { center: /** @type {[number, number]} */ ([moment.lon, moment.lat]), elevation: moment.shown };
       map.jumpTo(zoom === undefined ? at : { ...at, zoom });
     }
@@ -614,7 +640,7 @@ export class Replay {
       if (!map.getSource(SOURCE)) map.addSource(SOURCE, { ...dem });
       map.setTerrain({ source: SOURCE, exaggeration: 1 });
     }
-    map.setSky(SKY);
+    map.setSky(this.sky);
     if (!map.getLayer(LAYER)) {
       map.addLayer(this.layer);
       this.updateLayer();

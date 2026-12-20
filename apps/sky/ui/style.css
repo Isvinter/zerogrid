@@ -505,6 +505,79 @@ body {
 #saved-flight .button {
   min-height: 40px;
 }
+#saved-flight-label {
+  flex: 1;
+  min-width: 0;
+}
+/* While the 3D replay is open, the boxes of the live map step aside. */
+#page-map.replaying #map-readout,
+#page-map.replaying #follow,
+#page-map.replaying #thermal,
+#page-map.replaying #wind-box,
+#page-map.replaying #landing-hint,
+#page-map.replaying .maplibregl-ctrl-scale {
+  display: none !important;
+}
+/* The 3D replay bar, above the attribution (its `bottom` follows the attribution's height). */
+#replay-bar {
+  left: calc(env(safe-area-inset-left) + 8px);
+  right: calc(env(safe-area-inset-right) + 8px);
+  bottom: 30px;
+  padding: var(--zg-space-2);
+  display: flex;
+  flex-direction: column;
+  gap: var(--zg-space-2);
+  font-size: var(--zg-font-body);
+}
+.replay-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zg-space-2);
+}
+#replay-bar .zg-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 var(--zg-space-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+#replay-play svg {
+  display: block;
+}
+#replay-close {
+  font-size: 24px;
+  line-height: 1;
+}
+#replay-time {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  accent-color: var(--zg-accent);
+}
+#replay-speed {
+  min-width: 64px;
+  font-variant-numeric: tabular-nums;
+}
+#replay-camera {
+  flex: 1;
+  min-width: 170px;
+}
+#replay-camera > button {
+  min-height: 38px;
+}
+/* The values: a line of their own where the row is too narrow. */
+#replay-values {
+  flex: 1 1 100%;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
 #map-message {
   left: 10px;
   right: 10px;

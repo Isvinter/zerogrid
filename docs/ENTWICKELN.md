@@ -88,6 +88,12 @@ node --test apps/sky/ui/tests/*.test.js      # Anzeige-Logik von Sky, ohne Brows
 scripts/measure-performance.sh               # Messprotokoll neu aufnehmen (Release-Build, ~3 min)
 ```
 
+**3D-Replay in Sky:** Der Kern liegt nur einmal in `ui-shared/replay/`; Sky enthält eine Kopie in
+`apps/sky/ui/replay/`. Nach jeder Änderung am Kern die Kopie auffrischen:
+`cp ui-shared/replay/*.js apps/sky/ui/replay/` (sonst schlägt `replay-copy.test.js` fehl). Wie
+sich der Kern mit Skys MapLibre 5.24 verhält, prüft Skys Selbsttest mit `VARIO_SMOKE_REPLAY`
+(Befehl in `apps/sky/CLAUDE.md`).
+
 **Gestaltung:** Farben, Radien, Abstände und Schriftgrößen aller drei Apps stehen einmal in
 `design/tokens.json`, die gemeinsamen Bausteine für Base und Sky (Gruppen, Zeilen, Karten,
 Zustand, Knöpfe, Kacheln) in `design/components.css`. `python3 scripts/make-tokens.py` erzeugt

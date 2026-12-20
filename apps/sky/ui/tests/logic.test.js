@@ -518,3 +518,53 @@ test("the thermal points tick: at once with a place, then every 10 s, reset with
   // A clock that went back never blocks the tick for long.
   assert.deepEqual(L.hotspotTickStep(50000, true, 20000), { tick: true, lastTickMs: 20000 });
 });
+
+// ---- 3D replay ----
+
+const REPLAY_FLIGHT = {
+  points: [
+    { timeMs: 1000, latitudeDeg: 47.6, longitudeDeg: 11.5, altitudeM: 1500, groundM: 1490 },
+    { timeMs: 2000, latitudeDeg: 47.61, longitudeDeg: 11.51, altitudeM: 1480, groundM: null },
+    { timeMs: 5000, latitudeDeg: 47.62, longitudeDeg: 11.52, altitudeM: 800, groundM: 795 },
+  ],
+  startGrounded: true,
+  endGrounded: false,
+};
+
+test("replay points: camelCase into the core's shape, ends from the first and last point", () => {
+  const { points, ends } = L.replayPoints(REPLAY_FLIGHT);
+  assert.deepEqual(points[0], { t: 1000, lon: 11.5, lat: 47.6, ele: 1500, ground: 1490 });
+  assert.deepEqual(points[1], { t: 2000, lon: 11.51, lat: 47.61, ele: 1480, ground: null });
+  assert.equal(points.length, 3);
+  assert.deepEqual(ends, { startMs: 1000, endMs: 5000, startGrounded: true, endGrounded: false });
+});
+
+test("replay refusal: running wins over everything", () => {
+  assert.equal(L.replayRefusal(REPLAY_FLIGHT, true), "running");
+  assert.equal(L.replayRefusal({ points: [], startGrounded: false, endGrounded: false }, true), "running");
+  assert.equal(L.replayRefusal(null, true), "running");
+});
+
+test("replay refusal: no points, no ground, one point with ground is enough", () => {
+  assert.equal(L.replayRefusal({ points: [], startGrounded: false, endGrounded: false }, false), "no_points");
+  const noGround = { ...REPLAY_FLIGHT, points: REPLAY_FLIGHT.points.map((p) => ({ ...p, groundM: null })) };
+  assert.equal(L.replayRefusal(noGround, false), "no_terrain");
+  const oneGround = { ...noGround, points: noGround.points.map((p, i) => (i === 2 ? { ...p, groundM: 795 } : p)) };
+  assert.equal(L.replayRefusal(oneGround, false), null);
+  assert.equal(L.replayRefusal(REPLAY_FLIGHT, false), null);
+});
+
+const replayState = (moment, aligned) => ({
+  ms: 0, durationMs: 1000, playing: false, speed: 10, camera: "follow", aligned,
+  moment: { t: new Date(2026, 6, 1, 11, 1, 39).getTime(), lon: 11.5, lat: 47.6, ele: 1119.4,
+    shown: 1100, agl: 406.2, climb: -1.6, speedMps: 32 / 3.6, ...moment },
+});
+
+test("replay values: aligned height with ca., minus sign and comma", () => {
+  assert.equal(L.replayValues(replayState({}, true)), "11:01:39 · 1.119 m · ca. 406 m ü. G. · −1,6 m/s · 32 km/h");
+});
+
+test("replay values: not aligned, climbing, unknown ground", () => {
+  assert.equal(L.replayValues(replayState({ climb: 2.04 }, false)), "11:01:39 · 1.119 m · 406 m ü. G. · +2,0 m/s · 32 km/h");
+  assert.equal(L.replayValues(replayState({ agl: null, climb: -0.04 }, true)), "11:01:39 · 1.119 m · – ü. G. · 0,0 m/s · 32 km/h");
+});

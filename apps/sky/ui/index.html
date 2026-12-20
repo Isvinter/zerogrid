@@ -104,7 +104,24 @@
       </div>
       <div id="saved-flight" class="map-overlay">
         <span id="saved-flight-label"></span>
+        <button id="replay-open" class="button">3D</button>
         <button id="close-saved-flight" class="button">Schließen</button>
+      </div>
+      <!-- 3D replay of the saved flight: at the bottom, for the thumb. -->
+      <div id="replay-bar" class="map-overlay" role="group" aria-label="3D-Replay" hidden>
+        <div class="replay-row">
+          <button id="replay-play" class="zg-btn primary" type="button" aria-label="Abspielen"></button>
+          <input id="replay-time" type="range" min="0" max="0" step="any" value="0" aria-label="Zeit im Flug" />
+          <button id="replay-close" class="zg-btn" type="button" aria-label="3D schließen">×</button>
+        </div>
+        <div class="replay-row">
+          <button id="replay-speed" class="zg-btn" type="button" aria-label="Tempo">10×</button>
+          <div id="replay-camera" class="zg-seg" role="tablist" aria-label="Kamera">
+            <button id="replay-follow" type="button" role="tab" aria-selected="true">Verfolgen</button>
+            <button id="replay-free" type="button" role="tab" aria-selected="false">Frei</button>
+          </div>
+          <div id="replay-values"></div>
+        </div>
       </div>
       <div id="map-message" class="map-overlay"></div>
       <div id="airspace-info" class="map-overlay" hidden>

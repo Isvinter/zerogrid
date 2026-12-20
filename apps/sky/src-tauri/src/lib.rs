@@ -805,6 +805,18 @@ async fn flight_track(app: AppHandle, file_name: String) -> Result<Vec<TrackPoin
     flights::track(&dir, &file_name).map_err(|error| error.to_string())
 }
 
+/// The points of one recorded flight with time and ground, for the 3D replay. Without
+/// installed regions every ground is `null`.
+#[tauri::command]
+async fn flight_replay(app: AppHandle, file_name: String) -> Result<flights::ReplayFlight, String> {
+    let dir = flights_dir(&app).ok_or("no flights folder")?;
+    let terrain: Arc<dyn flight_core::terrain::Terrain> = match engine_terrain(&app) {
+        Some(terrain) => terrain,
+        None => Arc::new(flight_core::terrain::NoTerrain),
+    };
+    flights::replay(&dir, &file_name, terrain.as_ref()).map_err(|error| error.to_string())
+}
+
 /// Deletes a recorded flight; with an account the deletion goes everywhere (the page
 /// then starts a round).
 #[tauri::command]
@@ -891,6 +903,7 @@ pub fn run() {
             track,
             list_flights,
             flight_track,
+            flight_replay,
             delete_flight,
             stats::flight_statistics,
             test_tone,
