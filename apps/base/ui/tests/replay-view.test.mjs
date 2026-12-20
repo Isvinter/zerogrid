@@ -616,3 +616,21 @@ test("a given sky is used and the old one restored", () => {
   replay.close();
   assert.deepEqual(map.named("setSky"), [["setSky", undefined]]);
 });
+
+test("an opening that throws part-way gives the map back and rethrows", () => {
+  const map = fakeMap();
+  map.addLayer = () => {
+    throw new Error("shader did not compile");
+  };
+  assert.throws(
+    () => new Replay(map, MercatorCoordinate, flight, () => {}, fakeEnv()),
+    /shader did not compile/,
+  );
+  assert.equal(map.named("setTerrain").at(-1)[1], null);
+  assert.equal(map.sources.size, 0);
+  assert.deepEqual(map.named("setMaxPitch").at(-1), ["setMaxPitch", 60]);
+  assert.deepEqual(map.named("setSky").at(-1), ["setSky", undefined]);
+  assert.deepEqual(map.named("setCenterClampedToGround").at(-1), ["setCenterClampedToGround", true]);
+  assert.equal(map.hook(), null);
+  assert.equal(map.listening(), 0);
+});

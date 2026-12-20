@@ -425,14 +425,20 @@ export class Replay {
       };
     };
 
-    map.setMaxPitch(MAX_PITCH);
-    // Before the first install: while a style still loads, that one does nothing.
-    map.on("style.load", this.onStyle);
-    this.install();
-    map.on("dragstart", this.onDrag);
-    map.setCenterClampedToGround(false);
-    this.setHook(this.hook);
-    map.jumpTo({ center: [first.lon, first.lat], elevation: this.moment.shown, zoom: START_ZOOM, pitch: START_PITCH });
+    try {
+      map.setMaxPitch(MAX_PITCH);
+      // Before the first install: while a style still loads, that one does nothing.
+      map.on("style.load", this.onStyle);
+      this.install();
+      map.on("dragstart", this.onDrag);
+      map.setCenterClampedToGround(false);
+      this.setHook(this.hook);
+      map.jumpTo({ center: [first.lon, first.lat], elevation: this.moment.shown, zoom: START_ZOOM, pitch: START_PITCH });
+    } catch (error) {
+      // A part that fails (a shader that does not compile, say) leaves nothing on the map.
+      this.close();
+      throw error;
+    }
     this.report();
   }
 
