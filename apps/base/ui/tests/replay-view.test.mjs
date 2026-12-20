@@ -27,6 +27,7 @@ function fakeMap({ setter = true } = {}) {
     sources,
     layers,
     moving: false,
+    zoom: 14.5,
     transformCameraUpdate: null,
     named: (name) => calls.filter((c) => c[0] === name),
     getStyle: record("getStyle", () => ({
@@ -50,6 +51,7 @@ function fakeMap({ setter = true } = {}) {
     stop: record("stop"),
     triggerRepaint: record("triggerRepaint"),
     isMoving: () => map.moving,
+    getZoom: () => map.zoom,
     on: record("on", (name, fn) => {
       if (!listeners.has(name)) listeners.set(name, new Set());
       listeners.get(name).add(fn);
@@ -170,8 +172,11 @@ test("playing advances by the elapsed time times the speed", () => {
 test("the end stops the replay, playing again starts at the front", () => {
   const { env, replay } = open();
   replay.play();
-  env.advance(10_000);
-  env.runFrame();
+  // 90 s of flight at 10× in frames of 250 ms.
+  for (let i = 0; i < 36; i++) {
+    env.advance(250);
+    env.runFrame();
+  }
   assert.equal(replay.state.playing, false);
   assert.equal(replay.state.ms, replay.state.durationMs);
   assert.equal(env.waiting(), 0);
@@ -325,7 +330,7 @@ test("closing restores the map and stops the loop", () => {
   assert.deepEqual(map.named("jumpTo"), [["jumpTo", { pitch: 0 }]]);
   assert.deepEqual(map.named("setMaxPitch"), [["setMaxPitch", 60]]);
   assert.equal(map.named("on").length, 0);
-  assert.equal(map.named("off").length, listened);
+  assert.ok(map.named("off").length >= listened);
   assert.equal(map.listening(), 0);
   assert.equal(env.waiting(), 0);
   assert.equal(replay.state.playing, false);
@@ -429,4 +434,148 @@ test("the plumb line ends at the ground below the glider, at altitude 0 where it
   replay.seek(80_000);
   assert.equal(layer.plumbBottom, 0);
   replay.close();
+});
+
+test("toggle plays and pauses", () => {
+  const { replay } = open();
+  replay.toggle();
+  assert.equal(replay.state.playing, true);
+  replay.toggle();
+  assert.equal(replay.state.playing, false);
+});
+
+test("a stalled frame moves on by at most 250 ms of played time", () => {
+  const { env, replay } = open();
+  replay.play();
+  env.advance(5000);
+  env.runFrame();
+  assert.equal(replay.state.ms, 2500);
+});
+
+test("closing clamps the centre to the ground before the terrain goes", () => {
+  const { map, replay } = open();
+  map.calls.length = 0;
+  replay.close();
+  const at = (name, arg) => map.calls.findIndex((c) => c[0] === name && c[1] === arg);
+  assert.ok(at("setCenterClampedToGround", true) >= 0);
+  assert.ok(at("setCenterClampedToGround", true) < at("setTerrain", null));
+});
+
+/** A map whose new style is still loading: no style, and sky and terrain refuse. */
+function loading(map) {
+  map.getStyle = () => undefined;
+  const refuse = () => {
+    throw new Error("Style is not done loading.");
+  };
+  map.setSky = refuse;
+  map.setTerrain = refuse;
+  map.addSource = refuse;
+  map.removeSource = refuse;
+  map.addLayer = refuse;
+  map.removeLayer = refuse;
+  return map;
+}
+
+test("closing while a style loads still gives the camera back", () => {
+  const { map, replay } = open();
+  const layer = map.getLayer("replay-flight");
+  const gl = fakeGl();
+  layer.onAdd(map, gl);
+  map.layers.clear();
+  map.sources.clear();
+  loading(map);
+  map.calls.length = 0;
+  replay.close();
+  assert.equal(map.hook(), null);
+  assert.deepEqual(map.named("setCenterClampedToGround"), [["setCenterClampedToGround", true]]);
+  assert.deepEqual(map.named("jumpTo"), [["jumpTo", { pitch: 0 }]]);
+  assert.deepEqual(map.named("setMaxPitch"), [["setMaxPitch", 60]]);
+  assert.equal(map.listening(), 0);
+  assert.equal(gl.counts.deleteProgram, 2);
+});
+
+test("opening while a style loads waits for it, then installs", () => {
+  const map = loading(fakeMap());
+  const replay = new Replay(map, MercatorCoordinate, flight, () => {}, fakeEnv());
+  assert.equal(map.getLayer("replay-flight"), undefined);
+  assert.equal(typeof map.hook(), "function");
+  const done = fakeMap();
+  for (const name of ["getStyle", "setSky", "setTerrain", "addSource", "removeSource", "addLayer", "removeLayer"]) map[name] = done[name];
+  map.fire("style.load");
+  assert.ok(done.getLayer("replay-flight"));
+  assert.ok(done.getSource("replay-dem"));
+  replay.close();
+});
+
+test("follow pressed while the map still moves jumps back at once", () => {
+  const { map, replay } = open();
+  map.hook()({ center: new LngLat(0, 0), zoom: 15.2, roll: 0, pitch: 70, bearing: 30, elevation: 0 });
+  replay.setCamera("free");
+  map.moving = true;
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  const now = replay.state.moment;
+  assert.deepEqual(map.named("jumpTo"), [["jumpTo", { center: [now.lon, now.lat], elevation: now.shown, zoom: 15.2 }]]);
+});
+
+test("a zoom made in free after a drag carries over, the clamp's jump at the drag's end does not", () => {
+  const { map, replay } = open();
+  map.hook()({ center: new LngLat(0, 0), zoom: 15.2, roll: 0, pitch: 70, bearing: 30, elevation: 0 });
+  // A drag: the map moves when it switches; MapLibre changes the zoom at the drag's end.
+  map.moving = true;
+  map.fire("dragstart");
+  assert.equal(replay.state.camera, "free");
+  map.zoom = 13.9;
+  map.moving = false;
+  map.fire("moveend");
+  // Then the wheel in free, by +0.7.
+  map.zoom = 14.6;
+  map.fire("moveend");
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  const jump = map.named("jumpTo")[0][1];
+  assert.ok(Math.abs(jump.zoom - 15.9) < 1e-9, String(jump.zoom));
+  assert.equal(map.listening(), 2);
+});
+
+test("a zoom made in free after the button carries over", () => {
+  const { map, replay } = open();
+  map.hook()({ center: new LngLat(0, 0), zoom: 15.2, roll: 0, pitch: 70, bearing: 30, elevation: 0 });
+  map.zoom = 15.0;
+  // MapLibre puts the centre onto the ground at the end of an animation with freezeElevation.
+  map.easeTo = (options) => {
+    map.calls.push(["easeTo", options]);
+    map.zoom = 13.0;
+  };
+  replay.setCamera("free");
+  assert.deepEqual(map.named("easeTo"), [["easeTo", { duration: 0, freezeElevation: true }]]);
+  // The wheel in free, by +1.5.
+  map.zoom = 14.5;
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  const jump = map.named("jumpTo")[0][1];
+  assert.ok(Math.abs(jump.zoom - 16.7) < 1e-9, String(jump.zoom));
+});
+
+test("back to follow before the drag has ended keeps the follow zoom", () => {
+  const { map, replay } = open();
+  map.hook()({ center: new LngLat(0, 0), zoom: 15.2, roll: 0, pitch: 70, bearing: 30, elevation: 0 });
+  map.moving = true;
+  map.fire("dragstart");
+  map.zoom = 12;
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  assert.equal(map.named("jumpTo")[0][1].zoom, 15.2);
+  // The drag's end comes later and no longer counts.
+  map.fire("moveend");
+  assert.equal(map.listening(), 2);
+});
+
+test("without a camera seen while following, the way back sets no zoom", () => {
+  const { map, replay } = open();
+  replay.setCamera("free");
+  map.zoom = 10;
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  assert.deepEqual(keysOf(map.named("jumpTo")[0]), ["center", "elevation"]);
 });

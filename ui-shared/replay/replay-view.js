@@ -41,8 +41,10 @@ import { DEFAULT_SPEED, SPEEDS, STRIDE, momentAt, ribbon } from "./replay-core.j
  * @property {(pitch: number) => void} setMaxPitch
  * @property {(clamped: boolean) => void} setCenterClampedToGround
  * @property {(options: { center?: [number, number], elevation?: number, zoom?: number, pitch?: number }) => void} jumpTo
+ * @property {(options: { duration: number, freezeElevation: boolean }) => void} easeTo
  * @property {() => void} triggerRepaint
  * @property {() => boolean} isMoving
+ * @property {() => number} getZoom
  * @property {(name: string, listener: () => void) => void} on
  * @property {(name: string, listener: () => void) => void} off
  * @property {(hook: CameraHook | null) => void} [setTransformCameraUpdate] MapLibre 6
@@ -54,6 +56,8 @@ const LAYER = "replay-flight";
 const START_PITCH = 70;
 const START_ZOOM = 14.5;
 const MAX_PITCH = 85;
+/** The most real time one played frame counts. */
+const MAX_FRAME_MS = 250;
 const SKY = {
   "sky-color": "#6fa8dc",
   "horizon-color": "#dfeaf5",
@@ -95,20 +99,26 @@ void main() {
   v_gap = a_gap;
 }`;
 
-// Flown part in its climb colour, the part still to come pale grey, gaps thin and grey.
+// Flown part in its climb colour, the part still to come pale grey, gaps thin and grey. One pass
+// draws the solid parts (u_faint 0), the other the pale ones (u_faint 1). highp: mediump is 16 bit
+// on Apple GPUs, too coarse for the seconds of a long flight.
 const LINE_FS = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform float u_now;
 uniform float u_alpha;
+uniform float u_faint;
 in float v_time;
 in vec3 v_color;
 in float v_gap;
 out vec4 color;
 void main() {
+  bool gap = v_gap > 0.5;
+  bool faint = gap || v_time > u_now;
+  if (faint != (u_faint > 0.5)) discard;
   vec3 rgb = v_color;
   float a = 1.0;
-  if (v_gap > 0.5) { rgb = vec3(0.85); a = 0.4; }
-  else if (v_time > u_now) { rgb = vec3(0.85); a = 0.25; }
+  if (gap) { rgb = vec3(0.85); a = 0.4; }
+  else if (faint) { rgb = vec3(0.85); a = 0.25; }
   a *= u_alpha;
   color = vec4(rgb * a, a);
 }`;
@@ -177,8 +187,10 @@ class FlightLayer {
       this.plumb[v * STRIDE + 7] = -1;
       this.plumb.set([1, 1, 1], v * STRIDE + 8);
     }
-    /** The context of the last onAdd while resources are held, for a release without MapLibre. */
-    /** @type {WebGL2RenderingContext | null} */
+    /**
+     * The context of the last onAdd while resources are held, for a release without MapLibre.
+     * @type {WebGL2RenderingContext | null}
+     */
     this.gl = null;
   }
 
@@ -196,6 +208,7 @@ class FlightLayer {
       width: gl.getUniformLocation(line, "u_width"),
       now: gl.getUniformLocation(line, "u_now"),
       alpha: gl.getUniformLocation(line, "u_alpha"),
+      faint: gl.getUniformLocation(line, "u_faint"),
       dotMatrix: gl.getUniformLocation(this.dot, "u_matrix"),
       dotSize: gl.getUniformLocation(this.dot, "u_size"),
     };
@@ -271,7 +284,9 @@ class FlightLayer {
     gl.uniformMatrix4fv(u.matrix, false, matrix);
     gl.uniform2f(u.view, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.uniform1f(u.now, this.nowS);
+    gl.uniform1f(u.faint, 0);
 
+    // Solid parts first, writing depth: plumb line (always flown) and the flown track.
     gl.bindVertexArray(plumbGl.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, plumbGl.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, plumb);
@@ -279,10 +294,11 @@ class FlightLayer {
     gl.uniform1f(u.alpha, 0.8);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
+    const vertices = this.track.length / STRIDE;
     gl.bindVertexArray(trackGl.vao);
     gl.uniform1f(u.width, LINE_PX * ratio);
     gl.uniform1f(u.alpha, 1);
-    gl.drawArrays(gl.TRIANGLES, 0, this.track.length / STRIDE);
+    gl.drawArrays(gl.TRIANGLES, 0, vertices);
 
     gl.useProgram(dot);
     gl.uniformMatrix4fv(u.dotMatrix, false, matrix);
@@ -291,6 +307,14 @@ class FlightLayer {
     gl.bindBuffer(gl.ARRAY_BUFFER, dotGl.buffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, glider);
     gl.drawArrays(gl.POINTS, 0, 1);
+
+    // Then the pale parts (still to come, gaps) without writing depth: they must not hide the glider.
+    gl.depthMask(false);
+    gl.useProgram(line);
+    gl.uniform1f(u.faint, 1);
+    gl.bindVertexArray(trackGl.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, vertices);
+    gl.depthMask(true);
     gl.bindVertexArray(null);
   }
 
@@ -346,6 +370,8 @@ export class Replay {
     this.closed = false;
     /** @type {number | undefined} The zoom of the last camera while following, see `setCamera`. */
     this.followZoom = undefined;
+    /** @type {number | undefined} The zoom in "free" once MapLibre has clamped the centre, see `setCamera`. */
+    this.freeZoom = undefined;
 
     const first = flight.fixes[0];
     this.origin = MercatorCoordinate.fromLngLat([first.lon, first.lat], 0);
@@ -358,6 +384,10 @@ export class Replay {
     this.onDrag = () => {
       if (this.camera === "follow") this.setCamera("free");
     };
+    this.onSettled = () => {
+      map.off("moveend", this.onSettled);
+      this.freeZoom = map.getZoom();
+    };
     /** @type {CameraHook} */
     this.hook = (next) => {
       this.followZoom = next.zoom;
@@ -369,8 +399,9 @@ export class Replay {
     };
 
     map.setMaxPitch(MAX_PITCH);
-    this.install();
+    // Before the first install: while a style still loads, that one does nothing.
     map.on("style.load", this.onStyle);
+    this.install();
     map.on("dragstart", this.onDrag);
     map.setCenterClampedToGround(false);
     this.setHook(this.hook);
@@ -430,21 +461,39 @@ export class Replay {
     this.report();
   }
 
-  /** @param {CameraMode} camera */
+  /**
+   * "Free" clamps the centre to the ground, and MapLibre changes the zoom to keep the camera where
+   * it is: not at once, but where a gesture or an animation with `freezeElevation` ends. So the
+   * zoom in "free" is taken once that has happened: after the first `moveend` of the drag that
+   * switched, or, at rest, after an empty animation that makes MapLibre do it at once (else the
+   * user's first zoom in "free" would carry it). Back in "follow" the zoom is the last one there
+   * plus what the user zoomed in "free" since.
+   * @param {CameraMode} camera
+   */
   setCamera(camera) {
     if (this.closed) return;
-    const back = camera === "follow" && this.camera === "free";
+    const { map } = this;
+    const from = this.camera;
     this.camera = camera;
+    map.off("moveend", this.onSettled);
     if (camera === "follow") {
-      this.map.setCenterClampedToGround(false);
+      map.setCenterClampedToGround(false);
       this.setHook(this.hook);
+      const zoomed = this.freeZoom === undefined || from !== "free" ? 0 : map.getZoom() - this.freeZoom;
+      this.freeZoom = undefined;
+      // At once, even while the map still moves: the user asked for it.
+      this.show(true, this.followZoom === undefined ? undefined : this.followZoom + zoomed);
     } else {
       this.setHook(null);
-      this.map.setCenterClampedToGround(true);
+      map.setCenterClampedToGround(true);
+      if (from === "follow") {
+        this.freeZoom = undefined;
+        if (!map.isMoving()) map.easeTo({ duration: 0, freezeElevation: true });
+        if (map.isMoving()) map.on("moveend", this.onSettled);
+        else this.freeZoom = map.getZoom();
+      }
+      this.show();
     }
-    // "Free" clamps the centre to the ground, and MapLibre changes the zoom to keep the camera
-    // where it is: back on the glider, the distance to it is the one from before.
-    this.show(back ? this.followZoom : undefined);
     this.report();
   }
 
@@ -456,6 +505,17 @@ export class Replay {
     this.stopLoop();
     map.off("style.load", this.onStyle);
     map.off("dragstart", this.onDrag);
+    map.off("moveend", this.onSettled);
+    // The camera first: it can be set while a new style loads, the style's parts cannot.
+    this.setHook(null);
+    map.setCenterClampedToGround(true);
+    map.jumpTo({ pitch: before.pitch });
+    map.setMaxPitch(before.maxPitch);
+    if (!map.getStyle()) {
+      // A style still loading has none of the replay's parts; the old one is gone with its layer.
+      this.layer.release();
+      return;
+    }
     if (map.getLayer(LAYER)) map.removeLayer(LAYER);
     else this.layer.release();
     if (map.getSource(SOURCE)) {
@@ -463,17 +523,14 @@ export class Replay {
       map.removeSource(SOURCE);
     }
     map.setSky(before.sky);
-    map.setCenterClampedToGround(true);
-    this.setHook(null);
-    map.jumpTo({ pitch: before.pitch });
-    map.setMaxPitch(before.maxPitch);
   }
 
   /** One played frame; times come from `env.now` so tests can set the clock. */
   tick = () => {
     this.frame = null;
     const now = this.env.now();
-    const elapsed = now - this.lastFrame;
+    // A stalled frame (window hidden, a slow load) does not jump the flight on.
+    const elapsed = Math.min(MAX_FRAME_MS, now - this.lastFrame);
     this.lastFrame = now;
     this.moveTo(this.ms + elapsed * this.speed);
     if (this.ms >= this.flight.durationMs) this.playing = false;
@@ -511,14 +568,16 @@ export class Replay {
 
   /**
    * Updates the layer and, when following at rest, moves the camera along.
+   * Each such jumpTo fires `movestart`, which closes the map's menus and popups: accepted.
+   * @param {boolean} [now] jump even while the map moves
    * @param {number} [zoom] a zoom to go to as well
    */
-  show(zoom) {
+  show(now = false, zoom = undefined) {
     const { moment, map } = this;
     this.updateLayer();
     // While a gesture or its easing runs, the camera hook keeps the glider in the centre;
     // a jumpTo then would cut the movement off.
-    if (this.camera === "follow" && !map.isMoving()) {
+    if (this.camera === "follow" && (now || !map.isMoving())) {
       const at = { center: /** @type {[number, number]} */ ([moment.lon, moment.lat]), elevation: moment.shown };
       map.jumpTo(zoom === undefined ? at : { ...at, zoom });
     }
@@ -528,7 +587,10 @@ export class Replay {
   /** Terrain, sky and the layer; again after every change of the base style. */
   install() {
     const { map } = this;
-    const dem = map.getStyle().sources["dem"];
+    // A style still loading takes nothing; its `style.load` installs again.
+    const style = map.getStyle();
+    if (!style) return;
+    const dem = style.sources["dem"];
     if (dem) {
       // A source of its own, as MapLibre advises: terrain and hillshade ask for different tiles.
       if (!map.getSource(SOURCE)) map.addSource(SOURCE, { ...dem });

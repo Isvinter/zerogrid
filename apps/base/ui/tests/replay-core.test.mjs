@@ -186,3 +186,26 @@ test("a long flight is prepared without an error", () => {
   assert.equal(r.length, 28_799 * 72);
   assert.ok(Date.now() - t0 < 2000);
 });
+
+test("climb and speed do not look back across a gap, and are 0 inside it", () => {
+  // 1 s steps up to 10 s, a gap of 40 s, then 1 s steps again; far higher and elsewhere after the gap.
+  const times = [...Array.from({ length: 11 }, (_, i) => i * 1000), ...Array.from({ length: 10 }, (_, i) => 50_000 + i * 1000)];
+  const f = prepare(
+    times.map((t, i) => {
+      const after = i > 10;
+      const s = after ? (t - 50_000) / 1000 : 0;
+      return { t, lon: 13, lat: 47 + (after ? 0.01 + (5 * s) / 111_320 : 0), ele: after ? 1500 + 2 * s : 1000, ground: null };
+    }),
+    none,
+  );
+  assert.equal(f.fixes[11].gap, true);
+  assert.equal(f.fixes[11].climb, 0);
+  near(f.fixes[12].climb, 2);
+  near(f.fixes[15].climb, 2);
+  const inGap = momentAt(f, 30_000);
+  assert.equal(inGap.climb, 0);
+  assert.equal(inGap.speedMps, 0);
+  const after = momentAt(f, 52_000);
+  near(after.climb, 2);
+  assert.ok(after.speedMps > 4.9 && after.speedMps < 5.1, String(after.speedMps));
+});
