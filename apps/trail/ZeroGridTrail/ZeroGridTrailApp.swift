@@ -185,9 +185,12 @@ private struct RootView: View {
             let recording = RecordingController(
                 core: start.host.core, location: location, changes: start.host.recordingChanges, overlay: map.tracks)
             let tracks = TracksController(
-                core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges)
+                core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges,
+                bodyChanges: start.host.bodyChanges)
             // The statistics page; its values of old tours are computed in the background.
             let stats = StatsController(core: start.host.core)
+            // New values of a pass: the energy of the open tour follows, without opening it again.
+            stats.onValuesChanged = { [weak tracks] in tracks?.energyChanged() }
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
             // The body data for the energy of the tours; they count without an account too.
@@ -298,6 +301,8 @@ private struct RootView: View {
             }
             // Where the sheet stands and what it shows.
             let sheet = SheetModel()
+            // "Körperdaten fehlen" at a tour leads to their page; the tour stays chosen below it.
+            tracks.onWantsBody = { [weak sheet] in sheet?.openSettings(.body) }
             // The contacts of an account that went must not stay in view.
             let closeSendTo = { [weak sheet, weak media] in
                 sheet?.sendTo = nil

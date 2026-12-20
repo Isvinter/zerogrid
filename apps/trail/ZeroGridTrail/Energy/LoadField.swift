@@ -10,12 +10,15 @@ struct LoadField: View {
     let error: String?
     /// The identifier of the field; the error is `<id>-error`, "Fertig" `<id>-done`.
     let id: String
+    /// Told when the field gets the keyboard (true) and when it loses it (false), "Fertig" included.
+    let onTyping: ((Bool) -> Void)?
     @FocusState private var typing: Bool
 
-    init(text: Binding<String>, error: String?, id: String) {
+    init(text: Binding<String>, error: String?, id: String, onTyping: ((Bool) -> Void)? = nil) {
         _text = text
         self.error = error
         self.id = id
+        self.onTyping = onTyping
     }
 
     var body: some View {
@@ -36,6 +39,7 @@ struct LoadField: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 72)
                     .focused($typing)
+                    .onChange(of: typing) { on in onTyping?(on) }
                     .accessibilityLabel("Zusatzgewicht")
                     .accessibilityIdentifier(id)
                 Text("kg")

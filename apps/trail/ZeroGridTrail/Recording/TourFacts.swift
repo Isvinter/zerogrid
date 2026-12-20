@@ -17,12 +17,30 @@ enum TourFacts {
             rows.append(("Ø / Höchsttempo", pair))
         }
         if let top = track.maxEleM { rows.append(("Höchster Punkt", Format.elevation(top))) }
-        if let energy = EnergyTexts.line(track.energy) {
-            rows.append(("Energie", energy.main))
-            if let sub = energy.sub { rows.append(("", sub)) }
-        }
+        rows += energyRows(track.energy)
         return rows
     }
+
+    /// The rows "Energie" and, below it without a label, what the number means; none where the tour has no
+    /// such line. They need no points: the page shows them while the points are still at the server too.
+    static func energyRows(_ energy: TourEnergyInfo) -> [(String, String)] {
+        guard let line = EnergyTexts.line(energy) else { return [] }
+        var rows = [(energyLabel, line.main)]
+        if let sub = line.sub { rows.append(("", sub)) }
+        return rows
+    }
+
+    /// The energy of one section for its row ("ca. 120 kcal"); nil for a rest, a section without a value
+    /// and one the energy has no entry for.
+    static func sectionEnergy(_ track: TrackView, _ section: TrackSection) -> String? {
+        guard let position = track.sections.firstIndex(where: { $0.index == section.index }),
+            track.energy.sections.indices.contains(position)
+        else { return nil }
+        return EnergyTexts.section(track.energy.sections[position])
+    }
+
+    /// The label of the energy row; the page makes that row a button while body data are missing.
+    static let energyLabel = "Energie"
 
     private static func speed(_ metresPerSecond: Double) -> String {
         "\(Format.kmhNumber(metresPerSecond)) km/h"
