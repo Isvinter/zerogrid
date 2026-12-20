@@ -35,8 +35,8 @@ use std::time::Instant;
 use core_storage::{Scope, Storage, StorageError, SyncFile, SyncState, Unsynced};
 use core_sync::error::SyncError;
 use core_sync::items::{
-    KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_ROUTE, KIND_TRACK,
-    ROLE_FILE, ROLE_POINTS,
+    KIND_FLIGHT, KIND_GEAR, KIND_MEDIA, KIND_PACK_LIST, KIND_PACK_MODULE, KIND_PROFILE, KIND_ROUTE,
+    KIND_TRACK, ROLE_FILE, ROLE_POINTS,
 };
 use core_sync::round::{Policy, Progress, Report, RoundError, run_round};
 use core_sync::store::StoreError;
@@ -363,7 +363,7 @@ struct Arrived {
 /// took gear, packing modules or lists, and the conversations it took.
 fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> Outcome {
     let messages = arrived.messages;
-    let (tours, routes, pack, messages) = {
+    let (tours, routes, pack, body, messages) = {
         let mut inner = shared.inner_as(None);
         let open = inner.storage.scope() == Scope::Owner(user);
         inner.act_as(Scope::Owner(user));
@@ -377,9 +377,10 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> O
                 tours_of(&inner.storage, report, arrived.tours),
                 routes_of(report, arrived.routes),
                 took_pack(report),
+                took_body(report),
                 messages,
             ),
-            false => (Vec::new(), Vec::new(), false, None),
+            false => (Vec::new(), Vec::new(), false, false, None),
         }
     };
     let problem = (report.rejected_clock > 0).then_some(SyncProblem::Clock);
@@ -389,6 +390,7 @@ fn finished(shared: &Shared, user: Uuid, report: &Report, arrived: Arrived) -> O
         tours,
         routes,
         pack,
+        body,
         messages,
         ..Outcome::new(SyncPhase::Idle, problem, Then::Done)
     }
@@ -432,6 +434,12 @@ fn took_pack(report: &Report) -> bool {
         .touched
         .iter()
         .any(|(kind, _)| matches!(kind.as_str(), KIND_GEAR | KIND_PACK_MODULE | KIND_PACK_LIST))
+}
+
+/// Whether the round took the body data. An entry held for the password
+/// counts too: telling once more than needed does no harm.
+fn took_body(report: &Report) -> bool {
+    report.touched.iter().any(|(kind, _)| kind == KIND_PROFILE)
 }
 
 /// The server no longer knows this device: its access goes here too, unless

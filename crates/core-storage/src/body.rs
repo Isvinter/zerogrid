@@ -15,6 +15,9 @@ use crate::sync::{local_change, not_hopeless};
 use crate::transaction::atomic;
 use crate::{Storage, StorageError};
 
+/// The most extra load a tour can carry, in grams (100 kg).
+pub const MAX_EXTRA_LOAD_G: u32 = 100_000;
+
 /// The body data as stored.
 #[derive(Clone, PartialEq)]
 pub struct BodyRow {
@@ -266,7 +269,7 @@ impl Storage {
         grams: Option<u32>,
         now_ms: i64,
     ) -> Result<(), StorageError> {
-        if grams.is_some_and(|g| g > 100_000) {
+        if grams.is_some_and(|g| g > MAX_EXTRA_LOAD_G) {
             return Err(StorageError::Invalid("extra load above 100 kg".into()));
         }
         let sql = format!(

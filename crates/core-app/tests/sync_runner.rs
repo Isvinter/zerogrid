@@ -27,7 +27,7 @@ use core_sync::client::AccountClient;
 use core_sync::items::{Item, sha_hex};
 use core_sync::sync_client::SyncClient;
 use core_sync::wire::{AppKind as WireApp, NewDevice, RedeemInvite};
-use core_track::Activity;
+use core_track::{Activity, BodyFields, Sex};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zerogrid_server::Config;
@@ -81,6 +81,8 @@ struct HeardState {
     routes: Vec<Vec<Uuid>>,
     /// How often `on_sync_pack` was called.
     pack: usize,
+    /// How often `on_body_changed` was called.
+    body: usize,
     /// `on_sync` stops (and with it the round) at the first status this holds for.
     stop_at: Option<StopAt>,
     stopped: bool,
@@ -115,6 +117,10 @@ impl Heard {
 
     fn pack(&self) -> usize {
         self.state().pack
+    }
+
+    fn body(&self) -> usize {
+        self.state().body
     }
 
     fn stop_when(&self, at: impl Fn(&SyncStatus) -> bool + Send + 'static) {
@@ -173,6 +179,10 @@ impl AppListener for Heard {
 
     fn on_sync_pack(&self) {
         self.state().pack += 1;
+    }
+
+    fn on_body_changed(&self) {
+        self.state().body += 1;
     }
 }
 
@@ -1314,6 +1324,41 @@ fn the_listener_hears_of_taken_pack_entries() {
     next_round(&base, &heard);
     assert_eq!(heard.pack(), 2);
     assert!(heard.routes().is_empty());
+}
+
+#[test]
+fn the_listener_hears_of_taken_body_data() {
+    let world = World::new("told-body");
+    let alex = world.add_user("alex");
+    let heard = heard();
+    let base = world.app("base", AppKind::Base, &heard);
+    quick(&base);
+    sign_in(&base, "alex", "Base");
+    wait_until("the first round", || idle(&base));
+
+    let trail = world.app("trail", AppKind::Trail, &self::heard());
+    quick(&trail);
+    trail.sync_resume();
+    sign_in(&trail, "alex", "Trail");
+    let fields = BodyFields {
+        sex: Sex::Female,
+        birth_year: Some(1987),
+        height_cm: Some(168.0),
+        bike_kg: 14.0,
+        weight_kg: Some(63.0),
+    };
+    trail.save_body(&fields, 1_700_000_000_000).unwrap();
+    wait_until("the body data at the server", || {
+        world.item("alex", alex).is_some()
+    });
+
+    // Taken: told once, so that open tours show their energy anew.
+    next_round(&base, &heard);
+    wait_until("told of the body data", || heard.body() == 1);
+    assert_eq!(base.body_state().unwrap().fields, Some(fields));
+    next_round(&base, &heard);
+    assert_eq!(heard.body(), 1);
+    assert_eq!(heard.pack(), 0);
 }
 
 #[test]

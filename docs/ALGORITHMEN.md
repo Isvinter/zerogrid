@@ -1275,6 +1275,26 @@ brutto_j = netto_j + grundumsatz_w · gesamtzeit_s
   Stände (je Tag gewinnt das spätere `changed_ms`, die vier Felder vom späteren
   `fields_changed_ms`) und ist kommutativ und idempotent.
 
+### An der Tour
+
+`App::tour_energy` (und `TrackDetail::energy`) rechnet die Zahl einer Tour bei jedem Aufruf aus
+den gespeicherten Abschnittswerten, den Körperdaten des Kontos und dem Zusatzgewicht der Tour;
+Punkte braucht es nicht. Der Zustand (`EnergyStatus`) sagt, warum es keine Zahl gibt, in dieser
+Reihenfolge:
+
+- `not_counted`: aus einer Nachricht übernommen und nicht in der eigenen Statistik.
+- `no_model`: kein Abschnitt außer Rasten hat ein Modell (Longboard, „Keine Angabe“, Flug).
+  Passen die Werte nicht zu den Abschnitten, entscheidet die Sportart der Tour.
+- `no_body`: Körperdaten fehlen, sind unvollständig oder nicht lesbar.
+- `waiting`: kein Abschnitt mit Modell hat schon Bausteine (Werte nach Regeln 1, Punkte noch
+  nicht da; auch eine Rad-Tour ohne Zeiten bleibt hier).
+- `value`: netto und brutto in kcal, netto in kJ, je Abschnitt netto in kcal (Rasten ohne
+  eigenen Wert), alles gerundet; `partial` wie bei `tour_energy`.
+
+`asks_load` sagt, ob die Zeile für das Zusatzgewicht erscheint (ein Abschnitt hat ein Modell und
+die Tour zählt). `App::set_tour_extra_load` setzt es (0 heißt keins, über 100 kg abgewiesen) als
+Änderung der Tour.
+
 ### Bekannte Grenzen
 
 - Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie

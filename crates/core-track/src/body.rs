@@ -95,6 +95,8 @@ pub enum BodyError {
     Weight,
     #[error("bike weight out of range")]
     Bike,
+    #[error("extra load out of range")]
+    ExtraLoad,
 }
 
 impl Default for BodyProfile {

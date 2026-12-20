@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::AppError;
+use crate::energy::{TourEnergyView, energy_view};
 use crate::flights::{self, FlightDetail, files};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::live::{LiveEnd, LiveStatus};
@@ -98,6 +99,8 @@ pub struct TrackDetail {
     /// False while the points of the server's state of a synchronised tour
     /// are not on this device yet; `line` is then empty or outdated.
     pub points_here: bool,
+    /// The estimated energy of the tour; made anew, never stored.
+    pub energy: TourEnergyView,
 }
 
 /// A section of a stored track: a segment with its own activity.
@@ -159,6 +162,11 @@ pub trait AppListener: Send + Sync {
     /// when one ends; also when the last one is gone. That positions grow
     /// older is not told. Called without any lock held.
     fn on_live_positions(&self) {}
+    /// The body data of the open account changed: saved here
+    /// (`App::save_body`), opened with the password
+    /// (`App::give_body_password`) or taken from the server in a round. The
+    /// energy of tours may differ now. Told without any lock held.
+    fn on_body_changed(&self) {}
 }
 
 /// The application. One instance per database.
@@ -912,15 +920,18 @@ impl App {
     }
 
     pub fn track_detail(&self, id: Uuid) -> Result<TrackDetail, AppError> {
-        let (record, media, flight, track, points_here) = {
+        let (record, media, flight, track, points_here, energy) = {
             let inner = self.shared.inner();
             let track = inner.storage.load_track(id)?;
+            let record = inner.storage.track(id)?;
+            let energy = energy_view(&inner.storage, &record, track.segments.len())?;
             (
-                inner.storage.track(id)?,
+                record,
                 media_details(&inner.storage, &self.shared.data_dir, id)?,
                 flights::flight_detail(&inner.storage, id, &track)?,
                 track,
                 !crate::sync::points_not_here(&inner.storage, id)?,
+                energy,
             )
         };
         // Up in the air, the elevation of the terrain is not that of the track.
@@ -943,6 +954,7 @@ impl App {
             media,
             flight,
             points_here,
+            energy,
         })
     }
 

@@ -117,6 +117,8 @@ pub(super) struct Outcome {
     pub(super) routes: Vec<Uuid>,
     /// Whether it took gear, packing modules or packing lists, for the listener.
     pub(super) pack: bool,
+    /// Whether it took the body data, for the listener.
+    pub(super) body: bool,
     /// The conversations whose messages or read marks it took, for the
     /// listener; `Some` also with none, if it changed the contacts.
     pub(super) messages: Option<Vec<Uuid>>,
@@ -128,6 +130,7 @@ struct Told {
     tours: Vec<Uuid>,
     routes: Vec<Uuid>,
     pack: bool,
+    body: bool,
     messages: Option<Vec<Uuid>>,
 }
 
@@ -141,6 +144,7 @@ impl Outcome {
             tours: Vec::new(),
             routes: Vec::new(),
             pack: false,
+            body: false,
             messages: None,
         }
     }
@@ -745,6 +749,7 @@ impl Runner {
             tours: outcome.tours,
             routes: outcome.routes,
             pack: outcome.pack,
+            body: outcome.body,
             messages: outcome.messages,
         })
     }
@@ -831,6 +836,7 @@ fn run(shared: Arc<Shared>) {
             tours,
             routes,
             pack,
+            body,
             messages,
         }) = runner.finish(outcome)
         else {
@@ -849,6 +855,10 @@ fn run(shared: Arc<Shared>) {
         }
         if pack && runner.is_open(owner) {
             let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_sync_pack()));
+            drop(told);
+        }
+        if body && runner.is_open(owner) {
+            let told = catch_unwind(AssertUnwindSafe(|| shared.listener.on_body_changed()));
             drop(told);
         }
         if let Some(chats) = messages {

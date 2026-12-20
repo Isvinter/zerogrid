@@ -119,6 +119,9 @@ pub struct SyncTrack {
     /// Whether it counts in statistics and records; of a state of the server
     /// only if that names an origin.
     pub counts: bool,
+    /// Extra load carried on the tour in grams; `None` for none. Taken from
+    /// the server's state like the name: a state without it has none.
+    pub extra_load_g: Option<u32>,
 }
 
 /// A medium as the synchronisation sees it, deleted ones included.
@@ -442,10 +445,11 @@ impl Storage {
             Option<String>,
             Option<String>,
             bool,
+            Option<u32>,
         );
         let sql = format!(
             "SELECT name, activity, ended_at, stats_json, created_at, updated_at,
-                 deleted_at IS NOT NULL, sections_json, taken_from, counts
+                 deleted_at IS NOT NULL, sections_json, taken_from, counts, extra_load_g
              FROM tracks WHERE id = ?1 AND {}",
             self.scope.syncs("owner")
         );
@@ -463,6 +467,7 @@ impl Storage {
                     row.get(7)?,
                     row.get(8)?,
                     row.get(9)?,
+                    row.get(10)?,
                 ))
             })
             .optional()?;
@@ -477,6 +482,7 @@ impl Storage {
             sections_json,
             taken_from,
             counts,
+            extra_load_g,
         ) = raw.ok_or(StorageError::NotFound(id))?;
         let stats = stats_json
             .map(|json| serde_json::from_str(&json))
@@ -510,6 +516,7 @@ impl Storage {
             values: sections_json,
             taken_from,
             counts,
+            extra_load_g,
         })
     }
 
@@ -577,9 +584,9 @@ impl Storage {
                 tx.execute(
                     "INSERT INTO tracks (id, name, activity, state, ended_at, stats_json,
                          created_at, updated_at, deleted_at, rev, synced_rev, owner,
-                         sections_json, taken_from, counts)
+                         sections_json, taken_from, counts, extra_load_g)
                      VALUES (?1, ?2, ?3, 'finished', ?4, ?5, ?6, ?7, ?8, 1, 1, ?9, ?10, ?11,
-                         ?12)",
+                         ?12, ?13)",
                     params![
                         track.id,
                         track.name,
@@ -592,7 +599,8 @@ impl Storage {
                         owner,
                         values,
                         track.taken_from,
-                        track.counts
+                        track.counts,
+                        track.extra_load_g
                     ],
                 )?;
                 PutSynced::Done
@@ -603,7 +611,8 @@ impl Storage {
                          created_at = ?6, updated_at = ?7, deleted_at = ?8, synced_rev = rev,
                          sections_json = ?9, sections_checked = NULL,
                          taken_from = COALESCE(?10, taken_from),
-                         counts = CASE WHEN ?10 IS NULL THEN counts ELSE ?11 END
+                         counts = CASE WHEN ?10 IS NULL THEN counts ELSE ?11 END,
+                         extra_load_g = ?12
                      WHERE id = ?1",
                     params![
                         track.id,
@@ -616,7 +625,8 @@ impl Storage {
                         deleted_at,
                         values,
                         track.taken_from,
-                        track.counts
+                        track.counts,
+                        track.extra_load_g
                     ],
                 )?;
                 match (was_deleted, deleted_at) {

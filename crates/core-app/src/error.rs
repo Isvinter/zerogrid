@@ -265,6 +265,7 @@ impl AppError {
                 core_track::BodyError::Height => "body_height",
                 core_track::BodyError::Weight => "body_weight",
                 core_track::BodyError::Bike => "body_bike",
+                core_track::BodyError::ExtraLoad => "body_extra_load",
             },
             AppError::BodyDamaged => "body_damaged",
         }

@@ -47,6 +47,11 @@ pub struct TrackData {
     /// Where a tour taken from a message came from; `None` for own tours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taken: Option<TakenData>,
+    /// Extra load carried on the tour in grams; `None` for none and from
+    /// older apps. Only between the devices of the account: never in a
+    /// message, a package or a GPX file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_load_g: Option<u32>,
 }
 
 /// The origin of a tour taken from a message.
@@ -451,6 +456,7 @@ mod tests {
                 }],
             })),
             taken: None,
+            extra_load_g: None,
         }
     }
 
@@ -936,5 +942,26 @@ mod tests {
         let back: TrackData =
             serde_json::from_value(serde_json::to_value(&taken).unwrap()).unwrap();
         assert_eq!(back, taken);
+    }
+
+    #[test]
+    fn track_data_without_the_field_reads() {
+        // As an app from before the extra load sends it.
+        let mut value = serde_json::to_value(track()).unwrap();
+        assert!(value.get("extra_load_g").is_none());
+        value.as_object_mut().unwrap().remove("extra_load_g");
+        assert_eq!(
+            serde_json::from_value::<TrackData>(value)
+                .unwrap()
+                .extra_load_g,
+            None
+        );
+        let loaded = TrackData {
+            extra_load_g: Some(7_500),
+            ..track()
+        };
+        let value = serde_json::to_value(&loaded).unwrap();
+        assert_eq!(value["extra_load_g"], 7_500);
+        assert_eq!(serde_json::from_value::<TrackData>(value).unwrap(), loaded);
     }
 }

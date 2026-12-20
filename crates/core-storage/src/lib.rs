@@ -27,7 +27,7 @@ mod transaction;
 mod transfer;
 
 pub use accounts::AccountRow;
-pub use body::BodyRow;
+pub use body::{BodyRow, MAX_EXTRA_LOAD_G};
 pub use error::StorageError;
 pub use flight_sync::SyncFlight;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};

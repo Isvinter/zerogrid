@@ -607,6 +607,14 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   Kennung des Schlüssels zeigt, ob ein Eintrag mit demselben Passwort gemacht ist wie ein
   früherer desselben Kontos, und die Zeit des Eintrags, wann die Körperdaten zuletzt geändert
   wurden.
+- **Zusatzgewicht:** Das Zusatzgewicht einer Tour (Rucksack, Taschen, Einkauf) geht als Feld
+  `extra_load_g` (Gramm) unverschlüsselt mit der Tour an die anderen Geräte des Kontos, wie ihr
+  Name. Es verrät nichts über den Körper. Mit einer Nachricht, einem Tourpaket oder einer
+  GPX-Datei geht es nicht mit; eine übernommene Tour beginnt ohne. Die fertige Energiezahl wird
+  auf jedem Gerät neu gerechnet und nie gespeichert oder abgeglichen. Bekannte Grenze: Ein Gerät
+  mit einer App von vor dem Zusatzgewicht, das eine Tour ändert, lädt sie ohne das Feld hoch;
+  danach hat die Tour überall keins mehr. Alle Geräte eines Kontos sollten deshalb auf dem neuen
+  Stand sein, bevor das Zusatzgewicht benutzt wird.
 
 ### Was zu sichern ist
 

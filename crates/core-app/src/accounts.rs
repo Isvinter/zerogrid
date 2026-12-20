@@ -602,6 +602,8 @@ impl App {
         let key = ProfileKey::derive(user, password)?;
         self.keep_profile_key(user, &key, how == Unlocked::Online)?;
         self.shared.changed_locally();
+        // A held entry of the server may have opened.
+        self.shared.listener.on_body_changed();
         self.body_state()
     }
 

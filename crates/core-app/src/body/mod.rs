@@ -89,7 +89,7 @@ impl App {
         today_start_ms: i64,
     ) -> Result<BodyState, AppError> {
         let now = now_ms();
-        let (state, owned) = {
+        let (state, changed, owned) = {
             let mut inner = self.shared.inner();
             let scope = inner.storage.scope();
             if scope == Scope::Nobody {
@@ -104,10 +104,13 @@ impl App {
                 inner.storage.save_body(&profile, now)?;
             }
             let owned = changed && matches!(scope, Scope::Owner(_));
-            (state_of(&inner.storage)?, owned)
+            (state_of(&inner.storage)?, changed, owned)
         };
         if owned {
             self.shared.changed_locally();
+        }
+        if changed {
+            self.shared.listener.on_body_changed();
         }
         Ok(state)
     }
