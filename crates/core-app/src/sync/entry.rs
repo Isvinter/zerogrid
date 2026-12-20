@@ -71,6 +71,10 @@ pub(super) fn draft(
         SyncKind::Message => draft_message(storage, id, mark),
         SyncKind::MessagePart => draft_message_part(storage, id, mark),
         SyncKind::ChatState => draft_chat_state(storage, id, mark),
+        // Not drafted yet: `Store::sends` says no, a later task wires it.
+        SyncKind::Profile => Err(StorageError::Invalid(
+            "body data is not synchronised yet".into(),
+        )),
     }
 }
 

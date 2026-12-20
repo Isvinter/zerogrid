@@ -24,6 +24,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::body::changed_body;
 use crate::flight_sync::{
     changed_flights, changed_recordings, flight_states, recording_time, restamp_flights,
     synced_flight, unsent_flights,
@@ -76,6 +77,8 @@ pub enum SyncKind {
     MessagePart,
     /// How far an account has read a conversation.
     ChatState,
+    /// The body data of an account; one entry, the id is the user id.
+    Profile,
 }
 
 /// Where an entry stands in the synchronisation.
@@ -301,10 +304,13 @@ fn entry_table(kind: SyncKind, scope: Scope) -> Entry {
         SyncKind::Message => ("messages", "server_rev", scope.syncs("owner")),
         SyncKind::MessagePart => ("message_parts", "server_rev", scope.syncs("owner")),
         SyncKind::ChatState => ("chat_states", "server_rev", scope.syncs("owner")),
+        SyncKind::Profile => ("body_profiles", "server_rev", scope.syncs("owner")),
     };
     let (time, deleted) = match kind {
         SyncKind::Recording => (recording_time(""), "deleted <> 0"),
-        SyncKind::MessagePart | SyncKind::ChatState => ("updated_at".into(), "0"),
+        SyncKind::MessagePart | SyncKind::ChatState | SyncKind::Profile => {
+            ("updated_at".into(), "0")
+        }
         _ => ("updated_at".into(), "deleted_at IS NOT NULL"),
     };
     Entry {
@@ -385,6 +391,7 @@ impl Storage {
             (SyncKind::Message, changed_messages(self.scope)),
             (SyncKind::MessagePart, changed_message_parts(self.scope)),
             (SyncKind::ChatState, changed_chat_states(self.scope)),
+            (SyncKind::Profile, changed_body(self.scope)),
         ] {
             let mut stmt = self.conn.prepare(&sql)?;
             let mut rows = stmt.query([])?;
@@ -774,7 +781,7 @@ impl Storage {
                     [id],
                 )?;
             }
-            SyncKind::ChatState => {}
+            SyncKind::ChatState | SyncKind::Profile => {}
             _ => {
                 tx.execute("DELETE FROM sync_problems WHERE item_id = ?1", [id])?;
             }
@@ -1244,7 +1251,8 @@ impl Storage {
                 + entries(changed_lists(scope))?
                 + entries(changed_messages(scope))?
                 + entries(changed_message_parts(scope))?
-                + entries(changed_chat_states(scope))?,
+                + entries(changed_chat_states(scope))?
+                + entries(changed_body(scope))?,
             uploads: files(&uploads(scope))? + count(&self.conn, &of_messages.uploads)?,
             // Files of deleted entries come back with their entry, see `AppStore::downloads`.
             downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?
@@ -1373,6 +1381,7 @@ impl Storage {
             "DELETE FROM message_parts WHERE owner = ?1".into(),
             "DELETE FROM messages WHERE owner = ?1".into(),
             "DELETE FROM chat_states WHERE owner = ?1".into(),
+            "DELETE FROM body_profiles WHERE owner = ?1".into(),
             "DELETE FROM transfer_uploads WHERE owner = ?1".into(),
             "DELETE FROM transfer_devices WHERE owner = ?1".into(),
             "DELETE FROM accounts WHERE user_id = ?1".into(),

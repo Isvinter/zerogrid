@@ -351,6 +351,25 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     -- although `server_rev` is 0.
     ALTER TABLE messages ADD COLUMN offered INTEGER NOT NULL DEFAULT 0;
     ",
+    // 17: body data per account, the key of its encryption, extra load of a tour
+    "
+    -- The body data of an owner (JSON of `BodyProfile`), one row per owner; without owner the
+    -- row of no account, `id` is the user id of the owner, the nil UUID without one.
+    -- `server_mark`: what the server last named for the entry. `held_json`: an entry of the
+    -- server that could not be read, kept until it can.
+    CREATE TABLE body_profiles (
+        id BLOB PRIMARY KEY NOT NULL, owner BLOB, json TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        rev INTEGER NOT NULL DEFAULT 1, server_rev INTEGER NOT NULL DEFAULT 0,
+        server_mark TEXT, held_json TEXT
+    ) STRICT;
+    CREATE UNIQUE INDEX body_profiles_owner ON body_profiles (ifnull(owner, x''));
+    -- The extra load of a tour in grams; NULL for none.
+    ALTER TABLE tracks ADD COLUMN extra_load_g INTEGER;
+    -- The key of the encrypted body data of an account on this device; `profile_key_fresh`
+    -- while it was made or changed here and may replace the entry of the server.
+    ALTER TABLE accounts ADD COLUMN profile_key BLOB;
+    ALTER TABLE accounts ADD COLUMN profile_key_fresh INTEGER NOT NULL DEFAULT 0;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -883,6 +902,51 @@ mod tests {
             let index = format!("index|{index}|");
             assert!(after.iter().any(|r| r.starts_with(&index)), "{index}");
         }
+    }
+
+    #[test]
+    fn migration_17_only_adds() {
+        let mut conn = schema_11_with_flights();
+        migrate_to(&mut conn, 16).unwrap();
+        let before = snapshot(&conn);
+        for table in ["tracks", "accounts"] {
+            assert!(before.iter().any(|r| r.starts_with(&format!("{table}: "))));
+        }
+
+        migrate_to(&mut conn, 17).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 17);
+        let after = snapshot(&conn);
+        for row in &before {
+            // Old tours have no extra load, old accounts no key.
+            let expected = if row.starts_with("tracks: ") {
+                format!("{row},Null")
+            } else if row.starts_with("accounts: ") {
+                format!("{row},Null,Integer(0)")
+            } else if ["tracks", "accounts"]
+                .iter()
+                .any(|table| row.starts_with(&format!("table|{table}|")))
+            {
+                continue;
+            } else {
+                row.clone()
+            };
+            assert!(after.contains(&expected), "changed or lost: {row}");
+        }
+        let sql = |name: &str| {
+            after
+                .iter()
+                .find(|r| r.starts_with(&format!("table|{name}|")))
+                .unwrap()
+        };
+        assert!(sql("body_profiles").ends_with("STRICT"));
+        assert!(sql("tracks").contains("extra_load_g INTEGER"));
+        assert!(sql("accounts").contains("profile_key BLOB"));
+        assert!(!after.iter().any(|r| r.starts_with("body_profiles: ")));
+        assert!(
+            after
+                .iter()
+                .any(|r| r.starts_with("index|body_profiles_owner|"))
+        );
     }
 
     #[test]

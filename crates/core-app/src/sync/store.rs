@@ -231,6 +231,8 @@ impl AppStore {
             // waits besides, see `drafts`.
             SyncKind::Message | SyncKind::ChatState => self.messages,
             SyncKind::MessagePart => self.messages && self.attachments,
+            // Not sent yet; a later task wires it.
+            SyncKind::Profile => false,
         }
     }
 
@@ -921,6 +923,8 @@ impl Store for AppStore {
             SyncKind::Message => MESSAGE_FORMAT,
             SyncKind::MessagePart => MESSAGE_PART_FORMAT,
             SyncKind::ChatState => CHAT_STATE_FORMAT,
+            // `kind_of` gives no entry of this kind yet.
+            SyncKind::Profile => 0,
         };
         let shared = Arc::clone(&self.shared);
         let data_dir = shared.data_dir.as_path();
@@ -987,6 +991,8 @@ impl Store for AppStore {
                 message::take_message_part(&mut inner.storage, &cx, remote, mark)
             }
             SyncKind::ChatState => message::take_chat_state(&mut inner.storage, &cx, remote, mark),
+            // Not taken yet; a later task wires it.
+            SyncKind::Profile => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
         };
         let Taken {
             took,

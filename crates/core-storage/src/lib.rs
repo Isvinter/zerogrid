@@ -8,6 +8,7 @@
 //! see [`Scope`].
 
 mod accounts;
+mod body;
 mod error;
 mod flight_sync;
 mod flights;
@@ -26,6 +27,7 @@ mod transaction;
 mod transfer;
 
 pub use accounts::AccountRow;
+pub use body::BodyRow;
 pub use error::StorageError;
 pub use flight_sync::SyncFlight;
 pub use flights::{FlightFields, FlightRow, HandTime, Launch, RecordingRow};

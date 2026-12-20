@@ -222,7 +222,8 @@ impl Storage {
     }
 
     /// Gives every entry without owner (all tables with an owner, deleted ones
-    /// too) to `owner`, in one transaction. Whatever the scope.
+    /// too) to `owner`, in one transaction. Whatever the scope. The body data
+    /// without owner goes along if the account has none.
     pub fn claim_unowned(&mut self, owner: Uuid) -> Result<(), StorageError> {
         let tx = crate::transaction::atomic(&mut self.conn)?;
         for table in OWNED_TABLES {
@@ -231,6 +232,13 @@ impl Storage {
                 [owner],
             )?;
         }
+        // The body data goes with the user id as its id, if the account has
+        // none yet; otherwise it stays with nobody.
+        tx.execute(
+            "UPDATE body_profiles SET owner = ?1, id = ?1
+             WHERE owner IS NULL AND NOT EXISTS (SELECT 1 FROM body_profiles WHERE id = ?1)",
+            [owner],
+        )?;
         tx.commit()?;
         Ok(())
     }

@@ -76,6 +76,9 @@ pub struct TrackRecord {
     /// Whether it counts in statistics and records.
     #[serde(default = "counted")]
     pub counts: bool,
+    /// Extra load carried on the tour in grams; `None` for none.
+    #[serde(default)]
+    pub extra_load_g: Option<u32>,
 }
 
 fn counted() -> bool {
@@ -102,7 +105,7 @@ const TRACK_COLUMNS: &str = "
     t.id, t.name, t.activity, t.state, t.ended_at, t.stats_json, t.created_at, t.updated_at, t.rev,
     (SELECT MIN(p.time_ms) FROM track_points p
        JOIN track_segments s ON s.id = p.segment_id WHERE s.track_id = t.id),
-    t.sections_json, t.taken_from, t.counts";
+    t.sections_json, t.taken_from, t.counts, t.extra_load_g";
 
 fn finished_tracks(scope: Scope) -> String {
     format!(
@@ -1240,6 +1243,7 @@ struct RawTrack {
     sections: Option<TourSections>,
     taken_from: Option<String>,
     counts: bool,
+    extra_load_g: Option<u32>,
 }
 
 impl RawTrack {
@@ -1267,6 +1271,7 @@ impl RawTrack {
             sections: read_sections(row),
             taken_from: row.get(11)?,
             counts: row.get(12)?,
+            extra_load_g: row.get(13)?,
         })
     }
 
@@ -1301,6 +1306,7 @@ impl RawTrack {
             rev: self.rev,
             taken_from: self.taken_from,
             counts: self.counts,
+            extra_load_g: self.extra_load_g,
         })
     }
 }

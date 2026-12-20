@@ -236,6 +236,29 @@ impl BodyProfile {
         }
     }
 
+    /// The weight history put in order: sorted by `from_ms`, one entry per
+    /// `from_ms` (the one with the larger `changed_ms` wins, ties by weight).
+    /// For a profile read from storage or a server that may be unordered.
+    pub fn normalized(mut self) -> BodyProfile {
+        let mut weights: Vec<WeightEntry> = Vec::new();
+        for w in std::mem::take(&mut self.weights) {
+            match weights.iter_mut().find(|x| x.from_ms == w.from_ms) {
+                Some(x) => {
+                    if w.changed_ms > x.changed_ms
+                        || (w.changed_ms == x.changed_ms
+                            && w.kg.total_cmp(&x.kg) == Ordering::Greater)
+                    {
+                        *x = w;
+                    }
+                }
+                None => weights.push(w),
+            }
+        }
+        weights.sort_by_key(|w| w.from_ms);
+        self.weights = weights;
+        self
+    }
+
     /// The fields as shown to the person; the weight is the one valid today
     /// (the latest entry).
     pub fn fields(&self) -> BodyFields {
@@ -287,6 +310,25 @@ mod tests {
             })
             .collect();
         p
+    }
+
+    #[test]
+    fn normalized_sorts_and_keeps_the_later_change_per_day() {
+        let entry = |from_ms, kg, changed_ms| WeightEntry {
+            from_ms,
+            kg,
+            changed_ms,
+        };
+        let mut p = BodyProfile::new();
+        p.weights = vec![
+            entry(20 * DAY, 60.0, 5),
+            entry(10 * DAY, 64.0, 1),
+            entry(20 * DAY, 61.0, 9),
+            entry(10 * DAY, 65.0, 0),
+        ];
+        let n = p.normalized();
+        let got: Vec<(i64, f64)> = n.weights.iter().map(|w| (w.from_ms, w.kg)).collect();
+        assert_eq!(got, [(10 * DAY, 64.0), (20 * DAY, 61.0)]);
     }
 
     #[test]

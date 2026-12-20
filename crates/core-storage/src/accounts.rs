@@ -1,6 +1,8 @@
 //! The accounts that signed in on this device. Not seen through a scope: the
 //! app needs all of them to offer a choice. The device access (`token`) and
 //! the local check value of the password (`verifier`) never show in `Debug`.
+//! The key of the body data is no field of the row, so it cannot show either
+//! (see `body`).
 
 use std::fmt;
 
@@ -78,9 +80,18 @@ impl Storage {
     /// Stores an account, replacing the one with the same `user_id`.
     pub fn save_account(&mut self, row: &AccountRow) -> Result<(), StorageError> {
         self.conn.execute(
+            // An upsert, not a replace: the key of the body data (see `body`) is
+            // not part of the row and stays.
             &format!(
-                "INSERT OR REPLACE INTO accounts ({ACCOUNT_COLUMNS})
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"
+                "INSERT INTO accounts ({ACCOUNT_COLUMNS})
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 ON CONFLICT (user_id) DO UPDATE SET
+                    login = excluded.login, display = excluded.display,
+                    server = excluded.server, device_id = excluded.device_id,
+                    token = excluded.token, verifier = excluded.verifier,
+                    cursor = excluded.cursor, added_at = excluded.added_at,
+                    last_login_at = excluded.last_login_at, last_sync_at = excluded.last_sync_at,
+                    sync_level = excluded.sync_level"
             ),
             params![
                 row.user_id,
