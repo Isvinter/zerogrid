@@ -100,8 +100,8 @@ Ein gespeicherter Flug läuft noch einmal in 3D über dem Gelände ab, wie in Ba
   Base (Einzelheiten unter [3D-Replay in Base](BASE.md#3d-replay)). Ohne Höhendaten steht „– ü. G.“.
 - **Während des Replays** fehlen der eigene Standort, der Kasten mit Steigen und Höhe oben
   links, „Folgen“, „Thermik“ (auch die Thermikkarte ist dann verborgen, damit nichts aus dem Netz
-  geladen wird), Windbox und Landepunkt-Hinweis; ein Tipp auf die Karte listet keine Lufträume. Geht Sky in den Hintergrund
-  (Bildschirm gesperrt, andere App), hält das Replay an.
+  geladen wird), Windbox und Landepunkt-Hinweis; ein Tipp auf die Karte listet keine
+  Lufträume. Geht Sky in den Hintergrund (Bildschirm gesperrt, andere App), hält das Replay an.
 - **Schließen:** mit ×, mit einem anderen Reiter (das Replay gehört zur Seite „Karte“; wer zu
   „Instrumente“ wechselt, um „Start“ zu drücken, hat es damit schon geschlossen) oder mit einem
   anderen Flug. Danach ist die Karte wie vorher: flach, nach Norden, mit dem Ausschnitt des

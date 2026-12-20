@@ -38,7 +38,8 @@ iOS-WebKit, Akku und Wärme gibt es nur am Gerät. Was im Replay zu sehen sein s
 4. Sky öffnen, auf „Instrumente“ „Start“ drücken, unten auf „Karte“ wechseln und warten, bis
    dein Standort als Punkt erscheint (am Fenster oder draußen geht das schneller). Dann auf
    „Instrumente“ „Stopp“ drücken. So kennt die Karte deinen Standort (für Punkt 19). Wird Sky
-   zwischendurch beendet, diesen Schritt wiederholen.
+   zwischendurch beendet, diesen Schritt wiederholen. Entsteht dabei (oder bei Punkt 20) ein
+   kurzer Eintrag unter „Flüge“, kannst du ihn nach dem Test löschen.
 
 ## Prüfpunkte
 
@@ -58,8 +59,9 @@ Karte „3D“ antippen.
 5. [ ] Bei 10× „Abspielen“ antippen: Es läuft flüssig. Gefühl notieren: ______
 6. [ ] Auf das Tempo tippen, bis 120× dasteht: Es läuft flüssig. Ruckelt es bei einem Tempo,
    notieren bei welchem: ______
-7. [ ] Während es läuft, mit einem Finger die Karte verschieben: Die Kamera springt auf „Frei“, der
-   Schirm fliegt durchs Bild.
+7. [ ] Das Tempo wieder auf 10× stellen. Steht das Replay (am Ende des Flugs hält es an),
+   „Abspielen“ antippen. Während es läuft, mit einem Finger die Karte verschieben: Die Kamera
+   springt auf „Frei“, der Schirm fliegt durchs Bild.
 8. [ ] „Verfolgen“ antippen: Der Schirm ist sofort wieder in der Mitte, mit dem Zoom, den du
    zuletzt hattest.
 9. [ ] Bei „Verfolgen“ mit zwei Fingern zoomen (auseinander und zusammen): Der Schirm bleibt in der
@@ -72,7 +74,8 @@ Karte „3D“ antippen.
     (Uhrzeit, Höhe, „ca. … ü. G.“, Steigen, Tempo) ändern sich.
 13. [ ] Wo die Leiste liegt: über der kleinen Schrift der Karte mit „©“ (die verdeckt sie nicht),
     und nicht unter dem Balken am unteren Rand des iPhones (zum Wechseln der Apps).
-14. [ ] Während es läuft, das iPhone sperren, nach etwa 10 s entsperren: Das Replay steht angehalten
+14. [ ] Den Schieber etwa in die Mitte ziehen und „Abspielen“ antippen. Während es läuft, das
+    iPhone sperren, nach etwa 10 s entsperren: Das Replay steht angehalten
     an der Stelle von vorher (es ist nicht weitergesprungen).
 15. Unten auf „Einstellungen“, dann „Karten und Darstellung“, dort „Dunkel“ wählen. Das schließt
     das Replay. Zurück auf „Karte“ und im Kasten mit dem Flug „3D“ antippen:
@@ -102,7 +105,7 @@ Karte „3D“ antippen.
     antippen: Statt des Titels steht kurz „Während der Aufzeichnung nicht möglich“, die Karte
     bleibt flach. Danach auf „Instrumente“ „Stopp“ drücken.
 22. [ ] Nur notieren: Den Flug in 3D öffnen (siehe oben), Akkustand in % notieren, etwa 5 Minuten
-    am Stück abspielen, dann Wärme des iPhones und Akkustand notieren: vorher ___ %, nachher ___ %,
+    bei 1× abspielen (ist der Flug kürzer, am Ende noch einmal „Abspielen“), dann Wärme des iPhones und Akkustand notieren: vorher ___ %, nachher ___ %,
     Wärme: ______
 
 ## Ergebnis
