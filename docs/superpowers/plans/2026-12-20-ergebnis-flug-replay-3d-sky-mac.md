@@ -22,7 +22,7 @@ Drehen mit zwei Fingern nicht, Kippen nur nach einigem Herumwischen. Ursache und
 | Selbsttest 150 s | `Ende: 0`, `script errors: []`. |
 | iOS-Build (`cargo tauri ios build --debug --target aarch64 --ci`) | Bestanden (vor und nach der Korrektur). |
 | Installation als Update (`devicectl`) | Bestanden. |
-| `(cd apps/base/ui && pnpm build)`, Base' Selbsttest | Nicht am Mac (kein `pnpm`, Base nur auf Linux); nach der Korrektur am Kern auf Linux nachholen. |
+| `(cd apps/base/ui && pnpm build)`, Base' Selbsttest | Nicht am Mac (kein `pnpm`, Base nur auf Linux). Nach der Korrektur am Kern auf Linux nachgeholt (Stand `95bd861`): `pnpm typecheck` und `pnpm build` bestanden, Base' Selbsttest `OUTDOOR_SELFTEST_FLIGHTMAP=fixtures` mit `ok: true` (alle 13 `replay_*` wahr), dazu Skys Selbsttest mit `VARIO_SMOKE_REPLAY` unter WebKitGTK ohne Fehler. |
 
 ## Prüfliste am iPhone
 
