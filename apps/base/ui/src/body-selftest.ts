@@ -3,6 +3,7 @@
  * tour without an account, see `bodySelfTest`. The package is
  * `fixtures/tours/zugspitze-mini.zip`.
  */
+import { emit } from "@tauri-apps/api/event";
 import { api } from "./api";
 import type { BodyForm } from "./body-form";
 import {
@@ -48,6 +49,60 @@ function shownEnergy(): { kcal: number; kj: number } | null {
 const shownKcal = () => shownEnergy()?.kcal ?? null;
 /** The whole line, to compare. */
 const shownLine = () => (shownEnergy() === null ? null : text("energy-main"));
+
+/**
+ * `true` if every condition holds, else the names of those that fail: no
+ * body data and no energy number go into the report.
+ */
+function verdict(conditions: Record<string, boolean>): true | string[] {
+  const failed = Object.entries(conditions)
+    .filter(([, holds]) => !holds)
+    .map(([name]) => name);
+  return failed.length === 0 || failed;
+}
+
+/**
+ * The tab "Abschnitte": each section that is no rest ends with the energy the
+ * core has for it at the same position, a rest has none.
+ */
+async function sectionsEnergy(tours: ToursPanel, id: string): Promise<unknown> {
+  clickElement(el("tab-button-sections"));
+  await until("sections shown", () => !el("tab-sections").hidden);
+  const detail = await api.trackDetail(id);
+  const rows = [...document.querySelectorAll<HTMLElement>("#tab-sections li")];
+  const kcal = t("energy.section", { kcal: "\u0000" }).split("\u0000")[1]!;
+  const lined = detail.sections.map((section, position) => {
+    const meta = rows[position]?.querySelector(".meta")?.textContent ?? "";
+    const value = detail.energy.sections[position];
+    if (section.reason === "rest") return value === null && !meta.includes(kcal);
+    return (
+      rows[position]?.dataset.index === String(section.index) &&
+      value !== null &&
+      value !== undefined &&
+      meta.endsWith(` · ${t("energy.section", { kcal: whole(value) })}`)
+    );
+  });
+  const result = verdict({
+    same_count: rows.length === detail.sections.length && detail.energy.sections.length === detail.sections.length,
+    has_rest: detail.sections.some((section) => section.reason === "rest"),
+    ...Object.fromEntries(lined.map((holds, position) => [`section_${position}`, holds])),
+  });
+  clickElement(el("tab-button-photos"));
+  await until("tour shown", () => tours.selected()?.record.id === id);
+  return result;
+}
+
+/**
+ * Values computed in the background end with `stats:changed`: the open tour is
+ * read again, so that one waiting with "wird berechnet" gets its number
+ * without being opened anew. Told as Base tells it, to the same listeners.
+ */
+async function statsChangedRereads(tours: ToursPanel, id: string): Promise<unknown> {
+  const before = tours.selected();
+  await emit("stats:changed", null);
+  await until("tour read again", () => tours.selected() !== before && tours.selected()?.record.id === id);
+  return verdict({ same_tour: tours.selected()?.record.id === id, number: shownKcal() !== null });
+}
 
 /** The package's tour, open, with "Alle Werte" unfolded by a click. */
 async function openPackageTour(tours: ToursPanel): Promise<string> {
@@ -109,39 +164,25 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
 
     await run("no_body", async () => {
       await until("energy line", () => shown("energy-row"));
-      const result = {
-        link: shown("energy-body") ? text("energy-body") : null,
-        number: shown("energy-main"),
+      return verdict({
+        link: shown("energy-body") && text("energy-body") === t("energy.no_body"),
+        no_number: !shown("energy-main"),
         load_row: shown("energy-load-row"),
-        load_label: el<HTMLInputElement>("energy-load").labels?.[0]?.textContent ?? null,
-      };
-      const right =
-        result.link === t("energy.no_body") &&
-        !result.number &&
-        result.load_row &&
-        result.load_label === t("energy.load");
-      return right || result;
+        load_label: el<HTMLInputElement>("energy-load").labels?.[0]?.textContent === t("energy.load"),
+      });
     });
 
     await run("link_opens_body", async () => {
       clickElement(el("energy-body"));
       await until("body page", () => !el("view-body").hidden);
-      const result = {
-        title: text("view-title"),
+      return verdict({
+        title: text("view-title") === t("title.body"),
         in_page: el("view-body").contains(el("body-block")),
-        focus: document.activeElement?.id ?? null,
-        sync: text("body-sync"),
-        bike: value("body-bike"),
-        primaries: visiblePrimaries().map((button) => button.id),
-      };
-      const right =
-        result.title === t("title.body") &&
-        result.in_page &&
-        result.focus === "body-sex" &&
-        result.sync === t("body.sync.device_only") &&
-        result.bike === "14" &&
-        result.primaries.join() === "body-save";
-      return right || result;
+        focus: document.activeElement?.id === "body-sex",
+        sync: text("body-sync") === t("body.sync.device_only"),
+        bike_default: value("body-bike") === "14",
+        one_primary: visiblePrimaries().map((button) => button.id).join() === "body-save",
+      });
     });
 
     await run("height_30_refused", async () => {
@@ -149,60 +190,48 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
       await until("error shown", () => shown("body-error"));
       const height = el<HTMLInputElement>("body-height");
       const state = await api.bodyState();
-      const result = {
-        error: text("body-error"),
-        kept: height.value,
-        invalid: height.getAttribute("aria-invalid"),
-        described: height.getAttribute("aria-describedby"),
-        labelled: height.labels?.length ?? 0,
-        stored: state.fields,
-      };
-      const right =
-        result.error === t("error.body_height") &&
-        !result.error.includes("30") &&
-        result.kept === "30" &&
-        result.invalid === "true" &&
-        result.described === "body-error" &&
-        result.labelled === 1 &&
-        result.stored === null;
-      return right || result;
+      return verdict({
+        error_text: text("body-error") === t("error.body_height"),
+        value_not_named: !text("body-error").includes("30"),
+        kept: height.value === "30",
+        invalid: height.getAttribute("aria-invalid") === "true",
+        described: height.getAttribute("aria-describedby") === "body-error",
+        labelled: height.labels?.length === 1,
+        nothing_stored: state.fields === null,
+      });
     });
 
     await run("saved_device_only", async () => {
       saveBody({ "body-height": "168" });
       await untilCore("body data stored", async () => (await api.bodyState()).complete);
       await until("error gone", () => !shown("body-error"));
-      const result = {
-        sync: text("body-sync"),
-        invalid: el("body-height").getAttribute("aria-invalid"),
-        row: text("settings-body-value"),
-        layout: layoutProblems(),
-      };
-      const right =
-        result.sync === t("body.sync.device_only") &&
-        result.invalid === null &&
-        result.row === t("body.sync.device_only") &&
-        result.layout.length === 0;
-      return right || result;
+      return verdict({
+        sync: text("body-sync") === t("body.sync.device_only"),
+        valid: el("body-height").getAttribute("aria-invalid") === null,
+        row: text("settings-body-value") === t("body.sync.device_only"),
+        layout: layoutProblems().length === 0,
+      });
     });
 
     id = await openPackageTour(tours);
-    let kcal: number | null = null;
     let line: string | null = null;
     await run("energy_shown", async () => {
       await until("energy number", () => shownKcal() !== null, 60_000);
-      kcal = shownKcal();
+      const kcal = shownKcal();
       line = shownLine();
-      const result = { main: text("energy-main"), sub: text("energy-sub"), link: shown("energy-body") };
-      const right =
-        kcal !== null &&
-        kcal > 0 &&
-        kcal % 10 === 0 &&
-        result.sub.startsWith(t("energy.net")) &&
-        result.sub.includes(t("energy.gross", { kcal: "\u0000" }).split("\u0000")[0]!) &&
-        !result.link;
-      return right || result;
+      const sub = text("energy-sub");
+      return verdict({
+        number: kcal !== null && kcal > 0,
+        rounded_to_10: kcal !== null && kcal % 10 === 0,
+        net: sub.startsWith(t("energy.net")),
+        gross: sub.includes(t("energy.gross", { kcal: "\u0000" }).split("\u0000")[0]!),
+        no_link: !shown("energy-body"),
+      });
     });
+
+    await run("sections_energy", () => sectionsEnergy(tours, id));
+
+    await run("stats_changed_rereads", () => statsChangedRereads(tours, id));
 
     // kcal are rounded to 10, kJ finer: on this short tour 10 kg may leave the kcal as they are, never the kJ.
     let loaded: string | null = null;
@@ -214,9 +243,12 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
       await until("number changed", () => shownLine() !== line);
       loaded = shownLine();
       const after = shownEnergy();
-      const right =
-        before !== null && after !== null && after.kj > before.kj && after.kcal >= before.kcal && after.kcal % 10 === 0;
-      return right || { before, after };
+      return verdict({
+        shown: before !== null && after !== null,
+        kj_up: before !== null && after !== null && after.kj > before.kj,
+        kcal_not_down: before !== null && after !== null && after.kcal >= before.kcal,
+        rounded_to_10: after !== null && after.kcal % 10 === 0,
+      });
     });
 
     await run("load_empty_restores", async () => {
@@ -227,7 +259,7 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
       field.dispatchEvent(new Event("change", { bubbles: true }));
       await until("load gone", () => tours.selected()?.record.extra_load_g === null);
       await until("number back", () => shownLine() === line);
-      return (shownLine() === line && field.value === "") || { line, now: shownLine() };
+      return verdict({ number_back: shownLine() === line, field_empty: field.value === "" });
     });
 
     await run("load_101_refused", async () => {
@@ -236,22 +268,14 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
       pressKey("Enter");
       await until("error shown", () => shown("energy-load-error"));
       const stored = (await api.trackDetail(id)).record.extra_load_g;
-      const result = {
-        error: text("energy-load-error"),
-        kept: field.value,
-        invalid: field.getAttribute("aria-invalid"),
-        described: field.getAttribute("aria-describedby"),
-        stored,
-        number: shownLine(),
-      };
-      const right =
-        result.error === t("error.body_extra_load") &&
-        result.kept === "101" &&
-        result.invalid === "true" &&
-        result.described?.split(" ").includes("energy-load-error") === true &&
-        result.stored === null &&
-        result.number === line;
-      return right || result;
+      return verdict({
+        error_text: text("energy-load-error") === t("error.body_extra_load"),
+        kept: field.value === "101",
+        invalid: field.getAttribute("aria-invalid") === "true",
+        described: field.getAttribute("aria-describedby")?.split(" ").includes("energy-load-error") === true,
+        nothing_stored: stored === null,
+        number_unchanged: shownLine() === line,
+      });
     });
 
     // Back to 10 kg for the reload at the end.
@@ -275,8 +299,11 @@ export async function bodySelfTest(tours: ToursPanel, body: BodyForm, zip: strin
       const core = (await api.trackDetail(id)).energy;
       const coreLine = t("energy.value", { kcal: whole(core.net_kcal ?? 0), kj: whole(core.net_kj ?? 0) });
       await until("tour read again", () => shownLine() === coreLine);
-      const result = { before: loaded, core: coreLine, shown: shownLine(), weight: value("body-weight") };
-      return (result.core === loaded && result.shown === loaded && result.weight === "70") || result;
+      return verdict({
+        core_unchanged: coreLine === loaded,
+        shown_unchanged: shownLine() === loaded,
+        weight_shown: value("body-weight") === "70",
+      });
     });
 
     report.ok_before_reload = Object.values(report).every((one) => one === true);
@@ -299,25 +326,17 @@ async function afterReload(tours: ToursPanel, kept: Kept): Promise<void> {
     await run("kept_after_reload", async () => {
       await openBodyPage();
       await until("body data read", () => value("body-birth-year") !== "");
-      const fields = {
-        birth: value("body-birth-year"),
-        height: value("body-height"),
-        weight: value("body-weight"),
-        bike: value("body-bike"),
-        sync: text("body-sync"),
-      };
+      const fields = verdict({
+        birth: value("body-birth-year") === "1985",
+        height: value("body-height") === "168",
+        weight: value("body-weight") === "70",
+        bike: value("body-bike") === "14",
+        sync: text("body-sync") === t("body.sync.device_only"),
+      });
       await openPackageTour(tours);
       await until("energy number", () => shownKcal() !== null, 30_000);
-      const tour = { load: value("energy-load"), line: shownLine() };
-      const right =
-        fields.birth === "1985" &&
-        fields.height === "168" &&
-        fields.weight === "70" &&
-        fields.bike === "14" &&
-        fields.sync === t("body.sync.device_only") &&
-        tour.load === "10" &&
-        tour.line === kept.line;
-      return right || { fields, tour, expected: kept.line };
+      const tour = verdict({ load: value("energy-load") === "10", line: shownLine() === kept.line });
+      return (fields === true && tour === true) || { fields, tour };
     });
     report.ok = Object.entries(report).every(([, one]) => one === true);
   } catch (e) {

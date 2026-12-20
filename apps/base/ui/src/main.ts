@@ -1264,10 +1264,14 @@ async function start(): Promise<void> {
   // The block and the energy of the tours loaded, whether in sight or not.
   await events.onBodyChanged(() => {
     void bodyForm.refresh();
-    tours.bodyChanged().catch(showError);
+    tours.reloadLoaded().catch(showError);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));
-  await events.onStatsChanged(() => void stats.refresh());
+  // Values computed in the background: also the energy of the tours loaded, which may wait for them.
+  await events.onStatsChanged(() => {
+    void stats.refresh();
+    tours.reloadLoaded().catch(showError);
+  });
 
   $("rec-start").addEventListener(
     "click",

@@ -64,7 +64,11 @@ export class BodyForm {
   private state: BodyState | null = null;
   /** The user typed into the form since it was filled: a read does not overwrite it. */
   private typed = false;
+  /** Counts what is typed, so that a save keeps what was typed while it ran. */
+  private edits = 0;
   private saving = false;
+  /** "Speichern" was asked again while a save ran: it runs once more afterwards with what is typed then. */
+  private again = false;
   private giving = false;
   /** Counts account changes: an answer for the last account is not shown. */
   private account = 0;
@@ -100,6 +104,7 @@ export class BodyForm {
     // Also the choice of sex sends `input`.
     this.form.addEventListener("input", () => {
       this.typed = true;
+      this.edits++;
     });
 
     this.sync.id = "body-sync";
@@ -144,6 +149,7 @@ export class BodyForm {
   /** Another account (or none): nothing typed or shown of the last one stays. */
   reset(): void {
     this.account++;
+    this.again = false;
     this.reads++;
     this.typed = false;
     this.state = null;
@@ -216,7 +222,10 @@ export class BodyForm {
 
   /** "Speichern" (also Enter in a field): the core checks, its error stands under the field. */
   private async store(): Promise<void> {
-    if (this.saving) return;
+    if (this.saving) {
+      this.again = true;
+      return;
+    }
     this.hideError();
     const values = {} as Record<FieldName, number | null>;
     for (const [code, name] of Object.entries(FIELD_OF) as [BodyErrorCode, FieldName][]) {
@@ -236,12 +245,15 @@ export class BodyForm {
       bike_kg: values.bike ?? DEFAULT_BIKE_KG,
     };
     const account = this.account;
+    const edits = this.edits;
     this.saving = true;
+    this.again = false;
     try {
       const state = await api.bodySave(fields, todayStartMs(this.now()));
       if (account !== this.account) return;
       this.reads++;
-      this.typed = false;
+      // Typed while the save ran: that stays in the fields (and is saved with the next "Speichern").
+      if (this.edits === edits) this.typed = false;
       this.apply(state);
     } catch (e) {
       if (account !== this.account) return;
@@ -251,6 +263,10 @@ export class BodyForm {
       else this.host.showError(e);
     } finally {
       this.saving = false;
+    }
+    if (this.again && account === this.account) {
+      this.again = false;
+      await this.store();
     }
   }
 

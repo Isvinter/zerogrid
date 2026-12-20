@@ -1794,10 +1794,11 @@ export class ToursPanel {
       return;
     }
     this.showLoadError(null);
-    const stored = this.details.get(id)?.record.extra_load_g ?? null;
+    // What the field was filled from: the tour shown, else what is loaded of it; unknown, it is stored.
+    const known = this.detail?.record.id === id ? this.detail : this.details.get(id);
     // 0 is none, as the core keeps it.
     const wanted = grams === 0 ? null : grams;
-    if (wanted === stored) {
+    if (known !== undefined && wanted === (known.record.extra_load_g ?? null)) {
       this.loadTyped = false;
       if (this.detail?.record.id === id) this.renderEnergy(this.detail);
       return;
@@ -1836,8 +1837,11 @@ export class ToursPanel {
     }
   }
 
-  /** The body data changed: the energy of every tour loaded is read again. */
-  async bodyChanged(): Promise<void> {
+  /**
+   * Reads every tour loaded again: their energy follows the body data and the
+   * values computed in the background (a tour waiting with "wird berechnet").
+   */
+  async reloadLoaded(): Promise<void> {
     const loads = await Promise.allSettled([...this.details.keys()].map((id) => this.loadAgain(id)));
     for (const load of loads) if (load.status === "rejected") throw load.reason;
   }
