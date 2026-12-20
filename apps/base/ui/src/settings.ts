@@ -1,7 +1,8 @@
 /**
  * The overviews of "Einstellungen" and "Karten": rows only, each showing its
  * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
- * at the top, in the same place as in Trail and Sky, then "Spracherkennung",
+ * at the top, in the same place as in Trail and Sky, then "Körperdaten" (only
+ * without an account: with one they are on "Konto"), "Spracherkennung",
  * "Erweitert" and "Über ZeroGrid"; between them the one switch that stands
  * here by itself, for the pictures of messages. "Karten": "Meine Karten", "Neue Karte
  * bauen" and "Lufträume".
@@ -19,7 +20,7 @@ export interface ConnectionState {
 }
 
 /** The pages behind the rows, in their order. */
-const PAGES = ["account", "connections", "speech", "advanced", "about"] as const;
+const PAGES = ["account", "connections", "body", "speech", "advanced", "about"] as const;
 export type SettingsPage = (typeof PAGES)[number];
 
 export interface SettingsHost {
@@ -46,6 +47,12 @@ export class SettingsOverview {
     const dot = (connection: ConnectionState) => (connection.state === "on" ? "●" : "○");
     $("settings-connections-value").textContent =
       `${dot(server)} ${t("settings.connections.server")}   ${dot(share)} ${t("settings.connections.share")}`;
+  }
+
+  /** The row "Körperdaten": shown only without an account, with the state of the body data. */
+  setBody(shown: boolean, text: string): void {
+    $("settings-body").hidden = !shown;
+    $("settings-body-value").textContent = text;
   }
 
   /** Whether speech recognition can run, or what it lacks. */

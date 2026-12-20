@@ -210,6 +210,23 @@
             <summary data-i18n="tours.all_values"></summary>
             <dl id="track-stats" class="stats"></dl>
             <p id="track-dem-hint" class="hint"></p>
+            <div id="track-energy">
+              <div id="energy-row" class="energy-row" hidden>
+                <span class="energy-label" data-i18n="energy.label"></span>
+                <span id="energy-main" class="energy-main"></span>
+                <button id="energy-body" class="link" type="button" data-i18n="energy.no_body" hidden></button>
+                <span id="energy-sub" class="hint"></span>
+              </div>
+              <div id="energy-load-row" class="energy-row" hidden>
+                <label class="energy-label" for="energy-load" data-i18n="energy.load"></label>
+                <span class="energy-load-line">
+                  <input id="energy-load" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="energy-load-hint" />
+                  <span class="gear-unit" data-i18n="body.kg"></span>
+                  <span id="energy-load-hint" class="hint" data-i18n="energy.load.hint"></span>
+                </span>
+                <p id="energy-load-error" class="zg-form-error" role="alert" hidden></p>
+              </div>
+            </div>
           </details>
           <div class="tabs zg-seg" role="tablist">
             <button id="tab-button-logbook" type="button" role="tab" data-tab="logbook" data-i18n="tours.tab.logbook"></button>
@@ -507,6 +524,13 @@
           <p id="messages-full-images-hint" class="zg-card-text" data-i18n="settings.fullPictures.hint"></p>
         </div>
         <div class="zg-group" id="settings-more">
+          <button id="settings-body" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-body-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.body"></span>
+              <span class="zg-row-value" id="settings-body-value"></span>
+            </span>
+          </button>
           <button id="settings-speech" class="zg-row" type="button">
             <span class="zg-row-icon" id="settings-speech-icon"></span>
             <span class="zg-row-text">
@@ -528,6 +552,11 @@
             </span>
           </button>
         </div>
+      </div>
+
+      <div class="view" id="view-body" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div id="body-page"></div>
       </div>
 
       <div class="view" id="view-speech" hidden>
@@ -708,6 +737,7 @@
             </div>
           </div>
           <p id="account-panel-message" class="hint" role="status"></p>
+          <div id="account-body"></div>
         </section>
       </div>
 

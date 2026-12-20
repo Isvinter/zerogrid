@@ -142,6 +142,29 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 - **Transkription:** „Transkribieren“ wandelt eine Sprachnotiz auf diesem Rechner in Text um.
   „Audio löschen“ entfernt danach nach Rückfrage die Aufnahme, der Text bleibt. Nötig sind
   `ffmpeg`, whisper.cpp und das Sprachmodell.
+- **Energie:** Unter „Alle Werte“ steht bei Wandern, Skitour, Rad und MTB die Zeile „Energie“,
+  geschätzt aus den Körperdaten, z. B. „ca. 410 kcal · 1.720 kJ“. Die Zahl ist der Verbrauch
+  zusätzlich zum Grundumsatz, darunter steht „gesamt ca. 540 kcal“ mit dem Grundumsatz. kcal
+  sind auf 10 gerundet (ab 1000 auf 50), kJ auf 10 (ab 5000 auf 100). Haben Abschnitte keinen
+  Wert, sagt die Zeile „ohne Abschnitte ohne Angabe“. Fehlen die Körperdaten, steht dort
+  „Körperdaten fehlen“; ein Klick führt zu ihnen. Solange die Tour noch nachgerechnet wird, steht
+  „wird berechnet“. Andere Sportarten und Flüge haben keine Zeile, ebenso übernommene Touren, die
+  nicht in der eigenen Statistik zählen. Im Reiter „Abschnitte“ hat jeder Abschnitt außer den
+  Pausen seinen eigenen Wert. Die Zahl wird nirgends gespeichert und geht in keinen Export.
+- **Zusatzgewicht:** Darunter steht das Feld „Zusatzgewicht“ in kg (Rucksack, Taschen, Einkauf).
+  Gespeichert wird mit Enter und beim Verlassen des Felds, die Energie zieht sofort nach; leer
+  heißt kein Zusatzgewicht. Erlaubt sind 0 bis 100 kg, sonst bleibt die Eingabe mit einem Hinweis
+  stehen. Das Zusatzgewicht geht mit dem Abgleich auf die anderen Geräte des Kontos.
+- **Körperdaten:** Geschlecht, Geburtsjahr, Größe, Gewicht und Radgewicht (vorbelegt mit 14 kg),
+  nur für die Energie. Mit Konto stehen sie unter **Einstellungen → Konto**, ohne Konto unter
+  **Einstellungen → Körperdaten**. „Speichern“ (oder Enter) übernimmt sie; ein Wert außerhalb
+  der Grenzen (Geburtsjahr ab 1900, Größe 80–250 cm, Gewicht 20–300 kg, Radgewicht 0–50 kg) bleibt
+  mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere Touren behalten ihre Zahl. Die
+  Zeile darunter sagt, wo die Daten liegen: „Nur auf diesem Gerät“ (ohne Konto) oder
+  „Verschlüsselt auf dem Server · auf diesem Gerät lesbar“. Steht dort „Passwort nötig, um mit
+  dem Server abzugleichen“, öffnet „Passwort eingeben“ ein Feld für das Passwort des Kontos;
+  bis dahin rechnet Base mit den Daten auf diesem Rechner weiter. Der Server sieht die
+  Körperdaten nur verschlüsselt (siehe [SERVER.md](SERVER.md#körperdaten)).
 
 whisper.cpp mit CUDA bauen (braucht Git, CMake, einen C++-Compiler und das CUDA-Toolkit):
 

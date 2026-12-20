@@ -41,6 +41,9 @@
  *    and the IGC files of the folder, go through "Statistik" with real mouse
  *    events (periods, measure, records, the tab "Flüge" with the start value)
  *    and compare with "Touren", report, exit, see stats-selftest.ts.
+ *  - OUTDOOR_SELFTEST_BODY=<zip>: import a tour package, enter the body data
+ *    and the extra load of its tour with real mouse and keyboard events,
+ *    check the energy line, report, exit, see body-selftest.ts.
  *  - OUTDOOR_SELFTEST_GEAR=1: go through "Ausrüstung" with real mouse events
  *    and typed input (items, modules, input errors, deleting), report, exit,
  *    see gear-selftest.ts.
@@ -87,6 +90,8 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
+import { bodySelfTest } from "./body-selftest";
+import type { BodyForm } from "./body-form";
 import type { GearView } from "./gear-view";
 import { packSelfTest, type PackSelftestSetup } from "./pack-selftest";
 import type { PackListPage } from "./pack-list";
@@ -1124,8 +1129,9 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
 };
 
 /**
- * "Einstellungen" is only rows: "Konto", "Verbindungen", "Spracherkennung",
- * "Erweitert" and "Über ZeroGrid", each opening its own page; "Verbindungen"
+ * "Einstellungen" is only rows: "Konto", "Verbindungen", "Körperdaten" (no
+ * account is open), "Spracherkennung", "Erweitert" and "Über ZeroGrid", each
+ * opening its own page; "Verbindungen"
  * holds the server and the share, each on a card, and "Gerät verbinden"
  * switches the share on by itself and says what its code is for. No address
  * goes into the report.
@@ -1145,7 +1151,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
     const subpages: Record<string, unknown> = {};
-    for (const page of ["speech", "advanced", "about"] as const) {
+    for (const page of ["body", "speech", "advanced", "about"] as const) {
       clickElement(el(`settings-${page}`));
       await until(`section ${page}`, () => !el(`view-${page}`).hidden);
       const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
@@ -1231,7 +1237,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     report.ok =
       JSON.stringify(report.rows) ===
-        JSON.stringify(["Konto", "Verbindungen", "Spracherkennung", "Erweitert", "Über ZeroGrid"]) &&
+        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Erweitert", "Über ZeroGrid"]) &&
       report.only_rows === true &&
       report.rows_first_in_view === true &&
       report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
@@ -3919,7 +3925,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
       "plan", "tours", "stats", "gear", "maps", "maps-regions", "maps-build", "maps-airspace", "settings",
-      "connections", "speech", "advanced", "about",
+      "connections", "body", "speech", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -6201,6 +6207,7 @@ export async function runDiagnostics(
   packPage: PackListPage,
   messages: MessagesView,
   replay: ReplayBar,
+  body: BodyForm,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6217,6 +6224,8 @@ export async function runDiagnostics(
   const stats = await invoke<string | null>("selftest_stats");
   if (stats) return statsSelfTest(toursPanel, stats);
   if (await invoke<boolean>("selftest_gear")) return gearSelfTest(gear);
+  const bodyTour = await invoke<string | null>("selftest_body");
+  if (bodyTour) return bodySelfTest(toursPanel, body, bodyTour);
   const packSetup = await invoke<PackSelftestSetup | null>("selftest_pack");
   if (packSetup) return packSelfTest(view, packPage, packSetup);
   const flightMap = await invoke<string | null>("selftest_flightmap");

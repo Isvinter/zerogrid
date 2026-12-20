@@ -25,6 +25,7 @@ const PARENTS = {
   speech: "settings",
   advanced: "settings",
   about: "settings",
+  body: "settings",
   "maps-regions": "maps",
   "maps-build": "maps",
   "maps-airspace": "maps",

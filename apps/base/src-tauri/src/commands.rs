@@ -490,6 +490,16 @@ pub fn selftest_gear() -> bool {
     std::env::var_os(SELFTEST_GEAR_ENV).is_some()
 }
 
+/// Set to a tour package (`fixtures/tours/zugspitze-mini.zip`) to import it
+/// and go through the body data and the energy of the tour on start, report
+/// and exit (see docs/ENTWICKELN.md).
+pub(crate) const SELFTEST_BODY_ENV: &str = "OUTDOOR_SELFTEST_BODY";
+
+#[tauri::command]
+pub fn selftest_body() -> Option<String> {
+    std::env::var(SELFTEST_BODY_ENV).ok()
+}
+
 /// Set to `1` to plan and save a route and go through its "Packliste" on
 /// start, report and exit (see docs/ENTWICKELN.md).
 pub(crate) const SELFTEST_PACK_ENV: &str = "OUTDOOR_SELFTEST_PACK";

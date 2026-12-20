@@ -1562,9 +1562,9 @@ export const events = {
   onSyncRoutes: (handler: (routes: string[]) => void): Promise<UnlistenFn> =>
     listen<{ routes: string[] }>("sync:routes", (e) => handler(e.payload.routes)),
   /** A round took gear, packing modules or packing lists from the server: changed, new or deleted. */
+  onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
   /** The body data changed (here, by the password, or by a round): read them and the open tour again. */
   onBodyChanged: (handler: () => void): Promise<UnlistenFn> => listen("body:changed", () => handler()),
-  onSyncPack: (handler: () => void): Promise<UnlistenFn> => listen("sync:pack", () => handler()),
   /** A round took messages or read marks of these chats (chat ids; empty if only the contacts changed). */
   onSyncMessages: (handler: (chats: string[]) => void): Promise<UnlistenFn> =>
     listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),
