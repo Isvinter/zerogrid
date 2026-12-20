@@ -57,16 +57,16 @@ struct BodyPage: View {
                 .accessibilityIdentifier("body-sex")
                 number("Geburtsjahr", text: $controller.birthYear, unit: nil, keyboard: .numberPad, field: .birthYear,
                        id: "body-birth-year")
-                fieldError(BodyController.birthYearField)
+                fieldError(BodyController.birthYearField, id: "body-error-birth-year")
                 number("Größe", text: $controller.height, unit: "cm", keyboard: .numberPad, field: .height,
                        id: "body-height")
-                fieldError(BodyController.heightField)
+                fieldError(BodyController.heightField, id: "body-error-height")
                 number("Gewicht", text: $controller.weight, unit: "kg", keyboard: .decimalPad, field: .weight,
                        id: "body-weight")
-                fieldError(BodyController.weightField)
+                fieldError(BodyController.weightField, id: "body-error-weight")
                 number("Radgewicht", text: $controller.bike, unit: "kg", keyboard: .decimalPad, field: .bike,
                        id: "body-bike")
-                fieldError(BodyController.bikeField)
+                fieldError(BodyController.bikeField, id: "body-error-bike")
                 if let message = controller.message {
                     Text(message)
                         .font(.footnote)
@@ -184,19 +184,21 @@ struct BodyPage: View {
     }
 
     /// The text of the field's error, below the field; the input stays as typed.
-    @ViewBuilder private func fieldError(_ field: String) -> some View {
+    @ViewBuilder private func fieldError(_ field: String, id: String) -> some View {
         if let error = controller.fieldError, error.field == field {
             Text(error.text)
                 .font(.footnote)
                 .foregroundStyle(ZG.Color.danger)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("body-error")
+                .accessibilityIdentifier(id)
         }
     }
 
     /// The typed password goes to the controller, and the field is empty again: it is kept no longer than
     /// one try.
     private func submitPassword() {
+        // While a call runs nothing is sent: the field keeps what was typed.
+        guard !controller.working, !password.isEmpty else { return }
         let typed = password
         password = ""
         controller.givePassword(typed)

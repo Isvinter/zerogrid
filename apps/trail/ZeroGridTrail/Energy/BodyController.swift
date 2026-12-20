@@ -55,6 +55,12 @@ final class BodyController: ObservableObject {
     private var saves = 0
     /// The message of the last reading that failed; the next reading that works takes it away.
     private var readError: String?
+    /// Per number field the text `fill` wrote and the stored value behind it: a field still showing that
+    /// text sends the stored value unchanged, so that a value with more decimals is never rounded by a save
+    /// of another field.
+    private var filled: [String: (text: String, value: Double)] = [:]
+    /// Counts the account changes: an answer that started before the last one is dropped.
+    private var generation = 0
 
     /// The calls into the core, replaceable in tests. `changes`: the body data changed (a save, the
     /// password, a sync round), on the main thread.
@@ -89,6 +95,22 @@ final class BodyController: ObservableObject {
 
     // MARK: Reading
 
+    /// The account changed (or there is none any more): nothing typed or told of the previous one stays,
+    /// and no answer that is still on its way is shown.
+    func reset() {
+        generation += 1
+        working = false
+        typed = false
+        filled = [:]
+        fieldError = nil
+        message = nil
+        readError = nil
+        passwordError = nil
+        saved = false
+        saves += 1
+        load()
+    }
+
     /// Reads the body data again (a quick local read); what was typed and not saved stays in the fields.
     func load() {
         do {
@@ -115,10 +137,26 @@ final class BodyController: ObservableObject {
         defer { filling = false }
         sex = fields?.sex ?? "unspecified"
         birthYear = fields?.birthYear.map { String($0) } ?? ""
-        height = fields?.heightCm.map(BodyInput.kgText) ?? ""
-        weight = fields?.weightKg.map(BodyInput.kgText) ?? ""
-        bike = BodyInput.kgText(fields?.bikeKg ?? Self.defaultBikeKg)
+        filled = [:]
+        height = filledText(Self.heightField, fields?.heightCm)
+        weight = filledText(Self.weightField, fields?.weightKg)
+        bike = filledText(Self.bikeField, fields?.bikeKg ?? Self.defaultBikeKg)
         typed = false
+    }
+
+    /// The text of a stored number, remembered with it for `number(_:_:)`.
+    private func filledText(_ field: String, _ value: Double?) -> String {
+        guard let value else { return "" }
+        let text = BodyInput.kgText(value)
+        filled[field] = (text: text, value: value)
+        return text
+    }
+
+    /// A number field as it goes to the core: the stored value while the field shows what `fill` wrote,
+    /// else the typed text read with one decimal.
+    private func number(_ field: String, _ text: String) -> Parsed<Double?> {
+        if let kept = filled[field], kept.text == text { return .value(kept.value) }
+        return BodyInput.kg(text)
     }
 
     private func typedSomething() {
@@ -140,30 +178,35 @@ final class BodyController: ObservableObject {
         guard case .value(let year) = BodyInput.whole(self.birthYear) else {
             return refuse(Self.birthYearField, code: "body_birth_year")
         }
-        guard case .value(let heightCm) = BodyInput.cm(self.height) else {
+        // The height takes one decimal like the weight: Base stores it so.
+        guard case .value(let heightCm) = number(Self.heightField, self.height) else {
             return refuse(Self.heightField, code: "body_height")
         }
-        guard case .value(let weightKg) = BodyInput.kg(self.weight) else {
+        guard case .value(let weightKg) = number(Self.weightField, self.weight) else {
             return refuse(Self.weightField, code: "body_weight")
         }
         // An empty bike weight is no value either: it has no "unknown".
-        guard case .value(let bikeKg?) = BodyInput.kg(self.bike) else {
+        guard case .value(let bikeKg?) = number(Self.bikeField, self.bike) else {
             return refuse(Self.bikeField, code: "body_bike")
         }
         let fields = BodyFieldsInfo(
             sex: sex, birthYear: year, heightCm: heightCm, bikeKg: bikeKg, weightKg: weightKg)
         let today = BodyInput.todayStartMs(now(), calendar: calendar)
         let edits = edits
+        let generation = generation
         let call = saveCall
         working = true
         Task {
             let result = await Task.detached(priority: .userInitiated) { Result { try call(fields, today) } }.value
+            // Of an account that is gone: nothing of it shows.
+            guard generation == self.generation else { return }
             working = false
             switch result {
-            case .success(let state):
+            case .success:
                 // Typed while the save ran: that stays in the fields (and goes with the next "Speichern").
                 if self.edits == edits { typed = false }
-                apply(state)
+                // The newest stored state wins, also one a sync round wrote after this save.
+                load()
                 showSaved()
             case .failure(let error):
                 show(error)
@@ -213,13 +256,15 @@ final class BodyController: ObservableObject {
     func givePassword(_ password: String) {
         guard !password.isEmpty, !working else { return }
         passwordError = nil
+        let generation = generation
         let call = passwordCall
         working = true
         Task {
             let result = await Task.detached(priority: .userInitiated) { Result { try call(password) } }.value
+            guard generation == self.generation else { return }
             working = false
             switch result {
-            case .success(let state): apply(state)
+            case .success: load()
             case .failure(let error): passwordError = EnergyTexts.error(error)
             }
         }

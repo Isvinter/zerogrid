@@ -377,8 +377,8 @@ private struct RootView: View {
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
-                // The body data are the new account's (or the device's again).
-                bodyData?.load()
+                // Nor on the page "Körperdaten": nothing typed for it stays, no late answer shows.
+                bodyData?.reset()
             }
             // Opening a tour shows it, also the same one again below a tab a link drew up.
             tracks.onOpen = { [weak guide, weak sheet] in

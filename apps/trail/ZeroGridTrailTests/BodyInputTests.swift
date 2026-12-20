@@ -36,18 +36,12 @@ final class BodyInputTests: XCTestCase {
         }
     }
 
-    func testWholeAndCm() {
+    func testWhole() {
         XCTAssertEqual(BodyInput.whole("1985"), .value(1_985))
         XCTAssertEqual(BodyInput.whole(" 1985 "), .value(1_985))
         XCTAssertEqual(BodyInput.whole(""), .value(nil))
         for bad in ["19,85", "-1985", "abc", "1234567890", "19 85"] {
             XCTAssertEqual(BodyInput.whole(bad), .invalid, bad)
-        }
-        XCTAssertEqual(BodyInput.cm("178"), .value(178))
-        XCTAssertEqual(BodyInput.cm(" 178 "), .value(178))
-        XCTAssertEqual(BodyInput.cm(""), .value(nil))
-        for bad in ["178,5", "1.78", "-5", "cm"] {
-            XCTAssertEqual(BodyInput.cm(bad), .invalid, bad)
         }
     }
 

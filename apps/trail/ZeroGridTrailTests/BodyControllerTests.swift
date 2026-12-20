@@ -2,8 +2,10 @@ import Combine
 import XCTest
 @testable import ZeroGridTrail
 
-/// A stand-in for the core's body calls. A held save waits on its own thread
-/// for `release`, so that the test sees what happens while it runs.
+/// A stand-in for the core's body calls. A save that goes through stores what
+/// it was sent at once, like the core, and answers it; a held save waits on its
+/// own thread for `release` before answering, so that the test sees what happens
+/// meanwhile. A password that is right stores its answer.
 private final class FakeBodyCore: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: BodyInfo
@@ -11,6 +13,7 @@ private final class FakeBodyCore: @unchecked Sendable {
     private var _passwordResult: Result<BodyInfo, Error>
     private var _saves: [(fields: BodyFieldsInfo, todayStartMs: Int64)] = []
     private var _passwords = 0
+    private var _answered = 0
     private var gate: DispatchSemaphore?
 
     init(_ state: BodyInfo) {
@@ -34,6 +37,8 @@ private final class FakeBodyCore: @unchecked Sendable {
     }
     var saves: [(fields: BodyFieldsInfo, todayStartMs: Int64)] { lock.withLock { _saves } }
     var passwords: Int { lock.withLock { _passwords } }
+    /// Saves that returned.
+    var answered: Int { lock.withLock { _answered } }
 
     func holdSave() { lock.withLock { gate = DispatchSemaphore(value: 0) } }
     func releaseSave() { lock.withLock { gate }?.signal() }
@@ -41,18 +46,21 @@ private final class FakeBodyCore: @unchecked Sendable {
     func read() throws -> BodyInfo { state }
 
     func save(_ fields: BodyFieldsInfo, _ todayStartMs: Int64) throws -> BodyInfo {
-        let (gate, result, sync): (DispatchSemaphore?, Result<BodyInfo, Error>?, String) = lock.withLock {
+        let (gate, result): (DispatchSemaphore?, Result<BodyInfo, Error>) = lock.withLock {
             _saves.append((fields, todayStartMs))
-            return (self.gate, _saveResult, _state.sync)
+            if let result = _saveResult { return (self.gate, result) }
+            _state = BodyInfo(fields: fields, complete: true, sync: _state.sync)
+            return (self.gate, .success(_state))
         }
         gate?.wait()
-        if let result { return try result.get() }
-        return BodyInfo(fields: fields, complete: true, sync: sync)
+        lock.withLock { _answered += 1 }
+        return try result.get()
     }
 
     func give(_ password: String) throws -> BodyInfo {
         let result = lock.withLock { () -> Result<BodyInfo, Error> in
             _passwords += 1
+            if case .success(let state) = _passwordResult { _state = state }
             return _passwordResult
         }
         return try result.get()
@@ -90,6 +98,11 @@ final class BodyControllerTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
         XCTAssertTrue(condition(), what)
+    }
+
+    /// Time for an answer that came back to reach the controller, which must ignore it.
+    private func settle() async {
+        try? await Task.sleep(nanoseconds: 100_000_000)
     }
 
     func testLoadsTheFields() {
@@ -273,6 +286,127 @@ final class BodyControllerTests: XCTestCase {
         body.givePassword("")
         XCTAssertFalse(body.working)
         XCTAssertEqual(core.passwords, 2)
+    }
+
+    /// A stored height with a decimal (as Base keeps it) goes back unchanged when only the weight changed.
+    func testAStoredDecimalHeightIsSentUnchanged() async {
+        var stored = Self.fields
+        stored.heightCm = 178.5
+        let core = FakeBodyCore(Self.info(stored))
+        let body = controller(core)
+        body.load()
+        XCTAssertEqual(body.height, "178,5")
+        body.weight = "66"
+
+        body.save()
+        await wait("the save answered") { !body.working }
+
+        XCTAssertNil(body.fieldError)
+        XCTAssertEqual(core.saves.first?.fields.heightCm, 178.5)
+        XCTAssertEqual(core.saves.first?.fields.weightKg, 66)
+    }
+
+    /// A stored weight with two decimals shows rounded, but is not rounded by a save of another field.
+    func testAStoredWeightIsNotRoundedByASaveOfAnotherField() async {
+        var stored = Self.fields
+        stored.weightKg = 64.25
+        let core = FakeBodyCore(Self.info(stored))
+        let body = controller(core)
+        body.load()
+        XCTAssertEqual(body.weight, "64,3")
+        body.bike = "10"
+
+        body.save()
+        await wait("the save answered") { !body.working }
+
+        XCTAssertEqual(core.saves.first?.fields.weightKg, 64.25)
+        XCTAssertEqual(core.saves.first?.fields.bikeKg, 10)
+        XCTAssertEqual(core.saves.first?.fields.heightCm, 168)
+    }
+
+    /// A field that was edited sends what was typed, also back to the text it was filled with.
+    func testAnEditedFieldSendsWhatWasTyped() async {
+        var stored = Self.fields
+        stored.heightCm = 178.5
+        let core = FakeBodyCore(Self.info(stored))
+        let body = controller(core)
+        body.load()
+        body.height = "180,5"
+        body.save()
+        await wait("the save answered") { !body.working }
+        XCTAssertEqual(core.saves.last?.fields.heightCm, 180.5)
+
+        // Stored now: 180.5. Typed anew with one decimal less, it is sent as typed.
+        body.height = "181"
+        body.save()
+        await wait("the save answered") { !body.working }
+        XCTAssertEqual(core.saves.count, 2)
+        XCTAssertEqual(core.saves.last?.fields.heightCm, 181)
+    }
+
+    /// Another account: what was typed goes, and the answer of a save still running for the
+    /// previous one shows nothing.
+    func testAnAccountChangeDropsTypedTextAndALateAnswer() async {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.load()
+        body.weight = "66"
+        body.height = "175"
+        core.holdSave()
+        body.save()
+        XCTAssertTrue(body.working)
+        // The save reached the core (which stored it) before the account changes.
+        await wait("the save runs") { core.saves.count == 1 }
+
+        // The other account has its own body data.
+        var other = Self.fields
+        other.weightKg = 80
+        other.heightCm = 190
+        core.state = Self.info(other, sync: "ready")
+        body.reset()
+        XCTAssertFalse(body.working)
+        XCTAssertEqual(body.weight, "80")
+        XCTAssertEqual(body.height, "190")
+        XCTAssertEqual(body.info?.sync, "ready")
+
+        core.releaseSave()
+        await wait("the save returned") { core.answered == 1 }
+        await settle()
+
+        XCTAssertEqual(body.weight, "80")
+        XCTAssertEqual(body.height, "190")
+        XCTAssertFalse(body.saved)
+        XCTAssertFalse(body.working)
+        XCTAssertNil(body.fieldError)
+    }
+
+    /// A sync round brings newer body data while a save runs: the newest state shows afterwards,
+    /// not the one the save answered.
+    func testAChangeDuringASaveShowsTheNewestState() async {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.load()
+        body.weight = "66"
+        core.holdSave()
+        body.save()
+        // The round comes after the save reached the core.
+        await wait("the save runs") { core.saves.count == 1 }
+
+        var newer = Self.fields
+        newer.weightKg = 70
+        core.state = Self.info(newer, sync: "ready")
+        changes.send()
+        // Still typed while the save runs: the field stays.
+        XCTAssertEqual(body.weight, "66")
+
+        core.releaseSave()
+        await wait("the save answered") { !body.working }
+
+        XCTAssertEqual(core.saves.first?.fields.weightKg, 66)
+        XCTAssertEqual(body.weight, "70")
+        XCTAssertEqual(body.info?.fields?.weightKg, 70)
+        XCTAssertEqual(body.info?.sync, "ready")
+        XCTAssertTrue(body.saved)
     }
 
     func testTheRightPasswordShowsReady() async {

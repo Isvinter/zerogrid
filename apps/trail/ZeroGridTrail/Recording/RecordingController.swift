@@ -97,6 +97,9 @@ final class RecordingController: ObservableObject {
     private var loadActivity: String?
     /// The extra load the track just ended has already, in grams.
     private var endedLoad: UInt32?
+    /// The name the track just ended has in the core now: the proposed one, or the one a save stored
+    /// before its extra load failed.
+    private var storedName: String?
     /// A track was saved, renamed or discarded.
     var onTracksChanged: (() -> Void)?
     /// The recording is about to end: what still belongs to it goes in first.
@@ -269,7 +272,7 @@ final class RecordingController: ObservableObject {
     /// The button on the map: asks for the activity first.
     func requestStart() {
         guard !active else { return }
-        ended = nil
+        forgetEnded()
         choosingActivity = true
     }
 
@@ -282,7 +285,7 @@ final class RecordingController: ObservableObject {
         choosingActivity = false
         do {
             take(try core.startRecording(activity: activity))
-            ended = nil
+            forgetEnded()
             lastActivity = activity
             defaults.set(activity, forKey: Self.lastActivityKey)
             follow(fresh: true)
@@ -341,6 +344,7 @@ final class RecordingController: ObservableObject {
             endedMediaCount = detail?.media.count ?? 0
             // Read once: whether to ask for the extra load. Not readable: not asked, the save goes on.
             askForLoad(detail?.energy)
+            storedName = Self.name(startedMs: track.startedMs, activity: track.activity)
             ended = track
             onTracksChanged?()
         } catch {
@@ -391,10 +395,12 @@ final class RecordingController: ObservableObject {
         let proposed = proposedName
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let chosen = trimmed.isEmpty ? proposed : trimmed
-        let renamed = chosen != proposed
+        // Against the name stored last: after a failed extra load a blank field goes back to the proposed one.
+        let renamed = chosen != (storedName ?? proposed)
         if renamed {
             do {
                 try core.renameTrack(id: track.id, name: chosen)
+                storedName = chosen
             } catch {
                 fail("Der Name konnte nicht gespeichert werden: \(describe(error))")
                 return
@@ -447,7 +453,13 @@ final class RecordingController: ObservableObject {
     private func closeQuestion() {
         if let saveError, message == saveError { message = nil }
         saveError = nil
+        forgetEnded()
+    }
+
+    /// No question about an ended track any more: its name and extra load go with it.
+    private func forgetEnded() {
         ended = nil
+        storedName = nil
         askForLoad(nil)
     }
 }

@@ -6,7 +6,8 @@ import Foundation
 /// decimal. Blanks at the edge are dropped; empty → no value; anything that is
 /// no such number → invalid. Whether it is in range is the core's to say.
 enum BodyInput {
-    /// Kilograms typed by hand: "" → `.value(nil)`, "64,5" or "64.5" → 64.5, "70" → 70, "3,55" or "-1" → invalid.
+    /// Kilograms typed by hand: "" → `.value(nil)`, "64,5" or "64.5" → 64.5, "70" → 70, "3,55" or "-1" →
+    /// invalid. The height in cm is read the same way: Base takes it with a decimal too.
     static func kg(_ text: String) -> Parsed<Double?> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return .value(nil) }
@@ -40,13 +41,6 @@ enum BodyInput {
         guard case .value(let digits) = digitsOnly(text) else { return .invalid }
         guard let digits else { return .value(nil) }
         return Int32(digits).map { .value($0) } ?? .invalid
-    }
-
-    /// A whole number of centimetres typed by hand: "" → `.value(nil)`, "178" → 178, "1,5" → invalid.
-    static func cm(_ text: String) -> Parsed<Double?> {
-        guard case .value(let digits) = digitsOnly(text) else { return .invalid }
-        guard let digits else { return .value(nil) }
-        return Double(digits).map { .value($0) } ?? .invalid
     }
 
     /// Kilograms as typed into a field: one decimal with a comma, none if it is 0 ("3", "64,5").

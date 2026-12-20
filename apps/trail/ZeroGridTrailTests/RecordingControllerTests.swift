@@ -416,6 +416,38 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertEqual(presets.grams(for: "bike"), 10_000)
     }
 
+    /// The name was stored before the load failed; the field emptied, the next save goes back to the
+    /// proposed name.
+    func testABlankNameAfterAFailedLoadGoesBackToTheProposedOne() throws {
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "bike")
+        let proposed = recording.proposedName
+        recording.save(name: "Runde", load: "101")
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Runde")
+
+        recording.save(name: "  ", load: "3")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, proposed)
+    }
+
+    /// A new start drops the question about the extra load with the ended track.
+    func testANewStartDropsTheLoadQuestion() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "bike")
+        recording.save(name: "Runde", load: "abc")
+        XCTAssertNotNil(recording.loadError)
+
+        recording.requestStart()
+
+        XCTAssertNil(recording.ended)
+        XCTAssertFalse(recording.asksLoad)
+        XCTAssertEqual(recording.proposedLoad, "")
+        XCTAssertNil(recording.loadError)
+        recording.cancelStart()
+    }
+
     /// A load that is no number: a hint below the field, nothing is saved, not even the name.
     func testAnInvalidLoadStoresNothing() throws {
         presets.remember(3_500, for: "bike")
