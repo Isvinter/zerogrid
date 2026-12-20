@@ -12,15 +12,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::chat::chat;
-use common::sync::{World, quiet};
+use common::sync::{PASSWORD, World, now_ms, quiet};
 use common::{open, open_with, temp_dir};
 use core_app::{
-    App, AppError, AppListener, EnergyStatus, FlightImport, FlightMode, RecordingStatus,
+    App, AppError, AppKind, AppListener, EnergyStatus, FlightImport, FlightMode, RecordingStatus,
+    SignIn,
 };
 use core_gpx::{GpxDocument, write_gpx};
 use core_location::{Fix, SourceStatus};
-use core_storage::Storage;
+use core_storage::{Storage, StorageError};
 use core_sync::items::{PushOutcome, ROLE_POINTS};
+use core_sync::link::{CodeLink, parse_code_link};
 use core_track::{Activity, BodyError, BodyFields, Segment, Sex, TourValues, Track, TrackPoint};
 use uuid::Uuid;
 
@@ -430,26 +432,76 @@ fn sent_and_exported_tours_carry_no_load() {
     );
 }
 
+/// Body data without an owner in the database of `dir`, as a device kept
+/// them from before its first account (a copy of the only stored ones).
+/// Since an account exists the storage creates none such itself.
+fn unowned_body(dir: &Path) {
+    let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+    let added = conn
+        .execute(
+            "INSERT INTO body_profiles (id, owner, json, updated_at)
+             SELECT zeroblob(16), NULL, json, updated_at FROM body_profiles",
+            [],
+        )
+        .unwrap();
+    assert_eq!(added, 1);
+}
+
 #[test]
 fn other_account_sees_no_energy() {
     let world = World::new("energy-other-account");
-    world.b.save_body(&fields(70.0), DAY_ONE).unwrap();
-    let alex_tour = import(&world.b, Activity::Hike);
-    assert_eq!(
-        world.b.tour_energy(alex_tour).unwrap().status,
-        EnergyStatus::Value
-    );
-    world.round(&world.b);
+    let base = &world.b;
+    base.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let alex_tour = import(base, Activity::Hike);
+    let alex_view = base.tour_energy(alex_tour).unwrap();
+    assert_eq!(alex_view.status, EnergyStatus::Value);
+    world.round(base);
 
-    let kim = world.second_account("kim", "Kim");
-    let kim_tour = import(&kim.one, Activity::Hike);
+    // kim on the same Base, in the same database.
+    let code = world
+        .server
+        .accounts()
+        .unwrap()
+        .add_user("kim", "Kim", now_ms())
+        .unwrap();
+    base.lock().unwrap();
+    let way = SignIn::Invite {
+        code,
+        password: PASSWORD.into(),
+    };
+    base.sign_in(way, "Base", true).unwrap();
+    let kim_tour = import(base, Activity::Hike);
 
-    // Kim has no body data: alex's do not count for kim's tour.
-    let view = kim.one.tour_energy(kim_tour).unwrap();
+    // alex's body data are in the database, but not kim's.
+    let view = base.tour_energy(kim_tour).unwrap();
     assert_eq!(view.status, EnergyStatus::NoBody);
     assert_eq!(view.net_kcal, None);
-    // Nor does kim see alex's tour.
-    assert!(kim.one.tour_energy(alex_tour).is_err());
+    assert!(matches!(
+        base.tour_energy(alex_tour),
+        Err(AppError::Storage(StorageError::NotFound(_)))
+    ));
+    assert!(base.track_detail(alex_tour).is_err());
+
+    // Body data without an owner do not count for an account either.
+    unowned_body(&world.b_dir);
+    assert_eq!(
+        base.tour_energy(kim_tour).unwrap().status,
+        EnergyStatus::NoBody
+    );
+
+    // kim's own body data count for kim's tour, with kim's weight.
+    base.save_body(&fields(55.0), DAY_ONE).unwrap();
+    let kim_view = base.tour_energy(kim_tour).unwrap();
+    assert_eq!(kim_view.status, EnergyStatus::Value);
+    assert!(kim_view.net_kcal.unwrap() < alex_view.net_kcal.unwrap());
+
+    // Back to alex: alex's tour as before, neither kim's nor the unowned
+    // body data in it.
+    base.lock().unwrap();
+    base.unlock(world.user, PASSWORD).unwrap();
+    assert_eq!(base.tour_energy(alex_tour).unwrap(), alex_view);
+    assert_eq!(base.track_detail(alex_tour).unwrap().energy, alex_view);
+    assert!(base.tour_energy(kim_tour).is_err());
 }
 
 /// Counts what the app tells of changed body data.
@@ -475,4 +527,30 @@ fn a_body_change_is_told() {
     // The same again changes nothing.
     app.save_body(&fields(70.0), DAY_ONE).unwrap();
     assert_eq!(listener.0.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn giving_the_body_password_is_told() {
+    let world = World::new("energy-told-password");
+    let listener = Arc::new(BodyListener::default());
+    let dir = world.dir.join("third");
+    std::fs::create_dir_all(&dir).unwrap();
+    let app = open_with(&dir, listener.clone());
+    core_app::testing::set_sync_manual(&app, true);
+    app.set_app_kind(AppKind::Trail);
+    app.set_account_server(&world.server.url).unwrap();
+    let (link, _) = world.b.device_login_link().unwrap();
+    let Some(CodeLink::Login { code, .. }) = parse_code_link(&link) else {
+        panic!("{link}");
+    };
+    app.sign_in(SignIn::DeviceCode { code }, "third", true)
+        .unwrap();
+    let told = listener.0.load(Ordering::SeqCst);
+
+    app.give_body_password(PASSWORD).unwrap();
+
+    assert_eq!(listener.0.load(Ordering::SeqCst), told + 1);
+    // A wrong password tells nothing.
+    assert!(app.give_body_password("wrong").is_err());
+    assert_eq!(listener.0.load(Ordering::SeqCst), told + 1);
 }
