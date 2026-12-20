@@ -105,8 +105,10 @@ enum SyncTexts {
         if unsynced.messages > 0 {
             parts.append(unsynced.messages == 1 ? "1 Nachricht" : "\(unsynced.messages) Nachrichten")
         }
-        guard !parts.isEmpty else { return "" }
-        return "Noch nicht am Server: \(parts.joined(separator: ", ")). Das geht dabei verloren."
+        let body = "Die Körperdaten auf diesem iPhone liegen nicht sicher lesbar am Server und gehen dabei verloren."
+        guard !parts.isEmpty else { return unsynced.body ? body : "" }
+        let lost = "Noch nicht am Server: \(parts.joined(separator: ", ")). Das geht dabei verloren."
+        return unsynced.body ? "\(lost) \(body)" : lost
     }
 
     /// "gerade eben", "vor 5 Minuten", "vor 1 Stunde", "gestern", "vor 3 Tagen".

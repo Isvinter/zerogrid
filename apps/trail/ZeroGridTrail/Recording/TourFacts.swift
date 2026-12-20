@@ -17,6 +17,10 @@ enum TourFacts {
             rows.append(("Ø / Höchsttempo", pair))
         }
         if let top = track.maxEleM { rows.append(("Höchster Punkt", Format.elevation(top))) }
+        if let energy = EnergyTexts.line(track.energy) {
+            rows.append(("Energie", energy.main))
+            if let sub = energy.sub { rows.append(("", sub)) }
+        }
         return rows
     }
 

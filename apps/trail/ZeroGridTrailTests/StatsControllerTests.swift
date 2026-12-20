@@ -16,7 +16,7 @@ private final class FakeStatsCore: @unchecked Sendable {
     private var held: [Int: DispatchSemaphore] = [:]
     private var heldRefreshes: [Int: DispatchSemaphore] = [:]
 
-    static let nothing = ValuesRefreshInfo(recomputed: 0, terrain: 0, waiting: 0, failed: 0)
+    static let nothing = ValuesRefreshInfo(recomputed: 0, upgraded: 0, terrain: 0, waiting: 0, failed: 0)
 
     init(_ fallback: TourStats) { _fallback = fallback }
 
@@ -341,7 +341,7 @@ final class StatsControllerTests: XCTestCase {
 
     func testARefreshThatChangedSomethingReloadsTheOpenPage() async {
         let core = FakeStatsCore(stats(1))
-        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 2, terrain: 0, waiting: 0, failed: 0))
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 2, upgraded: 0, terrain: 0, waiting: 0, failed: 0))
         let stats = controller(core)
         stats.appeared()
         await wait("shown") { stats.shown != nil }
@@ -350,7 +350,7 @@ final class StatsControllerTests: XCTestCase {
         await wait("reloaded") { stats.shown?.sums.tours == 2 }
         XCTAssertEqual(core.queries.count, 2)
         // Terrain only counts too.
-        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 0, terrain: 1, waiting: 0, failed: 0))
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 0, upgraded: 0, terrain: 1, waiting: 0, failed: 0))
         stats.valuesMayBeStale()
         await wait("reloaded again") { core.queries.count == 3 }
         // A closed page does not load.
