@@ -140,6 +140,25 @@ const FlightMap = (() => {
   let chosenHotspot = null; // the point of the assist row: { latitudeDeg, longitudeDeg } or null
   let onMoveEnd = () => {};
   let formatDistance = (metres) => Math.round(metres) + " m";
+  // The 3D replay of the saved flight: the core's modules once loaded, the open replay and
+  // what the map was like before it (camera, whether two fingers could tilt).
+  let replayModules = null;
+  let replay = null;
+  let beforeReplay = null;
+  // The saved flight's line on the ground while the replay is open: same colour, about 60 %
+  // of its width, more transparent; the flown line in the air is the strong one.
+  const QUIET_WIDTH = 0.6;
+  const QUIET_OPACITY = 0.6;
+  const LINE_WIDTH = { casing: 7, line: 4 };
+  // Near-black sky and fog over the black map, matching `OWN_COLORS.dark`.
+  const DARK_SKY = {
+    "sky-color": "#000000",
+    "horizon-color": "#141414",
+    "fog-color": "#000000",
+    "sky-horizon-blend": 0.6,
+    "horizon-fog-blend": 0.6,
+    "fog-ground-blend": 0.85,
+  };
 
   /** Map symbols by name, drawn on a canvas; `null` for unknown names. */
   function drawSymbol(name) {
@@ -481,7 +500,7 @@ const FlightMap = (() => {
     const hint = document.getElementById("landing-hint");
     if (!hint) return;
     const container = map && map.getContainer();
-    if (!landing || !container || container.clientWidth === 0) {
+    if (!landing || replay || !container || container.clientWidth === 0) {
       hint.hidden = true;
       return;
     }
@@ -665,15 +684,35 @@ const FlightMap = (() => {
       type: "line",
       source,
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": colors().casing, "line-width": 7 },
+      paint: { "line-color": colors().casing, ...linePaint(source, "casing") },
     });
     map.addLayer({
       id: source + "-line",
       type: "line",
       source,
       layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": color, "line-width": 4 },
+      paint: { "line-color": color, ...linePaint(source, "line") },
     });
+  }
+
+  /** Width and opacity of a part of a line: the saved flight's is quiet while the replay is open. */
+  function linePaint(source, part) {
+    const quiet = replay !== null && source === SAVED_SOURCE;
+    return {
+      "line-width": LINE_WIDTH[part] * (quiet ? QUIET_WIDTH : 1),
+      "line-opacity": quiet ? QUIET_OPACITY : 1,
+    };
+  }
+
+  /** Draws the saved flight's line as `linePaint` says, in a style that already has it. */
+  function applySavedLinePaint() {
+    for (const part of ["casing", "line"]) {
+      const layer = SAVED_SOURCE + "-" + part;
+      if (!map.getLayer(layer)) continue;
+      for (const [property, value] of Object.entries(linePaint(SAVED_SOURCE, part))) {
+        map.setPaintProperty(layer, property, value);
+      }
+    }
   }
 
   function lineData(points) {
@@ -735,7 +774,9 @@ const FlightMap = (() => {
     // The page asks for the kk7 points of the view once the map stands still.
     map.on("moveend", () => onMoveEnd());
     // A tap (not a drag) asks for the airspaces at that place.
-    map.on("click", (event) => onTap(event.lngLat.lat, event.lngLat.lng));
+    map.on("click", (event) => {
+      if (!replay) onTap(event.lngLat.lat, event.lngLat.lng);
+    });
     map.on("data", (event) => {
       if (event.sourceId === THERMAL_SOURCE && event.dataType === "source" && event.tile) {
         thermalTiles.loaded += 1;
@@ -758,6 +799,8 @@ const FlightMap = (() => {
   }
 
   function showPosition() {
+    // The live map's own position has no place in the replay; it comes back on closing.
+    if (replay) return;
     marker.setLngLat([position.longitude, position.latitude]);
     const hasCourse = Number.isFinite(position.course);
     marker.setRotation(hasCourse ? position.course : 0);
@@ -837,6 +880,7 @@ const FlightMap = (() => {
         create();
       } else {
         map.resize();
+        if (replay) return;
         if (savedCoordinates.length > 0 && !follow) fitSavedFlight();
         else if (follow && position) map.jumpTo({ center: [position.longitude, position.latitude] });
         updateLandingHint();
@@ -1008,6 +1052,82 @@ const FlightMap = (() => {
       const centre = map.getCenter();
       return { latitude: centre.lat, longitude: centre.lng };
     },
+
+    /** Loads the replay core once; resolves to `{ prepare, SPEEDS, DEFAULT_SPEED }`. */
+    async loadReplay() {
+      if (!replayModules) {
+        const [core, view] = await Promise.all([
+          import("./replay/replay-core.js"),
+          import("./replay/replay-view.js"),
+        ]);
+        replayModules = { core, view };
+      }
+      const { prepare, SPEEDS, DEFAULT_SPEED } = replayModules.core;
+      return { prepare, SPEEDS, DEFAULT_SPEED };
+    },
+
+    /**
+     * Opens the 3D replay of a flight (what the core's `prepare` returned) and gives back
+     * the `Replay`; throws without a map or before `loadReplay`. The own position hides
+     * (the boxes of the live map hide with the class `replaying` of the page), rotation and
+     * tilt by gesture are on, and the saved flight's line on the ground goes quiet.
+     */
+    openReplay(flight, onState) {
+      if (!map || !replayModules) throw new Error("replay not ready");
+      this.closeReplay();
+      beforeReplay = { center: map.getCenter(), zoom: map.getZoom(), touchPitch: map.touchPitch.isEnabled() };
+      map.touchZoomRotate.enableRotation();
+      map.dragRotate.enable();
+      map.touchPitch.enable();
+      marker.remove();
+      document.getElementById("page-map").classList.add("replaying");
+      // The look is taken now; a change of the look while open keeps this sky.
+      const look = isBlackMap() ? { sky: DARK_SKY } : {};
+      try {
+        replay = new replayModules.view.Replay(map, maplibregl.MercatorCoordinate, flight, onState, undefined, look);
+      } catch (error) {
+        // Gives back what was changed above.
+        replay = {};
+        this.closeReplay();
+        throw error;
+      }
+      applySavedLinePaint();
+      updateLandingHint();
+      return replay;
+    },
+
+    /**
+     * Closes the replay and gives the map back: gestures, own position, the line as before,
+     * the camera from before with pitch and bearing 0. Does nothing without a replay; safe
+     * while a style loads (the new style draws the line as before by itself).
+     */
+    closeReplay() {
+      if (!replay) return;
+      const open = replay;
+      replay = null;
+      try {
+        open.close?.();
+      } finally {
+        map.touchZoomRotate.disableRotation();
+        map.dragRotate.disable();
+        if (!beforeReplay.touchPitch) map.touchPitch.disable();
+        document.getElementById("page-map").classList.remove("replaying");
+        applySavedLinePaint();
+        map.jumpTo({ center: beforeReplay.center, zoom: beforeReplay.zoom, bearing: 0, pitch: 0 });
+        beforeReplay = null;
+        if (position) showPosition();
+        updateLandingHint();
+      }
+    },
+
+    replayOpen: () => replay !== null,
+
+    /**
+     * Whether a gesture can turn the map; for the smoke test. MapLibre 5 has no getter for
+     * the two-finger rotation, so its flag is read (private, checked against 5.24).
+     */
+    rotationEnabled: () => Boolean(map && (map.dragRotate.isEnabled() ||
+      map.touchZoomRotate._rotationDisabled === false)),
 
     landingCount: () => (landing ? 1 : 0),
     trackLength: () => coordinates.length,

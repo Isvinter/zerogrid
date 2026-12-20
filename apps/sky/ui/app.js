@@ -62,6 +62,18 @@ let testTone = null;
 let testAlert = null; // warning sound under test: "near", "alarm" or null
 let settings = null;
 let activePage = "instruments";
+// The 3D replay of the saved flight (see its section further down).
+/** The flight shown on the map (as in the flight list), or null. */
+let savedFlight = null;
+/** The open `Replay`, or null. */
+let replayView = null;
+/** `{ prepare, SPEEDS, DEFAULT_SPEED }` of the core once loaded. */
+let replayCore = null;
+/** Counts the openings: a later one, or closing meanwhile, makes an earlier one void. */
+let replayRequest = 0;
+/** Set while the thumb is on the time slider: its value is the user's then. */
+let replayDragging = false;
+let refusalTimer = null;
 
 // ---- Formatting (units are converted here only; Rust works in SI) ----
 
@@ -123,6 +135,8 @@ function showRowValues() {
 }
 
 function showPage(name) {
+  // The replay belongs to the map page.
+  if (name !== "map") closeReplay();
   activePage = name;
   for (const page of document.querySelectorAll(".page")) {
     page.classList.toggle("active", page.id === "page-" + name);
@@ -687,6 +701,8 @@ function renderSensors(status) {
 
 function setRunning(value) {
   running = value;
+  // No replay while the vario runs: the live map comes back.
+  if (running) closeReplay();
   $("toggle").textContent = running ? "Stopp" : "Start";
   $("toggle").classList.toggle("primary", !running);
   $("tone-climb").disabled = !running;
@@ -797,7 +813,11 @@ $("open-settings").addEventListener("click", () => {
   invoke("open_settings").catch((error) => console.warn("open_settings", error));
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) return;
+  if (document.hidden) {
+    // A replay in the background stands still and does not jump ahead on return.
+    replayView?.pause();
+    return;
+  }
   checkPermissions();
   syncRound(false);
 });
@@ -1084,8 +1104,10 @@ function flightElement(flight) {
 async function showFlightOnMap(flight) {
   try {
     const points = await invoke("flight_track", { fileName: flight.fileName });
+    closeReplay();
     FlightMap.showSavedFlight(points);
-    $("saved-flight-label").textContent = flightTitle(flight);
+    savedFlight = flight;
+    showSavedFlightLabel();
     $("saved-flight").style.display = "flex";
     showPage("map");
   } catch (error) {
@@ -1094,9 +1116,162 @@ async function showFlightOnMap(flight) {
 }
 
 $("close-saved-flight").addEventListener("click", () => {
+  closeReplay();
+  savedFlight = null;
   FlightMap.hideSavedFlight();
   $("saved-flight").style.display = "none";
 });
+
+// ---- 3D replay of the saved flight ----
+//
+// The replay itself (terrain, sky, the flown line, playback, camera) is the shared core in
+// `replay/` (copies of `ui-shared/replay/`); here are the button „3D“ and the bar.
+
+const REPLAY_REFUSALS = {
+  running: "Während der Aufzeichnung nicht möglich",
+  no_points: "Dieser Flug hat keine Höhen",
+  no_terrain: "Hier sind keine Höhendaten installiert",
+};
+const REPLAY_ICONS = {
+  play: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z" fill="currentColor"/></svg>',
+};
+/** Keeps the bar above the attribution, which can take two lines. */
+const attributionWatch = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(placeReplayBar);
+
+function showSavedFlightLabel() {
+  clearTimeout(refusalTimer);
+  refusalTimer = null;
+  $("saved-flight-label").textContent = savedFlight ? flightTitle(savedFlight) : "";
+}
+
+/** Shows why the replay does not open in place of the flight's title, for 4 s. */
+function showReplayRefusal(text) {
+  clearTimeout(refusalTimer);
+  $("saved-flight-label").textContent = text;
+  refusalTimer = setTimeout(showSavedFlightLabel, 4000);
+}
+
+async function openReplay() {
+  if (!savedFlight || replayView) return;
+  const request = ++replayRequest;
+  const flight = savedFlight;
+  if (running) {
+    showReplayRefusal(REPLAY_REFUSALS.running);
+    return;
+  }
+  let data = null;
+  try {
+    replayCore ??= await FlightMap.loadReplay();
+    data = await invoke("flight_replay", { fileName: flight.fileName });
+  } catch (error) {
+    if (request !== replayRequest) return;
+    console.warn("flight_replay", error);
+    // Unreadable or fewer than two fixes; the core not loading lands here too.
+    showReplayRefusal(replayCore ? REPLAY_REFUSALS.no_points : "3D nicht möglich");
+    return;
+  }
+  // Closed, another flight, or the page left meanwhile.
+  if (request !== replayRequest || flight !== savedFlight || activePage !== "map") return;
+  const refusal = SkyLogic.replayRefusal(data, running);
+  const { points, ends } = SkyLogic.replayPoints(data);
+  const prepared = refusal ? null : replayCore.prepare(points, ends);
+  if (refusal || !prepared) {
+    showReplayRefusal(REPLAY_REFUSALS[refusal ?? "no_points"]);
+    return;
+  }
+  showSavedFlightLabel();
+  $("replay-time").max = String(prepared.durationMs);
+  $("replay-time").value = "0";
+  $("saved-flight").style.display = "none";
+  $("replay-bar").hidden = false;
+  try {
+    replayView = FlightMap.openReplay(prepared, (state) => renderReplay(state));
+  } catch (error) {
+    console.warn("openReplay", error);
+    hideReplayBar();
+    showReplayRefusal("3D nicht möglich");
+    return;
+  }
+  renderReplay(replayView.state);
+  const attribution = document.querySelector("#map .maplibregl-ctrl-attrib");
+  if (attribution && attributionWatch) attributionWatch.observe(attribution);
+  placeReplayBar();
+}
+
+/** Closes the replay (and stops one being opened); the saved flight's box comes back. */
+function closeReplay() {
+  replayRequest++;
+  if (!replayView) return;
+  replayView = null;
+  try {
+    FlightMap.closeReplay();
+  } finally {
+    hideReplayBar();
+  }
+}
+
+function hideReplayBar() {
+  replayDragging = false;
+  attributionWatch?.disconnect();
+  $("replay-bar").hidden = true;
+  if (savedFlight) $("saved-flight").style.display = "flex";
+}
+
+function placeReplayBar() {
+  const attribution = document.querySelector("#map .maplibregl-ctrl-attrib");
+  const page = $("page-map");
+  if (!attribution || !page.clientHeight) return;
+  const above = page.getBoundingClientRect().bottom - attribution.getBoundingClientRect().top;
+  $("replay-bar").style.bottom = `${Math.max(0, Math.round(above)) + 6}px`;
+}
+
+/** Shows the state the core reports; only touches what changed. */
+function renderReplay(state) {
+  const play = $("replay-play");
+  const kind = state.playing ? "pause" : "play";
+  if (play.dataset.kind !== kind) {
+    play.dataset.kind = kind;
+    play.innerHTML = REPLAY_ICONS[kind];
+    play.setAttribute("aria-label", state.playing ? "Anhalten" : "Abspielen");
+  }
+  const time = $("replay-time");
+  if (!replayDragging) time.value = String(Math.round(state.ms));
+  const speed = `${state.speed}×`;
+  if ($("replay-speed").textContent !== speed) $("replay-speed").textContent = speed;
+  $("replay-follow").setAttribute("aria-selected", String(state.camera === "follow"));
+  $("replay-free").setAttribute("aria-selected", String(state.camera === "free"));
+  const values = SkyLogic.replayValues(state);
+  if ($("replay-values").textContent !== values) $("replay-values").textContent = values;
+}
+
+$("replay-open").addEventListener("click", () => {
+  openReplay().catch((error) => console.warn("replay", error));
+});
+$("replay-close").addEventListener("click", () => closeReplay());
+$("replay-play").addEventListener("click", () => replayView?.toggle());
+$("replay-speed").addEventListener("click", () => {
+  if (!replayView || !replayCore) return;
+  const { SPEEDS } = replayCore;
+  const next = SPEEDS[(SPEEDS.indexOf(replayView.state.speed) + 1) % SPEEDS.length];
+  replayView.setSpeed(next);
+});
+$("replay-follow").addEventListener("click", () => replayView?.setCamera("follow"));
+$("replay-free").addEventListener("click", () => replayView?.setCamera("free"));
+{
+  const time = $("replay-time");
+  time.addEventListener("pointerdown", () => (replayDragging = true));
+  time.addEventListener("input", () => replayView?.seek(Number(time.value)));
+  const letGo = () => {
+    if (!replayDragging) return;
+    replayDragging = false;
+    if (replayView) renderReplay(replayView.state);
+  };
+  time.addEventListener("change", letGo);
+  // Also where the thumb is lifted beside the slider.
+  window.addEventListener("pointerup", letGo);
+  window.addEventListener("pointercancel", letGo);
+}
 
 /**
  * Opens the row of `fileName` in the list and brings it into view. False, with a

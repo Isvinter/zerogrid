@@ -579,9 +579,79 @@ const SkyLogic = (() => {
   /** True without a counted flight. */
   const statsEmpty = (stats) => stats.first_flight_ms === null || stats.first_flight_ms === undefined;
 
+  // ---- 3D replay of a saved flight ----
+
+  /**
+   * A saved flight as `flight_replay` gives it, in the shape the replay core's `prepare`
+   * takes: `{ points: [{ t, lon, lat, ele, ground }], ends }`. The points run from takeoff
+   * to landing, so the ends are the times of the first and the last point.
+   */
+  function replayPoints(flight) {
+    const points = flight.points.map((p) => ({
+      t: p.timeMs,
+      lon: p.longitudeDeg,
+      lat: p.latitudeDeg,
+      ele: p.altitudeM ?? null,
+      ground: p.groundM ?? null,
+    }));
+    const first = points[0];
+    const last = points[points.length - 1];
+    return {
+      points,
+      ends: {
+        startMs: first ? first.t : NaN,
+        endMs: last ? last.t : NaN,
+        startGrounded: Boolean(flight.startGrounded),
+        endGrounded: Boolean(flight.endGrounded),
+      },
+    };
+  }
+
+  /**
+   * Why the replay cannot open, or null: `running` while the vario runs (whatever the
+   * flight), `no_points` without two points with an altitude, `no_terrain` if no point
+   * has ground below it.
+   */
+  function replayRefusal(flight, running) {
+    if (running) return "running";
+    const points = flight?.points ?? [];
+    if (points.length < 2 || points.every((p) => p.altitudeM === null || p.altitudeM === undefined)) {
+      return "no_points";
+    }
+    if (points.every((p) => p.groundM === null || p.groundM === undefined)) return "no_terrain";
+    return null;
+  }
+
+  /**
+   * The values of the moment in one line, such as
+   * "11:01:39 · 1.119 m · ca. 406 m ü. G. · −1,6 m/s · 32 km/h": local time of the phone,
+   * recorded altitude, height above ground („ca.“ when the core aligned the flight to the
+   * terrain, a dash without ground), climb and speed.
+   */
+  function replayValues(state) {
+    const { moment, aligned } = state;
+    const date = new Date(moment.t);
+    const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
+      .map((part) => String(part).padStart(2, "0")).join(":");
+    const agl = moment.agl === null || moment.agl === undefined
+      ? "– ü. G."
+      : `${aligned ? "ca. " : ""}${whole(moment.agl)} m ü. G.`;
+    // No sign before a rounded 0, as Base does it.
+    const size = comma(Math.abs(moment.climb), 1);
+    const sign = size === comma(0, 1) ? "" : moment.climb > 0 ? "+" : "−";
+    return [
+      time,
+      `${whole(moment.ele)} m`,
+      agl,
+      `${sign}${size} m/s`,
+      `${whole(moment.speedMps * 3.6)} km/h`,
+    ].join(" · ");
+  }
+
   return { thermalLabel, thermalPointsKey, notedThermalsKey, hotspotOpacity, hotspotInfoText, hotspotTickPlace, hotspotTickStep, bearingDeg, relativeDeg, distanceText, permissionShort, assistLine, assistKinds, nextAssistPick, keepAssistPick, circlePicture, smoothRadius, rowValues, resetPage, sendView,
     STATS_MONTHS, statsQuery, statsBarLabels, statsCanStep, statsYearOf, barHeights, hoursText, statsTiles,
     statsBarValue, statsBarText, statsRecordRows, statsMilestoneRows, statsEmpty,
+    replayPoints, replayRefusal, replayValues,
   };
 })();
 
