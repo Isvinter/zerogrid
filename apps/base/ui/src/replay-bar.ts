@@ -3,7 +3,7 @@
  * speed, time slider, camera, values and close, and its keys. The replay
  * itself (terrain, layer, camera) is the shared core in `ui-shared/replay`.
  */
-import { MercatorCoordinate } from "maplibre-gl";
+import { MercatorCoordinate, type CameraOptions } from "maplibre-gl";
 import { prepare, SPEEDS, type Flight } from "../../../../ui-shared/replay/replay-core.js";
 import { Replay, type ReplayMap, type ReplayState } from "../../../../ui-shared/replay/replay-view.js";
 import { api, type TrackDetail } from "./api";
@@ -45,6 +45,8 @@ export class ReplayBar {
   private dragging = false;
   /** Whether the map's own keys were on before the replay took the arrows. */
   private mapKeys = false;
+  /** Where the map looked before the replay; its pitch is the core's to give back. */
+  private camera: CameraOptions | null = null;
   /** Keeps the bar above the line of sources, which takes two lines with long ones. */
   private readonly sources = new ResizeObserver((entries) => {
     const line = entries.at(-1)?.target;
@@ -80,12 +82,14 @@ export class ReplayBar {
     time.addEventListener("pointerdown", () => (this.dragging = true));
     time.addEventListener("input", () => this.replay?.seek(Number(time.value)));
     const letGo = () => {
+      if (!this.dragging) return;
       this.dragging = false;
       if (this.replay) this.render(this.replay.state);
     };
     time.addEventListener("change", letGo);
-    time.addEventListener("pointerup", letGo);
-    time.addEventListener("pointercancel", letGo);
+    // Also where the pointer is let go beside the slider.
+    window.addEventListener("pointerup", letGo);
+    window.addEventListener("pointercancel", letGo);
 
     // After menus and the photo view had their keys: they are registered earlier or take them first.
     document.addEventListener("keydown", (e) => this.key(e));
@@ -144,6 +148,7 @@ export class ReplayBar {
     this.refusal = null;
 
     const { map } = this.view;
+    this.camera = { center: map.getCenter(), zoom: map.getZoom(), bearing: map.getBearing() };
     this.mapKeys = map.keyboard.isEnabled();
     map.keyboard.disable();
     $("map-wrap").classList.add("replaying");
@@ -157,9 +162,14 @@ export class ReplayBar {
     // types are looser than MapLibre's in two places only: `addSource` takes any object there,
     // and its camera hook hands back a LngLat built from the map's own class.
     let replay: Replay | null = null;
-    replay = new Replay(map as unknown as ReplayMap, MercatorCoordinate, flight, (state) => {
-      if (replay !== null && replay === this.replay) this.emit(state);
-    });
+    try {
+      replay = new Replay(map as unknown as ReplayMap, MercatorCoordinate, flight, (state) => {
+        if (replay !== null && replay === this.replay) this.emit(state);
+      });
+    } catch (error) {
+      this.teardown();
+      throw error;
+    }
     this.replay = replay;
     this.emit(replay.state);
     $("replay-play").focus({ preventScroll: true });
@@ -171,20 +181,31 @@ export class ReplayBar {
     this.request++;
     const replay = this.replay;
     if (replay === null) return;
-    const bar = $("replay-bar");
-    const focused = bar.contains(document.activeElement);
+    const focused = $("replay-bar").contains(document.activeElement);
     this.replay = null;
-    this.flight = null;
-    this.dragging = false;
-    replay.close();
-    if (this.mapKeys) this.view.map.keyboard.enable();
-    $("map-wrap").classList.remove("replaying");
-    this.sources.disconnect();
-    bar.hidden = true;
-    this.emit(null);
+    try {
+      replay.close();
+    } finally {
+      this.teardown();
+    }
     // The focus goes back to the button that opened it, if that is still there.
     const button = $("flight-replay");
     if (focused && !button.hidden) button.focus({ preventScroll: true });
+  }
+
+  /** Takes the bar away and gives the map its keys and its view back. */
+  private teardown(): void {
+    const { map } = this.view;
+    const camera = this.camera;
+    this.camera = null;
+    this.flight = null;
+    this.dragging = false;
+    if (this.mapKeys) map.keyboard.enable();
+    $("map-wrap").classList.remove("replaying");
+    this.sources.disconnect();
+    $("replay-bar").hidden = true;
+    if (camera) map.jumpTo(camera);
+    this.emit(null);
   }
 
   /** Seeks to a time of the flight's clock (ms since 1970), e.g. a point of the profile. */

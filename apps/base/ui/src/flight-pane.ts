@@ -33,6 +33,7 @@ export interface FlightPaneHost {
   replay: ReplayBar;
   /** What is installed, for the check of the replay button. */
   regions(): ReplayRegions;
+  showMessage(text: string, kind?: "info" | "error"): void;
   showError(error: unknown): void;
 }
 
@@ -112,6 +113,13 @@ export function flightTiles(detail: TrackDetail): [MessageKey, string][] {
   ];
 }
 
+/** Whether the same flight now has other times or another number of points than before. */
+function changed(before: TrackDetail | null, after: TrackDetail | null): boolean {
+  const [a, b] = [before?.flight, after?.flight];
+  if (!a || !b || before?.record.id !== after?.record.id) return false;
+  return a.data?.start_ms !== b.data?.start_ms || a.data?.end_ms !== b.data?.end_ms || a.profile.length !== b.profile.length;
+}
+
 export class FlightPane {
   /** What is shown of the open flight; `null` if it is none with a track or one being fetched. */
   private content: Content | null = null;
@@ -176,8 +184,11 @@ export class FlightPane {
     const id = detail?.record.id ?? null;
     if (id !== this.id) this.tab = "data";
     const content = this.contentOf(detail);
-    // Another flight, or one without its profile now, ends the replay.
-    if (id !== this.id || !content || content.profile.length === 0) this.host.replay.close();
+    // Another flight, one without its profile now, or one with other times or points (e.g. after
+    // "Zeiten ändern": other ground measurements) ends the replay.
+    if (id !== this.id || !content || content.profile.length === 0 || changed(this.detail, detail)) {
+      this.host.replay.close();
+    }
     this.id = id;
     this.content = content;
     this.detail = detail;
@@ -214,8 +225,16 @@ export class FlightPane {
       replay.close();
       return;
     }
-    if (this.detail === null) return;
-    replay.open(this.detail).catch((error: unknown) => this.host.showError(error));
+    const detail = this.detail;
+    if (detail === null) return;
+    replay
+      .open(detail)
+      .then(() => {
+        // The quick check let the click through, the one with the ground did not: say why.
+        const reason = replay.refused(detail.record.id);
+        if (reason !== null) this.host.showMessage(t(`replay.${reason}`), "error");
+      })
+      .catch((error: unknown) => this.host.showError(error));
   }
 
   /** The button is there for a flight with a profile, grey with the reason if it cannot have a replay. */

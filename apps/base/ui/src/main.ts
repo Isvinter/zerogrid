@@ -652,6 +652,7 @@ const replayBar = new ReplayBar(view);
 const flightPane = new FlightPane(view, tours, photos, {
   replay: replayBar,
   regions: () => ({ bounds: overview?.installed_bounds ?? null, hasDem: (overview?.dem_regions.length ?? 0) > 0 }),
+  showMessage: (text, kind) => showMessage(text, kind),
   showError,
 });
 const speech = new SpeechSettings({
