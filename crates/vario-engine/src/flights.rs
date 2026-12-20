@@ -548,16 +548,84 @@ mod tests {
         for pair in flight.points.windows(2) {
             assert_eq!(pair[1].time_ms - pair[0].time_ms, 1000);
         }
-        for point in &flight.points {
+        // Every fix of this file is kept, so the points match the track by index.
+        assert!(flight.points.len() <= track.len());
+        for (point, same) in flight.points.iter().zip(&track) {
             assert_eq!(point.ground_m, Some(900.0));
-            let same = track
-                .iter()
-                .find(|t| (t.latitude_deg - point.latitude_deg).abs() < 1e-9)
-                .unwrap();
+            assert_eq!(point.latitude_deg, same.latitude_deg);
             assert_eq!(point.altitude_m, same.altitude_m);
         }
         // 2026-07-28 10:00:00 UTC.
         assert_eq!(flight.points[0].time_ms, 1_785_232_800_000);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file of another app (no Sky header): `rest_before` s standing, `flying` s moving
+    /// north at about 9 m/s and climbing 1 m/s, then `rest_after` s standing, from 10:00:00
+    /// on 28 July.
+    fn write_foreign_flight(
+        dir: &Path,
+        name: &str,
+        rest_before: u32,
+        flying: u32,
+        rest_after: u32,
+    ) {
+        let mut text = String::from("AXXXOTHER\r\nHFDTE280726\r\n");
+        let mut north = 0_u32; // thousandths of a minute
+        let mut altitude = 1000_u32;
+        for second in 0..rest_before + flying + rest_after {
+            let moving = second >= rest_before && second < rest_before + flying;
+            if moving {
+                north += 5;
+                altitude += 1;
+            }
+            let (h, m, sec) = (10 + second / 3600, second / 60 % 60, second % 60);
+            text.push_str(&format!(
+                "B{h:02}{m:02}{sec:02}47{:05}N01100000EA{altitude:05}{altitude:05}\r\n",
+                north
+            ));
+        }
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+
+    #[test]
+    fn replay_of_a_detected_flight_is_trimmed_to_takeoff_and_landing() {
+        let dir = test_dir("replay-trimmed");
+        let name = "2026-07-28-100000.igc";
+        write_foreign_flight(&dir, name, 30, 120, 90);
+
+        let flight = replay(&dir, name, &FixedGround(None)).unwrap();
+        assert!(flight.start_grounded, "the takeoff was detected");
+        assert!(
+            flight.end_grounded,
+            "the recording went on after the landing"
+        );
+        let start = 1_785_232_800_000_i64;
+        let first = flight.points[0].time_ms - start;
+        let last = flight.points[flight.points.len() - 1].time_ms - start;
+        // The standing before and after is cut off, the flight in between is kept whole.
+        assert!((25_000..=35_000).contains(&first), "takeoff at {first} ms");
+        assert!((145_000..=160_000).contains(&last), "landing at {last} ms");
+        assert_eq!(flight.points.len() as i64, (last - first) / 1000 + 1);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replay_of_a_recording_that_ends_in_the_air_is_not_grounded_at_the_end() {
+        let dir = test_dir("replay-ends-landed");
+        let name = "2026-07-28-100000.igc";
+        // Moving up to the last fix: no landing, the flight runs to the end of the file.
+        write_foreign_flight(&dir, name, 30, 120, 0);
+
+        let flight = replay(&dir, name, &FixedGround(None)).unwrap();
+        assert!(flight.start_grounded);
+        assert!(!flight.end_grounded);
+        assert_eq!(
+            flight.points[flight.points.len() - 1].time_ms,
+            1_785_232_800_000 + 149_000
+        );
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
