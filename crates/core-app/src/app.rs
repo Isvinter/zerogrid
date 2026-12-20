@@ -929,7 +929,7 @@ impl App {
             _ => self.dem_stats(&track)?,
         };
         let (dem_stats, section_stats) = match terrain {
-            Some((total, sections)) => (Some(total), sections),
+            Some((total, sections, _)) => (Some(total), sections),
             None => (
                 None,
                 compute_section_stats(&track, StatsParams::for_activity).1,

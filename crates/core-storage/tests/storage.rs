@@ -3,7 +3,10 @@
 use core_storage::{
     MediaKind, MediaSource, NewMedia, Presence, Scope, Storage, StorageError, TrackState,
 };
-use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint, tour_values};
+use core_track::{
+    Activity, SECTION_RULES_VERSION, Segment, SegmentReason, TourValues, Track, TrackPoint,
+    tour_values,
+};
 use uuid::Uuid;
 
 fn point(i: i64) -> TrackPoint {
@@ -677,7 +680,7 @@ fn migration_13_adds_the_columns_and_keeps_tours() {
     assert_eq!(rec.stats, Some(stats));
     assert_eq!(rec.sections, None);
     assert_eq!(db.load_track(id).unwrap().segments, track.segments);
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 }
 
 #[test]
@@ -695,7 +698,7 @@ fn import_stores_sections_with_the_stats() {
     let readable = db.readable_tracks().unwrap();
     assert_eq!(readable[0].sections.as_ref(), Some(&values.sections));
     // Newly stored values are not checked yet.
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 }
 
 #[test]
@@ -707,7 +710,11 @@ fn replace_segments_stores_sections_with_the_stats() {
     db.import_track_with_ids(id, &old, &track, Activity::Hike, &values_of(&track), 5)
         .unwrap();
     db.set_sections_checked(id, 1).unwrap();
-    assert!(db.tours_to_check(1).unwrap().is_empty());
+    assert!(
+        db.tours_to_check(1, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
 
     let new = Track {
         segments: vec![track.segments[0].clone()],
@@ -719,7 +726,7 @@ fn replace_segments_stores_sections_with_the_stats() {
     let rec = db.track(id).unwrap();
     assert_eq!(rec.stats.as_ref(), Some(&values.stats));
     assert_eq!(rec.sections.as_ref(), Some(&values.sections));
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 }
 
 #[test]
@@ -742,7 +749,7 @@ fn set_track_activity_stores_sections_with_the_stats() {
     assert_eq!(rec.activity, Activity::Bike);
     assert_eq!(rec.stats.as_ref(), Some(&values.stats));
     assert_eq!(rec.sections.as_ref(), Some(&values.sections));
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 }
 
 #[test]
@@ -759,7 +766,7 @@ fn damaged_sections_read_as_none() {
         .unwrap();
     drop(conn);
 
-    let db = Storage::open(&path).unwrap();
+    let mut db = Storage::open(&path).unwrap();
     for listed in [db.list_tracks().unwrap(), db.readable_tracks().unwrap()] {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, id);
@@ -767,6 +774,14 @@ fn damaged_sections_read_as_none() {
         assert_eq!(listed[0].stats.as_ref(), Some(&values.stats));
     }
     assert_eq!(db.track(id).unwrap().sections, None);
+    // Their rules version cannot be read; once checked, they are not taken again.
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
+    db.set_sections_checked(id, 1).unwrap();
+    assert!(
+        db.tours_to_check(1, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -787,8 +802,12 @@ fn set_tour_values_is_a_change_and_marks_checked() {
     assert_eq!(rec.updated_at_ms, 20);
     assert_eq!(rec.stats.as_ref(), Some(&values.stats));
     assert_eq!(rec.sections.as_ref(), Some(&values.sections));
-    assert!(db.tours_to_check(7).unwrap().is_empty());
-    assert_eq!(db.tours_to_check(8).unwrap(), [id]);
+    assert!(
+        db.tours_to_check(7, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(db.tours_to_check(8, SECTION_RULES_VERSION).unwrap(), [id]);
     assert!(matches!(
         db.set_tour_values(Uuid::now_v7(), &values, 7, 20),
         Err(StorageError::NotFound(_))
@@ -809,8 +828,12 @@ fn set_sections_checked_is_no_change() {
         (after.rev, after.updated_at_ms),
         (before.rev, before.updated_at_ms)
     );
-    assert!(db.tours_to_check(3).unwrap().is_empty());
-    assert_eq!(db.tours_to_check(4).unwrap(), [id]);
+    assert!(
+        db.tours_to_check(3, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(db.tours_to_check(4, SECTION_RULES_VERSION).unwrap(), [id]);
     assert!(matches!(
         db.set_sections_checked(Uuid::now_v7(), 3),
         Err(StorageError::NotFound(_))
@@ -843,15 +866,22 @@ fn tours_to_check_leaves_out_flights_and_other_owners() {
             .unwrap()
     });
     db.with_scope(alex, |db| {
-        assert_eq!(db.tours_to_check(1).unwrap(), [mine]);
+        assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [mine]);
         assert!(matches!(
             db.set_sections_checked(theirs, 1),
             Err(StorageError::NotFound(_))
         ));
         db.set_sections_checked(mine, 1).unwrap();
-        assert!(db.tours_to_check(1).unwrap().is_empty());
+        assert!(
+            db.tours_to_check(1, SECTION_RULES_VERSION)
+                .unwrap()
+                .is_empty()
+        );
     });
     db.with_scope(kim, |db| {
-        assert_eq!(db.tours_to_check(1).unwrap(), [theirs]);
+        assert_eq!(
+            db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(),
+            [theirs]
+        );
     });
 }

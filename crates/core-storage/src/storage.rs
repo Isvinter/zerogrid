@@ -599,17 +599,21 @@ impl Storage {
         }))
     }
 
-    /// Finished tours (no flights) whose section values are missing or were
-    /// not checked under the stamp `stamp`, oldest first.
-    pub fn tours_to_check(&self, stamp: i64) -> Result<Vec<Uuid>, StorageError> {
+    /// Finished tours (no flights) whose section values are missing, were not
+    /// checked under the stamp `stamp`, or come from rules older than `rules`
+    /// (checked or not), oldest first.
+    pub fn tours_to_check(&self, stamp: i64, rules: u32) -> Result<Vec<Uuid>, StorageError> {
         let mut stmt = self.conn.prepare(&format!(
             "SELECT id FROM tracks
              WHERE deleted_at IS NULL AND state = 'finished' AND activity <> 'flight'
-               AND (sections_json IS NULL OR sections_checked IS NOT ?1) AND {}
+               AND (sections_json IS NULL OR sections_checked IS NOT ?1
+                    OR (CASE WHEN json_valid(sections_json)
+                             THEN json_extract(sections_json, '$.v') END) < ?2)
+               AND {}
              ORDER BY created_at, id",
             self.scope.owns("owner")
         ))?;
-        let rows = stmt.query_map([stamp], |row| row.get(0))?;
+        let rows = stmt.query_map(params![stamp, rules], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

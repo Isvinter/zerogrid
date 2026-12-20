@@ -414,7 +414,7 @@ fn a_tour_from_an_old_client_counts_as_not_computed() {
     };
     db.put_synced_track(&old, None).unwrap();
     assert_eq!(db.track(id).unwrap().sections, None);
-    assert_eq!(db.tours_to_check(1).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(1, SECTION_RULES_VERSION).unwrap(), [id]);
 
     // An update without values takes away the ones it had.
     db.put_synced_track(&remote(id, &[a], 6_000), Some(1))
@@ -442,7 +442,11 @@ fn receiving_clears_the_checked_mark() {
     };
     db.set_tour_values(id, &here, 7, 3_000).unwrap();
     sync_all(&mut db);
-    assert!(db.tours_to_check(7).unwrap().is_empty());
+    assert!(
+        db.tours_to_check(7, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
 
     let mut theirs = remote(id, &[section], 9_000);
     let mut sections = values_of(1);
@@ -454,7 +458,7 @@ fn receiving_clears_the_checked_mark() {
         PutSynced::Done
     );
     assert_eq!(db.track(id).unwrap().sections, Some(sections));
-    assert_eq!(db.tours_to_check(7).unwrap(), [id]);
+    assert_eq!(db.tours_to_check(7, SECTION_RULES_VERSION).unwrap(), [id]);
     assert!(changed(&db).is_empty());
 }
 

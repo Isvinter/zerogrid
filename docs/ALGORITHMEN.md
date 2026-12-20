@@ -577,7 +577,7 @@ und lesen keine Tour neu. Sky hat keine gespeicherten Werte und liest seine IGC-
   zusammen die Summe.
 - `v` ist die Version dieser Rechenregeln (`SECTION_RULES_VERSION`, jetzt 2; Version 2 brachte
   die Energie-Bausteine, Abschnitt 14). Ändern sich Filter oder Parameter, wird sie erhöht;
-  das Nachrechnen (unten) nimmt dann alle Touren neu.
+  das Nachrechnen (unten) nimmt dann alle Touren neu (der Schritt von 1 auf 2 ergänzt nur).
   Werte passen nur, wenn `v` stimmt und es je Segment genau einen Eintrag gibt.
 - Geschrieben werden beide Spalten zusammen an jeder Stelle, die die Statistik einer Tour
   schreibt (Aufnahme beenden, Sportart von Tour oder Abschnitt ändern, Umstellen, GPX- und
@@ -595,16 +595,22 @@ Ein Durchgang im Hintergrund; Base stößt ihn nach dem Start, nach jedem Abglei
 Import oder Empfang von Touren und nach einem Kontowechsel an. Läuft schon einer, folgt genau
 einer nach. Danach meldet Base `stats:changed`, und die Seite lädt neu.
 
-- Er nimmt die fertigen Touren (keine Flüge) des offenen Kontos, deren Abschnittswerte fehlen
-  oder die unter dem jetzigen **Kartenstand** noch nicht geprüft sind (Spalte
-  `sections_checked`). Der Kartenstand ist ein Hash über die eingeschalteten Regionen mit
+- Er nimmt die fertigen Touren (keine Flüge) des offenen Kontos, deren Abschnittswerte fehlen,
+  deren `v` älter als die jetzige Regelversion ist (auch wenn sie schon geprüft sind) oder die
+  unter dem jetzigen **Kartenstand** noch nicht geprüft sind (Spalte `sections_checked`). Der Kartenstand ist ein Hash über die eingeschalteten Regionen mit
   Höhenkacheln (Id, Version, Prüfsumme der Höhendatei); er ändert sich, wenn so eine Region
   dazukommt, ersetzt, entfernt, ein- oder ausgeschaltet wird.
-- Passen die gespeicherten Werte nicht (fehlen, ältere `v`, andere Zahl von Segmenten), rechnet
-  er sie neu – auch `stats_json`, so dass überall eine Rechnung gilt.
-- Fehlen Geländewerte und deckt das Modell die Tour jetzt ab, füllt er sie nach. Vorhandene
-  Geländewerte überschreibt er nicht; sonst schöben sich zwei Geräte mit verschiedenen Karten
-  die Werte hin und her.
+- Werte von Version 1 mit je Segment einem Eintrag **ergänzt** er nur (`TourSections::upgrade`):
+  die GPS-Bausteine kommen dazu, `v` wird 2, alle übrigen Werte – auch `stats_json` und die
+  Geländewerte – bleiben bitgleich, auch auf Geräten ohne Karte. Zählt als `upgraded`.
+- Passen die gespeicherten Werte sonst nicht (fehlen, andere Zahl von Segmenten), rechnet er
+  sie neu – auch `stats_json`, so dass überall eine Rechnung gilt.
+- Fehlen Geländewerte und deckt das Modell die Tour jetzt ab, füllt er sie nach, mit den
+  Gelände-Bausteinen aus demselben Lauf (doppelte Glättung). Vorhandene Geländewerte
+  überschreibt er nicht; sonst schöben sich zwei Geräte mit verschiedenen Karten die Werte hin
+  und her. Fehlen bei vorhandenen Geländewerten nur die Gelände-Bausteine
+  (`lacks_terrain_energy`), ergänzt er nur diese (`add_terrain_energy`). Bleibt dabei alles
+  gleich (etwa ein Radabschnitt ohne Zeiten, der nie Bausteine hat), setzt er nur die Marke.
 - Ändert sich nichts, setzt er nur die Marke (`rev` bleibt, nichts wird abgeglichen); ein
   zweiter Lauf ohne neue Lage schreibt nichts. Er ändert nichts außer `stats_json`,
   `sections_json` und der Marke.

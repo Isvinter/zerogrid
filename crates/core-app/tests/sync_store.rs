@@ -239,7 +239,10 @@ fn a_tour_from_an_old_client_counts_as_not_computed() {
     let record = b.track(tour.id).unwrap();
     assert_eq!(record.name.as_deref(), Some("Renamed by an old app"));
     assert_eq!(record.sections, None);
-    assert_eq!(b.tours_to_check(1).unwrap(), [tour.id]);
+    assert_eq!(
+        b.tours_to_check(1, SECTION_RULES_VERSION).unwrap(),
+        [tour.id]
+    );
 
     // Values this version cannot read count as missing, the rest is taken.
     let mut data = world.server_item(tour.id).unwrap().data;
@@ -251,7 +254,10 @@ fn a_tour_from_an_old_client_counts_as_not_computed() {
     let record = a.track(tour.id).unwrap();
     assert_eq!(record.name.as_deref(), Some("Renamed by a newer app"));
     assert_eq!(record.sections, None);
-    assert_eq!(a.tours_to_check(1).unwrap(), [tour.id]);
+    assert_eq!(
+        a.tours_to_check(1, SECTION_RULES_VERSION).unwrap(),
+        [tour.id]
+    );
 }
 
 #[test]
@@ -291,7 +297,13 @@ fn receiving_clears_the_checked_mark() {
     world.round(&world.a);
     world.round(&world.b);
     world.b_storage().set_sections_checked(tour.id, 7).unwrap();
-    assert!(world.b_storage().tours_to_check(7).unwrap().is_empty());
+    assert!(
+        world
+            .b_storage()
+            .tours_to_check(7, SECTION_RULES_VERSION)
+            .unwrap()
+            .is_empty()
+    );
 
     world.a.rename_track(tour.id, "Evening round").unwrap();
     world.round(&world.a);
@@ -302,7 +314,10 @@ fn receiving_clears_the_checked_mark() {
         Some("Evening round")
     );
     assert!(b.track(tour.id).unwrap().sections.is_some());
-    assert_eq!(b.tours_to_check(7).unwrap(), [tour.id]);
+    assert_eq!(
+        b.tours_to_check(7, SECTION_RULES_VERSION).unwrap(),
+        [tour.id]
+    );
 }
 
 #[test]
