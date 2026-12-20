@@ -249,6 +249,36 @@ test("following centres the glider through the hook, and by jumpTo only at rest"
   assert.equal(map.named("easeTo").length + map.named("stop").length, 0);
 });
 
+test("following does not jump while fingers lie on the map, so a pinch can start", () => {
+  const { map, env, replay } = open();
+  replay.play();
+  const frames = () => {
+    map.calls.length = 0;
+    for (let i = 0; i < 3; i++) {
+      env.advance(100);
+      env.runFrame();
+    }
+    return map.named("jumpTo").length;
+  };
+  map.fire("touchstart", { originalEvent: { touches: [{}, {}] } });
+  assert.equal(frames(), 0);
+  assert.equal(map.named("triggerRepaint").length, 3);
+  map.fire("touchend", { originalEvent: { touches: [{}] } });
+  assert.equal(frames(), 0);
+  map.fire("touchend", { originalEvent: { touches: [] } });
+  assert.equal(frames(), 3);
+  map.fire("touchstart", { originalEvent: { touches: [{}] } });
+  map.fire("touchcancel", { originalEvent: { touches: [] } });
+  assert.equal(frames(), 3);
+
+  // "Follow" pressed with a finger still down jumps at once.
+  replay.setCamera("free");
+  map.fire("touchstart", { originalEvent: { touches: [{}] } });
+  map.calls.length = 0;
+  replay.setCamera("follow");
+  assert.equal(map.named("jumpTo").length, 1);
+});
+
 test("a map without the setter gets the hook as a property", () => {
   const { map, replay } = open({ setter: false });
   assert.equal(typeof map.transformCameraUpdate, "function");
@@ -550,7 +580,7 @@ test("a zoom made in free after a drag carries over, the clamp's jump at the dra
   replay.setCamera("follow");
   const jump = map.named("jumpTo")[0][1];
   assert.ok(Math.abs(jump.zoom - 15.9) < 1e-9, String(jump.zoom));
-  assert.equal(map.listening(), 2);
+  assert.equal(map.listening(), 5); // style.load, dragstart and the three touch events
 });
 
 test("a zoom made in free after the button carries over", () => {
@@ -583,7 +613,7 @@ test("back to follow before the drag has ended keeps the follow zoom", () => {
   assert.equal(map.named("jumpTo")[0][1].zoom, 15.2);
   // The drag's end comes later and no longer counts.
   map.fire("moveend");
-  assert.equal(map.listening(), 2);
+  assert.equal(map.listening(), 5); // style.load, dragstart and the three touch events
 });
 
 test("without a camera seen while following, the way back sets no zoom", () => {

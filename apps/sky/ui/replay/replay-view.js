@@ -56,6 +56,8 @@ const LAYER = "replay-flight";
 const START_PITCH = 70;
 const START_ZOOM = 14.5;
 const MAX_PITCH = 85;
+/** The map's touch events that tell how many fingers lie on it. */
+const TOUCH_EVENTS = ["touchstart", "touchend", "touchcancel"];
 /** The most real time one played frame counts. */
 const MAX_FRAME_MS = 250;
 const SKY = {
@@ -411,6 +413,11 @@ export class Replay {
       if ((event?.originalEvent?.touches?.length ?? 0) > 1) return;
       if (this.camera === "follow") this.setCamera("free");
     };
+    /** @type {number} Fingers on the map, see `show`. */
+    this.touches = 0;
+    this.onTouch = (/** @type {any} */ event) => {
+      this.touches = event?.originalEvent?.touches?.length ?? 0;
+    };
     this.onSettled = () => {
       map.off("moveend", this.onSettled);
       this.freeZoom = map.getZoom();
@@ -431,6 +438,7 @@ export class Replay {
       map.on("style.load", this.onStyle);
       this.install();
       map.on("dragstart", this.onDrag);
+      for (const name of TOUCH_EVENTS) map.on(name, this.onTouch);
       map.setCenterClampedToGround(false);
       this.setHook(this.hook);
       map.jumpTo({ center: [first.lon, first.lat], elevation: this.moment.shown, zoom: START_ZOOM, pitch: START_PITCH });
@@ -538,6 +546,7 @@ export class Replay {
     this.stopLoop();
     map.off("style.load", this.onStyle);
     map.off("dragstart", this.onDrag);
+    for (const name of TOUCH_EVENTS) map.off(name, this.onTouch);
     map.off("moveend", this.onSettled);
     // The camera first: it can be set while a new style loads, the style's parts cannot.
     this.setHook(null);
@@ -609,8 +618,10 @@ export class Replay {
     const { moment, map } = this;
     this.updateLayer();
     // While a gesture or its easing runs, the camera hook keeps the glider in the centre;
-    // a jumpTo then would cut the movement off.
-    if (this.camera === "follow" && (now || !map.isMoving())) {
+    // a jumpTo then would cut the movement off. A finger on the map counts too: MapLibre's
+    // jumpTo resets every gesture handler, and a pinch or a two-finger rotation only makes the
+    // map move once past its threshold, so jumping every frame would wipe it out before that.
+    if (this.camera === "follow" && (now || (!map.isMoving() && this.touches === 0))) {
       const at = { center: /** @type {[number, number]} */ ([moment.lon, moment.lat]), elevation: moment.shown };
       map.jumpTo(zoom === undefined ? at : { ...at, zoom });
     }
