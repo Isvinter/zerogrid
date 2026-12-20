@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 
-use common::sync::World;
+use common::sync::{World, quiet};
 use common::{app_with_ramp, open, position, ramp_routing_dir, temp_dir};
 use core_app::{App, AppError, MediaInput, ValuesRefresh};
 use core_gpx::{GpxDocument, write_gpx};
@@ -649,7 +649,12 @@ fn unreadable_terrain_is_counted_and_not_read_again() {
 /// blocks, with a distance of its own and terrain values of a device with the
 /// model, checked under the stamp 7.
 fn store_rules_1_values(dir: &Path, id: Uuid) -> TourValues {
-    let mut values = tour_values(&storage(dir).load_track(id).unwrap());
+    store_rules_1_values_in(&mut storage(dir), id)
+}
+
+/// The same in an opened `storage` (one of an account, say).
+fn store_rules_1_values_in(storage: &mut Storage, id: Uuid) -> TourValues {
+    let mut values = tour_values(&storage.load_track(id).unwrap());
     values.sections.v = 1;
     values.stats.distance_m += 1000.0;
     for section in &mut values.sections.sections {
@@ -659,7 +664,7 @@ fn store_rules_1_values(dir: &Path, id: Uuid) -> TourValues {
         section.energy = None;
         section.dem_energy = None;
     }
-    storage(dir)
+    storage
         .set_tour_values(id, &values, 7, 1_800_000_000_000)
         .unwrap();
     values
@@ -935,4 +940,38 @@ fn tour_arriving_by_sync_without_terrain_blocks_gets_them() {
         }
     );
     assert_eq!(world.b_storage().track(id).unwrap().sections, Some(terrain));
+}
+
+/// Two devices both bring the same old tour to rules 2 on their own: the
+/// round that follows asks nobody anything, leaves no problem behind, keeps
+/// name and sport, and settles.
+#[test]
+fn two_devices_upgrading_the_same_tour_settle_without_problems() {
+    let world = World::new("values-upgrade-both");
+    let id = import_ramp_tour(&world.b).id;
+    world.round(&world.b);
+    world.round(&world.a);
+    let name = record(&world.b, id).name;
+    let activity = record(&world.b, id).activity;
+    assert_eq!(record(&world.a, id).activity, activity);
+
+    store_rules_1_values_in(&mut world.a_storage(), id);
+    store_rules_1_values_in(&mut world.b_storage(), id);
+    world.a.refresh_tour_values().unwrap();
+    world.b.refresh_tour_values().unwrap();
+    for _ in 0..3 {
+        world.round(&world.a);
+        world.round(&world.b);
+    }
+
+    for (app, dir) in [(&world.a, world.a_dir()), (&world.b, world.b_dir.clone())] {
+        assert_eq!(World::problems(&dir, id), Vec::<String>::new());
+        let tour = record(app, id);
+        assert_eq!(tour.name, name);
+        assert_eq!(tour.activity, activity);
+        assert_eq!(tour.sections.unwrap().v, SECTION_RULES_VERSION);
+    }
+    assert_eq!(world.round(&world.a), quiet());
+    assert_eq!(world.round(&world.b), quiet());
+    assert_eq!(record(&world.a, id).stats, record(&world.b, id).stats);
 }
