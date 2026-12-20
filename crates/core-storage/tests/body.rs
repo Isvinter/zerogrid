@@ -386,3 +386,60 @@ fn a_refused_body_is_a_problem() {
     assert_eq!((backlog.entries, backlog.problems), (0, 1));
     assert!(db.sync_changed(10, &Default::default()).unwrap().is_empty());
 }
+
+#[test]
+fn a_new_password_stores_check_value_key_and_change_together() {
+    let mut db = two_accounts();
+    db.set_profile_key(alex(), &[7; 32], false).unwrap();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_body(&profile(64.0), 10).unwrap();
+    let rev = db
+        .sync_mark(SyncKind::Profile, alex())
+        .unwrap()
+        .unwrap()
+        .rev;
+    db.mark_body_sent(rev, "m1").unwrap();
+    db.set_scope(Scope::Owner(kim()));
+    db.save_body(&profile(70.0), 10).unwrap();
+
+    db.store_new_password(alex(), "new-verifier", &[8; 32], 50)
+        .unwrap();
+    let row = db.account(alex()).unwrap().unwrap();
+    assert_eq!(row.verifier.as_deref(), Some("new-verifier"));
+    assert_eq!(db.profile_key(alex()).unwrap(), Some((vec![8; 32], true)));
+    db.set_scope(Scope::Owner(alex()));
+    let body = db.body().unwrap().unwrap();
+    assert!(body.changed);
+    assert!(body.updated_at_ms >= 50);
+    // Another account's body data stay as they were.
+    db.set_scope(Scope::Owner(kim()));
+    assert_eq!(db.body().unwrap().unwrap().updated_at_ms, 10);
+
+    // Without the account nothing is stored.
+    let nobody = Uuid::from_u128(0xff);
+    assert!(matches!(
+        db.store_new_password(nobody, "x", &[9; 32], 60),
+        Err(StorageError::NotFound(_))
+    ));
+}
+
+#[test]
+fn a_noted_server_body_keeps_the_local_change() {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_body(&profile(64.0), 10).unwrap();
+    db.hold_server_body("{}", "other").unwrap();
+    db.note_server_body(None).unwrap();
+    let row = db.body().unwrap().unwrap();
+    assert!(row.changed);
+    assert_eq!((row.server_mark, row.held_json), (None, None));
+    db.note_server_body(Some("own")).unwrap();
+    assert_eq!(
+        db.body().unwrap().unwrap().server_mark.as_deref(),
+        Some("own")
+    );
+    // Without a row nothing is made.
+    db.set_scope(Scope::Owner(kim()));
+    db.note_server_body(None).unwrap();
+    assert!(db.body().unwrap().is_none());
+}

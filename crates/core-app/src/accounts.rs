@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Algorithm, Argon2, Params, PasswordHasher, PasswordVerifier, Version};
-use core_storage::{AccountRow, OwnedCounts, Scope, Storage, StorageError, SyncKind};
+use core_storage::{AccountRow, OwnedCounts, Scope, Storage, StorageError};
 use core_sync::client::AccountClient;
 use core_sync::error::SyncError;
 use core_sync::link::login_link;
@@ -798,36 +798,45 @@ impl App {
         ))
     }
 
+    /// Changes the password at the server. The new check value and the new
+    /// key of the body data are made before (both follow from the password
+    /// alone) and stored in one go once the server took the change; the body
+    /// data then go up sealed with the new key, in place of the entry of the
+    /// old one. An entry of another device held here is first opened with the
+    /// key of the old password, which the server just checked, so that its
+    /// changes are merged rather than replaced.
     pub fn change_account_password(&self, old: &str, new: &str) -> Result<(), AppError> {
         let old = normalize_password(old).ok_or(AppError::WrongPassword)?;
         let new = normalize_password(new).ok_or(AppError::Sync(SyncError::WeakPassword))?;
         let access = self.access()?;
+        let user = access.row.user_id;
+        let new_verifier = verifier(&new)?;
+        let key = ProfileKey::derive(user, &new)?;
         let change = ChangePassword {
-            old,
-            new: new.clone(),
+            old: old.clone(),
+            new,
         };
         match access.client.change_password(&access.token, &change) {
             Ok(()) => {}
             Err(SyncError::WrongCredentials) => return Err(AppError::WrongPassword),
             Err(error) => return Err(self.refused(&access, error)),
         }
-        let verifier = verifier(&new)?;
-        let user = access.row.user_id;
-        self.change_account(user, |row| row.verifier = Some(verifier))?;
-        // The body data go up sealed with the new key, in place of the entry
-        // of the old one.
-        let key = ProfileKey::derive(user, &new)?;
-        {
+        let held = {
+            let inner = self.shared.inner_as(Some(Scope::Owner(user)));
+            let body = inner.storage.body();
+            body.is_ok_and(|row| row.is_some_and(|row| row.held_json.is_some()))
+        };
+        if held && let Ok(old_key) = ProfileKey::derive(user, &old) {
+            // At best: without it the held entry is replaced, as it would be anyway.
             let mut inner = self.shared.inner_as(Some(Scope::Owner(user)));
-            inner.storage.set_profile_key(user, key.bytes(), true)?;
-            match inner
-                .storage
-                .touch_synced(SyncKind::Profile, user, now_ms())
-            {
-                Ok(()) | Err(StorageError::NotFound(_)) => {}
-                Err(e) => return Err(e.into()),
-            }
+            let _ = open_held(&mut inner.storage, user, &old_key, now_ms());
         }
+        self.shared.inner().storage.store_new_password(
+            user,
+            &new_verifier,
+            key.bytes(),
+            now_ms(),
+        )?;
         self.shared.changed_locally();
         Ok(())
     }

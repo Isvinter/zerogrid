@@ -9,14 +9,14 @@
 //! with the body data here (`BodyProfile::merged`), so no weight history is
 //! lost, and goes up again if the merge differs from it.
 
-use core_storage::{BodyRow, Scope, Storage, StorageError, SyncKind, SyncMark};
+use core_storage::{BodyRow, Scope, Storage, StorageError, SyncKind};
 use core_sync::content::{PROFILE_FORMAT, ProfileData};
 use core_sync::items::{Item, KIND_PROFILE};
 use core_sync::store::{LocalItem, Took};
 use core_track::BodyProfile;
 use uuid::Uuid;
 
-use super::entry::{Taken, not_taken};
+use super::entry::Taken;
 use crate::AppError;
 use crate::body::BodySync;
 use crate::body::crypt::{self, OpenError, ProfileKey};
@@ -85,9 +85,29 @@ fn key_of(storage: &Storage, user: Uuid) -> Result<Option<(ProfileKey, bool)>, S
     Ok(stored.and_then(|(bytes, fresh)| ProfileKey::from_bytes(&bytes).map(|key| (key, fresh))))
 }
 
+/// Whether an entry of the server is of a format newer than this app's: it
+/// is never replaced from here, see [`step_of`].
+fn is_newer(item: &Item) -> bool {
+    let v = item.data.get("v").and_then(serde_json::Value::as_u64);
+    item.format > PROFILE_FORMAT || v.is_some_and(|v| v > u64::from(PROFILE_FORMAT))
+}
+
+/// Whether the row holds an entry of the server of a newer format.
+fn holds_newer(row: &BodyRow) -> bool {
+    let held = row.held_json.as_deref();
+    held.and_then(|json| serde_json::from_str::<Item>(json).ok())
+        .is_some_and(|item| is_newer(&item))
+}
+
 /// [`step`] for the stored state; `pulled`: this round fetched the server's
-/// state, which the row then holds (`server_mark`).
+/// state, which the row then holds (`server_mark`). An entry of a newer
+/// format at the server makes it wait whatever the step: this app does not
+/// overwrite what it cannot read, until it is updated; the body data here
+/// stay and count.
 fn step_of(row: Option<&BodyRow>, key: Option<&(ProfileKey, bool)>, pulled: bool) -> Step {
+    if row.is_some_and(holds_newer) {
+        return Step::Wait;
+    }
     let own = key.map(|(key, _)| key.mark());
     let server = pulled.then(|| row.and_then(|row| row.server_mark.as_deref()));
     step(
@@ -153,9 +173,13 @@ fn take_opened(
     storage.put_server_body(&merged, at, mark, keep)
 }
 
-/// The envelope of an entry of the server held here and its sealed data.
+/// The envelope of an entry of the server held here and its sealed data;
+/// `None` for one of a newer format.
 fn held_item(json: &str) -> Option<(Item, ProfileData)> {
     let item: Item = serde_json::from_str(json).ok()?;
+    if is_newer(&item) {
+        return None;
+    }
     let data = serde_json::from_value(item.data.clone()).ok()?;
     Some((item, data))
 }
@@ -185,22 +209,36 @@ pub(crate) fn open_held(
 }
 
 /// Takes the server's state of the body data of `user`, whose `rev` here is
-/// `seen`, checked by the caller. A deleted entry leaves the body data here
-/// alone; one of another key, or without a key here, is held until the
-/// password is given; one that cannot be read is left alone as other
-/// unreadable entries are.
+/// the one seen, checked by the caller. A pending change here is never
+/// counted as sent by it:
+/// - an entry of a newer format is held and never replaced from here;
+/// - one of another key, or without a key here, is held until the password
+///   is given;
+/// - a deleted one, or one that cannot be read under this key's mark or
+///   under no readable mark, leaves the body data here alone, which then
+///   take its place (see [`unusable`]).
 pub(super) fn take(
     storage: &mut Storage,
     user: Uuid,
     remote: &Item,
-    mark: Option<SyncMark>,
     now_ms: i64,
 ) -> Result<Taken, StorageError> {
-    if remote.id != user || remote.deleted {
+    if remote.id != user {
         return Ok(Taken::only(Took::Skipped));
     }
-    let Ok(data) = serde_json::from_value::<ProfileData>(remote.data.clone()) else {
-        return not_taken(storage, SyncKind::Profile, user, mark);
+    if remote.deleted {
+        unusable(storage, user, remote, None, now_ms)?;
+        return Ok(Taken::only(Took::Skipped));
+    }
+    let data = serde_json::from_value::<ProfileData>(remote.data.clone()).ok();
+    if is_newer(remote) {
+        let mark = data.as_ref().map_or("", |data| data.key.as_str());
+        hold(storage, remote, mark)?;
+        return Ok(Taken::only(Took::Done));
+    }
+    let Some(data) = data else {
+        unusable(storage, user, remote, None, now_ms)?;
+        return Ok(Taken::only(Took::Done));
     };
     let opened = match key_of(storage, user)? {
         Some((key, _)) => crypt::open(&key, user, &data),
@@ -211,14 +249,36 @@ pub(super) fn take(
             let local = readable_body(storage)?;
             take_opened(storage, local.as_ref(), remote, &data.key, profile, now_ms)?;
         }
-        Err(OpenError::OtherKey) => {
-            let json =
-                serde_json::to_string(remote).map_err(|e| StorageError::Corrupt(e.to_string()))?;
-            storage.hold_server_body(&json, &data.key)?;
-        }
-        Err(OpenError::Damaged) => return not_taken(storage, SyncKind::Profile, user, mark),
+        Err(OpenError::OtherKey) => hold(storage, remote, &data.key)?,
+        // `open` tells another key first: this is this key's mark.
+        Err(OpenError::Damaged) => unusable(storage, user, remote, Some(&data.key), now_ms)?,
     }
     Ok(Taken::only(Took::Done))
+}
+
+/// Keeps `remote` as it came, the server having named it `mark`.
+fn hold(storage: &mut Storage, remote: &Item, mark: &str) -> Result<(), StorageError> {
+    let json = serde_json::to_string(remote).map_err(|e| StorageError::Corrupt(e.to_string()))?;
+    storage.hold_server_body(&json, mark)
+}
+
+/// The server's entry `remote` is of no use (deleted, or damaged under the
+/// mark `mark` of this key or under none that can be read): that mark is
+/// noted, and body data here count as changed, with a time after the
+/// entry's, so that they take its place. Nothing here is lost.
+fn unusable(
+    storage: &mut Storage,
+    user: Uuid,
+    remote: &Item,
+    mark: Option<&str>,
+    now_ms: i64,
+) -> Result<(), StorageError> {
+    storage.note_server_body(mark)?;
+    if readable_body(storage)?.is_some_and(|row| has_data(&row.profile)) {
+        let at = now_ms.max(remote.updated_at_ms.saturating_add(1));
+        storage.touch_synced(SyncKind::Profile, user, at)?;
+    }
+    Ok(())
 }
 
 /// After this round fetched the server's state: an entry held here opens if
@@ -234,7 +294,14 @@ pub(super) fn after_pull(
     let Some((key, mut fresh)) = key_of(storage, user)? else {
         return Ok(());
     };
-    let Some(mut row) = readable_body(storage)? else {
+    let row = match storage.body() {
+        Ok(row) => row,
+        // What the server has is not known well enough to settle the key:
+        // it may hold an entry of another key that is not held here.
+        Err(e) if e.is_damage() => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let Some(mut row) = row else {
         if fresh {
             storage.settle_profile_key(user)?;
         }

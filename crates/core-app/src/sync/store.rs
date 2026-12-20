@@ -1003,6 +1003,9 @@ impl Store for AppStore {
             hashed,
         };
         let taken = match kind {
+            // Before the check of the format: a pending change here is never
+            // counted as sent by an entry this app cannot read.
+            SyncKind::Profile => profile::take(&mut inner.storage, self.user, remote, now_ms()),
             _ if !readable => entry::not_taken(&mut inner.storage, kind, remote.id, mark),
             SyncKind::Track => entry::take_track(&mut inner.storage, &cx, remote, mark),
             SyncKind::Media => entry::take_media(&mut inner.storage, &cx, remote, mark),
@@ -1017,9 +1020,6 @@ impl Store for AppStore {
                 message::take_message_part(&mut inner.storage, &cx, remote, mark)
             }
             SyncKind::ChatState => message::take_chat_state(&mut inner.storage, &cx, remote, mark),
-            SyncKind::Profile => {
-                profile::take(&mut inner.storage, self.user, remote, mark, now_ms())
-            }
         };
         let Taken {
             took,

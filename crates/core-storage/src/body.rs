@@ -50,8 +50,15 @@ pub(crate) fn changed_body(scope: Scope) -> String {
 /// The ids of the changed body data that wait for a round (at most the one of
 /// the scope): not those that wait for the password instead, as the account
 /// has no key here, or the server holds an entry of another key and the key
-/// here may not replace it (it is not fresh). `sync::profile` in core-app
-/// decides the same way.
+/// here may not replace it (it is not fresh).
+///
+/// This approximates `step` in core-app's `sync/profile.rs`, which compares
+/// key marks storage cannot compute. It differs where the server's entry is
+/// of another key but is not held here: the key was replaced by one that is
+/// not fresh (the password given offline) after the entry of the old key had
+/// been read. `step` asks for the password; this counts the body as waiting.
+/// It also counts body data held back for an entry of a newer format, which
+/// `step` leaves alone until the app is updated.
 pub(crate) fn waiting_body(scope: Scope) -> String {
     format!(
         "SELECT e.id FROM body_profiles e JOIN accounts a ON a.user_id = e.owner
@@ -203,6 +210,51 @@ impl Storage {
             0 => Err(StorageError::NotFound(self.scope.sync_owner()?)),
             _ => Ok(()),
         }
+    }
+
+    /// What the server has of the body data is no entry this device can use
+    /// (deleted, or unreadable) under `mark` (`None`: no mark can be read):
+    /// the server's mark is noted, a held entry dropped. The body data here
+    /// and whether they are changed stay as they are. Nothing without a row.
+    pub fn note_server_body(&mut self, mark: Option<&str>) -> Result<(), StorageError> {
+        let sql = format!(
+            "UPDATE body_profiles SET server_mark = ?1, held_json = NULL WHERE {}",
+            self.scope.owns("owner")
+        );
+        self.conn.execute(&sql, params![mark])?;
+        Ok(())
+    }
+
+    /// A password changed at the server: the new check value and the new,
+    /// fresh key of the account `user` are stored, and its body data (if
+    /// any) count as changed so that they go up sealed with that key. All or
+    /// nothing; [`StorageError::NotFound`] without the account. Whatever the
+    /// scope.
+    pub fn store_new_password(
+        &mut self,
+        user: Uuid,
+        verifier: &str,
+        key: &[u8],
+        now_ms: i64,
+    ) -> Result<(), StorageError> {
+        let tx = atomic(&mut self.conn)?;
+        let changed = tx.execute(
+            "UPDATE accounts SET verifier = ?2, profile_key = ?3, profile_key_fresh = 1
+             WHERE user_id = ?1",
+            params![user, verifier, key],
+        )?;
+        if changed == 0 {
+            return Err(StorageError::NotFound(user));
+        }
+        tx.execute(
+            &format!(
+                "UPDATE body_profiles SET {} WHERE owner = ?1",
+                local_change("?2")
+            ),
+            params![user, now_ms],
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Sets the extra load of a tour in grams (`None` removes it) as a local

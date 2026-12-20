@@ -9,10 +9,10 @@ mod common;
 
 use common::open;
 use common::sync::{PASSWORD, Unsigned, WIFI, World, now_ms, quiet};
-use core_app::{App, AppError, AppKind, BodySync, SignIn};
+use core_app::{App, AppError, AppKind, BodySync, SignIn, Unlocked};
 use core_storage::{BodyRow, Storage};
 use core_sync::content::ProfileData;
-use core_sync::items::{Item, KIND_PROFILE};
+use core_sync::items::{Item, KIND_PROFILE, PushOutcome};
 use core_sync::link::{CodeLink, parse_code_link};
 use core_sync::store::MAX_FILE_BYTES;
 use core_track::{BodyFields, Sex};
@@ -394,4 +394,206 @@ fn older_sync_level_fetches_anew() {
     assert_eq!(world.a.body_state().unwrap().fields, Some(fields(63.25)));
     let row = world.a_storage().account(world.user).unwrap().unwrap();
     assert_eq!(row.sync_level, 7);
+}
+
+/// Puts an entry of the body data at the server as another device would,
+/// later than anything before.
+fn push_body(world: &World, deleted: bool, format: u32, data: serde_json::Value) {
+    let item = Item {
+        kind: KIND_PROFILE.into(),
+        id: world.user,
+        parent: None,
+        updated_at_ms: now_ms() + 1_000,
+        deleted,
+        format,
+        data,
+        files: Vec::new(),
+    };
+    let outcomes = world.client().push(&[item]).unwrap();
+    assert!(
+        matches!(outcomes[..], [PushOutcome::Accepted { .. }]),
+        "{outcomes:?}"
+    );
+}
+
+/// Whether the body data of `b` are changed since the server had them.
+fn b_changed(world: &World) -> bool {
+    body_row(&world.b_storage()).unwrap().changed
+}
+
+#[test]
+fn deleted_profile_entry_leaves_local_data() {
+    let world = World::new("body-deleted");
+    body_on_both(&world);
+    later();
+    world.b.save_body(&fields(64.0), DAY_TWO).unwrap();
+    push_body(&world, true, 1, serde_json::Value::Null);
+
+    let report = world.round(&world.b);
+    // The change was not counted as sent: it went up, in place of the deletion.
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_eq!(world.b.body_state().unwrap().fields, Some(fields(64.0)));
+    assert!(!server_body(&world).unwrap().deleted);
+    assert!(!b_changed(&world));
+    world.round(&world.a);
+    let both = [(DAY_ONE, 63.25), (DAY_TWO, 64.0)];
+    assert_eq!(history(&world.a_dir(), world.user), both);
+}
+
+#[test]
+fn damaged_profile_entry_leaves_local_data_and_is_replaced() {
+    let world = World::new("body-damaged");
+    body_on_both(&world);
+    let own = server_mark(&world);
+
+    // Data that are no sealed body data at all, while a change waits here.
+    later();
+    world.b.save_body(&fields(64.0), DAY_TWO).unwrap();
+    push_body(&world, false, 1, serde_json::json!({ "garbage": 1 }));
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_eq!(world.b.body_state().unwrap().fields, Some(fields(64.0)));
+    assert_eq!(server_mark(&world), own);
+    world.round(&world.a);
+    assert_eq!(world.a.body_state().unwrap().fields, Some(fields(64.0)));
+
+    // Sealed under this key's mark but damaged, and no change here: the
+    // body data here take its place all the same.
+    world.round(&world.b);
+    let damaged = serde_json::json!({
+        "v": 1,
+        "key": own,
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ct": "c2VhbGVk",
+    });
+    push_body(&world, false, 1, damaged);
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_eq!(world.b.body_state().unwrap().sync, BodySync::Ready);
+    assert!(!b_changed(&world));
+    world.round(&world.a);
+    let both = [(DAY_ONE, 63.25), (DAY_TWO, 64.0)];
+    assert_eq!(history(&world.a_dir(), world.user), both);
+}
+
+#[test]
+fn newer_format_profile_entry_is_not_overwritten() {
+    let world = World::new("body-newer");
+    body_on_both(&world);
+    later();
+    world.b.save_body(&fields(64.0), DAY_TWO).unwrap();
+    let newer = serde_json::json!({ "v": 2, "key": "0123456789abcdef", "more": true });
+    push_body(&world, false, 2, newer.clone());
+
+    for _ in 0..2 {
+        let report = world.round(&world.b);
+        assert_eq!(report.pushed, 0, "{report:?}");
+    }
+    let item = server_body(&world).unwrap();
+    assert_eq!((item.format, item.data), (2, newer));
+    // The change here stays, counts and is not taken as sent.
+    let state = world.b.body_state().unwrap();
+    assert_eq!(state.fields, Some(fields(64.0)));
+    assert_eq!(state.sync, BodySync::Ready);
+    assert!(b_changed(&world));
+}
+
+#[test]
+fn offline_unlocked_base_does_not_replace_a_foreign_entry() {
+    let world = World::new("body-offline-unlock");
+    body_on_both(&world);
+    world
+        .a
+        .change_account_password(PASSWORD, NEW_PASSWORD)
+        .unwrap();
+    world.round(&world.a);
+    let after = server_mark(&world);
+
+    // `b` as a version before body data: no key; then unlocked without the server.
+    let db = rusqlite::Connection::open(world.b_dir.join("app.sqlite")).unwrap();
+    db.execute(
+        "UPDATE accounts SET profile_key = NULL, profile_key_fresh = 0",
+        [],
+    )
+    .unwrap();
+    let set_server = |address: &str| {
+        world.b.set_account_server(address).unwrap();
+        let mut storage = world.b_storage();
+        let mut row = storage.account(world.user).unwrap().unwrap();
+        row.server = world.b.account_server().unwrap();
+        storage.save_account(&row).unwrap();
+    };
+    world.b.lock().unwrap();
+    set_server("http://127.0.0.1:9");
+    let how = world.b.unlock(world.user, PASSWORD).unwrap();
+    assert_eq!(how, Unlocked::Offline);
+    let key = world.b_storage().profile_key(world.user).unwrap().unwrap();
+    assert!(!key.1);
+    set_server(&world.server.url);
+
+    later();
+    world.b.save_body(&fields(64.0), DAY_TWO).unwrap();
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 0, "{report:?}");
+    assert_eq!(world.b.body_state().unwrap().sync, BodySync::NeedsPassword);
+    assert_eq!(server_mark(&world), after);
+}
+
+#[test]
+fn changing_the_password_merges_a_held_entry_first() {
+    let world = World::new("body-new-password-held");
+    body_on_both(&world);
+    later();
+    world.a.save_body(&fields(65.0), DAY_TWO + DAY).unwrap();
+    world
+        .a
+        .change_account_password(PASSWORD, NEW_PASSWORD)
+        .unwrap();
+    world.round(&world.a);
+    let second = server_mark(&world);
+    later();
+    world.b.save_body(&fields(64.0), DAY_TWO).unwrap();
+    world.round(&world.b);
+    assert_eq!(world.b.body_state().unwrap().sync, BodySync::NeedsPassword);
+
+    // `b` changes the password once more: it knows the one `a` set.
+    world
+        .b
+        .change_account_password(NEW_PASSWORD, "third password")
+        .unwrap();
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 1, "{report:?}");
+    assert_ne!(server_mark(&world), second);
+    // What `a` sent under its password is in, not replaced.
+    let all = [(DAY_ONE, 63.25), (DAY_TWO, 64.0), (DAY_TWO + DAY, 65.0)];
+    assert_eq!(history(&world.b_dir, world.user), all);
+    world.round(&world.a);
+    assert_eq!(world.a.body_state().unwrap().sync, BodySync::NeedsPassword);
+    world.a.give_body_password("third password").unwrap();
+    assert_eq!(history(&world.a_dir(), world.user), all);
+}
+
+#[test]
+fn damaged_local_body_does_not_settle_a_fresh_key() {
+    let world = World::new("body-damaged-local");
+    world.b.save_body(&fields(63.25), DAY_ONE).unwrap();
+    let db = rusqlite::Connection::open(world.b_dir.join("app.sqlite")).unwrap();
+    db.execute("UPDATE body_profiles SET json = 'not json'", [])
+        .unwrap();
+    // An entry of another key at the server.
+    let foreign = serde_json::json!({
+        "v": 1,
+        "key": "ffffffffffffffff",
+        "nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ct": "c2VhbGVk",
+    });
+    push_body(&world, false, 1, foreign);
+    let report = world.round(&world.b);
+    assert_eq!(report.pushed, 0, "{report:?}");
+    let key = world.b_storage().profile_key(world.user).unwrap().unwrap();
+    assert!(key.1, "the key was settled against an entry of another key");
+    assert!(matches!(
+        world.b.body_state().unwrap_err(),
+        AppError::BodyDamaged
+    ));
 }
