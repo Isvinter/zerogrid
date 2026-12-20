@@ -510,6 +510,7 @@ body {
   min-width: 0;
 }
 /* While the 3D replay is open, the boxes of the live map step aside. */
+#page-map.replaying #map-readout,
 #page-map.replaying #follow,
 #page-map.replaying #thermal,
 #page-map.replaying #wind-box,

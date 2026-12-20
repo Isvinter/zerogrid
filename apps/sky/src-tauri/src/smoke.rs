@@ -84,11 +84,14 @@ pub fn maybe_run(app: &AppHandle) {
         return;
     }
     let app = app.clone();
-    // Before the page asks for the regions.
+    // Before the page asks for the regions. Without the region the replay check means
+    // nothing: the run ends at once with exit 1.
     if let Some((region, _)) = replay_files()
         && let Err(error) = install_region(&app, &region)
     {
         eprintln!("smoke test: copying the region for the replay failed: {error}");
+        finish(&app, 1);
+        return;
     }
     std::thread::spawn(move || {
         let Some(window) = app.get_webview_window("main") else {
@@ -251,7 +254,7 @@ fn replay_files() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
 }
 
 /// Copies the files of a region folder into the app's `maps` folder (the original stays
-/// untouched).
+/// untouched). A region is flat: a subfolder or a link in it is an error, not skipped.
 fn install_region(app: &AppHandle, region: &std::path::Path) -> std::io::Result<()> {
     let name = region
         .file_name()
@@ -261,9 +264,13 @@ fn install_region(app: &AppHandle, region: &std::path::Path) -> std::io::Result<
     std::fs::create_dir_all(&target)?;
     for entry in std::fs::read_dir(region)? {
         let entry = entry?;
-        if entry.file_type()?.is_file() {
-            std::fs::copy(entry.path(), target.join(entry.file_name()))?;
+        if !entry.file_type()?.is_file() {
+            return Err(std::io::Error::other(format!(
+                "the region has a subfolder or link, which is not copied: {}",
+                entry.path().display()
+            )));
         }
+        std::fs::copy(entry.path(), target.join(entry.file_name()))?;
     }
     Ok(())
 }
@@ -324,6 +331,15 @@ fn check_replay(app: &AppHandle, window: &tauri::WebviewWindow, flight: &std::pa
             if (!$("follow").classList.contains("on")) press("#follow");
             await wait(500);
             const followBefore = $("follow").classList.contains("on");
+            // "Thermik" on: its layer hides while the replay is open (no tiles asked for),
+            // and comes back after closing.
+            const thermalWasOn = $("thermal").classList.contains("on");
+            if (!thermalWasOn) press("#thermal");
+            await until(() => FlightMap.thermalShown(), 5000);
+            await wait(1000);
+            const tileRequests = async () =>
+              (await window.__TAURI__.core.invoke("smoke_thermal_counts")).requests;
+            const readoutBefore = shown("map-readout");
 
             // 1. Open (an open airspace list closes).
             $("airspace-info").hidden = false;
@@ -337,6 +353,9 @@ fn check_replay(app: &AppHandle, window: &tauri::WebviewWindow, flight: &std::pa
               refreshCalls += 1;
               return refresh(...args);
             };
+            const tilesAtOpen = await tileRequests();
+            const thermalAtOpen = FlightMap.replayMapState().thermalVisible;
+            const readoutOpen = shown("map-readout");
             let map = FlightMap.replayMapState();
             check("open", FlightMap.replayOpen() && map.terrain !== null && map.layer && map.pitch > 60 &&
               shown("replay-bar") && !shown("saved-flight") && $("airspace-info").hidden,
@@ -409,11 +428,19 @@ fn check_replay(app: &AppHandle, window: &tauri::WebviewWindow, flight: &std::pa
 
             // 5. Close: the map as before (its moves after closing may ask for points again).
             window.refreshHotspotsInView = refresh;
+            const thermalBeforeClose = FlightMap.replayMapState().thermalVisible;
+            const newTiles = (await tileRequests()) - tilesAtOpen;
             press("#replay-close");
             await wait(500);
             const followAfter = $("follow").classList.contains("on");
-            check("live", refreshCalls === 0 && followAfter === followBefore,
-              { refreshCalls, followBefore, followAfter });
+            const thermalAfter = FlightMap.replayMapState().thermalVisible;
+            const readoutAfter = shown("map-readout");
+            check("live", refreshCalls === 0 && followAfter === followBefore && thermalAtOpen === false &&
+              thermalBeforeClose === false && newTiles === 0 && thermalAfter === true && !readoutOpen &&
+              readoutAfter === readoutBefore,
+              { refreshCalls, followBefore, followAfter, thermalAtOpen, thermalBeforeClose, newTiles,
+                thermalAfter, readoutBefore, readoutOpen, readoutAfter });
+            if (!thermalWasOn) press("#thermal");
             map = FlightMap.replayMapState();
             check("close", !FlightMap.replayOpen() && map.terrain === null && !map.layer && map.pitch === 0 &&
               map.bearing === 0 && !FlightMap.rotationEnabled() && shown("saved-flight") && !shown("replay-bar"),
@@ -2525,8 +2552,8 @@ mod tests {
 
     #[test]
     fn the_replay_line_is_read() {
-        let note = "replay: open ok | play ok | pause ok | still ok | follow ok | dark ok | \
-                    close ok | start ok | errors ok";
+        let note = "replay: open ok | play ok | pause ok | still ok | drag ok | follow ok | \
+                    dark ok | live ok | close ok | start ok | errors ok";
         assert!(replay_failed(note).is_empty());
         let note = "something before\nreplay: open ok | play FAIL (0 -> 0) | still FAIL (3 renders) | \
                     errors ok\nscript errors: []";

@@ -146,6 +146,7 @@ const FlightMap = (() => {
   let replay = null;
   let beforeReplay = null;
   let styleLoads = 0; // for the smoke test: a style change while the replay is open
+  let mapLoaded = false; // the map's first "load" has come, and with it the first fit
   // The saved flight's line on the ground while the replay is open: same colour, about 60 %
   // of its width, more transparent; the flown line in the air is the strong one.
   const QUIET_WIDTH = 0.6;
@@ -307,6 +308,7 @@ const FlightMap = (() => {
       if (existing.tiles?.[0] !== thermalUrl) existing.setTiles([thermalUrl]);
       return;
     }
+    // Hidden while the replay is open (after a style change too), see `showThermalLayer`.
     map.addSource(THERMAL_SOURCE, {
       type: "raster",
       tiles: [thermalUrl],
@@ -326,8 +328,25 @@ const FlightMap = (() => {
       id: THERMAL_SOURCE,
       type: "raster",
       source: THERMAL_SOURCE,
+      layout: { visibility: replay ? "none" : "visible" },
       paint: { "raster-opacity": currentThermalOpacity(), "raster-fade-duration": 0 },
     }, beforeId);
+  }
+
+  /**
+   * Shows or hides the thermal layer. The replay hides it: its moving, tilted camera would
+   * ask for the tiles of every new view, and a tile not stored yet would come from kk7.
+   * A hidden layer asks for no tiles. While a style loads this does nothing: the new style's
+   * layer takes the state of the replay in `addThermalLayer`.
+   */
+  function showThermalLayer(visible) {
+    try {
+      if (map && map.getLayer(THERMAL_SOURCE)) {
+        map.setLayoutProperty(THERMAL_SOURCE, "visibility", visible ? "visible" : "none");
+      }
+    } catch (error) {
+      console.warn("thermal visibility", error);
+    }
   }
 
   function currentThermalOpacity() {
@@ -770,8 +789,12 @@ const FlightMap = (() => {
       const image = drawSymbol(event.id);
       if (image && !map.hasImage(event.id)) map.addImage(event.id, image, { pixelRatio: 2 });
     });
-    // A flight chosen before the map existed: show it once the map has its size.
-    map.once("load", fitSavedFlight);
+    // A flight chosen before the map existed: show it once the map has its size (not inside
+    // a replay opened before that; closing it fits the flight then, see `closeReplay`).
+    map.once("load", () => {
+      mapLoaded = true;
+      if (!replay) fitSavedFlight();
+    });
     // Moving the map by hand stops following; the "Folgen" button turns it back on. The
     // replay's gestures leave the live map's "Folgen" as it was.
     map.on("dragstart", () => {
@@ -1085,12 +1108,19 @@ const FlightMap = (() => {
     openReplay(flight, onState) {
       if (!map || !replayModules) throw new Error("replay not ready");
       this.closeReplay();
-      beforeReplay = { center: map.getCenter(), zoom: map.getZoom(), touchPitch: map.touchPitch.isEnabled() };
+      beforeReplay = {
+        center: map.getCenter(),
+        zoom: map.getZoom(),
+        touchPitch: map.touchPitch.isEnabled(),
+        // Before the first "load" the view is not the flight's yet: closing fits it.
+        fit: !mapLoaded,
+      };
       map.touchZoomRotate.enableRotation();
       map.dragRotate.enable();
       map.touchPitch.enable();
       marker.remove();
       document.getElementById("page-map").classList.add("replaying");
+      showThermalLayer(false);
       // The look is taken now; a change of the look while open keeps this sky.
       const look = isBlackMap() ? { sky: DARK_SKY } : {};
       try {
@@ -1122,8 +1152,14 @@ const FlightMap = (() => {
         map.dragRotate.disable();
         if (!beforeReplay.touchPitch) map.touchPitch.disable();
         document.getElementById("page-map").classList.remove("replaying");
+        showThermalLayer(true);
         applySavedLinePaint();
-        map.jumpTo({ center: beforeReplay.center, zoom: beforeReplay.zoom, bearing: 0, pitch: 0 });
+        if (beforeReplay.fit && savedCoordinates.length > 0) {
+          map.jumpTo({ bearing: 0, pitch: 0 });
+          fitSavedFlight();
+        } else {
+          map.jumpTo({ center: beforeReplay.center, zoom: beforeReplay.zoom, bearing: 0, pitch: 0 });
+        }
         beforeReplay = null;
         if (position) showPosition();
         updateLandingHint();
@@ -1142,8 +1178,11 @@ const FlightMap = (() => {
         pitch: map.getPitch(),
         bearing: map.getBearing(),
         center: { longitude: centre.lng, latitude: centre.lat },
-        // The camera's centre height; private in MapLibre 5.24, read for the test only.
-        centreElevation: map.transform.elevation,
+        centreElevation: map.getCenterElevation(),
+        // Whether the kk7 thermal layer is drawn (null without it).
+        thermalVisible: map.getLayer(THERMAL_SOURCE)
+          ? map.getLayoutProperty(THERMAL_SOURCE, "visibility") !== "none"
+          : null,
         styleLoads,
       };
     },
