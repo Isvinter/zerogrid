@@ -30,10 +30,15 @@ impl EnergyBlocks {
         fixed_j: 0.0,
     };
 
-    /// Whether both numbers are finite and not negative.
+    /// Whether both numbers are finite, the fixed part is not negative and
+    /// the blocks cost nothing negative for 110 kg moved
+    /// ([`BIKE_REFERENCE_MASS_KG`]). `per_kg_j` may be negative: on a gentle
+    /// descent a bike leg gains from gravity while the air costs.
     pub fn is_sound(&self) -> bool {
-        let ok = |x: f64| x.is_finite() && x >= 0.0;
-        ok(self.per_kg_j) && ok(self.fixed_j)
+        self.per_kg_j.is_finite()
+            && self.fixed_j.is_finite()
+            && self.fixed_j >= 0.0
+            && self.per_kg_j * BIKE_REFERENCE_MASS_KG + self.fixed_j >= 0.0
     }
 }
 
@@ -353,8 +358,9 @@ pub struct Energy {
 const J_PER_KCAL: f64 = 4184.0;
 const SECONDS_PER_DAY: f64 = 86_400.0;
 
-/// Basal metabolic rate in watt (Mifflin-St Jeor), for the age in `year`.
-/// `None` without birth year or height.
+/// Basal metabolic rate in watt (Mifflin-St Jeor), for the age in `year`,
+/// not below 0 (the formula goes below for the smallest and oldest allowed
+/// bodies). `None` without birth year or height.
 pub fn basal_w(profile: &BodyProfile, weight_kg: f64, year: i32) -> Option<f64> {
     let age = f64::from(year - profile.birth_year?);
     let constant = match profile.sex {
@@ -363,7 +369,7 @@ pub fn basal_w(profile: &BodyProfile, weight_kg: f64, year: i32) -> Option<f64> 
         Sex::Unspecified => -78.0,
     };
     let kcal_per_day = 10.0 * weight_kg + 6.25 * profile.height_cm? - 5.0 * age + constant;
-    Some(kcal_per_day * J_PER_KCAL / SECONDS_PER_DAY)
+    Some(kcal_per_day.max(0.0) * J_PER_KCAL / SECONDS_PER_DAY)
 }
 
 /// Calendar year (UTC) of a time in milliseconds since the epoch.
@@ -407,7 +413,8 @@ pub fn section_energy(
         _ => 0.0,
     };
     let mass_kg = body_kg + f64::from(extra_load_g) / 1000.0 + bike_kg;
-    let net_j = blocks.per_kg_j * mass_kg + blocks.fixed_j;
+    // Above 110 kg moved a gentle descent can come out below 0 (accepted).
+    let net_j = (blocks.per_kg_j * mass_kg + blocks.fixed_j).max(0.0);
     Some(Energy {
         net_j,
         gross_j: net_j + basal_j,
@@ -641,17 +648,34 @@ mod tests {
 
     #[test]
     fn wild_points_stay_sound() {
-        let mut points = line(2000.0, 5.0, 0.05, 5.0);
-        points[100].lat += 5000.0 / M_PER_DEG_LAT;
-        points[200].time_ms = points[150].time_ms;
-        points[300].ele = Some(f64::NAN);
-        points[310].ele = Some(f64::INFINITY);
-        for activity in Activity::ALL {
-            let t = track(activity, SegmentReason::Start, points.clone());
-            for b in section_blocks(&t, StatsParams::for_activity) {
-                assert!(b.is_none_or(|b| b.is_sound()), "{activity:?}: {b:?}");
+        // Uphill and on a gentle descent, where bike legs have a negative
+        // part per kg: sound blocks, and every timed section with a model has some.
+        for grade in [0.05, -0.02] {
+            let mut points = line(2000.0, 5.0, grade, 5.0);
+            points[100].lat += 5000.0 / M_PER_DEG_LAT;
+            points[200].time_ms = points[150].time_ms;
+            points[300].ele = Some(f64::NAN);
+            points[310].ele = Some(f64::INFINITY);
+            for activity in Activity::ALL {
+                let t = track(activity, SegmentReason::Start, points.clone());
+                for b in section_blocks(&t, StatsParams::for_activity) {
+                    assert!(b.is_none_or(|b| b.is_sound()), "{activity:?}: {b:?}");
+                    assert_eq!(b.is_some(), has_model(activity), "{activity:?} at {grade}");
+                }
             }
         }
+    }
+
+    #[test]
+    fn blocks_are_sound_while_110_kg_cost_nothing_negative() {
+        let b = |per_kg_j, fixed_j| EnergyBlocks { per_kg_j, fixed_j };
+        assert!(b(0.0, 0.0).is_sound());
+        assert!(b(-1.0, 110.0).is_sound());
+        assert!(b(-1.0, 200.0).is_sound());
+        assert!(!b(-1.0, 109.0).is_sound());
+        assert!(!b(1.0, -1.0).is_sound());
+        assert!(!b(f64::NAN, 0.0).is_sound());
+        assert!(!b(0.0, f64::INFINITY).is_sound());
     }
 
     /// Small deterministic generator of standard normal numbers.
@@ -879,6 +903,29 @@ mod tests {
         }
 
         #[test]
+        fn basal_is_never_negative() {
+            // The smallest allowed body, as old as allowed: Mifflin-St Jeor goes below 0.
+            let mut p = BodyProfile::new();
+            p.apply(
+                &BodyFields {
+                    sex: Sex::Female,
+                    birth_year: Some(1900),
+                    height_cm: Some(80.0),
+                    bike_kg: 0.0,
+                    weight_kg: Some(20.0),
+                },
+                T0,
+                T0,
+                2026,
+            )
+            .unwrap();
+            assert_eq!(basal_w(&p, 20.0, 2026), Some(0.0));
+            let s = section(Activity::Hike, 12_500.0, 0.0);
+            let e = section_energy(&s, &p, 0).unwrap();
+            assert!(e.gross_j >= e.net_j, "{e:?}");
+        }
+
+        #[test]
         fn year_of_known_dates() {
             assert_eq!(year_of(0), 1970);
             assert_eq!(year_of(T0), 2023);
@@ -950,6 +997,92 @@ mod tests {
             let mut rest = section(Activity::Hike, 0.0, 0.0);
             rest.rest = true;
             assert!(tour_energy(&[rest], &p, 0).total.is_none());
+        }
+
+        /// Net kcal of every section of `track` for a 64 kg rider with a
+        /// 14 kg bike, through the stored values as a tour gets them.
+        fn section_kcal(track: &Track) -> Vec<Option<f64>> {
+            let values = crate::tour_values(track).sections.sections;
+            assert!(values.iter().all(SectionValues::is_sound), "{values:?}");
+            let p = profile(64.0);
+            tour_energy(&values, &p, 0)
+                .sections
+                .iter()
+                .map(|e| e.map(|e| kcal(e.net_j)))
+                .collect()
+        }
+
+        #[test]
+        fn gentle_descent_has_a_positive_number() {
+            for (activity, kmh) in [(Activity::Bike, 22.0), (Activity::Mtb, 20.0)] {
+                for grade in [-0.018, -0.025] {
+                    let v = kmh / 3.6;
+                    let points = line(5000.0, v, grade, v);
+                    let b = blocks(activity, points.clone());
+                    assert!(
+                        b.is_some_and(|b| b.is_sound()),
+                        "{activity:?} at {grade}: {b:?}"
+                    );
+                    let k = section_kcal(&track(activity, SegmentReason::Start, points));
+                    assert!(
+                        k[0].is_some_and(|k| k > 0.0),
+                        "{activity:?} at {grade}: {k:?}"
+                    );
+                }
+            }
+        }
+
+        #[test]
+        fn descent_after_a_rest_at_the_top_has_a_number() {
+            let v = 22.0 / 3.6;
+            let up = line(5000.0, 4.0, 0.05, 4.0);
+            let top = *up.last().unwrap();
+            let t_top = top.time_ms.unwrap();
+            let rest: Vec<TrackPoint> = (0..60)
+                .map(|i| TrackPoint {
+                    time_ms: Some(t_top + (i + 1) * 5_000),
+                    ..top
+                })
+                .collect();
+            let t_down = t_top + 61 * 5_000;
+            let down: Vec<TrackPoint> = line(5000.0, v, -0.025, v)
+                .into_iter()
+                .map(|p| TrackPoint {
+                    lat: p.lat + (top.lat - 47.0),
+                    time_ms: p.time_ms.map(|t| t - T0 + t_down),
+                    ele: p.ele.map(|e| e + top.ele.unwrap()),
+                    ..p
+                })
+                .collect();
+            let segment = |points, reason| Segment {
+                points,
+                activity: None,
+                reason,
+            };
+            let t = Track {
+                name: None,
+                activity: Some(Activity::Bike),
+                segments: vec![
+                    segment(up, SegmentReason::Start),
+                    segment(rest, SegmentReason::Rest),
+                    segment(down, SegmentReason::RestEnd),
+                ],
+            };
+            let k = section_kcal(&t);
+            assert!(k[0].is_some_and(|k| k > 0.0), "{k:?}");
+            assert_eq!(k[1], Some(0.0));
+            assert!(k[2].is_some_and(|k| k > 0.0), "{k:?}");
+        }
+
+        #[test]
+        fn net_is_never_negative() {
+            // Possible above 110 kg moved on a gentle descent (accepted): shown as 0.
+            let p = profile(150.0);
+            let s = section(Activity::Bike, -10.0, 1200.0);
+            assert!(s.is_sound());
+            let e = section_energy(&s, &p, 0).unwrap();
+            assert_eq!(e.net_j, 0.0);
+            assert!(e.gross_j > 0.0);
         }
 
         #[test]

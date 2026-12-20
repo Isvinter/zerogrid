@@ -682,7 +682,8 @@ export interface BodyState {
   sync: BodySync;
 }
 
-export type EnergyStatus = "value" | "no_body" | "no_model" | "waiting" | "not_counted";
+/** `waiting`: the values get their building blocks later; `unavailable`: they never will (a bike tour without times). */
+export type EnergyStatus = "value" | "no_body" | "no_model" | "waiting" | "unavailable" | "not_counted";
 
 /** Energy above rest (net) except `gross_kcal`; kJ are the joules to show. */
 export interface TourEnergyView {

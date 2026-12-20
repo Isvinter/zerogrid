@@ -51,11 +51,15 @@ function whole(value: number, words: Words): string {
   return value.toLocaleString(words.locale, { maximumFractionDigits: 0 });
 }
 
+/** Rounded kcal below this show as "unter 10 kcal": the core rounds to 10, so this is a 0. */
+const LEAST_KCAL = 10;
+
 /**
  * The line "Energie" of a tour: "ca. 410 kcal · 1.720 kJ" and below it what
- * the number means; "Körperdaten fehlen" or "wird berechnet" without a
- * number; `null` where the tour has no such line (no model, not counted).
- * A missing number never shows as 0.
+ * the number means; "Körperdaten fehlen", "wird berechnet" or "nicht
+ * berechenbar" without a number; `null` where the tour has no such line (no
+ * model, not counted). A missing number never shows as 0, a tiny one as
+ * "unter 10 kcal".
  */
 export function energyLine(e: TourEnergyView, words: Words): { main: string; sub: string | null } | null {
   switch (e.status) {
@@ -66,22 +70,32 @@ export function energyLine(e: TourEnergyView, words: Words): { main: string; sub
       return { main: words.say("energy.no_body"), sub: null };
     case "waiting":
       return { main: words.say("energy.waiting"), sub: null };
+    case "unavailable":
+      return { main: words.say("energy.unavailable"), sub: null };
     case "value":
       break;
   }
   if (e.net_kcal === null || e.net_kj === null) return { main: words.say("energy.waiting"), sub: null };
   const parts = [words.say("energy.net")];
-  if (e.gross_kcal !== null) parts.push(words.say("energy.gross", { kcal: whole(e.gross_kcal, words) }));
+  if (e.gross_kcal !== null) {
+    parts.push(
+      e.gross_kcal < LEAST_KCAL ? words.say("energy.gross.below") : words.say("energy.gross", { kcal: whole(e.gross_kcal, words) }),
+    );
+  }
   if (e.partial) parts.push(words.say("energy.partial"));
   return {
-    main: words.say("energy.value", { kcal: whole(e.net_kcal, words), kj: whole(e.net_kj, words) }),
+    main:
+      e.net_kcal < LEAST_KCAL
+        ? words.say("energy.below")
+        : words.say("energy.value", { kcal: whole(e.net_kcal, words), kj: whole(e.net_kj, words) }),
     sub: parts.join(" · "),
   };
 }
 
-/** The net kcal of one section, "ca. 120 kcal"; `null` for a rest or a section without a value. */
+/** The net kcal of one section, "ca. 120 kcal" or "unter 10 kcal"; `null` for a rest or a section without a value. */
 export function sectionEnergy(kcal: number | null | undefined, words: Words): string | null {
-  return kcal === null || kcal === undefined ? null : words.say("energy.section", { kcal: whole(kcal, words) });
+  if (kcal === null || kcal === undefined) return null;
+  return kcal < LEAST_KCAL ? words.say("energy.below") : words.say("energy.section", { kcal: whole(kcal, words) });
 }
 
 /** The errors of the core about the body data and the extra load that the page shows as plain text. */

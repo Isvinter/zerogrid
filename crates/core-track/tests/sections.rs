@@ -355,4 +355,11 @@ fn non_finite_values_are_not_sound() {
     let mut x = s.sections[0].clone();
     x.dem_energy = Some(blocks(1.0, -1.0));
     assert!(!x.is_sound());
+    // A gentle descent by bike: negative per kg, but nothing negative for 110 kg.
+    let mut x = s.sections[0].clone();
+    x.energy = Some(blocks(-500.0, 80_000.0));
+    x.dem_energy = Some(blocks(-500.0, 55_000.0));
+    assert!(x.is_sound());
+    x.dem_energy = Some(blocks(-500.0, 54_999.0));
+    assert!(!x.is_sound());
 }

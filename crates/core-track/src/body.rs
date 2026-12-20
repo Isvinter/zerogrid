@@ -8,12 +8,18 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// Sex for the basal metabolic rate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sex {
     Female,
     Male,
     Unspecified,
+}
+
+impl fmt::Debug for Sex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Sex(..)")
+    }
 }
 
 impl Sex {
@@ -464,6 +470,12 @@ mod tests {
             format!("{:?}", p.weights[0]),
         ] {
             for secret in ["64", "168", "1985"] {
+                assert!(!text.contains(secret), "{text}");
+            }
+        }
+        for sex in [Sex::Female, Sex::Male, Sex::Unspecified] {
+            let text = format!("{sex:?}");
+            for secret in ["Female", "Male", "Unspecified", "female", "male"] {
                 assert!(!text.contains(secret), "{text}");
             }
         }

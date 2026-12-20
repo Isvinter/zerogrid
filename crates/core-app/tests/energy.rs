@@ -44,12 +44,17 @@ fn fields(kg: f64) -> BodyFields {
 /// About 5.5 km northwards at 5 km/h, slightly uphill, beginning on the
 /// morning of `DAY_ONE`.
 fn tour_gpx(activity: Activity) -> String {
+    gpx_of(activity, true)
+}
+
+/// [`tour_gpx`], with or without times.
+fn gpx_of(activity: Activity, timed: bool) -> String {
     let start = DAY_ONE + 8 * 3_600_000;
     let point = |i: i64| TrackPoint {
         lat: 47.0 + i as f64 * 0.000_125,
         lon: 11.0,
         ele: Some(600.0 + i as f64 * 0.5),
-        time_ms: Some(start + i * 10_000),
+        time_ms: timed.then_some(start + i * 10_000),
         h_accuracy_m: None,
         speed_mps: None,
     };
@@ -203,6 +208,33 @@ fn tour_without_blocks_waits() {
     // Brought up to date, the number is there.
     app.refresh_tour_values().unwrap();
     assert_eq!(app.tour_energy(id).unwrap().status, EnergyStatus::Value);
+}
+
+#[test]
+fn bike_tour_without_times_is_unavailable() {
+    let dir = temp_dir("energy-unavailable");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let id = app
+        .import_gpx(&gpx_of(Activity::Bike, false), None)
+        .unwrap()[0]
+        .id;
+    app.refresh_tour_values().unwrap();
+    let sections = app.track_detail(id).unwrap().record.sections.unwrap();
+    assert_eq!(sections.v, core_track::SECTION_RULES_VERSION);
+    assert_eq!(sections.sections[0].blocks(), None);
+
+    let view = app.tour_energy(id).unwrap();
+
+    // Values of the current rules without blocks: none will ever come.
+    assert_eq!(view.status, EnergyStatus::Unavailable);
+    assert_eq!((view.net_kcal, view.gross_kcal), (None, None));
+    assert_eq!(view.sections, vec![None]);
+    assert_eq!(app.track_detail(id).unwrap().energy, view);
+    assert_eq!(
+        serde_json::to_value(view.status).unwrap(),
+        serde_json::json!("unavailable")
+    );
 }
 
 #[test]

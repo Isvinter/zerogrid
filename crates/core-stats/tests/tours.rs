@@ -383,6 +383,22 @@ fn unsound_sections_are_left_out() {
 }
 
 #[test]
+fn sections_of_a_gentle_descent_count() {
+    // A bike section on a gentle descent: gravity gives per kg, the air costs.
+    let mut descent = section(Activity::Bike, Some(Y2026 + DAY), 5.0, 0.0, 900.0);
+    let blocks = core_track::EnergyBlocks {
+        per_kg_j: -500.0,
+        fixed_j: 80_000.0,
+    };
+    descent.energy = Some(blocks);
+    descent.dem_energy = Some(blocks);
+    let tours = [tour(1, vec![descent])];
+    let s = tour_statistics(&tours, &overall());
+    assert_eq!(s.sums.distance_m, 5000.0);
+    assert_eq!(s.sums.tours, 1);
+}
+
+#[test]
 fn records_per_sport_use_only_their_sections() {
     let tours = [
         tour(

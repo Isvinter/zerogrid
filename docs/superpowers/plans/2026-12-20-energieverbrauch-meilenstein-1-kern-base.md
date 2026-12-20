@@ -45,7 +45,7 @@
   ```rust
   #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
   pub struct EnergyBlocks { pub per_kg_j: f64, pub fixed_j: f64 }
-  impl EnergyBlocks { pub fn is_sound(&self) -> bool }          // beide endlich und >= 0
+  impl EnergyBlocks { pub fn is_sound(&self) -> bool }          // beide endlich, fixed_j >= 0 und per_kg_j·110 + fixed_j >= 0 (per_kg_j darf auf sanfter Rad-Abfahrt negativ sein; korrigiert nach dem Abschluss-Review, C1)
   pub fn has_model(activity: Activity) -> bool;                  // Bike, Mtb, Hike, SkiTour
   /// Ein Eintrag je Segment. None: Rast, kein Modell, oder (außer Hike) keine Zeiten.
   pub fn section_blocks(track: &Track, params_of: impl Fn(Activity) -> StatsParams) -> Vec<Option<EnergyBlocks>>;
@@ -117,8 +117,8 @@ Regeln, die Signatur und Tests nicht festlegen:
 - Produces (`energy.rs`):
   ```rust
   pub struct Energy { pub net_j: f64, pub gross_j: f64 }
-  pub fn basal_w(profile: &BodyProfile, weight_kg: f64, year: i32) -> Option<f64>;   // Mifflin-St Jeor, in Watt
-  /// None ohne vollständige Körperdaten, ohne Bausteine oder ohne Modell. Rast: net 0, gross Grundumsatz.
+  pub fn basal_w(profile: &BodyProfile, weight_kg: f64, year: i32) -> Option<f64>;   // Mifflin-St Jeor, in Watt, nicht unter 0 (Review M8)
+  /// None ohne vollständige Körperdaten, ohne Bausteine oder ohne Modell. Rast: net 0, gross Grundumsatz. net wird bei 0 abgeschnitten (über 110 kg auf sanfter Abfahrt; Review C1).
   pub fn section_energy(section: &SectionValues, profile: &BodyProfile, extra_load_g: u32) -> Option<Energy>;
   pub struct TourEnergy { pub total: Option<Energy>, pub sections: Vec<Option<Energy>>, pub partial: bool }
   pub fn tour_energy(sections: &[SectionValues], profile: &BodyProfile, extra_load_g: u32) -> TourEnergy;

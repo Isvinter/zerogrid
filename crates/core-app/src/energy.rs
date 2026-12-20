@@ -6,8 +6,8 @@
 
 use core_storage::{MAX_EXTRA_LOAD_G, Storage, StorageError, TrackRecord};
 use core_track::{
-    Activity, BodyError, BodyProfile, SectionValues, has_model, kcal, round_kcal, round_kj,
-    tour_energy,
+    Activity, BodyError, BodyProfile, SECTION_RULES_VERSION, SectionValues, has_model, kcal,
+    round_kcal, round_kj, tour_energy,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -28,6 +28,9 @@ pub enum EnergyStatus {
     /// The building blocks are missing still: the values are of older rules
     /// or wait for the points.
     Waiting,
+    /// The values are of the current rules, but no section has building
+    /// blocks, nor will it get any: a bike tour without times, for example.
+    Unavailable,
     /// A tour taken over from somebody else that does not count here.
     NotCounted,
 }
@@ -108,11 +111,13 @@ pub(crate) fn energy_view(
         ));
     }
     // Values that do not belong to the sections here say nothing about them.
-    let values: Option<&[SectionValues]> = record
+    let fitting = record
         .sections
         .as_ref()
-        .filter(|s| s.sections.len() == segments)
-        .map(|s| s.sections.as_slice());
+        .filter(|s| s.sections.len() == segments);
+    // Values of older rules get their blocks later; current ones have theirs.
+    let current = fitting.is_some_and(|s| s.v >= SECTION_RULES_VERSION);
+    let values: Option<&[SectionValues]> = fitting.map(|s| s.sections.as_slice());
     let modelled = match values {
         Some(values) => values.iter().any(|s| !s.rest && has_model(s.activity)),
         None => has_model(record.activity),
@@ -139,7 +144,10 @@ pub(crate) fn energy_view(
     };
     let energy = tour_energy(values, &profile, load.unwrap_or(0));
     let Some(total) = energy.total else {
-        return Ok(waiting);
+        return Ok(match current {
+            true => TourEnergyView::without(EnergyStatus::Unavailable, segments, load, true),
+            false => waiting,
+        });
     };
     let shown = |j: f64| round_kcal(kcal(j));
     Ok(TourEnergyView {

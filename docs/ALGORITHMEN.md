@@ -1148,8 +1148,12 @@ Die fertige Zahl ist später `per_kg_j · bewegte Masse + fixed_j`. Die Baustein
 den Punkten ab, nicht von den Körperdaten.
 
 Keine Bausteine (`None`) gibt es für Rasten, für Longboard, „Keine Angabe“ und Flüge, für
-Rad, MTB und Skitour ohne Zeitstempel, und wenn die Summe eines Abschnitts nicht endlich und
-nicht negativ ist. Wandern ohne Zeitstempel rechnet mit allen Wegstücken.
+Rad, MTB und Skitour ohne Zeitstempel, und wenn die Summe eines Abschnitts nicht stimmig ist.
+Stimmig (`EnergyBlocks::is_sound`) heißt: beide Werte endlich, `fixed_j ≥ 0` und
+`per_kg_j · 110 + fixed_j ≥ 0`. `per_kg_j` darf negativ sein: Auf einer sanften Abfahrt mit dem
+Rad schiebt die Schwerkraft (negativer Anteil je kg), während die Luft kostet; jedes zählende
+Wegstück erfüllt die Bedingung nach der Bergab-Regel, also auch ihre Summe. Wandern ohne
+Zeitstempel rechnet mit allen Wegstücken.
 
 ### Wegstücke
 
@@ -1214,8 +1218,9 @@ luft_j        = 0,5 · ρ · CdA · v² · d                     ρ = 1,225 · e
   Zehn Halte aus 18 km/h werden zu 91–104 % gezählt (`stop_and_go_counts_its_accelerations`).
   Kleine Tempowechsel unter 3 m/s zählen nicht (eher zu wenig als zu viel).
 - **Bergab-Regel:** Ist `masse_j_je_kg · 110 kg + luft_j ≤ 0`, rollt das Rad von selbst; das
-  Wegstück zählt gar nicht. Sonst zählen beide Anteile voll. Ab 110 kg bewegter Masse kann ein
-  Wegstück geringfügig negativ beitragen (hingenommen).
+  Wegstück zählt gar nicht. Sonst zählen beide Anteile voll, auch ein negativer Anteil je kg.
+  Ab 110 kg bewegter Masse kann ein Wegstück geringfügig negativ beitragen (hingenommen);
+  `section_energy` schneidet die Nettozahl eines Abschnitts bei 0 ab.
 - Stoffwechsel = mechanisch / (0,97 Antrieb · 0,24 Wirkungsgrad).
 - **Tretanteil:** je zählendes Wegstück 1,2 J je kg und Sekunde dazu (Beine bewegen ohne Last,
   etwa 1 MET, wie in der ACSM-Radformel).
@@ -1250,7 +1255,7 @@ und dem Zusatzgewicht die Zahl. Es sind reine Funktionen; die fertige Zahl wird 
 gespeichert.
 
 ```
-netto_j  = per_kg_j · bewegte_masse_kg + fixed_j
+netto_j  = max(0, per_kg_j · bewegte_masse_kg + fixed_j)
 brutto_j = netto_j + grundumsatz_w · gesamtzeit_s
 ```
 
@@ -1261,7 +1266,8 @@ brutto_j = netto_j + grundumsatz_w · gesamtzeit_s
 - Grundumsatz nach Mifflin-St Jeor: `10·kg + 6,25·cm − 5·Alter + s` kcal je Tag mit `s = +5`
   (männlich), `−161` (weiblich), `−78` (keine Angabe), umgerechnet in Watt (1 kcal = 4184 J).
   Alter = Jahr (UTC) des Abschnittsbeginns − Geburtsjahr; ohne Zeit das Jahr des ersten
-  Gewichtseintrags. Der Grundumsatz rechnet mit dem Körpergewicht allein.
+  Gewichtseintrags. Der Grundumsatz rechnet mit dem Körpergewicht allein und ist nie kleiner
+  als 0 (bei den kleinsten und ältesten erlaubten Angaben ergäbe die Formel weniger).
 - Rast: netto 0, brutto nur Grundumsatz über die Gesamtzeit.
 - Kein Wert (`None`, nicht 0) ohne vollständige Körperdaten (Geburtsjahr, Größe, ein Gewicht),
   bei Aktivitäten ohne Modell (Longboard, „Keine Angabe“) und bei einem Abschnitt ohne
@@ -1286,8 +1292,11 @@ Reihenfolge:
 - `no_model`: kein Abschnitt außer Rasten hat ein Modell (Longboard, „Keine Angabe“, Flug).
   Passen die Werte nicht zu den Abschnitten, entscheidet die Sportart der Tour.
 - `no_body`: Körperdaten fehlen, sind unvollständig oder nicht lesbar.
-- `waiting`: kein Abschnitt mit Modell hat schon Bausteine (Werte nach Regeln 1, Punkte noch
-  nicht da; auch eine Rad-Tour ohne Zeiten bleibt hier).
+- `waiting`: kein Abschnitt mit Modell hat schon Bausteine, und sie kommen noch: Die Werte
+  sind nach älteren Regeln (Version unter `SECTION_RULES_VERSION`) oder passen nicht zu den
+  Abschnitten (Punkte noch nicht da).
+- `unavailable`: die Werte sind nach den aktuellen Regeln, aber kein Abschnitt mit Modell hat
+  Bausteine, und es kommen auch keine (eine Rad-Tour ohne Zeiten).
 - `value`: netto und brutto in kcal, netto in kJ, je Abschnitt netto in kcal (Rasten ohne
   eigenen Wert), alles gerundet; `partial` wie bei `tour_energy`.
 

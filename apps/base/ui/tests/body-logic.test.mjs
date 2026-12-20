@@ -87,6 +87,24 @@ test("energyLine never shows 0 kcal for a missing number", () => {
   assert.deepEqual(energyLine(view({ net_kcal: null }), words), { main: "wird berechnet", sub: null });
 });
 
+test("energyLine says when no number can be computed: no number, no button", () => {
+  const without = { net_kcal: null, net_kj: null, gross_kcal: null, sections: [null] };
+  assert.deepEqual(energyLine(view({ ...without, status: "unavailable" }), words), { main: "nicht berechenbar", sub: null });
+});
+
+test("a tour under 5 kcal never shows ca. 0 kcal", () => {
+  const tiny = energyLine(view({ net_kcal: 0, net_kj: 10, gross_kcal: 0, sections: [0] }), words);
+  assert.deepEqual(tiny, { main: "unter 10 kcal", sub: "zusätzlich zum Grundumsatz · gesamt unter 10 kcal" });
+  assert.equal(sectionEnergy(0, words), "unter 10 kcal");
+  for (const text of [tiny.main, tiny.sub, sectionEnergy(0, words)]) assert.ok(!text.includes("ca. 0"), text);
+  // From 10 kcal on the number shows as usual.
+  assert.deepEqual(energyLine(view({ net_kcal: 10, net_kj: 40, gross_kcal: 30 }), words), {
+    main: "ca. 10 kcal · 40 kJ",
+    sub: "zusätzlich zum Grundumsatz · gesamt ca. 30 kcal",
+  });
+  assert.equal(sectionEnergy(10, words), "ca. 10 kcal");
+});
+
 test("sectionEnergy shows a value and nothing for a rest", () => {
   assert.equal(sectionEnergy(120, words), "ca. 120 kcal");
   assert.equal(sectionEnergy(1050, words), "ca. 1.050 kcal");

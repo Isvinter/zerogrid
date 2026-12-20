@@ -148,7 +148,9 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
   sind auf 10 gerundet (ab 1000 auf 50), kJ auf 10 (ab 5000 auf 100). Haben Abschnitte keinen
   Wert, sagt die Zeile „ohne Abschnitte ohne Angabe“. Fehlen die Körperdaten, steht dort
   „Körperdaten fehlen“; ein Klick führt zu ihnen. Solange die Tour noch nachgerechnet wird, steht
-  „wird berechnet“. Andere Sportarten und Flüge haben keine Zeile, ebenso übernommene Touren, die
+  „wird berechnet“. Lässt sich die Zahl aus der Tour gar nicht rechnen (etwa eine Radtour aus
+  einer GPX-Datei ohne Zeiten), steht „nicht berechenbar“. Liegt sie unter 5 kcal, steht „unter
+  10 kcal“. Andere Sportarten und Flüge haben keine Zeile, ebenso übernommene Touren, die
   nicht in der eigenen Statistik zählen. Im Reiter „Abschnitte“ hat jeder Abschnitt außer den
   Pausen seinen eigenen Wert. Die Zahl wird nirgends gespeichert und geht in keinen Export.
 - **Zusatzgewicht:** Darunter steht das Feld „Zusatzgewicht“ in kg (Rucksack, Taschen, Einkauf).
