@@ -3,9 +3,12 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use flight_core::flight_recording::FlightRecording;
+use flight_core::flight_times::{self, TimesNote};
 use flight_core::flightlog::{self, FlightSummary};
 use flight_core::geo::distance_m;
 use flight_core::igc::{IgcFile, Record};
+use flight_core::terrain::Terrain;
 use flight_core::time::UtcDateTime;
 use serde::Serialize;
 
@@ -112,6 +115,74 @@ pub fn track(dir: &Path, file_name: &str) -> io::Result<Vec<TrackPoint>> {
             altitude_m: f64::from(flightlog::display_altitude_m(fix)),
         })
         .collect())
+}
+
+/// A flight for the 3D replay: the points from takeoff to landing with time and ground.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayFlight {
+    pub points: Vec<ReplayPoint>,
+    /// The first point is the detected takeoff (it sits on the ground).
+    pub start_grounded: bool,
+    /// The recording went on after the landing.
+    pub end_grounded: bool,
+}
+
+/// One point of a [`ReplayFlight`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayPoint {
+    /// Unix milliseconds.
+    pub time_ms: i64,
+    pub latitude_deg: f64,
+    pub longitude_deg: f64,
+    /// The altitude Sky shows, as [`track`] gives it.
+    pub altitude_m: f64,
+    /// The ground below, where the terrain knows it.
+    pub ground_m: Option<f64>,
+}
+
+/// How much later than the landing the recording must go on to count as "went on".
+const END_GROUNDED_MARGIN_MS: i64 = 5000;
+
+/// The points of one flight from takeoff to landing, with time and ground, for the 3D
+/// replay. The file is read once, by [`FlightRecording`] (the reader Base uses), so
+/// times and takeoff/landing are the same as in Base. That reader drops damaged B
+/// records, fixes without a 3D fix (when the file has any 3D fix) and fixes whose time
+/// does not increase; [`track`] keeps them. So the points are not matched to `track`
+/// by index: the altitude is chosen by the rule of `flightlog::display_altitude_m`
+/// (GPS where there are 3D fixes, else pressure), which is the same for every fix the
+/// recording keeps.
+pub fn replay(dir: &Path, file_name: &str, terrain: &dyn Terrain) -> io::Result<ReplayFlight> {
+    let bytes = std::fs::read(checked_path(dir, file_name)?)?;
+    let recording = FlightRecording::read(&bytes)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let (file, _) = IgcFile::parse_lenient(&bytes);
+    let has_3d = file.fixes().any(|fix| fix.fix_3d);
+
+    let times = flight_times::detect(&recording, terrain);
+    let last_ms = recording.points[recording.points.len() - 1].time_ms;
+    let points = recording
+        .points
+        .iter()
+        .filter(|point| point.time_ms >= times.start_ms && point.time_ms <= times.end_ms)
+        .map(|point| ReplayPoint {
+            time_ms: point.time_ms,
+            latitude_deg: point.latitude_deg,
+            longitude_deg: point.longitude_deg,
+            altitude_m: f64::from(if has_3d {
+                point.gps_altitude_m
+            } else {
+                point.pressure_altitude_m
+            }),
+            ground_m: terrain.elevation_m(point.latitude_deg, point.longitude_deg),
+        })
+        .collect();
+    Ok(ReplayFlight {
+        points,
+        start_grounded: times.note == TimesNote::Detected,
+        end_grounded: times.end_ms < last_ms - END_GROUNDED_MARGIN_MS,
+    })
 }
 
 /// Deletes one flight for good.
@@ -455,6 +526,99 @@ mod tests {
 
         delete(&dir, "2026-07-28-100000.igc").unwrap();
         assert_eq!(list(&dir).unwrap(), Vec::new());
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    struct FixedGround(Option<f64>);
+    impl Terrain for FixedGround {
+        fn elevation_m(&self, _lat: f64, _lon: f64) -> Option<f64> {
+            self.0
+        }
+    }
+
+    #[test]
+    fn replay_gives_time_and_ground() {
+        let dir = test_dir("replay-ground");
+        write_flight(&dir, "2026-07-28-100000.igc", 28, 6);
+
+        let flight = replay(&dir, "2026-07-28-100000.igc", &FixedGround(Some(900.0))).unwrap();
+        let track = track(&dir, "2026-07-28-100000.igc").unwrap();
+        assert!(flight.points.len() >= 2);
+        for pair in flight.points.windows(2) {
+            assert_eq!(pair[1].time_ms - pair[0].time_ms, 1000);
+        }
+        for point in &flight.points {
+            assert_eq!(point.ground_m, Some(900.0));
+            let same = track
+                .iter()
+                .find(|t| (t.latitude_deg - point.latitude_deg).abs() < 1e-9)
+                .unwrap();
+            assert_eq!(point.altitude_m, same.altitude_m);
+        }
+        // 2026-07-28 10:00:00 UTC.
+        assert_eq!(flight.points[0].time_ms, 1_785_232_800_000);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replay_without_terrain_has_no_ground() {
+        let dir = test_dir("replay-no-ground");
+        write_flight(&dir, "2026-07-28-100000.igc", 28, 6);
+
+        let flight = replay(&dir, "2026-07-28-100000.igc", &FixedGround(None)).unwrap();
+        assert!(!flight.points.is_empty());
+        assert!(flight.points.iter().all(|p| p.ground_m.is_none()));
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replay_of_a_session_without_takeoff_is_not_grounded_at_the_start() {
+        let dir = test_dir("replay-no-takeoff");
+        let session = write_session(&dir, 8, 2.0);
+        let name = keep_session(
+            &dir,
+            &session,
+            IgcFile::parse_bytes(&std::fs::read(&session).unwrap()).unwrap(),
+        )
+        .unwrap();
+
+        let flight = replay(&dir, &name, &FixedGround(None)).unwrap();
+        assert!(!flight.start_grounded);
+        assert_eq!(flight.points.len(), 8);
+        assert!(!flight.end_grounded);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replay_keeps_only_the_fixes_the_recording_keeps_and_their_altitude() {
+        let dir = test_dir("replay-damaged");
+        let mut text = String::new();
+        text.push_str("HFDTE280726\r\n");
+        text.push_str("B1000004700000N01100000EA0100001000\r\n");
+        text.push_str("B100001garbage\r\n");
+        // No 3D fix: the recording drops it, as it has 3D fixes elsewhere.
+        text.push_str("B1000024700200N01100000EV0100001500\r\n");
+        text.push_str("B1000034700300N01100000EA0100001003\r\n");
+        std::fs::write(dir.join("2026-07-28-100000.igc"), text).unwrap();
+
+        let flight = replay(&dir, "2026-07-28-100000.igc", &FixedGround(None)).unwrap();
+        let altitudes: Vec<f64> = flight.points.iter().map(|p| p.altitude_m).collect();
+        assert_eq!(altitudes, vec![1000.0, 1003.0]);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replay_rejects_a_file_with_one_fix() {
+        let dir = test_dir("replay-one-fix");
+        write_flight(&dir, "2026-07-28-100000.igc", 28, 1);
+
+        let error = replay(&dir, "2026-07-28-100000.igc", &FixedGround(None)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
