@@ -171,7 +171,13 @@ export async function flightMapSelfTest({ view, tours, regions, airspace, replay
       return !el<HTMLInputElement>("auto-flying").checked;
     });
 
-    await replaySelfTest({ view, replay, flight: sylvenstein }, report);
+    // A tour that is no flight, near the flight, for leaving the replay by another tour.
+    const trackIds = async () => (await api.toursOverview()).tracks.map((track) => track.id);
+    const tracksBefore = await trackIds();
+    await tours.importPaths([`${dir}/gpx/real/tour_sylvensteinsee.gpx`]);
+    const tour = (await trackIds()).find((id) => !tracksBefore.includes(id));
+    if (tour === undefined) throw new Error("tour not imported");
+    await replaySelfTest({ view, replay, flight: sylvenstein, tour }, report);
     report.ok = Object.values(report).every((value) => value === true);
   } catch (e) {
     report.ok = false;

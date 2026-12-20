@@ -249,7 +249,8 @@ Ein Flug mit Track läuft noch einmal in 3D über dem Gelände ab.
   Ziehen mit der rechten Maustaste dreht und kippt um ihn, auch während es läuft.
   Ziehen mit der linken Maustaste verschiebt das Bild und schaltet auf „Frei“.
 - **Kamera „Frei“:** Die Karte bewegt sich wie sonst; der Schirm fliegt durchs Bild. „Verfolgen“
-  holt ihn zurück in die Mitte, mit der Richtung und dem Abstand von vorher.
+  holt ihn sofort zurück in die Mitte, mit Richtung und Neigung von jetzt und dem Zoom von vorher;
+  was in „Frei“ mit dem Mausrad gezoomt wurde, kommt dazu.
 - **Tasten:** Leertaste startet und hält an, ← und → springen 10 s, mit Umschalt 60 s, `Escape`
   schließt.
 - **Linie:** Der geflogene Teil ist nach Steigen gefärbt: blau Sinken, hell um null, rot Steigen
@@ -260,8 +261,10 @@ Ein Flug mit Track läuft noch einmal in 3D über dem Gelände ab.
   (höchstens 150 m, dazwischen über die Zeit gemischt). Die Höhe über Grund ist dann ein
   Schätzwert, kein Messwert, und steht mit „ca.“. „Höhe“ bleibt der aufgezeichnete Wert wie im
   Flugbuch. Wo keine Höhendaten sind, steht „– über Grund“ und die Karte ist dort flach.
-- **Schließen:** mit ×, dem Knopf „3D-Replay“, `Escape`, einem anderen Flug oder einem anderen
-  Bereich. Die Karte ist danach wie vorher. Steht das Replay still, zeichnet Base nichts neu.
+- **Schließen:** mit ×, dem Knopf „3D-Replay“, `Escape`, einer anderen Tour oder einem anderen
+  Bereich. Die Karte ist danach wie vorher: flach, mit Ausschnitt, Zoom, Richtung und Neigung von
+  vor dem Öffnen (bei einer anderen Tour zeigt sie dann diese). Ändern sich die Zeiten des Flugs
+  („Zeiten ändern“), schließt das Replay ebenfalls. Steht das Replay still, zeichnet Base nichts neu.
 
 Die Sicherung der Flüge steht unter [Daten und Backup](#daten-und-backup). Mit einem Konto gleicht Base die Flüge mit dem
 Server und mit Sky ab (siehe [Flüge im Abgleich](SERVER.md#flüge-im-abgleich)); das ersetzt keine
