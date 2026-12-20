@@ -598,7 +598,9 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   auf einem neuen Gerät, dass die Daten am Server nicht lesbar sind, und lässt sie neu eintragen.
 - **Grenzen:** Die Verschlüsselung schützt vor dem, der nur an den Ordner `data` des Servers
   kommt, nicht vor dem Betreiber eines Servers, der das Programm verändert: Beim Anmelden geht das
-  Passwort an den Server (wie heute zum Prüfen), ein verändertes Programm könnte es mitlesen. Auf
+  Passwort an den Server (wie heute zum Prüfen), ein verändertes Programm könnte es mitlesen. Auch
+  wer im Netz mitlesen kann, sieht das Passwort beim Anmelden: Der Server spricht HTTP ohne
+  Verschlüsselung (kein TLS); im eigenen Netz oder über das VPN ist das der Schutz, den es gibt. Auf
   den Geräten liegen die Körperdaten und der Schlüssel unverschlüsselt in der Datenbank; wer die
   Dateien eines Geräts öffnen kann, sieht sie (wie unter [Konten in Base](#konten-in-base)). Ein
   schwaches Passwort lässt sich durch Durchprobieren finden, auch wenn jeder Versuch teuer ist. Die
