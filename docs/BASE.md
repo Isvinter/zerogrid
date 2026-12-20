@@ -254,8 +254,9 @@ Ein Flug mit Track läuft noch einmal in 3D über dem Gelände ab.
 - **Tasten:** Leertaste startet und hält an, ← und → springen 10 s, mit Umschalt 60 s, `Escape`
   schließt.
 - **Linie:** Der geflogene Teil ist nach Steigen gefärbt: blau Sinken, hell um null, rot Steigen
-  (voll ab 3 m/s). Der kommende Teil ist blass. Blasse, dünne gerade Stücke sind Lücken der
-  Aufzeichnung (mehr als 30 s ohne Punkt). Ein weißes Lot führt vom Schirm zum Boden.
+  (voll ab 3 m/s), mit dunklem Rand. Der kommende Teil ist blass. Blasse, dünne gerade Stücke
+  sind Lücken der Aufzeichnung (mehr als 30 s ohne Punkt). Ein weißes Lot führt vom Schirm zum
+  Boden. Die Linie des Flugs auf dem Boden ist während des Replays dünn und halb durchsichtig.
 - **„ca. … über Grund“:** GPS- und Druckhöhe liegen oft Dutzende Meter neben dem Höhenmodell.
   Steht der Flug an Start oder Landung am Boden, gleicht Base die Linie dort an das Gelände an
   (höchstens 150 m, dazwischen über die Zeit gemischt). Die Höhe über Grund ist dann ein

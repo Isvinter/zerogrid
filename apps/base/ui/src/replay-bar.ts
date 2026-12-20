@@ -152,6 +152,7 @@ export class ReplayBar {
     this.mapKeys = map.keyboard.isEnabled();
     map.keyboard.disable();
     $("map-wrap").classList.add("replaying");
+    this.view.setQuietTours(true);
     $("replay-bar").hidden = false;
     const sources = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
     if (sources) this.sources.observe(sources);
@@ -202,6 +203,7 @@ export class ReplayBar {
     this.dragging = false;
     if (this.mapKeys) map.keyboard.enable();
     $("map-wrap").classList.remove("replaying");
+    this.view.setQuietTours(false);
     this.sources.disconnect();
     $("replay-bar").hidden = true;
     if (camera) map.jumpTo(camera);

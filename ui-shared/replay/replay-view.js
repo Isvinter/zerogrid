@@ -66,7 +66,12 @@ const SKY = {
   "horizon-fog-blend": 0.6,
   "fog-ground-blend": 0.85,
 };
-const LINE_PX = 3;
+// The flown track is the main thing in the picture: a strong line on a dark casing. The casing is
+// dark because the line is nearly white around zero climb.
+const LINE_PX = 4.5;
+const CASING_PX = 7.5;
+/** The part still to come and the gaps stay as thin as before. */
+const FAINT_PX = 3;
 const PLUMB_PX = 1.5;
 const GLIDER_PX = 16;
 /** Per plumb vertex: 1 where it lies at the glider, 0 where it lies at the ground (as `ribbon` orders them). */
@@ -107,6 +112,7 @@ precision highp float;
 uniform float u_now;
 uniform float u_alpha;
 uniform float u_faint;
+uniform float u_casing;
 in float v_time;
 in vec3 v_color;
 in float v_gap;
@@ -119,6 +125,7 @@ void main() {
   float a = 1.0;
   if (gap) { rgb = vec3(0.85); a = 0.4; }
   else if (faint) { rgb = vec3(0.85); a = 0.25; }
+  if (u_casing > 0.5) rgb = vec3(0.1, 0.12, 0.16);
   a *= u_alpha;
   color = vec4(rgb * a, a);
 }`;
@@ -209,6 +216,7 @@ class FlightLayer {
       now: gl.getUniformLocation(line, "u_now"),
       alpha: gl.getUniformLocation(line, "u_alpha"),
       faint: gl.getUniformLocation(line, "u_faint"),
+      casing: gl.getUniformLocation(line, "u_casing"),
       dotMatrix: gl.getUniformLocation(this.dot, "u_matrix"),
       dotSize: gl.getUniformLocation(this.dot, "u_size"),
     };
@@ -285,6 +293,7 @@ class FlightLayer {
     gl.uniform2f(u.view, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.uniform1f(u.now, this.nowS);
     gl.uniform1f(u.faint, 0);
+    gl.uniform1f(u.casing, 0);
 
     // Solid parts first, writing depth: plumb line (always flown) and the flown track.
     gl.bindVertexArray(plumbGl.vao);
@@ -296,6 +305,14 @@ class FlightLayer {
 
     const vertices = this.track.length / STRIDE;
     gl.bindVertexArray(trackGl.vao);
+    // The casing of the flown track writes no depth, so it lies below every part of the line.
+    gl.depthMask(false);
+    gl.uniform1f(u.casing, 1);
+    gl.uniform1f(u.width, CASING_PX * ratio);
+    gl.uniform1f(u.alpha, 0.85);
+    gl.drawArrays(gl.TRIANGLES, 0, vertices);
+    gl.depthMask(true);
+    gl.uniform1f(u.casing, 0);
     gl.uniform1f(u.width, LINE_PX * ratio);
     gl.uniform1f(u.alpha, 1);
     gl.drawArrays(gl.TRIANGLES, 0, vertices);
@@ -312,6 +329,7 @@ class FlightLayer {
     gl.depthMask(false);
     gl.useProgram(line);
     gl.uniform1f(u.faint, 1);
+    gl.uniform1f(u.width, FAINT_PX * ratio);
     gl.bindVertexArray(trackGl.vao);
     gl.drawArrays(gl.TRIANGLES, 0, vertices);
     gl.depthMask(true);

@@ -11,6 +11,7 @@ import {
   ScaleControl,
   setWorkerUrl,
   type CameraOptions,
+  type ExpressionSpecification,
   type GeoJSONSource,
   type MapMouseEvent,
   type PointLike,
@@ -188,6 +189,12 @@ function searchHitData(points: LatLon[]) {
 
 /** Widths in pixels of the tours' lines and of the white casing below them. */
 export const TOUR_WIDTHS = { selected: { line: 5, casing: 9 }, other: { line: 4, casing: 7 } };
+
+/**
+ * The tours' lines while a flight is replayed in 3D: the same colours on the same casing, but thin
+ * and half transparent, so that the line on the ground stays below the track in the air.
+ */
+const QUIET_TOURS = { factor: 0.6, opacity: 0.6 };
 
 /** One tour as drawn on the map. */
 export interface TourLine {
@@ -600,6 +607,7 @@ export class MapView {
   private picking = false;
   /** Waypoints can be dragged and have a menu only in the "plan" section. */
   private waypointsEditable = true;
+  private quietTours = false;
   /** Counts style changes so that a slow style load cannot overwrite a newer choice. */
   private styleRequest = 0;
   /** The elevation data the contour cache was filled from. */
@@ -789,6 +797,25 @@ export class MapView {
     });
   }
 
+  private tourWidth(part: "line" | "casing"): ExpressionSpecification {
+    const factor = this.quietTours ? QUIET_TOURS.factor : 1;
+    return ["case", ["get", "selected"], TOUR_WIDTHS.selected[part] * factor, TOUR_WIDTHS.other[part] * factor];
+  }
+
+  private tourOpacity(): number {
+    return this.quietTours ? QUIET_TOURS.opacity : 1;
+  }
+
+  /** Draws the tours' lines thin and half transparent (3D replay) or as usual. Holds over a style change. */
+  setQuietTours(quiet: boolean): void {
+    this.quietTours = quiet;
+    for (const [id, part] of [[TOUR_CASING, "casing"], [TOURS, "line"]] as const) {
+      if (!this.map.getLayer(id)) continue;
+      this.map.setPaintProperty(id, "line-width", this.tourWidth(part));
+      this.map.setPaintProperty(id, "line-opacity", this.tourOpacity());
+    }
+  }
+
   /** The tours in their colours and, above them, the highlighted section. */
   private addTourLayers(): void {
     this.map.addSource(TOURS, { type: "geojson", data: tourData(this.tours) });
@@ -801,7 +828,8 @@ export class MapView {
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": "#ffffff",
-        "line-width": ["case", ["get", "selected"], TOUR_WIDTHS.selected.casing, TOUR_WIDTHS.other.casing],
+        "line-width": this.tourWidth("casing"),
+        "line-opacity": this.tourOpacity(),
       },
     });
     this.map.addLayer({
@@ -811,7 +839,8 @@ export class MapView {
       layout: { "line-join": "round", "line-cap": "round" },
       paint: {
         "line-color": ["get", "color"],
-        "line-width": ["case", ["get", "selected"], TOUR_WIDTHS.selected.line, TOUR_WIDTHS.other.line],
+        "line-width": this.tourWidth("line"),
+        "line-opacity": this.tourOpacity(),
       },
     });
     this.map.addSource(HIGHLIGHT, { type: "geojson", data: highlightData(this.highlight) });
