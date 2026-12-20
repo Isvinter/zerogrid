@@ -768,11 +768,17 @@ const FlightMap = (() => {
     });
     // A flight chosen before the map existed: show it once the map has its size.
     map.once("load", fitSavedFlight);
-    // Moving the map by hand stops following; the "Folgen" button turns it back on.
-    map.on("dragstart", () => setFollow(false));
+    // Moving the map by hand stops following; the "Folgen" button turns it back on. The
+    // replay's gestures leave the live map's "Folgen" as it was.
+    map.on("dragstart", () => {
+      if (!replay) setFollow(false);
+    });
     map.on("move", updateLandingHint);
-    // The page asks for the kk7 points of the view once the map stands still.
-    map.on("moveend", () => onMoveEnd());
+    // The page asks for the kk7 points of the view once the map stands still; the replay
+    // moves the camera every frame and asks for nothing.
+    map.on("moveend", () => {
+      if (!replay) onMoveEnd();
+    });
     // A tap (not a drag) asks for the airspaces at that place.
     map.on("click", (event) => {
       if (!replay) onTap(event.lngLat.lat, event.lngLat.lng);

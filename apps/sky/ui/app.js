@@ -1193,6 +1193,7 @@ async function openReplay() {
     showReplayRefusal("3D nicht möglich");
     return;
   }
+  closeAirspaceInfo();
   renderReplay(replayView.state);
   const attribution = document.querySelector("#map .maplibregl-ctrl-attrib");
   if (attribution && attributionWatch) attributionWatch.observe(attribution);
@@ -1206,6 +1207,9 @@ function closeReplay() {
   replayView = null;
   try {
     FlightMap.closeReplay();
+  } catch (error) {
+    // The map is given back by FlightMap regardless; the vario's Start must not wait on this.
+    console.warn("closeReplay", error);
   } finally {
     hideReplayBar();
   }
@@ -3031,11 +3035,13 @@ function airspaceEntry(airspace) {
   return element;
 }
 
-$("close-airspace-info").addEventListener("click", () => {
+function closeAirspaceInfo() {
   airspaceRequest++;
   $("airspace-info").hidden = true;
   FlightMap.markTap(null);
-});
+}
+
+$("close-airspace-info").addEventListener("click", closeAirspaceInfo);
 
 function showAirspaceFiles(files) {
   airspaceFileList = files;
