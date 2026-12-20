@@ -35,9 +35,9 @@ use crate::{App, AppError};
 
 /// Argon2id cost of the local check value, the same as the server's: memory
 /// in KiB, passes, lanes.
-const ARGON_MEMORY_KIB: u32 = 19456;
-const ARGON_PASSES: u32 = 2;
-const ARGON_LANES: u32 = 1;
+pub(crate) const ARGON_MEMORY_KIB: u32 = 19456;
+pub(crate) const ARGON_PASSES: u32 = 2;
+pub(crate) const ARGON_LANES: u32 = 1;
 const SALT_LEN: usize = 16;
 
 /// Wrong passwords in a row after which an account waits.
@@ -248,7 +248,7 @@ fn overview(storage: &Storage) -> Result<AccountsOverview, AppError> {
     })
 }
 
-fn argon2() -> Result<Argon2<'static>, AppError> {
+pub(crate) fn argon2() -> Result<Argon2<'static>, AppError> {
     let params = Params::new(ARGON_MEMORY_KIB, ARGON_PASSES, ARGON_LANES, None)
         .map_err(|_| crate::TransferError::Internal)?;
     Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))

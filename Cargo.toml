@@ -39,6 +39,7 @@ zerogrid-server = { path = "apps/server" }
 argon2 = "0.6"
 axum = { version = "0.8", default-features = false, features = ["json", "query"] }
 base64 = "0.23"
+chacha20poly1305 = "0.11"
 flate2 = "1.1"
 getrandom = "0.4"
 hmac = "0.13"

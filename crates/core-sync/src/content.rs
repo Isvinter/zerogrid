@@ -21,6 +21,7 @@ pub const MESSAGE_TEXT_FORMAT: u32 = 1;
 pub const MESSAGE_FORMAT: u32 = 2;
 pub const MESSAGE_PART_FORMAT: u32 = 1;
 pub const CHAT_STATE_FORMAT: u32 = 1;
+pub const PROFILE_FORMAT: u32 = 1;
 /// Longest message text, in Unicode scalars after `trim`.
 pub const MESSAGE_TEXT_MAX: usize = 4000;
 
@@ -388,6 +389,19 @@ pub struct ChatStateData {
     pub read_until_ms: i64,
 }
 
+/// The body data of an account, sealed on the device; kind `profile`. The
+/// server holds only this; `key` says which key sealed it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileData {
+    pub v: u32,
+    /// Key mark (16 hex characters), not the key.
+    pub key: String,
+    /// Base64 (standard, padded) of the 24-byte nonce.
+    pub nonce: String,
+    /// Base64 (standard, padded) of the ciphertext with its tag.
+    pub ct: String,
+}
+
 #[cfg(test)]
 mod tests {
     use core_track::SectionValues;
@@ -585,6 +599,19 @@ mod tests {
         let value = serde_json::to_value(&none).unwrap();
         assert_eq!(value["weight_g"], serde_json::Value::Null);
         assert_eq!(serde_json::from_value::<GearData>(value).unwrap(), none);
+    }
+
+    #[test]
+    fn profile_data_round_trips() {
+        let data = ProfileData {
+            v: PROFILE_FORMAT,
+            key: "0123456789abcdef".into(),
+            nonce: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            ct: "c2VhbGVk".into(),
+        };
+        let text = serde_json::to_string(&data).unwrap();
+        let back: ProfileData = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, data);
     }
 
     #[test]
