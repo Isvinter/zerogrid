@@ -146,8 +146,18 @@ Steigung `i`, begrenzt auf −0,45 … +0,45:
 
 ```
 C(i) = 280,5·i⁵ − 58,7·i⁴ − 76,8·i³ + 51,9·i² + 19,6·i + 2,5     [J/(kg·m)]
-per_kg_j += C(i) · d          fixed_j bleibt 0
+W(i) = 1,10 · C(i)                          für i ≥ 0
+W(i) = 1,10 · max(C(i), 0,65 · C(0))        für i < 0   (Boden 1,625 J/(kg·m))
+per_kg_j += W(i) · d          fixed_j bleibt 0
 ```
+
+Boden und Geländefaktor (nach dem Abschluss-Review vom Nutzer entschieden): Minetti ist eine
+Laufbandkurve; ihr Minimum bergab (etwa 40 % des Gehens in der Ebene bei −12 %) liegt weit unter
+dem, was ein Abstieg auf einem Bergweg kostet, und echte Wege sind teurer als ein Laufband. Zum
+Vergleich: 5 km eben, 70 kg, rund 230 kcal netto (Prüfbereich 180–240); 5 km mit +12 % und 5 km
+mit −12 %, 80 kg + 8 kg Last, rund 820 kcal (vorher rund 680), davon der Abstieg rund 190 kcal
+(vorher rund 106). Feldwerte nach Pandolf liegen noch etwas höher; die Zahl bleibt eher zu
+niedrig als zu hoch. Der Boden und der Faktor gelten nur für Wandern, nicht für die Skitour.
 
 Bewegte Masse = Körper + Zusatzgewicht. Die Last zählt also wie Körpermasse; das ist die
 übliche Näherung für Lasten bis etwa ein Drittel des Körpergewichts.
@@ -156,7 +166,8 @@ Bewegte Masse = Körper + Zusatzgewicht. Die Last zählt also wie Körpermasse; 
 
 Die gröbste Schätzung der vier, so auch in `ALGORITHMEN.md` zu benennen.
 
-- Wegstücke mit Steigung ≥ −3 %: Gehformel × 1,3 (Schnee, Ski an den Füßen).
+- Wegstücke mit Steigung ≥ −3 %: Gehformel `C(i)` (ohne Boden und Geländefaktor des Wanderns)
+  × 1,3 (Schnee, Ski an den Füßen).
 - Wegstücke mit Steigung < −3 % (Abfahrt): nach Zeit, 4,65 J je kg und Sekunde (entspricht
   etwa 4 MET über Ruhe).
 
@@ -221,6 +232,8 @@ Die fertige Zahl wird nirgends gespeichert und nicht abgeglichen.
 Bereiche statt fester Zahlen, damit Feinarbeit an den Beiwerten möglich bleibt:
 
 - Gehen eben, 5 km, 70 kg, keine Last: netto 180–240 kcal.
+- Wandern 5 km mit +12 % und 5 km mit −12 %, 80 kg + 8 kg Last: netto 780–880 kcal, der Abstieg
+  allein 160–220 kcal.
 - Dasselbe mit 10 kg Last: um den Faktor 80/70 höher.
 - Wandern 1000 m Aufstieg auf 5 km, 70 kg: netto mindestens das 2,5-Fache der Ebene.
 - Rad eben, 10 km mit 18 km/h, 75 kg + 14 kg Rad: netto 180–250 kcal.
@@ -457,6 +470,10 @@ Je Meilenstein ein eigener Zweig und PR, Halt und Vorführung nach jedem.
 15. Schlüsselkennung im Eintrag, Hochladen nur bei passender Kennung, Gewichtsverlauf wird
     zusammengeführt statt ersetzt.
 16. Übernommene Touren zählen nur, wenn sie in der eigenen Statistik zählen.
+17. Wandern: Boden bergab bei 65 % der Gehkosten in der Ebene und Geländefaktor 1,10 auf die
+    Minetti-Kurve, damit Bergtouren nicht um ein Viertel bis ein Drittel zu niedrig ausfallen.
+    Vom Nutzer entschieden am 2026-12-20 nach dem Abschluss-Review; die Werte hat Claude
+    vorgeschlagen.
 
 Der Entwurf wurde von einem Prüfer aus Sicht des Bauenden gelesen; seine Punkte sind als
 Entscheidungen 13–16 und in den Prüffällen eingearbeitet.

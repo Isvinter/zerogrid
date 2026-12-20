@@ -1184,8 +1184,24 @@ Gehkosten nach Minetti u. a. 2002 (J Appl Physiol 93: 1039), Steigung `i` begren
 
 ```
 C(i) = 280,5·i⁵ − 58,7·i⁴ − 76,8·i³ + 51,9·i² + 19,6·i + 2,5     [J/(kg·m)]
-per_kg_j += C(i) · d          fixed_j = 0
+W(i) = 1,10 · C(i)                          für i ≥ 0
+W(i) = 1,10 · max(C(i), 0,65 · C(0))        für i < 0
+per_kg_j += W(i) · d          fixed_j = 0
 ```
+
+- **Boden bergab** `HIKE_DOWNHILL_FLOOR = 0,65`: bergab nie weniger als 65 % der Kosten in der
+  Ebene (1,625 J/(kg·m)). Minetti ist eine Laufbandkurve; ihr Minimum (etwa 1,0 J/(kg·m) bei
+  −12 %, 40 % der Ebene) liegt weit unter dem, was ein Abstieg auf einem Bergweg kostet. Der Boden
+  greift etwa zwischen −6 % und −25 %; steiler steigt die Kurve wieder über ihn und gilt selbst.
+- **Geländefaktor** `HIKE_TERRAIN_FACTOR = 1,10` auf alles (echte Wege statt Laufband).
+- Beides nur für Wandern (`hiking_cost`); die Skitour rechnet mit `walking_cost`, also der reinen
+  Kurve.
+- Vom Nutzer nach dem Abschluss-Review entschieden (2026-12-20). Beispiele (Tests in
+  `energy.rs`): 5 km eben, 70 kg: rund 230 kcal netto. 5 km mit +12 % und 5 km mit −12 %, 80 kg
+  + 8 kg Last: rund 820 kcal (vorher 680), davon der Abstieg rund 190 kcal (vorher 106). Gegen
+  Feldwerte nach Pandolf mit Abstiegskorrektur und Geländefaktor 1,2 (rund 940 kcal) und das
+  Compendium (rund 850–1100 kcal) liegt die Zahl für Wanderungen damit immer noch eher zu niedrig
+  als zu hoch.
 
 Last zählt wie Körpermasse (übliche Näherung bis etwa ein Drittel des Körpergewichts).
 
@@ -1193,7 +1209,8 @@ Last zählt wie Körpermasse (übliche Näherung bis etwa ein Drittel des Körpe
 
 Die gröbste der vier Schätzungen, keine eigene Studie dahinter:
 
-- Steigung ≥ −3 %: Gehformel × 1,3 (Schnee, Ski an den Füßen).
+- Steigung ≥ −3 %: Gehformel `C(i)` (ohne Boden und Geländefaktor des Wanderns) × 1,3 (Schnee,
+  Ski an den Füßen).
 - Steigung < −3 % (Abfahrt): nach Zeit, 4,65 J je kg und Sekunde (etwa 4 MET über Ruhe).
 
 Alles in `per_kg_j`; die Ausrüstung gehört ins Zusatzgewicht.
@@ -1232,7 +1249,7 @@ luft_j        = 0,5 · ρ · CdA · v² · d                     ρ = 1,225 · e
 | MTB | 0,015 | 0,60 m² |
 
 Zum Vergleich (Tests in `energy.rs`): 10 km eben mit 18 km/h, 89 kg bewegt, ergeben rund
-210 kcal netto; 5 km eben zu Fuß 12 500 J je kg (70 kg: rund 210 kcal).
+210 kcal netto; 5 km eben zu Fuß 13 750 J je kg (70 kg: rund 230 kcal).
 
 ### Zwei Sätze, Speichern und Nachrechnen
 

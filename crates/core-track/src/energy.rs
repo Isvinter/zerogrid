@@ -80,6 +80,11 @@ const GRADE_WINDOW_M: f64 = 30.0;
 const G: f64 = 9.81;
 /// Grade range of the walking formula (Minetti et al. 2002).
 const WALK_GRADE_LIMIT: f64 = 0.45;
+/// Hiking downhill costs at least this share of walking on the flat: Minetti's
+/// treadmill minimum (about 40 % at −12 %) is far below a mountain path.
+const HIKE_DOWNHILL_FLOOR: f64 = 0.65;
+/// Hiking: real paths and terrain cost more than a treadmill.
+const HIKE_TERRAIN_FACTOR: f64 = 1.10;
 /// Ski tour: walking cost factor uphill and on the flat (snow, skis).
 const SKI_UP_FACTOR: f64 = 1.3;
 /// Ski tour: steeper than this downhill counts by time.
@@ -263,7 +268,7 @@ fn kinetic_gains(v: &[f64]) -> Vec<f64> {
 fn leg_blocks(activity: Activity, leg: &Leg) -> Option<EnergyBlocks> {
     match activity {
         Activity::Hike => Some(EnergyBlocks {
-            per_kg_j: walking_cost(leg.grade) * leg.distance_m,
+            per_kg_j: hiking_cost(leg.grade) * leg.distance_m,
             fixed_j: 0.0,
         }),
         Activity::SkiTour => {
@@ -300,6 +305,18 @@ fn leg_blocks(activity: Activity, leg: &Leg) -> Option<EnergyBlocks> {
         }
         Activity::Longboard | Activity::Other | Activity::Flight => None,
     }
+}
+
+/// Metabolic cost of hiking in J per kg and metre at `grade`: the walking
+/// cost, downhill not below [`HIKE_DOWNHILL_FLOOR`] of the flat one, times
+/// [`HIKE_TERRAIN_FACTOR`]. Ski tours use [`walking_cost`] as it is.
+fn hiking_cost(grade: f64) -> f64 {
+    let c = walking_cost(grade);
+    let c = match grade < 0.0 {
+        true => c.max(HIKE_DOWNHILL_FLOOR * walking_cost(0.0)),
+        false => c,
+    };
+    c * HIKE_TERRAIN_FACTOR
 }
 
 /// Metabolic cost of walking in J per kg and metre at `grade` (rise per metre),
@@ -548,7 +565,7 @@ mod tests {
     #[test]
     fn flat_walk_matches_minetti() {
         let b = blocks(Activity::Hike, line(5000.0, 1.25, 0.0, 3.75)).unwrap();
-        within(b.per_kg_j, 5000.0 * 2.5, 0.03);
+        within(b.per_kg_j, 5000.0 * 2.5 * HIKE_TERRAIN_FACTOR, 0.03);
         assert_eq!(b.fixed_j, 0.0);
     }
 
@@ -567,7 +584,7 @@ mod tests {
     #[test]
     fn walk_without_times_still_counts() {
         let b = blocks(Activity::Hike, without_times(line(5000.0, 1.25, 0.0, 3.75))).unwrap();
-        within(b.per_kg_j, 5000.0 * 2.5, 0.03);
+        within(b.per_kg_j, 5000.0 * 2.5 * HIKE_TERRAIN_FACTOR, 0.03);
     }
 
     #[test]
@@ -676,6 +693,66 @@ mod tests {
         assert!(!b(1.0, -1.0).is_sound());
         assert!(!b(f64::NAN, 0.0).is_sound());
         assert!(!b(0.0, f64::INFINITY).is_sound());
+    }
+
+    #[test]
+    fn ski_tour_numbers_stay_as_before_the_hiking_floor() {
+        // Values of the build before the hiking floor and factor (2026-12-20).
+        for (grade, v, before) in [
+            (0.15, 0.8, 16411.03869031479),
+            (0.0, 1.2, 6493.500013638199),
+            (-0.02, 1.5, 5535.740368882883),
+            (-0.2, 5.0, 1860.0000000000127),
+        ] {
+            let b = blocks(Activity::SkiTour, line(2000.0, v, grade, v)).unwrap();
+            assert_eq!(b.per_kg_j, before, "ski tour at {grade}");
+            assert_eq!(b.fixed_j, 0.0);
+        }
+    }
+
+    #[test]
+    fn hiking_cost_has_a_downhill_floor_and_a_terrain_factor() {
+        let poly = |i: f64| ((((280.5 * i - 58.7) * i - 76.8) * i + 51.9) * i + 19.6) * i + 2.5;
+        let close = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+        close(hiking_cost(0.0), 2.5 * 1.10);
+        close(hiking_cost(0.12), poly(0.12) * 1.10);
+        // At -12 % Minetti is far below the floor.
+        close(hiking_cost(-0.12), 0.65 * 2.5 * 1.10);
+        // Steeper down Minetti rises above the floor again.
+        assert!(poly(-0.40) > 0.65 * 2.5);
+        close(hiking_cost(-0.40), poly(-0.40) * 1.10);
+    }
+
+    #[test]
+    fn flat_walk_70_kg_stays_in_the_check_range() {
+        let b = blocks(Activity::Hike, line(5000.0, 1.25, 0.0, 3.75)).unwrap();
+        let k = b.per_kg_j * 70.0 / 4184.0;
+        assert!((180.0..=240.0).contains(&k), "{k} kcal");
+    }
+
+    #[test]
+    fn mountain_hike_up_and_down() {
+        // 5 km at +12 %, then 5 km at -12 %, 80 kg and 8 kg load.
+        let step = 3.75;
+        let n = (10_000.0 / step) as usize;
+        let points: Vec<TrackPoint> = (0..=n)
+            .map(|i| {
+                let d = i as f64 * step;
+                let mut p = TrackPoint::new(47.0 + d / M_PER_DEG_LAT, 11.0);
+                p.time_ms = Some(T0 + (d / 1.0 * 1000.0).round() as i64);
+                p.ele = Some(if d <= 5000.0 {
+                    0.12 * d
+                } else {
+                    600.0 - 0.12 * (d - 5000.0)
+                });
+                p
+            })
+            .collect();
+        let kcal = |b: EnergyBlocks| b.per_kg_j * 88.0 / 4184.0;
+        let whole = kcal(blocks(Activity::Hike, points).unwrap());
+        assert!((780.0..=880.0).contains(&whole), "{whole} kcal");
+        let down = kcal(blocks(Activity::Hike, line(5000.0, 1.0, -0.12, step)).unwrap());
+        assert!((160.0..=220.0).contains(&down), "{down} kcal");
     }
 
     /// Small deterministic generator of standard normal numbers.
