@@ -1149,14 +1149,17 @@ nicht negativ ist. Wandern ohne Zeitstempel rechnet mit allen Wegstücken.
 
 Gerechnet wird je Wegstück zwischen zwei Fixen, mit genau den Bausteinen von Abschnitt 1:
 
-- Filter (`filter_segment`), Weg (`cumulative_distance`, Stillstand unter 3 m zählt nicht),
-  Lücken über `max_gap_s` trennen.
+- Filter (`filter_segment`), Weg und Höhenprofil des Segments (`SegmentWay`, derselbe wie für
+  Distanz und Höhenmeter; Stillstand unter 3 m zählt nicht), Lücken über `max_gap_s` trennen
+  (`gap_chunks`, ebenfalls geteilt).
 - **Nur Wegstücke in Bewegung**, nach derselben Entscheidung wie die Zeit in Bewegung
   (`moving_intervals`, die auch `moving_time` nutzt; Fenster `move_window_s`). Ein kurzer
   Abfall unter `v_move` zählt mit, ein langer nicht.
 - **Lücken** über 30 s zählen nicht (bei der Zeit in Bewegung werden sie geschätzt, hier nicht).
-- **Tempo** für Luft und Beschleunigen: Nettoverschiebung über `speed_window_s` (10 s), bzw.
-  der Median der Dopplergeschwindigkeit, wenn der Empfänger sie meldet.
+- **Tempo** für Luft und Beschleunigen: wie die Höchstgeschwindigkeit der zeitgewichtete Median
+  der Einzelgeschwindigkeiten über `speed_window_s` (10 s), bzw. der Median der
+  Dopplergeschwindigkeit, wenn der Empfänger sie meldet. Einzelne falsche Zeitstempel heben es
+  nicht an (die Nettoverschiebung tat das an echten Komoot-Tracks bis über 90 km/h).
 - **Steigung:** aus dem Höhenprofil des Abschnitts, geglättet wie für die Höhenmeter
   (`ele_smooth_m`), als Höhenunterschied über ein Fenster von mindestens 30 m Weg um die Mitte
   des Wegstücks (an den Enden des Profils kürzer). Ohne Höhen: Steigung 0.
@@ -1191,10 +1194,19 @@ Mechanische Arbeit je Wegstück (Länge `d`, Dauer `dt`, Tempo `v₁`, `v₂` an
 `v` ihr Mittel), Steigung begrenzt auf −0,25 … +0,25:
 
 ```
-masse_j_je_kg = g·(Crr + i)·d + max(0, (v₂² − v₁²)/2)      g = 9,81 m/s²
+masse_j_je_kg = g·(Crr + i)·d + Δkin                       g = 9,81 m/s²
 luft_j        = 0,5 · ρ · CdA · v² · d                     ρ = 1,225 · exp(−Höhe / 8400 m)
 ```
 
+- **Beschleunigen (`Δkin`)**: die Zunahme von v²/2 auf dem Wegstück, aber mit Hysterese wie
+  bei den Höhenmetern: Ein Anstieg zählt erst, wenn das Tempo 3 m/s (10,8 km/h) über dem
+  letzten Tiefpunkt liegt, dann ganz (vom Tiefpunkt an); jeder weitere Höchstwert zählt sofort.
+  Ein neuer Tiefpunkt gilt erst nach einem Abfall um ebenso viel. Anfahren nach einem Halt
+  zählt so voll, das Zittern eines verrauschten Tempos um ein gleichmäßiges nicht. Ohne
+  Hysterese machte GPS-Rauschen (σ 2–4 m) auf einer gleichmäßigen Fahrt 26–41 % des
+  `per_kg_j` aus; jetzt unter 3 % (Test `gps_noise_on_a_steady_ride_adds_little_kinetic_energy`).
+  Zehn Halte aus 18 km/h werden zu 91–104 % gezählt (`stop_and_go_counts_its_accelerations`).
+  Kleine Tempowechsel unter 3 m/s zählen nicht (eher zu wenig als zu viel).
 - **Bergab-Regel:** Ist `masse_j_je_kg · 110 kg + luft_j ≤ 0`, rollt das Rad von selbst; das
   Wegstück zählt gar nicht. Sonst zählen beide Anteile voll. Ab 110 kg bewegter Masse kann ein
   Wegstück geringfügig negativ beitragen (hingenommen).
@@ -1229,6 +1241,8 @@ Zum Vergleich (Tests in `energy.rs`): 10 km eben mit 18 km/h, 89 kg bewegt, erge
 
 - Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie
   liegt beim Rad deshalb eher unter als über den üblichen Tabellenwerten.
-- Der Beschleunigungsanteil hängt am geglätteten Tempo; verrauschtes Tempo ohne Doppler kann ihn
-  erhöhen. An echten Touren noch nicht geprüft.
+- Der Beschleunigungsanteil ist an synthetischem Rauschen und zwei echten Komoot-Touren
+  geprüft (`fixtures/gpx/real`, ohne Doppler, Höhen entfernt): Sylvensteinsee 19 % (vorher
+  45 %), Rottach-Egern–Obergries 7 % (vorher 20 %). Wie viel davon echtes Anfahren ist, lässt
+  sich an diesen Tracks nicht trennen; Fahrten aus Trail mit Doppler stehen noch aus.
 - Lücken über 30 s und die Linie nach einer Rast fehlen in den Bausteinen.

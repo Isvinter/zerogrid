@@ -226,6 +226,8 @@ fn upgrade_keeps_every_old_value() {
 #[test]
 fn add_terrain_energy_fills_only_gaps() {
     let mut s = sections_of_rules_1();
+    // Old values lack terrain blocks before the upgrade as well.
+    assert!(s.lacks_terrain_energy());
     let energy = section_blocks(&mixed_tour(), StatsParams::for_activity);
     assert!(s.upgrade(&energy));
     s.sections[0].dem_energy = Some(blocks(1.0, 2.0));

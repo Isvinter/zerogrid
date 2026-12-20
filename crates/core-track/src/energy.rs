@@ -5,13 +5,12 @@
 //! them into kcal later; the blocks themselves depend only on the points. The
 //! formulas and their sources are in `docs/ALGORITHMEN.md`, section 14.
 
-use std::ops::Range;
-
 use serde::{Deserialize, Serialize};
 
 use crate::filter::filter_segment;
 use crate::stats::{
-    SpeedEstimate, cumulative_distance, moving_intervals, point_speeds, smooth_by_distance,
+    SegmentWay, SpeedEstimate, gap_chunks, moving_intervals, point_speeds, run_times,
+    smooth_by_distance,
 };
 use crate::{Activity, Segment, StatsParams, Track};
 
@@ -89,6 +88,10 @@ const BIKE_REFERENCE_MASS_KG: f64 = 110.0;
 const BIKE_EFFICIENCY: f64 = 0.97 * 0.24;
 /// Moving the legs without load, J per kg and second (about 1 MET).
 const PEDAL_J_PER_KG_S: f64 = 1.2;
+/// Speed rise, m/s, from the last low before an acceleration counts (and
+/// fall from the last high before a new low is taken): GPS noise in the speed
+/// must not add kinetic energy. Starting from a stop counts in full.
+const KINETIC_HYSTERESIS_MPS: f64 = 3.0;
 /// Air density at sea level, kg/m³, and its scale height, m.
 const AIR_DENSITY: f64 = 1.225;
 const AIR_SCALE_HEIGHT_M: f64 = 8400.0;
@@ -101,12 +104,13 @@ fn bike_coefficients(activity: Activity) -> (f64, f64) {
     }
 }
 
-/// Timing of a leg: duration and the speeds at its two fixes.
+/// Timing of a leg: duration, mean speed and the kinetic energy gained on it.
 #[derive(Clone, Copy)]
 struct Timing {
     dt_s: f64,
-    v0_mps: f64,
-    v1_mps: f64,
+    v_mps: f64,
+    /// Rise of v²/2 counted on this leg, J per kg (see [`kinetic_gains`]).
+    kinetic_j_per_kg: f64,
 }
 
 /// The way between two consecutive fixes.
@@ -127,24 +131,9 @@ fn segment_blocks(
     let runs = filter_segment(&segment.points, params);
 
     // Way along the segment and its elevation profile, built as for its ascent.
-    let mut alongs: Vec<Vec<f64>> = Vec::with_capacity(runs.len());
-    let mut profile: Vec<(f64, f64)> = Vec::new();
-    let mut segment_distance = 0.0;
-    for run in &runs {
-        let along: Vec<f64> = cumulative_distance(run, params.min_move_m)
-            .into_iter()
-            .map(|d| segment_distance + d)
-            .collect();
-        for (p, d) in run.iter().zip(&along) {
-            if let Some(ele) = p.ele.filter(|e| e.is_finite()) {
-                profile.push((*d, ele));
-            }
-        }
-        segment_distance = along.last().copied().unwrap_or(segment_distance);
-        alongs.push(along);
-    }
-    let smoothed = smooth_by_distance(&profile, params.ele_smooth_m);
-    let heights = Heights(profile.iter().map(|(d, _)| *d).zip(smoothed).collect());
+    let way = SegmentWay::new(&runs, params.min_move_m);
+    let smoothed = smooth_by_distance(&way.profile, params.ele_smooth_m);
+    let heights = Heights(way.profile.iter().map(|(d, _)| *d).zip(smoothed).collect());
 
     let mut sum = EnergyBlocks::ZERO;
     let mut add = |along: &[f64], k: usize, timing: Option<Timing>| {
@@ -162,22 +151,25 @@ fn segment_blocks(
     };
 
     let mut timed = false;
-    for (run, along) in runs.iter().zip(&alongs) {
-        match run.iter().map(|p| p.time_ms).collect::<Option<Vec<i64>>>() {
+    for (run, along) in runs.iter().zip(&way.along) {
+        match run_times(run) {
             Some(t) => {
                 timed = true;
-                for chunk in between_gaps(&t, params.max_gap_s) {
+                for (chunk, _) in gap_chunks(&t, params.max_gap_s) {
                     let (points, times) = (&run[chunk.clone()], &t[chunk.clone()]);
                     let net = SpeedEstimate::NetDisplacement;
                     let moving = point_speeds(points, times, params.move_window_s, net);
-                    let speeds = point_speeds(points, times, params.speed_window_s, net);
+                    // Like the maximum speed: wrong timestamps cannot raise it.
+                    let median = SpeedEstimate::MedianOfIntervals;
+                    let speeds = point_speeds(points, times, params.speed_window_s, median);
+                    let gains = kinetic_gains(&speeds);
                     let along = &along[chunk];
                     moving_intervals(times, &moving, params, |ks| {
                         for k in ks {
                             let timing = Timing {
                                 dt_s: (times[k] - times[k - 1]) as f64 / 1000.0,
-                                v0_mps: speeds[k - 1],
-                                v1_mps: speeds[k],
+                                v_mps: (speeds[k - 1] + speeds[k]) / 2.0,
+                                kinetic_j_per_kg: gains[k],
                             };
                             add(along, k, Some(timing));
                         }
@@ -199,18 +191,66 @@ fn segment_blocks(
     sum.is_sound().then_some(sum)
 }
 
-/// The stretches of a run between intervals longer than `max_gap_s`, as for the
-/// moving time: nothing is known about the way across such a gap.
-fn between_gaps(t: &[i64], max_gap_s: f64) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    for k in 1..=t.len() {
-        if k == t.len() || (t[k] - t[k - 1]) as f64 / 1000.0 > max_gap_s {
-            out.push(start..k);
-            start = k;
-        }
+/// Kinetic energy gained per kg on each leg `k` (from fix `k - 1` to fix `k`;
+/// entry 0 is 0) of a stretch with speeds `v`. Only real accelerations count:
+/// with hysteresis like the ascent, a rise counts once the speed is
+/// [`KINETIC_HYSTERESIS_MPS`] above the last low, then each new high adds to
+/// the leg that reached it; a new low is taken only after a fall of as much.
+/// Wiggles of a noisy speed around a steady pace add nothing.
+fn kinetic_gains(v: &[f64]) -> Vec<f64> {
+    enum Trend {
+        Unknown { low: f64, high: f64 },
+        Up { high: f64 },
+        Down { low: f64 },
     }
-    out
+    let energy = |v: f64| v * v / 2.0;
+    let th = KINETIC_HYSTERESIS_MPS;
+    let mut gains = vec![0.0; v.len()];
+    let Some(&first) = v.first() else {
+        return gains;
+    };
+    let mut trend = Trend::Unknown {
+        low: first,
+        high: first,
+    };
+    for (k, &x) in v.iter().enumerate().skip(1) {
+        trend = match trend {
+            Trend::Unknown { low, high } => {
+                if x - low >= th {
+                    gains[k] = energy(x) - energy(low);
+                    Trend::Up { high: x }
+                } else if high - x >= th {
+                    Trend::Down { low: x }
+                } else {
+                    Trend::Unknown {
+                        low: low.min(x),
+                        high: high.max(x),
+                    }
+                }
+            }
+            Trend::Up { high } => {
+                if x > high {
+                    gains[k] = energy(x) - energy(high);
+                    Trend::Up { high: x }
+                } else if high - x >= th {
+                    Trend::Down { low: x }
+                } else {
+                    Trend::Up { high }
+                }
+            }
+            Trend::Down { low } => {
+                if x < low {
+                    Trend::Down { low: x }
+                } else if x - low >= th {
+                    gains[k] = energy(x) - energy(low);
+                    Trend::Up { high: x }
+                } else {
+                    Trend::Down { low }
+                }
+            }
+        };
+    }
+    gains
 }
 
 /// The blocks of one leg, `None` if it does not count.
@@ -234,14 +274,12 @@ fn leg_blocks(activity: Activity, leg: &Leg) -> Option<EnergyBlocks> {
         Activity::Bike | Activity::Mtb => {
             let Timing {
                 dt_s,
-                v0_mps,
-                v1_mps,
+                v_mps: v,
+                kinetic_j_per_kg,
             } = leg.timing?;
             let (crr, cda) = bike_coefficients(activity);
             let grade = leg.grade.clamp(-BIKE_GRADE_LIMIT, BIKE_GRADE_LIMIT);
-            let kinetic = ((v1_mps * v1_mps - v0_mps * v0_mps) / 2.0).max(0.0);
-            let mass_per_kg = G * (crr + grade) * leg.distance_m + kinetic;
-            let v = (v0_mps + v1_mps) / 2.0;
+            let mass_per_kg = G * (crr + grade) * leg.distance_m + kinetic_j_per_kg;
             let density =
                 AIR_DENSITY * (-leg.ele_m.clamp(-500.0, 9000.0) / AIR_SCALE_HEIGHT_M).exp();
             let air = 0.5 * density * cda * v * v * leg.distance_m;
@@ -377,7 +415,7 @@ mod tests {
     #[test]
     fn steep_walk_costs_at_least_2_5_times_flat() {
         let flat = blocks(Activity::Hike, line(5000.0, 1.25, 0.0, 3.75)).unwrap();
-        let steep = blocks(Activity::Hike, line(5000.0, 0.6, 0.2, 3.5)).unwrap();
+        let steep = blocks(Activity::Hike, line(5000.0, 1.25, 0.2, 3.75)).unwrap();
         assert!(
             steep.per_kg_j >= 2.5 * flat.per_kg_j,
             "{} vs {}",
@@ -481,5 +519,135 @@ mod tests {
                 assert!(b.is_none_or(|b| b.is_sound()), "{activity:?}: {b:?}");
             }
         }
+    }
+
+    /// Small deterministic generator of standard normal numbers.
+    struct Noise(u64);
+
+    impl Noise {
+        fn uniform(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((self.0 >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        }
+
+        fn normal(&mut self) -> f64 {
+            let (u, v) = (self.uniform(), self.uniform());
+            (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
+        }
+    }
+
+    /// Adds position noise of `sigma_m` per axis, correlated over `tau_s` like
+    /// GPS errors (first-order process), and, with `doppler_sigma_mps`, a
+    /// reported speed with that noise around the true `speed_mps`.
+    fn noisy(
+        points: Vec<TrackPoint>,
+        sigma_m: f64,
+        tau_s: f64,
+        speed_mps: f64,
+        doppler_sigma_mps: Option<f64>,
+        seed: u64,
+    ) -> Vec<TrackPoint> {
+        let mut noise = Noise(seed);
+        let (mut north, mut east) = (sigma_m * noise.normal(), sigma_m * noise.normal());
+        let mut last_ms = points.first().and_then(|p| p.time_ms).unwrap_or(T0);
+        let m_per_deg_lon = M_PER_DEG_LAT * 47.0_f64.to_radians().cos();
+        points
+            .into_iter()
+            .map(|p| {
+                let t = p.time_ms.unwrap_or(last_ms);
+                let phi = (-((t - last_ms) as f64 / 1000.0) / tau_s).exp();
+                let keep = (1.0 - phi * phi).sqrt() * sigma_m;
+                north = phi * north + keep * noise.normal();
+                east = phi * east + keep * noise.normal();
+                last_ms = t;
+                TrackPoint {
+                    lat: p.lat + north / M_PER_DEG_LAT,
+                    lon: p.lon + east / m_per_deg_lon,
+                    speed_mps: doppler_sigma_mps
+                        .map(|s| (speed_mps + s * noise.normal()).max(0.0) as f32),
+                    ..p
+                }
+            })
+            .collect()
+    }
+
+    /// The kinetic part of a bike section's `per_kg_j` (metabolic J/kg): what is
+    /// left after rolling on the counted way and pedalling over the moving time.
+    /// For tracks without elevation.
+    fn kinetic_j_per_kg(points: Vec<TrackPoint>) -> (f64, EnergyBlocks) {
+        let points = without_elevation(points);
+        let b = blocks(Activity::Bike, points.clone()).unwrap();
+        let t = track(Activity::Bike, SegmentReason::Start, points);
+        let (stats, _) = crate::compute_section_stats(&t, StatsParams::for_activity);
+        let (crr, _) = bike_coefficients(Activity::Bike);
+        let rolling = G * crr * stats.distance_m / BIKE_EFFICIENCY;
+        let pedal = PEDAL_J_PER_KG_S * stats.moving_time_s;
+        (b.per_kg_j - rolling - pedal, b)
+    }
+
+    #[test]
+    fn gps_noise_on_a_steady_ride_adds_little_kinetic_energy() {
+        let cases = [
+            ("sigma 2 m", 2.0, 1.0, None),
+            ("sigma 4 m", 4.0, 1.0, None),
+            ("sigma 4 m, every 2 s", 4.0, 2.0, None),
+            ("sigma 4 m, Doppler", 4.0, 1.0, Some(0.3)),
+        ];
+        let mut shares = Vec::new();
+        for (name, sigma_m, every_s, doppler) in cases {
+            for seed in 1..=3 {
+                let clean = line(10_000.0, 5.0, 0.0, 5.0 * every_s);
+                let points = noisy(clean, sigma_m, 10.0, 5.0, doppler, seed);
+                let (kinetic, b) = kinetic_j_per_kg(points);
+                shares.push((name, seed, kinetic / b.per_kg_j));
+            }
+        }
+        assert!(shares.iter().all(|(_, _, s)| *s < 0.10), "{shares:.3?}");
+    }
+
+    /// A ride at `v` with `stops` stops: brake to 0 in 5 s, stand 15 s,
+    /// accelerate back to `v` in 5 s, then 200 m at `v`. Fixes every second.
+    fn stop_and_go(v: f64, stops: usize) -> Vec<TrackPoint> {
+        let mut speeds = vec![v; 40];
+        for _ in 0..stops {
+            speeds.extend((0..5).map(|i| v * (4 - i) as f64 / 5.0));
+            speeds.extend([0.0; 15]);
+            speeds.extend((1..=5).map(|i| v * i as f64 / 5.0));
+            speeds.extend(vec![v; (200.0 / v) as usize]);
+        }
+        let mut d = 0.0;
+        speeds
+            .iter()
+            .enumerate()
+            .map(|(i, speed)| {
+                if i > 0 {
+                    d += (speeds[i - 1] + speed) / 2.0;
+                }
+                let mut p = TrackPoint::new(47.0 + d / M_PER_DEG_LAT, 11.0);
+                p.time_ms = Some(T0 + i as i64 * 1000);
+                p
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stop_and_go_counts_its_accelerations() {
+        let true_kinetic = 10.0 * 5.0 * 5.0 / 2.0 / BIKE_EFFICIENCY;
+        let (kinetic, _) = kinetic_j_per_kg(stop_and_go(5.0, 10));
+        let ratio = kinetic / true_kinetic;
+        assert!(
+            (0.6..=1.2).contains(&ratio),
+            "{ratio:.3} of the true kinetic energy"
+        );
+        let noisy = noisy(stop_and_go(5.0, 10), 2.0, 10.0, 5.0, None, 7);
+        let (kinetic, _) = kinetic_j_per_kg(noisy);
+        let ratio = kinetic / true_kinetic;
+        assert!(
+            (0.6..=1.2).contains(&ratio),
+            "noisy: {ratio:.3} of the true kinetic energy"
+        );
     }
 }

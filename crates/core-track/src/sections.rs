@@ -4,7 +4,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Activity, EnergyBlocks, StatsParams, Track, TrackStats, compute_section_stats, section_blocks,
+    Activity, EnergyBlocks, StatsParams, Track, TrackStats, compute_section_stats, has_model,
+    section_blocks,
 };
 
 /// Version of the rules that produce [`SectionValues`]. Raise it when the numbers
@@ -153,6 +154,7 @@ impl TourSections {
     /// blocks by the receiver's elevation (`energy`, one per section). Every
     /// other value stays as it is, terrain values included. False if the
     /// lengths differ.
+    #[must_use]
     pub fn upgrade(&mut self, energy: &[Option<EnergyBlocks>]) -> bool {
         if energy.len() != self.sections.len() {
             return false;
@@ -164,16 +166,20 @@ impl TourSections {
         true
     }
 
-    /// Whether a section has terrain ascent and energy blocks by the receiver,
-    /// but no energy blocks by terrain yet (values upgraded from older rules).
+    /// Whether a section with an energy model has terrain ascent but no energy
+    /// blocks by terrain yet (values of older rules, before or after
+    /// [`TourSections::upgrade`]).
     pub fn lacks_terrain_energy(&self) -> bool {
-        self.sections
-            .iter()
-            .any(|s| s.dem_ascent_m.is_some() && s.energy.is_some() && s.dem_energy.is_none())
+        self.sections.iter().any(|s| {
+            !s.rest && has_model(s.activity) && s.dem_ascent_m.is_some() && s.dem_energy.is_none()
+        })
     }
 
     /// Fills in the terrain energy blocks of the sections that have none, from
-    /// `energy` (one per section); present ones stay. False if the lengths differ.
+    /// `energy` (one per section); present ones stay. Returns whether the
+    /// lengths fit (false: nothing changed), not whether a value changed; a
+    /// caller that needs to know compares the values itself.
+    #[must_use]
     pub fn add_terrain_energy(&mut self, energy: &[Option<EnergyBlocks>]) -> bool {
         if energy.len() != self.sections.len() {
             return false;
