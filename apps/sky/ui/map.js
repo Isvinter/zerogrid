@@ -145,6 +145,7 @@ const FlightMap = (() => {
   let replayModules = null;
   let replay = null;
   let beforeReplay = null;
+  let styleLoads = 0; // for the smoke test: a style change while the replay is open
   // The saved flight's line on the ground while the replay is open: same colour, about 60 %
   // of its width, more transparent; the flown line in the air is the strong one.
   const QUIET_WIDTH = 0.6;
@@ -760,6 +761,9 @@ const FlightMap = (() => {
     map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
     map.on("style.load", addOwnLayers);
+    map.on("style.load", () => {
+      styleLoads += 1;
+    });
     // The offline styles use a few symbols that are drawn here instead of being
     // loaded from a sprite file.
     map.on("styleimagemissing", (event) => {
@@ -1127,6 +1131,43 @@ const FlightMap = (() => {
     },
 
     replayOpen: () => replay !== null,
+
+    /** What the smoke test checks of the replay on the map, or null before the map exists. */
+    replayMapState() {
+      if (!map) return null;
+      const centre = map.getCenter();
+      return {
+        terrain: map.getTerrain() ?? null,
+        layer: Boolean(map.getLayer("replay-flight")),
+        pitch: map.getPitch(),
+        bearing: map.getBearing(),
+        center: { longitude: centre.lng, latitude: centre.lat },
+        // The camera's centre height; private in MapLibre 5.24, read for the test only.
+        centreElevation: map.transform.elevation,
+        styleLoads,
+      };
+    },
+
+    /**
+     * Resolves to how often the map draws within `ms` after it next becomes idle: 0 while
+     * a replay stands still. For the smoke test.
+     */
+    rendersAfterIdle(ms) {
+      return new Promise((done) => {
+        map.once("idle", () => {
+          let renders = 0;
+          const count = () => {
+            renders += 1;
+          };
+          map.on("render", count);
+          setTimeout(() => {
+            map.off("render", count);
+            done(renders);
+          }, ms);
+        });
+        map.triggerRepaint();
+      });
+    },
 
     /**
      * Whether a gesture can turn the map; for the smoke test. MapLibre 5 has no getter for

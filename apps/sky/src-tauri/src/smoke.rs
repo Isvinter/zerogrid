@@ -57,6 +57,14 @@ const SEND_TIME: Duration = Duration::from_secs(90);
 const ACCOUNT_ENV_VAR: &str = "VARIO_SMOKE_ACCOUNT";
 /// How long each part of the account check may take.
 const ACCOUNT_TIME: Duration = Duration::from_secs(90);
+/// `<region folder>;<igc file>`, e.g. `fixtures/regions/mini;fixtures/flights-map/sylvenstein.igc`:
+/// if set, the smoke test copies the region into the app's `maps` folder at the start and
+/// the flight into its flights folder at the end, opens that flight on the map and goes
+/// through its 3D replay with the real buttons (open, play, pause, a drag, „Frei“/„Verfolgen“,
+/// dark look, close, open again and „Start“), printing `replay: …`. Any check that is not `ok`
+/// fails the run. Like `VARIO_SMOKE_SHARE` it writes into the app's real `maps` folder, so
+/// run it with `HOME` set to an empty temporary folder.
+const REPLAY_ENV_VAR: &str = "VARIO_SMOKE_REPLAY";
 
 /// How long the simulated flight runs before the pages are visited.
 fn run_time() -> Duration {
@@ -76,6 +84,12 @@ pub fn maybe_run(app: &AppHandle) {
         return;
     }
     let app = app.clone();
+    // Before the page asks for the regions.
+    if let Some((region, _)) = replay_files()
+        && let Err(error) = install_region(&app, &region)
+    {
+        eprintln!("smoke test: copying the region for the replay failed: {error}");
+    }
     std::thread::spawn(move || {
         let Some(window) = app.get_webview_window("main") else {
             eprintln!("smoke test: no main window");
@@ -182,6 +196,9 @@ pub fn maybe_run(app: &AppHandle) {
         if plain {
             check_stats(&window);
         }
+        if let Some((_, flight)) = replay_files() {
+            check_replay(&app, &window, &flight);
+        }
         // The lines that describe the flight come from `keep_flight`, taken before the
         // flight was stopped; everything else is the state at the end.
         let kept = KEPT_FLIGHT
@@ -224,6 +241,218 @@ pub fn maybe_run(app: &AppHandle) {
         eprintln!("smoke test: the page did not report back");
         finish(&app, 1);
     });
+}
+
+/// The region folder and the IGC file of `VARIO_SMOKE_REPLAY`, or `None` without it.
+fn replay_files() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let value = std::env::var(REPLAY_ENV_VAR).ok()?;
+    let (region, flight) = value.split_once(';')?;
+    Some((region.trim().into(), flight.trim().into()))
+}
+
+/// Copies the files of a region folder into the app's `maps` folder (the original stays
+/// untouched).
+fn install_region(app: &AppHandle, region: &std::path::Path) -> std::io::Result<()> {
+    let name = region
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("the region path has no folder name"))?;
+    let maps = crate::maps::dir(app).ok_or_else(|| std::io::Error::other("no maps folder"))?;
+    let target = maps.join(name);
+    std::fs::create_dir_all(&target)?;
+    for entry in std::fs::read_dir(region)? {
+        let entry = entry?;
+        if entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), target.join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies the flight of `VARIO_SMOKE_REPLAY` into the flights folder, opens it on the map
+/// through the flight list and goes through its 3D replay with the real buttons (and one
+/// mouse drag). Prints one line `replay: open ok | play ok | … | errors ok`; a check that failed says
+/// `FAIL (<what was seen>)` instead of `ok`.
+fn check_replay(app: &AppHandle, window: &tauri::WebviewWindow, flight: &std::path::Path) {
+    NOTED.store(false, Ordering::Relaxed);
+    let Some(name) = flight.file_name().and_then(|name| name.to_str()) else {
+        eprintln!("smoke test: the replay's flight has no file name");
+        return;
+    };
+    let copied = crate::flights_dir(app)
+        .ok_or_else(|| "no flights folder".to_owned())
+        .and_then(|dir| {
+            std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+            std::fs::copy(flight, dir.join(name)).map_err(|error| error.to_string())
+        });
+    if let Err(error) = copied {
+        eprintln!("smoke test: copying the replay's flight failed: {error}");
+        return;
+    }
+    let script = r##"(async () => {
+          const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+          const press = (selector) => document.querySelector(selector).click();
+          const until = async (test, ms) => {
+            for (let waited = 0; waited < ms && !test(); waited += 100) await wait(100);
+            return test();
+          };
+          const errorsBefore = window.scriptErrors.length;
+          const results = [];
+          const check = (name, ok, seen) =>
+            results.push(name + " " + (ok ? "ok" : "FAIL (" + JSON.stringify(seen) + ")"));
+          const shown = (id) => getComputedStyle($(id)).display !== "none" && !$(id).hidden;
+          const metres = (a, b) => {
+            const toRad = Math.PI / 180;
+            const x = (b.longitude - a.longitude) * toRad * Math.cos(((a.latitude + b.latitude) / 2) * toRad);
+            const y = (b.latitude - a.latitude) * toRad;
+            return Math.hypot(x, y) * 6371000;
+          };
+          try {
+            if (running) {
+              press("#toggle");
+              await until(() => !running, 5000);
+            }
+            press("[data-page=flights]");
+            const row = () => document.querySelector('#flights .flight[data-file-name="__NAME__"]');
+            await until(() => row() !== null, 5000);
+            row().querySelector(".zg-list-head").click();
+            await wait(300);
+            row().querySelector(".zg-list-actions .button").click();
+            await until(() => activePage === "map" && savedFlight?.fileName === "__NAME__", 5000);
+            await wait(1000);
+
+            // The live map follows before: it must still follow after closing.
+            if (!$("follow").classList.contains("on")) press("#follow");
+            await wait(500);
+            const followBefore = $("follow").classList.contains("on");
+
+            // 1. Open (an open airspace list closes).
+            $("airspace-info").hidden = false;
+            press("#replay-open");
+            await until(() => FlightMap.replayOpen(), 5000);
+            await wait(1000);
+            // From now on the replay moves the map: the live map must not ask for kk7 points.
+            const refresh = window.refreshHotspotsInView;
+            let refreshCalls = 0;
+            window.refreshHotspotsInView = (...args) => {
+              refreshCalls += 1;
+              return refresh(...args);
+            };
+            let map = FlightMap.replayMapState();
+            check("open", FlightMap.replayOpen() && map.terrain !== null && map.layer && map.pitch > 60 &&
+              shown("replay-bar") && !shown("saved-flight") && $("airspace-info").hidden,
+              { open: FlightMap.replayOpen(), terrain: map.terrain !== null, layer: map.layer,
+                airspaceInfo: !$("airspace-info").hidden,
+                pitch: map.pitch, bar: shown("replay-bar"), savedFlight: shown("saved-flight"),
+                label: $("saved-flight-label").textContent });
+
+            // 2. Play, pause, and nothing drawn while it stands still.
+            const time = () => Number($("replay-time").value);
+            const start = time();
+            press("#replay-play");
+            await wait(1000);
+            const played = time();
+            check("play", replayView?.state.playing === true && played > start, { start, played });
+            press("#replay-play");
+            await wait(100);
+            const paused = time();
+            await wait(1000);
+            check("pause", replayView?.state.playing === false && time() === paused,
+              { paused, after: time() });
+            const renders = await FlightMap.rendersAfterIdle(1000);
+            check("still", renders === 0, { renders });
+
+            // A drag with the mouse (one finger): "Frei".
+            const box = document.querySelector("#map canvas").getBoundingClientRect();
+            const at = (dx) => ({ bubbles: true, button: 0, buttons: 1,
+              clientX: box.left + box.width / 2 + dx, clientY: box.top + box.height / 2 });
+            const canvas = document.elementFromPoint(at(0).clientX, at(0).clientY);
+            canvas.dispatchEvent(new MouseEvent("mousedown", at(0)));
+            for (let dx = 10; dx <= 80; dx += 10) {
+              await wait(30);
+              canvas.dispatchEvent(new MouseEvent("mousemove", at(dx)));
+            }
+            canvas.dispatchEvent(new MouseEvent("mouseup", { ...at(80), buttons: 0 }));
+            await wait(800);
+            check("drag", replayView?.state.camera === "free", { camera: replayView?.state.camera });
+            press("#replay-follow");
+            await wait(500);
+
+            // 3. "Frei", then "Verfolgen": the glider is in the middle again.
+            press("#replay-free");
+            await wait(800);
+            const free = replayView?.state.camera;
+            press("#replay-follow");
+            await wait(800);
+            const moment = replayView?.state.moment;
+            const off = moment ? metres(FlightMap.replayMapState().center,
+              { longitude: moment.lon, latitude: moment.lat }) : null;
+            check("follow", free === "free" && replayView?.state.camera === "follow" && off !== null && off < 5,
+              { free, camera: replayView?.state.camera, metresOff: off });
+
+            // 4. The dark look while open: a new style, the replay stays.
+            const loads = FlightMap.replayMapState().styleLoads;
+            press("[data-look=dark]");
+            await until(() => FlightMap.replayMapState().styleLoads > loads, 5000);
+            await wait(1000);
+            map = FlightMap.replayMapState();
+            // Following, the camera is still at the glider's height after the new style.
+            const shownM = replayView?.state.moment.shown;
+            const dark = { styleLoads: map.styleLoads - loads, open: FlightMap.replayOpen(),
+              layer: map.layer, terrain: map.terrain !== null, theme: document.documentElement.dataset.theme,
+              centreElevation: map.centreElevation, gliderM: shownM };
+            press("[data-look=light]");
+            await until(() => FlightMap.replayMapState().styleLoads > map.styleLoads, 5000);
+            await wait(1000);
+            check("dark", dark.styleLoads > 0 && dark.open && dark.layer && dark.terrain && dark.theme === "dark" &&
+              Math.abs(dark.centreElevation - dark.gliderM) < 1 &&
+              FlightMap.replayOpen() && FlightMap.replayMapState().layer, dark);
+
+            // 5. Close: the map as before (its moves after closing may ask for points again).
+            window.refreshHotspotsInView = refresh;
+            press("#replay-close");
+            await wait(500);
+            const followAfter = $("follow").classList.contains("on");
+            check("live", refreshCalls === 0 && followAfter === followBefore,
+              { refreshCalls, followBefore, followAfter });
+            map = FlightMap.replayMapState();
+            check("close", !FlightMap.replayOpen() && map.terrain === null && !map.layer && map.pitch === 0 &&
+              map.bearing === 0 && !FlightMap.rotationEnabled() && shown("saved-flight") && !shown("replay-bar"),
+              { open: FlightMap.replayOpen(), terrain: map.terrain, layer: map.layer, pitch: map.pitch,
+                bearing: map.bearing, rotation: FlightMap.rotationEnabled(), savedFlight: shown("saved-flight") });
+
+            // 6. Open again, then "Start": the replay closes, the vario runs, even when the
+            // core fails while closing.
+            press("#replay-open");
+            const again = await until(() => FlightMap.replayOpen(), 5000);
+            const opened = replayView;
+            if (opened) {
+              const close = opened.close.bind(opened);
+              opened.close = () => {
+                close();
+                throw new Error("smoke test: the core failed while closing");
+              };
+            }
+            press("#toggle");
+            await until(() => running, 5000);
+            await wait(500);
+            map = FlightMap.replayMapState();
+            // Start went all the way through: the button says "Stopp", the info line no error.
+            const button = $("toggle").textContent;
+            const info = $("info").textContent;
+            check("start", again && running && !FlightMap.replayOpen() && map.terrain === null && map.pitch === 0 &&
+              !shown("replay-bar") && button === "Stopp" && !info.startsWith("Fehler"),
+              { openedAgain: again, running, open: FlightMap.replayOpen(), terrain: map.terrain, pitch: map.pitch,
+                button, info });
+          } catch (error) {
+            check("steps", false, String(error));
+          }
+          // 7. No script errors on the way.
+          const errors = window.scriptErrors.slice(errorsBefore);
+          check("errors", errors.length === 0, errors);
+          window.__TAURI__.core.invoke("smoke_note", { text: "replay: " + results.join(" | ") });
+        })();"##;
+    let _ = window.eval(script.replace("__NAME__", name));
+    wait_for_note(Duration::from_secs(60), "replay report");
 }
 
 /// Defines `flightLines()`: the values of the report lines that describe the flight
@@ -750,6 +979,11 @@ static NOTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 pub fn smoke_note(text: String) {
     if enabled() && !NOTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
         println!("{text}");
+        if text.lines().any(|line| line.starts_with("replay: "))
+            && let Ok(mut kept) = REPLAY_NOTE.lock()
+        {
+            *kept = text.clone();
+        }
         if let Some(clear) = banner_clear(&text) {
             BANNER_CLEAR.store(clear, Ordering::Relaxed);
         }
@@ -1112,6 +1346,28 @@ static HOTSPOTS_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::n
 /// Set by `smoke_note` from the line `banner with circle: clear ja|nein`; the final
 /// report fails unless it said `ja`.
 static BANNER_CLEAR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The note of `check_replay`, kept by `smoke_note` for `replay_failed` at the end; empty
+/// while none came.
+static REPLAY_NOTE: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// The checks of the line `replay: open ok | play FAIL (…) | …` that did not say `ok`;
+/// `["the replay line"]` if there is no such line or it is empty.
+fn replay_failed(text: &str) -> Vec<String> {
+    let checks = text
+        .lines()
+        .find_map(|line| line.strip_prefix("replay: "))
+        .map(str::trim)
+        .unwrap_or_default();
+    if checks.is_empty() {
+        return vec!["the replay line".to_owned()];
+    }
+    checks
+        .split(" | ")
+        .filter(|check| !check.ends_with(" ok"))
+        .map(str::to_owned)
+        .collect()
+}
 
 /// `Some(true)` for `banner with circle: clear ja`, `Some(false)` for `… nein`, `None`
 /// if the text has no such line.
@@ -1997,6 +2253,17 @@ pub fn smoke_report(app: AppHandle, text: String) {
                 missing.join(", ")
             );
         }
+        let replay = if replay_files().is_some() {
+            REPLAY_NOTE
+                .lock()
+                .map(|note| replay_failed(&note))
+                .unwrap_or_else(|_| vec!["the replay line".to_owned()])
+        } else {
+            Vec::new()
+        };
+        if !replay.is_empty() {
+            eprintln!("smoke test: the 3D replay failed: {}", replay.join(", "));
+        }
         let hotspots = HOTSPOTS_NOTE
             .lock()
             .map(|note| hotspots_missing(&note, run_time().as_secs()))
@@ -2014,7 +2281,7 @@ pub fn smoke_report(app: AppHandle, text: String) {
         }
         finish(
             &app,
-            if missing.is_empty() && hotspots.is_empty() && banner_clear {
+            if missing.is_empty() && hotspots.is_empty() && banner_clear && replay.is_empty() {
                 0
             } else {
                 1
@@ -2254,6 +2521,21 @@ mod tests {
             hotspots_missing(&unshown, 150),
             ["the points shown before a thermal"]
         );
+    }
+
+    #[test]
+    fn the_replay_line_is_read() {
+        let note = "replay: open ok | play ok | pause ok | still ok | follow ok | dark ok | \
+                    close ok | start ok | errors ok";
+        assert!(replay_failed(note).is_empty());
+        let note = "something before\nreplay: open ok | play FAIL (0 -> 0) | still FAIL (3 renders) | \
+                    errors ok\nscript errors: []";
+        assert_eq!(
+            replay_failed(note),
+            ["play FAIL (0 -> 0)", "still FAIL (3 renders)"]
+        );
+        assert_eq!(replay_failed(""), ["the replay line"]);
+        assert_eq!(replay_failed("replay: "), ["the replay line"]);
     }
 
     #[test]
