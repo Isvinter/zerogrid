@@ -601,7 +601,7 @@ fn what_existed_before_level_five() {
     assert_eq!(ids(&world.b, kim.user), [hello]);
     assert_eq!(unread(&world.b), 1);
     let account = world.b_storage().account(alex).unwrap().unwrap();
-    assert_eq!(account.sync_level, 6);
+    assert_eq!(account.sync_level, 7);
     assert_eq!(world.b.list_tracks().unwrap().len(), 1);
     assert_eq!(world.round(&world.b), quiet());
 }

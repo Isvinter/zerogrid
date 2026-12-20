@@ -76,8 +76,8 @@ impl Scope {
     }
 
     /// SQL condition that the entry whose id is in `column`, a track, a
-    /// medium, a route, a flight recording, a piece of gear, a packing module
-    /// or a packing list, is synchronised in this scope. The files and
+    /// medium, a route, a flight recording, a piece of gear, a packing module,
+    /// a packing list or body data, is synchronised in this scope. The files and
     /// problems of an entry belong to the owner of its track, route,
     /// recording or packing entry; those of a recording that is not here yet
     /// to the account that awaits it (see [`Scope::awaits`]).
@@ -89,7 +89,8 @@ impl Scope {
                 (SELECT id FROM flight_recordings WHERE {owns}) OR {column} IN
                 (SELECT id FROM gear WHERE {owns}) OR {column} IN
                 (SELECT id FROM pack_modules WHERE {owns}) OR {column} IN
-                (SELECT id FROM pack_lists WHERE {owns}) OR {})",
+                (SELECT id FROM pack_lists WHERE {owns}) OR {column} IN
+                (SELECT id FROM body_profiles WHERE {owns}) OR {})",
             self.syncs_track("track_id"),
             self.awaits(column),
             owns = self.syncs("owner"),

@@ -2,9 +2,6 @@
 //! from the account password; the server only ever sees the sealed profile.
 //! Neither key, password nor profile appear in any `Debug` output.
 
-// Used from the next step of the plan (profile sync).
-#![allow(dead_code)]
-
 use std::fmt;
 
 use argon2::Argon2;
@@ -271,10 +268,23 @@ mod tests {
     fn sealed_data_shows_nothing() {
         let key = ProfileKey::derive(user(1), "correct horse").unwrap();
         let sealed = seal(&key, user(1), &profile()).unwrap();
-        let text = serde_json::to_string(&sealed).unwrap();
-        assert!(!text.contains("63.25"));
-        assert!(!text.contains("1987"));
-        assert!(!text.contains("168"));
+        // Nothing but the four fields of the envelope.
+        let value = serde_json::to_value(&sealed).unwrap();
+        let mut fields: Vec<&String> = value.as_object().unwrap().keys().collect();
+        fields.sort();
+        assert_eq!(fields, ["ct", "key", "nonce", "v"]);
+        // The ciphertext holds none of the plain text (fragments long enough
+        // that random bytes never match them by chance).
+        let plain = serde_json::to_string(&profile()).unwrap();
+        let ct = STANDARD.decode(&sealed.ct).unwrap();
+        for fragment in ["\"birth_year\":1987", "\"height_cm\":168.0", "\"kg\":63.25"] {
+            assert!(plain.contains(fragment), "{fragment}");
+            assert!(
+                !ct.windows(fragment.len()).any(|w| w == fragment.as_bytes()),
+                "{fragment}"
+            );
+        }
+        assert_eq!(ct.len(), plain.len() + 16);
     }
 
     #[test]

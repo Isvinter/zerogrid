@@ -334,3 +334,55 @@ fn removing_an_account_removes_its_body() {
     db.set_scope(Scope::Owner(kim()));
     assert_eq!(weight(&db.body().unwrap().unwrap()), 70.0);
 }
+
+#[test]
+fn an_old_answer_does_not_lower_what_the_server_has() {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_body(&profile(64.0), 10).unwrap();
+    let old = db
+        .sync_mark(SyncKind::Profile, alex())
+        .unwrap()
+        .unwrap()
+        .rev;
+    db.save_body(&profile(63.0), 20).unwrap();
+    db.put_server_body(&profile(63.0), 30, "m2", false).unwrap();
+    assert!(!db.body().unwrap().unwrap().changed);
+
+    db.mark_body_sent(old, "m1").unwrap();
+    assert!(!db.body().unwrap().unwrap().changed);
+}
+
+#[test]
+fn a_body_held_back_is_not_waiting() {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_body(&profile(64.0), 10).unwrap();
+    // No key: it waits for the password, not for a round.
+    assert_eq!(db.sync_backlog().unwrap().entries, 0);
+    db.set_profile_key(alex(), &[7; 32], false).unwrap();
+    assert_eq!(db.sync_backlog().unwrap().entries, 1);
+    // The server holds an entry of another key: it waits for the password too.
+    db.hold_server_body("{}", "other").unwrap();
+    assert_eq!(db.sync_backlog().unwrap().entries, 0);
+    // A key just made from the password replaces that entry.
+    db.set_profile_key(alex(), &[7; 32], true).unwrap();
+    assert_eq!(db.sync_backlog().unwrap().entries, 1);
+}
+
+#[test]
+fn a_refused_body_is_a_problem() {
+    let mut db = two_accounts();
+    db.set_scope(Scope::Owner(alex()));
+    db.save_body(&profile(64.0), 10).unwrap();
+    db.set_profile_key(alex(), &[7; 32], false).unwrap();
+    let rev = db
+        .sync_mark(SyncKind::Profile, alex())
+        .unwrap()
+        .unwrap()
+        .rev;
+    db.set_sync_problem(alex(), rev, "invalid").unwrap();
+    let backlog = db.sync_backlog().unwrap();
+    assert_eq!((backlog.entries, backlog.problems), (0, 1));
+    assert!(db.sync_changed(10, &Default::default()).unwrap().is_empty());
+}

@@ -276,7 +276,9 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::AttachmentDamaged
         | AppError::NotATakeover
         | AppError::NotAPicture(_)
-        | AppError::PictureTool(_) => e.code(),
+        | AppError::PictureTool(_)
+        | AppError::Body(_)
+        | AppError::BodyDamaged => e.code(),
     }
 }
 

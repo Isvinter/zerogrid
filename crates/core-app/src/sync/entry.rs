@@ -71,9 +71,9 @@ pub(super) fn draft(
         SyncKind::Message => draft_message(storage, id, mark),
         SyncKind::MessagePart => draft_message_part(storage, id, mark),
         SyncKind::ChatState => draft_chat_state(storage, id, mark),
-        // Not drafted yet: `Store::sends` says no, a later task wires it.
+        // Drafted by `profile::draft`, which needs the state of the round.
         SyncKind::Profile => Err(StorageError::Invalid(
-            "body data is not synchronised yet".into(),
+            "body data are drafted with the round".into(),
         )),
     }
 }

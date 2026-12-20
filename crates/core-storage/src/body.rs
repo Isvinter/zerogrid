@@ -47,6 +47,22 @@ pub(crate) fn changed_body(scope: Scope) -> String {
     )
 }
 
+/// The ids of the changed body data that wait for a round (at most the one of
+/// the scope): not those that wait for the password instead, as the account
+/// has no key here, or the server holds an entry of another key and the key
+/// here may not replace it (it is not fresh). `sync::profile` in core-app
+/// decides the same way.
+pub(crate) fn waiting_body(scope: Scope) -> String {
+    format!(
+        "SELECT e.id FROM body_profiles e JOIN accounts a ON a.user_id = e.owner
+         WHERE e.rev > e.server_rev AND {} AND {}
+             AND a.profile_key IS NOT NULL
+             AND (e.held_json IS NULL OR a.profile_key_fresh <> 0)",
+        scope.syncs("e.owner"),
+        not_hopeless("e")
+    )
+}
+
 /// json, updated_at, changed, server_mark, held_json.
 type RawBody = (String, i64, bool, Option<String>, Option<String>);
 
@@ -174,10 +190,11 @@ impl Storage {
     }
 
     /// The server has `rev` of the body data under `mark`: the row counts as
-    /// unchanged if `rev` is still the current one. A held entry is dropped.
+    /// unchanged if `rev` is still the current one; what the server is known
+    /// to have never goes down. A held entry is dropped.
     pub fn mark_body_sent(&mut self, rev: i64, mark: &str) -> Result<(), StorageError> {
         let sql = format!(
-            "UPDATE body_profiles SET server_rev = MIN(?1, rev), server_mark = ?2,
+            "UPDATE body_profiles SET server_rev = MAX(server_rev, MIN(?1, rev)), server_mark = ?2,
                  held_json = NULL
              WHERE {}",
             self.scope.owns("owner")

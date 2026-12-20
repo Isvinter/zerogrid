@@ -24,7 +24,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::body::changed_body;
+use crate::body::{changed_body, waiting_body};
 use crate::flight_sync::{
     changed_flights, changed_recordings, flight_states, recording_time, restamp_flights,
     synced_flight, unsent_flights,
@@ -1228,7 +1228,9 @@ impl Storage {
                      OR EXISTS (SELECT 1 FROM pack_modules m
                          WHERE m.id = p.item_id AND m.rev = p.rev)
                      OR EXISTS (SELECT 1 FROM pack_lists l
-                         WHERE l.id = p.item_id AND l.rev = p.rev))",
+                         WHERE l.id = p.item_id AND l.rev = p.rev)
+                     OR EXISTS (SELECT 1 FROM body_profiles b
+                         WHERE b.id = p.item_id AND b.rev = p.rev))",
                 scope.syncs_item("p.item_id")
             ),
         )?;
@@ -1252,7 +1254,7 @@ impl Storage {
                 + entries(changed_messages(scope))?
                 + entries(changed_message_parts(scope))?
                 + entries(changed_chat_states(scope))?
-                + entries(changed_body(scope))?,
+                + entries(waiting_body(scope))?,
             uploads: files(&uploads(scope))? + count(&self.conn, &of_messages.uploads)?,
             // Files of deleted entries come back with their entry, see `AppStore::downloads`.
             downloads: files(&format!("{DOWNLOADS} AND {}", live_item(scope, "item_id")))?
@@ -1334,6 +1336,7 @@ impl Storage {
              OR item_id IN (SELECT id FROM gear WHERE owner = ?1)
              OR item_id IN (SELECT id FROM pack_modules WHERE owner = ?1)
              OR item_id IN (SELECT id FROM pack_lists WHERE owner = ?1)
+             OR item_id IN (SELECT id FROM body_profiles WHERE owner = ?1)
              OR (item_id IN (SELECT item_id FROM sync_awaited WHERE owner = ?1)
                  AND item_id NOT IN (SELECT id FROM flight_recordings)
                  AND item_id NOT IN (SELECT item_id FROM sync_awaited
