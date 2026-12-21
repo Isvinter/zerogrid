@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import ZeroGridTrail
 
@@ -102,10 +103,13 @@ final class StatsControllerTests: XCTestCase {
             firstTourMs: firstYear.map { ms($0, 3, 1) }, body: false)
     }
 
-    private func controller(_ core: FakeStatsCore) -> StatsController {
+    private func controller(_ core: FakeStatsCore, bodyChanges: PassthroughSubject<Void, Never>? = nil)
+        -> StatsController
+    {
         let date = now
         return StatsController(
-            statistics: { try core.statistics($0) }, refresh: { try core.refresh() }, now: { date },
+            statistics: { try core.statistics($0) }, refresh: { try core.refresh() },
+            bodyChanges: (bodyChanges ?? PassthroughSubject<Void, Never>()).eraseToAnyPublisher(), now: { date },
             calendar: calendar)
     }
 
@@ -160,6 +164,20 @@ final class StatsControllerTests: XCTestCase {
         XCTAssertFalse(stats.loading)
         XCTAssertNil(stats.failure)
         XCTAssertEqual(stats.barLabels, StatsTexts.months)
+    }
+
+    func testBodyChangeWhileShownLoadsAgain() async {
+        let core = FakeStatsCore(stats(1))
+        let body = PassthroughSubject<Void, Never>()
+        let stats = controller(core, bodyChanges: body)
+        body.send()
+        XCTAssertTrue(core.queries.isEmpty, "a closed page asks nothing")
+        stats.appeared()
+        await wait("shown") { stats.shown != nil }
+        XCTAssertEqual(core.queries.count, 1)
+        body.send()
+        await wait("asked again") { core.answered == 2 && !stats.loading }
+        XCTAssertEqual(core.queries.count, 2)
     }
 
     func testChoosingAPeriodLoadsIt() async {

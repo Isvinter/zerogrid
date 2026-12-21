@@ -25,7 +25,7 @@ gespeichert oder abgeglichen. Base und Sky: Base muss neu gebaut werden (Statist
 |---|---|
 | `cargo fmt --all --check` | ohne Befund |
 | `cargo clippy --workspace --all-targets -- -D warnings` | ohne Befund |
-| `cargo test --workspace` | 3429 bestanden, 0 gescheitert, 4 übersprungen (199 Ergebniszeilen; 3428 vor dem neuen Test in `crates/core-ffi/tests/stats.rs`, der einzeln lief: 9 von 9 in dieser Datei) |
+| `cargo test --workspace` | Workspace-Lauf: 3428 bestanden, 0 gescheitert, 4 übersprungen; der neue Test `debug_shows_no_energy` (`crates/core-ffi/tests/stats.rs`) lief danach einzeln und bestand (9 von 9 in dieser Datei) |
 | `node --test apps/base/ui/tests/*.test.mjs` | 158 bestanden, 0 gescheitert |
 | `(cd apps/base/ui && pnpm build)` | gebaut (nur die Warnung zur Größe des Pakets) |
 | Selbsttest `OUTDOOR_SELFTEST_STATS='fixtures/tours/zugspitze-mini.zip;fixtures/flights'` (frischer `mktemp -d`) | `"ok": true`, alle 20 Bedingungen wahr, u. a. `energy_with_body`, `energy_without_body`, `metric_energy`, `account_change_resets` |
@@ -80,5 +80,6 @@ Befund notieren.
 9. `Console.app` beim Öffnen der Statistik: kein Eintrag nennt kcal.
 10. Messgröße „Energie“ wählen, auf „Flüge“ und zurück wechseln, danach abmelden und mit einem anderen Konto
     anmelden: keine Energie des alten Kontos bleibt stehen, die Messgröße der Touren bleibt gültig.
+11. Statistikseite auf dem iPhone offen, in Base Körperdaten speichern, abgleichen → die Kachel zeigt kcal, ohne die Seite zu verlassen.
 
 Nach dem Gerätetest: pushen, PR, Merge nur mit dem Okay des Nutzers.

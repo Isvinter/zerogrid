@@ -317,7 +317,7 @@ dafür weder Netz noch die Punkte jeder Tour.
   Höhenmeter kommen aus dem Gelände, wenn eine installierte Region mit Höhendaten die ganze Tour
   abdeckt, sonst vom GPS.
 - **Energie bei den Touren:** Die fünfte Kachel „Energie“ zeigt die Summe der Energie der Touren
-  im Zeitraum, mit „ca.“ und auf 10 kcal gerundet, wie die Zeile „Energie“ einer Tour (siehe
+  im Zeitraum, mit „ca.“ und auf 10 kcal, ab 1.000 kcal auf 50 gerundet, wie die Zeile „Energie“ einer Tour (siehe
   [Touren](#touren)). Sie ist netto, also „zusätzlich zum Grundumsatz“. Ohne vollständige
   Körperdaten steht dort „–“ und „Körperdaten fehlen“. „ohne 1 Tour“ bzw. „ohne N Touren“ heißt:
   so viele Touren des Zeitraums haben für mindestens einen Abschnitt keine Energie (Longboard,

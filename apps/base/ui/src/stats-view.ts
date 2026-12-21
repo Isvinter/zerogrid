@@ -547,6 +547,8 @@ const TOUR_BAR_VALUES: Record<Metric, { value: (bar: TourBar) => number; text: (
   time: { value: (bar) => bar.moving_s, text: hours },
   distance: { value: (bar) => bar.distance_m, text: totalKilometres },
   ascent: { value: (bar) => bar.ascent_m, text: elevation },
+  // Contract: the core rounds the energy of a bar and gives 0 for "no value"; a bar under 5 kcal rounds to 0
+  // as well and shows "–" too.
   energy: { value: (bar) => bar.energy_kcal, text: (kcal) => energyText(kcal > 0 ? kcal : null) },
 };
 

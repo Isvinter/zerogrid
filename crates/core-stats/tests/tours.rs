@@ -779,6 +779,18 @@ fn energy_sums_sections_in_the_period() {
 }
 
 #[test]
+fn energy_stays_with_its_section_when_another_is_unsound() {
+    let mut bad = hike(Y2026 + DAY);
+    bad.distance_m = f64::NAN;
+    let tours = [tour_with_energy(
+        1,
+        vec![(bad, Some(900.0)), (hike(Y2026 + 2 * DAY), Some(100.0))],
+    )];
+    let s = tour_statistics(&tours, &overall());
+    assert_eq!(s.sums.energy_kcal, Some(100.0));
+}
+
+#[test]
 fn energy_none_when_no_section_has_a_value() {
     let tours = [tour(1, vec![hike(Y2026 + DAY)])];
     let query = Query {

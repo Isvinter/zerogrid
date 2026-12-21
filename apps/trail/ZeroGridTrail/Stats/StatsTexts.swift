@@ -64,7 +64,8 @@ enum StatsTexts {
         case .time: Format.hours(value)
         case .distance: Format.totalKilometres(value)
         case .ascent: Format.elevation(value)
-        // A bar of 0 has no value: "–", never "ca. 0 kcal".
+        // Contract: the core rounds the energy of a bar and gives 0 for "no value" (no body data, no tour
+        // with energy); a bar under 5 kcal rounds to 0 as well and shows "–" too, never "ca. 0 kcal".
         case .energy: energyText(value > 0 ? value : nil) ?? "–"
         }
     }

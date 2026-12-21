@@ -454,7 +454,7 @@ nicht als Messwert.
   Server und gehen dabei verloren.“ Mit „Behalten“ geht nichts verloren; nur „Vom iPhone
   löschen“ verliert es und fragt noch einmal nach.
 - **In der Statistik:** Die fünfte Kachel „Energie“ zeigt die Summe der Energie der Touren im
-  Zeitraum, mit „ca.“ und auf 10 kcal gerundet wie die Zeile „Energie“ einer Tour, oder „unter
+  Zeitraum, mit „ca.“ und auf 10 kcal, ab 1.000 kcal auf 50 gerundet wie die Zeile „Energie“ einer Tour, oder „unter
   10 kcal“. Sie ist netto, darunter steht „zusätzlich zum Grundumsatz“. Ohne vollständige
   Körperdaten steht dort „–“ und „Körperdaten fehlen“. „ohne 1 Tour“ bzw. „ohne N Touren“ heißt:
   so viele Touren des Zeitraums haben für mindestens einen Abschnitt keine Energie (Longboard,
