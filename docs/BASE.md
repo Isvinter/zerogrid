@@ -310,12 +310,22 @@ dafür weder Netz noch die Punkte jeder Tour.
   „‹ ›“ zwischen dem ersten Jahr mit Daten und diesem Jahr) oder „Gesamt“ (Balken je Jahr).
   Das laufende Jahr zählt bis heute; Monate, die noch nicht begonnen haben, bleiben leer.
   Unter den Kacheln steht klein der Wert des Zeitraums davor („2025: …“, „davor: …“).
-- **Touren:** Kacheln Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren;
-  „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg; „Sportarten“ mit
+- **Touren:** Kacheln Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen), Touren und
+  Energie; „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz, Aufstieg und Energie; „Sportarten“ mit
   den Summen je Sportart, nach der gewählten Messgröße geordnet. Eine Tour mit mehreren
   Sportarten zählt je Abschnitt bei dessen Sportart; Rasten zählen nur zu den Pausen.
   Höhenmeter kommen aus dem Gelände, wenn eine installierte Region mit Höhendaten die ganze Tour
   abdeckt, sonst vom GPS.
+- **Energie bei den Touren:** Die fünfte Kachel „Energie“ zeigt die Summe der Energie der Touren
+  im Zeitraum, mit „ca.“ und auf 10 kcal, ab 1.000 kcal auf 50 gerundet, wie die Zeile „Energie“ einer Tour (siehe
+  [Touren](#touren)). Sie ist netto, also „zusätzlich zum Grundumsatz“. Ohne vollständige
+  Körperdaten steht dort „–“ und „Körperdaten fehlen“. „ohne 1 Tour“ bzw. „ohne N Touren“ heißt:
+  so viele Touren des Zeitraums haben für mindestens einen Abschnitt keine Energie (Longboard,
+  eine Tour ohne Zeiten, ein Abschnitt einer Sportart ohne Formel); ihre übrigen Abschnitte
+  zählen mit. Die Messgröße „Energie“ zeigt die Balken nach Energie und ordnet die Sportarten
+  danach; jede Sportart mit einem Wert hat „· ca. … kcal“ am Ende ihrer Zeile. Übernommene
+  Touren zählen nur, wenn sie „zählt“ haben, dann mit den eigenen Körperdaten. Energie zählt
+  nicht in Rekorden und Meilensteinen, und keine Summe wird gespeichert oder abgeglichen.
 - **Flüge:** darüber „Eigene Auswertung, kein amtlicher Flugnachweis“; Kacheln Flüge,
   Flugzeit, Längster Flug und Startplätze; „Aktivität“ mit Flugzeit oder Zahl der Flüge. Es
   zählen nur bestätigte Flüge, von Hand eingetragene an ihrem Datum. Der Startwert aus dem

@@ -28,6 +28,8 @@ pub enum Metric {
     Time,
     Distance,
     Ascent,
+    /// Energy expenditure.
+    Energy,
 }
 
 /// A request for statistics.

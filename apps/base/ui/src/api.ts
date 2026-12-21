@@ -429,7 +429,7 @@ export interface Span {
 }
 
 /** The measure the sports are ordered by; "time" is time in motion. */
-export type StatsMetric = "time" | "distance" | "ascent";
+export type StatsMetric = "time" | "distance" | "ascent" | "energy";
 
 export interface StatsQuery {
   /** `null` = "Gesamt", everything. */
@@ -466,6 +466,10 @@ export interface TourSums {
   /** Pause of the moving sections plus the whole time of the rests. */
   pause_s: number;
   tours: number;
+  /** Net kcal of the counted tours, rounded by the core; `null` without body data or without any value. */
+  energy_kcal: number | null;
+  /** Counted tours without a value for the whole tour (no body data, no times, a sport without a model). */
+  energy_missing: number;
 }
 
 export interface SportRow {
@@ -474,12 +478,16 @@ export interface SportRow {
   ascent_m: number;
   descent_m: number;
   moving_s: number;
+  /** Net kcal of this sport, rounded by the core; `null` without a value. */
+  energy_kcal: number | null;
 }
 
 export interface TourBar {
   moving_s: number;
   distance_m: number;
   ascent_m: number;
+  /** Net kcal, rounded by the core; 0 without a value. */
+  energy_kcal: number;
 }
 
 export type TourRecordKind = "longest_tour" | "most_ascent" | "longest_moving" | "highest_point" | "top_speed";
@@ -503,6 +511,8 @@ export interface TourStatistics {
   milestones: Milestone[];
   /** Finished tours that have no usable section values yet. */
   waiting: number;
+  /** Complete, readable body data are there: without them no tour has an energy. */
+  body: boolean;
 }
 
 export interface FlightSums {

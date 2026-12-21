@@ -147,7 +147,8 @@ fn refresh_once(handle: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use core_stats::{Ladder, Metric, Milestone, Span};
+    use core_app::TourStatisticsView;
+    use core_stats::{Bar, Ladder, Metric, Milestone, Span, SportRow, Sums, TourStatistics};
     use core_track::Activity;
 
     use super::*;
@@ -224,5 +225,50 @@ mod tests {
                 "remaining": 13.0,
             })
         );
+    }
+
+    #[test]
+    fn energy_metric_and_energy_keys_have_the_shapes_of_api_ts() {
+        let query: Query = serde_json::from_value(serde_json::json!({
+            "period": null, "previous": null, "bars": [], "metric": "energy",
+        }))
+        .unwrap();
+        assert_eq!(query.metric, Metric::Energy);
+        let view = TourStatisticsView {
+            statistics: TourStatistics {
+                sums: Sums {
+                    energy_kcal: Some(430.0),
+                    energy_missing: 2,
+                    ..Sums::default()
+                },
+                previous: None,
+                sports: vec![SportRow {
+                    activity: Activity::Hike,
+                    distance_m: 0.0,
+                    ascent_m: 0.0,
+                    descent_m: 0.0,
+                    moving_s: 0.0,
+                    energy_kcal: Some(430.0),
+                }],
+                bars: vec![Bar {
+                    moving_s: 0.0,
+                    distance_m: 0.0,
+                    ascent_m: 0.0,
+                    energy_kcal: 430.0,
+                }],
+                records: vec![],
+                milestones: vec![],
+            },
+            waiting: 0,
+            body: true,
+        };
+        let json = serde_json::to_value(view).unwrap();
+        assert_eq!(json["sums"]["energy_kcal"], serde_json::json!(430.0));
+        assert_eq!(json["sums"]["energy_missing"], serde_json::json!(2));
+        assert_eq!(json["sports"][0]["energy_kcal"], serde_json::json!(430.0));
+        assert_eq!(json["bars"][0]["energy_kcal"], serde_json::json!(430.0));
+        assert_eq!(json["body"], serde_json::json!(true));
+        let none = serde_json::to_value(Sums::default()).unwrap();
+        assert!(none["energy_kcal"].is_null());
     }
 }

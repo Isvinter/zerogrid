@@ -7,7 +7,7 @@ import Foundation
 /// and rounds every number; this only picks words and writes the number.
 enum EnergyTexts {
     /// Rounded kcal below this show as "unter 10 kcal": the core rounds to 10, so this is a 0.
-    private static let leastKcal = 10.0
+    static let leastKcal = 10.0
 
     /// The line "Energie" of a tour: "ca. 410 kcal · 1.720 kJ" and below it what
     /// the number means; a state without a number ("Körperdaten fehlen", "wird

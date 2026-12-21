@@ -188,7 +188,7 @@ private struct RootView: View {
                 core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges,
                 bodyChanges: start.host.bodyChanges)
             // The statistics page; its values of old tours are computed in the background.
-            let stats = StatsController(core: start.host.core)
+            let stats = StatsController(core: start.host.core, bodyChanges: start.host.bodyChanges)
             // New values of a pass: the energy of the open tour follows, without opening it again.
             stats.onValuesChanged = { [weak tracks] in tracks?.energyChanged() }
             // Gear, packing modules and the packing lists of the routes.

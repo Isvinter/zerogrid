@@ -858,6 +858,12 @@ export const de = {
   "statistics.tile.moving": "In Bewegung",
   "statistics.tile.pause": "Pausen {value}",
   "statistics.tile.tours": "Touren",
+  "statistics.tile.energy": "Energie",
+  /** The value of the tile "Energie"; its unit "kcal" stands apart. */
+  "statistics.tile.energy.about": "ca. {value}",
+  "statistics.tile.energy.below": "unter 10",
+  "statistics.energy.missing.one": "ohne 1 Tour",
+  "statistics.energy.missing.many": "ohne {count} Touren",
   "statistics.tile.flights": "Flüge",
   "statistics.tile.flight_time": "Flugzeit",
   "statistics.tile.longest": "Längster Flug",
@@ -870,6 +876,7 @@ export const de = {
   "statistics.metric.time": "Zeit",
   "statistics.metric.distance": "Distanz",
   "statistics.metric.ascent": "Aufstieg",
+  "statistics.metric.energy": "Energie",
   "statistics.metric.flight_time": "Flugzeit",
   "statistics.metric.flights": "Flüge",
   /** The text over a bar: its label and its value. */

@@ -72,11 +72,14 @@ final class StatsController: ObservableObject {
     /// The time and the first year the bars of `shown` were asked with, for their labels.
     private var shownNow = Date()
     private var shownFirstYear: Int?
+    private var bodyWatch: AnyCancellable?
 
-    /// The calls into the core, replaceable in tests.
+    /// The calls into the core, replaceable in tests. `bodyChanges`: the body data changed (on this device
+    /// or by a sync round, a password unlock), on the main thread; the open page shows the energy of the new data.
     init(
         statistics: @escaping @Sendable (StatsQuery) throws -> TourStats,
         refresh: @escaping @Sendable () throws -> ValuesRefreshInfo,
+        bodyChanges: AnyPublisher<Void, Never> = Empty<Void, Never>().eraseToAnyPublisher(),
         now: @escaping () -> Date = Date.init, calendar: Calendar = .current
     ) {
         self.statistics = statistics
@@ -84,12 +87,13 @@ final class StatsController: ObservableObject {
         self.now = now
         self.calendar = calendar
         period = .year(calendar.component(.year, from: now()))
+        bodyWatch = bodyChanges.sink { [weak self] in self?.toursChanged() }
     }
 
-    convenience init(core: CoreApp) {
+    convenience init(core: CoreApp, bodyChanges: AnyPublisher<Void, Never> = Empty<Void, Never>().eraseToAnyPublisher()) {
         self.init(
             statistics: { [core] query in try core.tourStatistics(query: query) },
-            refresh: { [core] in try core.refreshTourValues() })
+            refresh: { [core] in try core.refreshTourValues() }, bodyChanges: bodyChanges)
     }
 
     /// A recompute pass runs; for the tests.

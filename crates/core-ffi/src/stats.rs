@@ -3,6 +3,7 @@
 //! values they are made of.
 
 use std::collections::HashMap;
+use std::fmt;
 
 use core_app::{TourStatisticsView, ValuesRefresh};
 use core_stats::{Bar, Ladder, Metric, Milestone, Query, Record, RecordKind, Span, SportRow, Sums};
@@ -29,11 +30,11 @@ pub struct StatsQuery {
     pub previous: Option<StatsSpan>,
     /// One bar per span, in this order.
     pub bars: Vec<StatsSpan>,
-    /// The order of the sports: "time", "distance" or "ascent".
+    /// The order of the sports: "time", "distance", "ascent" or "energy".
     pub metric: String,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Clone, PartialEq, uniffi::Record)]
 pub struct StatsSums {
     pub distance_m: f64,
     pub ascent_m: f64,
@@ -41,22 +42,68 @@ pub struct StatsSums {
     pub moving_s: f64,
     pub pause_s: f64,
     pub tours: u32,
+    /// Net energy in kcal, rounded; `None` if no tour has a value.
+    pub energy_kcal: Option<f64>,
+    /// Tours of the period without an energy value.
+    pub energy_missing: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+/// Without the energy fields: kcal values stay out of logs.
+impl fmt::Debug for StatsSums {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatsSums")
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .field("descent_m", &self.descent_m)
+            .field("moving_s", &self.moving_s)
+            .field("pause_s", &self.pause_s)
+            .field("tours", &self.tours)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, uniffi::Record)]
 pub struct StatsSport {
     pub activity: String,
     pub distance_m: f64,
     pub ascent_m: f64,
     pub descent_m: f64,
     pub moving_s: f64,
+    /// Net energy in kcal, rounded; `None` if the sport has no value.
+    pub energy_kcal: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+/// Without the energy field: kcal values stay out of logs.
+impl fmt::Debug for StatsSport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatsSport")
+            .field("activity", &self.activity)
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .field("descent_m", &self.descent_m)
+            .field("moving_s", &self.moving_s)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, PartialEq, uniffi::Record)]
 pub struct StatsBar {
     pub moving_s: f64,
     pub distance_m: f64,
     pub ascent_m: f64,
+    /// Net energy in kcal, rounded; 0 if nothing is counted.
+    pub energy_kcal: f64,
+}
+
+/// Without the energy field: kcal values stay out of logs.
+impl fmt::Debug for StatsBar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatsBar")
+            .field("moving_s", &self.moving_s)
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -97,6 +144,8 @@ pub struct TourStats {
     pub waiting: u32,
     /// Start of the first tour of the account, for the bars of "Gesamt".
     pub first_tour_ms: Option<i64>,
+    /// Complete body data are there; without them no energy is counted.
+    pub body: bool,
 }
 
 /// What the pass over the values of the tours did.
@@ -126,6 +175,7 @@ fn metric(name: &str) -> Result<Metric, CoreError> {
         "time" => Ok(Metric::Time),
         "distance" => Ok(Metric::Distance),
         "ascent" => Ok(Metric::Ascent),
+        "energy" => Ok(Metric::Energy),
         _ => Err(CoreError::Failed {
             code: "unknown_activity".into(),
             message: format!("unknown metric: {name}"),
@@ -155,6 +205,8 @@ impl From<&Sums> for StatsSums {
             moving_s: sums.moving_s,
             pause_s: sums.pause_s,
             tours: sums.tours,
+            energy_kcal: sums.energy_kcal,
+            energy_missing: sums.energy_missing,
         }
     }
 }
@@ -167,6 +219,7 @@ impl From<&SportRow> for StatsSport {
             ascent_m: row.ascent_m,
             descent_m: row.descent_m,
             moving_s: row.moving_s,
+            energy_kcal: row.energy_kcal,
         }
     }
 }
@@ -177,6 +230,7 @@ impl From<&Bar> for StatsBar {
             moving_s: bar.moving_s,
             distance_m: bar.distance_m,
             ascent_m: bar.ascent_m,
+            energy_kcal: bar.energy_kcal,
         }
     }
 }
@@ -244,6 +298,7 @@ fn tour_stats(
             .collect(),
         waiting: view.waiting,
         first_tour_ms,
+        body: view.body,
     }
 }
 

@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import ZeroGridTrail
 
@@ -95,15 +96,20 @@ final class StatsControllerTests: XCTestCase {
     /// Statistics told apart by their number of tours.
     private func stats(_ tag: UInt32, firstYear: Int? = 2024, waiting: UInt32 = 0) -> TourStats {
         TourStats(
-            sums: StatsSums(distanceM: 0, ascentM: 0, descentM: 0, movingS: 0, pauseS: 0, tours: tag),
+            sums: StatsSums(
+                distanceM: 0, ascentM: 0, descentM: 0, movingS: 0, pauseS: 0, tours: tag, energyKcal: nil,
+                energyMissing: 0),
             previous: nil, sports: [], bars: [], records: [], milestones: [], waiting: waiting,
-            firstTourMs: firstYear.map { ms($0, 3, 1) })
+            firstTourMs: firstYear.map { ms($0, 3, 1) }, body: false)
     }
 
-    private func controller(_ core: FakeStatsCore) -> StatsController {
+    private func controller(_ core: FakeStatsCore, bodyChanges: PassthroughSubject<Void, Never>? = nil)
+        -> StatsController
+    {
         let date = now
         return StatsController(
-            statistics: { try core.statistics($0) }, refresh: { try core.refresh() }, now: { date },
+            statistics: { try core.statistics($0) }, refresh: { try core.refresh() },
+            bodyChanges: (bodyChanges ?? PassthroughSubject<Void, Never>()).eraseToAnyPublisher(), now: { date },
             calendar: calendar)
     }
 
@@ -158,6 +164,20 @@ final class StatsControllerTests: XCTestCase {
         XCTAssertFalse(stats.loading)
         XCTAssertNil(stats.failure)
         XCTAssertEqual(stats.barLabels, StatsTexts.months)
+    }
+
+    func testBodyChangeWhileShownLoadsAgain() async {
+        let core = FakeStatsCore(stats(1))
+        let body = PassthroughSubject<Void, Never>()
+        let stats = controller(core, bodyChanges: body)
+        body.send()
+        XCTAssertTrue(core.queries.isEmpty, "a closed page asks nothing")
+        stats.appeared()
+        await wait("shown") { stats.shown != nil }
+        XCTAssertEqual(core.queries.count, 1)
+        body.send()
+        await wait("asked again") { core.answered == 2 && !stats.loading }
+        XCTAssertEqual(core.queries.count, 2)
     }
 
     func testChoosingAPeriodLoadsIt() async {
@@ -267,6 +287,27 @@ final class StatsControllerTests: XCTestCase {
         XCTAssertNil(stats.shownPeriod)
         XCTAssertFalse(stats.loading)
         XCTAssertEqual(core.queries.count, 3, "a closed page asks nothing")
+    }
+
+    func testResetAfterTheEnergyMetricStartsWithTheTime() async {
+        let core = FakeStatsCore(stats(1))
+        let stats = controller(core)
+        stats.appeared()
+        await wait("shown") { stats.shown != nil }
+        stats.choose(.energy)
+        XCTAssertEqual(stats.metric, .energy)
+        await wait("energy") { core.answered == 2 && !stats.loading }
+        XCTAssertEqual(core.queries.last, query(.year(2026), .energy))
+        XCTAssertEqual(core.queries.last?.metric, "energy")
+        stats.disappeared()
+        // Another account: nothing of the energy of the previous one stays, the measure is the time again.
+        stats.reset()
+        XCTAssertEqual(stats.metric, .time)
+        XCTAssertNil(stats.shown)
+        XCTAssertNil(stats.shownPeriod)
+        stats.appeared()
+        await wait("new account shown") { stats.shown != nil }
+        XCTAssertEqual(core.queries.last?.metric, "time")
     }
 
     func testResetOnAnOpenPageShowsOnlyTheNewAccount() async {

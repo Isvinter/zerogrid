@@ -17,32 +17,36 @@ enum StatsTexts {
         }
     }
 
-    /// The drawn value of a bar: seconds, metres or metres.
+    /// The drawn value of a bar: seconds, metres, metres or kcal (0 without a value).
     static func barValue(_ bar: StatsBar, metric: StatsMetric) -> Double {
         switch metric {
         case .time: bar.movingS
         case .distance: bar.distanceM
         case .ascent: bar.ascentM
+        case .energy: bar.energyKcal
         }
     }
 
     /// The height a bar is drawn with, in the unit the page shows: hours,
-    /// kilometres or metres, so that the steps of the value axis are round
+    /// kilometres, metres or kcal, so that the steps of the value axis are round
     /// numbers of that unit. A conversion for drawing, not a statistic.
     static func chartValue(_ bar: StatsBar, metric: StatsMetric) -> Double {
         switch metric {
         case .time: bar.movingS / 3600
         case .distance: bar.distanceM / 1000
         case .ascent: bar.ascentM
+        case .energy: bar.energyKcal
         }
     }
 
-    /// A step of the value axis, given in the unit of `chartValue`: "1:30 h", "12,5 km", "400 m".
+    /// A step of the value axis, given in the unit of `chartValue`: "1:30 h", "12,5 km", "400 m",
+    /// "1.200 kcal" (a step of the axis, not an estimate: no "ca.").
     static func axisText(_ value: Double, metric: StatsMetric) -> String {
         switch metric {
         case .time: Format.hours(value * 3600)
         case .distance: Format.totalKilometres(value * 1000)
         case .ascent: Format.elevation(value)
+        case .energy: "\(EnergyTexts.number(value)) kcal"
         }
     }
 
@@ -60,13 +64,49 @@ enum StatsTexts {
         case .time: Format.hours(value)
         case .distance: Format.totalKilometres(value)
         case .ascent: Format.elevation(value)
+        // Contract: the core rounds the energy of a bar and gives 0 for "no value" (no body data, no tour
+        // with energy); a bar under 5 kcal rounds to 0 as well and shows "–" too, never "ca. 0 kcal".
+        case .energy: energyText(value > 0 ? value : nil) ?? "–"
         }
     }
 
-    /// The line under a sport: "2:05 h · 123 km · ↑ 1.210 m · ↓ 1.180 m".
+    /// The line under a sport: "2:05 h · 123 km · ↑ 1.210 m · ↓ 1.180 m", with
+    /// " · ca. 1.200 kcal" at the end only if the sport has an energy value.
     static func sportFacts(_ row: StatsSport) -> String {
-        "\(Format.hours(row.movingS)) · \(Format.totalKilometres(row.distanceM))"
+        let facts = "\(Format.hours(row.movingS)) · \(Format.totalKilometres(row.distanceM))"
             + " · ↑ \(Format.elevation(row.ascentM)) · ↓ \(Format.elevation(row.descentM))"
+        return energyText(row.energyKcal).map { "\(facts) · \($0)" } ?? facts
+    }
+
+    /// The value of the tile "Energie", the unit apart: ("ca. 12.400", "kcal"),
+    /// ("unter 10", "kcal"), or ("–", "") without a (finite) value, never 0.
+    /// `kcal` is rounded by the core. As `statsEnergyValue` of Base.
+    static func energyValue(_ kcal: Double?) -> (String, String) {
+        guard let kcal, kcal.isFinite else { return ("–", "") }
+        if kcal < EnergyTexts.leastKcal { return ("unter 10", "kcal") }
+        return ("ca. \(EnergyTexts.number(kcal))", "kcal")
+    }
+
+    /// The energy of a period, a sport or a bar as one text, "ca. 1.200 kcal"
+    /// or "unter 10 kcal"; nil without a value. As `statsEnergyText` of Base.
+    static func energyText(_ kcal: Double?) -> String? {
+        EnergyTexts.section(kcal)
+    }
+
+    /// The small lines under the tile "Energie": always that it is on top of
+    /// the basal rate; then "Körperdaten fehlen" without body data, else how
+    /// many tours of the period have no value ("ohne 3 Touren"). As
+    /// `statsEnergyNotes` of Base.
+    static func energyNotes(_ sums: StatsSums, body: Bool) -> [String] {
+        var notes = ["zusätzlich zum Grundumsatz"]
+        if !body {
+            notes.append("Körperdaten fehlen")
+        } else if sums.energyMissing == 1 {
+            notes.append("ohne 1 Tour")
+        } else if sums.energyMissing > 1 {
+            notes.append("ohne \(Format.whole(Double(sums.energyMissing))) Touren")
+        }
+        return notes
     }
 
     /// The width of a sport's bar, 0...1, relative to the first row: the core
@@ -159,6 +199,7 @@ enum StatsTexts {
         case .time: row.movingS
         case .distance: row.distanceM
         case .ascent: row.ascentM
+        case .energy: row.energyKcal ?? 0
         }
     }
 }

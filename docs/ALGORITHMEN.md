@@ -1321,6 +1321,20 @@ Reihenfolge:
 die Tour zählt). `App::set_tour_extra_load` setzt es (0 heißt keins, über 100 kg abgewiesen) als
 Änderung der Tour.
 
+### In der Statistik
+
+Die Statistik (`core-app`, `statistics`; Summen in `core-stats`) rechnet mit derselben Funktion wie
+die Tour: je Abschnitt `section_energy` mit den Körperdaten des Kontos und dem Zusatzgewicht der
+Tour, aus den gespeicherten Bausteinen, ohne Punkte oder Segmente zu lesen. Die Summe über Touren,
+Abschnitte und Sportarten läuft über die **ungerundeten** netto-Werte; gerundet (`round_kcal`) wird
+erst die fertige Summe. Für eine einzelne Tour ist das dieselbe Zahl wie `App::tour_energy`. Kein
+Wert, wenn keine Tour des Zeitraums einen hat (`None`, nicht 0); ohne vollständige Körperdaten
+fehlt er überall, und die Kachel sagt „Körperdaten fehlen“. „ohne N Touren“ zählt Touren (nicht
+Abschnitte) des Zeitraums mit einem Abschnitt ohne Wert (Longboard, „Keine Angabe“, Rad ohne Zeiten);
+Rasten zählen nicht, und Touren, die noch berechnet werden, stehen schon im Hinweis darüber. Aus
+einer Nachricht übernommene Touren zählen nur mit „zählt“ und dann mit den eigenen Körperdaten.
+Energie steht nicht in Rekorden und Meilensteinen. Die Zahl wird nirgends gespeichert.
+
 ### Bekannte Grenzen
 
 - Rollen ohne Treten zählt 0. Wind, Untergrund und Windschatten kennt die Rechnung nicht; sie
