@@ -399,10 +399,11 @@ nicht als Messwert.
   keine solche Zahl (etwa zwei Dezimalstellen), steht stattdessen, was einzugeben ist: „Bitte eine
   Zahl in kg eingeben, zum Beispiel 72,5.“ beim Gewicht, „… zum Beispiel 12,5.“ beim Radgewicht,
   „Bitte eine Zahl in cm eingeben, zum Beispiel 172.“ bei der Größe. Was nicht gespeichert ist,
-  ist weg, sobald man die Seite verlässt (auch wenn man das Blatt unter die oberste Stufe zieht). Ein neues Gewicht gilt ab heute: ältere Touren behalten
-  ihre Zahl, wenn das bisherige Gewicht an einem früheren Tag eingetragen wurde; Touren von vor
-  dem ersten eingetragenen Gewicht rechnen mit diesem. Ein zweites Gewicht am selben Tag ersetzt
-  das erste, auch für die Touren, die mit ihm gerechnet haben.
+  ist weg, sobald man von der Seite zurückgeht; ein anderer Reiter oder ein heruntergezogenes
+  Blatt lassen es stehen. Ein neues Gewicht gilt ab heute: ältere Touren behalten ihre Zahl, wenn
+  das bisherige Gewicht an einem früheren Tag eingetragen wurde; Touren von vor dem ersten
+  eingetragenen Gewicht rechnen mit diesem. Ein zweites Gewicht am selben Tag ersetzt das erste,
+  auch für die Touren, die mit ihm gerechnet haben.
 - **Die Zeile in den Einstellungen** zeigt „Noch nicht eingetragen“, solange Geburtsjahr, Größe
   oder Gewicht fehlen, und „Passwort nötig“, solange dem iPhone der Schlüssel fehlt (siehe
   unten), sonst dieselbe Angabe wie die Zeile unter dem Formular.
@@ -412,9 +413,8 @@ nicht als Messwert.
   nötig, um mit dem Server abzugleichen“, fehlt dem Gerät der Schlüssel: nach der Anmeldung mit
   einem Code und auf jedem iPhone, das schon vor dieser Version angemeldet war, gleich wie. Die
   Werte, die andere Geräte des Kontos (etwa Base) eingetragen haben, kommen erst danach. „Passwort
-  eingeben“ öffnet ein Feld für das Passwort des Kontos. Ein falsches
-  Passwort löscht nichts, das Feld ist danach leer. Bis dahin gelten die Daten auf dem iPhone
-  für die Touren. Sind die Daten auf dem Server mit einem früheren Passwort verschlüsselt, sagt
+  eingeben“ öffnet ein Feld für das Passwort des Kontos. Ein falsches Passwort löscht nichts, das
+  Feld ist danach leer. Bis dahin gelten die Daten auf dem iPhone für die Touren. Sind die Daten auf dem Server mit einem früheren Passwort verschlüsselt, sagt
   die Zeile das und nennt zwei Wege: ein Gerät öffnen, das sie noch hat, oder sie hier neu
   eintragen. Eine Frage nach dem Passwort gibt es in diesem Fall nicht.
 - **Zusatzgewicht beim Speichern:** Nach „Beenden“ steht im Dialog „Track speichern?“ unter

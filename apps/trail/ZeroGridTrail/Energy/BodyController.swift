@@ -126,7 +126,8 @@ final class BodyController: ObservableObject {
         load()
     }
 
-    /// The page "Körperdaten" appears: the body data are read again.
+    /// The page "Körperdaten" appears (again): the body data are read again; a draft still to be dropped once a
+    /// running save or password answers stays now.
     func appeared() {
         dropAfterSave = false
         load()
@@ -153,9 +154,10 @@ final class BodyController: ObservableObject {
         }
     }
 
-    /// The page went (popped, its tab or the sheet closed): what was typed and not saved goes, with the texts
-    /// under the fields, and the fields show what is stored. A save that runs keeps its draft: it is stored and
-    /// shown as usual; if it fails, the draft goes then instead of its error showing.
+    /// The page left the navigation path (gone back): what was typed and not saved goes, with the texts under
+    /// the fields, and the fields show what is stored. A save or a password that runs finishes first: a save
+    /// is stored and shown as usual; if it fails, or once the password answers, the draft goes then instead of
+    /// an error under a field showing.
     func dropDraft() {
         guard !working else {
             dropAfterSave = true
@@ -218,7 +220,8 @@ final class BodyController: ObservableObject {
     /// long to read the text of its range, and nothing is sent. The core checks the range; its error stands
     /// under the field. The typed text stays either way.
     func save() {
-        guard !working, !signedOut else { return }
+        // Signed out or the last reading failed: what would be saved over is unknown.
+        guard !working, !signedOut, readError == nil else { return }
         fieldError = nil
         message = nil
         saved = false
@@ -331,6 +334,8 @@ final class BodyController: ObservableObject {
             case .success: load()
             case .failure(let error): passwordError = EnergyTexts.error(error)
             }
+            // The page was left meanwhile: its draft goes now.
+            if dropAfterSave { discardTyped() }
         }
     }
 

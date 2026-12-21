@@ -308,6 +308,8 @@ private struct RootView: View {
             let sheet = SheetModel()
             // "Körperdaten fehlen" at a tour leads to their page; the tour stays chosen below it.
             tracks.onWantsBody = { [weak sheet] in sheet?.openSettings(.body) }
+            // Gone back from "Körperdaten": what was typed there and not saved goes.
+            sheet.onBodyPageLeft = { [weak bodyData] in bodyData?.dropDraft() }
             // The contacts of an account that went must not stay in view.
             let closeSendTo = { [weak sheet, weak media] in
                 sheet?.sendTo = nil

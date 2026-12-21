@@ -620,6 +620,58 @@ final class BodyControllerTests: XCTestCase {
         XCTAssertEqual(body.height, "168")
     }
 
+    /// The last reading failed (here damaged data): "Speichern" sends nothing, the stored data stay untouched.
+    func testNothingIsSavedWhileTheReadingFails() async {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        core.readError = CoreError.Failed(code: "body_damaged", message: "damaged")
+        let body = controller(core)
+        body.load()
+        XCTAssertFalse(body.signedOut)
+        body.sex = "male"
+        body.birthYear = "1985"
+        body.height = "180"
+        body.weight = "78"
+
+        body.save()
+
+        XCTAssertFalse(body.working)
+        XCTAssertTrue(core.saves.isEmpty)
+        XCTAssertEqual(
+            body.message, "Die Körperdaten auf diesem iPhone lassen sich nicht lesen. Sie bleiben, wie sie sind.")
+
+        // Readable again: saving goes.
+        core.readError = nil
+        body.load()
+        body.save()
+        XCTAssertTrue(body.working)
+        await wait("the save answered") { !body.working }
+        XCTAssertEqual(core.saves.count, 1)
+    }
+
+    /// The page goes while the password runs: once it answers (right or wrong), the draft goes.
+    func testLeavingThePageDuringThePasswordDropsTheDraft() async {
+        let core = FakeBodyCore(Self.info(Self.fields, sync: "needs_password"))
+        core.passwordResult = .failure(CoreError.Failed(code: "wrong_password", message: "wrong"))
+        let body = controller(core)
+        body.appeared()
+        body.weight = "70"
+        body.givePassword("falsch")
+        XCTAssertTrue(body.working)
+        body.dropDraft()
+        await wait("the password was answered") { !body.working }
+        XCTAssertEqual(body.weight, "64,5")
+        changes.send()
+        XCTAssertEqual(body.weight, "64,5", "nothing typed any more")
+
+        core.passwordResult = .success(Self.info(Self.fields, sync: "ready"))
+        body.height = "175"
+        body.givePassword("richtig")
+        body.dropDraft()
+        await wait("the password was answered") { !body.working }
+        XCTAssertEqual(body.height, "168")
+        XCTAssertEqual(body.info?.sync, "ready")
+    }
+
     /// The page goes while a save runs that fails: no error waits for the next visit, the fields show what
     /// is stored.
     func testLeavingThePageDuringAFailingSaveDropsItsError() async {

@@ -50,7 +50,10 @@ der Verdrahtung in `ZeroGridTrailApp.swift` dazu, mit Tests. Rust ist seitdem un
 ohne Ausgabe. Unter Linux liefen in einem Wegwerf-Ordner `BodyController` (mit einer kleinen
 Attrappe für Combine und die Typen des Kerns) in den acht Fällen der neuen und geänderten
 `BodyControllerTests`, `EnergyTexts` mit Zahlen, die keine sind (NaN, unendlich), und
-`LoadPresets.forgetAll`: alles bestanden. Auch das ersetzt Xcode nicht.
+`LoadPresets.forgetAll`: alles bestanden. Nach der Nachprüfung kamen zwei Fälle dazu (kein Speichern,
+solange das Lesen scheitert; das Passwort, während die Seite verlassen wird), ebenfalls bestanden.
+Der neue Test des Hakens `SheetModel.onBodyPageLeft` (`SheetLayoutTests`) braucht SwiftUI und lief
+nicht. Auch das ersetzt Xcode nicht.
 
 ## Was neu ist
 
@@ -60,7 +63,8 @@ Attrappe für Combine und die Typen des Kerns) in den acht Fällen der neuen und
   Gerät“); nach dem Abmelden zeigt die Seite nur „Niemand ist angemeldet.“. Die Zeile in den
   Einstellungen zeigt „Passwort nötig“, solange der Schlüssel fehlt, „Noch nicht eingetragen“,
   solange Werte fehlen, abgemeldet keinen Wert. Was auf der Seite getippt und nicht gespeichert ist,
-  ist weg, sobald man sie verlässt.
+  ist weg, sobald man von ihr zurückgeht (ein anderer Reiter oder ein heruntergezogenes Blatt
+  lassen es stehen).
 - **Speichern einer Aufzeichnung:** Bei Sportarten mit Energiemodell (Rad, MTB, Wandern, Skitour)
   fragt der Dialog nach dem **Zusatzgewicht** (`save-track-load`), vorbelegt mit dem letzten Wert
   dieser Sportart. Longboard fragt nicht.
@@ -196,12 +200,14 @@ S15. **`setTrackExtraLoad` für eine Tour, deren Punkte nicht auf dem iPhone lie
 
 **Aus der Korrekturrunde nach der Schlussprüfung**
 
-S16. `Energy/BodyPage.swift`, `.onDisappear { … controller.dropDraft() }`: Angenommen wird, dass es feuert,
-    wenn die Seite verlassen wird: zurück, anderer Reiter, und auch wenn das Blatt unter die oberste
-    Stufe gezogen wird (dann zeigt das Blatt keine Reiter, `TrailSheet.stepContent`). Nicht feuern soll
-    es beim Öffnen der Tastatur oder beim Scrollen. Feuert es dort doch, ist Getipptes zu früh weg:
-    Prüfliste 23. Läuft gerade ein Speichern, wird es zu Ende geführt und zeigt, was gespeichert ist;
-    scheitert es, wird das Getippte verworfen statt den Fehler zu zeigen (`dropAfterSave`).
+S16. Der Entwurf der Seite „Körperdaten“ geht nur, wenn die Seite den Navigationspfad verlässt:
+    `SheetModel.settingsPath` meldet das in seinem `didSet` über `onBodyPageLeft`, das in
+    `ZeroGridTrailApp.swift` `bodyData.dropDraft()` ruft. Angenommen wird, dass `NavigationStack` beim
+    Zurück den Pfad über die Bindung `$sheet.settingsPath` verkürzt und dass `didSet` an der
+    `@Published`-Eigenschaft dabei läuft. Ein anderer Reiter oder ein heruntergezogenes Blatt lassen
+    den Pfad und den Entwurf stehen (`.onDisappear` schließt nur noch das Passwortfeld). Prüfliste 23.
+    Läuft gerade ein Speichern oder das Passwort, wird es zu Ende geführt; danach geht der Entwurf,
+    ein gescheitertes Speichern zeigt dann keinen Fehler unter einem Feld (`dropAfterSave`).
 S17. `BodyPage`: Der Inhalt der `List` steht jetzt in `if controller.signedOut { Section … } else { form }`;
     `form` ist eine `@ViewBuilder private var` mit mehreren `Section` und einem `if let`. Scheitert die
     Typprüfung, `form` in eine `Group { … }` legen.
@@ -259,10 +265,10 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
 ## Prüfliste für das iPhone
 
 1. Erster Start nach dem Update: Die App öffnet, die Touren sind da, Distanz und Höhenmeter einer
-   bekannten Tour sind unverändert. Gleich nach dem Start eine Wanderung oder Radtour öffnen: Ohne
-   Körperdaten auf dem iPhone (so ist es hier, siehe 2) steht „Körperdaten fehlen“. Nur wenn
-   schon Körperdaten da sind und die Tour noch nachgerechnet wird, steht „wird berechnet“ und
-   wechselt ohne Neuöffnen zur Zahl; auf diesem iPhone ist das daher wohl nicht zu sehen (notieren).
+   bekannten Tour sind unverändert. Gleich nach dem Start eine Wanderung oder Radtour öffnen: Es
+   steht „Körperdaten fehlen“. „Wird berechnet“ ist auf diesem iPhone vor Schritt 3 nicht zu sehen,
+   weil der Kern fehlende Körperdaten zuerst meldet; erst mit Körperdaten zeigt eine Tour, die noch
+   nachgerechnet wird, „wird berechnet“ und wechselt ohne Neuöffnen zur Zahl.
 2. Einstellungen → „Körperdaten“: Das iPhone war schon vor diesem Update angemeldet und hat deshalb
    keinen Schlüssel für die Körperdaten, gleich ob es per Passwort oder per Code angemeldet wurde.
    Erwartet: leere Felder (Radgewicht 14), darunter „Passwort nötig, um mit dem Server abzugleichen“
@@ -305,8 +311,8 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
 13. Eine **Rad- oder MTB-Tour** offen lassen (das Radgewicht zählt nur dort), in Base das Radgewicht
     ändern und dort abgleichen. Auf dem iPhone eine Abgleichrunde auslösen, ohne die Tour zu
     schließen: Trail kurz in den Hintergrund schicken (zum Home-Bildschirm wischen) und wieder öffnen;
-    das Zurückkommen in den Vordergrund startet eine Runde (sonst läuft sie spätestens fünf Minuten
-    nach der letzten). Die Zahl ändert sich ohne Neuöffnen. („Jetzt abgleichen“ unter Einstellungen →
+    das Zurückkommen in den Vordergrund startet eine Runde (sonst läuft sie spätestens nach einer
+    Minute). Die Zahl ändert sich ohne Neuöffnen. („Jetzt abgleichen“ unter Einstellungen →
     Konto geht auch, dafür muss die Tour aber geschlossen werden.)
 14. Übernommene Tour aus einer Nachricht: keine Energie, bis „Zählt in meiner Statistik“ an ist.
 15. Abmelden, solange Körperdaten nicht am Server sind (Flugmodus, Gewicht ändern): Die Frage nennt die
@@ -323,8 +329,8 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
     öffnet sich über der Tour, das Blatt ganz oben. Dort Schritt 3 machen (Passwort geben; keine
     eigenen Werte speichern, die Werte aus Base sollen kommen). Zurück zur Tour: das Blatt an seinem
     Griff auf die mittlere Stufe herunterziehen; die Tour ist noch gewählt und steht wieder da. Die
-    Energie steht da, ohne dass die Tour neu geöffnet wurde. (Ein halb getipptes Zusatzgewicht wird beim Wegspringen gespeichert, siehe
-    S9 in der Stellenliste.)
+    Energie steht da, ohne dass die Tour neu geöffnet wurde. (Ein halb getipptes Zusatzgewicht wird
+    beim Wegspringen gespeichert, siehe S9 in der Stellenliste.)
 19. Eine Größe mit Dezimalstelle aus Base (zum Beispiel 178,5) eintragen und abgleichen: Auf dem iPhone
     steht „178,5“, und ein Speichern, bei dem nur das Gewicht geändert wurde, lässt sie unverändert
     (in Base nachsehen). Ebenso ein Gewicht wie 64,25: Es zeigt „64,3“, bleibt aber beim Speichern eines
@@ -333,21 +339,20 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
     liegen (die Tourseite zeigt „Track wird geholt …“): Das Feld „Zusatzgewicht“ ist da; Wert ändern,
     „Fertig“: die Energie ändert sich oder zeigt „wird berechnet“, nie eine falsche Zahl und keinen
     Fehler.
-21. Radtour aufzeichnen und beenden. **Lässt sich die gerade beendete Tour öffnen, während die Frage
-    „Track speichern?“ noch steht** (Reiter „Touren“): öffnen, dann in der Frage ein Zusatzgewicht
-    eintragen und speichern. Feld „Zusatzgewicht“ und Energie der offenen Tour ziehen nach, ohne sie
-    neu zu öffnen. Lässt sie sich so nicht öffnen, überspringen (notieren).
+21. Radtour aufzeichnen und beenden. Im Reiter „Touren“ die gerade beendete Tour öffnen, während
+    „Track speichern?“ über der Karte steht; dann in der Frage ein Zusatzgewicht eintragen und
+    speichern. Feld „Zusatzgewicht“ und Energie der offenen Tour ziehen nach, ohne sie neu zu öffnen.
 22. Abmelden (Einstellungen → Konto) **erst, wenn die Zustandszeile „Verschlüsselt auf dem Server ·
     auf diesem Gerät lesbar“ zeigt** (sonst gehen die Körperdaten verloren), und in der Frage
     „Behalten“ wählen. Danach Einstellungen → „Körperdaten“: Die Seite zeigt nur „Niemand ist
     angemeldet.“, keine Felder und kein „Speichern“; die Zeile „Körperdaten“ in den Einstellungen hat
     keinen Wert. Wieder mit Passwort anmelden: Die Werte stehen wieder da, die Zustandszeile ist
     „Verschlüsselt auf dem Server · auf diesem Gerät lesbar“.
-23. Auf der Seite „Körperdaten“ das Gewicht ändern, **nicht** speichern, zurück zu den Einstellungen und
-    die Seite wieder öffnen: Der gespeicherte Wert steht da, kein Hinweis unter einem Feld. Dasselbe
-    mit dem Blatt: etwas tippen, das Blatt auf die mittlere Stufe ziehen und wieder hoch: Auch dann
-    steht der gespeicherte Wert da. Beim Öffnen und Schließen der Tastatur und beim Scrollen bleibt
-    das Getippte (S16).
+23. Auf der Seite „Körperdaten“ das Gewicht ändern, **nicht** speichern, zurück zu den Einstellungen
+    und die Seite wieder öffnen: Der gespeicherte Wert steht da, kein Hinweis unter einem Feld.
+    Dagegen bleibt das Getippte stehen, wenn man das Blatt auf die mittlere Stufe zieht und wieder
+    hoch, einen anderen Reiter wählt und zurückkommt, die Tastatur öffnet und schließt oder scrollt
+    (S16).
 24. **Nur mit einem zweiten Konto und einem iPhone ohne eigene Touren (oder im Simulator), sonst
     überspringen:** Ein anderes Konto lässt sich erst anmelden, wenn die Touren des ersten vom iPhone
     gelöscht sind. Nach dem Wechsel zeigt die Seite „Körperdaten“ die Werte des neuen Kontos (oder leere

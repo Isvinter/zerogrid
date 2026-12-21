@@ -65,11 +65,9 @@ struct BodyPage: View {
         .onChange(of: controller.sync?.asksPassword ?? false) { asks in
             if !asks { closePassword() }
         }
-        .onDisappear {
-            closePassword()
-            // What was typed and not saved does not wait for the next visit.
-            controller.dropDraft()
-        }
+        // The unsaved draft goes only when the page leaves the path (`SheetModel.onBodyPageLeft`), not when
+        // the sheet is lowered or another tab shows.
+        .onDisappear { closePassword() }
     }
 
     /// The fields, "Speichern" and the state of the copy on the server.

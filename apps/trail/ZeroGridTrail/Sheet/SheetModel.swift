@@ -126,7 +126,13 @@ final class SheetModel: ObservableObject {
         didSet { if tab != .routes { revealRoute = nil } }
     }
     @Published var half: HalfPage = .route
-    @Published var settingsPath: [SettingsPage] = []
+    @Published var settingsPath: [SettingsPage] = [] {
+        // Gone back from "Körperdaten" (or the path replaced): its unsaved draft goes. A tab change or a
+        // lowered sheet keeps the path and the draft.
+        didSet { if oldValue.contains(.body) && !settingsPath.contains(.body) { onBodyPageLeft?() } }
+    }
+    /// The page "Körperdaten" left the navigation path of the settings.
+    var onBodyPageLeft: (() -> Void)?
     /// The message pages are presented over the sheet.
     @Published var messagesShown = false
     /// What "Senden an …" is open for; its sheet stands over this one.
