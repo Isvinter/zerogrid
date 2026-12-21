@@ -269,61 +269,78 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
    steht „Körperdaten fehlen“. „Wird berechnet“ ist auf diesem iPhone vor Schritt 3 nicht zu sehen,
    weil der Kern fehlende Körperdaten zuerst meldet; erst mit Körperdaten zeigt eine Tour, die noch
    nachgerechnet wird, „wird berechnet“ und wechselt ohne Neuöffnen zur Zahl.
+   grün
 2. Einstellungen → „Körperdaten“: Das iPhone war schon vor diesem Update angemeldet und hat deshalb
    keinen Schlüssel für die Körperdaten, gleich ob es per Passwort oder per Code angemeldet wurde.
    Erwartet: leere Felder (Radgewicht 14), darunter „Passwort nötig, um mit dem Server abzugleichen“
    und der Knopf „Passwort eingeben“. Zurück in den Einstellungen zeigt die Zeile „Körperdaten“
    „Passwort nötig“. Eine Wanderung oder Radtour zeigt „Körperdaten fehlen“. Die Werte aus Base
    stehen noch nicht da.
+   grün
 3. „Passwort eingeben“: Erst ein falsches Passwort → „Passwort falsch“, die Felder bleiben, wie sie
    sind, das Passwortfeld ist leer. Dann das richtige → die Zustandszeile wird „Verschlüsselt auf dem
    Server · auf diesem Gerät lesbar“, und die in Base eingetragenen Werte stehen in den Feldern (wenn
    nicht sofort, dann nach der nächsten Abgleichrunde, siehe 13). Die Zeile in den Einstellungen zeigt
    dasselbe; die Touren zeigen ihre Energie. (Der Zustand „Die Körperdaten auf dem Server sind mit
    einem früheren Passwort verschlüsselt …“ zeigt nur den Text, ohne „Passwort eingeben“.)
+   grün
 4. Gewicht ändern, speichern, in Base nachsehen: derselbe Wert. Eine alte Tour behält ihre Energie
    nur, wenn das bisherige Gewicht an einem früheren Tag eingetragen wurde; ein zweites Speichern am
    selben Tag ersetzt das Gewicht dieses Tages, und war es das erste überhaupt, rechnen auch die alten
    Touren mit dem neuen Wert.
+   grün
 5. Ungültiges eintragen: Größe 30 → speichern: Hinweis unter dem Feld „Die Größe muss zwischen 80 und 250
    cm liegen.“ (`body-error-height`), die Eingabe „30“ bleibt. Danach die Größe berichtigen und
    Gewicht 5 → speichern: „Das Gewicht muss zwischen 20 und 300 kg liegen.“ (`body-error-weight`), die
    Eingabe bleibt. Es zeigt sich immer nur der Hinweis des ersten ungültigen Felds (Reihenfolge
    Geburtsjahr, Größe, Gewicht, Radgewicht); Buchstaben lassen sich auf den Zifferntastaturen nicht
    tippen. Gewicht „64,55“ → „Bitte eine Zahl in kg eingeben, zum Beispiel 72,5.“ (nicht der Bereich).
+   grün
 6. Radtour aufzeichnen, beenden: Zeile „Zusatzgewicht“ ist da; „3,5“ eintragen. Das Feld hat neben sich
    einen eigenen Knopf „Fertig“, der die Tastatur schließt. Danach muss „Speichern“ erreichbar sein; das
    Blatt muss dazu womöglich nach unten gezogen werden (dann notieren, auf welchem iPhone). Speichern.
+   funktioniert prinzipiell, allerdings liegen die felder im hintergrund und werden von dem wegpunktebutton, etc. teils verdeckt. felder in den vordergrund würde das problem läsen. 
 7. Dieselbe Tour öffnen: „Energie ca. … kcal · … kJ“, darunter „zusätzlich zum Grundumsatz · gesamt ca.
    …“; Zusatzgewicht „3,5“.
+   grün
 8. Zusatzgewicht an der Tour auf 10 ändern. Gespeichert wird mit „Fertig“ neben dem Feld, wenn das Feld
    verlassen wird, oder wenn die Tour geschlossen wird: Die Zahl steigt. Leeren: der alte Wert ohne Last.
    „101“: Hinweis „Das Zusatzgewicht muss zwischen 0 und 100 kg liegen.“, Zahl unverändert, Eingabe
    bleibt. Außerdem: einen Wert tippen und gleich ohne „Fertig“ zurück zur Liste gehen → nach dem
    erneuten Öffnen steht der Wert da.
+   grün
 9. Nächste Radaufzeichnung: Das Feld ist mit 3,5 vorbelegt; eine Wanderung hat ihre eigene Vorbelegung
    (beim ersten Mal leer).
+   grün
 10. Longboard aufzeichnen: keine Zeile „Zusatzgewicht“ im Dialog, keine Zeile „Energie“ an der Tour.
+    grün
 11. Tour mit zwei Sportarten und Rast: je Abschnitt ein Wert, die Rast ohne. Jeder Wert ist für sich
     gerundet: Die Summe passt nur ungefähr zur Hauptzahl.
+    grün, nur ist die zeile des jeweiligen abschnitts wie die energie angegeben ist oft rechts abgeschnitten und nicht lesbar. 
 12. Dieselbe Tour in Base und auf dem iPhone: gleiche Zahl, gleiches Zusatzgewicht, nach Änderung auf
     einer Seite auch auf der anderen.
+    grün
 13. Eine **Rad- oder MTB-Tour** offen lassen (das Radgewicht zählt nur dort), in Base das Radgewicht
     ändern und dort abgleichen. Auf dem iPhone eine Abgleichrunde auslösen, ohne die Tour zu
     schließen: Trail kurz in den Hintergrund schicken (zum Home-Bildschirm wischen) und wieder öffnen;
     das Zurückkommen in den Vordergrund startet eine Runde (sonst läuft sie spätestens nach einer
     Minute). Die Zahl ändert sich ohne Neuöffnen. („Jetzt abgleichen“ unter Einstellungen →
     Konto geht auch, dafür muss die Tour aber geschlossen werden.)
+    grün
 14. Übernommene Tour aus einer Nachricht: keine Energie, bis „Zählt in meiner Statistik“ an ist.
+    grün
 15. Abmelden, solange Körperdaten nicht am Server sind (Flugmodus, Gewicht ändern): Die Frage nennt die
     Körperdaten („… liegen nicht sicher lesbar am Server und gehen dabei verloren.“). Abbrechen.
+    grün
 16. Mit `Console.app` während Schritt 4 bis 8: kein Eintrag von Trail nennt Gewicht, Größe, Jahr oder
     kcal.
+    grün
 17. Android: Der Kern baut dafür (`scripts/build-core.sh` lief unter Linux). Die Kotlin-Prüfungen
     (`./gradlew testDebugUnitTest --offline`) liefen **nicht**, weil auf dem Linux-Rechner das Android-SDK
     fehlt; sie auf einem Rechner mit SDK (`android-36`) nachholen. Der Android-Zweig der Radfahr-App
     muss außerdem vor einer Energieanzeige auf Schema 17 und `SYNC_LEVEL` 7 gebracht werden; dieser
     Meilenstein zeigt dort nichts an.
+    nicht getestet, android-handy aktuell nich tzur verfügung
 18. Am besten zwischen Schritt 2 und 3, solange noch keine Körperdaten auf dem iPhone sind: eine
     Wanderung oder Radtour öffnen, „Energie: Körperdaten fehlen“ antippen. Die Seite „Körperdaten“
     öffnet sich über der Tour, das Blatt ganz oben. Dort Schritt 3 machen (Passwort geben; keine
@@ -331,32 +348,39 @@ In den neuen Dateien unter `ZeroGridTrail/Energy/` gibt es keinen Treffer. Kein
     Griff auf die mittlere Stufe herunterziehen; die Tour ist noch gewählt und steht wieder da. Die
     Energie steht da, ohne dass die Tour neu geöffnet wurde. (Ein halb getipptes Zusatzgewicht wird
     beim Wegspringen gespeichert, siehe S9 in der Stellenliste.)
+    nicht getestet, da zum dem zeitpunkt schon körperdaten drauf waren
 19. Eine Größe mit Dezimalstelle aus Base (zum Beispiel 178,5) eintragen und abgleichen: Auf dem iPhone
     steht „178,5“, und ein Speichern, bei dem nur das Gewicht geändert wurde, lässt sie unverändert
     (in Base nachsehen). Ebenso ein Gewicht wie 64,25: Es zeigt „64,3“, bleibt aber beim Speichern eines
     anderen Felds 64,25.
+    grün
 20. **Nur wenn es sich ergibt (sonst überspringen):** Eine Tour, deren Punkte nicht auf dem iPhone
     liegen (die Tourseite zeigt „Track wird geholt …“): Das Feld „Zusatzgewicht“ ist da; Wert ändern,
     „Fertig“: die Energie ändert sich oder zeigt „wird berechnet“, nie eine falsche Zahl und keinen
     Fehler.
+    nicht getestet
 21. Radtour aufzeichnen und beenden. Im Reiter „Touren“ die gerade beendete Tour öffnen, während
     „Track speichern?“ über der Karte steht; dann in der Frage ein Zusatzgewicht eintragen und
     speichern. Feld „Zusatzgewicht“ und Energie der offenen Tour ziehen nach, ohne sie neu zu öffnen.
+    grün
 22. Abmelden (Einstellungen → Konto) **erst, wenn die Zustandszeile „Verschlüsselt auf dem Server ·
     auf diesem Gerät lesbar“ zeigt** (sonst gehen die Körperdaten verloren), und in der Frage
     „Behalten“ wählen. Danach Einstellungen → „Körperdaten“: Die Seite zeigt nur „Niemand ist
     angemeldet.“, keine Felder und kein „Speichern“; die Zeile „Körperdaten“ in den Einstellungen hat
     keinen Wert. Wieder mit Passwort anmelden: Die Werte stehen wieder da, die Zustandszeile ist
     „Verschlüsselt auf dem Server · auf diesem Gerät lesbar“.
+    negativ, körperdaten wurden auch abgemeldet angezeigt. es ließen sichgar daten im abgemeldeten zustand ändern, die auch nach dem neu anmelden noch da waren.
 23. Auf der Seite „Körperdaten“ das Gewicht ändern, **nicht** speichern, zurück zu den Einstellungen
     und die Seite wieder öffnen: Der gespeicherte Wert steht da, kein Hinweis unter einem Feld.
     Dagegen bleibt das Getippte stehen, wenn man das Blatt auf die mittlere Stufe zieht und wieder
     hoch, einen anderen Reiter wählt und zurückkommt, die Tastatur öffnet und schließt oder scrollt
     (S16).
+    grün
 24. **Nur mit einem zweiten Konto und einem iPhone ohne eigene Touren (oder im Simulator), sonst
     überspringen:** Ein anderes Konto lässt sich erst anmelden, wenn die Touren des ersten vom iPhone
     gelöscht sind. Nach dem Wechsel zeigt die Seite „Körperdaten“ die Werte des neuen Kontos (oder leere
     Felder), nichts vom alten; eine offene Tour des alten Kontos schließt sich.
+    nicht getestet, kann ich beim nächsten mal wenn trail im simulator getestet wird mit testen
 
 ## Entscheidungen im Plan, zum Gegenlesen
 
