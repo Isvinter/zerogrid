@@ -184,3 +184,40 @@ fn tour_stats_carry_energy() {
     let stats = core.tour_statistics(query(None, vec![day])).unwrap();
     assert_eq!(stats.bars[0].energy_kcal, 0.0);
 }
+
+#[test]
+fn debug_shows_no_energy() {
+    // The energy fields stay out of logs and `{:?}` output.
+    let sums = outdoor_core::StatsSums {
+        distance_m: 1.0,
+        ascent_m: 2.0,
+        descent_m: 3.0,
+        moving_s: 4.0,
+        pause_s: 5.0,
+        tours: 6,
+        energy_kcal: Some(48_317.0),
+        energy_missing: 7,
+    };
+    let sport = outdoor_core::StatsSport {
+        activity: "hike".into(),
+        distance_m: 1.0,
+        ascent_m: 2.0,
+        descent_m: 3.0,
+        moving_s: 4.0,
+        energy_kcal: Some(48_317.0),
+    };
+    let bar = outdoor_core::StatsBar {
+        moving_s: 1.0,
+        distance_m: 2.0,
+        ascent_m: 3.0,
+        energy_kcal: 48_317.0,
+    };
+    for text in [
+        format!("{sums:?}"),
+        format!("{sport:?}"),
+        format!("{bar:?}"),
+    ] {
+        assert!(!text.contains("energy"), "{text}");
+        assert!(!text.contains("48317"), "{text}");
+    }
+}
