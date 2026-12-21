@@ -391,15 +391,28 @@ nicht als Messwert.
   man in ganzen cm ein; eine Größe mit Dezimalstelle, die von Base kommt, bleibt und wird so
   gezeigt. Gewicht und Radgewicht haben die Dezimaltastatur, die nur das Trennzeichen der Sprache
   anbietet (auf Deutsch das Komma), mit einer Dezimalstelle. Die Seite ist die Zeile **Einstellungen →
-  Körperdaten**, mit und ohne Konto. „Speichern“ übernimmt die Werte; ein Wert außerhalb der
-  Grenzen (Geburtsjahr von 1900 bis zum laufenden Jahr, Größe 80–250 cm, Gewicht 20–300 kg,
-  Radgewicht 0–50 kg) bleibt mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere
-  Touren behalten ihre Zahl; Touren von vor dem ersten eingetragenen Gewicht rechnen mit diesem.
+  Körperdaten**. Ohne Konto gilt sie nur auf einem iPhone, das nie angemeldet war; nach dem
+  Abmelden zeigt die Seite nur „Niemand ist angemeldet.“, kein Formular und kein „Speichern“, und
+  die Zeile in den Einstellungen zeigt keinen Wert. „Speichern“ übernimmt die Werte; ein Wert
+  außerhalb der Grenzen (Geburtsjahr von 1900 bis zum laufenden Jahr, Größe 80–250 cm, Gewicht
+  20–300 kg, Radgewicht 0–50 kg) bleibt mit einem Hinweis auf den Bereich stehen. Ist die Eingabe
+  keine solche Zahl (etwa zwei Dezimalstellen), steht stattdessen, was einzugeben ist: „Bitte eine
+  Zahl in kg eingeben, zum Beispiel 72,5.“ beim Gewicht, „… zum Beispiel 12,5.“ beim Radgewicht,
+  „Bitte eine Zahl in cm eingeben, zum Beispiel 172.“ bei der Größe. Was nicht gespeichert ist,
+  ist weg, sobald man die Seite verlässt (auch wenn man das Blatt unter die oberste Stufe zieht). Ein neues Gewicht gilt ab heute: ältere Touren behalten
+  ihre Zahl, wenn das bisherige Gewicht an einem früheren Tag eingetragen wurde; Touren von vor
+  dem ersten eingetragenen Gewicht rechnen mit diesem. Ein zweites Gewicht am selben Tag ersetzt
+  das erste, auch für die Touren, die mit ihm gerechnet haben.
+- **Die Zeile in den Einstellungen** zeigt „Noch nicht eingetragen“, solange Geburtsjahr, Größe
+  oder Gewicht fehlen, und „Passwort nötig“, solange dem iPhone der Schlüssel fehlt (siehe
+  unten), sonst dieselbe Angabe wie die Zeile unter dem Formular.
 - **Wo die Daten liegen:** Die Zeile unter dem Formular sagt es. „Nur auf diesem Gerät“ heißt:
   kein Konto, nichts geht an einen Server. „Verschlüsselt auf dem Server · auf diesem Gerät
   lesbar“ heißt: Das Konto gleicht sie mit seinen anderen Geräten ab. Steht dort „Passwort
-  nötig, um mit dem Server abzugleichen“, fehlt dem Gerät der Schlüssel (etwa nach der Anmeldung
-  mit einem Code); „Passwort eingeben“ öffnet ein Feld für das Passwort des Kontos. Ein falsches
+  nötig, um mit dem Server abzugleichen“, fehlt dem Gerät der Schlüssel: nach der Anmeldung mit
+  einem Code und auf jedem iPhone, das schon vor dieser Version angemeldet war, gleich wie. Die
+  Werte, die andere Geräte des Kontos (etwa Base) eingetragen haben, kommen erst danach. „Passwort
+  eingeben“ öffnet ein Feld für das Passwort des Kontos. Ein falsches
   Passwort löscht nichts, das Feld ist danach leer. Bis dahin gelten die Daten auf dem iPhone
   für die Touren. Sind die Daten auf dem Server mit einem früheren Passwort verschlüsselt, sagt
   die Zeile das und nennt zwei Wege: ein Gerät öffnen, das sie noch hat, oder sie hier neu
@@ -430,8 +443,10 @@ nicht als Messwert.
     ohne Zeiten).
   - Keine Zeile haben Sportarten ohne Energie (etwa Longboard und Flüge) und übernommene Touren,
     die nicht in der eigenen Statistik zählen.
-  Im Reiter „Abschnitte“ zeigt ein Abschnitt seinen eigenen Wert, wenn er einen hat; Pausen und
-  Abschnitte ohne Wert zeigen keinen.
+  Im Block „Abschnitte“ der Tour (er steht dort, wenn die Tour mehr als einen Abschnitt oder
+  Fotos und Notizen hat oder „Wegpunkte setzen“ aus ist) zeigt ein Abschnitt seinen eigenen Wert,
+  wenn er einen hat; Pausen und Abschnitte ohne Wert zeigen keinen. Jeder Wert ist für sich
+  gerundet, die Summe passt deshalb nur ungefähr zur Zahl der Tour.
 - **Abmelden:** Die Frage „Sollen deine Touren auf diesem iPhone bleiben?“ nennt, was noch nicht
   am Server liegt, darunter „Die Körperdaten auf diesem iPhone liegen nicht sicher lesbar am
   Server und gehen dabei verloren.“ Mit „Behalten“ geht nichts verloren; nur „Vom iPhone
