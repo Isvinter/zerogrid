@@ -162,3 +162,25 @@ fn empty_account_is_empty() {
     assert!(stats.milestones.iter().any(|m| m.ladder == "ascent"));
     assert!(stats.milestones.iter().any(|m| m.ladder == "distance"));
 }
+
+#[test]
+fn energy_metric_is_known() {
+    let core = with_tour("energy-metric");
+    let mut q = query(None, vec![]);
+    q.metric = "energy".into();
+    core.tour_statistics(q).unwrap();
+}
+
+#[test]
+fn tour_stats_carry_energy() {
+    // A tour without body data: no energy, one tour without a value.
+    let core = with_tour("energy");
+    let stats = core.tour_statistics(query(None, vec![])).unwrap();
+    assert_eq!(stats.sums.energy_kcal, None);
+    assert_eq!(stats.sums.energy_missing, 1);
+    assert!(!stats.body);
+    assert!(stats.sports.iter().all(|s| s.energy_kcal.is_none()));
+    let day = span(1_699_000_000_000, 1_701_000_000_000);
+    let stats = core.tour_statistics(query(None, vec![day])).unwrap();
+    assert_eq!(stats.bars[0].energy_kcal, 0.0);
+}
