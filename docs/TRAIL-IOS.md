@@ -426,6 +426,15 @@ nicht als Messwert.
   Ist die Eingabe keine Zahl, steht „Bitte eine Zahl in kg eingeben, zum Beispiel 3,5.“; ist sie
   eine Zahl außerhalb von 0 bis 100 kg, nennt der Hinweis den Bereich. In beiden Fällen bleibt
   der Dialog offen und die Eingabe stehen. Die Aufzeichnung geht dabei nicht verloren.
+- **Packliste beim Speichern:** Ist beim Beenden eine gespeicherte Route geladen, deren
+  Packliste Gegenstände hat, steht im Dialog über dem Feld die Zeile „Packliste „Name““ mit dem
+  Rucksackgewicht der ganzen Liste (ohne „am Körper“, abgehakt oder nicht) und einem Schalter.
+  Fehlen Teilen Gewichte, steht darunter „ohne: …“ wie in der Packliste. Ins Feld „Zusatzgewicht“
+  (dann „zusätzlich zur Packliste“) kommt nur, was nicht in der Liste steht; „Zusammen“ rechnet
+  beim Tippen mit und wird als Zusatzgewicht der Tour gespeichert. Mit dem Schalter aus zählt nur
+  das Feld. Als Vorgabe fürs nächste Mal merkt sich Trail nur das Feld, nie die Summe. Zusammen
+  sind höchstens 100 kg möglich, sonst steht „Zusammen höchstens 100 kg.“ und nichts wird
+  gespeichert. Später an der Tour steht nur noch die Summe; die Aufteilung wird nicht gespeichert.
 - **Zusatzgewicht an der Tour:** In der offenen Tour steht dasselbe Feld unter den Werten.
   Die Zifferntastatur hat keine Eingabetaste: Gespeichert wird mit „Fertig“ neben dem Feld,
   beim Verlassen des Felds und beim Schließen der Tour; die Energie zieht dann nach. Dieselben
