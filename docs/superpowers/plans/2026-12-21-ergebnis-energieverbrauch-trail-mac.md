@@ -4,9 +4,10 @@ Stand: 2026-12-21 · Branch `feature/energieverbrauch-trail` (ab `98164291`) · 
 `docs/superpowers/plans/2026-12-21-uebergabe-energieverbrauch-trail-mac.md`
 
 **Kurz:** Der Branch baut ohne eine Korrektur am Swift-Code, die Tests sind grün (zwei Testfehler
-behoben, der Rest wackelt auch auf `main`). Auf dem iPhone sind 19 von 24 Punkten grün. Ein echter
-Fehler (Punkt 22: Körperdaten nach dem Abmelden sichtbar und änderbar) und zwei Layoutfunde (6, 11)
-müssen vor dem Merge behoben werden.
+behoben, der Rest wackelt auch auf `main`). Auf dem iPhone waren im ersten Durchgang 19 von 24 Punkten grün; ein
+echter Fehler (22) und zwei Layoutfunde (6, 11) sind mit `85652a3d` behoben und auf dem iPhone
+nachgeprüft (Abschnitt „Zweiter Durchgang“). Damit sind 20 Punkte grün, 4 nicht getestet; aus Sicht
+der Prüfung kann der Branch gemergt werden.
 
 | Prüfung | Ergebnis |
 |---|---|
@@ -15,7 +16,7 @@ müssen vor dem Merge behoben werden.
 | `test.sh -only-testing:ZeroGridTrailTests` | grün, alle bestanden |
 | `test.sh` (alles) | UI: 160 Tests, 158 grün im ersten Lauf; die 2 roten (`MediaEditUITests.testDeleteSeveralPhotos`, `testInsertImageFromLibrary`) einzeln wiederholt grün. Vorher behoben: 2 Testfehler in `EnergyUITests` (unten) |
 | Installation als Update | installiert auf iPhone 13 Pro Max, die bestehende App blieb, Daten vorher abgeglichen |
-| iPhone 1 bis 24 | 19 grün, 1 rot (22), 2 mit Layoutfund (6, 11), 4 nicht getestet (17, 18, 20, 24); Liste unten |
+| iPhone 1 bis 24 | erster Durchgang: 19 grün, 1 rot (22), 2 mit Layoutfund (6, 11); nach `85652a3d`: 6, 11, 22 grün. 4 nicht getestet (17, 18, 20, 24) |
 
 ## Korrekturen an den Tests
 
@@ -69,7 +70,7 @@ nicht. Eigener Punkt für später (z. B. Tipp wiederholen, bis das Menü zu ist)
 | 23 | grün |
 | 24 | nicht getestet; beim nächsten Test von Trail im Simulator mitprüfen |
 
-## Ursachen (gelesen, nicht behoben)
+## Ursachen (erster Durchgang)
 
 **22, Körperdaten abgemeldet.** Der Entwurf nimmt an, dass „abgemeldet“ im Kern `Scope::Nobody` heißt
 (S18: `BodyController.load()` erkennt es am Fehler `not_signed_in`). Das Abmelden mit „Behalten“ setzt
@@ -90,3 +91,22 @@ der Energie ist die Zeile zu lang. Vorschlag: die Energie in eine zweite Zeile u
 **6, Frage nach dem Speichern.** Die Frage ist mit „Zusatzgewicht“ höher geworden (S8, S13). Die Karte
 mit ihren schwebenden Knöpfen liegt darüber. Die Frage sollte über diesen Knöpfen liegen oder die
 Knöpfe ausblenden, solange sie offen ist.
+
+## Zweiter Durchgang (nach `85652a3d`)
+
+Behoben auf dem Linux-Rechner: Körperdaten eines Kontos, das mit „Behalten“ abgemeldet ist, sind
+verborgen und nicht änderbar (`signed_out` in `crates/core-app/src/body/mod.rs`, Test in
+`crates/core-app/tests/sync_profile.rs`); die Energie eines Abschnitts steht in einer eigenen Zeile
+(`TrackDetailView.swift`); die Fragen vor und nach einer Aufzeichnung liegen über den Knöpfen der Karte
+(`zIndex` in `MapScreen.swift`).
+
+| Prüfung | Ergebnis |
+|---|---|
+| `build-core.sh` | gebaut |
+| `cargo test -p core-app --test sync_profile` (Mac) | 21 bestanden |
+| `test.sh -only-testing:ZeroGridTrailTests` | grün |
+| UI: Energy, Tracks, Recording, Map, Live, MediaEdit | 50 Tests, 49 grün; rot nur `testSwitchActivityInBar` (wackelt auch auf `main`, siehe oben) |
+| Installation als Update | installiert |
+| iPhone 6 | grün |
+| iPhone 11 | grün |
+| iPhone 22 | grün |
