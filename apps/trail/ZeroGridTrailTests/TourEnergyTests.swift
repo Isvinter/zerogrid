@@ -171,6 +171,21 @@ final class TourEnergyTests: XCTestCase {
         XCTAssertEqual(tracks.selectedSection, .track(Int(first.index)))
     }
 
+    /// The save question stores the extra load of the track just ended, whose page may be open: read again as
+    /// the app does when the recording tells `onTracksChanged`, the page shows the load.
+    func testALoadStoredElsewhereShowsOnTheOpenTour() throws {
+        let track = try hike()
+        let tracks = try opened(track)
+        XCTAssertEqual(tracks.loadText, "")
+        _ = try sandbox.host.core.setTrackExtraLoad(id: track.id, grams: 4_000)
+
+        tracks.refresh()
+        tracks.energyChanged()
+
+        XCTAssertEqual(tracks.selected?.energy.extraLoadG, 4_000)
+        XCTAssertEqual(tracks.loadText, "4")
+    }
+
     /// What is typed into "Zusatzgewicht" stays when the tour is read again; so does what is being stored.
     func testTypingSurvivesAReread() async throws {
         let tracks = try opened(try hike())

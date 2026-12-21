@@ -232,6 +232,8 @@ final class StatsController: ObservableObject {
             if changed || info.upgraded > 0 { onValuesChanged?() }
         case .failure(let error):
             print("statistics: recomputing the values of the tours failed: \(describe(error))")
+            // Tours before the failing one may have new values already: the open tour is read again.
+            onValuesChanged?()
         }
         if refreshes.finished() { runRefresh() }
     }

@@ -387,6 +387,23 @@ final class StatsControllerTests: XCTestCase {
         XCTAssertEqual(core.refreshes, 3, "no pass of its own")
     }
 
+    /// A pass that fails may have given the tours before the failing one new values: it tells the tours too.
+    func testAFailedPassTellsTheTours() async {
+        let core = FakeStatsCore(stats(1))
+        core.refreshResult = .failure(CoreError.Failed(code: "x", message: "kaputt"))
+        let stats = controller(core)
+        var told = 0
+        stats.onValuesChanged = {
+            XCTAssertTrue(Thread.isMainThread)
+            told += 1
+        }
+        stats.valuesMayBeStale()
+        await wait("told") { told == 1 }
+        await wait("idle") { !stats.refreshing }
+        XCTAssertEqual(core.refreshes, 1, "no pass of its own")
+        XCTAssertNil(stats.failure)
+    }
+
     func testARefreshThatChangedNothingDoesNot() async {
         let core = FakeStatsCore(stats(1))
         let stats = controller(core)

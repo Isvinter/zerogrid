@@ -13,7 +13,7 @@ enum EnergyTexts {
     /// the number means; a state without a number ("Körperdaten fehlen", "wird
     /// berechnet", "nicht berechenbar"); `nil` where the tour has no such line
     /// (no model, not counted, any status this app does not know). A missing
-    /// number never shows as 0, a tiny one as "unter 10 kcal".
+    /// or non-finite number never shows as 0, a tiny one as "unter 10 kcal".
     static func line(_ energy: TourEnergyInfo) -> (main: String, sub: String?)? {
         switch energy.status {
         case "no_body": return ("Körperdaten fehlen", nil)
@@ -22,9 +22,11 @@ enum EnergyTexts {
         case "value": break
         default: return nil
         }
-        guard let netKcal = energy.netKcal, let netKj = energy.netKj else { return ("wird berechnet", nil) }
+        guard let netKcal = finite(energy.netKcal), let netKj = finite(energy.netKj) else {
+            return ("wird berechnet", nil)
+        }
         var parts = ["zusätzlich zum Grundumsatz"]
-        if let gross = energy.grossKcal {
+        if let gross = finite(energy.grossKcal) {
             parts.append(gross < leastKcal ? "gesamt unter 10 kcal" : "gesamt ca. \(number(gross)) kcal")
         }
         if energy.partial { parts.append("ohne Abschnitte ohne Angabe") }
@@ -32,10 +34,16 @@ enum EnergyTexts {
         return (main, parts.joined(separator: " · "))
     }
 
-    /// The net kcal of one section: "ca. 120 kcal" or "unter 10 kcal"; `nil` for a rest or a section without a value.
+    /// The net kcal of one section: "ca. 120 kcal" or "unter 10 kcal"; `nil` for a rest or a section without a
+    /// (finite) value.
     static func section(_ kcal: Double?) -> String? {
-        guard let kcal else { return nil }
+        guard let kcal = finite(kcal) else { return nil }
         return kcal < leastKcal ? "unter 10 kcal" : "ca. \(number(kcal)) kcal"
+    }
+
+    /// A number that is no number (NaN, infinite) counts as missing.
+    private static func finite(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite ? $0 : nil }
     }
 
     /// A whole number with a point between the thousands ("1.720"), whatever

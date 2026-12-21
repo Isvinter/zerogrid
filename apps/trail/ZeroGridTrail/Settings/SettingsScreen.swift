@@ -24,7 +24,8 @@ struct SettingsScreen: View {
             List {
                 Section {
                     AccountEntry(account: regions.account, hasServer: !regions.serverSource.isEmpty)
-                    // Below the account, not on its page: the body data count without one too.
+                    // Below the account, not on its page: on a device that never had one the body data count
+                    // without it too.
                     BodyRow(controller: bodyData)
                     NavigationLink(value: SettingsPage.connections) {
                         SettingsRow(

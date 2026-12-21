@@ -193,7 +193,8 @@ private struct RootView: View {
             stats.onValuesChanged = { [weak tracks] in tracks?.energyChanged() }
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
-            // The body data for the energy of the tours; they count without an account too.
+            // The body data for the energy of the tours: of the account, or of a device that never had one;
+            // signed out there are none.
             let bodyData = BodyController(core: start.host.core, host: start.host)
             // The messages between the accounts of the server; for the UI tests a stand-in.
             weak var faked: MessagesController?
@@ -240,7 +241,11 @@ private struct RootView: View {
             routeHere.onGuide = { [weak plan, weak guide] in
                 plan?.whenPlanned { guide?.startIfIdle() }
             }
-            recording.onTracksChanged = { [weak tracks] in tracks?.refresh() }
+            // The track just ended may be open on its page: its name, extra load and energy follow.
+            recording.onTracksChanged = { [weak tracks] in
+                tracks?.refresh()
+                tracks?.energyChanged()
+            }
             let fakes = start.options.mediaFakes
             let media = MediaController(
                 core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : CaptureCamera(),
@@ -382,7 +387,7 @@ private struct RootView: View {
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
-                // Nor on the page "Körperdaten": nothing typed for it stays, no late answer shows.
+                // Nor on the page "Körperdaten": nothing stored or typed for it stays, no late answer shows.
                 bodyData?.reset()
             }
             // Opening a tour shows it, also the same one again below a tab a link drew up.

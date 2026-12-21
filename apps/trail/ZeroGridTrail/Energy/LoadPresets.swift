@@ -9,7 +9,16 @@ struct LoadPresets {
         self.defaults = defaults
     }
 
-    private static func key(_ activity: String) -> String { "energy.load.\(activity)" }
+    private static let prefix = "energy.load."
+
+    private static func key(_ activity: String) -> String { prefix + activity }
+
+    /// Forgets the grams of every activity; for the UI tests, which start as on a first start.
+    static func forgetAll(_ defaults: UserDefaults = .standard) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(prefix) {
+            defaults.removeObject(forKey: key)
+        }
+    }
 
     /// The remembered grams of an activity, `nil` if there are none.
     func grams(for activity: String) -> UInt32? {

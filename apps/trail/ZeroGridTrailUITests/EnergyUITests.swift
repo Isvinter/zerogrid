@@ -78,6 +78,52 @@ final class EnergyUITests: XCTestCase {
         XCTAssertEqual(energy.label, changed)
     }
 
+    /// The extra load typed when saving a bike tour is the tour's, and the next bike tour starts with it.
+    /// Whole kilograms: the decimal key of the keyboard depends on the language of the simulator.
+    func testTheLoadOfTheSaveQuestionStaysWithTheTourAndComesBack() {
+        let app = XCUIApplication.replaying()
+        app.waitForStatus("map rendered") { $0.rendered }
+        app.startRecording("bike")
+        let distance = app.staticTexts["recording-distance"]
+        XCTAssertTrue(distance.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
+        waitForExpectations(timeout: 20)
+        app.raiseSheet(to: .half)
+        app.buttons["recording-stop"].tap()
+
+        let saveLoad = app.textFields["save-track-load"]
+        XCTAssertTrue(saveLoad.waitForExistence(timeout: 5))
+        XCTAssertEqual(saveLoad.value as? String ?? "", "", "nothing remembered after -resetData")
+        if !saveLoad.isHittable { app.lowerSheet() }
+        saveLoad.tap()
+        saveLoad.typeText("4")
+        let done = app.buttons["save-track-load-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+        app.tapSaveTrack()
+        XCTAssertTrue(app.buttons["track-save"].waitForNonExistence(timeout: 5))
+
+        app.openTour(1)
+        app.raiseSheet(to: .full)
+        let load = app.textFields["track-load"]
+        XCTAssertTrue(load.waitForExistence(timeout: 5))
+        app.revealInSheet(load)
+        XCTAssertEqual(load.value as? String, "4")
+
+        // Back to the map: a second bike tour proposes the same load.
+        app.buttons["track-back"].tap()
+        app.raiseSheet(to: .half)
+        XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
+        app.startRecording("bike")
+        XCTAssertTrue(distance.waitForExistence(timeout: 10))
+        expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
+        waitForExpectations(timeout: 20)
+        app.raiseSheet(to: .half)
+        app.buttons["recording-stop"].tap()
+        XCTAssertTrue(saveLoad.waitForExistence(timeout: 5))
+        XCTAssertEqual(saveLoad.value as? String, "4")
+    }
+
     /// Without body data the line says so and leads to their page; the tour stays chosen below it.
     func testMissingBodyDataLeadToTheirPage() {
         let app = XCUIApplication.replaying()

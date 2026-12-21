@@ -377,6 +377,24 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertEqual(changed, 2)
     }
 
+    /// Back to a first start (the UI tests): no activity keeps its extra load, the other settings go too.
+    func testResetSettingsForgetsTheLoads() {
+        presets.remember(3_500, for: "bike")
+        presets.remember(8_000, for: "hike")
+        presets.remember(2_000, for: "ski_tour")
+        defaults.set("bike", forKey: RecordingController.lastActivityKey)
+        defaults.set("unrelated", forKey: "energy.other")
+
+        RecordingController.resetSettings(defaults)
+
+        XCTAssertNil(presets.grams(for: "bike"))
+        XCTAssertNil(presets.grams(for: "hike"))
+        XCTAssertNil(presets.grams(for: "ski_tour"))
+        XCTAssertNil(defaults.object(forKey: "energy.load.bike"))
+        XCTAssertNil(defaults.object(forKey: RecordingController.lastActivityKey))
+        XCTAssertEqual(defaults.string(forKey: "energy.other"), "unrelated", "only the loads go")
+    }
+
     /// An empty field stores no load and forgets the preset of the activity.
     func testAnEmptyLoadStoresNothingAndClearsThePreset() throws {
         presets.remember(3_500, for: "bike")

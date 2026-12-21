@@ -129,6 +129,8 @@ final class RecordingController: ObservableObject {
         for key in [throttleKey, restDwellKey, restRadiusKey, lastActivityKey] {
             defaults.removeObject(forKey: key)
         }
+        // The extra load the save question proposes.
+        LoadPresets.forgetAll(defaults)
     }
 
     private let core: CoreApp

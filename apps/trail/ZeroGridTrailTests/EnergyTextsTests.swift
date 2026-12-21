@@ -55,6 +55,16 @@ final class EnergyTextsTests: XCTestCase {
         XCTAssertEqual(EnergyTexts.section(10), "ca. 10 kcal")
     }
 
+    /// A number that is no number (NaN, infinite) counts as missing: never "ca. 0 kcal".
+    func testANonFiniteNumberCountsAsMissing() {
+        for odd in [Double.nan, .infinity, -.infinity] {
+            assertLine(value(net: odd), "wird berechnet", nil)
+            assertLine(value(kj: odd), "wird berechnet", nil)
+            assertLine(value(gross: odd), "ca. 410 kcal · 1.720 kJ", "zusätzlich zum Grundumsatz")
+            XCTAssertNil(EnergyTexts.section(odd), "\(odd)")
+        }
+    }
+
     func testWithoutAGrossTotalTheSubLineHasNoTotal() {
         assertLine(value(gross: nil), "ca. 410 kcal · 1.720 kJ", "zusätzlich zum Grundumsatz")
     }

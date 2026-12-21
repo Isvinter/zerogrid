@@ -9,6 +9,7 @@ import XCTest
 private final class FakeBodyCore: @unchecked Sendable {
     private let lock = NSLock()
     private var _state: BodyInfo
+    private var _readError: Error?
     private var _saveResult: Result<BodyInfo, Error>?
     private var _passwordResult: Result<BodyInfo, Error>
     private var _saves: [(fields: BodyFieldsInfo, todayStartMs: Int64)] = []
@@ -31,6 +32,11 @@ private final class FakeBodyCore: @unchecked Sendable {
         get { lock.withLock { _saveResult } }
         set { lock.withLock { _saveResult = newValue } }
     }
+    /// What `bodyState` throws instead of reading, such as `not_signed_in` after signing out.
+    var readError: Error? {
+        get { lock.withLock { _readError } }
+        set { lock.withLock { _readError = newValue } }
+    }
     var passwordResult: Result<BodyInfo, Error> {
         get { lock.withLock { _passwordResult } }
         set { lock.withLock { _passwordResult = newValue } }
@@ -43,7 +49,11 @@ private final class FakeBodyCore: @unchecked Sendable {
     func holdSave() { lock.withLock { gate = DispatchSemaphore(value: 0) } }
     func releaseSave() { lock.withLock { gate }?.signal() }
 
-    func read() throws -> BodyInfo { state }
+    func read() throws -> BodyInfo {
+        let (error, state) = lock.withLock { (_readError, _state) }
+        if let error { throw error }
+        return state
+    }
 
     func save(_ fields: BodyFieldsInfo, _ todayStartMs: Int64) throws -> BodyInfo {
         let (gate, result): (DispatchSemaphore?, Result<BodyInfo, Error>) = lock.withLock {
@@ -184,6 +194,8 @@ final class BodyControllerTests: XCTestCase {
         XCTAssertEqual(body.weight, "67")
     }
 
+    /// Two decimals are a weight in range, but not one the app reads: what to type stands below the field,
+    /// not the range.
     func testAnInvalidWeightIsNotSent() {
         let core = FakeBodyCore(Self.info(Self.fields))
         let body = controller(core)
@@ -195,7 +207,7 @@ final class BodyControllerTests: XCTestCase {
         XCTAssertFalse(body.working)
         XCTAssertTrue(core.saves.isEmpty)
         XCTAssertEqual(body.fieldError?.field, BodyController.weightField)
-        XCTAssertEqual(body.fieldError?.text, "Das Gewicht muss zwischen 20 und 300 kg liegen.")
+        XCTAssertEqual(body.fieldError?.text, "Bitte eine Zahl in kg eingeben, zum Beispiel 72,5.")
         XCTAssertEqual(body.weight, "64,55")
         XCTAssertFalse(body.saved)
 
@@ -205,6 +217,52 @@ final class BodyControllerTests: XCTestCase {
         body.save()
         XCTAssertTrue(core.saves.isEmpty)
         XCTAssertEqual(body.fieldError?.field, BodyController.bikeField)
+        XCTAssertEqual(body.fieldError?.text, "Bitte eine Zahl in kg eingeben, zum Beispiel 12,5.")
+    }
+
+    /// Each field that is no number the app reads gets what to type; a whole number too long to read is out of
+    /// range and gets the range. Nothing is sent either way.
+    func testWhatToTypeAndTheRangeStandApart() {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.load()
+
+        body.bike = "12,55"
+        body.save()
+        XCTAssertEqual(body.fieldError?.field, BodyController.bikeField)
+        XCTAssertEqual(body.fieldError?.text, "Bitte eine Zahl in kg eingeben, zum Beispiel 12,5.")
+        body.bike = "123456789"
+        body.save()
+        XCTAssertEqual(body.fieldError?.text, "Das Radgewicht muss zwischen 0 und 50 kg liegen.")
+        body.bike = "12,5"
+
+        // A stored decimal height edited to two decimals (the number pad has no comma, the field kept it).
+        body.height = "178,55"
+        body.save()
+        XCTAssertEqual(body.fieldError?.field, BodyController.heightField)
+        XCTAssertEqual(body.fieldError?.text, "Bitte eine Zahl in cm eingeben, zum Beispiel 172.")
+        body.height = "1234567890"
+        body.save()
+        XCTAssertEqual(body.fieldError?.text, "Die Größe muss zwischen 80 und 250 cm liegen.")
+        body.height = "168"
+
+        body.weight = "123456789"
+        body.save()
+        XCTAssertEqual(body.fieldError?.field, BodyController.weightField)
+        XCTAssertEqual(body.fieldError?.text, "Das Gewicht muss zwischen 20 und 300 kg liegen.")
+        body.weight = "64,5"
+
+        // Ten digits fit no year; pasted letters are no number.
+        body.birthYear = "1234567890"
+        body.save()
+        XCTAssertEqual(body.fieldError?.field, BodyController.birthYearField)
+        XCTAssertEqual(body.fieldError?.text, "Das Geburtsjahr muss zwischen 1900 und diesem Jahr liegen.")
+        body.birthYear = "19x5"
+        body.save()
+        XCTAssertEqual(body.fieldError?.text, "Bitte das Jahr als Zahl eingeben, zum Beispiel 1985.")
+
+        XCTAssertTrue(core.saves.isEmpty)
+        XCTAssertFalse(body.working)
     }
 
     func testACoreErrorNamesTheFieldAndKeepsTheText() async {
@@ -422,5 +480,174 @@ final class BodyControllerTests: XCTestCase {
         XCTAssertEqual(body.info?.sync, "ready")
         XCTAssertEqual(body.sync?.asksPassword, false)
         XCTAssertEqual(body.sync?.text, "Verschlüsselt auf dem Server · auf diesem Gerät lesbar")
+    }
+
+    // MARK: Signed out, the settings row, a draft that is left
+
+    /// Signed out after an account: the core reads nothing; no value of the account stays in the fields,
+    /// the page says why and the row has no value. Signed in again, the page reads as before.
+    func testSigningOutEmptiesTheFields() {
+        let core = FakeBodyCore(Self.info(Self.fields, sync: "ready"))
+        let body = controller(core)
+        body.load()
+        XCTAssertEqual(body.weight, "64,5")
+        XCTAssertFalse(body.signedOut)
+
+        core.readError = CoreError.Failed(code: "not_signed_in", message: "nobody")
+        body.reset()
+
+        XCTAssertEqual(body.sex, "unspecified")
+        XCTAssertEqual(body.birthYear, "")
+        XCTAssertEqual(body.height, "")
+        XCTAssertEqual(body.weight, "")
+        XCTAssertEqual(body.bike, "14")
+        XCTAssertNil(body.info)
+        XCTAssertNil(body.sync)
+        XCTAssertTrue(body.signedOut)
+        XCTAssertEqual(body.message, "Niemand ist angemeldet.")
+        XCTAssertEqual(body.rowText, "")
+        // No "Speichern" either: nothing is sent.
+        body.weight = "70"
+        body.save()
+        XCTAssertFalse(body.working)
+        XCTAssertTrue(core.saves.isEmpty)
+
+        core.readError = nil
+        core.state = Self.info(Self.fields, sync: "needs_password")
+        body.reset()
+        XCTAssertFalse(body.signedOut)
+        XCTAssertNil(body.message)
+        XCTAssertEqual(body.weight, "64,5")
+        XCTAssertEqual(body.rowText, "Passwort nötig")
+    }
+
+    /// A reading that fails without a reset (a change signal, the page appearing) empties untouched fields
+    /// too; what is typed stays.
+    func testAFailedReadingEmptiesUntouchedFieldsOnly() {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.load()
+        core.readError = CoreError.Failed(code: "not_signed_in", message: "nobody")
+        changes.send()
+        XCTAssertEqual(body.weight, "")
+        XCTAssertEqual(body.height, "")
+        XCTAssertEqual(body.bike, "14")
+        XCTAssertTrue(body.signedOut)
+
+        // Damaged data: no value either, but the page is no signed-out one.
+        core.readError = CoreError.Failed(code: "body_damaged", message: "damaged")
+        body.height = "175"
+        body.appeared()
+        XCTAssertFalse(body.signedOut)
+        XCTAssertEqual(body.height, "175")
+        XCTAssertEqual(
+            body.message, "Die Körperdaten auf diesem iPhone lassen sich nicht lesen. Sie bleiben, wie sie sind.")
+    }
+
+    /// The row in the settings: the key missing says "Passwort nötig", also before anything is entered.
+    func testTheRowText() {
+        let core = FakeBodyCore(Self.info(nil, sync: "needs_password"))
+        let body = controller(core)
+        // Unread yet.
+        XCTAssertEqual(body.rowText, "Noch nicht eingetragen")
+        body.load()
+        XCTAssertEqual(body.rowText, "Passwort nötig")
+        core.state = Self.info(Self.fields, sync: "needs_password")
+        body.load()
+        XCTAssertEqual(body.rowText, "Passwort nötig")
+        core.state = Self.info(nil, sync: "device_only")
+        body.load()
+        XCTAssertEqual(body.rowText, "Noch nicht eingetragen")
+        core.state = Self.info(nil, sync: "ready")
+        body.load()
+        XCTAssertEqual(body.rowText, "Noch nicht eingetragen")
+        core.state = Self.info(Self.fields, sync: "ready")
+        body.load()
+        XCTAssertEqual(body.rowText, "Verschlüsselt auf dem Server · auf diesem Gerät lesbar")
+        core.state = Self.info(Self.fields, sync: "device_only")
+        body.load()
+        XCTAssertEqual(body.rowText, "Nur auf diesem Gerät")
+    }
+
+    /// The page goes with something typed and an error under a field: both go, the fields show what is
+    /// stored, and a change signal fills them again.
+    func testLeavingThePageDropsTheDraft() {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.appeared()
+        body.weight = "64,55"
+        body.save()
+        XCTAssertNotNil(body.fieldError)
+        body.height = "175"
+
+        body.dropDraft()
+
+        XCTAssertNil(body.fieldError)
+        XCTAssertNil(body.message)
+        XCTAssertEqual(body.weight, "64,5")
+        XCTAssertEqual(body.height, "168")
+        XCTAssertTrue(core.saves.isEmpty)
+        var other = Self.fields
+        other.weightKg = 72
+        core.state = Self.info(other)
+        changes.send()
+        XCTAssertEqual(body.weight, "72", "nothing typed any more")
+    }
+
+    /// The page goes while a save runs: the save goes through and shows what it stored, "Gespeichert"
+    /// included; what was typed meanwhile goes.
+    func testLeavingThePageDuringASaveKeepsTheSave() async {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        let body = controller(core)
+        body.appeared()
+        body.weight = "66"
+        core.holdSave()
+        body.save()
+        body.height = "175"
+        body.dropDraft()
+        // Nothing changes while it runs.
+        XCTAssertTrue(body.working)
+        XCTAssertEqual(body.height, "175")
+
+        core.releaseSave()
+        await wait("the save answered") { !body.working }
+
+        XCTAssertEqual(core.saves.first?.fields.weightKg, 66)
+        XCTAssertEqual(body.weight, "66")
+        XCTAssertEqual(body.height, "168")
+        XCTAssertTrue(body.saved)
+        changes.send()
+        XCTAssertEqual(body.height, "168")
+    }
+
+    /// The page goes while a save runs that fails: no error waits for the next visit, the fields show what
+    /// is stored.
+    func testLeavingThePageDuringAFailingSaveDropsItsError() async {
+        let core = FakeBodyCore(Self.info(Self.fields))
+        core.saveResult = .failure(CoreError.Failed(code: "body_height", message: "out of range"))
+        let body = controller(core)
+        body.appeared()
+        body.height = "30"
+        core.holdSave()
+        body.save()
+        body.dropDraft()
+        core.releaseSave()
+        await wait("the save answered") { !body.working }
+
+        XCTAssertNil(body.fieldError)
+        XCTAssertNil(body.message)
+        XCTAssertEqual(body.height, "168")
+        XCTAssertFalse(body.saved)
+
+        // Back on the page before the answer: the error shows as usual.
+        body.height = "30"
+        core.holdSave()
+        body.save()
+        body.dropDraft()
+        body.appeared()
+        core.releaseSave()
+        await wait("the save answered") { !body.working }
+        XCTAssertEqual(body.fieldError?.field, BodyController.heightField)
+        XCTAssertEqual(body.height, "30")
     }
 }

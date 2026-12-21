@@ -27,8 +27,8 @@ final class BodyController: ObservableObject {
     @Published var height = "" { didSet { typedSomething() } }
     @Published var weight = "" { didSet { typedSomething() } }
     @Published var bike = "" { didSet { typedSomething() } }
-    /// The text under one field (`birthYearField`, `heightField`, `weightField`, `bikeField`); the range, never
-    /// the input.
+    /// The text under one field (`birthYearField`, `heightField`, `weightField`, `bikeField`): what to type or
+    /// the range, never the input.
     @Published private(set) var fieldError: (field: String, text: String)?
     /// A failure that belongs to no single field, in German.
     @Published private(set) var message: String?
@@ -38,6 +38,9 @@ final class BodyController: ObservableObject {
     @Published private(set) var working = false
     /// The text under the password field: "Passwort falsch", "Server nicht erreichbar", the time to wait.
     @Published private(set) var passwordError: String?
+    /// The device is signed out (it had an account): the page shows only "Niemand ist angemeldet.", no
+    /// form, and the settings row no value.
+    @Published private(set) var signedOut = false
 
     private let state: @Sendable () throws -> BodyInfo
     private let saveCall: @Sendable (BodyFieldsInfo, Int64) throws -> BodyInfo
@@ -61,6 +64,8 @@ final class BodyController: ObservableObject {
     private var filled: [String: (text: String, value: Double)] = [:]
     /// Counts the account changes: an answer that started before the last one is dropped.
     private var generation = 0
+    /// The page went while a save ran: its draft goes once the save answers.
+    private var dropAfterSave = false
 
     /// The calls into the core, replaceable in tests. `changes`: the body data changed (a save, the
     /// password, a sync round), on the main thread.
@@ -93,6 +98,16 @@ final class BodyController: ObservableObject {
         info.map { EnergyTexts.sync($0.sync) }
     }
 
+    /// The value of the row "Körperdaten" in the settings: nothing while signed out, "Passwort nötig" while
+    /// the key is missing (the values of the account's other devices cannot come before), "Noch nicht
+    /// eingetragen" while they are incomplete or unread, else the state line.
+    var rowText: String {
+        guard !signedOut else { return "" }
+        if info?.sync == "needs_password" { return "Passwort nötig" }
+        guard let info, info.complete else { return "Noch nicht eingetragen" }
+        return EnergyTexts.sync(info.sync).text
+    }
+
     // MARK: Reading
 
     /// The account changed (or there is none any more): nothing typed or told of the previous one stays,
@@ -100,8 +115,8 @@ final class BodyController: ObservableObject {
     func reset() {
         generation += 1
         working = false
-        typed = false
-        filled = [:]
+        dropAfterSave = false
+        fill(nil)
         fieldError = nil
         message = nil
         readError = nil
@@ -111,19 +126,50 @@ final class BodyController: ObservableObject {
         load()
     }
 
+    /// The page "Körperdaten" appears: the body data are read again.
+    func appeared() {
+        dropAfterSave = false
+        load()
+    }
+
     /// Reads the body data again (a quick local read); what was typed and not saved stays in the fields.
     func load() {
         do {
             apply(try state())
+            signedOut = false
             if let readError, message == readError { message = nil }
             readError = nil
         } catch {
-            // Damaged data or no reading: nothing of them shows, the reason does.
+            // Damaged data, no reading or signed out: no stored value shows (the fields are fresh unless
+            // something is typed), the reason does.
             info = nil
+            if !typed { fill(nil) }
+            var nobody = false
+            if case CoreError.Failed(let code, _) = error, code == "not_signed_in" { nobody = true }
+            signedOut = nobody
             let text = EnergyTexts.error(error)
             message = text
             readError = text
         }
+    }
+
+    /// The page went (popped, its tab or the sheet closed): what was typed and not saved goes, with the texts
+    /// under the fields, and the fields show what is stored. A save that runs keeps its draft: it is stored and
+    /// shown as usual; if it fails, the draft goes then instead of its error showing.
+    func dropDraft() {
+        guard !working else {
+            dropAfterSave = true
+            return
+        }
+        discardTyped()
+    }
+
+    private func discardTyped() {
+        dropAfterSave = false
+        fieldError = nil
+        // A failure of the reading stays: it is still true.
+        if message != readError { message = nil }
+        fill(info?.fields)
     }
 
     private func apply(_ state: BodyInfo) {
@@ -168,26 +214,27 @@ final class BodyController: ObservableObject {
 
     // MARK: Saving
 
-    /// "Speichern": reads the fields; one that is no number gets the text of its range and nothing is sent.
-    /// The core checks the range; its error stands under the field. The typed text stays either way.
+    /// "Speichern": reads the fields; one that is no number the app reads gets what to type, a whole number too
+    /// long to read the text of its range, and nothing is sent. The core checks the range; its error stands
+    /// under the field. The typed text stays either way.
     func save() {
-        guard !working else { return }
+        guard !working, !signedOut else { return }
         fieldError = nil
         message = nil
         saved = false
         guard case .value(let year) = BodyInput.whole(self.birthYear) else {
-            return refuse(Self.birthYearField, code: "body_birth_year")
+            return refuse(Self.birthYearField, code: "body_birth_year", text: self.birthYear)
         }
         // The height takes one decimal like the weight: Base stores it so.
         guard case .value(let heightCm) = number(Self.heightField, self.height) else {
-            return refuse(Self.heightField, code: "body_height")
+            return refuse(Self.heightField, code: "body_height", text: self.height)
         }
         guard case .value(let weightKg) = number(Self.weightField, self.weight) else {
-            return refuse(Self.weightField, code: "body_weight")
+            return refuse(Self.weightField, code: "body_weight", text: self.weight)
         }
         // An empty bike weight is no value either: it has no "unknown".
         guard case .value(let bikeKg?) = number(Self.bikeField, self.bike) else {
-            return refuse(Self.bikeField, code: "body_bike")
+            return refuse(Self.bikeField, code: "body_bike", text: self.bike)
         }
         let fields = BodyFieldsInfo(
             sex: sex, birthYear: year, heightCm: heightCm, bikeKg: bikeKg, weightKg: weightKg)
@@ -203,20 +250,37 @@ final class BodyController: ObservableObject {
             working = false
             switch result {
             case .success:
-                // Typed while the save ran: that stays in the fields (and goes with the next "Speichern").
-                if self.edits == edits { typed = false }
+                // Typed while the save ran: that stays in the fields (and goes with the next "Speichern"),
+                // unless the page went meanwhile.
+                if self.edits == edits || dropAfterSave { typed = false }
+                dropAfterSave = false
                 // The newest stored state wins, also one a sync round wrote after this save.
                 load()
                 showSaved()
             case .failure(let error):
-                show(error)
+                // The page went meanwhile: nothing of the draft stays, its error neither.
+                if dropAfterSave { discardTyped() } else { show(error) }
             }
         }
     }
 
-    /// The text of `code` under `field`, as if the core had refused it.
-    private func refuse(_ field: String, code: String) {
-        fieldError = (field: field, text: EnergyTexts.error(CoreError.Failed(code: code, message: "")))
+    /// The text under `field` whose `text` the app does not read: a whole number (too long to read) is out of
+    /// range and gets the text of `code`, as if the core had refused it; anything else gets what to type.
+    private func refuse(_ field: String, code: String, text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = !trimmed.isEmpty && trimmed.utf8.allSatisfy { (0x30...0x39).contains($0) }
+        let range = EnergyTexts.error(CoreError.Failed(code: code, message: ""))
+        fieldError = (field: field, text: digits ? range : Self.hint(field))
+    }
+
+    /// What to type into `field` when its text is no number the app reads; never the input.
+    static func hint(_ field: String) -> String {
+        switch field {
+        case birthYearField: return "Bitte das Jahr als Zahl eingeben, zum Beispiel 1985."
+        case heightField: return "Bitte eine Zahl in cm eingeben, zum Beispiel 172."
+        case bikeField: return "Bitte eine Zahl in kg eingeben, zum Beispiel 12,5."
+        default: return "Bitte eine Zahl in kg eingeben, zum Beispiel 72,5."
+        }
     }
 
     /// A failure of the core: under its field if it names one, else above "Speichern".
