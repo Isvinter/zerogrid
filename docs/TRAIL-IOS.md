@@ -387,9 +387,10 @@ dem Zusatzgewicht. Das gilt für Wandern, Skitour, Rad und MTB. Wie die Zahl ent
 nicht als Messwert.
 
 - **Körperdaten:** Geschlecht, Geburtsjahr, Größe, Gewicht und Radgewicht (vorbelegt mit 14 kg),
-  nur für die Energie. Geburtsjahr und Größe tippt man mit der Zifferntastatur ohne Komma, Größe
-  (wie bei Base) auch mit einer Dezimalstelle; Gewicht und Radgewicht mit einer
-  Dezimalstelle, Komma oder Punkt. Die Seite ist die Zeile **Einstellungen →
+  nur für die Energie. Geburtsjahr und Größe haben eine reine Zifferntastatur: Die Größe gibt
+  man in ganzen cm ein; eine Größe mit Dezimalstelle, die von Base kommt, bleibt und wird so
+  gezeigt. Gewicht und Radgewicht haben die Dezimaltastatur, die nur das Trennzeichen der Sprache
+  anbietet (auf Deutsch das Komma), mit einer Dezimalstelle. Die Seite ist die Zeile **Einstellungen →
   Körperdaten**, mit und ohne Konto. „Speichern“ übernimmt die Werte; ein Wert außerhalb der
   Grenzen (Geburtsjahr von 1900 bis zum laufenden Jahr, Größe 80–250 cm, Gewicht 20–300 kg,
   Radgewicht 0–50 kg) bleibt mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere
