@@ -23,6 +23,7 @@ impl CoreListener for Quiet {
     fn on_messages_changed(&self) {}
     fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
     fn on_live_positions(&self) {}
+    fn on_body_changed(&self) {}
 }
 
 fn repo() -> PathBuf {
@@ -252,6 +253,7 @@ fn unknown_activity_is_an_error() {
 struct Counting {
     recording: Mutex<u32>,
     guidance: Mutex<Vec<Option<String>>>,
+    body: Mutex<u32>,
 }
 
 impl CoreListener for Counting {
@@ -270,6 +272,9 @@ impl CoreListener for Counting {
     fn on_messages_changed(&self) {}
     fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
     fn on_live_positions(&self) {}
+    fn on_body_changed(&self) {
+        *self.body.lock().unwrap() += 1;
+    }
 }
 
 #[test]
@@ -614,4 +619,144 @@ fn track_detail_carries_speeds() {
     let view = core.track_detail(id).unwrap();
     assert_eq!(view.avg_moving_speed_mps, None);
     assert_eq!(view.max_speed_mps, None);
+}
+
+fn body_fields(weight: f64) -> outdoor_core::BodyFieldsInfo {
+    outdoor_core::BodyFieldsInfo {
+        sex: "female".into(),
+        birth_year: Some(1990),
+        height_cm: Some(168.0),
+        bike_kg: 14.0,
+        weight_kg: Some(weight),
+    }
+}
+
+const TODAY_MS: i64 = 1_700_000_000_000;
+
+#[test]
+fn body_round_trip() {
+    let (data, _) = setup("body-round");
+    let core = open(&data);
+    let empty = core.body_state().unwrap();
+    assert_eq!(empty.fields, None);
+    assert!(!empty.complete);
+
+    let saved = core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    assert!(saved.complete);
+    assert_eq!(saved.fields, Some(body_fields(64.0)));
+    assert_eq!(core.body_state().unwrap(), saved);
+}
+
+#[test]
+fn body_without_an_account_stays_on_the_device() {
+    let (data, _) = setup("body-device");
+    let core = open(&data);
+    let saved = core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    assert_eq!(saved.sync, "device_only");
+    assert_eq!(core.body_state().unwrap().sync, "device_only");
+}
+
+#[test]
+fn body_error_keeps_its_code_and_hides_the_value() {
+    let (data, _) = setup("body-error");
+    let core = open(&data);
+    let fields = outdoor_core::BodyFieldsInfo {
+        height_cm: Some(30.0),
+        ..body_fields(64.0)
+    };
+    let error = core.body_save(fields, TODAY_MS).unwrap_err();
+    assert_eq!(error.code(), "body_height");
+    assert!(!error.to_string().contains("30"), "{error}");
+    assert_eq!(core.body_state().unwrap().fields, None);
+}
+
+#[test]
+fn body_rejects_an_unknown_sex() {
+    let (data, _) = setup("body-sex");
+    let core = open(&data);
+    let fields = outdoor_core::BodyFieldsInfo {
+        sex: "robot".into(),
+        ..body_fields(64.0)
+    };
+    assert_eq!(
+        core.body_save(fields, TODAY_MS).unwrap_err().code(),
+        "bad_input"
+    );
+    assert_eq!(core.body_state().unwrap().fields, None);
+}
+
+/// A finished bike tour of 30 s at 5 m/s.
+fn bike_tour(core: &CoreApp) -> String {
+    core.start_recording("bike".into()).unwrap();
+    for t in 0..=30 {
+        core.handle_fix(bike_fix(t as f64 * 5.0, t));
+    }
+    core.stop_recording().unwrap().unwrap().id
+}
+
+#[test]
+fn track_detail_carries_energy() {
+    let (data, _) = setup("energy");
+    let core = open(&data);
+    let id = bike_tour(&core);
+
+    let without = core.track_detail(id.clone()).unwrap().energy;
+    assert_eq!(without.status, "no_body");
+    assert_eq!(without.net_kcal, None);
+    assert_eq!(without.net_kj, None);
+    assert_eq!(without.gross_kcal, None);
+    assert!(without.sections.iter().all(Option::is_none));
+    assert!(without.asks_load);
+
+    core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    let energy = core.track_detail(id).unwrap().energy;
+    assert_eq!(energy.status, "value", "{energy:?}");
+    assert!(energy.net_kcal.unwrap() > 0.0);
+    assert!(energy.asks_load);
+    assert_eq!(energy.load_activity.as_deref(), Some("bike"));
+}
+
+#[test]
+fn extra_load_raises_the_energy() {
+    let (data, _) = setup("extra-load");
+    let core = open(&data);
+    let id = bike_tour(&core);
+    core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    let plain = core.track_detail(id.clone()).unwrap().energy;
+    assert_eq!(plain.extra_load_g, None);
+
+    let loaded = core.set_track_extra_load(id.clone(), Some(10_000)).unwrap();
+    assert_eq!(loaded.extra_load_g, Some(10_000));
+    assert!(loaded.net_kj.unwrap() > plain.net_kj.unwrap());
+    assert_eq!(
+        core.track_detail(id.clone()).unwrap().energy.net_kj,
+        loaded.net_kj
+    );
+
+    let error = core
+        .set_track_extra_load(id.clone(), Some(100_001))
+        .unwrap_err();
+    assert_eq!(error.code(), "body_extra_load");
+    assert_eq!(
+        core.track_detail(id.clone()).unwrap().energy.net_kj,
+        loaded.net_kj
+    );
+
+    let back = core.set_track_extra_load(id, None).unwrap();
+    assert_eq!(back.extra_load_g, None);
+    assert_eq!(back.net_kj, plain.net_kj);
+    assert_eq!(back.net_kcal, plain.net_kcal);
+}
+
+#[test]
+fn listener_hears_body_changes() {
+    let (data, _) = setup("body-listener");
+    let listener = Arc::new(Counting::default());
+    let core = CoreApp::open(data.display().to_string(), listener.clone()).unwrap();
+    core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    assert_eq!(*listener.body.lock().unwrap(), 1);
+    core.body_save(body_fields(64.0), TODAY_MS).unwrap();
+    assert_eq!(*listener.body.lock().unwrap(), 1);
+    core.body_save(body_fields(70.0), TODAY_MS).unwrap();
+    assert_eq!(*listener.body.lock().unwrap(), 2);
 }

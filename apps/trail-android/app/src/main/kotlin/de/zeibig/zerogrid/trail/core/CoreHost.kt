@@ -57,6 +57,7 @@ private class Listener(private val scope: CoroutineScope) : CoreListener {
     override fun onMessagesChanged() {}
     override fun onLive(status: LiveInfo?, ended: String) {}
     override fun onLivePositions() {}
+    override fun onBodyChanged() {}
 }
 
 /**

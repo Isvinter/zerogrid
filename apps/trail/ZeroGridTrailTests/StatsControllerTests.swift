@@ -16,7 +16,7 @@ private final class FakeStatsCore: @unchecked Sendable {
     private var held: [Int: DispatchSemaphore] = [:]
     private var heldRefreshes: [Int: DispatchSemaphore] = [:]
 
-    static let nothing = ValuesRefreshInfo(recomputed: 0, terrain: 0, waiting: 0, failed: 0)
+    static let nothing = ValuesRefreshInfo(recomputed: 0, upgraded: 0, terrain: 0, waiting: 0, failed: 0)
 
     init(_ fallback: TourStats) { _fallback = fallback }
 
@@ -341,7 +341,7 @@ final class StatsControllerTests: XCTestCase {
 
     func testARefreshThatChangedSomethingReloadsTheOpenPage() async {
         let core = FakeStatsCore(stats(1))
-        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 2, terrain: 0, waiting: 0, failed: 0))
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 2, upgraded: 0, terrain: 0, waiting: 0, failed: 0))
         let stats = controller(core)
         stats.appeared()
         await wait("shown") { stats.shown != nil }
@@ -350,7 +350,7 @@ final class StatsControllerTests: XCTestCase {
         await wait("reloaded") { stats.shown?.sums.tours == 2 }
         XCTAssertEqual(core.queries.count, 2)
         // Terrain only counts too.
-        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 0, terrain: 1, waiting: 0, failed: 0))
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 0, upgraded: 0, terrain: 1, waiting: 0, failed: 0))
         stats.valuesMayBeStale()
         await wait("reloaded again") { core.queries.count == 3 }
         // A closed page does not load.
@@ -361,6 +361,47 @@ final class StatsControllerTests: XCTestCase {
         await settle()
         XCTAssertEqual(core.queries.count, 3)
         XCTAssertEqual(core.refreshes, 3)
+    }
+
+    /// A pass that gave tours new values, building blocks included, tells the tours (the energy of an open
+    /// one may be another); one that changed nothing does not.
+    func testAPassWithNewValuesTellsTheTours() async {
+        let core = FakeStatsCore(stats(1))
+        let stats = controller(core)
+        var told = 0
+        stats.onValuesChanged = {
+            XCTAssertTrue(Thread.isMainThread)
+            told += 1
+        }
+        stats.valuesMayBeStale()
+        await wait("pass done") { core.refreshed == 1 && !stats.refreshing }
+        await settle()
+        XCTAssertEqual(told, 0)
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 0, upgraded: 1, terrain: 0, waiting: 0, failed: 0))
+        stats.valuesMayBeStale()
+        await wait("told") { told == 1 }
+        core.refreshResult = .success(ValuesRefreshInfo(recomputed: 1, upgraded: 0, terrain: 0, waiting: 0, failed: 0))
+        stats.valuesMayBeStale()
+        await wait("told again") { told == 2 }
+        await wait("idle") { !stats.refreshing }
+        XCTAssertEqual(core.refreshes, 3, "no pass of its own")
+    }
+
+    /// A pass that fails may have given the tours before the failing one new values: it tells the tours too.
+    func testAFailedPassTellsTheTours() async {
+        let core = FakeStatsCore(stats(1))
+        core.refreshResult = .failure(CoreError.Failed(code: "x", message: "kaputt"))
+        let stats = controller(core)
+        var told = 0
+        stats.onValuesChanged = {
+            XCTAssertTrue(Thread.isMainThread)
+            told += 1
+        }
+        stats.valuesMayBeStale()
+        await wait("told") { told == 1 }
+        await wait("idle") { !stats.refreshing }
+        XCTAssertEqual(core.refreshes, 1, "no pass of its own")
+        XCTAssertNil(stats.failure)
     }
 
     func testARefreshThatChangedNothingDoesNot() async {

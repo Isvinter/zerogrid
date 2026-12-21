@@ -129,7 +129,7 @@ final class RecordingControllerTests: XCTestCase {
         let stored = try XCTUnwrap(sandbox.host.core.listTracks().first)
         XCTAssertEqual(stored.name, RecordingController.name(startedMs: track.startedMs, activity: "hike"))
 
-        recording.save(name: recording.proposedName)
+        recording.save(name: recording.proposedName, load: "")
         XCTAssertNil(recording.ended)
         XCTAssertEqual(try sandbox.host.core.listTracks().first?.activity, "hike")
         XCTAssertEqual(changed, 2)
@@ -140,7 +140,7 @@ final class RecordingControllerTests: XCTestCase {
         let track = try recordWalk(recording, location)
         XCTAssertEqual(recording.proposedName, RecordingController.name(startedMs: track.startedMs, activity: "other"))
 
-        recording.save(name: "Herzogstand")
+        recording.save(name: "Herzogstand", load: "")
         XCTAssertNil(recording.ended)
         XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Herzogstand")
         XCTAssertEqual(recording.proposedName, "")
@@ -151,7 +151,7 @@ final class RecordingControllerTests: XCTestCase {
         _ = try recordWalk(recording, location)
         let proposed = recording.proposedName
 
-        recording.save(name: "  ")
+        recording.save(name: "  ", load: "")
         XCTAssertNil(recording.ended)
         XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, proposed)
 
@@ -160,7 +160,7 @@ final class RecordingControllerTests: XCTestCase {
     func testSaveTrimsTheName() throws {
         let (recording, location) = controller()
         _ = try recordWalk(recording, location)
-        recording.save(name: "  Alm \n")
+        recording.save(name: "  Alm \n", load: "")
         XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Alm")
     }
 
@@ -170,7 +170,7 @@ final class RecordingControllerTests: XCTestCase {
         let track = try recordWalk(recording, location)
         try sandbox.host.core.deleteTrack(id: track.id)
 
-        recording.save(name: "Herzogstand")
+        recording.save(name: "Herzogstand", load: "")
         XCTAssertNotNil(recording.ended)
         XCTAssertNotNil(recording.message)
         XCTAssertTrue(recording.message?.hasPrefix("Der Name konnte nicht gespeichert werden: ") == true)
@@ -181,10 +181,10 @@ final class RecordingControllerTests: XCTestCase {
         let (recording, location) = controller()
         let track = try recordWalk(recording, location)
         try sandbox.host.core.deleteTrack(id: track.id)
-        recording.save(name: "Herzogstand")
+        recording.save(name: "Herzogstand", load: "")
         XCTAssertNotNil(recording.message)
 
-        recording.save(name: "")
+        recording.save(name: "", load: "")
 
         XCTAssertNil(recording.ended)
         XCTAssertNil(recording.message)
@@ -196,7 +196,7 @@ final class RecordingControllerTests: XCTestCase {
         _ = try recordWalk(recording, location)
         recording.message = "Etwas anderes"
 
-        recording.save(name: "Herzogstand")
+        recording.save(name: "Herzogstand", load: "")
 
         XCTAssertNil(recording.ended)
         XCTAssertEqual(recording.message, "Etwas anderes")
@@ -331,6 +331,170 @@ final class RecordingControllerTests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertFalse(recording.info.resting)
         recording.stop()
+    }
+
+    // MARK: The extra load
+
+    private var presets: LoadPresets { LoadPresets(defaults: defaults) }
+
+    /// A bike tour asks for the extra load, starting with the one last given on a bike tour.
+    func testAsksForTheLoadOfABikeTour() throws {
+        presets.remember(3_500, for: "bike")
+        presets.remember(8_000, for: "hike")
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "bike")
+        XCTAssertTrue(recording.asksLoad)
+        XCTAssertEqual(recording.proposedLoad, "3,5")
+        XCTAssertNil(recording.loadError)
+    }
+
+    /// Longboard has no energy model: no question, nothing proposed.
+    func testDoesNotAskForALongboardTour() throws {
+        presets.remember(3_500, for: "longboard")
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "longboard")
+        XCTAssertFalse(recording.asksLoad)
+        XCTAssertEqual(recording.proposedLoad, "")
+    }
+
+    /// "Speichern" stores the load on the tour and remembers it for the next bike tour.
+    func testSaveStoresTheLoadAndRemembersIt() throws {
+        let (recording, location) = controller()
+        var changed = 0
+        recording.onTracksChanged = { changed += 1 }
+        let track = try recordWalk(recording, location, activity: "bike")
+        XCTAssertEqual(recording.proposedLoad, "")
+
+        recording.save(name: "Runde", load: " 3,5 ")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(recording.loadError)
+        XCTAssertFalse(recording.asksLoad)
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 3_500)
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Runde")
+        XCTAssertEqual(presets.grams(for: "bike"), 3_500)
+        XCTAssertNil(presets.grams(for: "hike"))
+        XCTAssertEqual(changed, 2)
+    }
+
+    /// Back to a first start (the UI tests): no activity keeps its extra load, the other settings go too.
+    func testResetSettingsForgetsTheLoads() {
+        presets.remember(3_500, for: "bike")
+        presets.remember(8_000, for: "hike")
+        presets.remember(2_000, for: "ski_tour")
+        defaults.set("bike", forKey: RecordingController.lastActivityKey)
+        defaults.set("unrelated", forKey: "energy.other")
+
+        RecordingController.resetSettings(defaults)
+
+        XCTAssertNil(presets.grams(for: "bike"))
+        XCTAssertNil(presets.grams(for: "hike"))
+        XCTAssertNil(presets.grams(for: "ski_tour"))
+        XCTAssertNil(defaults.object(forKey: "energy.load.bike"))
+        XCTAssertNil(defaults.object(forKey: RecordingController.lastActivityKey))
+        XCTAssertEqual(defaults.string(forKey: "energy.other"), "unrelated", "only the loads go")
+    }
+
+    /// An empty field stores no load and forgets the preset of the activity.
+    func testAnEmptyLoadStoresNothingAndClearsThePreset() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = controller()
+        let track = try recordWalk(recording, location, activity: "bike")
+        XCTAssertEqual(recording.proposedLoad, "3,5")
+
+        recording.save(name: recording.proposedName, load: "")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+        XCTAssertNil(presets.grams(for: "bike"))
+    }
+
+    /// The core refuses the load (above 100 kg): the name is saved, the question stays with
+    /// the range below the field, and the preset is not touched.
+    func testAFailingLoadKeepsTheQuestion() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = controller()
+        let track = try recordWalk(recording, location, activity: "bike")
+
+        recording.save(name: "Runde", load: "101")
+
+        XCTAssertNotNil(recording.ended)
+        XCTAssertTrue(recording.asksLoad)
+        XCTAssertEqual(recording.loadError, "Das Zusatzgewicht muss zwischen 0 und 100 kg liegen.")
+        XCTAssertEqual(recording.proposedLoad, "3,5")
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Runde")
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+        XCTAssertEqual(presets.grams(for: "bike"), 3_500)
+
+        // Corrected, it goes through; the error goes with the question.
+        recording.save(name: "Runde", load: "10")
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(recording.loadError)
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 10_000)
+        XCTAssertEqual(presets.grams(for: "bike"), 10_000)
+    }
+
+    /// The name was stored before the load failed; the field emptied, the next save goes back to the
+    /// proposed name.
+    func testABlankNameAfterAFailedLoadGoesBackToTheProposedOne() throws {
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "bike")
+        let proposed = recording.proposedName
+        recording.save(name: "Runde", load: "101")
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, "Runde")
+
+        recording.save(name: "  ", load: "3")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, proposed)
+    }
+
+    /// A new start drops the question about the extra load with the ended track.
+    func testANewStartDropsTheLoadQuestion() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "bike")
+        recording.save(name: "Runde", load: "abc")
+        XCTAssertNotNil(recording.loadError)
+
+        recording.requestStart()
+
+        XCTAssertNil(recording.ended)
+        XCTAssertFalse(recording.asksLoad)
+        XCTAssertEqual(recording.proposedLoad, "")
+        XCTAssertNil(recording.loadError)
+        recording.cancelStart()
+    }
+
+    /// A load that is no number: a hint below the field, nothing is saved, not even the name.
+    func testAnInvalidLoadStoresNothing() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = controller()
+        let track = try recordWalk(recording, location, activity: "bike")
+        let proposed = recording.proposedName
+
+        recording.save(name: "Runde", load: "abc")
+
+        XCTAssertNotNil(recording.ended)
+        XCTAssertEqual(recording.loadError, "Bitte eine Zahl in kg eingeben, zum Beispiel 3,5.")
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, proposed)
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+        XCTAssertEqual(presets.grams(for: "bike"), 3_500)
+    }
+
+    /// "Verwerfen" remembers nothing.
+    func testDiscardRemembersNothing() throws {
+        presets.remember(3_500, for: "hike")
+        let (recording, location) = controller()
+        _ = try recordWalk(recording, location, activity: "hike")
+        XCTAssertTrue(recording.asksLoad)
+
+        recording.discard()
+
+        XCTAssertNil(recording.ended)
+        XCTAssertFalse(recording.asksLoad)
+        XCTAssertEqual(presets.grams(for: "hike"), 3_500)
+        XCTAssertNil(presets.grams(for: "bike"))
     }
 
     func testDiscardDeletesTheTrack() throws {

@@ -108,6 +108,36 @@ final class SheetLayoutTests: XCTestCase {
         XCTAssertEqual(model.settingsPath, [])
     }
 
+    /// Only leaving "Körperdaten" on the path tells the hook: going back, or the path replaced by another page.
+    /// Another tab, a lowered sheet or a path that keeps the page do not.
+    func testLeavingTheBodyPageTellsOnce() {
+        let model = SheetModel()
+        var left = 0
+        model.onBodyPageLeft = { left += 1 }
+        model.openSettings(.body)
+        XCTAssertEqual(left, 0)
+        model.openSettings(.body)
+        model.tab = .tours
+        model.collapse()
+        model.detent = .large
+        model.tab = .settings
+        XCTAssertEqual(model.settingsPath, [.body])
+        XCTAssertEqual(left, 0, "path unchanged")
+
+        // Back (the navigation pops the page).
+        model.settingsPath.removeLast()
+        XCTAssertEqual(left, 1)
+        model.settingsPath = []
+        XCTAssertEqual(left, 1, "not on the path before")
+
+        // Replaced by another page.
+        model.openSettings(.body)
+        model.openSettings(.connections)
+        XCTAssertEqual(left, 2)
+        model.openSettings(nil)
+        XCTAssertEqual(left, 2)
+    }
+
     func testCollapseKeepsTheTab() {
         let model = SheetModel()
         model.open(.tours)

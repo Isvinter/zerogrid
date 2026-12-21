@@ -38,6 +38,11 @@ final class TracksController: ObservableObject {
     @Published var blocked: MediaPermission?
     /// "Zählt in meiner Statistik" as the finger set it, while the core stores it for this tour.
     @Published private var wantedCounts: (track: String, on: Bool)?
+    /// "Zusatzgewicht" of the open tour in kg, as typed; filled from the tour when it is opened or read again,
+    /// but not while it is typed into, a store runs or its error stands.
+    @Published var loadText = ""
+    /// The text below "Zusatzgewicht": what to type or the range, never the input.
+    @Published private(set) var loadError: String?
     /// Turns voice notes into text, on the device only.
     var transcriber: Transcribing = SystemTranscriber()
     var permissions: PermissionAsking = SystemPermissions()
@@ -52,9 +57,13 @@ final class TracksController: ObservableObject {
     var onChanged: (() -> Void)?
     /// A tour taken over counts in the statistics now, or no longer.
     var onCountsChanged: (() -> Void)?
+    /// "Körperdaten fehlen" was tapped: the settings open on "Körperdaten".
+    var onWantsBody: (() -> Void)?
     /// Stores whether a tour taken over counts in the statistics, and reads what the core
     /// has then; not on the main thread.
     var storeCounts: @Sendable (_ id: String, _ on: Bool) -> (stored: Result<Void, Error>, counts: Bool?)
+    /// Stores the extra load of a tour in grams (`nil`: none) and gives its energy anew; not on the main thread.
+    var storeLoad: @Sendable (_ id: String, _ grams: UInt32?) throws -> TourEnergyInfo
     /// Builds the package of a tour at a path; slow for a long tour, so off the main thread.
     var buildTour: @Sendable (_ id: String, _ path: String, _ utcOffsetMin: Int32) throws -> Void
     /// Deletes one chosen photo and Trail's copy of its file; replaced in the tests.
@@ -63,18 +72,35 @@ final class TracksController: ObservableObject {
     private let core: CoreApp
     private let overlay: TrackOverlay?
     private var watch: AnyCancellable?
+    private var bodyWatch: AnyCancellable?
     /// Keeps the taps on "Zählt in meiner Statistik" in their order.
     private let countsQueue = DispatchQueue(label: "de.zeibig.zerogrid.trail.counts", qos: .userInitiated)
     /// Counts those taps: only the answer to the last one ends the waiting.
     private var countsCalls = 0
+    /// Keeps the stores of "Zusatzgewicht" in their order.
+    private let loadQueue = DispatchQueue(label: "de.zeibig.zerogrid.trail.load", qos: .userInitiated)
+    /// Counts what was done with "Zusatzgewicht" (stored, refused, another tour opened): only the answer to
+    /// the latest store sets the field and its error.
+    private var loadCommits = 0
+    /// Stores of "Zusatzgewicht" that have not answered yet.
+    private var loadsRunning = 0
+    /// The extra load sent last and its tour: a value typed back to it while it is stored needs no call.
+    private var sentLoad: (track: String, grams: UInt32?)?
+    /// "Zusatzgewicht" has the keyboard: what is typed stays when the tour is read again.
+    private(set) var loadTyping = false
 
-    init(core: CoreApp, overlay: TrackOverlay?, recordingChanges: AnyPublisher<RecordingInfo, Never>) {
+    /// `bodyChanges`: the body data changed (on this device or by a sync round), on the main thread.
+    init(
+        core: CoreApp, overlay: TrackOverlay?, recordingChanges: AnyPublisher<RecordingInfo, Never>,
+        bodyChanges: AnyPublisher<Void, Never> = Empty<Void, Never>().eraseToAnyPublisher()
+    ) {
         self.core = core
         self.overlay = overlay
         storeCounts = { [core] id, on in
             let stored = Result { try core.setTrackCounts(id: id, counts: on) }
             return (stored, (try? core.trackDetail(id: id))?.summary.counts)
         }
+        storeLoad = { [core] id, grams in try core.setTrackExtraLoad(id: id, grams: grams) }
         buildTour = { [core] id, path, offset in try core.exportTour(id: id, path: path, utcOffsetMin: offset) }
         deleteMedia = { [core] id in try core.deleteMedia(id: id) }
         // A finished recording is a new track; its sections are no longer chosen.
@@ -83,6 +109,8 @@ final class TracksController: ObservableObject {
             if case .recording = self.selectedSection { self.select(nil) }
             self.refresh()
         }
+        // Other body data: the energy of the open tour is another.
+        bodyWatch = bodyChanges.sink { [weak self] in self?.energyChanged() }
     }
 
     func refresh() {
@@ -104,9 +132,12 @@ final class TracksController: ObservableObject {
     }
 
     func open(_ track: TrackSummary) {
+        // What is being typed into the tour open so far goes to that tour.
+        loadFieldGone()
         do {
             let view = try core.trackDetail(id: track.id)
             selected = view
+            startLoad(view)
             onOpen?()
             overlay?.show(track: view.segments, rests: Self.rests(view))
             if case .track = selectedSection { selectedSection = nil }
@@ -163,10 +194,12 @@ final class TracksController: ObservableObject {
     }
 
     /// The account changed (signed in, out, or its tours deleted from the
-    /// iPhone): the list is read again; a tour that is gone closes.
+    /// iPhone): the list is read again; a tour that is gone closes, one that stays is read again.
     func accountChanged() {
         refresh()
         if let open = selected, !tracks.contains(where: { $0.id == open.summary.id }) { close() }
+        // A tour that stays counts with the body data of the account now.
+        energyChanged()
     }
 
     /// Takes over a tour read again while it is looked at. The map is fitted
@@ -183,6 +216,15 @@ final class TracksController: ObservableObject {
             }
         }
         shareFile = try? gpx(for: view)
+        fillLoad()
+    }
+
+    /// The energy of the open tour may be another (body data changed, or a recompute pass gave its
+    /// sections new values): the tour is read again, the map stays as it is if its lines are the same, a
+    /// chosen section stays, and what is typed into "Zusatzgewicht" stays.
+    func energyChanged() {
+        guard let open = selected, let view = try? core.trackDetail(id: open.summary.id) else { return }
+        reloaded(view, before: open)
     }
 
     /// From the detail: another activity for one section, not a rest.
@@ -191,6 +233,7 @@ final class TracksController: ObservableObject {
         do {
             let view = try core.setSectionActivity(id: track.summary.id, index: UInt32(index), activity: activity)
             selected = view
+            fillLoad()
             overlay?.setTrackRests(Self.rests(view))
             shareFile = try gpx(for: view)
             refresh()
@@ -235,8 +278,11 @@ final class TracksController: ObservableObject {
     }
 
     func close() {
+        // What is being typed into "Zusatzgewicht" is stored, not lost.
+        loadFieldGone()
         if case .track = selectedSection { select(nil) }
         selected = nil
+        startLoad(nil)
         shareFile = nil
         finishExport()
         overlay?.show(track: nil)
@@ -283,6 +329,97 @@ final class TracksController: ObservableObject {
                 self.onCountsChanged?()
             }
         }
+    }
+
+    // MARK: Extra load
+
+    /// Invalid input in "Zusatzgewicht", as in the question after a recording.
+    static let loadInvalid = "Bitte eine Zahl in kg eingeben, zum Beispiel 3,5."
+
+    /// The field "Zusatzgewicht" got the keyboard, or lost it ("Fertig" or elsewhere): then it is stored.
+    func loadFocus(_ on: Bool) {
+        loadTyping = on
+        if !on { commitLoad() }
+    }
+
+    /// The field "Zusatzgewicht" goes while it has the keyboard (the page of the tour is hidden or closed,
+    /// another tour opens), where its losing the focus may not be told: what was typed is stored as on
+    /// "Fertig". Nothing happens if it was not typed into.
+    func loadFieldGone() {
+        guard loadTyping else { return }
+        loadFocus(false)
+    }
+
+    /// A store of "Zusatzgewicht" has not answered yet.
+    var loadStoring: Bool { loadsRunning > 0 }
+
+    /// Stores "Zusatzgewicht" of the open tour, off the main thread and in order; the core's answer is the
+    /// energy of the tour. Not a number: the hint, nothing sent. Unchanged: no call. Refused or failed: the
+    /// text below the field; what was typed stays.
+    func commitLoad() {
+        guard let track = selected, track.energy.asksLoad else { return }
+        let id = track.summary.id
+        guard case .value(let typed) = BodyInput.loadGrams(loadText) else {
+            loadCommits += 1
+            loadError = Self.loadInvalid
+            return
+        }
+        // 0 is no load, as the core has it.
+        let grams = typed.flatMap { $0 > 0 ? $0 : nil }
+        var known = track.energy.extraLoadG.flatMap { $0 > 0 ? $0 : nil }
+        if loadStoring, let sent = sentLoad, sent.track == id { known = sent.grams }
+        guard grams != known else {
+            if loadError != nil {
+                loadCommits += 1
+                loadError = nil
+            }
+            return
+        }
+        loadCommits += 1
+        let commit = loadCommits
+        loadError = nil
+        loadsRunning += 1
+        sentLoad = (id, grams)
+        let store = storeLoad
+        loadQueue.async {
+            let result = Result { try store(id, grams) }
+            DispatchQueue.main.async {
+                self.loadsRunning -= 1
+                // Another tour opened meanwhile: nothing of this answer shows.
+                guard self.selected?.summary.id == id else { return }
+                let latest = commit == self.loadCommits
+                switch result {
+                case .success(let energy):
+                    // Read anew rather than the answer: body data changed while it ran count too. The field
+                    // shows what the core holds, unless it is typed into or a newer store runs.
+                    if let open = self.selected, let view = try? self.core.trackDetail(id: id) {
+                        self.reloaded(view, before: open)
+                    } else {
+                        self.selected?.energy = energy
+                        self.fillLoad()
+                    }
+                    // The list shows that the tour waits for the server.
+                    self.refresh()
+                case .failure(let error):
+                    if latest { self.loadError = EnergyTexts.error(error) }
+                }
+            }
+        }
+    }
+
+    /// A tour opened (or none): its extra load into the field, no error, no answer of before.
+    private func startLoad(_ view: TrackView?) {
+        loadCommits += 1
+        loadTyping = false
+        loadError = nil
+        loadText = BodyInput.loadText(view?.energy.extraLoadG)
+    }
+
+    /// The tour was read again: its extra load into the field, unless the field is typed into, a store
+    /// runs or the error of the last input stands (that input stays to be corrected).
+    private func fillLoad() {
+        guard !loadTyping, !loadStoring, loadError == nil else { return }
+        loadText = BodyInput.loadText(selected?.energy.extraLoadG)
     }
 
     func delete(_ track: TrackSummary) {

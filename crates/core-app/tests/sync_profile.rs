@@ -667,3 +667,32 @@ fn online_unlock_replaces_a_key_of_an_older_password() {
     world.b.unlock(world.user, NEW_PASSWORD).unwrap();
     assert!(key(&world.b_dir) == (new_key, false), "the key changed");
 }
+
+#[test]
+fn signed_out_with_kept_entries_neither_shows_nor_changes_body_data() {
+    let world = World::new("body-signed-out-kept");
+    body_on_both(&world);
+    let before = history(&world.a_dir(), world.user);
+
+    // "Abmelden" with "Behalten": the tours stay, the account stays open
+    // without access; its body data are out of reach.
+    world.a.sign_out_device(true).unwrap();
+    assert!(matches!(
+        world.a.body_state().unwrap_err(),
+        AppError::NotSignedIn
+    ));
+    assert!(matches!(
+        world.a.save_body(&fields(70.0), DAY_TWO).unwrap_err(),
+        AppError::NotSignedIn
+    ));
+    assert_eq!(history(&world.a_dir(), world.user), before);
+
+    // Signed in again: the body data are those from before.
+    let way = SignIn::Password {
+        login: "alex".into(),
+        password: PASSWORD.into(),
+    };
+    world.a.sign_in(way, "Trail", true).unwrap();
+    let state = world.a.body_state().unwrap();
+    assert_eq!(state.fields.unwrap().weight_kg, Some(63.25));
+}

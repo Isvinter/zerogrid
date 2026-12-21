@@ -44,16 +44,19 @@ struct TrackDetailView: View {
             }
             VStack(spacing: 4) {
                 ForEach(pointsMissing ? summaryRows : TourFacts.rows(track), id: \.0) { row in
-                    HStack {
-                        Text(row.0)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(row.1)
-                            .monospacedDigit()
-                    }
+                    factRow(row)
                 }
             }
             .font(.callout)
+            // The extra load counts only where a section has an activity with an energy model.
+            if track.energy.asksLoad {
+                LoadField(text: $tracks.loadText, error: tracks.loadError, id: "track-load") { on in
+                    tracks.loadFocus(on)
+                }
+                .font(.callout)
+                // Hidden with the keyboard up ("Körperdaten fehlen", another tab): stored all the same.
+                .onDisappear { tracks.loadFieldGone() }
+            }
             if let permission = tracks.blocked {
                 PermissionNotice(permission: permission) { tracks.blocked = nil }
             }
@@ -74,7 +77,7 @@ struct TrackDetailView: View {
                     wholeTour
                     ForEach(track.sections, id: \.index) { section in
                         let index = Int(section.index)
-                        SectionRow(tracks: tracks, section: section)
+                        SectionRow(tracks: tracks, section: section, energy: TourFacts.sectionEnergy(track, section))
                         MediaList(
                             tracks: tracks, media: media, sync: sync, player: player, trackId: track.summary.id,
                             items: TracksController.media(of: track, section: index), section: index,
@@ -152,6 +155,45 @@ struct TrackDetailView: View {
         .modifier(DeleteTourAlert(tracks: tracks, track: $deleting))
     }
 
+    /// One row of the figures. "Energie" without body data is a button to the page "Körperdaten".
+    @ViewBuilder private func factRow(_ row: (String, String)) -> some View {
+        if row.0 == TourFacts.energyLabel && track.energy.status == "no_body" {
+            Button {
+                tracks.onWantsBody?()
+            } label: {
+                HStack {
+                    Text(row.0)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(row.1)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote)
+                }
+                .foregroundStyle(ZG.Color.accent)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("track-energy-body")
+        } else if row.0 == TourFacts.energyLabel {
+            HStack {
+                Text(row.0)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(row.1)
+                    .monospacedDigit()
+                    .accessibilityIdentifier("track-energy")
+            }
+        } else {
+            HStack {
+                Text(row.0)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(row.1)
+                    .monospacedDigit()
+            }
+        }
+    }
+
     /// A tour taken over from a message: whose it was, and whether it counts as an own one.
     @ViewBuilder private func origin(_ name: String) -> some View {
         Text(verbatim: MessageTexts.takenFrom(name))
@@ -206,6 +248,8 @@ struct TrackDetailView: View {
         if let ascent = summary.ascentM { rows.append(("Aufstieg", Format.elevation(ascent))) }
         if let descent = track.descentM { rows.append(("Abstieg", Format.elevation(descent))) }
         if let top = track.maxEleM { rows.append(("Höchster Punkt", Format.elevation(top))) }
+        // The energy needs no points.
+        rows += TourFacts.energyRows(track.energy)
         return rows
     }
 }
@@ -239,11 +283,41 @@ struct DeleteTourAlert: ViewModifier {
 private struct SectionRow: View {
     @ObservedObject var tracks: TracksController
     let section: TrackSection
+    /// "ca. 120 kcal" stands in a line of its own under the numbers, which are long enough already;
+    /// nil for a rest and a section without a value.
+    let energy: String?
 
     private var id: Int { Int(section.index) }
     private var chosen: Bool { tracks.selectedSection == .track(id) }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            line
+            if let energy, !section.rest {
+                Text(energy)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("section-\(id)-energy")
+            }
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(
+            chosen ? Color(TrackOverlay.selectedColor).opacity(0.3) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { tracks.select(chosen ? nil : .track(id)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("section-\(id)")
+        .accessibilityValue(chosen ? "gewählt" : "")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Activity, time and numbers in one line.
+    private var line: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if section.rest {
                 Text("Rast \(TracksController.time(section.startMs))–\(TracksController.time(section.endMs))")
@@ -277,20 +351,6 @@ private struct SectionRow: View {
                     .accessibilityIdentifier("section-\(id)-numbers")
             }
         }
-        .font(.callout)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(
-            chosen ? Color(TrackOverlay.selectedColor).opacity(0.3) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture { tracks.select(chosen ? nil : .track(id)) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("section-\(id)")
-        .accessibilityValue(chosen ? "gewählt" : "")
-        .accessibilityAddTraits(.isButton)
     }
 
     private var numbers: String {

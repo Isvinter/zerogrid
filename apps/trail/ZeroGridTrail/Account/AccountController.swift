@@ -168,6 +168,8 @@ final class AccountController: ObservableObject {
     var useServer: (@MainActor (String) async -> Bool)?
 
     private let core: CoreApp
+    /// What is not at the server yet; the core's `accountUnsynced` unless a test stands in.
+    private let readUnsynced: @Sendable (CoreApp) throws -> UnsyncedInfo
     private let deviceName: String
     /// Counts what changed the status; an older reading than the newest is dropped.
     private var reads = 0
@@ -177,8 +179,12 @@ final class AccountController: ObservableObject {
     /// For the UI tests: shown instead of what the core says.
     private let standIn: AccountStatus?
 
-    init(core: CoreApp, deviceName: String, sync: SyncController, standIn: AccountStatus? = nil) {
+    init(
+        core: CoreApp, deviceName: String, sync: SyncController, standIn: AccountStatus? = nil,
+        readUnsynced: @escaping @Sendable (CoreApp) throws -> UnsyncedInfo = { try $0.accountUnsynced() }
+    ) {
         self.core = core
+        self.readUnsynced = readUnsynced
         self.deviceName = deviceName
         self.sync = sync
         self.standIn = standIn
@@ -374,9 +380,10 @@ final class AccountController: ObservableObject {
         working = true
         error = nil
         let core = core
+        let read = readUnsynced
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                Result { try core.accountUnsynced() }
+                Result { try read(core) }
             }.value
             working = false
             switch result {

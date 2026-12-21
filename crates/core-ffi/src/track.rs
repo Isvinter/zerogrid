@@ -1,8 +1,11 @@
 //! Recording and tracks for the apps: the position fixes go in, the state of
 //! the recording and the stored tracks come out.
 
+use std::fmt;
+
 use core_app::{
-    LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TrackDetail, TripSource, TripStatus,
+    EnergyStatus, LinePoint, RecordingPhase, RecordingStatus, SectionDetail, TourEnergyView,
+    TrackDetail, TripSource, TripStatus,
 };
 use core_location::Fix;
 use core_storage::TrackRecord;
@@ -10,7 +13,7 @@ use core_track::{Activity, RestParams, SegmentReason, TrackStats};
 use uuid::Uuid;
 
 use crate::media::{MediaItem, media_item};
-use crate::sync::{state_name, sync_name};
+use crate::sync::{serde_name, state_name, sync_name};
 use crate::{CoreApp, CoreError, LatLon};
 
 /// A position of the receiver.
@@ -112,6 +115,64 @@ pub struct TrackView {
     /// False while the points of a synchronised tour are not fetched yet
     /// ("Track wird geholt …"); a tour that has no points says true.
     pub points_here: bool,
+    /// The estimated energy of the tour, made anew each time.
+    pub energy: TourEnergyInfo,
+}
+
+/// The energy of a tour, rounded by the core for display; the apps round and
+/// compute nothing. Every number is an estimate above rest ("netto"), except
+/// `gross_kcal`, which includes the basal metabolism. The `Debug` output
+/// shows no values: they follow from the body data.
+#[derive(Clone, PartialEq, uniffi::Record)]
+pub struct TourEnergyInfo {
+    /// `value`, `no_body`, `no_model`, `waiting`, `unavailable` or
+    /// `not_counted`; the numbers are `Some` only for `value`.
+    pub status: String,
+    pub net_kcal: Option<f64>,
+    pub net_kj: Option<f64>,
+    pub gross_kcal: Option<f64>,
+    /// Net kcal per section, in the order of `TrackView.sections`; `None`
+    /// for a rest and a section without a value.
+    pub sections: Vec<Option<f64>>,
+    /// A section that is not a rest has no value while another has one.
+    pub partial: bool,
+    /// The extra load of the tour in grams, if one was given.
+    pub extra_load_g: Option<u32>,
+    /// The extra load can be given: a section has an activity with a model.
+    pub asks_load: bool,
+    /// The activity the extra load is preset by; `Some` exactly when
+    /// `asks_load`.
+    pub load_activity: Option<String>,
+}
+
+impl fmt::Debug for TourEnergyInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TourEnergyInfo")
+            .field("status", &self.status)
+            .field("partial", &self.partial)
+            .field("asks_load", &self.asks_load)
+            .finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn energy_status_name(status: EnergyStatus) -> String {
+    serde_name(serde_json::to_value(status))
+}
+
+impl From<TourEnergyView> for TourEnergyInfo {
+    fn from(view: TourEnergyView) -> Self {
+        TourEnergyInfo {
+            status: energy_status_name(view.status),
+            net_kcal: view.net_kcal,
+            net_kj: view.net_kj,
+            gross_kcal: view.gross_kcal,
+            sections: view.sections,
+            partial: view.partial,
+            extra_load_g: view.extra_load_g,
+            asks_load: view.asks_load,
+            load_activity: view.load_activity.map(|a| a.as_str().into()),
+        }
+    }
 }
 
 /// A section of a stored track.
@@ -304,6 +365,7 @@ impl CoreApp {
             sections: detail.sections.iter().map(TrackSection::from).collect(),
             media: detail.media.iter().map(media_item).collect(),
             points_here: detail.points_here,
+            energy: detail.energy.into(),
         }
     }
 }
@@ -431,6 +493,17 @@ impl CoreApp {
         Ok(self.track_view(detail))
     }
 
+    /// Sets the extra load of a tour in grams (`None` or 0 takes it away) and
+    /// gives its energy anew. Code `body_extra_load` above 100 000 g, nothing
+    /// changes; `recording_active` for the tour being recorded.
+    pub fn set_track_extra_load(
+        &self,
+        id: String,
+        grams: Option<u32>,
+    ) -> Result<TourEnergyInfo, CoreError> {
+        Ok(self.app.set_tour_extra_load(track_id(&id)?, grams)?.into())
+    }
+
     /// Sets the activity of a finished track ("bike", "longboard", "mtb", "hike",
     /// "ski_tour" or "other") and computes its statistics anew.
     pub fn set_track_activity(
@@ -500,6 +573,64 @@ mod tests {
             to_destination_m: Some(500.0),
             arrival_ms: Some(42),
         }
+    }
+
+    fn energy() -> TourEnergyInfo {
+        TourEnergyInfo {
+            status: "value".into(),
+            net_kcal: Some(1234.0),
+            net_kj: Some(5163.0),
+            gross_kcal: Some(1500.0),
+            sections: vec![Some(1234.0), None],
+            partial: false,
+            extra_load_g: Some(8000),
+            asks_load: true,
+            load_activity: Some("bike".into()),
+        }
+    }
+
+    #[test]
+    fn debug_shows_no_values() {
+        let text = format!("{:?}", energy());
+        for value in ["1234", "5163", "1500", "8000"] {
+            assert!(!text.contains(value), "{value} in {text}");
+        }
+        assert!(text.contains("value") && text.contains("asks_load"));
+    }
+
+    #[test]
+    fn energy_status_words_are_the_serde_names() {
+        for (status, word) in [
+            (EnergyStatus::Value, "value"),
+            (EnergyStatus::NoBody, "no_body"),
+            (EnergyStatus::NoModel, "no_model"),
+            (EnergyStatus::Waiting, "waiting"),
+            (EnergyStatus::Unavailable, "unavailable"),
+            (EnergyStatus::NotCounted, "not_counted"),
+        ] {
+            assert_eq!(energy_status_name(status), word);
+        }
+    }
+
+    #[test]
+    fn energy_view_maps_field_for_field() {
+        let view = TourEnergyView {
+            status: EnergyStatus::Value,
+            net_kcal: Some(1.0),
+            net_kj: Some(2.0),
+            gross_kcal: Some(3.0),
+            sections: vec![Some(1.0), None],
+            partial: true,
+            extra_load_g: Some(5),
+            asks_load: true,
+            load_activity: Some(Activity::Bike),
+        };
+        let info = TourEnergyInfo::from(view);
+        assert_eq!(info.status, "value");
+        assert_eq!(info.sections, vec![Some(1.0), None]);
+        assert!(info.partial && info.asks_load);
+        assert_eq!(info.extra_load_g, Some(5));
+        assert_eq!(info.load_activity.as_deref(), Some("bike"));
     }
 
     #[test]

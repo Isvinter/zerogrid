@@ -80,6 +80,7 @@ class LocationServiceTest {
         override fun onMessagesChanged() {}
         override fun onLive(status: LiveInfo?, ended: String) {}
         override fun onLivePositions() {}
+        override fun onBodyChanged() {}
     }
 
     @Before fun setUp() {

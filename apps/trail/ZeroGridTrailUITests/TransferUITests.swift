@@ -146,8 +146,7 @@ final class TransferUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
-        XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack()
         XCTAssertTrue(app.buttons["track-save"].waitForNonExistence(timeout: 5))
 
         openFirstTrack(app)

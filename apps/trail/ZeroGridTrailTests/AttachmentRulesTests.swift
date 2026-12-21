@@ -543,7 +543,7 @@ final class AttachmentRulesTests: XCTestCase {
         let view = TrackView(
             summary: summary, segments: [], descentM: nil, maxEleM: nil, avgMovingSpeedMps: nil, maxSpeedMps: nil,
             elapsedS: 0, sections: [], media: media,
-            pointsHere: true)
+            pointsHere: true, energy: .fixture())
         let what = SendWhat(view, title: "25.11.2026, 17:05")
         XCTAssertEqual(what.attachment, .tour("t1", withMedia: true))
         XCTAssertEqual(what.title, "25.11.2026, 17:05")

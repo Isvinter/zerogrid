@@ -280,6 +280,7 @@ pub(crate) mod tests {
         fn on_live_positions(&self) {
             self.positions.fetch_add(1, Ordering::SeqCst);
         }
+        fn on_body_changed(&self) {}
     }
 
     pub(crate) fn open_with(data: &Path, listener: Arc<dyn CoreListener>) -> Arc<CoreApp> {

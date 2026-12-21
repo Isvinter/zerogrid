@@ -57,6 +57,9 @@ final class StatsController: ObservableObject {
     @Published private(set) var shownPeriod: StatsPeriod?
     @Published private(set) var loading = false
     @Published private(set) var failure: String?
+    /// A recompute pass gave tours new values (recomputed, new building blocks, terrain): the energy of an
+    /// open tour may be another. On the main thread, after the pass.
+    var onValuesChanged: (() -> Void)?
 
     private let statistics: @Sendable (StatsQuery) throws -> TourStats
     private let refresh: @Sendable () throws -> ValuesRefreshInfo
@@ -226,8 +229,11 @@ final class StatsController: ObservableObject {
         case .success(let info):
             let changed = info.recomputed > 0 || info.terrain > 0
             if open && (changed || (shown?.waiting ?? 0) > 0) { load() }
+            if changed || info.upgraded > 0 { onValuesChanged?() }
         case .failure(let error):
             print("statistics: recomputing the values of the tours failed: \(describe(error))")
+            // Tours before the failing one may have new values already: the open tour is read again.
+            onValuesChanged?()
         }
         if refreshes.finished() { runRefresh() }
     }

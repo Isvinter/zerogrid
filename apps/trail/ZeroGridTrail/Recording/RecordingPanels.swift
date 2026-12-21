@@ -64,12 +64,15 @@ struct SaveTrackPanel: View {
     @State private var confirmingDiscard = false
     /// Kept while asking whether to discard.
     @State private var name: String
+    /// The extra load in kg as typed; kept while asking whether to discard and after a refusal.
+    @State private var load: String
     @FocusState private var typing: Bool
 
     init(recording: RecordingController, track: TrackSummary) {
         self.recording = recording
         self.track = track
         _name = State(initialValue: recording.proposedName)
+        _load = State(initialValue: recording.proposedLoad)
     }
 
     var body: some View {
@@ -86,6 +89,9 @@ struct SaveTrackPanel: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("save-track-distance")
+            if recording.asksLoad {
+                LoadField(text: $load, error: recording.loadError, id: "save-track-load")
+            }
             if confirmingDiscard {
                 if recording.endedMediaCount > 0 {
                     Text("Verwerfen löscht auch \(recording.endedMediaCount) Fotos und Notizen.")
@@ -107,7 +113,7 @@ struct SaveTrackPanel: View {
                         .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("track-discard")
                     Spacer()
-                    Button("Speichern") { recording.save(name: name) }
+                    Button("Speichern") { recording.save(name: name, load: load) }
                         .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("track-save")
                 }

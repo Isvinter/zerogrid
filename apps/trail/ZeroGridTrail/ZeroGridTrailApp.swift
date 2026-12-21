@@ -36,7 +36,7 @@ private struct RootView: View {
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
             SyncController, SheetModel, TripController, StatsController, PackController, MessagesController,
-            LiveController)
+            LiveController, BodyController)
         case failed(String)
     }
 
@@ -58,11 +58,12 @@ private struct RootView: View {
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
             let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack,
-            let messages, let live):
+            let messages, let live, let bodyData):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
-                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live, start: start,
+                sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live,
+                bodyData: bodyData, start: start,
                 pages: pages, delegate: delegate, signedIn: { account?.status?.state == "signed_in" })
                 // For the bar on every page, also on those presented over the map.
                 .environment(\.liveSight, LiveSight(live: live, messages: messages))
@@ -184,11 +185,17 @@ private struct RootView: View {
             let recording = RecordingController(
                 core: start.host.core, location: location, changes: start.host.recordingChanges, overlay: map.tracks)
             let tracks = TracksController(
-                core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges)
+                core: start.host.core, overlay: map.tracks, recordingChanges: start.host.recordingChanges,
+                bodyChanges: start.host.bodyChanges)
             // The statistics page; its values of old tours are computed in the background.
             let stats = StatsController(core: start.host.core)
+            // New values of a pass: the energy of the open tour follows, without opening it again.
+            stats.onValuesChanged = { [weak tracks] in tracks?.energyChanged() }
             // Gear, packing modules and the packing lists of the routes.
             let pack = PackController(core: start.host.core)
+            // The body data for the energy of the tours: of the account, or of a device that never had one;
+            // signed out there are none.
+            let bodyData = BodyController(core: start.host.core, host: start.host)
             // The messages between the accounts of the server; for the UI tests a stand-in.
             weak var faked: MessagesController?
             let messages = MessagesController(
@@ -234,7 +241,11 @@ private struct RootView: View {
             routeHere.onGuide = { [weak plan, weak guide] in
                 plan?.whenPlanned { guide?.startIfIdle() }
             }
-            recording.onTracksChanged = { [weak tracks] in tracks?.refresh() }
+            // The track just ended may be open on its page: its name, extra load and energy follow.
+            recording.onTracksChanged = { [weak tracks] in
+                tracks?.refresh()
+                tracks?.energyChanged()
+            }
             let fakes = start.options.mediaFakes
             let media = MediaController(
                 core: start.host.core, camera: fakes ? FakeCamera(large: start.options.largePhoto) : CaptureCamera(),
@@ -295,6 +306,10 @@ private struct RootView: View {
             }
             // Where the sheet stands and what it shows.
             let sheet = SheetModel()
+            // "Körperdaten fehlen" at a tour leads to their page; the tour stays chosen below it.
+            tracks.onWantsBody = { [weak sheet] in sheet?.openSettings(.body) }
+            // Gone back from "Körperdaten": what was typed there and not saved goes.
+            sheet.onBodyPageLeft = { [weak bodyData] in bodyData?.dropDraft() }
             // The contacts of an account that went must not stay in view.
             let closeSendTo = { [weak sheet, weak media] in
                 sheet?.sendTo = nil
@@ -354,8 +369,8 @@ private struct RootView: View {
             // A tapped notice waits while a voice note is spoken or an alert stands.
             pages.blocked = { [weak media] in media?.voiceRecording == true || SystemAlerts.showing() }
             account.onChanged = {
-                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake, pages,
-                 delegate] in
+                [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake,
+                 weak bodyData, pages, delegate] in
                 // No message of the previous account may wake the phone; the new one registers.
                 wake?.accountChanged()
                 // Nor may a tap for it open anything.
@@ -374,6 +389,8 @@ private struct RootView: View {
                 sync?.refresh()
                 tracks?.accountChanged()
                 plan?.accountChanged()
+                // Nor on the page "Körperdaten": nothing stored or typed for it stays, no late answer shows.
+                bodyData?.reset()
             }
             // Opening a tour shows it, also the same one again below a tab a link drew up.
             tracks.onOpen = { [weak guide, weak sheet] in
@@ -386,7 +403,7 @@ private struct RootView: View {
             self.account = account
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats, pack, messages, live)
+                sheet, trip, stats, pack, messages, live, bodyData)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
             // The conversations and the count on the way in.

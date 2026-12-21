@@ -68,6 +68,8 @@ enum ConnectionState: Equatable {
 /// The pages of the settings.
 enum SettingsPage: Hashable {
     case account
+    /// "Körperdaten", for the energy of the tours.
+    case body
     case connections
     case mapLook
     case routePresets

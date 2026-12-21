@@ -25,6 +25,7 @@ impl CoreListener for Quiet {
     fn on_messages_changed(&self) {}
     fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
     fn on_live_positions(&self) {}
+    fn on_body_changed(&self) {}
 }
 
 fn repo() -> PathBuf {
@@ -433,6 +434,7 @@ impl CoreListener for RouteWatch {
     fn on_messages_changed(&self) {}
     fn on_live(&self, _status: Option<outdoor_core::LiveInfo>, _ended: String) {}
     fn on_live_positions(&self) {}
+    fn on_body_changed(&self) {}
 }
 
 fn wait_until(what: &str, mut done: impl FnMut() -> bool) {

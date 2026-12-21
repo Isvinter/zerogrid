@@ -103,6 +103,8 @@ pub struct TourStats {
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct ValuesRefreshInfo {
     pub recomputed: u32,
+    /// Tours that got the building blocks of the current section rules.
+    pub upgraded: u32,
     pub terrain: u32,
     pub waiting: u32,
     pub failed: u32,
@@ -249,6 +251,7 @@ impl From<ValuesRefresh> for ValuesRefreshInfo {
     fn from(done: ValuesRefresh) -> Self {
         ValuesRefreshInfo {
             recomputed: done.recomputed,
+            upgraded: done.upgraded,
             terrain: done.terrain,
             waiting: done.waiting,
             failed: done.failed,
@@ -278,5 +281,33 @@ impl CoreApp {
     /// it off the main thread.
     pub fn refresh_tour_values(&self) -> Result<ValuesRefreshInfo, CoreError> {
         Ok(self.app.refresh_tour_values()?.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core_app::ValuesRefresh;
+
+    use super::ValuesRefreshInfo;
+
+    #[test]
+    fn values_refresh_info_carries_every_count() {
+        let info = ValuesRefreshInfo::from(ValuesRefresh {
+            recomputed: 1,
+            upgraded: 2,
+            terrain: 3,
+            waiting: 4,
+            failed: 5,
+        });
+        assert_eq!(
+            (
+                info.recomputed,
+                info.upgraded,
+                info.terrain,
+                info.waiting,
+                info.failed
+            ),
+            (1, 2, 3, 4, 5)
+        );
     }
 }

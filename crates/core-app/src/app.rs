@@ -937,7 +937,7 @@ impl App {
         // Up in the air, the elevation of the terrain is not that of the track.
         let terrain = match record.activity {
             Activity::Flight => None,
-            _ => self.dem_stats(&track)?,
+            _ => self.dem_stats(&track, false)?,
         };
         let (dem_stats, section_stats) = match terrain {
             Some((total, sections, _)) => (Some(total), sections),

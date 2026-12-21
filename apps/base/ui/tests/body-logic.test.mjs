@@ -19,6 +19,7 @@ const view = (changes) => ({
   partial: false,
   extra_load_g: null,
   asks_load: true,
+  load_activity: "hike",
   ...changes,
 });
 
@@ -79,8 +80,8 @@ test("energyLine without body data, while waiting, and without a line", () => {
   const without = { net_kcal: null, net_kj: null, gross_kcal: null, sections: [null] };
   assert.deepEqual(energyLine(view({ ...without, status: "no_body" }), words), { main: "Körperdaten fehlen", sub: null });
   assert.deepEqual(energyLine(view({ ...without, status: "waiting" }), words), { main: "wird berechnet", sub: null });
-  assert.equal(energyLine(view({ ...without, status: "no_model", asks_load: false }), words), null);
-  assert.equal(energyLine(view({ ...without, status: "not_counted", asks_load: false }), words), null);
+  assert.equal(energyLine(view({ ...without, status: "no_model", asks_load: false, load_activity: null }), words), null);
+  assert.equal(energyLine(view({ ...without, status: "not_counted", asks_load: false, load_activity: null }), words), null);
 });
 
 test("energyLine never shows 0 kcal for a missing number", () => {
