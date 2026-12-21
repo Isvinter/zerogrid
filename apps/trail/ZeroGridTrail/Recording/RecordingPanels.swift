@@ -66,6 +66,8 @@ struct SaveTrackPanel: View {
     @State private var name: String
     /// The extra load in kg as typed; kept while asking whether to discard and after a refusal.
     @State private var load: String
+    /// The packing list counts; every question starts with it on.
+    @State private var countPack = true
     @FocusState private var typing: Bool
 
     init(recording: RecordingController, track: TrackSummary) {
@@ -90,7 +92,11 @@ struct SaveTrackPanel: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("save-track-distance")
             if recording.asksLoad {
-                LoadField(text: $load, error: recording.loadError, id: "save-track-load")
+                if let pack = recording.packLoad {
+                    packRows(pack)
+                } else {
+                    LoadField(text: $load, error: recording.loadError, id: "save-track-load")
+                }
             }
             if confirmingDiscard {
                 if recording.endedMediaCount > 0 {
@@ -113,7 +119,7 @@ struct SaveTrackPanel: View {
                         .buttonStyle(ZGButtonStyle())
                         .accessibilityIdentifier("track-discard")
                     Spacer()
-                    Button("Speichern") { recording.save(name: name, load: load) }
+                    Button("Speichern") { recording.save(name: name, load: load, countPack: countPack) }
                         .buttonStyle(ZGButtonStyle(.primary))
                         .accessibilityIdentifier("track-save")
                 }
@@ -124,5 +130,55 @@ struct SaveTrackPanel: View {
         .panelBackground(in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("save-track")
+    }
+
+    /// The packing list's weight, the field for the rest and the sum that is stored; errors below the sum.
+    @ViewBuilder
+    private func packRows(_ pack: PackLoad) -> some View {
+        VStack(alignment: .leading, spacing: ZG.Space.s1) {
+            HStack(spacing: ZG.Space.s2) {
+                Text(pack.title)
+                    .foregroundStyle(ZG.Color.text)
+                    .lineLimit(2)
+                Spacer(minLength: ZG.Space.s2)
+                Text(pack.weightText)
+                    .monospacedDigit()
+                    .foregroundStyle(countPack ? ZG.Color.text : ZG.Color.muted)
+                    .accessibilityIdentifier("save-track-pack-weight")
+                Toggle("", isOn: $countPack)
+                    .labelsHidden()
+                    .accessibilityLabel("Packliste mitzählen")
+                    .accessibilityIdentifier("save-track-pack-toggle")
+            }
+            if let missing = pack.missingText {
+                Text(missing)
+                    .font(.footnote)
+                    .foregroundStyle(ZG.Color.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("save-track-pack-missing")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("save-track-pack")
+        LoadField(text: $load, error: nil, id: "save-track-load", hint: "zusätzlich zur Packliste")
+        Divider()
+        VStack(alignment: .leading, spacing: ZG.Space.s1) {
+            HStack {
+                Text("Zusammen")
+                    .foregroundStyle(ZG.Color.text)
+                Spacer(minLength: ZG.Space.s2)
+                Text(pack.totalText(typed: load, counted: countPack))
+                    .monospacedDigit()
+                    .foregroundStyle(ZG.Color.text)
+                    .accessibilityIdentifier("save-track-total")
+            }
+            if let error = recording.loadError {
+                Text(error)
+                    .font(.footnote)
+                    .foregroundStyle(ZG.Color.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("save-track-total-error")
+            }
+        }
     }
 }
