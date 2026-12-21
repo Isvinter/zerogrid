@@ -35,7 +35,7 @@ final class EnergyUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["body-saved"].exists)
 
         height.tap()
-        height.clearAndType("178")
+        height.replaceNumber("178")
         app.closeBodyKeyboard()
         app.buttons["body-save"].tap()
         XCTAssertTrue(app.staticTexts["body-saved"].waitForExistence(timeout: 10))
@@ -69,7 +69,7 @@ final class EnergyUITests: XCTestCase {
         // No number: the hint below the field, the input stays and the line is unchanged. The decimal
         // keyboard has no letters; nine digits are no weight either.
         load.tap()
-        load.clearAndType("123456789")
+        load.replaceNumber("123456789")
         done.tap()
         let hint = app.staticTexts["track-load-error"]
         XCTAssertTrue(hint.waitForExistence(timeout: 5))
@@ -110,9 +110,14 @@ final class EnergyUITests: XCTestCase {
         app.revealInSheet(load)
         XCTAssertEqual(load.value as? String, "4")
 
-        // Back to the map: a second bike tour proposes the same load.
-        app.buttons["track-back"].tap()
-        app.raiseSheet(to: .half)
+        // A second bike tour proposes the same load. The first used up the replay: a new start plays it
+        // again, without -resetData (which would forget the load) and without importing the region again.
+        app.terminate()
+        var arguments = app.launchArguments.filter { $0 != "-resetData" }
+        if let flag = arguments.firstIndex(of: "-importFixture") { arguments.removeSubrange(flag...flag + 1) }
+        app.launchArguments = arguments
+        app.launch()
+        app.waitForStatus("map rendered") { $0.rendered }
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
         app.startRecording("bike")
         XCTAssertTrue(distance.waitForExistence(timeout: 10))

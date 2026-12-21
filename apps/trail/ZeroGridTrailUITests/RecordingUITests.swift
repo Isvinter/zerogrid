@@ -49,6 +49,13 @@ extension XCUIApplication {
 }
 
 extension XCUIElement {
+    /// Replaces the number in a field that has the focus: a double tap selects it, wherever the cursor
+    /// stands (on the number keyboards, deleting from a cursor before the text changes nothing).
+    func replaceNumber(_ text: String) {
+        if !(value as? String ?? "").isEmpty { doubleTap() }
+        typeText(text)
+    }
+
     /// Replaces the text of a field that has the focus.
     func clearAndType(_ text: String) {
         let current = value as? String ?? ""
