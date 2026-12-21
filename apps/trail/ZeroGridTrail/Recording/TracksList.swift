@@ -87,7 +87,7 @@ final class TracksController: ObservableObject {
     /// The extra load sent last and its tour: a value typed back to it while it is stored needs no call.
     private var sentLoad: (track: String, grams: UInt32?)?
     /// "Zusatzgewicht" has the keyboard: what is typed stays when the tour is read again.
-    private var loadTyping = false
+    private(set) var loadTyping = false
 
     /// `bodyChanges`: the body data changed (on this device or by a sync round), on the main thread.
     init(
@@ -132,6 +132,8 @@ final class TracksController: ObservableObject {
     }
 
     func open(_ track: TrackSummary) {
+        // What is being typed into the tour open so far goes to that tour.
+        loadFieldGone()
         do {
             let view = try core.trackDetail(id: track.id)
             selected = view
@@ -276,6 +278,8 @@ final class TracksController: ObservableObject {
     }
 
     func close() {
+        // What is being typed into "Zusatzgewicht" is stored, not lost.
+        loadFieldGone()
         if case .track = selectedSection { select(nil) }
         selected = nil
         startLoad(nil)
@@ -338,6 +342,14 @@ final class TracksController: ObservableObject {
         if !on { commitLoad() }
     }
 
+    /// The field "Zusatzgewicht" goes while it has the keyboard (the page of the tour is hidden or closed,
+    /// another tour opens), where its losing the focus may not be told: what was typed is stored as on
+    /// "Fertig". Nothing happens if it was not typed into.
+    func loadFieldGone() {
+        guard loadTyping else { return }
+        loadFocus(false)
+    }
+
     /// A store of "Zusatzgewicht" has not answered yet.
     var loadStoring: Bool { loadsRunning > 0 }
 
@@ -378,8 +390,14 @@ final class TracksController: ObservableObject {
                 let latest = commit == self.loadCommits
                 switch result {
                 case .success(let energy):
-                    self.selected?.energy = energy
-                    if latest { self.fillLoad() }
+                    // Read anew rather than the answer: body data changed while it ran count too. The field
+                    // shows what the core holds, unless it is typed into or a newer store runs.
+                    if let open = self.selected, let view = try? self.core.trackDetail(id: id) {
+                        self.reloaded(view, before: open)
+                    } else {
+                        self.selected?.energy = energy
+                        self.fillLoad()
+                    }
                     // The list shows that the tour waits for the server.
                     self.refresh()
                 case .failure(let error):

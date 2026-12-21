@@ -34,9 +34,17 @@ extension XCUIApplication {
         XCTAssertNotEqual(distance.label, "0 m", "nothing recorded", file: file, line: line)
         raiseSheet(to: .half, file: file, line: line)
         buttons["recording-stop"].tap()
-        XCTAssertTrue(buttons["track-save"].waitForExistence(timeout: 5), file: file, line: line)
-        buttons["track-save"].tap()
+        tapSaveTrack(file: file, line: line)
         XCTAssertTrue(buttons["track-save"].waitForNonExistence(timeout: 5), file: file, line: line)
+    }
+
+    /// "Speichern" of the question after a recording. The question grew by "Zusatzgewicht": where the
+    /// sheet at its middle step covers the button, the sheet goes down first.
+    func tapSaveTrack(file: StaticString = #filePath, line: UInt = #line) {
+        let save = buttons["track-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5), "Speichern", file: file, line: line)
+        if !save.isHittable { lowerSheet(file: file, line: line) }
+        save.tap()
     }
 }
 
@@ -79,7 +87,7 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue((name.value as? String ?? "").hasSuffix(" Rad"), "\(String(describing: name.value))")
         name.tap()
         name.clearAndType("Herzogstand")
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack()
         XCTAssertTrue(app.buttons["record"].waitForExistence(timeout: 5))
 
         app.openTab("tours")
@@ -154,7 +162,7 @@ final class RecordingUITests: XCTestCase {
         expectation(for: NSPredicate(format: "label != %@", "0 m"), evaluatedWith: distance)
         waitForExpectations(timeout: 20)
         app.buttons["recording-stop"].tap()
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack()
 
         app.lowerSheet()
         app.buttons["record"].tap()
@@ -180,7 +188,7 @@ final class RecordingUITests: XCTestCase {
         XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["activity-hike"].exists, "no activity chips when saving")
         XCTAssertTrue((app.textFields["save-track-name"].value as? String ?? "").hasSuffix(" MTB"))
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack()
     }
 
     /// Standing still for six minutes is a rest: told below the tiles, gone once on the way again.

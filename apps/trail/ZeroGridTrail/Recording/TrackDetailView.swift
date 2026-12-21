@@ -54,6 +54,8 @@ struct TrackDetailView: View {
                     tracks.loadFocus(on)
                 }
                 .font(.callout)
+                // Hidden with the keyboard up ("Körperdaten fehlen", another tab): stored all the same.
+                .onDisappear { tracks.loadFieldGone() }
             }
             if let permission = tracks.blocked {
                 PermissionNotice(permission: permission) { tracks.blocked = nil }

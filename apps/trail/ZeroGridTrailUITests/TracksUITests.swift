@@ -93,8 +93,7 @@ final class TracksUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
         app.raiseSheet(to: .half)
         app.buttons["recording-stop"].tap()
-        XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5))
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack()
         XCTAssertTrue(app.buttons["track-save"].waitForNonExistence(timeout: 5))
         openFirstTrack(app)
         return app
@@ -219,8 +218,7 @@ extension XCUIApplication {
         // Two minutes more standing, then on the way (at ten times the speed).
         Thread.sleep(forTimeInterval: 25)
         app.buttons["recording-stop"].tap()
-        XCTAssertTrue(app.buttons["track-save"].waitForExistence(timeout: 5), file: file, line: line)
-        app.buttons["track-save"].tap()
+        app.tapSaveTrack(file: file, line: line)
 
         app.openTour(1, file: file, line: line)
         return app
