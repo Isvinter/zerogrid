@@ -129,7 +129,10 @@ unlesbar, startet der Server nicht und nennt den Grund ohne das Geheimnis. Ist e
 **Anrufe leben nur im Speicher,** wie Live-Standorte. Ein Anruf hat eine Kennung (vom Anrufer
 gewürfelt), Anrufer (Konto + Gerät), Angerufenen (Konto), Zustand (`ringing`, `active`, `ended`),
 das annehmende Gerät und Zeiten. Ein Neustart des Servers beendet laufende Anrufe aus Sicht des
-Servers; der Ton über coturn läuft weiter, bis jemand auflegt.
+Servers; der Ton über coturn läuft weiter, bis jemand auflegt. Antwortet der Server nach dem
+Wiederverbinden mit „nicht gefunden“, läuft das Gespräch in den Apps einfach weiter, ohne Server;
+die 30-s-Regel greift dann nicht, ein Netzwechsel lässt sich aber nicht mehr retten. Für so einen
+Anruf schreibt der Server keine Zeile.
 
 **Regeln.**
 - Anrufen darf jedes nicht gesperrte Konto jedes andere nicht gesperrte Konto, wie bei Nachrichten.
