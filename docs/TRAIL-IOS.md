@@ -51,9 +51,9 @@ der Touren, ohne Netz. Trail zeigt nur Touren, keine Flüge.
 - **Zeitraum:** „4 Wochen“ (Balken je Tag), das Jahr (Balken je Monat, mit „‹ ›“ zwischen dem
   ersten Jahr mit Touren und diesem Jahr) oder „Gesamt“ (Balken je Jahr). In den Kacheln steht
   klein der Wert des Zeitraums davor.
-- **Kacheln** Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen) und Touren; darunter
-  „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz und Aufstieg, und „Sportarten“ mit
-  den Summen je Sportart.
+- **Kacheln** Distanz, Aufstieg (mit Abstieg), In Bewegung (mit Pausen), Touren und Energie
+  (siehe „Energie“ unten); darunter „Aktivität“ als Balken, umschaltbar zwischen Zeit, Distanz,
+  Aufstieg und Energie, und „Sportarten“ mit den Summen je Sportart.
 - **Rekorde und Meilensteine** gelten immer über alles („immer gesamt“). Ein Tipp auf einen
   Rekord schließt die Seite und öffnet die Tour auf der Karte.
 - **„x Touren werden noch berechnet“:** Nach dem Start, nach jedem Abgleich und nach einem
@@ -453,10 +453,20 @@ nicht als Messwert.
   am Server liegt, darunter „Die Körperdaten auf diesem iPhone liegen nicht sicher lesbar am
   Server und gehen dabei verloren.“ Mit „Behalten“ geht nichts verloren; nur „Vom iPhone
   löschen“ verliert es und fragt noch einmal nach.
+- **In der Statistik:** Die fünfte Kachel „Energie“ zeigt die Summe der Energie der Touren im
+  Zeitraum, mit „ca.“ und auf 10 kcal gerundet wie die Zeile „Energie“ einer Tour, oder „unter
+  10 kcal“. Sie ist netto, darunter steht „zusätzlich zum Grundumsatz“. Ohne vollständige
+  Körperdaten steht dort „–“ und „Körperdaten fehlen“. „ohne 1 Tour“ bzw. „ohne N Touren“ heißt:
+  so viele Touren des Zeitraums haben für mindestens einen Abschnitt keine Energie (Longboard,
+  eine Tour ohne Zeiten); ihre übrigen Abschnitte zählen mit. Die Messgröße „Energie“ unter
+  „Aktivität“ zeigt die Balken nach Energie und ordnet die Sportarten danach; jede Sportart mit
+  einem Wert hat „· ca. … kcal“ am Ende ihrer Zeile. Übernommene Touren zählen nur, wenn sie
+  mitzählen, dann mit den eigenen Körperdaten. Energie zählt nicht in Rekorden und Meilensteinen.
+  Nach einem Kontowechsel steht die Messgröße wieder auf „Zeit“.
 - **Was nicht mitgeht:** Die Energiezahl wird nirgends gespeichert und geht in keinen Export; mit
   GPX-Datei, Tourpaket (Base) und Nachrichten geht auch das Zusatzgewicht nicht mit. Es geht nur mit
   dem Abgleich auf die anderen Geräte des Kontos.
 
-Bekannte Grenzen: Die Statistik zeigt die Energie nicht. Trail für Android zeigt die Energie
-nicht. Die Grenze beim Zusatzgewicht (eine App ohne das Feld lässt es fallen, wenn sie eine Tour
+Bekannte Grenzen: Trail für Android zeigt die Energie nicht, auch nicht in der Statistik. Die
+Grenze beim Zusatzgewicht (eine App ohne das Feld lässt es fallen, wenn sie eine Tour
 ändert) steht in [SERVER.md](SERVER.md#körperdaten).

@@ -12,13 +12,14 @@ enum StatsPeriod: Equatable {
 /// What the bars and the order of the sports are measured in.
 enum StatsMetric: String, CaseIterable {
     // The raw value is the core's name of the measure.
-    case time, distance, ascent
+    case time, distance, ascent, energy
 
     var title: String {
         switch self {
         case .time: "Zeit"
         case .distance: "Distanz"
         case .ascent: "Aufstieg"
+        case .energy: "Energie"
         }
     }
 }

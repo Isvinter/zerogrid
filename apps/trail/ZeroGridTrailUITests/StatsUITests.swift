@@ -30,6 +30,17 @@ final class StatsUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].exists)
         XCTAssertTrue(record.exists)
 
+        // The fifth tile and the measure "Energie": with or without body data, the tile is there.
+        XCTAssertTrue(app.descendants(matching: .any)["stats-tile-energy"].waitForExistence(timeout: 5))
+        let energy = app.buttons["stats-metric-energy"]
+        XCTAssertTrue(energy.waitForExistence(timeout: 5))
+        energy.tap()
+        app.waitForTourCount(tours, "1", previous: nil)
+        XCTAssertTrue(app.descendants(matching: .any)["stats-tile-energy"].exists)
+        XCTAssertTrue(app.descendants(matching: .any)["stats-chart"].exists)
+        app.buttons["stats-metric-distance"].tap()
+        app.waitForTourCount(tours, "1", previous: nil)
+
         // The tile keeps its count across the switch; the note of the period before tells
         // that the answer of the new period is there: "<year before>: …", "davor: …".
         let year = Calendar.current.component(.year, from: Date())

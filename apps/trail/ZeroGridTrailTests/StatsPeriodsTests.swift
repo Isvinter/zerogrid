@@ -142,8 +142,8 @@ final class StatsPeriodsTests: XCTestCase {
     }
 
     func testMetricNamesAreTheCoresNames() {
-        XCTAssertEqual(StatsMetric.allCases.map(\.rawValue), ["time", "distance", "ascent"])
-        XCTAssertEqual(StatsMetric.allCases.map(\.title), ["Zeit", "Distanz", "Aufstieg"])
+        XCTAssertEqual(StatsMetric.allCases.map(\.rawValue), ["time", "distance", "ascent", "energy"])
+        XCTAssertEqual(StatsMetric.allCases.map(\.title), ["Zeit", "Distanz", "Aufstieg", "Energie"])
         XCTAssertEqual(StatsPeriods.weeksDays, 28)
     }
 }

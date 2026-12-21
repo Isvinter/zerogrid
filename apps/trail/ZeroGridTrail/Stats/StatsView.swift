@@ -209,6 +209,14 @@ struct StatsView: View {
                     label: "Touren", value: (Format.whole(Double(sums.tours)), ""),
                     notes: before { Format.whole(Double($0.tours)) }, identifier: "stats-tile-tours")
             }
+            // Alone in the left column: the net energy, "–" without a value, never 0.
+            GridRow {
+                StatsTile(
+                    label: "Energie", value: StatsTexts.energyValue(sums.energyKcal),
+                    notes: StatsTexts.energyNotes(sums, body: shown.body)
+                        + before { StatsTexts.energyText($0.energyKcal) ?? "–" },
+                    identifier: "stats-tile-energy")
+            }
         }
     }
 
