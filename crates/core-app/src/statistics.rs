@@ -122,6 +122,7 @@ fn counted_tours(storage: &Storage) -> Result<(Vec<TourInput>, u32), StorageErro
                 id: track.id,
                 name: track.name,
                 sections: sections.sections,
+                energy_kcal: vec![],
             }),
             _ => waiting += 1,
         }

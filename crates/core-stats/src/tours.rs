@@ -1,6 +1,8 @@
 //! Statistics of tours, from the stored values of their sections.
 
-use core_track::{Activity, SectionValues};
+use core_track::{Activity, SectionValues, round_kcal};
+use std::fmt;
+
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -15,10 +17,13 @@ pub struct TourInput {
     pub id: Uuid,
     pub name: Option<String>,
     pub sections: Vec<SectionValues>,
+    /// Net energy in kcal of each section, in the order of `sections`; a
+    /// missing entry counts as `None`. Not rounded.
+    pub energy_kcal: Vec<Option<f64>>,
 }
 
 /// Sums over a period.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 pub struct Sums {
     pub distance_m: f64,
     pub ascent_m: f64,
@@ -27,24 +32,70 @@ pub struct Sums {
     /// Pause of the moving sections plus the whole time of the rests.
     pub pause_s: f64,
     pub tours: u32,
+    /// Net energy in kcal, rounded; `None` if no counted section has a value.
+    pub energy_kcal: Option<f64>,
+    /// Counted tours with a sound non-rest section without an energy value.
+    pub energy_missing: u32,
+}
+
+/// Without the energy fields: kcal values stay out of logs.
+impl fmt::Debug for Sums {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Sums")
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .field("descent_m", &self.descent_m)
+            .field("moving_s", &self.moving_s)
+            .field("pause_s", &self.pause_s)
+            .field("tours", &self.tours)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Sums of one sport in the period.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct SportRow {
     pub activity: Activity,
     pub distance_m: f64,
     pub ascent_m: f64,
     pub descent_m: f64,
     pub moving_s: f64,
+    /// Net energy in kcal, rounded; `None` without a value.
+    pub energy_kcal: Option<f64>,
+}
+
+/// Without the energy field: kcal values stay out of logs.
+impl fmt::Debug for SportRow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SportRow")
+            .field("activity", &self.activity)
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .field("descent_m", &self.descent_m)
+            .field("moving_s", &self.moving_s)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Values of one bar.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Clone, Default, PartialEq, Serialize)]
 pub struct Bar {
     pub moving_s: f64,
     pub distance_m: f64,
     pub ascent_m: f64,
+    /// Net energy in kcal, rounded; 0 without a value.
+    pub energy_kcal: f64,
+}
+
+/// Without the energy field: kcal values stay out of logs.
+impl fmt::Debug for Bar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Bar")
+            .field("moving_s", &self.moving_s)
+            .field("distance_m", &self.distance_m)
+            .field("ascent_m", &self.ascent_m)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Kind of personal record.
@@ -116,6 +167,8 @@ struct Section<'a> {
     values: &'a SectionValues,
     /// The start, if usable.
     time: Option<i64>,
+    /// Net energy in kcal, by the index in `TourInput::sections`.
+    energy: Option<f64>,
 }
 
 impl<'a> Tour<'a> {
@@ -123,10 +176,12 @@ impl<'a> Tour<'a> {
         let sections: Vec<Section> = input
             .sections
             .iter()
-            .filter(|s| s.is_sound())
-            .map(|values| Section {
+            .enumerate()
+            .filter(|(_, s)| s.is_sound())
+            .map(|(i, values)| Section {
                 values,
                 time: values.start_ms.filter(|&t| t > 0),
+                energy: input.energy_kcal.get(i).copied().flatten(),
             })
             .collect();
         let begin = sections.iter().filter_map(|s| s.time).min();
@@ -155,9 +210,13 @@ fn counts_in(period: Option<&Span>, time: Option<i64>) -> bool {
 
 fn sums(tours: &[Tour], period: Option<&Span>) -> Sums {
     let mut sums = Sums::default();
+    let mut energy: Option<f64> = None;
     for tour in tours {
         if !tour.sections.is_empty() && counts_in(period, tour.begin) {
             sums.tours += 1;
+            if tour.moving(None).any(|s| s.energy.is_none()) {
+                sums.energy_missing += 1;
+            }
         }
         for s in tour.sections.iter().filter(|s| counts_in(period, s.time)) {
             let v = s.values;
@@ -169,9 +228,13 @@ fn sums(tours: &[Tour], period: Option<&Span>) -> Sums {
                 sums.descent_m += v.descent();
                 sums.moving_s += v.moving_time_s;
                 sums.pause_s += v.pause_s();
+                if let Some(kcal) = s.energy {
+                    *energy.get_or_insert(0.0) += kcal;
+                }
             }
         }
     }
+    sums.energy_kcal = energy.map(round_kcal);
     sums
 }
 
@@ -182,21 +245,26 @@ fn bar(tours: &[Tour], span: &Span) -> Bar {
             bar.moving_s += s.values.moving_time_s;
             bar.distance_m += s.values.distance_m;
             bar.ascent_m += s.values.ascent();
+            bar.energy_kcal += s.energy.unwrap_or(0.0);
         }
     }
+    bar.energy_kcal = round_kcal(bar.energy_kcal);
     bar
 }
 
 fn sports(tours: &[Tour], period: Option<&Span>, metric: Metric) -> Vec<SportRow> {
-    let mut rows: Vec<SportRow> = Activity::TOURS
+    // The energy stays unrounded until the rows are ordered.
+    let mut rows: Vec<(SportRow, Option<f64>)> = Activity::TOURS
         .into_iter()
         .map(|activity| {
+            let mut energy: Option<f64> = None;
             let mut row = SportRow {
                 activity,
                 distance_m: 0.0,
                 ascent_m: 0.0,
                 descent_m: 0.0,
                 moving_s: 0.0,
+                energy_kcal: None,
             };
             for s in tours.iter().flat_map(|t| t.moving(Some(activity))) {
                 if counts_in(period, s.time) {
@@ -204,20 +272,31 @@ fn sports(tours: &[Tour], period: Option<&Span>, metric: Metric) -> Vec<SportRow
                     row.ascent_m += s.values.ascent();
                     row.descent_m += s.values.descent();
                     row.moving_s += s.values.moving_time_s;
+                    if let Some(kcal) = s.energy {
+                        *energy.get_or_insert(0.0) += kcal;
+                    }
                 }
             }
-            row
+            (row, energy)
         })
-        .filter(|r| r.distance_m > 0.0 || r.ascent_m > 0.0 || r.descent_m > 0.0 || r.moving_s > 0.0)
+        .filter(|(r, _)| {
+            r.distance_m > 0.0 || r.ascent_m > 0.0 || r.descent_m > 0.0 || r.moving_s > 0.0
+        })
         .collect();
-    let key = |r: &SportRow| match metric {
+    let key = |(r, energy): &(SportRow, Option<f64>)| match metric {
         Metric::Time => r.moving_s,
         Metric::Distance => r.distance_m,
         Metric::Ascent => r.ascent_m,
+        Metric::Energy => energy.unwrap_or(0.0),
     };
     // Stable: equal rows keep the order of `Activity::TOURS`.
     rows.sort_by(|a, b| key(b).total_cmp(&key(a)));
-    rows
+    rows.into_iter()
+        .map(|(mut row, energy)| {
+            row.energy_kcal = energy.map(round_kcal);
+            row
+        })
+        .collect()
 }
 
 /// The value of a record kind for one tour, over its non-rest sections of

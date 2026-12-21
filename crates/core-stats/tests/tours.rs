@@ -50,6 +50,7 @@ fn tour(n: u128, sections: Vec<SectionValues>) -> TourInput {
         id: Uuid::from_u128(n),
         name: Some(format!("Tour {n}")),
         sections,
+        energy_kcal: vec![],
     }
 }
 
@@ -746,4 +747,147 @@ fn an_empty_span_contains_nothing() {
     assert_eq!(stats.sums.distance_m, 0.0);
     assert_eq!(stats.bars[0].distance_m, 0.0);
     assert_eq!(stats.bars[1].distance_m, 5000.0);
+}
+
+fn tour_with_energy(n: u128, sections: Vec<(SectionValues, Option<f64>)>) -> TourInput {
+    let (sections, energy_kcal) = sections.into_iter().unzip();
+    TourInput {
+        energy_kcal,
+        ..tour(n, sections)
+    }
+}
+
+fn hike(start_ms: i64) -> SectionValues {
+    section(Activity::Hike, Some(start_ms), 10.0, 100.0, 3600.0)
+}
+
+#[test]
+fn energy_sums_sections_in_the_period() {
+    let tours = [
+        tour_with_energy(1, vec![(hike(Y2026 + DAY), Some(123.4))]),
+        tour_with_energy(2, vec![(hike(Y2026 + 2 * DAY), Some(456.7))]),
+        tour_with_energy(3, vec![(hike(Y2025 + DAY), Some(1000.0))]),
+    ];
+    let query = Query {
+        previous: Some(span(Y2025, Y2026)),
+        ..year(Y2026, Y2027)
+    };
+    let s = tour_statistics(&tours, &query);
+    assert_eq!(s.sums.energy_kcal, Some(580.0));
+    assert_eq!(s.previous.unwrap().energy_kcal, Some(1000.0));
+    assert_eq!(s.sums.energy_missing, 0);
+}
+
+#[test]
+fn energy_none_when_no_section_has_a_value() {
+    let tours = [tour(1, vec![hike(Y2026 + DAY)])];
+    let query = Query {
+        bars: vec![span(Y2026, Y2027)],
+        ..year(Y2026, Y2027)
+    };
+    let s = tour_statistics(&tours, &query);
+    assert_eq!(s.sums.energy_kcal, None);
+    assert_eq!(s.sums.energy_missing, 1);
+    assert_eq!(s.sports[0].energy_kcal, None);
+    assert_eq!(s.bars[0].energy_kcal, 0.0);
+}
+
+#[test]
+fn energy_missing_counts_tours_not_sections() {
+    let longboard = section(Activity::Longboard, Some(Y2026 + DAY), 5.0, 0.0, 1800.0);
+    let tours = [
+        tour_with_energy(
+            1,
+            vec![(hike(Y2026 + DAY), Some(300.0)), (longboard.clone(), None)],
+        ),
+        tour_with_energy(2, vec![(longboard.clone(), None), (longboard, None)]),
+        tour_with_energy(3, vec![(hike(Y2026 + 3 * DAY), Some(200.0))]),
+    ];
+    let s = tour_statistics(&tours, &year(Y2026, Y2027));
+    assert_eq!(s.sums.energy_kcal, Some(500.0));
+    assert_eq!(s.sums.energy_missing, 2);
+}
+
+#[test]
+fn rest_without_energy_is_not_missing() {
+    let tours = [tour_with_energy(
+        1,
+        vec![
+            (hike(Y2026 + DAY), Some(100.0)),
+            (rest(Some(Y2026 + DAY), 600.0), None),
+        ],
+    )];
+    let s = tour_statistics(&tours, &year(Y2026, Y2027));
+    assert_eq!(s.sums.energy_kcal, Some(100.0));
+    assert_eq!(s.sums.energy_missing, 0);
+}
+
+#[test]
+fn energy_metric_orders_sports() {
+    let bike = section(Activity::Bike, Some(Y2026 + DAY), 50.0, 0.0, 7200.0);
+    let tours = [tour_with_energy(
+        1,
+        vec![(bike, Some(400.0)), (hike(Y2026 + DAY), Some(900.0))],
+    )];
+    let by = |metric| {
+        let query = Query {
+            metric,
+            ..year(Y2026, Y2027)
+        };
+        tour_statistics(&tours, &query).sports[0].activity
+    };
+    assert_eq!(by(Metric::Energy), Activity::Hike);
+    assert_eq!(by(Metric::Distance), Activity::Bike);
+}
+
+#[test]
+fn energy_rounds_after_summing() {
+    let three = [tour_with_energy(
+        1,
+        vec![
+            (hike(Y2026 + DAY), Some(3.4)),
+            (hike(Y2026 + DAY), Some(3.4)),
+            (hike(Y2026 + DAY), Some(3.4)),
+        ],
+    )];
+    let s = tour_statistics(&three, &year(Y2026, Y2027));
+    assert_eq!(s.sums.energy_kcal, Some(10.0));
+    assert_eq!(s.sports[0].energy_kcal, Some(10.0));
+    let big = [tour_with_energy(1, vec![(hike(Y2026 + DAY), Some(1234.0))])];
+    let query = Query {
+        bars: vec![span(Y2026, Y2027)],
+        ..year(Y2026, Y2027)
+    };
+    let s = tour_statistics(&big, &query);
+    assert_eq!(s.sums.energy_kcal, Some(1250.0));
+    assert_eq!(s.bars[0].energy_kcal, 1250.0);
+}
+
+#[test]
+fn energy_is_not_in_records_or_milestones() {
+    let with = [tour_with_energy(1, vec![(hike(Y2026 + DAY), Some(900.0))])];
+    let without = [tour(1, vec![hike(Y2026 + DAY)])];
+    let a = tour_statistics(&with, &overall());
+    let b = tour_statistics(&without, &overall());
+    assert_eq!(a.records, b.records);
+    assert_eq!(a.milestones, b.milestones);
+}
+
+#[test]
+fn debug_shows_no_energy() {
+    let tours = [tour_with_energy(1, vec![(hike(Y2026 + DAY), Some(587.0))])];
+    let query = Query {
+        bars: vec![span(Y2026, Y2027)],
+        ..year(Y2026, Y2027)
+    };
+    let s = tour_statistics(&tours, &query);
+    for text in [
+        format!("{:?}", s.sums),
+        format!("{:?}", s.sports[0]),
+        format!("{:?}", s.bars[0]),
+    ] {
+        assert!(!text.contains("energy"), "{text}");
+        assert!(!text.contains("590"), "{text}");
+        assert!(!text.contains("587"), "{text}");
+    }
 }
