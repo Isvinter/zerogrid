@@ -52,7 +52,8 @@ Vorher: Körperdaten sind eingetragen; eine gespeicherte Route hat eine Packlist
 gern ohne Gewicht, einige „am Körper“). Nach jedem Punkt „grün“ oder den Befund notieren.
 
 1. Route mit Packliste laden, Rad aufzeichnen (kurz), beenden → Zeile mit Routenname und dem Rucksackgewicht wie
-   auf der Packlistenseite (ohne „am Körper“), Schalter an, Feld mit der letzten Vorgabe.
+   auf der Packlistenseite (ohne „am Körper“), Schalter an, Feld mit der letzten Vorgabe. Achtung beim ersten Mal:
+   War die alte Vorgabe schon das ganze Rucksackgewicht, zählt es jetzt doppelt; das Feld auf den Rest korrigieren.
 2. „14,8“ tippen → „Zusammen“ läuft beim Tippen mit; speichern → an der Tour steht die Summe als Zusatzgewicht,
    die Energie ist plausibel höher.
 3. Nächste Aufzeichnung → das Feld zeigt „14,8“, nicht die Summe.
