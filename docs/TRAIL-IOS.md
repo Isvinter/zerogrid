@@ -386,11 +386,14 @@ dem Zusatzgewicht. Das gilt für Wandern, Skitour, Rad und MTB. Wie die Zahl ent
 [docs/SERVER.md](SERVER.md#körperdaten). Es ist eine Schätzung: Nimm die Zahl als Größenordnung,
 nicht als Messwert.
 
-- **Körperdaten:** Geschlecht, Geburtsjahr, Größe (auf ein Komma genau), Gewicht und Radgewicht
-  (vorbelegt mit 14 kg), nur für die Energie. Die Seite ist die Zeile **Einstellungen →
+- **Körperdaten:** Geschlecht, Geburtsjahr, Größe, Gewicht und Radgewicht (vorbelegt mit 14 kg),
+  nur für die Energie. Geburtsjahr und Größe tippt man mit der Zifferntastatur ohne Komma, Größe
+  (wie bei Base) auch mit einer Dezimalstelle; Gewicht und Radgewicht mit einer
+  Dezimalstelle, Komma oder Punkt. Die Seite ist die Zeile **Einstellungen →
   Körperdaten**, mit und ohne Konto. „Speichern“ übernimmt die Werte; ein Wert außerhalb der
-  Grenzen (Geburtsjahr ab 1900, Größe 80–250 cm, Gewicht 20–300 kg, Radgewicht 0–50 kg) bleibt
-  mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere Touren behalten ihre Zahl.
+  Grenzen (Geburtsjahr von 1900 bis zum laufenden Jahr, Größe 80–250 cm, Gewicht 20–300 kg,
+  Radgewicht 0–50 kg) bleibt mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere
+  Touren behalten ihre Zahl; Touren von vor dem ersten eingetragenen Gewicht rechnen mit diesem.
 - **Wo die Daten liegen:** Die Zeile unter dem Formular sagt es. „Nur auf diesem Gerät“ heißt:
   kein Konto, nichts geht an einen Server. „Verschlüsselt auf dem Server · auf diesem Gerät
   lesbar“ heißt: Das Konto gleicht sie mit seinen anderen Geräten ab. Steht dort „Passwort
@@ -402,13 +405,16 @@ nicht als Messwert.
   eintragen. Eine Frage nach dem Passwort gibt es in diesem Fall nicht.
 - **Zusatzgewicht beim Speichern:** Nach „Beenden“ steht im Dialog „Track speichern?“ unter
   dem Namen das Feld „Zusatzgewicht“ in kg (Rucksack, Taschen, Einkauf), solange ein Abschnitt
-  eine Sportart mit Energie hat. Das Feld ist mit dem Wert gefüllt, den du zuletzt bei dieser
-  Sportart gespeichert hast; beim ersten Mal ist es leer. Leer heißt kein Zusatzgewicht. Erlaubt
-  sind 0 bis 100 kg, sonst bleibt der Dialog offen, die Eingabe stehen, und ein Hinweis nennt den
-  Bereich. Die Aufzeichnung geht dabei nicht verloren.
+  eine Sportart mit Energie hat. Das Feld ist mit dem Wert gefüllt, den du zuletzt in diesem
+  Dialog bei dieser Sportart gespeichert hast; beim ersten Mal ist es leer. Ein später an der
+  Tour geändertes Zusatzgewicht ändert diese Vorgabe nicht; ein leeres Feld im Dialog löscht sie.
+  Ist die Eingabe keine Zahl, steht „Bitte eine Zahl in kg eingeben, zum Beispiel 3,5.“; ist sie
+  eine Zahl außerhalb von 0 bis 100 kg, nennt der Hinweis den Bereich. In beiden Fällen bleibt
+  der Dialog offen und die Eingabe stehen. Die Aufzeichnung geht dabei nicht verloren.
 - **Zusatzgewicht an der Tour:** In der offenen Tour steht dasselbe Feld unter den Werten.
-  Gespeichert wird mit Enter oder „Fertig“ und beim Verlassen des Felds; die Energie zieht sofort
-  nach. Es fehlt bei Sportarten ohne Energie.
+  Die Zifferntastatur hat keine Eingabetaste: Gespeichert wird mit „Fertig“ neben dem Feld,
+  beim Verlassen des Felds und beim Schließen der Tour; die Energie zieht dann nach. Dieselben
+  zwei Hinweise wie im Dialog gelten. Es fehlt bei Sportarten ohne Energie.
 - **Die Zeile „Energie“** steht in den Werten einer Tour:
   - „ca. 410 kcal · 1.720 kJ“: die Schätzung. Darunter steht „zusätzlich zum Grundumsatz“ und
     „gesamt ca. 540 kcal“; ein Zusatz „ohne Abschnitte ohne Angabe“ heißt, dass für einen
@@ -423,13 +429,16 @@ nicht als Messwert.
     ohne Zeiten).
   - Keine Zeile haben Sportarten ohne Energie (etwa Longboard und Flüge) und übernommene Touren,
     die nicht in der eigenen Statistik zählen.
-  Im Reiter „Abschnitte“ trägt jeder Abschnitt außer den Pausen seinen eigenen Wert.
-- **Abmelden:** Liegen Körperdaten nicht sicher lesbar am Server, sagt die Frage vor dem
-  Abmelden, dass sie dabei verloren gehen.
+  Im Reiter „Abschnitte“ zeigt ein Abschnitt seinen eigenen Wert, wenn er einen hat; Pausen und
+  Abschnitte ohne Wert zeigen keinen.
+- **Abmelden:** Die Frage „Sollen deine Touren auf diesem iPhone bleiben?“ nennt, was noch nicht
+  am Server liegt, darunter „Die Körperdaten auf diesem iPhone liegen nicht sicher lesbar am
+  Server und gehen dabei verloren.“ Mit „Behalten“ geht nichts verloren; nur „Vom iPhone
+  löschen“ verliert es und fragt noch einmal nach.
 - **Was nicht mitgeht:** Die Energiezahl wird nirgends gespeichert und geht in keinen Export; mit
   GPX-Datei, Tourpaket (Base) und Nachrichten geht auch das Zusatzgewicht nicht mit. Es geht nur mit
   dem Abgleich auf die anderen Geräte des Kontos.
 
-Bekannte Grenzen: Die Statistik rechnet die Energie noch nicht ein (folgt). Trail für
-Android hat die Energie noch nicht (folgt); ein Android-Gerät mit altem Stand, das eine Tour
-ändert, lässt ihr Zusatzgewicht fallen (siehe [SERVER.md](SERVER.md#körperdaten)).
+Bekannte Grenzen: Die Statistik zeigt die Energie nicht. Trail für Android zeigt die Energie
+nicht. Die Grenze beim Zusatzgewicht (eine App ohne das Feld lässt es fallen, wenn sie eine Tour
+ändert) steht in [SERVER.md](SERVER.md#körperdaten).

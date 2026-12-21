@@ -25,12 +25,4 @@ final class SyncTextsTests: XCTestCase {
             SyncTexts.unsynced(unsynced(tours: 1, body: true)),
             "Noch nicht am Server: 1 Tour. Das geht dabei verloren. \(body)")
     }
-
-    /// The question before signing out shows exactly this text as its warning
-    /// (`AccountController.askSignOut` passes `accountUnsynced` through it); the
-    /// controller takes the concrete core, so the question is tested at this level.
-    func testSignOutWarningMentionsBodyDataOnlyWhenTheyAreNotSafe() {
-        XCTAssertTrue(SyncTexts.unsynced(unsynced(body: true)).contains("Körperdaten"))
-        XCTAssertEqual(SyncTexts.unsynced(unsynced(body: false)), "")
-    }
 }

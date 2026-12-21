@@ -616,10 +616,10 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   `extra_load_g` (Gramm) unverschlüsselt mit der Tour an die anderen Geräte des Kontos, wie ihr
   Name. Es verrät nichts über den Körper. Mit einer Nachricht, einem Tourpaket oder einer
   GPX-Datei geht es nicht mit; eine übernommene Tour beginnt ohne. Die fertige Energiezahl wird
-  auf jedem Gerät neu gerechnet und nie gespeichert oder abgeglichen. Bekannte Grenze: Ein Gerät
-  mit einer App von vor dem Zusatzgewicht, das eine Tour ändert, lädt sie ohne das Feld hoch;
-  danach hat die Tour überall keins mehr. Base und Trail für iPhone tragen das Feld ab dieser
-  Version mit; Trail für Android trägt es noch nicht, eine dort geänderte Tour verliert es. Alle Geräte eines Kontos sollten
+  auf jedem Gerät neu gerechnet und nie gespeichert oder abgeglichen. Bekannte Grenze: Eine App, die aus einem Kern von vor dem Zusatzgewicht gebaut ist (Base,
+  Trail für iPhone oder Android) und eine Tour ändert, lädt sie ohne das Feld hoch; danach hat die
+  Tour überall keins mehr. Trail für Android nutzt denselben Kern und trägt das Feld mit, sobald
+  es neu gebaut ist; es kann bisher keine Touren ändern. Alle Geräte eines Kontos sollten
   deshalb auf dem neuen Stand sein, bevor das Zusatzgewicht benutzt wird.
 
 ### Was zu sichern ist

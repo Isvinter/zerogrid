@@ -1133,8 +1133,8 @@ Claude und sind in der Spezifikation genannt.
 ## 14. Energieverbrauch: Bausteine je Abschnitt (`core-track`, Modul `energy`)
 
 Entwurf und Entscheidungen: `docs/superpowers/specs/2026-12-20-energieverbrauch-design.md`.
-Hier steht nur, was aus den Punkten entsteht; Körperdaten und die fertige Zahl kommen später
-dazu.
+Zuerst steht, was aus den Punkten entsteht (Bausteine), dann, wie daraus mit den Körperdaten die
+Zahl wird (Abschnitt „Von den Bausteinen zur Zahl“ am Ende).
 
 ### Bausteine
 
@@ -1144,7 +1144,7 @@ dazu.
 - `per_kg_j`: Joule je kg bewegter Masse (Körper, Rad, Zusatzgewicht),
 - `fixed_j`: Joule unabhängig von der Masse (Luftwiderstand beim Rad).
 
-Die fertige Zahl ist später `per_kg_j · bewegte Masse + fixed_j`. Die Bausteine hängen nur von
+Die fertige Zahl ist `per_kg_j · bewegte Masse + fixed_j` (unten). Die Bausteine hängen nur von
 den Punkten ab, nicht von den Körperdaten.
 
 Keine Bausteine (`None`) gibt es für Rasten, für Longboard, „Keine Angabe“ und Flüge, für
