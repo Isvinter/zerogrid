@@ -88,6 +88,8 @@ final class RecordingController: ObservableObject {
     @Published private(set) var asksLoad = false
     /// What the field "Zusatzgewicht" starts with: the load last given on a tour of that activity.
     @Published private(set) var proposedLoad = ""
+    /// The packing list of the route loaded when the track ended; asked for only with the extra load.
+    @Published private(set) var packLoad: PackLoad?
     /// Below the field "Zusatzgewicht": no number, or out of range; the typed text stays.
     @Published private(set) var loadError: String?
     /// The error of the last renaming or extra load that failed in `save(name:load:)`, while the question is
@@ -120,6 +122,8 @@ final class RecordingController: ObservableObject {
     static let restDwellKey = "restDwellMin"
     static let restRadiusKey = "restRadiusM"
     static let lastActivityKey = "lastRecordingActivity"
+    /// The most extra load a tour can carry, as in the core (`MAX_EXTRA_LOAD_G`).
+    static let maxLoadG: UInt64 = 100_000
     /// The choices of "Rast nach" and "Rastumkreis".
     static let restDwellChoices = [3, 5, 10, 15]
     static let restRadiusChoices = [30, 50, 100]
@@ -137,6 +141,8 @@ final class RecordingController: ObservableObject {
     private let location: LocationService
     private let overlay: TrackOverlay?
     private let defaults: UserDefaults
+    /// Reads the packing list of the loaded route.
+    private let readPackLoad: () -> PackLoad?
     private var watches: [AnyCancellable] = []
     /// The time of the last fix during this recording.
     private var lastFix: Date?
@@ -154,9 +160,11 @@ final class RecordingController: ObservableObject {
 
     init(
         core: CoreApp, location: LocationService, changes: AnyPublisher<RecordingInfo, Never>,
-        overlay: TrackOverlay? = nil, defaults: UserDefaults = .standard
+        overlay: TrackOverlay? = nil, defaults: UserDefaults = .standard,
+        packLoad: (() -> PackLoad?)? = nil
     ) {
         self.core = core
+        readPackLoad = packLoad ?? { PackLoad.read(core) }
         self.location = location
         self.overlay = overlay
         self.defaults = defaults
@@ -368,8 +376,11 @@ final class RecordingController: ObservableObject {
             proposedLoad = ""
             loadActivity = nil
             endedLoad = nil
+            packLoad = nil
             return
         }
+        // Read once, on the main thread like the track's detail before it.
+        packLoad = readPackLoad()
         loadActivity = activity
         endedLoad = energy.extraLoadG
         proposedLoad = BodyInput.loadText(LoadPresets(defaults: defaults).grams(for: activity))
@@ -380,9 +391,12 @@ final class RecordingController: ObservableObject {
     /// the question asks for it, `load` (kg, as typed) becomes the track's extra load and
     /// the preset of its activity. A load that is no number: `loadError` tells, nothing
     /// is done. If renaming or the extra load fails, the question stays and tells why.
-    func save(name: String, load: String) {
+    /// With a packing list, the tour carries its weight (if `countPack`) plus `load`; only
+    /// `load` becomes the preset.
+    func save(name: String, load: String, countPack: Bool = true) {
         guard let track = ended else { return }
         // The load first: typed wrongly, nothing happens.
+        var typed: UInt32?
         var grams: UInt32?
         if asksLoad {
             switch BodyInput.loadGrams(load) {
@@ -390,7 +404,16 @@ final class RecordingController: ObservableObject {
                 loadError = "Bitte eine Zahl in kg eingeben, zum Beispiel 3,5."
                 return
             case .value(let value):
-                grams = value.flatMap { $0 > 0 ? $0 : nil }
+                typed = value.flatMap { $0 > 0 ? $0 : nil }
+            }
+            grams = typed
+            if let packLoad {
+                let total = packLoad.totalGrams(typed: typed, counted: countPack)
+                guard total <= Self.maxLoadG else {
+                    loadError = "Zusammen höchstens 100 kg."
+                    return
+                }
+                grams = total > 0 ? UInt32(total) : nil
             }
         }
         loadError = nil
@@ -426,7 +449,7 @@ final class RecordingController: ObservableObject {
                     return
                 }
             }
-            LoadPresets(defaults: defaults).remember(grams, for: activity)
+            LoadPresets(defaults: defaults).remember(typed, for: activity)
         }
         closeQuestion()
         onTracksChanged?()

@@ -482,6 +482,134 @@ final class RecordingControllerTests: XCTestCase {
         XCTAssertEqual(presets.grams(for: "bike"), 3_500)
     }
 
+    final class Counter { var value = 0 }
+
+    /// A controller whose loaded route has a packing list of `packG` grams; `reads` counts the reads.
+    private func packController(
+        packG: UInt64 = 26_300, missing: [String] = [], reads: Counter? = nil
+    ) -> (RecordingController, LocationService) {
+        let host = sandbox.host
+        let location = LocationService(core: host.core, manager: manager)
+        let weight = PackWeight(totalG: packG + 1_200, packG: packG, missing: missing, gearCount: 5)
+        let recording = RecordingController(
+            core: host.core, location: location, changes: host.recordingChanges, defaults: defaults,
+            packLoad: {
+                reads?.value += 1
+                return PackLoad(routeName: "Herzogstand", weight: weight)
+            })
+        return (recording, location)
+    }
+
+    /// The loaded route has a packing list: the question shows it; the field keeps its preset.
+    func testOffersThePackListOfTheLoadedRoute() throws {
+        presets.remember(14_800, for: "bike")
+        let (recording, location) = packController()
+        _ = try recordWalk(recording, location, activity: "bike")
+        XCTAssertEqual(recording.packLoad?.routeName, "Herzogstand")
+        XCTAssertEqual(recording.packLoad?.weight.packG, 26_300)
+        XCTAssertEqual(recording.proposedLoad, "14,8")
+    }
+
+    /// No question about a load (Longboard): the list is not even read.
+    func testNoPackListWhenNotAskedForALoad() throws {
+        let reads = Counter()
+        let (recording, location) = packController(reads: reads)
+        _ = try recordWalk(recording, location, activity: "longboard")
+        XCTAssertNil(recording.packLoad)
+        XCTAssertEqual(reads.value, 0)
+    }
+
+    /// The tour carries the list and the typed part; only the typed part is the next preset.
+    func testSaveStoresTheSumAndRemembersOnlyTheTypedPart() throws {
+        let (recording, location) = packController()
+        let track = try recordWalk(recording, location, activity: "bike")
+
+        recording.save(name: "", load: "14,8")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(recording.loadError)
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 41_100)
+        XCTAssertEqual(presets.grams(for: "bike"), 14_800)
+    }
+
+    /// The list taken out: only the typed part counts.
+    func testWithoutThePackListOnlyTheTypedPartCounts() throws {
+        let (recording, location) = packController()
+        let track = try recordWalk(recording, location, activity: "bike")
+
+        recording.save(name: "", load: "14,8", countPack: false)
+
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 14_800)
+        XCTAssertEqual(presets.grams(for: "bike"), 14_800)
+    }
+
+    /// An empty field: the list alone is stored, and the preset goes.
+    func testAnEmptyFieldStoresTheListAndClearsThePreset() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = packController()
+        let track = try recordWalk(recording, location, activity: "bike")
+
+        recording.save(name: "", load: "")
+
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 26_300)
+        XCTAssertNil(presets.grams(for: "bike"))
+    }
+
+    /// Above 100 kg together: the hint, nothing stored, not even the name; without the list it goes through.
+    func testASumOverTheLimitStoresNothing() throws {
+        presets.remember(3_500, for: "bike")
+        let (recording, location) = packController()
+        let track = try recordWalk(recording, location, activity: "bike")
+        let proposed = recording.proposedName
+
+        recording.save(name: "Runde", load: "80")
+
+        XCTAssertNotNil(recording.ended)
+        XCTAssertEqual(recording.loadError, "Zusammen höchstens 100 kg.")
+        XCTAssertEqual(try sandbox.host.core.listTracks().first?.name, proposed)
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+        XCTAssertEqual(presets.grams(for: "bike"), 3_500)
+
+        recording.save(name: "Runde", load: "80", countPack: false)
+
+        XCTAssertNil(recording.ended)
+        XCTAssertEqual(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG, 80_000)
+    }
+
+    /// A list that weighs nothing and an empty field: no extra load, never 0.
+    func testAZeroSumStoresNoLoad() throws {
+        let (recording, location) = packController(packG: 0, missing: ["Zelt"])
+        let track = try recordWalk(recording, location, activity: "bike")
+        XCTAssertNotNil(recording.packLoad)
+
+        recording.save(name: "", load: "")
+
+        XCTAssertNil(recording.ended)
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+    }
+
+    /// A field that is no number with a list: the known hint, nothing stored.
+    func testAnInvalidFieldWithAListStoresNothing() throws {
+        let (recording, location) = packController()
+        let track = try recordWalk(recording, location, activity: "bike")
+
+        recording.save(name: "", load: "abc")
+
+        XCTAssertNotNil(recording.ended)
+        XCTAssertEqual(recording.loadError, "Bitte eine Zahl in kg eingeben, zum Beispiel 3,5.")
+        XCTAssertNil(try sandbox.host.core.trackDetail(id: track.id).energy.extraLoadG)
+    }
+
+    func testSavingClearsThePackList() throws {
+        let (recording, location) = packController()
+        _ = try recordWalk(recording, location, activity: "bike")
+        XCTAssertNotNil(recording.packLoad)
+
+        recording.save(name: "", load: "")
+
+        XCTAssertNil(recording.packLoad)
+    }
+
     /// "Verwerfen" remembers nothing.
     func testDiscardRemembersNothing() throws {
         presets.remember(3_500, for: "hike")
