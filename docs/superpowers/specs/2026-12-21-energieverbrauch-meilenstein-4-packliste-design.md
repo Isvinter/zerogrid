@@ -40,7 +40,7 @@ Track speichern?
 Name            [ Herzogstand 21.12. ]
 
 Packliste „Herzogstand“        26,3 kg  [✓]
-  2 Teile ohne Gewicht
+  ohne: Zelt, Kocher
 Zusatzgewicht            [ 14,8 ] kg
   zusätzlich zur Packliste
 ─────────────────────────────────────
@@ -67,7 +67,7 @@ Zusammen                       41,1 kg
   wenn sie nie geöffnet wurde, und schreibt beim bloßen Lesen nichts). `PackListInfo` trägt
   `weight` mit `packG` und `missing`. Kein Kern- und kein FFI-Umbau zu erwarten.
 - Trail: `RecordingController` liest beim Beenden (dort, wo heute `askForLoad` läuft) einmal die
-  Packliste der geladenen Route, im Hintergrund wie die übrigen Kernaufrufe; `save(name:load:)`
+  Packliste der geladenen Route, synchron wie das `trackDetail` davor; `save(name:load:)`
   addiert. `LoadPresets` merkt den eingetippten Teil. Neue Zeile im Dialog neben `LoadField`.
 - Obergrenze: die **Summe** muss wie heute höchstens 100 kg sein; sonst steht der bekannte
   Hinweis unter „Zusammen“ und nichts wird gespeichert.
