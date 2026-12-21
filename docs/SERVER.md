@@ -618,8 +618,9 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
   GPX-Datei geht es nicht mit; eine übernommene Tour beginnt ohne. Die fertige Energiezahl wird
   auf jedem Gerät neu gerechnet und nie gespeichert oder abgeglichen. Bekannte Grenze: Ein Gerät
   mit einer App von vor dem Zusatzgewicht, das eine Tour ändert, lädt sie ohne das Feld hoch;
-  danach hat die Tour überall keins mehr. Alle Geräte eines Kontos sollten deshalb auf dem neuen
-  Stand sein, bevor das Zusatzgewicht benutzt wird.
+  danach hat die Tour überall keins mehr. Base und Trail für iPhone tragen das Feld ab dieser
+  Version mit; Trail für Android trägt es noch nicht, eine dort geänderte Tour verliert es. Alle Geräte eines Kontos sollten
+  deshalb auf dem neuen Stand sein, bevor das Zusatzgewicht benutzt wird.
 
 ### Was zu sichern ist
 

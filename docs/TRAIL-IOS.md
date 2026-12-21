@@ -220,8 +220,8 @@ bezahlten Entwicklerkonto, nicht mit einem „Personal Team“. Die Dateien `Inf
 `xcodegen generate` daran ändert, gilt.
 
 **Einstellungen:** Der fünfte Reiter des Blatts (das „…“-Menü der Karte und das Zahnrad in
-„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit acht Seiten, oben wie in Sky und
-Base **Konto** und **Verbindungen**, dann unter „Diese App“ **Darstellung** (Sommer/Winter,
+„Regionen“ gibt es nicht mehr). Es ist eine Übersicht mit neun Seiten, oben wie in Sky und
+Base **Konto** und **Verbindungen**, dazwischen **Körperdaten** (siehe „Energie“ unten), dann unter „Diese App“ **Darstellung** (Sommer/Winter,
 Hell/Dunkel, Hangneigung, Relief), **Wegewahl** (je Sportart mit Reglern dieselben Regler wie
 beim Planen und „Zurücksetzen“ auf die Standardwerte; in der Übersicht „Standard“ oder etwa
 „Angepasst: MTB, Wandern“), **Navigation** (Signalton, Mitteilung, Ansage), **Aufzeichnung**
@@ -379,3 +379,57 @@ wählen und seine Sportart ändern.
   Konto „Mit Konto werden sie auf allen Geräten gelöscht.“, und immer „Bilder in deiner Mediathek
   werden nicht gelöscht.“ Ein einzelnes Foto löscht man auch in der großen Ansicht. Scheitert das
   Löschen bei einem Teil, nennt eine Meldung die Zahl der nicht gelöschten.
+
+**Energie:** Trail schätzt, wie viel Energie eine aufgezeichnete Tour gekostet hat, aus den Körperdaten und
+dem Zusatzgewicht. Das gilt für Wandern, Skitour, Rad und MTB. Wie die Zahl entsteht, steht in
+[docs/ALGORITHMEN.md](ALGORITHMEN.md), Abschnitt 14; was der Server davon sieht, in
+[docs/SERVER.md](SERVER.md#körperdaten). Es ist eine Schätzung: Nimm die Zahl als Größenordnung,
+nicht als Messwert.
+
+- **Körperdaten:** Geschlecht, Geburtsjahr, Größe (auf ein Komma genau), Gewicht und Radgewicht
+  (vorbelegt mit 14 kg), nur für die Energie. Die Seite ist die Zeile **Einstellungen →
+  Körperdaten**, mit und ohne Konto. „Speichern“ übernimmt die Werte; ein Wert außerhalb der
+  Grenzen (Geburtsjahr ab 1900, Größe 80–250 cm, Gewicht 20–300 kg, Radgewicht 0–50 kg) bleibt
+  mit einem Hinweis stehen. Ein neues Gewicht gilt ab heute: ältere Touren behalten ihre Zahl.
+- **Wo die Daten liegen:** Die Zeile unter dem Formular sagt es. „Nur auf diesem Gerät“ heißt:
+  kein Konto, nichts geht an einen Server. „Verschlüsselt auf dem Server · auf diesem Gerät
+  lesbar“ heißt: Das Konto gleicht sie mit seinen anderen Geräten ab. Steht dort „Passwort
+  nötig, um mit dem Server abzugleichen“, fehlt dem Gerät der Schlüssel (etwa nach der Anmeldung
+  mit einem Code); „Passwort eingeben“ öffnet ein Feld für das Passwort des Kontos. Ein falsches
+  Passwort löscht nichts, das Feld ist danach leer. Bis dahin gelten die Daten auf dem iPhone
+  für die Touren. Sind die Daten auf dem Server mit einem früheren Passwort verschlüsselt, sagt
+  die Zeile das und nennt zwei Wege: ein Gerät öffnen, das sie noch hat, oder sie hier neu
+  eintragen. Eine Frage nach dem Passwort gibt es in diesem Fall nicht.
+- **Zusatzgewicht beim Speichern:** Nach „Beenden“ steht im Dialog „Track speichern?“ unter
+  dem Namen das Feld „Zusatzgewicht“ in kg (Rucksack, Taschen, Einkauf), solange ein Abschnitt
+  eine Sportart mit Energie hat. Das Feld ist mit dem Wert gefüllt, den du zuletzt bei dieser
+  Sportart gespeichert hast; beim ersten Mal ist es leer. Leer heißt kein Zusatzgewicht. Erlaubt
+  sind 0 bis 100 kg, sonst bleibt der Dialog offen, die Eingabe stehen, und ein Hinweis nennt den
+  Bereich. Die Aufzeichnung geht dabei nicht verloren.
+- **Zusatzgewicht an der Tour:** In der offenen Tour steht dasselbe Feld unter den Werten.
+  Gespeichert wird mit Enter oder „Fertig“ und beim Verlassen des Felds; die Energie zieht sofort
+  nach. Es fehlt bei Sportarten ohne Energie.
+- **Die Zeile „Energie“** steht in den Werten einer Tour:
+  - „ca. 410 kcal · 1.720 kJ“: die Schätzung. Darunter steht „zusätzlich zum Grundumsatz“ und
+    „gesamt ca. 540 kcal“; ein Zusatz „ohne Abschnitte ohne Angabe“ heißt, dass für einen
+    Teil der Abschnitte keine Zahl vorliegt. kcal sind auf 10 gerundet (ab 1000 auf 50), kJ auf
+    10 (ab 5000 auf 100). Die große Zahl ist **netto**: der Verbrauch über dem, was der Körper
+    in dieser Zeit ohnehin braucht. „Gesamt“ rechnet den Grundumsatz dazu.
+  - „unter 10 kcal“ bei sehr kleinen Werten, nie „ca. 0 kcal“.
+  - „Körperdaten fehlen“: ein Knopf, der die Seite „Körperdaten“ öffnet.
+  - „wird berechnet“, solange die Tour noch nachgerechnet wird; die Zeile zieht nach, auch bei
+    geöffneter Tour.
+  - „nicht berechenbar“, wenn sich die Zahl aus der Tour nicht rechnen lässt (etwa eine Radtour
+    ohne Zeiten).
+  - Keine Zeile haben Sportarten ohne Energie (etwa Longboard und Flüge) und übernommene Touren,
+    die nicht in der eigenen Statistik zählen.
+  Im Reiter „Abschnitte“ trägt jeder Abschnitt außer den Pausen seinen eigenen Wert.
+- **Abmelden:** Liegen Körperdaten nicht sicher lesbar am Server, sagt die Frage vor dem
+  Abmelden, dass sie dabei verloren gehen.
+- **Was nicht mitgeht:** Die Energiezahl wird nirgends gespeichert und geht in keinen Export; mit
+  GPX-Datei, Tourpaket (Base) und Nachrichten geht auch das Zusatzgewicht nicht mit. Es geht nur mit
+  dem Abgleich auf die anderen Geräte des Kontos.
+
+Bekannte Grenzen: Die Statistik rechnet die Energie noch nicht ein (folgt). Trail für
+Android hat die Energie noch nicht (folgt); ein Android-Gerät mit altem Stand, das eine Tour
+ändert, lässt ihr Zusatzgewicht fallen (siehe [SERVER.md](SERVER.md#körperdaten)).
