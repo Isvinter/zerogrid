@@ -92,7 +92,7 @@ impl TourEnergyView {
 
 /// The body data of the storage's scope if they are complete; data that
 /// cannot be read count as none.
-fn complete_body(storage: &Storage) -> Result<Option<BodyProfile>, StorageError> {
+pub(crate) fn complete_body(storage: &Storage) -> Result<Option<BodyProfile>, StorageError> {
     match storage.body() {
         Ok(row) => Ok(row.map(|row| row.profile).filter(BodyProfile::is_complete)),
         Err(e) if e.is_damage() => Ok(None),

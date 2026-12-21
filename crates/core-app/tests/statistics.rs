@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 
 use common::{open, temp_dir};
 use core_app::{App, StartValue, TourStatisticsView};
+use core_gpx::{GpxDocument, write_gpx};
 use core_stats::{Before, FlightRecordKind, FlightStatistics, Metric, Query, Span};
 use core_storage::{AccountRow, HandTime, Storage};
-use core_track::{Activity, SECTION_RULES_VERSION};
+use core_track::{Activity, BodyFields, SECTION_RULES_VERSION, Segment, Sex, Track, TrackPoint};
 use uuid::Uuid;
 
 /// 2026-11-08 12:00:00 UTC.
@@ -541,4 +542,148 @@ fn extent_names_the_first_tour_and_flight() {
     assert_eq!(extent.first_flight_ms, flight_ms);
     assert_eq!(extent.first_flight_day.as_deref(), Some("2025-06-01"));
     assert!(extent.has_flights);
+}
+
+const DAY: i64 = 86_400_000;
+/// Local midnight of a day in the past, and the day after it.
+const DAY_ONE: i64 = 1_700_000_000_000 - 1_700_000_000_000 % DAY;
+const DAY_TWO: i64 = DAY_ONE + DAY;
+
+fn fields(kg: f64) -> BodyFields {
+    BodyFields {
+        sex: Sex::Female,
+        birth_year: Some(1987),
+        height_cm: Some(168.0),
+        bike_kg: 14.0,
+        weight_kg: Some(kg),
+    }
+}
+
+/// About 5.5 km northwards at 5 km/h, beginning on the morning of `DAY_ONE`.
+fn energy_gpx(activity: Activity) -> String {
+    let start = DAY_ONE + 8 * 3_600_000;
+    let point = |i: i64| TrackPoint {
+        lat: 47.0 + i as f64 * 0.000_125,
+        lon: 11.0,
+        ele: Some(600.0 + i as f64 * 0.5),
+        time_ms: Some(start + i * 10_000),
+        h_accuracy_m: None,
+        speed_mps: None,
+    };
+    write_gpx(&GpxDocument {
+        name: None,
+        waypoints: Vec::new(),
+        tracks: vec![Track {
+            name: Some("Runde".into()),
+            activity: Some(activity),
+            segments: vec![Segment {
+                points: (0..=400).map(point).collect(),
+                ..Default::default()
+            }],
+        }],
+    })
+    .unwrap()
+}
+
+fn import_hike(app: &App) -> Uuid {
+    app.import_gpx(&energy_gpx(Activity::Hike), None).unwrap()[0].id
+}
+
+fn execute_all(dir: &Path, sql: &str) {
+    raw(dir).execute(sql, []).unwrap();
+}
+
+#[test]
+fn statistics_energy_matches_the_tour() {
+    let dir = temp_dir("stats-energy-matches");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    let id = import_hike(&app);
+
+    let view = tours(&app);
+    let net = app.tour_energy(id).unwrap().net_kcal;
+    assert!(view.body);
+    assert!(net.is_some());
+    assert_eq!(view.statistics.sums.energy_kcal, net);
+    assert_eq!(view.statistics.sums.energy_missing, 0);
+
+    app.set_tour_extra_load(id, Some(8_000)).unwrap();
+    let loaded = tours(&app).statistics.sums.energy_kcal;
+    assert_eq!(loaded, app.tour_energy(id).unwrap().net_kcal);
+    assert!(loaded.unwrap() > net.unwrap());
+}
+
+#[test]
+fn statistics_without_body() {
+    let dir = temp_dir("stats-energy-no-body");
+    let app = open(&dir);
+    import_hike(&app);
+
+    let view = tours(&app);
+    assert!(!view.body);
+    assert_eq!(view.statistics.sums.energy_kcal, None);
+    assert_eq!(view.statistics.sums.energy_missing, 1);
+
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    assert!(tours(&app).body);
+    execute_all(&dir, "UPDATE body_profiles SET json = 'not json'");
+    let view = tours(&app);
+    assert!(!view.body);
+    assert_eq!(view.statistics.sums.energy_kcal, None);
+    assert_eq!(view.statistics.sums.energy_missing, 1);
+}
+
+#[test]
+fn later_weight_does_not_change_old_tours() {
+    let dir = temp_dir("stats-energy-later-weight");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    import_hike(&app);
+    let before = tours(&app).statistics.sums.energy_kcal;
+    assert!(before.is_some());
+
+    app.save_body(&fields(90.0), DAY_TWO).unwrap();
+
+    assert_eq!(tours(&app).statistics.sums.energy_kcal, before);
+}
+
+#[test]
+fn taken_over_tour_counts_only_when_counted() {
+    let (world, kim) = common::chat::chat("stats-energy-taken");
+    let track = world
+        .b
+        .import_gpx(&energy_gpx(Activity::Hike), None)
+        .unwrap()[0]
+        .id;
+    let message = world.b.send_tour(kim.user, track, true, "").unwrap().id;
+    world.round(&world.b);
+    world.round_of(&kim.one, kim.user);
+    let taken = kim.one.take_over(message).unwrap().item;
+    kim.one.save_body(&fields(58.0), DAY_ONE).unwrap();
+
+    let view = tours(&kim.one);
+    assert_eq!(view.statistics.sums.energy_kcal, None);
+    assert_eq!(view.statistics.sums.energy_missing, 0);
+
+    kim.one.set_track_counts(taken, true).unwrap();
+    let view = tours(&kim.one);
+    assert_eq!(
+        view.statistics.sums.energy_kcal,
+        kim.one.tour_energy(taken).unwrap().net_kcal
+    );
+    assert!(view.statistics.sums.energy_kcal.is_some());
+}
+
+#[test]
+fn statistics_read_no_points() {
+    let dir = temp_dir("stats-energy-no-points");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    import_hike(&app);
+    let before = tours(&app).statistics.sums.energy_kcal;
+    assert!(before.is_some());
+
+    raw(&dir).execute("DELETE FROM track_points", []).unwrap();
+
+    assert_eq!(tours(&app).statistics.sums.energy_kcal, before);
 }

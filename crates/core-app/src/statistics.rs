@@ -9,12 +9,13 @@ use std::collections::HashSet;
 
 use core_stats::{Before, FlightInput, FlightStatistics, Query, TourInput, TourStatistics};
 use core_storage::{Storage, StorageError};
-use core_track::Activity;
+use core_track::{Activity, BodyProfile, kcal, tour_energy};
 use flight_core::flight_data::FlightData;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::app::now_ms;
+use crate::energy::complete_body;
 use crate::flights::{StartValue, entry, start_value};
 use crate::{App, AppError};
 
@@ -25,6 +26,9 @@ pub struct TourStatisticsView {
     pub statistics: TourStatistics,
     /// Finished tours that have no usable section values yet.
     pub waiting: u32,
+    /// Complete body data that can be read are there: without them no
+    /// energy is counted.
+    pub body: bool,
 }
 
 /// Where the statistics of the account begin, for the choice of periods.
@@ -44,10 +48,12 @@ impl App {
     /// The statistics of the account's tours (flights left out) for `query`.
     pub fn tour_statistics(&self, query: &Query) -> Result<TourStatisticsView, AppError> {
         let inner = self.shared.inner();
-        let (tours, waiting) = counted_tours(&inner.storage)?;
+        let body = complete_body(&inner.storage)?;
+        let (tours, waiting) = counted_tours(&inner.storage, body.as_ref())?;
         Ok(TourStatisticsView {
             statistics: core_stats::tour_statistics(&tours, query),
             waiting,
+            body: body.is_some(),
         })
     }
 
@@ -63,7 +69,7 @@ impl App {
     pub fn statistics_extent(&self) -> Result<StatisticsExtent, AppError> {
         let mut inner = self.shared.inner();
         let before = before(&mut inner.storage)?;
-        let (tours, _) = counted_tours(&inner.storage)?;
+        let (tours, _) = counted_tours(&inner.storage, None)?;
         let flights = counted_flights(&inner.storage)?;
         let first_tour_ms = tours
             .iter()
@@ -108,7 +114,13 @@ impl App {
 /// The tours whose section values fit their sections, and the number of
 /// the other finished tours: they wait for [`App::refresh_tour_values`].
 /// Those taken over from others are in neither unless the user counts them.
-fn counted_tours(storage: &Storage) -> Result<(Vec<TourInput>, u32), StorageError> {
+/// With `body` each section carries its net energy, unrounded, made from
+/// its stored blocks, the body data and the extra load of the tour; no
+/// points are read.
+fn counted_tours(
+    storage: &Storage,
+    body: Option<&BodyProfile>,
+) -> Result<(Vec<TourInput>, u32), StorageError> {
     let segments = storage.segment_counts()?;
     let mut tours = Vec::new();
     let mut waiting = 0;
@@ -118,12 +130,22 @@ fn counted_tours(storage: &Storage) -> Result<(Vec<TourInput>, u32), StorageErro
         }
         let fits = |n: &usize| track.sections.as_ref().is_some_and(|s| s.fits(*n));
         match (segments.get(&track.id).is_some_and(fits), track.sections) {
-            (true, Some(sections)) => tours.push(TourInput {
-                id: track.id,
-                name: track.name,
-                sections: sections.sections,
-                energy_kcal: vec![],
-            }),
+            (true, Some(sections)) => {
+                let energy_kcal = body.map_or_else(Vec::new, |profile| {
+                    let load = track.extra_load_g.unwrap_or(0);
+                    tour_energy(&sections.sections, profile, load)
+                        .sections
+                        .iter()
+                        .map(|e| e.map(|e| kcal(e.net_j)))
+                        .collect()
+                });
+                tours.push(TourInput {
+                    id: track.id,
+                    name: track.name,
+                    sections: sections.sections,
+                    energy_kcal,
+                });
+            }
             _ => waiting += 1,
         }
     }
