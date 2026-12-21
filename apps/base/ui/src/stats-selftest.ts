@@ -5,6 +5,7 @@
  */
 import { emit } from "@tauri-apps/api/event";
 import { api, type Activity } from "./api";
+import { todayStartMs } from "./body-logic";
 import {
   backToList,
   checksInto,
@@ -82,6 +83,18 @@ const sportDistance = (activity: Activity): number | null => {
   const [number = "", unit = ""] = (facts[1] ?? "").split(" ");
   return unit === "km" ? parsed(number) : NaN;
 };
+/** The kcal in "ca. 1.200 kcal" as the page writes an energy, 0 for "unter 10 kcal"; `null` for anything else. */
+function kcalOf(shown: string): number | null {
+  if (shown === t("energy.below")) return 0;
+  const before = textBefore((kcal) => t("energy.section", { kcal }));
+  const after = textAfter((kcal) => t("energy.section", { kcal }));
+  if (!shown.startsWith(before) || !shown.endsWith(after)) return null;
+  const number = parsed(shown.slice(before.length, shown.length - after.length));
+  return Number.isFinite(number) ? number : null;
+}
+/** The energy at the end of the line of a sport ("… · ca. 1.200 kcal"), in kcal; `null` without it. */
+const sportEnergy = (row: Element): number | null =>
+  kcalOf((row.querySelector(".stats-sport-facts")?.textContent ?? "").split(" · ").pop() ?? "");
 const metrics = () => all<HTMLButtonElement>("#stats-metric button").map((button) => button.textContent ?? "");
 const period = (kind: string) => document.querySelector<HTMLElement>(`#stats-period button[data-period="${kind}"]`)!;
 const record = (label: string) =>
@@ -122,6 +135,34 @@ async function listedDistances(tours: ToursPanel): Promise<number[]> {
     const shown = `${part(".zg-tile-value")} ${part(".zg-tile-unit")}`;
     const [, number = "", unit = ""] = /^(\S+)\s+(\S+)/.exec(shown.trim()) ?? [];
     out.push(unit === "km" ? parsed(number) : unit === "m" ? parsed(number) / 1000 : NaN);
+  }
+  await backToList();
+  return out;
+}
+
+/**
+ * The line "Energie" of each tour (not flight) as its open view shows it: the
+ * kcal of "ca. 410 kcal · 1.720 kJ", `null` for a tour without a number.
+ */
+async function listedEnergies(tours: ToursPanel): Promise<(number | null)[]> {
+  await openView("tours");
+  choose("tour-kind", "all");
+  choose("tour-period", "all");
+  await backToList();
+  const ids = all("#track-list li[data-id]")
+    .map((row) => row.dataset.id!)
+    .filter((id) => {
+      const item = tours.item(id);
+      return item !== null && item.flight === null && item.record.activity !== "flight";
+    });
+  const out: (number | null)[] = [];
+  for (const id of ids) {
+    await openTour(id);
+    await until("tour shown", () => tours.selected()?.record.id === id);
+    await until("energy computed", () => text("energy-main") !== t("energy.waiting"), 30_000);
+    const shown = el("energy-row").hidden || el("energy-main").hidden ? "" : text("energy-main");
+    // "ca. 410 kcal · 1.720 kJ": the kcal are the first part.
+    out.push(kcalOf(shown.split(" · ")[0] ?? ""));
   }
   await backToList();
   return out;
@@ -208,6 +249,20 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       return right || { distances, distance, columns: columns(), bars: filledBars(), sports: sports() };
     });
 
+    await run("energy_without_body", async () => {
+      // Still "Gesamt": no body data saved yet.
+      const shown = tileValue(t("statistics.tile.energy"));
+      const notes = tileNotes(t("statistics.tile.energy"));
+      const labels = tileLabels();
+      const right =
+        shown.value === "–" &&
+        shown.unit === "" &&
+        notes.join("|") === [t("energy.net"), t("energy.no_body")].join("|") &&
+        labels.indexOf(t("statistics.tile.energy")) === labels.indexOf(t("statistics.tile.tours")) + 1 &&
+        all("#stats-sports li").every((row) => sportEnergy(row) === null);
+      return right || { shown, notes, labels };
+    });
+
     await run("weeks", async () => {
       await answered(period("weeks"), "4 Wochen");
       const notes = tileNotes(t("statistics.tile.distance"));
@@ -272,6 +327,67 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       return !el("track-detail").hidden || "detail hidden";
     });
 
+    // A tour of this summer with an energy well above 10 kcal: the package's tour lies after the bars of "Gesamt",
+    // the tour of 2024 is too short. Imported only here, so that the counts of the steps before stay.
+    await openView("tours");
+    await tours.importPaths([zip.replace(/tours[\\/][^\\/]+$/, "gpx/real/tour_sylvensteinsee.gpx")]);
+    await run("energy_with_body", async () => {
+      // The values of the body data self-test; the weight is valid from today on.
+      await api.bodySave(
+        { sex: "unspecified", birth_year: 1985, height_cm: 168, bike_kg: 0, weight_kg: 64.5 },
+        todayStartMs(new Date()),
+      );
+      const energies = await listedEnergies(tours);
+      await wholeTours();
+      await until("values computed", () => el("stats-waiting").hidden === true, 60_000);
+      // "ca. 1.200": the tile has a number.
+      const about = textBefore((value) => t("statistics.tile.energy.about", { value }));
+      await until("energy shown", () => tileValue(t("statistics.tile.energy")).value.startsWith(about), 30_000);
+      const shown = tileValue(t("statistics.tile.energy"));
+      const known = energies.filter((one): one is number => one !== null);
+      const sum = known.reduce((total, one) => total + one, 0);
+      // Each tour and the sum are rounded by the core: one rounding step per further tour.
+      const slack = 10 * Math.max(known.length - 1, 0);
+      const missing = energies.length - known.length;
+      const notes = tileNotes(t("statistics.tile.energy"));
+      const right =
+        period("all").getAttribute("aria-selected") === "true" &&
+        known.length >= 1 &&
+        shown.unit === "kcal" &&
+        Math.abs(parsed(shown.value.slice(about.length)) - sum) <= slack &&
+        notes[0] === t("energy.net") &&
+        !notes.includes(t("energy.no_body")) &&
+        (missing === 0
+          ? notes.length === 1
+          : notes[1] ===
+            (missing === 1
+              ? t("statistics.energy.missing.one")
+              : t("statistics.energy.missing.many", { count: missing })));
+      return right || { energies, shown, notes };
+    });
+
+    await run("metric_energy", async () => {
+      const button = document.querySelector<HTMLElement>('#stats-metric button[data-metric="energy"]')!;
+      await answered(button, "Energie");
+      const chosen = all("#stats-metric button")
+        .filter((one) => one.getAttribute("aria-selected") === "true")
+        .map((one) => one.textContent);
+      const rows = all("#stats-sports li").map((row) => ({
+        name: row.querySelector(".stats-sport-name")?.textContent ?? "",
+        kcal: sportEnergy(row),
+      }));
+      const highest = Math.max(...rows.map((row) => row.kcal ?? 0));
+      const right =
+        chosen.join() === t("statistics.metric.energy") &&
+        filledBars() >= 1 &&
+        rows.length > 0 &&
+        rows[0]!.kcal !== null &&
+        rows[0]!.kcal === highest;
+      // Back to the distance, which the steps after it expect.
+      await answered(document.querySelector<HTMLElement>('#stats-metric button[data-metric="distance"]')!, "Distanz");
+      return right || { chosen, bars: filledBars(), rows };
+    });
+
     const flightsBefore = await listedFlights();
     await openView("stats");
     await until("statistics shown", () => tile(t("statistics.tile.distance")) !== null);
@@ -298,7 +414,7 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
         meanwhile.marked === "true" &&
         meanwhile.distance === "true" &&
         !meanwhile.disclaimer &&
-        meanwhile.metrics === 3 &&
+        meanwhile.metrics === 4 &&
         meanwhile.same_tiles &&
         after.disclaimer &&
         text("stats-disclaimer") === t("statistics.flights.disclaimer") &&
@@ -355,7 +471,7 @@ export async function statsSelfTest(tours: ToursPanel, spec: string): Promise<vo
       const after = { disclaimer: disclaimerShown(), metrics: metrics().length };
       clickElement(el("stats-tab-flights"));
       await until("Flüge", () => tileLabels().includes(t("statistics.tile.sites")));
-      const right = meanwhile.disclaimer && meanwhile.metrics === 2 && !after.disclaimer && after.metrics === 3;
+      const right = meanwhile.disclaimer && meanwhile.metrics === 2 && !after.disclaimer && after.metrics === 4;
       return right || { meanwhile, after };
     });
 
@@ -406,8 +522,12 @@ async function accountChangeResets(): Promise<unknown> {
   if (period("all").getAttribute("aria-selected") !== "true") await answered(period("all"), "Gesamt");
   const shown = { labels: tileLabels(), tab: el("stats-tab-flights").getAttribute("aria-selected") };
   let hidden = false;
+  // What the tile "Energie" shows while the numbers are gone: nothing of the last account may stay.
+  const energyWhileHidden: string[] = [];
   const watch = new MutationObserver(() => {
-    if (el("stats-body").hidden) hidden = true;
+    if (!el("stats-body").hidden) return;
+    hidden = true;
+    energyWhileHidden.push(tileValue(t("statistics.tile.energy")).value);
   });
   watch.observe(el("stats-body"), { attributes: true, attributeFilter: ["hidden"] });
   const before = el("stats-tiles").firstElementChild;
@@ -429,6 +549,9 @@ async function accountChangeResets(): Promise<unknown> {
     period: chosen("#stats-period button[data-period]"),
     year: shownYear(),
     labels: tileLabels(),
+    metrics: all("#stats-metric button")
+      .filter((one) => one.getAttribute("aria-selected") === "true")
+      .map((one) => one.dataset.metric ?? ""),
   };
   const right =
     shown.tab === "true" &&
@@ -437,8 +560,12 @@ async function accountChangeResets(): Promise<unknown> {
     after.tabs.join() === "stats-tab-tours" &&
     after.period.join() === "year" &&
     after.year === String(new Date().getFullYear()) &&
-    after.labels.includes(t("statistics.tile.distance"));
-  return right || { shown, hidden, after };
+    after.labels.includes(t("statistics.tile.distance")) &&
+    energyWhileHidden.every((value) => value === "") &&
+    // The measure of the tours stays one of its four.
+    after.metrics.length === 1 &&
+    ["time", "distance", "ascent", "energy"].includes(after.metrics[0]!);
+  return right || { shown, hidden, energyWhileHidden, after };
 }
 
 /** The id of the package's tour, which has a rest between two sections. */
@@ -468,6 +595,8 @@ async function wholeTours(): Promise<void> {
 async function sectionSport(tours: ToursPanel): Promise<unknown> {
   await wholeTours();
   const hikeBefore = sportDistance("hike");
+  // The bike tour imported for the energy is there already.
+  const bikeBefore = sportDistance("bike") ?? 0;
   await openView("tours");
   await backToList();
   choose("tour-kind", "all");
@@ -499,8 +628,9 @@ async function sectionSport(tours: ToursPanel): Promise<unknown> {
   };
   await wholeTours();
   const distance = last.stats.distance_m / 1000;
-  await until("bike in the sports", () => sportDistance("bike") !== null);
-  const bike = sportDistance("bike");
+  await until("bike in the sports", () => (sportDistance("bike") ?? 0) > bikeBefore);
+  const bikeAll = sportDistance("bike");
+  const bike = bikeAll === null ? null : bikeAll - bikeBefore;
   const hike = sportDistance("hike");
   const right =
     start.choices === 2 &&
@@ -514,9 +644,10 @@ async function sectionSport(tours: ToursPanel): Promise<unknown> {
     shown.first === t("activity.hike") &&
     hikeBefore !== null &&
     bike !== null &&
-    Math.abs(bike - distance) <= 0.05 &&
+    // Two rounded numbers apart: up to 0.05 km each.
+    Math.abs(bike - distance) <= 0.1 &&
     (hike === null || Math.abs(hike - (hikeBefore - distance)) <= 0.1);
-  return right || { start, locked, shown, distance, hikeBefore, bike, hike };
+  return right || { start, locked, shown, distance, hikeBefore, bikeBefore, bike, hike };
 }
 
 /** The whole tour becomes "Skitour" with the choice in its head: every section but the rest has it. */

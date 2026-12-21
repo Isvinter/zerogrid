@@ -1261,9 +1261,10 @@ async function start(): Promise<void> {
     if (parentOf(shell.current()) === "gear") void gear.refresh();
     packPage.synced();
   });
-  // The block and the energy of the tours loaded, whether in sight or not.
+  // The block and the energy of the tours loaded, whether in sight or not; the statistics if in sight.
   await events.onBodyChanged(() => {
     void bodyForm.refresh();
+    void stats.refresh();
     tours.reloadLoaded().catch(showError);
   });
   await events.onBuildProgress((progress) => regions.onBuildProgress(progress));

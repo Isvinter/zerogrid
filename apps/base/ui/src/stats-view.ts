@@ -19,7 +19,9 @@ import {
   type TourStatistics,
   type TourSums,
 } from "./api";
+import { statsEnergyNotes, statsEnergyText, statsEnergyValue } from "./body-logic";
 import {
+  bodyWords,
   climb,
   elevation,
   elevationAmount,
@@ -56,6 +58,7 @@ const TOUR_METRICS: [Metric, MessageKey][] = [
   ["time", "statistics.metric.time"],
   ["distance", "statistics.metric.distance"],
   ["ascent", "statistics.metric.ascent"],
+  ["energy", "statistics.metric.energy"],
 ];
 const FLIGHT_METRICS: [FlightMetric, MessageKey][] = [
   ["seconds", "statistics.metric.flight_time"],
@@ -252,7 +255,7 @@ export class StatsView {
     this.renderMetrics();
   }
 
-  /** The switch of the measure: three for the tours (asks again), two for the flights (draws only). */
+  /** The switch of the measure: four for the tours (asks again), two for the flights (draws only). */
   private renderMetrics(): void {
     const options: [string, MessageKey][] = this.tab === "tours" ? TOUR_METRICS : FLIGHT_METRICS;
     const chosen = this.tab === "tours" ? this.metric : this.flightMetric;
@@ -317,6 +320,14 @@ export class StatsView {
         notes: [t("statistics.tile.pause", { value: hours(sums.pause_s) }), ...before((s) => hours(s.moving_s))],
       },
       { label: "statistics.tile.tours", value: count(sums.tours), notes: before((s) => whole(s.tours)) },
+      {
+        label: "statistics.tile.energy",
+        value: statsEnergyValue(sums.energy_kcal, bodyWords()),
+        notes: [
+          ...statsEnergyNotes(sums, stats.body, bodyWords()),
+          ...before((s) => energyText(s.energy_kcal)),
+        ],
+      },
     ]);
     const pick = TOUR_BAR_VALUES[this.metric];
     const values = stats.bars.map(pick.value);
@@ -417,12 +428,14 @@ export class StatsView {
         track.append(bar);
         const facts = document.createElement("span");
         facts.className = "stats-sport-facts";
-        facts.textContent = t("statistics.sport.facts", {
+        const energy = statsEnergyText(sport.energy_kcal, bodyWords());
+        const text = t("statistics.sport.facts", {
           time: hours(sport.moving_s),
           distance: totalKilometres(sport.distance_m),
           ascent: elevation(sport.ascent_m),
           descent: elevation(sport.descent_m),
         });
+        facts.textContent = energy === null ? text : `${text} · ${energy}`;
         item.append(name, track, facts);
         return item;
       }),
@@ -534,13 +547,20 @@ const TOUR_BAR_VALUES: Record<Metric, { value: (bar: TourBar) => number; text: (
   time: { value: (bar) => bar.moving_s, text: hours },
   distance: { value: (bar) => bar.distance_m, text: totalKilometres },
   ascent: { value: (bar) => bar.ascent_m, text: elevation },
+  energy: { value: (bar) => bar.energy_kcal, text: (kcal) => energyText(kcal > 0 ? kcal : null) },
 };
+
+/** The energy of a period or a bar as text; "–" without a value, never "ca. 0 kcal". */
+function energyText(kcal: number | null): string {
+  return statsEnergyText(kcal, bodyWords()) ?? "–";
+}
 
 /** The value of a sport for a measure. */
 const SPORT_VALUES: Record<Metric, (sport: SportRow) => number> = {
   time: (sport) => sport.moving_s,
   distance: (sport) => sport.distance_m,
   ascent: (sport) => sport.ascent_m,
+  energy: (sport) => sport.energy_kcal ?? 0,
 };
 
 const TOUR_RECORD_VALUES: Record<TourRecord["kind"], (value: number) => string> = {

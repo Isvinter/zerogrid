@@ -5,7 +5,7 @@
 // No run-time imports, so `node --test` can load it. The texts come in as
 // `Words` (the page passes `t` and the locale), so they stay in `de.ts`.
 
-import type { BodySync, TourEnergyView } from "./api";
+import type { BodySync, TourEnergyView, TourSums } from "./api";
 import type { MessageKey } from "./i18n";
 
 /** What the page passes in: its texts and the locale of numbers. */
@@ -96,6 +96,37 @@ export function energyLine(e: TourEnergyView, words: Words): { main: string; sub
 export function sectionEnergy(kcal: number | null | undefined, words: Words): string | null {
   if (kcal === null || kcal === undefined) return null;
   return kcal < LEAST_KCAL ? words.say("energy.below") : words.say("energy.section", { kcal: whole(kcal, words) });
+}
+
+/**
+ * The value of the tile "Energie" of the statistics, the unit apart:
+ * "ca. 12.400" kcal, "unter 10" kcal, or "–" without a value (never 0).
+ * `kcal` is rounded by the core.
+ */
+export function statsEnergyValue(kcal: number | null, words: Words): { value: string; unit: string } {
+  if (kcal === null) return { value: "–", unit: "" };
+  if (kcal < LEAST_KCAL) return { value: words.say("statistics.tile.energy.below"), unit: "kcal" };
+  return { value: words.say("statistics.tile.energy.about", { value: whole(kcal, words) }), unit: "kcal" };
+}
+
+/** The energy of a period, a sport or a bar as one text, "ca. 1.200 kcal" or "unter 10 kcal"; `null` without a value. */
+export function statsEnergyText(kcal: number | null, words: Words): string | null {
+  return sectionEnergy(kcal, words);
+}
+
+/**
+ * The small lines under the tile "Energie": always that it is on top of the
+ * basal rate; then "Körperdaten fehlen" without body data, else how many
+ * tours of the period have no value ("ohne 3 Touren").
+ */
+export function statsEnergyNotes(sums: TourSums, body: boolean, words: Words): string[] {
+  const notes = [words.say("energy.net")];
+  if (!body) notes.push(words.say("energy.no_body"));
+  else if (sums.energy_missing === 1) notes.push(words.say("statistics.energy.missing.one"));
+  else if (sums.energy_missing > 1) {
+    notes.push(words.say("statistics.energy.missing.many", { count: whole(sums.energy_missing, words) }));
+  }
+  return notes;
 }
 
 /** The errors of the core about the body data and the extra load that the page shows as plain text. */

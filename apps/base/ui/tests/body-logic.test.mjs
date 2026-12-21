@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { parseKg, loadGrams, kgText, todayStartMs, energyLine, sectionEnergy, syncLine, bodyErrorCode } = await import("../src/body-logic.ts");
+const { parseKg, loadGrams, kgText, todayStartMs, energyLine, sectionEnergy, syncLine, bodyErrorCode, statsEnergyValue, statsEnergyText, statsEnergyNotes } = await import("../src/body-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 /** The page's words: the German texts as `t` fills them. */
@@ -138,4 +138,28 @@ test("syncLine names each state; only the password state has a button", () => {
     text: "Die Körperdaten auf dem Server sind mit einem früheren Passwort verschlüsselt. Öffne ein Gerät, das sie noch hat, oder trage sie hier neu ein.",
     action: false,
   });
+});
+
+test("statsEnergyValue: no value is a dash, a tiny one below 10, else about the rounded kcal", () => {
+  assert.deepEqual(statsEnergyValue(null, words), { value: "–", unit: "" });
+  assert.deepEqual(statsEnergyValue(4, words), { value: "unter 10", unit: "kcal" });
+  assert.deepEqual(statsEnergyValue(0, words), { value: "unter 10", unit: "kcal" });
+  assert.deepEqual(statsEnergyValue(12400, words), { value: "ca. 12.400", unit: "kcal" });
+});
+
+test("statsEnergyText: the energy as one text, null without a value", () => {
+  assert.equal(statsEnergyText(null, words), null);
+  assert.equal(statsEnergyText(1200, words), "ca. 1.200 kcal");
+  assert.equal(statsEnergyText(4, words), "unter 10 kcal");
+});
+
+test("statsEnergyNotes: net first, then missing body data or the tours left out", () => {
+  const sums = (energy_missing) => ({
+    distance_m: 0, ascent_m: 0, descent_m: 0, moving_s: 0, pause_s: 0, tours: 3,
+    energy_kcal: 1200, energy_missing,
+  });
+  assert.deepEqual(statsEnergyNotes(sums(2), false, words), ["zusätzlich zum Grundumsatz", "Körperdaten fehlen"]);
+  assert.deepEqual(statsEnergyNotes(sums(1), true, words), ["zusätzlich zum Grundumsatz", "ohne 1 Tour"]);
+  assert.deepEqual(statsEnergyNotes(sums(3), true, words), ["zusätzlich zum Grundumsatz", "ohne 3 Touren"]);
+  assert.deepEqual(statsEnergyNotes(sums(0), true, words), ["zusätzlich zum Grundumsatz"]);
 });
