@@ -393,7 +393,8 @@ nicht als Messwert.
   anbietet (auf Deutsch das Komma), mit einer Dezimalstelle. Die Seite ist die Zeile **Einstellungen →
   Körperdaten**. Ohne Konto gilt sie nur auf einem iPhone, das nie angemeldet war; nach dem
   Abmelden zeigt die Seite nur „Niemand ist angemeldet.“, kein Formular und kein „Speichern“, und
-  die Zeile in den Einstellungen zeigt keinen Wert. „Speichern“ übernimmt die Werte; ein Wert
+  die Zeile in den Einstellungen zeigt keinen Wert; auch mit „Behalten“, dann bleiben die Körperdaten
+  auf dem iPhone und stehen nach dem erneuten Anmelden mit demselben Konto wieder da. „Speichern“ übernimmt die Werte; ein Wert
   außerhalb der Grenzen (Geburtsjahr von 1900 bis zum laufenden Jahr, Größe 80–250 cm, Gewicht
   20–300 kg, Radgewicht 0–50 kg) bleibt mit einem Hinweis auf den Bereich stehen. Ist die Eingabe
   keine solche Zahl (etwa zwei Dezimalstellen), steht stattdessen, was einzugeben ist: „Bitte eine
@@ -444,8 +445,9 @@ nicht als Messwert.
   - Keine Zeile haben Sportarten ohne Energie (etwa Longboard und Flüge) und übernommene Touren,
     die nicht in der eigenen Statistik zählen.
   Im Block „Abschnitte“ der Tour (er steht dort, wenn die Tour mehr als einen Abschnitt oder
-  Fotos und Notizen hat oder „Wegpunkte setzen“ aus ist) zeigt ein Abschnitt seinen eigenen Wert,
-  wenn er einen hat; Pausen und Abschnitte ohne Wert zeigen keinen. Jeder Wert ist für sich
+  Fotos und Notizen hat oder „Wegpunkte setzen“ aus ist) zeigt ein Abschnitt seinen eigenen Wert
+  in einer Zeile unter seinen Zahlen, wenn er einen hat; Pausen und Abschnitte ohne Wert zeigen
+  keinen. Jeder Wert ist für sich
   gerundet, die Summe passt deshalb nur ungefähr zur Zahl der Tour.
 - **Abmelden:** Die Frage „Sollen deine Touren auf diesem iPhone bleiben?“ nennt, was noch nicht
   am Server liegt, darunter „Die Körperdaten auf diesem iPhone liegen nicht sicher lesbar am

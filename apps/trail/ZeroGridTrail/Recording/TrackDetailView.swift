@@ -283,13 +283,41 @@ struct DeleteTourAlert: ViewModifier {
 private struct SectionRow: View {
     @ObservedObject var tracks: TracksController
     let section: TrackSection
-    /// " · ca. 120 kcal" belongs to the numbers; nil for a rest and a section without a value.
+    /// "ca. 120 kcal" stands in a line of its own under the numbers, which are long enough already;
+    /// nil for a rest and a section without a value.
     let energy: String?
 
     private var id: Int { Int(section.index) }
     private var chosen: Bool { tracks.selectedSection == .track(id) }
 
     var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            line
+            if let energy, !section.rest {
+                Text(energy)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("section-\(id)-energy")
+            }
+        }
+        .font(.callout)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(
+            chosen ? Color(TrackOverlay.selectedColor).opacity(0.3) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onTapGesture { tracks.select(chosen ? nil : .track(id)) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("section-\(id)")
+        .accessibilityValue(chosen ? "gewählt" : "")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Activity, time and numbers in one line.
+    private var line: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if section.rest {
                 Text("Rast \(TracksController.time(section.startMs))–\(TracksController.time(section.endMs))")
@@ -323,26 +351,11 @@ private struct SectionRow: View {
                     .accessibilityIdentifier("section-\(id)-numbers")
             }
         }
-        .font(.callout)
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        .padding(.vertical, 4)
-        .padding(.horizontal, 6)
-        .background(
-            chosen ? Color(TrackOverlay.selectedColor).opacity(0.3) : Color.clear,
-            in: RoundedRectangle(cornerRadius: 8))
-        .contentShape(Rectangle())
-        .onTapGesture { tracks.select(chosen ? nil : .track(id)) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("section-\(id)")
-        .accessibilityValue(chosen ? "gewählt" : "")
-        .accessibilityAddTraits(.isButton)
     }
 
     private var numbers: String {
         var parts = [Format.distance(section.distanceM), Format.hours(section.movingS)]
         if let ascent = section.ascentM { parts.append("↑ \(Format.elevation(ascent))") }
-        if let energy { parts.append(energy) }
         return parts.joined(separator: " · ")
     }
 }

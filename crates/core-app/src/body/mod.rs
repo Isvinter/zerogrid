@@ -55,8 +55,19 @@ fn latest_year(at_ms: i64) -> i32 {
     time::OffsetDateTime::from_unix_timestamp(at_s).map_or(i32::MAX, |t| t.year())
 }
 
+/// Nobody is signed in, or the open account has no access any more (signed
+/// out with its entries kept, or forgotten by the server): its body data are
+/// neither shown nor changed until it signs in again.
+fn signed_out(storage: &Storage) -> Result<bool, AppError> {
+    Ok(match storage.scope() {
+        Scope::Nobody => true,
+        Scope::Owner(user) => storage.account(user)?.is_none_or(|row| row.token.is_none()),
+        Scope::Unowned => false,
+    })
+}
+
 fn state_of(storage: &Storage) -> Result<BodyState, AppError> {
-    if storage.scope() == Scope::Nobody {
+    if signed_out(storage)? {
         return Err(AppError::NotSignedIn);
     }
     let row = storage.body().map_err(damage)?;
@@ -91,10 +102,10 @@ impl App {
         let now = now_ms();
         let (state, changed, owned) = {
             let mut inner = self.shared.inner();
-            let scope = inner.storage.scope();
-            if scope == Scope::Nobody {
+            if signed_out(&inner.storage)? {
                 return Err(AppError::NotSignedIn);
             }
+            let scope = inner.storage.scope();
             let row = inner.storage.body().map_err(damage)?;
             let mut profile = row.map_or_else(BodyProfile::new, |row| row.profile);
             let before = profile.clone();

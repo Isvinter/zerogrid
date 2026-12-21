@@ -156,6 +156,9 @@ struct MapScreen: View {
                 }
             }
             .padding()
+            // The questions before and after a recording stand above the buttons at the side of the map,
+            // which would cover their fields; otherwise the buttons stay on top.
+            .zIndex(recording.choosingActivity || recording.ended != nil ? 1 : 0)
             // The outer reader keeps the safe area and so knows its bottom inset; the inner one
             // reaches the bottom edge of the screen, from where `SheetLayout.bottomInset` counts.
             GeometryReader { outer in
