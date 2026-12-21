@@ -20,10 +20,9 @@ geschrieben und nie in Xcode gebaut: Fehler beim Übersetzen beheben und unten n
 ## A. Surface einrichten (Nutzer, braucht sudo)
 
 Claude hat schon vorbereitet: `~/anrufe-versuch/` mit `turn-secret`, `turnserver.conf` und
-`anruf-signal` (läuft bereits). Am Linux-Rechner:
+`anruf-signal` (läuft bereits). Auf dem Server (erledigt 2026-12-21):
 
 ```sh
-ssh stephan@192.168.2.45
 sudo apt install -y coturn
 sudo install -m 640 -o root -g turnserver ~/anrufe-versuch/turnserver.conf /etc/turnserver.conf
 sudo systemctl restart coturn
@@ -33,7 +32,6 @@ sudo nft add rule inet filter input ip saddr 192.168.2.0/24 tcp dport 8771 accep
 sudo nft add rule inet filter input iifname "wg0" tcp dport 8771 accept
 sudo nft add rule inet filter input ip saddr 192.168.2.0/24 udp dport '{ 3478, 49160-49200 }' accept
 sudo nft add rule inet filter input iifname "wg0" udp dport '{ 3478, 49160-49200 }' accept
-exit
 ```
 
 Meldet `install`, dass es die Gruppe `turnserver` nicht gibt: `getent group | grep -i turn` zeigt
@@ -90,7 +88,7 @@ und „Protokoll“). Wichtig sind: `erster eigener Kandidat: Relay`, `ICE: verb
 
 Schritte 3 und 6 bitte zwei- bis dreimal.
 
-## E. Danach aufräumen (Surface)
+## E. Danach aufräumen (auf dem Server)
 
 ```sh
 pkill -x anruf-signal
