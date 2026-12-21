@@ -142,8 +142,11 @@ final class RoutePresetsTests: XCTestCase {
     }
 
     /// A route of MTB with "use_roads" at 0.9 (the preset says 0.4), saved, so that it is the
-    /// loaded route, and then taken back with "Rückgängig" point by point.
-    private func emptiedLoadedRoute(_ plan: PlanController, _ map: MapController, _ presets: RoutePresets) async {
+    /// loaded route, and then taken back with "Rückgängig" point by point: as after "Leeren",
+    /// no route stays loaded and the form takes the preset.
+    private func emptiedLoadedRoute(
+        _ sandbox: Sandbox, _ plan: PlanController, _ map: MapController, _ presets: RoutePresets
+    ) async {
         presets.set(0.4, for: roads, profile: "mtb")
         plan.choose(profile: "mtb")
         plan.set(option: "use_roads", to: 0.9)
@@ -155,8 +158,10 @@ final class RoutePresetsTests: XCTestCase {
         plan.undo()
         plan.undo()
         XCTAssertTrue(plan.request.waypoints.isEmpty)
-        XCTAssertNotNil(plan.loaded)
-        XCTAssertEqual(plan.options, ["use_roads": 0.9], "the form still shows the leg of the loaded route")
+        XCTAssertNil(plan.loaded, "no route stays loaded (its mark in the list, its pack list)")
+        // The core forgets it on the planner's queue: the pack list of the save question asks it.
+        await wait("nor in the core") { sandbox.host.core.loadedRouteId() == nil }
+        XCTAssertEqual(plan.options, ["use_roads": 0.4], "the form takes the preset, as after \"Leeren\"")
     }
 
     /// Two legs: MTB with "use_roads" at 0.9, then Trekking with its preset; the first chosen.
@@ -213,17 +218,17 @@ final class RoutePresetsTests: XCTestCase {
         XCTAssertNil(UserDefaults.standard.object(forKey: PlanController.lastProfileKey))
     }
 
-    /// A loaded route emptied with "Rückgängig" was a route: a changed preset does not reach
-    /// the form, and "Route hierher" takes the preset, not the values of its old leg.
+    /// A loaded route emptied with "Rückgängig" is gone: a changed preset reaches the form, and
+    /// "Route hierher" takes the preset, not the values of its old leg.
     func testAnEmptiedLoadedRouteTakesThePresetForARouteHere() async throws {
         let sandbox = try Sandbox()
         defer { sandbox.remove() }
         let presets = RoutePresets(defaults: defaults)
         let (plan, map) = plannerOnMap(sandbox, presets)
-        await emptiedLoadedRoute(plan, map, presets)
+        await emptiedLoadedRoute(sandbox, plan, map, presets)
 
         presets.set(0.3, for: roads, profile: "mtb")
-        XCTAssertEqual(plan.options, ["use_roads": 0.9], "the form of a loaded route does not follow a preset")
+        XCTAssertEqual(plan.options, ["use_roads": 0.3], "no route: the form follows the preset")
 
         XCTAssertTrue(plan.startRoute(from: a, to: b))
         XCTAssertEqual(plan.request.legs.count, 1)
@@ -237,7 +242,7 @@ final class RoutePresetsTests: XCTestCase {
         defer { sandbox.remove() }
         let presets = RoutePresets(defaults: defaults)
         let (plan, map) = plannerOnMap(sandbox, presets)
-        await emptiedLoadedRoute(plan, map, presets)
+        await emptiedLoadedRoute(sandbox, plan, map, presets)
 
         XCTAssertTrue(plan.beginRoute(at: a))
         XCTAssertEqual(plan.options, ["use_roads": 0.4])

@@ -417,7 +417,15 @@ final class PlanController: ObservableObject {
 
     func removeWaypoint(_ index: Int) {
         guard !replacing else { return }
-        request = planRemoveWaypoint(request: request, index: UInt32(index))
+        let rest = planRemoveWaypoint(request: request, index: UInt32(index))
+        // The last waypoint gone ("Rückgängig" to the end): no route is left, and none stays loaded, as
+        // after "Leeren". Otherwise the saved route kept its mark in the list and its pack list counted
+        // when a recording is saved, and "Leeren" is no longer offered without waypoints.
+        if rest.waypoints.isEmpty {
+            clear()
+            return
+        }
+        request = rest
         compute()
     }
 
@@ -456,7 +464,7 @@ final class PlanController: ObservableObject {
         guard !replacing else { return false }
         // A chosen leg is not what the new route is made of.
         selectLeg(nil)
-        // A loaded route emptied with "Rückgängig" is one before, too.
+        // A loaded route counts as one before, too.
         let hadRoute = !request.waypoints.isEmpty || loaded != nil
         useRouteHereProfile()
         // The form showed the last leg of the route before.
@@ -478,7 +486,7 @@ final class PlanController: ObservableObject {
         guard !replacing else { return false }
         // A chosen leg is not what the new route is made of.
         selectLeg(nil)
-        // A loaded route emptied with "Rückgängig" is one before, too.
+        // A loaded route counts as one before, too.
         let hadRoute = !request.waypoints.isEmpty || loaded != nil
         useRouteHereProfile()
         // The form showed the last leg of the route before.

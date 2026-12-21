@@ -102,6 +102,19 @@ final class RoutesUITests: XCTestCase {
         XCTAssertNotEqual(new.values["route_id"], first.values["route_id"])
     }
 
+    /// Undo to the last point lets go of the saved route as "Leeren" does: without waypoints
+    /// "Leeren" is not offered, and the route would stay loaded with its pack list (iPhone, 2026-12-21).
+    func testUndoToNothingLetsGoOfTheRoute() {
+        let (app, saved) = appWithSavedRoute()
+        XCTAssertNotEqual(saved.values["route_id"], "-")
+
+        app.buttons["plan-undo"].tap()
+        app.waitForPlan(waypoints: 1)
+        app.buttons["plan-undo"].tap()
+        XCTAssertEqual(app.waitForPlan(waypoints: 0).values["route_id"], "-")
+        XCTAssertEqual(app.mapStatus.int("routes"), 1, "the saved route stays in the list")
+    }
+
     func testLoadReplanSave() {
         let (app, first) = appWithSavedRoute(points: 3)
         app.buttons["plan-clear"].tap()

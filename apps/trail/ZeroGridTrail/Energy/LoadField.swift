@@ -10,14 +10,20 @@ struct LoadField: View {
     let error: String?
     /// The identifier of the field; the error is `<id>-error`, "Fertig" `<id>-done`.
     let id: String
+    /// Below "Zusatzgewicht": what it is meant for.
+    let hint: String
     /// Told when the field gets the keyboard (true) and when it loses it (false), "Fertig" included.
     let onTyping: ((Bool) -> Void)?
     @FocusState private var typing: Bool
 
-    init(text: Binding<String>, error: String?, id: String, onTyping: ((Bool) -> Void)? = nil) {
+    init(
+        text: Binding<String>, error: String?, id: String, hint: String = "Rucksack, Taschen, Einkauf",
+        onTyping: ((Bool) -> Void)? = nil
+    ) {
         _text = text
         self.error = error
         self.id = id
+        self.hint = hint
         self.onTyping = onTyping
     }
 
@@ -27,7 +33,7 @@ struct LoadField: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Zusatzgewicht")
                         .foregroundStyle(ZG.Color.text)
-                    Text("Rucksack, Taschen, Einkauf")
+                    Text(hint)
                         .font(.footnote)
                         .foregroundStyle(ZG.Color.muted)
                 }
