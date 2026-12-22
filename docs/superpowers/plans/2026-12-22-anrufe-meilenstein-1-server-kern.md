@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Branch `feature/anrufe`. Nicht pushen ohne Nachfrage. Halt nach Aufgabe 7, vor dem Ausrollen.
-- Feste Werte: Klingeln 45 s; Ende nach 30 s ohne Botschaft eines Beteiligten im Gespräch, nach 10 s ohne den Anrufer beim Klingeln; Wiederverbinden in der App 20 s; Warten nach einem Weckruf 8 s; Relay-Zugang 2 Stunden; Ping alle 10 s.
+- Feste Werte: Klingeln 45 s; Ende nach 30 s ohne Botschaft eines Beteiligten im Gespräch, nach 10 s ohne den Anrufer beim Klingeln; Wiederverbinden in der App 20 s; Warten nach einem Weckruf 8 s; Relay-Zugang 2 Stunden; Ping alle 10 s, während eines Anrufs (auch beim Klingeln) alle 4 s, sonst löste die 10-s-Regel für den Anrufer bei gesunder Verbindung aus.
 - Zu Apple geht nur: Art `voip`, Priorität 10, Haltbarkeit 0, Thema `<topic>.voip`, Inhalt `{"aps":{}}`. Kein Name, kein Konto, keine Kennung.
 - Der Server liest SDP und Kandidaten nicht. Weder Log noch Fehlertexte nennen, wer wen anruft, SDP, Relay-Passwort, Geheimnis oder Geräte-Kennzeichen. Eigenes `Debug`, wo ein Typ so etwas trägt.
 - Ohne `[calls]` verhält sich der Server wie heute. Ein Fehler bei Anrufen darf Nachrichten, Abgleich und Touren nicht stören.
@@ -89,7 +89,8 @@
 pub const RING: Duration;          // 45 s
 pub const SILENT: Duration;        // 30 s
 pub const CALLER_LOST: Duration;   // 10 s
-pub const PING_EVERY: Duration;    // 10 s
+pub const PING_EVERY: Duration;    // 10 s, without a call
+pub const PING_IN_CALL: Duration;  // 4 s, from Start or Incoming to the end
 pub const WAKE_AFTER: Duration;    // 1500 ms
 pub const MAX_MESSAGE: usize = 64 << 10;
 
@@ -253,6 +254,7 @@ impl Machine {
 
 **Regeln:**
 - tungstenite nur mit Feature `handshake`. Lesen und Schreiben über zwei `WebSocket`-Hüllen auf `try_clone` desselben `TcpStream`: Eine liest nur, eine schreibt nur. Das geht, weil der Server keine WebSocket-Pings schickt. `https`-Adressen: `SyncError::Unsupported`, Anrufe gelten dort als nicht verfügbar. `TCP_NODELAY` an, Lesefrist 25 s.
+- `Ping` alle `PING_EVERY`, während eines Anrufs alle `PING_IN_CALL`.
 - Ein Thread `calls` führt den Automaten und schreibt, ein zweiter liest; Aufbau und Sperren wie im Modulkopf von `live/mod.rs`. Relay-Zugang holt ein eigener kurzer Thread, damit er kein Klingeln aufhält.
 - Verbunden ist der Kern nur, wenn angemeldet, der Server Anrufe kann und (`call_listen(true)` oder `needs_socket()`). Pausen: in einem Anruf 1 s, sonst 1, 2, 5, 15, 60 s; `call_listen(true)`, `call_woken` und `call_network_changed` versuchen es sofort.
 - `sign_out_device`, `remove_account_from_device`, Sperren und Kontowechsel: Anruf endet mit `SignedOut`, `Hangup` wird noch versucht (höchstens 1 s), die Meldung beim Server geht wie beim Nachrichten-Weckruf zurück.
