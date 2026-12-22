@@ -6,6 +6,11 @@ mod accounts;
 mod app;
 mod attachments;
 mod body;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the connection to the server will drive it")
+)]
+mod calls;
 mod energy;
 mod error;
 mod farewell;
