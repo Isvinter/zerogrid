@@ -371,3 +371,15 @@ Jeder Meilenstein eigener Branch und PR, Push erst nach dem Meilenstein.
 - Erst der Versuch, danach der Plan für Meilenstein 1.
 - Telefon-Knopf am Namen in der Unterhaltung; kein eigener Reiter.
 - Android später mit dauerhafter Verbindung statt Google (Vorschlag, endgültig im Android-Entwurf).
+
+## Beim Planen von Meilenstein 1 geändert
+
+Plan: `docs/superpowers/plans/2026-12-22-anrufe-meilenstein-1-server-kern.md`. Wo er abweicht, gilt er:
+
+1. Statt „Wer ruft?“ (`GET /api/v1/calls/<zahl>`) nennt der Server einen klingelnden Anruf samt Name in der
+   ersten Botschaft der Anruf-Verbindung. Der Weckruf an Apple trägt deshalb auch keine Zufallszahl.
+2. Ein verbundenes iPhone wird nur geweckt, wenn es sich nicht binnen 1,5 s als klingelnd meldet.
+3. Verschwindet der Anrufer während des Klingelns, endet es nach 10 s als `cancelled`.
+4. `failed` gilt nur, wenn nie Ton floss; sonst `answered` mit der Dauer bis zum Abriss.
+5. Die Texte der Zeilen liegen in den Apps, wie beim Live-Standort; der Kern liefert Ergebnis und Dauer.
+6. Sperren wirkt binnen 10 s, denn die Kommandozeile läuft neben dem Dienst.
