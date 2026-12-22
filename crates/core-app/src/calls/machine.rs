@@ -921,7 +921,11 @@ impl Machine {
                 }
             }
             Event::SignedOut => {
-                self.end_here(CallEnd::SignedOut, &mut step);
+                match self.phase() {
+                    // It goes on ringing at the other devices of the account.
+                    Some(CallPhase::Incoming) => self.end(CallEnd::SignedOut, &mut step),
+                    _ => self.end_here(CallEnd::SignedOut, &mut step),
+                }
                 // The next connection may be that of another account.
                 self.goodbyes.clear();
                 self.nothing_rings(&mut step);
@@ -2059,6 +2063,13 @@ mod tests {
         assert!(!pair.anna.machine.needs_socket());
         pair.anna.on(Event::SocketDown, pair.now);
         assert!(pair.anna.up(None, pair.now).is_empty());
+
+        // A call that only rings here goes on at the other devices.
+        let mut ringing = Pair::ringing().ben;
+        let orders = ringing.on(Event::SignedOut, pair.now);
+        assert_eq!(phases(&orders), [CallPhase::Over(CallEnd::SignedOut)]);
+        assert!(sent(&orders).is_empty(), "{orders:?}");
+        assert!(!ringing.machine.needs_socket());
 
         let mut ben = Phone::offline();
         assert!(ben.on(Event::SignedOut, pair.now).is_empty());
