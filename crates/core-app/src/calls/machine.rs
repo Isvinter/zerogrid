@@ -989,6 +989,11 @@ impl Machine {
         self.call.as_ref().map(|call| call.phase)
     }
 
+    fn rings_here(&self, id: Uuid) -> bool {
+        let call = self.call.as_ref();
+        call.is_some_and(|call| call.id == id && call.phase == CallPhase::Incoming)
+    }
+
     fn named(&mut self, id: Uuid) -> Option<&mut Call> {
         self.call.as_mut().filter(|call| call.is_named(id))
     }
@@ -1046,6 +1051,14 @@ impl Machine {
                     call.phase = CallPhase::Ringing;
                     call.show(step);
                 }
+            }
+            // The call took the place of an own one that was hung up here
+            // before the server had joined the two: it is over as well.
+            ToDevice::Accepted {
+                call: id,
+                replaces: Some(own),
+            } if self.over.contains(&own) && self.rings_here(id) => {
+                self.end(CallEnd::Hangup, step);
             }
             ToDevice::Accepted { call: id, replaces } => {
                 if let Some(call) = &mut self.call
@@ -1872,6 +1885,32 @@ mod tests {
         let orders = anna.on(Event::Hangup(CALL), now);
         assert_eq!(sent(&orders)[0], &ToServer::Hangup { call: OTHER });
         assert_eq!(phases(&orders), [CallPhase::Over(CallEnd::Hangup)]);
+    }
+
+    #[test]
+    fn a_call_joined_with_one_hung_up_stops_ringing() {
+        let now = Instant::now();
+        let mut anna = Phone::new(now);
+        // Ben's call is on its way while the own one begins and ends. The
+        // server has joined the two before it heard of the end.
+        anna.on(start(OTHER), now);
+        anna.on(Event::Hangup(OTHER), now);
+        let ring = Event::Server(ToDevice::Incoming(incoming(CALL)));
+        assert_eq!(phases(&anna.on(ring, now)), [CallPhase::Incoming]);
+        let joined = |replaces| {
+            Event::Server(ToDevice::Accepted {
+                call: CALL,
+                replaces,
+            })
+        };
+        assert!(anna.on(joined(None), now).is_empty());
+        let orders = anna.on(joined(Some(OTHER)), now);
+        assert_eq!(phases(&orders), [CallPhase::Over(CallEnd::Hangup)]);
+        assert_eq!(orders.len(), 1, "{orders:?}");
+        // The end of the own one is still to be confirmed.
+        assert!(anna.machine.needs_socket());
+        assert!(anna.on(ended(OTHER, EndReason::Hangup), now).is_empty());
+        assert!(!anna.machine.needs_socket());
     }
 
     #[test]
