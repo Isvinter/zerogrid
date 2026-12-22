@@ -64,6 +64,27 @@ Nutzer telefoniert dann auch vom Rechner aus), hat aber keine Priorität.
 - Base läuft unter Linux in WebKitGTK 2.52. Die Bibliothek kennt `RTCPeerConnection`, WebRTC ist
   in WebKitGTK aber normalerweise abgeschaltet und hängt vom Bau der Distribution ab. Ungeprüft.
 
+## Was der Versuch gezeigt hat (2026-12-21/22, echtes iPhone + Simulator, Branch `spike/anrufe`)
+
+Alle elf Prüfungen bestanden; Einzelheiten in `spikes/anrufe/ANLEITUNG.md` auf dem Versuchs-Branch.
+
+- **Relay:** coturn 4.6.1 leitet mit `allowed-peer-ip` an die eigene private Adresse weiter; alles
+  andere ist mit `denied-peer-ip` gesperrt. Zeitbegrenzte Zugangsdaten (HMAC-SHA1) funktionieren,
+  ein falsches Passwort wird abgewiesen. Die Paketgröße im Tunnel machte keine Probleme.
+- **Klang im Mobilfunk:** 20 min 30 s ohne Aussetzer, RTT 40–60 ms (zuletzt bis 89), Jitter 2–10 ms,
+  kein Paket von rund 60 700 verloren.
+- **Netzwechsel** WLAN → Mobilfunk: etwa 3,6 s ohne Ton, dann weiter. Die Grenze von 20 s bleibt.
+- **Weckruf:** vom Senden bis zum iPhone 0,5 bis 3,9 s, auch nach 62 min Sperre und mit weggewischter
+  App. CallKit war 0,04–0,17 s nach dem Eintreffen gemeldet, der Anrufer nach höchstens etwa 1 s
+  bekannt. Die Grenze von 8 s bleibt. Ein Weckruf ohne Anruf schadete den folgenden nicht.
+- **Verbindungsaufbau** nach dem Annehmen: 0,45–0,8 s. Die im Protokoll genannten etwa 2 s bis zum
+  ersten Ton sind eine obere Grenze, denn der Versuch sah nur alle 2 s nach. Einmal waren es 6 s,
+  Ursache offen; Meilenstein 2 misst genauer.
+- Besetzt, Ablehnen, Bluetooth, Lautsprecher, Stumm: in Ordnung. Die Anrufliste von iOS blieb leer.
+- Der Simulator taugt als zweites Gerät. Auf dem Mac des Nutzers hat er kein Fenster; Tests brauchen
+  dort eine Fernbedienung über Darwin-Benachrichtigungen (`simctl spawn … notifyutil -p …`).
+- Gebaut wurde mit WebRTC 125.0.0. Das ist alt; Meilenstein 2 nimmt eine aktuelle feste Version.
+
 ## Wege, die in Frage kamen
 
 1. **Googles WebRTC-Bibliothek in jeder App, coturn als Relay auf dem Surface (vom Nutzer
@@ -295,7 +316,7 @@ bleiben dabei gleich.
 
 ## Meilensteine
 
-0. **Versuch (zum Wegwerfen):** coturn auf dem Surface, kleinster Anruf zwischen iPhone und Simulator
+0. **Versuch (zum Wegwerfen, bestanden 2026-12-22):** coturn auf dem Surface, kleinster Anruf zwischen iPhone und Simulator
    über das Relay, im Mobilfunk durch das VPN; Klangqualität und Verzögerung anhören; prüfen, dass
    der Simulator das Mikrofon des Mac benutzt; ein Anruf-Weckruf bei gesperrtem iPhone mit sofortigem
    CallKit-Anruf. Dabei auch prüfen, dass coturn an seine eigene private Adresse weiterleitet
