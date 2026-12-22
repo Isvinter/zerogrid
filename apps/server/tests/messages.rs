@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use core_sync::chat::chat_id;
+use core_sync::chat::{call_line_id, chat_id};
+use core_sync::content::CallOutcome;
 use core_sync::items::{FileRef, Item, KIND_CHAT_STATE, KIND_MESSAGE, PushOutcome, reason};
 use core_sync::wire::UserInfo;
 use rusqlite::Connection;
@@ -12,6 +13,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 use zerogrid_server::accounts::{Accounts, Caller};
+use zerogrid_server::chats::CallLine;
 use zerogrid_server::db::Db;
 use zerogrid_server::items::{Items, Pushed};
 
@@ -484,4 +486,103 @@ fn other_kinds_are_untouched() {
         assert_eq!(setup.all(&alex).last(), Some(item));
     }
     assert_eq!(setup.all(&kim).len(), 1);
+}
+
+/// How the call `id` of `caller` to `callee` ended.
+fn call_line(id: u128, caller: &Caller, callee: &Caller) -> CallLine {
+    CallLine {
+        call: Uuid::from_u128(id),
+        caller: caller.user.id,
+        callee: callee.user.id,
+        outcome: CallOutcome::Answered,
+        duration_s: Some(272),
+        began_at_ms: T - 300_000,
+    }
+}
+
+#[test]
+fn a_call_has_one_line() {
+    let setup = Setup::new();
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+    accepted_seq(&setup.push(&alex, &message(1, &alex, &kim, "vorher", T)));
+    let line = call_line(7, &alex, &kim);
+
+    let touched = setup.items.add_call_line(&line, T).unwrap();
+
+    assert_eq!(touched, Some(vec![alex.user.id, kim.user.id]));
+    assert_eq!(setup.items.add_call_line(&line, T + 5).unwrap(), None);
+    let (at_alex, at_kim) = (setup.all(&alex), setup.all(&kim));
+    assert_eq!((at_alex.len(), at_kim.len()), (2, 2));
+    let entry = &at_kim[1];
+    assert_eq!(&at_alex[1], entry);
+    assert_eq!(entry.id, call_line_id(line.call));
+    assert_eq!((entry.kind.as_str(), entry.format), (KIND_MESSAGE, 2));
+    assert_eq!(entry.updated_at_ms, line.began_at_ms);
+    assert_eq!(
+        entry.data,
+        json!({
+            "chat": chat_id(alex.user.id, kim.user.id),
+            "from": alex.user.id,
+            "peer": kim.user.id,
+            "sent_at_ms": line.began_at_ms,
+            // After the message before it, though the clock did not move.
+            "server_at_ms": T + 1,
+            "text": "",
+            "attachment": {
+                "type": "call", "call": line.call, "outcome": "answered", "duration_s": 272,
+            },
+        })
+    );
+    // Deleted by one of them, it does not come back.
+    setup.push(&kim, &deletion(entry, T + 10));
+    assert_eq!(setup.items.add_call_line(&line, T + 20).unwrap(), None);
+    assert!(setup.all(&kim)[1].deleted);
+}
+
+#[test]
+fn a_first_call_opens_the_chat() {
+    let setup = Setup::new();
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+
+    let touched = setup.items.add_call_line(&call_line(7, &alex, &kim), T);
+
+    assert!(touched.unwrap().is_some());
+    assert_eq!(setup.count("chats"), 1);
+    assert_eq!(setup.count("chat_members"), 2);
+    assert_eq!(server_at(&setup.all(&kim)[0]), Some(T));
+    // The conversation goes on like any other.
+    accepted_seq(&setup.push(&kim, &message(1, &kim, &alex, "zurück", T)));
+    assert_eq!(server_at(&setup.all(&alex)[1]), Some(T + 1));
+}
+
+#[test]
+fn a_disabled_callee_gets_no_line() {
+    let setup = Setup::new();
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+    let line = call_line(7, &alex, &kim);
+    let gone = CallLine {
+        callee: Uuid::from_u128(99),
+        ..line
+    };
+    assert_eq!(setup.items.add_call_line(&gone, T).unwrap(), None);
+    for login in ["kim", "alex"] {
+        setup.accounts.set_disabled(login, true).unwrap();
+        assert_eq!(setup.items.add_call_line(&line, T).unwrap(), None);
+        setup.accounts.set_disabled(login, false).unwrap();
+    }
+    assert_eq!(setup.count("items"), 0);
+    assert_eq!(setup.count("chats"), 0);
+}
+
+#[test]
+fn a_device_cannot_write_a_call_line() {
+    let setup = Setup::new();
+    let (alex, kim) = (setup.caller("alex"), setup.caller("kim"));
+    let mut forged = message(1, &alex, &kim, "", T);
+    forged.format = 2;
+    forged.data["attachment"] =
+        json!({"type": "call", "call": Uuid::nil(), "outcome": "no_answer", "duration_s": null});
+
+    assert_eq!(setup.push(&alex, &forged), rejected(reason::INVALID));
+    assert_eq!(setup.count("items"), 0);
 }

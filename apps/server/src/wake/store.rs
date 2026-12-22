@@ -228,6 +228,7 @@ impl WakeStore {
 fn attachment_word(attachment: &serde_json::Value) -> String {
     match serde_json::from_value::<Attachment>(attachment.clone()) {
         Ok(Attachment::Live { begins: false, .. }) => "live_end".into(),
+        Ok(Attachment::Call { outcome, .. }) if outcome.missed() => "call_missed".into(),
         Ok(known) => known.kind().into(),
         Err(_) => "unknown".into(),
     }
@@ -260,6 +261,14 @@ mod tests {
             (
                 json!({"type": "live", "share": share, "begins": false, "until_ms": null}),
                 "live_end",
+            ),
+            (
+                json!({"type": "call", "call": share, "outcome": "answered", "duration_s": 5}),
+                "call",
+            ),
+            (
+                json!({"type": "call", "call": share, "outcome": "busy", "duration_s": null}),
+                "call_missed",
             ),
             (json!({"type": "hologram"}), "unknown"),
         ];

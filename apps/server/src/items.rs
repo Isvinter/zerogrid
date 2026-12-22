@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::access::{Access, allowed};
 use crate::accounts::Caller;
-use crate::chats;
+use crate::chats::{self, CallLine};
 use crate::db::Db;
 use crate::files::complete_size;
 
@@ -479,6 +479,20 @@ impl Items {
         }
         let next = items.last().map_or(since, |i| i.seq);
         Ok(Changes { items, next, more })
+    }
+
+    /// Writes the line of a call in one transaction, see
+    /// [`chats::store_call_line`].
+    pub fn add_call_line(
+        &self,
+        line: &CallLine,
+        now_ms: i64,
+    ) -> Result<Option<Vec<Uuid>>, ItemsError> {
+        let mut conn = self.db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let touched = chats::store_call_line(&tx, line, now_ms)?;
+        tx.commit()?;
+        Ok(touched)
     }
 
     /// Takes the caller's changes, one outcome per item in the order sent,

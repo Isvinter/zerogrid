@@ -30,6 +30,14 @@ pub fn chat_state_id(user: Uuid, chat: Uuid) -> Uuid {
     Uuid::new_v5(&CHAT_NAMESPACE, &bytes)
 }
 
+/// The id of the line the call `call` leaves in its conversation.
+pub fn call_line_id(call: Uuid) -> Uuid {
+    let mut bytes = [0u8; 4 + 16];
+    bytes[..4].copy_from_slice(b"call");
+    bytes[4..].copy_from_slice(call.as_bytes());
+    Uuid::new_v5(&CHAT_NAMESPACE, &bytes)
+}
+
 /// A message text is valid with 1 to `MESSAGE_TEXT_MAX` scalars after `trim`.
 pub fn text_ok(text: &str) -> bool {
     (1..=MESSAGE_TEXT_MAX).contains(&text.trim().chars().count())
@@ -122,6 +130,14 @@ mod tests {
         assert_ne!(base, taken_id(id(1), id(9), id(3), 0));
         assert_ne!(base, taken_id(id(1), id(2), id(9), 0));
         assert_ne!(base, taken_id(id(1), id(2), id(3), 1));
+    }
+
+    #[test]
+    fn call_line_ids_are_stable() {
+        let line = call_line_id(id(1));
+        assert_eq!(line.to_string(), "303627f3-472f-5618-9f0a-ffa35ac4888e");
+        assert_ne!(line, id(1));
+        assert_ne!(line, call_line_id(id(2)));
     }
 
     fn message(server_at: Option<i64>, text: &str) -> Item {

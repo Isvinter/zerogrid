@@ -667,3 +667,53 @@ fn live_messages_of_others_only() {
     }
     remove(path);
 }
+
+/// The line of a call that ended with `outcome`, from `sender` to `peer`.
+fn call_line(id: u128, sender: Uuid, peer: Uuid, outcome: &str) -> SyncMessage {
+    let json = format!(r#"{{"type":"call","outcome":"{outcome}","duration_s":null}}"#);
+    SyncMessage {
+        attachment_json: Some(json),
+        text: String::new(),
+        ..server_message(Uuid::from_u128(id), sender, peer, 100, Some(id as i64))
+    }
+}
+
+const OUTCOMES: [&str; 6] = [
+    "answered",
+    "no_answer",
+    "declined",
+    "busy",
+    "cancelled",
+    "failed",
+];
+
+#[test]
+fn only_missed_calls_are_unread() {
+    let (mut db, path) = file_db("missed-calls");
+    for (id, outcome) in (1u128..).zip(OUTCOMES) {
+        let line = call_line(id, kim(), alex(), outcome);
+        db.put_server_message(&line, None).unwrap();
+    }
+    assert_eq!(db.unread_messages().unwrap(), 3);
+    assert_eq!(db.chats().unwrap()[0].unread, 3);
+    // What is no JSON counts as before.
+    let broken = SyncMessage {
+        attachment_json: Some("call".into()),
+        ..server_message(Uuid::from_u128(9), kim(), alex(), 100, Some(9))
+    };
+    db.put_server_message(&broken, None).unwrap();
+    assert_eq!(db.unread_messages().unwrap(), 4);
+    remove(path);
+}
+
+#[test]
+fn own_call_lines_are_read() {
+    let (mut db, path) = file_db("own-calls");
+    for (id, outcome) in (1u128..).zip(OUTCOMES) {
+        let line = call_line(id, alex(), kim(), outcome);
+        db.put_server_message(&line, None).unwrap();
+    }
+    assert_eq!(db.chats().unwrap().len(), 1);
+    assert_eq!(db.unread_messages().unwrap(), 0);
+    remove(path);
+}

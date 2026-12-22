@@ -40,10 +40,22 @@ export function words(): Words {
       tour: t("messages.attachment.tour"),
       live: t("messages.attachment.live"),
       live_end: t("messages.attachment.live_end"),
+      call: t("messages.attachment.call"),
+      call_missed: t("messages.attachment.call_missed"),
       unknown: t("messages.attachment.unknown"),
     },
     photos: { one: t("messages.photo"), other: t("messages.photos") },
     notes: { one: t("messages.note"), other: t("messages.notes") },
+    calls: {
+      plain: t("call.plain"),
+      // `callLine` puts the duration in.
+      done: t("call.done", { duration: "{duration}" }),
+      unanswered: t("call.unanswered"),
+      missed: t("call.missed"),
+      declinedOwn: t("call.declinedOwn"),
+      declined: t("call.declined"),
+      failed: t("call.failed"),
+    },
   };
 }
 
@@ -55,7 +67,7 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = ""
 }
 
 /** What has a name and facts to show on a card. */
-type CardView = Exclude<AttachmentView, { kind: "image" | "live" | "unknown" }>;
+type CardView = Exclude<AttachmentView, { kind: "image" | "live" | "call" | "unknown" }>;
 
 /** The name of what is sent or was; what has none is called by what it is. */
 export function attachmentTitle(view: CardView): string {
@@ -99,10 +111,10 @@ function button(action: string, label: MessageKey, run: () => void, disabled = f
   return node;
 }
 
-/** Draws what `message` carries; `null` for text alone and for a live position, which is a line of its own. `from` is the name of who sent it. */
+/** Draws what `message` carries; `null` for text alone and for a live position or a call, which are lines of their own. `from` is the name of who sent it. */
 export function renderAttachment(message: MessageView, from: string, actions: AttachmentActions): HTMLElement | null {
   const view = message.attachment;
-  if (view === null || view.kind === "live") return null;
+  if (view === null || view.kind === "live" || view.kind === "call") return null;
   const node = view.kind === "image" ? picture(message, view, from, actions) : card(message, view, actions);
   node.dataset.attachment = view.kind;
   if ("file" in view) node.dataset.file = view.file;

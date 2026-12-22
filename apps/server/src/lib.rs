@@ -2,7 +2,7 @@
 
 pub mod access;
 pub mod accounts;
-mod chats;
+pub mod chats;
 pub mod config;
 pub mod db;
 mod deliveries;
