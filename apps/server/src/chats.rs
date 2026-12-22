@@ -241,7 +241,7 @@ fn deliver(
 }
 
 /// A voice call that is over, as its line says it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CallLine {
     pub call: Uuid,
     pub caller: Uuid,

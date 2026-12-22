@@ -2,6 +2,11 @@
 
 pub mod access;
 pub mod accounts;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the WebSocket of the next task uses it")
+)]
+mod calls;
 pub mod chats;
 pub mod config;
 pub mod db;
