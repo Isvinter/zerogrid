@@ -800,6 +800,7 @@ fn spawn(dir: &TempDir, data: Option<PathBuf>) -> RunningServer {
         data,
         public_url: None,
         apple: None,
+        calls: None,
     })
     .unwrap()
 }

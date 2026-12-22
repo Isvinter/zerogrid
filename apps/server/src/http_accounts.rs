@@ -330,8 +330,11 @@ async fn remove_device(
         .and_then(|Path(id)| Uuid::parse_str(&id).ok())
         .ok_or(Refused::Error(StatusCode::NOT_FOUND, "not_found"))?;
     blocking(move || accounts.remove_device(&caller, device)).await?;
-    // A signed-out device shares nothing any more.
+    // A signed-out device shares nothing and calls nobody any more.
     app.live.device_gone(device);
+    if let Some(calls) = &app.calls {
+        calls.device_gone(device);
+    }
     no_content()
 }
 

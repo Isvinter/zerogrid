@@ -43,6 +43,7 @@ fn start() -> Server {
         data: Some(dir.path().join("data")),
         public_url: None,
         apple: None,
+        calls: None,
     };
     let running = testing::spawn(config).unwrap();
     Server {

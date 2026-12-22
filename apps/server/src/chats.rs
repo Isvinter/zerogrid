@@ -241,7 +241,7 @@ fn deliver(
 }
 
 /// A voice call that is over, as its line says it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct CallLine {
     pub call: Uuid,
     pub caller: Uuid,
@@ -249,6 +249,20 @@ pub struct CallLine {
     pub outcome: CallOutcome,
     pub duration_s: Option<u32>,
     pub began_at_ms: i64,
+}
+
+// Written by hand so that `{:?}` never prints who called whom.
+impl std::fmt::Debug for CallLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallLine")
+            .field("call", &self.call)
+            .field("caller", &"<redacted>")
+            .field("callee", &"<redacted>")
+            .field("outcome", &self.outcome)
+            .field("duration_s", &self.duration_s)
+            .field("began_at_ms", &self.began_at_ms)
+            .finish()
+    }
 }
 
 /// Writes the line of a call: a message of the caller to the one called, with

@@ -257,6 +257,7 @@ pub(crate) mod tests {
             data: Some(dir.join("data")),
             public_url: None,
             apple: None,
+            calls: None,
         })
         .unwrap()
     }

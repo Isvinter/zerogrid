@@ -36,6 +36,7 @@ impl Server {
             data: accounts.then(|| dir.path().join("data")),
             public_url: None,
             apple: None,
+            calls: None,
         };
         Server {
             running: testing::spawn(config).unwrap(),

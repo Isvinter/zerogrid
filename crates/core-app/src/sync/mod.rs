@@ -576,6 +576,7 @@ mod tests {
             data: Some(dir.join("server/data")),
             public_url: None,
             apple: None,
+            calls: None,
         })
         .unwrap();
         let accounts = server.accounts().unwrap();

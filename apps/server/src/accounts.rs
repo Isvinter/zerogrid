@@ -629,6 +629,23 @@ impl Accounts {
         Ok(active)
     }
 
+    /// Those of `devices` that exist and whose account is not disabled, in
+    /// their order.
+    pub fn devices_alive(&self, devices: &[Uuid]) -> Result<Vec<Uuid>> {
+        let conn = self.lock();
+        let mut statement = conn.prepare_cached(
+            "SELECT 1 FROM devices JOIN users ON users.id = devices.user_id
+             WHERE devices.id = ?1 AND users.disabled = 0",
+        )?;
+        let mut alive = Vec::new();
+        for device in devices {
+            if statement.exists([device])? {
+                alive.push(*device);
+            }
+        }
+        Ok(alive)
+    }
+
     /// Whether the device still exists.
     pub fn device_exists(&self, device: Uuid) -> Result<bool> {
         Ok(self

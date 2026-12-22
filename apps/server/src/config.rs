@@ -38,6 +38,17 @@ pub struct Config {
     pub public_url: Option<String>,
     /// Waking phones through Apple. Without it there is no wake-up.
     pub apple: Option<Apple>,
+    /// Voice calls. Without it there are none.
+    pub calls: Option<Calls>,
+}
+
+/// The section `[calls]`: the relay that carries the sound. The secret is
+/// read when the service starts, never here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Calls {
+    /// The address of the relay as the apps use it, `turn:host:port`.
+    pub turn_url: String,
+    pub turn_secret_file: PathBuf,
 }
 
 /// The section `[apple]`: the key for Apple's push service and the app it
@@ -81,6 +92,7 @@ impl std::fmt::Debug for Config {
             .field("data", &self.data)
             .field("public_url", &self.public_url)
             .field("apple", &self.apple)
+            .field("calls", &self.calls)
             .finish()
     }
 }
@@ -96,6 +108,21 @@ struct RawConfig {
     data: Option<PathBuf>,
     public_url: Option<String>,
     apple: Option<RawApple>,
+    calls: Option<RawCalls>,
+}
+
+/// The text of the entry `name`, which must be there and not empty.
+fn given(value: Option<String>, name: &'static str) -> Result<String, ConfigError> {
+    let value = value.ok_or(ConfigError::Missing(name))?;
+    if value.trim().is_empty() {
+        return Err(ConfigError::Invalid(format!("{name} is empty")));
+    }
+    Ok(value)
+}
+
+/// The same for a path; in TOML it is text in the first place.
+fn given_path(value: Option<PathBuf>, name: &'static str) -> Result<PathBuf, ConfigError> {
+    given(value.map(|p| p.to_string_lossy().into_owned()), name).map(PathBuf::from)
 }
 
 #[derive(Deserialize)]
@@ -109,21 +136,34 @@ struct RawApple {
 
 impl RawApple {
     fn check(self) -> Result<Apple, ConfigError> {
-        fn given(value: Option<String>, name: &'static str) -> Result<String, ConfigError> {
-            let value = value.ok_or(ConfigError::Missing(name))?;
-            if value.trim().is_empty() {
-                return Err(ConfigError::Invalid(format!("{name} is empty")));
-            }
-            Ok(value)
-        }
-        // A path in TOML is text in the first place.
-        let key_file = self.key_file.map(|p| p.to_string_lossy().into_owned());
         Ok(Apple {
-            key_file: given(key_file, "apple.key_file")?.into(),
+            key_file: given_path(self.key_file, "apple.key_file")?,
             key_id: given(self.key_id, "apple.key_id")?,
             team_id: given(self.team_id, "apple.team_id")?,
             topic: given(self.topic, "apple.topic")?,
             hosts: ApnsHosts::default(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawCalls {
+    turn_url: Option<String>,
+    turn_secret_file: Option<PathBuf>,
+}
+
+impl RawCalls {
+    fn check(self) -> Result<Calls, ConfigError> {
+        let turn_url = given(self.turn_url, "calls.turn_url")?;
+        if !turn_url.starts_with("turn:") {
+            return Err(ConfigError::Invalid(
+                "calls.turn_url must begin with \"turn:\"".into(),
+            ));
+        }
+        Ok(Calls {
+            turn_url,
+            turn_secret_file: given_path(self.turn_secret_file, "calls.turn_secret_file")?,
         })
     }
 }
@@ -146,6 +186,7 @@ impl Config {
             })
             .transpose()?;
         let apple = raw.apple.map(RawApple::check).transpose()?;
+        let calls = raw.calls.map(RawCalls::check).transpose()?;
         Ok(Config {
             listen: raw
                 .listen
@@ -157,6 +198,7 @@ impl Config {
             data: raw.data,
             public_url,
             apple,
+            calls,
         })
     }
 
@@ -278,6 +320,55 @@ mod tests {
         let hosts =
             format!("{APPLE}hosts = {{ production = \"http://x\", sandbox = \"http://y\" }}");
         assert!(Config::parse(&with_key(&hosts)).is_err());
+    }
+
+    const CALLS: &str = "[calls]\nturn_url = \"turn:192.0.2.1:3478?transport=udp\"\n\
+                         turn_secret_file = \"/etc/zerogrid/turn-secret\"\n";
+
+    #[test]
+    fn calls_is_read() {
+        let c = Config::parse(&with_key(CALLS)).unwrap();
+        assert_eq!(
+            c.calls,
+            Some(Calls {
+                turn_url: "turn:192.0.2.1:3478?transport=udp".into(),
+                turn_secret_file: PathBuf::from("/etc/zerogrid/turn-secret"),
+            })
+        );
+        assert_eq!(Config::parse(&with_key("")).unwrap().calls, None);
+    }
+
+    #[test]
+    fn calls_must_be_complete() {
+        let both = [
+            ("turn_url", "turn:192.0.2.1:3478"),
+            ("turn_secret_file", "/x"),
+        ];
+        for (index, (field, _)) in both.into_iter().enumerate() {
+            let with = |value: Option<&str>| {
+                let mut toml = String::from("[calls]\n");
+                for (i, (name, right)) in both.into_iter().enumerate() {
+                    if let Some(value) = if i == index { value } else { Some(right) } {
+                        toml.push_str(&format!("{name} = \"{value}\"\n"));
+                    }
+                }
+                Config::parse(&with_key(&toml)).unwrap_err().to_string()
+            };
+            assert_eq!(with(None), format!("missing entry \"calls.{field}\""));
+            assert!(with(Some(" ")).ends_with(&format!("calls.{field} is empty")));
+        }
+        for address in ["192.0.2.1:3478", "turns:192.0.2.1", "http://192.0.2.1"] {
+            let toml = format!("[calls]\nturn_url = \"{address}\"\nturn_secret_file = \"/x\"\n");
+            assert!(
+                matches!(
+                    Config::parse(&with_key(&toml)),
+                    Err(ConfigError::Invalid(reason)) if reason.contains("calls.turn_url")
+                ),
+                "{address}"
+            );
+        }
+        let unknown = format!("{CALLS}secret = \"x\"\n");
+        assert!(Config::parse(&with_key(&unknown)).is_err());
     }
 
     #[test]

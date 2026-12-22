@@ -38,6 +38,10 @@ pub(crate) enum Effect {
         message: ToDevice,
     },
     /// Ring the devices of `user` through Apple, except those in `not`.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "waking for a call comes with the next task")
+    )]
     Wake {
         call: Uuid,
         user: Uuid,
@@ -404,6 +408,46 @@ impl CallState {
         effects
     }
 
+    /// The accounts that have a part in a call.
+    pub fn accounts(&self) -> Vec<Uuid> {
+        self.calls
+            .iter()
+            .flat_map(|c| [c.caller, c.callee])
+            .collect()
+    }
+
+    /// An account was disabled or removed. That ends its call, also one that
+    /// only rings at it, whether a device of it is connected or not.
+    pub fn account_gone(&mut self, user: Uuid, now: Instant) -> Vec<Effect> {
+        let mut effects = self.expire(now);
+        let Some(index) = self.call_of(user) else {
+            return effects;
+        };
+        let call = &self.calls[index];
+        let party = match &call.stage {
+            _ if call.caller == user => Some((Role::Caller, call.caller_device)),
+            Stage::Active(active) => Some((Role::Accepter, active.device)),
+            Stage::Ringing { .. } => None,
+        };
+        if let Some((role, device)) = party {
+            self.leave(&mut effects, index, role, device, now);
+        } else {
+            // Nobody has declined: the caller learns what a new call would.
+            let end = End {
+                reason: EndReason::Unavailable,
+                outcome: CallOutcome::NoAnswer,
+                duration_s: None,
+                actor: None,
+            };
+            self.end(&mut effects, index, end, now);
+        }
+        effects
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "waking for a call comes with the next task")
+    )]
     pub fn is_ringing(&self, call: Uuid) -> bool {
         self.calls
             .iter()
@@ -659,7 +703,14 @@ impl CallState {
             return self.send_ended(effects, who.device, id, reason);
         };
         let call = &self.calls[index];
-        self.send(effects, who.device, ToDevice::Resumed { call: call.id });
+        let resumed = ToDevice::Resumed { call: call.id };
+        if call.id != id {
+            // The device has not heard yet which call took the place of its
+            // own; without that it could not make sense of `Resumed`.
+            self.send(effects, who.device, call.accepted(who.device));
+            return self.send(effects, who.device, resumed);
+        }
+        self.send(effects, who.device, resumed);
         // With sound, both know that the call was accepted.
         if !matches!(&call.stage, Stage::Active(active) if active.sound) {
             self.send_progress(effects, index, who.device);
@@ -903,6 +954,15 @@ mod tests {
             assert_eq!(rig.say(11, ToServer::Connected { call: id(7) }, s(5)), []);
             rig
         }
+    }
+
+    /// The outcomes of the lines among `effects`.
+    fn lines(effects: &[Effect]) -> Vec<CallOutcome> {
+        let outcome = |e: &Effect| match e {
+            Effect::Line(line) => Some(line.outcome),
+            _ => None,
+        };
+        effects.iter().filter_map(outcome).collect()
     }
 
     fn every_message(call: u128) -> Vec<ToServer> {
@@ -1168,8 +1228,17 @@ mod tests {
         assert_eq!(
             rig.say(11, ToServer::Resume { call: id(7) }, s(2)),
             [
-                send(11, ToDevice::Resumed { call: id(8) }),
                 accepted(11, 8, Some(7)),
+                send(11, ToDevice::Resumed { call: id(8) }),
+            ]
+        );
+        // Also once sound flows: it still does not know the id of the call.
+        rig.say(21, ToServer::Connected { call: id(8) }, s(2));
+        assert_eq!(
+            rig.say(11, ToServer::Resume { call: id(7) }, s(2)),
+            [
+                accepted(11, 8, Some(7)),
+                send(11, ToDevice::Resumed { call: id(8) }),
             ]
         );
         // Nobody else can speak of it.
@@ -1513,13 +1582,6 @@ mod tests {
     #[test]
     fn each_call_has_one_line() {
         type End = fn(&mut Rig) -> Vec<Effect>;
-        fn lines(effects: &[Effect]) -> Vec<CallOutcome> {
-            let outcome = |e: &Effect| match e {
-                Effect::Line(line) => Some(line.outcome),
-                _ => None,
-            };
-            effects.iter().filter_map(outcome).collect()
-        }
         let ringing: [(End, CallOutcome); 5] = [
             (
                 |r| r.say(21, ToServer::Decline { call: id(7) }, s(6)),
@@ -1580,6 +1642,68 @@ mod tests {
         let mut rig = Rig::with(&[11]);
         assert_eq!(lines(&rig.start(11, 7, 1, s(0))), []);
         assert_eq!(lines(&rig.tick(s(100))), []);
+    }
+
+    #[test]
+    fn a_disabled_account_leaves_its_call() {
+        let gone = |rig: &mut Rig, user: u128| rig.state.account_gone(id(user), rig.zero + s(6));
+        // The one called, whose app is closed or whose devices only ring.
+        for devices in [&[11][..], &[11, 21][..]] {
+            let mut rig = Rig::with(devices);
+            rig.start(11, 7, 2, s(0));
+            assert_eq!(rig.state.accounts(), [id(1), id(2)]);
+            let effects = gone(&mut rig, 2);
+            assert_eq!(effects[0], ended(11, 7, EndReason::Unavailable));
+            assert_eq!(lines(&effects).len(), 1);
+            assert!(rig.state.accounts().is_empty());
+            assert_eq!(gone(&mut rig, 2), []);
+            assert_eq!(gone(&mut rig, 1), []);
+        }
+        // The caller, while it rings.
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        rig.disconnect(11, s(1));
+        assert_eq!(
+            gone(&mut rig, 1),
+            [
+                ended(21, 7, EndReason::Cancelled),
+                line(7, CallOutcome::Cancelled, None),
+            ]
+        );
+        // Either of the two in a call, without a connection.
+        for (user, device, other) in [(1, 11, 21), (2, 21, 11)] {
+            let mut rig = Rig::talking(&[11, 21]);
+            rig.disconnect(device, s(5));
+            let effects = gone(&mut rig, user);
+            assert_eq!(effects[0], ended(other, 7, EndReason::Hangup));
+            assert_eq!(lines(&effects), [CallOutcome::Answered]);
+        }
+        // Someone else's account ends nothing.
+        let mut rig = Rig::talking(&[11, 21]);
+        assert_eq!(gone(&mut rig, 3), []);
+    }
+
+    #[test]
+    fn the_line_shows_nobody_in_debug() {
+        let shown = format!(
+            "{:?}",
+            CallLine {
+                call: id(7),
+                caller: id(0xabcdef),
+                callee: id(0xfedcba),
+                outcome: CallOutcome::Busy,
+                duration_s: None,
+                began_at_ms: BEGAN,
+            }
+        );
+        assert!(
+            shown.contains("Busy") && shown.contains("<redacted>"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("abcdef") && !shown.contains("fedcba"),
+            "{shown}"
+        );
     }
 
     /// Calling and hanging up without a pause does not fill the memory.

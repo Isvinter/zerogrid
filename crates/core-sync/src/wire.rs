@@ -114,6 +114,9 @@ pub struct Status {
     /// it is the one.
     #[serde(default)]
     pub wake_topic: Option<String>,
+    /// The server connects voice calls.
+    #[serde(default)]
+    pub calls: bool,
 }
 
 /// A user other than oneself, as the contact list shows them.
@@ -228,6 +231,8 @@ pub mod code {
     pub const FORBIDDEN: &str = "forbidden";
     /// The app id is not the one the server wakes.
     pub const WRONG_TOPIC: &str = "wrong_topic";
+    /// The server holds as many connections for calls as it can.
+    pub const TOO_MANY_CONNECTIONS: &str = "too_many_connections";
 }
 
 /// `Debug` for the types that carry a secret: the secret fields print as `<redacted>`.
@@ -335,6 +340,7 @@ mod tests {
             serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
         assert!(!status.wake);
         assert_eq!(status.wake_topic, None);
+        assert!(!status.calls);
     }
 
     #[test]

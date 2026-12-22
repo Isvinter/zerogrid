@@ -33,6 +33,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::io::ReaderStream;
 
 use crate::accounts::{Accounts, AccountsError};
+use crate::call_hub::{CallHub, Services};
 use crate::config::Config;
 use crate::db::Db;
 use crate::files::Files;
@@ -40,11 +41,12 @@ use crate::items::Items;
 use crate::library::{Library, LibraryError};
 use crate::limiter::Limiter;
 use crate::live::Live;
+use crate::turn::Turn;
 use crate::waiters::Waiters;
 use crate::wake::Wakes;
 use crate::wake::apns::Apns;
 use crate::wake::store::WakeStore;
-use crate::{http_accounts, http_live, http_sync, http_wake};
+use crate::{http_accounts, http_calls, http_live, http_sync, http_wake};
 
 const MAX_CONNECTIONS: usize = 64;
 /// Time a client has to send a request head, also while a connection idles.
@@ -84,15 +86,17 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let key = key_hash(&config.upload_key);
-    // The key for Apple is loaded before the first connection, so that a
-    // broken `[apple]` stops the start.
-    let (library, stores, apns) = tokio::task::spawn_blocking(move || {
+    // The key for Apple and the secret of the relay are loaded before the
+    // first connection, so that a broken `[apple]` or `[calls]` stops the
+    // start.
+    let (library, stores, apns, turn) = tokio::task::spawn_blocking(move || {
         let apns = crate::wake::open(&config)?;
-        Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?, apns))
+        let turn = open_turn(&config)?;
+        Ok::<_, io::Error>((open_library(&config)?, open_data(&config)?, apns, turn))
     })
     .await
     .map_err(io::Error::other)??;
-    let app = App::new(Arc::new(library), stores, apns, key, Log::Stdout);
+    let app = App::new(Arc::new(library), stores, apns, turn, key, Log::Stdout);
     run(app, Timeouts::default(), listener, shutdown).await
 }
 
@@ -104,6 +108,11 @@ pub(crate) fn open_library(config: &Config) -> io::Result<Library> {
         LibraryError::Io(e) => e,
         other => io::Error::other(other),
     })
+}
+
+/// Access to the relay if `[calls]` is set.
+pub(crate) fn open_turn(config: &Config) -> io::Result<Option<Turn>> {
+    config.calls.as_ref().map(Turn::load).transpose()
 }
 
 /// Accounts, items, files and wake-ups in `config.data`, on one database.
@@ -141,7 +150,7 @@ pub(crate) fn key_hash(key: &str) -> [u8; 32] {
 #[derive(Clone)]
 pub(crate) enum Log {
     Stdout,
-    /// For problems, such as those of waking.
+    /// For problems, such as those of waking and calls.
     Stderr,
     /// Kept for tests to look at.
     Memory(Arc<Mutex<Vec<String>>>),
@@ -186,6 +195,8 @@ pub(crate) struct App {
     pub(crate) wake_store: Option<Arc<WakeStore>>,
     /// Waking phones through Apple: with `[apple]` and `data` only.
     pub(crate) wakes: Option<Arc<Wakes>>,
+    /// Voice calls, in memory only: with `[calls]` and `data` only.
+    pub(crate) calls: Option<Arc<CallHub>>,
     key_hash: [u8; 32],
     log: Log,
     pub(crate) body_idle: Duration,
@@ -196,6 +207,7 @@ impl App {
         library: Arc<Library>,
         stores: Option<Stores>,
         apns: Option<Apns>,
+        turn: Option<Turn>,
         key_hash: [u8; 32],
         log: Log,
     ) -> App {
@@ -206,16 +218,31 @@ impl App {
             }
             _ => None,
         };
+        let waiters = Waiters::default();
+        let calls = match (turn, &stores) {
+            (Some(turn), Some(stores)) => {
+                let services = Services {
+                    accounts: stores.accounts.clone(),
+                    items: stores.items.clone(),
+                    waiters: waiters.clone(),
+                    wakes: wakes.clone(),
+                    log: log.problems(),
+                };
+                Some(Arc::new(CallHub::new(turn, services)))
+            }
+            _ => None,
+        };
         App {
             library,
             accounts: stores.as_ref().map(|s| s.accounts.clone()),
             items: stores.as_ref().map(|s| s.items.clone()),
             files: stores.map(|s| s.files),
             limiter: Arc::new(Limiter::new()),
-            waiters: Waiters::default(),
+            waiters,
             live: Arc::new(Live::default()),
             wake_store,
             wakes,
+            calls,
             key_hash,
             log,
             body_idle: Timeouts::default().body_idle,
@@ -243,6 +270,8 @@ pub(crate) async fn run(
     if let Some(wakes) = &wakes {
         wakes.start();
     }
+    let calls = app.calls.clone();
+    let call_lines = calls.as_ref().and_then(CallHub::start);
     let service = TowerToHyperService::new(router(app));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -306,7 +335,11 @@ pub(crate) async fn run(
                     hyper::service::Service::call(&service, request)
                 });
                 let stream = WriteTimeout::new(stream, timeouts.write_idle);
-                let conn = http.serve_connection(TokioIo::new(stream), service);
+                // A connection that becomes a WebSocket ends here, and so
+                // gives its permit back; `call_hub` has a limit of its own.
+                let conn = http
+                    .serve_connection(TokioIo::new(stream), service)
+                    .with_upgrades();
                 let mut stopping = stopping.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
@@ -328,15 +361,31 @@ pub(crate) async fn run(
     }
 
     drop(listener);
-    // Waiting requests answer now instead of holding up the stop, and
-    // wake-ups that wait for their next try are given up.
+    // Waiting requests answer now instead of holding up the stop, wake-ups
+    // that wait for their next try are given up, and calls are cut off.
     waiters.close();
     if let Some(wakes) = &wakes {
         wakes.close();
     }
+    if let Some(calls) = &calls {
+        calls.close();
+    }
     let _ = stop.send(true);
     let all = u32::try_from(MAX_CONNECTIONS).unwrap_or(u32::MAX);
-    let _ = tokio::time::timeout(SHUTDOWN_GRACE, permits.acquire_many(all)).await;
+    let requests = permits.acquire_many(all);
+    let sockets = async {
+        if let Some(calls) = &calls {
+            calls.closed().await;
+        }
+    };
+    // The lines of calls that ended just before.
+    let lines = async {
+        if let Some(lines) = call_lines {
+            let _ = lines.await;
+        }
+    };
+    let done = async { tokio::join!(requests, sockets, lines) };
+    let _ = tokio::time::timeout(SHUTDOWN_GRACE, done).await;
     Ok(())
 }
 
@@ -359,6 +408,7 @@ fn router(app: App) -> Router {
         .merge(http_sync::routes())
         .merge(http_live::routes())
         .merge(http_wake::device_routes())
+        .merge(http_calls::routes())
         .route_layer(middleware::from_fn_with_state(
             app.clone(),
             http_accounts::require_device,
@@ -458,6 +508,7 @@ async fn status(State(app): State<App>) -> Response {
                 "live": app.files.is_some(),
                 "wake": app.wakes.is_some(),
                 "wake_topic": app.wakes.as_ref().map(|wakes| wakes.topic()),
+                "calls": app.calls.is_some(),
             }),
         ),
         Err(e) => library_error(e),

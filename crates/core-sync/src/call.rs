@@ -152,6 +152,18 @@ pub enum CallSignal {
     AskRestart,
 }
 
+/// Access to the relay that carries the sound, for a limited time.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnAccess {
+    /// `turn:` addresses.
+    pub urls: Vec<String>,
+    /// Holds the end of the access and a random number, no account.
+    pub username: String,
+    pub credential: String,
+    /// How many seconds it can be used from now on.
+    pub ttl_s: u32,
+}
+
 const HIDDEN: &str = "<redacted>";
 
 /// Prints a message that carries only the id of its call.
@@ -211,6 +223,17 @@ impl fmt::Debug for ToDevice {
                 .finish(),
             ToDevice::Pong => f.write_str("Pong"),
         }
+    }
+}
+
+impl fmt::Debug for TurnAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TurnAccess")
+            .field("urls", &self.urls)
+            .field("username", &self.username)
+            .field("credential", &HIDDEN)
+            .field("ttl_s", &self.ttl_s)
+            .finish()
     }
 }
 
@@ -373,6 +396,29 @@ mod tests {
             json!({"type": "candidate", "sdp": "candidate", "mid": "0", "index": 0}),
         );
         travels(CallSignal::AskRestart, json!({"type": "ask_restart"}));
+    }
+
+    #[test]
+    fn debug_shows_no_credential() {
+        let access = TurnAccess {
+            urls: vec!["turn:192.0.2.1:3478".into()],
+            username: "1797895880:0123456789abcdef".into(),
+            credential: "SECRET".into(),
+            ttl_s: 7200,
+        };
+        let out = format!("{access:?}");
+        assert!(!out.contains("SECRET"), "{out}");
+        assert!(
+            out.contains("1797895880:") && out.contains("<redacted>"),
+            "{out}"
+        );
+        travels(
+            access,
+            json!({
+                "urls": ["turn:192.0.2.1:3478"], "username": "1797895880:0123456789abcdef",
+                "credential": "SECRET", "ttl_s": 7200,
+            }),
+        );
     }
 
     #[test]

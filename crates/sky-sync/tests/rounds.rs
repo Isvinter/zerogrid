@@ -88,6 +88,7 @@ fn server_in(dir: &Path) -> RunningServer {
         data: Some(dir.join("data")),
         public_url: None,
         apple: None,
+        calls: None,
     };
     spawn(config).unwrap()
 }
