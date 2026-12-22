@@ -398,16 +398,7 @@ impl CallState {
             }
         }
         // A call that only rings at the device goes on without it.
-        let part = self
-            .calls
-            .iter()
-            .enumerate()
-            .find_map(|(i, c)| match &c.stage {
-                _ if c.caller_device == device => Some((i, Role::Caller)),
-                Stage::Active(active) if active.device == device => Some((i, Role::Accepter)),
-                _ => None,
-            });
-        if let Some((index, role)) = part {
+        if let Some((index, role)) = self.party(device) {
             self.leave(&mut effects, index, role, device, now);
         }
         effects
@@ -445,6 +436,19 @@ impl CallState {
             let role = call.role(who.user, who.device)?;
             call.is_named(id, who.device).then_some((index, role))
         })
+    }
+
+    /// The call `device` is one of the two parties of; one that only rings at
+    /// it is not meant.
+    fn party(&self, device: Uuid) -> Option<(usize, Role)> {
+        self.calls
+            .iter()
+            .enumerate()
+            .find_map(|(index, call)| match &call.stage {
+                _ if call.caller_device == device => Some((index, Role::Caller)),
+                Stage::Active(a) if a.device == device => Some((index, Role::Accepter)),
+                _ => None,
+            })
     }
 
     /// The call that rings at `user`, was begun by it or runs with it.
@@ -503,6 +507,10 @@ impl CallState {
         }
         if to == who.user {
             return self.send_ended(effects, who.device, id, EndReason::Unavailable);
+        }
+        if let Some((index, role)) = self.party(who.device) {
+            // It hung up without a connection, or it would not call anew.
+            self.leave(effects, index, role, who.device, now);
         }
         if let Some(index) = self.call_of(who.user) {
             let call = &self.calls[index];
@@ -1066,19 +1074,78 @@ mod tests {
         assert!(rig.state.is_ringing(id(7)));
     }
 
-    /// A second call from an account that is in one never comes about: it
-    /// did not reach anyone, so it leaves no line.
+    /// The device hung up without a connection and calls again: it has left
+    /// its old call, whichever part it had in it.
+    #[test]
+    fn redialling_ends_the_old_call() {
+        for (device, other, me, peer) in [(11, 21, 1, 2), (21, 11, 2, 1)] {
+            let mut rig = Rig::talking(&[11, 21]);
+            assert_eq!(
+                rig.start(device, 8, peer, s(9)),
+                [
+                    ended(other, 7, EndReason::Hangup),
+                    line(7, CallOutcome::Answered, Some(4)),
+                    send(other, ToDevice::Incoming(incoming(8, me))),
+                    wake(8, peer, &[other]),
+                ]
+            );
+            assert!(rig.state.is_ringing(id(8)));
+            // The same start again ends nothing.
+            assert_eq!(rig.start(device, 8, peer, s(9)), []);
+        }
+
+        // While it still rings, and to someone else.
+        let mut rig = Rig::with(&[11, 21, 31]);
+        rig.start(11, 7, 2, s(0));
+        assert_eq!(
+            rig.start(11, 8, 3, s(1)),
+            [
+                ended(21, 7, EndReason::Cancelled),
+                line(7, CallOutcome::Cancelled, None),
+                send(31, ToDevice::Incoming(incoming(8, 1))),
+                wake(8, 3, &[31]),
+            ]
+        );
+    }
+
+    /// A start that comes to nothing by itself leaves the call alone.
+    #[test]
+    fn a_refused_start_ends_no_call() {
+        let mut rig = Rig::talking(&[11, 21, 31]);
+        rig.start(31, 9, 4, s(5));
+        assert_eq!(rig.start(11, 9, 3, s(6)), [ended(11, 9, EndReason::Failed)]);
+        assert_eq!(
+            rig.start(11, 8, 1, s(6)),
+            [ended(11, 8, EndReason::Unavailable)]
+        );
+        assert_eq!(
+            rig.say(11, ToServer::Resume { call: id(7) }, s(7)),
+            [send(11, ToDevice::Resumed { call: id(7) })]
+        );
+    }
+
+    /// A call from another device of an account that is in one never comes
+    /// about: it did not reach anyone, so it leaves no line.
     #[test]
     fn an_account_calls_only_once() {
-        let mut rig = Rig::talking(&[11, 12, 21, 31]);
-        for device in [11, 12] {
+        let mut rig = Rig::talking(&[11, 12, 21, 22, 31]);
+        for device in [12, 22] {
             assert_eq!(
                 rig.start(device, 8, 3, s(6)),
                 [ended(device, 8, EndReason::Failed)]
             );
         }
         assert_eq!(
-            rig.start(31, 9, 3, s(6)),
+            rig.say(11, ToServer::Resume { call: id(7) }, s(7)),
+            [send(11, ToDevice::Resumed { call: id(7) })]
+        );
+        // Nor from a device at which another call rings.
+        let mut rig = Rig::with(&[11, 21, 31]);
+        rig.start(11, 7, 2, s(0));
+        assert_eq!(rig.start(21, 8, 3, s(1)), [ended(21, 8, EndReason::Failed)]);
+        assert!(rig.state.is_ringing(id(7)));
+        assert_eq!(
+            rig.start(31, 9, 3, s(1)),
             [ended(31, 9, EndReason::Unavailable)]
         );
     }
