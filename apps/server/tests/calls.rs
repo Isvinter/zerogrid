@@ -7,7 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use core_sync::call::{EndReason, Incoming, ToDevice, ToServer, TurnAccess};
+use core_sync::call::{EndReason, Incoming, ToDevice, ToServer, TurnAccess, WAKE_AFTER};
 use core_sync::chat::call_line_id;
 use core_sync::wire::{AppKind, NewDevice, RedeemDeviceCode, RedeemInvite, Status};
 use ring::rand::SystemRandom;
@@ -20,7 +20,7 @@ use tungstenite::{HandshakeError, Message, WebSocket};
 use uuid::Uuid;
 use zerogrid_server::Config;
 use zerogrid_server::config::{ApnsHosts, Apple, Calls};
-use zerogrid_server::testing::{self, FakeApple, RunningServer};
+use zerogrid_server::testing::{self, ApnsRequest, FakeAnswer, FakeApple, RunningServer};
 
 const TOPIC: &str = "de.zeibig.zerogrid.trail";
 const TURN_URL: &str = "turn:192.0.2.1:3478?transport=udp";
@@ -66,7 +66,7 @@ fn key_file(dir: &TempDir) -> std::path::PathBuf {
     path
 }
 
-fn start_with(with_calls: bool) -> Server {
+fn start_with(with_calls: bool, with_apple: bool) -> Server {
     let dir = tempfile::tempdir().unwrap();
     let apple = FakeApple::start().unwrap();
     let secret = dir.path().join("turn-secret");
@@ -79,7 +79,7 @@ fn start_with(with_calls: bool) -> Server {
         min_free_mb: 0,
         data: Some(dir.path().join("data")),
         public_url: None,
-        apple: Some(Apple {
+        apple: with_apple.then(|| Apple {
             key_file: key_file(&dir),
             key_id: "KEYID12345".into(),
             team_id: "TEAMID6789".into(),
@@ -104,7 +104,7 @@ fn start_with(with_calls: bool) -> Server {
 }
 
 fn start() -> Server {
-    start_with(true)
+    start_with(true, true)
 }
 
 /// Waits until `check` holds, for at most ten seconds.
@@ -181,6 +181,39 @@ impl Server {
         let (status, _) = self.send("PUT", "/api/v1/push", Some(&phone.token), &body.to_string());
         assert_eq!(status, 204);
         phone
+    }
+
+    /// Another device of the account, woken by Apple for calls only.
+    fn call_phone(&self, of: &Device) -> Device {
+        let phone = self.another(of);
+        let answer = self.register(&phone, &call_push(&call_token(&phone)));
+        assert_eq!(answer, (204, Value::Null));
+        phone
+    }
+
+    fn register(&self, device: &Device, body: &Value) -> (u16, Value) {
+        let token = Some(device.token.as_str());
+        self.send("PUT", "/api/v1/calls/push", token, &body.to_string())
+    }
+
+    /// The devices registered to be woken for calls.
+    fn registered(&self) -> Vec<Uuid> {
+        let path = self.dir.path().join("data").join("zerogrid.sqlite");
+        let db = Connection::open(path).unwrap();
+        let mut found = db.prepare("SELECT device_id FROM voip_devices").unwrap();
+        let rows = found.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+
+    /// The requests to wake `phone` for a call that reached Apple.
+    fn rung(&self, phone: &Device) -> Vec<ApnsRequest> {
+        let mut requests = self.apple.requests();
+        requests.retain(|r| r.token() == call_token(phone));
+        requests
+    }
+
+    fn wait_until_rung(&self, phone: &Device) {
+        eventually("a wake-up for the call", || !self.rung(phone).is_empty());
     }
 
     fn try_open(&self, token: Option<&str>) -> Result<Socket, u16> {
@@ -270,6 +303,15 @@ fn request(url: &str, method: &str, path: &str, token: Option<&str>, body: &str)
         status,
         serde_json::from_slice(&bytes).unwrap_or(Value::Null),
     )
+}
+
+/// Apple's token of `phone` for calls.
+fn call_token(phone: &Device) -> String {
+    format!("ca11{}", phone.id.simple())
+}
+
+fn call_push(token: &str) -> Value {
+    json!({ "token": token, "sandbox": true, "topic": TOPIC })
 }
 
 struct Socket {
@@ -501,7 +543,7 @@ fn who_cannot_be_called_is_unavailable() {
 
 #[test]
 fn without_calls_nothing_changes() {
-    let server = start_with(false);
+    let server = start_with(false, true);
     let alex = server.user("alex");
     let (_, status) = server.send("GET", "/api/v1/status", None, "");
     assert_eq!(status["calls"], false);
@@ -771,5 +813,302 @@ fn the_log_names_nobody() {
     }
     for text in private {
         assert!(!log.contains(&text), "{text} in {log}");
+    }
+}
+
+#[test]
+fn a_closed_app_is_woken() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    server.call_phone(&alex);
+    let mut a = server.open(&alex);
+    let call = a.start(&kim);
+    server.wait_until_rung(&phone);
+    std::thread::sleep(SETTLE);
+    let requests = server.apple.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].token(), call_token(&phone));
+    assert_eq!(requests[0].header("apns-push-type"), Some("voip"));
+    assert_eq!(requests[0].body, br#"{"aps":{}}"#);
+
+    // The app starts, hears what rings and answers.
+    let mut b = server.try_open(Some(&phone.token)).unwrap();
+    let ringing = Some(Incoming {
+        call,
+        from: alex.user,
+        name: "NAME-alex".into(),
+    });
+    assert_eq!(b.hear(), ToDevice::Welcome { ringing });
+    b.say(&ToServer::Accept { call });
+    let accepted = ToDevice::Accepted {
+        call,
+        replaces: None,
+    };
+    assert_eq!(a.hear(), accepted);
+    assert_eq!(b.hear(), accepted);
+}
+
+#[test]
+fn an_open_app_is_not_woken() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    let (mut a, mut b) = (server.open(&alex), server.open(&phone));
+    let call = a.start(&kim);
+    assert!(matches!(b.hear(), ToDevice::Incoming(_)));
+    b.say(&ToServer::Ringing { call });
+    assert_eq!(a.hear(), ToDevice::Ringing { call });
+    std::thread::sleep(WAKE_AFTER + SETTLE);
+    assert!(server.apple.requests().is_empty());
+}
+
+#[test]
+fn a_silent_socket_is_woken_too() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    let (mut a, mut b) = (server.open(&alex), server.open(&phone));
+    let start = Instant::now();
+    a.start(&kim);
+    assert!(matches!(b.hear(), ToDevice::Incoming(_)));
+    server.wait_until_rung(&phone);
+    assert!(start.elapsed() >= WAKE_AFTER);
+    std::thread::sleep(SETTLE);
+    assert_eq!(server.apple.requests().len(), 1);
+}
+
+#[test]
+fn all_phones_of_the_account_are_woken() {
+    let server = start();
+    let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
+    let phones: Vec<Device> = (0..3).map(|_| server.call_phone(&kim)).collect();
+    server.call_phone(&sam);
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    for phone in &phones {
+        server.wait_until_rung(phone);
+    }
+    std::thread::sleep(SETTLE);
+    assert_eq!(server.apple.requests().len(), 3);
+}
+
+/// The second wake-up is only for phones the first one left out.
+#[test]
+fn no_phone_is_woken_twice() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let (closed, slow, silent) = (
+        server.call_phone(&kim),
+        server.call_phone(&kim),
+        server.call_phone(&kim),
+    );
+    // Apple still thinks about this one when the second wake-up comes.
+    let answer = FakeAnswer::Slow(Duration::from_millis(2500), FakeAnswer::Status(200).into());
+    server.apple.answer_for(&call_token(&slow), answer);
+    let (mut a, _b) = (server.open(&alex), server.open(&silent));
+    a.start(&kim);
+    server.wait_until_rung(&silent);
+    std::thread::sleep(SETTLE);
+    for phone in [&closed, &slow, &silent] {
+        assert_eq!(server.rung(phone).len(), 1);
+    }
+}
+
+#[test]
+fn a_busy_apple_is_asked_again() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    server.apple.answer(FakeAnswer::Status(503));
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    server.wait_until_rung(&phone);
+    let first = Instant::now();
+    server.apple.answer(FakeAnswer::Status(200));
+    eventually("the second try", || server.rung(&phone).len() == 2);
+    let pause = first.elapsed();
+    assert!(pause > Duration::from_millis(800) && pause < Duration::from_secs(3));
+}
+
+#[test]
+fn nobody_is_woken_after_the_end() {
+    let server = start();
+    let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
+    let (hung_up, disabled) = (server.call_phone(&kim), server.call_phone(&sam));
+    server.apple.answer(FakeAnswer::Status(503));
+    let (mut a, mut k) = (server.open(&alex), server.open(&kim));
+    let call = a.start(&kim);
+    server.wait_until_rung(&hung_up);
+    a.say(&ToServer::Hangup { call });
+    a.quiet();
+    // The call rings on, but the account may no longer be woken.
+    k.start(&sam);
+    server.wait_until_rung(&disabled);
+    server.disable(&sam);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(server.rung(&hung_up).len(), 1);
+    assert_eq!(server.rung(&disabled).len(), 1);
+}
+
+#[test]
+fn slow_message_wakes_do_not_delay_a_call() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    for _ in 0..8 {
+        let phone = server.phone(&kim);
+        let token = phone.id.simple().to_string();
+        server.apple.answer_for(&token, FakeAnswer::Hang);
+    }
+    let mut a = server.open(&alex);
+    // A missed call is told like a message.
+    let missed = a.start(&kim);
+    a.say(&ToServer::Hangup { call: missed });
+    eventually("eight wake-ups that hang", || {
+        server.apple.requests().len() == 8
+    });
+    let phone = server.call_phone(&kim);
+    let start = Instant::now();
+    a.start(&kim);
+    server.wait_until_rung(&phone);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn the_caller_does_not_wait_for_apple() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    server.apple.answer(FakeAnswer::Hang);
+    let mut a = server.open(&alex);
+    let mut b = server.open(&kim);
+    let start = Instant::now();
+    let call = a.start(&kim);
+    a.quiet();
+    server.wait_until_rung(&phone);
+    assert!(matches!(b.hear(), ToDevice::Incoming(_)));
+    b.say(&ToServer::Ringing { call });
+    assert_eq!(a.hear(), ToDevice::Ringing { call });
+    a.say(&ToServer::Hangup { call });
+    b.ended(call, EndReason::Cancelled);
+    assert!(start.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn signing_out_forgets_the_call_token() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let (removed, off) = (server.call_phone(&kim), server.call_phone(&kim));
+    assert_eq!(server.registered().len(), 2);
+    let path = format!("/api/v1/devices/{}", removed.id);
+    assert_eq!(server.send("DELETE", &path, Some(&kim.token), "").0, 204);
+    assert_eq!(server.registered(), [off.id]);
+    // Also without a registration.
+    for _ in 0..2 {
+        let answer = server.send("DELETE", "/api/v1/calls/push", Some(&off.token), "");
+        assert_eq!(answer.0, 204);
+        assert!(server.registered().is_empty());
+    }
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    a.quiet();
+    std::thread::sleep(SETTLE);
+    assert!(server.apple.requests().is_empty());
+}
+
+#[test]
+fn an_unknown_token_is_forgotten() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    let gone = FakeAnswer::Reason(410, "Unregistered".into());
+    server.apple.answer_for(&call_token(&phone), gone);
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    eventually("the registration is gone", || {
+        server.registered().is_empty()
+    });
+    a.start(&kim);
+    a.quiet();
+    std::thread::sleep(SETTLE);
+    assert_eq!(server.rung(&phone).len(), 1);
+}
+
+#[test]
+fn a_refusal_by_apple_is_logged_without_the_token() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    let refused = FakeAnswer::Reason(403, "InvalidProviderToken".into());
+    server.apple.answer(refused);
+    let mut a = server.open(&alex);
+    let call = a.start(&kim);
+    let line = "refused a wake-up for a call: 403 InvalidProviderToken";
+    eventually("the refusal in the log", || {
+        server.running.log_lines().iter().any(|l| l.contains(line))
+    });
+    let log = server.running.log_lines().join("\n");
+    for private in [
+        call_token(&phone),
+        call.to_string(),
+        phone.id.to_string(),
+        kim.user.to_string(),
+    ] {
+        assert!(!log.contains(&private), "{log}");
+    }
+}
+
+#[test]
+fn only_trail_with_the_right_app_registers_for_calls() {
+    let server = start();
+    let kim = server.user("kim");
+    let phone = server.another(&kim);
+    let good = "a1".repeat(32);
+    let other_topic = |token: &str| {
+        let topic = format!("{TOPIC}.voip");
+        json!({ "token": token, "sandbox": true, "topic": topic })
+    };
+    let error = |status: u16, code: &str| (status, json!({ "error": code }));
+    // The first thing that is wrong counts: app, then topic, then form.
+    let forbidden = server.register(&kim, &other_topic("x"));
+    assert_eq!(forbidden, error(403, "forbidden"));
+    let wrong = server.register(&phone, &other_topic("x"));
+    assert_eq!(wrong, error(409, "wrong_topic"));
+    for token in ["a".repeat(31), "a".repeat(201), format!("../{good}")] {
+        let answer = server.register(&phone, &call_push(&token));
+        assert_eq!(answer, error(400, "bad_request"));
+    }
+    let answer = server.register(&phone, &json!({ "token": good }));
+    assert_eq!(answer, error(400, "bad_request"));
+    let body = call_push(&good).to_string();
+    assert_eq!(server.send("PUT", "/api/v1/calls/push", None, &body).0, 401);
+    assert!(server.registered().is_empty());
+
+    assert_eq!(server.register(&phone, &call_push(&good)).0, 204);
+    // Again, and from the same phone after it signed in anew.
+    assert_eq!(server.register(&phone, &call_push(&good)).0, 204);
+    assert_eq!(server.registered(), [phone.id]);
+    let anew = server.another(&kim);
+    let upper = call_push(&good.to_uppercase());
+    assert_eq!(server.register(&anew, &upper).0, 204);
+    assert_eq!(server.registered(), [anew.id]);
+}
+
+#[test]
+fn without_apple_or_calls_nobody_registers_for_calls() {
+    for (with_calls, with_apple) in [(false, true), (true, false)] {
+        let server = start_with(with_calls, with_apple);
+        let (alex, kim) = (server.user("alex"), server.user("kim"));
+        let phone = server.another(&kim);
+        let answer = server.register(&phone, &call_push(&call_token(&phone)));
+        assert_eq!(answer, (404, json!({ "error": "not_found" })));
+        assert!(server.registered().is_empty());
+        let answer = server.send("DELETE", "/api/v1/calls/push", Some(&phone.token), "");
+        assert_eq!(answer.0, 204);
+        if with_calls {
+            // Connected devices ring all the same.
+            let (mut a, mut b) = (server.open(&alex), server.open(&kim));
+            talk(&mut a, &mut b, &kim);
+        }
     }
 }

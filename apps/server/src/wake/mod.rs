@@ -2,7 +2,8 @@
 //! `Wakes::notify`, which only queues it: the request that stored the
 //! message never waits for Apple and never fails because of it. A task of
 //! its own notes a random number per message and recipient and asks Apple,
-//! a few at a time, to wake each registered device of the recipient.
+//! a few at a time, to wake each registered device of the recipient. Phones
+//! are woken for calls in `calls`, on a way of its own.
 
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,10 +18,12 @@ use crate::http::Log;
 use crate::http_accounts::now_ms;
 
 pub(crate) mod apns;
+pub(crate) mod calls;
 pub(crate) mod store;
 
-use apns::{Apns, Sent, Signer, Target};
-use store::WakeStore;
+use apns::{Apns, Push, Sent, Signer, Target};
+use calls::CallWakes;
+use store::{Purpose, WakeStore};
 
 /// Messages waiting to be woken for at most; more are dropped.
 const QUEUE: usize = 1000;
@@ -52,19 +55,47 @@ pub(crate) struct Wakes {
     /// Taken by `start`.
     waiting: Mutex<Option<mpsc::Receiver<(Uuid, Uuid)>>>,
     shared: Arc<Shared>,
+    lane: Arc<Lane>,
 }
 
+/// What the wake-ups for messages and for calls have in common.
 struct Shared {
     apns: Apns,
     store: Arc<WakeStore>,
-    retries: Mutex<[Duration; 3]>,
-    permits: Arc<Semaphore>,
     /// Cancelled when the server stops: waiting tries end at once.
     stop: CancellationToken,
     /// Where the problems with Apple go.
     log: Log,
+}
+
+/// What each of the two has for itself, so that neither holds up the other.
+struct Lane {
+    purpose: Purpose,
+    /// The pauses before the second, third and fourth try.
+    retries: Mutex<[Duration; 3]>,
+    permits: Arc<Semaphore>,
     last_refused: Mutex<Option<Instant>>,
     last_given_up: Mutex<Option<Instant>>,
+}
+
+impl Lane {
+    fn new(purpose: Purpose, retries: [Duration; 3]) -> Arc<Lane> {
+        Arc::new(Lane {
+            purpose,
+            retries: Mutex::new(retries),
+            permits: Arc::new(Semaphore::new(AT_ONCE)),
+            last_refused: Mutex::new(None),
+            last_given_up: Mutex::new(None),
+        })
+    }
+
+    /// How the log calls one of its wake-ups.
+    fn name(&self) -> &'static str {
+        match self.purpose {
+            Purpose::Messages => "a wake-up",
+            Purpose::Calls => "a wake-up for a call",
+        }
+    }
 }
 
 impl Wakes {
@@ -76,14 +107,16 @@ impl Wakes {
             shared: Arc::new(Shared {
                 apns,
                 store,
-                retries: Mutex::new(RETRIES),
-                permits: Arc::new(Semaphore::new(AT_ONCE)),
                 stop: CancellationToken::new(),
                 log,
-                last_refused: Mutex::new(None),
-                last_given_up: Mutex::new(None),
             }),
+            lane: Lane::new(Purpose::Messages, RETRIES),
         }
+    }
+
+    /// The way to wake phones for calls. It ends with this one.
+    pub(crate) fn for_calls(&self) -> CallWakes {
+        CallWakes::new(self.shared.clone())
     }
 
     /// The app id Apple wakes.
@@ -121,7 +154,7 @@ impl Wakes {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(waiting) = waiting {
-            tokio::spawn(work(self.shared.clone(), waiting));
+            tokio::spawn(work(self.shared.clone(), self.lane.clone(), waiting));
         }
     }
 
@@ -133,7 +166,7 @@ impl Wakes {
     /// Other pauses between tries, for tests.
     pub(crate) fn set_retries(&self, pauses: [Duration; 3]) {
         *self
-            .shared
+            .lane
             .retries
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = pauses;
@@ -145,7 +178,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Takes the queued wake-ups one by one until the server stops.
-async fn work(shared: Arc<Shared>, mut waiting: mpsc::Receiver<(Uuid, Uuid)>) {
+async fn work(shared: Arc<Shared>, lane: Arc<Lane>, mut waiting: mpsc::Receiver<(Uuid, Uuid)>) {
     loop {
         let next = tokio::select! {
             () = shared.stop.cancelled() => return,
@@ -177,16 +210,17 @@ async fn work(shared: Arc<Shared>, mut waiting: mpsc::Receiver<(Uuid, Uuid)>) {
             // Waits while eight requests are on their way: the queue holds the rest.
             let permit = tokio::select! {
                 () = shared.stop.cancelled() => return,
-                permit = shared.permits.clone().acquire_owned() => permit,
+                permit = lane.permits.clone().acquire_owned() => permit,
             };
             let Ok(permit) = permit else { return };
             let shared = shared.clone();
+            let lane = lane.clone();
             let wake = wake.clone();
             tokio::spawn(async move {
-                let stop = shared.stop.clone();
+                let push = Push::Message { wake: &wake };
                 tokio::select! {
-                    () = stop.cancelled() => {}
-                    () = wake_one(&shared, device, &target, &wake, permit) => {}
+                    () = shared.stop.cancelled() => {}
+                    _ = wake_one(&shared, &lane, device, &target, push, permit, || true) => {}
                 }
             });
         }
@@ -195,64 +229,76 @@ async fn work(shared: Arc<Shared>, mut waiting: mpsc::Receiver<(Uuid, Uuid)>) {
 
 /// Asks Apple to wake one device, again after each pause while Apple is
 /// busy or out of reach. Holds a permit only while a request is on its way.
-/// What goes wrong is logged without the device token.
+/// Before each try `wanted` must hold, or it ends. What goes wrong is logged
+/// without the device token. Whether Apple took it.
 async fn wake_one(
     shared: &Shared,
+    lane: &Lane,
     device: Uuid,
     target: &Target,
-    wake: &str,
+    push: Push<'_>,
     permit: OwnedSemaphorePermit,
-) {
+    wanted: impl Fn() -> bool,
+) -> bool {
     let mut permit = Some(permit);
-    let pauses = *shared
-        .retries
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
+    let pauses = *lane.retries.lock().unwrap_or_else(PoisonError::into_inner);
     let tries = pauses.len() + 1;
     let mut last = String::new();
     for pause in [None].into_iter().chain(pauses.map(Some)) {
         if let Some(pause) = pause {
             drop(permit.take());
             tokio::time::sleep(pause).await;
-            let Ok(again) = shared.permits.clone().acquire_owned().await else {
-                return;
+            // No place is taken for a try that would not be made.
+            if !wanted() {
+                return false;
+            }
+            let Ok(again) = lane.permits.clone().acquire_owned().await else {
+                return false;
             };
             permit = Some(again);
         }
-        if !still_registered(shared, device, target).await {
-            return;
+        if !still_registered(shared, device, target, lane.purpose).await || !wanted() {
+            return false;
         }
         let now_s = now_ms() / 1000;
-        match shared.apns.send(target, wake, now_s).await {
-            Sent::Done => return,
+        match shared.apns.send(target, push, now_s).await {
+            Sent::Done => return true,
             Sent::Gone(reason) => {
                 shared.log.write(format!(
                     "zerogrid-server: Apple no longer knows a device: {reason}; \
                      its registration is forgotten"
                 ));
-                forget(shared, device, target).await;
-                return;
+                forget(shared, device, target, lane.purpose).await;
+                return false;
             }
             Sent::Refused(reason) => {
-                shared.log_once(&shared.last_refused, || {
-                    format!("zerogrid-server: Apple refused a wake-up: {reason}")
+                shared.log_once(&lane.last_refused, || {
+                    format!("zerogrid-server: Apple refused {}: {reason}", lane.name())
                 });
-                return;
+                return false;
             }
             Sent::Later(reason) => last = reason,
         }
     }
-    shared.log_once(&shared.last_given_up, || {
-        format!("zerogrid-server: a wake-up was given up after {tries} tries: {last}")
+    shared.log_once(&lane.last_given_up, || {
+        let name = lane.name();
+        format!("zerogrid-server: {name} was given up after {tries} tries: {last}")
     });
+    false
 }
 
 /// Whether the device may still be woken with this token; `false` also
 /// when the database cannot tell.
-async fn still_registered(shared: &Shared, device: Uuid, target: &Target) -> bool {
+async fn still_registered(
+    shared: &Shared,
+    device: Uuid,
+    target: &Target,
+    purpose: Purpose,
+) -> bool {
     let store = shared.store.clone();
     let token = target.token.clone();
-    let found = tokio::task::spawn_blocking(move || store.still_registered(device, &token));
+    let found =
+        tokio::task::spawn_blocking(move || store.still_registered(device, &token, purpose));
     match found.await {
         Ok(Ok(found)) => found,
         Ok(Err(e)) => {
@@ -267,10 +313,10 @@ async fn still_registered(shared: &Shared, device: Uuid, target: &Target) -> boo
 }
 
 /// Forgets the device's token, unless it registered a new one meanwhile.
-async fn forget(shared: &Shared, device: Uuid, target: &Target) {
+async fn forget(shared: &Shared, device: Uuid, target: &Target, purpose: Purpose) {
     let store = shared.store.clone();
     let token = target.token.clone();
-    match tokio::task::spawn_blocking(move || store.forget(device, &token)).await {
+    match tokio::task::spawn_blocking(move || store.forget(device, &token, purpose)).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => eprintln!("zerogrid-server: forgetting a device failed: {e}"),
         Err(e) => eprintln!("zerogrid-server: forgetting a device failed: {e}"),

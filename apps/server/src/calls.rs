@@ -38,10 +38,6 @@ pub(crate) enum Effect {
         message: ToDevice,
     },
     /// Ring the devices of `user` through Apple, except those in `not`.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "waking for a call comes with the next task")
-    )]
     Wake {
         call: Uuid,
         user: Uuid,
@@ -458,10 +454,6 @@ impl CallState {
         effects
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "waking for a call comes with the next task")
-    )]
     pub fn is_ringing(&self, call: Uuid) -> bool {
         self.calls
             .iter()

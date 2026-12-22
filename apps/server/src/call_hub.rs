@@ -27,6 +27,7 @@ use crate::items::Items;
 use crate::turn::Turn;
 use crate::waiters::Waiters;
 use crate::wake::Wakes;
+use crate::wake::calls::{CallWake, CallWakes};
 
 /// Connections at once. They do not count as connections of `http`.
 const MAX_SOCKETS: usize = 200;
@@ -70,6 +71,8 @@ pub(crate) struct Services {
 pub(crate) struct CallHub {
     pub(crate) turn: Turn,
     services: Services,
+    /// Wakes phones that are not connected; `None` without `[apple]`.
+    phones: Option<CallWakes>,
     inner: Mutex<Inner>,
     /// Something happened that may change what is due next.
     changed: Notify,
@@ -102,6 +105,7 @@ impl CallHub {
         let (sender, lines) = mpsc::channel(MAX_LINES);
         CallHub {
             turn,
+            phones: services.wakes.as_ref().map(|wakes| wakes.for_calls()),
             services,
             inner: Mutex::new(Inner {
                 state: CallState::default(),
@@ -121,8 +125,8 @@ impl CallHub {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts watching time and accounts and writing lines, on the runtime
-    /// of the caller. Once only. What it returns ends after `close`, when the
+    /// Starts watching time and accounts, writing lines and waking phones, on
+    /// the runtime of the caller. Once only. What it returns ends after `close`, when the
     /// last line is written.
     pub(crate) fn start(self: &Arc<Self>) -> Option<JoinHandle<()>> {
         let lines = self
@@ -130,6 +134,10 @@ impl CallHub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;
+        if let Some(phones) = &self.phones {
+            let hub = self.clone();
+            phones.start(move |call| hub.lock().state.is_ringing(call));
+        }
         let hub = self.clone();
         tokio::spawn(async move {
             tokio::select! {
@@ -304,11 +312,12 @@ impl CallHub {
     }
 
     /// Carries out `effects` in their order and gives up the lock. Nothing
-    /// here waits: messages and lines are only queued, and problems are logged
-    /// once others may go on.
+    /// here waits: messages, lines and wake-ups are only queued, and problems
+    /// are logged once others may go on.
     fn carry_out(&self, mut inner: MutexGuard<'_, Inner>, effects: Vec<Effect>, now: Instant) {
         let mut effects = VecDeque::from(effects);
         let mut lines_missing = 0;
+        let mut wakes_missing = 0;
         while let Some(effect) = effects.pop_front() {
             match effect {
                 Effect::Send { device, message } => {
@@ -336,15 +345,23 @@ impl CallHub {
                         .is_some_and(|lines| lines.try_send(line).is_err());
                     lines_missing += usize::from(full);
                 }
-                // Task 4 plugs in here: ring the phones of `user` through
-                // Apple. Until then only connected devices ring.
-                Effect::Wake { .. } => {}
+                Effect::Wake { call, user, not } => {
+                    if let Some(phones) = &self.phones {
+                        let queued = phones.wake(CallWake { call, user, not });
+                        wakes_missing += usize::from(!queued);
+                    }
+                }
             }
         }
         drop(inner);
         if lines_missing > 0 {
             self.problem(&format!(
                 "too many calls ended at once, {lines_missing} lines are missing"
+            ));
+        }
+        if wakes_missing > 0 {
+            self.problem(&format!(
+                "too many wake-ups waiting, {wakes_missing} dropped"
             ));
         }
     }

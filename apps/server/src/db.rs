@@ -146,6 +146,17 @@ CREATE TABLE wakes (
 ) STRICT;
 CREATE INDEX wakes_by_age ON wakes(created_at);
 ",
+    // 6: waking phones for a call. Apple gives a device a token of its own
+    // for that.
+    "
+CREATE TABLE voip_devices (
+    device_id BLOB PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+    apns_token TEXT NOT NULL,
+    sandbox INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    UNIQUE (apns_token, sandbox)
+) STRICT;
+",
 ];
 
 /// The schema version this program writes.
@@ -232,7 +243,7 @@ mod tests {
     }
 
     const OLD_TABLES: [&str; 4] = ["users", "invites", "device_codes", "devices"];
-    const NEW_TABLES: [&str; 11] = [
+    const NEW_TABLES: [&str; 12] = [
         "items",
         "sync_seq",
         "item_files",
@@ -244,6 +255,7 @@ mod tests {
         "deliveries",
         "push_devices",
         "wakes",
+        "voip_devices",
     ];
 
     #[test]
@@ -277,12 +289,63 @@ mod tests {
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(version, 5);
+        assert_eq!(version, 6);
         let after: Vec<Vec<String>> = OLD_TABLES.iter().map(|t| rows(&conn, t)).collect();
         assert_eq!(after, before);
         for table in NEW_TABLES {
             assert!(rows(&conn, table).is_empty(), "{table}");
         }
+    }
+
+    #[test]
+    fn a_database_from_before_calls_survives() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let tables: Vec<&str> = OLD_TABLES
+            .into_iter()
+            .chain(NEW_TABLES)
+            .filter(|table| *table != "voip_devices")
+            .collect();
+        let before: Vec<Vec<String>> = {
+            let conn = Connection::open(data.join("zerogrid.sqlite")).unwrap();
+            for sql in &MIGRATIONS[..5] {
+                conn.execute_batch(sql).unwrap();
+            }
+            conn.pragma_update(None, "user_version", 5).unwrap();
+            conn.execute_batch(
+                "INSERT INTO users VALUES (x'01', 'alex', 'Alex', '$argon2id$x', 0, 5);
+                 INSERT INTO invites VALUES (x'02', x'01', 5, 6);
+                 INSERT INTO device_codes VALUES (x'03', x'01', 7, NULL);
+                 INSERT INTO devices VALUES (x'04', x'01', 'iPhone', 'trail', x'05', 6, 8);
+                 INSERT INTO items VALUES (x'01', x'06', 'tour', NULL, 9, 0, 1, '{}', '[]', 1);
+                 INSERT INTO sync_seq VALUES (x'01', 1);
+                 INSERT INTO item_files VALUES (x'01', x'06', 'aa');
+                 INSERT INTO files VALUES (x'01', 'aa', 3, 9, NULL);
+                 INSERT INTO incoming VALUES (x'01', 'bb', 4, 9);
+                 INSERT INTO chats VALUES (x'07', 9, 10);
+                 INSERT INTO chat_members VALUES (x'07', x'01');
+                 INSERT INTO chat_messages VALUES (x'08', x'07', x'01');
+                 INSERT INTO deliveries VALUES (x'01', 'aa', x'01');
+                 INSERT INTO push_devices VALUES (x'04', 'cc', 1, x'09', 11);
+                 INSERT INTO wakes VALUES (x'0a', x'01', x'06', 12);",
+            )
+            .unwrap();
+            tables.iter().map(|t| rows(&conn, t)).collect()
+        };
+        for (name, table) in tables.iter().zip(&before) {
+            assert_eq!(table.len(), 1, "{name}");
+        }
+
+        let db = Db::open(&data).unwrap();
+        let conn = db.lock();
+        let version: i64 = conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, 6);
+        let after: Vec<Vec<String>> = tables.iter().map(|t| rows(&conn, t)).collect();
+        assert_eq!(after, before);
+        assert!(rows(&conn, "voip_devices").is_empty());
     }
 
     #[test]
@@ -292,12 +355,12 @@ mod tests {
         drop(Db::open(&data).unwrap());
         {
             let conn = Connection::open(data.join("zerogrid.sqlite")).unwrap();
-            conn.pragma_update(None, "user_version", 6).unwrap();
+            conn.pragma_update(None, "user_version", 7).unwrap();
         }
         match Db::open(&data) {
             Err(DbError::TooNew {
-                found: 6,
-                supported: 5,
+                found: 7,
+                supported: 6,
             }) => {}
             Err(other) => panic!("wrong error: {other}"),
             Ok(_) => panic!("opened a newer database"),
