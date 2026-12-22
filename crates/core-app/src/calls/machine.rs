@@ -28,6 +28,8 @@ use uuid::Uuid;
 const REMEMBERED: usize = 16;
 /// Candidates that wait for the description of the other device, at most.
 const MAX_HELD: usize = 256;
+/// The pause after a failed try to get the access doubles this often.
+const MAX_DOUBLED: u32 = 3;
 const HIDDEN: &str = "<redacted>";
 
 /// How long the machine waits for what; other values only in tests.
@@ -46,7 +48,8 @@ pub struct CallTiming {
     pub woken: Duration,
     /// An access to the relay older than this is renewed before a restart.
     pub access_age: Duration,
-    /// Until the access is asked for again after a failure.
+    /// Until the access is asked for again after a failure; doubled with
+    /// every further one, up to eight times as long.
     pub access_retry: Duration,
     /// For a connection to tell the server that a call is over. After that
     /// time without a word it ends the call by itself.
@@ -364,7 +367,9 @@ struct Sound {
     access_since: Instant,
     /// The access was asked for and has not come yet.
     fetching: bool,
-    /// When to ask for it again.
+    /// How often in a row asking for it failed.
+    failed: u32,
+    /// When to ask for it again; only while something waits for it.
     fetch_at: Option<Instant>,
     /// `Open` went to the app.
     open: bool,
@@ -397,6 +402,7 @@ impl Sound {
             access: None,
             access_since: now,
             fetching: false,
+            failed: 0,
             fetch_at: None,
             open: false,
             round: 0,
@@ -418,6 +424,23 @@ impl Sound {
         if !self.fetching {
             self.fetching = true;
             step.orders.push(Order::FetchAccess);
+        }
+    }
+
+    /// The access did not come: asks again after a while if need be.
+    fn fetch_failed(&mut self, step: &Step) {
+        self.fetching = false;
+        let pause = step.timing.access_retry * (1 << self.failed.min(MAX_DOUBLED));
+        self.failed = self.failed.saturating_add(1);
+        self.fetch_at = Some(step.now + pause);
+        self.fetch_only_if_needed();
+    }
+
+    /// Asks no more if nothing waits for the access: neither the beginning
+    /// nor a restart by one of the two devices.
+    fn fetch_only_if_needed(&mut self) {
+        if self.open && !self.restart_waits && self.offered.is_none() {
+            self.fetch_at = None;
         }
     }
 
@@ -569,6 +592,9 @@ impl Call {
         if self.sound.offer == OfferState::Sent {
             self.sound.offer = OfferState::Lost;
         }
+        if self.sound.fetch_at.is_some() {
+            self.sound.fetch(step);
+        }
         let call = self.id;
         if self.phase == CallPhase::Calling {
             self.interrupted = self.known;
@@ -631,7 +657,7 @@ impl Call {
             return;
         }
         let Some(access) = sound.access.clone() else {
-            return;
+            return sound.fetch(step);
         };
         sound.open = true;
         let offer = self.outgoing;
@@ -671,13 +697,11 @@ impl Call {
 
     fn access(&mut self, access: Result<TurnAccess, SyncError>, step: &mut Step) {
         let sound = &mut self.sound;
-        sound.fetching = false;
         let Ok(access) = access else {
-            if sound.fresh_access(step).is_none() {
-                sound.fetch_at = Some(step.now + step.timing.access_retry);
-            }
-            return;
+            return sound.fetch_failed(step);
         };
+        sound.fetching = false;
+        sound.failed = 0;
         sound.fetch_at = None;
         sound.access = Some(access.clone());
         sound.access_since = step.now;
@@ -780,6 +804,7 @@ impl Call {
         sound.unsettled = false;
         sound.restart_waits = false;
         sound.restart_at = None;
+        sound.fetch_only_if_needed();
         if !sound.flowed {
             sound.flowed = true;
             step.send(ToServer::Connected { call: self.id });
@@ -1116,6 +1141,8 @@ impl Machine {
             call.forgotten = true;
             call.sound.restart_at = None;
             call.sound.restart_waits = false;
+            call.sound.offered = None;
+            call.sound.fetch_only_if_needed();
         } else {
             self.end(reason.into(), step);
         }
@@ -1837,6 +1864,48 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_access_is_asked_for_only_while_needed() {
+        let failed = || Event::Access(Err(SyncError::Unreachable));
+        let mut anna = Phone::offline();
+        anna.no_access = true;
+        let mut now = Instant::now();
+        anna.up(None, now);
+        anna.on(start(CALL), now);
+        anna.on(resumed(CALL), now);
+        // While it rings, with growing pauses.
+        for pause in [1, 2, 4, 8, 8] {
+            assert!(anna.on(failed(), now).is_empty());
+            assert_eq!(anna.machine.next_due(), Some(now + secs(pause)));
+            now += secs(pause);
+            assert_eq!(anna.tick(now), [Order::FetchAccess]);
+        }
+        // At once when it is needed now, or when the network is back.
+        anna.on(failed(), now);
+        let orders = anna.on(accepted(CALL), now);
+        assert_eq!(count(&orders, &Order::FetchAccess), 1);
+        anna.on(failed(), now);
+        anna.on(Event::SocketDown, now);
+        let orders = anna.on(Event::SocketUp, now);
+        assert_eq!(count(&orders, &Order::FetchAccess), 1);
+
+        // A restart waits for it, and the sound comes back without one.
+        let mut pair = Pair::talking();
+        let now = pair.now + secs(61 * 60);
+        pair.anna.no_access = true;
+        pair.anna.on(Event::Media(MediaEvent::Failed), now);
+        pair.anna.on(failed(), now);
+        assert_eq!(pair.anna.machine.next_due(), Some(now + secs(1)));
+        pair.anna.on(Event::Media(MediaEvent::Connected), now);
+        assert_eq!(pair.anna.machine.next_due(), None);
+
+        // The server forgets the call while it is asked for.
+        pair.anna.on(Event::Media(MediaEvent::Failed), now);
+        pair.anna.on(ended(CALL, EndReason::Unknown), now);
+        pair.anna.on(failed(), now);
+        assert_eq!(pair.anna.machine.next_due(), Some(now + secs(20)));
+    }
+
+    #[test]
     fn elsewhere_stops_the_ringing() {
         for answered in [false, true] {
             let mut pair = Pair::ringing();
@@ -2161,6 +2230,7 @@ mod tests {
                 if !opened {
                     // Accepted, but the access never came.
                     pair.anna.machine.call.as_mut().unwrap().sound.access = None;
+                    pair.anna.no_access = true;
                     pair.anna.on(accepted(CALL), now);
                 }
                 let mut orders = way(&mut pair.anna, now);
