@@ -11,7 +11,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_sync::call::{EndReason, ToDevice, ToServer};
+use core_sync::call::{EndReason, MAX_MESSAGE, ToServer};
 use core_sync::chat::call_line_id;
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -32,6 +32,9 @@ use crate::wake::Wakes;
 const MAX_SOCKETS: usize = 200;
 /// Messages waiting for one device; one more closes its connection.
 const MAX_WAITING: usize = 256;
+/// Bytes of a message to a device at most: a signal as long as a device may
+/// send one, with room for what the server writes around the payload.
+const MAX_TEXT: usize = MAX_MESSAGE + 256;
 /// Lines of calls waiting to be written; more are dropped.
 const MAX_LINES: usize = 1000;
 
@@ -189,8 +192,7 @@ impl CallHub {
         inner.connections.insert(who.device, connection);
         let now = Instant::now();
         let effects = inner.state.connected(&who, now);
-        self.carry_out(&mut inner, effects, now);
-        drop(inner);
+        self.carry_out(inner, effects, now);
         self.changed.notify_one();
         Some(Seat {
             hub: self.clone(),
@@ -210,11 +212,8 @@ impl CallHub {
         });
     }
 
-    /// Why `user` cannot call `to`, if so.
-    pub(crate) async fn refusal(&self, user: Uuid, to: Uuid) -> Option<EndReason> {
-        if user == to {
-            return Some(EndReason::Unavailable);
-        }
+    /// Why nobody can call `to`, if so.
+    pub(crate) async fn refusal(&self, to: Uuid) -> Option<EndReason> {
         let accounts = self.services.accounts.clone();
         match blocking(move || accounts.active_among(&[to])).await {
             Ok(active) if active.is_empty() => Some(EndReason::Unavailable),
@@ -289,7 +288,7 @@ impl CallHub {
                     let mut inner = self.lock();
                     let now = Instant::now();
                     let effects = inner.state.tick(now);
-                    self.carry_out(&mut inner, effects, now);
+                    self.carry_out(inner, effects, now);
                 }
             }
         }
@@ -300,25 +299,30 @@ impl CallHub {
         let mut inner = self.lock();
         let now = Instant::now();
         let effects = rule(&mut inner, now);
-        self.carry_out(&mut inner, effects, now);
-        drop(inner);
+        self.carry_out(inner, effects, now);
         self.changed.notify_one();
     }
 
-    /// Carries out `effects` in their order. Nothing here waits: messages and
-    /// lines are only queued.
-    fn carry_out(&self, inner: &mut Inner, effects: Vec<Effect>, now: Instant) {
+    /// Carries out `effects` in their order and gives up the lock. Nothing
+    /// here waits: messages and lines are only queued, and problems are logged
+    /// once others may go on.
+    fn carry_out(&self, mut inner: MutexGuard<'_, Inner>, effects: Vec<Effect>, now: Instant) {
         let mut effects = VecDeque::from(effects);
+        let mut lines_missing = 0;
         while let Some(effect) = effects.pop_front() {
             match effect {
                 Effect::Send { device, message } => {
                     let Some(connection) = inner.connections.get(&device) else {
                         continue;
                     };
-                    // As text, which is never larger than what came in.
-                    let queued = serde_json::to_string(&message)
-                        .is_ok_and(|text| connection.queue.try_send(text).is_ok());
-                    if !queued {
+                    // As text, whose size is known. A signal was read and is
+                    // written anew here, which makes some numbers longer:
+                    // `1e15` becomes `1000000000000000.0`.
+                    let text = serde_json::to_string(&message).unwrap_or_default();
+                    if text.is_empty() || text.len() > MAX_TEXT {
+                        continue;
+                    }
+                    if connection.queue.try_send(text).is_err() {
                         // It does not read. With one message missing, the
                         // later ones would be of no use.
                         inner.connections.remove(&device);
@@ -330,14 +334,18 @@ impl CallHub {
                         .lines
                         .as_ref()
                         .is_some_and(|lines| lines.try_send(line).is_err());
-                    if full {
-                        self.problem("too many calls ended at once, a line is missing");
-                    }
+                    lines_missing += usize::from(full);
                 }
                 // Task 4 plugs in here: ring the phones of `user` through
                 // Apple. Until then only connected devices ring.
                 Effect::Wake { .. } => {}
             }
+        }
+        drop(inner);
+        if lines_missing > 0 {
+            self.problem(&format!(
+                "too many calls ended at once, {lines_missing} lines are missing"
+            ));
         }
     }
 
@@ -402,15 +410,10 @@ impl Seat {
         self.queue.recv().await
     }
 
-    /// The device says `message`.
-    pub(crate) fn say(&self, message: ToServer) {
-        self.act(|state, now| state.handle(&self.who, message, now, now_ms()));
-    }
-
-    /// Tells the device `message`, after all that waits for it already.
-    pub(crate) fn tell(&self, message: ToDevice) {
-        let device = self.who.device;
-        self.act(|_, _| vec![Effect::Send { device, message }]);
+    /// The device says `message`. For a `Start`, `refused` is what `refusal`
+    /// gave.
+    pub(crate) fn say(&self, message: ToServer, refused: Option<EndReason>) {
+        self.act(|state, now| state.handle(&self.who, message, refused, now, now_ms()));
     }
 
     /// `rule` applies only as long as this is the connection of the device.
@@ -486,8 +489,8 @@ mod tests {
     fn talking(a: &Seat, b: &Seat) -> Uuid {
         let call = Uuid::from_u128(7);
         let to = b.who.user;
-        a.say(ToServer::Start { call, to });
-        b.say(ToServer::Accept { call });
+        a.say(ToServer::Start { call, to }, None);
+        b.say(ToServer::Accept { call }, None);
         call
     }
 
@@ -499,23 +502,46 @@ mod tests {
         // `Welcome`, `Incoming` and `Accepted` wait already.
         for n in 0..MAX_WAITING - 3 {
             let payload = json!(n);
-            a.say(ToServer::Signal { call, payload });
+            a.say(ToServer::Signal { call, payload }, None);
         }
         assert!(!b.closed.is_cancelled());
         let payload = json!("one too many");
-        a.say(ToServer::Signal { call, payload });
+        a.say(ToServer::Signal { call, payload }, None);
         assert!(b.closed.is_cancelled() && !a.closed.is_cancelled());
         // Nothing comes after the gap, also when there is room again.
         while b.queue.try_recv().is_ok() {}
         let payload = json!("late");
-        a.say(ToServer::Signal { call, payload });
+        a.say(ToServer::Signal { call, payload }, None);
         assert!(b.queue.try_recv().is_err());
         // The call waits for the device to come back.
         let back = hub.join(member(2)).unwrap();
         drop(b);
-        back.say(ToServer::Resume { call });
+        back.say(ToServer::Resume { call }, None);
         assert_eq!(hub.lock().connections.len(), 2);
         assert_eq!(hub.lock().state.accounts().len(), 2);
+    }
+
+    #[test]
+    fn a_signal_that_grows_too_long_is_dropped() {
+        let (_dir, hub) = hub();
+        let (a, mut b) = (hub.join(member(1)).unwrap(), hub.join(member(2)).unwrap());
+        let call = talking(&a, &b);
+        while b.queue.try_recv().is_ok() {}
+        let signal = |payload: &str| {
+            let text = format!(r#"{{"type":"signal","call":"{call}","payload":{payload}}}"#);
+            assert!(text.len() <= MAX_MESSAGE);
+            serde_json::from_str::<ToServer>(&text).unwrap()
+        };
+        // Below the limit as it came in, far above it as it would go out.
+        let numbers = vec!["1e15"; 13_000].join(",");
+        a.say(signal(&format!("[{numbers}]")), None);
+        assert!(b.queue.try_recv().is_err());
+        // One that is as long as may be goes through, and so does the call.
+        let frame = format!(r#"{{"type":"signal","call":"{call}","payload":""}}"#).len();
+        let longest = format!("\"{}\"", "x".repeat(MAX_MESSAGE - frame));
+        a.say(signal(&longest), None);
+        assert_eq!(b.queue.try_recv().unwrap().len(), MAX_MESSAGE);
+        assert!(!b.closed.is_cancelled());
     }
 
     #[test]
@@ -525,7 +551,7 @@ mod tests {
         let call = talking(&old, &b);
         let _new = hub.join(member(1)).unwrap();
         assert!(old.closed.is_cancelled());
-        old.say(ToServer::Hangup { call });
+        old.say(ToServer::Hangup { call }, None);
         drop(old);
         assert_eq!(hub.lock().state.accounts().len(), 2);
         assert_eq!(hub.lock().connections.len(), 2);

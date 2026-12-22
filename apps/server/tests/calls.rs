@@ -591,6 +591,8 @@ fn disabling_an_account_ends_its_call() {
     server.disable(&eve);
     b.ended(call, EndReason::Hangup);
     b.quiet();
+    // The lines are written after the devices are told.
+    std::thread::sleep(SETTLE);
     assert!(server.lines(&kim).is_empty());
 }
 
@@ -655,6 +657,39 @@ fn a_silent_socket_is_closed() {
     b.closed();
     a.quiet();
     eventually("one socket left", || server.sockets() == 1);
+}
+
+/// Its messages no longer fit into the buffers of the connection, so the
+/// server hangs in the middle of writing one.
+#[test]
+fn a_socket_that_does_not_read_is_closed() {
+    let server = start();
+    let silence = Duration::from_millis(1500);
+    testing::set_call_limits(&server.running, LONG, silence);
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let (mut a, mut b) = (server.open(&alex), server.open(&kim));
+    let call = talk(&mut a, &mut b, &kim);
+    let begun = Instant::now();
+    // Fewer than may wait for a device, so it is not closed because of that.
+    for _ in 0..250 {
+        let payload = json!("x".repeat(60 << 10));
+        a.say(&ToServer::Signal { call, payload });
+    }
+    a.quiet();
+    assert_eq!(server.sockets(), 2);
+    while server.sockets() == 2 {
+        assert!(begun.elapsed() < Duration::from_secs(10), "still open");
+        a.quiet();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // Not at once, but because of the silence. The other one goes on.
+    assert!(begun.elapsed() > Duration::from_secs(1));
+    a.quiet();
+    let mut back = server.open(&kim);
+    assert_eq!(server.sockets(), 2);
+    back.say(&ToServer::Resume { call });
+    assert_eq!(back.hear(), ToDevice::Resumed { call });
+    still_talking(&mut a, &mut back, call);
 }
 
 #[test]

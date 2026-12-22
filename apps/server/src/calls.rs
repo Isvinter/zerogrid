@@ -249,6 +249,14 @@ impl Over {
     }
 }
 
+/// What a `Start` asks for.
+struct NewCall {
+    id: Uuid,
+    to: Uuid,
+    /// Why `to` cannot be called, if so.
+    refused: Option<EndReason>,
+}
+
 /// How a call ends.
 struct End {
     reason: EndReason,
@@ -294,12 +302,13 @@ impl CallState {
     }
 
     /// Takes a message of a connected device; one that is not connected (any
-    /// more) is not heard. The caller of this has checked that the user of a
-    /// `Start` can be called.
+    /// more) is not heard. `refused` says why the user of a `Start` cannot be
+    /// called, if so; only a call that is really new ends because of it.
     pub fn handle(
         &mut self,
         who: &Member,
         message: ToServer,
+        refused: Option<EndReason>,
         now: Instant,
         now_ms: i64,
     ) -> Vec<Effect> {
@@ -311,7 +320,12 @@ impl CallState {
         self.heard(who.device, now);
         match message {
             ToServer::Start { call, to } => {
-                self.start(&mut effects, who, call, to, now, now_ms);
+                let new = NewCall {
+                    id: call,
+                    to,
+                    refused,
+                };
+                self.start(&mut effects, who, new, now, now_ms);
             }
             ToServer::Ringing { call } => self.rings(&mut effects, who, call),
             ToServer::Accept { call } => self.accept(&mut effects, who, call, now),
@@ -534,8 +548,7 @@ impl CallState {
         &mut self,
         effects: &mut Vec<Effect>,
         who: &Member,
-        id: Uuid,
-        to: Uuid,
+        NewCall { id, to, refused }: NewCall,
         now: Instant,
         now_ms: i64,
     ) {
@@ -549,12 +562,12 @@ impl CallState {
         if self.is_taken(id) {
             return self.send_ended(effects, who.device, id, EndReason::Failed);
         }
-        if to == who.user {
-            return self.send_ended(effects, who.device, id, EndReason::Unavailable);
-        }
         if let Some((index, role)) = self.party(who.device) {
             // It hung up without a connection, or it would not call anew.
             self.leave(effects, index, role, who.device, now);
+        }
+        if to == who.user {
+            return self.send_ended(effects, who.device, id, EndReason::Unavailable);
         }
         if let Some(index) = self.call_of(who.user) {
             let call = &self.calls[index];
@@ -565,6 +578,9 @@ impl CallState {
             // One call for each account. This one has reached nobody, so it
             // is not `Busy`, which would leave a missed call at the other.
             return self.send_ended(effects, who.device, id, EndReason::Failed);
+        }
+        if let Some(reason) = refused {
+            return self.send_ended(effects, who.device, id, reason);
         }
         if self.call_of(to).is_some() {
             self.send_ended(effects, who.device, id, EndReason::Busy);
@@ -910,7 +926,18 @@ mod tests {
 
         fn say(&mut self, device: u128, message: ToServer, at: Duration) -> Vec<Effect> {
             self.state
-                .handle(&member(device), message, self.zero + at, BEGAN)
+                .handle(&member(device), message, None, self.zero + at, BEGAN)
+        }
+
+        /// A start to someone who cannot be called because of `reason`.
+        fn refused(&mut self, call: u128, to: u128, reason: EndReason, at: u64) -> Vec<Effect> {
+            let message = ToServer::Start {
+                call: id(call),
+                to: id(to),
+            };
+            let now = self.zero + s(at);
+            self.state
+                .handle(&member(11), message, Some(reason), now, BEGAN)
         }
 
         fn start(&mut self, device: u128, call: u128, to: u128, at: Duration) -> Vec<Effect> {
@@ -1168,16 +1195,64 @@ mod tests {
         );
     }
 
-    /// A start that comes to nothing by itself leaves the call alone.
+    /// The device has left its old call also when the new one is refused.
     #[test]
-    fn a_refused_start_ends_no_call() {
+    fn a_refused_start_ends_the_old_call_too() {
+        for reason in [EndReason::Unavailable, EndReason::Failed] {
+            let mut rig = Rig::talking(&[11, 21]);
+            assert_eq!(
+                rig.refused(8, 3, reason, 9),
+                [
+                    ended(21, 7, EndReason::Hangup),
+                    line(7, CallOutcome::Answered, Some(4)),
+                    ended(11, 8, reason),
+                ]
+            );
+            assert!(rig.state.calls.is_empty());
+        }
+        // Calling oneself is refused by the rules themselves.
+        let mut rig = Rig::talking(&[11, 21]);
+        assert_eq!(
+            rig.start(11, 8, 1, s(9)),
+            [
+                ended(21, 7, EndReason::Hangup),
+                line(7, CallOutcome::Answered, Some(4)),
+                ended(11, 8, EndReason::Unavailable),
+            ]
+        );
+    }
+
+    /// Only a new call is refused, not the repeated start of one that exists.
+    #[test]
+    fn a_repeated_start_is_not_refused() {
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        assert_eq!(rig.refused(7, 2, EndReason::Failed, 1), []);
+        assert!(rig.state.is_ringing(id(7)));
+        rig.accept(21, 7, s(2));
+        assert_eq!(
+            rig.refused(7, 2, EndReason::Failed, 3),
+            [accepted(11, 7, None)]
+        );
+        rig.say(21, ToServer::Hangup { call: id(7) }, s(4));
+        assert_eq!(
+            rig.refused(7, 2, EndReason::Unavailable, 5),
+            [ended(11, 7, EndReason::Hangup)]
+        );
+        // Calling back whoever calls is an answer to the call that rings.
+        rig.start(21, 8, 1, s(6));
+        assert_eq!(
+            rig.refused(9, 2, EndReason::Failed, 7),
+            [accepted(21, 8, None), accepted(11, 8, Some(9))]
+        );
+    }
+
+    /// A start with the id of another call leaves the own call alone.
+    #[test]
+    fn a_start_with_a_taken_id_ends_no_call() {
         let mut rig = Rig::talking(&[11, 21, 31]);
         rig.start(31, 9, 4, s(5));
         assert_eq!(rig.start(11, 9, 3, s(6)), [ended(11, 9, EndReason::Failed)]);
-        assert_eq!(
-            rig.start(11, 8, 1, s(6)),
-            [ended(11, 8, EndReason::Unavailable)]
-        );
         assert_eq!(
             rig.say(11, ToServer::Resume { call: id(7) }, s(7)),
             [send(11, ToDevice::Resumed { call: id(7) })]

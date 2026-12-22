@@ -11,7 +11,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Extension, Router};
-use core_sync::call::{MAX_MESSAGE, ToDevice, ToServer};
+use core_sync::call::{MAX_MESSAGE, ToServer};
 use core_sync::wire::code;
 use tokio::time::Instant;
 
@@ -120,12 +120,11 @@ async fn talk(socket: &mut WebSocket, hub: &CallHub, seat: &mut Seat) {
     }
 }
 
-/// Takes a message; a call to someone who cannot be called ends here.
+/// Takes a message, for a call together with whether it may come about.
 async fn hear(hub: &CallHub, seat: &Seat, message: ToServer) {
-    if let ToServer::Start { call, to } = message
-        && let Some(reason) = hub.refusal(seat.who().user, to).await
-    {
-        return seat.tell(ToDevice::Ended { call, reason });
-    }
-    seat.say(message);
+    let refused = match message {
+        ToServer::Start { to, .. } => hub.refusal(to).await,
+        _ => None,
+    };
+    seat.say(message, refused);
 }
