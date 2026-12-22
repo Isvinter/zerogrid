@@ -8,9 +8,43 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         // PushKit must be registered at every launch, also when iOS starts the app for a VoIP push.
         Telefon.shared.setUp()
         Model.shared.launched()
+        #if targetEnvironment(simulator)
+        Fernbedienung.start()
+        #endif
         return true
     }
 }
+
+#if targetEnvironment(simulator)
+/// The Mac has no Simulator window: buttons are pressed from the shell with
+/// `xcrun simctl spawn <sim> notifyutil -p anruf.anrufen` (annehmen, ablehnen, auflegen, ping).
+enum Fernbedienung {
+    static let commands = ["anrufen", "annehmen", "ablehnen", "auflegen", "ping"]
+
+    static func start() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        for command in commands {
+            CFNotificationCenterAddObserver(center, nil, { _, _, name, _, _ in
+                guard let name = name?.rawValue as String? else { return }
+                DispatchQueue.main.async { Fernbedienung.run(String(name.dropFirst(6))) }
+            }, "anruf.\(command)" as CFString, nil, .deliverImmediately)
+        }
+    }
+
+    static func run(_ command: String) {
+        let model = Model.shared
+        model.log("Fernbedienung: \(command)")
+        switch command {
+        case "anrufen": model.callTapped()
+        case "annehmen": model.answer()
+        case "ablehnen": model.hangup()
+        case "auflegen": model.hangupTapped()
+        case "ping": model.measurePing()
+        default: break
+        }
+    }
+}
+#endif
 
 @main
 struct AnrufVersuchApp: App {

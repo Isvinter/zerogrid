@@ -74,17 +74,17 @@ und „Protokoll“). Wichtig sind: `erster eigener Kandidat: Relay`, `ICE: verb
 
 | Nr | Lage | Ergebnis |
 |----|------|----------|
-| 1 | Heim-WLAN, beide Apps offen. Simulator ruft iPhone, iPhone nimmt in der iOS-Anruf-Oberfläche an. Sprechen in beide Richtungen. | |
-| 2 | Wie 1, iPhone ruft Simulator, Simulator nimmt mit „Annehmen“ an. | |
-| 3 | iPhone im Mobilfunk (WLAN aus, VPN „Bei Bedarf“), App offen. Anruf in beide Richtungen; Klang, RTT. | |
-| 4 | Wie 3, 15–20 Minuten Gespräch (Radio/Podcast neben den Mac stellen genügt). Aussetzer? Verlust am Ende? | |
-| 5 | Gespräch im Heim-WLAN beginnen, dann am iPhone WLAN aus (oder hinausgehen). Wie lange bis Ton wieder kommt? Kommt er? | |
-| 6 | Mobilfunk, iPhone gesperrt, App weggewischt. Im Simulator „Anrufen“ (zeigt „Gegenseite nicht verbunden“), dann Weckruf senden. Klingelt es? Sekunden von „sende Weckruf“ bis zum Klingeln? Steht nach kurzer Zeit „sim“ statt „ZeroGrid“? Annehmen, sprechen. | |
-| 7 | Wie 6, aber ohne „Anrufen“ im Simulator. Nach 8 s muss der Anruf von selbst enden. Danach Schritt 6 noch einmal: klingelt es wieder? | |
-| 8 | Wie 6, eine Stunde gesperrt liegen lassen, dann. | |
-| 9 | Ablehnen am iPhone; Simulator ruft, während iPhone schon im Gespräch ist (besetzt). | |
-| 10 | Telefon-App des iPhones → Anrufliste: darf keinen Versuchs-Anruf zeigen. | |
-| 11 | Wenn zur Hand: Bluetooth-Kopfhörer im Gespräch, Lautsprecher an/aus, Stumm. | |
+| 1 | Heim-WLAN, beide Apps offen. Simulator ruft iPhone, iPhone nimmt in der iOS-Anruf-Oberfläche an. Sprechen in beide Richtungen. | OK (2026-12-21). Ton beide Richtungen gut. Ton 6 s nach Annehmen (einmalig, später nicht wieder). |
+| 2 | Wie 1, iPhone ruft Simulator, Simulator nimmt mit „Annehmen“ an. | OK. ICE 0,45 s, Ton 2,1 s nach Annehmen. |
+| 3 | iPhone im Mobilfunk (WLAN aus, VPN „Bei Bedarf“), App offen. Anruf in beide Richtungen; Klang, RTT. | OK, beide Richtungen. ICE ~0,8 s, Ton ~2 s nach Annehmen. Verzögerung klein, Klang sehr gut. |
+| 4 | Wie 3, 15–20 Minuten Gespräch (Radio/Podcast neben den Mac stellen genügt). Aussetzer? Verlust am Ende? | OK. 20 min 30 s, keine Aussetzer. RTT 40–60 ms (zum Schluss bis 89), Jitter 2–10 ms, Verlust 0 von ~60 700, Überbrückt 0,1 %. |
+| 5 | Gespräch im Heim-WLAN beginnen, dann am iPhone WLAN aus (oder hinausgehen). Wie lange bis Ton wieder kommt? Kommt er? | OK. iPhone bittet um ICE-Neustart, ~3,6 s ohne Ton (≈180 Pakete fehlen, Verlust 0, Überbrückt 6,2 %), dann Mobilfunk RTT 57 ms. |
+| 6 | Mobilfunk, iPhone gesperrt, App weggewischt. Im Simulator „Anrufen“ (zeigt „Gegenseite nicht verbunden“), dann Weckruf senden. Klingelt es? Sekunden von „sende Weckruf“ bis zum Klingeln? Steht nach kurzer Zeit „sim“ statt „ZeroGrid“? Annehmen, sprechen. | 1× OK: Klingeln, kurz „ZeroGrid“, dann „sim“; Annehmen, Ton 2 s danach. iPhone: App kalt gestartet 00:06:04.79, CallKit gemeldet +47 ms, Server verbunden +0,2 s, Anruf erkannt („sim“) +0,9 s. Laufzeit Linux→Apple→iPhone offen (Linux-Zeit passte nicht). Lauf 2 (2026-12-22): Linux sendet 21:36:57.4 → iPhone hat Weckruf 21:37:01.4 (3,9 s über Apple), CallKit +0,17 s, „sim“ +0,63 s, Ton 2,4 s nach Annehmen. Lauf 3 direkt nach Test 7: klingelt wieder. |
+| 7 | Wie 6, aber ohne „Anrufen“ im Simulator. Nach 8 s muss der Anruf von selbst enden. Danach Schritt 6 noch einmal: klingelt es wieder? | OK (2026-12-22). Kaltstart: Weckruf 0,03 s nach App-Start, CallKit +0,04 s, nach 8 s von selbst beendet. Danach Test 6 klingelt wieder. |
+| 8 | Wie 6, eine Stunde gesperrt liegen lassen, dann. | OK (2026-12-22). 62 min gesperrt (22:07–23:09). Klingelt, Anruf erkannt, angenommen, Ton 2,1 s nach Annehmen. Kaltstart: Linux sendet 23:09:48.141 → App gestartet +1,18 s → CallKit gemeldet +1,24 s (klingelt) → „sim“ +1,58 s. |
+| 9 | Ablehnen am iPhone; Simulator ruft, während iPhone schon im Gespräch ist (besetzt). | OK. Ablehnen: Simulator meldet „Ende: abgelehnt“. Besetzt (zweiter Simulator `sim2` ruft dazwischen): „besetzt“ nach 0,08 s, laufendes Gespräch ungestört. |
+| 10 | Telefon-App des iPhones → Anrufliste: darf keinen Versuchs-Anruf zeigen. | OK (2026-12-22). Anrufliste leer. |
+| 11 | Wenn zur Hand: Bluetooth-Kopfhörer im Gespräch, Lautsprecher an/aus, Stumm. | OK (2026-12-22). Bluetooth-Kopfhörer, Lautsprecher an/aus, Stumm an/aus funktionieren. Beim Umschalten ~1,4 s weniger Pakete vom iPhone (kein Verlust). Wechsel der Audio-Ausgabe steht nicht im Protokoll. |
 
 Schritte 3 und 6 bitte zwei- bis dreimal.
 
@@ -100,4 +100,9 @@ sudo systemctl restart nftables      # nimmt die Regeln von oben wieder heraus
 
 ## Übersetzungsfehler und Änderungen am Mac
 
-(hier notieren)
+- Simulator- und iPhone-Build liefen ohne Änderung durch (WebRTC 125.0.0, nur Warnung `allowBluetooth` veraltet).
+- Der Mac hat kein Simulator-Fenster. Deshalb hört die App im Simulator auf Darwin-Benachrichtigungen
+  (`Fernbedienung` in `AnrufVersuchApp.swift`):
+  `xcrun simctl spawn <sim> notifyutil -p anruf.anrufen` (annehmen, ablehnen, auflegen, ping).
+  Einstellungen per `simctl spawn <sim> defaults write de.zeibig.zerogrid.anrufversuch adresse|ich|gegenseite …`,
+  Mikrofon per `simctl privacy <sim> grant microphone …`, Protokoll per `simctl launch --console-pty`.
