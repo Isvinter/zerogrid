@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Branch `feature/anrufe`. Nicht pushen ohne Nachfrage. Halt nach Aufgabe 7, vor dem Ausrollen.
-- Feste Werte: Klingeln 45 s; Ende nach 30 s ohne Botschaft eines Beteiligten im Gespräch, nach 10 s ohne den Anrufer beim Klingeln; Wiederverbinden in der App 20 s; Warten nach einem Weckruf 8 s; Relay-Zugang 2 Stunden; Ping alle 10 s, während eines Anrufs (auch beim Klingeln) alle 4 s, sonst löste die 10-s-Regel für den Anrufer bei gesunder Verbindung aus.
+- Feste Werte: Klingeln 45 s; Ende nach 30 s ohne Botschaft eines Beteiligten im Gespräch, nach 10 s ohne den Anrufer beim Klingeln; Wiederverbinden in der App 20 s; Warten nach einem Weckruf 8 s; Relay-Zugang 2 Stunden; Ping alle 10 s, während eines Anrufs (auch beim Klingeln) alle 3 s, sonst löste die 10-s-Regel für den Anrufer bei gesunder Verbindung aus; in dieser Zeit gilt die Verbindung der App nach 7 s Stille als gerissen, nach `Start` oder `Accept` schon nach 3 s ohne Antwort.
 - Zu Apple geht nur: Art `voip`, Priorität 10, Haltbarkeit 0, Thema `<topic>.voip`, Inhalt `{"aps":{}}`. Kein Name, kein Konto, keine Kennung.
 - Der Server liest SDP und Kandidaten nicht. Weder Log noch Fehlertexte nennen, wer wen anruft, SDP, Relay-Passwort, Geheimnis oder Geräte-Kennzeichen. Eigenes `Debug`, wo ein Typ so etwas trägt.
 - Ohne `[calls]` verhält sich der Server wie heute. Ein Fehler bei Anrufen darf Nachrichten, Abgleich und Touren nicht stören.
@@ -90,7 +90,7 @@ pub const RING: Duration;          // 45 s
 pub const SILENT: Duration;        // 30 s
 pub const CALLER_LOST: Duration;   // 10 s
 pub const PING_EVERY: Duration;    // 10 s, without a call
-pub const PING_IN_CALL: Duration;  // 4 s, from Start or Incoming to the end
+pub const PING_IN_CALL: Duration;  // 3 s, from Start or Incoming to the end
 pub const WAKE_AFTER: Duration;    // 1500 ms
 pub const MAX_MESSAGE: usize = 64 << 10;
 
@@ -154,7 +154,7 @@ impl CallState {
 - `Start` schickt `Incoming` an jedes verbundene Gerät des Angerufenen und sofort `Wake` mit den verbundenen Geräten in `not`. 1,5 s später folgt ein zweites `Wake`, wenn ein verbundenes Gerät noch kein `Ringing` geschickt hat; `not` nennt dann die Geräte, die eines geschickt haben. Schon geweckte Geräte weckt Aufgabe 4 je Anruf nicht noch einmal.
 - Das erste `Accept` gewinnt; andere Geräte des Kontos bekommen `Ended { Elsewhere }`, auch bei `Decline`. Ein spätes `Accept` bekommt `Ended` mit dem wahren Grund, solange der Anruf bekannt ist, sonst `Unknown`. Beendete Anrufe bleiben dafür 60 s bekannt.
 - `Signal` geht nur zwischen dem Gerät des Anrufers und dem annehmenden Gerät, nur im Zustand `active`; ist das Ziel nicht verbunden, wird es verworfen.
-- Eine getrennte Verbindung beendet nichts sofort. Es zählt die letzte Botschaft (auch `Ping`) des Geräts: 10 s beim Anrufer während des Klingelns → `cancelled`; 30 s im Gespräch → Ende, der andere bekommt `Ended { Failed }`.
+- Eine getrennte Verbindung beendet nichts sofort. Es zählt die letzte Botschaft (auch `Ping`) des Geräts, nach einer neuen Verbindung erst ab der ersten, die den Anruf nennt (eine neu gestartete App kennt ihn nicht mehr): 10 s beim Anrufer während des Klingelns → `cancelled`; 30 s im Gespräch → Ende, der andere bekommt `Ended { Failed }`.
 - Ergebnis nach dem Annehmen: Hat ein Gerät `Connected` gemeldet, `answered`, Dauer ab dem Annehmen (bei einem Verlust bis zur letzten Botschaft des Verlorenen), sonst `failed` ohne Dauer.
 - `device_gone` wirkt wie `Hangup` bzw. `Decline` dieses Geräts; ein nur mitklingelndes Gerät fällt still heraus.
 - Jeder Anruf, der `ringing` erreicht hat, und jedes `busy` ergibt genau ein `Line`. `Unavailable` ergibt keines.
@@ -254,7 +254,7 @@ impl Machine {
 
 **Regeln:**
 - tungstenite nur mit Feature `handshake`. Lesen und Schreiben über zwei `WebSocket`-Hüllen auf `try_clone` desselben `TcpStream`: Eine liest nur, eine schreibt nur. Das geht, weil der Server keine WebSocket-Pings schickt. `https`-Adressen: `SyncError::Unsupported`, Anrufe gelten dort als nicht verfügbar. `TCP_NODELAY` an, Lesefrist 25 s.
-- `Ping` alle `PING_EVERY`, während eines Anrufs alle `PING_IN_CALL`.
+- `Ping` alle `PING_EVERY`, während eines Anrufs alle `PING_IN_CALL`. Solange der Automat eine Verbindung braucht: 7 s ohne Botschaft des Servers, oder 3 s ohne Antwort auf `Start` oder `Accept`, und die App trennt und verbindet sofort neu. Nur einmal, bis der Server wieder etwas beantwortet hat; sonst verließe sie einen langsamen Server immer wieder.
 - Ein Thread `calls` führt den Automaten und schreibt, ein zweiter liest; Aufbau und Sperren wie im Modulkopf von `live/mod.rs`. Relay-Zugang holt ein eigener kurzer Thread, damit er kein Klingeln aufhält.
 - Verbunden ist der Kern nur, wenn angemeldet, der Server Anrufe kann und (`call_listen(true)` oder `needs_socket()`). Pausen: in einem Anruf 1 s, sonst 1, 2, 5, 15, 60 s; `call_listen(true)`, `call_woken` und `call_network_changed` versuchen es sofort.
 - `sign_out_device`, `remove_account_from_device`, Sperren und Kontowechsel: Anruf endet mit `SignedOut`, `Hangup` wird noch versucht (höchstens 1 s), die Meldung beim Server geht wie beim Nachrichten-Weckruf zurück.
@@ -271,7 +271,7 @@ impl Machine {
 
 **Interfaces – Produces:**
 - `call-cli --data <Ordner> login <Adresse> <Login>` (Passwort von der Eingabe, nie als Argument; Gerätename `call-cli`), `call <Anzeigename> [--seconds N]`, `wait [--accept|--decline|--ignore] [--seconds N]`, `logout`. Baut auf `core_app::App` mit derselben Ton-Attrappe wie die Tests; gibt je Änderung eine Zeile mit Uhrzeit und Phase aus. Hört man nichts, ist das richtig.
-- `turnserver.conf.example`: wie im Versuch bestanden (`listening-ip`, `relay-ip`, 3478, 49160–49200, `use-auth-secret`, `static-auth-secret`, `realm=zerogrid`, `fingerprint`, `no-tcp-relay`, `no-tls`, `no-dtls`, `no-cli`, `no-multicast-peers`, `denied-peer-ip=0.0.0.0-255.255.255.255`, `allowed-peer-ip=<eigene Adresse>`, `syslog`), dazu `no-tcp`, `user-quota=8`, `total-quota=40`; nur Platzhalter.
+- `turnserver.conf.example`: wie im Versuch bestanden (`listening-ip`, `relay-ip`, 3478, 49160–49200, `use-auth-secret`, `static-auth-secret`, `realm=zerogrid`, `fingerprint`, `no-tcp-relay`, `no-tls`, `no-dtls`, `no-cli`, `no-multicast-peers`, `denied-peer-ip=0.0.0.0-255.255.255.255`, `allowed-peer-ip=<eigene Adresse>`, `syslog`, `no-stdout-log`), dazu `no-tcp`, `user-quota=8`, `total-quota=40`; nur Platzhalter.
 - Drop-in: `After=network-online.target`, `Wants=network-online.target`, `Restart=always`, `RestartSec=5`; sonst findet coturn nach einem Neustart die LAN-Adresse womöglich noch nicht.
 - nftables: UDP 3478 und 49160–49200 aus `$LAN` und von `wg0`, nichts aus dem Internet.
 - `docs/SERVER.md`: Abschnitt „Anrufe“ (Einrichten, Adressen, Antworten, Prüfen), Schema 6 im Absatz „Vor dem Ausrollen“, Zeile `[calls]` in der Tabelle.
