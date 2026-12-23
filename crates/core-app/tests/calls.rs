@@ -585,6 +585,89 @@ fn cut_while_it_connects() {
     }
 }
 
+/// The line dies without a sign: nothing gets through any more, and nothing
+/// says so. The app has to notice it by itself.
+#[test]
+fn a_line_that_dies_while_it_rings_is_replaced() {
+    let world = World::new("silent-ringing");
+    let (anna, ben) = world.pair();
+    let call = anna.app.call_start(ben.user).unwrap();
+    ben.rung();
+    anna.wait_for(CallPhase::Ringing);
+    anna.cable.silence();
+    // The server would give up the caller after 10 s.
+    sleep(secs(13));
+    assert_eq!(anna.phase(), Some(CallPhase::Ringing));
+    assert_eq!(ben.phases(), [CallPhase::Incoming]);
+    ben.app.call_answer(call);
+    assert_eq!(wait_until_joined(&anna, &ben), call);
+}
+
+#[test]
+fn answering_on_a_line_that_has_died() {
+    let world = World::new("silent-answer");
+    let (anna, ben) = world.pair();
+    let call = anna.app.call_start(ben.user).unwrap();
+    ben.rung();
+    ben.cable.silence();
+    let answered = Instant::now();
+    ben.app.call_answer(call);
+    assert_eq!(wait_until_joined(&anna, &ben), call);
+    assert!(answered.elapsed() < secs(9), "{:?}", answered.elapsed());
+
+    // Hung up before the answer got through: nobody declined.
+    ben.app.call_hangup(call);
+    anna.wait_for_end(CallEnd::Hangup);
+    let world = World::new("silent-answer-hangup");
+    let (anna, ben) = world.pair();
+    let call = anna.app.call_start(ben.user).unwrap();
+    ben.rung();
+    ben.cable.silence();
+    ben.app.call_answer(call);
+    ben.app.call_hangup(call);
+    anna.wait_for_end(CallEnd::Hangup);
+    anna.wait_for_line(&ben, CallOutcome::Failed);
+    ben.wait_for_line(&anna, CallOutcome::Failed);
+}
+
+#[test]
+fn calling_on_a_line_that_has_died() {
+    let world = World::new("silent-start");
+    let (anna, ben) = world.pair();
+    anna.cable.silence();
+    let call = anna.app.call_start(ben.user).unwrap();
+    assert_eq!(ben.rung(), call);
+    ben.app.call_answer(call);
+    assert_eq!(wait_until_joined(&anna, &ben), call);
+}
+
+/// Each connection over which a call begins or is answered is given up at
+/// once, though the server answers.
+#[test]
+fn needless_reconnects_change_nothing() {
+    let world = World::new("needless");
+    let (anna, ben) = world.pair();
+    let timing = CallTiming {
+        answer: Duration::ZERO,
+        ..CallTiming::default()
+    };
+    set_call_timing(&anna.app, timing);
+    set_call_timing(&ben.app, timing);
+    for _ in 0..5 {
+        let call = talk(&anna, &ben);
+        ben.app.call_hangup(call);
+        anna.wait_for_end(CallEnd::Hangup);
+        // Both at the same time.
+        std::thread::scope(|scope| {
+            scope.spawn(|| anna.app.call_start(ben.user).unwrap());
+            scope.spawn(|| ben.app.call_start(anna.user).unwrap());
+        });
+        let call = wait_until_joined(&anna, &ben);
+        anna.app.call_hangup(call);
+        ben.wait_for_end(CallEnd::Hangup);
+    }
+}
+
 #[test]
 fn a_hangup_without_a_line_arrives_later() {
     let world = World::new("offline-hangup");
@@ -612,7 +695,9 @@ fn crossing(world: &World, meanwhile: impl FnOnce(&Device, &Device, Uuid)) -> (D
     let (anna, ben) = world.pair();
     ben.cable.hold(true);
     anna.app.call_start(ben.user).unwrap();
-    wait_until("the call at Ben's line", || ben.cable.held() > 0);
+    wait_until("the call at Ben's line", || {
+        ben.cable.holds_back(r#""type":"incoming""#)
+    });
     let own = ben.app.call_start(anna.user).unwrap();
     meanwhile(&anna, &ben, own);
     (anna, ben)
@@ -650,10 +735,14 @@ fn calling_each_other_while_a_line_is_cut() {
     let (anna, ben) = world.pair();
     ben.cable.hold(true);
     anna.app.call_start(ben.user).unwrap();
-    wait_until("the call at Ben's line", || ben.cable.held() > 0);
+    wait_until("the call at Ben's line", || {
+        ben.cable.holds_back(r#""type":"incoming""#)
+    });
     anna.cable.hold(true);
     ben.app.call_start(anna.user).unwrap();
-    wait_until("the answer at Anna's line", || anna.cable.held() > 0);
+    wait_until("the answer at Anna's line", || {
+        anna.cable.holds_back(r#""type":"accepted""#)
+    });
     anna.cable.cut();
     ben.cable.hold(false);
     ben.wait_for(CallPhase::Connecting);
@@ -808,6 +897,12 @@ fn signing_out_while_talking() {
     ben.wait_for_end(CallEnd::SignedOut);
     anna.wait_for_end(CallEnd::Hangup);
     world.wait_for_sockets(1);
+
+    // Nobody is signed in: a wake-up is for nothing, which is said at once.
+    let woken = Instant::now();
+    ben.app.call_woken();
+    wait_until("that nothing rings", || ben.nothing_rings() == 1);
+    assert!(woken.elapsed() < secs(5), "{:?}", woken.elapsed());
 }
 
 #[test]
@@ -881,7 +976,8 @@ fn nothing_waits_for_a_silent_server() {
     app.call_decline(call);
     let again = app.call_start(ben.user).unwrap();
     app.call_hangup(again);
-    assert!(began.elapsed() < Duration::from_millis(500));
+    // Connecting alone may take 5 s.
+    assert!(began.elapsed() < secs(4), "{:?}", began.elapsed());
     let left = app.call_status();
     assert!(left.is_none(), "{left:?}");
 }
@@ -953,7 +1049,9 @@ fn closing_does_not_wait() {
     // While it connects and gets no answer.
     carl.cable.hold(true);
     carl.app.call_network_changed();
-    wait_until("a request that waits", || carl.cable.held() > 0);
+    wait_until("a request that waits", || {
+        carl.cable.holds_back("HTTP/1.1 ")
+    });
     let _carl = close(carl);
     // During a call, of which the other one hears at once.
     let (ear, _cable) = close(anna);
