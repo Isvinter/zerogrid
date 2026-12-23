@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 private struct CallSightKey: EnvironmentKey {
     static let defaultValue: CallController? = nil
@@ -134,12 +133,6 @@ struct CallPage: View {
         .onAppear { last = calls.shown }
         .onChange(of: calls.shown) { shown in
             if let shown { last = shown }
-        }
-        .onChange(of: calls.shown?.phase) { phase in
-            // The end takes the page away soon, too soon to be found by VoiceOver.
-            if case .over(let reason)? = phase {
-                UIAccessibility.post(notification: .announcement, argument: CallTexts.end(reason))
-            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("call-page")

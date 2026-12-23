@@ -80,6 +80,21 @@ final class DeviationAlertTests: XCTestCase {
         XCTAssertEqual(center.scheduled.first?.sound, false)
     }
 
+    /// During a call the voice says nothing.
+    func testSoundsDuringACallAlthoughTurnsAreSpoken() {
+        var callRuns = true
+        alert = DeviationAlert(center: center, haptics: haptics, defaults: defaults, callRuns: { callRuns })
+        defaults.set(true, forKey: TurnAnnouncer.speechKey)
+        alert.handle(info(next: 3), appActive: false, waypoints: 6)
+        callRuns = false
+        alert.handle(info(next: 3), appActive: false, waypoints: 6)
+        XCTAssertEqual(center.scheduled.map(\.sound), [true, false])
+        callRuns = true
+        alert.sound = false
+        alert.handle(info(next: 3), appActive: false, waypoints: 6)
+        XCTAssertEqual(center.scheduled.last?.sound, false, "the switch still holds")
+    }
+
     func testOffNetworkSaysWhereTheRouteLies() {
         var lost = info(next: 3)
         lost.offNetwork = GuideControllerTests.forest

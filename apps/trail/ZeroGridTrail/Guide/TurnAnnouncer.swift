@@ -77,11 +77,17 @@ final class TurnAnnouncer {
     private let center: NotificationScheduling
     private let speaker: Speaking
     private let defaults: UserDefaults
+    /// During a call the voice says nothing.
+    private let callRuns: () -> Bool
 
-    init(center: NotificationScheduling, speaker: Speaking, defaults: UserDefaults = .standard) {
+    init(
+        center: NotificationScheduling, speaker: Speaking, defaults: UserDefaults = .standard,
+        callRuns: @escaping () -> Bool = { false }
+    ) {
         self.center = center
         self.speaker = speaker
         self.defaults = defaults
+        self.callRuns = callRuns
         defaults.register(defaults: [Self.notificationsKey: false, Self.speechKey: false])
     }
 
@@ -101,9 +107,10 @@ final class TurnAnnouncer {
     func turn(_ info: TurnInfo, appActive: Bool) {
         if speech { speaker.speak(info.spoken) }
         guard notifications, !appActive else { return }
-        // The sound follows the switch "Signalton bei Abweichung"; none when spoken, so as not to ring twice.
+        // The sound follows the switch "Signalton bei Abweichung"; none when spoken, so as
+        // not to ring twice. During a call nothing is spoken.
         let sound = defaults.object(forKey: DeviationAlert.soundKey) as? Bool ?? true
-        center.schedule(id: Self.notificationID, title: info.spoken, body: "", sound: sound && !speech)
+        center.schedule(id: Self.notificationID, title: info.spoken, body: "", sound: sound && (!speech || callRuns()))
     }
 
     /// The hint no longer holds: past the turn, off the route, or the guidance ended.

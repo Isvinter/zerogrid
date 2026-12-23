@@ -75,6 +75,22 @@ final class TurnAnnouncerTests: XCTestCase {
         XCTAssertEqual(speaker.spoken, ["In 200 m rechts"])
     }
 
+    /// During a call the voice says nothing, so the notification has to be heard.
+    func testNotificationSoundsDuringACallAlthoughSpeaking() {
+        var callRuns = true
+        announcer = TurnAnnouncer(center: center, speaker: speaker, defaults: defaults, callRuns: { callRuns })
+        announcer.notifications = true
+        announcer.speech = true
+        announcer.turn(ahead, appActive: false)
+        callRuns = false
+        announcer.turn(now, appActive: false)
+        XCTAssertEqual(center.scheduled.map(\.sound), [true, false])
+        callRuns = true
+        defaults.set(false, forKey: DeviationAlert.soundKey)
+        announcer.turn(now, appActive: false)
+        XCTAssertEqual(center.scheduled.last?.sound, false, "the switch still holds")
+    }
+
     func testSpeaksOffNetworkAndArrival() {
         announcer.speech = true
         announcer.offNetwork("Abseits der Route. Die Route liegt 100 m bei 150 Grad.")

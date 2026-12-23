@@ -19,6 +19,8 @@ final class CallWindow {
     private var window: Window?
     /// The page as `pages` knows it.
     private var page: UUID?
+    /// The call whose end VoiceOver was told last.
+    private var announced: UUID?
     private var watches: Set<AnyCancellable> = []
 
     init(calls: CallController, pages: OpenPages, dark: AnyPublisher<Bool, Never>) {
@@ -42,11 +44,20 @@ final class CallWindow {
     /// a call may have been answered before it had a screen.
     func update() {
         if calls.pageOpen, calls.shown != nil { show() } else { hide() }
+        announceEnd()
         // At the ear the screen goes dark, and the cheek presses nothing.
         let near = window != nil && route.earpiece && UIApplication.shared.applicationState != .background
         if UIDevice.current.isProximityMonitoringEnabled != near {
             UIDevice.current.isProximityMonitoringEnabled = near
         }
+    }
+
+    /// The end takes the page or the bar away soon, too soon to be found by VoiceOver. Said here,
+    /// once for both, as there are several bars and the page need not be open.
+    private func announceEnd() {
+        guard let call = calls.shown, case .over(let reason) = call.phase, call.id != announced else { return }
+        announced = call.id
+        UIAccessibility.post(notification: .announcement, argument: CallTexts.end(reason))
     }
 
     private func show() {

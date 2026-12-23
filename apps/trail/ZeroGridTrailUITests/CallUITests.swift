@@ -34,7 +34,7 @@ final class CallUITests: XCTestCase {
         XCTAssertTrue(app.callPage.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.callBar.exists)
         // The conversation below takes touches again.
-        XCTAssertTrue(start.isHittable)
+        app.waitUntilHittable("the telephone", start)
         app.messagesBack()
     }
 
@@ -57,7 +57,7 @@ final class CallUITests: XCTestCase {
         app.reopenCall("in the statistics")
         // The page closed nothing below it.
         app.minimizeCall()
-        XCTAssertTrue(app.buttons["stats-done"].isHittable)
+        app.waitUntilHittable("the statistics", app.buttons["stats-done"])
 
         app.frontCallButton("call-bar-hangup", "in the statistics").tap()
         XCTAssertTrue(app.callBar.waitForNonExistence(timeout: 5))
@@ -114,6 +114,13 @@ private extension XCUIApplication {
         XCTAssertTrue(state.waitForExistence(timeout: 5), "call-state", file: file, line: line)
         waitUntil(
             "talking", state, NSPredicate(format: "label BEGINSWITH '0:0'"), timeout: 8, file: file, line: line)
+    }
+
+    /// The window of the call fades away for a moment and still lies above what is below it.
+    func waitUntilHittable(
+        _ what: String, _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line
+    ) {
+        waitUntil(what, element, NSPredicate(format: "hittable == true"), file: file, line: line)
     }
 
     func minimizeCall(file: StaticString = #filePath, line: UInt = #line) {

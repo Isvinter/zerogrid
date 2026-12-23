@@ -79,8 +79,7 @@ struct ChatPage: View {
             .onAppear(perform: holdTap)
             .onDisappear {
                 releaseTap()
-                // It was for this conversation.
-                if calls.message != nil { calls.message = nil }
+                calls.leftConversation(with: peer)
             }
             .onChange(of: sync.status?.phase) { phase in
                 // One that failed may be asked for again.
@@ -119,7 +118,11 @@ struct ChatPage: View {
                 menu
             }
         }
-        .onAppear { text = messages.draft(for: peer) }
+        .onAppear {
+            text = messages.draft(for: peer)
+            // The VPN often comes up only after the start; without the server there is no button.
+            calls.refreshSupport()
+        }
         .onChange(of: text) { typed in messages.setDraft(typed, for: peer) }
         // A send that failed puts its text back into the draft.
         .onChange(of: messages.restored) { _ in text = messages.draft(for: peer) }

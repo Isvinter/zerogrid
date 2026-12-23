@@ -125,6 +125,35 @@ final class CallController: ObservableObject, CallSystemDelegate {
         }
     }
 
+    /// Time in the background that iOS granted. It is given back once, whoever asks for it first.
+    @MainActor
+    private final class HeldTime {
+        private let background: BackgroundTime
+        private var id: Int?
+
+        /// nil if iOS grants none.
+        init?(_ background: BackgroundTime, expired: @escaping @MainActor (HeldTime) -> Void) {
+            self.background = background
+            id = background.beginBackgroundTask { [weak self] in
+                if let self { expired(self) }
+            }
+            if id == nil { return nil }
+        }
+
+        func giveBack() {
+            guard let id else { return }
+            self.id = nil
+            background.endBackgroundTask(id)
+        }
+
+        func giveBack(after seconds: Double) {
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                giveBack()
+            }
+        }
+    }
+
     private let calls: CallCalls
     private let system: CallSystem
     private let sound: CallSound
@@ -133,6 +162,10 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private let background: BackgroundTime
     /// How long the reason of an end is shown.
     private let endSeconds: Double
+    /// How long the core has for telling the server of an end: it only queues it.
+    private let tellSeconds: Double
+    /// The same when iOS grants no more time: it ends an app that does not give it back soon.
+    private let expiredSeconds: Double
     /// The starts, one after the other: news of a new id belong to the oldest open attempt.
     private let starts = DispatchQueue(label: "de.zeibig.zerogrid.trail.call-start", qos: .userInitiated)
     /// Whether the server connects calls; apart, as it waits for the server.
@@ -155,15 +188,18 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private var inFront = false
     private var audioActive = false
     private var toneOn = false
-    /// The time in the background, from the first moment until the audio keeps Trail awake.
-    private var time: Int?
+    /// The time in the background, from the first moment until a sound keeps Trail awake: the
+    /// ringback tone or the voice. The active audio alone does not.
+    private var time: HeldTime?
+    /// The conversation in which the button was pressed last, as long as it is on screen.
+    private var pressedFor: String?
     /// Takes the reason away.
     private var closing: Task<Void, Never>?
 
     init(
         calls: CallCalls, system: CallSystem, sound: CallSound, network: CallNetworkWatching,
         permissions: PermissionAsking, background: BackgroundTime, news: AnyPublisher<CallNews, Never>,
-        endSeconds: Double = 2
+        endSeconds: Double = 2, tellSeconds: Double = 2, expiredSeconds: Double = 0.5
     ) {
         self.calls = calls
         self.system = system
@@ -172,6 +208,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
         self.permissions = permissions
         self.background = background
         self.endSeconds = endSeconds
+        self.tellSeconds = tellSeconds
+        self.expiredSeconds = expiredSeconds
         system.delegate = self
         sound.onEvent = { call, event in calls.media(call, event) }
         network.onChange = { calls.networkChanged() }
@@ -188,6 +226,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     /// Calls this contact, or takes the call of theirs that rings.
     func call(peer: String, name: String) {
+        pressedFor = peer
         guard !asking, mayBegin(peer) else { return }
         message = nil
         microphoneMissing = false
@@ -204,7 +243,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
                 guard account == self.account else { return }
                 asking = false
                 if !allowed {
-                    microphoneMissing = true
+                    if pressedFor == peer { microphoneMissing = true }
                 } else if mayBegin(peer) {
                     // Much may have happened meanwhile.
                     begin(Call(peer: peer, name: name, outgoing: true))
@@ -228,6 +267,15 @@ final class CallController: ObservableObject, CallSystemDelegate {
         }
         if !network.connected { message = CallTexts.noNetwork }
         return network.connected
+    }
+
+    /// The conversation is no longer on screen. Why no call began was for it: nothing of that
+    /// shows in another one, also if it turns out only later.
+    func leftConversation(with peer: String) {
+        if pressedFor == peer { pressedFor = nil }
+        if message != nil { message = nil }
+        // During a call its own page says so.
+        if shown == nil, microphoneMissing { microphoneMissing = false }
     }
 
     func answer() {
@@ -331,7 +379,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
             call.attempt = nil
             // Refused because the call of the other one was taken instead.
             guard call.core == nil else { return }
-            message = CallTexts.startError(error)
+            if pressedFor == call.peer { message = CallTexts.startError(error) }
             finish(call, tells: .failed)
         }
     }
@@ -387,6 +435,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
             finish(call, tells: Self.systemEnd(reason), reason: reason)
         default:
             call.phase = info.phase
+            // From now on the voice keeps Trail awake.
+            if call.phase == .talking { releaseTime() }
             if shown?.id == call.id {
                 shown?.phase = info.phase
                 shown?.talkingSince = info.talkingMs.map { Date(timeIntervalSinceNow: -Double($0) / 1000) }
@@ -479,6 +529,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
         call.rings = false
         call.phase = .connecting
         shown?.phase = .connecting
+        // The own call may have rung at the other one.
+        tellTone()
         calls.answer(core)
         checkMicrophone()
     }
@@ -524,11 +576,13 @@ final class CallController: ObservableObject, CallSystemDelegate {
         if let core = call.core {
             if call.rings { calls.decline(core) } else { calls.hangup(core) }
         }
-        finish(call, tells: end)
+        finish(call, tells: end, decidedHere: true)
     }
 
-    /// Every call ends here, and only once.
-    private func finish(_ call: Call, tells end: CallSystemEnd?, reason: String? = nil) {
+    /// Every call ends here, and only once. `decidedHere`: the core has to tell the server.
+    private func finish(
+        _ call: Call, tells end: CallSystemEnd?, reason: String? = nil, decidedHere: Bool = false
+    ) {
         current = nil
         if let core = call.core { forget(core) }
         if let core = call.attempt?.callOff() {
@@ -550,7 +604,13 @@ final class CallController: ObservableObject, CallSystemDelegate {
         } else {
             clearShown()
         }
-        releaseTime()
+        if decidedHere {
+            // Not held any more if the voice kept Trail awake; that is over now too.
+            holdTime()
+            releaseTime(after: tellSeconds)
+        } else {
+            releaseTime()
+        }
         if let info = later {
             later = nil
             ring(info)
@@ -601,8 +661,6 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     func systemAudio(active: Bool) {
         audioActive = active
-        // From now on the audio keeps Trail awake.
-        if active { releaseTime() }
         tellTone()
     }
 
@@ -618,32 +676,42 @@ final class CallController: ObservableObject, CallSystemDelegate {
         guard on != toneOn else { return }
         toneOn = on
         onRinging?(on)
+        // From now on the tone keeps Trail awake.
+        if on { releaseTime() }
     }
 
     // MARK: - The time in the background
 
     private func holdTime() {
         guard time == nil else { return }
-        time = background.beginBackgroundTask { [weak self] in self?.timeIsOver() }
+        time = HeldTime(background) { [weak self] held in self?.timeIsOver(held) }
     }
 
     private func releaseTime() {
-        guard let time else { return }
-        self.time = nil
-        background.endBackgroundTask(time)
+        time?.giveBack()
+        time = nil
+    }
+
+    /// The next call takes its own time meanwhile.
+    private func releaseTime(after seconds: Double) {
+        time?.giveBack(after: seconds)
+        time = nil
     }
 
     /// iOS halts Trail once the time is given back, so everything is told before that.
-    private func timeIsOver() {
-        if let call = current, call.outgoing {
+    private func timeIsOver(_ held: HeldTime) {
+        // Of a call that is over: it only waits until the core has told of the end.
+        guard held === time else { return held.giveBack(after: expiredSeconds) }
+        if let call = current, call.outgoing, call.phase == .calling || call.phase == .ringing {
             // Not by way of the system, whose answer would come too late.
             endHere(call, tells: .failed)
+            held.giveBack(after: expiredSeconds)
         } else if let call = current, call.rings {
             // Nobody would end the ringing. The core is not told: the server writes the missed call.
             tell(call, .unanswered)
             hush(call)
         } else {
-            // Answered: the system brings the audio, and with it time.
+            // Answered, here or by the other one: the voice may come any moment.
             releaseTime()
         }
     }
@@ -684,9 +752,10 @@ final class CallController: ObservableObject, CallSystemDelegate {
         later = nil
         if let call = current {
             if let core = call.core, !call.rings { calls.hangup(core) }
-            finish(call, tells: .failed)
+            finish(call, tells: .failed, decidedHere: !call.rings)
         }
         clearShown()
+        pressedFor = nil
         message = nil
         microphoneMissing = false
         supported = false

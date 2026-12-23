@@ -1,18 +1,27 @@
 import AVFoundation
 import Foundation
+import os
 
 /// The tone the caller hears while it rings at the other one. It plays only while the call's audio
 /// is active and leaves the audio session alone. By playing it also keeps Trail awake when the
 /// phone is locked meanwhile.
 @MainActor
 final class Ringback {
+    private nonisolated static let log = Logger(subsystem: "de.zeibig.zerogrid.trail", category: "call")
+
     private var player: AVAudioPlayer?
 
     func start() {
-        guard player == nil, let player = try? AVAudioPlayer(data: Self.wave) else { return }
-        player.numberOfLoops = -1
-        player.play()
-        self.player = player
+        guard player == nil else { return }
+        do {
+            let player = try AVAudioPlayer(data: Self.wave)
+            player.numberOfLoops = -1
+            player.play()
+            self.player = player
+        } catch {
+            let code = (error as NSError).code
+            Self.log.notice("audio failed: ringback, code \(code)")
+        }
     }
 
     func stop() {

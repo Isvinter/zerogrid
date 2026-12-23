@@ -188,23 +188,21 @@ private final class FakePermission: PermissionAsking, @unchecked Sendable {
 @MainActor
 private final class FakeBackground: BackgroundTime {
     private(set) var begun = 0
-    private(set) var ended = 0
-    private var expired: (@MainActor () -> Void)?
-    var holds: Bool { begun > ended }
+    /// What was granted and not given back.
+    private var open: [Int: @MainActor () -> Void] = [:]
+    var holds: Bool { !open.isEmpty }
 
     func beginBackgroundTask(expired: @escaping @MainActor () -> Void) -> Int? {
         begun += 1
-        self.expired = expired
+        open[begun] = expired
         return begun
     }
     func endBackgroundTask(_ id: Int) {
-        XCTAssertEqual(id, begun)
-        ended += 1
+        XCTAssertNotNil(open.removeValue(forKey: id), "given back twice")
     }
-    /// iOS grants no more.
+    /// iOS grants no more, and tells it for each.
     func expire() {
-        expired?()
-        XCTAssertFalse(holds, "iOS ends an app that keeps it")
+        for expired in open.sorted(by: { $0.key < $1.key }).map(\.value) { expired() }
     }
 }
 
@@ -231,7 +229,8 @@ final class CallControllerTests: XCTestCase {
         news = PassthroughSubject()
         calls = CallController(
             calls: core.calls, system: system, sound: sound, network: network, permissions: microphone,
-            background: background, news: news.eraseToAnyPublisher(), endSeconds: 0.1)
+            background: background, news: news.eraseToAnyPublisher(), endSeconds: 0.1,
+            tellSeconds: 0.4, expiredSeconds: 0.05)
         let log = log!
         calls.onRuns = { log.add("runs \($0)") }
         calls.onRinging = { log.add("tone \($0)") }
@@ -466,6 +465,49 @@ final class CallControllerTests: XCTestCase {
         }
     }
 
+    /// What is said about a call belongs to the conversation in which the button was pressed.
+    func testTheHintsStayInTheirConversation() async {
+        network.connected = false
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertNotNil(calls.message)
+        calls.leftConversation(with: "kim")
+        XCTAssertNil(calls.message)
+        network.connected = true
+
+        microphone.now = .denied
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertTrue(calls.microphoneMissing)
+        calls.leftConversation(with: "kim")
+        XCTAssertFalse(calls.microphoneMissing)
+
+        // Refused only after the conversation was left.
+        microphone.now = .undetermined
+        calls.call(peer: "kim", name: "Kim")
+        await wait("the question") { microphone.asked == 1 }
+        calls.leftConversation(with: "kim")
+        microphone.answer(false)
+        await settle()
+        XCTAssertFalse(calls.microphoneMissing)
+
+        // The start fails only then.
+        microphone.now = .allowed
+        core.holds = true
+        core.willFail("sync_unreachable")
+        calls.call(peer: "kim", name: "Kim")
+        await wait(for: "core start kim")
+        calls.leftConversation(with: "kim")
+        core.release()
+        await wait(for: "system ended failed")
+        XCTAssertNil(calls.message)
+    }
+
+    func testLeavingTheConversationKeepsTheWarningOfTheCall() async {
+        microphone.now = .denied
+        await talkToKim()
+        calls.leftConversation(with: "kim")
+        XCTAssertTrue(calls.microphoneMissing)
+    }
+
     // MARK: - Both at once
 
     func testBothCallingEachOtherIsOneCall() async {
@@ -597,7 +639,6 @@ final class CallControllerTests: XCTestCase {
         tell("B", .over(reason: "declined"), own: false)
         XCTAssertFalse(log.lines.contains { $0.hasPrefix("system ended") })
         XCTAssertNil(calls.shown)
-        XCTAssertFalse(background.holds)
     }
 
     func testAnsweredElsewhereStopsTheRinging() async {
@@ -646,6 +687,7 @@ final class CallControllerTests: XCTestCase {
         await kimCalls()
         XCTAssertTrue(background.holds)
         background.expire()
+        XCTAssertFalse(background.holds, "nothing is left to tell")
         XCTAssertEqual(log.count("system ended unanswered"), 1)
         XCTAssertFalse(log.lines.contains { $0.hasPrefix("core") }, "the server knows best")
         tell("B", .incoming, own: false)
@@ -664,17 +706,96 @@ final class CallControllerTests: XCTestCase {
         XCTAssertNil(calls.shown)
     }
 
+    /// The active audio alone keeps nobody awake: something has to play.
     func testTheAudioTakesOverFromTheTime() async {
         await callKim()
         system.delegate?.systemAudio(active: true)
-        XCTAssertFalse(background.holds)
+        XCTAssertTrue(background.holds, "still calling, nothing plays")
+        tell("A", .ringing)
+        XCTAssertEqual(log.count("tone true"), 1)
+        XCTAssertFalse(background.holds, "the tone plays")
         tell("A", .over(reason: "busy"))
+        system.delegate?.systemAudio(active: false)
+
         await kimCalls()
         XCTAssertTrue(background.holds)
         system.delegate?.systemAnswered(system.id)
-        XCTAssertTrue(background.holds, "no audio yet")
+        system.delegate?.systemAudio(active: true)
+        tell("B", .connecting, own: false)
+        XCTAssertTrue(background.holds, "still connecting, nothing plays")
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testAnAcceptedCallGoesOnWhenTheTimeIsOver() async {
+        await kimCalls()
+        system.delegate?.systemAnswered(system.id)
         background.expire()
-        XCTAssertEqual(calls.shown?.phase, .connecting, "it was answered and goes on")
+        XCTAssertFalse(background.holds)
+        XCTAssertEqual(calls.shown?.phase, .connecting)
+        tell("B", .over(reason: "hangup"), own: false)
+
+        log.clear()
+        await callKim()
+        tell("A", .connecting)
+        XCTAssertTrue(background.holds)
+        background.expire()
+        XCTAssertFalse(background.holds)
+        XCTAssertEqual(calls.shown?.phase, .connecting, "also the own one")
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core hangup") || $0.hasPrefix("system ended") })
+    }
+
+    /// The core only queues what it is told: iOS must not halt Trail before it is sent.
+    func testTheTimeLastsUntilAnEndIsSent() async {
+        await kimCalls()
+        system.delegate?.systemEnded(system.id)
+        XCTAssertEqual(log.count("core decline B"), 1)
+        XCTAssertTrue(background.holds)
+        await wait("given back") { !background.holds }
+
+        // While they talk there is none left, so it is taken anew.
+        log.clear()
+        tell("D", .incoming, own: false)
+        await wait(for: "system ring Kim")
+        system.delegate?.systemAnswered(system.id)
+        tell("D", .talking, own: false, ms: 0)
+        XCTAssertFalse(background.holds)
+        calls.hangup()
+        XCTAssertTrue(background.holds)
+        await wait("given back") { !background.holds }
+    }
+
+    func testTheTimeOfAnEndIsNotThatOfTheNextCall() async {
+        await callKim()
+        calls.hangup()
+        core.willReturn("C")
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertEqual(background.begun, 2)
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        XCTAssertTrue(background.holds, "the second call still has its own")
+        tell("C", .calling)
+        tell("C", .talking, ms: 0)
+        XCTAssertFalse(background.holds)
+    }
+
+    /// iOS ends an app that keeps the time for long after it is over.
+    func testTheTimeThatIsOverIsGivenBackSoon() async {
+        await callKim()
+        background.expire()
+        XCTAssertEqual(log.count("core hangup A"), 1)
+        XCTAssertTrue(background.holds, "the core has only queued it")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(background.holds)
+
+        // Over while the last end is being sent, with the next call begun.
+        core.willReturn("C")
+        calls.call(peer: "kim", name: "Kim")
+        calls.hangup()
+        await kimCalls()
+        background.expire()
+        XCTAssertEqual(log.count("system ended unanswered"), 1)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(background.holds)
     }
 
     // MARK: - The microphone
@@ -835,6 +956,15 @@ final class CallControllerTests: XCTestCase {
         XCTAssertEqual(log.count("tone true"), 1, "never for a call of the other one")
     }
 
+    func testTheToneEndsWithTheCallOfTheOtherOne() async {
+        await callKim()
+        system.delegate?.systemAudio(active: true)
+        tell("A", .ringing)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        XCTAssertEqual(log.lines.filter { $0.hasPrefix("tone") }, ["tone true", "tone false"])
+    }
+
     func testAnotherNetworkReachesTheCore() {
         network.onChange?()
         XCTAssertEqual(log.lines, ["core network"])
@@ -867,7 +997,6 @@ final class CallControllerTests: XCTestCase {
         calls.reset()
         XCTAssertNil(calls.shown)
         XCTAssertFalse(calls.pageOpen)
-        XCTAssertFalse(background.holds)
         XCTAssertEqual(log.count("core hangup B"), 1)
         XCTAssertEqual(log.count("system ended failed"), 1)
         XCTAssertEqual(log.count("sound close"), 1)
@@ -879,11 +1008,13 @@ final class CallControllerTests: XCTestCase {
         tell("B", .talking, own: false, ms: 0)
         tell("B", .over(reason: "signed_out"), own: false)
         XCTAssertNil(calls.shown)
+        await wait("given back") { !background.holds }
     }
 
     func testResetWhileItRingsDeclinesNothing() async {
         await kimCalls()
         calls.reset()
+        XCTAssertFalse(background.holds)
         XCTAssertEqual(log.count("system ended failed"), 1)
         XCTAssertFalse(log.lines.contains { $0.hasPrefix("core decline") || $0.hasPrefix("core hangup") })
     }

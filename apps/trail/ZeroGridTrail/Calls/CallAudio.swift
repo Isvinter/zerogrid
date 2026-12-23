@@ -34,7 +34,14 @@ final class CallAudio {
 
     /// Sets the session up, so that CallKit activates it the right way.
     func configure() {
+        allowHaptics()
         locked("set up") { try session.setConfiguration(RTCAudioSessionConfiguration.webRTC()) }
+    }
+
+    /// Otherwise iOS keeps vibrations and the sounds of notifications back while the microphone is
+    /// open, and the hints of the guidance would pass unnoticed.
+    private func allowHaptics() {
+        locked("haptics") { try session.session.setAllowHapticsAndSystemSoundsDuringRecording(true) }
     }
 
     func systemActivated(_ audio: AVAudioSession) {
@@ -56,9 +63,12 @@ final class CallAudio {
 
     func activate() -> Bool {
         guard !active else { return true }
-        active = locked("activate") {
+        allowHaptics()
+        locked("activate") {
             try session.setConfiguration(RTCAudioSessionConfiguration.webRTC(), active: true)
         }
+        // The error may be of one property only, and the session is active all the same.
+        active = session.isActive
         session.isAudioEnabled = active
         return active
     }
@@ -70,18 +80,15 @@ final class CallAudio {
         locked("deactivate") { try session.setActive(false) }
     }
 
-    /// False if it failed. Only the number goes to the log.
-    @discardableResult
-    private func locked(_ step: StaticString, _ change: () throws -> Void) -> Bool {
+    /// Of a failure only the number goes to the log.
+    private func locked(_ step: StaticString, _ change: () throws -> Void) {
         session.lockForConfiguration()
         defer { session.unlockForConfiguration() }
         do {
             try change()
-            return true
         } catch {
             let code = (error as NSError).code
             Self.log.notice("audio failed: \(step.description, privacy: .public), code \(code)")
-            return false
         }
     }
 }
