@@ -434,6 +434,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
         case .over(let reason):
             finish(call, tells: Self.systemEnd(reason), reason: reason)
         default:
+            if info.phase == .connecting { taken(call) }
             call.phase = info.phase
             // From now on the voice keeps Trail awake.
             if call.phase == .talking { releaseTime() }
@@ -527,6 +528,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private func accept(_ call: Call) {
         guard let core = call.core else { return }
         call.rings = false
+        taken(call)
         call.phase = .connecting
         shown?.phase = .connecting
         // The own call may have rung at the other one.
@@ -685,6 +687,12 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private func holdTime() {
         guard time == nil else { return }
         time = HeldTime(background) { [weak self] held in self?.timeIsOver(held) }
+    }
+
+    /// An own call that rang goes on to connect: the tone stops, and until the voice comes nothing
+    /// keeps Trail awake. Only on that step, so that time that ran out is not asked for again.
+    private func taken(_ call: Call) {
+        if call.phase == .ringing { holdTime() }
     }
 
     private func releaseTime() {

@@ -275,6 +275,15 @@ final class CallControllerTests: XCTestCase {
         tell("A", .calling)
     }
 
+    /// One more own call to Kim, with this id.
+    private func callAgain(_ id: String, line: UInt = #line) async {
+        log.clear()
+        calls.call(peer: "kim", name: "Kim")
+        await wait(for: "core start kim", line: line)
+        await settle()
+        tell(id, .calling)
+    }
+
     /// The call B of Kim, which rings here.
     private func kimCalls(line: UInt = #line) async {
         tell("B", .incoming, own: false)
@@ -723,6 +732,54 @@ final class CallControllerTests: XCTestCase {
         system.delegate?.systemAudio(active: true)
         tell("B", .connecting, own: false)
         XCTAssertTrue(background.holds, "still connecting, nothing plays")
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertFalse(background.holds)
+    }
+
+    /// The tone stops when the other one accepts, and the voice is not there yet.
+    func testTheTimeIsTakenAgainWhileATakenCallConnects() async {
+        await callKim()
+        system.delegate?.systemAudio(active: true)
+        tell("A", .ringing)
+        XCTAssertFalse(background.holds, "the tone plays")
+        tell("A", .connecting)
+        XCTAssertTrue(background.holds, "nothing plays")
+        tell("A", .connecting)
+        XCTAssertEqual(background.begun, 2, "held once")
+        tell("A", .talking, ms: 0)
+        XCTAssertFalse(background.holds)
+        tell("A", .over(reason: "hangup"))
+
+        // Over before the voice came.
+        core.willReturn("C")
+        await callAgain("C")
+        tell("C", .ringing)
+        tell("C", .connecting)
+        XCTAssertTrue(background.holds)
+        tell("C", .over(reason: "failed"))
+        XCTAssertFalse(background.holds)
+
+        // iOS grants no more meanwhile.
+        core.willReturn("D")
+        await callAgain("D")
+        tell("D", .ringing)
+        tell("D", .connecting)
+        log.clear()
+        background.expire()
+        XCTAssertFalse(background.holds)
+        XCTAssertEqual(calls.shown?.phase, .connecting)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core hangup") || $0.hasPrefix("system ended") })
+    }
+
+    /// Both called each other, and the call of the other one is taken while the tone plays.
+    func testTheTimeIsTakenAgainWithTheCallOfTheOtherOne() async {
+        await callKim()
+        system.delegate?.systemAudio(active: true)
+        tell("A", .ringing)
+        tell("B", .incoming, own: false)
+        XCTAssertTrue(background.holds)
+        tell("B", .connecting, own: false)
+        XCTAssertEqual(background.begun, 2)
         tell("B", .talking, own: false, ms: 0)
         XCTAssertFalse(background.holds)
     }
