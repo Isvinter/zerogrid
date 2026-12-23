@@ -509,17 +509,19 @@ bei B8 mit einem neuen Fenster prüfen, ob `ssh <server>` geht, bevor du das alt
 
 ## (d) Prüfen
 
+Ausgerollt und geprüft am 2026-12-23, alle neun Prüfungen bestanden.
+
 | Nr | Prüfung | Erwartet | Befehl | Ergebnis |
 |---|---|---|---|---|
-| 1 | Server meldet Anrufe | `"calls":true`, `"wake":true` | [C4](#c-server-sichern-und-ersetzen) | ☐ |
-| 2 | Relay mit einem Zugang vom Server | kein Verlust | [Prüfung 2](#prüfung-2-das-relay-mit-einem-zugang-vom-server) | ☐ |
-| 3 | dasselbe mit falschem Passwort | abgewiesen | [Prüfung 3](#prüfung-3-falsches-passwort) | ☐ |
-| 4 | Zugang läuft nach 60 s ab, Verbindung hält 13 min | läuft weiter | [Prüfung 4](#prüfung-4-der-zugang-läuft-ab-während-die-verbindung-steht) | ☐ |
-| 5 | Relay von außen ohne VPN | keine Antwort | [Prüfung 5](#prüfung-5-von-außen-ohne-vpn) | ☐ |
-| 6 | Anruf, angenommen | Gespräch, danach Zeile in Base mit Dauer | [Prüfung 6](#prüfung-6-ein-angenommener-anruf) | ☐ |
-| 7 | Anruf, nicht angenommen | „Verpasster Anruf“ in Base, ungelesen; Mitteilung am iPhone (Text dort noch „Anhang“) | [Prüfung 7](#prüfung-7-ein-verpasster-anruf) | ☐ |
-| 8 | Neustart des Servers | Server, coturn und Firewall sind von selbst wieder da | [Prüfung 8](#prüfung-8-neustart-des-rechners) | ☐ |
-| 9 | Nachrichten, Abgleich, Live-Standort | wie vorher | [Prüfung 9](#prüfung-9-alles-andere) | ☐ |
+| 1 | Server meldet Anrufe | `"calls":true`, `"wake":true` | [C4](#c-server-sichern-und-ersetzen) | ✅ |
+| 2 | Relay mit einem Zugang vom Server | kein Verlust | [Prüfung 2](#prüfung-2-das-relay-mit-einem-zugang-vom-server) | ✅ 0 verloren |
+| 3 | dasselbe mit falschem Passwort | abgewiesen | [Prüfung 3](#prüfung-3-falsches-passwort) | ✅ |
+| 4 | Zugang läuft nach 60 s ab, Verbindung hält 13 min | läuft weiter | [Prüfung 4](#prüfung-4-der-zugang-läuft-ab-während-die-verbindung-steht) | ✅ 786 s, 0 verloren |
+| 5 | Relay von außen ohne VPN | keine Antwort | [Prüfung 5](#prüfung-5-von-außen-ohne-vpn) | ✅ (siehe [Ergebnis](#ergebnis)) |
+| 6 | Anruf, angenommen | Gespräch, danach Zeile in Base mit Dauer | [Prüfung 6](#prüfung-6-ein-angenommener-anruf) | ✅ 20 s |
+| 7 | Anruf, nicht angenommen | „Verpasster Anruf“ in Base, ungelesen; Mitteilung am iPhone (Text dort noch „Anhang“) | [Prüfung 7](#prüfung-7-ein-verpasster-anruf) | ✅ |
+| 8 | Neustart des Servers | Server, coturn und Firewall sind von selbst wieder da | [Prüfung 8](#prüfung-8-neustart-des-rechners) | ✅ |
+| 9 | Nachrichten, Abgleich, Live-Standort | wie vorher | [Prüfung 9](#prüfung-9-alles-andere) | ✅ |
 
 ### Vorbereitung: zwei Test-Geräte
 
@@ -682,9 +684,11 @@ rm -f ~/relay-kurz ~/relay-pruefung.log
 
 Das Relay darf aus dem Internet nicht antworten. Dafür muss der Linux-Rechner **von außen** kommen: am
 iPhone unter **Einstellungen → Persönlicher Hotspot** „Zugriff für andere erlauben“, am iPhone WLAN
-**aus**, dann den Linux-Rechner mit dem Hotspot verbinden (kein Netzwerkkabel). Das VPN des
-Linux-Rechners bleibt **an**: Es leitet nur `<server-ip>`. Darüber zeigt die zweite Zeile, dass die
-Prüfung selbst funktioniert; die erste geht am VPN vorbei.
+**aus**, dann den Linux-Rechner mit dem Hotspot verbinden (kein Netzwerkkabel). Das VPN
+zum Server braucht der Linux-Rechner nicht. Statt des DynDNS-Namens geht auch die Adresse, die die
+WireGuard-App am iPhone bei „Endpunkt“ zeigt, solange der letzte Handschlag höchstens ein paar Minuten her ist.
+
+Der Block läuft **zweimal**: erst am Hotspot, dann als Gegenprobe wieder im Heimnetz.
 
 **Auf dem Linux-Rechner:**
 
@@ -711,17 +715,16 @@ ENDE
 
 Erwartet:
 
-```text
-<name-von-außen> keine Antwort
-<server-ip> ANTWORT
-```
+- **Am Hotspot** zählt die erste Zeile: `<name-von-außen> keine Antwort`. Die zweite meldet ohne VPN
+  ebenfalls `keine Antwort`; das ist in Ordnung.
+- **Im Heimnetz** zählt die zweite Zeile: `<server-ip> ANTWORT`. Sie zeigt, dass coturn läuft und die
+  Prüfung eine Antwort erkennt. Fehlt sie, sagt auch der erste Lauf nichts.
 
-- Meldet die erste Zeile `ANTWORT`: sofort im Router nachsehen, ob dort 3478 freigegeben ist, und die
-  Freigabe löschen. War der Rechner doch noch im Heimnetz, gilt die Prüfung nicht.
-- Melden beide `keine Antwort`: Das VPN ist aus, oder coturn läuft nicht. Dann sagt die erste Zeile
-  nichts; VPN einschalten und wiederholen.
+Meldet die erste Zeile am Hotspot `ANTWORT`: sofort im Router nachsehen, ob dort 3478 freigegeben ist,
+und die Freigabe löschen. War der Rechner doch noch im Heimnetz, gilt die Prüfung nicht.
 
-Danach den Linux-Rechner wieder mit dem Heimnetz verbinden und am iPhone das WLAN einschalten.
+Für die Gegenprobe den Linux-Rechner wieder mit dem Heimnetz verbinden und am iPhone das WLAN
+einschalten.
 
 ### Prüfung 6: ein angenommener Anruf
 
@@ -874,7 +877,7 @@ Die Dateien mit `vor-anrufe` und `mit-anrufen` im Namen ein paar Wochen aufheben
   Sichern und der Weg zurück samt seinen Fehlerfällen, an Kopien und ohne
   `sudo`; dazu die Python-Stücke der Prüfungen 2, 4 und 5.
 
-**Nur gelesen, nicht ausprobiert:** alles mit `systemctl`, `systemd-run`, `install -o` und `apt` auf dem
+**Vor dem Ausrollen nur gelesen, nicht ausprobiert** (inzwischen siehe [Ergebnis](#ergebnis)): alles mit `systemctl`, `systemd-run`, `install -o` und `apt` auf dem
 Server, das Laden der Firewall-Regeln (geprüft ist nur ihre Schreibweise), der Start von coturn nach
 einem Neustart, und der Weg von außen. Ein echtes Gespräch mit Ton kommt erst mit
 Meilenstein 2.
@@ -886,6 +889,20 @@ von `/etc/zerogrid/turn-secret`, `/etc/turnserver.conf`, `~/relay-zugang` und `~
 des Servers und das von coturn nennen nicht, wer wen anruft; bei einem Fehler kann in dem von coturn eine
 Adresse stehen.
 
-## Danach
+## Ergebnis
 
-Die Ergebnisse der Tabelle festhalten. Erst danach entscheidest du über Push, PR und Merge.
+Am 2026-12-23 auf dem Server (Debian 13, coturn 4.6.1-2) ausgerollt. Die Blöcke B1 bis C4 liefen durch;
+B4 brach einmal ab, weil B3 noch fehlte, und änderte dabei wie vorgesehen nichts an coturn.
+
+- **Prüfung 4:** 786 Sekunden mit einem Zugang für 60 Sekunden, kein Paket verloren; derselbe Zugang
+  danach abgewiesen. Die Apps müssen den Zugang während eines Gesprächs nicht erneuern.
+- **Prüfung 5:** Am Hotspot keine Antwort von der öffentlichen Adresse, im Heimnetz antwortet das
+  Relay. Die Prüfung setzte zuerst voraus, dass der Linux-Rechner im VPN des Servers ist; das ist er
+  nicht. Der Ablauf oben ist berichtigt.
+- **Prüfungen 6 und 7:** Die Zeilen der Anrufe stehen im laufenden Base richtig, die Mitteilung kam am
+  gesperrten iPhone an.
+- **Prüfung 8:** Nach dem Neustart kamen Server, coturn, Firewall und VPN von selbst wieder.
+
+**Weiter offen, für Meilenstein 2 und 3:** das Relay durch das VPN mit den neuen Firewall-Regeln, ein
+Gespräch mit Ton, der Anruf-Weckruf über Apple und der Bau des Kerns für iOS. Der Weg zurück zum alten
+Programm wurde nicht gebraucht und ist am Server nicht ausprobiert.
