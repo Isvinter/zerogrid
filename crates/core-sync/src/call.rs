@@ -11,15 +11,18 @@ use uuid::Uuid;
 
 /// A call rings this long at most.
 pub const RING: Duration = Duration::from_secs(45);
-/// A running call ends when one of the two was not heard of for this long.
+/// A running call ends when one of the two was not heard of for this long. On
+/// a new connection a device counts as heard of from the first message on that
+/// names the call.
 pub const SILENT: Duration = Duration::from_secs(30);
 /// The ringing ends when the caller was not heard of for this long.
 pub const CALLER_LOST: Duration = Duration::from_secs(10);
 /// How often a device sends [`ToServer::Ping`] without a call.
 pub const PING_EVERY: Duration = Duration::from_secs(10);
 /// How often it does from `Start` or `Incoming` until the call ends, so that
-/// a delayed ping does not look like a lost caller.
-pub const PING_IN_CALL: Duration = Duration::from_secs(4);
+/// a delayed ping does not look like a lost caller, and a device soon notices
+/// that its connection is dead.
+pub const PING_IN_CALL: Duration = Duration::from_secs(3);
 /// A connected device that does not report ringing within this time is woken
 /// through Apple as well.
 pub const WAKE_AFTER: Duration = Duration::from_millis(1500);
@@ -62,6 +65,23 @@ pub enum ToServer {
         payload: Value,
     },
     Ping,
+}
+
+impl ToServer {
+    /// The call the message is about.
+    pub fn call(&self) -> Option<Uuid> {
+        match self {
+            ToServer::Start { call, .. }
+            | ToServer::Ringing { call }
+            | ToServer::Accept { call }
+            | ToServer::Decline { call }
+            | ToServer::Connected { call }
+            | ToServer::Hangup { call }
+            | ToServer::Resume { call }
+            | ToServer::Signal { call, .. } => Some(*call),
+            ToServer::Ping => None,
+        }
+    }
 }
 
 /// From the server to a device.

@@ -5,6 +5,10 @@
 //!
 //! A device may send anything at any time. What it says about a call it has
 //! no part in changes nothing and tells it nothing.
+//!
+//! What a device says also shows that it is alive, which keeps its call. On a
+//! new connection that begins with the first message that names the call: an
+//! app that was closed and opened again pings, but knows nothing of it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -57,7 +61,7 @@ struct Call {
     callee: Uuid,
     began: Instant,
     began_at_ms: i64,
-    /// The last message of the caller's device.
+    /// The last message of the caller's device; see [`Connected::knows_call`].
     caller_heard: Instant,
     stage: Stage,
 }
@@ -82,7 +86,7 @@ struct Active {
     /// may speak of the call by this id until it knows better.
     replaces: Option<Uuid>,
     accepted: Instant,
-    /// The last message of `device`.
+    /// The last message of `device`; see [`Connected::knows_call`].
     heard: Instant,
     /// Sound has flowed.
     sound: bool,
@@ -262,12 +266,18 @@ struct End {
     actor: Option<Uuid>,
 }
 
+/// A connected device.
+struct Connected {
+    user: Uuid,
+    /// It has spoken of its call over this connection.
+    knows_call: bool,
+}
+
 /// All calls and the devices that are connected.
 #[derive(Default)]
 pub(crate) struct CallState {
-    /// The connected devices with their users; ordered, so that the order of
-    /// the effects is fixed.
-    devices: BTreeMap<Uuid, Uuid>,
+    /// Ordered, so that the order of the effects is fixed.
+    devices: BTreeMap<Uuid, Connected>,
     /// Each account has a part in one of them at most.
     calls: Vec<Call>,
     /// The oldest first.
@@ -280,7 +290,11 @@ impl CallState {
         // Nothing may reach the new connection before its `Welcome`.
         self.devices.remove(&who.device);
         let mut effects = self.expire(now);
-        self.devices.insert(who.device, who.user);
+        let connected = Connected {
+            user: who.user,
+            knows_call: false,
+        };
+        self.devices.insert(who.device, connected);
         let ringing = self
             .calls
             .iter()
@@ -313,7 +327,7 @@ impl CallState {
         if !self.devices.contains_key(&who.device) {
             return effects;
         }
-        self.heard(who.device, now);
+        let named = message.call();
         match message {
             ToServer::Start { call, to } => {
                 let new = NewCall {
@@ -354,6 +368,13 @@ impl CallState {
             }
             ToServer::Ping => self.send(&mut effects, who.device, ToDevice::Pong),
         }
+        // Only now, as a call may have come about by this very message.
+        if named.is_some_and(|call| self.part(who, call).is_some())
+            && let Some(connected) = self.devices.get_mut(&who.device)
+        {
+            connected.knows_call = true;
+        }
+        self.heard(who.device, now);
         effects
     }
 
@@ -475,7 +496,7 @@ impl CallState {
     fn devices_of(&self, user: Uuid) -> Vec<Uuid> {
         self.devices
             .iter()
-            .filter(|(_, owner)| **owner == user)
+            .filter(|(_, connected)| connected.user == user)
             .map(|(device, _)| *device)
             .collect()
     }
@@ -522,8 +543,11 @@ impl CallState {
             .unwrap_or(EndReason::Unknown)
     }
 
-    /// Notes that `device` is alive.
+    /// Notes that `device` is alive, if it knows of its call.
     fn heard(&mut self, device: Uuid, now: Instant) {
+        if !self.devices.get(&device).is_some_and(|d| d.knows_call) {
+            return;
+        }
         for call in &mut self.calls {
             if call.caller_device == device {
                 call.caller_heard = now;
@@ -1443,6 +1467,97 @@ mod tests {
         rig.ping(&[21], s(30));
         let effects = rig.say(11, ToServer::Ping, s(36));
         assert!(effects.contains(&line(7, CallOutcome::Answered, Some(0))));
+    }
+
+    /// An app that starts anew knows nothing of the call its device is in:
+    /// its pings do not keep the call.
+    #[test]
+    fn who_does_not_name_the_call_does_not_keep_it() {
+        // Both apps were closed and opened again.
+        let mut rig = Rig::talking(&[11, 21]);
+        for device in [11, 21] {
+            rig.disconnect(device, s(6));
+            rig.connect(device, s(7));
+        }
+        for at in (8..=32).step_by(4) {
+            rig.ping(&[11, 21], s(at));
+            assert_eq!(rig.tick(s(at)), []);
+        }
+        // Speaking of another call is no better.
+        rig.say(11, ToServer::Resume { call: id(9) }, s(33));
+        assert_eq!(rig.due(), Some(s(35)));
+        assert_eq!(
+            rig.tick(s(35)),
+            [
+                ended(11, 7, EndReason::Failed),
+                ended(21, 7, EndReason::Failed),
+                line(7, CallOutcome::Answered, Some(0)),
+            ]
+        );
+        assert!(rig.state.accounts().is_empty());
+
+        // The caller's app, while it rings.
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        rig.say(21, ToServer::Ringing { call: id(7) }, s(1));
+        assert_eq!(rig.tick(s(2)), []);
+        rig.ping(&[11], s(3));
+        rig.disconnect(11, s(4));
+        rig.connect(11, s(5));
+        rig.ping(&[11], s(8));
+        assert_eq!(rig.due(), Some(s(13)));
+        assert_eq!(lines(&rig.tick(s(13))), [CallOutcome::Cancelled]);
+    }
+
+    /// A new connection counts from the message on that names the call.
+    #[test]
+    fn who_names_the_call_again_keeps_it() {
+        for lost in [11, 21] {
+            let mut rig = Rig::talking(&[11, 21]);
+            rig.connect(lost, s(20));
+            rig.ping(&[11, 21], s(21));
+            assert_eq!(rig.due(), Some(s(35)));
+            rig.say(lost, ToServer::Resume { call: id(7) }, s(22));
+            rig.ping(&[32 - lost], s(40));
+            assert_eq!(rig.due(), Some(s(52)));
+            rig.ping(&[lost], s(41));
+            assert_eq!(rig.due(), Some(s(70)));
+        }
+        // The caller while it rings, by its own id of the call.
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        rig.say(21, ToServer::Ringing { call: id(7) }, s(1));
+        assert_eq!(rig.tick(s(2)), []);
+        rig.connect(11, s(5));
+        rig.start(11, 7, 2, s(5));
+        rig.ping(&[11], s(9));
+        assert_eq!(rig.due(), Some(s(19)));
+        // The one called needs to say nothing while it rings.
+        rig.connect(21, s(9));
+        for at in [13, 21, 29, 37, 44] {
+            rig.ping(&[11], s(at));
+            assert_eq!(rig.tick(s(at)), []);
+        }
+        assert!(rig.state.is_ringing(id(7)));
+        rig.accept(21, 7, s(44));
+        rig.ping(&[11, 21], s(50));
+        assert_eq!(rig.due(), Some(s(80)));
+    }
+
+    /// Only the line is left, up to the last message of the first one lost.
+    #[test]
+    fn both_lost_at_once() {
+        for (first, second) in [(11, 21), (21, 11)] {
+            let mut rig = Rig::talking(&[11, 21]);
+            rig.ping(&[first], s(20));
+            rig.ping(&[second], s(24));
+            for device in [11, 21] {
+                assert_eq!(rig.disconnect(device, s(25)), []);
+            }
+            assert_eq!(rig.tick(s(49)), []);
+            let expected = [line(7, CallOutcome::Answered, Some(15))];
+            assert_eq!(rig.tick(s(50)), expected);
+        }
     }
 
     #[test]
