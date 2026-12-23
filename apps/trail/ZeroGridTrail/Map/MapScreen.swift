@@ -24,6 +24,8 @@ struct MapScreen: View {
     let messages: MessagesController
     /// Not observed: the bar and the message pages observe it.
     let live: LiveController
+    /// Not observed: the conversations and the bar observe it.
+    let calls: CallController
     /// Not observed: the row and the page "Körperdaten" observe it.
     let bodyData: BodyController
     let start: AppStart.Ready
@@ -213,7 +215,7 @@ struct MapScreen: View {
             TrailSheet(
                 plan: plan, regions: regions, tracks: tracks, guide: guide, media: media, transfer: transfer,
                 sync: sync, sheet: sheet, recording: recording, trip: trip, map: controller, stats: stats,
-                pack: pack, messages: messages, live: live, bodyData: bodyData, routeHere: offerWay,
+                pack: pack, messages: messages, live: live, calls: calls, bodyData: bodyData, routeHere: offerWay,
                 showPerson: showPerson)
                 .presentationDetents(sheet.detents, selection: $sheet.detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: sheet.halfDetent))

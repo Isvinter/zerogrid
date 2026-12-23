@@ -65,4 +65,23 @@ final class CallTextsTests: XCTestCase {
         XCTAssertEqual(CallTexts.clock(3_600), "1:00:00")
         XCTAssertEqual(CallTexts.clock(3_872), "1:04:32")
     }
+
+    /// The page redraws exactly when a second is full, where the difference of two dates may
+    /// fall just short of it.
+    func testTheTimeOfACallCountsFullSeconds() {
+        let since = Date(timeIntervalSinceReferenceDate: 820_000_000.123_456_7)
+        for second in 0..<200 {
+            let now = since.addingTimeInterval(Double(second))
+            XCTAssertEqual(CallTexts.lasting(since: since, now: now), CallTexts.clock(second))
+            XCTAssertEqual(CallTexts.lasting(since: since, now: now.addingTimeInterval(-1e-6)), CallTexts.clock(second))
+            XCTAssertEqual(CallTexts.lasting(since: since, now: now.addingTimeInterval(0.9)), CallTexts.clock(second))
+        }
+        XCTAssertEqual(CallTexts.lasting(since: since, now: since.addingTimeInterval(-5)), "0:00")
+    }
+
+    func testTheWordsWithAName() {
+        XCTAssertEqual(CallTexts.callLabel("Kim"), "Kim anrufen")
+        XCTAssertEqual(CallTexts.with("Kim"), "Gespräch mit Kim")
+        XCTAssertEqual(CallTexts.noMicrophone("Kim"), "Kein Zugriff auf das Mikrofon: Kim hört dich nicht.")
+    }
 }

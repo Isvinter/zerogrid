@@ -40,6 +40,7 @@ struct ChatPage: View {
     let peer: String
     let tools: MessageTools
     @ObservedObject var sync: SyncController
+    @ObservedObject var calls: CallController
     /// Closes the message pages, then leads there.
     let leave: (MessagesExit) -> Void
     /// The draft as typed; the controller keeps it per conversation.
@@ -76,7 +77,11 @@ struct ChatPage: View {
             .onChange(of: messages.showing?.id) { _ in showLook() }
             // Like a presented page: a cover over the whole screen hides the conversation too.
             .onAppear(perform: holdTap)
-            .onDisappear(perform: releaseTap)
+            .onDisappear {
+                releaseTap()
+                // It was for this conversation.
+                if calls.message != nil { calls.message = nil }
+            }
             .onChange(of: sync.status?.phase) { phase in
                 // One that failed may be asked for again.
                 if phase != "running" { asked = [] }
@@ -105,7 +110,14 @@ struct ChatPage: View {
         .navigationTitle(messages.name(of: peer))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { menu }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if calls.supported, messages.canWrite(to: peer) {
+                    CallButton(name: messages.name(of: peer)) {
+                        calls.call(peer: peer, name: messages.name(of: peer))
+                    }
+                }
+                menu
+            }
         }
         .onAppear { text = messages.draft(for: peer) }
         .onChange(of: text) { typed in messages.setDraft(typed, for: peer) }
@@ -285,6 +297,23 @@ struct ChatPage: View {
                 .padding(.vertical, ZG.Space.s1)
                 .onTapGesture { self.notice = nil }
         }
+        callHints
+    }
+
+    /// Why no call began. Without the microphone a call that was answered goes on; then its own
+    /// page says so.
+    @ViewBuilder private var callHints: some View {
+        if calls.microphoneMissing, calls.shown == nil {
+            PermissionNotice(permission: .microphone) { calls.microphoneMissing = false }
+                .padding(.horizontal, ZG.Space.s3)
+                .padding(.vertical, ZG.Space.s1)
+        }
+        if let message = calls.message {
+            Notice(text: message)
+                .accessibilityIdentifier("call-message")
+                .padding(.vertical, ZG.Space.s1)
+                .onTapGesture { calls.message = nil }
+        }
     }
 
     // MARK: - The page over the conversation
@@ -394,6 +423,7 @@ struct MessageTools {
     let plan: PlanController
     let sync: SyncController
     let live: LiveController
+    let calls: CallController
 }
 
 /// A thin line between the messages and what is below them.

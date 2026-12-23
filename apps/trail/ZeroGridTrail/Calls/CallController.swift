@@ -34,6 +34,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
     @Published private(set) var muted = false
     /// The page of the call is open; the user may put it away.
     @Published var pageOpen = false
+    /// The page was put away while there is a call: the bar leads back to it.
+    var minimized: Bool { shown != nil && !pageOpen }
     /// Why no call began; the page sets it to nil once shown.
     @Published var message: String?
     /// No call begins for want of the microphone, or the other one hears nothing.
