@@ -361,7 +361,8 @@ impl App {
     }
 
     /// Apple woke the app for a call. The observer hears of the call, or
-    /// within 8 s that none rings.
+    /// within 8 s that none rings; at once if nobody is signed in. A call
+    /// that rings here already is told once more.
     pub fn call_woken(&self) {
         self.shared.calls.change(State::woken);
     }

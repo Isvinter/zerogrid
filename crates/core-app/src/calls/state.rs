@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use core_sync::call::{PING_EVERY, PING_IN_CALL, ToDevice, ToServer, TurnAccess};
+use core_sync::call::{PING_EVERY, ToDevice, ToServer, TurnAccess};
 use core_sync::call_socket::CallCutter;
 use core_sync::error::SyncError;
 use uuid::Uuid;
@@ -74,9 +74,21 @@ pub(super) enum Failure {
 /// The connection to the server. Each try has a number of its own; whatever
 /// comes with another number than this one is left over and dropped.
 enum Line {
-    Down { since: Instant },
-    Trying { number: u64, since: Instant },
-    Up { number: u64, pinged: Instant },
+    Down {
+        since: Instant,
+    },
+    Trying {
+        number: u64,
+        since: Instant,
+    },
+    Up {
+        number: u64,
+        pinged: Instant,
+        /// The last message, or when it began to matter that one comes.
+        heard: Instant,
+        /// The last `Start` or `Accept`.
+        asked: Option<Instant>,
+    },
 }
 
 pub(super) struct State<W> {
@@ -94,6 +106,11 @@ pub(super) struct State<W> {
     last: u64,
     /// Tries that failed in a row.
     failed: usize,
+    /// The machine needed the connection when last looked at.
+    needed: bool,
+    /// The last connection was given up early, see [`State::broken_at`], and
+    /// the server has answered nothing since.
+    impatient: bool,
     jobs: VecDeque<Job<W>>,
     pub(super) observer: Option<Arc<dyn CallObserver>>,
     /// The thread runs.
@@ -112,6 +129,8 @@ impl<W> State<W> {
             cutter: None,
             last: 0,
             failed: 0,
+            needed: false,
+            impatient: false,
             jobs: VecDeque::new(),
             observer: None,
             thread: false,
@@ -172,6 +191,9 @@ impl<W> State<W> {
 
     pub(super) fn woken(&mut self, now: Instant) {
         self.act(Event::Woken, now);
+        if self.owner.is_none() {
+            self.act(Event::Refused, now);
+        }
         self.hurry(now);
     }
 
@@ -242,6 +264,8 @@ impl<W> State<W> {
         self.line = Line::Up {
             number,
             pinged: now,
+            heard: now,
+            asked: None,
         };
         self.jobs.push_back(Job::Take(number, writer));
         self.act(Event::SocketUp, now);
@@ -250,11 +274,16 @@ impl<W> State<W> {
 
     /// A message of the connection `number`; `false` if that is replaced.
     pub(super) fn heard(&mut self, number: u64, message: ToDevice, now: Instant) -> bool {
-        if self.closed || !matches!(self.line, Line::Up { number: n, .. } if n == number) {
-            return false;
+        match &mut self.line {
+            Line::Up {
+                number: n, heard, ..
+            } if *n == number && !self.closed => *heard = now,
+            _ => return false,
         }
-        if matches!(message, ToDevice::Welcome { .. }) {
-            self.failed = 0;
+        match message {
+            // Comes without having been asked for.
+            ToDevice::Welcome { .. } => self.failed = 0,
+            _ => self.impatient = false,
         }
         self.act(Event::Server(message), now);
         true
@@ -269,6 +298,9 @@ impl<W> State<W> {
                 Failure::Refused => PAUSES.len(),
                 Failure::Broken => self.failed + 1,
             };
+            if failure == Failure::Refused {
+                self.act(Event::Refused, now);
+            }
         }
     }
 
@@ -310,19 +342,32 @@ impl<W> State<W> {
         if let Some(job) = self.jobs.pop_front() {
             return Next::Do(job);
         }
+        let broken_at = self.broken_at();
+        if broken_at.is_some_and(|at| at <= now) {
+            self.cut();
+            self.hang_up_line(now);
+            self.try_now();
+            self.impatient = true;
+            return self.next(now);
+        }
         let wanted = self.wants_line();
         let due = match self.line {
             Line::Up { .. } if !wanted => {
                 self.hang_up_line(now);
                 return self.next(now);
             }
-            Line::Up { number, pinged } => {
-                let due = pinged + self.ping_every();
+            Line::Up {
+                number,
+                ref mut pinged,
+                ..
+            } => {
+                let every = match self.machine.needs_socket() {
+                    true => self.machine.timing().ping,
+                    false => PING_EVERY,
+                };
+                let due = *pinged + every;
                 if due <= now {
-                    self.line = Line::Up {
-                        number,
-                        pinged: now,
-                    };
+                    *pinged = now;
                     return Next::Do(Job::Send(number, ToServer::Ping));
                 }
                 Some(due)
@@ -343,14 +388,26 @@ impl<W> State<W> {
             }
             Line::Trying { .. } | Line::Down { .. } => None,
         };
-        Next::Wait(due.into_iter().chain(self.machine.next_due()).min())
+        let dues = [due, broken_at, self.machine.next_due()];
+        Next::Wait(dues.into_iter().flatten().min())
     }
 
-    fn ping_every(&self) -> Duration {
-        match self.machine.needs_socket() {
-            true => PING_IN_CALL,
-            false => PING_EVERY,
+    /// When the connection counts as broken if the server stays silent: a
+    /// line that dies without a sign would be noticed far too late for a call
+    /// by the reading half. Only one connection is given up like this until
+    /// the server has answered something, or the app or the user wants a new
+    /// try. So a server that is slow, but works, is not left again and again.
+    fn broken_at(&self) -> Option<Instant> {
+        let Line::Up { heard, asked, .. } = self.line else {
+            return None;
+        };
+        if self.impatient || !self.machine.needs_socket() {
+            return None;
         }
+        let timing = self.machine.timing();
+        let asked = asked.filter(|_| self.machine.awaits_answer());
+        let answer = asked.map(|at| at + timing.answer);
+        answer.into_iter().chain([heard + timing.silence]).min()
     }
 
     /// The pause since the connection broke or could not be made.
@@ -365,6 +422,7 @@ impl<W> State<W> {
     /// The next try is made at once.
     pub(super) fn try_now(&mut self) {
         self.failed = 0;
+        self.impatient = false;
     }
 
     /// As [`State::try_now`], also in place of a try that takes long.
@@ -389,10 +447,24 @@ impl<W> State<W> {
     /// is now, or if that has just ended, the one `before`.
     fn carry_out(&mut self, before: Option<Uuid>, orders: Vec<Order>, now: Instant) {
         let call = self.machine.current().or(before);
+        let needs = self.machine.needs_socket();
+        if needs
+            && !self.needed
+            && let Line::Up { heard, .. } = &mut self.line
+        {
+            // Until now there were fewer pings, and fewer answers.
+            *heard = now;
+        }
+        self.needed = needs;
         for order in orders {
             let job = match order {
-                Order::Send(message) => match self.line {
-                    Line::Up { number, .. } => Some(Job::Send(number, message)),
+                Order::Send(message) => match &mut self.line {
+                    Line::Up { number, asked, .. } => {
+                        if matches!(message, ToServer::Start { .. } | ToServer::Accept { .. }) {
+                            *asked = Some(now);
+                        }
+                        Some(Job::Send(*number, message))
+                    }
                     Line::Down { .. } | Line::Trying { .. } => None,
                 },
                 Order::FetchAccess => call.map(Job::FetchAccess),
@@ -418,7 +490,9 @@ impl<W> State<W> {
 
     /// The connection is of no use any more: what is still to be written
     /// fails at once instead of holding up the observer. The machine says
-    /// again on the next one what matters.
+    /// again on the next one what matters, except that a call ended by
+    /// signing out: the next one may be that of another account. The server
+    /// learns of that by the end of the access or by the silence.
     fn cut(&mut self) {
         if let Some(cutter) = self.cutter.take() {
             cutter.cut();
@@ -439,7 +513,7 @@ impl<W> State<W> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::panic)]
 
-    use core_sync::call::{EndReason, Incoming};
+    use core_sync::call::{EndReason, Incoming, PING_IN_CALL};
 
     use super::super::machine::{CallEnd, CallPhase};
     use super::*;
@@ -636,6 +710,154 @@ mod tests {
         let now = now + PING_IN_CALL;
         assert_eq!(done(&mut state, now), ["send 1 Ping"]);
         assert_eq!(jobs(&mut state, now).1, Some(now + PING_IN_CALL));
+    }
+
+    /// Pings that are answered at once until `until`; nothing else happens.
+    fn pings_until(state: &mut State<()>, number: u64, mut now: Instant, until: Instant) {
+        while let Some(due) = jobs(state, now).1.filter(|due| *due <= until) {
+            now = due;
+            assert_eq!(done(state, now), [format!("send {number} Ping")]);
+            assert!(state.heard(number, ToDevice::Pong, now));
+        }
+    }
+
+    #[test]
+    fn silence_breaks_the_connection_during_a_call() {
+        let now = Instant::now();
+        let mut state = in_call(now);
+        state.media(CALL, MediaEvent::Connected, now);
+        done(&mut state, now);
+        // With answers it goes on.
+        let last = now + secs(30);
+        pings_until(&mut state, 1, now, last);
+        assert_eq!(done(&mut state, last + secs(3)), ["send 1 Ping"]);
+        assert_eq!(done(&mut state, last + secs(6)), ["send 1 Ping"]);
+        let (words, until) = jobs(&mut state, last + secs(6));
+        assert_eq!((words, until), (vec![], Some(last + secs(7))));
+        let now = last + secs(7);
+        assert_eq!(done(&mut state, now), ["close 1", "connect 2"]);
+
+        // The next one is given the time the reading half allows: the server
+        // may only be slow. `Welcome` comes in any case.
+        assert!(state.connected(2, (), now));
+        state.heard(2, ToDevice::Welcome { ringing: None }, now);
+        assert_eq!(
+            done(&mut state, now),
+            ["take 2", "send 2 Resume", "send 2 Connected"]
+        );
+        for n in 1..=8 {
+            assert_eq!(done(&mut state, now + secs(3 * n)), ["send 2 Ping"]);
+        }
+        // Its answer shows that it works, if late.
+        let now = now + secs(24);
+        state.heard(2, ToDevice::Resumed { call: CALL }, now);
+        done(&mut state, now);
+        done(&mut state, now + secs(6));
+        let words = done(&mut state, now + secs(7));
+        assert_eq!(words, ["close 2", "connect 3"]);
+        // After a failure come the usual pauses.
+        let now = now + secs(7);
+        state.failed(3, Failure::Broken, now);
+        assert_eq!(jobs(&mut state, now).1, Some(now + PAUSE_IN_CALL));
+    }
+
+    #[test]
+    fn silence_is_no_matter_without_a_call() {
+        let began = Instant::now();
+        let mut state = connected(began);
+        for n in 1..=3 {
+            let now = began + PING_EVERY * n;
+            assert_eq!(done(&mut state, now), ["send 1 Ping"]);
+            assert_eq!(jobs(&mut state, now).1, Some(now + PING_EVERY));
+        }
+        // What was before the call does not count against the server.
+        let now = began + PING_EVERY * 4 - secs(1);
+        state.heard(1, rings(CALL), now);
+        state.decide(Event::Decline(CALL), now);
+        done(&mut state, now);
+        let reason = EndReason::Declined;
+        state.heard(1, ToDevice::Ended { call: CALL, reason }, now);
+        let now = now + secs(9);
+        assert!(state.start(OTHER, PEER, "Kim".into(), now));
+        let (words, until) = jobs(&mut state, now);
+        assert!(!words.contains(&"close 1".into()), "{words:?}");
+        assert_eq!(until, Some(now + secs(3)));
+
+        // Hidden and without a call there is neither a connection nor a time
+        // to wait for.
+        state.heard(
+            1,
+            ToDevice::Ended {
+                call: OTHER,
+                reason,
+            },
+            now,
+        );
+        state.listen(false, now);
+        assert_eq!(done(&mut state, now).last().unwrap(), "close 1");
+        assert_eq!(jobs(&mut state, now + secs(60)), (vec![], None));
+        assert!(!state.is_busy());
+    }
+
+    #[test]
+    fn start_and_accept_are_answered_soon() {
+        let began = Instant::now();
+        let starts = |state: &mut State<()>| {
+            assert!(state.start(CALL, PEER, "Kim".into(), began));
+            ("send 2 Start", ToDevice::Resumed { call: CALL })
+        };
+        let accepts = |state: &mut State<()>| {
+            state.heard(1, rings(CALL), began);
+            state.decide(Event::Answer(CALL), began);
+            ("send 2 Accept", accepted(CALL))
+        };
+        type Way<'a> = &'a dyn Fn(&mut State<()>) -> (&'static str, ToDevice);
+        for ask in [&starts as Way, &accepts] {
+            // In time.
+            let mut state = connected(began);
+            let (_, answer) = ask(&mut state);
+            done(&mut state, began);
+            state.heard(1, answer, began + secs(2));
+            let words = done(&mut state, began + secs(3));
+            assert!(!words.contains(&"close 1".into()), "{words:?}");
+
+            // Not at all: said again over a new connection, which is not
+            // given up like that.
+            let mut state = connected(began);
+            let (again, answer) = ask(&mut state);
+            let (_, until) = jobs(&mut state, began);
+            let now = began + secs(3);
+            assert_eq!(until, Some(now));
+            assert_eq!(done(&mut state, now), ["close 1", "connect 2"]);
+            assert!(state.connected(2, (), now));
+            state.heard(2, ToDevice::Welcome { ringing: None }, now);
+            assert_eq!(done(&mut state, now)[..2], ["take 2", again]);
+            let late = now + secs(4);
+            let words = done(&mut state, late);
+            assert_eq!(words, ["send 2 Ping"]);
+            assert!(state.heard(2, answer, late));
+        }
+    }
+
+    #[test]
+    fn a_wake_up_without_an_account_is_for_nothing() {
+        let now = Instant::now();
+        let mut state = State::new(now);
+        state.woken(now);
+        assert_eq!(jobs(&mut state, now), (vec!["nothing rings".into()], None));
+        assert!(!state.is_busy());
+
+        // There is an account, but its access is gone, as the try finds out.
+        let mut state = signed_in(now);
+        state.woken(now);
+        assert_eq!(done(&mut state, now), ["connect 1"]);
+        state.failed(1, Failure::Refused, now);
+        assert_eq!(jobs(&mut state, now), (vec!["nothing rings".into()], None));
+        // A server that cannot be reached may still have a call.
+        state.woken(now);
+        assert_eq!(done(&mut state, now), ["connect 2"]);
+        state.failed(2, Failure::Broken, now);
+        assert!(done(&mut state, now).is_empty());
     }
 
     #[test]

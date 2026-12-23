@@ -52,6 +52,14 @@ pub struct CallTiming {
     /// For a connection to tell the server that a call is over. After that
     /// time without a word it ends the call by itself.
     pub goodbye: Duration,
+    /// Between two pings while the connection is needed.
+    pub ping: Duration,
+    /// For any message of the server while the connection is needed. It
+    /// answers every ping, so a connection silent for longer is dead.
+    pub silence: Duration,
+    /// For the answer to `Start` and `Accept`, for the same reason: somebody
+    /// waits for it.
+    pub answer: Duration,
 }
 
 impl Default for CallTiming {
@@ -65,6 +73,9 @@ impl Default for CallTiming {
             access_age: Duration::from_secs(60 * 60),
             access_retry: Duration::from_secs(1),
             goodbye: core_sync::call::SILENT,
+            ping: core_sync::call::PING_IN_CALL,
+            silence: Duration::from_secs(7),
+            answer: Duration::from_secs(3),
         }
     }
 }
@@ -202,6 +213,8 @@ pub(crate) enum Event {
     /// A new connection to the server, before its first message.
     SocketUp,
     SocketDown,
+    /// There is no server that lets this device call, so none rings either.
+    Refused,
     Server(ToDevice),
     /// The one answer to [`Order::FetchAccess`].
     Access(Result<TurnAccess, SyncError>),
@@ -294,6 +307,7 @@ impl fmt::Debug for Event {
             Event::NetworkChanged => f.write_str("NetworkChanged"),
             Event::SocketUp => f.write_str("SocketUp"),
             Event::SocketDown => f.write_str("SocketDown"),
+            Event::Refused => f.write_str("Refused"),
             Event::Server(message) => f.debug_tuple("Server").field(message).finish(),
             Event::Access(access) => f.debug_tuple("Access").field(access).finish(),
             Event::Media(event) => f.debug_tuple("Media").field(event).finish(),
@@ -421,6 +435,11 @@ impl Call {
         step.send(ToServer::Resume { call });
     }
 
+    /// The user has answered, and the server has not confirmed it yet.
+    fn awaits_accepted(&self) -> bool {
+        self.phase == CallPhase::Connecting && self.accepted.is_none()
+    }
+
     fn accept(&mut self, step: &mut Step) {
         self.accept_sent |= step.up;
         step.send(ToServer::Accept { call: self.id });
@@ -441,7 +460,7 @@ impl Call {
         if self.phase == CallPhase::Calling {
             self.interrupted = self.known;
             self.start(step);
-        } else if self.phase == CallPhase::Connecting && self.accepted.is_none() {
+        } else if self.awaits_accepted() {
             self.interrupted = self.accept_sent;
             self.accept(step);
             if self.interrupted {
@@ -456,9 +475,14 @@ impl Call {
         }
     }
 
+    /// The server has not confirmed yet that it has the own call.
+    fn awaits_taken(&self) -> bool {
+        matches!(self.due, Some((_, CallEnd::NoServer)))
+    }
+
     /// The server has the own call.
     fn taken(&mut self, step: &Step) {
-        if matches!(self.due, Some((_, CallEnd::NoServer))) {
+        if self.awaits_taken() {
             self.due = Some((step.now + step.timing.ring, CallEnd::NoAnswer));
         }
     }
@@ -501,6 +525,9 @@ impl Call {
 /// A call that ended here, until the server has confirmed it.
 struct Goodbye {
     call: Uuid,
+    /// The user had answered, which the server may not have heard. It would
+    /// take the end for a refusal.
+    accept: bool,
     /// It still rang here.
     decline: bool,
     /// Sound has flowed, which the server may not have heard.
@@ -512,6 +539,9 @@ struct Goodbye {
 impl Goodbye {
     fn say(&self, step: &mut Step) {
         let call = self.call;
+        if self.accept {
+            step.send(ToServer::Accept { call });
+        }
         if self.flowed {
             step.send(ToServer::Connected { call });
         }
@@ -593,6 +623,7 @@ impl Machine {
                 }
             }
             Event::SocketDown => self.link = Link::Down,
+            Event::Refused => self.nothing_rings(&mut step),
             // Left over from a connection that was given up.
             Event::Server(_) if self.link == Link::Down => {}
             Event::Server(message) => self.server(message, &mut step),
@@ -662,6 +693,13 @@ impl Machine {
             || !self.goodbyes.is_empty()
     }
 
+    /// The server has not answered yet that it takes the own call, or that
+    /// the user has accepted one.
+    pub fn awaits_answer(&self) -> bool {
+        let call = self.call.as_ref();
+        call.is_some_and(|call| call.awaits_taken() || call.awaits_accepted())
+    }
+
     /// The call that rings or runs.
     pub fn view(&self, now: Instant) -> Option<CallView> {
         self.call.as_ref().map(|call| call.view(now))
@@ -675,6 +713,10 @@ impl Machine {
     /// the place of.
     pub fn is_current(&self, id: Uuid) -> bool {
         self.call.as_ref().is_some_and(|call| call.is_named(id))
+    }
+
+    pub fn timing(&self) -> CallTiming {
+        self.timing
     }
 
     pub fn set_timing(&mut self, timing: CallTiming) {
@@ -834,6 +876,7 @@ impl Machine {
         if let Some(call) = self.call.as_ref().filter(|c| c.known && !c.forgotten) {
             let goodbye = Goodbye {
                 call: call.id,
+                accept: call.awaits_accepted(),
                 decline: call.phase == CallPhase::Incoming,
                 flowed: call.sound.flowed,
                 until: step.now + step.timing.goodbye,
@@ -1768,6 +1811,30 @@ mod tests {
         phone.on(start(CALL), now);
         phone.on(Event::Hangup(CALL), now);
         assert!(!phone.machine.needs_socket());
+    }
+
+    /// The user answered and hung up before the server confirmed it. That is
+    /// no refusal, so the server hears of both.
+    #[test]
+    fn hanging_up_after_the_answer_is_not_declining() {
+        let accept = ToServer::Accept { call: CALL };
+        let mut pair = Pair::ringing();
+        let now = pair.now;
+        pair.ben.on(Event::SocketDown, now);
+        pair.ben.on(Event::Answer(CALL), now);
+        let orders = pair.ben.on(Event::Hangup(CALL), now);
+        assert_eq!(phases(&orders), [CallPhase::Over(CallEnd::Hangup)]);
+        let orders = pair.ben.up(Some(incoming(CALL)), now);
+        assert_eq!(sent(&orders), [&accept, &HANGUP, &RESUME]);
+        // The answer to the first is for a call that is over here.
+        assert!(pair.ben.on(accepted(CALL), now).is_empty());
+        pair.ben.on(ended(CALL, EndReason::Hangup), now);
+        assert!(!pair.ben.machine.needs_socket());
+
+        // Once it is confirmed, there is nothing to say about it.
+        let mut pair = Pair::connecting();
+        let orders = pair.ben.on(Event::Hangup(CALL), now);
+        assert_eq!(sent(&orders), [&HANGUP, &RESUME]);
     }
 
     #[test]

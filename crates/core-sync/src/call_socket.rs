@@ -24,7 +24,8 @@ use crate::error::SyncError;
 use crate::text::normalize_address;
 
 /// A connection that brings nothing for this long is dead: the server
-/// answers every ping of the device.
+/// answers every ping of the device. During a call the app does not wait that
+/// long and cuts the connection itself.
 const READ_LIMIT: Duration = Duration::from_secs(25);
 /// A whole message must be taken over by the system within this time.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
