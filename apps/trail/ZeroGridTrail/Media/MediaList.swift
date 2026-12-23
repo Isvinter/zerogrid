@@ -6,7 +6,15 @@ import SwiftUI
 final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     /// The note that plays.
     @Published private(set) var playing: String?
+    private let audioUse: AudioUse
     private var player: AVAudioPlayer?
+    private var calls: AnyCancellable?
+
+    init(_ audioUse: AudioUse? = nil) {
+        self.audioUse = audioUse ?? .shared
+        super.init()
+        calls = self.audioUse.callBegins.sink { [weak self] in self?.stop() }
+    }
 
     /// Plays the note, or stops it if it plays.
     func toggle(_ id: String, url: URL) {
@@ -14,8 +22,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stop()
         guard !again else { return }
         do {
-            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            try AVAudioSession.sharedInstance().setActive(true)
+            try audioUse.take(.playback)
             let player = try AVAudioPlayer(contentsOf: url)
             player.delegate = self
             player.play()
@@ -31,7 +38,7 @@ final class VoicePlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player = nil
         if playing != nil {
             playing = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            audioUse.release()
         }
     }
 

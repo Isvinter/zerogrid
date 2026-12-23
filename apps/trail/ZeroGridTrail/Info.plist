@@ -36,7 +36,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Zeigt deine Position auf der Karte, zeichnet Touren auf, führt dich auf der Route und sendet deine Position an Kontakte, die du auswählst, auch bei gesperrtem iPhone.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Nimmt Sprachnotizen zu deiner Tour auf.</string>
+	<string>Nimmt Sprachnotizen zu deiner Tour auf und überträgt deine Stimme bei Anrufen.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Sichert deine Fotos von unterwegs auch in der Fotomediathek.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
@@ -45,6 +45,7 @@
 	<array>
 		<string>location</string>
 		<string>audio</string>
+		<string>voip</string>
 	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
