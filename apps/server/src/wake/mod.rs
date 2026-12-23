@@ -287,7 +287,7 @@ async fn wake_one(
     false
 }
 
-/// Whether the device may still be woken with this token; `false` also
+/// Whether the device may still be woken as `target`; `false` also
 /// when the database cannot tell.
 async fn still_registered(
     shared: &Shared,
@@ -296,9 +296,9 @@ async fn still_registered(
     purpose: Purpose,
 ) -> bool {
     let store = shared.store.clone();
-    let token = target.token.clone();
+    let target = target.clone();
     let found =
-        tokio::task::spawn_blocking(move || store.still_registered(device, &token, purpose));
+        tokio::task::spawn_blocking(move || store.still_registered(device, &target, purpose));
     match found.await {
         Ok(Ok(found)) => found,
         Ok(Err(e)) => {
@@ -312,11 +312,11 @@ async fn still_registered(
     }
 }
 
-/// Forgets the device's token, unless it registered a new one meanwhile.
+/// Forgets the device's registration, unless it made a new one meanwhile.
 async fn forget(shared: &Shared, device: Uuid, target: &Target, purpose: Purpose) {
     let store = shared.store.clone();
-    let token = target.token.clone();
-    match tokio::task::spawn_blocking(move || store.forget(device, &token, purpose)).await {
+    let target = target.clone();
+    match tokio::task::spawn_blocking(move || store.forget(device, &target, purpose)).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => eprintln!("zerogrid-server: forgetting a device failed: {e}"),
         Err(e) => eprintln!("zerogrid-server: forgetting a device failed: {e}"),

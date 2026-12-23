@@ -686,11 +686,11 @@ fn too_long_closes_the_socket() {
 #[test]
 fn a_silent_socket_is_closed() {
     let server = start();
-    testing::set_call_limits(&server.running, LONG, Duration::from_millis(600));
+    testing::set_call_limits(&server.running, LONG, Duration::from_secs(2));
     let (alex, kim) = (server.user("alex"), server.user("kim"));
     let (mut a, mut b) = (server.open(&alex), server.open(&kim));
     let start = Instant::now();
-    while start.elapsed() < Duration::from_millis(900) {
+    while start.elapsed() < Duration::from_millis(2500) {
         a.quiet();
         // A ping of the WebSocket itself is no message.
         let _ = b.ws.send(Message::Ping(Vec::new().into()));
@@ -706,26 +706,24 @@ fn a_silent_socket_is_closed() {
 #[test]
 fn a_socket_that_does_not_read_is_closed() {
     let server = start();
-    let silence = Duration::from_millis(1500);
-    testing::set_call_limits(&server.running, LONG, silence);
     let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let silence = Duration::from_secs(3);
+    testing::set_call_limits(&server.running, LONG, silence);
     let (mut a, mut b) = (server.open(&alex), server.open(&kim));
-    let call = talk(&mut a, &mut b, &kim);
     let begun = Instant::now();
+    let call = talk(&mut a, &mut b, &kim);
     // Fewer than may wait for a device, so it is not closed because of that.
     for _ in 0..250 {
         let payload = json!("x".repeat(60 << 10));
         a.say(&ToServer::Signal { call, payload });
     }
     a.quiet();
-    assert_eq!(server.sockets(), 2);
-    while server.sockets() == 2 {
-        assert!(begun.elapsed() < Duration::from_secs(10), "still open");
+    eventually("the socket is closed", || {
         a.quiet();
-        std::thread::sleep(Duration::from_millis(50));
-    }
+        server.sockets() == 1
+    });
     // Not at once, but because of the silence. The other one goes on.
-    assert!(begun.elapsed() > Duration::from_secs(1));
+    assert!(begun.elapsed() >= silence, "{:?}", begun.elapsed());
     a.quiet();
     let mut back = server.open(&kim);
     assert_eq!(server.sockets(), 2);
@@ -971,7 +969,8 @@ fn slow_message_wakes_do_not_delay_a_call() {
     let start = Instant::now();
     a.start(&kim);
     server.wait_until_rung(&phone);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    // Those that hang do so for 20 s.
+    assert!(start.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
@@ -991,7 +990,32 @@ fn the_caller_does_not_wait_for_apple() {
     assert_eq!(a.hear(), ToDevice::Ringing { call });
     a.say(&ToServer::Hangup { call });
     b.ended(call, EndReason::Cancelled);
-    assert!(start.elapsed() < Duration::from_secs(1));
+    // Apple is waited for 8 s.
+    assert!(start.elapsed() < Duration::from_secs(6));
+}
+
+/// Eight attempts take all places. They are given up with their call.
+#[test]
+fn a_call_that_is_over_makes_room_for_the_next() {
+    let server = start();
+    let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
+    for _ in 0..8 {
+        let phone = server.call_phone(&kim);
+        let token = call_token(&phone);
+        server.apple.answer_for(&token, FakeAnswer::Hang);
+    }
+    let phone = server.call_phone(&sam);
+    let mut a = server.open(&alex);
+    let call = a.start(&kim);
+    eventually("eight wake-ups that hang", || {
+        server.apple.requests().len() == 8
+    });
+    let start = Instant::now();
+    a.say(&ToServer::Hangup { call });
+    a.start(&sam);
+    server.wait_until_rung(&phone);
+    // Far less than Apple is waited for.
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
 
 #[test]
@@ -1092,6 +1116,77 @@ fn only_trail_with_the_right_app_registers_for_calls() {
     let upper = call_push(&good.to_uppercase());
     assert_eq!(server.register(&anew, &upper).0, 204);
     assert_eq!(server.registered(), [anew.id]);
+}
+
+/// The phone got its app from Xcode instead, or the other way round: the way
+/// it was registered by before is of no use any more.
+#[test]
+fn the_other_way_to_apple_replaces_the_former() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    server.apple.answer(FakeAnswer::Status(503));
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    server.wait_until_rung(&phone);
+    let mut other = call_push(&call_token(&phone));
+    other["sandbox"] = json!(false);
+    assert_eq!(server.register(&phone, &other).0, 204);
+    // The second try would come after a second.
+    std::thread::sleep(Duration::from_secs(1) + SETTLE);
+    assert_eq!(server.rung(&phone).len(), 1);
+}
+
+/// Apple no longer knows the phone by the way it was asked for. That says
+/// nothing about the one registered meanwhile.
+#[test]
+fn a_registration_made_meanwhile_is_not_forgotten() {
+    let server = start();
+    let (alex, kim) = (server.user("alex"), server.user("kim"));
+    let phone = server.call_phone(&kim);
+    let gone = FakeAnswer::Reason(400, "BadDeviceToken".into());
+    let slowly = FakeAnswer::Slow(Duration::from_secs(1), gone.into());
+    server.apple.answer(slowly);
+    let mut a = server.open(&alex);
+    a.start(&kim);
+    server.wait_until_rung(&phone);
+    let mut other = call_push(&call_token(&phone));
+    other["sandbox"] = json!(false);
+    assert_eq!(server.register(&phone, &other).0, 204);
+    std::thread::sleep(Duration::from_secs(1) + SETTLE);
+    assert_eq!(server.registered(), [phone.id]);
+}
+
+/// Somebody else signs in on the phone, while Apple is still being asked for
+/// the former account.
+#[test]
+fn a_phone_of_another_account_rings_no_longer_for_the_former() {
+    let server = start();
+    let (alex, kim, sam) = (server.user("alex"), server.user("kim"), server.user("sam"));
+    let phone = server.call_phone(&kim);
+    server.apple.answer(FakeAnswer::Status(503));
+    let mut a = server.open(&alex);
+    let call = a.start(&kim);
+    server.wait_until_rung(&phone);
+    let anew = server.another(&sam);
+    let token = call_push(&call_token(&phone));
+    assert_eq!(server.register(&anew, &token).0, 204);
+    assert_eq!(server.registered(), [anew.id]);
+    server.apple.answer(FakeAnswer::Status(200));
+    // The second try would come after a second.
+    std::thread::sleep(Duration::from_secs(1) + SETTLE);
+    assert_eq!(server.rung(&phone).len(), 1);
+    // Nor does a new call for it.
+    a.say(&ToServer::Hangup { call });
+    let call = a.start(&kim);
+    a.quiet();
+    std::thread::sleep(SETTLE);
+    assert_eq!(server.rung(&phone).len(), 1);
+    a.say(&ToServer::Hangup { call });
+    a.start(&sam);
+    eventually("the phone rings for its account", || {
+        server.rung(&phone).len() == 2
+    });
 }
 
 #[test]

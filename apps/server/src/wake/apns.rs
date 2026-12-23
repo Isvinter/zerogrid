@@ -22,6 +22,14 @@ const TOKEN_LIFE_S: i64 = 50 * 60;
 const KEEP_AT_APPLE_S: i64 = 7 * 24 * 3600;
 /// The longest wait for Apple's answer, connecting included.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
+/// The same for a call, which rings for 45 s only.
+const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// While Apple is asked to ring, its connection is checked this often, and
+/// given up when nothing comes back for [`CHECK_TIMEOUT`]. So the next try
+/// goes over a new one. Not while nothing is asked: a connection that died
+/// meanwhile costs the first try only.
+const CHECK_EVERY: Duration = Duration::from_secs(2);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Signs the tokens Apple asks for. Holds the key, so it has no `Debug`.
 pub(crate) struct Signer {
@@ -157,10 +165,15 @@ struct Answer {
 
 impl Apns {
     pub(crate) fn new(apple: &Apple, signer: Signer) -> io::Result<Apns> {
-        Apns::with_timeout(apple, signer, ANSWER_TIMEOUT)
+        Apns::with_timeouts(apple, signer, ANSWER_TIMEOUT, CALL_TIMEOUT)
     }
 
-    fn with_timeout(apple: &Apple, signer: Signer, timeout: Duration) -> io::Result<Apns> {
+    fn with_timeouts(
+        apple: &Apple,
+        signer: Signer,
+        for_messages: Duration,
+        for_calls: Duration,
+    ) -> io::Result<Apns> {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
@@ -173,18 +186,19 @@ impl Apns {
         tls.alpn_protocols = vec![b"h2".to_vec()];
         // HTTP/2 also without TLS: the stand-in for Apple in tests speaks it
         // over plain TCP, without negotiating.
-        let client = || {
+        let client = |timeout| {
             reqwest::Client::builder()
                 .tls_backend_preconfigured(tls.clone())
                 .http2_prior_knowledge()
                 .no_proxy()
                 .timeout(timeout)
-                .build()
-                .map_err(io::Error::other)
         };
+        let for_calls = client(for_calls)
+            .http2_keep_alive_interval(CHECK_EVERY)
+            .http2_keep_alive_timeout(CHECK_TIMEOUT);
         Ok(Apns {
-            client: client()?,
-            for_calls: client()?,
+            client: client(for_messages).build().map_err(io::Error::other)?,
+            for_calls: for_calls.build().map_err(io::Error::other)?,
             signer,
             topic: apple.topic.clone(),
             hosts: apple.hosts.clone(),
@@ -276,7 +290,11 @@ impl Apns {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     use base64::Engine;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -562,11 +580,68 @@ mod tests {
             slow.send(&device(false), MESSAGE, NOW).await,
             Sent::Later("timeout".into())
         );
-        assert_eq!(ANSWER_TIMEOUT, Duration::from_secs(20));
+        assert_eq!(
+            slow.send(&device(false), Push::Call, NOW).await,
+            Sent::Later("timeout".into())
+        );
+    }
+
+    /// A line to `target` on which every connection dies when it is told to:
+    /// it stays open, but nothing gets through any more. New ones work.
+    fn dying_line(target: &str) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let target = target.trim_start_matches("http://").to_owned();
+        // How many connections, the oldest first, are dead.
+        let dead = Arc::new(AtomicUsize::new(0));
+        let deaths = dead.clone();
+        std::thread::spawn(move || {
+            for (number, client) in listener.incoming().flatten().enumerate() {
+                let server = TcpStream::connect(&target).unwrap();
+                let ways = [
+                    (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                    (server, client),
+                ];
+                for (mut from, mut to) in ways {
+                    let dead = deaths.clone();
+                    std::thread::spawn(move || {
+                        let mut buffer = [0; 4096];
+                        while let Ok(n @ 1..) = from.read(&mut buffer) {
+                            if dead.load(Ordering::SeqCst) <= number {
+                                to.write_all(&buffer[..n]).unwrap();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        (url, dead)
+    }
+
+    #[tokio::test]
+    async fn a_dead_connection_is_not_used_again_for_calls() {
+        let fake = FakeApple::start().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (url, dead) = dying_line(&fake.url);
+        let hosts = ApnsHosts {
+            production: url.clone(),
+            sandbox: url,
+        };
+        let (apple, _) = apple(dir.path(), hosts);
+        let apns = apns(&apple);
+        let push = || async { apns.send(&device(false), Push::Call, NOW).await };
+        assert_eq!(push().await, Sent::Done);
+        dead.store(1, Ordering::SeqCst);
+        let begun = Instant::now();
+        assert!(matches!(push().await, Sent::Later(_)));
+        assert!(begun.elapsed() < CALL_TIMEOUT, "{:?}", begun.elapsed());
+        // The next try, as after a pause.
+        assert_eq!(push().await, Sent::Done);
+        assert_eq!(fake.requests().len(), 2);
     }
 
     fn apns_with_timeout(apple: &Apple, timeout: Duration) -> Apns {
-        Apns::with_timeout(apple, Signer::load(apple).unwrap(), timeout).unwrap()
+        Apns::with_timeouts(apple, Signer::load(apple).unwrap(), timeout, timeout).unwrap()
     }
 
     #[test]

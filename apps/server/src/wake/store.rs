@@ -190,13 +190,13 @@ impl WakeStore {
         Ok(targets)
     }
 
-    /// Whether `device` is still registered for `purpose` with `token` and
+    /// Whether `device` is still registered for `purpose` as `target` and
     /// its account is not disabled: the device may have been removed, signed
     /// out or registered anew since the wake-up was queued.
     pub(crate) fn still_registered(
         &self,
         device: Uuid,
-        token: &str,
+        target: &Target,
         purpose: Purpose,
     ) -> Result<bool, DbError> {
         let found = self
@@ -207,27 +207,28 @@ impl WakeStore {
                  JOIN devices ON devices.id = registered.device_id
                  JOIN users ON users.id = devices.user_id
                  WHERE registered.device_id = ?1 AND registered.apns_token = ?2
-                     AND users.disabled = 0",
+                     AND registered.sandbox = ?3 AND users.disabled = 0",
                 purpose.table()
             ))?
-            .exists(params![device, token])?;
+            .exists(params![device, target.token, target.sandbox])?;
         Ok(found)
     }
 
-    /// Forgets the registration of `device` for `purpose` if it still has
-    /// `token`: one made anew meanwhile stays.
+    /// Forgets the registration of `device` for `purpose` if it is still
+    /// that of `target`: one made anew meanwhile stays.
     pub(crate) fn forget(
         &self,
         device: Uuid,
-        token: &str,
+        target: &Target,
         purpose: Purpose,
     ) -> Result<(), DbError> {
         self.db.lock().execute(
             &format!(
-                "DELETE FROM {} WHERE device_id = ?1 AND apns_token = ?2",
+                "DELETE FROM {}
+                 WHERE device_id = ?1 AND apns_token = ?2 AND sandbox = ?3",
                 purpose.table()
             ),
-            params![device, token],
+            params![device, target.token, target.sandbox],
         )?;
         Ok(())
     }

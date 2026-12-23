@@ -21,6 +21,9 @@ const RETRIES: [Duration; 3] = [
     Duration::from_secs(8),
 ];
 
+/// How often to look whether a call still rings while Apple is asked.
+const LOOK_EVERY: Duration = Duration::from_millis(500);
+
 /// The phones of `user` are to ring for `call`, except the devices in `not`.
 pub(crate) struct CallWake {
     pub(crate) call: Uuid,
@@ -127,6 +130,8 @@ impl<R: Fn(Uuid) -> bool + Send + Sync + 'static> Work<R> {
                 let rings = || (work.rings)(call);
                 tokio::select! {
                     () = shared.stop.cancelled() => {}
+                    // Frees the place; what is noted goes with the call.
+                    () = work.stops_ringing(call) => {}
                     taken = wake_one(shared, lane, device, &target, Push::Call, permit, rings) => {
                         if !taken {
                             work.woken().remove(&(call, device));
@@ -134,6 +139,13 @@ impl<R: Fn(Uuid) -> bool + Send + Sync + 'static> Work<R> {
                     }
                 }
             });
+        }
+    }
+
+    /// Waits until `call` no longer rings.
+    async fn stops_ringing(&self, call: Uuid) {
+        while (self.rings)(call) {
+            tokio::time::sleep(LOOK_EVERY).await;
         }
     }
 
