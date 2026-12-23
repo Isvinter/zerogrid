@@ -24,6 +24,50 @@ enum CallTexts {
         return "\(hours):\(String(format: "%02d", seconds / 60 % 60)):\(rest)"
     }
 
+    // MARK: The page of a call
+
+    static let noNetwork = "Kein Netz – Anruf nicht möglich"
+    static let running = "Du bist schon in einem Anruf"
+    static let reconnecting = "Verbindung wird wiederhergestellt …"
+    private static let unsupported = "Dieser Server kann keine Anrufe"
+    private static let noServer = "Server nicht erreichbar"
+
+    /// Where a call stands; nil while the page shows how long it lasts.
+    static func state(_ phase: CallPhaseInfo) -> String? {
+        switch phase {
+        case .calling: return "Ruft an …"
+        case .ringing: return "Klingelt …"
+        case .incoming: return "Ruft dich an …"
+        case .connecting: return "Verbindet …"
+        case .talking, .reconnecting: return nil
+        case .over(let reason): return end(reason)
+        }
+    }
+
+    /// Why a call is over, by the core's word for it.
+    static func end(_ reason: String) -> String {
+        switch reason {
+        case "busy": return "Besetzt"
+        case "declined": return "Abgelehnt"
+        case "no_answer": return "Nicht angenommen"
+        case "unavailable": return "Nicht erreichbar"
+        case "no_server": return noServer
+        case "failed": return "Verbindung abgebrochen"
+        default: return "Beendet"
+        }
+    }
+
+    /// Why no call began.
+    static func startError(_ error: Error) -> String {
+        guard case CoreError.Failed(let code, _) = error else { return noServer }
+        switch code {
+        case "calls_unsupported": return unsupported
+        case "call_running": return running
+        case "no_such_contact", "not_signed_in": return MessageTexts.error(error)
+        default: return noServer
+        }
+    }
+
     /// `outcome` as the core names it; one this version does not know is just a call.
     private static func line(_ outcome: String, durationS: UInt32?, fromMe: Bool) -> String {
         switch outcome {
