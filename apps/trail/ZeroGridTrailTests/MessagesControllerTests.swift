@@ -1376,8 +1376,13 @@ final class MessagesControllerTests: XCTestCase {
         XCTAssertEqual(controller.chats.map(\.peer), ["kim"])
         XCTAssertEqual(controller.unread, 1)
         controller.open(peer: "kim")
-        await wait("open") { controller.messages.count == 4 }
+        await wait("open") { controller.messages.count == 6 }
         XCTAssertFalse(controller.messages.last?.fromMe ?? true)
+        // A call one talked in and one of Kim's that was missed, before what was not sent.
+        XCTAssertEqual(
+            controller.messages[2...3].map(\.attachment),
+            [.call(outcome: "answered", durationS: 272), .call(outcome: "no_answer", durationS: nil)])
+        XCTAssertEqual(controller.messages[2...3].map(\.fromMe), [true, false])
         XCTAssertEqual(controller.messages.filter { $0.state == "failed" }.map(\.reason), ["no_recipient"])
         controller.setDraft("Komme", for: "kim")
         controller.send()

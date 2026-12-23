@@ -1,5 +1,5 @@
 //! What messages carry along, for the apps: pictures, places, saved routes
-//! and tours, and that a live position begins or ends; and looking at and
+//! and tours, that a live position begins or ends and how a call ended; and looking at and
 //! taking over what others sent.
 //!
 //! Field for field the views of `core_app::attachments` and
@@ -10,6 +10,7 @@
 use std::path::Path;
 
 use core_app::{AttachmentFile, AttachmentView, PlacePoint, SentTourMessage, TakenKind, TakenOver};
+use core_sync::content::CallOutcome;
 
 use crate::messages::{contact_id, message_id};
 use crate::plan::{LatLon, PlanResult, result_to, route_id};
@@ -70,6 +71,13 @@ pub enum AttachmentInfo {
         /// of the conversation say.
         running: bool,
     },
+    /// A voice call that is over.
+    Call {
+        /// `answered`, `no_answer`, `declined`, `busy`, `cancelled` or `failed`.
+        outcome: String,
+        /// How long one talked, if at all.
+        duration_s: Option<u32>,
+    },
     /// Of a newer version.
     Unknown,
 }
@@ -125,6 +133,19 @@ pub struct TakenOverInfo {
     pub missing: u32,
     /// The tour or route was there before.
     pub existed: bool,
+}
+
+/// How a call ended, as the word it travels with.
+fn outcome_name(outcome: CallOutcome) -> String {
+    match outcome {
+        CallOutcome::Answered => "answered",
+        CallOutcome::NoAnswer => "no_answer",
+        CallOutcome::Declined => "declined",
+        CallOutcome::Busy => "busy",
+        CallOutcome::Cancelled => "cancelled",
+        CallOutcome::Failed => "failed",
+    }
+    .into()
 }
 
 /// Where a file is, as a word.
@@ -214,8 +235,14 @@ impl From<AttachmentView> for AttachmentInfo {
                 until_ms,
                 running,
             },
-            // Trail has no line for it yet.
-            AttachmentView::Call { .. } | AttachmentView::Unknown => AttachmentInfo::Unknown,
+            AttachmentView::Call {
+                outcome,
+                duration_s,
+            } => AttachmentInfo::Call {
+                outcome: outcome_name(outcome),
+                duration_s,
+            },
+            AttachmentView::Unknown => AttachmentInfo::Unknown,
         }
     }
 }
@@ -394,6 +421,9 @@ mod tests {
     use core_app::MediaInput;
     use core_storage::{MediaKind, MediaSource};
 
+    use core_app::AttachmentView;
+    use core_sync::content::CallOutcome;
+
     use super::{AttachmentInfo, PointInput};
     use crate::account::tests::{Dir, open};
     use crate::messages::tests::{Pair, all_sent, pair, round, wait_until};
@@ -467,6 +497,32 @@ mod tests {
             found.is_some()
         });
         found.unwrap()
+    }
+
+    #[test]
+    fn calls_cross_the_boundary() {
+        let words = [
+            (CallOutcome::Answered, Some(272), "answered"),
+            (CallOutcome::NoAnswer, None, "no_answer"),
+            (CallOutcome::Declined, None, "declined"),
+            (CallOutcome::Busy, None, "busy"),
+            (CallOutcome::Cancelled, None, "cancelled"),
+            (CallOutcome::Failed, None, "failed"),
+        ];
+        for (outcome, duration_s, word) in words {
+            let view = AttachmentView::Call {
+                outcome,
+                duration_s,
+            };
+            let outcome = word.to_owned();
+            assert_eq!(
+                AttachmentInfo::from(view),
+                AttachmentInfo::Call {
+                    outcome,
+                    duration_s
+                }
+            );
+        }
     }
 
     #[test]

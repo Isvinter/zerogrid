@@ -567,13 +567,9 @@ private struct ChatThread: View {
         ChatDayLabel(label: day.label)
         ForEach(day.entries) { entry in
             if let note = LiveTexts.note(entry.message, name: messages.name(of: peer), calendar: .current) {
-                ChatNote(
-                    text: note,
-                    message: entry.message,
-                    number: entry.number,
-                    retry: { retry(entry.message.id) },
-                    remove: { remove(entry.message.id) },
-                    askDelete: { askDelete(entry.message.id) })
+                noteView(note, entry, identifier: "message-live")
+            } else if let note = CallTexts.note(entry.message, calendar: .current) {
+                noteView(note, entry, identifier: "message-call")
             } else {
                 MessageBubble(
                     message: entry.message,
@@ -589,14 +585,27 @@ private struct ChatThread: View {
             }
         }
     }
+
+    private func noteView(_ text: String, _ entry: NumberedMessage, identifier: String) -> ChatNote {
+        ChatNote(
+            text: text,
+            message: entry.message,
+            number: entry.number,
+            identifier: identifier,
+            retry: { retry(entry.message.id) },
+            remove: { remove(entry.message.id) },
+            askDelete: { askDelete(entry.message.id) })
+    }
 }
 
-/// That a live position begins or ends: a quiet line in the middle, no bubble. Below one's
-/// own that it waits, or that it was not sent.
+/// That a live position begins or ends, or how a call ended: a quiet line in the middle, no
+/// bubble. Below one's own that it waits, or that it was not sent.
 private struct ChatNote: View {
     let text: String
     let message: MessageInfo
     let number: Int
+    /// The start of its identifier; the number follows.
+    let identifier: String
     let retry: () -> Void
     let remove: () -> Void
     let askDelete: () -> Void
@@ -625,7 +634,7 @@ private struct ChatNote: View {
                     Label(MessageTexts.delete, systemImage: "trash")
                 }
             }
-            .accessibilityIdentifier("message-live-\(number)")
+            .accessibilityIdentifier("\(identifier)-\(number)")
     }
 }
 

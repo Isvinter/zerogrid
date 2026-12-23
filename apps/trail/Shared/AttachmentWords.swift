@@ -10,6 +10,8 @@ enum AttachmentWords {
     static let tour = "Tour"
     static let live = "📍 Live-Standort"
     static let liveEnded = "Live-Standort beendet"
+    static let call = "📞 Anruf"
+    static let callMissed = "📞 Verpasster Anruf"
     /// An attachment of a newer version.
     static let attachment = "Anhang"
 
@@ -23,6 +25,8 @@ enum AttachmentWords {
         case "tour": return tour
         case "live": return live
         case "live_end": return liveEnded
+        case "call": return call
+        case "call_missed": return callMissed
         default: return attachment
         }
     }

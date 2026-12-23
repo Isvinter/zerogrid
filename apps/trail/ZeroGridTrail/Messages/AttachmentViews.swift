@@ -53,7 +53,7 @@ enum AttachmentSymbol {
         case .point: return point
         case .route: return route
         case .tour: return tour
-        case .live, .unknown, nil: return "doc"
+        case .live, .call, .unknown, nil: return "doc"
         }
     }
 

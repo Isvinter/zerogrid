@@ -2,7 +2,7 @@ import XCTest
 
 /// "Nachrichten": the way in over the map, the list of conversations, a conversation and
 /// a new one. With `-messageFakes` the messages come from an in-memory stand-in with the
-/// contacts `kim` and `sam` and one conversation with Kim (four messages, the third not
+/// contacts `kim` and `sam` and one conversation with Kim (six messages, two of them calls, the fifth not
 /// sent, the last unread). The tests do not rely on the day labels ("Heute", "Gestern"),
 /// which follow the clock, nor on catching a message while it waits for the server.
 final class MessagesUITests: XCTestCase {
@@ -48,19 +48,19 @@ final class MessagesUITests: XCTestCase {
 
         // Opened, the message counts as read: back in the list its count is gone.
         row.tap()
-        XCTAssertTrue(app.message(4).waitForExistence(timeout: 5))
-        XCTAssertEqual(app.message(4).label, "Bin am Parkplatz")
+        XCTAssertTrue(app.message(6).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.message(6).label, "Bin am Parkplatz")
         app.messagesBack()
         XCTAssertTrue(rowBadge.waitForNonExistence(timeout: 5), "read")
         row.tap()
-        XCTAssertTrue(app.message(4).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.message(6).waitForExistence(timeout: 5))
 
         // The message that was not sent: the reason, and sent again.
-        XCTAssertEqual(app.message(3).value as? String, "failed")
+        XCTAssertEqual(app.message(5).value as? String, "failed")
         XCTAssertTrue(app.staticTexts["Nicht gesendet – Empfänger nicht erreichbar"].exists)
-        app.buttons["message-retry-3"].tap()
-        app.waitUntil("message 3 no longer failed", app.message(3), NSPredicate(format: "value != 'failed'"))
-        XCTAssertFalse(app.buttons["message-retry-3"].exists)
+        app.buttons["message-retry-5"].tap()
+        app.waitUntil("message 5 no longer failed", app.message(5), NSPredicate(format: "value != 'failed'"))
+        XCTAssertFalse(app.buttons["message-retry-5"].exists)
 
         // Writing: the last bubble holds the text, the field is empty and "Senden" locked.
         let send = app.buttons["messages-send"]
@@ -68,8 +68,8 @@ final class MessagesUITests: XCTestCase {
         app.typeMessage("Hallo")
         XCTAssertTrue(send.isEnabled)
         send.tap()
-        XCTAssertTrue(app.message(5).waitForExistence(timeout: 5))
-        XCTAssertEqual(app.message(5).label, "Hallo")
+        XCTAssertTrue(app.message(7).waitForExistence(timeout: 5))
+        XCTAssertEqual(app.message(7).label, "Hallo")
         XCTAssertFalse(app.messageInput.value as? String == "Hallo", "the field is empty")
         XCTAssertFalse(send.isEnabled, "an empty field locks Senden")
 

@@ -142,6 +142,8 @@ final class WakePreviewTests: XCTestCase {
         XCTAssertEqual(AttachmentWords.word("tour"), "Tour")
         XCTAssertEqual(AttachmentWords.word("live"), "📍 Live-Standort")
         XCTAssertEqual(AttachmentWords.word("live_end"), "Live-Standort beendet")
+        XCTAssertEqual(AttachmentWords.word("call"), "📞 Anruf")
+        XCTAssertEqual(AttachmentWords.word("call_missed"), "📞 Verpasster Anruf")
     }
 
     /// The answer of the server as `WakePreview` in `crates/core-sync/src/wire.rs` writes it.

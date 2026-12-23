@@ -210,12 +210,12 @@ final class LiveUITests: XCTestCase {
         let app = launch()
         app.openMessages()
         app.openKim()
-        let note = app.descendants(matching: .any)["message-live-6"].firstMatch
+        let note = app.descendants(matching: .any)["message-live-8"].firstMatch
         XCTAssertTrue(note.waitForExistence(timeout: 5))
         XCTAssertTrue(note.label.hasPrefix("Kim: Live-Standort gestartet · "), note.label)
-        XCTAssertTrue(app.buttons["message-remove-5"].exists)
-        app.buttons["message-retry-5"].tap()
-        XCTAssertTrue(app.buttons["message-retry-5"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["message-remove-7"].exists)
+        app.buttons["message-retry-7"].tap()
+        XCTAssertTrue(app.buttons["message-retry-7"].waitForNonExistence(timeout: 5))
     }
 }
 
