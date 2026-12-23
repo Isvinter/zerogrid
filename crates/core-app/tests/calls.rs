@@ -657,10 +657,15 @@ fn needless_reconnects_change_nothing() {
         let call = talk(&anna, &ben);
         ben.app.call_hangup(call);
         anna.wait_for_end(CallEnd::Hangup);
-        // Both at the same time.
+        // Both at the same time, or the slower one hears the other's call.
+        let call_or_answer = |device: &Device, peer: &Device| {
+            if device.app.call_start(peer.user).is_err() {
+                device.app.call_answer(device.rung());
+            }
+        };
         std::thread::scope(|scope| {
-            scope.spawn(|| anna.app.call_start(ben.user).unwrap());
-            scope.spawn(|| ben.app.call_start(anna.user).unwrap());
+            scope.spawn(|| call_or_answer(&anna, &ben));
+            scope.spawn(|| call_or_answer(&ben, &anna));
         });
         let call = wait_until_joined(&anna, &ben);
         anna.app.call_hangup(call);
