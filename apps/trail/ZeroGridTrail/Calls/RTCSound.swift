@@ -36,11 +36,7 @@ final class RTCPeer: NSObject, CallPeer {
 
     // For the log, in seconds of `now`.
     private let opened: TimeInterval
-    private var connected = false
-    /// Since when no sound flows, after it did.
-    private var brokeOff: TimeInterval?
-    /// Since when ICE is being restarted.
-    private var restarted: TimeInterval?
+    private var times: CallTimes
     private var measuring: Task<Void, Never>?
 
     static func open(_ access: CallAccess) -> CallPeer? {
@@ -66,6 +62,7 @@ final class RTCPeer: NSObject, CallPeer {
         self.connection = connection
         self.track = track
         self.opened = opened
+        times = CallTimes(opened: opened)
         super.init()
         // Nothing can have happened yet: without a description WebRTC does not begin.
         connection.delegate = self
@@ -83,7 +80,11 @@ final class RTCPeer: NSObject, CallPeer {
     }
 
     func offer(restart: Bool) async throws -> String {
-        if restart { beginRestart() }
+        guard restart else { return try await makeOffer(restart: false) }
+        return try await measuringRestart { try await makeOffer(restart: true) }
+    }
+
+    private func makeOffer(restart: Bool) async throws -> String {
         let constraints = RTCMediaConstraints(
             mandatoryConstraints: restart ? [kRTCMediaConstraintsIceRestart: kRTCMediaConstraintsValueTrue] : nil,
             optionalConstraints: nil)
@@ -94,18 +95,29 @@ final class RTCPeer: NSObject, CallPeer {
 
     func answer(to sdp: String) async throws -> String {
         // Every offer after the first restarts ICE.
-        if connection.remoteDescription != nil { beginRestart() }
+        guard connection.remoteDescription != nil else { return try await makeAnswer(to: sdp) }
+        return try await measuringRestart { try await makeAnswer(to: sdp) }
+    }
+
+    private func makeAnswer(to sdp: String) async throws -> String {
         let offer = RTCSessionDescription(type: .offer, sdp: sdp)
         try await done("set offer") { connection.setRemoteDescription(offer, completionHandler: $0) }
         let none = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         let answer = try await made("answer") { connection.answer(for: none, completionHandler: $0) }
+        times.restartDescribed()
         try await done("set own answer") { connection.setLocalDescription(answer, completionHandler: $0) }
         return answer.sdp
     }
 
     func accept(answer sdp: String) async throws {
         let answer = RTCSessionDescription(type: .answer, sdp: sdp)
-        try await done("set answer") { connection.setRemoteDescription(answer, completionHandler: $0) }
+        times.restartDescribed()
+        do {
+            try await done("set answer") { connection.setRemoteDescription(answer, completionHandler: $0) }
+        } catch {
+            times.restartFailed()
+            throw error
+        }
     }
 
     func add(sdp: String, mid: String?, index: Int32) async throws {
@@ -174,41 +186,42 @@ final class RTCPeer: NSObject, CallPeer {
 
     private static func millis(since start: TimeInterval) -> Int { Int((now - start) * 1000) }
 
-    private func beginRestart() {
-        restarted = Self.now
-        Self.log.notice("restart begins, connected: \(self.connected)")
+    private func measuringRestart(_ describe: () async throws -> String) async throws -> String {
+        times.restartBegan(at: Self.now)
+        Self.log.notice("restart begins")
+        do {
+            return try await describe()
+        } catch {
+            times.restartFailed()
+            throw error
+        }
     }
 
     private func changed(to state: CallPeerState) {
         guard !closed else { return }
         switch state {
         case .connected:
-            logConnected()
-            connected = true
-            brokeOff = nil
-            restarted = nil
+            log(times.connected(at: Self.now))
             measure()
         case .disconnected, .failed:
             Self.log.notice("\(state == .failed ? "failed" : "disconnected", privacy: .public)")
-            if connected {
-                brokeOff = Self.now
-                // A restart from before went through without a break: it is not what ends this one.
-                restarted = nil
-            }
-            connected = false
+            times.brokeOff(at: Self.now)
         }
         onState?(state)
     }
 
-    private func logConnected() {
-        if measuring == nil {
-            Self.log.notice("connected \(Self.millis(since: self.opened)) ms after open")
-        }
-        if let restarted {
-            Self.log.notice("connected again \(Self.millis(since: restarted)) ms after the restart")
-        }
-        if let brokeOff {
-            Self.log.notice("connected again \(Self.millis(since: brokeOff)) ms after the break")
+    private func pathChanged() {
+        guard !closed else { return }
+        log(times.pathChanged(at: Self.now))
+    }
+
+    private func log(_ took: [CallTimes.Took]) {
+        for took in took {
+            switch took {
+            case .opening(let millis): Self.log.notice("connected \(millis) ms after open")
+            case .restart(let millis): Self.log.notice("connected again \(millis) ms after the restart")
+            case .break(let millis): Self.log.notice("connected again \(millis) ms after the break")
+            }
         }
     }
 
@@ -290,6 +303,15 @@ extension RTCPeer: RTCPeerConnectionDelegate {
     ) {
         let (sdp, mid, index) = (candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex)
         DispatchQueue.main.async { self.onCandidate?(sdp, mid, index) }
+    }
+
+    /// The sound takes another way, for example after a restart.
+    nonisolated func peerConnection(
+        _ peerConnection: RTCPeerConnection, didChangeLocalCandidate local: RTCIceCandidate,
+        remoteCandidate remote: RTCIceCandidate, lastReceivedMs lastDataReceivedMs: Int32,
+        changeReason reason: String
+    ) {
+        DispatchQueue.main.async { self.pathChanged() }
     }
 
     // Required, but of no interest here.
