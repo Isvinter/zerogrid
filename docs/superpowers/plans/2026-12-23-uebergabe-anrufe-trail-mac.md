@@ -20,7 +20,7 @@ und auf Bildschirmfotos bitte keine. Ersetze, was in spitzen Klammern steht, **s
 | Platzhalter | Was du einsetzt |
 |---|---|
 | `<adresse>` | Adresse des Servers mit Port, wie in Trail unter „Verbindungen → Server“ (z. B. `192.0.2.45:8770`) |
-| `<server>` | der Name, unter dem du den Server mit `ssh <server>` erreichst |
+| `<server>` | der Name, unter dem du den Server vom Linux-Rechner mit `ssh <server>` erreichst |
 | `<iphone>` | die Kennung deines iPhones (Schritt 6 zeigt sie) |
 | `<gerät>` | der Simulator: `"iPhone 17"`, mit den Anführungszeichen |
 
@@ -32,8 +32,8 @@ Konto, das nur drei Prüfungen brauchen.
 - **Der Branch ist noch nicht auf GitHub.** Ohne Schritt 1 findet ihn der Mac nicht.
 - **Am Server ist nichts zu tun.** Er kann Anrufe seit Meilenstein 1. Schritt 2 sieht nur nach.
 - **Base und Sky** müssen nicht neu gebaut werden. Es gibt kein neues Datenbank-Schema.
-- **Nach der Schlussprüfung kommt noch eine kleine Runde Korrekturen auf diesen Branch.** Hol dir
-  unmittelbar vor dem Bauen den neuesten Stand (Schritt 3), und schreib den Commit ins Ergebnis.
+- **Die Korrekturen nach der Schlussprüfung sind drin** (Code `01bf7d9a`). Hol dir unmittelbar vor dem
+  Bauen den neuesten Stand (Schritt 3), und schreib den Commit ins Ergebnis.
 - **Die Geräte:** iPhone mit `alex`, Simulator auf dem Mac mit `kim`. **Kein Testkonto auf dem iPhone.**
 - **Kopfhörer am Mac** ersparen dir ein Pfeifen, wenn Mac und iPhone im selben Raum stehen.
 
@@ -131,8 +131,16 @@ Simulator vom Mikrofon des Macs. Fragt macOS danach, erlauben.
 
 **Schritt 8, im Simulator.** `kim` anmelden, falls nicht mehr angemeldet: **Einstellungen → Verbindungen →
 Server** mit `<adresse>`, dann **Konto**. Ohne Fenster macht das die Claude-Sitzung auf dem Mac mit einem
-Wegwerf-UI-Test, wie bei den Nachrichten; er gehört nicht in den Branch. Einen neuen Einladungscode gibt
-es, falls nötig, **auf dem Server**:
+Wegwerf-UI-Test, wie bei den Nachrichten; er gehört nicht in den Branch.
+
+Einen neuen Einladungscode gibt es, falls nötig, auf dem Server. Dorthin kommst du **vom Linux-Rechner** aus:
+
+```sh
+ssh <server>
+```
+
+Ab jetzt gelten die Befehle in diesem Fenster **auf dem Server**, bis du dort `exit` eingibst. So geht es auch
+bei jedem späteren Block „auf dem Server“.
 
 ```sh
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user invite kim
@@ -141,8 +149,8 @@ sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.to
 **Schritt 9, auf dem iPhone.** „Nachrichten“ öffnen, `kim` antippen, eine Nachricht schreiben. Sie macht das
 Gespräch mit dir bei `kim` zum obersten; das braucht die Fernbedienung unten.
 
-Gut ist: Neben „⋯“ steht ein Telefon. Fehlt es, Trail einmal zum Home-Bildschirm schicken und wieder
-öffnen; der Server muss dabei erreichbar sein.
+Gut ist: Neben „⋯“ steht ein Telefon. Fehlt es, das Gespräch schließen und wieder öffnen; der Server muss
+dabei erreichbar sein.
 
 **Schritt 10.** Die [Prüfliste](#prüfliste) durchgehen.
 
@@ -191,9 +199,10 @@ sudo /usr/bin/log collect --device --last 1h --output ~/Desktop/anruf1.logarchiv
 ```
 
 Bitte `/usr/bin/log` ausschreiben: `log` allein meint im Terminal des Macs einen anderen Befehl. Sind
-mehrere Geräte verbunden, statt `--device` das hier nehmen: `--device-udid <iphone>`. Das Archiv enthält das
-Log des ganzen iPhones. Gib es nicht weiter und lösche es am Ende; ins Ergebnis kommen nur Zeilen aus dem
-zweiten Befehl.
+mehrere Geräte verbunden, statt `--device` das hier nehmen: `--device-name "<name>"`, mit dem Namen deines
+iPhones aus der Liste in Schritt 6 (die Kennung `<iphone>` von dort gilt hier nicht). Das Archiv enthält das Log
+des ganzen iPhones. Gib es nicht weiter und lösche es am Ende; ins Ergebnis kommen nur Zeilen aus dem zweiten
+Befehl.
 
 Dasselbe für den Simulator, **auf dem Mac**:
 
@@ -234,8 +243,9 @@ wenn nichts anderes dasteht. „Kim ruft an“ und „Kim nimmt an“ heißt: Fe
 **Mobilfunk** heißt: am iPhone WLAN aus, VPN an. Vor Nr. 5 am iPhone in Safari
 `http://<adresse>/api/v1/status` öffnen: Kommt die Antwort, steht das VPN. **Der Ton durch das VPN und die
 neuen Regeln der Firewall ist noch nie gelaufen.** Bleibt es bei „Verbindet …“ und endet nach etwa 20 s mit
-„Verbindung abgebrochen“, obwohl es im WLAN geht, dann **auf dem Server** nachsehen und die Ausgabe
-notieren (gut sind zwei Zeilen, eine davon mit `wg0`):
+„Verbindung abgebrochen“, obwohl es im WLAN geht, dann **auf dem Server** nachsehen (angemeldet mit
+`ssh <server>` vom Linux-Rechner, danach `exit`) und die Ausgabe notieren. Gut sind zwei Zeilen, eine davon mit
+`wg0`:
 
 ```sh
 sudo nft list ruleset | grep 3478
@@ -273,13 +283,14 @@ Zeit bis zum ersten Ton (`first sound … ms after open`):
 | 14 | iPhone ruft an und legt sofort wieder auf (unter 1 s) | Der Anruf ist weg, bei Kim klingelt es nicht weiter. | |
 | 15 | Beide rufen sich im selben Moment an | **Ein** Gespräch, am iPhone **eine** Anzeige von iOS. Bitte dreimal versuchen. | |
 | 16 | Kim ruft an; am iPhone im Gespräch mit Kim auf das Telefon tippen | Das nimmt den Anruf an. | |
-| 17 | Besetzt, `lea` ruft an, während du mit Kim sprichst (siehe unten) | `lea` bekommt `over: busy`. Dein Gespräch läuft ungestört, am iPhone klingelt nichts. | |
+| 17 | Besetzt, `lea` ruft an, während du mit Kim sprichst (siehe unten) | `lea` bekommt `over: busy`. Dein Gespräch läuft ungestört, am iPhone klingelt nichts. Danach kann dort „Verpasster Anruf“ von Lea stehen, ungelesen; das ist richtig. | |
 | 18 | Besetzt, du rufst Kim an, während es dort wegen `lea` klingelt (siehe unten) | Am iPhone „Besetzt“. Zeile „Anruf · nicht angenommen“. | |
 
 **Für Nr. 17, 18 und 45: das dritte Gerät.** Je Konto geht nur ein Anruf, deshalb braucht „besetzt“ ein
 drittes Konto. `call-cli` ist ein Gerät ohne Ton.
 
-**Auf dem Server** (gibt einen Einladungscode aus, der eine Woche gilt):
+**Auf dem Server** (angemeldet mit `ssh <server>` vom Linux-Rechner, danach `exit`). Der Befehl gibt einen
+Einladungscode aus, der eine Woche gilt:
 
 ```sh
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user add lea --display Lea
@@ -318,12 +329,15 @@ Lea oben in „Nachrichten“. Schreib Kim vom iPhone eine Nachricht, bevor du w
 
 ### Sperren
 
+Nr. 55 ist nachgetragen, damit die anderen Nummern bleiben.
+
 | Nr. | Situation | Erwartet | Ergebnis |
 |---|---|---|---|
 | 19 | Kim ruft an; während es klingelt, das iPhone mit der Seitentaste sperren und warten | **Zu messen:** Klingelt es die vollen 45 s? Die Seitentaste kann auch nur den Klingelton stummschalten; das notieren. Hört es früher auf, ist das bekannt möglich, bitte die Sekunden notieren. Es darf nicht endlos klingeln. | |
 | 20 | Wie Nr. 19, dann vom Sperrbildschirm annehmen | Ton in beide Richtungen. Nach dem Entsperren zeigt Trail die Seite des Gesprächs. | |
 | 21 | iPhone ruft an, gleich sperren, Kim nimmt nach etwa 20 s an | Das Freizeichen geht weiter, danach Ton in beide Richtungen. | |
-| 22 | 20 Minuten Gespräch, gesperrt, dabei eine Aufzeichnung und eine Führung mit Ansage, am besten unterwegs | Der Track hat keine Lücke. Das Gespräch läuft ohne Aussetzer, Trail spricht keine Hinweise dazwischen. Vibration und Mitteilung kommen. **Nach** dem Auflegen spricht die Ansage wieder. | |
+| 22 | 20 Minuten Gespräch, gesperrt, dabei eine Aufzeichnung und eine Führung mit Ansage, am besten unterwegs | Der Track hat keine Lücke. Das Gespräch läuft ohne Aussetzer, Trail spricht keine Hinweise dazwischen. Stattdessen kommt jeder Hinweis als Mitteilung **mit Ton und Vibration**, obwohl die Ansage an ist. (Für Abbiegehinweise muss „Abbiegehinweise als Mitteilung“ an sein, für den Ton „Signalton bei Abweichung“.) **Nach** dem Auflegen spricht die Ansage wieder. | |
+| 55 | Kims Trail beenden, **auf dem Mac:** `xcrun simctl terminate <gerät> de.zeibig.zerogrid.trail`. iPhone ruft Kim an, das iPhone sofort sperren und die Sekunden zählen | Nach 45 s endet der Anruf von selbst mit „Nicht angenommen“. Ist das iPhone dann noch gesperrt, zeigt es nur die Zeile „Anruf · nicht angenommen“ im Gespräch. **Endet er früher** (etwa nach 30 s), hat iOS Trail nicht länger laufen lassen: bitte die Sekunden notieren. Danach Kims Trail wieder starten wie in Schritt 7 (letzter Befehl). | |
 
 ### Netz
 
@@ -332,7 +346,7 @@ Lea oben in „Nachrichten“. Schreib Kim vom iPhone eine Nachricht, bevor du w
 | 23 | Im Gespräch das WLAN verlassen (oder ausschalten), das VPN geht an | „Verbindung wird wiederhergestellt …“, dann geht der Ton weiter. Sekunden ohne Ton zählen, dazu die Zeilen aus dem Log. | |
 | 24 | Zurück ins WLAN, im selben Gespräch | wie Nr. 23 | |
 | 25 | Etwa 30 s Flugmodus, WLAN dabei auch aus | Nach etwa 20 s ohne Ton „Verbindung abgebrochen“, auf beiden Geräten. Keine Seite bleibt hängen. | |
-| 26 | Im Gespräch den Server neu starten, **auf dem Server:** `sudo systemctl restart zerogrid-server` | Das Gespräch läuft weiter. Danach entsteht **keine** Zeile; das ist so gewollt. | |
+| 26 | Im Gespräch den Server neu starten, **auf dem Server** (angemeldet mit `ssh <server>` vom Linux-Rechner, danach `exit`): `sudo systemctl restart zerogrid-server` | Das Gespräch läuft weiter. Danach entsteht **keine** Zeile; das ist so gewollt. | |
 | 27 | Flugmodus, dann auf das Telefon tippen | „Kein Netz – Anruf nicht möglich“, kein Anruf. | |
 
 ### Ton
@@ -346,7 +360,7 @@ Lea oben in „Nachrichten“. Schreib Kim vom iPhone eine Nachricht, bevor du w
 | 32 | iPhone ans Ohr halten | Der Bildschirm wird dunkel, am Ohr löst nichts aus. Weg vom Ohr wird er wieder hell. Mit Lautsprecher bleibt er an. | |
 | 33 | Wie Nr. 32, vorher Trail zum Home-Bildschirm schicken und wieder öffnen | Dasselbe. Nach dem Auflegen wird der Bildschirm am Ohr nicht mehr dunkel. | |
 | 34 | Musik läuft, eine Ansage der Führung oder eine abgespielte Sprachnotiz auch; dann anrufen | Beides verstummt. Springt die Musik für einen Moment an, bevor der Anruf beginnt? Notieren, wie störend es ist. | |
-| 35 | Während einer Sprachnotiz (bei laufender Aufzeichnung) einen Anruf annehmen | Die Notiz endet und ist gespeichert. Im Gespräch meldet Trail „Während eines Anrufs geht keine Sprachnotiz“. | |
+| 35 | Während einer Sprachnotiz (bei laufender Aufzeichnung) einen Anruf annehmen | Die Notiz endet und ist gespeichert. Im Gespräch meldet Trail „Während eines Anrufs geht keine Sprachnotiz“. Einmal auch **ablehnen**: Bekannt ist, dass schon das Klingeln die Notiz abschneidet. Notieren, was gespeichert ist und was der Knopf der Sprachnotiz danach zeigt. | |
 | 36 | Führung mit Ansage: kurz vor einem Hinweis auflegen | Ist der Hinweis ganz zu hören, abgeschnitten oder weg? Notieren. | |
 | 37 | Freizeichen am Ohr | Ist es zu laut, zu leise oder richtig? | |
 
@@ -359,7 +373,7 @@ Lea oben in „Nachrichten“. Schreib Kim vom iPhone eine Nachricht, bevor du w
 | 40 | Mikrofon verbieten (iOS-Einstellungen → Apps → ZeroGrid Trail → Mikrofon), dann auf das Telefon tippen | Kein Anruf, aber der Hinweis „Mikrofon in den Einstellungen erlauben“. | |
 | 41 | Mikrofon noch verboten, Kim ruft an, annehmen | Das Gespräch steht, du hörst Kim. Die Seite sagt „Kein Zugriff auf das Mikrofon: … hört dich nicht.“ mit „Einstellungen“. | |
 | 42 | Im Gespräch aus Nr. 41 auf „Einstellungen“ tippen und das Mikrofon erlauben | Entweder hört Kim dich danach, und der Hinweis ist weg. Oder iOS beendet Trail beim Umschalten und das Gespräch ist weg; das macht iOS oft so. Notieren, was geschieht. | |
-| 43 | Im Simulator bei Kim abmelden, während ihr sprecht | Das Gespräch endet auf beiden Geräten. Danach `kim` wieder anmelden. | |
+| 43 | Im Simulator bei Kim abmelden, während ihr sprecht. Dafür braucht es das Fenster des Simulators, **auf dem Mac:** `open -a Simulator`. Dort die Seite des Gesprächs mit dem Pfeil oben links weglegen, dann Einstellungen → Verbindungen → Konto → „Abmelden“. Öffnet sich kein Fenster: „nicht geprüft“ | Das Gespräch endet auf beiden Geräten. Danach `kim` wieder anmelden. | |
 | 44 | Telefon-App des iPhones → Anrufliste | Kein Anruf aus Trail. | |
 
 ### Aussehen und Bedienung
@@ -374,7 +388,7 @@ Lea oben in „Nachrichten“. Schreib Kim vom iPhone eine Nachricht, bevor du w
 | 50 | Hell und dunkel, auch im Gespräch umschalten | Wie im Mockup, Bild 3. Seite und Leiste wechseln mit. | |
 | 51 | iPhone im Gespräch drehen, hin und zurück | Quer stehen Name und Knöpfe nebeneinander, nichts ist abgeschnitten. | |
 | 52 | Größte Schrift (iOS-Einstellungen → Bedienungshilfen) | Name, Zeit und alle drei Knöpfe sind lesbar und zu treffen, auch „Auflegen“ in der Leiste. Bildschirmfoto machen. | |
-| 53 | VoiceOver: Anruf beginnen, Seite durchgehen, stummschalten, auflegen | VoiceOver springt auf die Seite und bleibt dort; nichts von darunter ist zu erreichen. Jeder Knopf hat einen Namen, „Stumm“ und „Lautsprecher“ sagen, ob sie an sind. Das Ende wird vorgelesen. Danach ist das Gespräch darunter wieder zu erreichen. | |
+| 53 | VoiceOver: Anruf beginnen, Seite durchgehen, stummschalten, auflegen | VoiceOver springt auf die Seite und bleibt dort; nichts von darunter ist zu erreichen. Jeder Knopf hat einen Namen, „Stumm“ und „Lautsprecher“ sagen, ob sie an sind. Das Ende wird genau einmal vorgelesen, auch wenn die Seite weggelegt ist und nur die Leiste es zeigt. Danach ist das Gespräch darunter wieder zu erreichen. | |
 | 54 | Karte, Aufzeichnung, Führung, Nachrichten ohne Anruf | Wie vorher. Ansage und Sprachnotizen klingen wie vorher. | |
 
 **Danach aufräumen.** `lea` abmelden, **auf dem Linux-Rechner**:
@@ -384,10 +398,20 @@ cd ~/Coding/zerogrid
 cargo run --release -p call-cli -- --data ~/call-cli/lea logout
 ```
 
-und sperren, **auf dem Server** (gelöscht wird dabei nichts):
+und sperren, **auf dem Server** (angemeldet mit `ssh <server>` vom Linux-Rechner, danach `exit`); gelöscht
+wird dabei nichts:
 
 ```sh
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable lea
+```
+
+Übrig bleiben **auf dem Linux-Rechner** zwei Ordner: `~/call-cli/lea` (die Anmeldung von `call-cli`, nach dem
+Abmelden ohne Zugang) und `~/zerogrid-lea` (das zweite Base mit Leas Nachrichten, vielleicht schon vom Test
+des Live-Standorts). Dein eigenes Base liegt woanders und ist nicht betroffen. Willst du mit `lea` später weiter
+testen, lass beide stehen. Sonst das zweite Base beenden und beide löschen; das lässt sich nicht rückgängig machen:
+
+```sh
+rm -r ~/call-cli/lea ~/zerogrid-lea
 ```
 
 ## Was noch nicht geht, und das ist richtig so
@@ -405,7 +429,7 @@ sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.to
 - **WebRTC** (Version 159.0.0, `Calls/RTCSound.swift`, `CallAudio.swift`, `CallRoute.swift`): Die Namen
   wurden an den echten Dateien des Pakets geprüft, bis auf die Methoden, die Fehler werfen
   (`setConfiguration(_:)`, `setConfiguration(_:active:)`, `setActive(_:)`, `overrideOutputAudioPort(_:)`),
-  und `didRemove candidates`.
+  und `didRemove candidates`. Dazu kommt aus AVFoundation `setAllowHapticsAndSystemSoundsDuringRecording(_:)`.
 - **Das Paket fehlt in der App:** Stürzt Trail beim Start mit `Library not loaded: …WebRTC` ab, wird das
   Framework nicht mit eingepackt. In `project.yml` steht es wie MapLibre und Valhalla.
 - **`Guide/TurnAnnouncer.swift`:** `SystemSpeaker` läuft jetzt auf dem Hauptthread (`@MainActor`), mit
@@ -414,26 +438,26 @@ sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.to
   Hauptwarteschlange, weil `queue: nil` gesetzt ist. Ein Absturz genau dort hieße, dass das nicht stimmt.
 - **Eine Warnung zu `allowBluetooth`** (veralteter Name) ist bekannt und harmlos.
 - **UI-Tests:** `MessagesUITests` und `LiveUITests` zählen zwei neue Nachrichten im Gespräch mit Kim mit.
-  Die neuen Nummern liefen nie. In `CallUITests` blendet die Seite 0,2 s lang aus; ist ein Knopf darunter
-  noch nicht zu treffen, den Test warten lassen, nicht die App ändern.
+  Die neuen Nummern liefen nie. In `CallUITests` blendet die Seite 0,2 s lang aus; die Tests warten, bis ein
+  Knopf darunter zu treffen ist.
 - **Kein Ton, aber sonst alles gut:** zuerst im Log nach `audio failed` und `no sound within 10 s` sehen,
   dann, ob CallKit den Ton freigibt (`didActivate` in `CallKitSystem.swift`).
 
 ## Was unter Linux geprüft wurde und was nicht
 
-**Gelaufen** (Stand: Code von `cf6bd10b`):
+**Gelaufen** (Swift: Code von `01bf7d9a`; Rust: `cf6bd10b`, seitdem unverändert):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `cargo fmt --all --check` | ohne Befund |
 | `cargo clippy` wie in der CI | ohne Befund |
 | `cargo test --workspace` ohne die Sky-App und ihr Sensor-Plugin, wie in der CI | 3457 bestanden, 0 gescheitert, 4 übersprungen |
-| Swift-Tests mit XCTest von Linux | 266 bestanden, 0 gescheitert |
+| Swift-Tests mit XCTest von Linux | 283 bestanden, 0 gescheitert |
 
 Die Swift-Tests liefen in einem Wegwerf-Ordner außerhalb des Repositorys, gegen den echten Kern. Darin sind alle
 neuen Unit-Tests der Anrufe (Ablauf, Reihenfolge des Tons, Zeiten, Netz, Texte, Vorrang des Tons, Freizeichen).
 Combine, AVFoundation, CallKit und WebRTC waren Attrappen: **kein Ton, kein echtes CallKit, kein echtes
-WebRTC.** `TurnAnnouncerTests` und zehn Fälle aus `MediaControllerTests` liefen als Kopie.
+WebRTC.** `TurnAnnouncerTests`, `DeviationAlertTests` und zehn Fälle aus `MediaControllerTests` liefen als Kopie.
 
 **Nur typgeprüft,** gegen von Hand geschriebene Signaturen: `RTCSound`, `CallViews`, `CallWindow`, `CallSetup` (der
 Teil für das iPhone) und das Beobachten des Netzes in `CallNetwork`. Das zeigt, dass der Code in sich stimmt,

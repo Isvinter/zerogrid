@@ -197,8 +197,8 @@ den beiden Geräten verschlüsselt. Unterwegs braucht es dafür das VPN.
 - **Mikrofon nicht erlaubt:** Selbst anrufen geht dann nicht. Einen angenommenen Anruf hört man, und die
   Seite sagt, dass der andere nichts hört, mit dem Weg zu den Einstellungen.
 - **Führung und Sprachnotizen:** Während eines Gesprächs spricht die Führung keine Hinweise, auch nicht
-  nachträglich; Vibration und Mitteilung bleiben. Sprachnotizen gehen dann nicht. Eine laufende endet beim
-  Anrufen oder Annehmen und bleibt gespeichert.
+  nachträglich; Vibration und Mitteilung bleiben, die Mitteilung dann mit Ton, auch wenn die Ansage an ist.
+  Sprachnotizen gehen dann nicht. Eine laufende endet beim Anrufen oder Annehmen und bleibt gespeichert.
 - **Zeilen im Gespräch:** „Anruf · 4:32 min · 14:30“, „Anruf · nicht angenommen“, „Anruf abgelehnt“ oder
   „Verpasster Anruf“; nur der verpasste zählt als ungelesen.
 - **Nicht möglich:** Video, Gruppen, Halten.

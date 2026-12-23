@@ -410,9 +410,10 @@ Beim Bauen entschieden:
 
 9. Der Kern erfährt auch dann von einem Netzwechsel, wenn nach einem Ausfall dasselbe Netz zurückkommt, und sei
    der Ausfall noch so kurz: Die alten Verbindungen können weg sein. Das kostet höchstens ein neues Verbinden.
-10. Läuft bei einem eigenen Anruf die Zeit im Hintergrund ab, die iOS gewährt, legt Trail sofort am Kern auf und
-    meldet CallKit nur noch das Ende. Der Umweg über CallKit käme womöglich zu spät.
+10. Läuft bei einem eigenen, noch nicht angenommenen Anruf die Zeit im Hintergrund ab, die iOS gewährt, legt
+    Trail sofort am Kern auf und meldet CallKit nur noch das Ende. Der Umweg über CallKit käme womöglich zu
+    spät.
 11. Ist die Gesprächsseite weggelegt, bleibt die Leiste nach dem Ende noch 2 s mit dem Grund stehen, ohne
     „Auflegen“.
 12. Ob der Server Anrufe kann, fragt Trail, wenn es nach vorn kommt, und auch beim Öffnen eines Gesprächs, denn
-    das VPN steht oft erst nach dem Start. (Das Fragen beim Öffnen ist beschlossen, aber noch nicht gebaut.)
+    das VPN steht oft erst nach dem Start.
