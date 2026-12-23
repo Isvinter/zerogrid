@@ -18,12 +18,15 @@ use sha2::{Digest, Sha256};
 use ureq::Agent;
 use uuid::Uuid;
 
+use crate::call::TurnAccess;
 use crate::client::{Payload, agent_config, call, read_answer, refusal, to_json, transport_error};
 use crate::error::SyncError;
 use crate::items::sha_hex;
 use crate::items::{BeginFile, Changes, FileState, Item, PushItems, PushOutcome, PushResult};
 use crate::text::normalize_address;
-use crate::wire::{API, Contact, ErrorBody, LiveReport, LiveSeen, PushDevice, Status, code};
+use crate::wire::{
+    API, CallPushDevice, Contact, ErrorBody, LiveReport, LiveSeen, PushDevice, Status, code,
+};
 
 /// A request that waits for something new may take this much longer than
 /// its wait before it counts as lost.
@@ -142,6 +145,23 @@ impl SyncClient {
     /// Stops waking this device; no error if it was not registered.
     pub fn push_unregister(&self) -> Result<(), SyncError> {
         self.answered_204("DELETE", "api/v1/push", Payload::Empty)
+    }
+
+    /// A new access to the relay that carries the sound of calls.
+    pub fn turn_access(&self) -> Result<TurnAccess, SyncError> {
+        self.json("POST", "api/v1/calls/turn", Payload::Empty, false)
+    }
+
+    /// Asks the server to wake this device through Apple when a call comes;
+    /// otherwise as [`SyncClient::push_register`].
+    pub fn call_push_register(&self, device: &CallPushDevice) -> Result<(), SyncError> {
+        let body = to_json(device)?;
+        self.answered_204("PUT", "api/v1/calls/push", Payload::Json(&body))
+    }
+
+    /// Stops waking this device for calls; no error if it was not registered.
+    pub fn call_push_unregister(&self) -> Result<(), SyncError> {
+        self.answered_204("DELETE", "api/v1/calls/push", Payload::Empty)
     }
 
     /// One page of the changes after `since`; the caller goes on with `next`

@@ -18,6 +18,7 @@ use core_storage::StorageError;
 mod account;
 mod attachments;
 mod body;
+mod calls;
 mod guide;
 mod live;
 mod media;
@@ -38,6 +39,9 @@ pub use attachments::{
     TourPreviewInfo,
 };
 pub use body::{BodyFieldsInfo, BodyInfo};
+pub use calls::{
+    CallAccess, CallInfo, CallListener, CallMediaEvent, CallMediaOrder, CallPhaseInfo,
+};
 pub use guide::{GuidanceInfo, TurnInfo};
 pub use live::{LiveInfo, LivePositionInfo};
 pub use media::{MediaInput, MediaItem};
@@ -277,6 +281,8 @@ fn code_of(e: &AppError) -> &'static str {
         | AppError::NoSuchContact
         | AppError::LiveUnsupported
         | AppError::LiveCancelled
+        | AppError::CallsUnsupported
+        | AppError::CallRunning
         | AppError::AttachmentTooLarge
         | AppError::AttachmentNotHere
         | AppError::AttachmentDamaged

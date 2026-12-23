@@ -187,6 +187,7 @@ pub(crate) mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use zerogrid_server::Config;
+    use zerogrid_server::config::Calls;
     use zerogrid_server::testing::{RunningServer, spawn};
 
     use crate::{
@@ -247,7 +248,10 @@ pub(crate) mod tests {
         app
     }
 
+    /// A server that can do everything but wake phones.
     pub(crate) fn server(dir: &Path) -> RunningServer {
+        let turn_secret_file = dir.join("turn-secret");
+        std::fs::write(&turn_secret_file, "0123456789abcdef".repeat(3)).unwrap();
         spawn(Config {
             listen: "127.0.0.1:0".parse().unwrap(),
             library: dir.join("library"),
@@ -257,7 +261,10 @@ pub(crate) mod tests {
             data: Some(dir.join("data")),
             public_url: None,
             apple: None,
-            calls: None,
+            calls: Some(Calls {
+                turn_url: "turn:192.0.2.1:3478".into(),
+                turn_secret_file,
+            }),
         })
         .unwrap()
     }

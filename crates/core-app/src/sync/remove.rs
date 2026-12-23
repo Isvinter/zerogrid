@@ -1,6 +1,6 @@
 //! Removing an account with everything it owns from this device.
 //!
-//! In this order: the own live position ends, the round stops, the server
+//! In this order: a call and the own live position end, the round stops, the server
 //! forgets this device (Trail tells it later if it cannot be reached; only at
 //! the account's own address), then the rows go in one transaction with the
 //! account and the scope changes under the same lock, then the files that only
@@ -36,6 +36,7 @@ impl App {
             }
             user
         };
+        let _no_calls = self.shared.calls.end_before_sign_out();
         self.end_live_before_sign_out();
         // No round starts until the account is gone; a running one stops.
         let _hold = self.shared.sync.hold();

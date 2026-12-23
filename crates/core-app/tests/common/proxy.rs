@@ -108,3 +108,105 @@ fn answers(mut server: TcpStream, mut client: TcpStream, cut: &Mutex<bool>) {
     }
     close(&client, &server);
 }
+
+/// A wire that can be cut and mended, or hold back what the server says.
+/// Runs until the test program ends.
+pub struct Cable {
+    /// `http://…`, to be used in place of the server's.
+    pub address: String,
+    state: Arc<Mutex<CableState>>,
+}
+
+#[derive(Default)]
+struct CableState {
+    cut: bool,
+    holds: bool,
+    /// Bytes of the server held back so far.
+    held: usize,
+    open: Vec<TcpStream>,
+}
+
+impl Cable {
+    pub fn to(target: &str) -> Cable {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let target = target
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .to_owned();
+        let state = Arc::new(Mutex::new(CableState::default()));
+        let cable = Arc::clone(&state);
+        std::thread::spawn(move || {
+            for client in listener.incoming().flatten() {
+                let mut now = cable.lock().unwrap();
+                if now.cut {
+                    continue;
+                }
+                let Ok(server) = TcpStream::connect(&target) else {
+                    continue;
+                };
+                for stream in [&client, &server] {
+                    stream.set_nodelay(true).unwrap();
+                    now.open.push(stream.try_clone().unwrap());
+                }
+                drop(now);
+                let (from, to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+                let cable = Arc::clone(&cable);
+                std::thread::spawn(move || pass(from, to, Some(&cable)));
+                std::thread::spawn(move || pass(client, server, None));
+            }
+        });
+        Cable { address, state }
+    }
+
+    /// Ends all connections and lets none begin; what is held back is lost.
+    pub fn cut(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.cut = true;
+        state.holds = false;
+        for stream in state.open.drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    }
+
+    pub fn mend(&self) {
+        self.state.lock().unwrap().cut = false;
+    }
+
+    /// Holds back what the server says from now on, or lets go of it.
+    pub fn hold(&self, on: bool) {
+        let mut state = self.state.lock().unwrap();
+        state.holds = on;
+        state.held = 0;
+    }
+
+    /// How many bytes were held back since `hold(true)`.
+    pub fn held(&self) -> usize {
+        self.state.lock().unwrap().held
+    }
+}
+
+fn pass(mut from: TcpStream, mut to: TcpStream, held_by: Option<&Mutex<CableState>>) {
+    let mut buffer = vec![0; 1 << 16];
+    while let Ok(n @ 1..) = from.read(&mut buffer) {
+        if let Some(cable) = held_by {
+            let mut counted = false;
+            loop {
+                let mut state = cable.lock().unwrap();
+                if !state.holds {
+                    break;
+                }
+                if !counted {
+                    state.held += n;
+                    counted = true;
+                }
+                drop(state);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        if to.write_all(&buffer[..n]).is_err() {
+            break;
+        }
+    }
+    close(&from, &to);
+}

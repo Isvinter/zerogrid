@@ -391,16 +391,19 @@ impl Call {
     }
 
     pub(super) fn show(&self, step: &mut Step) {
-        let since = |at| step.now.saturating_duration_since(at);
-        let view = CallView {
+        step.orders.push(Order::Show(self.view(step.now)));
+    }
+
+    fn view(&self, now: Instant) -> CallView {
+        let since = |at| now.saturating_duration_since(at);
+        CallView {
             call: self.id,
             peer: self.peer,
             name: self.name.clone(),
             outgoing: self.outgoing,
             phase: self.phase,
             talking_for: self.accepted.map(since),
-        };
-        step.orders.push(Order::Show(view));
+        }
     }
 
     /// Goes to a phase that waits for sound.
@@ -545,13 +548,6 @@ pub(crate) struct Machine {
 }
 
 impl Machine {
-    pub fn new(timing: CallTiming) -> Machine {
-        Machine {
-            timing,
-            ..Machine::default()
-        }
-    }
-
     pub fn handle(&mut self, event: Event, now: Instant) -> Vec<Order> {
         let mut step = self.step(now);
         match event {
@@ -664,6 +660,25 @@ impl Machine {
         self.call.as_ref().is_some_and(|call| !call.forgotten)
             || self.woken.is_some()
             || !self.goodbyes.is_empty()
+    }
+
+    /// The call that rings or runs.
+    pub fn view(&self, now: Instant) -> Option<CallView> {
+        self.call.as_ref().map(|call| call.view(now))
+    }
+
+    pub fn current(&self) -> Option<Uuid> {
+        self.call.as_ref().map(|call| call.id)
+    }
+
+    /// Whether `id` is the call that rings or runs, or the own one it took
+    /// the place of.
+    pub fn is_current(&self, id: Uuid) -> bool {
+        self.call.as_ref().is_some_and(|call| call.is_named(id))
+    }
+
+    pub fn set_timing(&mut self, timing: CallTiming) {
+        self.timing = timing;
     }
 
     fn step(&self, now: Instant) -> Step {
@@ -1923,7 +1938,8 @@ mod tests {
             woken: secs(1),
             ..CallTiming::default()
         };
-        let mut machine = Machine::new(timing);
+        let mut machine = Machine::default();
+        machine.set_timing(timing);
         machine.handle(Event::Woken, now);
         assert_eq!(machine.next_due(), Some(now + secs(1)));
     }
