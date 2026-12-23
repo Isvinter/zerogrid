@@ -22,7 +22,7 @@ use core_app::{
 use core_location::{Fix, SourceStatus};
 use core_storage::{HandTime, MediaKind, SyncKind};
 use core_sync::chat::chat_id;
-use core_sync::content::{Attachment, MediaData};
+use core_sync::content::{Attachment, CallOutcome, MediaData};
 use core_sync::items::{KIND_MESSAGE_PART, sha_hex};
 use core_sync::plan_file::decode_plan;
 use core_sync::points::decode_points;
@@ -1434,4 +1434,45 @@ fn pictures_are_made_smaller_unless_switched_off() {
     assert!(world.b.full_pictures().unwrap());
     world.b.set_full_pictures(false).unwrap();
     assert!(!world.b.full_pictures().unwrap());
+}
+
+#[test]
+fn a_call_line_is_shown() {
+    let (world, kim) = chat("att-call");
+    let alex = world.user;
+    let id = world.b.send_message(kim.user, "Hallo").unwrap();
+    world.round(&world.b);
+    // As the server writes it when a call ends.
+    let server = rusqlite::Connection::open(world.dir.join("server/data/zerogrid.sqlite")).unwrap();
+    let cases = [
+        ("answered", Some(272), CallOutcome::Answered, "call"),
+        ("cancelled", None, CallOutcome::Cancelled, "call_missed"),
+    ];
+    for (n, (word, duration_s, outcome, preview)) in cases.into_iter().enumerate() {
+        let attachment = serde_json::json!({
+            "type": "call", "call": Uuid::from_u128(1), "outcome": word, "duration_s": duration_s,
+        });
+        // A new number each time, so that the next round fetches it.
+        server
+            .execute(
+                "UPDATE items SET format = 2, seq = seq + 1000 * ?3,
+                     data = json_set(data, '$.text', '', '$.attachment', json(?2))
+                 WHERE id = ?1",
+                rusqlite::params![id, attachment.to_string(), n as i64 + 1],
+            )
+            .unwrap();
+        // The device keeps what it has of a message: the other one starts over.
+        let app = if n == 0 { &kim.one } else { &kim.two };
+        world.round_of(app, kim.user);
+        let view = message(app, alex, id);
+        assert_eq!(
+            view.attachment,
+            Some(AttachmentView::Call {
+                outcome,
+                duration_s
+            })
+        );
+        let chats = app.chats().unwrap();
+        assert_eq!(chats[0].last_attachment.as_deref(), Some(preview));
+    }
 }

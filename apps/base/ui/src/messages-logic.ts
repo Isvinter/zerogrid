@@ -19,6 +19,8 @@ export interface Words {
   attachments: Record<PreviewKind, string>;
   photos: Counted;
   notes: Counted;
+  /** The line of a voice call; `done` has `{duration}` for how long it was. */
+  calls: Record<"plain" | "done" | "unanswered" | "missed" | "declinedOwn" | "declined" | "failed", string>;
 }
 
 /** A thing to be counted, e.g. "Foto" and "Fotos". */
@@ -75,8 +77,37 @@ export function preview(chat: ChatSummary, words: Words): string {
   const line = chat.last_text.split(/\r\n|\r|\n/)[0] ?? "";
   const scalars = Array.from(line);
   const cut = scalars.length > PREVIEW_MAX ? scalars.slice(0, PREVIEW_MAX).join("") + "…" : line;
-  const shown = chat.last_text === "" ? attachmentWord(chat.last_attachment, words) : cut;
+  // Only the one called has missed a call.
+  const kind = chat.last_from_me && chat.last_attachment === "call_missed" ? "call" : chat.last_attachment;
+  const shown = chat.last_text === "" ? attachmentWord(kind, words) : cut;
   return chat.last_from_me ? words.you + shown : shown;
+}
+
+/** How long a call was: "4:32 min", from an hour on "1:02:05 h". */
+function callDuration(seconds: number): string {
+  const two = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(seconds % 60)} h` : `${minutes}:${two(seconds % 60)} min`;
+}
+
+/** What the line of a voice call says, seen by the caller (`fromMe`) or the one called. */
+export function callLine(view: Extract<AttachmentView, { kind: "call" }>, fromMe: boolean, words: Words): string {
+  const { calls } = words;
+  switch (view.outcome) {
+    case "answered":
+      return view.duration_s === null ? calls.plain : calls.done.replace("{duration}", callDuration(view.duration_s));
+    case "no_answer":
+    case "cancelled":
+    case "busy":
+      return fromMe ? calls.unanswered : calls.missed;
+    case "declined":
+      return fromMe ? calls.declinedOwn : calls.declined;
+    case "failed":
+      return calls.failed;
+    default:
+      return calls.plain;
+  }
 }
 
 /** Counter of unread messages: nothing for 0, the number up to 99, then "99+". */

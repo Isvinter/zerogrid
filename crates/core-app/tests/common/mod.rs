@@ -224,6 +224,7 @@ pub fn server(name: &str) -> (RunningServer, String) {
         data: None,
         public_url: None,
         apple: None,
+        calls: None,
     };
     (spawn(config).unwrap(), key)
 }
@@ -276,6 +277,7 @@ pub fn accounts_server(name: &str) -> RunningServer {
         data: Some(dir.join("data")),
         public_url: None,
         apple: None,
+        calls: None,
     };
     spawn(config).unwrap()
 }

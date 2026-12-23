@@ -54,6 +54,26 @@ fn caller(accounts: &Accounts, session: &Session) -> Caller {
 }
 
 #[test]
+fn devices_alive_leaves_out_the_gone_and_the_disabled() {
+    let (_dir, accounts) = open();
+    let (alex, kim) = (user(&accounts, "alex"), user(&accounts, "kim"));
+    let phone = accounts.login(&login("alex", PASSWORD), T).unwrap();
+    let all = [kim.device.id, phone.device.id, Uuid::nil(), alex.device.id];
+    let alive = |expected: &[Uuid]| {
+        assert_eq!(accounts.devices_alive(&all).unwrap(), expected);
+    };
+    alive(&[kim.device.id, phone.device.id, alex.device.id]);
+    accounts
+        .remove_device(&caller(&accounts, &alex), phone.device.id)
+        .unwrap();
+    alive(&[kim.device.id, alex.device.id]);
+    accounts.set_disabled("kim", true).unwrap();
+    alive(&[alex.device.id]);
+    accounts.set_disabled("kim", false).unwrap();
+    alive(&[kim.device.id, alex.device.id]);
+}
+
+#[test]
 fn invite_then_login() {
     let (_dir, accounts) = open();
     let code = accounts.add_user("alex", "Alex", T).unwrap();

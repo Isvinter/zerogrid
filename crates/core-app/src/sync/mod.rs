@@ -114,11 +114,12 @@ impl App {
 
     /// The app is closing: cancels the running round, waits for it at most
     /// five seconds and ends the thread of the synchronisation and, without
-    /// waiting, that of the live position. Afterwards nothing starts a round
+    /// waiting, those of the live position and of calls. Afterwards nothing starts a round
     /// or a thread again. May be called more than once and before the `App`
     /// is dropped, which does the same.
     pub fn sync_shutdown(&self) {
         self.shared.live.close();
+        self.shared.calls.close();
         self.shared.sync.close();
     }
 
@@ -454,6 +455,7 @@ fn drop_access(shared: &Shared, user: Uuid, token: &str) {
             row.token = None;
             let _ = inner.storage.save_account(&row);
             shared.live_access_gone(&mut inner, user);
+            shared.calls.access_gone(user);
         }
     }
     shared.live_changed();
@@ -576,6 +578,7 @@ mod tests {
             data: Some(dir.join("server/data")),
             public_url: None,
             apple: None,
+            calls: None,
         })
         .unwrap();
         let accounts = server.accounts().unwrap();

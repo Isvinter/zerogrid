@@ -153,6 +153,13 @@ pub enum AppError {
     /// still asked for this start; nothing has begun.
     #[error("the live position was stopped or started anew meanwhile")]
     LiveCancelled,
+    /// The server connects no calls, or is reached by `https`; nothing has
+    /// begun.
+    #[error("the server cannot connect calls")]
+    CallsUnsupported,
+    /// A call rings or runs already; it goes on.
+    #[error("there is a call already")]
+    CallRunning,
     /// Larger than any server takes; nothing was stored.
     #[error("the file is too large to be sent")]
     AttachmentTooLarge,
@@ -254,6 +261,8 @@ impl AppError {
             AppError::NoSuchContact => "no_such_contact",
             AppError::LiveUnsupported => "live_unsupported",
             AppError::LiveCancelled => "live_cancelled",
+            AppError::CallsUnsupported => "calls_unsupported",
+            AppError::CallRunning => "call_running",
             AppError::AttachmentTooLarge => "attachment_too_large",
             AppError::AttachmentNotHere => "attachment_not_here",
             AppError::AttachmentDamaged => "attachment_damaged",

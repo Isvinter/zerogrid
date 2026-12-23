@@ -49,6 +49,7 @@ fn start_with(data: bool, timeouts: Timeouts) -> Server {
         data: data.then(|| dir.path().join("data")),
         public_url: None,
         apple: None,
+        calls: None,
     };
     let running = testing::spawn_with(config.clone(), timeouts).unwrap();
     Server {

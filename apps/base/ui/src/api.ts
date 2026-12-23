@@ -203,10 +203,13 @@ export interface ChatSummary {
 export type MessageState = { kind: "sent" } | { kind: "pending" } | { kind: "failed"; reason: string };
 
 /** `unknown`: of a newer version. */
-export type AttachmentKind = "image" | "point" | "route" | "tour" | "live" | "unknown";
+export type AttachmentKind = "image" | "point" | "route" | "tour" | "live" | "call" | "unknown";
 
-/** What the list calls it: `live_end` is the message that a live position is over. */
-export type PreviewKind = AttachmentKind | "live_end";
+/** What the list calls it: `live_end` is the message that a live position is over, `call_missed` a call not taken. */
+export type PreviewKind = AttachmentKind | "live_end" | "call_missed";
+
+/** How a voice call ended. */
+export type CallOutcome = "answered" | "no_answer" | "declined" | "busy" | "cancelled" | "failed";
 
 /**
  * Where the file of an attachment is: `waiting`: not at the server yet; `loading`: comes by itself;
@@ -247,6 +250,8 @@ export type AttachmentView =
     }
   /** A live position begins (then `until_ms` is its end, `null`: until stopped, and `running` whether it goes on), or is over. */
   | { kind: "live"; begins: boolean; until_ms: number | null; running: boolean }
+  /** A voice call that is over. */
+  | { kind: "call"; outcome: CallOutcome; duration_s: number | null }
   | { kind: "unknown" };
 
 /** A place to send. */

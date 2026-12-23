@@ -1,14 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, textGivenBack, offersLoading, found, excerpt, byName, initial } = await import("../src/messages-logic.ts");
+const { dayLabel, groupByDay, preview, badge, canSend, pickable, toNotify, tourFacts, imageBox, routeFacts, coordinates, takenState, textGivenBack, offersLoading, found, excerpt, byName, initial, callLine } = await import("../src/messages-logic.ts");
 
 const words = {
   today: "Heute",
   yesterday: "Gestern",
   you: "Du: ",
   locale: "de",
-  attachments: { image: "📷 Bild", point: "📍 Kartenpunkt", route: "Route", tour: "Tour", live: "📍 Live-Standort", live_end: "Live-Standort beendet", unknown: "Anhang" },
+  calls: { plain: "Anruf", done: "Anruf · {duration}", unanswered: "Anruf · nicht angenommen", missed: "Verpasster Anruf", declinedOwn: "Anruf · abgelehnt", declined: "Anruf abgelehnt", failed: "Anruf · fehlgeschlagen" },
+  attachments: { image: "📷 Bild", point: "📍 Kartenpunkt", route: "Route", tour: "Tour", live: "📍 Live-Standort", live_end: "Live-Standort beendet", call: "📞 Anruf", call_missed: "📞 Verpasster Anruf", unknown: "Anhang" },
   photos: { one: "Foto", other: "Fotos" },
   notes: { one: "Notiz", other: "Notizen" },
 };
@@ -255,4 +256,35 @@ test("offersLoading for what is not here, and for what failed of others", () => 
   assert.deepEqual(offered(false), ["not_fetched", "failed"]);
   // An own file that failed is gone: nothing could be fetched.
   assert.deepEqual(offered(true), ["not_fetched"]);
+});
+
+test("callLine says how a call ended, seen from each side", () => {
+  const line = (outcome, fromMe, duration_s = null) => callLine({ kind: "call", outcome, duration_s }, fromMe, words);
+  const table = [
+    ["answered", "Anruf · 4:32 min", "Anruf · 4:32 min", 272],
+    ["no_answer", "Anruf · nicht angenommen", "Verpasster Anruf"],
+    ["cancelled", "Anruf · nicht angenommen", "Verpasster Anruf"],
+    ["busy", "Anruf · nicht angenommen", "Verpasster Anruf"],
+    ["declined", "Anruf · abgelehnt", "Anruf abgelehnt"],
+    ["failed", "Anruf · fehlgeschlagen", "Anruf · fehlgeschlagen"],
+  ];
+  for (const [outcome, own, other, duration] of table) {
+    assert.equal(line(outcome, true, duration), own, outcome);
+    assert.equal(line(outcome, false, duration), other, outcome);
+  }
+  assert.equal(line("answered", true, 0), "Anruf · 0:00 min");
+  assert.equal(line("answered", true, 3599), "Anruf · 59:59 min");
+  assert.equal(line("answered", true, 3600), "Anruf · 1:00:00 h");
+  assert.equal(line("answered", false, 3725), "Anruf · 1:02:05 h");
+  assert.equal(line("answered", false, null), "Anruf");
+  // An outcome of a newer version.
+  assert.equal(line("transferred", false, null), "Anruf");
+});
+
+test("preview names a call, missed only for who was called", () => {
+  const with_ = (kind, mine) => ({ ...chat("", mine), last_attachment: kind });
+  assert.equal(preview(with_("call", false), words), "📞 Anruf");
+  assert.equal(preview(with_("call", true), words), "Du: 📞 Anruf");
+  assert.equal(preview(with_("call_missed", false), words), "📞 Verpasster Anruf");
+  assert.equal(preview(with_("call_missed", true), words), "Du: 📞 Anruf");
 });

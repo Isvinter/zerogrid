@@ -2,13 +2,16 @@
 
 pub mod access;
 pub mod accounts;
-mod chats;
+mod call_hub;
+mod calls;
+pub mod chats;
 pub mod config;
 pub mod db;
 mod deliveries;
 pub mod files;
 mod http;
 mod http_accounts;
+mod http_calls;
 mod http_live;
 mod http_sync;
 mod http_wake;
@@ -17,6 +20,7 @@ pub mod library;
 mod limiter;
 mod live;
 pub mod ops;
+mod turn;
 mod waiters;
 mod wake;
 
@@ -35,6 +39,7 @@ pub mod testing {
     use tokio::sync::oneshot;
 
     use crate::accounts::Accounts;
+    use crate::call_hub::{CallHub, Limits};
     use crate::config::Config;
     use crate::files::Files;
     use crate::http::{self, App, Log, Stores};
@@ -56,6 +61,7 @@ pub mod testing {
         stores: Option<Stores>,
         wakes: Option<Arc<Wakes>>,
         waiters: Waiters,
+        calls: Option<Arc<CallHub>>,
         log: Arc<Mutex<Vec<String>>>,
         stop: Option<oneshot::Sender<()>>,
         thread: Option<JoinHandle<io::Result<()>>>,
@@ -63,8 +69,8 @@ pub mod testing {
 
     /// Opens the library of `config` and serves it on a free port of the
     /// address in `config.listen`, with its own Tokio runtime. Request lines
-    /// and problems of waking are kept in memory instead of printed. With `config.apple`, wake-ups
-    /// go to its `hosts`, such as a `FakeApple`.
+    /// and problems of waking and calls are kept in memory instead of printed.
+    /// With `config.apple`, wake-ups go to its `hosts`, such as a `FakeApple`.
     pub fn spawn(config: Config) -> io::Result<RunningServer> {
         spawn_with(config, Timeouts::default())
     }
@@ -84,6 +90,7 @@ pub mod testing {
         let library = Arc::new(http::open_library(&config)?);
         let stores = http::open_data(&config)?;
         let apns = wake::open(&config)?;
+        let turn = http::open_turn(&config)?;
         let listener = std::net::TcpListener::bind(SocketAddr::new(config.listen.ip(), port))?;
         listener.set_nonblocking(true)?;
         let url = format!("http://{}/", listener.local_addr()?);
@@ -97,11 +104,13 @@ pub mod testing {
             library.clone(),
             stores.clone(),
             apns,
+            turn,
             http::key_hash(&config.upload_key),
             Log::Memory(log.clone()),
         );
         let wakes = app.wakes.clone();
         let waiters = app.waiters.clone();
+        let calls = app.calls.clone();
         let thread = std::thread::Builder::new()
             .name("zerogrid-server".into())
             .spawn(move || {
@@ -119,6 +128,7 @@ pub mod testing {
             stores,
             wakes,
             waiters,
+            calls,
             log,
             stop: Some(stop),
             thread: Some(thread),
@@ -145,7 +155,7 @@ pub mod testing {
             self.stores.as_ref().map(|s| s.files.clone())
         }
 
-        /// The request lines and problems of waking logged so far.
+        /// The request lines and problems of waking and calls logged so far.
         pub fn log_lines(&self) -> Vec<String> {
             self.log
                 .lock()
@@ -159,6 +169,11 @@ pub mod testing {
             self.waiters.accounts()
         }
 
+        /// How many WebSockets for calls are open now.
+        pub fn call_sockets(&self) -> usize {
+            self.calls.as_ref().map_or(0, |calls| calls.sockets())
+        }
+
         /// Stops the server and waits until it is gone.
         pub fn stop(self) {}
     }
@@ -168,6 +183,17 @@ pub mod testing {
     pub fn set_wake_retries(server: &RunningServer, pauses: [Duration; 3]) {
         if let Some(wakes) = &server.wakes {
             wakes.set_retries(pauses);
+        }
+    }
+
+    /// How often devices and accounts in calls are checked, instead of 10 s,
+    /// and how long a socket may be silent, instead of 30 s.
+    pub fn set_call_limits(server: &RunningServer, check_every: Duration, silence: Duration) {
+        if let Some(calls) = &server.calls {
+            calls.set_limits(Limits {
+                check_every,
+                silence,
+            });
         }
     }
 

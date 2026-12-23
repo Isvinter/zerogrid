@@ -215,6 +215,8 @@ pub(crate) struct Shared {
     pub(crate) chats: crate::sync::ChatMemo,
     /// The own live position; see `live/mod.rs` for the locking.
     pub(crate) live: crate::live::Live,
+    /// Voice calls; see `calls/mod.rs` for the locking.
+    pub(crate) calls: crate::calls::Calls,
     /// Called once, when an import has written everything but not committed it.
     #[cfg(test)]
     pub(crate) before_commit: Mutex<Option<BeforeCommit>>,
@@ -623,6 +625,7 @@ impl App {
                 sync: crate::sync::Runner::new(shared.clone()),
                 chats: crate::sync::ChatMemo::default(),
                 live: crate::live::Live::new(shared.clone(), kept_live),
+                calls: crate::calls::Calls::new(shared.clone()),
                 #[cfg(test)]
                 before_commit: Mutex::default(),
                 #[cfg(test)]
@@ -1249,9 +1252,10 @@ impl Drop for App {
     fn drop(&mut self) {
         // The source's thread holds a reference to the shared state; stop it so
         // both can go away. So does the thread of synchronisation.
-        // That of the live position holds one only for moments.
+        // Those of the live position and of calls hold one only for moments.
         self.stop_location_source();
         self.shared.live.close();
+        self.shared.calls.close();
         self.shared.sync.close();
     }
 }

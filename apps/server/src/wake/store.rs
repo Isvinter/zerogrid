@@ -7,7 +7,7 @@ use std::sync::Arc;
 use core_sync::content::{Attachment, MessageData};
 use core_sync::items::KIND_MESSAGE;
 use core_sync::wire::{WAKE_TEXT_MAX, WakePreview};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use uuid::Uuid;
 
 use super::apns::Target;
@@ -22,6 +22,49 @@ pub(crate) enum Registered {
     Done,
     /// Another device registered the same preview key.
     KeyTaken,
+}
+
+/// What a device registered to be woken for, each with a token of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Messages,
+    Calls,
+}
+
+impl Purpose {
+    fn table(self) -> &'static str {
+        match self {
+            Purpose::Messages => "push_devices",
+            Purpose::Calls => "voip_devices",
+        }
+    }
+}
+
+/// The devices of `user` registered for `purpose`; none if the account is
+/// disabled.
+fn targets(
+    conn: &Connection,
+    user: Uuid,
+    purpose: Purpose,
+) -> rusqlite::Result<Vec<(Uuid, Target)>> {
+    conn.prepare(&format!(
+        "SELECT registered.device_id, registered.apns_token, registered.sandbox
+         FROM {} AS registered
+         JOIN devices ON devices.id = registered.device_id
+         JOIN users ON users.id = devices.user_id
+         WHERE devices.user_id = ?1 AND users.disabled = 0",
+        purpose.table()
+    ))?
+    .query_map([user], |r| {
+        Ok((
+            r.get(0)?,
+            Target {
+                token: r.get(1)?,
+                sandbox: r.get(2)?,
+            },
+        ))
+    })?
+    .collect()
 }
 
 pub(crate) struct WakeStore {
@@ -45,8 +88,8 @@ impl WakeStore {
         Ok(app.as_deref() == Some("trail"))
     }
 
-    /// Registers `device` with Apple's `token` (lower-case hex) and the hash
-    /// of its preview key. Replaces the device's own registration and takes
+    /// Registers `device` for messages with Apple's `token` (lower-case hex)
+    /// and the hash of its preview key. Replaces the device's own registration and takes
     /// the token from any other device. The registration that gives up the
     /// token gives up its key too: the same phone signed in anew keeps both.
     pub(crate) fn register(
@@ -85,12 +128,43 @@ impl WakeStore {
         Ok(Registered::Done)
     }
 
-    /// Forgets the registration of `device`, if it has one.
-    pub(crate) fn unregister(&self, device: Uuid) -> Result<(), DbError> {
-        self.db
-            .lock()
-            .execute("DELETE FROM push_devices WHERE device_id = ?1", [device])?;
+    /// Registers `device` for calls with Apple's token for them (lower-case
+    /// hex). Replaces the device's own registration and takes the token from
+    /// any other device.
+    pub(crate) fn register_for_calls(
+        &self,
+        device: Uuid,
+        target: &Target,
+        now_ms: i64,
+    ) -> Result<(), DbError> {
+        let mut conn = self.db.lock();
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM voip_devices WHERE device_id = ?1 OR apns_token = ?2",
+            params![device, target.token],
+        )?;
+        tx.execute(
+            "INSERT INTO voip_devices (device_id, apns_token, sandbox, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![device, target.token, target.sandbox, now_ms],
+        )?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Forgets the registration of `device` for `purpose`, if it has one.
+    pub(crate) fn unregister(&self, device: Uuid, purpose: Purpose) -> Result<(), DbError> {
+        self.db.lock().execute(
+            &format!("DELETE FROM {} WHERE device_id = ?1", purpose.table()),
+            [device],
+        )?;
+        Ok(())
+    }
+
+    /// The devices of `user` to wake for a call; none if the account is
+    /// disabled.
+    pub(crate) fn call_targets(&self, user: Uuid) -> Result<Vec<(Uuid, Target)>, DbError> {
+        Ok(targets(&self.db.lock(), user, Purpose::Calls)?)
     }
 
     /// Notes `wake` for the message `item` of `user` and returns the devices
@@ -105,24 +179,7 @@ impl WakeStore {
     ) -> Result<Vec<(Uuid, Target)>, DbError> {
         let mut conn = self.db.lock();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let targets = tx
-            .prepare(
-                "SELECT push_devices.device_id, push_devices.apns_token, push_devices.sandbox
-                 FROM push_devices
-                 JOIN devices ON devices.id = push_devices.device_id
-                 JOIN users ON users.id = devices.user_id
-                 WHERE devices.user_id = ?1 AND users.disabled = 0",
-            )?
-            .query_map([user], |r| {
-                Ok((
-                    r.get(0)?,
-                    Target {
-                        token: r.get(1)?,
-                        sandbox: r.get(2)?,
-                    },
-                ))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let targets = targets(&tx, user, Purpose::Messages)?;
         if !targets.is_empty() {
             tx.execute(
                 "INSERT INTO wakes (id, user_id, item_id, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -133,30 +190,45 @@ impl WakeStore {
         Ok(targets)
     }
 
-    /// Whether `device` is still registered with `token` and its account
-    /// is not disabled: the device may have been removed, signed out or
-    /// registered anew since the wake-up was queued.
-    pub(crate) fn still_registered(&self, device: Uuid, token: &str) -> Result<bool, DbError> {
+    /// Whether `device` is still registered for `purpose` as `target` and
+    /// its account is not disabled: the device may have been removed, signed
+    /// out or registered anew since the wake-up was queued.
+    pub(crate) fn still_registered(
+        &self,
+        device: Uuid,
+        target: &Target,
+        purpose: Purpose,
+    ) -> Result<bool, DbError> {
         let found = self
             .db
             .lock()
-            .prepare(
-                "SELECT 1 FROM push_devices
-                 JOIN devices ON devices.id = push_devices.device_id
+            .prepare(&format!(
+                "SELECT 1 FROM {} AS registered
+                 JOIN devices ON devices.id = registered.device_id
                  JOIN users ON users.id = devices.user_id
-                 WHERE push_devices.device_id = ?1 AND push_devices.apns_token = ?2
-                     AND users.disabled = 0",
-            )?
-            .exists(params![device, token])?;
+                 WHERE registered.device_id = ?1 AND registered.apns_token = ?2
+                     AND registered.sandbox = ?3 AND users.disabled = 0",
+                purpose.table()
+            ))?
+            .exists(params![device, target.token, target.sandbox])?;
         Ok(found)
     }
 
-    /// Forgets the registration of `device` if it still has `token`: one
-    /// made anew meanwhile stays.
-    pub(crate) fn forget(&self, device: Uuid, token: &str) -> Result<(), DbError> {
+    /// Forgets the registration of `device` for `purpose` if it is still
+    /// that of `target`: one made anew meanwhile stays.
+    pub(crate) fn forget(
+        &self,
+        device: Uuid,
+        target: &Target,
+        purpose: Purpose,
+    ) -> Result<(), DbError> {
         self.db.lock().execute(
-            "DELETE FROM push_devices WHERE device_id = ?1 AND apns_token = ?2",
-            params![device, token],
+            &format!(
+                "DELETE FROM {}
+                 WHERE device_id = ?1 AND apns_token = ?2 AND sandbox = ?3",
+                purpose.table()
+            ),
+            params![device, target.token, target.sandbox],
         )?;
         Ok(())
     }
@@ -228,6 +300,7 @@ impl WakeStore {
 fn attachment_word(attachment: &serde_json::Value) -> String {
     match serde_json::from_value::<Attachment>(attachment.clone()) {
         Ok(Attachment::Live { begins: false, .. }) => "live_end".into(),
+        Ok(Attachment::Call { outcome, .. }) if outcome.missed() => "call_missed".into(),
         Ok(known) => known.kind().into(),
         Err(_) => "unknown".into(),
     }
@@ -260,6 +333,14 @@ mod tests {
             (
                 json!({"type": "live", "share": share, "begins": false, "until_ms": null}),
                 "live_end",
+            ),
+            (
+                json!({"type": "call", "call": share, "outcome": "answered", "duration_s": 5}),
+                "call",
+            ),
+            (
+                json!({"type": "call", "call": share, "outcome": "busy", "duration_s": null}),
+                "call_missed",
             ),
             (json!({"type": "hologram"}), "unknown"),
         ];

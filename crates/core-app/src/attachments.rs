@@ -17,7 +17,8 @@ use core_storage::{
 };
 use core_sync::chat::{chat_id, message_text_ok, taken_id};
 use core_sync::content::{
-    ATTACHMENT_ADDRESS_MAX, ATTACHMENT_NAME_MAX, Attachment, MediaData, SectionData, TrackValues,
+    ATTACHMENT_ADDRESS_MAX, ATTACHMENT_NAME_MAX, Attachment, CallOutcome, MediaData, SectionData,
+    TrackValues,
 };
 use core_sync::items::{ROLE_FILE, ROLE_PLAN, ROLE_POINTS};
 use core_sync::store::MAX_FILE_BYTES;
@@ -127,6 +128,11 @@ pub enum AttachmentView {
         /// Whether the live position that begins here goes on, as far as the
         /// messages of the conversation say, see [`running_lives`].
         running: bool,
+    },
+    /// A voice call that is over.
+    Call {
+        outcome: CallOutcome,
+        duration_s: Option<u32>,
     },
     /// Of a newer version.
     Unknown,
@@ -556,10 +562,12 @@ pub(crate) fn kind_of(attachment_json: &str) -> String {
 }
 
 /// What the list of conversations calls a stored attachment: its type, but
-/// `live_end` for the message that a live position is over.
+/// `live_end` for the message that a live position is over and `call_missed`
+/// for a call the one called missed.
 pub(crate) fn preview_of(attachment_json: &str) -> String {
     match serde_json::from_str::<Attachment>(attachment_json) {
         Ok(Attachment::Live { begins: false, .. }) => "live_end".to_owned(),
+        Ok(Attachment::Call { outcome, .. }) if outcome.missed() => "call_missed".to_owned(),
         _ => kind_of(attachment_json),
     }
 }
@@ -774,7 +782,10 @@ impl Carried {
                     }
                 }
             }
-            Attachment::Image { .. } | Attachment::Point { .. } | Attachment::Live { .. } => {}
+            Attachment::Image { .. }
+            | Attachment::Point { .. }
+            | Attachment::Live { .. }
+            | Attachment::Call { .. } => {}
         }
         Ok(Some(carried))
     }
@@ -799,6 +810,14 @@ impl Carried {
                 begins,
                 until_ms,
                 running,
+            },
+            Some(Attachment::Call {
+                outcome,
+                duration_s,
+                ..
+            }) => AttachmentView::Call {
+                outcome,
+                duration_s,
             },
             Some(Attachment::Image { width, height, .. }) => AttachmentView::Image {
                 width,

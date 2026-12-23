@@ -310,6 +310,35 @@ pub enum Attachment {
         begins: bool,
         until_ms: Option<i64>,
     },
+    /// The line a voice call leaves in the conversation; only the server
+    /// writes it. `duration_s` is how long the two talked.
+    Call {
+        call: Uuid,
+        outcome: CallOutcome,
+        duration_s: Option<u32>,
+    },
+}
+
+/// How a voice call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CallOutcome {
+    Answered,
+    NoAnswer,
+    Declined,
+    Busy,
+    Cancelled,
+    Failed,
+}
+
+impl CallOutcome {
+    /// Whether the one called missed it.
+    pub fn missed(self) -> bool {
+        matches!(
+            self,
+            CallOutcome::NoAnswer | CallOutcome::Cancelled | CallOutcome::Busy
+        )
+    }
 }
 
 /// Characters of the name of a place, route or tour in a message at most.
@@ -327,6 +356,7 @@ impl Attachment {
             Attachment::Route { .. } => "route",
             Attachment::Tour { .. } => "tour",
             Attachment::Live { .. } => "live",
+            Attachment::Call { .. } => "call",
         }
     }
 
@@ -336,7 +366,7 @@ impl Attachment {
             Attachment::Image { .. } => Some(ROLE_FILE),
             Attachment::Route { .. } => Some(ROLE_PLAN),
             Attachment::Tour { .. } => Some(ROLE_POINTS),
-            Attachment::Point { .. } | Attachment::Live { .. } => None,
+            Attachment::Point { .. } | Attachment::Live { .. } | Attachment::Call { .. } => None,
         }
     }
 
@@ -382,7 +412,7 @@ impl Attachment {
                         .as_ref()
                         .is_none_or(|n| n.chars().count() <= ATTACHMENT_NAME_MAX)
             }
-            Attachment::Live { .. } => true,
+            Attachment::Live { .. } | Attachment::Call { .. } => true,
         }
     }
 }
@@ -824,6 +854,11 @@ mod tests {
                 begins: true,
                 until_ms: Some(9),
             },
+            Attachment::Call {
+                call: Uuid::from_u128(8),
+                outcome: CallOutcome::NoAnswer,
+                duration_s: None,
+            },
         ]
     }
 
@@ -849,8 +884,25 @@ mod tests {
         let roles: Vec<_> = attachments().iter().map(Attachment::role).collect();
         assert_eq!(
             roles,
-            [Some("file"), None, Some("plan"), Some("points"), None]
+            [Some("file"), None, Some("plan"), Some("points"), None, None]
         );
+    }
+
+    #[test]
+    fn call_outcomes() {
+        use CallOutcome::*;
+        let cases = [
+            (Answered, "answered", false),
+            (NoAnswer, "no_answer", true),
+            (Declined, "declined", false),
+            (Busy, "busy", true),
+            (Cancelled, "cancelled", true),
+            (Failed, "failed", false),
+        ];
+        for (outcome, word, missed) in cases {
+            assert_eq!(serde_json::to_value(outcome).unwrap(), word);
+            assert_eq!(outcome.missed(), missed, "{word}");
+        }
     }
 
     #[test]

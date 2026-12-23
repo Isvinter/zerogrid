@@ -68,6 +68,7 @@ impl World {
             data: Some(dir.path().join("data")),
             public_url: None,
             apple: None,
+            calls: None,
         };
         let running = testing::spawn(config).unwrap();
         let code = running

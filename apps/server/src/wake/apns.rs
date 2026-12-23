@@ -22,6 +22,14 @@ const TOKEN_LIFE_S: i64 = 50 * 60;
 const KEEP_AT_APPLE_S: i64 = 7 * 24 * 3600;
 /// The longest wait for Apple's answer, connecting included.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
+/// The same for a call, which rings for 45 s only.
+const CALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// While Apple is asked to ring, its connection is checked this often, and
+/// given up when nothing comes back for [`CHECK_TIMEOUT`]. So the next try
+/// goes over a new one. Not while nothing is asked: a connection that died
+/// meanwhile costs the first try only.
+const CHECK_EVERY: Duration = Duration::from_secs(2);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Signs the tokens Apple asks for. Holds the key, so it has no `Debug`.
 pub(crate) struct Signer {
@@ -107,6 +115,15 @@ impl std::fmt::Debug for Target {
     }
 }
 
+/// What to wake a phone for.
+#[derive(Clone, Copy)]
+pub(crate) enum Push<'a> {
+    /// „Neue Nachricht“, with `wake` for the app to fetch the preview with.
+    Message { wake: &'a str },
+    /// A call rings. Apple learns nothing else: the app asks the server.
+    Call,
+}
+
 /// What became of one wake-up. The texts are safe to log: status and
 /// Apple's reason, or what failed on the way, never the device token.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +149,9 @@ fn on_the_way(e: &reqwest::Error) -> Sent {
 /// Apple's push service, reached over HTTP/2.
 pub(crate) struct Apns {
     client: reqwest::Client,
+    /// The same with connections of its own, so that a call does not wait
+    /// for a connection on which messages hang.
+    for_calls: reqwest::Client,
     signer: Signer,
     topic: String,
     hosts: ApnsHosts,
@@ -145,10 +165,15 @@ struct Answer {
 
 impl Apns {
     pub(crate) fn new(apple: &Apple, signer: Signer) -> io::Result<Apns> {
-        Apns::with_timeout(apple, signer, ANSWER_TIMEOUT)
+        Apns::with_timeouts(apple, signer, ANSWER_TIMEOUT, CALL_TIMEOUT)
     }
 
-    fn with_timeout(apple: &Apple, signer: Signer, timeout: Duration) -> io::Result<Apns> {
+    fn with_timeouts(
+        apple: &Apple,
+        signer: Signer,
+        for_messages: Duration,
+        for_calls: Duration,
+    ) -> io::Result<Apns> {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
@@ -161,15 +186,19 @@ impl Apns {
         tls.alpn_protocols = vec![b"h2".to_vec()];
         // HTTP/2 also without TLS: the stand-in for Apple in tests speaks it
         // over plain TCP, without negotiating.
-        let client = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .http2_prior_knowledge()
-            .no_proxy()
-            .timeout(timeout)
-            .build()
-            .map_err(io::Error::other)?;
+        let client = |timeout| {
+            reqwest::Client::builder()
+                .tls_backend_preconfigured(tls.clone())
+                .http2_prior_knowledge()
+                .no_proxy()
+                .timeout(timeout)
+        };
+        let for_calls = client(for_calls)
+            .http2_keep_alive_interval(CHECK_EVERY)
+            .http2_keep_alive_timeout(CHECK_TIMEOUT);
         Ok(Apns {
-            client,
+            client: client(for_messages).build().map_err(io::Error::other)?,
+            for_calls: for_calls.build().map_err(io::Error::other)?,
             signer,
             topic: apple.topic.clone(),
             hosts: apple.hosts.clone(),
@@ -181,35 +210,50 @@ impl Apns {
         &self.topic
     }
 
-    /// Asks Apple to show „Neue Nachricht“ on `device`, with `wake` for the
-    /// app to fetch the preview with. Never fails: every outcome is a `Sent`.
-    pub(crate) async fn send(&self, device: &Target, wake: &str, now_s: i64) -> Sent {
+    /// Asks Apple to wake `device` for `push`. Never fails: every outcome is
+    /// a `Sent`.
+    pub(crate) async fn send(&self, device: &Target, push: Push<'_>, now_s: i64) -> Sent {
         let host = match device.sandbox {
             true => &self.hosts.sandbox,
             false => &self.hosts.production,
         };
         let url = format!("{}/3/device/{}", host.trim_end_matches('/'), device.token);
-        let body = serde_json::json!({
-            "aps": {
-                "alert": { "title": "ZeroGrid", "body": "Neue Nachricht" },
-                "sound": "default",
-                "mutable-content": 1
-            },
-            "wake": wake
-        });
+        let (client, kind, topic, expires, body) = match push {
+            Push::Message { wake } => (
+                &self.client,
+                "alert",
+                self.topic.clone(),
+                now_s + KEEP_AT_APPLE_S,
+                serde_json::json!({
+                    "aps": {
+                        "alert": { "title": "ZeroGrid", "body": "Neue Nachricht" },
+                        "sound": "default",
+                        "mutable-content": 1
+                    },
+                    "wake": wake
+                }),
+            ),
+            // Now or never: a phone that is off must not ring later.
+            Push::Call => (
+                &self.for_calls,
+                "voip",
+                format!("{}.voip", self.topic),
+                0,
+                serde_json::json!({ "aps": {} }),
+            ),
+        };
         // The error of a request names its address, which holds the device
         // token: it is never shown, only told apart.
-        let response = self
-            .client
+        let response = client
             .post(url)
             .header(
                 "authorization",
                 format!("bearer {}", self.signer.token(now_s)),
             )
-            .header("apns-topic", &self.topic)
-            .header("apns-push-type", "alert")
+            .header("apns-topic", topic)
+            .header("apns-push-type", kind)
             .header("apns-priority", "10")
-            .header("apns-expiration", (now_s + KEEP_AT_APPLE_S).to_string())
+            .header("apns-expiration", expires.to_string())
             .body(body.to_string())
             .send()
             .await;
@@ -246,7 +290,11 @@ impl Apns {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
 
     use base64::Engine;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -266,6 +314,7 @@ mod tests {
     const TOPIC: &str = "de.zeibig.zerogrid.trail";
     const DEVICE: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
     const WAKE: &str = "00112233445566778899aabbccddeeff";
+    const MESSAGE: Push<'_> = Push::Message { wake: WAKE };
     const NOW: i64 = 1_800_000_000;
 
     fn pem(der: &[u8]) -> String {
@@ -335,7 +384,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (apple, _) = apple(dir.path(), hosts(&fake, &fake));
         let apns = apns(&apple);
-        assert_eq!(apns.send(&device(false), WAKE, NOW).await, Sent::Done);
+        assert_eq!(apns.send(&device(false), MESSAGE, NOW).await, Sent::Done);
 
         let requests = fake.requests();
         assert_eq!(requests.len(), 1);
@@ -365,6 +414,37 @@ mod tests {
                 "wake": WAKE
             })
         );
+    }
+
+    #[tokio::test]
+    async fn a_call_push_tells_nothing() {
+        let fake = FakeApple::start().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (apple, _) = apple(dir.path(), hosts(&fake, &fake));
+        let apns = apns(&apple);
+        assert_eq!(apns.send(&device(false), Push::Call, NOW).await, Sent::Done);
+
+        let requests = fake.requests();
+        assert_eq!(requests.len(), 1);
+        let r = &requests[0];
+        assert_eq!(r.path, format!("/3/device/{DEVICE}"));
+        let mut told: Vec<(&str, &str)> = r
+            .headers
+            .iter()
+            .filter(|(name, _)| name.starts_with("apns-"))
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        told.sort_unstable();
+        assert_eq!(
+            told,
+            [
+                ("apns-expiration", "0"),
+                ("apns-priority", "10"),
+                ("apns-push-type", "voip"),
+                ("apns-topic", "de.zeibig.zerogrid.trail.voip"),
+            ]
+        );
+        assert_eq!(r.body, br#"{"aps":{}}"#);
     }
 
     #[tokio::test]
@@ -401,12 +481,12 @@ mod tests {
         let (apple, _) = apple(dir.path(), hosts(&production, &sandbox));
         let apns = apns(&apple);
 
-        assert_eq!(apns.send(&device(true), WAKE, NOW).await, Sent::Done);
+        assert_eq!(apns.send(&device(true), MESSAGE, NOW).await, Sent::Done);
         assert_eq!(
             (production.requests().len(), sandbox.requests().len()),
             (0, 1)
         );
-        assert_eq!(apns.send(&device(false), WAKE, NOW).await, Sent::Done);
+        assert_eq!(apns.send(&device(false), MESSAGE, NOW).await, Sent::Done);
         assert_eq!(
             (production.requests().len(), sandbox.requests().len()),
             (1, 1)
@@ -465,7 +545,7 @@ mod tests {
         for (answer, sent) in cases {
             fake.answer(answer.clone());
             assert_eq!(
-                apns.send(&device(false), WAKE, NOW).await,
+                apns.send(&device(false), MESSAGE, NOW).await,
                 sent,
                 "{answer:?}"
             );
@@ -474,7 +554,7 @@ mod tests {
         // An answer whose body breaks off: the connection failed.
         fake.answer(FakeAnswer::BrokenBody(403));
         assert_eq!(
-            apns.send(&device(false), WAKE, NOW).await,
+            apns.send(&device(false), MESSAGE, NOW).await,
             Sent::Later("no connection".into())
         );
 
@@ -489,7 +569,7 @@ mod tests {
         };
         let apns_closed = apns_with_timeout(&apple_closed, Duration::from_secs(5));
         assert_eq!(
-            apns_closed.send(&device(false), WAKE, NOW).await,
+            apns_closed.send(&device(false), MESSAGE, NOW).await,
             Sent::Later("no connection".into())
         );
 
@@ -497,14 +577,71 @@ mod tests {
         fake.answer(FakeAnswer::Hang);
         let slow = apns_with_timeout(&apple, Duration::from_millis(300));
         assert_eq!(
-            slow.send(&device(false), WAKE, NOW).await,
+            slow.send(&device(false), MESSAGE, NOW).await,
             Sent::Later("timeout".into())
         );
-        assert_eq!(ANSWER_TIMEOUT, Duration::from_secs(20));
+        assert_eq!(
+            slow.send(&device(false), Push::Call, NOW).await,
+            Sent::Later("timeout".into())
+        );
+    }
+
+    /// A line to `target` on which every connection dies when it is told to:
+    /// it stays open, but nothing gets through any more. New ones work.
+    fn dying_line(target: &str) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let target = target.trim_start_matches("http://").to_owned();
+        // How many connections, the oldest first, are dead.
+        let dead = Arc::new(AtomicUsize::new(0));
+        let deaths = dead.clone();
+        std::thread::spawn(move || {
+            for (number, client) in listener.incoming().flatten().enumerate() {
+                let server = TcpStream::connect(&target).unwrap();
+                let ways = [
+                    (client.try_clone().unwrap(), server.try_clone().unwrap()),
+                    (server, client),
+                ];
+                for (mut from, mut to) in ways {
+                    let dead = deaths.clone();
+                    std::thread::spawn(move || {
+                        let mut buffer = [0; 4096];
+                        while let Ok(n @ 1..) = from.read(&mut buffer) {
+                            if dead.load(Ordering::SeqCst) <= number {
+                                to.write_all(&buffer[..n]).unwrap();
+                            }
+                        }
+                    });
+                }
+            }
+        });
+        (url, dead)
+    }
+
+    #[tokio::test]
+    async fn a_dead_connection_is_not_used_again_for_calls() {
+        let fake = FakeApple::start().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let (url, dead) = dying_line(&fake.url);
+        let hosts = ApnsHosts {
+            production: url.clone(),
+            sandbox: url,
+        };
+        let (apple, _) = apple(dir.path(), hosts);
+        let apns = apns(&apple);
+        let push = || async { apns.send(&device(false), Push::Call, NOW).await };
+        assert_eq!(push().await, Sent::Done);
+        dead.store(1, Ordering::SeqCst);
+        let begun = Instant::now();
+        assert!(matches!(push().await, Sent::Later(_)));
+        assert!(begun.elapsed() < CALL_TIMEOUT, "{:?}", begun.elapsed());
+        // The next try, as after a pause.
+        assert_eq!(push().await, Sent::Done);
+        assert_eq!(fake.requests().len(), 2);
     }
 
     fn apns_with_timeout(apple: &Apple, timeout: Duration) -> Apns {
-        Apns::with_timeout(apple, Signer::load(apple).unwrap(), timeout).unwrap()
+        Apns::with_timeouts(apple, Signer::load(apple).unwrap(), timeout, timeout).unwrap()
     }
 
     #[test]

@@ -55,6 +55,7 @@ impl Server {
             data: Some(dir.join("data")),
             public_url: None,
             apple: None,
+            calls: None,
         };
         Server {
             running: spawn(config).unwrap(),

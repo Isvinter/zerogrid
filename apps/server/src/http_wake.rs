@@ -17,10 +17,10 @@ use crate::db::DbError;
 use crate::http::{App, bearer, blocking, error};
 use crate::http_accounts::{Answer, Refused, json_body, no_content, now_ms, ok_json};
 use crate::wake::apns::Target;
-use crate::wake::store::Registered;
+use crate::wake::store::{Purpose, Registered};
 
 /// Lengths of Apple's device token in hex characters.
-const TOKEN_HEX: std::ops::RangeInclusive<usize> = 32..=200;
+pub(crate) const TOKEN_HEX: std::ops::RangeInclusive<usize> = 32..=200;
 const PREVIEW_KEY_HEX: usize = 64;
 const WAKE_HEX: usize = 32;
 
@@ -36,7 +36,7 @@ pub(crate) fn open_routes() -> Router<App> {
 
 /// `text` in lower case if it is `lengths` hex characters: the device token
 /// ends up in the address of a request to Apple.
-fn hex_text(text: &str, lengths: std::ops::RangeInclusive<usize>) -> Option<String> {
+pub(crate) fn hex_text(text: &str, lengths: std::ops::RangeInclusive<usize>) -> Option<String> {
     (lengths.contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit()))
         .then(|| text.to_ascii_lowercase())
 }
@@ -46,7 +46,7 @@ fn sha256(text: &str) -> [u8; 32] {
 }
 
 /// Logged; the answer has no details.
-fn internal(e: &DbError) -> Refused {
+pub(crate) fn internal(e: &DbError) -> Refused {
     eprintln!("zerogrid-server: wake: {e}");
     Refused::Error(StatusCode::INTERNAL_SERVER_ERROR, "internal")
 }
@@ -97,10 +97,15 @@ async fn register(
 
 /// 204 also when the device was not registered, and without `[apple]`.
 async fn unregister(State(app): State<App>, Extension(caller): Extension<Caller>) -> Answer {
+    forget(app, caller, Purpose::Messages).await
+}
+
+/// Forgets the registration of the caller's device for `purpose`.
+pub(crate) async fn forget(app: App, caller: Caller, purpose: Purpose) -> Answer {
     let Some(store) = app.wake_store.clone() else {
         return Err(Refused::Error(StatusCode::NOT_FOUND, code::ACCOUNTS_OFF));
     };
-    blocking(move || store.unregister(caller.device))
+    blocking(move || store.unregister(caller.device, purpose))
         .await
         .map_err(|e| internal(&e))?;
     no_content()

@@ -109,6 +109,7 @@ fn start_with(with_apple: bool) -> Server {
                 sandbox: fake.url.clone(),
             },
         }),
+        calls: None,
     };
     let running = testing::spawn(config).unwrap();
     // Short pauses, so that tests of retries are quick.

@@ -1,0 +1,26 @@
+[package]
+name = "call-cli"
+description = "Developer CLI: voice calls between accounts, without sound"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+core-app.workspace = true
+core-location.workspace = true
+core-sync.workspace = true
+# Typing a password without showing it.
+rustix = { workspace = true, features = ["stdio", "termios"] }
+thiserror.workspace = true
+# The lines carry the time of this machine.
+time = { workspace = true, features = ["local-offset"] }
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+zerogrid-server.workspace = true
+
+[lints]
+workspace = true

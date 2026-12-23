@@ -120,7 +120,12 @@ fn unread(owner: Uuid) -> String {
     format!(
         "m.sender IS NOT x'{}' AND NOT EXISTS (SELECT 1 FROM chat_states s
              WHERE s.owner = m.owner AND s.chat = m.chat
-             AND (m.server_at IS NULL OR m.server_at <= s.read_until))",
+             AND (m.server_at IS NULL OR m.server_at <= s.read_until))
+         AND NOT COALESCE(CASE WHEN json_valid(m.attachment_json) THEN
+             json_extract(m.attachment_json, '$.type') = 'call'
+             AND COALESCE(json_extract(m.attachment_json, '$.outcome'), '')
+                 NOT IN ('no_answer', 'cancelled', 'busy')
+             END, 0)",
         owner.simple()
     )
 }

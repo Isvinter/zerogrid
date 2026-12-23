@@ -114,6 +114,9 @@ pub struct Status {
     /// it is the one.
     #[serde(default)]
     pub wake_topic: Option<String>,
+    /// The server connects voice calls.
+    #[serde(default)]
+    pub calls: bool,
 }
 
 /// A user other than oneself, as the contact list shows them.
@@ -184,6 +187,19 @@ pub struct PushDevice {
     pub preview_key: String,
 }
 
+/// A device that wants to be woken through Apple when a call comes.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct CallPushDevice {
+    /// Apple's device token for calls, 32 to 200 hex characters. It is not
+    /// the one of [`PushDevice`].
+    pub token: String,
+    /// Apple's test environment, for an app installed from Xcode.
+    pub sandbox: bool,
+    /// The app id, which must be the server's `wake_topic`, without the
+    /// `.voip` that Apple wants behind it.
+    pub topic: String,
+}
+
 /// What a woken device may show of the new message. A place, a tour or a
 /// route is told only by its kind.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -228,6 +244,8 @@ pub mod code {
     pub const FORBIDDEN: &str = "forbidden";
     /// The app id is not the one the server wakes.
     pub const WRONG_TOPIC: &str = "wrong_topic";
+    /// The server holds as many connections for calls as it can.
+    pub const TOO_MANY_CONNECTIONS: &str = "too_many_connections";
 }
 
 /// `Debug` for the types that carry a secret: the secret fields print as `<redacted>`.
@@ -257,6 +275,7 @@ redacted_debug!(LiveReport { share, recipients, accuracy_m, course_deg, age_ms, 
 redacted_debug!(LiveSeen { user, accuracy_m, course_deg, age_ms, ends_in_s ; lat, lon });
 
 redacted_debug!(PushDevice { sandbox, topic ; token, preview_key });
+redacted_debug!(CallPushDevice { sandbox, topic ; token });
 // What someone wrote stays out of logs as well.
 redacted_debug!(WakePreview { from, chat, attachment ; name, text });
 
@@ -335,6 +354,7 @@ mod tests {
             serde_json::from_str(r#"{"api":1,"server":"x","free_bytes":0}"#).unwrap();
         assert!(!status.wake);
         assert_eq!(status.wake_topic, None);
+        assert!(!status.calls);
     }
 
     #[test]
@@ -345,6 +365,11 @@ mod tests {
             topic: "de.zeibig.zerogrid.trail".into(),
             preview_key: "SECRET-KEY".into(),
         };
+        let for_calls = CallPushDevice {
+            token: "SECRET-TOKEN".into(),
+            sandbox: true,
+            topic: "de.zeibig.zerogrid.trail".into(),
+        };
         let preview = WakePreview {
             from: Uuid::nil(),
             name: "SECRET-NAME".into(),
@@ -352,7 +377,11 @@ mod tests {
             text: "SECRET-TEXT".into(),
             attachment: Some("point".into()),
         };
-        for out in [format!("{device:?}"), format!("{preview:?}")] {
+        for out in [
+            format!("{device:?}"),
+            format!("{for_calls:?}"),
+            format!("{preview:?}"),
+        ] {
             assert!(!out.contains("SECRET"), "{out}");
             assert!(out.contains("<redacted>"), "{out}");
         }

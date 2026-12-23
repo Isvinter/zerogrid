@@ -6,6 +6,7 @@ mod accounts;
 mod app;
 mod attachments;
 mod body;
+mod calls;
 mod energy;
 mod error;
 mod farewell;
@@ -43,7 +44,9 @@ pub use app::{
 // `SentTour` is the one of `transfer` (sent to a Base at home).
 pub use attachments::{AttachmentFile, AttachmentView, PlacePoint, SentTour as SentTourMessage};
 pub use body::{BodyState, BodySync};
+pub use calls::{CallEnd, CallObserver, CallPhase, CallView, MediaEvent, MediaOrder};
 pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
+pub use core_sync::call::TurnAccess;
 pub use core_sync::error::SyncError;
 pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};
 pub use energy::{EnergyStatus, TourEnergyView};
@@ -105,6 +108,7 @@ pub mod testing {
     use uuid::Uuid;
 
     use crate::App;
+    pub use crate::calls::CallTiming;
     pub use crate::live::LiveTiming;
     pub use crate::sync::SyncTiming;
 
@@ -164,6 +168,11 @@ pub mod testing {
     /// When the app reports its live position and looks for those of others.
     pub fn set_live_timing(app: &App, timing: LiveTiming) {
         app.shared.live.set_timing(timing);
+    }
+
+    /// How long calls wait for what.
+    pub fn set_call_timing(app: &App, timing: CallTiming) {
+        app.shared.calls.set_timing(timing);
     }
 
     /// Moves the clock of every app of this process by `offset_ms`.

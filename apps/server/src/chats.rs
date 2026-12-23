@@ -4,12 +4,14 @@
 //! only delete their own copy. The parts of a message follow it the same way;
 //! the files of both reach the members by `deliveries`.
 
-use core_sync::chat::{chat_id, message_text_ok, same_message};
+use core_sync::chat::{call_line_id, chat_id, message_text_ok, same_message};
 use core_sync::content::{
-    Attachment, MESSAGE_FORMAT, MESSAGE_PART_FORMAT, MESSAGE_TEXT_FORMAT, MediaData, MessageData,
+    Attachment, CallOutcome, MESSAGE_FORMAT, MESSAGE_PART_FORMAT, MESSAGE_TEXT_FORMAT, MediaData,
+    MessageData,
 };
-use core_sync::items::{FileRef, Item, PushOutcome, ROLE_FILE, reason, same_content};
+use core_sync::items::{FileRef, Item, KIND_MESSAGE, PushOutcome, ROLE_FILE, reason, same_content};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::deliveries::owe;
@@ -61,6 +63,10 @@ fn content_ok(format: u32, data: &MessageData, files: &[FileRef]) -> bool {
     let Some(attachment) = data.known_attachment() else {
         return false;
     };
+    // Only the server writes the line of a call, see `store_call_line`.
+    if matches!(attachment, Attachment::Call { .. }) {
+        return false;
+    }
     let files_ok = match (attachment.role(), files) {
         (None, []) => true,
         (Some(role), [file]) => file.role == role,
@@ -182,17 +188,40 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
         return refused(reason::INVALID);
     }
 
+    let delivered = deliver(conn, user, others, data.chat, last, kept(item), now_ms)?;
+    // After it: the conversation the row names exists only then.
+    if has_parts {
+        conn.execute(
+            "INSERT INTO chat_messages (id, chat_id, sender) VALUES (?1, ?2, ?3)",
+            params![item.id, data.chat, user],
+        )?;
+    }
+    Ok(delivered)
+}
+
+/// Gives the message `item` of `user` to `others` its server time and stores
+/// it for all of them. `last` is [`last_at`] of `chat`: `None` opens the
+/// conversation.
+fn deliver(
+    conn: &Connection,
+    user: Uuid,
+    others: Vec<Uuid>,
+    chat: Uuid,
+    last: Option<i64>,
+    mut item: Item,
+    now_ms: i64,
+) -> Outcome {
     let server_at_ms = match last {
         None => {
             conn.execute(
                 "INSERT INTO chats (id, created_at, last_at) VALUES (?1, ?2, ?3)",
-                params![data.chat, now_ms, now_ms],
+                params![chat, now_ms, now_ms],
             )?;
             let mut insert =
                 conn.prepare_cached("INSERT INTO chat_members (chat_id, user_id) VALUES (?1, ?2)")?;
-            insert.execute(params![data.chat, user])?;
+            insert.execute(params![chat, user])?;
             for &other in &others {
-                insert.execute(params![data.chat, other])?;
+                insert.execute(params![chat, other])?;
             }
             now_ms
         }
@@ -200,22 +229,96 @@ pub(crate) fn push_message(conn: &Connection, user: Uuid, item: &Item, now_ms: i
             let at = now_ms.max(last.saturating_add(1));
             conn.execute(
                 "UPDATE chats SET last_at = ?2 WHERE id = ?1",
-                params![data.chat, at],
+                params![chat, at],
             )?;
             at
         }
     };
-    let mut stamped = kept(item);
-    if let Some(map) = stamped.data.as_object_mut() {
+    if let Some(map) = item.data.as_object_mut() {
         map.insert("server_at_ms".into(), server_at_ms.into());
     }
-    if has_parts {
-        conn.execute(
-            "INSERT INTO chat_messages (id, chat_id, sender) VALUES (?1, ?2, ?3)",
-            params![item.id, data.chat, user],
-        )?;
+    distribute(conn, user, others, item, now_ms)
+}
+
+/// A voice call that is over, as its line says it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct CallLine {
+    pub call: Uuid,
+    pub caller: Uuid,
+    pub callee: Uuid,
+    pub outcome: CallOutcome,
+    pub duration_s: Option<u32>,
+    pub began_at_ms: i64,
+}
+
+// Written by hand so that `{:?}` never prints who called whom.
+impl std::fmt::Debug for CallLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallLine")
+            .field("call", &self.call)
+            .field("caller", &"<redacted>")
+            .field("callee", &"<redacted>")
+            .field("outcome", &self.outcome)
+            .field("duration_s", &self.duration_s)
+            .field("began_at_ms", &self.began_at_ms)
+            .finish()
     }
-    distribute(conn, user, others, stamped, now_ms)
+}
+
+/// Writes the line of a call: a message of the caller to the one called, with
+/// the users that got it. `None` if the line was there before, or one of the
+/// two is disabled or gone. The caller of this holds the transaction.
+pub(crate) fn store_call_line(
+    conn: &Connection,
+    line: &CallLine,
+    now_ms: i64,
+) -> rusqlite::Result<Option<Vec<Uuid>>> {
+    let id = call_line_id(line.call);
+    for user in [line.caller, line.callee] {
+        if !active(conn, user)? || exists(conn, user, id)? {
+            return Ok(None);
+        }
+    }
+    let chat = chat_id(line.caller, line.callee);
+    let attachment = Attachment::Call {
+        call: line.call,
+        outcome: line.outcome,
+        duration_s: line.duration_s,
+    };
+    let data = MessageData {
+        chat,
+        from: line.caller,
+        peer: Some(line.callee),
+        sent_at_ms: line.began_at_ms,
+        server_at_ms: None,
+        text: String::new(),
+        attachment: Some(to_value(&attachment)?),
+    };
+    let item = Item {
+        kind: KIND_MESSAGE.into(),
+        id,
+        parent: None,
+        updated_at_ms: line.began_at_ms,
+        deleted: false,
+        format: MESSAGE_FORMAT,
+        data: to_value(&data)?,
+        files: Vec::new(),
+    };
+    let last = last_at(conn, chat)?;
+    let (_, touched) = deliver(
+        conn,
+        line.caller,
+        vec![line.callee],
+        chat,
+        last,
+        item,
+        now_ms,
+    )?;
+    Ok(Some(touched))
+}
+
+fn to_value(value: &impl Serialize) -> rusqlite::Result<serde_json::Value> {
+    serde_json::to_value(value).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))
 }
 
 /// Chat and sender of a message that can have parts, also once deleted.

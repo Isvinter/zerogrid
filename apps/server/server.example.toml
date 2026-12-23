@@ -45,3 +45,14 @@ min_free_mb = 1024
 # key_id = "XXXXXXXXXX"
 # team_id = "XXXXXXXXXX"
 # topic = "de.zeibig.zerogrid.trail"
+
+# Voice calls between accounts. Needs `data`. Without this section there are
+# none. The sound goes through coturn on the same machine: `turn_url` is its
+# address as the apps reach it, the one of `listen` with port 3478. The secret
+# file holds what coturn has as `static-auth-secret`, at least 32 characters.
+# Keep it readable only by root and the service (owner root, group zerogrid,
+# mode 0640). If it cannot be read, the server does not start and names the
+# path. An older server does not start with this section.
+# [calls]
+# turn_url = "turn:192.0.2.45:3478?transport=udp"
+# turn_secret_file = "/etc/zerogrid/turn-secret"

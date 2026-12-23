@@ -132,6 +132,7 @@ Abweichung geprüft.
 | `apps/trail` | iOS-App (SwiftUI, MapLibre Native, valhalla-mobile): Karte, Regionsverwaltung und Übernahme vom Desktop, Position, Routenplanung; keine Fachlogik |
 | `crates/region-builder` | nur Desktop: Regionen in der App bauen – Beschreibung, Wahl der Geofabrik-Auszüge, Lauf des Bauskripts mit Fortschritt und Abbruch |
 | `tools/track-cli` | Kommandozeile für Statistik und Tests |
+| `tools/call-cli` | Kommandozeile für Anrufe ohne Ton, zum Prüfen von Server und Kern |
 | `tools/slope-tiles` | Hangneigungskacheln aus Höhenkacheln |
 | `tools/contour-tiles` | Höhenlinien als Vektorkacheln aus Höhenkacheln |
 | `regions/` | Beschreibungen der baubaren Regionen |

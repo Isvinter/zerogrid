@@ -214,7 +214,8 @@ impl From<AttachmentView> for AttachmentInfo {
                 until_ms,
                 running,
             },
-            AttachmentView::Unknown => AttachmentInfo::Unknown,
+            // Trail has no line for it yet.
+            AttachmentView::Call { .. } | AttachmentView::Unknown => AttachmentInfo::Unknown,
         }
     }
 }

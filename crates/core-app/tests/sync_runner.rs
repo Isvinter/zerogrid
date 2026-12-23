@@ -238,6 +238,7 @@ impl World {
             data: Some(self.dir.join("server/data")),
             public_url: None,
             apple: None,
+            calls: None,
         }
     }
 

@@ -24,7 +24,7 @@ import { el, imageLabel, leftOutText, renderAttachment, words, type AttachmentAc
 import { ChooseDialog, type Choice } from "./message-choose";
 import { MessageViewer } from "./message-viewer";
 import { MessagesThread } from "./messages-thread";
-import { badge, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
+import { badge, callLine, canSend, initial, pickable, preview, dayLabel, takenState, textGivenBack, toNotify } from "./messages-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -420,7 +420,7 @@ export class MessagesView {
   }
 
   private item(message: MessageView, attachment: HTMLElement | null): HTMLElement {
-    const note = this.liveNote(message);
+    const note = this.liveNote(message) ?? this.callNote(message);
     const item = el("div", `messages-item ${message.from_me ? "mine" : "theirs"}`);
     item.classList.toggle("note", note !== null);
     item.dataset.message = message.id;
@@ -470,7 +470,7 @@ export class MessagesView {
       meta.innerHTML = MESSAGE_ICONS.pending;
       meta.title = t("messages.pending");
     }
-    // The line of a live position says the time itself.
+    // A line of its own says the time itself.
     if (note === null) meta.append(clock(message.sent_at_ms));
     if (meta.hasChildNodes()) item.append(meta);
     return item;
@@ -482,6 +482,13 @@ export class MessagesView {
     if (view?.kind !== "live") return null;
     const values = { name: message.from_me ? t("messages.me") : this.openName(), time: clock(message.sent_at_ms) };
     return view.begins ? t("live.started", { ...values, until: untilText(view.until_ms) }) : t("live.ended", values);
+  }
+
+  /** "Verpasster Anruf · 14:30"; `null` for a message that is not the line of a call. */
+  private callNote(message: MessageView): string | null {
+    const view = message.attachment;
+    if (view?.kind !== "call") return null;
+    return `${callLine(view, message.from_me, words())} · ${clock(message.sent_at_ms)}`;
   }
 
   private showSendState(): void {
