@@ -383,3 +383,36 @@ Plan: `docs/superpowers/plans/2026-12-22-anrufe-meilenstein-1-server-kern.md`. W
 4. `failed` gilt nur, wenn nie Ton floss; sonst `answered` mit der Dauer bis zum Abriss.
 5. Die Texte der Zeilen liegen in den Apps, wie beim Live-Standort; der Kern liefert Ergebnis und Dauer.
 6. Sperren wirkt binnen 10 s, denn die Kommandozeile läuft neben dem Dienst.
+
+## Beim Bauen von Meilenstein 2 ergänzt
+
+Plan: `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`. Stand 2026-12-23: unter Linux geschrieben,
+am Gerät noch nicht geprüft. Aussehen: der Nutzer hat am Mockup die ganze Seite gewählt (Bild 3).
+
+Festlegungen aus dem Plan:
+
+1. Während eines Gesprächs spricht die Führung keine Abbiegehinweise; Vibration und Mitteilung bleiben. Was in
+   dieser Zeit kam, wird nicht nachgeholt.
+2. Sprachnotizen gehen im Gespräch nicht. Eine laufende endet beim Anrufen oder Annehmen und bleibt
+   gespeichert.
+3. Der Anrufer hört ein leises Freizeichen.
+4. Bei „Nicht stören“ bleibt Trail still und lehnt nicht ab; danach steht „Verpasster Anruf“ in der
+   Unterhaltung.
+5. Wer auf den Telefon-Knopf tippt, während genau dieser Kontakt anruft, nimmt damit an.
+6. Hält iOS ein gesperrtes iPhone beim Klingeln an, bevor 45 s um sind, hört es dort früher auf. Ob das
+   vorkommt, zeigt der Gerätetest; Meilenstein 3 weckt dann über Apple.
+7. Nach diesem Meilenstein klingelt es nur, solange Trail vorn ist. Sonst sieht der Anrufer „Nicht
+   angenommen“.
+8. Messwerte zu Verbindung und Ton stehen im Systemlog des iPhones, ohne Namen; eine Anzeige in Trail gibt es
+   nicht.
+
+Beim Bauen entschieden:
+
+9. Der Kern erfährt auch dann von einem Netzwechsel, wenn nach einem Ausfall dasselbe Netz zurückkommt, und sei
+   der Ausfall noch so kurz: Die alten Verbindungen können weg sein. Das kostet höchstens ein neues Verbinden.
+10. Läuft bei einem eigenen Anruf die Zeit im Hintergrund ab, die iOS gewährt, legt Trail sofort am Kern auf und
+    meldet CallKit nur noch das Ende. Der Umweg über CallKit käme womöglich zu spät.
+11. Ist die Gesprächsseite weggelegt, bleibt die Leiste nach dem Ende noch 2 s mit dem Grund stehen, ohne
+    „Auflegen“.
+12. Ob der Server Anrufe kann, fragt Trail, wenn es nach vorn kommt, und auch beim Öffnen eines Gesprächs, denn
+    das VPN steht oft erst nach dem Start. (Das Fragen beim Öffnen ist beschlossen, aber noch nicht gebaut.)

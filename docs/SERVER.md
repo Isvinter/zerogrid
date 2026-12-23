@@ -390,8 +390,8 @@ wer wen ruft, und schreibt am Ende eine Zeile in die Unterhaltung („Anruf · 3
 Anruf“). Den Ton leitet ein zweites Programm auf demselben Rechner weiter, das Relay
 [coturn](https://github.com/coturn/coturn); er ist zwischen den beiden Geräten verschlüsselt, das Relay
 kann nicht mithören. Ohne den Abschnitt läuft der Server wie vorher, ohne Anrufe. Er braucht `data`.
-Trail bekommt die Anrufe mit einer späteren Version; bis dahin lassen sie sich mit
-[`call-cli`](KOMMANDOZEILE.md) prüfen.
+Trail für iOS ruft an und klingelt, solange es offen ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android
+und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
 
 **Anrufe gehen nur mit einer `http`-Adresse des Servers**, wie im Heimnetz oder im VPN. Steht in der App
 eine `https`-Adresse (etwa über einen vorgeschalteten Webserver), gelten Anrufe dort als nicht

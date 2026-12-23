@@ -939,6 +939,20 @@ Konsequenzen schon jetzt:
 > Nachrichten“, öffnet beim Antippen das Gespräch, ohne eine Eingabe zu verwerfen (`OpenPages`), zeigt
 > vorn nur ein Banner ohne Ton, wenn eine Seite den Hinweis verdeckt, und räumt gelesene Mitteilungen
 > weg. Als Nächstes: Server ausrollen, Trail am Mac bauen, die Prüfliste am Gerät; danach Android Trail.
+>
+> **Stand (2026-12-23, Anrufe):** Entwurf `docs/superpowers/specs/2026-12-21-anrufe-design.md`.
+> Meilenstein 1 (Plan `docs/superpowers/plans/2026-12-22-anrufe-meilenstein-1-server-kern.md`) ist fertig und
+> am Server zu Hause ausgerollt (Übergabe mit Ergebnis
+> `docs/superpowers/plans/2026-12-22-uebergabe-anrufe-server.md`): Der Server vermittelt Sprachanrufe zu zweit
+> über einen WebSocket (`[calls]`, `calls` im Status, Schema 6) und schreibt je Anruf eine Zeile in die
+> Unterhaltung; den Ton leitet coturn weiter; den Ablauf entscheidet der Kern (`core-app`, Modul `calls`).
+> Meilenstein 2, Anrufe in Trail bei offener App (Plan
+> `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`, Mockup `design/mockups/trail-calls.html`), ist
+> unter Linux geschrieben, aber **noch nicht für iOS gebaut und nicht am Gerät geprüft** (Übergabe mit
+> Prüfliste `docs/superpowers/plans/2026-12-23-uebergabe-anrufe-trail-mac.md`): Ein `CallController` verbindet
+> den Kern, CallKit (im Simulator eigene Knöpfe) und den Ton über WebRTC; dazu Telefon-Knopf, eigene Seite,
+> Leiste, Netzwechsel und die Zeilen im Gespräch. Danach folgen Meilenstein 3 (Klingeln bei geschlossener App
+> über PushKit), Android und Base.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger
