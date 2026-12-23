@@ -478,12 +478,18 @@ Protokoll.
 - Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die gerade verbunden sind.
   Annehmen oder Ablehnen auf einem gilt für alle. Verschwindet der Anrufer beim Klingeln, hört es nach
   10 Sekunden auf; hört der Server im Gespräch 30 Sekunden nichts von einem der beiden, endet es.
+  Eine App, die mitten im Anruf neu gestartet wurde, kennt ihn nicht mehr und hält ihn auch nicht am
+  Leben.
 - Mit `[apple]` weckt der Server iPhones, die sich für Anrufe angemeldet haben und nicht binnen 1,5
   Sekunden klingeln, mit einem eigenen Weckruf. Er trägt gar nichts: keinen Namen, kein Konto, keine
   Kennung; Apple erfährt nur, dass und wann es klingeln soll. Wer ruft, fragt Trail beim Server.
 - Anrufe stehen nur im Arbeitsspeicher. Startet der Server im Gespräch neu, geht das Gespräch weiter,
-  aber es entsteht keine Zeile. Wer wen anruft, steht nicht im Protokoll; in der Unterhaltung der beiden
-  steht es, wie eine Nachricht.
+  aber es entsteht keine Zeile.
+- Wer wen anruft, steht nicht im Protokoll, weder beim Server noch bei coturn; in der Unterhaltung der
+  beiden steht es, wie eine Nachricht. coturn schreibt mit der Vorlage nur seinen Start und Fehler auf:
+  bei einem falschen Zugang dessen Namen (Ablauf und Zufallszahl), bei einem verbotenen Ziel dessen
+  Adresse. Das gilt nur ohne `verbose` in `/etc/turnserver.conf`: Damit stünde jede Verbindung mit der
+  Adresse des Geräts im Protokoll.
 - Ein gesperrtes Konto (`user disable`) verliert seinen Anruf binnen 10 Sekunden.
 
 ### Anfragen

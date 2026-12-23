@@ -38,4 +38,8 @@ no-cli
 user-quota=8
 total-quota=40
 
+# Faults go to the journal, once: without `no-stdout-log` every line is there
+# twice. Do not add `verbose`: it writes a line with the address of the device
+# for every connection, so the journal would tell who talks when.
 syslog
+no-stdout-log
