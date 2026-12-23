@@ -193,7 +193,7 @@ struct CallShown: Equatable { let id: UUID; let peer, name: String; let outgoing
 
 ### Task 5: Oberfläche
 
-Vor dem Beginn muss die Wahl des Nutzers zwischen A und B im Mockup feststehen; sie wird unten unter „Am Mockup entschieden“ eingetragen. Beschrieben ist A.
+Aussehen: Mockup, Bilder 1 bis 4 und 6 (Seite A).
 
 **Interfaces – Produces (Kennungen fest):**
 - `CallButton` (`call-start`, VoiceOver `Kim anrufen`) in der Titelleiste links neben „⋯“; nur wenn `calls.supported` und `messages.canWrite(to: peer)`. `message` und `microphoneMissing` erscheinen in der Unterhaltung wie die Hinweise zu „+“ (`call-message`, `PermissionNotice(.microphone)`).
@@ -220,13 +220,13 @@ Vor dem Beginn muss die Wahl des Nutzers zwischen A und B im Mockup feststehen; 
   - 20 min Gespräch gesperrt, dabei Aufzeichnung und Führung mit Ansage: Track lückenlos, Gespräch ungestört, Ansage danach wieder da;
   - Bluetooth, Lautsprecher, Stumm auf der Seite und in iOS; Bildschirm am Ohr dunkel; Telefonanruf dazwischen; „Nicht stören“;
   - Mikrofon verweigert, dann im Gespräch erlaubt; abmelden im Gespräch; Zeilen in Trail und Base; Anrufliste von iOS leer; VoiceOver auf der Seite.
-- [ ] **Step 2: Doku:** Anrufe in der Trail-Doku unter `docs/` (nur bei offener App), `PLAN.md`, Spec-Abschnitt „Beim Bauen von Meilenstein 2 ergänzt“ mit den Festlegungen unten.
+- [ ] **Step 2: Doku:** Anrufe in `docs/TRAIL-IOS.md` (nur bei offener App), `PLAN.md`, Spec-Abschnitt „Beim Bauen von Meilenstein 2 ergänzt“ mit den Festlegungen unten.
 - [ ] **Step 3: Gesamtprüfung,** Ausgaben in den Bericht: `cargo fmt --all --check`; clippy wie in der CI; `cargo test --workspace --exclude vario-app --exclude tauri-plugin-vario-sensors`; `swiftc -parse` über alle Swift-Dateien; alle Linux-Läufe der Swift-Tests; keine echten Adressen oder Namen im Diff.
 - [ ] **Step 4: Commit** „Document calls in Trail and hand them over“. Danach anhalten und dem Nutzer zeigen.
 
 ## Am Mockup entschieden
 
-(Offen: Bild 3 · A, ganze Seite, oder Bild 5 · B, Karte über der Landkarte. Vorschlag: A.)
+Nutzer, 2026-12-23: A, die ganze Seite (Bild 3). Bild 5 (B) entfällt.
 
 ## Festlegungen von Claude zum Gegenlesen
 
