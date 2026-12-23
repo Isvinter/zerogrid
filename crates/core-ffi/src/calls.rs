@@ -61,7 +61,9 @@ pub struct CallAccess {
     pub credential: String,
 }
 
-/// From the app's WebRTC.
+/// From the app's WebRTC. There is none for an offer or an answer that WebRTC
+/// cannot make: the app sends nothing then, and the call ends after 20 s
+/// without sound as `failed`.
 #[derive(Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum CallMediaEvent {
     /// The one answer to `Open` with `offer` and to `Restart`, before the
@@ -120,7 +122,9 @@ pub enum CallMediaOrder {
 /// meanwhile.
 #[uniffi::export(with_foreign)]
 pub trait CallListener: Send + Sync {
-    /// The call began or changed; `Over` is the last of each.
+    /// The call began or changed; `Over` is the last of each. After
+    /// `call_woken` an `Incoming` that was told already may come again with
+    /// the same id: do not report that call to CallKit a second time.
     fn on_call(&self, call: CallInfo);
     /// Something to do for the WebRTC of `call`.
     fn on_call_media(&self, call: String, order: CallMediaOrder);
@@ -348,7 +352,9 @@ impl CoreApp {
     }
 
     /// Apple woke the app for a call: the listener hears of it, or within 8 s
-    /// `on_nothing_rings`.
+    /// `on_nothing_rings`, at once if nobody is signed in. If that call rings
+    /// here already, `on_call` tells it once more. Apple may deliver a second
+    /// push for the same call: call this for each.
     pub fn call_woken(&self) {
         self.app.call_woken();
     }
