@@ -458,6 +458,23 @@ mod tests {
     }
 
     #[test]
+    fn example_file_names_calls() {
+        let example = include_str!("../server.example.toml").replace("replace-me", KEY);
+        assert_eq!(Config::parse(&example).unwrap().calls, None);
+        let (before, section) = example.split_once("# [calls]\n").unwrap();
+        let section = section.replace("# ", "");
+        let calls = Config::parse(&format!("{before}[calls]\n{section}"))
+            .unwrap()
+            .calls
+            .unwrap();
+        assert!(calls.turn_url.ends_with(":3478?transport=udp"));
+        assert_eq!(
+            calls.turn_secret_file,
+            PathBuf::from("/etc/zerogrid/turn-secret")
+        );
+    }
+
+    #[test]
     fn new_key_is_64_hex_and_differs() {
         let (a, b) = (new_key().unwrap(), new_key().unwrap());
         assert_eq!(a.len(), 64);

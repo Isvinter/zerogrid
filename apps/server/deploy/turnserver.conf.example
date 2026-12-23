@@ -1,0 +1,41 @@
+# coturn, the relay that carries the sound of voice calls beside
+# zerogrid-server. Copy to /etc/turnserver.conf (owner root, group turnserver,
+# mode 0640) with the address and the secret of this machine filled in; the
+# commands for it are in docs/SERVER.md ("Anrufe"). A mistyped option is only
+# reported in the journal, so look there after a change.
+
+# The address of this machine in the home network, the same as `listen` and
+# `turn_url` in server.toml. The apps reach it through the tunnel as well.
+listening-ip=192.0.2.45
+relay-ip=192.0.2.45
+
+# Open in the firewall for the home network and for wg0, never to the internet.
+listening-port=3478
+min-port=49160
+max-port=49200
+
+# Access only with a name and a password that zerogrid-server makes for a
+# call. The secret is the content of `turn_secret_file` in server.toml.
+use-auth-secret
+static-auth-secret=<content of /etc/zerogrid/turn-secret>
+realm=zerogrid
+fingerprint
+
+# Both sides of a call use this relay, so it only ever sends to itself.
+# Nothing else in the home network or the internet can be reached through it.
+no-multicast-peers
+denied-peer-ip=0.0.0.0-255.255.255.255
+allowed-peer-ip=192.0.2.45
+
+# Sound goes over UDP; WebRTC encrypts it between the two devices.
+no-tcp
+no-tls
+no-dtls
+no-tcp-relay
+no-cli
+
+# One access is for one device in one call; 40 is all the ports above carry.
+user-quota=8
+total-quota=40
+
+syslog

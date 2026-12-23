@@ -115,3 +115,30 @@ unset ZEROGRID_TEST_PHONE_DIR
 Statt `share-serve` lässt sich auch Base selbst nehmen
 (`OUTDOOR_DATA_DIR=$(mktemp -d)`, „Einstellungen → Verbindungen → Gerät verbinden“, mit
 `OUTDOOR_PAIR_CODE_COPY=1` auch „Code kopieren“).
+
+**Anrufe ohne iPhone:** `call-cli` ist ein Gerät, das anruft und angerufen wird, für den echten Server
+oder einen Testserver mit [`[calls]`](SERVER.md#anrufe). Es überträgt keinen Ton: Hört man nichts, ist
+das richtig. Ein Gespräch geht nur zwischen zwei `call-cli`, nicht mit einer App. Je Konto braucht es
+einen eigenen, neuen Ordner; darin liegt danach der Zugang des Geräts.
+
+```sh
+cargo run --release -p call-cli -- --data ~/call-cli/alex login 192.0.2.45:8770 alex   # fragt nach dem Passwort
+cargo run --release -p call-cli -- --data ~/call-cli/alex call Kim --seconds 10
+cargo run --release -p call-cli -- --data ~/call-cli/kim wait --accept
+cargo run --release -p call-cli -- --data ~/call-cli/alex logout
+```
+
+- `login <Adresse> <Login>` meldet ein Gerät `call-cli` an. Das Passwort wird abgefragt und nicht
+  angezeigt; als Argument nimmt das Programm es nicht an, dort stünde es in der Befehlsliste.
+- `call <Anzeigename>` ruft an und legt `--seconds` Sekunden nach dem Annehmen auf (sonst 10).
+- `wait` wartet höchstens `--seconds` Sekunden auf einen Anruf (sonst 120). `--accept` nimmt ihn an und
+  bleibt, bis die Gegenseite auflegt; `--decline` lehnt ab; `--ignore` (auch ohne Angabe) lässt es
+  klingeln.
+- `logout` meldet das Gerät ab und entfernt das Konto aus dem Ordner. Am Server und auf den anderen
+  Geräten bleibt alles.
+
+Jede Änderung ist eine Zeile mit Uhrzeit: `calling`, `ringing`, `incoming: <Name>`, `connecting`,
+`talking`, `reconnecting`, `over: <Grund>`. Die letzte ist die Zeile in der Unterhaltung, z. B.
+`line: answered, 10 s`. Dafür gleicht das Programm das Konto ab; bei einem Konto mit vielen Touren lädt
+es dabei auch einen Teil davon in seinen Ordner. Der Exit-Code ist 1, wenn niemand anrief, kein Anruf
+zustande kam oder die Zeile ausblieb.

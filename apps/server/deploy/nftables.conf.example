@@ -7,6 +7,7 @@
 define LAN = 192.0.2.0/24   # the home network
 define VPN_PORT = 51820     # WireGuard, the only port open to the internet
 define SERVER_PORT = 8770   # zerogrid-server
+define RELAY_PORTS = { 3478, 49160-49200 }   # coturn, the sound of calls (UDP)
 
 flush ruleset
 
@@ -30,6 +31,10 @@ table inet filter {
         # The server: from the home network directly, from outside through the tunnel.
         tcp dport $SERVER_PORT ip saddr $LAN accept
         tcp dport $SERVER_PORT iifname "wg0" accept
+
+        # The relay for calls likewise; never from the internet.
+        udp dport $RELAY_PORTS ip saddr $LAN accept
+        udp dport $RELAY_PORTS iifname "wg0" accept
 
         udp dport $VPN_PORT accept
     }

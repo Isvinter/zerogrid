@@ -47,6 +47,7 @@ TOML-Datei, Vorlage `apps/server/server.example.toml`; Pfad mit `--config`:
 | `data` | Ordner der Konten-Datenbank (wird angelegt); ohne ihn gibt es keine Konten | – (aus) |
 | `public_url` | Adresse, unter der die Apps den Server erreichen, z. B. `http://10.8.0.1:8770`; kommt in die Einladungslinks | – |
 | `[apple]` | Abschnitt für den Weckruf von Trail über Apple: `key_file`, `key_id`, `team_id`, `topic` (siehe [Weckruf über Apple](#weckruf-über-apple)) | – (aus) |
+| `[calls]` | Abschnitt für Sprachanrufe: `turn_url`, `turn_secret_file` (siehe [Anrufe](#anrufe)) | – (aus) |
 
 Der Schlüssel in der Vorlage ist absichtlich zu kurz; der Server startet damit nicht. Einen
 echten gibt der Server aus:
@@ -135,7 +136,8 @@ das Heimnetz.
    ```
 
    Offen sind danach: SSH und Port 8770 aus dem Heimnetz, Port 8770 aus dem Tunnel, UDP 51820
-   von überall.
+   von überall; dazu UDP 3478 und 49160–49200 für [Anrufe](#anrufe), nur aus dem Heimnetz und dem
+   Tunnel.
 6. **Fester Name:** Die öffentliche Adresse eines Anschlusses wechselt; ein DynDNS-Name folgt
    ihr. Die Vorlage meldet sie an [dynv6](https://dynv6.com) (Konto anlegen, **E-Mail-Adresse
    bestätigen**, sonst wird der Name nicht veröffentlicht; eine Zone anlegen, IPv4 und IPv6 leer
@@ -287,11 +289,12 @@ Gespräch, ohne Ort.
   kann (`no_recipient`).
 
 **Vor dem Ausrollen dieser Version `data` sichern:** Beim ersten Start hebt der Server die
-Datenbank auf Schema 5 (nur neue Tabellen, für den [Weckruf](#weckruf-über-apple)). Eine ältere
-Version des Servers startet danach mit diesem `data` nicht mehr („database schema 5 is newer than
-this program knows“); zurück geht es nur mit der Sicherung. Das gilt auch, wenn `[apple]` gar nicht
-eingetragen ist. Eine ältere Version startet außerdem nicht mit einem `server.toml`, in dem
-`[apple]` steht.
+Datenbank auf Schema 6 (nur eine neue Tabelle, für den Weckruf bei [Anrufen](#anrufe); mit Schema 5
+kamen die für den [Weckruf](#weckruf-über-apple) bei Nachrichten). Eine ältere Version des Servers
+startet danach mit diesem `data` nicht mehr („database schema 6 is newer than this program knows“);
+zurück geht es nur mit der Sicherung. Das gilt auch, wenn `[apple]` und `[calls]` gar nicht
+eingetragen sind. Eine ältere Version startet außerdem nicht mit einem `server.toml`, in dem ein
+Abschnitt steht, den sie nicht kennt (`[apple]`, `[calls]`).
 
 ## Weckruf über Apple
 
@@ -379,6 +382,123 @@ Sein Trail hat eine andere App-Kennung, und der Schlüssel gilt nur für die eig
 TestFlight. Mit einem kostenlosen Entwicklerkonto lässt sich Trail nach heutigem Wissen gar nicht
 signieren, solange `aps-environment` in `project.yml` steht; dann müsste er diese Berechtigung dort
 herausnehmen.
+
+## Anrufe
+
+Mit dem Abschnitt `[calls]` können sich Konten desselben Servers anrufen. Der Server sagt den Geräten,
+wer wen ruft, und schreibt am Ende eine Zeile in die Unterhaltung („Anruf · 3:12“, „Verpasster
+Anruf“). Den Ton leitet ein zweites Programm auf demselben Rechner weiter, das Relay
+[coturn](https://github.com/coturn/coturn); er ist zwischen den beiden Geräten verschlüsselt, das Relay
+kann nicht mithören. Ohne den Abschnitt läuft der Server wie vorher, ohne Anrufe. Er braucht `data`.
+Trail bekommt die Anrufe mit einer späteren Version; bis dahin lassen sie sich mit
+[`call-cli`](KOMMANDOZEILE.md) prüfen.
+
+**Anrufe gehen nur mit einer `http`-Adresse des Servers**, wie im Heimnetz oder im VPN. Steht in der App
+eine `https`-Adresse (etwa über einen vorgeschalteten Webserver), gelten Anrufe dort als nicht
+vorhanden: Die Verbindung für Anrufe kann kein TLS.
+
+```toml
+[calls]
+turn_url = "turn:192.0.2.45:3478?transport=udp"
+turn_secret_file = "/etc/zerogrid/turn-secret"
+```
+
+`turn_url` ist die Adresse von coturn, wie die Apps sie erreichen: die Adresse aus `listen`, Port 3478.
+`turn_secret_file` enthält das Geheimnis, das Server und coturn teilen, mindestens 32 Zeichen. Fehlt
+ein Eintrag, startet der Server nicht und nennt ihn (`missing entry "calls.turn_url"`). Ist die Datei nicht
+lesbar oder zu kurz, startet er ebenfalls nicht und nennt nur den Pfad (`cannot read the relay secret …`),
+nie den Inhalt. Die Befehle `user …` lesen sie nicht und gehen auch dann.
+
+### Einrichten
+
+Die Befehle laufen auf dem Rechner des Servers, im Ordner mit den Vorlagen aus `apps/server/deploy/`.
+`192.0.2.45` steht für seine Adresse im Heimnetz.
+
+1. **coturn:** `sudo apt install coturn`. Er startet gleich mit der Vorgabe der Distribution; die
+   nächsten Schritte ersetzen sie. Bis dahin hält ihn die Firewall von außen fern.
+2. **Geheimnis:** Es entsteht direkt in der Datei und erscheint weder auf dem Bildschirm noch in der
+   Befehlsliste. Lesen darf es nur root und der Dienst `zerogrid`.
+
+   ```bash
+   sudo sh -c 'umask 077; openssl rand -hex 32 > /etc/zerogrid/turn-secret.neu'
+   sudo install -m 0640 -o root -g zerogrid /etc/zerogrid/turn-secret.neu /etc/zerogrid/turn-secret
+   sudo rm /etc/zerogrid/turn-secret.neu
+   ```
+
+3. **Einstellungen von coturn:** coturn läuft als eigener Benutzer und darf die Datei nicht lesen; er
+   bekommt eine Kopie in `/etc/turnserver.conf`. Der Befehl baut sie aus der Vorlage und dem Geheimnis;
+   die eigene Adresse nur im zweiten `-e` eintragen:
+
+   ```bash
+   sudo sh -c 'umask 077; { sed -e "/^static-auth-secret=/d" -e "s/192\.0\.2\.45/192.0.2.45/" turnserver.conf.example; printf "static-auth-secret="; cat /etc/zerogrid/turn-secret; } > /etc/turnserver.conf.neu'
+   sudo install -m 0640 -o root -g turnserver /etc/turnserver.conf.neu /etc/turnserver.conf
+   sudo rm /etc/turnserver.conf.neu
+   ```
+
+   Nach einem neuen Geheimnis diesen Schritt wiederholen und beide Dienste neu starten.
+4. **Neustart des Rechners überstehen:** `coturn-zerogrid.conf` nach
+   `/etc/systemd/system/coturn.service.d/zerogrid.conf`. Ohne sie startet coturn womöglich, bevor es
+   die Adresse im Heimnetz gibt, und bleibt aus.
+
+   ```bash
+   sudo install -D -m 0644 coturn-zerogrid.conf /etc/systemd/system/coturn.service.d/zerogrid.conf
+   sudo systemctl daemon-reload
+   sudo systemctl enable coturn
+   sudo systemctl restart coturn
+   ```
+
+5. **Firewall:** UDP 3478 und 49160–49200 aus dem Heimnetz und von `wg0`, wie in
+   `nftables.conf.example`; mit Rücknahme ausprobieren (siehe
+   [Dauerbetrieb](#dauerbetrieb-zu-hause-mit-vpn), Punkt 5). Im Router nichts freigeben.
+6. **Server:** `[calls]` in `server.toml` eintragen, `sudo systemctl restart zerogrid-server`.
+
+coturn gibt nur Zugang mit einem Namen und Passwort, die der Server ausstellt, und leitet nur an
+sich selbst weiter (`denied-peer-ip`, `allowed-peer-ip`): Über das Relay ist nichts anderes im Heimnetz
+oder im Internet erreichbar. Ein Zugang darf 8 Verbindungen zugleich haben, alle zusammen 40. Eine
+falsch geschriebene Zeile hält coturn nicht an; sie steht nur als `Bad configuration format` im
+Protokoll.
+
+### Prüfen
+
+- `GET /api/v1/status` meldet `"calls": true`.
+- `sudo journalctl -u coturn -n 50 --no-pager` zeigt kein `Bad configuration format`.
+- Beide Seiten haben dasselbe Geheimnis (zeigt nur „gleich“, nie den Inhalt):
+
+  ```bash
+  sudo sh -c 'sed -n "s/^static-auth-secret=//p" /etc/turnserver.conf | cmp - /etc/zerogrid/turn-secret && echo gleich'
+  ```
+
+- Zwei [`call-cli`](KOMMANDOZEILE.md) rufen sich an; danach steht die Zeile in der Unterhaltung. Das
+  prüft alles außer dem Ton.
+- Der Weg des Tons, ein abgelaufener Zugang und der Blick von außen: Befehle in
+  `docs/superpowers/plans/2026-12-22-uebergabe-anrufe-server.md`.
+
+### Regeln
+
+- Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die gerade verbunden sind.
+  Annehmen oder Ablehnen auf einem gilt für alle. Verschwindet der Anrufer beim Klingeln, hört es nach
+  10 Sekunden auf; hört der Server im Gespräch 30 Sekunden nichts von einem der beiden, endet es.
+- Mit `[apple]` weckt der Server iPhones, die sich für Anrufe angemeldet haben und nicht binnen 1,5
+  Sekunden klingeln, mit einem eigenen Weckruf. Er trägt gar nichts: keinen Namen, kein Konto, keine
+  Kennung; Apple erfährt nur, dass und wann es klingeln soll. Wer ruft, fragt Trail beim Server.
+- Anrufe stehen nur im Arbeitsspeicher. Startet der Server im Gespräch neu, geht das Gespräch weiter,
+  aber es entsteht keine Zeile. Wer wen anruft, steht nicht im Protokoll; in der Unterhaltung der beiden
+  steht es, wie eine Nachricht.
+- Ein gesperrtes Konto (`user disable`) verliert seinen Anruf binnen 10 Sekunden.
+
+### Anfragen
+
+Alle mit dem Zugang eines Geräts; ohne `[calls]` antworten `turn`, `socket` und das Anmelden mit `404`
+`not_found`.
+
+- `POST /api/v1/calls/turn`: ein Zugang zum Relay als `{"urls","username","credential","ttl_s"}`, 2
+  Stunden gültig. Der Name besteht aus dem Ablauf und einer Zufallszahl, nicht aus dem Konto.
+- `GET /api/v1/calls/socket`: WebSocket, über den ein Gerät anruft und angerufen wird, mit Botschaften
+  in JSON (`crates/core-sync/src/call.rs`). Höchstens 200 zugleich, sonst `503`
+  `too_many_connections`.
+- `PUT /api/v1/calls/push` meldet ein iPhone für den Weckruf bei Anrufen an:
+  `{"token","sandbox","topic"}`, mit denselben Antworten wie `PUT /api/v1/push`; auch ohne `[apple]`
+  `404`. `DELETE /api/v1/calls/push` nimmt es zurück: immer `204`.
 
 ## Konten in Base
 
