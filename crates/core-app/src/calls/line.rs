@@ -57,7 +57,14 @@ fn serve(shared: &Weak<Shared>, gate: &Gate, number: u64) -> Failure {
         Err(SyncError::SignedOut | SyncError::Disabled) => return Failure::Refused,
         Err(_) => return Failure::Broken,
     };
-    let mut goes_on = gate.change(|state, now| state.connected(number, writer, now));
+    let cutter = writer.cutter();
+    let mut goes_on = gate.change(|state, now| {
+        let taken = state.connected(number, writer, now);
+        if taken {
+            state.cutter = Some(cutter);
+        }
+        taken
+    });
     while goes_on {
         let Ok(message) = reader.read() else {
             break;

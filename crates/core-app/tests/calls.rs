@@ -886,6 +886,54 @@ fn nothing_waits_for_a_silent_server() {
     assert!(left.is_none(), "{left:?}");
 }
 
+/// Queues more than the system takes over for a peer that reads no more:
+/// one write blocks, and many wait behind it.
+fn block_the_line(device: &Device, call: Uuid) {
+    device.be_still(true);
+    device.cable.stall();
+    for _ in 0..400 {
+        let long = MediaEvent::Candidate {
+            sdp: "c".repeat(60_000),
+            mid: None,
+            index: 0,
+        };
+        device.app.call_media(call, long);
+    }
+    // Time to fill the buffers, far less than a write may take.
+    sleep(secs(1));
+}
+
+/// How long the app waits to be told that the call it hangs up is over.
+fn time_to_hang_up(device: &Device, call: Uuid) -> Duration {
+    let began = Instant::now();
+    device.app.call_hangup(call);
+    device.wait_for_end(CallEnd::Hangup);
+    began.elapsed()
+}
+
+#[test]
+fn a_blocked_line_costs_one_write() {
+    let world = World::new("blocked");
+    let (anna, ben) = world.pair();
+    let call = talk(&anna, &ben);
+    block_the_line(&anna, call);
+    let took = time_to_hang_up(&anna, call);
+    // Without this, nothing was blocked and the test shows nothing.
+    assert!(took > secs(2), "{took:?}");
+    assert!(took < secs(7), "{took:?}");
+}
+
+#[test]
+fn another_network_frees_a_blocked_line() {
+    let world = World::new("blocked-network");
+    let (anna, ben) = world.pair();
+    let call = talk(&anna, &ben);
+    block_the_line(&anna, call);
+    anna.app.call_network_changed();
+    let took = time_to_hang_up(&anna, call);
+    assert!(took < secs(2), "{took:?}");
+}
+
 #[test]
 fn closing_does_not_wait() {
     let world = World::new("closing");

@@ -8,6 +8,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use core_sync::call::{PING_EVERY, PING_IN_CALL, ToDevice, ToServer, TurnAccess};
+use core_sync::call_socket::CallCutter;
 use core_sync::error::SyncError;
 use uuid::Uuid;
 
@@ -87,6 +88,8 @@ pub(super) struct State<W> {
     /// So many are signing the device out: no connection meanwhile.
     holds: usize,
     line: Line,
+    /// Closes the connection that is up, also in the middle of a write.
+    pub(super) cutter: Option<CallCutter>,
     /// The number of the last try.
     last: u64,
     /// Tries that failed in a row.
@@ -106,6 +109,7 @@ impl<W> State<W> {
             listens: false,
             holds: 0,
             line: Line::Down { since: now },
+            cutter: None,
             last: 0,
             failed: 0,
             jobs: VecDeque::new(),
@@ -259,6 +263,7 @@ impl<W> State<W> {
     /// The try or the connection `number` is over.
     pub(super) fn failed(&mut self, number: u64, failure: Failure, now: Instant) {
         if self.is_line(number) {
+            self.cut();
             self.hang_up_line(now);
             self.failed = match failure {
                 Failure::Refused => PAUSES.len(),
@@ -395,6 +400,7 @@ impl<W> State<W> {
                 Order::Show(view) => Some(Job::Tell(News::Call(view))),
                 Order::NothingRings => Some(Job::Tell(News::NothingRings)),
                 Order::Reconnect => {
+                    self.cut();
                     self.close_line(now);
                     self.try_now();
                     None
@@ -410,11 +416,21 @@ impl<W> State<W> {
         self.act(Event::SocketDown, now);
     }
 
+    /// The connection is of no use any more: what is still to be written
+    /// fails at once instead of holding up the observer. The machine says
+    /// again on the next one what matters.
+    fn cut(&mut self) {
+        if let Some(cutter) = self.cutter.take() {
+            cutter.cut();
+        }
+    }
+
     /// Gives up the connection after what is still to be written to it.
     fn close_line(&mut self, now: Instant) {
         if let Line::Up { number, .. } = self.line {
             self.jobs.push_back(Job::Close(number));
         }
+        self.cutter = None;
         self.line = Line::Down { since: now };
     }
 }

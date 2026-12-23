@@ -245,3 +245,62 @@ fn the_relay_gives_access() {
     let client = SyncClient::new(&without.running.url, &ben.token).unwrap();
     assert_eq!(client.turn_access(), Err(SyncError::NotFound));
 }
+
+/// Sends until the peer, which reads nothing, has blocked a message, and
+/// returns how long that one took.
+fn blocked(writer: &mut CallWriter) -> Duration {
+    let signal = CallSignal::Candidate {
+        sdp: "c".repeat(60_000),
+        mid: None,
+        index: 0,
+    };
+    let message = ToServer::Signal {
+        call: Uuid::now_v7(),
+        payload: serde_json::to_value(signal).unwrap(),
+    };
+    loop {
+        let began = Instant::now();
+        if let Err(error) = writer.send(&message) {
+            assert_eq!(error, SyncError::Unreachable);
+            return began.elapsed();
+        }
+    }
+}
+
+/// A connection to a peer that takes it and then reads no more.
+fn to_a_deaf_peer() -> (CallReader, CallWriter, thread::JoinHandle<TcpStream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let peer = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let kept = stream.try_clone().unwrap();
+        tungstenite::accept(stream).unwrap();
+        kept
+    });
+    let (reader, writer) = connect(&url, "token", LIMIT).unwrap();
+    (reader, writer, peer)
+}
+
+#[test]
+fn a_blocked_message_ends_in_time() {
+    let (_reader, mut writer, peer) = to_a_deaf_peer();
+    let _peer = peer.join().unwrap();
+    let took = blocked(&mut writer);
+    assert!(took > Duration::from_secs(4), "{took:?}");
+    assert!(took < Duration::from_secs(7), "{took:?}");
+}
+
+#[test]
+fn a_blocked_message_can_be_cut_off() {
+    let (mut reader, mut writer, peer) = to_a_deaf_peer();
+    let _peer = peer.join().unwrap();
+    let cutter = writer.cutter();
+    let cuts = thread::spawn(move || {
+        thread::sleep(Duration::from_secs(1));
+        cutter.cut();
+    });
+    let took = blocked(&mut writer);
+    assert!(took < Duration::from_secs(3), "{took:?}");
+    assert_eq!(reader.read().unwrap_err(), SyncError::Unreachable);
+    cuts.join().unwrap();
+}

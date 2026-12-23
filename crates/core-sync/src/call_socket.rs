@@ -10,7 +10,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,7 @@ use crate::text::normalize_address;
 /// A connection that brings nothing for this long is dead: the server
 /// answers every ping of the device.
 const READ_LIMIT: Duration = Duration::from_secs(25);
-/// A message must be taken over by the system within this time.
+/// A whole message must be taken over by the system within this time.
 const WRITE_LIMIT: Duration = Duration::from_secs(5);
 const READ_BUFFER: usize = 4 << 10;
 /// What the server writes around a signal of the other device comes on top
@@ -35,30 +35,28 @@ const MAX_INCOMING: usize = MAX_MESSAGE + (4 << 10);
 
 /// One half of the connection.
 struct Half {
-    stream: TcpStream,
-    /// While connecting: when that must be done.
+    stream: Arc<TcpStream>,
+    /// When connecting, or writing the message, must be done.
     until: Option<Instant>,
     /// Drops what is written.
     silent: bool,
 }
 
 impl Half {
-    /// Lets the next step take no longer than what is left of the time.
-    fn limit(&self) -> io::Result<()> {
-        if let Some(until) = self.until {
-            let left = time_left(until).ok_or(ErrorKind::TimedOut)?;
-            self.stream.set_read_timeout(Some(left))?;
-            self.stream.set_write_timeout(Some(left))?;
-        }
-        Ok(())
+    /// What the next step may take; `None` leaves the limit as it is.
+    fn left(&self) -> io::Result<Option<Duration>> {
+        let left = |until| time_left(until).ok_or(ErrorKind::TimedOut.into());
+        self.until.map(left).transpose()
     }
 }
 
 impl Read for Half {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         loop {
-            self.limit()?;
-            match self.stream.read(buffer) {
+            if let Some(left) = self.left()? {
+                self.stream.set_read_timeout(Some(left))?;
+            }
+            match (&*self.stream).read(buffer) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 read => return read,
             }
@@ -72,8 +70,12 @@ impl Write for Half {
             return Ok(bytes.len());
         }
         loop {
-            self.limit()?;
-            match self.stream.write(bytes) {
+            // Only this one: the other half has the same socket. A write that
+            // times out in the middle counts as done in part and goes on.
+            if let Some(left) = self.left()? {
+                self.stream.set_write_timeout(Some(left))?;
+            }
+            match (&*self.stream).write(bytes) {
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
                 written => return written,
             }
@@ -129,6 +131,7 @@ impl CallWriter {
         if text.len() > MAX_MESSAGE {
             return Err(SyncError::TooLarge);
         }
+        self.socket.get_mut().until = Some(Instant::now() + WRITE_LIMIT);
         let sent = self.socket.send(Message::text(text));
         sent.map_err(|_| SyncError::Unreachable)
     }
@@ -136,7 +139,24 @@ impl CallWriter {
     /// Closes the connection for both halves, which wakes a waiting reader.
     /// What was sent before still goes out.
     pub fn close(&self) {
-        let _ = self.socket.get_ref().stream.shutdown(Shutdown::Both);
+        self.cutter().cut();
+    }
+
+    /// To close the connection from another thread, also while this one
+    /// writes.
+    pub fn cutter(&self) -> CallCutter {
+        CallCutter(Arc::clone(&self.socket.get_ref().stream))
+    }
+}
+
+/// Closes a connection from outside; does nothing by itself when dropped.
+pub struct CallCutter(Arc<TcpStream>);
+
+impl CallCutter {
+    /// As [`CallWriter::close`]; a write that waits fails at once. Does not
+    /// block.
+    pub fn cut(&self) {
+        let _ = self.0.shutdown(Shutdown::Both);
     }
 }
 
@@ -175,7 +195,7 @@ pub fn connect(
         .max_message_size(Some(MAX_INCOMING))
         .max_frame_size(Some(MAX_INCOMING));
     let half = Half {
-        stream,
+        stream: Arc::new(stream),
         until: Some(until),
         silent: false,
     };
@@ -188,9 +208,12 @@ pub fn connect(
     let half = reading.get_mut();
     half.until = None;
     half.silent = true;
-    let writing = share(&half.stream).map_err(|_| SyncError::Unreachable)?;
+    let stream = Arc::clone(&half.stream);
+    stream
+        .set_read_timeout(Some(READ_LIMIT))
+        .map_err(|_| SyncError::Unreachable)?;
     let writing = Half {
-        stream: writing,
+        stream,
         until: None,
         silent: false,
     };
@@ -198,13 +221,6 @@ pub fn connect(
         socket: WebSocket::from_raw_socket(writing, Role::Client, Some(config)),
     };
     Ok((CallReader { socket: reading }, writer))
-}
-
-/// The same stream for the other half, with the limits of both.
-fn share(stream: &TcpStream) -> io::Result<TcpStream> {
-    stream.set_read_timeout(Some(READ_LIMIT))?;
-    stream.set_write_timeout(Some(WRITE_LIMIT))?;
-    stream.try_clone()
 }
 
 /// Why the server did not take the connection.

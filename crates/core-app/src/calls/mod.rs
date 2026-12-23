@@ -236,7 +236,12 @@ fn perform(
             match half.send(&message) {
                 // One signal that is too long is left out.
                 Ok(()) | Err(SyncError::TooLarge) => {}
-                Err(_) => gate.change(|state, now| state.failed(number, Failure::Broken, now)),
+                Err(_) => {
+                    // What is queued for it is dropped: each further write
+                    // would block again, and the observer with it.
+                    *writer = None;
+                    gate.change(|state, now| state.failed(number, Failure::Broken, now));
+                }
             }
         }
         Job::Close(number) => {

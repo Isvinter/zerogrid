@@ -109,7 +109,7 @@ fn answers(mut server: TcpStream, mut client: TcpStream, cut: &Mutex<bool>) {
     close(&client, &server);
 }
 
-/// A wire that can be cut and mended, or hold back what the server says.
+/// A wire that can be cut and mended, or hold back what either side says.
 /// Runs until the test program ends.
 pub struct Cable {
     /// `http://…`, to be used in place of the server's.
@@ -121,6 +121,8 @@ pub struct Cable {
 struct CableState {
     cut: bool,
     holds: bool,
+    /// Takes nothing more from the app.
+    stalls: bool,
     /// Bytes of the server held back so far.
     held: usize,
     open: Vec<TcpStream>,
@@ -151,9 +153,9 @@ impl Cable {
                 }
                 drop(now);
                 let (from, to) = (server.try_clone().unwrap(), client.try_clone().unwrap());
-                let cable = Arc::clone(&cable);
-                std::thread::spawn(move || pass(from, to, Some(&cable)));
-                std::thread::spawn(move || pass(client, server, None));
+                let (cable, stalling) = (Arc::clone(&cable), Arc::clone(&cable));
+                std::thread::spawn(move || pass(from, to, &cable, true));
+                std::thread::spawn(move || pass(client, server, &stalling, false));
             }
         });
         Cable { address, state }
@@ -180,29 +182,34 @@ impl Cable {
         state.held = 0;
     }
 
+    /// Takes nothing more from the app, whose writes block once the buffers
+    /// of the system are full.
+    pub fn stall(&self) {
+        self.state.lock().unwrap().stalls = true;
+    }
+
     /// How many bytes were held back since `hold(true)`.
     pub fn held(&self) -> usize {
         self.state.lock().unwrap().held
     }
 }
 
-fn pass(mut from: TcpStream, mut to: TcpStream, held_by: Option<&Mutex<CableState>>) {
+fn pass(mut from: TcpStream, mut to: TcpStream, cable: &Mutex<CableState>, answers: bool) {
     let mut buffer = vec![0; 1 << 16];
     while let Ok(n @ 1..) = from.read(&mut buffer) {
-        if let Some(cable) = held_by {
-            let mut counted = false;
-            loop {
-                let mut state = cable.lock().unwrap();
-                if !state.holds {
-                    break;
-                }
-                if !counted {
-                    state.held += n;
-                    counted = true;
-                }
-                drop(state);
-                std::thread::sleep(Duration::from_millis(5));
+        let mut counted = false;
+        loop {
+            let mut state = cable.lock().unwrap();
+            let waits = if answers { state.holds } else { state.stalls };
+            if !waits || state.cut {
+                break;
             }
+            if answers && !counted {
+                state.held += n;
+                counted = true;
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(5));
         }
         if to.write_all(&buffer[..n]).is_err() {
             break;
