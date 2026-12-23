@@ -62,6 +62,21 @@ final class CallNetworkTests: XCTestCase {
         XCTAssertEqual(told, 2)
     }
 
+    /// The connections may be gone also if the network is back before it rests.
+    func testAShortLossIsToldToo() async {
+        let network = makeNetwork(at: home)
+        network.saw(none)
+        network.saw(home)
+        XCTAssertEqual(told, 0, "not before it rests")
+        await rest()
+        XCTAssertEqual(told, 1)
+        // Told once: what comes after it is compared as ever.
+        network.saw(mobile)
+        network.saw(home)
+        await rest()
+        XCTAssertEqual(told, 1)
+    }
+
     func testABurstIsOneChange() async {
         let network = makeNetwork(at: home)
         network.saw(none)

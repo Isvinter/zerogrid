@@ -917,4 +917,21 @@ final class CallControllerTests: XCTestCase {
         XCTAssertEqual(log.lines, ["core hangup B", "sound close", "runs false"])
         XCTAssertNil(calls.shown)
     }
+
+    /// The system does not say that the audio of before is gone.
+    func testTheToneAfterTheSystemForgotWaitsForTheAudio() async {
+        await callKim()
+        system.delegate?.systemAudio(active: true)
+        tell("A", .ringing)
+        system.delegate?.systemReset()
+        XCTAssertEqual(log.lines.filter { $0.hasPrefix("tone") }, ["tone true", "tone false"])
+        log.clear()
+        core.willReturn("C")
+        calls.call(peer: "kim", name: "Kim")
+        await wait(for: "core start kim")
+        tell("C", .ringing)
+        XCTAssertEqual(log.count("tone true"), 0)
+        system.delegate?.systemAudio(active: true)
+        XCTAssertEqual(log.count("tone true"), 1)
+    }
 }

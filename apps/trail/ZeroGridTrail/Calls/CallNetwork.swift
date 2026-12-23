@@ -28,6 +28,9 @@ final class CallNetwork: CallNetworkWatching {
     private let restSeconds: Double
     /// The network at the last rest, also none.
     private var rested: NetworkPrint?
+    /// There was none since the last change told, however short: the connections of before may be
+    /// gone, so the next one counts as another, also if it is the same.
+    private var lost = false
     /// The newest one.
     private var newest: NetworkPrint?
     private var rest: Task<Void, Never>?
@@ -57,6 +60,7 @@ final class CallNetwork: CallNetworkWatching {
         connected = print.connected
         guard print != newest else { return }
         newest = print
+        if !print.connected { lost = true }
         // The first one is where it begins, not a change.
         guard rested != nil else {
             rested = print
@@ -72,9 +76,10 @@ final class CallNetwork: CallNetworkWatching {
     }
 
     private func settled(_ print: NetworkPrint) {
-        guard print != rested else { return }
-        // Also none is kept: the same network after it is one again.
+        let changed = lost || print != rested
         rested = print
-        if print.connected { onChange?() }
+        guard print.connected, changed else { return }
+        lost = false
+        onChange?()
     }
 }

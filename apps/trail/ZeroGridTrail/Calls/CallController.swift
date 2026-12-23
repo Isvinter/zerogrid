@@ -605,6 +605,9 @@ final class CallController: ObservableObject, CallSystemDelegate {
     }
 
     func systemReset() {
+        // The audio went with the calls; the system need not say so.
+        audioActive = false
+        tellTone()
         if let call = current, call.showing != .silent { endHere(call, tells: nil) }
     }
 
