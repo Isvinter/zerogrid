@@ -110,7 +110,7 @@ Alle elf Prüfungen bestanden; Einzelheiten in `spikes/anrufe/ANLEITUNG.md` auf 
 └────┬─────┘            │ Zugang zum Relay ausstellen    │             └────┬─────┘
      │                  │ Zeile „Anruf · 4:32“ ─▶ Chat   │                  │
      │  Ton (DTLS-SRTP) └───────────────────────────────┘                  │
-     └──────────────────▶  coturn 192.168.2.45:3478  ◀──────────────────────┘
+     └──────────────────▶  coturn 192.0.2.45:3478  ◀────────────────────────┘
 ```
 
 Drei Teile: **Signale** (wer ruft wen, Angebot/Antwort, Netz-Kandidaten, Auflegen) laufen über den
@@ -139,7 +139,7 @@ Server als Nachricht in die Unterhaltung.
 
 ```toml
 [calls]
-turn_url = "turn:192.168.2.45:3478?transport=udp"
+turn_url = "turn:192.0.2.45:3478?transport=udp"
 turn_secret_file = "/etc/zerogrid/turn-secret"
 ```
 
