@@ -270,11 +270,13 @@ sudo -v
 ```sh
 (
   set -e
+  if sudo test -e /var/lib/zerogrid/data.neu; then echo "data.neu IST NOCH DA"; exit 1; fi
   if sudo test -e /var/backups/zerogrid/vor-anrufe.tar; then echo "GIBT ES SCHON"; exit 1; fi
   sudo systemctl stop zerogrid-server
   sudo mkdir -p -m 0700 /var/backups/zerogrid
   sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/vor-anrufe.tar data
   sudo tar -tf /var/backups/zerogrid/vor-anrufe.tar > /dev/null
+  sudo sh -c 'cd /var/backups/zerogrid && sha256sum vor-anrufe.tar > vor-anrufe.tar.sha256'
   sudo test -e /usr/local/bin/zerogrid-server.vor-anrufe || sudo cp -p /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-anrufe
   sudo test -e /etc/zerogrid/server.toml.vor-anrufe || sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.vor-anrufe
   sudo ls -l /var/backups/zerogrid/vor-anrufe.tar /usr/local/bin/zerogrid-server.vor-anrufe /etc/zerogrid/server.toml.vor-anrufe
@@ -286,10 +288,30 @@ Erwartet: drei Dateien, die erste so groß, wie es zu deinen Daten passt, und `f
 nicht weitermachen.** Der Server steht dann noch; mit `sudo systemctl start zerogrid-server` läuft der
 alte wieder.
 
-Steht da `GIBT ES SCHON`, hat der Block nichts getan: Du hast schon einmal gesichert.
-War C4 noch nie gelaufen, die Datei mit
-`sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2 wiederholen. War C4 schon gelaufen,
+Steht da `GIBT ES SCHON`, hat der Block nichts getan: Du hast schon einmal gesichert. Läuft noch oder
+wieder das alte Programm (C4 lief noch nie, oder der Weg zurück unten endete mit `fertig`), die Datei mit
+`sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2 wiederholen. Läuft seit C4 das neue,
 **nicht** neu sichern: Die Datei enthielte dann die neue Datenbank.
+
+Steht da `data.neu IST NOCH DA`, hat der Block auch nichts getan. Der [Weg
+zurück](#zurück-zum-alten-programm) lief schon einmal:
+
+- **Er endete mit `fertig`**, und dies ist ein zweiter Versuch: In `data.neu` liegen die Daten des ersten.
+  Sie bekommen **auf dem Server** einen anderen Namen, damit ein zweiter Weg zurück Platz hat. Die alte
+  Sicherung kommt weg, denn der alte Server lief seitdem weiter:
+
+  ```sh
+  (
+    set -e
+    sudo mv -T /var/lib/zerogrid/data.neu "/var/lib/zerogrid/data.versuch-$(date +%F-%H%M%S)"
+    sudo rm /var/backups/zerogrid/vor-anrufe.tar
+    echo fertig
+  )
+  ```
+
+  Dann C2, C3 und C4 der Reihe nach.
+- **Er endete ohne `fertig`**: `data.neu` nicht anfassen, darin liegen vielleicht die einzigen aktuellen
+  Daten. Unter „Zurück zum alten Programm“ bei „Steht kein `fertig` da“ weitermachen.
 
 Die tägliche Sicherung löscht nach etwa sieben Tagen, was `data-….tar` heißt; `vor-anrufe.tar` bleibt.
 
@@ -345,8 +367,9 @@ Erwartet: `active`, dann eine Zeile, in der unter anderem `"calls":true` und `"w
 `fertig`. Damit ist Prüfung 1 erledigt.
 
 Steht da `DER ALTE SERVER LÄUFT`, ist die Sicherung aus C2 vielleicht schon veraltet. Es ist nichts
-geändert: die Datei mit `sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2 wiederholen, dann C4.
-(C3 nur, wenn es noch nicht gelaufen ist.)
+geändert: die Datei mit `sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2, C3 und C4 der Reihe
+nach wiederholen. Meldet C3 `steht schon drin`, ist das hier in Ordnung; nach einem Weg zurück fehlt
+`[calls]` wieder und kommt so neu hinein.
 
 **Startet er nicht**, steht der Grund im Protokoll. **Auf dem Server:**
 
@@ -356,8 +379,24 @@ sudo journalctl -u zerogrid-server -n 30 --no-pager
 
 - `cannot read the relay secret /etc/zerogrid/turn-secret: …`: B3 wiederholen, danach B4 (coturn braucht
   dasselbe Geheimnis), dann `sudo systemctl restart zerogrid-server`.
-- `missing entry "calls.…"` oder `unknown field`: Ein Tippfehler in `[calls]`; C3 vergleichen.
+- `missing entry "calls.…"` oder `unknown field`: Ein Tippfehler in `[calls]`; C3 vergleichen, berichtigen
+  und die [Kopie erneuern](#nach-einer-änderung-an-calls).
 - `"calls":false`: `[calls]` fehlt (C3). Fehlt `calls` in der Antwort ganz, läuft noch das alte Programm.
+
+### Nach einer Änderung an `[calls]`
+
+Wer `[calls]` in `/etc/zerogrid/server.toml` später berichtigt, erneuert auch die Kopie. Das Wiedereinschalten
+und die Rettung unten nehmen sie; sonst käme der Fehler zurück. **Auf dem Server:**
+
+```sh
+(
+  set -e
+  sudo grep -q '^\[calls\]' /etc/zerogrid/server.toml
+  sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.mit-anrufen
+  sudo systemctl restart zerogrid-server
+  echo fertig
+)
+```
 
 ### Zurück zum alten Programm
 
@@ -383,14 +422,17 @@ erreichen. Danach bitte erst fragen: Der Server zählt aus der Sicherung ab eine
 Neue Änderungen kommen dann auf Geräten, die schon weiter waren, nicht an, ohne Fehlermeldung, und was
 seit der Sicherung abgeglichen wurde, schicken sie nicht noch einmal.
 
-Wenn es wirklich zurückgehen soll, **auf dem Server:**
+Wenn es wirklich zurückgehen soll, **auf dem Server** (`<server-ip>` nur in der Zeile mit `IP=`):
 
 ```sh
 (
   set -e
+  IP='<server-ip>'
+  if ! sudo grep -qE "^listen *= *\"$IP:8770\"" /etc/zerogrid/server.toml; then echo "$IP ist nicht die Adresse in server.toml"; exit 1; fi
   if sudo test -e /var/lib/zerogrid/data.neu; then echo "data.neu GIBT ES SCHON"; exit 1; fi
   sudo test -s /usr/local/bin/zerogrid-server.vor-anrufe
   sudo test -s /etc/zerogrid/server.toml.vor-anrufe
+  sudo sh -c 'cd /var/backups/zerogrid && sha256sum -c vor-anrufe.tar.sha256'
   sudo tar -tf /var/backups/zerogrid/vor-anrufe.tar > /dev/null
   echo "Sicherung lesbar, jetzt zurück"
   sudo systemctl stop zerogrid-server
@@ -401,22 +443,25 @@ Wenn es wirklich zurückgehen soll, **auf dem Server:**
   sudo systemctl start zerogrid-server
   sleep 8
   systemctl is-active zerogrid-server
-  curl -sS http://<server-ip>:8770/api/v1/status
+  curl -sS "http://$IP:8770/api/v1/status"
   echo
   echo fertig
 )
 ```
 
-Erwartet: `Sicherung lesbar, jetzt zurück`, `active`, eine Antwort ohne `calls`, und `fertig`. Alle drei
+Erwartet: `vor-anrufe.tar: OK`, `Sicherung lesbar, jetzt zurück`, `active`, eine Antwort ohne `calls`, und
+`fertig`. Alle drei
 gehören zusammen: altes Programm, alte Einstellungen, alte Daten. `data.neu` aufheben; darin steht, was
 seit C4 dazukam.
 
 Steht kein `fertig` da:
 
 - **Fehlt auch `Sicherung lesbar, jetzt zurück`**, ist nichts geändert, und der Server läuft oder steht wie
-  vorher. Bei `data.neu GIBT ES SCHON` lief dieser Block schon einmal: War er damals `fertig`, bist du schon
-  zurück; sonst weiter mit dem nächsten Block. Bei jeder anderen Meldung (etwa von `tar`) nichts weiter
-  tun und sie zurückmelden.
+  vorher. Bei `… ist nicht die Adresse in server.toml` die Zeile mit `IP=` berichtigen und den Block
+  wiederholen. Bei `data.neu GIBT ES SCHON` lief dieser Block schon einmal, und zwar seit dem letzten C2
+  (das prüft es vorher): War er damals `fertig`, bist du schon zurück; sonst weiter mit dem nächsten Block.
+  Bei jeder anderen Meldung (etwa `vor-anrufe.tar: FAILED` oder von `tar`) nichts weiter tun und sie
+  zurückmelden.
 - **Steht `Sicherung lesbar, jetzt zurück` da**, ist er mittendrin stehen geblieben. Dann stellt dieser
   Block den neuen Server wieder her, mit Programm, Einstellungen und Daten. **Auf dem Server:**
 
@@ -532,8 +577,8 @@ ENDE
 ```
 
 Erwartet: `Relay: turn:<server-ip>:3478?transport=udp` mit deiner Adresse, und `fertig`. Diese Adresse
-bekommen die Apps; steht dort eine andere, C3 vergleichen: `turn_url` in `server.toml` berichtigen und
-`sudo systemctl restart zerogrid-server`. Der nächste Block nimmt sie aus der Datei.
+bekommen die Apps; steht dort eine andere, C3 vergleichen: `turn_url` in `server.toml` berichtigen, dann
+den Block bei [Nach einer Änderung an `[calls]`](#nach-einer-änderung-an-calls). Der nächste Block nimmt sie aus der Datei.
 
 Dann **auf dem Server** (dauert etwa 10 Sekunden):
 
@@ -618,10 +663,10 @@ Erwartet:
   wirklich abgelaufen, neue Verbindungen gibt es damit nicht.
 
 Gingen Pakete verloren, bitte die vier Zeilen zurückmelden und dazu, was dieser Block **auf dem Server**
-zeigt:
+zeigt (auch, wenn er nichts zeigt; coturn schreibt nur Fehler auf):
 
 ```sh
-sudo journalctl -u coturn --since -20min --no-pager | grep -iE 'error|expired|allocation timeout' | tail -n 20
+sudo journalctl -u coturn --since -20min --no-pager | grep -i 'error' | tail -n 20
 ```
 
 Dann müsste die App den Zugang vor dem Ablauf erneuern. Das Ausrollen hält es nicht auf: Betroffen wären
@@ -811,7 +856,8 @@ Deine Touren bleiben überall, wo sie waren.
 rm -rf ~/anrufe-neu
 ```
 
-Die Dateien mit `vor-anrufe` und `mit-anrufen` im Namen ein paar Wochen aufheben.
+Die Dateien mit `vor-anrufe` und `mit-anrufen` im Namen ein paar Wochen aufheben, ebenso einen Ordner
+`data.neu` oder `data.versuch-…` in `/var/lib/zerogrid`.
 
 ## Was geprüft ist und was nicht
 
@@ -837,7 +883,8 @@ Meilenstein 2.
 
 Die Nummer des Blocks oder der Prüfung, die ganze Ausgabe und was erwartet war. Nicht dabei: der Inhalt
 von `/etc/zerogrid/turn-secret`, `/etc/turnserver.conf`, `~/relay-zugang` und `~/relay-kurz`. Das Protokoll
-des Servers nennt nie, wer wen anruft; das von coturn nennt manchmal Adressen von Geräten.
+des Servers und das von coturn nennen nicht, wer wen anruft; bei einem Fehler kann in dem von coturn eine
+Adresse stehen.
 
 ## Danach
 
