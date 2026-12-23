@@ -32,7 +32,7 @@ Konto, das nur drei Prüfungen brauchen.
 - **Der Branch ist noch nicht auf GitHub.** Ohne Schritt 1 findet ihn der Mac nicht.
 - **Am Server ist nichts zu tun.** Er kann Anrufe seit Meilenstein 1. Schritt 2 sieht nur nach.
 - **Base und Sky** müssen nicht neu gebaut werden. Es gibt kein neues Datenbank-Schema.
-- **Die Korrekturen nach der Schlussprüfung sind drin** (Code `01bf7d9a`). Hol dir unmittelbar vor dem
+- **Die Korrekturen nach der Schlussprüfung sind drin** (Code `f231697f`). Hol dir unmittelbar vor dem
   Bauen den neuesten Stand (Schritt 3), und schreib den Commit ins Ergebnis.
 - **Die Geräte:** iPhone mit `alex`, Simulator auf dem Mac mit `kim`. **Kein Testkonto auf dem iPhone.**
 - **Kopfhörer am Mac** ersparen dir ein Pfeifen, wenn Mac und iPhone im selben Raum stehen.
@@ -289,23 +289,54 @@ Zeit bis zum ersten Ton (`first sound … ms after open`):
 **Für Nr. 17, 18 und 45: das dritte Gerät.** Je Konto geht nur ein Anruf, deshalb braucht „besetzt“ ein
 drittes Konto. `call-cli` ist ein Gerät ohne Ton.
 
-**Auf dem Server** (angemeldet mit `ssh <server>` vom Linux-Rechner, danach `exit`). Der Befehl gibt einen
-Einladungscode aus, der eine Woche gilt:
+**Zuerst nachsehen, ob es `lea` schon gibt,** etwa vom Test des Live-Standorts. **Auf dem Server** (angemeldet mit
+`ssh <server>` vom Linux-Rechner, danach `exit`):
+
+```sh
+sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user list
+```
+
+Jede Zeile ist ein Konto und beginnt mit dem Anmeldenamen. Steht am Ende `disabled`, ist es gesperrt; `no password`
+heißt, dass noch nie ein Code eingelöst wurde. Was du dann tust:
+
+| In der Liste | Weiter |
+|---|---|
+| keine Zeile `lea` | (a), dann (c) |
+| `lea`, am Ende `disabled` | zuerst entsperren (unten), dann wie in der passenden Zeile darunter |
+| `lea`, und du weißt das Passwort | nichts einzulösen: gleich `call-cli` anmelden |
+| `lea`, Passwort vergessen oder `no password` | (b), dann (c) |
+
+Entsperren, **auf dem Server;** der Befehl zeigt nichts an, wenn es geklappt hat:
+
+```sh
+sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user enable lea
+```
+
+(a) Das Konto anlegen, **auf dem Server.** Die erste Zeile der Ausgabe ist der Einladungscode, er gilt sieben Tage:
 
 ```sh
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user add lea --display Lea
 ```
 
-**Auf dem Linux-Rechner,** dein Base vorher beenden. Der Block startet ein zweites, leeres Base. Dort unter
-**Einstellungen → Verbindungen → Server** `<adresse>` eintragen, „Einladung einlösen“ wählen, den Code und
-ein neues Passwort eingeben, dann dieses Base wieder beenden:
+(b) Einen neuen Code für das vorhandene Konto holen, **auf dem Server:**
+
+```sh
+sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user invite lea
+```
+
+(c) Den Code einlösen, **auf dem Linux-Rechner,** dein eigenes Base vorher beenden. Den Ordner `~/zerogrid-lea` kann es
+von einem früheren Test schon geben. Ist Lea in dem Base dort noch angemeldet, kannst du es weiter benutzen; einen
+Code löst man dort aber nicht ein. Deshalb nimmt der Block einen neuen Ordner. Gibt es auch `~/zerogrid-lea-anrufe`
+schon, nimm einen anderen Namen. In dem leeren Base, das sich öffnet, unter **Einstellungen → Verbindungen →
+Server** `<adresse>` eintragen, „Einladung einlösen“ wählen, den Code und ein neues Passwort eingeben, dann dieses
+Base wieder beenden:
 
 ```sh
 cd ~/Coding/zerogrid
-OUTDOOR_DATA_DIR="$HOME/zerogrid-lea" cargo run --release -p zerogrid-base
+OUTDOOR_DATA_DIR="$HOME/zerogrid-lea-anrufe" cargo run --release -p zerogrid-base
 ```
 
-**Auf dem Linux-Rechner** `call-cli` anmelden; es fragt nach diesem Passwort:
+**Auf dem Linux-Rechner** `call-cli` anmelden; es fragt nach Leas Passwort:
 
 ```sh
 cd ~/Coding/zerogrid
@@ -337,7 +368,7 @@ Nr. 55 ist nachgetragen, damit die anderen Nummern bleiben.
 | 20 | Wie Nr. 19, dann vom Sperrbildschirm annehmen | Ton in beide Richtungen. Nach dem Entsperren zeigt Trail die Seite des Gesprächs. | |
 | 21 | iPhone ruft an, gleich sperren, Kim nimmt nach etwa 20 s an | Das Freizeichen geht weiter, danach Ton in beide Richtungen. | |
 | 22 | 20 Minuten Gespräch, gesperrt, dabei eine Aufzeichnung und eine Führung mit Ansage, am besten unterwegs | Der Track hat keine Lücke. Das Gespräch läuft ohne Aussetzer, Trail spricht keine Hinweise dazwischen. Stattdessen kommt jeder Hinweis als Mitteilung **mit Ton und Vibration**, obwohl die Ansage an ist. (Für Abbiegehinweise muss „Abbiegehinweise als Mitteilung“ an sein, für den Ton „Signalton bei Abweichung“.) **Nach** dem Auflegen spricht die Ansage wieder. | |
-| 55 | Kims Trail beenden, **auf dem Mac:** `xcrun simctl terminate <gerät> de.zeibig.zerogrid.trail`. iPhone ruft Kim an, das iPhone sofort sperren und die Sekunden zählen | Nach 45 s endet der Anruf von selbst mit „Nicht angenommen“. Ist das iPhone dann noch gesperrt, zeigt es nur die Zeile „Anruf · nicht angenommen“ im Gespräch. **Endet er früher** (etwa nach 30 s), hat iOS Trail nicht länger laufen lassen: bitte die Sekunden notieren. Danach Kims Trail wieder starten wie in Schritt 7 (letzter Befehl). | |
+| 55 | Kims Trail beenden, **auf dem Mac:** `xcrun simctl terminate <gerät> de.zeibig.zerogrid.trail`. iPhone ruft Kim an, das iPhone sofort sperren und die Sekunden zählen | Nach 45 s endet der Anruf von selbst mit „Nicht angenommen“. Ist das iPhone dann noch gesperrt, zeigt es nur die Zeile „Anruf · nicht angenommen“ im Gespräch. **Endet er früher** (etwa nach 30 s), ist die Zeit abgelaufen, die iOS einer App im Hintergrund gibt, und Trail hat deshalb selbst aufgelegt. Das ist **kein Fehler des Netzes** oder des Servers: bitte „Zeit von iOS abgelaufen“ und die Sekunden notieren. Danach Kims Trail wieder starten wie in Schritt 7 (letzter Befehl). | |
 
 ### Netz
 
@@ -405,14 +436,9 @@ wird dabei nichts:
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user disable lea
 ```
 
-Übrig bleiben **auf dem Linux-Rechner** zwei Ordner: `~/call-cli/lea` (die Anmeldung von `call-cli`, nach dem
-Abmelden ohne Zugang) und `~/zerogrid-lea` (das zweite Base mit Leas Nachrichten, vielleicht schon vom Test
-des Live-Standorts). Dein eigenes Base liegt woanders und ist nicht betroffen. Willst du mit `lea` später weiter
-testen, lass beide stehen. Sonst das zweite Base beenden und beide löschen; das lässt sich nicht rückgängig machen:
-
-```sh
-rm -r ~/call-cli/lea ~/zerogrid-lea
-```
+Die Ordner **auf dem Linux-Rechner** können bleiben: `~/call-cli/lea` (nach dem Abmelden ohne Zugang),
+`~/zerogrid-lea-anrufe` und, falls es ihn vorher schon gab, `~/zerogrid-lea`. Sie stören dein eigenes Base nicht.
+Für einen späteren Test `lea` mit `user enable lea` entsperren und `call-cli` neu anmelden.
 
 ## Was noch nicht geht, und das ist richtig so
 
@@ -445,14 +471,14 @@ rm -r ~/call-cli/lea ~/zerogrid-lea
 
 ## Was unter Linux geprüft wurde und was nicht
 
-**Gelaufen** (Swift: Code von `01bf7d9a`; Rust: `cf6bd10b`, seitdem unverändert):
+**Gelaufen** (Swift: Code von `f231697f`; Rust: `cf6bd10b`, seitdem unverändert):
 
 | Prüfung | Ergebnis |
 |---|---|
 | `cargo fmt --all --check` | ohne Befund |
 | `cargo clippy` wie in der CI | ohne Befund |
 | `cargo test --workspace` ohne die Sky-App und ihr Sensor-Plugin, wie in der CI | 3457 bestanden, 0 gescheitert, 4 übersprungen |
-| Swift-Tests mit XCTest von Linux | 283 bestanden, 0 gescheitert |
+| Swift-Tests mit XCTest von Linux | 285 bestanden, 0 gescheitert |
 
 Die Swift-Tests liefen in einem Wegwerf-Ordner außerhalb des Repositorys, gegen den echten Kern. Darin sind alle
 neuen Unit-Tests der Anrufe (Ablauf, Reihenfolge des Tons, Zeiten, Netz, Texte, Vorrang des Tons, Freizeichen).
