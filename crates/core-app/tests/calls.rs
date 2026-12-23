@@ -146,8 +146,12 @@ impl Device {
         of_call.map(|view| view.phase).collect()
     }
 
+    /// Waits until the call is there and the app was told, which comes a
+    /// moment later.
     fn wait_for(&self, phase: CallPhase) {
-        wait_until(&format!("{phase:?}"), || self.phase() == Some(phase));
+        wait_until(&format!("{phase:?}"), || {
+            self.phase() == Some(phase) && self.phases().last() == Some(&phase)
+        });
     }
 
     /// Waits until the app was told that a call is over, as the last thing.
