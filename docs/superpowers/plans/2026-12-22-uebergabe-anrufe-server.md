@@ -14,8 +14,10 @@ Reihenfolge: (a) bauen und hinüberkopieren, (b) Relay und Firewall, der Server 
 ## Platzhalter
 
 Das Repository ist öffentlich, deshalb stehen hier keine echten Werte. Ersetze in jedem Block, was in
-spitzen Klammern steht, **samt den Klammern**. Vergisst du einen, meldet die Shell einen Fehler, und der
-Block hört auf.
+spitzen Klammern steht, **samt den Klammern**. Vergisst du einen, meldet meist die Shell einen Fehler.
+Steht er in Anführungszeichen, merkt sie es nicht: B4 und C3 prüfen die Adresse deshalb selbst, und
+`call-cli` meldet `no contact is called …`. In B5 und Prüfung 8 zeigt sich ein vergessener an einer `0`,
+wo eine größere Zahl stehen soll.
 
 | Platzhalter | Was du einsetzt |
 |---|---|
@@ -110,15 +112,20 @@ Sieht etwas anders aus, hier anhalten und die Ausgabe zurückmelden: Die nächst
 
 Erwartet: `-rw-r----- 1 root zerogrid 65 …` und `fertig`. Die 65 sind 64 Zeichen und das Zeilenende.
 
+**Nach jedem B3 muss B4 folgen**, denn coturn hat eine eigene Kopie. Läuft der neue Server schon (nach
+C4), danach auch `sudo systemctl restart zerogrid-server`: Er liest das Geheimnis nur beim Start.
+
 **B4, auf dem Server.** coturn bekommt seine Einstellungen (sie ersetzen die des Versuchs) und startet
 künftig auch nach einem Neustart des Rechners zuverlässig. Die Zeile mit `sed` ist lang; sie ist ein
-einziger Befehl:
+einziger Befehl. `<server-ip>` steht hier nur einmal, in der Zeile mit `IP=`:
 
 ```sh
 (
   set -e
+  IP='<server-ip>'
+  if ! sudo grep -qE "^listen *= *\"$IP:8770\"" /etc/zerogrid/server.toml; then echo "$IP ist nicht die Adresse in server.toml"; exit 1; fi
   cd ~/anrufe-neu
-  sudo sh -c 'umask 077; { sed -e "/^static-auth-secret=/d" -e "s/192\.0\.2\.45/<server-ip>/" turnserver.conf.example; printf "static-auth-secret="; cat /etc/zerogrid/turn-secret; } > /etc/turnserver.conf.neu'
+  sudo sh -c 'umask 077; { sed -e "/^static-auth-secret=/d" -e "s/192\.0\.2\.45/$1/" turnserver.conf.example; printf "static-auth-secret="; cat /etc/zerogrid/turn-secret; } > /etc/turnserver.conf.neu' sh "$IP"
   sudo install -m 0640 -o root -g turnserver /etc/turnserver.conf.neu /etc/turnserver.conf
   sudo rm /etc/turnserver.conf.neu
   sudo install -D -m 0644 coturn-zerogrid.conf /etc/systemd/system/coturn.service.d/zerogrid.conf
@@ -161,7 +168,8 @@ Ordner mit dem alten Geheimnis):
 )
 ```
 
-Erwartet: `0` und eine Meldung, dass es `anrufe-versuch` nicht gibt.
+Erwartet: `0` und eine Meldung, dass es `anrufe-versuch` nicht gibt. Das Programm ist vermutlich schon
+beendet; das ist in Ordnung, der Block läuft trotzdem durch.
 
 **B7, auf dem Server.** Die Firewall-Regeln vorbereiten. Noch gilt nichts davon:
 
@@ -262,13 +270,13 @@ sudo -v
 ```sh
 (
   set -e
+  if sudo test -e /var/backups/zerogrid/vor-anrufe.tar; then echo "GIBT ES SCHON"; exit 1; fi
   sudo systemctl stop zerogrid-server
   sudo mkdir -p -m 0700 /var/backups/zerogrid
-  if sudo test -e /var/backups/zerogrid/vor-anrufe.tar; then echo "GIBT ES SCHON"; exit 1; fi
   sudo tar -C /var/lib/zerogrid -cf /var/backups/zerogrid/vor-anrufe.tar data
   sudo tar -tf /var/backups/zerogrid/vor-anrufe.tar > /dev/null
-  sudo cp -p /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-anrufe
-  sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.vor-anrufe
+  sudo test -e /usr/local/bin/zerogrid-server.vor-anrufe || sudo cp -p /usr/local/bin/zerogrid-server /usr/local/bin/zerogrid-server.vor-anrufe
+  sudo test -e /etc/zerogrid/server.toml.vor-anrufe || sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.vor-anrufe
   sudo ls -l /var/backups/zerogrid/vor-anrufe.tar /usr/local/bin/zerogrid-server.vor-anrufe /etc/zerogrid/server.toml.vor-anrufe
   echo fertig
 )
@@ -278,7 +286,8 @@ Erwartet: drei Dateien, die erste so groß, wie es zu deinen Daten passt, und `f
 nicht weitermachen.** Der Server steht dann noch; mit `sudo systemctl start zerogrid-server` läuft der
 alte wieder.
 
-Steht da `GIBT ES SCHON`, hast du schon einmal gesichert. War C4 noch nie gelaufen, die Datei mit
+Steht da `GIBT ES SCHON`, hat der Block nichts getan: Du hast schon einmal gesichert.
+War C4 noch nie gelaufen, die Datei mit
 `sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2 wiederholen. War C4 schon gelaufen,
 **nicht** neu sichern: Die Datei enthielte dann die neue Datenbank.
 
@@ -289,8 +298,11 @@ Die tägliche Sicherung löscht nach etwa sieben Tagen, was `data-….tar` heiß
 ```sh
 (
   set -e
+  IP='<server-ip>'
+  if ! sudo grep -qE "^listen *= *\"$IP:8770\"" /etc/zerogrid/server.toml; then echo "$IP ist nicht die Adresse in server.toml"; exit 1; fi
   if sudo grep -q '^\[calls\]' /etc/zerogrid/server.toml; then echo "steht schon drin"; exit 1; fi
-  printf '\n[calls]\nturn_url = "turn:%s:3478?transport=udp"\nturn_secret_file = "/etc/zerogrid/turn-secret"\n' '<server-ip>' | sudo tee -a /etc/zerogrid/server.toml > /dev/null
+  printf '\n[calls]\nturn_url = "turn:%s:3478?transport=udp"\nturn_secret_file = "/etc/zerogrid/turn-secret"\n' "$IP" | sudo tee -a /etc/zerogrid/server.toml > /dev/null
+  sudo cp -p /etc/zerogrid/server.toml /etc/zerogrid/server.toml.mit-anrufen
   sudo tail -n 3 /etc/zerogrid/server.toml
   echo fertig
 )
@@ -305,11 +317,20 @@ turn_secret_file = "/etc/zerogrid/turn-secret"
 fertig
 ```
 
+Steht da `… ist nicht die Adresse in server.toml`, ist nichts geändert: Die Adresse in der Zeile mit `IP=`
+fehlt oder ist falsch. Es muss die aus `listen` in B2 sein, ohne Port.
+
 **C4, auf dem Server.** Das neue Programm einsetzen und starten:
 
 ```sh
 (
   set -e
+  if systemctl is-active --quiet zerogrid-server; then
+    if cmp -s ~/anrufe-neu/zerogrid-server /usr/local/bin/zerogrid-server; then echo "C4 ist schon gelaufen"; else echo "DER ALTE SERVER LÄUFT: zurück zu C2"; fi
+    exit 1
+  fi
+  sudo test -e /var/backups/zerogrid/vor-anrufe.tar
+  sudo install -m 0755 -o root -g root ~/anrufe-neu/zerogrid-server /usr/local/bin/zerogrid-server.mit-anrufen
   sudo install -m 0755 -o root -g root ~/anrufe-neu/zerogrid-server /usr/local/bin/zerogrid-server
   sudo systemctl start zerogrid-server
   sleep 8
@@ -322,6 +343,10 @@ fertig
 
 Erwartet: `active`, dann eine Zeile, in der unter anderem `"calls":true` und `"wake":true` steht, und
 `fertig`. Damit ist Prüfung 1 erledigt.
+
+Steht da `DER ALTE SERVER LÄUFT`, ist die Sicherung aus C2 vielleicht schon veraltet. Es ist nichts
+geändert: die Datei mit `sudo rm /var/backups/zerogrid/vor-anrufe.tar` löschen und C2 wiederholen, dann C4.
+(C3 nur, wenn es noch nicht gelaufen ist.)
 
 **Startet er nicht**, steht der Grund im Protokoll. **Auf dem Server:**
 
@@ -349,6 +374,9 @@ weiter (`"calls":false`). **Auf dem Server:**
 )
 ```
 
+Wieder einschalten: dieselben Zeilen mit `server.toml.mit-anrufen` statt `server.toml.vor-anrufe` und
+`enable` statt `disable`.
+
 **Ganz zurück ist nur gefahrlos, solange seit C4 kein Gerät abgeglichen hat**, also vor allem, wenn der
 neue Server gar nicht erst startet. Base, Trail und Sky gleichen von allein ab, sobald sie den Server
 erreichen. Danach bitte erst fragen: Der Server zählt aus der Sicherung ab einem älteren Stand weiter.
@@ -360,8 +388,12 @@ Wenn es wirklich zurückgehen soll, **auf dem Server:**
 ```sh
 (
   set -e
-  sudo systemctl stop zerogrid-server
+  if sudo test -e /var/lib/zerogrid/data.neu; then echo "data.neu GIBT ES SCHON"; exit 1; fi
+  sudo test -s /usr/local/bin/zerogrid-server.vor-anrufe
+  sudo test -s /etc/zerogrid/server.toml.vor-anrufe
   sudo tar -tf /var/backups/zerogrid/vor-anrufe.tar > /dev/null
+  echo "Sicherung lesbar, jetzt zurück"
+  sudo systemctl stop zerogrid-server
   sudo mv -T /var/lib/zerogrid/data /var/lib/zerogrid/data.neu
   sudo tar -C /var/lib/zerogrid -xpf /var/backups/zerogrid/vor-anrufe.tar
   sudo install -m 0755 -o root -g root /usr/local/bin/zerogrid-server.vor-anrufe /usr/local/bin/zerogrid-server
@@ -375,17 +407,47 @@ Wenn es wirklich zurückgehen soll, **auf dem Server:**
 )
 ```
 
-Erwartet: `active`, eine Antwort ohne `calls`, und `fertig`. Alle drei gehören zusammen: altes Programm,
-alte Einstellungen, alte Daten. `data.neu` aufheben; darin steht, was seit C4 dazukam. Scheitert das
-Entpacken, holt dieser Block die neuen Daten zurück, und der neue Server läuft wieder:
+Erwartet: `Sicherung lesbar, jetzt zurück`, `active`, eine Antwort ohne `calls`, und `fertig`. Alle drei
+gehören zusammen: altes Programm, alte Einstellungen, alte Daten. `data.neu` aufheben; darin steht, was
+seit C4 dazukam.
+
+Steht kein `fertig` da:
+
+- **Fehlt auch `Sicherung lesbar, jetzt zurück`**, ist nichts geändert, und der Server läuft oder steht wie
+  vorher. Bei `data.neu GIBT ES SCHON` lief dieser Block schon einmal: War er damals `fertig`, bist du schon
+  zurück; sonst weiter mit dem nächsten Block. Bei jeder anderen Meldung (etwa von `tar`) nichts weiter
+  tun und sie zurückmelden.
+- **Steht `Sicherung lesbar, jetzt zurück` da**, ist er mittendrin stehen geblieben. Dann stellt dieser
+  Block den neuen Server wieder her, mit Programm, Einstellungen und Daten. **Auf dem Server:**
 
 ```sh
 (
-  sudo mv -T /var/lib/zerogrid/data /var/lib/zerogrid/data.halb
+  set -e
+  if ! sudo test -d /var/lib/zerogrid/data.neu; then
+    if sudo test -d /var/lib/zerogrid/data; then echo "KEIN data.neu, data IST DA: nichts geändert"; else echo "WEDER data.neu NOCH data: NICHT STARTEN"; fi
+    exit 1
+  fi
+  if sudo test -e /var/lib/zerogrid/data && sudo test -e /var/lib/zerogrid/data.halb; then echo "data.halb GIBT ES SCHON: nichts geändert"; exit 1; fi
+  sudo test -s /usr/local/bin/zerogrid-server.mit-anrufen
+  sudo test -s /etc/zerogrid/server.toml.mit-anrufen
+  sudo systemctl stop zerogrid-server
+  sudo install -m 0755 -o root -g root /usr/local/bin/zerogrid-server.mit-anrufen /usr/local/bin/zerogrid-server
+  sudo cp -p /etc/zerogrid/server.toml.mit-anrufen /etc/zerogrid/server.toml
+  if sudo test -e /var/lib/zerogrid/data; then sudo mv -T /var/lib/zerogrid/data /var/lib/zerogrid/data.halb; fi
   sudo mv -T /var/lib/zerogrid/data.neu /var/lib/zerogrid/data
   sudo systemctl start zerogrid-server
+  sleep 8
+  systemctl is-active zerogrid-server
+  echo fertig
 )
 ```
+
+Erwartet: `active` und `fertig`. In `data.halb` liegt, was aus der Sicherung schon ausgepackt war.
+
+- `KEIN data.neu, data IST DA`: Die Daten wurden nicht bewegt oder sind schon wieder an ihrem Platz. Dann
+  genügt **auf dem Server** `sudo systemctl start zerogrid-server`.
+- Bei jeder anderen Meldung, oder wenn gar nichts dasteht: anhalten und zurückmelden, nichts von Hand
+  verschieben und den Server nicht starten. Ohne `data` legte er eine leere Datenbank an.
 
 Relay und Firewall stören den alten Server nicht. Sollen auch sie zurück, **auf dem Server** (danach wie
 bei B8 mit einem neuen Fenster prüfen, ob `ssh <server>` geht, bevor du das alte schließt):
@@ -424,6 +486,9 @@ neuen Code (**auf dem Server**; damit in Trail oder Base ein neues Passwort setz
 sudo -u zerogrid /usr/local/bin/zerogrid-server --config /etc/zerogrid/server.toml user invite <testlogin>
 ```
 
+Brichst du die Frage nach dem Passwort mit Strg-C ab und siehst danach nicht mehr, was du tippst: blind
+`stty sane` eingeben und Enter drücken.
+
 **D1, auf dem Linux-Rechner** (fragt nach dem Passwort **deines** Kontos; beim Tippen ist nichts zu sehen):
 
 ```sh
@@ -448,13 +513,17 @@ auf den Server. Er gilt 2 Stunden:
   set -e
   umask 077
   python3 -I - ~/call-cli/test/call-cli.sqlite > ~/relay-zugang <<'ENDE'
-import json, sqlite3, sys, urllib.request
+import json, re, sqlite3, sys, urllib.request
 db = sqlite3.connect(sys.argv[1])
 server, token = db.execute("SELECT server, token FROM accounts WHERE token IS NOT NULL").fetchone()
 frage = urllib.request.Request(server.rstrip("/") + "/api/v1/calls/turn", method="POST",
                                headers={"Authorization": "Bearer " + token})
 zugang = json.load(urllib.request.urlopen(frage, timeout=10))
-print(zugang["username"], zugang["credential"])
+print("Relay:", *zugang["urls"], file=sys.stderr)
+ziel = re.fullmatch(r"turn:([0-9.]+):3478\?transport=udp", zugang["urls"][0])
+if not ziel:
+    sys.exit("turn_url in server.toml ist falsch")
+print(zugang["username"], zugang["credential"], ziel[1])
 ENDE
   scp ~/relay-zugang <server>:
   rm ~/relay-zugang
@@ -462,12 +531,16 @@ ENDE
 )
 ```
 
-Erwartet: `fertig`. Dann **auf dem Server** (dauert etwa 10 Sekunden):
+Erwartet: `Relay: turn:<server-ip>:3478?transport=udp` mit deiner Adresse, und `fertig`. Diese Adresse
+bekommen die Apps; steht dort eine andere, C3 vergleichen: `turn_url` in `server.toml` berichtigen und
+`sudo systemctl restart zerogrid-server`. Der nächste Block nimmt sie aus der Datei.
+
+Dann **auf dem Server** (dauert etwa 10 Sekunden):
 
 ```sh
 (
-  read -r NAME WORT < ~/relay-zugang
-  turnutils_uclient -y -u "$NAME" -w "$WORT" <server-ip> | tail -n 4
+  read -r NAME WORT ZIEL < ~/relay-zugang
+  turnutils_uclient -y -u "$NAME" -w "$WORT" "$ZIEL" | tail -n 4
 )
 ```
 
@@ -481,8 +554,8 @@ Geheimnis haben. Steht dort `Cannot complete Allocation`, haben sie es nicht: B4
 
 ```sh
 (
-  read -r NAME WORT < ~/relay-zugang
-  turnutils_uclient -y -u "$NAME" -w falsch <server-ip> | tail -n 4
+  read -r NAME WORT ZIEL < ~/relay-zugang
+  turnutils_uclient -y -u "$NAME" -w falsch "$ZIEL" | tail -n 4
   rm ~/relay-zugang
 )
 ```
@@ -738,7 +811,7 @@ Deine Touren bleiben überall, wo sie waren.
 rm -rf ~/anrufe-neu
 ```
 
-Die Dateien mit `vor-anrufe` im Namen ein paar Wochen aufheben.
+Die Dateien mit `vor-anrufe` und `mit-anrufen` im Namen ein paar Wochen aufheben.
 
 ## Was geprüft ist und was nicht
 
@@ -747,16 +820,17 @@ Die Dateien mit `vor-anrufe` im Namen ein paar Wochen aufheben.
 - Zwei `call-cli` gegen einen Testserver: angenommen, abgelehnt, nicht angenommen (45 Sekunden), An- und
   Abmelden.
 - coturn 4.6.1 mit der Vorlage dieser Übergabe, aus dem Paket von Ubuntu in einem Wegwerf-Ordner, ohne
-  Installation: richtiger Zugang ohne Verlust, falsches Passwort und
-  abgelaufener Zugang abgewiesen, und Prüfung 4 in voller Länge: 784 Sekunden mit einem Zugang für 60
+  Installation (auf dem Server läuft dieselbe Version aus Debian 13): richtiger Zugang ohne Verlust,
+  falsches Passwort und abgelaufener Zugang abgewiesen, und Prüfung 4 in voller Länge: 784 Sekunden mit einem Zugang für 60
   Sekunden, die neue Anmeldung nach 10 Minuten eingeschlossen, kein Paket von 31 200 verloren. Am Server
   ist dasselbe zu erwarten; geprüft wird es dort trotzdem, weil Paket und Einstellungen abweichen können.
-- Die Befehle für das Geheimnis, die Einstellungen von coturn, `[calls]` und die Regeln der Firewall, an
-  Kopien der Vorlagen und ohne `sudo`; dazu die Python-Stücke der Prüfungen 2, 4 und 5.
+- Die Befehle für das Geheimnis, die Einstellungen von coturn, `[calls]` und die Regeln der Firewall, das
+  Sichern und der Weg zurück samt seinen Fehlerfällen, an Kopien und ohne
+  `sudo`; dazu die Python-Stücke der Prüfungen 2, 4 und 5.
 
 **Nur gelesen, nicht ausprobiert:** alles mit `systemctl`, `systemd-run`, `install -o` und `apt` auf dem
 Server, das Laden der Firewall-Regeln (geprüft ist nur ihre Schreibweise), der Start von coturn nach
-einem Neustart, der Weg zurück, und der Weg von außen. Ein echtes Gespräch mit Ton kommt erst mit
+einem Neustart, und der Weg von außen. Ein echtes Gespräch mit Ton kommt erst mit
 Meilenstein 2.
 
 ## Was bei einem Fehler zurückmelden

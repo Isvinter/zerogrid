@@ -130,6 +130,7 @@ cargo run --release -p call-cli -- --data ~/call-cli/alex logout
 
 - `login <Adresse> <Login>` meldet ein Gerät `call-cli` an. Das Passwort wird abgefragt und nicht
   angezeigt; als Argument nimmt das Programm es nicht an, dort stünde es in der Befehlsliste.
+  Nach einem Abbruch mit Strg-C an dieser Stelle zeigt `stty sane` Getipptes wieder an.
 - `call <Anzeigename>` ruft an und legt `--seconds` Sekunden nach dem Annehmen auf (sonst 10).
 - `wait` wartet höchstens `--seconds` Sekunden auf einen Anruf (sonst 120). `--accept` nimmt ihn an und
   bleibt, bis die Gegenseite auflegt; `--decline` lehnt ab; `--ignore` (auch ohne Angabe) lässt es
