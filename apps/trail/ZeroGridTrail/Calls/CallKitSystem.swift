@@ -18,6 +18,8 @@ final class CallKitSystem: NSObject, CallSystem {
     private let audio = CallAudio()
     /// The calls whose end neither side has told yet, so that each end is told once.
     private var calls: Set<UUID> = []
+    /// Those among them that CallKit took and so shows, whatever it says to a second report.
+    private var taken: Set<UUID> = []
 
     override init() {
         let configuration = CXProviderConfiguration()
@@ -47,12 +49,16 @@ final class CallKitSystem: NSObject, CallSystem {
     func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
         calls.insert(id)
         provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
-            // Refused because it is shown already: then it stays.
-            let shows = error == nil
-                || (error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists
-            if let error, !shows { Self.logFailure("ring", error) }
+            let known = (error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists
+            if let error, !known { Self.logFailure("ring", error) }
             DispatchQueue.main.async {
-                if !shows { self.calls.remove(id) }
+                // One that is shown already stays, for whatever reason the second report is refused.
+                let shows = error == nil || known || self.taken.contains(id)
+                if !shows {
+                    self.calls.remove(id)
+                } else if self.calls.contains(id) {
+                    self.taken.insert(id)
+                }
                 done(shows)
             }
         }
@@ -91,6 +97,7 @@ final class CallKitSystem: NSObject, CallSystem {
 
     func ended(_ id: UUID, _ why: CallSystemEnd) {
         guard calls.remove(id) != nil else { return }
+        taken.remove(id)
         let reason: CXCallEndedReason
         switch why {
         case .remote: reason = .remoteEnded
@@ -106,6 +113,7 @@ final class CallKitSystem: NSObject, CallSystem {
     /// The call ended by a wish of the user, or because CallKit does not take it.
     private func over(_ id: UUID) {
         guard calls.remove(id) != nil else { return }
+        taken.remove(id)
         delegate?.systemEnded(id)
     }
 
@@ -191,6 +199,7 @@ extension CallKitSystem: CXProviderDelegate {
         MainActor.assumeIsolated {
             audio.systemDeactivated(AVAudioSession.sharedInstance())
             calls = []
+            taken = []
             delegate?.systemReset()
         }
     }

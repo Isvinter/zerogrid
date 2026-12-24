@@ -1122,6 +1122,110 @@ final class CallControllerTests: XCTestCase {
         XCTAssertEqual(ended(), ["system ended remote"])
     }
 
+    /// Trail was halted while Kim's call B rang in silence, so nobody told of its end. The push is
+    /// for the next call, but the core still takes it for B.
+    private func pushAfterAnUnheardEnd(refused: Bool, line: UInt = #line) async {
+        system.rings = !refused
+        await kimCalls(line: line)
+        if !refused { background.expire() }
+        XCTAssertFalse(background.holds, line: line)
+        system.rings = true
+        log.clear()
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"], "it may be somebody else", line: line)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.lines.last, "system rename Kim", line: line)
+        tell("B", .over(reason: "no_answer"), own: false)
+        XCTAssertEqual(ended(), ["system ended unanswered"], line: line)
+        XCTAssertEqual(log.count("core woken"), 2, "is there another one?", line: line)
+        XCTAssertTrue(background.holds, line: line)
+    }
+
+    private func theNextCallRings(line: UInt = #line) async {
+        tell("D", .incoming, peer: "alex", own: false)
+        await wait(for: "system ring Alex", line: line)
+        await settle()
+        XCTAssertEqual(system.ids.count, 2, line: line)
+        XCTAssertTrue(background.holds, line: line)
+        system.delegate?.systemAnswered(system.id)
+        tell("D", .talking, peer: "alex", own: false, ms: 0)
+        XCTAssertFalse(background.holds, line: line)
+        tell("D", .over(reason: "hangup"), peer: "alex", own: false)
+        XCTAssertEqual(log.count("core woken"), 2, "one question for a push", line: line)
+        XCTAssertFalse(background.holds, line: line)
+    }
+
+    func testTheCallAfterAnUnheardEndRings() async {
+        await pushAfterAnUnheardEnd(refused: false)
+        await theNextCallRings()
+    }
+
+    func testTheCallAfterOneThatDidNotRingRings() async {
+        await pushAfterAnUnheardEnd(refused: true)
+        await theNextCallRings()
+    }
+
+    func testNoCallAfterAnUnheardEnd() async {
+        await pushAfterAnUnheardEnd(refused: false)
+        news.send(.nothingRings)
+        XCTAssertFalse(background.holds)
+        news.send(.nothingRings)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(log.count("core woken"), 2)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testNoAnswerAfterAnUnheardEnd() async {
+        await pushAfterAnUnheardEnd(refused: true)
+        await wait("given back") { !background.holds }
+        news.send(.nothingRings)
+        XCTAssertEqual(log.count("core woken"), 2)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testAnAnsweredCallThatWasOverAsksForTheNext() async {
+        await kimCalls()
+        background.expire()
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("system rename Kim"), 0)
+        tell("B", .connecting, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        tell("B", .over(reason: "cancelled"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+        news.send(.nothingRings)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testNothingIsAskedAfterATalkOrADecisionHere() async {
+        await kimCalls()
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        tell("B", .over(reason: "declined"), own: false)
+        XCTAssertEqual(log.count("core woken"), 1)
+
+        tell("D", .incoming, own: false)
+        await wait("the next one") { log.count("system ring Kim") == 2 }
+        await settle()
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        tell("D", .talking, own: false, ms: 0)
+        tell("D", .over(reason: "hangup"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+    }
+
+    /// The button takes the silent call by one of its own; the push was for the next one all the same.
+    func testTheButtonForASilentCallThatWasOver() async {
+        system.rings = false
+        await kimCalls()
+        system.ringsNow = false
+        calls.woken()
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertEqual(log.count("core answer B"), 1)
+        tell("B", .over(reason: "no_answer"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+    }
+
     /// iOS did not let the call ring, or no longer; the push may bring it back.
     func testAPushForACallThatRingsInSilence() async {
         system.rings = false
@@ -1243,6 +1347,57 @@ final class CallControllerTests: XCTestCase {
         system.delegate?.systemReset()
         tell("B", .incoming, own: false)
         XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "core decline B"])
+    }
+
+    func testTheEndForLackOfTimeIsNotHeldForLong() async {
+        system.ringsNow = nil
+        calls.woken()
+        background.expire()
+        XCTAssertTrue(background.holds, "somebody has to end it")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(background.holds)
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended unanswered"])
+    }
+
+    func testADeclinedCallThatIsShownAgainIsEndedInTime() async {
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        system.ringsNow = nil
+        calls.woken()
+        news.send(.nothingRings)
+        XCTAssertTrue(background.holds, "somebody has to end it")
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        await wait("given back") { !background.holds }
+    }
+
+    func testACallShownBeforeIsTooMuchBesideAnother() async {
+        await kimCalls()
+        let id = system.id
+        log.clear()
+        calls.woken(shown: UUID(), shows: true)
+        XCTAssertEqual(log.lines, ["system ended failed", "core woken"])
+        log.clear()
+        let late = UUID()
+        calls.woken(shown: late, shows: nil)
+        XCTAssertEqual(log.lines, ["core woken"])
+        calls.wokenShows(late, true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        system.delegate?.systemAnswered(id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        calls.reset()
+
+        // Beside one that waits.
+        calls.woken()
+        let waits = system.id
+        log.clear()
+        calls.woken(shown: UUID(), shows: true)
+        XCTAssertEqual(log.lines, ["system ended failed", "core woken"])
+        tell("D", .incoming, own: false)
+        XCTAssertEqual(calls.shown, nil)
+        system.delegate?.systemAnswered(waits)
+        XCTAssertEqual(log.count("core answer D"), 1)
     }
 
     /// The push came before there was a controller.
