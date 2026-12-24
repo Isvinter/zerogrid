@@ -56,10 +56,17 @@ final class AudioUseTests: XCTestCase {
         return url
     }
 
-    private func media(_ core: NoteCore) -> MediaController {
+    private func media(_ core: NoteCore, notifications: NotificationCenter = .default) -> MediaController {
         MediaController(
             core: core, camera: FakeCamera(), audio: FakeAudio(), library: FakeLibrary(), picker: FakeImagePicker(),
-            permissions: AllowingPermissions(), audioUse: use, lastFix: { nil }, isRecording: { true })
+            permissions: AllowingPermissions(), audioUse: use, notifications: notifications,
+            lastFix: { nil }, isRecording: { true })
+    }
+
+    private func interruption(_ type: AVAudioSession.InterruptionType) -> Notification {
+        Notification(
+            name: AVAudioSession.interruptionNotification, object: nil,
+            userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
     }
 
     func testNothingTakesTheAudioDuringACall() async throws {
@@ -111,6 +118,32 @@ final class AudioUseTests: XCTestCase {
         media.voiceUp()
         XCTAssertFalse(media.voiceRecording)
         XCTAssertEqual(media.message, "Während eines Anrufs geht keine Sprachnotiz")
+        XCTAssertEqual(core.kinds, ["voice"])
+    }
+
+    /// A call rings in and is declined: it never took the audio through Trail, but iOS
+    /// interrupted the microphone. The note ends there and is kept; the button is free again.
+    func testAVoiceNoteIsKeptWhenIOSInterruptsIt() async {
+        let core = NoteCore(directory)
+        let center = NotificationCenter()
+        let media = media(core, notifications: center)
+        media.voiceDown()
+        media.voiceUp()
+        XCTAssertTrue(media.voiceRecording)
+
+        center.post(interruption(.ended))
+        await mainQueue()
+        XCTAssertTrue(media.voiceRecording, "only the beginning of an interruption ends it")
+
+        center.post(interruption(.began))
+        await mainQueue()
+        XCTAssertFalse(media.voiceRecording)
+        XCTAssertEqual(core.kinds, ["voice"])
+        XCTAssertNil(media.message)
+
+        // Nothing runs: a later interruption changes nothing.
+        center.post(interruption(.began))
+        await mainQueue()
         XCTAssertEqual(core.kinds, ["voice"])
     }
 
