@@ -60,8 +60,8 @@ Sonst keine. WebRTC 159.0.0 baute ohne Änderung.
 | 31 | grün. Ton im Bluetooth-Kopfhörer, nach dem Abschalten am iPhone, nach dem Verbinden wieder im Kopfhörer. |
 | 32 | grün. Am Ohr dunkel, nichts ausgelöst, weg vom Ohr hell; mit Lautsprecher bleibt er hell. |
 | 33 | grün. Auch nach Home-Bildschirm und zurück; nach dem Auflegen am Ohr nicht mehr dunkel. |
-| 34 | grün. Mit Musik (2026-12-23). Mit abgespielter Sprachnotiz (2026-12-24, unterwegs; das iPhone ruft Kim an, Kim nimmt an 14:30:30): Notiz verstummt und springt danach nicht wieder an. Mit einer Ansage der Führung nicht gezielt geprüft (siehe 36). |
-| 35 | Annehmen: grün. Notiz endet und ist gespeichert, im Gespräch „Während eines Anrufs geht keine Sprachnotiz“. **Ablehnen: rot.** Die Notiz wird beim Klingeln abgeschnitten (angehört: danach nichts mehr drin), aber der Knopf bleibt nach dem Ablehnen „aktiv“, als ob weiter aufgenommen würde; die Notiz muss von Hand beendet werden. Trail beendet die Notiz nur bei `callBegins` (`MediaController`), nicht beim Klingeln. Vorschlag: Notiz schon beim Klingeln (oder bei der Unterbrechung des Mikrofons durch iOS) beenden und speichern. |
+| 34 | grün. Mit Musik (2026-12-23). Mit abgespielter Sprachnotiz (2026-12-24, unterwegs; das iPhone ruft Kim an, Kim nimmt an 14:30:30): Notiz verstummt und springt danach nicht wieder an. Mit einer Ansage der Führung nicht gezielt geprüft (siehe 36). Abgespielte Sprachnotiz auch mit „Kim ruft an“ geprüft (14:44). |
+| 35 | grün nach Korrektur (2026-12-24). Nachtest: Sprachnotiz läuft, Kim ruft an (14:46), abgelehnt: der Knopf ist sofort zurück, die Notiz bis zum Klingeln gespeichert. Vorher (2026-12-23) rot: Annehmen: grün. Notiz endet und ist gespeichert, im Gespräch „Während eines Anrufs geht keine Sprachnotiz“. **Ablehnen: rot.** Die Notiz wird beim Klingeln abgeschnitten (angehört: danach nichts mehr drin), aber der Knopf bleibt nach dem Ablehnen „aktiv“, als ob weiter aufgenommen würde; die Notiz muss von Hand beendet werden. Trail beendet die Notiz nur bei `callBegins` (`MediaController`), nicht beim Klingeln. Vorschlag: Notiz schon beim Klingeln (oder bei der Unterbrechung des Mikrofons durch iOS) beenden und speichern. |
 | 36 | nicht geprüft: Eine Ansage dauert etwa 1 s, dazwischen liegen Hunderte Sekunden; wegen der GPS-Ungenauigkeit lässt sich der Punkt auch nicht reproduzierbar treffen. Im Alltag weiter beobachten. |
 | 37 | grün. Freizeichen am Ohr richtig laut. |
 | 38 | grün, mit Hinweis (2026-12-24). Telefonanruf angenommen: Trail legt sauber auf (bei Kim kein Abriss im Log), danach geht ein neuer Anruf in Trail. Abgelehnt: Trail-Gespräch läuft weiter. Hinweis: Im kleinen Banner von iOS bedeutet das rote Symbol beim zweiten Anruf „Beenden & Annehmen“; zweimal aus Versehen so angenommen. Erst über die große Anzeige (Banner antippen) gab es „Ablehnen“. |
@@ -117,3 +117,23 @@ Netzwechsel:
   der Übergabe beschrieben fehlt dann nur die Messung.
 - Nr. 25: `restart begins` 20:56:44.0, `disconnected` 20:56:49.8, `failed` 20:56:59.7, danach noch ein
   `restart begins` 20:56:59.7 (nach dem Scheitern; harmlos, aber unnötig).
+
+## Für die Linux-Seite
+
+1. **Nr. 26, Auflegen nach einem Server-Neustart (offen, auf Linux planen und bauen):** Nach dem Neustart
+   läuft der Ton weiter, aber das Auflegen geht nur über den Server und kommt nicht an. Die andere Seite
+   endet erst über `disconnected` → `failed`, etwa 16–18 s später. Vorschlag: Das Ende zusätzlich über die
+   Verbindung des Gesprächs selbst melden (zum Beispiel ein Datenkanal oder eine RTCP-BYE-artige Nachricht),
+   in Trail, Base und `call-cli` gleich. Die Spezifikation (2026-12-21-anrufe-design.md, Zeilen 152–156 und
+   369) sagt bisher nur, dass das Gespräch ohne Server weiterläuft; das Auflegen in diesem Fall fehlt dort.
+2. **Nr. 35 ist auf dem Mac korrigiert:** Trail beendet eine Sprachnotiz, sobald iOS das Mikrofon
+   unterbricht (`AVAudioSession.interruptionNotification`, Typ `began`), und speichert sie bis dahin.
+   Das deckt ein eingehendes Klingeln ab, das abgelehnt wird (dann gibt es kein `callBegins`), aber auch
+   Telefonanrufe, Siri und Wecker. Test: `AudioUseTests.testAVoiceNoteIsKeptWhenIOSInterruptsIt`.
+3. **Messzeilen im Log:** `restart begins` und `connected again` stehen oft doppelt; nach manchen
+   `restart begins` folgt kein `connected again`, obwohl der Ton läuft; nach `failed` kommt noch ein
+   `restart begins`. Am Ton ändert das nichts, aber die Zeiten der Netzwechsel lassen sich so schwer lesen.
+4. **Für die Anleitung:** Das Banner von iOS verdeckt das Telefon in Trail (wegwischen, Nr. 16).
+   In der Werkseinstellung beendet die Seitentaste Anrufe; abschalten unter Bedienungshilfen → Tippen →
+   „Beendigung von Anrufen durch die Seitentaste verhindern“ (Nr. 19). Bei einem zweiten Anruf bedeutet
+   das rote Symbol im kleinen Banner „Beenden & Annehmen“; „Ablehnen“ steht erst in der großen Anzeige (Nr. 38).
