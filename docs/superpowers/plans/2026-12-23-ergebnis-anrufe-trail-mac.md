@@ -52,7 +52,7 @@ Sonst keine. WebRTC 159.0.0 baute ohne Änderung.
 | 23 | grün. Lauf 1 nebenbei (siehe unten): Unterbrechung kaum hörbar. Lauf 2 (Log Kim): `restart begins` 20:49:33.9 ohne `disconnected`, `connected again 1808 ms after the restart`, danach rtt 46 ms. Laut Paketzahl etwa 3,5 s ohne Ton vom iPhone; gehört: kurze Unterbrechung. |
 | 24 | grün. `restart begins` 20:49:49.0, `connected again 312 ms after the restart`, rtt wieder 10 ms, keine Pakete fehlen; keine Unterbrechung hörbar. |
 | 25 | grün. Flugmodus im Gespräch. iPhone: nach ein paar Sekunden „Verbindung abgebrochen“, Ton weg. Kim (Log und Bilder): `disconnected` 20:56:49.1, „Verbindung wird wiederhergestellt …“ mit laufender Zeit, `failed` 20:56:59.1, „Verbindung abgebrochen“ um 20:57:09, Seite um 20:57:11 zu. Also etwa 20 s nach dem Abriss, keine Seite hängt. |
-| 26 | grün, mit Befund. Server-Neustart um 21:02:27, etwa 17 s nach Gesprächsbeginn: Ton läuft ohne Abriss weiter (Log Kim bis 21:04:15 alle 10 s rtt 9–12 ms, lost 0). **Aber:** Danach kommt das Auflegen am iPhone (etwa 21:04:15) bei Kim nicht an. Kim zeigt weiter das Gespräch, dann `disconnected` 21:04:21.7, „Verbindung wird wiederhergestellt …“, `failed` 21:04:31.7; erst danach endet es (etwa 16 s später, ohne „Beendet“). Gegenversuch ohne Neustart (21:09): Kim zeigt etwa 1–2 s nach dem Auflegen „Beendet“, kein `disconnected`. Passt zum Entwurf (nach dem Neustart läuft das Gespräch ohne Server), aber das Auflegen erreicht die andere Seite dann nur über den Abriss. Vorschlag: Ende auch über den Ton-Kanal melden. |
+| 26 | grün nach Korrektur am Server (2026-12-24 abends). Nachtest: iPhone ruft Kim, Kim nimmt an 20:01:28; Server gestoppt 20:02:22 (journalctl), Ton läuft weiter (rtt 9–12 ms, lost 0). iPhone legt etwa 20:02:54 auf: Kim zeigt „Beendet“ um 20:02:55, ohne `disconnected`/`failed` im Log. Beide Seiten „Anruf · 1:29 min · 20:01“. Vorher (2026-12-23): grün, mit Befund. Server-Neustart um 21:02:27, etwa 17 s nach Gesprächsbeginn: Ton läuft ohne Abriss weiter (Log Kim bis 21:04:15 alle 10 s rtt 9–12 ms, lost 0). **Aber:** Danach kommt das Auflegen am iPhone (etwa 21:04:15) bei Kim nicht an. Kim zeigt weiter das Gespräch, dann `disconnected` 21:04:21.7, „Verbindung wird wiederhergestellt …“, `failed` 21:04:31.7; erst danach endet es (etwa 16 s später, ohne „Beendet“). Gegenversuch ohne Neustart (21:09): Kim zeigt etwa 1–2 s nach dem Auflegen „Beendet“, kein `disconnected`. Passt zum Entwurf (nach dem Neustart läuft das Gespräch ohne Server), aber das Auflegen erreicht die andere Seite dann nur über den Abriss. Vorschlag: Ende auch über den Ton-Kanal melden. |
 | 27 | grün. Flugmodus, Telefon getippt: „Kein Netz – Anruf nicht möglich“, kein Anruf. |
 | 28 | grün. Stumm in Trail und in der Anzeige von iOS zeigen dasselbe, am Mac kommt nur bei Stumm aus etwas an. |
 | 29 | grün. Lautsprecher wechselt, Knopf stimmt. |
@@ -120,7 +120,7 @@ Netzwechsel:
 
 ## Für die Linux-Seite
 
-1. **Nr. 26, Auflegen nach einem Server-Neustart (offen, auf Linux planen und bauen):** Nach dem Neustart
+1. **Nr. 26, Auflegen nach einem Server-Neustart (am Server korrigiert, am 2026-12-24 um 20:02 nachgeprüft: grün):** Nach dem Neustart
    läuft der Ton weiter, aber das Auflegen geht nur über den Server und kommt nicht an. Die andere Seite
    endet erst über `disconnected` → `failed`, etwa 16–18 s später. Vorschlag: Das Ende zusätzlich über die
    Verbindung des Gesprächs selbst melden (zum Beispiel ein Datenkanal oder eine RTCP-BYE-artige Nachricht),
