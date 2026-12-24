@@ -390,8 +390,8 @@ wer wen ruft, und schreibt am Ende eine Zeile in die Unterhaltung („Anruf · 3
 Anruf“). Den Ton leitet ein zweites Programm auf demselben Rechner weiter, das Relay
 [coturn](https://github.com/coturn/coturn); er ist zwischen den beiden Geräten verschlüsselt, das Relay
 kann nicht mithören. Ohne den Abschnitt läuft der Server wie vorher, ohne Anrufe. Er braucht `data`.
-Trail für iOS ruft an und klingelt, solange es offen ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android
-und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
+Trail für iOS ruft an und klingelt, mit [`[apple]`](#weckruf-über-apple) auch bei geschlossener App, sonst
+nur, solange es vorn ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
 
 **Neustart im Gespräch:** Ein Update oder die tägliche Sicherung unterbricht kein Gespräch, solange der Server
 binnen 2 Minuten zurück ist. Beim Beenden
@@ -481,7 +481,7 @@ Protokoll.
 
 ### Regeln
 
-- Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die gerade verbunden sind.
+- Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die verbunden sind oder geweckt werden.
   Annehmen oder Ablehnen auf einem gilt für alle. Verschwindet der Anrufer beim Klingeln, hört es nach
   10 Sekunden auf; hört der Server im Gespräch 30 Sekunden nichts von einem der beiden, endet es.
   Eine App, die mitten im Anruf neu gestartet wurde, kennt ihn nicht mehr und hält ihn auch nicht am

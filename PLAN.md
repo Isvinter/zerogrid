@@ -940,7 +940,7 @@ Konsequenzen schon jetzt:
 > vorn nur ein Banner ohne Ton, wenn eine Seite den Hinweis verdeckt, und räumt gelesene Mitteilungen
 > weg. Als Nächstes: Server ausrollen, Trail am Mac bauen, die Prüfliste am Gerät; danach Android Trail.
 >
-> **Stand (2026-12-23, Anrufe):** Entwurf `docs/superpowers/specs/2026-12-21-anrufe-design.md`.
+> **Stand (2026-12-24, Anrufe):** Entwurf `docs/superpowers/specs/2026-12-21-anrufe-design.md`.
 > Meilenstein 1 (Plan `docs/superpowers/plans/2026-12-22-anrufe-meilenstein-1-server-kern.md`) ist fertig und
 > am Server zu Hause ausgerollt (Übergabe mit Ergebnis
 > `docs/superpowers/plans/2026-12-22-uebergabe-anrufe-server.md`): Der Server vermittelt Sprachanrufe zu zweit
@@ -952,8 +952,11 @@ Konsequenzen schon jetzt:
 > `docs/superpowers/plans/2026-12-23-ergebnis-anrufe-trail-mac.md`; offen: VoiceOver, Abmelden im Gespräch,
 > Hinweis direkt nach dem Auflegen): Ein `CallController` verbindet
 > den Kern, CallKit (im Simulator eigene Knöpfe) und den Ton über WebRTC; dazu Telefon-Knopf, eigene Seite,
-> Leiste, Netzwechsel und die Zeilen im Gespräch. Danach folgen Meilenstein 3 (Klingeln bei geschlossener App
-> über PushKit), Android und Base.
+> Leiste, Netzwechsel und die Zeilen im Gespräch. Meilenstein 3, Klingeln bei geschlossener App (Plan
+> `docs/superpowers/plans/2026-12-24-anrufe-meilenstein-3-klingeln.md`), ist gebaut, aber **noch nicht am iPhone
+> geprüft** (Übergabe mit Prüfliste `docs/superpowers/plans/2026-12-24-uebergabe-anrufe-klingeln-mac.md`): Trail nimmt
+> den Weckruf über PushKit an, zeigt sofort einen Anruf „ZeroGrid“ und setzt den Namen nach, sobald der Kern
+> offen ist und der Server sagt, wer anruft. Server und Kern blieben unverändert. Danach folgen Android und Base.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

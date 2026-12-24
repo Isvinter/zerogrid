@@ -178,13 +178,25 @@ zeigt nur an.
 (siehe [Anrufe](SERVER.md#anrufe)). Der Ton geht immer über das Relay des eigenen Servers und ist zwischen
 den beiden Geräten verschlüsselt. Unterwegs braucht es dafür das VPN.
 
-- **Es klingelt nur, solange Trail vorn ist.** Ist Trail zu, im Hintergrund oder das iPhone gesperrt,
-  sieht der Anrufer nach 45 Sekunden „Nicht angenommen“, und im Gespräch steht „Verpasster Anruf“. Das
-  Klingeln bei geschlossener App kommt später.
+- **Es klingelt auch bei geschlossener App:** gesperrt, mit Trail im Hintergrund oder weggewischt (gebaut,
+  am iPhone noch nicht geprüft). Dafür weckt der Server das iPhone über Apple; ohne
+  [`[apple]`](SERVER.md#weckruf-über-apple) klingelt es nur, solange Trail vorn ist. Apple erfährt nur, dass
+  und wann es klingeln soll.
+  - **„ZeroGrid“ statt des Namens** steht im ersten Moment da: iOS verlangt die Anzeige sofort, und erst dann
+    fragt Trail den Server, wer anruft. Annehmen und Ablehnen gehen schon. Erreicht Trail den Server nicht
+    oder ist der Anruf vorbei, hört es nach höchstens 10 Sekunden auf.
+  - **Kein Schalter:** Bei wem ein Konto angemeldet ist, bei dem klingelt es, auch wenn die Mitteilungen aus
+    sind. Ruhe schafft „Nicht stören“ oder ein Fokus. Nach dem Abmelden klingelt es nicht mehr, auch wenn
+    man ohne Netz abmeldet.
+  - **Grenzen:** Gesperrt kann das Klingeln früher enden als nach 45 Sekunden, weil iOS Trail im Hintergrund
+    nur begrenzt laufen lässt; der Anrufer hört das Freizeichen weiter. Nach einem Neustart des iPhones
+    blitzt ein Anruf bis zum ersten Entsperren nur kurz auf. Wurde das Mikrofon noch nie erlaubt und nimmt
+    man gesperrt an, hört der andere nichts, bis Trail vorn ist und iOS fragen darf.
 - **Anrufen:** mit dem Telefon in der Titelzeile des Gesprächs, links neben „⋯“. Beim ersten Mal fragt iOS
   nach dem Mikrofon. Ohne Netz steht dort „Kein Netz – Anruf nicht möglich“. Solange es beim anderen
   klingelt, hört man ein leises Freizeichen. Wer auf das Telefon tippt, während genau dieser Kontakt
-  anruft, nimmt damit an; rufen sich beide zugleich an, wird es ein Gespräch.
+  anruft, nimmt damit an; rufen sich beide zugleich an, wird es ein Gespräch. Klingelt es noch ohne Namen,
+  steht dort „Du bist schon in einem Anruf“.
 - **Angerufen werden:** iOS zeigt den Anruf mit seiner eigenen Oberfläche und Kims Namen. Bei „Nicht
   stören“ bleibt Trail still und lehnt nicht ab. In die Anrufliste von iOS, und damit in iCloud, kommt
   nichts.
@@ -258,7 +270,9 @@ xcrun simctl spawn "iPhone 17" notifyutil -p de.zeibig.zerogrid.trail.call.start
 
 `start` ruft den Kontakt des obersten Gesprächs an. Zeiten und Qualität eines Anrufs stehen im Systemlog
 (Subsystem `de.zeibig.zerogrid.trail`, Kategorie `call`), ohne Namen. Den Ton, CallKit und Netzwechsel prüft
-man mit einem iPhone; wie, steht in `docs/superpowers/plans/2026-12-23-uebergabe-anrufe-trail-mac.md`.
+man mit einem iPhone; wie, steht in `docs/superpowers/plans/2026-12-23-uebergabe-anrufe-trail-mac.md`. Einen
+Weckruf für Anrufe kann der Simulator nicht empfangen; das Klingeln bei geschlossener App prüft
+`docs/superpowers/plans/2026-12-24-uebergabe-anrufe-klingeln-mac.md`.
 
 Signiert wird mit dem Team aus `project.yml` (`DEVELOPMENT_TEAM`). Auf dem iPhone muss der
 Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut werden. Zwei

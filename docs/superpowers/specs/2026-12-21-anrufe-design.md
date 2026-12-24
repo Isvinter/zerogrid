@@ -403,7 +403,7 @@ Festlegungen aus dem Plan:
 6. Hält iOS ein gesperrtes iPhone beim Klingeln an, bevor 45 s um sind, hört es dort früher auf. Ob das
    vorkommt, zeigt der Gerätetest; Meilenstein 3 weckt dann über Apple.
 7. Nach diesem Meilenstein klingelt es nur, solange Trail vorn ist. Sonst sieht der Anrufer „Nicht
-   angenommen“.
+   angenommen“. (Seit Meilenstein 3 überholt, siehe unten.)
 8. Messwerte zu Verbindung und Ton stehen im Systemlog des iPhones, ohne Namen; eine Anzeige in Trail gibt es
    nicht.
 
@@ -426,3 +426,44 @@ Am Gerät gefunden:
     2026-12-24 im Server: Er merkt sich laufende Gespräche über den Neustart. Nach einem Absturz bleibt es so.
 14. Ein eigener Anruf ohne Freizeichen (beim anderen ist Trail zu) endet auf dem gesperrten iPhone schon nach
     etwa 30 s, weil iOS nicht mehr Zeit gibt. Hingenommen; mit Meilenstein 3 klingelt es dann meist.
+
+## Beim Bauen von Meilenstein 3 ergänzt
+
+Plan: `docs/superpowers/plans/2026-12-24-anrufe-meilenstein-3-klingeln.md`. Gebaut am 2026-12-24, noch nicht am iPhone
+geprüft; Übergabe `docs/superpowers/plans/2026-12-24-uebergabe-anrufe-klingeln-mac.md`. Server und Kern blieben
+unverändert.
+
+Festlegungen aus dem Plan:
+
+1. Kein eigener Schalter für Anrufe: Wer angemeldet ist, bei dem klingelt es. Ruhe schafft „Nicht stören“ oder ein
+   Fokus von iOS.
+2. Anrufe klingeln auch, wenn die Mitteilungen für Nachrichten aus sind.
+3. Für den ersten Moment, meist unter einer Sekunde, steht „ZeroGrid“ statt des Namens.
+4. Gibt iOS dem gesperrten iPhone weniger als 45 s, hört es dort früher auf zu klingeln (vermutlich nach etwa 30 s).
+   Der Anrufer hört das Freizeichen dann noch bis zum Ende der 45 s.
+5. Nach einem Neustart des iPhones klingelt es erst nach dem ersten Entsperren richtig; vorher blitzt der Anruf nur
+   kurz auf.
+6. Wurde das Mikrofon noch nie erlaubt und nimmt man gesperrt an, hört der andere nichts, bis Trail vorn ist und iOS
+   fragen darf.
+
+Beim Bauen entschieden:
+
+7. Annehmen und Ablehnen gelten auch, solange noch „ZeroGrid“ dasteht. Trail merkt es sich und gibt es weiter, sobald
+   der Kern den Anruf nennt. Meldet sich der Kern 10 s nicht (seine eigene Grenze ist 8 s), endet die Anzeige.
+8. **Der nächste Anruf nach einem nicht angenommenen:** iOS kann Trail anhalten, bevor es vom Ende eines Anrufs erfährt.
+   Der nächste Weckruf trifft dann auf den alten Anruf. War der hier schon still, zeigt Trail ihn ohne Namen. Stellt er
+   sich als beendet heraus, fragt Trail einmal nach, ob ein anderer klingelt. Der alte Name kann dabei kurz zu sehen sein.
+9. Kommt ein Weckruf während eines anderen Gesprächs, zeigt Trail kurz einen Anruf und beendet ihn sofort, denn Apple
+   verlangt für jeden Weckruf eine Anzeige. Das Gespräch läuft weiter.
+10. Klingelt es noch ohne Namen und tippt man auf das Telefon, beginnt kein eigener Anruf; es steht „Du bist schon in
+    einem Anruf“ da. Sobald der Name bekannt ist, nimmt der Knopf den Anruf an wie bisher.
+11. Trail meldet sich auch vor dem ersten Entsperren bei PushKit an. Die eigenen Einstellungen sind dann vermutlich noch
+    nicht lesbar, und der Weckruf ginge sonst verloren. Der gemeldete Anruf endet, weil der Kern sich nicht öffnen
+    lässt.
+12. Hat iOS die Oberfläche vor dem ersten Entsperren angelegt und steht dort „Die App kann nicht starten“, versucht Trail
+    es neu, sobald es nach vorn kommt.
+13. Hat der Server seit dem Start noch nicht gesagt, ob er Anrufe kann, fragt Trail auch nach der Rückkehr aus dem
+    Kontrollzentrum noch einmal, denn dort schaltet man das VPN ein.
+14. Ist niemand angemeldet, schaltet Trail PushKit aus, auch wenn eine frühere Anmeldung es eingeschaltet hatte. Weckt der
+    Server für eine andere App-Kennung, versucht Trail das Anmelden erst beim nächsten Start oder mit einem anderen
+    Konto wieder.
