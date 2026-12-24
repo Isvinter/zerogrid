@@ -206,9 +206,18 @@ iPhones. Gib es nicht weiter und lösche es am Ende; ins Ergebnis kommen nur Zei
 | `push arrived` | Der Weckruf von Apple ist da. Alle Zeiten darunter zählen ab hier. |
 | `reported after 12 ms` | Trail hat CallKit den Anruf gemeldet. Das muss schnell gehen, sonst beendet iOS die App. |
 | `core open after 350 ms` | Trail ist für diesen Anruf neu gestartet, und sein Kern ist offen. **Fehlt, wenn Trail schon lief** (im Hintergrund, gesperrt); das ist richtig. |
-| `caller known after 700 ms` | Der Server hat gesagt, wer anruft. Ab hier steht der Name da. |
+| `caller known after 700 ms` | Ein Anruf, der ohne Namen dastand, hat seinen Anrufer bekommen. Ab hier steht der Name da. **Fehlt,** wenn Trail den Anruf schon kannte (Nr. 14), und manchmal beim erneuten Anruf (siehe unten); das ist dann richtig. |
 | `core not open after 40 ms` | Der Kern ließ sich nicht öffnen. Erwartet nur vor dem ersten Entsperren (Nr. 32). |
 | `CallKit refused: …`, `failed: …` | Ein Schritt ist gescheitert. Die Zeile ins Ergebnis übernehmen. Bei „Nicht stören“ (Nr. 20) kann iOS den Anruf so abweisen; das ist dort richtig. |
+
+**Beim erneuten Anruf** (Nr. 16 bis 19) stehen `push arrived` und `reported after …` für jeden Weckruf da. Ob
+`caller known after …` folgt, hängt davon ab, was Trail vom vorigen Anruf weiß:
+
+- Hat Trail von dessen Ende erfahren, ist es ein neuer Anruf, und die Zeile kommt wie sonst.
+- Hat iOS Trail vorher angehalten, kennt Trail noch den alten Anruf. Dann zeigt es ihn kurz ohne Namen, beendet ihn und
+  zeigt den neuen gleich mit Namen. Die Zeile **fehlt** dann. Entscheidend ist, was auf dem iPhone zu sehen war.
+
+`CallKit refused: ring, …` darf in diesen Nummern nicht vorkommen. Steht es da, die Zeile notieren.
 
 Dazu kommen nach dem Annehmen die bekannten Zeilen `connected …` und `first sound … ms after open`.
 
@@ -239,7 +248,7 @@ Ergebnisse nach `docs/superpowers/plans/2026-12-24-ergebnis-anrufe-klingeln-mac.
 was zu sehen war, oder „nicht geprüft“ und warum. „Kim ruft an“ und „Kim legt auf“ heißt: Fernbedienung am Mac.
 
 Die Reihenfolge ist so gewählt, dass du selten umstellen musst: erst Mobilfunk, dann alles im Heim-WLAN, dann das Konto,
-zuletzt Unterwegs, die langen Sperren und der Neustart. **Wenig Zeit?** Dann Nr. 1 bis 4, 15 bis 18, 26 und 32.
+zuletzt Unterwegs, die langen Sperren und der Neustart. **Wenig Zeit?** Dann Nr. 1 bis 4, 15 bis 18, 25, 26 und 32.
 
 ### Block 1: der erste Start, dann Mobilfunk
 
@@ -251,18 +260,20 @@ zuletzt Unterwegs, die langen Sperren und der Neustart. **Wenig Zeit?** Dann Nr.
 | 2 | Weggewischt und gesperrt, Kim ruft an. Vom Sperrbildschirm annehmen, wenn der Name da steht. Danach entsperren und Trail öffnen | Ton in beide Richtungen, auch gesperrt. In Trail steht die Seite des Gesprächs. Mit dem Pfeil weggelegt: Karte, Touren und Nachrichten sind da und lassen sich bedienen. | |
 | 3 | Im Hintergrund, iPhone entsperrt, Kim ruft an | iOS zeigt das Banner des Anrufs. Annehmen: Ton in beide Richtungen. | |
 | 4 | Gesperrt, Trail war offen. Eine Minute warten, dann ruft Kim an | wie Nr. 2 | |
-| 5 | Weggewischt und gesperrt, vorher **VPN aus**. Kim ruft an | Es klingelt als „ZeroGrid“, ohne Namen, und hört nach etwa 8 bis 10 s von selbst auf, denn Trail erreicht den Server nicht. Kim hört weiter das Freizeichen bis 45 s. Danach VPN an, Kim ruft wieder an: Es klingelt mit Namen. | |
+| 5 | Weggewischt und gesperrt, vorher **VPN aus**. Kim ruft an | Es klingelt als „ZeroGrid“, ohne Namen, und hört nach etwa 8 bis 10 s von selbst auf, denn Trail erreicht den Server nicht. Bei Kim steht die ganze Zeit „Ruft an …“, ohne Freizeichen, denn der Server erfährt nicht, dass es klingelt; nach 45 s „Nicht angenommen“. Danach VPN an, Kim ruft wieder an: Es klingelt mit Namen. | |
 
 **So geht Nr. 1, auf dem iPhone:**
 
 1. Trail ist seit Schritt 5 noch nicht geöffnet worden.
-2. In den Einstellungen WLAN aus und das VPN aus. Schaltet sich das VPN von selbst wieder ein, nimm stattdessen den
-   Flugmodus (WLAN dabei auch aus).
+2. In den Einstellungen WLAN aus und das VPN aus. Nur wenn sich das VPN von selbst wieder einschaltet, nimm
+   stattdessen den Flugmodus (WLAN dabei auch aus).
 3. Trail öffnen. Es erreicht den Server jetzt nicht. 10 Sekunden warten.
-4. **Ohne Trail zu verlassen** das Kontrollzentrum öffnen (von der oberen rechten Ecke nach unten wischen), dort das VPN
-   einschalten oder den Flugmodus ausschalten, und das Kontrollzentrum wieder schließen. Trail ist wieder da.
-   Mit dem Flugmodus-Weg nachsehen, dass das VPN läuft.
-5. 20 Sekunden warten. In Trail nichts antippen.
+4. **Ohne Trail zu verlassen** das Kontrollzentrum öffnen (von der oberen rechten Ecke nach unten wischen) und dort das
+   VPN einschalten, oder beim zweiten Weg den Flugmodus ausschalten. Noch im Kontrollzentrum nachsehen, dass das VPN
+   läuft: am Schalter oder am VPN-Zeichen. **Nicht** in der App „Einstellungen“ nachsehen, denn damit verlässt du Trail.
+   Dann das Kontrollzentrum schließen. Trail ist wieder da.
+5. Ab dem Moment, in dem das VPN läuft, 20 Sekunden warten. In Trail nichts antippen. Trail fragt den Server in dieser
+   Zeit von selbst, auch wenn das Netz erst nach dem Schließen des Kontrollzentrums kommt.
 6. Trail wegwischen, iPhone sperren, Kim ruft an.
 
 Klingelt es nicht, ist das ein wichtiger Befund: notieren, dann Trail öffnen, zum Home-Bildschirm gehen, wieder öffnen,
@@ -314,7 +325,7 @@ Heim-WLAN, Trail weggewischt und gesperrt.
 |---|---|---|---|
 | 20 | Drei Anrufe von Kim, keinen annehmen, jeden nach etwa 15 s auflegen: erst normal, dann mit „Nicht stören“ (oder einem Fokus) an, dann wieder aus. Umschalten im Kontrollzentrum, Trail nicht öffnen | Der erste klingelt. Der zweite bleibt still; bei Kim klingelt es trotzdem, es steht **nicht** „Abgelehnt“ da. Der dritte klingelt wieder. | |
 | 21 | iOS-Einstellungen → Mitteilungen → ZeroGrid Trail → aus. Kim ruft an | Es klingelt trotzdem. Danach die Mitteilungen wieder einschalten. | |
-| 22 | Flugmodus (WLAN auch aus), Kim ruft an, bis 45 s um sind. Dann Flugmodus aus und zwei Minuten warten | Es klingelt nicht, auch nicht nachträglich. „Verpasster Anruf“ steht im Gespräch, sobald Trail wieder abgleicht. | |
+| 22 | Flugmodus (WLAN auch aus), Kim ruft an, bis 45 s um sind. Dann Flugmodus aus und zwei Minuten warten | Es klingelt nicht, auch nicht nachträglich. Bei Kim steht „Ruft an …“, ohne Freizeichen, nach 45 s „Nicht angenommen“. „Verpasster Anruf“ steht im Gespräch, sobald Trail wieder abgleicht. | |
 | 23 | Telefon-App des iPhones → Anrufliste | Kein Anruf aus Trail, auch kein „ZeroGrid“. | |
 
 ### Block 5: Abmelden und wieder anmelden
@@ -337,7 +348,7 @@ abgleichen lassen und nachsehen, dass nichts mehr auf den Server wartet.
 | 29 | Aufzeichnung läuft, iPhone gesperrt, etwa 10 Minuten gehen. Trail **nicht** wegwischen, das würde die Aufzeichnung beenden. Kim ruft zweimal an: einmal nicht annehmen, einmal annehmen und kurz sprechen | Beide Male klingelt es. Der Track hat keine Lücke, auch nicht bei den Anrufen. | |
 | 30 | Weggewischt, im **Heim-WLAN** über eine Stunde gesperrt liegen lassen, dann ruft Kim an | Es klingelt mit Namen. Annehmen: Ton in beide Richtungen. Zeiten aus dem Log. | |
 | 31 | Dasselbe im **Mobilfunk** mit VPN | wie Nr. 30 | |
-| 32 | iPhone neu starten, **nicht** entsperren, Kim ruft an. Danach entsperren und Trail öffnen (siehe unten) | Der Anruf blitzt kurz als „ZeroGrid“ auf und ist wieder weg. **Danach startet Trail normal** und zeigt nicht „Die App kann nicht starten“. | |
+| 32 | iPhone neu starten, **nicht** entsperren, Kim ruft an. Danach entsperren und Trail öffnen (siehe unten) | Der Anruf blitzt kurz als „ZeroGrid“ auf und ist wieder weg. Bei Kim steht „Ruft an …“, ohne Freizeichen, bis zum „Nicht angenommen“ nach 45 s; entsperrst du vorher und öffnest Trail, kann es noch klingeln. **Danach startet Trail normal** und zeigt nicht „Die App kann nicht starten“. | |
 | 33 | Direkt nach Nr. 32: wegwischen, sperren, Kim ruft an | Es klingelt wieder normal, mit Namen. | |
 
 **Für Nr. 30 und 31** ruft der Mac nach 61 Minuten von selbst an. `caffeinate` hält ihn dabei wach; am Laptop den Deckel
@@ -384,8 +395,9 @@ Aus dem Log, in Millisekunden. In die erste Spalte die Sekunden vom Anruf am Mac
 
 Die Signaturen von PushKit und CallKit wurden unter Linux von Hand geschrieben, aus dem Gedächtnis an Apples Doku.
 
-- **`Calls/CallKitSystem.swift`, `ringNow`:** `(error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists`. Heißt der
-  Fehler anders, hier den richtigen Namen eintragen. Er bedeutet: Diesen Anruf zeigt CallKit schon.
+- **`Calls/CallKitSystem.swift`, `ringNow` und `reported`:** Ob CallKit einen Anruf zeigt, merkt sich Trail selbst und liest es
+  nicht aus dem Fehler. Eine Kennung, die beendet oder von CallKit abgewiesen ist, meldet Trail nie wieder; ein neuer Weckruf bekommt
+  eine neue. `CallKit refused: ring` im Log heißt also: iOS hat diesen Anruf wirklich nicht gezeigt.
 - **`Calls/CallWake.swift`, `handOn`:** `registry?.pushToken(for: .voIP)` soll `Data?` liefern. Offen ist auch, ob es nach dem Aus- und
   Einschalten von `desiredPushTypes` wieder ein gültiges Kennzeichen gibt. Das zeigt Nr. 26.
 - **`Calls/CallWake.swift`, `PKPushRegistryDelegate`:** Die drei Methoden sind `nonisolated` und gehen mit
@@ -398,9 +410,9 @@ Die Signaturen von PushKit und CallKit wurden unter Linux von Hand geschrieben, 
 
 ## Was unter Linux geprüft wurde und was nicht
 
-| Prüfung (Code von `89c2cd42`) | Ergebnis |
+| Prüfung (Code von `64d553bb`) | Ergebnis |
 |---|---|
-| Swift-Tests mit XCTest von Linux | 401 bestanden, 0 gescheitert |
+| Swift-Tests mit XCTest von Linux | 413 bestanden, 0 gescheitert |
 | `swiftc -parse` über alle 273 Swift-Dateien unter `apps/` | ohne Fehler |
 | Änderungen am Kern und am Server | keine |
 

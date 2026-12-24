@@ -489,8 +489,9 @@ Protokoll.
 - Mit `[apple]` weckt der Server iPhones, die sich für Anrufe angemeldet haben und nicht binnen 1,5
   Sekunden klingeln, mit einem eigenen Weckruf. Er trägt gar nichts: keinen Namen, kein Konto, keine
   Kennung; Apple erfährt nur, dass und wann es klingeln soll. Wer ruft, fragt Trail beim Server.
-- Anrufe stehen nur im Arbeitsspeicher. Startet der Server im Gespräch neu, geht das Gespräch weiter,
-  aber es entsteht keine Zeile.
+- Laufende Gespräche überstehen einen normalen Neustart des Servers (`data/calls.json`, siehe oben „Neustart
+  im Gespräch“) und bekommen am Ende ihre Zeile. Nur nach einem Absturz fehlt sie. Ein Anruf, der beim
+  Neustart erst klingelt, geht verloren.
 - Wer wen anruft, steht nicht im Protokoll, weder beim Server noch bei coturn; in der Unterhaltung der
   beiden steht es, wie eine Nachricht. coturn schreibt mit der Vorlage nur seinen Start und Fehler auf:
   bei einem falschen Zugang dessen Namen (Ablauf und Zufallszahl), bei einem verbotenen Ziel dessen

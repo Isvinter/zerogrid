@@ -98,7 +98,7 @@ enum CallTexts { static let unknown = "ZeroGrid" }
 | Lage beim Weckruf | Anzeige | danach |
 |---|---|---|
 | nichts läuft | `ringNow(neu, "ZeroGrid")` | `calls.woken()` |
-| ein Anruf klingelt hier schon, oder ein geweckter wartet | `ringNow(dieselbe id, ihr Name)`; dass iOS die Doppelung abweist, ändert nichts am Anruf | `calls.woken()` |
+| ein Anruf klingelt hier schon, oder ein geweckter wartet | `ringNow(dieselbe id, ihr Name)`; dass iOS die Doppelung abweist, ändert nichts am Anruf. *Nachtrag:* eine neue `id`, wenn die alte beendet oder von iOS abgewiesen ist (stiller Anruf, oder der Nutzer hat abgelehnt) | `calls.woken()` |
 | ein eigener oder angenommener Anruf besteht | `ringNow(neu, "ZeroGrid")`, in `done(true)` sofort `ended(.failed)` | `calls.woken()` nicht |
 
 - Nennt der Kern danach einen klingelnden Anruf, wird daraus **der** Anruf unter der gezeigten `id`: `rename`, kein zweites `ring`. War `answered`: gleich annehmen. War `declined`: `calls.decline`, nichts anzeigen.
@@ -107,7 +107,7 @@ enum CallTexts { static let unknown = "ZeroGrid" }
 - Annehmen ohne bekannten Anruf meldet sofort `onRuns(true)` (Stimme und Notizen geben den Ton frei, bevor CallKit ihn holt) und beim Ende `onRuns(false)`, öffnet aber noch keine Seite. Ist der Anruf inzwischen vorbei, endet die Anzeige, ohne Zeile.
 - Zeit im Hintergrund ab dem Weckruf gehalten, wie bei `ring`.
 - `reset()` beendet auch einen wartenden geweckten Anruf (`.failed`).
-- `CallKitSystem.ring` und `ringNow` teilen sich denselben Weg; `ringNow` ruft `reportNewIncomingCall` vor der Rückkehr auf. Weist CallKit eine `id` ab, die es schon zeigt, bleibt sie in `calls`, und `done` bekommt `true`.
+- `CallKitSystem.ring` und `ringNow` teilen sich denselben Weg; `ringNow` ruft `reportNewIncomingCall` vor der Rückkehr auf. Weist CallKit eine `id` ab, die es schon zeigt, bleibt sie in `calls`, und `done` bekommt `true`. *Nachtrag:* Ob es sie zeigt, weiß `CallKitSystem` selbst (`taken`, `asked`), nicht der Fehler; jede andere Abweisung gibt `false` und eine Zeile im Log.
 
 - [ ] **Step 1: Tests schreiben** (`CallControllerTests`): die aus Review Focus 1, 2, 3 und 5, dazu `testAPushShowsACallBeforeItReturns` (nach `woken()` steht `system ringNow ZeroGrid` ohne Warten im Log, vor `core woken`), `testTheNameFollows`, `testNoAnswerOfTheCoreEndsTheCall`, `testAPushDuringATalkShowsAndEndsAtOnce` (das Gespräch bleibt), `testNotDisturbedAfterAPushDeclinesNothing`, `testResetEndsAWokenCall`, `testAnsweringAnUnknownCallTakesTheAudio`; in `standins/tests/CallKitCheck.swift` des Linux-Gerüsts: eine zweite Meldung derselben `id` lässt den Anruf bestehen.
 - [ ] **Step 2: Rot sehen, umsetzen.** Der Controller bleibt frei von CallKit, PushKit und UIKit.

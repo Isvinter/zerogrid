@@ -453,6 +453,8 @@ Beim Bauen entschieden:
 8. **Der nächste Anruf nach einem nicht angenommenen:** iOS kann Trail anhalten, bevor es vom Ende eines Anrufs erfährt.
    Der nächste Weckruf trifft dann auf den alten Anruf. War der hier schon still, zeigt Trail ihn ohne Namen. Stellt er
    sich als beendet heraus, fragt Trail einmal nach, ob ein anderer klingelt. Der alte Name kann dabei kurz zu sehen sein.
+   Für CallKit bekommt der stille Anruf dabei eine neue Kennung, ebenso ein Weckruf nach dem Ablehnen: Eine beendete oder von
+   CallKit abgewiesene Kennung meldet Trail nie wieder, denn sonst bliebe das iPhone womöglich still.
 9. Kommt ein Weckruf während eines anderen Gesprächs, zeigt Trail kurz einen Anruf und beendet ihn sofort, denn Apple
    verlangt für jeden Weckruf eine Anzeige. Das Gespräch läuft weiter.
 10. Klingelt es noch ohne Namen und tippt man auf das Telefon, beginnt kein eigener Anruf; es steht „Du bist schon in
@@ -462,8 +464,9 @@ Beim Bauen entschieden:
     lässt.
 12. Hat iOS die Oberfläche vor dem ersten Entsperren angelegt und steht dort „Die App kann nicht starten“, versucht Trail
     es neu, sobald es nach vorn kommt.
-13. Hat der Server seit dem Start noch nicht gesagt, ob er Anrufe kann, fragt Trail auch nach der Rückkehr aus dem
-    Kontrollzentrum noch einmal, denn dort schaltet man das VPN ein.
+13. Hat der Server seit dem Start noch nicht gesagt, ob er Anrufe kann, fragt Trail nach der Rückkehr aus dem
+    Kontrollzentrum noch einmal, denn dort schaltet man das VPN ein, und auch, sobald sich das Netz ändert, während Trail
+    vorn ist. Ein gescheitertes Anmelden für den Weckruf versucht es bei denselben Gelegenheiten wieder.
 14. Ist niemand angemeldet, schaltet Trail PushKit aus, auch wenn eine frühere Anmeldung es eingeschaltet hatte. Weckt der
     Server für eine andere App-Kennung, versucht Trail das Anmelden erst beim nächsten Start oder mit einem anderen
     Konto wieder.
