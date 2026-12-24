@@ -19,6 +19,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use uuid::Uuid;
 
 use crate::accounts::Accounts;
+use crate::call_file::CallFile;
 use crate::calls::{CallState, Effect, Member};
 use crate::chats::CallLine;
 use crate::http::{Log, blocking};
@@ -63,6 +64,8 @@ pub(crate) struct Services {
     pub(crate) items: Arc<Items>,
     pub(crate) waiters: Waiters,
     pub(crate) wakes: Option<Arc<Wakes>>,
+    /// Where calls that run wait for the next server.
+    pub(crate) file: Arc<CallFile>,
     /// Where problems go.
     pub(crate) log: Log,
 }
@@ -125,15 +128,17 @@ impl CallHub {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Starts watching time and accounts, writing lines and waking phones, on
-    /// the runtime of the caller. Once only. What it returns ends after `close`, when the
-    /// last line is written.
+    /// Goes on with the calls of the server before this one and starts watching
+    /// time and accounts, writing lines and waking phones, on the runtime of the
+    /// caller. Once only, and before any connection is taken. What it returns
+    /// ends after `close`, when the last line is written.
     pub(crate) fn start(self: &Arc<Self>) -> Option<JoinHandle<()>> {
         let lines = self
             .lines
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;
+        self.restore();
         if let Some(phones) = &self.phones {
             let hub = self.clone();
             phones.start(move |call| hub.lock().state.is_ringing(call));
@@ -149,13 +154,29 @@ impl CallHub {
         Some(tokio::spawn(write_lines(self.clone(), lines)))
     }
 
-    /// Closes all connections and takes no more. Calls that still run leave
-    /// no line.
+    fn restore(&self) {
+        let now_ms = now_ms();
+        match self.services.file.take(now_ms) {
+            Ok(calls) => self.lock().state.restore(calls, Instant::now(), now_ms),
+            Err(e) => self.problem(&format!("the running calls could not be read: {e}")),
+        }
+    }
+
+    /// Closes all connections and takes no more. Calls that run go on with the
+    /// next server, if it comes soon; those that ring are lost, without a line.
     pub(crate) fn close(&self) {
         self.stop.cancel();
-        let mut inner = self.lock();
-        inner.lines = None;
-        inner.connections.clear();
+        let now_ms = now_ms();
+        let calls = {
+            let mut inner = self.lock();
+            // From here on no connection counts, so nothing changes any more.
+            inner.lines = None;
+            inner.connections.clear();
+            inner.state.saved(Instant::now(), now_ms)
+        };
+        if let Err(e) = self.services.file.save(calls, now_ms) {
+            self.problem(&format!("the running calls could not be kept: {e}"));
+        }
     }
 
     /// Waits until no socket is open any more.
@@ -489,6 +510,7 @@ mod tests {
             items: Arc::new(Items::new(db)),
             waiters: Waiters::default(),
             wakes: None,
+            file: Arc::new(CallFile::new(dir.path())),
             log: Log::Memory(Arc::default()),
         };
         (dir, Arc::new(CallHub::new(turn.unwrap(), services)))
