@@ -13,6 +13,7 @@ final class CallWaker<Host>: CallSystemDelegate {
         let id = UUID()
         /// Whether the system shows it; nil as long as it has not said so.
         var shows: Bool?
+        var answered = false
         /// The user has ended it.
         var declined = false
         /// What the system told of it, in its order.
@@ -150,7 +151,7 @@ final class CallWaker<Host>: CallSystemDelegate {
             woken.time = nil
             return held.giveBack()
         }
-        giveUp(.unanswered)
+        giveUp(waiting?.answered == true ? .failed : .unanswered)
         held.giveBack(after: 0.5)
     }
 
@@ -166,7 +167,9 @@ final class CallWaker<Host>: CallSystemDelegate {
     func systemStarted(_ id: UUID) {}
 
     func systemAnswered(_ id: UUID) {
-        keep(id) { $0.systemAnswered(id) }?.shows = true
+        guard let woken = keep(id, { $0.systemAnswered(id) }) else { return }
+        woken.answered = true
+        woken.shows = true
     }
 
     func systemEnded(_ id: UUID) {

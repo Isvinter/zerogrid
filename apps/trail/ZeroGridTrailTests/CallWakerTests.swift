@@ -317,4 +317,14 @@ final class CallWakerTests: XCTestCase {
         XCTAssertEqual(made.count, 1, "the next push finds it")
         XCTAssertEqual(log.count("woken"), 0)
     }
+
+    func testTimeRunsOutAfterAnswering() async {
+        waker.pushed()
+        system.delegate?.systemAnswered(system.id)
+        background.expire()
+        XCTAssertEqual(log.count("ended failed"), 1)
+        XCTAssertEqual(log.count("ended unanswered"), 0)
+        core.release()
+        await settle()
+    }
 }

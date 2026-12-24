@@ -22,6 +22,9 @@ private final class FakeCallCore: @unchecked Sendable {
     private var _holds = false
     private var _known: Bool? = true
     private var _available: Bool? = true
+    private var _why = "unreachable"
+    private var _holdsSupport = false
+    private let supportGate = DispatchSemaphore(value: 0)
 
     init(_ log: CallLog) { self.log = log }
 
@@ -39,6 +42,18 @@ private final class FakeCallCore: @unchecked Sendable {
         set { lock.withLock { _available = newValue } }
     }
 
+    /// The error of `available` when it is nil.
+    var why: String {
+        get { lock.withLock { _why } }
+        set { lock.withLock { _why = newValue } }
+    }
+    /// `available` waits for `answerSupport`.
+    var holdsSupport: Bool {
+        get { lock.withLock { _holdsSupport } }
+        set { lock.withLock { _holdsSupport = newValue } }
+    }
+    func answerSupport() { supportGate.signal() }
+
     func willReturn(_ id: String) { lock.withLock { _ids.append(.success(id)) } }
     func willFail(_ code: String) {
         lock.withLock { _ids.append(.failure(CoreError.Failed(code: code, message: "broken"))) }
@@ -51,13 +66,17 @@ private final class FakeCallCore: @unchecked Sendable {
     }
 
     private func answer(_ value: Bool?) throws -> Bool {
-        guard let value else { throw CoreError.Failed(code: "unreachable", message: "broken") }
+        guard let value else { throw CoreError.Failed(code: why, message: "broken") }
         return value
     }
 
     var calls: CallCalls {
         CallCalls(
-            available: { self.offMain("core available"); return try self.answer(self.available) },
+            available: {
+                self.offMain("core available")
+                if self.holdsSupport { self.supportGate.wait() }
+                return try self.answer(self.available)
+            },
             known: { self.offMain("core known"); return try self.answer(self.known) },
             start: { peer in
                 self.offMain("core start \(peer)")
@@ -1637,6 +1656,90 @@ final class CallControllerTests: XCTestCase {
         calls.refreshSupport()
         await wait("the answer") { told.count == 2 }
         XCTAssertEqual(told, [true, false])
+    }
+
+    /// Signed out, but Trail ended before it could say so: nothing may go on ringing here.
+    func testNobodySignedInIsToldAsNoCalls() async {
+        var told: [Bool] = []
+        calls.onSupport = { told.append($0) }
+        core.known = false
+        core.available = nil
+        calls.refreshSupport()
+        await wait(for: "core available")
+        await settle()
+        XCTAssertEqual(told, [], "not reached")
+        core.why = "not_signed_in"
+        calls.refreshSupport()
+        await wait("the answer") { !told.isEmpty }
+        XCTAssertEqual(told, [false])
+        // Of an account that went.
+        core.holdsSupport = true
+        calls.refreshSupport()
+        await wait("the question") { log.count("core available") == 3 }
+        core.holdsSupport = false
+        core.available = true
+        calls.reset()
+        core.answerSupport()
+        await wait("the new account") { told.count == 2 }
+        await settle()
+        XCTAssertEqual(told, [false, true])
+    }
+
+    /// Back from the Control Centre, where the network was turned on: Trail was in front all along.
+    func testTheServerIsAskedAgainUntilItAnswers() async {
+        core.known = false
+        core.available = nil
+        calls.setInFront(true)
+        await wait(for: "core available")
+        await settle()
+        core.available = true
+        calls.setInFront(true)
+        await wait("the support") { calls.supported }
+        await settle()
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2, "it has answered")
+        XCTAssertEqual(log.count("core listen true"), 1)
+        calls.reset()
+        await wait("the new account") { log.count("core available") == 3 }
+        await settle()
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 3)
+    }
+
+    func testOneQuestionForTheSupportAtATime() async {
+        core.known = false
+        core.available = nil
+        core.holdsSupport = true
+        calls.setInFront(true)
+        await wait(for: "core available")
+        calls.setInFront(true)
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 1)
+        core.holdsSupport = false
+        core.available = true
+        core.answerSupport()
+        await wait("the support") { calls.supported }
+        await settle()
+        XCTAssertEqual(log.count("core available"), 1)
+    }
+
+    /// iOS halts Trail with the question under way, which then fails: that must not use up the return.
+    func testAQuestionThatFailsAfterTheReturnIsAskedAgainOnce() async {
+        core.known = false
+        core.available = nil
+        core.holdsSupport = true
+        calls.setInFront(true)
+        await wait(for: "core available")
+        calls.setInFront(false)
+        calls.setInFront(true)
+        core.holdsSupport = false
+        core.answerSupport()
+        await wait("the second question") { log.count("core available") == 2 }
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2)
     }
 
     func testTheCallerOfAPushIsTold() async {

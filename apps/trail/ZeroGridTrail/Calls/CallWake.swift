@@ -34,6 +34,8 @@ final class CallWake: NSObject, CallPushSystem {
     /// From now on tokens go to `push`; one that came before goes at once.
     func attach(_ push: CallPush) {
         self.push = push
+        // The launch may not have been able to read that it is off.
+        if isSet, !on { registry?.desiredPushTypes = [] }
         handOn()
     }
 
@@ -53,9 +55,11 @@ final class CallWake: NSObject, CallPushSystem {
 
     /// Before the first unlocking after a restart iOS starts Trail for a push, but its settings
     /// cannot be read yet and look as if never set. Once set, `on` is always there, on or off.
-    private var unreadable: Bool {
-        UserDefaults.standard.object(forKey: Self.key) == nil && !UIApplication.shared.isProtectedDataAvailable
-    }
+    /// Protected data is not available on any locked iPhone; that does no harm, as `on` has to be
+    /// missing too.
+    private var unreadable: Bool { !isSet && !UIApplication.shared.isProtectedDataAvailable }
+
+    private var isSet: Bool { UserDefaults.standard.object(forKey: Self.key) != nil }
 
     private func listen() {
         let registry = registry ?? PKPushRegistry(queue: .main)

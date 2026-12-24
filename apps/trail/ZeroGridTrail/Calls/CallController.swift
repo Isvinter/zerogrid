@@ -48,8 +48,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
     var onRuns: ((Bool) -> Void)?
     /// The own call rings at the other one and the audio is there: time for the ringback tone.
     var onRinging: ((Bool) -> Void)?
-    /// The server has said itself whether it connects calls: also if nothing changes, but neither
-    /// what was known before nor an error.
+    /// The server has said itself whether it connects calls, also if nothing changes; false too if
+    /// nobody is signed in. What was known before is not told, nor any other error.
     var onSupport: ((Bool) -> Void)?
     /// The core has told whose call the system shows because of a push.
     var onCallerKnown: (() -> Void)?
@@ -204,6 +204,11 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private let starts = DispatchQueue(label: "de.zeibig.zerogrid.trail.call-start", qos: .userInitiated)
     /// Whether the server connects calls; apart, as it waits for the server.
     private let support = DispatchQueue(label: "de.zeibig.zerogrid.trail.call-support", qos: .userInitiated)
+    /// The server is being asked for this account, and was to be asked once more meanwhile.
+    private var supportAsked = false
+    private var supportAgain = false
+    /// It has answered since the start or the last change of the account.
+    private var supportAnswered = false
     private var watch: AnyCancellable?
 
     /// The call that rings or runs here.
@@ -970,7 +975,11 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     /// The app is in front, or in the background: only in front it hears of calls by itself.
     func setInFront(_ on: Bool) {
-        guard on != inFront else { return }
+        guard on != inFront else {
+            // Back from the Control Centre, say, where the network was turned on.
+            if on, !supportAnswered { refreshSupport() }
+            return
+        }
         inFront = on
         calls.listen(on)
         guard on else { return }
@@ -979,19 +988,45 @@ final class CallController: ObservableObject, CallSystemDelegate {
     }
 
     /// Reads whether the server connects calls: what is known at once, then the server's answer.
-    /// An error leaves it as it is.
+    /// An error leaves it as it is. One question at a time: a wish meanwhile counts only if that
+    /// one fails, as it does when iOS has halted Trail over it.
     func refreshSupport() {
+        guard !supportAsked else {
+            supportAgain = true
+            return
+        }
+        supportAsked = true
+        supportAgain = false
         let account = account
         let calls = calls
         support.async {
-            for (read, own) in [(calls.known, false), (calls.available, true)] {
-                guard let supported = try? read() else { continue }
+            if let known = try? calls.known() {
                 DispatchQueue.main.async {
-                    guard account == self.account else { return }
-                    if supported != self.supported { self.supported = supported }
-                    if own { self.onSupport?(supported) }
+                    guard account == self.account, known != self.supported else { return }
+                    self.supported = known
                 }
             }
+            let answer = Result { try calls.available() }
+            DispatchQueue.main.async {
+                guard account == self.account else { return }
+                self.supportAsked = false
+                self.supportSaid(answer)
+            }
+        }
+    }
+
+    private func supportSaid(_ answer: Result<Bool, Error>) {
+        switch answer {
+        case .success(let on):
+            supportAnswered = true
+            if on != supported { supported = on }
+            onSupport?(on)
+        case .failure(let error) where WakeController.code(error) == "not_signed_in":
+            // There is nobody to ask until the account changes.
+            supportAnswered = true
+            onSupport?(false)
+        case .failure:
+            if supportAgain { refreshSupport() }
         }
     }
 
@@ -1012,6 +1047,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
         message = nil
         microphoneMissing = false
         supported = false
+        supportAsked = false
+        supportAnswered = false
         refreshSupport()
     }
 }

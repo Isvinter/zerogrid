@@ -110,6 +110,10 @@ private struct RootView: View {
         case .failed(let message):
             Text("Die App kann nicht starten: \(message)")
                 .padding()
+                // iOS may have made the screen before the first unlocking, when nothing can be read.
+                .onChange(of: scenePhase) { scene in
+                    if scene == .active { phase = .starting }
+                }
         }
     }
 
