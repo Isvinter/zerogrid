@@ -248,6 +248,7 @@ private struct RootView: View {
                     unregister: { try core.callPushUnregister() }, system: delegate.callWake,
                     topic: Bundle.main.bundleIdentifier ?? "", sandbox: WakeController.sandbox)
                 calls.onSupport = { [weak push] in push?.supportChanged($0) }
+                calls.onNetwork = { [weak push] in push?.networkChanged() }
                 delegate.callWake.attach(push)
                 callPush = push
                 #endif
@@ -450,7 +451,8 @@ private struct RootView: View {
             self.callPush = callPush
             self.tidy = tidy
             self.account = account
-            callWindow = CallWindow(calls: calls, pages: pages, dark: map.$dark.eraseToAnyPublisher())
+            let callWindow = CallWindow(calls: calls, pages: pages, dark: map.$dark.eraseToAnyPublisher())
+            self.callWindow = callWindow
             #if DEBUG && targetEnvironment(simulator)
             CallRemote.start(calls: calls, messages: messages)
             #endif
@@ -479,6 +481,8 @@ private struct RootView: View {
                 messages.setAppActive(true)
                 live.setMapVisible(true)
                 calls.setInFront(true)
+                // A call may have been answered before there was a screen.
+                callWindow.update()
                 tidy?.run()
             }
         case .failure(let error):

@@ -153,6 +153,35 @@ final class CallPushTests: XCTestCase {
         XCTAssertTrue(kit.on)
     }
 
+    func testWithoutNetworkItTriesAgainOnceThereIsOne() async {
+        let push = push()
+        core.fail("unreachable")
+        push.supportChanged(true)
+        push.tokenArrived(token)
+        await settle()
+        push.networkChanged()
+        await settle()
+        push.networkChanged()
+        await settle()
+        XCTAssertEqual(log.count("register"), 2)
+    }
+
+    /// The one under way began without the network and still fails.
+    func testTheNetworkComesWhileItTries() async {
+        let push = push()
+        core.holds = true
+        core.fail("unreachable")
+        push.supportChanged(true)
+        push.tokenArrived(token)
+        await wait("the first") { log.count("register") == 1 }
+        push.networkChanged()
+        core.holds = false
+        core.release()
+        await wait("the second") { log.count("register") == 2 }
+        await settle()
+        XCTAssertEqual(log.count("register"), 2)
+    }
+
     func testAccessEndedTurnsPushKitOff() async {
         let push = push(on: true)
         push.tokenArrived(token)

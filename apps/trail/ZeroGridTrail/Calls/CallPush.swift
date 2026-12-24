@@ -31,6 +31,8 @@ final class CallPush {
     /// one for each device, so telling it again after a start does no harm.
     private var registered: Data?
     private var registering: Data?
+    /// The network changed while a token was on its way: if that fails, it is told once more.
+    private var again = false
     /// The server wakes another app: not asked again for this account until the next start.
     private var refused = false
     /// The access ended; each later round says so again.
@@ -90,6 +92,12 @@ final class CallPush {
         unregisterAtServer()
     }
 
+    /// The phone has another network, or one again.
+    func networkChanged() {
+        again = registering != nil
+        tell()
+    }
+
     /// The app is in front again: what failed before may work now.
     func becameActive() { tell() }
 
@@ -116,6 +124,10 @@ final class CallPush {
         case .success: registered = token
         case .failure(let error): refused = refused || WakeController.code(error) == "wrong_topic"
         }
+        if again {
+            again = false
+            tell()
+        }
     }
 
     /// At once and without a network.
@@ -125,6 +137,7 @@ final class CallPush {
         token = nil
         registered = nil
         registering = nil
+        again = false
         system.on = false
     }
 

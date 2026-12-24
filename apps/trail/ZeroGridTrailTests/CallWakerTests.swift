@@ -256,11 +256,28 @@ final class CallWakerTests: XCTestCase {
         system.delegate?.systemEnded(system.id)
         waker.pushed()
         XCTAssertEqual(log.lines.filter { $0 != "open" }, ["ringNow ZeroGrid", "ringNow ZeroGrid", "ended failed"])
-        XCTAssertEqual(Set(system.ids).count, 1)
+        XCTAssertEqual(Set(system.ids).count, 2, "the system knows the first as ended")
         core.release()
         await wait(for: "woken")
         kimCalls()
         XCTAssertEqual(log.count("decline B"), 1)
+    }
+
+    func testRefusedAndPushedAgainHasANewId() async {
+        system.holds = true
+        waker.pushed()
+        let old = system.id
+        system.said(false)
+        waker.pushed()
+        XCTAssertNotEqual(system.id, old)
+        system.delegate?.systemEnded(old)
+        system.said(true)
+        core.release()
+        await wait(for: "woken")
+        kimCalls()
+        XCTAssertEqual(log.count("rename Kim"), 1)
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("answer B"), 1)
     }
 
     func testTheAppOpensWhileTheCoreOpens() async {

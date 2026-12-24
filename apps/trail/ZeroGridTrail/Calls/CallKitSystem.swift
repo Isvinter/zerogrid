@@ -20,6 +20,8 @@ final class CallKitSystem: NSObject, CallSystem {
     private var calls: Set<UUID> = []
     /// Those among them that CallKit took and so shows, whatever it says to a second report.
     private var taken: Set<UUID> = []
+    /// Those whose first report CallKit has not answered yet.
+    private var asked: Set<UUID> = []
 
     override init() {
         let configuration = CXProviderConfiguration()
@@ -48,20 +50,31 @@ final class CallKitSystem: NSObject, CallSystem {
 
     func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
         calls.insert(id)
+        let first = asked.insert(id).inserted
         provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
-            let known = (error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists
-            if let error, !known { Self.logFailure("ring", error) }
             DispatchQueue.main.async {
-                // One that is shown already stays, for whatever reason the second report is refused.
-                let shows = error == nil || known || self.taken.contains(id)
-                if !shows {
-                    self.calls.remove(id)
-                } else if self.calls.contains(id) {
-                    self.taken.insert(id)
-                }
-                done(shows)
+                if first { self.asked.remove(id) }
+                done(self.reported(id, error, again: !first))
             }
         }
+    }
+
+    /// What CallKit says to a report; true if it shows the call.
+    private func reported(_ id: UUID, _ error: Error?, again: Bool) -> Bool {
+        if let error {
+            // One that is shown already stays, for whatever reason the second report is refused.
+            if taken.contains(id) || (again && asked.contains(id)) { return true }
+            Self.logFailure("ring", error)
+            calls.remove(id)
+            return false
+        }
+        if calls.contains(id) {
+            taken.insert(id)
+        } else {
+            // It ended here while the report was on its way: nobody else would end it there.
+            provider.reportCall(with: id, endedAt: nil, reason: .failed)
+        }
+        return true
     }
 
     func rename(_ id: UUID, name: String) {

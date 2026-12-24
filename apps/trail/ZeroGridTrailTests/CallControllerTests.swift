@@ -993,7 +993,7 @@ final class CallControllerTests: XCTestCase {
         calls.woken()
         system.delegate?.systemEnded(system.id)
         calls.woken()
-        XCTAssertEqual(system.ids.count, 1)
+        XCTAssertEqual(system.ids.count, 2, "the system knows the first as ended")
         XCTAssertEqual(log.count("core woken"), 2)
         tell("B", .incoming, own: false)
         system.rangNow(true)
@@ -1164,7 +1164,7 @@ final class CallControllerTests: XCTestCase {
         tell("D", .incoming, peer: "alex", own: false)
         await wait(for: "system ring Alex", line: line)
         await settle()
-        XCTAssertEqual(system.ids.count, 2, line: line)
+        XCTAssertEqual(system.ids.count, 3, "B had two", line: line)
         XCTAssertTrue(background.holds, line: line)
         system.delegate?.systemAnswered(system.id)
         tell("D", .talking, peer: "alex", own: false, ms: 0)
@@ -1255,7 +1255,96 @@ final class CallControllerTests: XCTestCase {
         system.ringsNow = true
         calls.woken()
         XCTAssertTrue(background.holds)
+        XCTAssertEqual(system.ids.count, 3, "never again one that was refused")
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+    }
+
+    /// The system may refuse an id that it was told is over, and the phone would stay silent.
+    func testAPushForASilentCallHasANewId() async {
+        await kimCalls()
+        let old = system.id
+        background.expire()
+        XCTAssertEqual(ended(), ["system ended unanswered"])
+        calls.woken()
+        let new = system.id
+        XCTAssertNotEqual(new, old)
+        // What comes late for the old one touches nothing.
+        system.delegate?.systemAnswered(old)
+        system.delegate?.systemEnded(old)
+        calls.wokenShows(old, false)
+        XCTAssertEqual(log.count("runs true"), 0)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core answer") || $0.hasPrefix("core decline") })
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        // One more push for the one that is shown now.
+        calls.woken()
+        XCTAssertEqual(system.ids, [old, new])
+        system.delegate?.systemAnswered(new)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        let shown = calls.shown?.id
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertEqual(calls.shown?.id, shown)
+        XCTAssertEqual(calls.shown?.phase, .talking)
+        system.delegate?.systemMuted(old, true)
+        system.delegate?.systemEnded(old)
+        XCTAssertFalse(calls.muted)
+        XCTAssertEqual(calls.shown?.phase, .talking)
+        tell("B", .over(reason: "hangup"), own: false)
+        XCTAssertEqual(ended(), ["system ended unanswered", "system ended remote"])
+        XCTAssertEqual(log.count("runs true"), 1)
+        XCTAssertEqual(log.count("runs false"), 1)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testAPushForADeclinedCallHasANewId() async {
+        calls.woken()
+        let old = system.id
+        system.delegate?.systemEnded(old)
+        system.ringsNow = nil
+        calls.woken()
+        let new = system.id
+        XCTAssertNotEqual(new, old)
+        for id in [old, new] {
+            system.delegate?.systemAnswered(id)
+            system.delegate?.systemEnded(id)
+        }
+        XCTAssertEqual(log.count("runs true"), 0)
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("core decline B"), 1)
+        XCTAssertEqual(log.count("core answer B"), 0)
+        await wait("given back") { !background.holds }
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testAPushAfterARefusedOneHasANewId() async {
+        system.ringsNow = false
+        calls.woken()
+        let old = system.id
+        system.ringsNow = true
+        calls.woken()
+        XCTAssertNotEqual(system.id, old)
+        calls.wokenShows(old, false)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        XCTAssertEqual(background.begun, 1)
+    }
+
+    /// The end waits for the answer of the system; the push takes it back, and there is one display.
+    func testAPushForASilentCallTheSystemHasNotAnsweredFor() async {
+        system.rings = nil
+        await kimCalls()
+        background.expire()
+        XCTAssertEqual(ended(), [], "the system does not know it yet")
+        calls.woken()
         XCTAssertEqual(system.ids.count, 1)
+        system.rang(true)
+        await settle()
+        XCTAssertEqual(ended(), [])
         system.delegate?.systemAnswered(system.id)
         XCTAssertEqual(log.count("core answer B"), 1)
     }
@@ -1406,6 +1495,8 @@ final class CallControllerTests: XCTestCase {
         system.delegate?.systemAnswered(id)
         XCTAssertEqual(log.count("core answer B"), 1)
         calls.reset()
+        // The question for the support, which is on another thread.
+        await settle()
 
         // Beside one that waits.
         calls.woken()
@@ -1706,6 +1797,33 @@ final class CallControllerTests: XCTestCase {
         calls.setInFront(true)
         await settle()
         XCTAssertEqual(log.count("core available"), 3)
+    }
+
+    /// The network came by itself while Trail was in front all along.
+    func testTheServerIsAskedAgainWithTheNetwork() async {
+        core.known = false
+        core.available = nil
+        network.onChange?()
+        await settle()
+        XCTAssertEqual(log.count("core available"), 0, "not in front")
+        calls.setInFront(true)
+        await wait(for: "core available")
+        await settle()
+        core.available = true
+        network.onChange?()
+        await wait("the support") { calls.supported }
+        await settle()
+        network.onChange?()
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2, "it has answered")
+        XCTAssertEqual(log.count("core network"), 3)
+    }
+
+    func testAnotherNetworkIsTold() {
+        var told = 0
+        calls.onNetwork = { told += 1 }
+        network.onChange?()
+        XCTAssertEqual(told, 1)
     }
 
     func testOneQuestionForTheSupportAtATime() async {

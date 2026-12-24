@@ -10,7 +10,8 @@ final class CallWaker<Host>: CallSystemDelegate {
     /// A call shown for a push before there is a controller.
     @MainActor
     private final class Woken {
-        let id = UUID()
+        /// A new one once the system has refused it.
+        var id = UUID()
         /// Whether the system shows it; nil as long as it has not said so.
         var shows: Bool?
         var answered = false
@@ -87,12 +88,17 @@ final class CallWaker<Host>: CallSystemDelegate {
         let woken = waiting ?? Woken()
         waiting = woken
         if woken.declined {
-            // It has to be shown once more, but rings no more.
+            // The push has to show a call, but this one rings no more.
+            let id = UUID()
             let system = system
-            system.ringNow(woken.id, name: CallTexts.unknown) { if $0 { system.ended(woken.id, .failed) } }
+            system.ringNow(id, name: CallTexts.unknown) { if $0 { system.ended(id, .failed) } }
         } else {
-            if woken.shows == false { woken.shows = nil }
-            system.ringNow(woken.id, name: CallTexts.unknown) { [weak self] in self?.said(woken, $0) }
+            if woken.shows == false {
+                woken.id = UUID()
+                woken.shows = nil
+            }
+            let id = woken.id
+            system.ringNow(id, name: CallTexts.unknown) { [weak self] in self?.said(woken, id, $0) }
         }
         if woken.time == nil {
             woken.time = CallController.HeldTime(background) { [weak self] in self?.timeIsOver($0) }
@@ -100,14 +106,15 @@ final class CallWaker<Host>: CallSystemDelegate {
     }
 
     /// The system shows the call, or does not let it ring.
-    private func said(_ woken: Woken, _ shows: Bool) {
+    private func said(_ woken: Woken, _ id: UUID, _ shows: Bool) {
         if let end = woken.over {
-            if shows { system.ended(woken.id, end) }
+            if shows { system.ended(id, end) }
             woken.time?.giveBack()
-        } else if woken === waiting {
+        } else if woken !== waiting {
+            made?.wokenShows(id, shows)
+        } else if woken.id == id, woken.shows == nil {
+            // After a second push the system answers twice.
             woken.shows = shows
-        } else {
-            made?.wokenShows(woken.id, shows)
         }
     }
 
