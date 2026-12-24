@@ -51,4 +51,13 @@ final class AppCallSystemTests: XCTestCase {
         system.answer(id)
         XCTAssertEqual(log.events, ["ended"])
     }
+
+    func testThereIsOneCallAtATime() {
+        let id = UUID()
+        var shows: [Bool] = []
+        for id in [id, id, UUID()] { system.ringNow(id, name: "ZeroGrid") { shows.append($0) } }
+        XCTAssertEqual(shows, [true, true, false])
+        system.answer(id)
+        XCTAssertEqual(log.events, ["answered", "audio true"])
+    }
 }

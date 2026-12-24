@@ -39,16 +39,28 @@ final class CallKitSystem: NSObject, CallSystem {
     }
 
     func ring(_ id: UUID, name: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            ringNow(id, name: name) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
         calls.insert(id)
-        return await withCheckedContinuation { continuation in
-            provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
-                if let error { Self.logFailure("ring", error) }
-                DispatchQueue.main.async {
-                    if error != nil { self.calls.remove(id) }
-                    continuation.resume(returning: error == nil)
-                }
+        provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
+            // Refused because it is shown already: then it stays.
+            let shows = error == nil
+                || (error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists
+            if let error, !shows { Self.logFailure("ring", error) }
+            DispatchQueue.main.async {
+                if !shows { self.calls.remove(id) }
+                done(shows)
             }
         }
+    }
+
+    func rename(_ id: UUID, name: String) {
+        guard calls.contains(id) else { return }
+        provider.reportCall(with: id, updated: Self.update(name))
     }
 
     func answer(_ id: UUID) {

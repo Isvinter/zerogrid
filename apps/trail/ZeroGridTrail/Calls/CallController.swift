@@ -23,6 +23,9 @@ struct CallShown: Equatable {
 /// core's, which comes later and may change when both called each other. What the core tells comes
 /// in its order on the main thread, but the id that `start` returns may come before or after it.
 ///
+/// After a push the system has to show a call at once, before the core knows of one. It waits as
+/// `waiting`, never beside a `current` one, and becomes that once the core tells whose it is.
+///
 /// Every method of the system may call back before it returns, so the state here is always changed
 /// before one is called.
 @MainActor
@@ -59,10 +62,12 @@ final class CallController: ObservableObject, CallSystemDelegate {
             case silent
         }
 
-        let id = UUID()
+        let id: UUID
         let peer: String
         let name: String
         let outgoing: Bool
+        /// The system was asked to show it because of a push, before its name was known.
+        let nameless: Bool
         /// The core's id.
         var core: String?
         /// The core has told of the call by this id. Before that, news of another id are of an
@@ -81,15 +86,33 @@ final class CallController: ObservableObject, CallSystemDelegate {
         var showing: Showing
         /// The button was pressed before the system knew the call.
         var wanted = false
-        /// The end, for a system that does not know the call yet.
-        var end: CallSystemEnd?
 
-        init(peer: String, name: String, outgoing: Bool) {
+        init(peer: String, name: String, outgoing: Bool, wokenAs id: UUID? = nil) {
+            self.id = id ?? UUID()
+            nameless = id != nil
             self.peer = peer
             self.name = name
             self.outgoing = outgoing
             phase = outgoing ? .calling : .incoming
             showing = outgoing ? .never : .asked
+        }
+    }
+
+    /// A call that the system was asked to show because of a push, until the core tells of it.
+    private final class Woken {
+        let id: UUID
+        /// Whether the system shows it; nil as long as it has not said so.
+        var shows: Bool?
+        /// The user has answered it: that waits for the core.
+        var answered = false
+        /// The user has ended it, also after answering: the core still has to hear of that.
+        var declined = false
+        /// The core stayed silent.
+        var limit: Task<Void, Never>?
+
+        init(_ id: UUID, shows: Bool? = nil) {
+            self.id = id
+            self.shows = shows
         }
     }
 
@@ -166,6 +189,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private let tellSeconds: Double
     /// The same when iOS grants no more time: it ends an app that does not give it back soon.
     private let expiredSeconds: Double
+    /// How long the core has for telling of a call after a push; its own limit is 8 s.
+    private let wokenSeconds: Double
     /// The starts, one after the other: news of a new id belong to the oldest open attempt.
     private let starts = DispatchQueue(label: "de.zeibig.zerogrid.trail.call-start", qos: .userInitiated)
     /// Whether the server connects calls; apart, as it waits for the server.
@@ -174,6 +199,10 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     /// The call that rings or runs here.
     private var current: Call?
+    /// The call of a push that the core has not told of.
+    private var waiting: Woken?
+    /// The ends of calls for a system that does not know them yet, by Trail's ids.
+    private var ends: [UUID: CallSystemEnd] = [:]
     /// Somebody else calls while the own call has no answer of the core yet. It rings once that
     /// is over: the core takes only one call.
     private var later: CallInfo?
@@ -199,7 +228,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
     init(
         calls: CallCalls, system: CallSystem, sound: CallSound, network: CallNetworkWatching,
         permissions: PermissionAsking, background: BackgroundTime, news: AnyPublisher<CallNews, Never>,
-        endSeconds: Double = 2, tellSeconds: Double = 2, expiredSeconds: Double = 0.5
+        endSeconds: Double = 2, tellSeconds: Double = 2, expiredSeconds: Double = 0.5,
+        wokenSeconds: Double = 10
     ) {
         self.calls = calls
         self.system = system
@@ -210,6 +240,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
         self.endSeconds = endSeconds
         self.tellSeconds = tellSeconds
         self.expiredSeconds = expiredSeconds
+        self.wokenSeconds = wokenSeconds
         system.delegate = self
         sound.onEvent = { call, event in calls.media(call, event) }
         network.onChange = { calls.networkChanged() }
@@ -217,7 +248,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
             switch news {
             case .call(let call): self?.told(call)
             case .media(let call, let order): self?.ordered(call, order)
-            case .nothingRings: break  // only after a wake-up
+            case .nothingRings: self?.dropWoken(.remote)
             }
         }
     }
@@ -263,6 +294,11 @@ final class CallController: ObservableObject, CallSystemDelegate {
             } else {
                 pageOpen = true
             }
+            return false
+        }
+        // It may be the call of this contact: the button takes it as soon as that is known.
+        if waiting != nil {
+            message = CallTexts.running
             return false
         }
         if !network.connected { message = CallTexts.noNetwork }
@@ -407,7 +443,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
             return
         }
         guard let call = current else {
-            if info.phase == .incoming { ring(info) }
+            guard info.phase == .incoming else { return }
+            if let woken = waiting { join(woken, info) } else { ring(info) }
             return
         }
         if call.core != info.call {
@@ -484,26 +521,34 @@ final class CallController: ObservableObject, CallSystemDelegate {
         Task {
             // It may be over already.
             guard current === call, call.showing == .asked else { return }
-            rang(call, await system.ring(call.id, name: call.name))
+            rang(call.id, await system.ring(call.id, name: call.name))
         }
     }
 
     /// The system shows the call, or does not let it ring ("Nicht stören").
-    private func rang(_ call: Call, _ shows: Bool) {
-        if call.showing == .asked { call.showing = shows ? .shown : .silent }
-        if let end = call.end {
-            if shows { system.ended(call.id, end) }
+    private func rang(_ id: UUID, _ shows: Bool) {
+        if let woken = waiting, woken.id == id {
+            if woken.shows == nil { woken.shows = shows }
+            return
+        }
+        let call = current?.id == id ? current : nil
+        // After a push for a call that rings the system answers twice.
+        let first = call?.showing == .asked
+        if first { call?.showing = shows ? .shown : .silent }
+        if let end = ends.removeValue(forKey: id) {
+            if shows { system.ended(id, end) }
             return
         }
         // Answered or ended by the system already.
-        guard current === call, call.rings else { return }
+        guard let call, first, call.rings else { return }
         if !shows {
             // Not declined: that would end it for all devices of the account.
             hush(call)
-        } else if !system.showsIncoming {
-            show(call)
+        } else {
+            if !system.showsIncoming { show(call) }
+            if call.nameless { system.rename(id, name: call.name) }
         }
-        if call.wanted { take(call) }
+        if call.wanted, current === call { take(call) }
     }
 
     /// The call rings here no longer, but goes on for the core.
@@ -514,15 +559,29 @@ final class CallController: ObservableObject, CallSystemDelegate {
     }
 
     func systemAnswered(_ id: UUID) {
+        if let woken = waiting, woken.id == id {
+            guard !woken.answered, !woken.declined, woken.shows != false else { return }
+            woken.answered = true
+            woken.shows = true
+            // The system takes the audio at once.
+            onRuns?(true)
+            return
+        }
         // Not one that has ended meanwhile, or whose ringing has.
         guard let call = current, call.id == id, call.rings, !call.outgoing, call.showing != .silent else { return }
+        call.runs = true
+        onRuns?(true)
+        takenHere(call)
+    }
+
+    private func takenHere(_ call: Call) {
+        let renames = call.nameless && call.showing == .asked
         // Who answers knows the call, whatever becomes of `ring`.
         call.showing = .shown
-        call.runs = true
         // Also if the phone is locked: the page shows when Trail comes to the front.
         show(call)
-        onRuns?(true)
         accept(call)
+        if renames { system.rename(call.id, name: call.name) }
     }
 
     private func accept(_ call: Call) {
@@ -535,6 +594,119 @@ final class CallController: ObservableObject, CallSystemDelegate {
         tellTone()
         calls.answer(core)
         checkMicrophone()
+    }
+
+    // MARK: - Woken by a push
+
+    /// Apple woke Trail: a call is shown before this returns.
+    func woken() {
+        if let call = current {
+            // The core knows of one call only, and that is another one.
+            guard call.rings, !call.outgoing else { return turnAway(UUID()) }
+            holdTime()
+            if call.showing == .silent {
+                // Now the system may let it ring.
+                call.showing = .asked
+                ends[call.id] = nil
+            }
+            ringNow(call.id, name: call.name)
+        } else if let woken = waiting {
+            // The core begins to wait anew, and so does Trail.
+            wait(for: woken)
+            if woken.declined {
+                turnAway(woken.id)
+            } else {
+                if woken.shows == false { woken.shows = nil }
+                ringNow(woken.id, name: CallTexts.unknown)
+            }
+        } else {
+            let woken = Woken(UUID())
+            wait(for: woken)
+            ringNow(woken.id, name: CallTexts.unknown)
+        }
+        calls.woken()
+    }
+
+    /// Apple woke Trail before there was a controller: the system was asked to show `id` already.
+    /// `shows` as `ringNow` told it, nil if it has not yet; then `wokenShows` follows. What the user
+    /// did meanwhile follows as `systemAnswered` or `systemEnded`.
+    func woken(shown id: UUID, shows: Bool?) {
+        wait(for: Woken(id, shows: shows))
+        calls.woken()
+    }
+
+    func wokenShows(_ id: UUID, _ shows: Bool) { rang(id, shows) }
+
+    private func ringNow(_ id: UUID, name: String) {
+        system.ringNow(id, name: name) { [weak self] in self?.rang(id, $0) }
+    }
+
+    /// Every push has to show a call, also one that cannot be taken: it is over at once.
+    private func turnAway(_ id: UUID) {
+        let system = system
+        system.ringNow(id, name: CallTexts.unknown) { if $0 { system.ended(id, .failed) } }
+    }
+
+    private func wait(for woken: Woken) {
+        waiting = woken
+        holdTime()
+        woken.limit?.cancel()
+        let nanoseconds = UInt64(wokenSeconds * 1_000_000_000)
+        woken.limit = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: nanoseconds)
+            guard !Task.isCancelled else { return }
+            self?.dropWoken(.remote)
+        }
+    }
+
+    /// The core tells whose call the system shows. It knows one that rings, so it is this one.
+    private func join(_ woken: Woken, _ info: CallInfo) {
+        waiting = nil
+        woken.limit?.cancel()
+        if woken.declined {
+            forget(info.call)
+            calls.decline(info.call)
+            // Not held any more if it ran out meanwhile.
+            holdTime()
+            return releaseTime(after: tellSeconds)
+        }
+        let call = Call(peer: info.peer, name: info.name, outgoing: false, wokenAs: woken.id)
+        call.core = info.call
+        call.told = true
+        call.rings = true
+        call.runs = woken.answered
+        clearShown()
+        current = call
+        if woken.answered {
+            takenHere(call)
+        } else if let shows = woken.shows {
+            rang(call.id, shows)
+        }
+    }
+
+    /// The call of a push is over before the core has told of one.
+    private func dropWoken(_ end: CallSystemEnd) {
+        guard let woken = waiting else { return }
+        waiting = nil
+        woken.limit?.cancel()
+        letGo(woken)
+        guard !woken.declined, woken.shows != false else { return releaseTime() }
+        if woken.shows == nil {
+            ends[woken.id] = end
+            // Trail has to be awake for ending it.
+            releaseTime(after: tellSeconds)
+        } else {
+            system.ended(woken.id, end)
+            releaseTime()
+        }
+    }
+
+    /// An answered one needs the audio no longer.
+    private func letGo(_ woken: Woken) {
+        guard woken.answered else { return }
+        woken.answered = false
+        mute(false)
+        onRuns?(false)
     }
 
     // MARK: - The microphone
@@ -568,6 +740,12 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     /// The user has ended the call, here or in the system.
     func systemEnded(_ id: UUID) {
+        if let woken = waiting, woken.id == id {
+            guard !woken.declined, woken.shows != false else { return }
+            woken.declined = true
+            letGo(woken)
+            return
+        }
         guard let call = current, call.id == id, call.showing != .silent else { return }
         endHere(call, tells: nil)
     }
@@ -621,7 +799,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     private func tell(_ call: Call, _ end: CallSystemEnd) {
         switch call.showing {
-        case .asked: call.end = end
+        case .asked: ends[call.id] = end
         case .silent: break
         case .never, .shown: system.ended(call.id, end)
         }
@@ -657,8 +835,8 @@ final class CallController: ObservableObject, CallSystemDelegate {
     // MARK: - The system
 
     func systemMuted(_ id: UUID, _ on: Bool) {
-        guard let call = current, call.id == id, call.runs else { return }
-        mute(on)
+        let runs = waiting?.id == id ? waiting?.answered : current?.id == id ? current?.runs : nil
+        if runs == true { mute(on) }
     }
 
     func systemAudio(active: Bool) {
@@ -670,6 +848,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
         // The audio went with the calls; the system need not say so.
         audioActive = false
         tellTone()
+        if let woken = waiting { systemEnded(woken.id) }
         if let call = current, call.showing != .silent { endHere(call, tells: nil) }
     }
 
@@ -710,7 +889,10 @@ final class CallController: ObservableObject, CallSystemDelegate {
     private func timeIsOver(_ held: HeldTime) {
         // Of a call that is over: it only waits until the core has told of the end.
         guard held === time else { return held.giveBack(after: expiredSeconds) }
-        if let call = current, call.outgoing, call.phase == .calling || call.phase == .ringing {
+        if let woken = waiting {
+            // A declined one waits on: the core may yet tell of it.
+            if woken.declined { releaseTime() } else { dropWoken(woken.answered ? .failed : .unanswered) }
+        } else if let call = current, call.outgoing, call.phase == .calling || call.phase == .ringing {
             // Not by way of the system, whose answer would come too late.
             endHere(call, tells: .failed)
             held.giveBack(after: expiredSeconds)
@@ -758,6 +940,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
         account += 1
         asking = false
         later = nil
+        dropWoken(.failed)
         if let call = current {
             if let core = call.core, !call.rings { calls.hangup(core) }
             finish(call, tells: .failed, decidedHere: !call.rings)
