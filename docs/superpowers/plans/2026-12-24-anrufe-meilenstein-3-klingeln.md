@@ -34,7 +34,7 @@
 
 | Datei (unter `apps/trail/`) | Aufgabe |
 |---|---|
-| neu `ZeroGridTrail/Core/SharedHost.swift`; `ZeroGridTrail/AppStart.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift`, `ZeroGridTrail/Calls/CallSetup.swift` | Start (1) |
+| neu `ZeroGridTrail/Core/OpenedOnce.swift`; `ZeroGridTrail/Core/CoreHost.swift`, `ZeroGridTrail/AppStart.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift`, `ZeroGridTrail/Calls/CallSetup.swift` | Start (1) |
 | `ZeroGridTrail/Calls/{CallSystem,CallKitSystem,AppCallSystem,CallController,CallCalls,CallFakes,CallTexts}.swift` | Ablauf (2) |
 | neu `ZeroGridTrail/Calls/{CallPush,CallWaker,CallWake}.swift`; `ZeroGridTrail/Wake/AppDelegate.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift` | PushKit (3) |
 | Übergabe, `docs/TRAIL-IOS.md`, `docs/SERVER.md`, `PLAN.md`, Spec | Abschluss (4) |
