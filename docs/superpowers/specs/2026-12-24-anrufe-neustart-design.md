@@ -32,14 +32,19 @@ Netzwechsel, Zeile mit der richtigen Dauer. Die Apps ändern sich nicht.
   beide Konten und Geräte, Anzeigename des Anrufers, Beginn, Annahme, ob schon Ton floss. Ohne Gespräch entsteht
   keine Datei.
 - Beim Start liest er sie, **bevor** er Verbindungen annimmt, und löscht sie. Ist sie älter als 2 Minuten, aus der
-  Zukunft oder unlesbar, zählt sie nicht. Das hält auch eine zurückgespielte Sicherung davon ab, alte Gespräche zu
+  Zukunft oder unlesbar, zählt sie nicht, und das steht im Log. Das hält auch eine zurückgespielte Sicherung davon ab, alte Gespräche zu
   beleben.
 - Beide Geräte haben dann 30 s, sich wieder zu melden; sonst endet das Gespräch wie bei jeder Stille.
 - Fehler stehen im Log, ohne Namen und Kennungen, und halten den Server weder beim Beenden noch beim Start auf.
 
+## Hingenommen
+
+- Endet das Gespräch während des Neustarts, zählt die Zeit bis zur Rückkehr des Servers mit zur Dauer.
+- Dauert der Neustart über 30 s und haben beide inzwischen aufgelegt, gelten sie noch bis zu 30 s als besetzt.
+
 ## Dazu: Messzeilen in Trail
 
-Beginnen Neustarts der Verbindung (ICE) binnen 3 s, zählt Trail sie als einen: eine Zeile `restart begins`, eine
+Beginnt ein Neustart der Verbindung (ICE) binnen 3 s nach einem, der noch läuft, zählt Trail sie als einen: eine Zeile `restart begins`, eine
 Zeile `connected again`, gemessen ab dem ersten. Kommt mit dem nächsten Build von Trail.
 
 ## Schritte

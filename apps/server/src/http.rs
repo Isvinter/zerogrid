@@ -366,7 +366,8 @@ pub(crate) async fn run(
 
     drop(listener);
     // Waiting requests answer now instead of holding up the stop, wake-ups
-    // that wait for their next try are given up, and calls are cut off.
+    // that wait for their next try are given up, and calls wait for the next
+    // server.
     waiters.close();
     if let Some(wakes) = &wakes {
         wakes.close();

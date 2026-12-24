@@ -393,9 +393,10 @@ kann nicht mithören. Ohne den Abschnitt läuft der Server wie vorher, ohne Anru
 Trail für iOS ruft an und klingelt, solange es offen ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android
 und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
 
-**Neustart im Gespräch:** Ein Update oder die tägliche Sicherung unterbricht kein Gespräch. Beim Beenden
+**Neustart im Gespräch:** Ein Update oder die tägliche Sicherung unterbricht kein Gespräch, solange der Server
+binnen 2 Minuten zurück ist. Beim Beenden
 schreibt der Server die laufenden nach `data/calls.json`, beim Start liest und löscht er die Datei; älter als
-2 Minuten zählt sie nicht. Was gerade erst klingelt, geht verloren. Nach einem Absturz läuft der Ton weiter, aber
+2 Minuten zählt sie nicht (`the running calls could not be read: too old` im Log). Was gerade erst klingelt, geht verloren. Nach einem Absturz läuft der Ton weiter, aber
 ohne den Server: Das Auflegen merkt der andere erst nach etwa 16 Sekunden, und die Zeile fehlt.
 
 **Anrufe gehen nur mit einer `http`-Adresse des Servers**, wie im Heimnetz oder im VPN. Steht in der App

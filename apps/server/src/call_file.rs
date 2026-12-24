@@ -62,12 +62,15 @@ impl CallFile {
             }
         };
         self.remove()?;
+        let useless = |why| io::Error::new(io::ErrorKind::InvalidData, why);
         // The text of the error could quote the file.
-        let saved: Saved = serde_json::from_slice(&text)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not readable"))?;
+        let saved: Saved = serde_json::from_slice(&text).map_err(|_| useless("not readable"))?;
         let age = u64::try_from(now_ms.saturating_sub(saved.saved_at_ms));
-        let fresh = age.is_ok_and(|age| Duration::from_millis(age) <= MAX_AGE);
-        Ok(if fresh { saved.calls } else { Vec::new() })
+        if age.is_ok_and(|age| Duration::from_millis(age) <= MAX_AGE) {
+            Ok(saved.calls)
+        } else {
+            Err(useless("too old"))
+        }
     }
 
     fn remove(&self) -> io::Result<()> {
@@ -122,7 +125,7 @@ mod tests {
         let (_dir, file) = file();
         for now in [NOW + 120_001, NOW - 1] {
             file.save(calls(), NOW).unwrap();
-            assert_eq!(file.take(now).unwrap(), []);
+            assert_eq!(file.take(now).unwrap_err().to_string(), "too old");
             assert!(!file.0.exists());
         }
     }
