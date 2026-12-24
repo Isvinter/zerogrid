@@ -731,7 +731,7 @@ fn angle(text: &str) -> Option<f64> {
         _ => return None,
     };
     let valid = degrees >= 0.0 && (0.0..60.0).contains(&minutes) && (0.0..60.0).contains(&seconds);
-    valid.then(|| degrees + minutes / 60.0 + seconds / 3600.0)
+    valid.then_some(degrees + minutes / 60.0 + seconds / 3600.0)
 }
 
 #[cfg(test)]
