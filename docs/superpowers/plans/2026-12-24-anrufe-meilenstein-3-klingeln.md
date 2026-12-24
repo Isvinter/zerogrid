@@ -27,7 +27,7 @@
 1. Annehmen, solange noch „ZeroGrid“ dasteht → wird gemerkt und angenommen, sobald der Kern den Anruf nennt (Aufgabe 2, `testAnsweringBeforeTheCallIsKnown`).
 2. Ablehnen, solange noch „ZeroGrid“ dasteht → der Anruf wird abgelehnt, es klingelt nicht erneut (Aufgabe 2, `testDecliningBeforeTheCallIsKnown`).
 3. Der Weckruf kommt, während derselbe Anruf über die offene Verbindung schon klingelt → eine Anzeige (Aufgabe 2, `testAPushForTheCallThatRingsIsTheSameCall`).
-4. iPhone neu gestartet und nie entsperrt → der gemeldete Anruf endet, und nach dem Entsperren startet Trail normal (Aufgabe 1, `testAFailedOpeningIsTriedAgain`; Aufgabe 2, `testACoreThatDoesNotOpenEndsTheCall`).
+4. iPhone neu gestartet und nie entsperrt → der gemeldete Anruf endet, und nach dem Entsperren startet Trail normal (Aufgabe 1, `testAFailedOpeningIsTriedAgain`; Aufgabe 3, `testACoreThatDoesNotOpenEndsTheCall`).
 5. Abgemeldet ohne Netz, der Server weckt weiter → der Anruf endet sofort, ohne Namen (Aufgabe 2, `testNothingRingsEndsTheCall`; Aufgabe 3, `testAccessEndedTurnsPushKitOff`).
 
 ## Dateien
@@ -36,7 +36,7 @@
 |---|---|
 | neu `ZeroGridTrail/Core/SharedHost.swift`; `ZeroGridTrail/AppStart.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift`, `ZeroGridTrail/Calls/CallSetup.swift` | Start (1) |
 | `ZeroGridTrail/Calls/{CallSystem,CallKitSystem,AppCallSystem,CallController,CallCalls,CallFakes,CallTexts}.swift` | Ablauf (2) |
-| neu `ZeroGridTrail/Calls/{CallPush,CallWake}.swift`; `ZeroGridTrail/Wake/AppDelegate.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift` | PushKit (3) |
+| neu `ZeroGridTrail/Calls/{CallPush,CallWaker,CallWake}.swift`; `ZeroGridTrail/Wake/AppDelegate.swift`, `ZeroGridTrail/ZeroGridTrailApp.swift` | PushKit (3) |
 | Übergabe, `docs/TRAIL-IOS.md`, `docs/SERVER.md`, `PLAN.md`, Spec | Abschluss (4) |
 
 ---
@@ -79,8 +79,13 @@ protocol CallSystem {
     func rename(_ id: UUID, name: String)
 }
 extension CallController {
-    /// Apple woke Trail. `id`: the call the system already shows; nil: one is to be shown now.
-    func woken(shown id: UUID?)
+    /// Apple woke Trail: a call is shown before this returns.
+    func woken()
+    /// Apple woke Trail before there was a controller: the system was asked to show `id` already.
+    /// `shows` as `ringNow` told it, nil if it has not yet; then `wokenShows` follows. What the user
+    /// did meanwhile follows as `systemAnswered` or `systemEnded`.
+    func woken(shown id: UUID, shows: Bool?)
+    func wokenShows(_ id: UUID, _ shows: Bool)
 }
 struct CallCalls { var woken: () -> Void }          // `core.callWoken()`
 enum CallTexts { static let unknown = "ZeroGrid" }
@@ -99,12 +104,12 @@ enum CallTexts { static let unknown = "ZeroGrid" }
 - Nennt der Kern danach einen klingelnden Anruf, wird daraus **der** Anruf unter der gezeigten `id`: `rename`, kein zweites `ring`. War `answered`: gleich annehmen. War `declined`: `calls.decline`, nichts anzeigen.
 - `nothingRings`: `ended(id, .remote)`. Dasselbe, wenn der Kern sich 10 s nicht meldet (eigene Grenze von Trail; der Kern hat 8 s).
 - Sagt iOS nein („Nicht stören“): wie bisher `silent`, nicht ablehnen.
-- Annehmen ohne bekannten Anruf öffnet noch keine Seite. Ist der Anruf inzwischen vorbei, endet die Anzeige, ohne Zeile.
+- Annehmen ohne bekannten Anruf meldet sofort `onRuns(true)` (Stimme und Notizen geben den Ton frei, bevor CallKit ihn holt) und beim Ende `onRuns(false)`, öffnet aber noch keine Seite. Ist der Anruf inzwischen vorbei, endet die Anzeige, ohne Zeile.
 - Zeit im Hintergrund ab dem Weckruf gehalten, wie bei `ring`.
 - `reset()` beendet auch einen wartenden geweckten Anruf (`.failed`).
-- `CallKitSystem.ring` und `ringNow` teilen sich denselben Weg; `ringNow` ruft `reportNewIncomingCall` vor der Rückkehr auf.
+- `CallKitSystem.ring` und `ringNow` teilen sich denselben Weg; `ringNow` ruft `reportNewIncomingCall` vor der Rückkehr auf. Weist CallKit eine `id` ab, die es schon zeigt, bleibt sie in `calls`, und `done` bekommt `true`.
 
-- [ ] **Step 1: Tests schreiben** (`CallControllerTests`): die aus Review Focus 1, 2, 3 und 5, dazu `testAPushShowsACallBeforeItReturns` (nach `woken(shown: nil)` steht `system ringNow ZeroGrid` ohne Warten im Log, vor `core woken`), `testTheNameFollows`, `testNoAnswerOfTheCoreEndsTheCall`, `testAPushDuringATalkShowsAndEndsAtOnce` (das Gespräch bleibt), `testNotDisturbedAfterAPushDeclinesNothing`, `testACoreThatDoesNotOpenEndsTheCall`, `testResetEndsAWokenCall`.
+- [ ] **Step 1: Tests schreiben** (`CallControllerTests`): die aus Review Focus 1, 2, 3 und 5, dazu `testAPushShowsACallBeforeItReturns` (nach `woken()` steht `system ringNow ZeroGrid` ohne Warten im Log, vor `core woken`), `testTheNameFollows`, `testNoAnswerOfTheCoreEndsTheCall`, `testAPushDuringATalkShowsAndEndsAtOnce` (das Gespräch bleibt), `testNotDisturbedAfterAPushDeclinesNothing`, `testResetEndsAWokenCall`, `testAnsweringAnUnknownCallTakesTheAudio`; in `standins/tests/CallKitCheck.swift` des Linux-Gerüsts: eine zweite Meldung derselben `id` lässt den Anruf bestehen.
 - [ ] **Step 2: Rot sehen, umsetzen.** Der Controller bleibt frei von CallKit, PushKit und UIKit.
 - [ ] **Step 3: Prüfen:** Klasse dreimal grün, alle vorhandenen Tests des Controllers unverändert grün; jeder Test aus Review Focus scheitert, wenn seine Regel ausgebaut wird; `CallKitSystem.swift` typgeprüft.
 - [ ] **Step 4: Commit** „Show a call from a push before Trail knows who calls“.
@@ -123,24 +128,33 @@ enum CallTexts { static let unknown = "ZeroGrid" }
 }
 /// PushKit: whether Trail wants pushes for calls, kept over a start (`UserDefaults`, `call.push`).
 @MainActor protocol CallPushSystem: AnyObject { var on: Bool { get set } }
-/// Takes the pushes. Lives in the `AppDelegate`, from the launch on.
+/// From a push to the controller, also before there is one. Without PushKit, for the tests.
+@MainActor final class CallWaker: CallSystemDelegate {
+    /// `open` runs off the main thread, `make` on it, once.
+    init(system: CallSystem, background: BackgroundTime, open: @escaping @Sendable () throws -> Host,
+         make: @escaping @MainActor (Host, CallSystem) -> CallController)   // `Host` generic
+    func pushed()                                    // shows a call before it returns
+    func controller(host: Host) -> CallController    // the same one for everybody
+}
+/// PushKit around it. Lives in the `AppDelegate`, from the launch on.
 @MainActor final class CallWake: NSObject, PKPushRegistryDelegate, CallPushSystem {
     func launched()                                  // only on an iPhone, not in tests or with fakes
-    func controller(host: CoreHost) -> CallController // the same one for everybody
+    func controller(host: CoreHost) -> CallController
     func attach(_ push: CallPush)                    // hands on a token that came before
 }
 ```
 
 **Regeln:**
 - `launched()` läuft in `didFinishLaunchingWithOptions`: `CallKitSystem` anlegen, und wenn `call.push` gesetzt ist, sofort `PKPushRegistry` mit `.voIP`. Sonst käme der Weckruf, der die App gestartet hat, nicht an.
-- **Weckruf:** Gibt es den Controller schon, `controller.woken(shown: nil)`. Sonst `system.ringNow` mit neuer `id`, danach den Kern abseits des Hauptthreads öffnen, Controller anlegen, `woken(shown: id)`. Was der Nutzer bis dahin tippt, merkt sich `CallWake` als erster `delegate` des Systems und gibt es weiter. Öffnet der Kern nicht: `ended(.failed)`, nichts behalten. Erst zum Schluss `completion()`.
+- **Weckruf** (`CallWaker.pushed`): Gibt es den Controller schon, `controller.woken()`. Sonst `system.ringNow` mit neuer `id` und Zeit im Hintergrund holen, danach den Kern öffnen, Controller anlegen, `woken(shown: id, shows:)`. Bis dahin ist `CallWaker` der `delegate` des Systems, merkt sich Annehmen, Ende und die Antwort von iOS und gibt sie danach in dieser Reihenfolge weiter. Ein zweiter Weckruf in dieser Zeit meldet dieselbe `id` noch einmal. Legt inzwischen die Oberfläche den Controller an (`controller(host:)`), gilt dasselbe. Öffnet der Kern nicht: `ended(.failed)`, Zeit zurückgeben, nichts behalten; der nächste Weckruf versucht es neu.
+- `CallWake` ruft `completion()` nach `pushed()` auf.
 - Log (`Logger`, Kategorie `call`): `push arrived`, `reported after … ms`, `core open after … ms`, `caller known after … ms`.
 - **Anmelden,** wenn der Server Anrufe kann und ein Zugang da ist: `on = true`, dann mit dem Kennzeichen `register`, einmal je Kennzeichen und App-Start. Ohne Netz: beim nächsten Vorkommen wieder. `wrong_topic`: bis zum nächsten Start nicht mehr. Unabhängig von der Erlaubnis für Mitteilungen und vom Schalter „Mitteilungen bei neuen Nachrichten“.
 - **Kontowechsel und Ende des Zugangs:** `on = false` sofort und ohne Netz, dann `unregister`. Offline abgemeldet holt `finishSignOuts` nach (vorhanden: Der Server vergisst das Kennzeichen mit dem Gerät). Ein neues Konto meldet sich neu an. Antworten für das vorige Konto zählen nicht mehr.
 - Ein Server ohne Anrufe (`supportChanged(false)`, vom Server gesagt, nicht nur nicht erreicht): `on = false`.
 - `RootView` nimmt den Controller aus `CallWake`; Simulator und Attrappen wie bisher.
 
-- [ ] **Step 1: Tests schreiben** (`CallPushTests`): `testRegistersOnceTheServerConnectsCalls`, `testATokenBeforeTheServerWaits`, `testTheSameTokenIsNotToldTwice`, `testWithoutNetworkItTriesAgainInFront`, `testAccessEndedTurnsPushKitOff`, `testALateAnswerForTheLastAccountDoesNotCount`, `testAnUnreachableServerChangesNothing`, `testAWrongTopicIsNotTriedAgain`.
+- [ ] **Step 1: Tests schreiben.** `CallWakerTests`: `testAPushShowsACallBeforeTheCoreOpens`, `testACoreThatDoesNotOpenEndsTheCall` (und der nächste Weckruf geht), `testAnsweredWhileTheCoreOpens`, `testDeclinedWhileTheCoreOpens`, `testTheAppOpensWhileTheCoreOpens` (ein Controller), `testASecondPushWhileTheCoreOpens`. `CallPushTests`: `testRegistersOnceTheServerConnectsCalls`, `testATokenBeforeTheServerWaits`, `testTheSameTokenIsNotToldTwice`, `testWithoutNetworkItTriesAgainInFront`, `testAccessEndedTurnsPushKitOff`, `testALateAnswerForTheLastAccountDoesNotCount`, `testAnUnreachableServerChangesNothing`, `testAWrongTopicIsNotTriedAgain`.
 - [ ] **Step 2: Umsetzen.** Hex und `sandbox` aus `WakeController` mitbenutzen, nicht abschreiben.
 - [ ] **Step 3: Prüfen:** Tests unter Linux; `CallWake.swift` und `AppDelegate.swift` gegen handgeschriebene Signaturen von PushKit typgeprüft; `swiftc -parse` über alle Swift-Dateien; alle Swift-Tests.
 - [ ] **Step 4: Commit** „Ring when Trail is closed“.
