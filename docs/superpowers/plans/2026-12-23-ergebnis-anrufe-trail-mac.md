@@ -30,6 +30,7 @@ Sonst keine. WebRTC 159.0.0 baute ohne Änderung.
 | 1 | grün. Anzeigen der Reihe nach, Zeit läuft, Ton beide Richtungen, kein Echo. Log Kim: `connected 602 ms`, `first sound 813 ms after open`. |
 | 2 | grün. iOS zeigt Kims Namen, danach die Seite des Gesprächs, Ton beide Richtungen. |
 | 3 | grün, fünf Messungen unten. |
+| 4 | grün. iPhone legt auf: „Beendet“, Zeile „Anruf · 0:20“ mit Uhrzeit. Kim legt auf: am iPhone sofort beendet, „Beendet“, Zeile da. |
 | 5 | grün, wie Nr. 1, über Mobilfunk mit VPN. |
 | 6 | grün, wie Nr. 2. |
 | 7 | grün, fünf Messungen unten. |
@@ -42,10 +43,13 @@ Sonst keine. WebRTC 159.0.0 baute ohne Änderung.
 | 14 | grün. Kim klingelt nicht weiter (erstes Bild 20:05:58 zeigt schon die Liste), bekommt „Verpasster Anruf“ mit Mitteilung, Zähler +1. |
 | 15 | grün. Drei Läufe auf den Minutenwechsel, Kim per Fernbedienung um :00,0 / :00,5 / :00,3. Lauf 1 ungültig: Kims Anruf kam zuerst, und „Annehmen“ erschien genau unter dem Finger, der auf das Telefon tippen wollte (Beobachtung: Gefahr, aus Versehen anzunehmen). Lauf 2 und 3: nur das Telefon getippt, **ein** Gespräch nach etwa 1 s ohne Annehmen, **eine** Anzeige von iOS. |
 | 16 | grün, mit Hinweis. Bei offenem Trail verdeckt das Banner von iOS (mit „Annehmen“) die Titelzeile mit Telefon und „⋯“. Erster Versuch deshalb über das Banner angenommen. Zweiter Versuch: Banner nach oben weggewischt, dann das Telefon getippt: nimmt an. |
+| 17 | grün. Gespräch iPhone–Kim (13:14), Lea ruft per `call-cli` an: `over: busy`, Gespräch ungestört (Log Kim ohne Abriss, lost 0), am iPhone klingelt nichts. |
+| 18 | grün. Lea ruft Kim an (`ringing`), iPhone ruft Kim: „Besetzt“, Zeile „Anruf · nicht angenommen“. |
 | 19 | grün, mit Hinweis. Ab Werk beendet die Seitentaste unter iOS jeden Anruf, auch einen über CallKit: ein Druck lehnt einen klingelnden ab (Kim sieht „Abgelehnt“) oder beendet einen ausgehenden, ein zweiter sperrt. Das ist die iOS-Einstellung Bedienungshilfen → Tippen → „Beendigung von Anrufen durch die Seitentaste verhindern“ (aus). Mit dieser Einstellung **an**: Kim klingelt bis 43 s „Klingelt …“, bei 46 s „Nicht angenommen“, also die vollen 45 s. Hinweis für die Doku. |
 | 20 | grün. Klingeln, sperren, vom Sperrbildschirm angenommen, Ton beide Richtungen, nach dem Entsperren die Seite des Gesprächs. |
 | 21 | grün. Angerufen, sofort gesperrt, Kim nimmt nach etwa 24 s an; Freizeichen lief weiter, Ton beide Richtungen. |
-| 55 | Zeit von iOS abgelaufen, etwa 30 s (gezählt). Kims Trail beendet, iPhone ruft an und wird sofort gesperrt: Ende nach etwa 30 s mit „Nicht angenommen“, nicht nach 45 s. Wie in der Übergabe beschrieben kein Fehler des Netzes. |
+| 23 | grün. Lauf 1 nebenbei (siehe unten): Unterbrechung kaum hörbar. Lauf 2 (Log Kim): `restart begins` 20:49:33.9 ohne `disconnected`, `connected again 1808 ms after the restart`, danach rtt 46 ms. Laut Paketzahl etwa 3,5 s ohne Ton vom iPhone; gehört: kurze Unterbrechung. |
+| 24 | grün. `restart begins` 20:49:49.0, `connected again 312 ms after the restart`, rtt wieder 10 ms, keine Pakete fehlen; keine Unterbrechung hörbar. |
 | 25 | grün. Flugmodus im Gespräch. iPhone: nach ein paar Sekunden „Verbindung abgebrochen“, Ton weg. Kim (Log und Bilder): `disconnected` 20:56:49.1, „Verbindung wird wiederhergestellt …“ mit laufender Zeit, `failed` 20:56:59.1, „Verbindung abgebrochen“ um 20:57:09, Seite um 20:57:11 zu. Also etwa 20 s nach dem Abriss, keine Seite hängt. |
 | 26 | grün, mit Befund. Server-Neustart um 21:02:27, etwa 17 s nach Gesprächsbeginn: Ton läuft ohne Abriss weiter (Log Kim bis 21:04:15 alle 10 s rtt 9–12 ms, lost 0). **Aber:** Danach kommt das Auflegen am iPhone (etwa 21:04:15) bei Kim nicht an. Kim zeigt weiter das Gespräch, dann `disconnected` 21:04:21.7, „Verbindung wird wiederhergestellt …“, `failed` 21:04:31.7; erst danach endet es (etwa 16 s später, ohne „Beendet“). Gegenversuch ohne Neustart (21:09): Kim zeigt etwa 1–2 s nach dem Auflegen „Beendet“, kein `disconnected`. Passt zum Entwurf (nach dem Neustart läuft das Gespräch ohne Server), aber das Auflegen erreicht die andere Seite dann nur über den Abriss. Vorschlag: Ende auch über den Ton-Kanal melden. |
 | 27 | grün. Flugmodus, Telefon getippt: „Kein Netz – Anruf nicht möglich“, kein Anruf. |
@@ -56,11 +60,25 @@ Sonst keine. WebRTC 159.0.0 baute ohne Änderung.
 | 32 | grün. Am Ohr dunkel, nichts ausgelöst, weg vom Ohr hell; mit Lautsprecher bleibt er hell. |
 | 33 | grün. Auch nach Home-Bildschirm und zurück; nach dem Auflegen am Ohr nicht mehr dunkel. |
 | 34 | grün mit Musik: verstummt beim Anruf, nicht störend. Ansage der Führung und abgespielte Sprachnotiz noch nicht versucht. |
-| 37 | grün. Freizeichen am Ohr richtig laut. |
 | 35 | Annehmen: grün. Notiz endet und ist gespeichert, im Gespräch „Während eines Anrufs geht keine Sprachnotiz“. **Ablehnen: rot.** Die Notiz wird beim Klingeln abgeschnitten (angehört: danach nichts mehr drin), aber der Knopf bleibt nach dem Ablehnen „aktiv“, als ob weiter aufgenommen würde; die Notiz muss von Hand beendet werden. Trail beendet die Notiz nur bei `callBegins` (`MediaController`), nicht beim Klingeln. Vorschlag: Notiz schon beim Klingeln (oder bei der Unterbrechung des Mikrofons durch iOS) beenden und speichern. |
-| 23 | grün. Lauf 1 nebenbei (siehe unten): Unterbrechung kaum hörbar. Lauf 2 (Log Kim): `restart begins` 20:49:33.9 ohne `disconnected`, `connected again 1808 ms after the restart`, danach rtt 46 ms. Laut Paketzahl etwa 3,5 s ohne Ton vom iPhone; gehört: kurze Unterbrechung. |
-| 24 | grün. `restart begins` 20:49:49.0, `connected again 312 ms after the restart`, rtt wieder 10 ms, keine Pakete fehlen; keine Unterbrechung hörbar. |
-| 4 | grün. iPhone legt auf: „Beendet“, Zeile „Anruf · 0:20“ mit Uhrzeit. Kim legt auf: am iPhone sofort beendet, „Beendet“, Zeile da. |
+| 37 | grün. Freizeichen am Ohr richtig laut. |
+| 38 | grün, mit Hinweis (2026-12-24). Telefonanruf angenommen: Trail legt sauber auf (bei Kim kein Abriss im Log), danach geht ein neuer Anruf in Trail. Abgelehnt: Trail-Gespräch läuft weiter. Hinweis: Im kleinen Banner von iOS bedeutet das rote Symbol beim zweiten Anruf „Beenden & Annehmen“; zweimal aus Versehen so angenommen. Erst über die große Anzeige (Banner antippen) gab es „Ablehnen“. |
+| 39 | grün. „Nicht stören“: iPhone still, kein Ablehnen; Kim „Klingelt …“ bis 44 s, „Nicht angenommen“ bei 46 s; danach „Verpasster Anruf“. |
+| 40 | grün. Mikrofon verboten, Telefon getippt: kein Anruf, Hinweis „Mikrofon in den Einstellungen erlauben“. |
+| 41 | grün. Mikrofon verboten, Kim ruft an, angenommen: Kim zu hören, Hinweis „Kein Zugriff auf das Mikrofon …“ mit „Einstellungen“. Log Kim: `first sound 715 ms` (Pakete kommen an, vermutlich Stille), kein `no sound within 10 s`. |
+| 42 | Zweiter erlaubter Ausgang: iOS beendet Trail beim Erlauben des Mikrofons, das Gespräch ist weg, danach die Karte. Kim merkt es nur über den Abriss: `disconnected` 12:45:18.2, „Verbindung wird wiederhergestellt …“, `failed` 12:45:36.3 (etwa 18 s). |
+| 43 | nicht geprüft: Auf dem Mac ist keine Simulator-App installiert, es gibt kein Fenster (`open -a Simulator` scheitert). |
+| 44 | grün. Anrufliste der Telefon-App ohne Einträge aus Trail. |
+| 45 | grün. Base (eigenes Konto und Lea) und Trail zeigen dieselben Zeilen. Kim (Trail) hat die Formen `Anruf · 0:20 min · 19:44`, `Anruf · abgelehnt · …` (als Anrufer), `Anruf abgelehnt · …` (als Angerufener), `Anruf · nicht angenommen · …`, `Verpasster Anruf · …` (auch beim Besetzt aus Nr. 18). Zähler nur für „Verpasster Anruf“. |
+| 46 | grün. Telefon links von „⋯“, beide gut zu treffen. |
+| 47 | grün. Weggelegt: „Gespräch mit Kim“ mit Zeit und „Auflegen“ über Karte, Blatt, Einstellungen, Statistik; Tipp öffnet die Seite wieder. |
+| 48 | grün. Nach dem Weglegen und nach dem Auflegen reagieren Karte, Liste und Textfeld sofort; ohne Anruf keine leere Fläche. |
+| 49 | grün. Leiste des Gesprächs und des Live-Standorts übereinander, nichts verdeckt. |
+| 50 | grün. Hell/dunkel im Gespräch: Seite und Leiste wechseln mit. |
+| 51 | grün. Quer: Name und Knöpfe nebeneinander, nichts abgeschnitten; zurück hochkant ebenso. |
+| 52 | grün. Größte Schrift: Name, Zeit und alle drei Knöpfe lesbar und zu treffen, auch „Auflegen“ in der Leiste. |
+| 53 | nicht geprüft: VoiceOver wird auf dem iPhone bisher nicht getestet; folgt später. |
+| 55 | Zeit von iOS abgelaufen, etwa 30 s (gezählt). Kims Trail beendet, iPhone ruft an und wird sofort gesperrt: Ende nach etwa 30 s mit „Nicht angenommen“, nicht nach 45 s. Wie in der Übergabe beschrieben kein Fehler des Netzes. |
 
 Zeit bis zum ersten Ton (`first sound … ms after open`, Log Kim):
 
