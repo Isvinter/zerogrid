@@ -221,15 +221,19 @@ private struct RootView: View {
             }
             // The voice calls; `-messageFakes` alone has none.
             let calls: CallController
-            if start.options.callFakes {
-                calls = .fake(incoming: start.options.callFakeIncoming)
-            } else if start.options.messageFakes {
-                calls = .none()
+            if start.options.messageFakes {
+                calls = start.options.callFakes ? .fake(incoming: start.options.callFakeIncoming) : .none()
+                // The voice of the guidance and the notes leave the audio to a call, as with the real one.
+                calls.onRuns = { AudioUse.shared.callRuns = $0 }
             } else {
-                calls = CallController(host: start.host)
+                // Before the first connection is opened: with that WebRTC takes the audio as it is set up.
+                #if targetEnvironment(simulator)
+                let system = AppCallSystem(audio: CallAudio())
+                #else
+                let system = CallKitSystem()
+                #endif
+                calls = CallController(host: start.host, system: system)
             }
-            // The voice of the guidance and the notes leave the audio to a call.
-            calls.onRuns = { AudioUse.shared.callRuns = $0 }
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
