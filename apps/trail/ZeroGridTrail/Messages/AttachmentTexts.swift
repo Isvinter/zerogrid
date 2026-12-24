@@ -14,6 +14,7 @@ extension MessageTexts {
     static let route = AttachmentWords.route
     static let tour = AttachmentWords.tour
     static let live = AttachmentWords.live
+    static let call = AttachmentWords.call
     /// An attachment of a newer version, and what is said about it.
     static let attachment = AttachmentWords.attachment
     static let newer = "Diese Version von Trail kann ihn nicht zeigen."
@@ -99,6 +100,7 @@ extension MessageTexts {
         case .route(let name, _, _, _, _, _): return filled(name) ?? route
         case .tour(let name, _, _, _, _, _, _, _, _, _, _, _, _): return filled(name) ?? tour
         case .live(let begins, _, _): return begins ? LiveTexts.title : LiveTexts.ended
+        case .call: return call
         case .unknown: return attachment
         }
     }
@@ -107,7 +109,7 @@ extension MessageTexts {
     /// the sport and the numbers; what is zero or not known is left out.
     static func facts(_ a: AttachmentInfo) -> String {
         switch a {
-        case .image, .live:
+        case .image, .live, .call:
             return ""
         case .point(let lat, let lon, _, let address):
             // Five decimals are about a metre.
@@ -139,7 +141,7 @@ extension MessageTexts {
         case .point: return (fromMe ? "Dein Punkt: " : "Punkt von \(from): ") + title(a)
         case .route: return (fromMe ? "Deine Route: " : "Route von \(from): ") + title(a)
         case .tour: return (fromMe ? "Deine Tour: " : "Tour von \(from): ") + title(a)
-        case .live: return title(a)
+        case .live, .call: return title(a)
         case .unknown: return attachment
         }
     }
@@ -186,7 +188,7 @@ extension MessageTexts {
         case .route, .tour:
             let files = message.filesWaiting == 1 ? "1 Datei" : "\(message.filesWaiting) Dateien"
             return "Noch \(files) zu übertragen" + (waitsForWifi ? " – geht im WLAN weiter" : "")
-        case .point, .live, .unknown, nil:
+        case .point, .live, .call, .unknown, nil:
             return nil
         }
     }

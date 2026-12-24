@@ -97,6 +97,32 @@ private final class Listener: CoreListener, @unchecked Sendable {
     }
 }
 
+/// What the core tells of calls.
+enum CallNews {
+    /// A call began or changed; `over` is the last of each.
+    case call(CallInfo)
+    /// Something to do for the sound of this call.
+    case media(_ call: String, CallMediaOrder)
+    /// The wake-up was for no call that still rings.
+    case nothingRings
+}
+
+/// Hands on what the core tells of calls. One stream, as the order counts: an order for the
+/// sound belongs to the state told before it. Returns at once, as the core says nothing to the
+/// server meanwhile.
+private final class CallNewsListener: CallListener, @unchecked Sendable {
+    /// Only sent to on the main thread.
+    let news = PassthroughSubject<CallNews, Never>()
+
+    func onCall(call: CallInfo) { tell(.call(call)) }
+    func onCallMedia(call: String, order: CallMediaOrder) { tell(.media(call, order)) }
+    func onNothingRings() { tell(.nothingRings) }
+
+    private func tell(_ news: CallNews) {
+        DispatchQueue.main.async { self.news.send(news) }
+    }
+}
+
 /// The Rust core and the directories it works in. One instance per app start;
 /// as thread-safe as `CoreApp` itself.
 final class CoreHost {
@@ -106,6 +132,7 @@ final class CoreHost {
     /// Where the core keeps the installed regions, one folder each.
     let regionsDirectory: URL
     private let listener = Listener()
+    private let callListener = CallNewsListener()
 
     /// `Application Support/outdoor`; `init` creates it. The regions below it
     /// can be fetched again and stay out of the backup.
@@ -153,6 +180,8 @@ final class CoreHost {
         regionsDirectory = regions
         importDirectory = documentsDirectory.appendingPathComponent("Import", isDirectory: true)
         core = try CoreApp.open(dataDir: dataDirectory.path, listener: listener)
+        // Before anything listens for calls, so that none goes unheard.
+        core.setCallListener(listener: callListener)
     }
 
     /// Who is told about the bytes of a running download, in place of whoever
@@ -191,6 +220,9 @@ final class CoreHost {
 
     /// The positions others send changed (`livePositions`), on the main thread.
     var livePositionsChanges: AnyPublisher<Void, Never> { listener.livePositionsChanged.eraseToAnyPublisher() }
+
+    /// Everything the core tells of calls, in its order, on the main thread.
+    var callNews: AnyPublisher<CallNews, Never> { callListener.news.eraseToAnyPublisher() }
 
     /// The routing data of a region, as the core names it to the engine
     /// (`<regions>/<id>/routing.tar`).

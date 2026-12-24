@@ -119,6 +119,7 @@ Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src
 | MapLibre GL JS | Kartendarstellung | BSD-3-Clause |
 | maplibre-contour | Höhenlinien aus dem Höhenmodell | BSD-3-Clause |
 | Valhalla (Crate `valhalla`, Docker-Image für den Kachelbau) | Routing | MIT |
+| WebRTC (Google), vorgebaut von [stasel/WebRTC](https://github.com/stasel/WebRTC) | Ton der Anrufe in Trail für iOS | BSD-3-Clause |
 | Tauri | Desktop-Hülle | MIT / Apache-2.0 |
 | SQLite (über `rusqlite`, mitgeliefert) | Datenbank | gemeinfrei |
 | Planetiler, planetiler-openmaptiles | Bau der Vektorkacheln | Apache-2.0, BSD-3-Clause |

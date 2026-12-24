@@ -50,6 +50,11 @@ enum AppStart {
         /// `-liveFakes`: as `-messageFakes`, and `kim` sends the live position; the own one
         /// runs without a server.
         var liveFakes = false
+        /// `-callFakes`: as `-messageFakes`, and whoever is called rings and takes the call,
+        /// without a server and without sound.
+        var callFakes = false
+        /// `-callFakeIncoming`: as `-callFakes`, and `kim` calls a second after the start.
+        var callFakeIncoming = false
 
         /// `-accountFake`: the page "Konto" shows an account as signed in, without a server.
         var accountFake = false
@@ -65,7 +70,9 @@ enum AppStart {
             accountFake = arguments.contains("-accountFake")
             messageAttachmentFakes = arguments.contains("-messageAttachmentFakes")
             liveFakes = arguments.contains("-liveFakes")
-            messageFakes = liveFakes || messageAttachmentFakes || arguments.contains("-messageFakes")
+            callFakeIncoming = arguments.contains("-callFakeIncoming")
+            callFakes = callFakeIncoming || arguments.contains("-callFakes")
+            messageFakes = liveFakes || messageAttachmentFakes || callFakes || arguments.contains("-messageFakes")
             if let flag = arguments.firstIndex(of: "-pairCode"), flag + 1 < arguments.count {
                 pairCode = arguments[flag + 1]
             }

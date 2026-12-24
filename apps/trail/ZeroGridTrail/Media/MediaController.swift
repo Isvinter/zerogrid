@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreLocation
 import Photos
 import SwiftUI
@@ -107,6 +108,7 @@ final class MediaController: ObservableObject {
     private let audio: AudioSource
     private let library: LibrarySaver
     private let defaults: UserDefaults
+    private let audioUse: AudioUse
     private let lastFix: () -> CLLocation?
     private let isRecording: () -> Bool
     /// The shots still being saved: each new one waits for this.
@@ -115,12 +117,15 @@ final class MediaController: ObservableObject {
     private var voiceStarted: Date?
     /// The press began while a note was spoken: letting go ends it.
     private var pressEnds = false
+    private var calls: AnyCancellable?
+    private var interruptions: AnyCancellable?
     /// Shorter than this, a press is a tap: the note goes on until the next one.
     static let tapSeconds: TimeInterval = 0.5
 
     init(
         core: MediaCore, camera: CameraSource, audio: AudioSource, library: LibrarySaver,
         picker: ImagePicking, permissions: PermissionAsking, defaults: UserDefaults = .standard,
+        audioUse: AudioUse? = nil, notifications: NotificationCenter = .default,
         lastFix: @escaping () -> CLLocation?, isRecording: @escaping () -> Bool
     ) {
         self.core = core
@@ -130,8 +135,21 @@ final class MediaController: ObservableObject {
         self.library = library
         self.permissions = permissions
         self.defaults = defaults
+        self.audioUse = audioUse ?? .shared
         self.lastFix = lastFix
         self.isRecording = isRecording
+        calls = self.audioUse.callBegins.sink { [weak self] in self?.endVoice() }
+        // iOS takes the microphone away (a call ringing in, Trail's or the phone's, Siri, an
+        // alarm): the recorder stands still, so the note ends here and is kept up to that point.
+        interruptions = notifications.publisher(for: AVAudioSession.interruptionNotification)
+            .filter { Self.interruptionBegins($0) }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.endVoice() }
+    }
+
+    nonisolated static func interruptionBegins(_ note: Notification) -> Bool {
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        return raw.flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .began
     }
 
     /// Back to the settings of a first start; for the UI tests.
@@ -260,6 +278,10 @@ final class MediaController: ObservableObject {
             return
         }
         pressEnds = false
+        guard !audioUse.callRuns else {
+            message = "Während eines Anrufs geht keine Sprachnotiz"
+            return
+        }
         switch permissions.state(.microphone) {
         case .allowed: break
         case .denied:
@@ -291,7 +313,7 @@ final class MediaController: ObservableObject {
         }
     }
 
-    /// Ends a voice note that is spoken, and keeps it; also when the recording ends.
+    /// Ends a voice note that is spoken, and keeps it; also when the recording ends or a call begins.
     func endVoice() {
         guard voiceRecording, let url = voiceFile else { return }
         audio.stop()

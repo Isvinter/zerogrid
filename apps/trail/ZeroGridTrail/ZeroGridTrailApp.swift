@@ -36,7 +36,7 @@ private struct RootView: View {
             AppStart.Ready, MapController, PlanController, RegionsController, SearchController, RouteHereFlow,
             RecordingController, TracksController, GuideController, MediaController, TransferController,
             SyncController, SheetModel, TripController, StatsController, PackController, MessagesController,
-            LiveController, BodyController)
+            LiveController, BodyController, CallController)
         case failed(String)
     }
 
@@ -50,6 +50,8 @@ private struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     /// The account on this iPhone, for a tapped notice: nothing opens for one that went.
     @State private var account: AccountController?
+    /// The page of a call, over everything else.
+    @State private var callWindow: CallWindow?
 
     var body: some View {
         switch phase {
@@ -58,15 +60,16 @@ private struct RootView: View {
                 .task { await start() }
         case .ready(let start, let controller, let plan, let regions, let search, let routeHere, let recording,
             let tracks, let guide, let media, let transfer, let sync, let sheet, let trip, let stats, let pack,
-            let messages, let live, let bodyData):
+            let messages, let live, let bodyData, let calls):
             MapScreen(
                 controller: controller, plan: plan, regions: regions, search: search, routeHere: routeHere,
                 recording: recording, tracks: tracks, guide: guide, media: media, transfer: transfer, sync: sync,
                 sheet: sheet, trip: trip, stats: stats, pack: pack, messages: messages, live: live,
-                bodyData: bodyData, start: start,
+                calls: calls, bodyData: bodyData, start: start,
                 pages: pages, delegate: delegate, signedIn: { account?.status?.state == "signed_in" })
                 // For the bar on every page, also on those presented over the map.
                 .environment(\.liveSight, LiveSight(live: live, messages: messages))
+                .environment(\.callSight, calls)
                 // Every presented page tells it while it is on screen.
                 .environment(\.openPages, pages)
                 // For the switch on the page "Konto" and the question when the messages open.
@@ -82,6 +85,8 @@ private struct RootView: View {
                     live.setMapVisible(scene == .active)
                     switch scene {
                     case .active:
+                        // Not while inactive: a banner or the question for the microphone is no leaving.
+                        calls.setInFront(true)
                         sync.enteredForeground()
                         // Back from the settings of the iPhone, or a registration to try again.
                         wake?.becameActive()
@@ -89,6 +94,7 @@ private struct RootView: View {
                         // "Neue Nachricht" goes once Trail is in front; read conversations may have come.
                         tidy?.run()
                     case .background:
+                        calls.setInFront(false)
                         // A send that runs gets the time iOS grants in the background, then pauses.
                         transfer.enteredBackground()
                         // The synchronisation runs in the foreground only, but own messages may still go up.
@@ -96,6 +102,7 @@ private struct RootView: View {
                     default:
                         break
                     }
+                    callWindow?.update()
                 }
         case .failed(let message):
             Text("Die App kann nicht starten: \(message)")
@@ -212,6 +219,17 @@ private struct RootView: View {
                 map?.live.show(people, now: now)
                 routeHere?.follow(people.map { MapPoint($0, now: now, calendar: .current) })
             }
+            // The voice calls; `-messageFakes` alone has none.
+            let calls: CallController
+            if start.options.callFakes {
+                calls = .fake(incoming: start.options.callFakeIncoming)
+            } else if start.options.messageFakes {
+                calls = .none()
+            } else {
+                calls = CallController(host: start.host)
+            }
+            // The voice of the guidance and the notes leave the audio to a call.
+            calls.onRuns = { AudioUse.shared.callRuns = $0 }
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
                 camera: map)
@@ -264,9 +282,12 @@ private struct RootView: View {
                 tracks.transcriber = FakeTranscriber()
                 tracks.permissions = AllowingPermissions()
             }
-            let alert = DeviationAlert(center: UNUserNotificationCenter.current(), haptics: haptics)
+            let alert = DeviationAlert(
+                center: UNUserNotificationCenter.current(), haptics: haptics, callRuns: { AudioUse.shared.callRuns })
             guide.haptics = haptics
-            guide.announcer = TurnAnnouncer(center: UNUserNotificationCenter.current(), speaker: SystemSpeaker())
+            guide.announcer = TurnAnnouncer(
+                center: UNUserNotificationCenter.current(), speaker: SystemSpeaker(),
+                callRuns: { AudioUse.shared.callRuns })
             guide.onFirstStart = { alert.requestPermission() }
             guide.alert = alert
             plan.onRouteDrawn = { [weak guide, weak map] legs, waypoints in
@@ -349,12 +370,13 @@ private struct RootView: View {
             tidy?.follow(messages.$openPeer.eraseToAnyPublisher())
             sync.onSettled = {
                 [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages, weak wake, weak tidy,
-                 pages] in
+                 weak calls, pages] in
                 // The server ended the access; each later round says so again.
                 if sync?.status?.problem == "signed_out" {
                     // A tap that waits is not to open anything of it.
                     pages.cancel()
                     if messages?.accessEnded() == true { closeSendTo() }
+                    if calls?.supported == true || calls?.shown != nil { calls?.reset() }
                     // Nothing of it may wake the phone any more, also if the server still tries.
                     wake?.accessEnded()
                 }
@@ -370,7 +392,7 @@ private struct RootView: View {
             pages.blocked = { [weak media] in media?.voiceRecording == true || SystemAlerts.showing() }
             account.onChanged = {
                 [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake,
-                 weak bodyData, pages, delegate] in
+                 weak bodyData, weak calls, pages, delegate] in
                 // No message of the previous account may wake the phone; the new one registers.
                 wake?.accountChanged()
                 // Nor may a tap for it open anything.
@@ -378,6 +400,8 @@ private struct RootView: View {
                 delegate.forgetTap()
                 // No position goes out for it any more, and nobody it saw stays on the map.
                 live?.reset()
+                // No call of the previous account goes on, and the new one may have none.
+                calls?.reset()
                 // Nothing of the previous account may show on the statistics page.
                 stats?.reset()
                 // Nor on the packing pages; an open packing list closes.
@@ -401,9 +425,13 @@ private struct RootView: View {
             self.wake = wake
             self.tidy = tidy
             self.account = account
+            callWindow = CallWindow(calls: calls, pages: pages, dark: map.$dark.eraseToAnyPublisher())
+            #if DEBUG && targetEnvironment(simulator)
+            CallRemote.start(calls: calls, messages: messages)
+            #endif
             phase = .ready(
                 start, map, plan, regions, search, routeHere, recording, tracks, guide, media, transfer, sync,
-                sheet, trip, stats, pack, messages, live, bodyData)
+                sheet, trip, stats, pack, messages, live, bodyData, calls)
             // Tours of older versions of the app may lack their values.
             stats.valuesMayBeStale()
             // The conversations and the count on the way in.
@@ -425,6 +453,7 @@ private struct RootView: View {
                 trip.setVisible(true)
                 messages.setAppActive(true)
                 live.setMapVisible(true)
+                calls.setInFront(true)
                 tidy?.run()
             }
         case .failure(let error):

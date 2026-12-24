@@ -1,7 +1,7 @@
 import Foundation
 
 /// An in-memory stand-in for the core's messages, for UI tests and previews:
-/// two contacts, `kim` and `sam`, and one conversation with `kim`; with
+/// two contacts, `kim` and `sam`, and one conversation with `kim`, two calls in it; with
 /// attachments also `lea` and what she sent, with live positions also their begins and
 /// ends with `kim`. No server, no core; the same
 /// every time, only the times follow the clock.
@@ -36,6 +36,12 @@ private final class FakeMessageStore: @unchecked Sendable {
                 MessageInfo(
                     id: "m2", fromMe: true, text: "Ja, gern. Um acht am Parkplatz?",
                     attachment: nil, sentAtMs: ms - day - 110 * minute, state: "sent", reason: "", filesWaiting: 0),
+                MessageInfo(
+                    id: "c1", fromMe: true, text: "", attachment: .call(outcome: "answered", durationS: 272),
+                    sentAtMs: ms - 30 * minute, state: "sent", reason: "", filesWaiting: 0),
+                MessageInfo(
+                    id: "c2", fromMe: false, text: "", attachment: .call(outcome: "no_answer", durationS: nil),
+                    sentAtMs: ms - 10 * minute, state: "sent", reason: "", filesWaiting: 0),
                 MessageInfo(
                     id: "m3", fromMe: true, text: "Bin unterwegs.", attachment: nil,
                     sentAtMs: ms - 6 * minute, state: "failed", reason: "no_recipient", filesWaiting: 0),
@@ -107,6 +113,8 @@ private final class FakeMessageStore: @unchecked Sendable {
         case .route: return "route"
         case .tour: return "tour"
         case .live(let begins, _, _): return begins ? "live" : "live_end"
+        case .call(let outcome, _):
+            return ["no_answer", "cancelled", "busy"].contains(outcome) ? "call_missed" : "call"
         case .unknown: return "unknown"
         }
     }

@@ -174,6 +174,43 @@ zeigt nur an.
   sichtbar, auch kein Entwurf. Die Rückfrage beim Abmelden nennt Nachrichten, die noch nicht am
   Server sind.
 
+**Anrufe:** Sprachanrufe zu zweit zwischen Konten desselben Servers, wenn der Server Anrufe vermittelt
+(siehe [Anrufe](SERVER.md#anrufe)). Der Ton geht immer über das Relay des eigenen Servers und ist zwischen
+den beiden Geräten verschlüsselt. Unterwegs braucht es dafür das VPN.
+
+- **Es klingelt nur, solange Trail vorn ist.** Ist Trail zu, im Hintergrund oder das iPhone gesperrt,
+  sieht der Anrufer nach 45 Sekunden „Nicht angenommen“, und im Gespräch steht „Verpasster Anruf“. Das
+  Klingeln bei geschlossener App kommt später.
+- **Anrufen:** mit dem Telefon in der Titelzeile des Gesprächs, links neben „⋯“. Beim ersten Mal fragt iOS
+  nach dem Mikrofon. Ohne Netz steht dort „Kein Netz – Anruf nicht möglich“. Solange es beim anderen
+  klingelt, hört man ein leises Freizeichen. Wer auf das Telefon tippt, während genau dieser Kontakt
+  anruft, nimmt damit an; rufen sich beide zugleich an, wird es ein Gespräch.
+- **Angerufen werden:** iOS zeigt den Anruf mit seiner eigenen Oberfläche und Kims Namen. Bei „Nicht
+  stören“ bleibt Trail still und lehnt nicht ab. In die Anrufliste von iOS, und damit in iCloud, kommt
+  nichts.
+- **Im Gespräch:** eine eigene Seite mit Name, Dauer, „Stumm“, „Lautsprecher“ und „Auflegen“. Der Pfeil
+  oben links legt sie weg; dann steht oben auf jeder Seite, wie beim Live-Standort, die Leiste „Gespräch
+  mit Kim“ mit der Dauer und „Auflegen“. Ein Tipp darauf öffnet die Seite wieder. Gesperrt und im
+  Hintergrund geht das Gespräch weiter. Am Ende steht kurz der Grund, etwa „Besetzt“ oder „Abgelehnt“.
+- **Netzwechsel:** „Verbindung wird wiederhergestellt …“; kommt der Ton binnen 20 Sekunden nicht zurück,
+  endet der Anruf mit „Verbindung abgebrochen“.
+- **Mikrofon nicht erlaubt:** Selbst anrufen geht dann nicht. Einen angenommenen Anruf hört man, und die
+  Seite sagt, dass der andere nichts hört, mit dem Weg zu den Einstellungen.
+- **Führung und Sprachnotizen:** Während eines Gesprächs spricht die Führung keine Hinweise, auch nicht
+  nachträglich; Vibration und Mitteilung bleiben, die Mitteilung dann mit Ton, auch wenn die Ansage an ist.
+  Sprachnotizen gehen dann nicht. Eine laufende endet beim Anrufen und schon beim Klingeln, auch wenn man
+  ablehnt, und bleibt gespeichert.
+- **Eigenheiten von iOS:** Das Banner eines Anrufs verdeckt das Telefon in der Titelzeile; nach oben
+  wegwischen gibt es frei. Die Seitentaste lehnt ab Werk einen Anruf ab oder beendet ihn; abschalten unter
+  **Bedienungshilfen → Tippen → „Beendigung von Anrufen durch die Seitentaste verhindern“**. Kommt im Gespräch
+  ein Telefonanruf, heißt das rote Symbol im kleinen Banner „Beenden & Annehmen“; „Ablehnen“ steht in der
+  großen Anzeige (Banner antippen).
+- **Bekannte Grenze:** Startet der Server während eines Gesprächs neu, läuft der Ton weiter, aber das
+  Auflegen kommt beim anderen erst nach etwa 16 Sekunden an.
+- **Zeilen im Gespräch:** „Anruf · 4:32 min · 14:30“, „Anruf · nicht angenommen“, „Anruf abgelehnt“ oder
+  „Verpasster Anruf“; nur der verpasste zählt als ungelesen.
+- **Nicht möglich:** Video, Gruppen, Halten.
+
 Voraussetzungen: ein Mac mit Apple-Chip, Xcode, `brew install xcodegen` und
 `rustup target add aarch64-apple-ios aarch64-apple-ios-sim`.
 
@@ -208,6 +245,20 @@ Lesestand und gesperrte Konten prüft man von Hand gegen einen echten Server. Di
 Route und Tour; `-accountFake` zeigt die Seite „Konto“ angemeldet, ohne Server. Die Tests des
 Live-Standorts (`LiveUITests`) nehmen `-liveFakes` (schließt `-messageFakes` ein): Kim sendet, und der eigene
 Live-Standort läuft ohne Server. Gesperrtes iPhone, Netz und Ende prüft man von Hand.
+
+Die Tests der Anrufe (`CallUITests`) nehmen `-callFakes` (schließt `-messageFakes` ein): Wer angerufen wird,
+nimmt nach einer Sekunde an, ohne Server und ohne Ton. Mit `-callFakeIncoming` ruft Kim eine Sekunde nach
+dem Start an. Der Simulator hat kein CallKit; dort zeigt Trail einen Anruf auf seiner eigenen Seite. Im
+Debug-Build lässt er sich auch ohne Fenster bedienen, mit `start`, `answer`, `decline`, `hangup` oder `mute`
+am Ende:
+
+```sh
+xcrun simctl spawn "iPhone 17" notifyutil -p de.zeibig.zerogrid.trail.call.start
+```
+
+`start` ruft den Kontakt des obersten Gesprächs an. Zeiten und Qualität eines Anrufs stehen im Systemlog
+(Subsystem `de.zeibig.zerogrid.trail`, Kategorie `call`), ohne Namen. Den Ton, CallKit und Netzwechsel prüft
+man mit einem iPhone; wie, steht in `docs/superpowers/plans/2026-12-23-uebergabe-anrufe-trail-mac.md`.
 
 Signiert wird mit dem Team aus `project.yml` (`DEVELOPMENT_TEAM`). Auf dem iPhone muss der
 Entwickler einmal unter Einstellungen → Allgemein → VPN & Geräteverwaltung vertraut werden. Zwei

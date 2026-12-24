@@ -38,6 +38,8 @@ struct TrailSheet: View {
     let messages: MessagesController
     /// Not observed: the message pages observe it.
     let live: LiveController
+    /// Not observed: the conversations and the bar observe it.
+    let calls: CallController
     /// Not observed: the row and the page "Körperdaten" observe it.
     let bodyData: BodyController
     /// Shows a place of a message on the map and offers the way there.
@@ -133,7 +135,8 @@ struct TrailSheet: View {
         .modifier(
             MessagesPresenter(
                 messages: messages, shown: $sheet.messagesShown,
-                tools: MessageTools(map: map, media: media, tracks: tracks, plan: plan, sync: sync, live: live),
+                tools: MessageTools(
+                    map: map, media: media, tracks: tracks, plan: plan, sync: sync, live: live, calls: calls),
                 toAccount: { sheet.openSettings(.account) },
                 openTour: openTour,
                 // The planned route stays as it is.

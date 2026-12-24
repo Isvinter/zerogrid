@@ -53,7 +53,7 @@ final class SystemHaptics: Haptics {
 /// Tells the user each time they get off the network of ways (on it, the
 /// route is planned anew without a word): a vibration, and in the background or
 /// on the locked screen a notification, with sound after the switch; without
-/// when the turns are spoken, as the voice says it then.
+/// when the turns are spoken, as the voice says it then, except during a call.
 final class DeviationAlert {
     static let soundKey = "deviationSound"
     static let title = "Abseits der Route"
@@ -61,11 +61,17 @@ final class DeviationAlert {
     private let center: NotificationScheduling
     private let haptics: Haptics
     private let defaults: UserDefaults
+    /// During a call the voice says nothing.
+    private let callRuns: () -> Bool
 
-    init(center: NotificationScheduling, haptics: Haptics, defaults: UserDefaults = .standard) {
+    init(
+        center: NotificationScheduling, haptics: Haptics, defaults: UserDefaults = .standard,
+        callRuns: @escaping () -> Bool = { false }
+    ) {
         self.center = center
         self.haptics = haptics
         self.defaults = defaults
+        self.callRuns = callRuns
         defaults.register(defaults: [Self.soundKey: true])
     }
 
@@ -87,7 +93,7 @@ final class DeviationAlert {
         center.schedule(
             id: "deviation-\(info.deviation)-\(UUID().uuidString)", title: Self.title,
             body: Self.body(info, waypoints: waypoints),
-            sound: sound && !defaults.bool(forKey: TurnAnnouncer.speechKey))
+            sound: sound && (!defaults.bool(forKey: TurnAnnouncer.speechKey) || callRuns()))
     }
 
     /// "Die Route liegt 120 m bei 150°. Weg zurück zu Wegpunkt 4: 650 m." or

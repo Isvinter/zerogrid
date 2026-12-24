@@ -1,0 +1,107 @@
+<!doctype html>
+<!--
+  Mockup of voice calls in Trail (milestone 2). Static, offline, no build step. Every frame is drawn
+  twice (light, dark = OLED) from one description. Colours and radii come from design/tokens.json.
+  Names are examples, the map is invented. The font is not SF Pro; widths differ by a few per cent.
+-->
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mockup: Anrufe in Trail – ZeroGrid</title>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; padding: 32px 40px 48px; background: #cfd4cf; color: #1c2420; font-family: -apple-system, "SF Pro Text", "Liberation Sans", Arial, sans-serif; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+body > p { margin: 0 0 24px; max-width: 1100px; font-size: 15px; line-height: 1.45; }
+main { display: grid; grid-template-columns: repeat(auto-fill, 830px); gap: 44px 60px; }
+h2 { margin: 0 0 4px; font-size: 19px; }
+section > p { margin: 0 0 18px; font-size: 14px; line-height: 19px; min-height: 57px; color: #3c4741; }
+.tag { display: inline-block; margin-right: 8px; padding: 2px 10px; border-radius: 10px; background: #1c2420; color: #fff; font-size: 14px; }
+.pair { display: flex; gap: 36px; padding: 0 11px; }
+.phone { position: relative; width: 390px; height: 844px; border-radius: 54px; overflow: hidden; font-size: 17px; color: var(--text); background: var(--surface); box-shadow: 0 0 0 10px #101312, 0 0 0 11px #3b403d, 0 18px 40px rgba(0,0,0,.35); }
+.light { --ground:#e3e8e4; --surface:#fff; --tile:#dde4df; --edge:#94a299; --text:#1c2420; --muted:#4f5b54; --line:#94a299; --accent:#1c7049; --onAccent:#fff; --selected:#dff1e8; --danger:#b3261e; --onDanger:#fff; --land:#e7ecdc; --wood:#cadcb8; --lake:#b4d3e4; --way:#c62828; }
+.dark { --ground:#000; --surface:#000; --tile:#000; --edge:#2c3a38; --text:#fff; --muted:#c8c8c8; --line:#3a3a3a; --accent:#7fd1a6; --onAccent:#0b1113; --selected:#0f2a22; --danger:#ff7a70; --onDanger:#0b1113; --land:#111513; --wood:#16211a; --lake:#12222b; --way:#cf4747; }
+svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.status { position: absolute; z-index: 9; top: 0; left: 0; right: 0; height: 54px; display: flex; justify-content: space-between; align-items: center; padding: 6px 34px 0 52px; font-weight: 600; }
+.island { position: absolute; z-index: 9; top: 11px; left: 132px; width: 126px; height: 37px; border-radius: 20px; background: #000; }
+.home { position: absolute; z-index: 9; bottom: 8px; left: 128px; width: 134px; height: 5px; border-radius: 3px; background: var(--text); }
+.map { position: absolute; inset: 0; width: 100%; height: 100%; background: var(--land); }
+/* call page */
+.call { position: absolute; inset: 0; padding: 62px 24px 54px; display: flex; flex-direction: column; align-items: center; background: var(--surface); }
+.down { align-self: flex-start; width: 44px; height: 44px; margin-left: -10px; display: grid; place-items: center; color: var(--accent); }
+.face { width: 132px; height: 132px; margin-top: 62px; border-radius: 50%; display: grid; place-items: center; background: var(--selected); color: var(--accent); border: 1px solid var(--line); font-size: 54px; font-weight: 700; }
+.who { margin-top: 22px; font-size: 30px; font-weight: 700; }
+.how { margin-top: 6px; font-size: 18px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: center; }
+.warn { margin-top: 18px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--danger); font-size: 15px; display: flex; gap: 8px; align-items: center; }
+.warn svg { color: var(--danger); width: 20px; }
+.keys { margin-top: auto; display: flex; gap: 34px; }
+.key { width: 84px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
+.key i { width: 72px; height: 72px; border-radius: 50%; display: grid; place-items: center; background: var(--tile); border: 1px solid var(--edge); }
+.key svg { width: 29px; height: 29px; }
+.key.on i { background: var(--accent); color: var(--onAccent); border-color: var(--accent); }
+.key.end i { background: var(--danger); color: var(--onDanger); border-color: var(--danger); }
+.key.end svg { transform: rotate(135deg); }
+/* card */
+.card { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 20px 46px; border-radius: 20px 20px 0 0; background: var(--surface); border: 1px solid var(--line); }
+.card .top { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
+.card .face { width: 56px; height: 56px; margin: 0; font-size: 24px; }
+.card .who { margin: 0; font-size: 21px; }
+.card .how { margin: 0; font-size: 15px; text-align: left; }
+.card .keys { justify-content: center; }
+/* bar */
+.over { position: absolute; top: 58px; left: 16px; right: 16px; display: flex; flex-direction: column; gap: 8px; }
+.bar { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 4px 0 10px; border-radius: 12px; background: var(--selected); border: 1px solid var(--accent); font-size: 13px; line-height: 17px; }
+.bar > svg { width: 20px; color: var(--accent); }
+.bar div { flex: 1; } .bar b { display: block; } .bar small { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.btn { padding: 0 12px; height: 36px; display: flex; align-items: center; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.btn.red { color: var(--danger); }
+.search { height: 46px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+/* conversation */
+.chat { position: absolute; inset: 54px 0 0; display: flex; flex-direction: column; }
+.nav { height: 52px; padding: 0 12px; display: flex; align-items: center; justify-content: space-between; position: relative; color: var(--accent); }
+.nav b { position: absolute; left: 0; right: 0; text-align: center; color: var(--text); }
+.nav span { display: flex; gap: 18px; } .nav svg { z-index: 1; }
+.nav .new { outline: 2px dashed var(--danger); outline-offset: 5px; border-radius: 6px; }
+.thread { flex: 1; padding: 0 12px 8px; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+.m { max-width: 76%; padding: 7px 12px; border-radius: 18px; line-height: 22px; }
+.m.a { align-self: flex-start; background: var(--tile); border: 1px solid var(--edge); }
+.m.b { align-self: flex-end; background: var(--accent); color: var(--onAccent); }
+.q { align-self: center; margin: 5px 0; font-size: 12px; color: var(--muted); }
+.write { display: flex; gap: 8px; padding: 8px 12px 34px; border-top: 1px solid var(--line); }
+.write div { flex: 1; height: 44px; border-radius: 18px; padding: 0 14px; display: flex; align-items: center; background: var(--tile); border: 1px solid var(--line); color: var(--muted); }
+.write .btn { height: 44px; background: var(--accent); color: var(--onAccent); }
+</style>
+</head>
+<body>
+<h1>Anrufe in Trail</h1>
+<p>Links hell, rechts dunkel. Zu entscheiden ist Bild 3 gegen Bild 5: Gespräch als ganze Seite (A, Vorschlag) oder als Karte über der Landkarte (B). Alles andere gilt für beide.</p>
+<main id="all"></main>
+<script>
+const P = {
+  phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.100 4.200 2 2 0 0 1 4.100 2h3a2 2 0 0 1 2 1.700c.1 1 .4 1.900.7 2.800a2 2 0 0 1-.5 2.100L8.100 9.900a16 16 0 0 0 6 6l1.300-1.300a2 2 0 0 1 2.100-.4c.9.3 1.800.6 2.800.7a2 2 0 0 1 1.700 2z"/>',
+  mute: '<path d="M9 5a3 3 0 0 1 6 0v6M9 9v2a3 3 0 0 0 4.500 2.600M5 11a7 7 0 0 0 11 5.700M19 11a7 7 0 0 1-.5 2.600M12 18v4M3 3l18 18"/>',
+  loud: '<path d="M11 5 6 9H2v6h4l5 4zM15.500 8.500a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
+  down: '<path d="m5 9 7 7 7-7"/>', back: '<path d="m15 5-7 7 7 7"/>', find: '<circle cx="11" cy="11" r="7"/><path d="m21 21-5-5"/>',
+  more: '<circle cx="12" cy="12" r="9"/><path d="M8 12h.01M12 12h.01M16 12h.01"/>', off: '<path d="M3 3l18 18M8.500 16.400a5 5 0 0 1 7 0M5 12.900a10 10 0 0 1 5-2.700M19 12.900a10 10 0 0 0-3-2.100M12 20h.01"/>',
+};
+const i = (n, c = '') => `<svg class="i ${c}" viewBox="0 0 24 24">${P[n]}</svg>`;
+const key = (n, t, c = '') => `<div class="key ${c}"><i>${i(n)}</i>${t}</div>`;
+const keys = (mute = '', loud = '') => `<div class="keys">${key('mute', 'Stumm', mute)}${key('loud', 'Lautsprecher', loud)}${key('phone', 'Auflegen', 'end')}</div>`;
+const call = (how, extra = '', k = keys()) => `<div class="call"><div class="down">${i('down')}</div><div class="face">K</div><div class="who">Kim</div><div class="how">${how}</div>${extra}${k}</div>`;
+const map = `<svg class="map" viewBox="0 0 390 844" preserveAspectRatio="none"><path fill="var(--wood)" d="M0 0h230L160 260 0 330zM390 420v424H190l40-250z"/><path fill="var(--lake)" d="M250 230q70-40 90 40t-50 110-70-60 30-90z"/><path fill="none" stroke="var(--way)" stroke-width="5" d="M60 780q30-150 120-190t20-170 60-250"/></svg>`;
+const frames = [
+  ['1', 'Unterhaltung', 'Der Telefon-Knopf (rot umrandet, nur im Mockup) steht oben neben „⋯“. Anrufe hinterlassen leise Zeilen wie der Live-Standort.',
+   `<div class="chat"><div class="nav">${i('back')}<b>Kim</b><span>${i('phone', 'new')}${i('more')}</span></div><div class="thread"><div class="q">Anruf · 4:32 min · 09:12</div><div class="m a">Bin am Parkplatz</div><div class="q">Verpasster Anruf · 14:30</div><div class="m b">Ich rufe gleich zurück</div><div class="q">Anruf · nicht angenommen · 14:41</div></div><div class="write"><div>Nachricht …</div><span class="btn">Senden</span></div></div>`],
+  ['2', 'Es klingelt bei Kim', 'Zuerst „Ruft an …“, dann „Klingelt …“ mit leisem Freizeichen. Am Ende steht kurz der Grund, z. B. „Besetzt“ oder „Nicht angenommen“.', call('Klingelt …')],
+  ['3 · A', 'Im Gespräch: ganze Seite (Vorschlag)', 'Große Knöpfe, auch mit Handschuhen zu treffen. Der Pfeil oben links legt die Seite weg; das Gespräch läuft weiter, die Leiste aus Bild 6 führt zurück.', call('4:32', '', keys('on'))],
+  ['4', 'Netz weg', 'Bis zu 20 s, dann endet der Anruf mit „Verbindung abgebrochen“.', call('4:51', `<div class="warn">${i('off')}Verbindung wird wiederhergestellt …</div>`)],
+  ['5 · B', 'Im Gespräch: Karte über der Landkarte', 'Die Landkarte bleibt zu sehen, dafür verdeckt die Karte das Blatt mit Route und Aufzeichnung.',
+   `${map}<div class="card"><div class="top"><div class="face">K</div><div><div class="who">Kim</div><div class="how">4:32</div></div></div>${keys()}</div>`],
+  ['6', 'Leiste, wenn die Seite weggelegt ist', 'Oben auf jeder Seite, wie beim Live-Standort und über dessen Leiste. Ein Tipp öffnet das Gespräch wieder.',
+   `${map}<div class="over"><div class="bar">${i('phone')}<div><b>Gespräch mit Kim</b><small>4:32</small></div><span class="btn red">Auflegen</span></div><div class="search">${i('find')}Ort suchen</div></div>`],
+];
+document.getElementById('all').innerHTML = frames.map(([n, t, p, h]) => `<section><h2><span class="tag">${n}</span>${t}</h2><p>${p}</p><div class="pair">${['light', 'dark'].map((c) => `<div class="phone ${c}">${h}<div class="status"><span>14:41</span><span>100 %</span></div><div class="island"></div><div class="home"></div></div>`).join('')}</div></section>`).join('');
+</script>
+</body>
+</html>

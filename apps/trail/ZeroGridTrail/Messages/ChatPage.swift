@@ -40,6 +40,7 @@ struct ChatPage: View {
     let peer: String
     let tools: MessageTools
     @ObservedObject var sync: SyncController
+    @ObservedObject var calls: CallController
     /// Closes the message pages, then leads there.
     let leave: (MessagesExit) -> Void
     /// The draft as typed; the controller keeps it per conversation.
@@ -76,7 +77,10 @@ struct ChatPage: View {
             .onChange(of: messages.showing?.id) { _ in showLook() }
             // Like a presented page: a cover over the whole screen hides the conversation too.
             .onAppear(perform: holdTap)
-            .onDisappear(perform: releaseTap)
+            .onDisappear {
+                releaseTap()
+                calls.leftConversation(with: peer)
+            }
             .onChange(of: sync.status?.phase) { phase in
                 // One that failed may be asked for again.
                 if phase != "running" { asked = [] }
@@ -105,9 +109,20 @@ struct ChatPage: View {
         .navigationTitle(messages.name(of: peer))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { menu }
+            ToolbarItemGroup(placement: .primaryAction) {
+                if calls.supported, messages.canWrite(to: peer) {
+                    CallButton(name: messages.name(of: peer)) {
+                        calls.call(peer: peer, name: messages.name(of: peer))
+                    }
+                }
+                menu
+            }
         }
-        .onAppear { text = messages.draft(for: peer) }
+        .onAppear {
+            text = messages.draft(for: peer)
+            // The VPN often comes up only after the start; without the server there is no button.
+            calls.refreshSupport()
+        }
         .onChange(of: text) { typed in messages.setDraft(typed, for: peer) }
         // A send that failed puts its text back into the draft.
         .onChange(of: messages.restored) { _ in text = messages.draft(for: peer) }
@@ -285,6 +300,23 @@ struct ChatPage: View {
                 .padding(.vertical, ZG.Space.s1)
                 .onTapGesture { self.notice = nil }
         }
+        callHints
+    }
+
+    /// Why no call began. Without the microphone a call that was answered goes on; then its own
+    /// page says so.
+    @ViewBuilder private var callHints: some View {
+        if calls.microphoneMissing, calls.shown == nil {
+            PermissionNotice(permission: .microphone) { calls.microphoneMissing = false }
+                .padding(.horizontal, ZG.Space.s3)
+                .padding(.vertical, ZG.Space.s1)
+        }
+        if let message = calls.message {
+            Notice(text: message)
+                .accessibilityIdentifier("call-message")
+                .padding(.vertical, ZG.Space.s1)
+                .onTapGesture { calls.message = nil }
+        }
     }
 
     // MARK: - The page over the conversation
@@ -394,6 +426,7 @@ struct MessageTools {
     let plan: PlanController
     let sync: SyncController
     let live: LiveController
+    let calls: CallController
 }
 
 /// A thin line between the messages and what is below them.
@@ -567,13 +600,9 @@ private struct ChatThread: View {
         ChatDayLabel(label: day.label)
         ForEach(day.entries) { entry in
             if let note = LiveTexts.note(entry.message, name: messages.name(of: peer), calendar: .current) {
-                ChatNote(
-                    text: note,
-                    message: entry.message,
-                    number: entry.number,
-                    retry: { retry(entry.message.id) },
-                    remove: { remove(entry.message.id) },
-                    askDelete: { askDelete(entry.message.id) })
+                noteView(note, entry, identifier: "message-live")
+            } else if let note = CallTexts.note(entry.message, calendar: .current) {
+                noteView(note, entry, identifier: "message-call")
             } else {
                 MessageBubble(
                     message: entry.message,
@@ -589,14 +618,27 @@ private struct ChatThread: View {
             }
         }
     }
+
+    private func noteView(_ text: String, _ entry: NumberedMessage, identifier: String) -> ChatNote {
+        ChatNote(
+            text: text,
+            message: entry.message,
+            number: entry.number,
+            identifier: identifier,
+            retry: { retry(entry.message.id) },
+            remove: { remove(entry.message.id) },
+            askDelete: { askDelete(entry.message.id) })
+    }
 }
 
-/// That a live position begins or ends: a quiet line in the middle, no bubble. Below one's
-/// own that it waits, or that it was not sent.
+/// That a live position begins or ends, or how a call ended: a quiet line in the middle, no
+/// bubble. Below one's own that it waits, or that it was not sent.
 private struct ChatNote: View {
     let text: String
     let message: MessageInfo
     let number: Int
+    /// The start of its identifier; the number follows.
+    let identifier: String
     let retry: () -> Void
     let remove: () -> Void
     let askDelete: () -> Void
@@ -625,7 +667,7 @@ private struct ChatNote: View {
                     Label(MessageTexts.delete, systemImage: "trash")
                 }
             }
-            .accessibilityIdentifier("message-live-\(number)")
+            .accessibilityIdentifier("\(identifier)-\(number)")
     }
 }
 

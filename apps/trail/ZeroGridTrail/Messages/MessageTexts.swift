@@ -94,7 +94,10 @@ enum MessageTexts {
     /// characters, so an emoji is never split) with "…", without a text what the
     /// message carries; "Du: " before one's own.
     static func preview(_ chat: ChatInfo) -> String {
-        chat.lastFromMe ? you + last(chat) : last(chat)
+        guard chat.lastFromMe else { return last(chat) }
+        // Who did not reach the other one did not miss a call.
+        if chat.lastText.isEmpty && chat.lastAttachment == "call_missed" { return you + AttachmentWords.call }
+        return you + last(chat)
     }
 
     /// The time of a conversation in the list: the clock today, else the day label.

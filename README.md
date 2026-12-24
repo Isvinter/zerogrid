@@ -29,7 +29,7 @@ So greifen sie ineinander:
   Routenplanung ohne Netz, Touren, Flugbuch, Statistik, Ausrüstung und Packliste; baut Regionen,
   gibt sie im Heimnetz frei, nimmt Touren von Trail und Flüge von Sky an.
 - **Trail für iOS:** Karte, Routenplanung und Führung ohne Netz, Aufzeichnung von Touren
-  mit geschätzter Energie, Nachrichten mit Anhängen und Live-Standort.
+  mit geschätzter Energie, Nachrichten mit Anhängen und Live-Standort, Sprachanrufe bei offener App.
 - **Trail für Android:** Die erste Stufe (die Karte) ist gebaut, die weiteren folgen.
 - **Sky:** Vario mit Ton, Aufzeichnung als IGC, Flugkarte mit Lufträumen und Warnungen,
   Gleitzahl, Wind und Landepunkt, Thermikkarte, Thermikassistent und Thermikpunkte. Bisher wenig

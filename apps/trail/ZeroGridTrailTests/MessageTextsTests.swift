@@ -114,6 +114,20 @@ final class MessageTextsTests: XCTestCase {
         XCTAssertEqual(MessageTexts.preview(chat(text: "Schau mal", attachment: "image")), "Schau mal")
     }
 
+    /// Who did not reach the other one did not miss a call.
+    func testAMissedCallOfMineIsPlain() {
+        XCTAssertEqual(
+            MessageTexts.preview(chat(text: "", attachment: "call_missed", fromMe: true)), "Du: 📞 Anruf")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "call_missed")), "📞 Verpasster Anruf")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "call", fromMe: true)), "Du: 📞 Anruf")
+        XCTAssertEqual(MessageTexts.preview(chat(text: "", attachment: "call")), "📞 Anruf")
+    }
+
+    func testAMissedCallHints() {
+        XCTAssertEqual(
+            MessageTexts.hint(chat(name: "Kim", text: "", attachment: "call_missed")), "Kim: 📞 Verpasster Anruf")
+    }
+
     func testBadge() {
         XCTAssertEqual(MessageTexts.badge(0), "")
         XCTAssertEqual(MessageTexts.badge(1), "1")

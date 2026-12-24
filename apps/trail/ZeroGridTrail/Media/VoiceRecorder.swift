@@ -13,16 +13,17 @@ protocol AudioSource: AnyObject {
 /// The microphone, AAC in an m4a file; it runs only while a note is spoken.
 @MainActor
 final class SystemAudio: AudioSource {
+    private let audioUse: AudioUse
     private var recorder: AVAudioRecorder?
+
+    init(_ audioUse: AudioUse? = nil) { self.audioUse = audioUse ?? .shared }
 
     struct Failed: LocalizedError {
         var errorDescription: String? { "Das Mikrofon nimmt nicht auf." }
     }
 
     func start(to url: URL) throws {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
-        try session.setActive(true)
+        try audioUse.take(.recording)
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatMPEG4AAC,
             AVSampleRateKey: 44_100,
@@ -37,7 +38,7 @@ final class SystemAudio: AudioSource {
     func stop() {
         recorder?.stop()
         recorder = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioUse.release()
     }
 }
 

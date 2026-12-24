@@ -50,32 +50,43 @@ extension View {
 // MARK: - The bar
 
 /// While the own live position is sent: that it is, and "Beenden". Below it what there is
-/// to say about it. For an end the server does not know yet a quiet line. Takes no room
+/// to say about it. For an end the server does not know yet a quiet line. Above all of it the
+/// bar of a call whose page was put away, so that every page has it too. Takes no room
 /// otherwise.
 struct LiveStrip: View {
     @Environment(\.liveSight) private var sight
+    @Environment(\.callSight) private var calls
 
     var body: some View {
-        if let sight {
-            LiveStripContent(live: sight.live, messages: sight.messages)
+        if let sight, let calls {
+            LiveStripContent(live: sight.live, messages: sight.messages, calls: calls)
         }
     }
+}
+
+private extension LiveController {
+    /// There is something to show in the strip.
+    var hasStrip: Bool { status != nil || ending || message != nil }
 }
 
 private struct LiveStripContent: View {
     @ObservedObject var live: LiveController
     @ObservedObject var messages: MessagesController
+    @ObservedObject var calls: CallController
     @Environment(\.liveChangeable) private var changeable
     @Environment(\.openPages) private var pages
 
     var body: some View {
-        if live.status != nil || live.ending || live.message != nil {
+        if live.hasStrip || calls.minimized {
             VStack(spacing: ZG.Space.s2) {
+                if let call = calls.shown, calls.minimized {
+                    CallBar(call: call, open: { calls.pageOpen = true }, hangup: { calls.hangup() })
+                }
                 if let info = live.status {
                     LiveBar(
                         info: info, names: info.recipients.map { messages.name(of: $0) }, now: live.now,
                         change: changeable
-                            ? { LiveChanger.open(live: live, messages: messages, pages: pages) } : nil,
+                            ? { LiveChanger.open(live: live, messages: messages, calls: calls, pages: pages) } : nil,
                         stop: { live.stop() })
                 } else if live.ending {
                     LiveEndingLine()
@@ -97,20 +108,22 @@ struct LivePageStrip: View {
     /// Above a page of iOS, in a sheet that may reach the top of the screen.
     var above = false
     @Environment(\.liveSight) private var sight
+    @Environment(\.callSight) private var calls
 
     var body: some View {
-        if let sight {
-            LivePageStripContent(live: sight.live, above: above)
+        if let sight, let calls {
+            LivePageStripContent(live: sight.live, calls: calls, above: above)
         }
     }
 }
 
 private struct LivePageStripContent: View {
     @ObservedObject var live: LiveController
+    @ObservedObject var calls: CallController
     let above: Bool
 
     var body: some View {
-        if live.status != nil || live.ending || live.message != nil {
+        if live.hasStrip || calls.minimized {
             LiveStrip()
                 .padding(.horizontal, ZG.Space.s3)
                 .padding(.top, ZG.Space.s1)
@@ -227,7 +240,7 @@ private struct LiveBar: View {
 
     private var stopButton: some View {
         Button(LiveTexts.stop, action: stop)
-            .buttonStyle(LiveStopStyle())
+            .buttonStyle(BarButtonStyle())
             .fixedSize()
             .layoutPriority(1)
             .accessibilityLabel(LiveTexts.stopLabel)
@@ -242,7 +255,7 @@ private struct LiveBar: View {
 /// waits for it instead of being presented under it or closing the page below.
 @MainActor
 enum LiveChanger {
-    static func open(live: LiveController, messages: MessagesController, pages: OpenPages?) {
+    static func open(live: LiveController, messages: MessagesController, calls: CallController, pages: OpenPages?) {
         guard !live.starting, var front = frontController() else { return }
         while let next = front.presentedViewController, !next.isBeingDismissed { front = next }
         guard !(front is Host) else { return }
@@ -253,7 +266,8 @@ enum LiveChanger {
             }
             .openPage(.input)
             .environment(\.openPages, pages)
-            .environment(\.liveSight, LiveSight(live: live, messages: messages)))
+            .environment(\.liveSight, LiveSight(live: live, messages: messages))
+            .environment(\.callSight, calls))
         // The app sets its own look; the page in front has it.
         host.overrideUserInterfaceStyle = front.traitCollection.userInterfaceStyle
         front.present(host, animated: true)
@@ -291,10 +305,12 @@ private struct LiveEndingLine: View {
     }
 }
 
-/// The compact button of the app, for a finger as high as any other.
-private struct LiveStopStyle: ButtonStyle {
+/// The compact button of the app, for a finger as high as any other. Also on the bar of a call.
+struct BarButtonStyle: ButtonStyle {
+    var kind = ZGButtonStyle.Kind.neutral
+
     func makeBody(configuration: Configuration) -> some View {
-        ZGButtonStyle(compact: true).makeBody(configuration: configuration)
+        ZGButtonStyle(kind, compact: true).makeBody(configuration: configuration)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
     }

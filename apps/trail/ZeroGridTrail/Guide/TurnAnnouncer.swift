@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import Foundation
 
 /// Where spoken texts go; the voice of the device in the app.
@@ -9,23 +10,35 @@ protocol Speaking: AnyObject {
 /// Speaks with the German voice on the device, also with the ring switch on
 /// silent. The audio session is active only while it speaks: other audio
 /// (music) is lowered and comes back afterwards. A new text cuts off the old.
+/// During a call it is silent; a hint that comes then is not made up for.
+@MainActor
 final class SystemSpeaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
     private let synthesizer = AVSpeechSynthesizer()
     private let voice = AVSpeechSynthesisVoice(language: "de-DE")
     /// The utterance spoken last; the session is released when it ends.
-    private var latest: AVSpeechUtterance?
+    private(set) var latest: AVSpeechUtterance?
+    private let audioUse: AudioUse
+    private var calls: AnyCancellable?
 
-    override init() {
+    init(_ audioUse: AudioUse? = nil) {
+        self.audioUse = audioUse ?? .shared
         super.init()
         synthesizer.delegate = self
+        calls = self.audioUse.callBegins.sink { [weak self] in self?.cutOff() }
     }
 
-    func speak(_ text: String) {
+    /// A call begins. What the synthesizer tells of this text later has nothing left to end.
+    private func cutOff() {
+        guard latest != nil else { return }
+        latest = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        audioUse.release()
+    }
+
+    nonisolated func speak(_ text: String) {
         DispatchQueue.main.async { [self] in
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(
-                .playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
-            try? session.setActive(true)
+            guard !audioUse.callRuns else { return }
+            try? audioUse.take(.speech)
             if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = voice
@@ -34,20 +47,20 @@ final class SystemSpeaker: NSObject, Speaking, AVSpeechSynthesizerDelegate {
         }
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         ended(utterance)
     }
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
         ended(utterance)
     }
 
     /// A text cut off by a newer one keeps the session for that one.
-    private func ended(_ utterance: AVSpeechUtterance) {
+    private nonisolated func ended(_ utterance: AVSpeechUtterance) {
         DispatchQueue.main.async { [self] in
             guard utterance === latest else { return }
             latest = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            audioUse.release()
         }
     }
 }
@@ -64,11 +77,17 @@ final class TurnAnnouncer {
     private let center: NotificationScheduling
     private let speaker: Speaking
     private let defaults: UserDefaults
+    /// During a call the voice says nothing.
+    private let callRuns: () -> Bool
 
-    init(center: NotificationScheduling, speaker: Speaking, defaults: UserDefaults = .standard) {
+    init(
+        center: NotificationScheduling, speaker: Speaking, defaults: UserDefaults = .standard,
+        callRuns: @escaping () -> Bool = { false }
+    ) {
         self.center = center
         self.speaker = speaker
         self.defaults = defaults
+        self.callRuns = callRuns
         defaults.register(defaults: [Self.notificationsKey: false, Self.speechKey: false])
     }
 
@@ -88,9 +107,10 @@ final class TurnAnnouncer {
     func turn(_ info: TurnInfo, appActive: Bool) {
         if speech { speaker.speak(info.spoken) }
         guard notifications, !appActive else { return }
-        // The sound follows the switch "Signalton bei Abweichung"; none when spoken, so as not to ring twice.
+        // The sound follows the switch "Signalton bei Abweichung"; none when spoken, so as
+        // not to ring twice. During a call nothing is spoken.
         let sound = defaults.object(forKey: DeviationAlert.soundKey) as? Bool ?? true
-        center.schedule(id: Self.notificationID, title: info.spoken, body: "", sound: sound && !speech)
+        center.schedule(id: Self.notificationID, title: info.spoken, body: "", sound: sound && (!speech || callRuns()))
     }
 
     /// The hint no longer holds: past the turn, off the route, or the guidance ended.
