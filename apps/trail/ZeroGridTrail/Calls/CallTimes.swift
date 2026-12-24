@@ -13,34 +13,46 @@ struct CallTimes {
 
     private struct Restart {
         let since: TimeInterval
-        /// Both descriptions are known, so WebRTC can find the new way.
+        /// Tries that are under way: the core may begin the next one before the last is through.
+        var tries = 1
+        /// Both descriptions of a try are known, so WebRTC can find the new way.
         var described = false
     }
+
+    /// Tries that begin this soon after the first belong to one restart.
+    private static let together: TimeInterval = 3
 
     private let opened: TimeInterval
     private var connectedOnce = false
     private var connected = false
     private var broke: TimeInterval?
-    /// Those that are not through yet, the oldest first.
-    private var restarts: [Restart] = []
+    private var restart: Restart?
 
     init(opened: TimeInterval) {
         self.opened = opened
     }
 
-    mutating func restartBegan(at now: TimeInterval) {
-        restarts.append(Restart(since: now))
+    /// False if this is only one more try of the restart under way. One that never came to an end
+    /// (WebRTC does not tell when the old way stays the best) gives way to a later one.
+    @discardableResult
+    mutating func restartBegan(at now: TimeInterval) -> Bool {
+        if let since = restart?.since, now - since <= Self.together {
+            restart?.tries += 1
+            return false
+        }
+        restart = Restart(since: now)
+        return true
     }
 
-    /// The newest restart has its offer and its answer.
+    /// The newest try has its offer and its answer.
     mutating func restartDescribed() {
-        guard !restarts.isEmpty else { return }
-        restarts[restarts.count - 1].described = true
+        restart?.described = true
     }
 
-    /// The newest restart came to nothing.
+    /// The newest try came to nothing.
     mutating func restartFailed() {
-        _ = restarts.popLast()
+        restart?.tries -= 1
+        if restart?.tries == 0 { restart = nil }
     }
 
     /// Ends no restart: the old way often breaks before the new one is found.
@@ -52,22 +64,21 @@ struct CallTimes {
     mutating func connected(at now: TimeInterval) -> [Took] {
         var took: [Took] = []
         if !connectedOnce { took.append(.opening(Self.millis(opened, now))) }
-        took += restarts.map { .restart(Self.millis($0.since, now)) }
+        if let restart { took.append(.restart(Self.millis(restart.since, now))) }
         if let broke { took.append(.break(Self.millis(broke, now))) }
         connectedOnce = true
         connected = true
         broke = nil
-        restarts = []
+        restart = nil
         return took
     }
 
     /// The sound takes another way. While it stays connected, WebRTC tells the end of a restart by
     /// nothing else. A restart without its descriptions cannot have led to it.
     mutating func pathChanged(at now: TimeInterval) -> [Took] {
-        guard connected, let last = restarts.lastIndex(where: \.described) else { return [] }
-        let took = restarts[...last].map { Took.restart(Self.millis($0.since, now)) }
-        restarts.removeSubrange(...last)
-        return took
+        guard connected, let restart, restart.described else { return [] }
+        self.restart = nil
+        return [.restart(Self.millis(restart.since, now))]
     }
 
     private static func millis(_ start: TimeInterval, _ end: TimeInterval) -> Int {

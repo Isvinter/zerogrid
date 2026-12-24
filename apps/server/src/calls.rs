@@ -1,5 +1,6 @@
 //! Who rings and when a call ends: the voice calls of all users, held in
-//! memory only. This is the bare set of rules, without a clock and without a
+//! memory; only over a restart of the server do those that run go into a file
+//! (see [`SavedCall`]). This is the bare set of rules, without a clock and without a
 //! connection. Time comes in as `Instant`, and what is to be done goes out as
 //! [`Effect`]s, in the order in which it is to be done.
 //!
@@ -17,6 +18,7 @@ use core_sync::call::{
     CALLER_LOST, EndReason, Incoming, RING, SILENT, ToDevice, ToServer, WAKE_AFTER,
 };
 use core_sync::content::CallOutcome;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chats::CallLine;
@@ -273,6 +275,24 @@ struct Connected {
     knows_call: bool,
 }
 
+/// A call that runs, as it outlives a restart of the server. Times are of the
+/// clock on the wall, as an `Instant` means nothing to the next process.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
+pub(crate) struct SavedCall {
+    id: Uuid,
+    caller: Uuid,
+    name: String,
+    caller_device: Uuid,
+    callee: Uuid,
+    began_at_ms: i64,
+    /// See [`Active::device`].
+    device: Uuid,
+    replaces: Option<Uuid>,
+    accepted_at_ms: i64,
+    sound: bool,
+}
+
 /// All calls and the devices that are connected.
 #[derive(Default)]
 pub(crate) struct CallState {
@@ -376,6 +396,59 @@ impl CallState {
         }
         self.heard(who.device, now);
         effects
+    }
+
+    /// The calls that run, for the server that comes after this one. What only
+    /// rings is not among them.
+    pub fn saved(&self, now: Instant, now_ms: i64) -> Vec<SavedCall> {
+        let saved = |call: &Call| {
+            let Stage::Active(active) = &call.stage else {
+                return None;
+            };
+            let talked = now.saturating_duration_since(active.accepted).as_millis();
+            Some(SavedCall {
+                id: call.id,
+                caller: call.caller,
+                name: call.name.clone(),
+                caller_device: call.caller_device,
+                callee: call.callee,
+                began_at_ms: call.began_at_ms,
+                device: active.device,
+                replaces: active.replaces,
+                accepted_at_ms: now_ms.saturating_sub(i64::try_from(talked).unwrap_or(i64::MAX)),
+                sound: active.sound,
+            })
+        };
+        self.calls.iter().filter_map(saved).collect()
+    }
+
+    /// Goes on with the calls of the server before this one. Both devices have
+    /// the usual time of silence to come back. Only before any device connects.
+    pub fn restore(&mut self, calls: Vec<SavedCall>, now: Instant, now_ms: i64) {
+        for saved in calls {
+            let talked = u64::try_from(now_ms.saturating_sub(saved.accepted_at_ms)).unwrap_or(0);
+            // A machine that has just started may not reach that far back.
+            let accepted = now
+                .checked_sub(Duration::from_millis(talked))
+                .unwrap_or(now);
+            self.calls.push(Call {
+                id: saved.id,
+                caller: saved.caller,
+                name: saved.name,
+                caller_device: saved.caller_device,
+                callee: saved.callee,
+                began: accepted,
+                began_at_ms: saved.began_at_ms,
+                caller_heard: now,
+                stage: Stage::Active(Active {
+                    device: saved.device,
+                    replaces: saved.replaces,
+                    accepted,
+                    heard: now,
+                    sound: saved.sound,
+                }),
+            });
+        }
     }
 
     /// What is due by `now`.
@@ -1907,5 +1980,97 @@ mod tests {
             rig.start(31, 999, 4, s(2)),
             [ended(31, 999, EndReason::Cancelled)]
         );
+    }
+
+    /// A new state with the calls of `rig`, `gap` after it was saved at `at`.
+    fn restarted(rig: &Rig, at: Duration, gap: Duration) -> Rig {
+        let wall = |t: Duration| BEGAN + i64::try_from(t.as_millis()).unwrap();
+        let saved = rig.state.saved(rig.zero + at, wall(at));
+        let text = serde_json::to_string(&saved).unwrap();
+        let mut next = Rig::with(&[]);
+        next.zero = rig.zero;
+        let read = serde_json::from_str(&text).unwrap();
+        next.state
+            .restore(read, rig.zero + at + gap, wall(at + gap));
+        next
+    }
+
+    #[test]
+    fn a_talk_goes_on_after_a_restart() {
+        let mut rig = restarted(&Rig::talking(&[11, 21]), s(60), s(3));
+        for device in [11, 21] {
+            rig.connect(device, s(64));
+            let resumed = rig.say(device, ToServer::Resume { call: id(7) }, s(64));
+            assert_eq!(resumed, [send(device, ToDevice::Resumed { call: id(7) })]);
+        }
+        // Signals reach the other one, so a change of the network can be mended.
+        let payload = json!("offer");
+        let signal = ToServer::Signal {
+            call: id(7),
+            payload: payload.clone(),
+        };
+        let heard = ToDevice::Signal {
+            call: id(7),
+            payload,
+        };
+        assert_eq!(rig.say(11, signal, s(65)), [send(21, heard)]);
+        // Accepted at 5 s: the time of the restart counts, as the two talked on.
+        assert_eq!(
+            rig.say(21, ToServer::Hangup { call: id(7) }, s(85)),
+            [
+                ended(11, 7, EndReason::Hangup),
+                line(7, CallOutcome::Answered, Some(80))
+            ]
+        );
+    }
+
+    #[test]
+    fn who_does_not_come_back_after_a_restart_ends_the_talk() {
+        let mut rig = restarted(&Rig::talking(&[11, 21]), s(60), s(3));
+        assert_eq!(rig.due(), Some(s(63) + SILENT));
+        rig.connect(11, s(64));
+        rig.say(11, ToServer::Resume { call: id(7) }, s(64));
+        let effects = rig.tick(s(63) + SILENT);
+        assert_eq!(
+            effects,
+            [
+                ended(11, 7, EndReason::Failed),
+                line(7, CallOutcome::Answered, Some(58))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_call_that_took_the_place_of_an_own_one_keeps_both_names() {
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        rig.start(21, 8, 1, s(1));
+        let mut rig = restarted(&rig, s(2), s(1));
+        rig.connect(21, s(4));
+        assert_eq!(
+            rig.say(21, ToServer::Resume { call: id(8) }, s(4)),
+            [
+                accepted(21, 7, Some(8)),
+                send(21, ToDevice::Resumed { call: id(7) })
+            ]
+        );
+    }
+
+    #[test]
+    fn what_only_rings_does_not_outlive_a_restart() {
+        let mut rig = Rig::with(&[11, 21]);
+        rig.start(11, 7, 2, s(0));
+        assert_eq!(rig.state.saved(rig.zero + s(1), BEGAN), []);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_harm() {
+        let rig = Rig::talking(&[11, 21]);
+        let saved = rig.state.saved(rig.zero + s(60), BEGAN);
+        let mut next = Rig::with(&[]);
+        next.state.restore(saved, next.zero, BEGAN - 1_000_000);
+        next.connect(11, s(1));
+        let effects = next.say(11, ToServer::Hangup { call: id(7) }, s(1));
+        assert_eq!(effects, [line(7, CallOutcome::Answered, Some(1))]);
     }
 }

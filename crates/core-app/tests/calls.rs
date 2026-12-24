@@ -788,19 +788,65 @@ fn hanging_up_at_once_leaves_no_ringing_behind() {
     assert_eq!(ben.phase(), None);
 }
 
+/// A new server at the address of the old one, `between` the two.
+fn restart_server(world: &mut World, between: impl FnOnce(&World)) {
+    let port = world.url.trim_end_matches('/').rsplit(':').next().unwrap();
+    let port = port.parse().unwrap();
+    world.server.take().unwrap().stop();
+    sleep(A_WHILE);
+    between(world);
+    world.server = Some(spawn_at_port(world.config.clone(), port).unwrap());
+    world.wait_for_sockets(2);
+    // Long enough to hear what the server knows of the call.
+    sleep(A_WHILE);
+}
+
 #[test]
 fn a_server_restart_keeps_the_talk() {
     let mut world = World::new("restart");
     let (anna, ben) = world.pair();
     let call = talk(&anna, &ben);
-    let port = world.url.trim_end_matches('/').rsplit(':').next().unwrap();
-    let port = port.parse().unwrap();
-    world.server.take().unwrap().stop();
-    sleep(A_WHILE);
-    world.server = Some(spawn_at_port(world.config.clone(), port).unwrap());
-    world.wait_for_sockets(2);
-    // Long enough to hear that the server does not know the call.
-    sleep(A_WHILE);
+    let before = ben.phases();
+    restart_server(&mut world, |_| {});
+    assert_eq!(wait_until_joined(&anna, &ben), call);
+    assert_eq!(ben.phases(), before);
+    // Another network is still made up for.
+    let restarts = anna.restarts();
+    ben.lose_network(call);
+    ben.wait_for(CallPhase::Reconnecting);
+    ben.find_network();
+    ben.wait_for(CallPhase::Talking);
+    wait_until("a restart", || anna.restarts() > restarts);
+    // The other side hears of the end, and the call has its line.
+    anna.app.call_hangup(call);
+    anna.wait_for_end(CallEnd::Hangup);
+    ben.wait_for_end(CallEnd::Hangup);
+    anna.wait_for_line(&ben, CallOutcome::Answered);
+    ben.wait_for_line(&anna, CallOutcome::Answered);
+    talk(&ben, &anna);
+}
+
+#[test]
+fn hanging_up_while_the_server_restarts_arrives_later() {
+    let mut world = World::new("restart-hangup");
+    let (anna, ben) = world.pair();
+    let call = talk(&anna, &ben);
+    restart_server(&mut world, |_| {
+        anna.app.call_hangup(call);
+        anna.wait_for_end(CallEnd::Hangup);
+    });
+    ben.wait_for_end(CallEnd::Hangup);
+    ben.wait_for_line(&anna, CallOutcome::Answered);
+}
+
+#[test]
+fn a_server_that_crashed_leaves_the_talk_alone() {
+    let mut world = World::new("crash");
+    let (anna, ben) = world.pair();
+    let call = talk(&anna, &ben);
+    restart_server(&mut world, |world| {
+        std::fs::remove_file(world.dir.join("data/calls.json")).unwrap();
+    });
     assert_eq!(wait_until_joined(&anna, &ben), call);
     // The other side learns of the end only by the silence.
     anna.app.call_hangup(call);

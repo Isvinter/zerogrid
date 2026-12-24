@@ -187,8 +187,7 @@ final class RTCPeer: NSObject, CallPeer {
     private static func millis(since start: TimeInterval) -> Int { Int((now - start) * 1000) }
 
     private func measuringRestart(_ describe: () async throws -> String) async throws -> String {
-        times.restartBegan(at: Self.now)
-        Self.log.notice("restart begins")
+        if times.restartBegan(at: Self.now) { Self.log.notice("restart begins") }
         do {
             return try await describe()
         } catch {

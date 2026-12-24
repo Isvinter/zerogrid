@@ -33,6 +33,7 @@ use tokio::sync::{Semaphore, watch};
 use tokio_util::io::ReaderStream;
 
 use crate::accounts::{Accounts, AccountsError};
+use crate::call_file::CallFile;
 use crate::call_hub::{CallHub, Services};
 use crate::config::Config;
 use crate::db::Db;
@@ -122,6 +123,7 @@ pub(crate) struct Stores {
     pub(crate) items: Arc<Items>,
     pub(crate) files: Arc<Files>,
     pub(crate) wakes: Arc<WakeStore>,
+    pub(crate) calls: Arc<CallFile>,
 }
 
 /// The stores in `config.data`, if that is set.
@@ -138,6 +140,7 @@ pub(crate) fn open_data(config: &Config) -> io::Result<Option<Stores>> {
         items: Arc::new(Items::new(db.clone())),
         wakes: Arc::new(WakeStore::new(db.clone())),
         files: Arc::new(Files::new(db, data)),
+        calls: Arc::new(CallFile::new(data)),
     }))
 }
 
@@ -195,7 +198,7 @@ pub(crate) struct App {
     pub(crate) wake_store: Option<Arc<WakeStore>>,
     /// Waking phones through Apple: with `[apple]` and `data` only.
     pub(crate) wakes: Option<Arc<Wakes>>,
-    /// Voice calls, in memory only: with `[calls]` and `data` only.
+    /// Voice calls: with `[calls]` and `data` only.
     pub(crate) calls: Option<Arc<CallHub>>,
     key_hash: [u8; 32],
     log: Log,
@@ -226,6 +229,7 @@ impl App {
                     items: stores.items.clone(),
                     waiters: waiters.clone(),
                     wakes: wakes.clone(),
+                    file: stores.calls.clone(),
                     log: log.problems(),
                 };
                 Some(Arc::new(CallHub::new(turn, services)))
@@ -362,7 +366,8 @@ pub(crate) async fn run(
 
     drop(listener);
     // Waiting requests answer now instead of holding up the stop, wake-ups
-    // that wait for their next try are given up, and calls are cut off.
+    // that wait for their next try are given up, and calls wait for the next
+    // server.
     waiters.close();
     if let Some(wakes) = &wakes {
         wakes.close();

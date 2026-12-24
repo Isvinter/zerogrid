@@ -149,7 +149,8 @@ unlesbar, startet der Server nicht und nennt den Grund ohne das Geheimnis. Ist e
 
 **Anrufe leben nur im Speicher,** wie Live-Standorte. Ein Anruf hat eine Kennung (vom Anrufer
 gewürfelt), Anrufer (Konto + Gerät), Angerufenen (Konto), Zustand (`ringing`, `active`, `ended`),
-das annehmende Gerät und Zeiten. Ein Neustart des Servers beendet laufende Anrufe aus Sicht des
+das annehmende Gerät und Zeiten. Einen gewöhnlichen Neustart überstehen laufende Gespräche seit 2026-12-24
+(`2026-12-24-anrufe-neustart-design.md`). Ein Absturz beendet sie aus Sicht des
 Servers; der Ton über coturn läuft weiter, bis jemand auflegt. Antwortet der Server nach dem
 Wiederverbinden mit „nicht gefunden“, läuft das Gespräch in den Apps einfach weiter, ohne Server;
 die 30-s-Regel greift dann nicht, ein Netzwechsel lässt sich aber nicht mehr retten. Für so einen
@@ -366,7 +367,7 @@ Jeder Meilenstein eigener Branch und PR, Push erst nach dem Meilenstein.
   Anruf“ ist ungelesen.
 - Gleichzeitiges Anrufen: Wer anruft, während der andere ihn gerade anruft, nimmt damit an.
 - Ein Ablehnen auf einem Gerät beendet den Anruf für alle Geräte.
-- Neustart des Servers im Gespräch: Das Gespräch läuft weiter, es gibt keine Zeile.
+- Neustart des Servers im Gespräch: Das Gespräch läuft weiter; nur nach einem Absturz gibt es keine Zeile.
 - Nur „Verpasster Anruf“ zählt als ungelesen und weckt. Ältere Apps zählen alle Zeilen; hingenommen.
 - Erst der Versuch, danach der Plan für Meilenstein 1.
 - Telefon-Knopf am Namen in der Unterhaltung; kein eigener Reiter.
@@ -418,10 +419,10 @@ Beim Bauen entschieden:
 12. Ob der Server Anrufe kann, fragt Trail, wenn es nach vorn kommt, und auch beim Öffnen eines Gesprächs, denn
     das VPN steht oft erst nach dem Start.
 
-Am Gerät gefunden, noch offen:
+Am Gerät gefunden:
 
 13. Nach einem Neustart des Servers im Gespräch läuft der Ton weiter, aber das Auflegen geht nur über den Server
-    und kommt nicht an. Die andere Seite endet erst über den Abriss, nach etwa 16 s. Vorschlag: das Ende
-    zusätzlich über die Verbindung des Gesprächs melden (Datenkanal), in Trail, Base und `call-cli` gleich.
+    und kommt nicht an. Die andere Seite endet erst über den Abriss, nach etwa 16 s. Behoben am
+    2026-12-24 im Server: Er merkt sich laufende Gespräche über den Neustart. Nach einem Absturz bleibt es so.
 14. Ein eigener Anruf ohne Freizeichen (beim anderen ist Trail zu) endet auf dem gesperrten iPhone schon nach
     etwa 30 s, weil iOS nicht mehr Zeit gibt. Hingenommen; mit Meilenstein 3 klingelt es dann meist.

@@ -950,7 +950,7 @@ Konsequenzen schon jetzt:
 > `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`, Mockup `design/mockups/trail-calls.html`), ist
 > gebaut und am 2026-12-24 am iPhone geprüft (Ergebnis
 > `docs/superpowers/plans/2026-12-23-ergebnis-anrufe-trail-mac.md`; offen: VoiceOver, Abmelden im Gespräch,
-> Hinweis direkt nach dem Auflegen, Auflegen nach einem Neustart des Servers): Ein `CallController` verbindet
+> Hinweis direkt nach dem Auflegen): Ein `CallController` verbindet
 > den Kern, CallKit (im Simulator eigene Knöpfe) und den Ton über WebRTC; dazu Telefon-Knopf, eigene Seite,
 > Leiste, Netzwechsel und die Zeilen im Gespräch. Danach folgen Meilenstein 3 (Klingeln bei geschlossener App
 > über PushKit), Android und Base.

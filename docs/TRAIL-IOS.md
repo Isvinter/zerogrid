@@ -205,8 +205,8 @@ den beiden Geräten verschlüsselt. Unterwegs braucht es dafür das VPN.
   **Bedienungshilfen → Tippen → „Beendigung von Anrufen durch die Seitentaste verhindern“**. Kommt im Gespräch
   ein Telefonanruf, heißt das rote Symbol im kleinen Banner „Beenden & Annehmen“; „Ablehnen“ steht in der
   großen Anzeige (Banner antippen).
-- **Bekannte Grenze:** Startet der Server während eines Gesprächs neu, läuft der Ton weiter, aber das
-  Auflegen kommt beim anderen erst nach etwa 16 Sekunden an.
+- **Bekannte Grenze:** Stürzt der Server während eines Gesprächs ab, läuft der Ton weiter, aber das
+  Auflegen kommt beim anderen erst nach etwa 16 Sekunden an. Ein gewöhnlicher Neustart stört nicht.
 - **Zeilen im Gespräch:** „Anruf · 4:32 min · 14:30“, „Anruf · nicht angenommen“, „Anruf abgelehnt“ oder
   „Verpasster Anruf“; nur der verpasste zählt als ungelesen.
 - **Nicht möglich:** Video, Gruppen, Halten.
