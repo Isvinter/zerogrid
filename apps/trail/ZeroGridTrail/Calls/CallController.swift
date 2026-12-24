@@ -48,6 +48,11 @@ final class CallController: ObservableObject, CallSystemDelegate {
     var onRuns: ((Bool) -> Void)?
     /// The own call rings at the other one and the audio is there: time for the ringback tone.
     var onRinging: ((Bool) -> Void)?
+    /// The server has said itself whether it connects calls: also if nothing changes, but neither
+    /// what was known before nor an error.
+    var onSupport: ((Bool) -> Void)?
+    /// The core has told whose call the system shows because of a push.
+    var onCallerKnown: (() -> Void)?
 
     private final class Call {
         /// How far the system is with showing that it rings.
@@ -73,9 +78,9 @@ final class CallController: ObservableObject, CallSystemDelegate {
         var pushed = false
         /// The core's id.
         var core: String?
-        /// The core has told of the call by this id, for one that rang in silence since the last
-        /// push. Before that, news of another id are of an
-        /// earlier call; after that, they mean that the id changed.
+        /// The core has told of the call by the id in `core`. Until then, news with another id are
+        /// of an earlier call; from then on, they mean that the id changed. A push for a call that
+        /// rang in silence sets it back, as the core may have lost that call meanwhile.
         var told = false
         /// The start that has not brought an id yet.
         var attempt: Attempt?
@@ -154,7 +159,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
 
     /// Time in the background that iOS granted. It is given back once, whoever asks for it first.
     @MainActor
-    private final class HeldTime {
+    final class HeldTime {
         private let background: BackgroundTime
         private var id: Int?
 
@@ -711,6 +716,7 @@ final class CallController: ObservableObject, CallSystemDelegate {
         call.runs = woken.answered
         clearShown()
         current = call
+        onCallerKnown?()
         if woken.answered {
             takenHere(call)
         } else if let shows = woken.shows {
@@ -978,11 +984,12 @@ final class CallController: ObservableObject, CallSystemDelegate {
         let account = account
         let calls = calls
         support.async {
-            for read in [calls.known, calls.available] {
+            for (read, own) in [(calls.known, false), (calls.available, true)] {
                 guard let supported = try? read() else { continue }
                 DispatchQueue.main.async {
-                    guard account == self.account, supported != self.supported else { return }
-                    self.supported = supported
+                    guard account == self.account else { return }
+                    if supported != self.supported { self.supported = supported }
+                    if own { self.onSupport?(supported) }
                 }
             }
         }

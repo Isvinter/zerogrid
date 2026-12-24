@@ -1618,6 +1618,36 @@ final class CallControllerTests: XCTestCase {
         await wait("the server's answer") { !calls.supported }
     }
 
+    /// What was known before is no answer of the server, nor is an error.
+    func testTheServersOwnAnswerIsTold() async {
+        var told: [Bool] = []
+        calls.onSupport = { told.append($0) }
+        core.known = true
+        core.available = nil
+        calls.refreshSupport()
+        await wait(for: "core available")
+        await settle()
+        XCTAssertEqual(told, [])
+        core.available = true
+        calls.refreshSupport()
+        await wait("the answer") { !told.isEmpty }
+        XCTAssertEqual(told, [true], "also when nothing changes here")
+        core.known = false
+        core.available = false
+        calls.refreshSupport()
+        await wait("the answer") { told.count == 2 }
+        XCTAssertEqual(told, [true, false])
+    }
+
+    func testTheCallerOfAPushIsTold() async {
+        var known = 0
+        calls.onCallerKnown = { known += 1 }
+        calls.woken()
+        XCTAssertEqual(known, 0)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(known, 1)
+    }
+
     func testResetEndsEverything() async {
         await talkToKim()
         log.clear()

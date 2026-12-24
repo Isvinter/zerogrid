@@ -6,7 +6,7 @@ import UserNotifications
 
 @main
 struct ZeroGridTrailApp: App {
-    /// Takes Apple's token for wake-ups.
+    /// Takes Apple's token for wake-ups, and the pushes for calls.
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     init() {
@@ -43,6 +43,8 @@ private struct RootView: View {
     @State private var phase = Phase.starting
     /// Registers for wake-ups; nil with `-messageFakes`.
     @State private var wake: WakeController?
+    /// Has the server wake this iPhone for calls; nil with `-messageFakes` and in the simulator.
+    @State private var callPush: CallPush?
     /// Tidies the notices of messages; nil with `-messageFakes`.
     @State private var tidy: WakeTidy?
     /// The pages over the sheet, for the notices of messages.
@@ -90,6 +92,7 @@ private struct RootView: View {
                         sync.enteredForeground()
                         // Back from the settings of the iPhone, or a registration to try again.
                         wake?.becameActive()
+                        callPush?.becameActive()
                         account?.finishSignOuts()
                         // "Neue Nachricht" goes once Trail is in front; read conversations may have come.
                         tidy?.run()
@@ -221,18 +224,29 @@ private struct RootView: View {
             }
             // The voice calls; `-messageFakes` alone has none.
             let calls: CallController
+            let callPush: CallPush?
             if start.options.messageFakes {
                 calls = start.options.callFakes ? .fake(incoming: start.options.callFakeIncoming) : .none()
                 // The voice of the guidance and the notes leave the audio to a call, as with the real one.
                 calls.onRuns = { AudioUse.shared.callRuns = $0 }
+                callPush = nil
             } else {
-                // Before the first connection is opened: with that WebRTC takes the audio as it is set up.
                 #if targetEnvironment(simulator)
-                let system = AppCallSystem(audio: CallAudio())
+                // Before the first connection is opened: with that WebRTC takes the audio as it is set up.
+                calls = CallController(host: start.host, system: AppCallSystem(audio: CallAudio()))
+                callPush = nil
                 #else
-                let system = CallKitSystem()
+                // The one a push may have made already.
+                calls = delegate.callWake.controller(host: start.host)
+                let core = start.host.core
+                let push = CallPush(
+                    register: { try core.callPushRegister(token: $0, sandbox: $1, topic: $2) },
+                    unregister: { try core.callPushUnregister() }, system: delegate.callWake,
+                    topic: Bundle.main.bundleIdentifier ?? "", sandbox: WakeController.sandbox)
+                calls.onSupport = { [weak push] in push?.supportChanged($0) }
+                delegate.callWake.attach(push)
+                callPush = push
                 #endif
-                calls = CallController(host: start.host, system: system)
             }
             let guide = GuideController(
                 core: start.host.core, location: location, changes: start.host.guidanceChanges, overlay: map.guide,
@@ -374,7 +388,7 @@ private struct RootView: View {
             tidy?.follow(messages.$openPeer.eraseToAnyPublisher())
             sync.onSettled = {
                 [weak sync, weak tracks, weak plan, weak stats, weak pack, weak messages, weak wake, weak tidy,
-                 weak calls, pages] in
+                 weak calls, weak callPush, pages] in
                 // The server ended the access; each later round says so again.
                 if sync?.status?.problem == "signed_out" {
                     // A tap that waits is not to open anything of it.
@@ -383,6 +397,7 @@ private struct RootView: View {
                     if calls?.supported == true || calls?.shown != nil { calls?.reset() }
                     // Nothing of it may wake the phone any more, also if the server still tries.
                     wake?.accessEnded()
+                    callPush?.accessEnded()
                 }
                 tidy?.run()
                 tracks?.refresh()
@@ -396,9 +411,10 @@ private struct RootView: View {
             pages.blocked = { [weak media] in media?.voiceRecording == true || SystemAlerts.showing() }
             account.onChanged = {
                 [weak tracks, weak sync, weak plan, weak stats, weak pack, weak messages, weak live, weak wake,
-                 weak bodyData, weak calls, pages, delegate] in
-                // No message of the previous account may wake the phone; the new one registers.
+                 weak bodyData, weak calls, weak callPush, pages, delegate] in
+                // No message or call of the previous account may wake the phone; the new one registers.
                 wake?.accountChanged()
+                callPush?.accountChanged()
                 // Nor may a tap for it open anything.
                 pages.cancel()
                 delegate.forgetTap()
@@ -427,6 +443,7 @@ private struct RootView: View {
             }
             let trip = TripController(core: start.host.core)
             self.wake = wake
+            self.callPush = callPush
             self.tidy = tidy
             self.account = account
             callWindow = CallWindow(calls: calls, pages: pages, dark: map.$dark.eraseToAnyPublisher())
