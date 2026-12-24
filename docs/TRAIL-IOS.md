@@ -198,7 +198,15 @@ den beiden Geräten verschlüsselt. Unterwegs braucht es dafür das VPN.
   Seite sagt, dass der andere nichts hört, mit dem Weg zu den Einstellungen.
 - **Führung und Sprachnotizen:** Während eines Gesprächs spricht die Führung keine Hinweise, auch nicht
   nachträglich; Vibration und Mitteilung bleiben, die Mitteilung dann mit Ton, auch wenn die Ansage an ist.
-  Sprachnotizen gehen dann nicht. Eine laufende endet beim Anrufen oder Annehmen und bleibt gespeichert.
+  Sprachnotizen gehen dann nicht. Eine laufende endet beim Anrufen und schon beim Klingeln, auch wenn man
+  ablehnt, und bleibt gespeichert.
+- **Eigenheiten von iOS:** Das Banner eines Anrufs verdeckt das Telefon in der Titelzeile; nach oben
+  wegwischen gibt es frei. Die Seitentaste lehnt ab Werk einen Anruf ab oder beendet ihn; abschalten unter
+  **Bedienungshilfen → Tippen → „Beendigung von Anrufen durch die Seitentaste verhindern“**. Kommt im Gespräch
+  ein Telefonanruf, heißt das rote Symbol im kleinen Banner „Beenden & Annehmen“; „Ablehnen“ steht in der
+  großen Anzeige (Banner antippen).
+- **Bekannte Grenze:** Startet der Server während eines Gesprächs neu, läuft der Ton weiter, aber das
+  Auflegen kommt beim anderen erst nach etwa 16 Sekunden an.
 - **Zeilen im Gespräch:** „Anruf · 4:32 min · 14:30“, „Anruf · nicht angenommen“, „Anruf abgelehnt“ oder
   „Verpasster Anruf“; nur der verpasste zählt als ungelesen.
 - **Nicht möglich:** Video, Gruppen, Halten.

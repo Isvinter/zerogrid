@@ -386,15 +386,15 @@ Plan: `docs/superpowers/plans/2026-12-22-anrufe-meilenstein-1-server-kern.md`. W
 
 ## Beim Bauen von Meilenstein 2 ergänzt
 
-Plan: `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`. Stand 2026-12-23: unter Linux geschrieben,
-am Gerät noch nicht geprüft. Aussehen: der Nutzer hat am Mockup die ganze Seite gewählt (Bild 3).
+Plan: `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`. Am 2026-12-24 am iPhone
+geprüft, Ergebnis `docs/superpowers/plans/2026-12-23-ergebnis-anrufe-trail-mac.md`. Aussehen: der Nutzer hat am Mockup die ganze Seite gewählt (Bild 3).
 
 Festlegungen aus dem Plan:
 
 1. Während eines Gesprächs spricht die Führung keine Abbiegehinweise; Vibration und Mitteilung bleiben. Was in
    dieser Zeit kam, wird nicht nachgeholt.
-2. Sprachnotizen gehen im Gespräch nicht. Eine laufende endet beim Anrufen oder Annehmen und bleibt
-   gespeichert.
+2. Sprachnotizen gehen im Gespräch nicht. Eine laufende endet beim Anrufen und schon beim Klingeln
+   (iOS nimmt dann das Mikrofon weg) und bleibt gespeichert.
 3. Der Anrufer hört ein leises Freizeichen.
 4. Bei „Nicht stören“ bleibt Trail still und lehnt nicht ab; danach steht „Verpasster Anruf“ in der
    Unterhaltung.
@@ -417,3 +417,11 @@ Beim Bauen entschieden:
     „Auflegen“.
 12. Ob der Server Anrufe kann, fragt Trail, wenn es nach vorn kommt, und auch beim Öffnen eines Gesprächs, denn
     das VPN steht oft erst nach dem Start.
+
+Am Gerät gefunden, noch offen:
+
+13. Nach einem Neustart des Servers im Gespräch läuft der Ton weiter, aber das Auflegen geht nur über den Server
+    und kommt nicht an. Die andere Seite endet erst über den Abriss, nach etwa 16 s. Vorschlag: das Ende
+    zusätzlich über die Verbindung des Gesprächs melden (Datenkanal), in Trail, Base und `call-cli` gleich.
+14. Ein eigener Anruf ohne Freizeichen (beim anderen ist Trail zu) endet auf dem gesperrten iPhone schon nach
+    etwa 30 s, weil iOS nicht mehr Zeit gibt. Hingenommen; mit Meilenstein 3 klingelt es dann meist.

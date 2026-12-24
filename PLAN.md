@@ -948,8 +948,9 @@ Konsequenzen schon jetzt:
 > Unterhaltung; den Ton leitet coturn weiter; den Ablauf entscheidet der Kern (`core-app`, Modul `calls`).
 > Meilenstein 2, Anrufe in Trail bei offener App (Plan
 > `docs/superpowers/plans/2026-12-23-anrufe-meilenstein-2-trail.md`, Mockup `design/mockups/trail-calls.html`), ist
-> unter Linux geschrieben, aber **noch nicht für iOS gebaut und nicht am Gerät geprüft** (Übergabe mit
-> Prüfliste `docs/superpowers/plans/2026-12-23-uebergabe-anrufe-trail-mac.md`): Ein `CallController` verbindet
+> gebaut und am 2026-12-24 am iPhone geprüft (Ergebnis
+> `docs/superpowers/plans/2026-12-23-ergebnis-anrufe-trail-mac.md`; offen: VoiceOver, Abmelden im Gespräch,
+> Hinweis direkt nach dem Auflegen, Auflegen nach einem Neustart des Servers): Ein `CallController` verbindet
 > den Kern, CallKit (im Simulator eigene Knöpfe) und den Ton über WebRTC; dazu Telefon-Knopf, eigene Seite,
 > Leiste, Netzwechsel und die Zeilen im Gespräch. Danach folgen Meilenstein 3 (Klingeln bei geschlossener App
 > über PushKit), Android und Base.
