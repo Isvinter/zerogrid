@@ -44,10 +44,31 @@ Tunneln, Kennungen oder Schlüssel, auch nicht in den Logzeilen; durch `<…>` e
 
 | Frage | 19:10 (rot) | 20:40 (rot) | 17:07 (grün) |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
-| 4 | | | |
-| 5 | | | |
+| 1 | Ja. `apsd` 19:10:47.076 „is WiFi associated? YES“, der Push kam 19:10:47.192 „onInterface: NonCellular“; `push arrived` 19:10:47.336. | Ja. `apsd` 20:40:26.476 „is WiFi associated? YES“, 20:40:26.480 „Outstanding data received … onInterface: NonCellular“; `push arrived` 20:40:26.820. | Ja. Push 17:07:01.590 „onInterface: NonCellular“; `push arrived` 17:07:02.059. |
+| 2 | Entfällt, WLAN war da. | Entfällt, WLAN war da. | Entfällt. |
+| 3 | Die `nw_path`-Zeilen von Trail nennen keine Schnittstelle (`<private>`). Der Kernel nennt sie: `tcp connect outgoing: [<…>-><…>:8770] interface: en0` um 19:10:47.354 und 19:10:53.362. | Ebenso `en0`: 20:40:26.887, 20:40:27.362, 20:40:32.894, alle zu `<…>:8770`. | `en0`: 17:07:02.148, .194, .729, .770, alle zu `<…>:8770`. |
+| 4 | Aus. `nesessionmanager` 19:10:46.906 „On Demand disconnect“, Tunnel `NESMVPNSessionStateIdle`; iOS hat ihn nicht gestartet. | Aus. 20:40:26.207 „No On Demand policies (pause 0, action 2)“, „On Demand disconnect“, „in state NESMVPNSessionStateIdle: received wake event“; kein Start. | Aus (`NESMVPNSessionStateIdle`, 17:05:42). |
+| 5 | Nein. Keine Verweigerung für Trail (lokales Netzwerk, Mobilfunk) im Log; die Verbindung zum Server wird ja aufgebaut. | Nein, ebenso. | Nein. |
 
-Regel für „On-Demand“ am iPhone:
+**Was stattdessen auffällt (Kernel, `com.apple.xnu.net.tcp`, alle Verbindungen von Trail zu `<…>:8770` über `en0`):**
+
+| Zeitraum | Verbindung | Handshake | Dauer | Bytes rein/raus | wiederholt | SYN in/out |
+|---|---|---|---|---|---|---|
+| 17:07 grün | 17:07:02.148 | 13 ms | 11,1 s | 2149/2346 | 0 | 1/1 |
+| 17:07 grün | 17:07:02.194, .729, .770 | 4–6 ms | 10–36 ms | 256/205, 301/93, 64/439 | 0 | 1/1 |
+| 19:10 rot | 19:10:47.354 | 6 ms | 5,0 s | **0**/2104 | 7 | **3**/1 |
+| 19:10 rot | 19:10:53.362 | 9 ms | 11,0 s | **0**/2893 | 10 | **4**/1 |
+| 20:40 rot | 20:40:26.887 | 6 ms | 5,0 s | **0**/2104 | 7 | **3**/1 |
+| 20:40 rot | 20:40:27.362 | 6 ms | 16,8 s | **0**/1302 | 13 | **5**/1 |
+| 20:40 rot | 20:40:32.894 | 8 ms | 11,3 s | **0**/2893 | 10 | **4**/1 |
+
+Das Netz ist also da, das SYN-ACK des Servers kommt nach 4–9 ms. Danach schickt der Server sein SYN-ACK immer wieder
+(„SYN in“ 3 bis 5), kein einziges Byte kommt zurück, und das iPhone wiederholt fast jedes Paket. Der Server hat das
+letzte ACK des Handshakes und die Daten offenbar nicht angenommen. Unter Linux ist das das Bild einer vollen
+Accept-Warteschlange (oder eines Servers, der `accept()` nicht mehr aufruft): Der Kernel verwirft dann das ACK und
+wiederholt das SYN-ACK. Der Weckpush kam trotzdem, und Kims bestehende Verbindung lief weiter. Vorschlag für Linux:
+`ss -ltn 'sport = :8770'` (Recv-Q gegen Send-Q) und `nstat -az TcpExtListenOverflows TcpExtListenDrops` ansehen,
+am besten nach einer Stunde Ruhe, und ob der Server dann neue Verbindungen annimmt (z. B. ein zweites Gerät
+anmelden). Den VPN-Verdacht stützt das Log nicht.
+
+Regel für „On-Demand“ am iPhone: im Log 20:40:26.207 „No On Demand policies“; Ablesung am iPhone folgt.
