@@ -1,0 +1,20 @@
+# The name after the @ is the network card. It has to be there first, so this
+# is no part of nftables.conf: that is loaded before, and would fail as a whole.
+[Unit]
+Description=Answer devices through the router that come through it (%I)
+BindsTo=sys-subsystem-net-devices-%i.device
+After=sys-subsystem-net-devices-%i.device nftables.service
+# Loading the firewall again throws these rules away.
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/zerogrid/router-way.nft
+ExecReload=/usr/sbin/nft -f /etc/zerogrid/router-way.nft
+ExecStop=-/usr/sbin/nft delete table netdev router_way
+ExecStop=-/usr/sbin/nft delete table inet router_way
+
+[Install]
+WantedBy=sys-subsystem-net-devices-%i.device

@@ -1,0 +1,39 @@
+# Some devices reach the server through the router although both are in the
+# home network (seen with an iPhone that had been in the WiFi for an hour).
+# The server would answer them directly, past the router; that then sees half
+# a connection only and drops the rest of it. So whoever comes through the
+# router is answered through the router.
+# Copy to /etc/zerogrid/router-way.nft and set the three values; loaded by
+# zerogrid-router-way@.service (see docs/SERVER.md). Tables of its own: the
+# firewall in /etc/nftables.conf stays as it is.
+
+define IF = "eth0"                   # the network card in the home network
+define ROUTER = 02:00:00:00:00:01    # MAC of the router: ip neigh show <its address>
+define LAN = 192.0.2.0/24            # the home network
+
+# In place of those of an earlier load.
+table inet router_way
+delete table inet router_way
+table netdev router_way
+delete table netdev router_way
+
+table inet router_way {
+    chain remember {
+        type filter hook input priority mangle; policy accept;
+        iifname $IF ether saddr $ROUTER ip saddr $LAN ct mark set 0x2d
+        # The device has found the direct way again.
+        iifname $IF ether saddr != $ROUTER ct mark 0x2d ct mark set 0
+    }
+
+    chain answer {
+        type route hook output priority mangle; policy accept;
+        ct mark 0x2d meta mark set 0x2d
+    }
+}
+
+table netdev router_way {
+    chain out {
+        type filter hook egress device $IF priority 0; policy accept;
+        meta mark 0x2d ip daddr $LAN ether daddr set $ROUTER
+    }
+}

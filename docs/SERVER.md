@@ -138,6 +138,20 @@ das Heimnetz.
    Offen sind danach: SSH und Port 8770 aus dem Heimnetz, Port 8770 aus dem Tunnel, UDP 51820
    von überall; dazu UDP 3478 und 49160–49200 für [Anrufe](#anrufe), nur aus dem Heimnetz und dem
    Tunnel.
+   **Antworten über den Router.** Manche Geräte erreichen den Server zeitweise nur auf dem Umweg über
+   den Router, obwohl beide im Heimnetz sind (beobachtet am iPhone nach etwa einer Stunde im WLAN;
+   WLAN aus und an behebt es für eine Weile). Der Server antwortet direkt, der Router sieht nur die
+   halbe Verbindung und verwirft den Rest: Die Apps erreichen den Server nicht, ein Anruf klingelt
+   nur als „ZeroGrid“ und endet nach 8 s. Mit diesen Regeln antwortet der Server auf demselben Weg.
+   `router-way.nft.example` nach `/etc/zerogrid/router-way.nft`, `IF` (Netzwerkkarte aus `ip -br a`),
+   `ROUTER` (MAC aus `ip neigh show <Adresse des Routers>`) und `LAN` anpassen,
+   `zerogrid-router-way@.service` nach `/etc/systemd/system/`, dann mit dem Namen der Karte:
+
+   ```bash
+   sudo systemctl enable --now zerogrid-router-way@<Netzwerkkarte>.service
+   ```
+
+   Bei einem neuen Router die MAC anpassen und den Dienst neu starten.
 6. **Fester Name:** Die öffentliche Adresse eines Anschlusses wechselt; ein DynDNS-Name folgt
    ihr. Die Vorlage meldet sie an [dynv6](https://dynv6.com) (Konto anlegen, **E-Mail-Adresse
    bestätigen**, sonst wird der Name nicht veröffentlicht; eine Zone anlegen, IPv4 und IPv6 leer

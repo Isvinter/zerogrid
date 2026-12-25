@@ -72,3 +72,16 @@ am besten nach einer Stunde Ruhe, und ob der Server dann neue Verbindungen annim
 anmelden). Den VPN-Verdacht stützt das Log nicht.
 
 Regel für „On-Demand“ am iPhone: im Log 20:40:26.207 „No On Demand policies“; Ablesung am iPhone folgt.
+
+## Ursache und Lösung (Linux, 2026-12-25)
+
+- **Keine volle Warteschlange:** `ListenOverflows` und `ListenDrops` stehen seit dem Start des Rechners auf 0.
+- **Ursache:** Eine Aufzeichnung am Server zeigt die Pakete des iPhones im Fehlerfall mit der MAC des Routers als
+  Absender. Das iPhone schickt sie also über den Router, der Server antwortet direkt. Der Router sieht nur die halbe
+  Verbindung; das SYN kommt durch, das ACK und die Daten nicht. Nach WLAN aus und an geht das iPhone wieder direkt.
+  Warum es nach einer Weile wechselt, ist offen. Mit dem Weckruf und Trail hat es nichts zu tun.
+- **Lösung am Server:** Wer über den Router kommt, bekommt die Antwort über den Router
+  (`apps/server/deploy/router-way.nft.example`, `docs/SERVER.md`, „Antworten über den Router“).
+- **Geprüft:** im Nachbau mit drei Containern (ohne Regel kommt nichts an, mit Regel gehen Umweg und direkter Weg) und
+  am echten Router mit einem Linux-Rechner, der absichtlich den Umweg nimmt: vorher Abbruch nach 5 s, nachher 40 von 40
+  Anfragen gut. Mit dem iPhone selbst noch offen: Nr. 30 wiederholen.
