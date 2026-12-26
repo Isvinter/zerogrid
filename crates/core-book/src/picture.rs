@@ -11,7 +11,7 @@ use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::imageops::{self, FilterType};
 use image::{DynamicImage, GrayImage, ImageDecoder, ImageError, RgbImage};
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
-use picture_tools::{Failed, Format, TOOLS, color_profile, run, upright};
+use picture_tools::{Failed, Format, TOOLS, Tools, color_profile, run, upright};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -19,8 +19,12 @@ use crate::BookError;
 use crate::source::Photo;
 
 /// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.
-const FIT: &str =
-    r"scale=w=min(3600\,iw):h=min(3600\,ih):force_original_aspect_ratio=decrease,setsar=1";
+/// JPEG has no word for the YUV matrix and is read as BT.601, so what comes
+/// with another one (BT.709 and the like) is converted, also if not resized.
+const FIT: &str = concat!(
+    r"scale=w=min(3600\,iw):h=min(3600\,ih):force_original_aspect_ratio=decrease",
+    ":out_color_matrix=bt601:out_range=full,setsar=1"
+);
 const COPY_QUALITY: u8 = 92;
 const CUT_QUALITY: u8 = 90;
 /// The longer side of the picture the sharpness is measured on.
@@ -86,16 +90,14 @@ pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError
 fn read_upright(source: &Path) -> Result<RgbImage, BookError> {
     let format = Format::of(source)
         .ok_or_else(|| picture_error("it cannot be read or is no picture of a known format"))?;
-    let (mut image, mut profile) = converted(source, format, FIT, true)?;
+    let (mut image, mut profile) = converted(source, format, FIT, true, TOOLS)?;
     match format {
         Format::Jpeg => {}
         // ffmpeg loses the profile where it puts tiles together.
         Format::Heif => profile = color_profile(source).or(profile),
         // And where it lays a picture over white; so ask once without that.
         Format::Png | Format::Webp => {
-            if profile.is_none() {
-                profile = converted(source, format, "scale=1:1", false)?.1;
-            }
+            profile = profile.or_else(|| kept_profile(source, format, TOOLS));
         }
     }
     if let Some(profile) = profile {
@@ -104,17 +106,24 @@ fn read_upright(source: &Path) -> Result<RgbImage, BookError> {
     Ok(image)
 }
 
+/// The colour profile ffmpeg keeps where nothing is done to `source`; `None`
+/// also if that fails, as the picture itself is there already.
+fn kept_profile(source: &Path, format: Format, tools: Tools<'_>) -> Option<Vec<u8>> {
+    converted(source, format, "scale=1:1", false, tools).ok()?.1
+}
+
 /// What ffmpeg makes of `source`, and the colour profile it kept.
 fn converted(
     source: &Path,
     format: Format,
     filter: &str,
     on_white: bool,
+    tools: Tools<'_>,
 ) -> Result<(RgbImage, Option<Vec<u8>>), BookError> {
-    let mut command = upright(source, format, Some(filter), on_white, TOOLS).map_err(tool_error)?;
+    let mut command = upright(source, format, Some(filter), on_white, tools).map_err(tool_error)?;
     command.args(["-pix_fmt", "yuvj444p", "-q:v", "2"]);
     command.args(["-c:v", "mjpeg", "-f", "image2pipe", "-"]);
-    let jpeg = run(&mut command, TOOLS.limit).map_err(tool_error)?;
+    let jpeg = run(&mut command, tools.limit).map_err(tool_error)?;
     decode(&jpeg)
 }
 
@@ -481,7 +490,7 @@ mod tests {
         assert!(decoded(&std::fs::read(&copy).unwrap()).1.is_none());
     }
 
-    /// A big-endian PNG chunk; its checksum is not looked at by ffmpeg.
+    /// A PNG chunk with its length and checksum.
     fn png_chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
         let crc = body_crc(&[kind, body].concat());
         let length = u32::try_from(body.len()).unwrap().to_be_bytes();
@@ -550,9 +559,9 @@ mod tests {
         }
     }
 
-    /// `tiled.heic` of the fixtures with a colour profile as a property of the
-    /// items `of`: 7 is the whole picture, 1 to 6 are its tiles.
-    fn tiled_with_profile(dir: &Path, name: &str, of: &[u16], profile: &[u8]) -> PathBuf {
+    /// `tiled.heic` of the fixtures with a `colr` box of the body `colour` as a
+    /// property of the items `of`: 7 is the whole picture, 1 to 6 are its tiles.
+    fn tiled_with_colour(dir: &Path, name: &str, of: &[u16], colour: &[u8]) -> PathBuf {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/heic/tiled.heic");
         let file = std::fs::read(fixture).unwrap();
         let number = |b: &[u8]| usize::try_from(u32::from_be_bytes(b.try_into().unwrap())).unwrap();
@@ -570,7 +579,7 @@ mod tests {
             }
             found
         };
-        let colr = boxed(b"colr", &[b"prof", profile].concat());
+        let colr = boxed(b"colr", colour);
         let mut top = boxes(&file);
         let at = top.iter().position(|(kind, _)| kind == b"meta").unwrap();
         let old = top[at].1.clone();
@@ -632,13 +641,58 @@ mod tests {
             ("grid.heic", &[7_u16][..]),
             ("tiles.heic", &[1, 2, 3, 4, 5, 6]),
         ] {
-            let source = tiled_with_profile(dir.path(), name, of, &profile);
+            let colour = [b"prof", profile.as_slice()].concat();
+            let source = tiled_with_colour(dir.path(), name, of, &colour);
             let (measured, copy) = copied(&source);
             assert_eq!((measured.width, measured.height), (144, 100), "{name}");
             // The left half is red above, which the profile makes blue.
             let found = pixel(&copy, 30, 20);
             assert!(close(found, [0, 0, 255], 12), "{name} {found:?}");
         }
+    }
+
+    /// JPEG knows no matrix but that of BT.601, so another one is converted.
+    #[test]
+    fn a_bt709_photo_keeps_its_colours() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.avif");
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=0x3CC83C:size=64x64,format=rgb24")
+            .args([
+                "-vf",
+                "scale=out_color_matrix=bt709:out_range=limited,format=yuv420p",
+            ])
+            .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
+            .args(["-color_trc", "bt709", "-frames:v", "1"])
+            .args(["-c:v", "libaom-av1", "-still-picture", "1", "-crf", "0"])
+            .arg(&source)
+            .status()
+            .unwrap();
+        if !status.success() {
+            eprintln!("skipped: ffmpeg cannot write AVIF");
+            return;
+        }
+        let (_, copy) = copied(&source);
+        let found = pixel(&copy, 32, 32);
+        assert!(close(found, [60, 200, 60], 4), "{found:?}");
+    }
+
+    /// Put together out of tiles that say they are BT.709.
+    #[test]
+    fn a_bt709_tiled_heic_keeps_its_colours() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/heic/tiled-bt709.heic");
+        let source = dir.path().join("a.heic");
+        std::fs::copy(fixture, &source).unwrap();
+        let (_, copy) = copied(&source);
+        // Red above green on the left, as drawn.
+        let (red, green) = (pixel(&copy, 30, 20), pixel(&copy, 30, 80));
+        assert!(close(red, [255, 0, 0], 5), "{red:?}");
+        assert!(close(green, [0, 128, 0], 5), "{green:?}");
     }
 
     #[test]
@@ -660,15 +714,29 @@ mod tests {
         }
     }
 
+    /// The second look for a profile must not cost the photo.
+    #[test]
+    fn a_failed_look_for_a_profile_finds_none() {
+        let tools = Tools {
+            ffmpeg: "no-such-ffmpeg-binary",
+            ..TOOLS
+        };
+        assert_eq!(kept_profile(Path::new("a.png"), Format::Png, tools), None);
+    }
+
     #[test]
     fn a_turned_photo_is_upright() {
         needs_ffmpeg!();
         let dir = tempfile::tempdir().unwrap();
-        let source = filled(dir.path(), "a.jpg", "40x20", "red");
+        // Left red, right blue; turned clockwise, red is on top.
+        let source = halves(dir.path(), 40, 20);
         with_exif(&source, &[field(Tag::Orientation, Value::Short(vec![6]))]);
-        let (m, _) = copied(&source);
+        let (m, copy) = copied(&source);
         assert_eq!((m.width, m.height), (20, 40));
         assert!(m.portrait());
+        let (top, bottom) = (pixel(&copy, 10, 8), pixel(&copy, 10, 31));
+        assert!(close(top, [255, 0, 0], 12), "{top:?}");
+        assert!(close(bottom, [0, 0, 255], 12), "{bottom:?}");
     }
 
     #[test]

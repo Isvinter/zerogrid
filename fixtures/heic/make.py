@@ -41,13 +41,19 @@ def find(data, path):
     raise ValueError(path)
 
 
-def encode(filters, work):
-    """One HEVC picture: its decoder configuration and its data."""
+def encode(filters, work, matrix=None):
+    """One HEVC picture: its decoder configuration and its data. With `matrix`
+    it is converted with that YUV matrix and says so."""
     out = Path(work) / "tile.mp4"
+    params = "log-level=none:info=0"
+    convert = []
+    if matrix:
+        params += f":colormatrix={matrix}:colorprim={matrix}:transfer={matrix}"
+        convert = ["-vf", f"scale=out_color_matrix={matrix}"]
     subprocess.run(
-        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", filters]
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", filters, *convert]
         + ["-frames:v", "1", "-pix_fmt", "yuv420p", "-c:v", "libx265", "-crf", "12"]
-        + ["-x265-params", "log-level=none:info=0", "-tag:v", "hvc1", out],
+        + ["-x265-params", params, "-tag:v", "hvc1", out],
         check=True,
     )
     data = out.read_bytes()
@@ -203,11 +209,13 @@ def imir(axis):
 def main(folder):
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
-        tiles = [
-            encode(f"{picture()},crop={TILE}:{TILE}:{x * TILE}:{y * TILE}", work)
+        parts = [
+            f"{picture()},crop={TILE}:{TILE}:{x * TILE}:{y * TILE}"
             for y in range(ROWS)
             for x in range(COLUMNS)
         ]
+        tiles = [encode(part, work) for part in parts]
+        tiles709 = [encode(part, work, "bt709") for part in parts]
         thumb = encode("color=gray:size=64x48", work)
         gray = encode(f"color=gray:size={TILE}x{TILE}", work)
         whole = encode(f"{picture()},crop={WIDTH}:{HEIGHT}:0:0", work)
@@ -215,6 +223,8 @@ def main(folder):
         raise ValueError("the tiles have different decoder configurations")
     files = {
         "tiled": tiled(tiles, thumb),
+        # Another YUV matrix than JPEG's.
+        "tiled-bt709": tiled(tiles709, thumb),
         # Portrait, as an iPhone stores it: turned clockwise, also said by Exif.
         "tiled-rotated": tiled(tiles, thumb, [irot(3)], orientation=6),
         # The same two changes, whose order matters.

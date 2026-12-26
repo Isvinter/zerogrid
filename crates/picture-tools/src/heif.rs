@@ -87,6 +87,24 @@ impl<'a> Bytes<'a> {
     }
 }
 
+/// From the body of an `iref` box, the first of the items each derived one is
+/// made of; `None` if it is damaged.
+fn first_sources(mut body: Bytes<'_>) -> Option<HashMap<u32, u32>> {
+    let (version, _) = body.version()?;
+    let mut first_sources = HashMap::new();
+    for (kind, body) in body.boxes()? {
+        if &kind != b"dimg" {
+            continue;
+        }
+        let mut body = Bytes(body);
+        let from = body.id(version > 0)?;
+        if body.number(2)? > 0 {
+            first_sources.insert(from, body.id(version > 0)?);
+        }
+    }
+    Some(first_sources)
+}
+
 /// What a file says about its pictures ("items").
 #[derive(Default)]
 struct Items {
@@ -141,20 +159,8 @@ impl Items {
                         }
                     }
                 }
-                b"iref" => {
-                    let (version, _) = body.version()?;
-                    for (kind, body) in body.boxes()? {
-                        if &kind != b"dimg" {
-                            continue;
-                        }
-                        let mut body = Bytes(body);
-                        let from = body.id(version > 0)?;
-                        if body.number(2)? > 0 {
-                            let first = body.id(version > 0)?;
-                            items.first_source.insert(from, first);
-                        }
-                    }
-                }
+                // Only for the profile: damaged ones are as none.
+                b"iref" => items.first_source = first_sources(body).unwrap_or_default(),
                 _ => {}
             }
         }
@@ -602,6 +608,31 @@ mod tests {
             assert!(error.contains(reason), "{list} {at} {key} {value}: {error}");
         }
         assert!(with(places, 0, "stream_index", (-1).into()).is_err());
+    }
+
+    /// The references only lead to a profile; a picture must not fail for them.
+    #[test]
+    fn damaged_references_are_as_none() {
+        let boxed = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+            [&size[..], kind, body].concat()
+        };
+        for iref in [
+            // Cut off before the version, a box longer than what holds it, and
+            // a reference without the items it names.
+            vec![0, 0],
+            vec![0, 0, 0, 0, 0, 0, 0, 99, b'd', b'i', b'm', b'g'],
+            [vec![0; 4], boxed(b"dimg", &[0, 7, 0, 1])].concat(),
+        ] {
+            let meta = [
+                vec![0; 4],
+                boxed(b"pitm", &[0, 0, 0, 0, 0, 7]),
+                boxed(b"iref", &iref),
+            ]
+            .concat();
+            let items = Items::parse(&meta).expect("the rest is read");
+            assert_eq!((items.primary, items.profile()), (7, None), "{iref:?}");
+        }
     }
 
     #[test]
