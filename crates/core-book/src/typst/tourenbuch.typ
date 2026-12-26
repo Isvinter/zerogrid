@@ -24,7 +24,8 @@
 )
 #set par(leading: 0.35em, spacing: 0.35em, justify: false)
 
-// Size in mm, the look, and how the text is put together.
+// Size in mm, the look, and how the text is put together. Marks belong to the
+// first and the last word.
 #let plain(it, body) = body
 #let styles = (
   title: (size: 13, look: text.with(fill: white), at: center, whole: plain),
@@ -45,7 +46,8 @@
     size: 5.4,
     look: text.with(fill: blue, style: "italic"),
     at: left,
-    whole: (it, body) => "„" + body + "“",
+    whole: plain,
+    marks: ("„", "“"),
   ),
   hour: (size: 3.2, look: text.with(fill: grey), at: center, whole: plain),
   name: (size: 5, look: text.with(fill: grey), at: left, whole: plain),
@@ -55,43 +57,68 @@
 // 100 % to 70 %.
 #let steps = range(100, 69, step: -5).map(n => n / 100)
 
-// The text in its area: smaller if it must be, then with words broken that are
-// wider than the area, at last cut short.
-#let fitted(it) = context {
+// A text in an area `height` mm high: with the first of the sizes at which it
+// fits, else with words broken that are wider than the area. If it does not fit
+// at all it is cut short, or `none` without `cut`. Needs a context.
+#let fit(it, height, sizes, cut: true) = {
   let style = styles.at(it.style)
+  let (open, close) = style.at("marks", default: ("", ""))
   let set-at(scale, body) = (style.look)(size: style.size * scale * 1mm, body)
   let wide(scale, word) = measure(set-at(scale, word)).width > it.w * 1mm
   let whole(scale, body) = block(
     width: it.w * 1mm,
     align(style.at, set-at(scale, (style.whole)(it, body))),
   )
-  let low(scale, body) = measure(whole(scale, body)).height <= it.h * 1mm + 0.01pt
-  // A zero width space allows a break after each character.
+  let low(scale, body) = measure(whole(scale, body)).height <= height * 1mm + 0.01pt
+  // A zero width space allows a break after each character, but no mark and no
+  // "…" may stand alone.
+  let breakable(word) = {
+    word.clusters().join("\u{200b}").replace("„\u{200b}", "„").replace(regex("\u{200b}([“…])"), m => {
+      m.captures.first()
+    })
+  }
   let broken(scale, string) = {
     string
       .split("\n")
       .map(line => line
         .split(" ")
-        .map(word => if wide(scale, word) { word.clusters().join("\u{200b}") } else { word })
+        .map(word => if wide(scale, word) { breakable(word) } else { word })
         .join(" "))
       .join("\n")
   }
-  let words = it.text.split(regex("[ \n]")).dedup()
+  let string = open + it.text + close
+  let words = string.split(regex("[ \n]")).dedup()
 
-  let scale = steps.find(s => words.all(w => not wide(s, w)) and low(s, it.text))
-  if scale != none { return whole(scale, it.text) }
-  let scale = steps.find(s => low(s, broken(s, it.text)))
-  if scale != none { return whole(scale, broken(scale, it.text)) }
+  let scale = sizes.find(s => words.all(w => not wide(s, w)) and low(s, string))
+  if scale != none { return whole(scale, string) }
+  let scale = sizes.find(s => low(s, broken(s, string)))
+  if scale != none { return whole(scale, broken(scale, string)) }
+  if not cut { return none }
 
-  let scale = steps.last()
+  let scale = sizes.last()
   let characters = it.text.clusters()
-  let short(n) = broken(scale, characters.slice(0, n).join("").trim() + "…")
+  let short(n) = broken(scale, open + characters.slice(0, n).join("").trim() + "…" + close)
   let (fits, too-long) = (1, characters.len())
   while too-long - fits > 1 {
     let middle = calc.quo(fits + too-long, 2)
     if low(scale, short(middle)) { fits = middle } else { too-long = middle }
   }
   whole(scale, short(fits))
+}
+
+// The title of the book with the period below it. A title too long for one line
+// takes two small ones, and the period moves down.
+#let titled(it) = context {
+  let line = styles.title.size
+  let (title, below) = (fit(it, line, steps, cut: false), it.below)
+  if title == none {
+    let smallest = steps.last()
+    title = fit(it, line * smallest * 2.35, (smallest,))
+    below = measure(title).height / 1mm + it.below - line
+  }
+  place(title)
+  let period = (style: "period", w: it.w, text: it.period)
+  place(dy: below * 1mm, fit(period, styles.period.size, steps))
 }
 
 #let points(list) = list.map(((x, y)) => (x * 1mm, y * 1mm))
@@ -112,7 +139,8 @@
 
 #let drawn = (
   photo: it => image(it.file, width: it.w * 1mm, height: it.h * 1mm, fit: "stretch"),
-  text: fitted,
+  text: it => context fit(it, it.h, steps),
+  title: it => titled((style: "title", ..it)),
   axis: it => rect(width: it.w * 1mm, height: it.h * 1mm, fill: blue),
   // A stroke: a filled area this thin can vanish on a screen.
   rule: it => line(length: it.w * 1mm, stroke: it.h * 1mm + hairline),
@@ -149,8 +177,8 @@
   bleed: book.bleed * 1mm,
 )
 
-#page(fill: blue, {
-  // Threads as in linen, also in the bleed.
+// A page of the cover: blue, with threads as in linen, also in the bleed.
+#let cover(body) = page(fill: blue, {
   let pitch = 1
   for n in range(calc.ceil((page-height + 2 * book.bleed) / pitch)) {
     place(
@@ -159,10 +187,12 @@
       line(length: (page-width + 2 * book.bleed) * 1mm, stroke: 0.3mm + thread),
     )
   }
-  part(book.cover, 0)
+  body
 })
+
+#cover(part(book.cover, 0))
 #for spread in book.spreads {
   page(part(spread, 0))
   page(part(spread, page-width))
 }
-#page(fill: blue, none)
+#cover(none)

@@ -1,6 +1,6 @@
 [package]
 name = "picture-tools"
-description = "Reading photos with ffmpeg: formats, turning upright, HEIC tiles (platform independent)"
+description = "Reading photos with ffmpeg: formats, turning upright, HEIC tiles (compiles everywhere, converting needs ffmpeg, so a desktop)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

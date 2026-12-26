@@ -29,7 +29,8 @@ const COPY_QUALITY: u8 = 92;
 const CUT_QUALITY: u8 = 90;
 /// The longer side of the picture the sharpness is measured on.
 const SHARPNESS_SIDE: u32 = 512;
-const MAX_THREADS: usize = 4;
+/// The most photos that are worked on at a time; each may take 30 MB.
+pub(crate) const MAX_THREADS: usize = 4;
 const MM_PER_INCH: f32 = 25.4;
 
 /// What the selection needs to know about a book copy.

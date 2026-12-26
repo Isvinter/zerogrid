@@ -11,18 +11,19 @@ use serde::Serialize;
 use typst::diag::{FileError, FileResult, SourceDiagnostic, Warned};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
-use typst::text::{Font, FontBook};
+use typst::text::{Font, FontBook, is_default_ignorable};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt, World};
 use typst_layout::PagedDocument;
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, BookDay, Route, Spread};
-use crate::picture::{Crop, Measured, cut, dpi_of};
+use crate::picture::{Crop, MAX_THREADS, Measured, cut, dpi_of};
 use crate::templates::{Rect, Spot, spots};
 use crate::when::LocalTime;
 
@@ -81,6 +82,7 @@ pub enum Purpose {
 #[derive(Debug, Clone)]
 pub struct Typeset {
     document: PagedDocument,
+    warnings: Vec<String>,
 }
 
 /// Sets a book. `photos` is the folder of the book copies (`<id>.jpg`); one
@@ -100,27 +102,37 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
             .collect::<Result<_, _>>()?,
     };
     let data = serde_json::to_vec(&data).map_err(|e| BookError::Typeset(e.to_string()))?;
-    let mut files = cuts
-        .par_iter()
-        .map(|c| {
-            let copy = photos.join(format!("{}.jpg", c.photo));
-            match cut(&copy, c.w, c.h, c.crop, dpi) {
-                Ok(jpeg) => Ok((c.file.clone(), jpeg)),
-                Err(BookError::Picture(why) | BookError::Io(why)) => {
-                    Err(BookError::Picture(format!("{}: {why}", c.day)))
-                }
-                Err(other) => Err(other),
+    let cut_out = |c: &Cut| {
+        let copy = photos.join(format!("{}.jpg", c.photo));
+        match cut(&copy, c.w, c.h, c.crop, dpi) {
+            Ok(jpeg) => Ok((c.file.clone(), jpeg)),
+            Err(BookError::Picture(why) | BookError::Io(why)) => {
+                Err(BookError::Picture(format!("{}: {why}", c.day)))
             }
-        })
-        .collect::<Result<HashMap<_, _>, _>>()?;
+            Err(other) => Err(other),
+        }
+    };
+    let threads = rayon::ThreadPoolBuilder::new()
+        .num_threads(MAX_THREADS)
+        .build()
+        .map_err(|e| BookError::Typeset(e.to_string()))?;
+    let mut files = threads.install(|| {
+        cuts.par_iter()
+            .map(cut_out)
+            .collect::<Result<HashMap<_, _>, _>>()
+    })?;
     files.insert(DATA_NAME.to_owned(), data);
-    let document = compile(TEMPLATE, files)?;
-    Ok(Typeset { document })
+    compile(TEMPLATE, files)
 }
 
 impl Typeset {
     pub fn pages(&self) -> usize {
         self.document.pages().len()
+    }
+
+    /// What Typst found odd about the template; there should be nothing.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The same book always gives the same bytes: no time is written.
@@ -210,6 +222,12 @@ enum What {
         clock: Option<String>,
         text: String,
     },
+    /// The title of the book, and the period `below` mm from its top.
+    Title {
+        text: String,
+        period: String,
+        below: f32,
+    },
     Axis,
     Rule,
     Dot,
@@ -283,10 +301,15 @@ fn cover_photo(book: &Book, photo: Uuid) -> Rect {
 fn cover(book: &Book, cuts: &mut Vec<Cut>) -> Vec<Item> {
     let shown = *book.cover.shown();
     let top = if shown.is_some() { 156.0 } else { 90.0 };
-    let mut items = vec![
-        text("title", rect(20.0, top, 257.0, 16.0), book.title.shown()),
-        text("period", rect(20.0, top + 18.0, 257.0, 7.0), &book.period),
-    ];
+    // Room for two lines and the period, with 8 mm to the edge below.
+    let mut items = vec![item(
+        rect(20.0, top, 257.0, 46.0),
+        What::Title {
+            text: clean(book.title.shown(), false),
+            period: clean(&book.period, false),
+            below: 18.0,
+        },
+    )];
     if let Some(id) = shown {
         let place = cover_photo(book, id);
         items.push(photo(book, id, place, COVER.to_owned(), cuts));
@@ -567,17 +590,23 @@ fn profile(profile: &[[f32; 2]]) -> Option<Vec<[f32; 2]>> {
     Some(points.into_iter().map(place).collect())
 }
 
-/// A text as it can be printed: letters and accents joined, blanks single,
-/// and without signs the fonts do not have, such as emoji. Letters they do not
-/// have stay, so that one sees that something is missing.
+/// A text as it can be printed: letters and accents joined, blanks single. A
+/// sign the fonts do not have, such as an emoji, becomes a blank, so that what
+/// is around it does not join; what is not seen anyway becomes nothing. Letters
+/// they do not have stay, so that one sees that something is missing.
 fn clean(text: &str, keep_lines: bool) -> String {
     let coverage = FONTS.fonts.first().map(|font| &font.info().coverage);
-    let printable = |c: &char| {
-        c.is_whitespace()
-            || c.is_alphanumeric()
-            || !c.is_control() && coverage.is_some_and(|known| known.contains(*c as u32))
+    let known = |c: char| coverage.is_some_and(|known| known.contains(c as u32));
+    let printable = |c: char| {
+        if c.is_whitespace() || c.is_alphanumeric() || !c.is_control() && known(c) {
+            Some(c)
+        } else if is_default_ignorable(c) || is_combining_mark(c) {
+            None
+        } else {
+            Some(' ')
+        }
     };
-    let text: String = text.nfc().filter(printable).collect();
+    let text: String = text.nfc().filter_map(printable).collect();
     let joined = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     if keep_lines {
         let lines: Vec<String> = text.trim().lines().map(joined).collect();
@@ -594,13 +623,14 @@ struct Fonts {
     library: LazyHash<Library>,
 }
 
+static FONT_FILES: [&[u8]; 3] = [
+    include_bytes!("../fonts/texgyreschola-regular.otf"),
+    include_bytes!("../fonts/texgyreschola-bold.otf"),
+    include_bytes!("../fonts/texgyreschola-italic.otf"),
+];
+
 static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
-    let files: [&[u8]; 3] = [
-        include_bytes!("../fonts/texgyreschola-regular.otf"),
-        include_bytes!("../fonts/texgyreschola-bold.otf"),
-        include_bytes!("../fonts/texgyreschola-italic.otf"),
-    ];
-    let fonts: Vec<Font> = files
+    let fonts: Vec<Font> = FONT_FILES
         .into_iter()
         .filter_map(|file| Font::new(Bytes::new(file), 0))
         .collect();
@@ -622,7 +652,10 @@ fn file_id(name: &str) -> Result<FileId, BookError> {
     Ok(RootedPath::new(VirtualRoot::Project, path).intern())
 }
 
-fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<PagedDocument, BookError> {
+fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
+    if FONTS.fonts.len() != FONT_FILES.len() {
+        return Err(BookError::Typeset("a font cannot be read".to_owned()));
+    }
     let memory = Memory {
         main: Source::new(file_id(TEMPLATE_NAME)?, template.to_owned()),
         files: files
@@ -630,10 +663,13 @@ fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<PagedDocum
             .map(|(name, bytes)| Ok((file_id(&name)?, Bytes::new(bytes))))
             .collect::<Result<_, BookError>>()?,
     };
-    let Warned { output, .. } = typst::compile::<PagedDocument>(&memory);
+    let Warned { output, warnings } = typst::compile::<PagedDocument>(&memory);
     // Typst remembers what it did, photos included; two books are enough.
     typst::comemo::evict(2);
-    output.map_err(|e| refused(&e))
+    Ok(Typeset {
+        document: output.map_err(|e| refused(&e))?,
+        warnings: warnings.iter().map(|w| w.message.to_string()).collect(),
+    })
 }
 
 fn refused(errors: &[SourceDiagnostic]) -> BookError {
@@ -867,11 +903,146 @@ mod tests {
         assert_eq!(t.pages(), 4);
         assert!(inside_page(&t, 0));
         assert!(text(&t, 0).contains("MM…"), "{}", text(&t, 0));
-        // Not over the period below it.
-        let texts = texts(&t, 0);
-        let title = texts.iter().filter(|(t, _)| t.text.contains('M'));
-        assert!(title.map(|(_, at)| at[3]).all(|bottom| bottom <= 173.0));
-        assert!(text(&t, 0).contains("1. Januar 1970"));
+        // Two lines with the period below them.
+        let [title, period] = title_and_period(&t);
+        assert!(title[3] <= period[1] && title[3] - title[1] > 15.0);
+    }
+
+    /// The areas the title, which is of the letter M or n, and the period take.
+    fn title_and_period(t: &Typeset) -> [[f64; 4]; 2] {
+        let around = |of_title: bool| {
+            texts(t, 0)
+                .iter()
+                .filter(|(t, _)| t.text.contains("1970") != of_title)
+                .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |a, (_, b)| {
+                    [
+                        a[0].min(b[0]),
+                        a[1].min(b[1]),
+                        a[2].max(b[2]),
+                        a[3].max(b[3]),
+                    ]
+                })
+        };
+        [around(true), around(false)]
+    }
+
+    #[test]
+    fn a_title_takes_two_lines_before_it_is_cut() {
+        let two = "Mm nn ".repeat(13);
+        for (shape, top, photo_end) in [(L, 156.0, 143.0), (P, 156.0, 147.0), (L, 90.0, 0.0)] {
+            let mut sample = sample(&source(&[&[shape]]));
+            sample.0.cover = Some(sample.0.days[0].photos[0]).into();
+            if photo_end == 0.0 {
+                sample.0.cover.edited = Some(None);
+            }
+            let mut of = |title: &str| {
+                sample.0.title.edited = Some(title.into());
+                let t = set(&sample);
+                assert!(inside_page(&t, 0), "{title}");
+                let size = texts(&t, 0)[0].0.size.to_mm();
+                (title_and_period(&t), size, text(&t, 0))
+            };
+            let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+            let ([title, period], size, _) = of("Mm nn");
+            assert!(near(title[1], top) && near(period[1], top + 18.0) && near(size, 13.0));
+            let ([title, period], size, all) = of(&two);
+            assert!(near(title[1], top) && title[1] > photo_end + 8.0);
+            assert!(
+                near(size, 9.1) && near(title[3] - title[1], 2.35 * 9.1),
+                "{size}"
+            );
+            assert!(near(period[1], title[3] + 5.0), "{title:?} {period:?}");
+            assert!(!all.contains('…'), "{all}");
+            assert!(of(&two.repeat(2)).2.contains('…'));
+        }
+    }
+
+    #[test]
+    fn quotation_marks_stay_in_the_area_with_their_word() {
+        // The quotes of the templates 1a and 3a. Among these lengths are words
+        // that fit only without the marks, at every size.
+        for (place, lengths) in [
+            (rect(150.0, 60.0, 132.0, 60.0), 30..=75),
+            (rect(518.0, 20.0, 56.0, 120.0), 10..=35),
+        ] {
+            let data = Data {
+                title: String::new(),
+                bleed: 0.0,
+                cover: Vec::new(),
+                spreads: lengths
+                    .clone()
+                    .map(|n| vec![super::text("quote", place, &"n".repeat(n))])
+                    .collect(),
+            };
+            let data = serde_json::to_vec(&data).unwrap();
+            let t = compile(TEMPLATE, HashMap::from([(DATA_NAME.into(), data)])).unwrap();
+            let mut seen = 0;
+            for page in 0..t.pages() {
+                let from = if place.x > FOLD { FOLD } else { 0.0 };
+                for (text, [left, _, right, _]) in texts(&t, page) {
+                    seen += 1;
+                    assert!(left >= f64::from(place.x - from) - 0.01, "{}", text.text);
+                    assert!(
+                        right <= f64::from(place.x - from + place.w) + 0.01,
+                        "{} ends at {right}",
+                        text.text
+                    );
+                    assert!(text.text.contains('n'), "a mark alone: {}", text.text);
+                }
+            }
+            assert!(seen >= lengths.count());
+        }
+    }
+
+    #[test]
+    fn a_photo_has_the_resolution_of_its_purpose() {
+        let source = source(&[&[L]]);
+        let (book, dir) = sample(&source);
+        let large = RgbImage::new(2000, 1500);
+        large
+            .save(dir.path().join(format!("{}.jpg", source.photos[0].id)))
+            .unwrap();
+        let narrowest = |purpose| {
+            let t = typeset(&book, dir.path(), purpose).unwrap();
+            let pdf = Document::load_mem(&t.pdf().unwrap()).unwrap();
+            let widths = pdf.objects.values().filter_map(|object| {
+                let dict = &object.as_stream().ok()?.dict;
+                let image = dict.get(b"Subtype").ok()?.as_name().ok()? == b"Image";
+                image.then(|| dict.get(b"Width").unwrap().as_i64().unwrap())
+            });
+            // The smaller one is on the cover, 140 mm wide.
+            widths.min()
+        };
+        assert_eq!(narrowest(Purpose::Screen), Some(827));
+        assert_eq!(narrowest(Purpose::Print), Some(1654));
+    }
+
+    #[test]
+    fn typst_has_nothing_to_warn_of_and_all_fonts() {
+        let mut source = source(&[&[L, P, L], &[L], &[P]]);
+        source.notes.push(note(0, "kurz und gut"));
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let mut sample = sample(&source);
+        sample.0.routes[0].profile = vec![[0.0, 100.0], [50.0, 200.0]];
+        assert_eq!(set(&sample).warnings(), [""; 0]);
+        assert_eq!(FONTS.fonts.len(), 3);
+        // Warnings do get here.
+        let odd = compile("#set text(font: \"Nirgends\")\nx", HashMap::new());
+        assert_eq!(odd.unwrap().warnings().len(), 1);
+    }
+
+    #[test]
+    fn what_is_around_a_sign_without_a_glyph_does_not_join() {
+        for (text, expected) in [
+            ("Hütte\u{1f3d4}Gipfel", "Hütte Gipfel"),
+            ("Hütte\u{1f3d4}\u{fe0f} Gipfel", "Hütte Gipfel"),
+            ("12\u{27a1}\u{fe0f}15 km", "12 15 km"),
+            // Never seen, so nothing.
+            ("Gip\u{200d}fel\u{feff}", "Gipfel"),
+            ("\u{1f3d4}", ""),
+        ] {
+            assert_eq!(clean(text, false), expected);
+        }
     }
 
     #[test]
@@ -1141,7 +1312,10 @@ mod tests {
         let mut source = source(&[&[L, P, L]]);
         source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
         let sample = sample(&source);
-        assert_eq!(set(&sample).pdf().unwrap(), set(&sample).pdf().unwrap());
+        let first = set(&sample).pdf().unwrap();
+        // Not from what Typst remembers.
+        typst::comemo::evict(0);
+        assert_eq!(first, set(&sample).pdf().unwrap());
     }
 
     #[test]
