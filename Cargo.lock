@@ -1010,6 +1010,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "core-book"
+version = "0.1.0"
+dependencies = [
+ "core-gpx",
+ "core-track",
+ "kamadak-exif",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
+]
+
+[[package]]
 name = "core-ffi"
 version = "0.1.0"
 dependencies = [

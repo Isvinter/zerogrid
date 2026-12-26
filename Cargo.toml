@@ -17,6 +17,7 @@ core-pack = { path = "crates/core-pack" }
 region-builder = { path = "crates/region-builder" }
 airspace-store = { path = "crates/airspace-store" }
 core-app = { path = "crates/core-app" }
+core-book = { path = "crates/core-book" }
 core-gpx = { path = "crates/core-gpx" }
 core-location = { path = "crates/core-location" }
 core-maps = { path = "crates/core-maps" }
