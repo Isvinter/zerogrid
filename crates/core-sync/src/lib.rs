@@ -15,3 +15,4 @@ pub mod store;
 pub mod sync_client;
 pub mod text;
 pub mod wire;
+mod zlib;

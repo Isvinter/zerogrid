@@ -4,11 +4,7 @@
 //! the stored plan text. The text is neither read, rewritten nor checked: the same string
 //! gives the same file on every device.
 
-use std::io::{Read, Write};
-
-use flate2::Compression;
-use flate2::bufread::ZlibDecoder;
-use flate2::write::ZlibEncoder;
+use crate::zlib::{Refused, append_zlib, unpack_zlib};
 
 pub const PLAN_FILE_VERSION: u8 = 1;
 /// Limit of the unpacked size.
@@ -33,36 +29,29 @@ pub fn encode_plan(plan_json: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + plan_json.len() / 4);
     out.extend_from_slice(MAGIC);
     out.push(PLAN_FILE_VERSION);
-    let mut encoder = ZlibEncoder::new(out, Compression::new(6));
-    // Writing to a Vec cannot fail.
-    let _ = encoder.write_all(plan_json.as_bytes());
-    encoder.finish().unwrap_or_default()
+    append_zlib(out, plan_json.as_bytes())
 }
 
 pub fn decode_plan(bytes: &[u8]) -> Result<String, PlanFileError> {
     let rest = bytes.strip_prefix(MAGIC).ok_or(PlanFileError::NotAPlan)?;
-    let (&version, mut stream) = rest.split_first().ok_or(PlanFileError::NotAPlan)?;
+    let (&version, stream) = rest.split_first().ok_or(PlanFileError::NotAPlan)?;
     if version != PLAN_FILE_VERSION {
         return Err(PlanFileError::Version(version));
     }
 
-    let mut raw = Vec::new();
-    let limit = (MAX_PLAN_BYTES as u64).saturating_add(1);
-    ZlibDecoder::new(&mut stream)
-        .take(limit)
-        .read_to_end(&mut raw)
-        .map_err(|_| PlanFileError::Damaged)?;
-    if raw.len() > MAX_PLAN_BYTES {
-        return Err(PlanFileError::TooLarge);
-    }
-    if !stream.is_empty() {
-        return Err(PlanFileError::Damaged);
-    }
+    let raw = unpack_zlib(stream, MAX_PLAN_BYTES).map_err(|refused| match refused {
+        Refused::Damaged => PlanFileError::Damaged,
+        Refused::TooLarge => PlanFileError::TooLarge,
+    })?;
     String::from_utf8(raw).map_err(|_| PlanFileError::Damaged)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use sha2::{Digest, Sha256};
 
     use super::*;
