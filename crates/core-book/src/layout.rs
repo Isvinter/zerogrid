@@ -1,0 +1,405 @@
+//! Which photos share a spread, and which template shows them best.
+
+use std::collections::BTreeMap;
+
+use uuid::Uuid;
+
+use crate::book::{Book, BookDay, BookPhoto, Half, Spread};
+use crate::templates::{Rect, Template, full, half};
+
+/// The most photos of a spread.
+const FULL_MOST: usize = 6;
+/// The most photos of a day that shares its spread with another.
+const HALF_MOST: usize = 2;
+/// What it costs to look like the page of a day before.
+const SAME_AGAIN: f32 = 0.3;
+
+type Photos = BTreeMap<Uuid, BookPhoto>;
+
+/// The spreads of a book. `routes[i]` are the routes that end on day `i`.
+pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) -> Vec<Spread> {
+    // Whether a day fits on half a spread, and has something to show there.
+    let short =
+        |day: Option<&BookDay>| day.is_some_and(|d| d.photos.len() <= HALF_MOST && is_shown(d));
+    let mut spreads = Vec::new();
+    let mut day = 0;
+    while let Some(this) = days.get(day) {
+        let mut next = day + 1;
+        if short(Some(this)) && short(days.get(next)) {
+            let left = half_of(day, this, photos, last_template(&spreads));
+            let right = half_of(next, &days[next], photos, Some(&left.template));
+            spreads.push(Spread::TwoDays { left, right });
+            next += 1;
+        } else if is_shown(this) {
+            let n = this.photos.len();
+            let parts = n.div_ceil(FULL_MOST).max(1);
+            for part in 0..parts {
+                // Where they are not equal, the first ones have fewer photos:
+                // that leaves room for the quote.
+                let photos_here = &this.photos[part * n / parts..(part + 1) * n / parts];
+                let (template, places) = lay(photos, photos_here, full, last_template(&spreads));
+                spreads.push(Spread::Day {
+                    day,
+                    template,
+                    places,
+                    photos: photos_here.to_vec(),
+                });
+            }
+        }
+        let ended = routes.iter().take(next).skip(day).flatten();
+        spreads.extend(ended.map(|&route| Spread::Route { route }));
+        day = next;
+    }
+    spreads
+}
+
+/// Lays out one spread anew after `left_out` changed; no other spread is
+/// touched, and texts, captions and crops stay.
+pub fn relayout(book: &mut Book, spread: usize) {
+    let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
+        return;
+    };
+    let previous = last_template(before);
+    match this {
+        Spread::Day {
+            template,
+            places,
+            photos,
+            ..
+        } => (*template, *places) = lay(&book.photos, photos, full, previous),
+        Spread::TwoDays { left, right } => {
+            (left.template, left.places) = lay(&book.photos, &left.photos, half, previous);
+            (right.template, right.places) =
+                lay(&book.photos, &right.photos, half, Some(&left.template));
+        }
+        Spread::Route { .. } => {}
+    }
+}
+
+fn is_shown(day: &BookDay) -> bool {
+    !day.photos.is_empty() || day.quote.shown().is_some()
+}
+
+fn half_of(day: usize, of: &BookDay, photos: &Photos, previous: Option<&str>) -> Half {
+    let (template, places) = lay(photos, &of.photos, half, previous);
+    Half {
+        day,
+        template,
+        places,
+        photos: of.photos.clone(),
+    }
+}
+
+/// The template of the last page of a day.
+fn last_template(spreads: &[Spread]) -> Option<&str> {
+    spreads.iter().rev().find_map(|s| match s {
+        Spread::Day { template, .. } => Some(template.as_str()),
+        Spread::TwoDays { right, .. } => Some(right.template.as_str()),
+        Spread::Route { .. } => None,
+    })
+}
+
+/// The name of the best template for those of `ids` that are not left out,
+/// and them. `templates` gives those for a number of photos; there is one for
+/// every number a spread or half of one is given.
+fn lay<I: Iterator<Item = &'static Template>>(
+    photos: &Photos,
+    ids: &[Uuid],
+    templates: impl Fn(usize) -> I,
+    previous: Option<&str>,
+) -> (String, Vec<Uuid>) {
+    let (places, shown): (Vec<Uuid>, Vec<&BookPhoto>) = ids
+        .iter()
+        .filter_map(|id| Some((*id, photos.get(id)?)))
+        .filter(|(_, photo)| !photo.left_out)
+        .unzip();
+    let cost = |template: &Template| {
+        let again = previous == Some(template.name);
+        cost(template, &shown) + if again { SAME_AGAIN } else { 0.0 }
+    };
+    // Of equally good ones the first.
+    let best = templates(shown.len()).min_by(|a, b| cost(a).total_cmp(&cost(b)));
+    (best.map_or("", |t| t.name).to_owned(), places)
+}
+
+/// How badly the photos suit the places of a template: by what is cut off, and
+/// by weak photos in big places.
+fn cost(template: &Template, photos: &[&BookPhoto]) -> f32 {
+    let area = |place: &Rect| place.w * place.h;
+    let largest = template.places.iter().map(area).fold(0.0, f32::max);
+    template
+        .places
+        .iter()
+        .zip(photos)
+        .map(|(place, photo)| {
+            2.0 * cut_off(photo, place) + area(place) / largest * (1.0 - photo.score)
+        })
+        .sum()
+}
+
+/// The share of a photo that is lost when it fills a place in its own shape.
+fn cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
+    let shape = photo.width.max(1) as f32 / photo.height.max(1) as f32;
+    let wanted = place.w / place.h;
+    1.0 - (shape / wanted).min(wanted / shape)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::book::make;
+    use crate::book::tests::{DAY, HOUR, L, P, days_of, note, source, tour};
+    use crate::picture::Crop;
+    use crate::select::Amount;
+    use crate::source::Source;
+    use crate::templates::{Spot, spots};
+
+    fn book(source: &Source) -> Book {
+        make(source, &days_of(source), Amount::Normal)
+    }
+
+    /// D: a day, T: two days, R: a route.
+    fn kinds(book: &Book) -> String {
+        let kind = |s: &Spread| match s {
+            Spread::Day { .. } => 'D',
+            Spread::TwoDays { .. } => 'T',
+            Spread::Route { .. } => 'R',
+        };
+        book.spreads.iter().map(kind).collect()
+    }
+
+    /// The templates of a spread, parted by "|".
+    fn template(book: &Book, spread: usize) -> String {
+        match &book.spreads[spread] {
+            Spread::Day { template, .. } => template.clone(),
+            Spread::TwoDays { left, right } => format!("{}|{}", left.template, right.template),
+            Spread::Route { .. } => String::new(),
+        }
+    }
+
+    fn shown(book: &Book, spread: usize) -> Vec<Uuid> {
+        match &book.spreads[spread] {
+            Spread::Day { places, .. } => places.clone(),
+            Spread::TwoDays { left, right } => [&left.places[..], &right.places].concat(),
+            Spread::Route { .. } => Vec::new(),
+        }
+    }
+
+    fn places(book: &Book) -> Vec<usize> {
+        (0..book.spreads.len())
+            .map(|i| shown(book, i).len())
+            .collect()
+    }
+
+    fn ids(numbers: &[u128]) -> Vec<Uuid> {
+        numbers.iter().copied().map(Uuid::from_u128).collect()
+    }
+
+    #[test]
+    fn eight_photos_of_a_day_make_two_spreads_of_four() {
+        let book = book(&source(&[&[L; 8]]));
+        assert_eq!(places(&book), [4, 4]);
+        assert_eq!(shown(&book, 0), ids(&[1, 2, 3, 4]));
+        assert_eq!(shown(&book, 1), ids(&[5, 6, 7, 8]));
+    }
+
+    #[test]
+    fn the_photos_of_a_day_are_spread_evenly() {
+        let of = |n: usize| places(&book(&source(&[&vec![L; n]])));
+        assert_eq!(of(6), [6]);
+        // The first spread has the quote, for which few photos leave room.
+        assert_eq!(of(7), [3, 4]);
+        assert_eq!(of(13), [4, 4, 5]);
+        assert_eq!(of(15), [5, 5, 5]);
+    }
+
+    #[test]
+    fn a_portrait_gets_an_upright_place() {
+        assert_eq!(template(&book(&source(&[&[L, P, L]])), 0), "3a");
+        assert_eq!(template(&book(&source(&[&[L, L, L]])), 0), "3c");
+        assert_eq!(template(&book(&source(&[&[P]])), 0), "1b");
+        assert_eq!(
+            template(&book(&source(&[&[L], &[P]])), 0),
+            "half 1a|half 1b"
+        );
+    }
+
+    #[test]
+    fn the_better_photo_gets_the_bigger_place() {
+        // Square photos lose as much in every place, so the marks decide.
+        let source = source(&[&[(3000, 3000); 6]]);
+        let mut picked = days_of(&source);
+        let best = |picked: &[_]| template(&make(&source, picked, Amount::Normal), 0);
+        picked[0].chosen.iter_mut().for_each(|r| r.score = 1.0);
+        for (bad, expected) in [(2, "6d"), (5, "6c")] {
+            let mut picked = picked.clone();
+            picked[0].chosen[bad].score = 0.0;
+            assert_eq!(best(&picked), expected);
+        }
+    }
+
+    #[test]
+    fn neighbours_do_not_look_the_same() {
+        for n in 3..=6 {
+            let day = vec![L; n];
+            let book = book(&source(&[&day[..]; 3]));
+            let of = |spread| template(&book, spread);
+            assert_ne!(of(0), of(1), "{n} photos");
+            assert_ne!(of(1), of(2), "{n} photos");
+            for spread in 0..3 {
+                for (spot, place) in spots(&book, spread) {
+                    if let Spot::Photo(id) = spot {
+                        let lost = cut_off(&book.photos[&id], &place);
+                        assert!(lost <= 0.1, "{}: {lost}", of(spread));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_short_days_share_a_spread() {
+        let book = book(&source(&[&[L, L], &[L]]));
+        assert_eq!(kinds(&book), "T");
+        assert_eq!(shown(&book, 0), ids(&[1, 2, 101]));
+        // The third one stands alone.
+        let three = self::book(&source(&[&[L], &[L], &[L]]));
+        assert_eq!(kinds(&three), "TD");
+    }
+
+    #[test]
+    fn a_short_day_between_long_ones_fills_its_spread() {
+        let book = book(&source(&[&[L; 3], &[L], &[L; 3]]));
+        assert_eq!(kinds(&book), "DDD");
+        assert_eq!(template(&book, 1), "1a");
+    }
+
+    #[test]
+    fn a_tour_without_photos_has_only_its_route() {
+        let book = book(&Source {
+            tours: vec![tour(1, &[HOUR, 2 * HOUR])],
+            ..Source::default()
+        });
+        assert!(matches!(book.spreads[..], [Spread::Route { route: 0 }]));
+    }
+
+    #[test]
+    fn a_day_with_only_a_note_shows_its_quote() {
+        let mut source = Source {
+            notes: vec![note(0, "kurz und gut")],
+            ..Source::default()
+        };
+        assert_eq!(template(&book(&source), 0), "0a");
+        source.notes = vec![note(0, &"x".repeat(161))];
+        assert_eq!(kinds(&book(&source)), "");
+    }
+
+    #[test]
+    fn a_day_with_only_a_note_shares_a_spread_too() {
+        let mut source = source(&[&[L]]);
+        source.notes.push(note(1, "kurz und gut"));
+        assert_eq!(template(&book(&source), 0), "half 1a|half 0a");
+    }
+
+    #[test]
+    fn a_day_with_nothing_to_show_keeps_two_short_days_apart() {
+        let mut source = source(&[&[L], &[], &[L]]);
+        source.tours = vec![tour(1, &[DAY + HOUR])];
+        assert_eq!(kinds(&book(&source)), "DRD");
+        // Days without anything are not in the book at all.
+        source.tours.clear();
+        assert_eq!(kinds(&book(&source)), "T");
+    }
+
+    #[test]
+    fn short_days_of_two_tours_are_followed_by_both_routes() {
+        let mut source = source(&[&[L], &[L]]);
+        source.tours = vec![tour(2, &[DAY + HOUR]), tour(1, &[HOUR])];
+        source.tours[0].name = Some("zweite".into());
+        source.tours[1].name = Some("erste".into());
+        let book = book(&source);
+        assert_eq!(kinds(&book), "TRR");
+        let names: Vec<&str> = book.routes.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["erste", "zweite"]);
+        assert_eq!(
+            book.spreads[1..],
+            [0, 1].map(|route| Spread::Route { route })
+        );
+    }
+
+    #[test]
+    fn the_route_follows_the_last_day_of_its_tour() {
+        let mut source = source(&[&[L; 3], &[L; 3], &[L; 3]]);
+        source.tours = vec![tour(1, &[HOUR, DAY + HOUR]), tour(2, &[2 * DAY + HOUR])];
+        assert_eq!(kinds(&book(&source)), "DDRDR");
+    }
+
+    #[test]
+    fn edits_survive_a_new_layout() {
+        let mut book = book(&source(&[&[L, P, L], &[L; 4]]));
+        let (id, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let before = book.spreads.clone();
+        let photo = book.photos.get_mut(&id).unwrap();
+        photo.caption.edited = Some("Mein Text".into());
+        photo.crop.edited = Some(Crop { x: 0.2, y: 0.5 });
+        book.days[0].text.edited = Some("Eigener Text".into());
+
+        book.photos.get_mut(&other).unwrap().left_out = true;
+        relayout(&mut book, 0);
+        assert_eq!(template(&book, 0), "2a");
+        assert_eq!(shown(&book, 0), ids(&[1, 3]));
+        assert_eq!(book.spreads[1], before[1]);
+
+        book.photos.get_mut(&other).unwrap().left_out = false;
+        relayout(&mut book, 0);
+        assert_eq!(book.spreads, before);
+        assert_eq!(book.photos[&id].caption.shown(), "Mein Text");
+        assert_eq!(book.photos[&id].crop.shown().x, 0.2);
+        assert_eq!(book.days[0].text.shown(), "Eigener Text");
+    }
+
+    #[test]
+    fn a_new_layout_minds_the_page_before() {
+        // Six squares of the best mark suit 6c and 6d alike: they take turns.
+        let source = source(&[&[(3000, 3000); 6], &[(3000, 3000); 6]]);
+        let mut picked = days_of(&source);
+        let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
+        photos.for_each(|r| r.score = 1.0);
+        let mut book = make(&source, &picked, Amount::Normal);
+        let before = book.spreads.clone();
+        assert_ne!(template(&book, 0), template(&book, 1));
+        relayout(&mut book, 1);
+        relayout(&mut book, 0);
+        assert_eq!(book.spreads, before);
+    }
+
+    #[test]
+    fn a_spread_without_photos_stays_and_can_be_filled_again() {
+        for (days, empty) in [
+            (vec![&[L; 3][..]], "0a"),
+            (vec![&[L][..], &[P]], "half 0a|half 0a"),
+        ] {
+            let mut book = book(&source(&days));
+            let before = book.spreads.clone();
+            book.photos.values_mut().for_each(|p| p.left_out = true);
+            relayout(&mut book, 0);
+            assert_eq!(template(&book, 0), empty);
+            assert!(shown(&book, 0).is_empty());
+            book.photos.values_mut().for_each(|p| p.left_out = false);
+            relayout(&mut book, 0);
+            assert_eq!(book.spreads, before);
+        }
+    }
+
+    #[test]
+    fn a_route_or_a_spread_that_is_not_there_stays_as_it_is() {
+        let mut book = book(&Source {
+            tours: vec![tour(1, &[HOUR, 2 * HOUR])],
+            ..Source::default()
+        });
+        let before = book.clone();
+        relayout(&mut book, 0);
+        relayout(&mut book, 9);
+        assert_eq!(book, before);
+    }
+}

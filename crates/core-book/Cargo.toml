@@ -14,8 +14,11 @@ image.workspace = true
 moxcms.workspace = true
 picture-tools.workspace = true
 serde.workspace = true
+# float_roundtrip: a track in a book is read back exactly as it was written.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 thiserror.workspace = true
-time.workspace = true
+# serde-human-readable: a day is "2013-07-13" in every build that reads a book.
+time = { workspace = true, features = ["serde-human-readable"] }
 uuid.workspace = true
 
 [dev-dependencies]

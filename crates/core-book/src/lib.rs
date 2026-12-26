@@ -1,18 +1,25 @@
 //! Photo books of tours and journeys, made in four stages: source, selection,
 //! book data and typesetting.
 
+pub mod book;
 pub mod exif;
 pub mod folder;
+pub mod layout;
 pub mod picture;
 pub mod select;
 pub mod source;
+pub mod templates;
+pub mod texts;
 pub mod when;
 
+pub use book::{Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make};
 pub use exif::{Taken, read_place, read_taken};
 pub use folder::from_folder;
+pub use layout::relayout;
 pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of};
 pub use select::{Amount, Judgement, Picked, Rated, cover, pick};
 pub use source::{Day, Note, Photo, Source, Tour, days};
+pub use templates::{Rect, Spot, Template, spots};
 pub use when::LocalTime;
 
 /// Why no book could be made.

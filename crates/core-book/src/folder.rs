@@ -160,7 +160,7 @@ fn tour(id: Uuid, track: Track, offsets: &[(LocalTime, i32)], zone: &dyn Fn(i64)
 }
 
 /// Midnight of the day a name begins with, as "2013-07-13 ridge.txt".
-fn date_of_name(name: &str) -> Option<LocalTime> {
+pub(crate) fn date_of_name(name: &str) -> Option<LocalTime> {
     let start = name.get(..10)?;
     let mut parts = start.split('-');
     let mut number = |digits: usize| {

@@ -32,7 +32,7 @@ pub struct Tour {
 
 impl Tour {
     /// The times of the track as the clocks on the spot showed them.
-    fn times(&self) -> impl Iterator<Item = LocalTime> {
+    pub(crate) fn times(&self) -> impl Iterator<Item = LocalTime> {
         self.track
             .segments
             .iter()
