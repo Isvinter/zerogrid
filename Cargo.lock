@@ -649,6 +649,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "book-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "core-app",
+ "core-book",
+ "core-location",
+ "core-storage",
+ "core-track",
+ "image",
+ "jiff",
+ "kamadak-exif",
+ "picture-tools",
+ "serde_json",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "borsh"
 version = "1.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1260,7 +1279,9 @@ dependencies = [
 name = "core-book"
 version = "0.1.0"
 dependencies = [
+ "core-app",
  "core-gpx",
+ "core-location",
  "core-track",
  "image",
  "kamadak-exif",

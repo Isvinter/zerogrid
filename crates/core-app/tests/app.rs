@@ -315,6 +315,25 @@ fn gpx_import_stores_tracks_and_export_reproduces_them() {
 }
 
 #[test]
+fn the_points_of_a_track_come_with_time_and_elevation() {
+    let (app, _listener, _) = open("points");
+    let xml = r#"<gpx version="1.1"><trk><name>Up</name><type>hiking</type>
+        <trkseg><trkpt lat="10" lon="20"><ele>500</ele><time>2013-07-13T08:00:00Z</time></trkpt>
+        <trkpt lat="10.001" lon="20"><time>2013-07-13T08:01:00Z</time></trkpt></trkseg>
+        <trkseg><trkpt lat="10.002" lon="20"><ele>520</ele></trkpt></trkseg></trk></gpx>"#;
+    let id = app.import_gpx(xml, None).unwrap()[0].id;
+    let track = app.track_points(id).unwrap();
+    assert_eq!(track.segments.len(), 2);
+    let points = &track.segments[0].points;
+    assert_eq!(points[0].ele, Some(500.0));
+    // 2013-07-13 08:00:00 UTC
+    assert_eq!(points[0].time_ms, Some(1_373_702_400_000));
+    assert_eq!(points[1].ele, None);
+    assert_eq!(track.segments[1].points[0].time_ms, None);
+    assert!(app.track_points(Uuid::now_v7()).is_err());
+}
+
+#[test]
 fn gpx_import_needs_an_activity_from_the_file_or_the_caller() {
     let (app, _listener, _) = open("gpx-activity");
     let untyped = r#"<gpx><trk><trkseg><trkpt lat="47" lon="11"><time>2026-01-01T00:00:00Z</time></trkpt></trkseg></trk></gpx>"#;

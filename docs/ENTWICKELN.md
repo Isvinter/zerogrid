@@ -12,7 +12,7 @@ sudo apt install build-essential curl git pkg-config \
   libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
   libssl-dev libxdo-dev \
   clang cmake libboost-dev libprotobuf-dev protobuf-compiler zlib1g-dev   # für Valhalla (Routing)
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust ≥ 1.90
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust ≥ 1.92 (Fotobuch; der Rest ab 1.90)
 # Node.js ≥ 22 und pnpm ≥ 10 für das Frontend:
 curl -fsSL https://get.pnpm.io/install.sh | sh -
 ```
@@ -127,12 +127,14 @@ Abweichung geprüft.
 | `crates/core-routing` | Routenprofile, Router-Schnittstelle, Valhalla (Feature `valhalla`), manuelle Route, DIN-Gehzeit |
 | `crates/core-app` | Anwendungsdienste; einzige Schnittstelle für Oberflächen |
 | `crates/picture-tools` | Fotos mit ffmpeg lesen: Format erkennen, aufrecht drehen, HEIC-Kacheln zusammensetzen |
+| `crates/core-book` | Fotobuch: Quelle (Ordner; Touren mit Feature `tours`), Auswahl der Fotos, Aufteilung, Satz mit Typst; braucht Rust 1.92, `core-app` kennt es nicht |
 | `apps/base/src-tauri` | Tauri-Hülle: Commands und Events, keine Fachlogik |
 | `apps/base/ui` | Frontend (TypeScript, MapLibre GL JS), nur Darstellung |
 | `crates/core-ffi` | UniFFI-Hülle um `core-app` für die mobilen Apps |
 | `apps/trail` | iOS-App (SwiftUI, MapLibre Native, valhalla-mobile): Karte, Regionsverwaltung und Übernahme vom Desktop, Position, Routenplanung; keine Fachlogik |
 | `crates/region-builder` | nur Desktop: Regionen in der App bauen – Beschreibung, Wahl der Geofabrik-Auszüge, Lauf des Bauskripts mit Fortschritt und Abbruch |
 | `tools/track-cli` | Kommandozeile für Statistik und Tests |
+| `tools/book-cli` | Kommandozeile für das Fotobuch, siehe [KOMMANDOZEILE.md](KOMMANDOZEILE.md#fotobuch) |
 | `tools/call-cli` | Kommandozeile für Anrufe ohne Ton, zum Prüfen von Server und Kern |
 | `tools/slope-tiles` | Hangneigungskacheln aus Höhenkacheln |
 | `tools/contour-tiles` | Höhenlinien als Vektorkacheln aus Höhenkacheln |

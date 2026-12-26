@@ -86,6 +86,8 @@ uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 kamadak-exif = "0.6"
+# The time zone of the computer, from its own files; only the book tool needs it.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-fat", "tz-system", "tzdb-zoneinfo"] }
 # Sets the pages of a photo book; only core-book has it. No typst-kit: nothing is
 # read from the system or from the network.
 typst = "0.15"

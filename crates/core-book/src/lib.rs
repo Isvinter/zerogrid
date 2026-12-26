@@ -11,6 +11,8 @@ pub mod select;
 pub mod source;
 pub mod templates;
 pub mod texts;
+#[cfg(feature = "tours")]
+pub mod tours;
 pub mod when;
 
 pub use book::{Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make};
@@ -22,6 +24,8 @@ pub use render::{Purpose, Typeset, too_coarse, typeset};
 pub use select::{Amount, Judgement, Picked, Rated, cover, pick};
 pub use source::{Day, Note, Photo, Source, Tour, days};
 pub use templates::{Rect, Spot, Template, spots};
+#[cfg(feature = "tours")]
+pub use tours::from_tours;
 pub use when::LocalTime;
 
 /// Why no book could be made.
@@ -32,6 +36,11 @@ pub enum BookError {
     /// With what could not be read, if that is why.
     #[error("there are no tracks, photos or notes for a book{}", reasons(.0))]
     NoContent(Vec<String>),
+    /// With its name.
+    #[error("a flight cannot be in a book: {0}")]
+    Flight(String),
+    #[error("a tour cannot be read: {0}")]
+    Tour(String),
     #[error("a picture cannot be prepared: {0}")]
     Picture(String),
     #[error("the pages cannot be set: {0}")]

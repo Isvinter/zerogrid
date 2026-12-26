@@ -961,6 +961,11 @@ impl App {
         })
     }
 
+    /// The points of a track with their times and elevations, section by section.
+    pub fn track_points(&self, id: Uuid) -> Result<Track, AppError> {
+        Ok(self.shared.inner().storage.load_track(id)?)
+    }
+
     /// The IDs of a track's sections, in the order of [`TrackDetail::sections`].
     pub fn section_ids(&self, id: Uuid) -> Result<Vec<Uuid>, AppError> {
         Ok(self.shared.inner().storage.segment_ids(id)?)

@@ -957,6 +957,10 @@ Konsequenzen schon jetzt:
 > geprüft** (Übergabe mit Prüfliste `docs/superpowers/plans/2026-12-24-uebergabe-anrufe-klingeln-mac.md`): Trail nimmt
 > den Weckruf über PushKit an, zeigt sofort einen Anruf „ZeroGrid“ und setzt den Namen nach, sobald der Kern
 > offen ist und der Server sagt, wer anruft. Server und Kern blieben unverändert. Danach folgen Android und Base.
+>
+> **Stand (2026-12-26, Fotobuch):** Entwurf `docs/superpowers/specs/2026-12-26-fotobuch-design.md`. Schritt 1, der Kern
+> ohne Sprachmodell (Plan `docs/superpowers/plans/2026-12-26-fotobuch-schritt-1-kern.md`), ist gebaut: `core-book` macht aus
+> einem Fotoordner oder aus Touren ein PDF, `book-cli` ruft ihn auf (`docs/KOMMANDOZEILE.md`). Offen: das Urteil des Nutzers über zwei echte Bücher.
 
 - **Server:** Rust, Axum + SQLite (`rusqlite`; ursprünglich PostgreSQL mit sqlx), hinter Caddy (TLS). Ein Binary, Docker Compose.
 - **Authentifizierung:** wenige private Nutzer. Passwort mit Argon2id, ein langlebiger

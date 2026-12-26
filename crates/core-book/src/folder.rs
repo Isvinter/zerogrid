@@ -131,9 +131,25 @@ fn read_tracks(file: &Path) -> Result<Vec<Track>, String> {
     Ok(tracks)
 }
 
-/// A tour is in the zone of the first photo that was taken on one of its days
-/// and says its offset, else in that of the computer.
 fn tour(id: Uuid, track: Track, offsets: &[(LocalTime, i32)], zone: &dyn Fn(i64) -> i32) -> Tour {
+    Tour {
+        id,
+        name: track.name.clone(),
+        activity: track.activity.unwrap_or(Activity::Other),
+        stats: compute_section_stats(&track, StatsParams::for_activity).0,
+        offset_min: offset_of(&track, offsets, zone),
+        track,
+    }
+}
+
+/// A track is in the zone of the first photo that was taken on one of its days
+/// and says its offset, else in that of the computer. `offsets` are what the
+/// photos say, in the order of time.
+pub(crate) fn offset_of(
+    track: &Track,
+    offsets: &[(LocalTime, i32)],
+    zone: &dyn Fn(i64) -> i32,
+) -> i32 {
     let times = || {
         track
             .segments
@@ -144,18 +160,10 @@ fn tour(id: Uuid, track: Track, offsets: &[(LocalTime, i32)], zone: &dyn Fn(i64)
     let of_a_photo = offsets.iter().find(|(taken, offset)| {
         times().any(|ms| LocalTime::from_utc(ms, *offset).date() == taken.date())
     });
-    let offset_min = match of_a_photo {
+    match of_a_photo {
         Some((_, offset)) => *offset,
         // Without times there is nothing an offset would change.
         None => times().min().map_or(0, zone),
-    };
-    Tour {
-        id,
-        name: track.name.clone(),
-        activity: track.activity.unwrap_or(Activity::Other),
-        stats: compute_section_stats(&track, StatsParams::for_activity).0,
-        offset_min,
-        track,
     }
 }
 

@@ -116,11 +116,9 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
         .num_threads(MAX_THREADS)
         .build()
         .map_err(|e| BookError::Typeset(e.to_string()))?;
-    let mut files = threads.install(|| {
-        cuts.par_iter()
-            .map(cut_out)
-            .collect::<Result<HashMap<_, _>, _>>()
-    })?;
+    // All first: of several that fail, always the first of the book is named.
+    let cut: Vec<_> = threads.install(|| cuts.par_iter().map(cut_out).collect());
+    let mut files = cut.into_iter().collect::<Result<HashMap<_, _>, _>>()?;
     files.insert(DATA_NAME.to_owned(), data);
     compile(TEMPLATE, files)
 }
