@@ -272,6 +272,7 @@ mod tests {
                 sharpness,
                 exposure: 1.0,
                 print: print_of(id),
+                middle: 0.5,
             },
             None,
         )

@@ -116,7 +116,7 @@ static LINE: [Page; 12] = [
     page(
         "line L",
         Some(rect(15.0, 13.0, 268.0, 24.0)),
-        &[rect(113.7, 40.0, 169.3, 127.0)],
+        &[rect(61.0, 40.0, 222.0, 127.0)],
         None,
     ),
     page(
@@ -292,10 +292,11 @@ static TEXT_THREE: [Page; 2] = [
     ),
 ];
 
-/// Pages with nothing but photos. An "a" and a "b" are mirrored.
+/// Pages with nothing but photos. An "a" and a "b" are mirrored. A landscape
+/// photo alone is trimmed above and below to fill the page.
 static PHOTOS: [Page; 18] = [
     page("", None, &[], None),
-    page("L", None, &[rect(47.0, 14.0, 204.0, 153.0)], None),
+    page("L", None, &[rect(15.0, 14.0, 268.0, 153.0)], None),
     page("P", None, &[rect(91.5, 14.0, 115.0, 153.0)], None),
     page(
         "LLa",
@@ -726,11 +727,11 @@ mod tests {
             spots(&book, 0),
             [
                 (Spot::DayText(0), rect(15.0, 13.0, 268.0, 24.0)),
-                (Spot::Photo(left), rect(113.7, 40.0, 169.3, 127.0)),
-                (Spot::Caption(left), rect(113.7, 167.0, 169.3, 11.0)),
+                (Spot::Photo(left), rect(61.0, 40.0, 222.0, 127.0)),
+                (Spot::Caption(left), rect(61.0, 167.0, 222.0, 11.0)),
                 (Spot::DayText(1), rect(311.0, 13.0, 268.0, 24.0)),
-                (Spot::Photo(right), rect(409.7, 40.0, 169.3, 127.0)),
-                (Spot::Caption(right), rect(409.7, 167.0, 169.3, 11.0)),
+                (Spot::Photo(right), rect(357.0, 40.0, 222.0, 127.0)),
+                (Spot::Caption(right), rect(357.0, 167.0, 222.0, 11.0)),
             ]
         );
     }

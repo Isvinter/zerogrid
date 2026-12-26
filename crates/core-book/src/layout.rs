@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use crate::book::{Book, BookDay, BookPhoto, Half, Spread};
+use crate::picture::WIDE;
 use crate::render::is_printable;
 use crate::templates::{Rect, Start, Template, full, half};
 
@@ -15,15 +16,18 @@ const HALF_MOST: usize = 2;
 /// What it costs to cut off a whole photo. So much that one photo in a place
 /// of the wrong shape costs more than all else together.
 const CUT_OFF: f32 = 30.0;
+/// The share a landscape photo alone on a page may lose above and below to
+/// fill it: 4:3 loses 24 %.
+const TRIMMED: f32 = 0.25;
 /// What it costs to look like the page of a day before.
 const SAME_AGAIN: f32 = 0.9;
 /// What it costs that a photo stands before an earlier one.
 const OUT_OF_ORDER: f32 = 0.15;
 /// What a spread without a single photo would cost for its empty room.
 const EMPTY: f32 = 3.0;
-/// What it costs that the quote of a day has no place. Less than to cut off a
-/// good part of a photo.
-const NO_QUOTE: f32 = 1.0;
+/// What it costs that the quote of a day has no place: more than emptier
+/// pages, less than to cut off a good part of a photo.
+const NO_QUOTE: f32 = 5.0;
 
 /// The room for photos on both pages of a spread, in mm².
 const SPREAD_AREA: f32 = 2.0 * 268.0 * 153.0;
@@ -233,10 +237,17 @@ fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) ->
         .iter()
         .zip(photos)
         .map(|(place, photo)| {
-            CUT_OFF * cut_off(photo, place) + area(place) / largest * (1.0 - photo.score)
+            CUT_OFF * too_much_cut_off(photo, place) + area(place) / largest * (1.0 - photo.score)
         })
         .sum();
     suited + EMPTY * (1.0 - filled)
+}
+
+/// As [`cut_off`], but nothing where a photo is trimmed on purpose.
+fn too_much_cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
+    let lost = cut_off(photo, place);
+    let wide = place.w / place.h > WIDE - 0.01;
+    if wide && lost <= TRIMMED { 0.0 } else { lost }
 }
 
 /// The share of a photo that is lost when it fills a place in its own shape.
@@ -361,7 +372,7 @@ mod tests {
         for (spot, place) in spots(book, spread) {
             if let Spot::Photo(id) = spot {
                 let photo = &book.photos[&id];
-                let lost = cut_off(photo, &place);
+                let lost = too_much_cut_off(photo, &place);
                 if lost > 0.1 {
                     found.push(format!("{}: {} loses {lost}", template(book, spread), id));
                 }

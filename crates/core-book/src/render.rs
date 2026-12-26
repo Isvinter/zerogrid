@@ -187,6 +187,7 @@ pub fn too_coarse(book: &Book) -> Vec<(String, u32)> {
                 sharpness: 0.0,
                 exposure: 0.0,
                 print: 0,
+                middle: 0.5,
             };
             let dpi = dpi_of(&measured, place.w, place.h).round() as u32;
             (dpi < COARSE_DPI).then_some((day, dpi))
@@ -1479,7 +1480,7 @@ mod tests {
         let mut source = source(&[&[L, L]]);
         let (mut book, _) = sample(&source);
         assert_eq!(too_coarse(&book), []);
-        // 700 px on the 140 mm of the cover, and on the 204 mm of a whole page.
+        // 700 px on the 140 mm of the cover, and on the 268 mm of a whole page.
         let second = book.photos.get_mut(&source.photos[1].id).unwrap();
         (second.width, second.height) = (700, 525);
         book.cover.edited = Some(Some(source.photos[1].id));
@@ -1487,7 +1488,7 @@ mod tests {
             too_coarse(&book),
             [
                 ("Einband".to_owned(), 127),
-                ("Donnerstag, 1. Januar".to_owned(), 87)
+                ("Donnerstag, 1. Januar".to_owned(), 66)
             ]
         );
         // Without a date there is a name, too.
@@ -1497,6 +1498,6 @@ mod tests {
         for photo in book.photos.values_mut() {
             (photo.width, photo.height) = (700, 525);
         }
-        assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 87));
+        assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 66));
     }
 }

@@ -255,7 +255,11 @@ fn book_photo(rated: &Rated) -> BookPhoto {
         height: rated.measured.height,
         score: rated.score,
         caption: caption.unwrap_or_default().into(),
-        crop: Crop::default().into(),
+        crop: Crop {
+            x: 0.5,
+            y: rated.measured.middle,
+        }
+        .into(),
         left_out: false,
     }
 }
@@ -435,6 +439,7 @@ pub(crate) mod tests {
                     sharpness: 1.0,
                     exposure: 1.0,
                     print: 0,
+                    middle: 0.5,
                 },
                 judgement: None,
                 score: 0.5,

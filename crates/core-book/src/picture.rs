@@ -44,7 +44,19 @@ pub struct Measured {
     pub exposure: f32,
     /// Which of two neighbouring places of a 9 x 8 grey version is brighter.
     pub print: u64,
+    /// The middle, from 0 to 1, of the part to show of a landscape photo that
+    /// loses something above and below in a [`WIDE`] place.
+    pub middle: f32,
 }
+
+/// The shape, width by height, of a place a landscape photo is trimmed for.
+pub(crate) const WIDE: f32 = 1.75;
+/// The squares, in pixels, in which detail is looked for.
+const DETAIL_SIDE: u32 = 8;
+/// How much more detail counts above than below: summits and heads are there.
+const ABOVE: f32 = 1.5;
+/// The share of the height left free above that.
+const AIR: f32 = 0.02;
 
 impl Measured {
     pub fn portrait(&self) -> bool {
@@ -210,7 +222,45 @@ fn measure(image: &RgbImage) -> Measured {
         sharpness: sharpness(small),
         exposure: 1.0 - clipped as f32 / (grey.len().max(1)) as f32,
         print: difference_hash(small),
+        middle: middle(small),
     }
+}
+
+/// Finds [`Measured::middle`]: what is cut off has as little detail as can be,
+/// so sky and even snow go first. A row counts as much as its most detailed
+/// square: the tip of a summit is small, too.
+fn middle(grey: &GrayImage) -> f32 {
+    let (width, height) = grey.dimensions();
+    let kept = (width as f32 / WIDE).round() as u32;
+    if width <= height || kept >= height {
+        return 0.5;
+    }
+    let detail = |left: u32, top: u32| {
+        let square = imageops::crop_imm(grey, left, top, DETAIL_SIDE, DETAIL_SIDE).to_image();
+        sharpness(&square).sqrt()
+    };
+    let rows: Vec<f32> = (0..height / DETAIL_SIDE)
+        .map(|row| {
+            (0..width / DETAIL_SIDE)
+                .map(|column| detail(column * DETAIL_SIDE, row * DETAIL_SIDE))
+                .fold(0.0, f32::max)
+        })
+        .collect();
+    let steps = (height - kept).div_ceil(DETAIL_SIDE) as usize;
+    let lost = |above: usize| {
+        let below = rows.len().saturating_sub(steps - above);
+        ABOVE * rows[..above.min(rows.len())].iter().sum::<f32>()
+            + rows[below..].iter().sum::<f32>()
+    };
+    // Of equal ones that nearest to the middle.
+    let best = (0..=steps).min_by(|&a, &b| {
+        let off = |above: usize| (2 * above).abs_diff(steps);
+        lost(a).total_cmp(&lost(b)).then(off(a).cmp(&off(b)))
+    });
+    let share = best.unwrap_or(0) as f32 / steps.max(1) as f32;
+    // A summit just below the edge looks cut off.
+    let start = (share * (height - kept) as f32 - AIR * height as f32).max(0.0);
+    (start + kept as f32 / 2.0) / height as f32
 }
 
 /// The variance of the Laplacian; 0 for a picture without an inner pixel.
@@ -847,6 +897,7 @@ mod tests {
             sharpness: 0.0,
             exposure: 1.0,
             print,
+            middle: 0.5,
         };
         assert!(of(0).alike(&of(0x3FF)));
         assert!(!of(0).alike(&of(0x7FF)));
@@ -933,6 +984,7 @@ mod tests {
             sharpness: 0.0,
             exposure: 1.0,
             print: 0,
+            middle: 0.5,
         };
         // The width decides for a flat place, the height for a square one.
         assert!((dpi_of(&photo, 254.0, 25.4) - 300.0).abs() < 0.1);
@@ -948,6 +1000,34 @@ mod tests {
             taken: None,
             place: None,
         }
+    }
+
+    /// Grey, with fine stripes in the rows from `from` to `to`, in a column
+    /// `wide` pixels wide.
+    fn striped(from: u32, to: u32, wide: u32) -> GrayImage {
+        GrayImage::from_fn(400, 300, |x, y| {
+            let light = (from..to).contains(&y) && x < wide && x % 2 == 0;
+            [if light { 250 } else { 120 }].into()
+        })
+    }
+
+    #[test]
+    fn a_wide_place_cuts_off_what_is_even() {
+        // 229 of 300 rows are kept.
+        let part = |image: &GrayImage| {
+            let middle = middle(image) * 300.0;
+            (middle - 114.5, middle + 114.5)
+        };
+        // Sky above, sky below, nothing to go by.
+        assert!(part(&striped(80, 300, 400)).1 > 293.0);
+        assert!(part(&striped(0, 200, 400)).0 < 1.0);
+        assert!((part(&striped(0, 0, 0)).0 - 29.5).abs() < 5.0);
+        // The narrow tip of a summit stays, and so does what is in between.
+        assert!(part(&striped(16, 200, 8)).0 < 16.5);
+        // An upright photo and a wide one are not trimmed.
+        assert_eq!(middle(&GrayImage::new(300, 400)), 0.5);
+        assert_eq!(middle(&GrayImage::new(400, 200)), 0.5);
+        assert_eq!(middle(&GrayImage::new(1, 1)), 0.5);
     }
 
     #[test]

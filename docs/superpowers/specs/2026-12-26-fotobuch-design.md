@@ -110,6 +110,9 @@ Beschnitt. Die Musterseiten, die der Nutzer gesehen und gewählt hat, sind hier 
   nach dem letzten Ereignis des Tages (Track oder Foto); jedes Foto ist ein roter Punkt.
 - Jedes Foto steht ganz auf einer Seite, nie über dem Falz (Nutzer, 26.12.2026): In einem geklebten Buch
   verschwindet dort ein Teil. Die Fotos füllen die Seite; Platz für Text bleibt nur, wo einer steht.
+  Ein Querformat allein auf einer Seite wird oben und unten beschnitten, bis es sie füllt, möglichst wo
+  nur Himmel oder Schnee ist. Hat der Tag dort noch Text übrig, etwa eine zweite geglättete Notiz,
+  bleibt es stattdessen ganz, und der Text steht daneben (Schritt 2).
 - Ein Zitat aus einer Notiz steht kursiv in Blau an einem freien Platz.
 - Je Tour eine Doppelseite „Die Strecke“: links die Karte mit dem Track, rechts Strecke, Aufstieg,
   Dauer, höchster Punkt und das Höhenprofil.
