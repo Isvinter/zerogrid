@@ -1,16 +1,20 @@
 //! The fixed page templates, and what lies where on a spread.
 //! Millimetres on the double page, from its upper left corner.
+//!
+//! A spread is put together from a template for each of its pages, so every
+//! photo is on one page: in a glued book the fold would swallow a part of it.
 
 use uuid::Uuid;
 
-use crate::book::{Book, Half, Spread};
+use crate::book::{Book, Spread};
 
-/// How far the right half of a shared spread is from the left one.
-const RIGHT: f32 = 292.0;
-/// Heading and text of a day.
-const DAY_TEXT: Rect = rect(20.0, 13.0, 118.0, 75.0);
-/// The room for the caption below a photo.
-const CAPTION: f32 = 10.0;
+/// How far the right page of a spread is from the left one, from margin to
+/// margin.
+const RIGHT: f32 = 296.0;
+/// The room for the caption below a photo: two lines and a gap.
+const CAPTION: f32 = 11.0;
+/// The most characters of a text that is one line below the heading.
+const SHORT_TEXT: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -34,11 +38,35 @@ impl Rect {
 }
 
 /// Places for photos, from left to right and from top to bottom.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Template {
-    pub name: &'static str,
-    pub places: &'static [Rect],
+    pub name: String,
+    /// Heading and text of the day; none on its later spreads.
+    pub text: Option<Rect>,
+    pub places: Vec<Rect>,
     pub quote: Option<Rect>,
+}
+
+/// What a page begins with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Start {
+    /// The heading of a day and one line.
+    Line,
+    /// The heading of a day and a longer text.
+    Text,
+    /// Photos only: a later spread of a day.
+    Photos,
+}
+
+impl Start {
+    /// That of the first page of a day with this text.
+    pub(crate) fn of(text: &str) -> Start {
+        if text.contains('\n') || text.chars().count() > SHORT_TEXT {
+            Start::Text
+        } else {
+            Start::Line
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,406 +78,435 @@ pub enum Spot {
     Quote(usize),
 }
 
-static FULL: [Template; 30] = [
-    Template {
-        name: "6a",
-        places: &[
-            rect(20.0, 92.0, 100.0, 75.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(150.0, 132.0, 48.0, 36.0),
-            rect(312.0, 20.0, 100.0, 75.0),
-            rect(312.0, 109.0, 78.0, 58.0),
-            rect(432.0, 20.0, 110.0, 147.0),
+/// The template of one page, as the left one of its spread.
+struct Page {
+    name: &'static str,
+    text: Option<Rect>,
+    places: &'static [Rect],
+    quote: Option<Rect>,
+}
+
+const fn page(
+    name: &'static str,
+    text: Option<Rect>,
+    places: &'static [Rect],
+    quote: Option<Rect>,
+) -> Page {
+    Page {
+        name,
+        text,
+        places,
+        quote,
+    }
+}
+
+/// An upright photo as high as the page allows, at the fold.
+const UPRIGHT: Rect = rect(168.0, 14.0, 115.0, 153.0);
+
+/// Names: what the page begins with, the photos (L landscape, P upright), and
+/// "quote" if there is a place for one.
+static LINE: [Page; 10] = [
+    page("line", Some(rect(15.0, 13.0, 268.0, 24.0)), &[], None),
+    page(
+        "line quote",
+        Some(rect(15.0, 13.0, 268.0, 24.0)),
+        &[],
+        Some(rect(15.0, 60.0, 268.0, 80.0)),
+    ),
+    page(
+        "line L",
+        Some(rect(15.0, 13.0, 268.0, 24.0)),
+        &[rect(113.7, 40.0, 169.3, 127.0)],
+        None,
+    ),
+    page(
+        "line L quote",
+        Some(rect(15.0, 13.0, 268.0, 24.0)),
+        &[rect(15.0, 40.0, 169.3, 127.0)],
+        Some(rect(192.0, 40.0, 91.0, 127.0)),
+    ),
+    page(
+        "line P",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[UPRIGHT],
+        None,
+    ),
+    page(
+        "line P quote",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[UPRIGHT],
+        Some(rect(15.0, 60.0, 147.0, 80.0)),
+    ),
+    page(
+        "line LL",
+        Some(rect(15.0, 13.0, 131.0, 24.0)),
+        &[
+            rect(15.0, 68.75, 131.0, 98.25),
+            rect(152.0, 14.0, 131.0, 98.25),
         ],
-        quote: None,
-    },
-    Template {
-        name: "6b",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-            rect(518.0, 20.0, 56.0, 42.0),
-            rect(518.0, 72.0, 56.0, 42.0),
-            rect(518.0, 125.0, 56.0, 42.0),
+        None,
+    ),
+    page(
+        "line LL quote",
+        Some(rect(15.0, 13.0, 169.0, 24.0)),
+        &[
+            rect(15.0, 40.0, 169.3, 127.0),
+            rect(190.0, 97.25, 93.0, 69.75),
         ],
-        quote: None,
-    },
-    Template {
-        name: "6c",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-            rect(518.0, 20.0, 56.0, 42.0),
-            rect(518.0, 72.0, 56.0, 42.0),
-            rect(518.0, 125.0, 56.0, 42.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "6d",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 56.0, 42.0),
-            rect(312.0, 72.0, 56.0, 42.0),
-            rect(312.0, 125.0, 56.0, 42.0),
-            rect(378.0, 20.0, 196.0, 147.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "6e",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-            rect(432.0, 20.0, 126.0, 94.0),
-            rect(432.0, 127.0, 56.0, 42.0),
-            rect(502.0, 127.0, 56.0, 42.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "6f",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(150.0, 132.0, 48.0, 36.0),
-            rect(312.0, 20.0, 80.0, 107.0),
-            rect(403.0, 20.0, 80.0, 107.0),
-            rect(494.0, 20.0, 80.0, 107.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5a",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 120.0, 90.0),
-            rect(312.0, 124.0, 58.0, 43.0),
-            rect(452.0, 20.0, 96.0, 128.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5b",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 126.0, 94.0),
-            rect(312.0, 127.0, 56.0, 42.0),
-            rect(448.0, 20.0, 126.0, 94.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5c",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 56.0, 42.0),
-            rect(312.0, 72.0, 56.0, 42.0),
-            rect(378.0, 20.0, 196.0, 147.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5d",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-            rect(518.0, 20.0, 56.0, 42.0),
-            rect(518.0, 72.0, 56.0, 42.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5e",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-            rect(432.0, 20.0, 126.0, 94.0),
-            rect(432.0, 127.0, 56.0, 42.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5f",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 80.0, 107.0),
-            rect(403.0, 20.0, 80.0, 107.0),
-            rect(494.0, 20.0, 80.0, 107.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "5g",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 80.0, 107.0),
-            rect(403.0, 20.0, 80.0, 107.0),
-            rect(494.0, 20.0, 80.0, 107.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "4a",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-            rect(432.0, 20.0, 142.0, 106.0),
-        ],
-        quote: Some(rect(432.0, 140.0, 142.0, 30.0)),
-    },
-    Template {
-        name: "4b",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-            rect(518.0, 20.0, 56.0, 42.0),
-        ],
-        quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
-    },
-    Template {
-        name: "4c",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 56.0, 42.0),
-            rect(378.0, 20.0, 196.0, 147.0),
-        ],
-        quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
-    },
-    Template {
-        name: "4d",
-        places: &[
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 80.0, 107.0),
-            rect(403.0, 20.0, 80.0, 107.0),
-            rect(494.0, 20.0, 80.0, 107.0),
-        ],
-        quote: Some(rect(312.0, 140.0, 262.0, 30.0)),
-    },
-    Template {
-        name: "4e",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 126.0, 94.0),
-            rect(448.0, 73.0, 126.0, 94.0),
-        ],
-        quote: Some(rect(312.0, 130.0, 126.0, 38.0)),
-    },
-    Template {
-        name: "4f",
-        places: &[
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 80.0, 107.0),
-            rect(403.0, 20.0, 80.0, 107.0),
-            rect(494.0, 20.0, 80.0, 107.0),
-        ],
-        quote: Some(rect(312.0, 140.0, 262.0, 30.0)),
-    },
-    Template {
-        name: "3a",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-        ],
-        quote: Some(rect(518.0, 20.0, 56.0, 120.0)),
-    },
-    Template {
-        name: "3b",
-        places: &[
-            rect(20.0, 98.0, 92.0, 69.0),
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-        ],
-        quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
-    },
-    Template {
-        name: "3c",
-        places: &[
-            rect(150.0, 45.0, 132.0, 99.0),
-            rect(312.0, 20.0, 56.0, 42.0),
-            rect(378.0, 20.0, 196.0, 147.0),
-        ],
-        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
-    },
-    Template {
-        name: "3d",
-        places: &[
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-            rect(432.0, 20.0, 110.0, 147.0),
-        ],
-        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
-    },
-    Template {
-        name: "3e",
-        places: &[
-            rect(150.0, 20.0, 132.0, 99.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-            rect(432.0, 20.0, 110.0, 147.0),
-        ],
-        quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
-    },
-    Template {
-        name: "2a",
-        places: &[
-            rect(150.0, 45.0, 132.0, 99.0),
-            rect(312.0, 20.0, 196.0, 147.0),
-        ],
-        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
-    },
-    Template {
-        name: "2b",
-        places: &[
-            rect(150.0, 20.0, 110.0, 147.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-        ],
-        quote: Some(rect(432.0, 20.0, 142.0, 60.0)),
-    },
-    Template {
-        name: "2c",
-        places: &[
-            rect(150.0, 45.0, 132.0, 99.0),
-            rect(312.0, 20.0, 110.0, 147.0),
-        ],
-        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
-    },
-    Template {
-        name: "1a",
-        places: &[rect(312.0, 20.0, 196.0, 147.0)],
-        quote: Some(rect(150.0, 60.0, 132.0, 60.0)),
-    },
-    Template {
-        name: "1b",
-        places: &[rect(312.0, 20.0, 110.0, 147.0)],
-        quote: Some(rect(150.0, 60.0, 132.0, 60.0)),
-    },
-    Template {
-        name: "0a",
-        places: &[],
-        quote: Some(rect(312.0, 60.0, 262.0, 80.0)),
-    },
+        Some(rect(190.0, 14.0, 93.0, 72.0)),
+    ),
+    page(
+        "line LP",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[rect(15.0, 56.75, 147.0, 110.25), UPRIGHT],
+        None,
+    ),
+    page(
+        "line PP",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[rect(67.0, 40.0, 95.0, 127.0), UPRIGHT],
+        None,
+    ),
 ];
 
-static HALF: [Template; 6] = [
-    Template {
-        name: "half 2a",
-        places: &[
-            rect(20.0, 92.0, 100.0, 75.0),
-            rect(150.0, 20.0, 132.0, 99.0),
+/// Not for a day that shares its spread: it has at most two photos.
+static LINE_THREE: [Page; 1] = [page(
+    "line LLL",
+    Some(rect(15.0, 13.0, 169.0, 24.0)),
+    &[
+        rect(15.0, 40.0, 169.3, 127.0),
+        rect(190.0, 14.0, 93.0, 69.75),
+        rect(190.0, 97.25, 93.0, 69.75),
+    ],
+    None,
+)];
+
+static TEXT: [Page; 10] = [
+    page("text", Some(rect(15.0, 13.0, 268.0, 75.0)), &[], None),
+    page(
+        "text quote",
+        Some(rect(15.0, 13.0, 268.0, 75.0)),
+        &[],
+        Some(rect(15.0, 100.0, 268.0, 60.0)),
+    ),
+    page(
+        "text L",
+        Some(rect(15.0, 13.0, 118.0, 150.0)),
+        &[rect(139.0, 14.0, 144.0, 108.0)],
+        None,
+    ),
+    page(
+        "text L quote",
+        Some(rect(15.0, 13.0, 118.0, 95.0)),
+        &[rect(139.0, 14.0, 144.0, 108.0)],
+        Some(rect(15.0, 115.0, 118.0, 50.0)),
+    ),
+    page(
+        "text P",
+        Some(rect(15.0, 13.0, 147.0, 150.0)),
+        &[UPRIGHT],
+        None,
+    ),
+    page(
+        "text P quote",
+        Some(rect(15.0, 13.0, 147.0, 80.0)),
+        &[UPRIGHT],
+        Some(rect(15.0, 105.0, 147.0, 60.0)),
+    ),
+    page(
+        "text LL",
+        Some(rect(15.0, 13.0, 118.0, 62.0)),
+        &[
+            rect(15.0, 78.5, 118.0, 88.5),
+            rect(139.0, 14.0, 144.0, 108.0),
         ],
-        quote: None,
-    },
-    Template {
-        name: "half 2b",
-        places: &[
-            rect(20.0, 92.0, 100.0, 75.0),
-            rect(150.0, 20.0, 110.0, 147.0),
+        None,
+    ),
+    page(
+        "text LL quote",
+        Some(rect(15.0, 13.0, 118.0, 62.0)),
+        &[
+            rect(15.0, 78.5, 118.0, 88.5),
+            rect(139.0, 14.0, 144.0, 108.0),
         ],
-        quote: None,
-    },
-    Template {
-        name: "half 2c",
-        places: &[
-            rect(20.0, 92.0, 56.0, 75.0),
-            rect(150.0, 20.0, 110.0, 147.0),
-        ],
-        quote: None,
-    },
-    Template {
-        name: "half 1a",
-        places: &[rect(150.0, 20.0, 132.0, 99.0)],
-        quote: None,
-    },
-    Template {
-        name: "half 1b",
-        places: &[rect(150.0, 20.0, 110.0, 147.0)],
-        quote: None,
-    },
-    Template {
-        name: "half 0a",
-        places: &[],
-        quote: Some(rect(150.0, 45.0, 132.0, 80.0)),
-    },
+        Some(rect(139.0, 137.0, 144.0, 30.0)),
+    ),
+    page(
+        "text LP",
+        Some(rect(15.0, 13.0, 147.0, 62.0)),
+        &[rect(15.0, 78.5, 118.0, 88.5), UPRIGHT],
+        None,
+    ),
+    page(
+        "text PP",
+        Some(rect(15.0, 13.0, 147.0, 62.0)),
+        &[rect(15.0, 78.5, 66.5, 88.5), UPRIGHT],
+        None,
+    ),
 ];
+
+static TEXT_THREE: [Page; 1] = [page(
+    "text LLL",
+    Some(rect(15.0, 13.0, 168.0, 62.0)),
+    &[
+        rect(15.0, 78.5, 118.0, 88.5),
+        rect(189.0, 14.0, 94.0, 70.5),
+        rect(189.0, 96.5, 94.0, 70.5),
+    ],
+    None,
+)];
+
+/// Pages with nothing but photos. An "a" and a "b" are mirrored.
+static PHOTOS: [Page; 17] = [
+    page("", None, &[], None),
+    page("L", None, &[rect(47.0, 14.0, 204.0, 153.0)], None),
+    page("P", None, &[rect(91.5, 14.0, 115.0, 153.0)], None),
+    page(
+        "LLa",
+        None,
+        &[
+            rect(15.0, 14.0, 94.0, 70.5),
+            rect(115.0, 41.0, 168.0, 126.0),
+        ],
+        None,
+    ),
+    page(
+        "LLb",
+        None,
+        &[
+            rect(15.0, 14.0, 168.0, 126.0),
+            rect(189.0, 96.5, 94.0, 70.5),
+        ],
+        None,
+    ),
+    page(
+        "LLc",
+        None,
+        &[
+            rect(15.0, 14.0, 131.0, 98.25),
+            rect(152.0, 68.75, 131.0, 98.25),
+        ],
+        None,
+    ),
+    page(
+        "PP",
+        None,
+        &[
+            rect(31.0, 14.0, 115.0, 153.0),
+            rect(152.0, 14.0, 115.0, 153.0),
+        ],
+        None,
+    ),
+    page(
+        "LP",
+        None,
+        &[rect(15.0, 56.75, 147.0, 110.25), UPRIGHT],
+        None,
+    ),
+    page(
+        "PL",
+        None,
+        &[
+            rect(15.0, 14.0, 115.0, 153.0),
+            rect(136.0, 14.0, 147.0, 110.25),
+        ],
+        None,
+    ),
+    page(
+        "LLLa",
+        None,
+        &[
+            rect(15.0, 14.0, 94.0, 70.5),
+            rect(15.0, 96.5, 94.0, 70.5),
+            rect(115.0, 41.0, 168.0, 126.0),
+        ],
+        None,
+    ),
+    page(
+        "LLLb",
+        None,
+        &[
+            rect(15.0, 14.0, 168.0, 126.0),
+            rect(189.0, 14.0, 94.0, 70.5),
+            rect(189.0, 96.5, 94.0, 70.5),
+        ],
+        None,
+    ),
+    page(
+        "PPP",
+        None,
+        &[
+            rect(15.0, 14.0, 85.3, 113.8),
+            rect(106.3, 14.0, 85.3, 113.8),
+            rect(197.6, 14.0, 85.3, 113.8),
+        ],
+        None,
+    ),
+    page(
+        "LLP",
+        None,
+        &[
+            rect(26.5, 14.0, 94.0, 70.5),
+            rect(26.5, 96.5, 94.0, 70.5),
+            rect(126.5, 14.0, 115.0, 153.0),
+        ],
+        None,
+    ),
+    page(
+        "PLL",
+        None,
+        &[
+            rect(26.5, 14.0, 115.0, 153.0),
+            rect(147.5, 14.0, 94.0, 70.5),
+            rect(147.5, 96.5, 94.0, 70.5),
+        ],
+        None,
+    ),
+    page(
+        "LLLLa",
+        None,
+        &[
+            rect(15.0, 14.0, 58.0, 43.5),
+            rect(15.0, 68.75, 58.0, 43.5),
+            rect(15.0, 123.5, 58.0, 43.5),
+            rect(79.0, 14.0, 204.0, 153.0),
+        ],
+        None,
+    ),
+    page(
+        "LLLLb",
+        None,
+        &[
+            rect(15.0, 14.0, 204.0, 153.0),
+            rect(225.0, 14.0, 58.0, 43.5),
+            rect(225.0, 68.75, 58.0, 43.5),
+            rect(225.0, 123.5, 58.0, 43.5),
+        ],
+        None,
+    ),
+    page(
+        "LLLLc",
+        None,
+        &[
+            rect(52.0, 14.0, 94.0, 70.5),
+            rect(152.0, 14.0, 94.0, 70.5),
+            rect(52.0, 96.5, 94.0, 70.5),
+            rect(152.0, 96.5, 94.0, 70.5),
+        ],
+        None,
+    ),
+];
+
+/// The pages a spread, or the half of one, can begin with.
+fn lefts(start: Start) -> impl Iterator<Item = &'static Page> {
+    let (pages, more): (&[Page], &[Page]) = match start {
+        Start::Line => (&LINE, &LINE_THREE),
+        Start::Text => (&TEXT, &TEXT_THREE),
+        Start::Photos => (&PHOTOS, &[]),
+    };
+    pages.iter().chain(more)
+}
+
+/// Two pages next to each other. Only the left one has words.
+fn joined(left: &Page, right: &Page) -> Template {
+    let moved = right.places.iter().map(|p| p.moved(RIGHT));
+    Template {
+        name: format!("{} | {}", left.name, right.name),
+        text: left.text,
+        places: left.places.iter().copied().chain(moved).collect(),
+        quote: left.quote,
+    }
+}
+
+fn alone(page: &Page) -> Template {
+    Template {
+        name: page.name.to_owned(),
+        text: page.text,
+        places: page.places.to_vec(),
+        quote: page.quote,
+    }
+}
 
 /// The templates of a whole spread for `n` photos; there are some for 0 to 6.
-pub fn full(n: usize) -> impl Iterator<Item = &'static Template> {
-    FULL.iter().filter(move |t| t.places.len() == n)
+pub(crate) fn full(n: usize, start: Start) -> Vec<Template> {
+    let fits = |left: &Page, right: &Page| {
+        // No page is empty if there are photos enough; a single one is on the
+        // right, next to the words.
+        left.places.len() + right.places.len() == n
+            && (n == 0 || !right.places.is_empty())
+            && (n < 2 || !left.places.is_empty())
+    };
+    lefts(start)
+        .flat_map(|left| PHOTOS.iter().map(move |right| (left, right)))
+        .filter(|(left, right)| fits(left, right))
+        .map(|(left, right)| joined(left, right))
+        .collect()
 }
 
 /// The templates of half a spread for `n` photos, as its left half; there are
 /// some for 0 to 2.
-pub fn half(n: usize) -> impl Iterator<Item = &'static Template> {
-    HALF.iter().filter(move |t| t.places.len() == n)
+pub(crate) fn half(n: usize, start: Start) -> Vec<Template> {
+    lefts(start)
+        .filter(|page| page.places.len() == n)
+        .map(alone)
+        .collect()
+}
+
+/// The template a spread or half of one names.
+fn named(name: &str) -> Option<Template> {
+    let find = |name: &str| {
+        [Start::Line, Start::Text, Start::Photos]
+            .into_iter()
+            .flat_map(lefts)
+            .find(|page| page.name == name)
+    };
+    match name.split_once(" | ") {
+        Some((left, right)) => Some(joined(find(left)?, find(right)?)),
+        None => find(name).map(alone),
+    }
 }
 
 /// What lies where on a spread, for the setting and later for clicks in Base.
 /// Nothing on the page of a route. The text and the quote of a day are on its
 /// first spread only.
 pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
-    let (before, rest) = book.spreads.split_at(spread.min(book.spreads.len()));
-    match rest.first() {
+    match book.spreads.get(spread) {
         Some(Spread::Day {
             day,
             template,
             places,
             ..
-        }) => {
-            let first = !before
-                .iter()
-                .any(|s| matches!(s, Spread::Day { day: other, .. } if other == day));
-            page(book, *day, first, template, places, 0.0)
-        }
-        Some(Spread::TwoDays { left, right }) => {
-            let of = |half: &Half, moved| {
-                page(book, half.day, true, &half.template, &half.places, moved)
-            };
-            [of(left, 0.0), of(right, RIGHT)].concat()
-        }
+        }) => spots_of(book, *day, template, places, 0.0),
+        Some(Spread::TwoDays { left, right }) => [(left, 0.0), (right, RIGHT)]
+            .into_iter()
+            .flat_map(|(half, moved)| spots_of(book, half.day, &half.template, &half.places, moved))
+            .collect(),
         Some(Spread::Route { .. }) | None => Vec::new(),
     }
 }
 
-/// The spots of one day, with its text and quote if `first`.
-fn page(
+/// The spots of one day on a spread.
+fn spots_of(
     book: &Book,
     day: usize,
-    first: bool,
     template: &str,
     photos: &[Uuid],
     right: f32,
 ) -> Vec<(Spot, Rect)> {
-    let Some(template) = FULL.iter().chain(&HALF).find(|t| t.name == template) else {
+    let Some(template) = named(template) else {
         return Vec::new();
     };
-    let mut spots = Vec::new();
-    if first {
-        spots.push((Spot::DayText(day), DAY_TEXT));
-        let quoted = book
-            .days
-            .get(day)
-            .is_some_and(|d| d.quote.shown().is_some());
-        if let Some(place) = template.quote.filter(|_| quoted) {
-            spots.push((Spot::Quote(day), place));
-        }
-    }
-    for (&photo, &place) in photos.iter().zip(template.places) {
+    let quoted = book
+        .days
+        .get(day)
+        .is_some_and(|d| d.quote.shown().is_some());
+    let text = template.text.map(|place| (Spot::DayText(day), place));
+    let quote = template.quote.filter(|_| quoted);
+    let mut spots: Vec<(Spot, Rect)> = text
+        .into_iter()
+        .chain(quote.map(|place| (Spot::Quote(day), place)))
+        .collect();
+    for (&photo, &place) in photos.iter().zip(&template.places) {
         spots.push((Spot::Photo(photo), place));
         let below = Rect {
             y: place.y + place.h,
@@ -471,17 +528,27 @@ mod tests {
     use crate::book::{Choice, make};
     use crate::select::Amount;
 
+    const STARTS: [Start; 3] = [Start::Line, Start::Text, Start::Photos];
+
     /// Every template where it can lie: a half also on the right.
-    fn all() -> Vec<(&'static str, Vec<Rect>, Option<Rect>, f32)> {
-        let at = |t: &Template, right: f32| {
-            let places = t.places.iter().map(|p| p.moved(right)).collect();
-            (t.name, places, t.quote.map(|q| q.moved(right)), right)
-        };
-        FULL.iter()
-            .chain(&HALF)
-            .map(|t| at(t, 0.0))
-            .chain(HALF.iter().map(|t| at(t, RIGHT)))
-            .collect()
+    fn all() -> Vec<Template> {
+        let mut all = Vec::new();
+        for start in STARTS {
+            all.extend((0..=6).flat_map(|n| full(n, start)));
+        }
+        for start in [Start::Line, Start::Text] {
+            for half in (0..=2).flat_map(|n| half(n, start)) {
+                let moved = |p: Rect| p.moved(RIGHT);
+                all.push(Template {
+                    name: half.name.clone(),
+                    text: half.text.map(moved),
+                    places: half.places.iter().copied().map(moved).collect(),
+                    quote: half.quote.map(moved),
+                });
+                all.push(half);
+            }
+        }
+        all
     }
 
     fn overlap(a: &Rect, b: &Rect) -> bool {
@@ -490,34 +557,36 @@ mod tests {
 
     #[test]
     fn no_place_touches_fold_edge_or_axis() {
-        for (name, places, quote, _) in all() {
-            // A quote must not be cut in two either.
-            for p in places.into_iter().chain(quote) {
+        for t in all() {
+            // Words must not be cut in two either.
+            for p in t.places.iter().chain(&t.quote).chain(&t.text) {
                 assert!(
-                    p.x >= 20.0 && p.x + p.w <= 574.0 && p.y >= 8.0 && p.y + p.h <= 170.0,
-                    "{name}: {p:?}"
+                    p.x >= 15.0 && p.x + p.w <= 579.01 && p.y >= 13.0 && p.y + p.h <= 167.01,
+                    "{}: {p:?}",
+                    t.name
                 );
-                assert!(p.x + p.w <= 283.0 || p.x >= 311.0, "{name}: {p:?}");
+                assert!(p.x + p.w <= 283.01 || p.x >= 310.99, "{}: {p:?}", t.name);
             }
         }
     }
 
     #[test]
     fn no_two_places_overlap() {
-        for (name, places, quote, right) in all() {
+        for t in all() {
             // With the room for captions, the quote and the text of the day.
-            let mut areas: Vec<Rect> = places
+            let areas: Vec<Rect> = t
+                .places
                 .iter()
                 .map(|p| Rect {
                     h: p.h + CAPTION,
                     ..*p
                 })
+                .chain(t.quote)
+                .chain(t.text)
                 .collect();
-            areas.extend(quote);
-            areas.push(DAY_TEXT.moved(right));
             for (i, a) in areas.iter().enumerate() {
                 for b in &areas[i + 1..] {
-                    assert!(!overlap(a, b), "{name}: {a:?} {b:?}");
+                    assert!(!overlap(a, b), "{}: {a:?} {b:?}", t.name);
                 }
             }
         }
@@ -525,25 +594,36 @@ mod tests {
 
     #[test]
     fn there_are_templates_for_every_number_of_photos() {
-        let names = |t: Vec<&Template>| t.iter().map(|t| t.name).collect::<Vec<_>>().join(" ");
-        let fulls = (0..=6).map(|n| names(full(n).collect()));
-        assert_eq!(
-            fulls.collect::<Vec<_>>(),
-            [
-                "0a",
-                "1a 1b",
-                "2a 2b 2c",
-                "3a 3b 3c 3d 3e",
-                "4a 4b 4c 4d 4e 4f",
-                "5a 5b 5c 5d 5e 5f 5g",
-                "6a 6b 6c 6d 6e 6f"
-            ]
-        );
-        let halves = (0..=2).map(|n| names(half(n).collect()));
-        assert_eq!(
-            halves.collect::<Vec<_>>(),
-            ["half 0a", "half 1a half 1b", "half 2a half 2b half 2c"]
-        );
+        for start in STARTS {
+            for n in 0..=6 {
+                assert!(!full(n, start).is_empty(), "{n} {start:?}");
+            }
+        }
+        for start in [Start::Line, Start::Text] {
+            for n in 0..=2 {
+                assert!(!half(n, start).is_empty(), "{n} {start:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_template_is_found_by_its_name() {
+        for start in STARTS {
+            let halves = (0..=2).flat_map(|n| half(n, start));
+            for t in (0..=6).flat_map(|n| full(n, start)).chain(halves) {
+                assert_eq!(named(&t.name), Some(t));
+            }
+        }
+        assert_eq!(named("3a"), None);
+        assert_eq!(named("line | nothing"), None);
+    }
+
+    #[test]
+    fn a_long_text_gets_more_room_than_a_line() {
+        assert_eq!(Start::of(""), Start::Line);
+        assert_eq!(Start::of(&"ä".repeat(60)), Start::Line);
+        assert_eq!(Start::of(&"ä".repeat(61)), Start::Text);
+        assert_eq!(Start::of("a\nb"), Start::Text);
     }
 
     #[test]
@@ -554,12 +634,12 @@ mod tests {
         let photos = book.days[0].photos.clone();
         let spots = spots(&book, 0);
         assert_eq!(spots.len(), 2 * photos.len() + 2);
-        // Template 3a.
+        // Template "line L quote | PL".
         for (spot, place) in [
-            (Spot::DayText(0), rect(20.0, 13.0, 118.0, 75.0)),
-            (Spot::Quote(0), rect(518.0, 20.0, 56.0, 120.0)),
-            (Spot::Photo(photos[1]), rect(150.0, 20.0, 110.0, 147.0)),
-            (Spot::Caption(photos[1]), rect(150.0, 167.0, 110.0, 10.0)),
+            (Spot::DayText(0), rect(15.0, 13.0, 268.0, 24.0)),
+            (Spot::Quote(0), rect(192.0, 40.0, 91.0, 127.0)),
+            (Spot::Photo(photos[1]), rect(311.0, 14.0, 115.0, 153.0)),
+            (Spot::Caption(photos[1]), rect(311.0, 167.0, 115.0, 11.0)),
         ] {
             assert!(spots.contains(&(spot, place)), "{spot:?} in {spots:?}");
         }
@@ -599,12 +679,12 @@ mod tests {
         assert_eq!(
             spots(&book, 0),
             [
-                (Spot::DayText(0), rect(20.0, 13.0, 118.0, 75.0)),
-                (Spot::Photo(left), rect(150.0, 20.0, 132.0, 99.0)),
-                (Spot::Caption(left), rect(150.0, 119.0, 132.0, 10.0)),
-                (Spot::DayText(1), rect(312.0, 13.0, 118.0, 75.0)),
-                (Spot::Photo(right), rect(442.0, 20.0, 132.0, 99.0)),
-                (Spot::Caption(right), rect(442.0, 119.0, 132.0, 10.0)),
+                (Spot::DayText(0), rect(15.0, 13.0, 268.0, 24.0)),
+                (Spot::Photo(left), rect(113.7, 40.0, 169.3, 127.0)),
+                (Spot::Caption(left), rect(113.7, 167.0, 169.3, 11.0)),
+                (Spot::DayText(1), rect(311.0, 13.0, 268.0, 24.0)),
+                (Spot::Photo(right), rect(409.7, 40.0, 169.3, 127.0)),
+                (Spot::Caption(right), rect(409.7, 167.0, 169.3, 11.0)),
             ]
         );
     }

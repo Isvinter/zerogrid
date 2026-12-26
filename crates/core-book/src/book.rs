@@ -552,8 +552,9 @@ pub(crate) mod tests {
         assert_eq!(left_out(&[L], &[&long]), 1);
         assert_eq!(left_out(&[L], &["kurz", "zwei"]), 1);
         assert_eq!(left_out(&[L], &[&long, "zwei", "drei"]), 2);
-        // No place for a quote beside so many photos.
-        assert_eq!(left_out(&[L; 5], &["kurz"]), 1);
+        // Beside many photos too there is a place for a quote.
+        assert_eq!(left_out(&[L; 5], &["kurz"]), 0);
+        assert_eq!(left_out(&[L; 6], &["kurz", "zwei"]), 1);
         // The font has no letters for it.
         assert_eq!(left_out(&[L], &["\u{1F44D}"]), 1);
         // There is nothing in it to miss.

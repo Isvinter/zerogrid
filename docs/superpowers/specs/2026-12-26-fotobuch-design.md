@@ -108,6 +108,8 @@ Beschnitt. Die Musterseiten, die der Nutzer gesehen und gewählt hat, sind hier 
   größer; Hochformate bleiben hoch. Unter jedem Foto Uhrzeit (blau) und kurze Unterschrift.
 - Unten über beide Seiten eine Zeitleiste von der vollen Stunde vor dem ersten bis zur vollen Stunde
   nach dem letzten Ereignis des Tages (Track oder Foto); jedes Foto ist ein roter Punkt.
+- Jedes Foto steht ganz auf einer Seite, nie über dem Falz (Nutzer, 26.12.2026): In einem geklebten Buch
+  verschwindet dort ein Teil. Die Fotos füllen die Seite; Platz für Text bleibt nur, wo einer steht.
 - Ein Zitat aus einer Notiz steht kursiv in Blau an einem freien Platz.
 - Je Tour eine Doppelseite „Die Strecke“: links die Karte mit dem Track, rechts Strecke, Aufstieg,
   Dauer, höchster Punkt und das Höhenprofil.
@@ -172,8 +174,11 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 - **Tagestext:** zwei bis vier Sätze aus fertig berechneten Angaben (Strecke, Aufstieg, steilster
   Abschnitt mit Uhrzeit, Pausen, höchster Punkt), den Unterschriften der gewählten Fotos und den
   Notizen des Tages. „Steil und anstrengend“ ist erlaubt, wenn die Zahlen es hergeben.
-- **Zitat:** höchstens eins je Tag. Es muss wörtlich in der Notiz stehen; Code prüft das, sonst
-  entfällt es.
+- **Zitat:** höchstens eins je Tag, aus einer Notiz und für das Buch geglättet (Wunsch des Nutzers vom
+  26.12.2026): Notizen sind oft gesprochen und nicht druckreif. Füllwörter, Versprecher und
+  Wiederholungen fallen weg, der Satzbau wird sauber, Lange werden auf höchstens 160 Zeichen gekürzt.
+  Ich-Form, Ton und Aussage bleiben, nichts kommt dazu; Code prüft, dass jede Zahl in der Notiz
+  vorkommt. Die Notiz selbst ändert sich nie. Ohne Modell bleibt es bei einer kurzen Notiz im Wortlaut.
 - **Titel:** aus Tournamen, Zeitraum und Tagestexten.
 - **Prüfung nach dem Schreiben:** Jede Zahl im Tagestext muss in den Angaben vorkommen; Länge und
   Sprache müssen passen. Fällt ein Text durch, wird er einmal neu geschrieben, danach steht die

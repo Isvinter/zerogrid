@@ -44,9 +44,9 @@ const TEXT_MARGIN: f32 = 8.0;
 /// The time axis: its height on the page, and what it is on a whole double
 /// page, on the left and on the right half.
 const AXIS_Y: f32 = 190.0;
-const AXIS: (f32, f32) = (20.0, 554.0);
-const LEFT_AXIS: (f32, f32) = (20.0, 262.0);
-const RIGHT_AXIS: (f32, f32) = (312.0, 262.0);
+const AXIS: (f32, f32) = (15.0, 564.0);
+const LEFT_AXIS: (f32, f32) = (15.0, 267.0);
+const RIGHT_AXIS: (f32, f32) = (312.0, 267.0);
 const AXIS_THICK: f32 = 0.5;
 const DOT: f32 = 3.4;
 /// Up to how many hours each one is named, on a whole double page and on half
@@ -55,7 +55,7 @@ const EACH_HOUR: i64 = 6;
 const EACH_HOUR_ON_HALF: i64 = 4;
 const SECOND_HOURS: i64 = 12;
 /// The room for "10 Uhr" below the axis.
-const HOUR_WIDTH: f32 = 12.0;
+const HOUR_WIDTH: f32 = 14.0;
 
 const HEADING_HEIGHT: f32 = 10.2;
 /// From the top of a heading to the text below it.
@@ -760,13 +760,14 @@ mod tests {
     use super::*;
     use crate::book::make;
     use crate::book::tests::{HOUR, L, P, days_of, note, source, tour};
+    use crate::layout::relayout;
     use crate::select::Amount;
     use crate::source::Source;
     use crate::when::LocalTime;
 
     const PT_PER_MM: f64 = 72.0 / 25.4;
     /// The area of the text of a day below its heading: left, top, right, bottom.
-    const DAY_BODY: (f64, f64, f64, f64) = (20.0, 29.0, 138.0, 88.0);
+    const DAY_BODY: (f64, f64, f64, f64) = (15.0, 29.0, 283.0, 75.0);
 
     /// A book of all photos of a source, and the folder of their copies.
     fn sample(source: &Source) -> (Book, TempDir) {
@@ -991,7 +992,7 @@ mod tests {
 
     #[test]
     fn quotation_marks_stay_in_the_area_with_their_word() {
-        // The quotes of the templates 1a and 3a. Among these lengths are words
+        // A wide and a narrow quote, on either page. Among these lengths are words
         // that fit only without the marks, at every size.
         for (place, lengths) in [
             (rect(150.0, 60.0, 132.0, 60.0), 30..=75),
@@ -1190,8 +1191,8 @@ mod tests {
         let t = set(&sample(&source));
         assert_eq!((dots_on(&t, 1), dots_on(&t, 2)), (1, 1));
         // From end to end; 12 Uhr would stand in the fold.
-        assert!((places_of_dots(&t, 1)[0] - 20.0).abs() < 0.01);
-        assert!((places_of_dots(&t, 2)[0] - 277.0).abs() < 0.01);
+        assert!((places_of_dots(&t, 1)[0] - 15.0).abs() < 0.01);
+        assert!((places_of_dots(&t, 2)[0] - 282.0).abs() < 0.01);
         assert!(text(&t, 1).starts_with("8 Uhr|10 Uhr|D"), "{}", text(&t, 1));
         assert!(
             text(&t, 2).starts_with("14 Uhr|16 Uhr|1"),
@@ -1322,7 +1323,16 @@ mod tests {
         for photo in sample.0.photos.values_mut() {
             photo.caption.edited = Some("Donaudampfschifffahrt".repeat(20));
         }
-        let t = set(&sample);
+        stay_in_their_areas(&sample);
+        // With the templates for long texts.
+        for spread in 0..sample.0.spreads.len() {
+            relayout(&mut sample.0, spread);
+        }
+        stay_in_their_areas(&sample);
+    }
+
+    fn stay_in_their_areas(sample: &(Book, TempDir)) {
+        let t = set(sample);
         for page in 0..t.pages() {
             assert!(inside_page(&t, page), "page {page}");
         }
@@ -1336,7 +1346,7 @@ mod tests {
         for (text, [left, top, right, bottom]) in body {
             let (x, y, end, low) = DAY_BODY;
             assert!(left >= x && right <= end + 0.01 && top >= y && bottom <= low);
-            assert!((text.size.to_mm() - 0.7 * 4.5).abs() < 0.01);
+            assert!((text.size.to_mm() - 0.7 * 4.8).abs() < 0.01);
         }
         assert!(text(&t, 1).contains('…'));
         // No text lies on another one.
@@ -1357,17 +1367,18 @@ mod tests {
     #[test]
     fn a_text_is_made_smaller_before_it_is_cut() {
         let mut sample = sample(&source(&[&[L]]));
-        sample.0.days[0].text.edited = Some("Über Stock und Stein. ".repeat(32));
+        sample.0.days[0].text.edited = Some("Über Stock und Stein. ".repeat(64));
+        relayout(&mut sample.0, 0);
         let t = set(&sample);
         let size = |t: &Typeset| {
             let texts = texts(t, 1);
             let body = texts.iter().find(|(t, _)| t.text.contains("Stock"));
             body.unwrap().0.size.to_mm()
         };
-        assert!((3.2..4.4).contains(&size(&t)), "{}", size(&t));
+        assert!((3.4..4.7).contains(&size(&t)), "{}", size(&t));
         assert!(!text(&t, 1).contains('…'));
         sample.0.days[0].text.edited = Some("Über Stock und Stein.".into());
-        assert!((size(&set(&sample)) - 4.5).abs() < 0.01);
+        assert!((size(&set(&sample)) - 4.8).abs() < 0.01);
     }
 
     #[test]
@@ -1468,7 +1479,7 @@ mod tests {
         let mut source = source(&[&[L, L]]);
         let (mut book, _) = sample(&source);
         assert_eq!(too_coarse(&book), []);
-        // 700 px on the 140 mm of the cover, and on the 196 mm of place 2.
+        // 700 px on the 140 mm of the cover, and on the 204 mm of a whole page.
         let second = book.photos.get_mut(&source.photos[1].id).unwrap();
         (second.width, second.height) = (700, 525);
         book.cover.edited = Some(Some(source.photos[1].id));
@@ -1476,7 +1487,7 @@ mod tests {
             too_coarse(&book),
             [
                 ("Einband".to_owned(), 127),
-                ("Donnerstag, 1. Januar".to_owned(), 91)
+                ("Donnerstag, 1. Januar".to_owned(), 87)
             ]
         );
         // Without a date there is a name, too.
@@ -1486,6 +1497,6 @@ mod tests {
         for photo in book.photos.values_mut() {
             (photo.width, photo.height) = (700, 525);
         }
-        assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 91));
+        assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 87));
     }
 }

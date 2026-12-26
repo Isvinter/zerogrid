@@ -31,9 +31,9 @@
   title: (size: 13, look: text.with(fill: white), at: center, whole: plain),
   period: (size: 5, look: text.with(fill: white), at: center, whole: plain),
   heading: (size: 8.5, look: text.with(fill: blue, weight: "bold"), at: left, whole: plain),
-  body: (size: 4.5, look: text.with(fill: black), at: left, whole: plain),
+  body: (size: 4.8, look: text.with(fill: black), at: left, whole: plain),
   caption: (
-    size: 3.4,
+    size: 3.8,
     look: text.with(fill: grey),
     at: left,
     whole: (it, body) => {
@@ -49,7 +49,7 @@
     whole: plain,
     marks: ("„", "“"),
   ),
-  hour: (size: 3.2, look: text.with(fill: grey), at: center, whole: plain),
+  hour: (size: 3.6, look: text.with(fill: grey), at: center, whole: plain),
   name: (size: 5, look: text.with(fill: grey), at: left, whole: plain),
   value: (size: 5, look: text.with(fill: black), at: right, whole: plain),
 )
