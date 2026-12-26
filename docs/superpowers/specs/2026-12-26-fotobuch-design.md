@@ -1,6 +1,6 @@
 # Fotobuch aus Touren in Base
 
-Stand: 2026-12-26 · Entwurf, von einem unabhängigen Prüfer gelesen, noch nicht freigegeben
+Stand: 2026-12-26 · vom Nutzer freigegeben
 
 ## Worum es geht
 
