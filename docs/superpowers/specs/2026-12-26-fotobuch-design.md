@@ -1,0 +1,228 @@
+# Fotobuch aus Touren in Base
+
+Stand: 2026-12-26 · Entwurf, noch nicht freigegeben
+
+## Worum es geht
+
+Der Nutzer sieht sich alte Bilder oft wieder an, hat aber keine Lust, daraus von Hand etwas Schönes
+zu gestalten. Base soll das übernehmen: Aus Tracks, Fotos und Notizen entsteht fast von selbst ein
+Buch, das man drucken lässt oder digital aufhebt. Zweck ist die private Erinnerung.
+
+Fotos beurteilen und Texte schreiben übernimmt ein Sprachmodell mit offenen Gewichten auf dem
+eigenen Rechner (Ollama, schon vorhanden). Der Nutzer erwartet keine Wunder: Das Ergebnis ist so
+gut wie Fotos und Notizen. Er will dafür künftig in Trail mehr diktieren.
+
+Das Fotobuch ist der erste von vier Schritten. Danach folgen Fotokalender, Tourenbericht und
+Jahresrückblick, jeder mit eigenem kurzen Entwurf. Dieser Entwurf baut den gemeinsamen Unterbau.
+
+## Ziele
+
+- Von den angehakten Touren bis zum fertigen PDF genügen wenige Klicks und keine Gestaltung.
+- Ein Buch kann eine oder mehrere Touren enthalten (ein Urlaub, eine Saison).
+- Fotos aus einem gewöhnlichen Ordner sind die zweite Quelle, für alte Reisen ohne Track. Selten
+  gebraucht, aber vorgesehen.
+- Zwei Stile: **Tourenbuch** (Standard) und **Bildband**.
+- Drei Umfänge: kurz, normal, viel.
+- Das fertige Buch lässt sich durchblättern und an festen Stellen ändern, muss es aber nicht.
+- PDF zum Ansehen und PDF zum Drucken.
+- Ohne Ollama entsteht auch ein Buch, nur ohne geschriebene Texte.
+
+## Nicht-Ziele
+
+- Freies Verschieben von Bildern und Texten wie in einem Grafikprogramm (Entscheidung des Nutzers).
+- Der Stil „Magazin“ (gezeigt, nicht gewählt).
+- Bestellen bei einer Druckerei aus Base heraus, gefalzte Umschläge mit Buchrücken, CMYK, PDF/X.
+- Bücher zwischen Geräten abgleichen oder in Trail zeigen.
+- Flüge als Quelle. Der Unterbau soll sie nicht ausschließen.
+- Mehrere Sprachen im Buch: Es ist deutsch.
+- Wetter und Orte aus dem Netz.
+
+## Was auf keinen Fall passieren darf
+
+- Ein Foto, eine Notiz oder ein Text daraus verlässt den Rechner, ohne dass der Nutzer es
+  ausdrücklich erlaubt hat.
+- Das Buch behauptet etwas, das nicht aus Track, Foto oder Notiz hervorgeht: Gefühle, Ortsnamen,
+  Namen von Personen, Zahlen.
+- Eine Änderung des Nutzers geht verloren, weil etwas neu geschrieben oder neu aufgeteilt wird.
+- Originale (Fotos, Notizen, Touren) werden verändert oder gelöscht.
+- Ein Fehler des Modells verhindert das Buch.
+
+## Wege, die zur Wahl standen
+
+**Wo es wohnt** (Entscheidung des Nutzers: Base)
+- *In Base, Kern als eigener Baustein:* Touren, Fotos, Notizen, Transkription und Karten sind da;
+  der Kern läuft auch ohne Fenster und ist so leicht zu prüfen. Dafür wird Base größer.
+- *Eigene App:* unabhängige Oberfläche und Builds, aber Karten, Fotoanzeige und Einstellungen
+  doppelt und zwei Programme an derselben Datenbank.
+
+**Wie das PDF entsteht** (Vorschlag von Claude, vom Nutzer gesehen)
+- *Typst als Rust-Bibliothek:* kein fremdes Programm, überall dasselbe Ergebnis, Vorschau und PDF
+  aus einer Quelle. Version 0.15 kann Beschnitt und schreibt dann eine `TrimBox` (im Quelltext
+  nachgesehen).
+- *Ferngesteuerter Browser* wie im früheren Experiment des Nutzers: schwere Abhängigkeit, war dort
+  eine Hauptquelle von Fehlern.
+
+**Was das Modell tut** (ebenso)
+- *Nur Fotos beurteilen und schreiben;* Auswahl, Aufteilung und Zahlen macht gewöhnlicher Code.
+- *Auch die Seiten planen:* So machte es das Experiment; Antworten waren unvollständig oder
+  unlesbar.
+
+## Ablauf in Base
+
+Ein neuer Bereich **Kreativ** in der Leiste links, zwischen „Statistik“ und „Ausrüstung“. Er zeigt
+die gespeicherten Bücher (Titelbild, Titel, Zeitraum, Seitenzahl) und den Knopf „Neues Buch“. In
+„Touren“ führt „⋯ → Buch erstellen“ mit der offenen und den angehakten Touren an dieselbe Stelle.
+
+1. **Auswählen:** Touren anhaken oder „Ordner mit Fotos …“, Stil, Umfang. Ein Titel wird
+   vorgeschlagen und ist änderbar. Beides zugleich (Touren und Ordner) geht nicht.
+2. **Warten:** Fortschritt in Worten („Sieht 24 von 77 Fotos an …“) mit „Abbrechen“. Base bleibt
+   benutzbar. Es entsteht immer nur ein Buch zur gleichen Zeit. Wird Base beendet, bleibt das schon
+   Erledigte erhalten, und das Buch bietet „Fortsetzen“ an.
+3. **Ansehen und ändern** (freiwillig): Das Buch erscheint in Doppelseiten an der Stelle der Karte,
+   geblättert wird mit Pfeilen und Tasten.
+   - *Foto anklicken:* anderes Foto (aus allen Fotos dieses Tages, die ungenutzten zuerst),
+     weglassen, Ausschnitt schieben.
+   - *Text anklicken:* selbst ändern, leeren, neu schreiben lassen.
+   - *Doppelseite:* andere Aufteilung (die nächste passende), weglassen.
+   - An jeder geänderten Stelle: „Vorschlag zurückholen“.
+   - Wird ein Foto weggelassen, teilt sich nur diese Doppelseite neu auf.
+4. **Als PDF speichern:** „Zum Ansehen“ oder „Zum Drucken“.
+
+Vor Schritt 2 wandelt Base fehlende Sprachnotizen der Touren in Text um, mit der vorhandenen
+Transkription, und speichert den Text wie sonst an der Notiz. Fehlt die Spracherkennung, sagt Base
+das in einer Zeile und macht ohne diese Notizen weiter.
+
+## Aussehen
+
+Format A4 quer (297 × 210 mm); Querformatfotos im Verhältnis 4:3 füllen eine Seite fast ohne
+Beschnitt. Die Musterseiten, die der Nutzer gesehen und gewählt hat, sind hier beschrieben.
+
+**Tourenbuch**
+- Einband: kräftiges Blau wie Leinen, ein eingelassenes Foto in der Mitte, darunter Titel und
+  Zeitraum, Schrift mit Serifen.
+- Je Tag eine Doppelseite, bei vielen Fotos bis zu drei. Links oben Wochentag und Datum in Blau und
+  der Tagestext. Auf weißem Grund drei bis sechs Fotos in verschiedenen Größen, eines deutlich
+  größer; Hochformate bleiben hoch. Unter jedem Foto Uhrzeit (blau) und kurze Unterschrift.
+- Unten über beide Seiten eine Zeitleiste von der vollen Stunde vor dem ersten bis zur vollen Stunde
+  nach dem letzten Ereignis des Tages (Track oder Foto); jedes Foto ist ein roter Punkt.
+- Ein Zitat aus einer Notiz steht kursiv in Blau an einem freien Platz.
+- Je Tour eine Doppelseite „Die Strecke“: links die Karte mit dem Track, rechts Strecke, Aufstieg,
+  Dauer, höchster Punkt und das Höhenprofil.
+
+**Bildband**
+- Einband: ein Foto randlos, Titel klein und hell darauf (dunkel, wo das Bild dort hell ist).
+- Fotos randlos über eine ganze Seite oder einzeln mit viel Weiß; Hoch- und Querformat gemischt.
+  Serifenlose, leichte Schrift.
+- Text nur Datum, Uhrzeit und kurze Unterschrift auf den Seiten mit Weiß. Kein Tagestext, keine
+  Zeitleiste; je Tour am Ende eine Seite mit Karte und Zahlen.
+
+Schriften liegen dem Programm bei und haben eine freie Lizenz.
+
+## Aufbau
+
+Ein neuer Baustein `crates/core-book`, ohne Tauri und ohne Datenbank, mit vier Teilen:
+
+- **Quelle:** eine neutrale Beschreibung: Tage, Fotos (Datei, Zeit, Ort, Maße), Notizen (Zeit, Text),
+  Tracks (Punkte, Werte). `core-app` füllt sie aus Touren, ein zweiter Weg aus einem Ordner.
+  Kalender, Bericht und Rückblick sollen dieselbe Quelle nutzen.
+- **Auswahl und Texte:** wählt Fotos, fragt das Modell über eine Schnittstelle, die Tests durch ein
+  gespieltes Modell ersetzen.
+- **Buch:** das Ergebnis als Daten: Doppelseiten aus benannten Aufteilungen, jeder Platz mit Foto und
+  Ausschnitt oder Text. Je Platz stehen Vorschlag und Änderung des Nutzers getrennt.
+- **Satz:** macht mit Typst aus dem Buch Seitenbilder und PDF. Vorschau und PDF kommen aus demselben
+  Satz. Er liefert auch die Rechtecke der Plätze, damit Base weiß, was angeklickt wurde.
+
+Dazu ein Programm für die Kommandozeile, das aus einem Fotoordner (mit GPX-Dateien und Textnotizen,
+falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
+
+### Fotos auswählen
+
+1. Ein Foto gehört zum Tag seiner Aufnahme (Ortszeit), sonst zum ersten Tag seiner Tour. Bei Touren
+   zählen nur Fotos ihrer Tage; liegen Fotos außerhalb, fragt Base in Schritt 1: „12 Fotos sind von
+   anderen Tagen. Mitnehmen?“ (Vorgabe: nein).
+2. Fast gleiche Fotos (ähnliches Bild, höchstens zwei Minuten Abstand) bilden eine Gruppe; nur das
+   beste kommt in Frage. Zuerst zählt die Schärfe, dann die Note des Modells.
+3. Das Modell bewertet jedes verbliebene Foto einzeln: Note 1–10, Art (Landschaft, Menschen,
+   Unterkunft, Detail, Sonstiges) und Unterschrift. Ohne Modell zählen Schärfe, Belichtung und
+   gleichmäßige Verteilung über den Tag.
+4. Je Tag kommen etwa 4 (kurz), 8 (normal) oder 15 (viel) Fotos ins Buch, über den Tag verteilt.
+   Hat ein Tag weniger, werden es weniger; ein Tag mit höchstens zwei Fotos bekommt eine Seite statt
+   einer Doppelseite. Eine Tour ganz ohne Fotos erscheint nur mit „Die Strecke“.
+5. Titelbild: die beste Note unter den Querformaten.
+
+### Texte
+
+- **Unterschrift:** höchstens acht Wörter, sachlich, was zu sehen ist.
+- **Tagestext:** zwei bis vier Sätze aus fertig berechneten Angaben (Strecke, Aufstieg, steilster
+  Abschnitt mit Uhrzeit, Pausen, höchster Punkt), den Unterschriften der gewählten Fotos und den
+  Notizen des Tages. „Steil und anstrengend“ ist erlaubt, wenn die Zahlen es hergeben.
+- **Zitat:** höchstens eins je Tag. Es muss wörtlich in der Notiz stehen; Code prüft das, sonst
+  entfällt es.
+- **Titel:** aus Tournamen, Zeitraum und Tagestexten.
+- **Prüfung nach dem Schreiben:** Jede Zahl im Tagestext muss in den Angaben vorkommen; Länge und
+  Sprache müssen passen. Fällt ein Text durch, wird er einmal neu geschrieben, danach steht die
+  schlichte Fassung aus Zahlen da („5,2 km, 940 m Aufstieg, 07:10 bis 16:40 Uhr“).
+- Gefühle und Ortsnamen lassen sich nicht sicher von Code prüfen. Dagegen stehen die Anweisung, eine
+  niedrige Zufälligkeit und Schritt 3 im Ablauf. Das ist eine bekannte Grenze.
+
+### Modell
+
+- Über die OpenAI-kompatible Schnittstelle von Ollama; Vorgabe `http://127.0.0.1:11434`. Antworten zu
+  Fotos kommen in einem festen Schema.
+- Unter **Einstellungen → Kreativ**: Adresse, Modell (nur solche, die Bilder verstehen), „Prüfen“.
+  Base schlägt ein Modell vor, wenn keins gewählt ist.
+- Eine Adresse außerhalb dieses Rechners verlangt eine Bestätigung, die sagt, dass Fotos und Notizen
+  dorthin gehen. Modelle, die Ollama selbst nur ins Netz weiterreicht, bietet Base nicht an.
+- Fotos gehen verkleinert ans Modell. „Nachdenken“ ist abgeschaltet; eine leere oder abgeschnittene
+  Antwort gilt als Fehler dieses einen Textes.
+- Antwortet Ollama nicht, sagt Base das vor dem Start und bietet „Ohne Texte erstellen“ an. Fällt es
+  mittendrin aus, bleibt das Fertige, und das Buch bietet „Fortsetzen“ an.
+
+Versuch am 2026-12-26 auf dem Rechner des Nutzers: `gemma4:31b` und `qwen3.8:27b` brauchen etwa eine
+Sekunde je Foto, dazu bis zu einer Minute zum Laden, und halten das Schema ein. Unterschriften
+stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte keinen Tagestext (Antwort
+abgeschnitten).
+
+### Karte
+
+Die Karte auf „Die Strecke“ zeichnet Base mit der eigenen Kartendarstellung in Druckauflösung und
+übergibt sie als Bild. Liegt der Track in keiner installierten Region, und immer auf der
+Kommandozeile, steht dort nur die Linie des Tracks.
+
+### Speichern
+
+- Je Buch ein Ordner `books/<id>/` im Datenordner von Base; keine Änderung an der Datenbank. Damit ist
+  es im Backup.
+- Fotos aus Touren werden nur genannt, nicht kopiert. Fotos aus einem Ordner werden kopiert, damit
+  das Buch bleibt, wenn der Ordner verschwindet.
+- Fehlt ein Foto später, bleibt der Platz in der Vorschau leer mit Hinweis; das PDF fragt vorher.
+- Ein Buch gehört zum angemeldeten Konto und erscheint nur dort, wie die Touren.
+- Eine Tour zu löschen löscht kein Buch.
+
+### PDF
+
+- **Zum Ansehen:** ohne Beschnitt, Fotos mit etwa 150 dpi.
+- **Zum Drucken:** einzelne Seiten mit 3 mm Beschnitt, Fotos bis 300 dpi, sRGB. Texte bleiben
+  mindestens 8 mm vom Rand. Reicht ein Foto für seinen Platz nicht (unter 150 dpi), nennt Base es.
+- Die Seitenzahl ist gerade; die erste und die letzte Seite sind der Einband.
+
+## Reihenfolge
+
+1. **Kern ohne Modell:** Quelle aus Touren und Ordner, Auswahl, Tourenbuch, PDF über die
+   Kommandozeile. Der Nutzer sieht ein echtes PDF und urteilt über das Aussehen.
+2. **Modell:** Bewertung, Unterschriften, Tagestexte, Zitate. Vergleich mehrerer Modelle an echten
+   Fotos; daraus kommt der Vorschlag für die Vorgabe.
+3. **Base:** Bereich „Kreativ“, Erstellen, Blättern, Ändern, PDF.
+4. **Bildband und Ordner in Base.**
+
+## Woran wir merken, dass es gut ist
+
+- Von „Neues Buch“ bis zum PDF höchstens fünf Klicks, ohne Eingabe von Text.
+- 80 Fotos brauchen auf dem Rechner des Nutzers weniger als fünf Minuten.
+- Der Nutzer würde das erste Buch einer echten Tour nach höchstens ein paar Änderungen drucken lassen.
+- In den Texten steht nichts Erfundenes.
+
+## Dem Bauenden überlassen
+
+Die genaue Zahl und Form der Aufteilungen, Schriften und Farbtöne nahe an den Mustern, das Verfahren
+für fast gleiche Fotos und Schärfe, das Dateiformat in `books/`, die Wortlaute der Anweisungen.
