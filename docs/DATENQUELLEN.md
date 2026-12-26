@@ -125,6 +125,9 @@ Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src
 | Planetiler, planetiler-openmaptiles | Bau der Vektorkacheln | Apache-2.0, BSD-3-Clause |
 | go-pmtiles | Ausschneiden der Höhenkacheln | BSD-3-Clause |
 | Noto Sans (`assets/map/fonts`) | Kartenbeschriftung | SIL Open Font License 1.1 |
+| Typst (Crates `typst`, `typst-pdf`, `typst-render`) | Satz der Fotobücher | Apache-2.0 |
+| TeX Gyre Schola (`crates/core-book/fonts`) | Schrift der Fotobücher, im PDF eingebettet | GUST Font License |
+| moxcms | Farbprofile der Fotos nach sRGB umrechnen | BSD-3-Clause oder Apache-2.0 |
 
 Die Rust-Abhängigkeiten stehen in `Cargo.lock`, die des Frontends in
 `apps/base/ui/pnpm-lock.yaml`.

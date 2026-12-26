@@ -243,7 +243,7 @@ pub fn notes_markdown(manifest: &TourManifest) -> String {
     if let Some(stats) = &tour.stats {
         summary.push(distance_and_ascent(stats));
     }
-    let labels: Vec<&str> = tour.activities.iter().map(|a| activity_label(*a)).collect();
+    let labels: Vec<&str> = tour.activities.iter().map(|a| a.german_name()).collect();
     if !labels.is_empty() {
         summary.push(labels.join(", "));
     }
@@ -275,7 +275,7 @@ pub fn notes_markdown(manifest: &TourManifest) -> String {
             let label = section
                 .activity
                 .parse::<Activity>()
-                .map(activity_label)
+                .map(Activity::german_name)
                 .unwrap_or("Keine Angabe");
             let _ = writeln!(
                 out,
@@ -334,19 +334,6 @@ fn write_media(out: &mut String, clock: &Clock, m: &MediaInfo) {
 fn distance_and_ascent(stats: &TrackStats) -> String {
     let km = format!("{:.1}", stats.distance_m / 1000.0).replace('.', ",");
     format!("{km} km · ↑ {:.0} m", stats.ascent_m)
-}
-
-/// German names of the activities, as in Trail.
-pub(crate) fn activity_label(activity: Activity) -> &'static str {
-    match activity {
-        Activity::Bike => "Rad",
-        Activity::Longboard => "Longboard",
-        Activity::Mtb => "MTB",
-        Activity::Hike => "Wandern",
-        Activity::SkiTour => "Skitour",
-        Activity::Other => "Keine Angabe",
-        Activity::Flight => "Flug",
-    }
 }
 
 /// Local times at a fixed offset.

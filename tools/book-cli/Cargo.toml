@@ -1,0 +1,28 @@
+[package]
+name = "book-cli"
+description = "CLI: a photo book as PDF from a folder or from stored tours"
+version.workspace = true
+edition.workspace = true
+# As core-book: Typst needs it.
+rust-version = "1.92"
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+core-app.workspace = true
+core-book = { workspace = true, features = ["tours"] }
+core-location.workspace = true
+core-track.workspace = true
+jiff.workspace = true
+picture-tools.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+core-storage.workspace = true
+image.workspace = true
+kamadak-exif.workspace = true
+
+[lints]
+workspace = true

@@ -143,3 +143,87 @@ Jede Änderung ist eine Zeile mit Uhrzeit: `calling`, `ringing`, `incoming: <Nam
 `line: answered, 10 s`. Dafür gleicht das Programm das Konto ab; bei einem Konto mit vielen Touren lädt
 es dabei auch einen Teil davon in seinen Ordner. Der Exit-Code ist 1, wenn niemand anrief, kein Anruf
 zustande kam oder die Zeile ausblieb.
+
+## Fotobuch
+
+`book-cli` macht aus Fotos ein Buch als PDF, im Format A4 quer. Es wählt die Fotos selbst aus und
+verteilt sie auf die Seiten. Deine Fotos werden dabei nur gelesen, nie geändert.
+
+Alle Befehle gibst du im Projektordner ein. Der erste Aufruf dauert einige Minuten, weil das Programm
+erst gebaut wird. Es braucht `ffmpeg`:
+
+```sh
+sudo apt install ffmpeg
+```
+
+Von den Notizen druckt es je Tag höchstens eine als Zitat: die erste mit höchstens 160 Zeichen, und nur,
+wenn auf der Seite Platz dafür ist. Wie viele Notizen fehlen, sagt es am Ende.
+
+**Aus einem Ordner mit Fotos.** Fotos nimmt es als JPEG (`.jpg`, `.jpeg`), PNG (`.png`), HEIC (`.heic`,
+`.heif`) und WebP (`.webp`). Andere Bilder, etwa `.dng` oder `.tif`, und Videos lässt es weg und nennt am
+Ende ihre Zahl. Liegen GPX-Dateien (`.gpx`) oder Textnotizen (`.txt`) im selben Ordner, liest es sie mit.
+Beginnt der Name einer Notiz mit einem Datum, etwa `2013-07-13 abend.txt`, gehört sie zu diesem Tag.
+Unterordner zählen nicht mit. Hier heißt der Ordner `Sommer`, das PDF liegt
+danach auf dem Schreibtisch:
+
+```sh
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf
+```
+
+**Aus Touren in Base.** Das Programm arbeitet nur mit einer **Kopie** des Datenordners. Den Ordner, mit
+dem Base selbst arbeitet, lehnt es ab.
+
+1. Base beenden. Sonst kann die Kopie unvollständig sein.
+2. Die Datenbank und die Fotos kopieren. Mehr braucht es nicht. Den Block als Ganzes einfügen; der
+   Ordner `~/base-kopie` darf vorher nicht da sein, sonst passiert nichts:
+
+   ```sh
+   mkdir ~/base-kopie &&
+   cp ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite* ~/base-kopie/ &&
+   cp -r ~/.local/share/de.zeibig.zerogrid.base/media ~/base-kopie/
+   ```
+
+   Der Stern nimmt auch `outdoor.sqlite-wal` und `outdoor.sqlite-shm` mit, falls es sie gibt.
+3. Base darf jetzt wieder laufen. Die Touren anzeigen lassen, mit ID, Datum, Name und Zahl der Fotos:
+
+   ```sh
+   cargo run --release -p book-cli -- tours --data ~/base-kopie --list
+   ```
+
+   Gibt es in Base Konten, nennt das Programm sie. Dann gehört das Konto dazu, hier und in Schritt 4:
+
+   ```sh
+   cargo run --release -p book-cli -- tours --data ~/base-kopie --login alex --list
+   ```
+4. Das Buch machen. Statt des Namens geht auch die ID; mehrere Touren nennst du mit mehreren `--tour`:
+
+   ```sh
+   cargo run --release -p book-cli -- tours --data ~/base-kopie --tour "Über den Grat" -o ~/Schreibtisch/grat.pdf
+   ```
+5. Wenn du die Kopie nicht mehr brauchst, löschen. Der Befehl fragt nicht nach:
+
+   ```sh
+   rm -r ~/base-kopie
+   ```
+
+Das Programm kann die Datenbank **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die
+Kopie deshalb nicht in Base zurück; sie ist kein Backup. Es gleicht nichts mit dem Server ab. Flüge
+nimmt es nicht. Sprachnotizen kommen nur mit, wenn Base sie schon in Text umgewandelt hat. Aufstieg
+und Höhen im Buch sind die aufgezeichneten; die Werte „aus dem Geländemodell“, die Base zusätzlich
+zeigt, stehen nicht darin.
+
+Beide Aufrufe kennen diese Angaben:
+
+| Angabe | Wirkung |
+|---|---|
+| `--amount kurz` | höchstens 4 Fotos je Tag; `normal` (ohne Angabe) sind 8, `viel` sind 15 |
+| `--title "Mein Sommer"` | eigener Titel |
+| `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
+| `--force` | ersetzt ein PDF, das es schon gibt |
+| `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
+| `--keep ~/buch` | behält `book.json` und die verkleinerten Kopien der Fotos; der Ordner muss neu oder leer sein |
+| `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
+
+Am Ende nennt das Programm die Seitenzahl, was nicht im Buch ist und welche Fotos für einen guten Druck
+zu grob sind. Ein Foto, das sich nicht lesen lässt, hält das Buch nicht auf. Geht etwas schief, steht der
+Grund hinter „Fehler:“, und es entsteht kein PDF.

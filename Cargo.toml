@@ -17,6 +17,7 @@ core-pack = { path = "crates/core-pack" }
 region-builder = { path = "crates/region-builder" }
 airspace-store = { path = "crates/airspace-store" }
 core-app = { path = "crates/core-app" }
+core-book = { path = "crates/core-book" }
 core-gpx = { path = "crates/core-gpx" }
 core-location = { path = "crates/core-location" }
 core-maps = { path = "crates/core-maps" }
@@ -28,6 +29,7 @@ core-ffi = { path = "crates/core-ffi" }
 core-share = { path = "crates/core-share" }
 core-sync = { path = "crates/core-sync" }
 flight-core = { path = "crates/flight-core" }
+picture-tools = { path = "crates/picture-tools" }
 sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }
 sky-sync = { path = "crates/sky-sync" }
@@ -48,6 +50,8 @@ hyper = { version = "1.12", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
 if-addrs = "0.15"
 image-webp = "0.2"
+# What flate2 compresses with by itself; core-sync needs these bytes in every build.
+miniz_oxide = "0.9"
 png = "0.18"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 rayon = "1.12"
@@ -75,12 +79,25 @@ serde_json = "1.0"
 thiserror = "2.0"
 toml = "1.2"
 unicode-normalization = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# The version `image` uses.
+moxcms = "0.8"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 # Only deflate, through flate2 with its pure-Rust backend.
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 kamadak-exif = "0.6"
+# The time zone of the computer, from its own files; only the book tool needs it.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-fat", "tz-system", "tzdb-zoneinfo"] }
+# Sets the pages of a photo book; only core-book has it. No typst-kit: nothing is
+# read from the system or from the network.
+typst = "0.15"
+typst-layout = "0.15"
+typst-pdf = "0.15"
+typst-render = "0.15"
+# Reads the page boxes of a PDF back in tests.
+lopdf = { version = "0.48", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

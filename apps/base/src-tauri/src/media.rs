@@ -13,22 +13,20 @@
 //! content, and it is served only if that is a picture or sound.
 //! Conversions (thumbnails, HEIC) come from `ffmpeg` and are kept in
 //! `<data>/media-cache/` to be made only once. HEIC pictures made of tiles are
-//! put together first (see [`heif`]); one that cannot be is an error, never a
-//! tile.
+//! put together first (see [`picture_tools`]); one that cannot be is an error,
+//! never a tile.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::process::{Command, Stdio};
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
 
 use core_app::{App, AppError};
+use picture_tools::{Failed, Format, TOOLS, Tools, brands, head, run, upright};
 use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
-
-use crate::pictures::{Failed, Format, brands, head, run, upright};
 
 pub const SCHEME: &str = "media";
 const CACHE_DIR: &str = "media-cache";
@@ -50,21 +48,6 @@ impl Kind {
         }
     }
 }
-
-/// The programs that convert pictures.
-#[derive(Clone, Copy)]
-pub(crate) struct Tools<'a> {
-    pub ffmpeg: &'a str,
-    pub ffprobe: &'a str,
-    /// How long one of them may work at a picture.
-    pub limit: Duration,
-}
-
-pub(crate) const TOOLS: Tools<'static> = Tools {
-    ffmpeg: "ffmpeg",
-    ffprobe: "ffprobe",
-    limit: Duration::from_secs(60),
-};
 
 /// How many pictures are converted at the same time: each takes a program of
 /// its own, and a page may ask for many at once.
@@ -476,14 +459,20 @@ fn remove_conversions(app: &App, gone: impl Fn(Item, &str) -> bool) {
     }
 }
 
+/// For tests that need it. In the CI it has to be there, so they fail without.
 #[cfg(test)]
 pub(crate) fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
+    let available = Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|s| s.success());
+    assert!(
+        available || std::env::var_os("CI").is_none(),
+        "CI needs ffmpeg"
+    );
+    available
 }
 
 #[cfg(test)]
@@ -493,6 +482,7 @@ pub(crate) mod tests {
     use core_location::{Fix, SourceStatus};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
     use uuid::Uuid;
 
     struct Quiet;

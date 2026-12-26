@@ -31,7 +31,7 @@ core-track.workspace = true
 core-transfer.workspace = true
 dirs = "7"
 flight-core.workspace = true
-kamadak-exif.workspace = true
+picture-tools.workspace = true
 region-builder.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -43,6 +43,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 argon2.workspace = true
+kamadak-exif.workspace = true
 
 [lints]
 workspace = true

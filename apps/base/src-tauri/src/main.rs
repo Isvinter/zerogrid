@@ -10,7 +10,6 @@ mod data_adoption;
 mod error;
 mod events;
 mod flights;
-mod heif;
 mod live;
 mod media;
 mod messages;

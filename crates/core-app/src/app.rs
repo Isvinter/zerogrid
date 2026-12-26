@@ -961,6 +961,11 @@ impl App {
         })
     }
 
+    /// The points of a track with their times and elevations, section by section.
+    pub fn track_points(&self, id: Uuid) -> Result<Track, AppError> {
+        Ok(self.shared.inner().storage.load_track(id)?)
+    }
+
     /// The IDs of a track's sections, in the order of [`TrackDetail::sections`].
     pub fn section_ids(&self, id: Uuid) -> Result<Vec<Uuid>, AppError> {
         Ok(self.shared.inner().storage.segment_ids(id)?)
@@ -1060,13 +1065,13 @@ impl App {
             if sections.is_empty() && !listed {
                 continue;
             }
-            let old_end = format!(" {}", crate::package::activity_label(from));
+            let old_end = format!(" {}", from.german_name());
             let new_name = record
                 .name
                 .as_deref()
                 .filter(|_| listed)
                 .and_then(|name| name.strip_suffix(&old_end))
-                .map(|start| format!("{start} {}", crate::package::activity_label(to)));
+                .map(|start| format!("{start} {}", to.german_name()));
             planned.push((record, track, sections, listed, new_name));
         }
         for (record, mut track, sections, listed, new_name) in planned {

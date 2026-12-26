@@ -6,12 +6,9 @@
 //! 2 `h_accuracy_m`, 3 `speed_mps`), then the fields present in that order (`f64`, `i64`,
 //! `f32`, `f32`, all LE). Nothing is rounded. The section ids are not in the file.
 
-use std::io::{Read, Write};
-
 use core_track::TrackPoint;
-use flate2::Compression;
-use flate2::bufread::ZlibDecoder;
-use flate2::write::ZlibEncoder;
+
+use crate::zlib::{Refused, append_zlib, unpack_zlib};
 
 pub const POINTS_VERSION: u8 = 1;
 /// Limit of the unpacked size.
@@ -63,10 +60,7 @@ pub fn encode_points(sections: &[&[TrackPoint]]) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + raw.len() / 2);
     out.extend_from_slice(MAGIC);
     out.push(POINTS_VERSION);
-    let mut encoder = ZlibEncoder::new(out, Compression::new(6));
-    // Writing to a Vec cannot fail.
-    let _ = encoder.write_all(&raw);
-    encoder.finish().unwrap_or_default()
+    append_zlib(out, &raw)
 }
 
 /// Section and point counts are `u32`; more than that cannot be stored (and cannot occur:
@@ -92,23 +86,15 @@ impl Reader<'_> {
 
 pub fn decode_points(bytes: &[u8]) -> Result<Vec<Vec<TrackPoint>>, PointsError> {
     let rest = bytes.strip_prefix(MAGIC).ok_or(PointsError::NotPoints)?;
-    let (&version, mut stream) = rest.split_first().ok_or(PointsError::NotPoints)?;
+    let (&version, stream) = rest.split_first().ok_or(PointsError::NotPoints)?;
     if version != POINTS_VERSION {
         return Err(PointsError::Version(version));
     }
 
-    let mut raw = Vec::new();
-    let limit = (MAX_POINTS_BYTES as u64).saturating_add(1);
-    ZlibDecoder::new(&mut stream)
-        .take(limit)
-        .read_to_end(&mut raw)
-        .map_err(|_| PointsError::Damaged)?;
-    if raw.len() > MAX_POINTS_BYTES {
-        return Err(PointsError::TooLarge);
-    }
-    if !stream.is_empty() {
-        return Err(PointsError::Damaged);
-    }
+    let raw = unpack_zlib(stream, MAX_POINTS_BYTES).map_err(|refused| match refused {
+        Refused::Damaged => PointsError::Damaged,
+        Refused::TooLarge => PointsError::TooLarge,
+    })?;
 
     let mut reader = Reader { rest: &raw };
     let section_count = u32::from_le_bytes(reader.take()?);
@@ -162,6 +148,10 @@ pub fn decode_points(bytes: &[u8]) -> Result<Vec<Vec<TrackPoint>>, PointsError> 
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::ZlibEncoder;
     use sha2::{Digest, Sha256};
 
     use super::*;

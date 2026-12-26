@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 core-track.workspace = true
-flate2.workspace = true
+miniz_oxide.workspace = true
 sha2.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -19,6 +19,7 @@ uuid.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 tempfile.workspace = true
 zerogrid-server.workspace = true
 

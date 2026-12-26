@@ -55,6 +55,19 @@ impl Activity {
         }
     }
 
+    /// The German name, as Base and Trail show it.
+    pub fn german_name(self) -> &'static str {
+        match self {
+            Activity::Bike => "Rad",
+            Activity::Longboard => "Longboard",
+            Activity::Mtb => "MTB",
+            Activity::Hike => "Wandern",
+            Activity::SkiTour => "Skitour",
+            Activity::Other => "Keine Angabe",
+            Activity::Flight => "Flug",
+        }
+    }
+
     /// Default spacing of recorded fixes. Slower activities need fewer fixes,
     /// which saves storage and, on mobile devices, battery. Without an
     /// activity every second, since it may be anything.
@@ -232,6 +245,22 @@ mod tests {
         assert!(Activity::ALL.contains(&Activity::Flight));
         assert!(Activity::TOURS.iter().all(|a| Activity::ALL.contains(a)));
         assert_eq!(Activity::Flight.location_interval_ms(), 1000);
+    }
+
+    #[test]
+    fn activities_have_german_names() {
+        assert_eq!(
+            Activity::ALL.map(Activity::german_name),
+            [
+                "Rad",
+                "Longboard",
+                "MTB",
+                "Wandern",
+                "Skitour",
+                "Keine Angabe",
+                "Flug"
+            ]
+        );
     }
 
     #[test]

@@ -45,7 +45,7 @@ pub use app::{
 pub use attachments::{AttachmentFile, AttachmentView, PlacePoint, SentTour as SentTourMessage};
 pub use body::{BodyState, BodySync};
 pub use calls::{CallEnd, CallObserver, CallPhase, CallView, MediaEvent, MediaOrder};
-pub use core_storage::{OwnedCounts, SyncBacklog, SyncState, Unsynced};
+pub use core_storage::{MediaKind, MediaSource, OwnedCounts, SyncBacklog, SyncState, Unsynced};
 pub use core_sync::call::TurnAccess;
 pub use core_sync::error::SyncError;
 pub use core_sync::wire::{AppKind, DeviceInfo as AccountDevice};

@@ -14,8 +14,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::media::Tools;
-use crate::pictures::{Failed, Format, read_from, run};
+use crate::{Failed, Format, Tools, read_from, run};
 
 /// The description of the pictures is a few kilobytes; more is not believed.
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
@@ -88,6 +87,24 @@ impl<'a> Bytes<'a> {
     }
 }
 
+/// From the body of an `iref` box, the first of the items each derived one is
+/// made of; `None` if it is damaged.
+fn first_sources(mut body: Bytes<'_>) -> Option<HashMap<u32, u32>> {
+    let (version, _) = body.version()?;
+    let mut first_sources = HashMap::new();
+    for (kind, body) in body.boxes()? {
+        if &kind != b"dimg" {
+            continue;
+        }
+        let mut body = Bytes(body);
+        let from = body.id(version > 0)?;
+        if body.number(2)? > 0 {
+            first_sources.insert(from, body.id(version > 0)?);
+        }
+    }
+    Some(first_sources)
+}
+
 /// What a file says about its pictures ("items").
 #[derive(Default)]
 struct Items {
@@ -97,6 +114,8 @@ struct Items {
     /// The properties of each item in their order: whether a reader must know
     /// it, and its place in `properties`, from 1.
     own: HashMap<u32, Vec<(bool, usize)>>,
+    /// The first of the items each derived one is made of.
+    first_source: HashMap<u32, u32>,
 }
 
 impl Items {
@@ -140,10 +159,27 @@ impl Items {
                         }
                     }
                 }
+                // Only for the profile: damaged ones are as none.
+                b"iref" => items.first_source = first_sources(body).unwrap_or_default(),
                 _ => {}
             }
         }
         Some(items)
+    }
+
+    /// The colour profile of the main picture, or of its first tile.
+    fn profile(&self) -> Option<Vec<u8>> {
+        let of = |item: &u32| {
+            self.own.get(item)?.iter().find_map(|&(_, place)| {
+                let (kind, body) = self.properties.get(place.checked_sub(1)?)?;
+                // The other kind of `colr` has numbers, no profile.
+                let profile = body
+                    .strip_prefix(b"prof")
+                    .or_else(|| body.strip_prefix(b"rICC"));
+                profile.filter(|_| kind == b"colr").map(<[u8]>::to_vec)
+            })
+        };
+        of(&self.primary).or_else(|| of(self.first_source.get(&self.primary)?))
     }
 
     fn parse_associations(&mut self, mut body: Bytes<'_>) -> Option<()> {
@@ -381,6 +417,12 @@ fn check_cover(grid: &Grid, tiles: &[[u64; 4]]) -> Result<(), String> {
     Ok(())
 }
 
+/// The ICC profile of the HEIF file at `path`, as the file says it; `None` if
+/// it has none or cannot be read. ffmpeg loses it where it puts tiles together.
+pub fn color_profile(path: &Path) -> Option<Vec<u8>> {
+    Items::parse(&read_meta(path).ok()??)?.profile()
+}
+
 /// The ffmpeg filters that make the whole, upright picture out of the tiles of
 /// the HEIC file at `path`; `None` for a picture that is not made of others,
 /// of any format, which ffmpeg converts and turns by itself. An error for a
@@ -408,12 +450,12 @@ pub fn tile_filters(path: &Path, tools: Tools<'_>) -> Result<Option<String>, Fai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::TOOLS;
+    use crate::TOOLS;
     use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../fixtures/heic")
+            .join("../../fixtures/heic")
             .join(name)
     }
 
@@ -568,10 +610,70 @@ mod tests {
         assert!(with(places, 0, "stream_index", (-1).into()).is_err());
     }
 
+    /// The references only lead to a profile; a picture must not fail for them.
+    #[test]
+    fn damaged_references_are_as_none() {
+        let boxed = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+            [&size[..], kind, body].concat()
+        };
+        for iref in [
+            // Cut off before the version, a box longer than what holds it, and
+            // a reference without the items it names.
+            vec![0, 0],
+            vec![0, 0, 0, 0, 0, 0, 0, 99, b'd', b'i', b'm', b'g'],
+            [vec![0; 4], boxed(b"dimg", &[0, 7, 0, 1])].concat(),
+        ] {
+            let meta = [
+                vec![0; 4],
+                boxed(b"pitm", &[0, 0, 0, 0, 0, 7]),
+                boxed(b"iref", &iref),
+            ]
+            .concat();
+            let items = Items::parse(&meta).expect("the rest is read");
+            assert_eq!((items.primary, items.profile()), (7, None), "{iref:?}");
+        }
+    }
+
+    #[test]
+    fn the_profile_is_that_of_the_picture_or_of_its_first_tile() {
+        let boxed = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+            [&size[..], kind, body].concat()
+        };
+        // Item 7 is made of the items 1 and 2; property 1 is a profile,
+        // property 2 one of numbers only. `of` has property `place`.
+        let meta = |of: u8, place: u8| {
+            let ipco = [
+                boxed(b"colr", b"profTHE PROFILE"),
+                boxed(b"colr", b"nclx\0\x0c\0\x0d\0\x01\x80"),
+            ];
+            let ipma = [&[0; 4][..], &1_u32.to_be_bytes(), &[0, of, 1, place]].concat();
+            let iprp = [boxed(b"ipco", &ipco.concat()), boxed(b"ipma", &ipma)];
+            let dimg = boxed(b"dimg", &[0, 7, 0, 2, 0, 1, 0, 2]);
+            [
+                vec![0; 4],
+                boxed(b"pitm", &[0, 0, 0, 0, 0, 7]),
+                boxed(b"iref", &[&[0; 4][..], &dimg].concat()),
+                boxed(b"iprp", &iprp.concat()),
+            ]
+            .concat()
+        };
+        let of = |item, place| Items::parse(&meta(item, place)).unwrap().profile();
+        let found = Some(b"THE PROFILE".to_vec());
+        assert_eq!(of(7, 1), found);
+        assert_eq!(of(1, 1), found);
+        // Another tile, numbers instead of a profile, a property that is not there.
+        assert_eq!(of(2, 1), None);
+        assert_eq!(of(7, 2), None);
+        assert_eq!(of(7, 3), None);
+        assert_eq!(color_profile(&fixture("tiled.heic")), None);
+    }
+
     /// Only the main picture counts, not a grid of another one.
     #[test]
     fn other_kinds_of_pictures() {
-        let dir = std::env::temp_dir().join(format!("base-heif-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("picture-tools-heif-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("changed.heic");
         let ask = |bytes: &[u8]| {

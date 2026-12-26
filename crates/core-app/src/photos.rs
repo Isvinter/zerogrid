@@ -2,21 +2,19 @@
 //! track by their EXIF data, or else by their time.
 
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::Read;
 use std::path::Path;
 
 use core_storage::{MediaKind, MediaSource};
 use core_track::Track;
-use exif::{In, Reader, Tag, Value};
-use time::{Date, Month, PrimitiveDateTime, Time, UtcOffset};
+use picture_tools::EXTENSIONS;
+use picture_tools::metadata::PictureExif;
+use time::UtcOffset;
 use uuid::Uuid;
 
 use crate::media::{MEDIA_DIR, MediaDetail, MediaInput};
 use crate::tour_import::{section_for_time, section_ranges};
 use crate::{App, AppError};
-
-/// File extensions of the pictures Base accepts.
-const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 
 /// What EXIF says about a photo.
 #[derive(Debug, Default, PartialEq)]
@@ -137,60 +135,21 @@ fn looks_like_image(path: &Path, ext: &str) -> Result<bool, AppError> {
 
 /// Time and GPS position of a photo; nothing if it has no (readable) EXIF.
 fn read_exif(path: &Path, local_offset_min: i32) -> PhotoExif {
-    let Ok(file) = File::open(path) else {
-        return PhotoExif::default();
-    };
-    let Ok(exif) = Reader::new().read_from_container(&mut BufReader::new(file)) else {
-        return PhotoExif::default();
-    };
-    let ascii = |tag| match &exif.get_field(tag, In::PRIMARY)?.value {
-        Value::Ascii(parts) => parts.first().cloned(),
-        _ => None,
-    };
-    let time_ms = ascii(Tag::DateTimeOriginal).and_then(|text| {
-        let mut taken = exif::DateTime::from_ascii(&text).ok()?;
-        if let Some(offset) = ascii(Tag::OffsetTimeOriginal) {
-            let _ = taken.parse_offset(&offset);
-        }
-        taken_ms(&taken, local_offset_min)
-    });
-    let degrees = |tag, reference| {
-        let Value::Rational(parts) = &exif.get_field(tag, In::PRIMARY)?.value else {
-            return None;
-        };
-        let [d, m, s] = parts.as_slice() else {
-            return None;
-        };
-        let value = d.to_f64() + m.to_f64() / 60.0 + s.to_f64() / 3600.0;
-        let negative = matches!(ascii(reference)?.first(), Some(b'S' | b'W'));
-        value
-            .is_finite()
-            .then_some(if negative { -value } else { value })
-    };
-    let place = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef)
-        .zip(degrees(Tag::GPSLongitude, Tag::GPSLongitudeRef))
-        .filter(|(lat, lon)| lat.abs() <= 90.0 && lon.abs() <= 180.0)
-        // Written by cameras that do not know where they are.
-        .filter(|place| *place != (0.0, 0.0));
-    PhotoExif { time_ms, place }
+    let found = picture_tools::metadata::read_exif(path);
+    PhotoExif {
+        time_ms: taken_ms(&found, local_offset_min),
+        place: found.place,
+    }
 }
 
 /// Unix time of an EXIF date; without an offset the given local one.
-fn taken_ms(taken: &exif::DateTime, local_offset_min: i32) -> Option<i64> {
-    let date = Date::from_calendar_date(
-        i32::from(taken.year),
-        Month::try_from(taken.month).ok()?,
-        taken.day,
-    )
-    .ok()?;
-    let time = Time::from_hms(taken.hour, taken.minute, taken.second).ok()?;
-    let naive = PrimitiveDateTime::new(date, time);
-    let offset = match taken.offset {
-        Some(minutes) => UtcOffset::from_whole_seconds(i32::from(minutes) * 60).ok()?,
-        None => UtcOffset::from_whole_seconds(local_offset_min.checked_mul(60)?).ok()?,
+fn taken_ms(found: &PictureExif, local_offset_min: i32) -> Option<i64> {
+    let offset_s = match found.offset_min {
+        Some(minutes) => i32::from(minutes) * 60,
+        None => local_offset_min.checked_mul(60)?,
     };
-    let stamp = naive.assume_offset(offset).unix_timestamp();
-    Some(stamp * 1000)
+    let offset = UtcOffset::from_whole_seconds(offset_s).ok()?;
+    Some(found.taken?.assume_offset(offset).unix_timestamp() * 1000)
 }
 
 /// Where the track was at `time_ms`: between the two points with a time around
