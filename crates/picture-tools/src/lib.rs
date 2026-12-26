@@ -14,6 +14,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 mod heif;
+pub mod metadata;
+
+/// The file extensions, in lower case, of the pictures of these formats.
+pub const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 
 /// The picture over a white one of its size.
 const ON_WHITE: &str = "format=rgba,split[picture][copy];\

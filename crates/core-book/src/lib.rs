@@ -16,12 +16,21 @@ pub use when::LocalTime;
 pub enum BookError {
     #[error("the folder cannot be read: {0}")]
     Folder(String),
-    #[error("there are no tracks, photos or notes for a book")]
-    NoContent,
+    /// With what could not be read, if that is why.
+    #[error("there are no tracks, photos or notes for a book{}", reasons(.0))]
+    NoContent(Vec<String>),
     #[error("a picture cannot be prepared: {0}")]
     Picture(String),
     #[error("the pages cannot be set: {0}")]
     Typeset(String),
     #[error("{0}")]
     Io(String),
+}
+
+fn reasons(problems: &[String]) -> String {
+    if problems.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", problems.join("; "))
+    }
 }

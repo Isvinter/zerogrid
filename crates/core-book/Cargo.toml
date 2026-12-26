@@ -10,13 +10,14 @@ publish.workspace = true
 [dependencies]
 core-gpx.workspace = true
 core-track.workspace = true
-kamadak-exif.workspace = true
+picture-tools.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+kamadak-exif.workspace = true
 tempfile.workspace = true
 
 [lints]

@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 
 use core_gpx::parse_gpx;
 use core_track::{Activity, StatsParams, Track, compute_section_stats};
+use picture_tools::EXTENSIONS;
+use picture_tools::metadata::read_exif;
 use time::{Date, Month, PrimitiveDateTime, Time};
 use uuid::Uuid;
 
 use crate::BookError;
-use crate::exif::{read_place, read_taken};
+use crate::exif::{place, taken};
 use crate::source::{Note, Photo, Source, Tour};
 use crate::when::LocalTime;
-
-const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 
 /// Reads the files of `dir`, not of folders in it. Hidden files and other types
 /// are left out. `zone` gives the computer's offset in minutes at a UTC time.
@@ -62,8 +62,9 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
                 }
                 Err(e) => source.problems.push(format!("{shown}: {e}")),
             },
-            kind if PICTURES.contains(&kind) => {
-                let taken = read_taken(&file);
+            kind if EXTENSIONS.contains(&kind) => {
+                let found = read_exif(&file);
+                let taken = taken(&found);
                 if let Some(t) = taken
                     && let Some(offset) = t.offset_min
                 {
@@ -73,7 +74,7 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
                     id: id(name.as_encoded_bytes()),
                     tour: None,
                     taken: taken.map(|t| t.local),
-                    place: read_place(&file),
+                    place: place(&found),
                     file,
                 });
             }
@@ -87,7 +88,7 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
         .map(|(id, track)| tour(id, track, &offsets, zone))
         .collect();
     if source.tours.is_empty() && source.photos.is_empty() && source.notes.is_empty() {
-        return Err(BookError::NoContent);
+        return Err(BookError::NoContent(source.problems));
     }
     Ok(source)
 }
@@ -336,12 +337,13 @@ mod tests {
         jpeg(
             dir.path(),
             "b.jpg",
-            &taken_fields("2013:07:13 15:00:00", Some("+07:00")),
+            &taken_fields("2013:07:13 05:00:00", Some("+07:00")),
         );
+        // The 12th in UTC, the 13th seven hours ahead.
         gpx(
             dir.path(),
             "walk.gpx",
-            &["2013-07-13T01:00:00Z", "2013-07-13T02:00:00Z"],
+            &["2013-07-12T20:00:00Z", "2013-07-12T21:00:00Z"],
         );
         let source = from_folder(dir.path(), &zone).unwrap();
         assert_eq!(source.tours.len(), 1);
@@ -356,9 +358,47 @@ mod tests {
     fn a_tour_without_such_a_photo_is_in_the_zone_of_the_computer() {
         let dir = tempfile::tempdir().unwrap();
         photo(dir.path(), "a.jpg", "2013:07:13 15:00:00");
-        gpx(dir.path(), "walk.gpx", &["2013-07-13T01:00:00Z"]);
+        // The later point first: the first time is the earliest.
+        gpx(
+            dir.path(),
+            "walk.gpx",
+            &["2013-07-13T02:00:00Z", "2013-07-13T01:00:00Z"],
+        );
+        let zone = |ms: i64| {
+            // 2013-07-13 01:00:00 UTC
+            assert_eq!(ms, 1_373_677_200_000);
+            60
+        };
         let source = from_folder(dir.path(), &zone).unwrap();
         assert_eq!(source.tours[0].offset_min, 60);
+    }
+
+    #[test]
+    fn each_track_of_a_gpx_file_is_a_tour() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = |name: &str, day: u8| {
+            format!(
+                r#"<trk><name>{name}</name><trkseg><trkpt lat="10" lon="20"><time>2013-07-{day}T08:00:00Z</time></trkpt></trkseg></trk>"#
+            )
+        };
+        let both = format!(
+            r#"<gpx version="1.1">{}{}</gpx>"#,
+            track("One", 13),
+            track("Two", 14)
+        );
+        text(dir.path(), "both.gpx", &both);
+        let read = || from_folder(dir.path(), &zone).unwrap().tours;
+        let tours = read();
+        assert_eq!(
+            tours
+                .iter()
+                .map(|t| t.name.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            ["One", "Two"]
+        );
+        assert_ne!(tours[0].id, tours[1].id);
+        let ids: Vec<_> = read().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [tours[0].id, tours[1].id]);
     }
 
     #[test]
@@ -408,14 +448,35 @@ mod tests {
     #[test]
     fn an_empty_folder_has_no_content() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(matches!(
-            from_folder(dir.path(), &zone),
-            Err(BookError::NoContent)
-        ));
+        let empty = from_folder(dir.path(), &zone).unwrap_err();
+        assert!(matches!(&empty, BookError::NoContent(problems) if problems.is_empty()));
+        assert_eq!(
+            empty.to_string(),
+            "there are no tracks, photos or notes for a book"
+        );
         assert!(matches!(
             from_folder(&dir.path().join("missing"), &zone),
             Err(BookError::Folder(_))
         ));
+    }
+
+    #[test]
+    fn a_folder_with_nothing_readable_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        text(dir.path(), "broken.gpx", "<gpx><trk>");
+        let error = from_folder(dir.path(), &zone).unwrap_err();
+        let BookError::NoContent(problems) = &error else {
+            panic!("{error}");
+        };
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("broken.gpx: "));
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "there are no tracks, photos or notes for a book: {}",
+                problems[0]
+            )
+        );
     }
 
     #[test]

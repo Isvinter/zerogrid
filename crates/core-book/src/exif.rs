@@ -1,11 +1,8 @@
 //! When and where a photo was taken, as its file says.
 
-use std::fs::File;
-use std::io::BufReader;
 use std::path::Path;
 
-use ::exif::{DateTime, Exif, In, Reader, Tag, Value};
-use time::{Date, Month, PrimitiveDateTime, Time};
+use ::picture_tools::metadata::{self, PictureExif};
 
 use crate::when::LocalTime;
 
@@ -20,64 +17,28 @@ pub struct Taken {
 
 /// `None` if the file cannot be read or says no valid time.
 pub fn read_taken(file: &Path) -> Option<Taken> {
-    let exif = read(file)?;
-    let mut taken = DateTime::from_ascii(ascii(&exif, Tag::DateTimeOriginal)?).ok()?;
-    if let Some(offset) = ascii(&exif, Tag::OffsetTimeOriginal) {
-        // A blank or broken offset leaves the time without one.
-        let _ = taken.parse_offset(offset);
-    }
-    let date = Date::from_calendar_date(
-        i32::from(taken.year),
-        Month::try_from(taken.month).ok()?,
-        taken.day,
-    )
-    .ok()?;
-    let time = Time::from_hms(taken.hour, taken.minute, taken.second).ok()?;
-    let clock = PrimitiveDateTime::new(date, time).assume_utc();
+    taken(&metadata::read_exif(file))
+}
+
+/// Where the photo was taken, as longitude and latitude.
+pub fn read_place(file: &Path) -> Option<[f64; 2]> {
+    place(&metadata::read_exif(file))
+}
+
+pub(crate) fn taken(found: &PictureExif) -> Option<Taken> {
+    let clock = found.taken?.assume_utc();
     Some(Taken {
         local: LocalTime(clock.unix_timestamp() * 1000),
-        offset_min: taken
-            .offset
+        offset_min: found
+            .offset_min
             .map(i32::from)
             // No zone on earth is further from UTC.
             .filter(|minutes| minutes.abs() <= 18 * 60),
     })
 }
 
-/// Where the photo was taken, as longitude and latitude.
-pub fn read_place(file: &Path) -> Option<[f64; 2]> {
-    let exif = read(file)?;
-    let degrees = |tag, reference| {
-        let Value::Rational(parts) = &exif.get_field(tag, In::PRIMARY)?.value else {
-            return None;
-        };
-        let [d, m, s] = parts.as_slice() else {
-            return None;
-        };
-        let value = d.to_f64() + m.to_f64() / 60.0 + s.to_f64() / 3600.0;
-        let negative = matches!(ascii(&exif, reference)?.first(), Some(b'S' | b'W'));
-        value
-            .is_finite()
-            .then_some(if negative { -value } else { value })
-    };
-    let lat = degrees(Tag::GPSLatitude, Tag::GPSLatitudeRef)?;
-    let lon = degrees(Tag::GPSLongitude, Tag::GPSLongitudeRef)?;
-    // Zero is written by cameras that do not know where they are.
-    (lat.abs() <= 90.0 && lon.abs() <= 180.0 && (lat, lon) != (0.0, 0.0)).then_some([lon, lat])
-}
-
-fn read(file: &Path) -> Option<Exif> {
-    let file = File::open(file).ok()?;
-    Reader::new()
-        .read_from_container(&mut BufReader::new(file))
-        .ok()
-}
-
-fn ascii(exif: &Exif, tag: Tag) -> Option<&[u8]> {
-    match &exif.get_field(tag, In::PRIMARY)?.value {
-        Value::Ascii(parts) => parts.first().map(Vec::as_slice),
-        _ => None,
-    }
+pub(crate) fn place(found: &PictureExif) -> Option<[f64; 2]> {
+    found.place.map(|(lat, lon)| [lon, lat])
 }
 
 #[cfg(test)]
