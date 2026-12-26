@@ -49,6 +49,11 @@ const LEFT_AXIS: (f32, f32) = (20.0, 262.0);
 const RIGHT_AXIS: (f32, f32) = (312.0, 262.0);
 const AXIS_THICK: f32 = 0.5;
 const DOT: f32 = 3.4;
+/// Up to how many hours each one is named, on a whole double page and on half
+/// of one, and up to how many every second one is.
+const EACH_HOUR: i64 = 6;
+const EACH_HOUR_ON_HALF: i64 = 4;
+const SECOND_HOURS: i64 = 12;
 /// The room for "10 Uhr" below the axis.
 const HOUR_WIDTH: f32 = 12.0;
 
@@ -299,12 +304,18 @@ fn cover_photo(book: &Book, photo: Uuid) -> Rect {
 fn cover(book: &Book, cuts: &mut Vec<Cut>) -> Vec<Item> {
     let shown = *book.cover.shown();
     let top = if shown.is_some() { 156.0 } else { 90.0 };
+    let title = clean(book.title.shown(), false);
+    let mut period = clean(&book.period, false);
+    // The name given to a tour without one has its day in it.
+    if says(&title, &period) {
+        period.clear();
+    }
     // Room for two lines and the period, with 8 mm to the edge below.
     let mut items = vec![item(
         rect(20.0, top, 257.0, 46.0),
         What::Title {
-            text: clean(book.title.shown(), false),
-            period: clean(&book.period, false),
+            text: title,
+            period,
             below: 18.0,
         },
     )];
@@ -313,6 +324,19 @@ fn cover(book: &Book, cuts: &mut Vec<Cut>) -> Vec<Item> {
         items.push(photo(book, id, place, COVER.to_owned(), cuts));
     }
     items
+}
+
+/// Whether `words` are in `text`, and not as a part of longer ones: "11. Mai"
+/// does not say "1. Mai".
+fn says(text: &str, words: &str) -> bool {
+    text.match_indices(words).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + words.len()..].chars().next();
+        ![before, after]
+            .into_iter()
+            .flatten()
+            .any(char::is_alphanumeric)
+    })
 }
 
 fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, BookError> {
@@ -438,9 +462,14 @@ impl Axis {
 
     /// The hours of the day that are named.
     fn labels(&self) -> Vec<i64> {
+        let each = if self.w < FOLD {
+            EACH_HOUR_ON_HALF
+        } else {
+            EACH_HOUR
+        };
         let step = match self.last - self.first {
-            1 => 1,
-            2..=12 => 2,
+            span if span <= each => 1,
+            span if span <= SECOND_HOURS => 2,
             _ => 3,
         };
         (self.first..=self.last)
@@ -1095,8 +1124,8 @@ mod tests {
         source.photos[0].taken = None;
         source.tours.push(tour(1, &[8 * HOUR, 11 * HOUR]));
         let t = set(&sample(&source));
-        assert!(text(&t, 1).starts_with("8 Uhr|"), "{}", text(&t, 1));
-        assert!(text(&t, 2).starts_with("10 Uhr"), "{}", text(&t, 2));
+        assert!(text(&t, 1).starts_with("8 Uhr|9 Uhr|D"), "{}", text(&t, 1));
+        assert!(text(&t, 2).starts_with("10 Uhr|11 Uhr"), "{}", text(&t, 2));
         assert_eq!(dots(&t), 0);
     }
 
@@ -1177,25 +1206,100 @@ mod tests {
         assert!(text(&t, 2).starts_with("8 Uhr|9 Uhr|"), "{}", text(&t, 2));
     }
 
+    /// The axis of a day between two minutes of it.
+    fn axis(from: i64, to: i64, (x, w): (f32, f32)) -> Axis {
+        let day = BookDay {
+            from: Some(LocalTime(from * HOUR / 60)),
+            to: Some(LocalTime(to * HOUR / 60)),
+            date: None,
+            heading: String::new(),
+            text: String::new().into(),
+            quote: None.into(),
+            photos: Vec::new(),
+        };
+        Axis::of(&day, x, w).unwrap()
+    }
+
     #[test]
     fn the_hours_of_an_axis_are_full_ones() {
-        let hours = |from: i64, to: i64| {
-            let day = BookDay {
-                from: Some(LocalTime(from * HOUR / 60)),
-                to: Some(LocalTime(to * HOUR / 60)),
-                ..sample(&source(&[&[L]])).0.days[0].clone()
-            };
-            let axis = Axis::of(&day, 0.0, 100.0).unwrap();
-            (axis.labels(), axis.at(LocalTime(to * HOUR / 60)))
-        };
-        assert_eq!(hours(430, 1000).0, [7, 9, 11, 13, 15, 17]);
-        assert_eq!(hours(300, 1081).0, [5, 8, 11, 14, 17]);
-        // Twelve hours are not more than twelve.
-        assert_eq!(hours(360, 1080), (vec![6, 8, 10, 12, 14, 16, 18], 100.0));
-        assert_eq!(hours(0, 1439).0, [0, 3, 6, 9, 12, 15, 18, 21, 24]);
+        let hours = |from, to| axis(from, to, AXIS).labels();
+        // Three hours, exactly six, and a minute more.
+        assert_eq!(hours(750, 930), [12, 13, 14, 15, 16]);
+        assert_eq!(hours(480, 840), [8, 9, 10, 11, 12, 13, 14]);
+        assert_eq!(hours(480, 841), [8, 10, 12, 14]);
+        // Exactly twelve, and a minute more.
+        assert_eq!(hours(360, 1080), [6, 8, 10, 12, 14, 16, 18]);
+        assert_eq!(hours(360, 1081), [6, 9, 12, 15, 18]);
+        assert_eq!(hours(0, 1439), [0, 3, 6, 9, 12, 15, 18, 21, 24]);
         // One moment.
-        assert_eq!(hours(480, 480), (vec![8, 9], 0.0));
-        assert_eq!(hours(510, 510), (vec![8, 9], 50.0));
+        assert_eq!(hours(480, 480), [8, 9]);
+        for half in [LEFT_AXIS, RIGHT_AXIS] {
+            let hours = |from, to| axis(from, to, half).labels();
+            assert_eq!(hours(480, 720), [8, 9, 10, 11, 12]);
+            assert_eq!(hours(480, 721), [8, 10, 12]);
+            assert_eq!(hours(360, 1080), [6, 8, 10, 12, 14, 16, 18]);
+            assert_eq!(hours(360, 1081), [6, 9, 12, 15, 18]);
+        }
+        let at = |from, to| axis(from, to, (0.0, 100.0)).at(LocalTime(to * HOUR / 60));
+        assert_eq!(
+            (at(360, 1080), at(480, 480), at(510, 510)),
+            (100.0, 0.0, 50.0)
+        );
+    }
+
+    #[test]
+    fn the_hours_of_an_axis_never_touch() {
+        let book = sample(&Source::default()).0;
+        for place in [AXIS, LEFT_AXIS, RIGHT_AXIS] {
+            for (from, to) in (0..24).flat_map(|a| (a + 1..=24).map(move |b| (a, b))) {
+                let items = axis(from * 60, to * 60, place).items(&book, &[]);
+                let hours: Vec<&Item> = items
+                    .iter()
+                    .filter(|item| matches!(item.what, What::Text { .. }))
+                    .collect();
+                assert!(hours.len() >= 2, "{place:?} {from} to {to}");
+                for pair in hours.windows(2) {
+                    // The room of each is wider than "24 Uhr".
+                    assert!(pair[0].x + pair[0].w + 5.0 < pair[1].x, "{from} to {to}");
+                }
+                for hour in hours {
+                    assert!(
+                        hour.x + hour.w <= FOLD - TEXT_MARGIN + 0.01
+                            || hour.x >= FOLD + TEXT_MARGIN - 0.01,
+                        "{place:?} {from} to {to}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_cover_does_not_say_the_period_twice() {
+        let mut sample = sample(&source(&[&[L]]));
+        assert_eq!(sample.0.period, "1. Januar 1970");
+        let mut shown = |title: &str| {
+            sample.0.title.edited = Some(title.into());
+            text(&set(&sample), 0)
+        };
+        for title in [
+            "Wandern am 1. Januar 1970",
+            "1. Januar 1970: am See",
+            "Am See (1.  Januar 1970)",
+        ] {
+            let all = shown(title);
+            assert_eq!(all.matches("1970").count(), 1, "{all}");
+        }
+        for title in [
+            "Wandern am 1. Januar",
+            "Januar 1970",
+            // Another day, another year.
+            "Wandern am 11. Januar 1970",
+            "Lauf 1. Januar 19700",
+        ] {
+            let all = shown(title);
+            assert!(all.ends_with("|1. Januar 1970"), "{all}");
+        }
+        assert_eq!(sample.0.period, "1. Januar 1970");
     }
 
     #[test]
