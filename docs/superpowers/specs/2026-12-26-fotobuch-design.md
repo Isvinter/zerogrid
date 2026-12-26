@@ -1,6 +1,6 @@
 # Fotobuch aus Touren in Base
 
-Stand: 2026-12-26 · Entwurf, noch nicht freigegeben
+Stand: 2026-12-26 · Entwurf, von einem unabhängigen Prüfer gelesen, noch nicht freigegeben
 
 ## Worum es geht
 
@@ -85,7 +85,10 @@ die gespeicherten Bücher (Titelbild, Titel, Zeitraum, Seitenzahl) und den Knopf
    - *Text anklicken:* selbst ändern, leeren, neu schreiben lassen.
    - *Doppelseite:* andere Aufteilung (die nächste passende), weglassen.
    - An jeder geänderten Stelle: „Vorschlag zurückholen“.
-   - Wird ein Foto weggelassen, teilt sich nur diese Doppelseite neu auf.
+   - Wird ein Foto weggelassen, teilt sich nur diese Doppelseite neu auf. Ist das gewählte Ersatzfoto
+     schon im Buch, tauschen die beiden ihre Plätze.
+   - Stil und Umfang eines Buchs ändern sich nicht nachträglich, auch neue Fotos kommen nicht von
+     selbst dazu. „Neu erstellen …“ macht ein zweites Buch, das erste bleibt.
 4. **Als PDF speichern:** „Zum Ansehen“ oder „Zum Drucken“.
 
 Vor Schritt 2 wandelt Base fehlende Sprachnotizen der Touren in Text um, mit der vorhandenen
@@ -128,7 +131,11 @@ Ein neuer Baustein `crates/core-book`, ohne Tauri und ohne Datenbank, mit vier T
 - **Auswahl und Texte:** wählt Fotos, fragt das Modell über eine Schnittstelle, die Tests durch ein
   gespieltes Modell ersetzen.
 - **Buch:** das Ergebnis als Daten: Doppelseiten aus benannten Aufteilungen, jeder Platz mit Foto und
-  Ausschnitt oder Text. Je Platz stehen Vorschlag und Änderung des Nutzers getrennt.
+  Ausschnitt oder Text. Vorschlag und Änderung des Nutzers stehen getrennt. Eine Änderung gehört zu
+  dem, was sie beschreibt, nicht zum Platz: Unterschrift und Ausschnitt zum Foto, Tagestext und Zitat
+  zum Tag, der Titel zum Buch. So übersteht sie jede andere Aufteilung und ist wieder da, wenn ein
+  weggelassenes Foto zurückkommt. Passt ein Ausschnitt nicht zur neuen Form des Platzes, bleibt seine
+  Mitte.
 - **Satz:** macht mit Typst aus dem Buch Seitenbilder und PDF. Vorschau und PDF kommen aus demselben
   Satz. Er liefert auch die Rechtecke der Plätze, damit Base weiß, was angeklickt wurde.
 
@@ -137,17 +144,26 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 ### Fotos auswählen
 
-1. Ein Foto gehört zum Tag seiner Aufnahme (Ortszeit), sonst zum ersten Tag seiner Tour. Bei Touren
-   zählen nur Fotos ihrer Tage; liegen Fotos außerhalb, fragt Base in Schritt 1: „12 Fotos sind von
-   anderen Tagen. Mitnehmen?“ (Vorgabe: nein).
+1. Ein Foto gehört zum Tag seiner Aufnahme, sonst zum ersten Tag seiner Tour. Bei Touren zählen nur
+   Fotos ihrer Tage; liegen Fotos außerhalb, fragt Base in Schritt 1: „12 Fotos sind von anderen
+   Tagen. Mitnehmen?“ (Vorgabe: nein). Ein **Tag ohne Track** ist ein vollwertiger Fall, denn jeder
+   Fotoordner besteht daraus: Der Tagestext stützt sich auf Unterschriften und Notizen, die schlichte
+   Fassung nennt nur die Zeitspanne, „Die Strecke“ entfällt.
+   - *Zeit unbekannt:* Base trägt beim Import den Beginn der Tour ein, wenn das Foto keine
+     Aufnahmezeit hat. Das Buch liest die Zeit deshalb noch einmal aus der Datei; fehlt sie dort und
+     ist das Foto nicht mit Trail aufgenommen, stehen im Buch keine Uhrzeit und kein Punkt.
+   - *Zeitzone:* die Abweichung aus der Fotodatei, wo sie steht; für Track und Notizen die eines
+     Fotos derselben Tour, sonst die des Rechners. Ein Fotoordner nimmt die Uhrzeit, wie sie in der
+     Datei steht. In fremden Zeitzonen kann das ohne solche Fotos falsch sein, wie überall in Base.
 2. Fast gleiche Fotos (ähnliches Bild, höchstens zwei Minuten Abstand) bilden eine Gruppe; nur das
    beste kommt in Frage. Zuerst zählt die Schärfe, dann die Note des Modells.
 3. Das Modell bewertet jedes verbliebene Foto einzeln: Note 1–10, Art (Landschaft, Menschen,
    Unterkunft, Detail, Sonstiges) und Unterschrift. Ohne Modell zählen Schärfe, Belichtung und
    gleichmäßige Verteilung über den Tag.
 4. Je Tag kommen etwa 4 (kurz), 8 (normal) oder 15 (viel) Fotos ins Buch, über den Tag verteilt.
-   Hat ein Tag weniger, werden es weniger; ein Tag mit höchstens zwei Fotos bekommt eine Seite statt
-   einer Doppelseite. Eine Tour ganz ohne Fotos erscheint nur mit „Die Strecke“.
+   Hat ein Tag weniger, werden es weniger. Zwei aufeinanderfolgende Tage mit höchstens zwei Fotos
+   teilen sich eine Doppelseite, jeder mit eigener Zeitleiste; ein einzelner solcher Tag füllt sie mit
+   größeren Fotos. So beginnt alles auf einer linken Seite, und es gibt keine Leerseiten. Eine Tour ganz ohne Fotos erscheint nur mit „Die Strecke“.
 5. Titelbild: die beste Note unter den Querformaten.
 
 ### Texte
@@ -193,11 +209,14 @@ Kommandozeile, steht dort nur die Linie des Tracks.
 
 - Je Buch ein Ordner `books/<id>/` im Datenordner von Base; keine Änderung an der Datenbank. Damit ist
   es im Backup.
-- Fotos aus Touren werden nur genannt, nicht kopiert. Fotos aus einem Ordner werden kopiert, damit
-  das Buch bleibt, wenn der Ordner verschwindet.
-- Fehlt ein Foto später, bleibt der Platz in der Vorschau leer mit Hinweis; das PDF fragt vorher.
-- Ein Buch gehört zum angemeldeten Konto und erscheint nur dort, wie die Touren.
-- Eine Tour zu löschen löscht kein Buch.
+- Das Buch behält eigene Kopien der **verwendeten** Fotos (verkleinert auf das, was eine ganze
+  A4-Seite mit 300 dpi braucht), dazu Track, Werte und Notiztexte. Denn mit einer Tour löscht Base
+  auch ihre Fotodateien, und das Buch soll als Erinnerung bleiben. Die Fotos zum Tauschen kommen aus
+  der Tour oder dem Ordner; gibt es die nicht mehr, sagt Base das und bietet nur die vorhandenen an.
+- Eine Tour zu löschen löscht kein Buch. Ein Buch zu löschen löscht keine Tour.
+- Ein Buch gehört zum angemeldeten Konto und erscheint nur dort, wie die Touren. Bücher ohne Konto
+  gehen bei der ersten Anmeldung mit über. „Dieses Konto von diesem Rechner entfernen“ löscht auch
+  seine Bücher; die Rückfrage nennt ihre Zahl und dass es sie sonst nirgends gibt.
 
 ### PDF
 
@@ -209,7 +228,9 @@ Kommandozeile, steht dort nur die Linie des Tracks.
 ## Reihenfolge
 
 1. **Kern ohne Modell:** Quelle aus Touren und Ordner, Auswahl, Tourenbuch, PDF über die
-   Kommandozeile. Der Nutzer sieht ein echtes PDF und urteilt über das Aussehen.
+   Kommandozeile. Der Nutzer sieht zwei echte PDFs und urteilt über das Aussehen: seine Wanderung vom
+   29.11.2026 (Track, 15 Fotos, Sprachnotizen) und eine viertägige Reise als Fotoordner (77 Fotos,
+   kein Track). Die Tour mit 289 Fotos in seinem Base ist ein Test und kein Maßstab.
 2. **Modell:** Bewertung, Unterschriften, Tagestexte, Zitate. Vergleich mehrerer Modelle an echten
    Fotos; daraus kommt der Vorschlag für die Vorgabe.
 3. **Base:** Bereich „Kreativ“, Erstellen, Blättern, Ändern, PDF.
