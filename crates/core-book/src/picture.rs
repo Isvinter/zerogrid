@@ -1,0 +1,925 @@
+//! Photos for the pages: upright sRGB copies of a fixed size, what the
+//! selection needs to know about them, and the part a place on a page shows.
+
+use std::collections::HashMap;
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
+use image::imageops::{self, FilterType};
+use image::{DynamicImage, GrayImage, ImageDecoder, ImageError, RgbImage};
+use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
+use picture_tools::{Failed, Format, TOOLS, color_profile, run, upright};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::BookError;
+use crate::source::Photo;
+
+/// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.
+const FIT: &str =
+    r"scale=w=min(3600\,iw):h=min(3600\,ih):force_original_aspect_ratio=decrease,setsar=1";
+const COPY_QUALITY: u8 = 92;
+const CUT_QUALITY: u8 = 90;
+/// The longer side of the picture the sharpness is measured on.
+const SHARPNESS_SIDE: u32 = 512;
+const MAX_THREADS: usize = 4;
+const MM_PER_INCH: f32 = 25.4;
+
+/// What the selection needs to know about a book copy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Measured {
+    pub width: u32,
+    pub height: u32,
+    /// The higher, the more fine detail.
+    pub sharpness: f32,
+    /// From 0, all black or white, to 1, nothing clipped.
+    pub exposure: f32,
+    /// Which of two neighbouring places of a 9 x 8 grey version is brighter.
+    pub print: u64,
+}
+
+impl Measured {
+    pub fn portrait(&self) -> bool {
+        self.height > self.width
+    }
+
+    /// Whether the two show much the same view.
+    pub fn alike(&self, other: &Measured) -> bool {
+        (self.print ^ other.print).count_ones() <= 10
+    }
+}
+
+/// Where the visible part of a photo is centred, each from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Crop {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for Crop {
+    fn default() -> Self {
+        Crop { x: 0.5, y: 0.5 }
+    }
+}
+
+/// Writes an upright sRGB JPEG of `source` to `target`, its longer side at
+/// most 3600 px, never larger than it is, without what the camera wrote about
+/// it. `source` is only read; `target` is there only when complete. The error
+/// does not name a folder.
+pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError> {
+    let image = read_upright(source)?;
+    let bytes = encode(&image, COPY_QUALITY)?;
+    let part = target.with_extension("part");
+    std::fs::write(&part, bytes)
+        .and_then(|()| std::fs::rename(&part, target))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            BookError::Io(format!("the copy of a photo cannot be written: {e}"))
+        })?;
+    Ok(measure(&image))
+}
+
+/// The pixels of `source`, upright, made smaller and in sRGB.
+fn read_upright(source: &Path) -> Result<RgbImage, BookError> {
+    let format = Format::of(source)
+        .ok_or_else(|| picture_error("it cannot be read or is no picture of a known format"))?;
+    let (mut image, mut profile) = converted(source, format, FIT, true)?;
+    match format {
+        Format::Jpeg => {}
+        // ffmpeg loses the profile where it puts tiles together.
+        Format::Heif => profile = color_profile(source).or(profile),
+        // And where it lays a picture over white; so ask once without that.
+        Format::Png | Format::Webp => {
+            if profile.is_none() {
+                profile = converted(source, format, "scale=1:1", false)?.1;
+            }
+        }
+    }
+    if let Some(profile) = profile {
+        to_srgb(&mut image, &profile);
+    }
+    Ok(image)
+}
+
+/// What ffmpeg makes of `source`, and the colour profile it kept.
+fn converted(
+    source: &Path,
+    format: Format,
+    filter: &str,
+    on_white: bool,
+) -> Result<(RgbImage, Option<Vec<u8>>), BookError> {
+    let mut command = upright(source, format, Some(filter), on_white, TOOLS).map_err(tool_error)?;
+    command.args(["-pix_fmt", "yuvj444p", "-q:v", "2"]);
+    command.args(["-c:v", "mjpeg", "-f", "image2pipe", "-"]);
+    let jpeg = run(&mut command, TOOLS.limit).map_err(tool_error)?;
+    decode(&jpeg)
+}
+
+/// The messages of ffmpeg and ffprobe name the whole path, so they are left
+/// out.
+fn tool_error(failed: Failed) -> BookError {
+    match failed {
+        Failed::Start(text) | Failed::Stopped(text) => BookError::Picture(text),
+        Failed::Picture(_) => picture_error("it cannot be decoded"),
+    }
+}
+
+fn picture_error(reason: &str) -> BookError {
+    BookError::Picture(reason.to_owned())
+}
+
+fn image_error(error: ImageError) -> BookError {
+    BookError::Picture(error.to_string())
+}
+
+/// The pixels of a JPEG and its colour profile.
+fn decode(jpeg: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), BookError> {
+    let mut decoder = JpegDecoder::new(Cursor::new(jpeg)).map_err(image_error)?;
+    // A damaged profile is as good as none.
+    let profile = decoder.icc_profile().ok().flatten();
+    let image = DynamicImage::from_decoder(decoder).map_err(image_error)?;
+    Ok((image.into_rgb8(), profile))
+}
+
+/// Converts from the colours of `profile` to sRGB. A profile that cannot be
+/// used for these pixels leaves them as they are.
+fn to_srgb(image: &mut RgbImage, profile: &[u8]) {
+    let Ok(profile) = ColorProfile::new_from_slice(profile) else {
+        return;
+    };
+    if profile.color_space != DataColorSpace::Rgb {
+        return;
+    }
+    let Ok(transform) = profile.create_transform_8bit(
+        Layout::Rgb,
+        &ColorProfile::new_srgb(),
+        Layout::Rgb,
+        TransformOptions::default(),
+    ) else {
+        return;
+    };
+    let mut converted = vec![0; image.as_raw().len()];
+    if transform.transform(image.as_raw(), &mut converted).is_ok() {
+        image.copy_from_slice(&converted);
+    }
+}
+
+fn encode(image: &RgbImage, quality: u8) -> Result<Vec<u8>, BookError> {
+    let mut bytes = Vec::new();
+    JpegEncoder::new_with_quality(&mut bytes, quality)
+        .encode_image(image)
+        .map_err(image_error)?;
+    Ok(bytes)
+}
+
+fn measure(image: &RgbImage) -> Measured {
+    let grey = imageops::grayscale(image);
+    let clipped = grey
+        .pixels()
+        .filter(|p| !(5..=250).contains(&p.0[0]))
+        .count();
+    let (width, height) = image.dimensions();
+    let longer = width.max(height);
+    let resized;
+    let small = if longer > SHARPNESS_SIDE {
+        let side = |side: u32| {
+            let scaled = u64::from(side) * u64::from(SHARPNESS_SIDE) / u64::from(longer);
+            u32::try_from(scaled).unwrap_or(SHARPNESS_SIDE).max(1)
+        };
+        resized = imageops::resize(&grey, side(width), side(height), FilterType::Triangle);
+        &resized
+    } else {
+        &grey
+    };
+    Measured {
+        width,
+        height,
+        sharpness: sharpness(small),
+        exposure: 1.0 - clipped as f32 / (grey.len().max(1)) as f32,
+        print: difference_hash(small),
+    }
+}
+
+/// The variance of the Laplacian; 0 for a picture without an inner pixel.
+fn sharpness(grey: &GrayImage) -> f32 {
+    let (width, height) = grey.dimensions();
+    let at = |x, y| f64::from(grey.get_pixel(x, y).0[0]);
+    let (mut count, mut sum, mut squares) = (0_u32, 0.0, 0.0);
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            let around = at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1);
+            let value = around - 4.0 * at(x, y);
+            count += 1;
+            sum += value;
+            squares += value * value;
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    let mean = sum / f64::from(count);
+    (squares / f64::from(count) - mean * mean) as f32
+}
+
+fn difference_hash(grey: &GrayImage) -> u64 {
+    let tiny = imageops::resize(grey, 9, 8, FilterType::Triangle);
+    let mut print = 0;
+    for y in 0..8 {
+        for x in 0..8 {
+            let brighter = tiny.get_pixel(x, y).0[0] > tiny.get_pixel(x + 1, y).0[0];
+            print = print << 1 | u64::from(brighter);
+        }
+    }
+    print
+}
+
+/// Makes the copy of each photo as `<id>.jpg` in `dir`, on up to 4 threads,
+/// and tells `progress` after each how many of all are done. The second list
+/// names those that failed by file name, in the order of `photos`.
+pub fn copy_all(
+    photos: &[Photo],
+    dir: &Path,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> (HashMap<Uuid, Measured>, Vec<String>) {
+    // If it cannot be made, each photo says so.
+    let _ = std::fs::create_dir_all(dir);
+    let next = AtomicUsize::new(0);
+    let results = Mutex::new(Vec::with_capacity(photos.len()));
+    std::thread::scope(|scope| {
+        for _ in 0..photos.len().min(MAX_THREADS) {
+            scope.spawn(|| {
+                loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(photo) = photos.get(at) else {
+                        break;
+                    };
+                    let target = dir.join(format!("{}.jpg", photo.id));
+                    let made = copy_for_book(&photo.file, &target);
+                    // Held for `progress` too, so that it counts upwards.
+                    let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
+                    results.push((at, made));
+                    progress(results.len(), photos.len());
+                }
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
+    results.sort_by_key(|(at, _)| *at);
+    let mut measured = HashMap::new();
+    let mut failed = Vec::new();
+    for (at, made) in results {
+        let photo = &photos[at];
+        match made {
+            Ok(found) => {
+                measured.insert(photo.id, found);
+            }
+            Err(error) => {
+                let name = photo.file.file_name().unwrap_or_default();
+                let reason = match error {
+                    BookError::Picture(reason) => reason,
+                    other => other.to_string(),
+                };
+                failed.push(format!("{}: {reason}", name.to_string_lossy()));
+            }
+        }
+    }
+    (measured, failed)
+}
+
+/// The part of the book copy `copy` that a place of `w_mm` x `h_mm` shows,
+/// centred as near to `crop` as the photo allows, as JPEG; with at most `dpi`,
+/// never enlarged.
+pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Vec<u8>, BookError> {
+    if ![w_mm, h_mm, dpi].iter().all(|v| v.is_finite() && *v > 0.0) {
+        return Err(picture_error("the place for it has no size"));
+    }
+    let bytes = std::fs::read(copy)
+        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
+    let image = decode(&bytes)?.0;
+    let (width, height) = image.dimensions();
+    let scale = pixels_per_mm(width, height, w_mm, h_mm);
+    let part = |side_mm: f32, whole: u32| ((side_mm * scale).round() as u32).clamp(1, whole);
+    let (part_w, part_h) = (part(w_mm, width), part(h_mm, height));
+    let start = |centre: f32, part: u32, whole: u32| {
+        let centre = if centre.is_nan() { 0.5 } else { centre };
+        let start = centre.clamp(0.0, 1.0) * whole as f32 - part as f32 / 2.0;
+        (start.round().max(0.0) as u32).min(whole - part)
+    };
+    let x = start(crop.x, part_w, width);
+    let y = start(crop.y, part_h, height);
+    let mut shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
+    if scale * MM_PER_INCH > dpi {
+        let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
+        shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
+    }
+    encode(&shown, CUT_QUALITY)
+}
+
+/// How many pixels of a photo come on a millimetre of a place it fills.
+fn pixels_per_mm(width: u32, height: u32, w_mm: f32, h_mm: f32) -> f32 {
+    (width as f32 / w_mm).min(height as f32 / h_mm)
+}
+
+/// The resolution a place really gets; 0 for a place without a size.
+pub fn dpi_of(measured: &Measured, w_mm: f32, h_mm: f32) -> f32 {
+    if !(w_mm > 0.0 && h_mm > 0.0) {
+        return 0.0;
+    }
+    pixels_per_mm(measured.width, measured.height, w_mm, h_mm) * MM_PER_INCH
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::sync::Mutex;
+
+    use ::exif::experimental::Writer;
+    use ::exif::{Field, In, Rational, Tag, Value};
+    use image::codecs::jpeg::JpegDecoder;
+    use image::{DynamicImage, ImageDecoder, RgbImage};
+    use moxcms::{ColorProfile, Layout, TransformOptions};
+
+    use super::*;
+
+    macro_rules! needs_ffmpeg {
+        () => {
+            if Command::new("ffmpeg").arg("-version").output().is_err() {
+                eprintln!("skipped: ffmpeg is not installed");
+                return;
+            }
+        };
+    }
+
+    /// A picture that ffmpeg draws with `filters`.
+    fn made(dir: &Path, name: &str, filters: &str) -> PathBuf {
+        let path = dir.join(name);
+        // For WebP it would otherwise write an animation of one picture.
+        let encoder: &[&str] = match name.ends_with(".webp") {
+            true => &["-c:v", "libwebp", "-lossless", "1"],
+            false => &[],
+        };
+        let status = Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", filters])
+            .args(["-frames:v", "1", "-q:v", "2"])
+            .args(encoder)
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        path
+    }
+
+    fn filled(dir: &Path, name: &str, size: &str, colour: &str) -> PathBuf {
+        made(
+            dir,
+            name,
+            &format!("color={colour}:size={size},format=rgb24"),
+        )
+    }
+
+    /// Copies `source` beside itself.
+    fn copied(source: &Path) -> (Measured, PathBuf) {
+        let target = source.with_extension("copy.jpg");
+        let measured = copy_for_book(source, &target).unwrap();
+        (measured, target)
+    }
+
+    fn decoded(bytes: &[u8]) -> (RgbImage, Option<Vec<u8>>) {
+        let mut decoder = JpegDecoder::new(Cursor::new(bytes)).unwrap();
+        let profile = decoder.icc_profile().unwrap();
+        let image = DynamicImage::from_decoder(decoder).unwrap();
+        (image.into_rgb8(), profile)
+    }
+
+    fn pixel(path: &Path, x: u32, y: u32) -> [u8; 3] {
+        decoded(&std::fs::read(path).unwrap()).0.get_pixel(x, y).0
+    }
+
+    fn close(a: [u8; 3], b: [u8; 3], by: u8) -> bool {
+        a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= by)
+    }
+
+    /// What `colour` in `profile` is in sRGB.
+    fn in_srgb(profile: &ColorProfile, colour: [u8; 3]) -> [u8; 3] {
+        let transform = profile
+            .create_transform_8bit(
+                Layout::Rgb,
+                &ColorProfile::new_srgb(),
+                Layout::Rgb,
+                TransformOptions::default(),
+            )
+            .unwrap();
+        let mut out = [0; 3];
+        transform.transform(&colour, &mut out).unwrap();
+        out
+    }
+
+    /// sRGB with red and blue exchanged: one cannot miss whether it was read.
+    fn exchanged() -> ColorProfile {
+        let mut profile = ColorProfile::new_srgb();
+        std::mem::swap(&mut profile.red_colorant, &mut profile.blue_colorant);
+        profile
+    }
+
+    /// The JPEG at `path` with the marker segment `marker` after its start.
+    fn with_segment(path: &Path, marker: u8, body: &[u8]) {
+        let jpeg = std::fs::read(path).unwrap();
+        let length = u16::try_from(body.len() + 2).unwrap().to_be_bytes();
+        let bytes = [&jpeg[..2], &[0xFF, marker], &length, body, &jpeg[2..]].concat();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn with_profile(path: &Path, profile: &[u8]) {
+        with_segment(path, 0xE2, &[b"ICC_PROFILE\0\x01\x01", profile].concat());
+    }
+
+    fn with_exif(path: &Path, fields: &[Field]) {
+        let mut writer = Writer::new();
+        fields.iter().for_each(|f| writer.push_field(f));
+        let mut tiff = Cursor::new(Vec::new());
+        writer.write(&mut tiff, false).unwrap();
+        with_segment(
+            path,
+            0xE1,
+            &[b"Exif\0\0", tiff.into_inner().as_slice()].concat(),
+        );
+    }
+
+    fn field(tag: Tag, value: Value) -> Field {
+        Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value,
+        }
+    }
+
+    fn exif_of(path: &Path) -> Option<::exif::Exif> {
+        let bytes = std::fs::read(path).unwrap();
+        ::exif::Reader::new()
+            .read_from_container(&mut Cursor::new(bytes))
+            .ok()
+    }
+
+    #[test]
+    fn a_wide_gamut_photo_becomes_srgb() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = filled(dir.path(), "a.jpg", "64x64", "0xC83C3C");
+        let plain = pixel(&source, 32, 32);
+        let p3 = ColorProfile::new_display_p3();
+        with_profile(&source, &p3.encode().unwrap());
+        let (_, copy) = copied(&source);
+        let expected = in_srgb(&p3, plain);
+        assert!(!close(expected, plain, 6), "{expected:?} {plain:?}");
+        let found = pixel(&copy, 32, 32);
+        assert!(close(found, expected, 3), "{found:?} {expected:?}");
+        assert!(decoded(&std::fs::read(&copy).unwrap()).1.is_none());
+    }
+
+    /// A big-endian PNG chunk; its checksum is not looked at by ffmpeg.
+    fn png_chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let crc = body_crc(&[kind, body].concat());
+        let length = u32::try_from(body.len()).unwrap().to_be_bytes();
+        [&length[..], kind, body, &crc.to_be_bytes()].concat()
+    }
+
+    fn body_crc(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0_u32, |crc, &byte| {
+            (0..8).fold(crc ^ u32::from(byte), |c, _| {
+                (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())
+            })
+        })
+    }
+
+    /// `bytes` as a zlib stream without compression.
+    fn zlib(bytes: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(bytes.len()).unwrap();
+        let (mut a, mut b) = (1_u32, 0_u32);
+        for &byte in bytes {
+            a = (a + u32::from(byte)) % 65521;
+            b = (b + a) % 65521;
+        }
+        let mut out = vec![0x78, 0x01, 0x01];
+        out.extend(length.to_le_bytes());
+        out.extend((!length).to_le_bytes());
+        out.extend(bytes);
+        out.extend(((b << 16) | a).to_be_bytes());
+        out
+    }
+
+    /// PNG and WebP are laid over white, where ffmpeg loses the profile.
+    #[test]
+    fn png_and_webp_keep_their_profile() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let profile = exchanged().encode().unwrap();
+
+        let png = filled(dir.path(), "a.png", "64x64", "red");
+        let bytes = std::fs::read(&png).unwrap();
+        let body = [b"icc\0\0".as_slice(), &zlib(&profile)].concat();
+        // Behind the signature and the header.
+        let chunk = png_chunk(b"iCCP", &body);
+        std::fs::write(&png, [&bytes[..33], &chunk, &bytes[33..]].concat()).unwrap();
+
+        let webp = filled(dir.path(), "b.webp", "64x64", "red");
+        let bytes = std::fs::read(&webp).unwrap();
+        let chunk = |kind: &[u8], body: &[u8]| {
+            let length = u32::try_from(body.len()).unwrap().to_le_bytes();
+            [kind, &length, body, &[0][..body.len() % 2]].concat()
+        };
+        // Flags: has a profile. Then width and height, each less one.
+        let header = [0x20, 0, 0, 0, 63, 0, 0, 63, 0, 0];
+        let inner = [
+            b"WEBP".to_vec(),
+            chunk(b"VP8X", &header),
+            chunk(b"ICCP", &profile),
+            bytes[12..].to_vec(),
+        ]
+        .concat();
+        std::fs::write(&webp, chunk(b"RIFF", &inner)).unwrap();
+
+        for source in [png, webp] {
+            let (_, copy) = copied(&source);
+            let found = pixel(&copy, 32, 32);
+            assert!(close(found, [0, 0, 255], 6), "{source:?} {found:?}");
+        }
+    }
+
+    /// `tiled.heic` of the fixtures with a colour profile as a property of the
+    /// items `of`: 7 is the whole picture, 1 to 6 are its tiles.
+    fn tiled_with_profile(dir: &Path, name: &str, of: &[u16], profile: &[u8]) -> PathBuf {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/heic/tiled.heic");
+        let file = std::fs::read(fixture).unwrap();
+        let number = |b: &[u8]| usize::try_from(u32::from_be_bytes(b.try_into().unwrap())).unwrap();
+        let boxed = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+            [&size[..], kind, body].concat()
+        };
+        // The boxes in `bytes` as (kind, body).
+        let boxes = |mut bytes: &[u8]| {
+            let mut found = Vec::new();
+            while !bytes.is_empty() {
+                let size = number(&bytes[..4]);
+                found.push((bytes[4..8].to_vec(), bytes[8..size].to_vec()));
+                bytes = &bytes[size..];
+            }
+            found
+        };
+        let colr = boxed(b"colr", &[b"prof", profile].concat());
+        let mut top = boxes(&file);
+        let at = top.iter().position(|(kind, _)| kind == b"meta").unwrap();
+        let old = top[at].1.clone();
+        let mut children = boxes(&old[4..]);
+        for (kind, body) in &mut children {
+            if kind != b"iprp" {
+                continue;
+            }
+            let mut parts = boxes(body);
+            let place = boxes(&parts[0].1).len() + 1;
+            parts[0].1.extend(&colr);
+            let ipma = &parts[1].1;
+            let mut new = ipma[..8].to_vec();
+            let mut rest = &ipma[8..];
+            while !rest.is_empty() {
+                let item = u16::from_be_bytes([rest[0], rest[1]]);
+                let (count, entry) = (usize::from(rest[2]), &rest[3..]);
+                let more = of.contains(&item);
+                new.extend(&rest[..2]);
+                new.push(rest[2] + u8::from(more));
+                new.extend(&entry[..count]);
+                new.extend(more.then(|| u8::try_from(place).unwrap()));
+                rest = &entry[count..];
+            }
+            parts[1].1 = new;
+            *body = parts.iter().flat_map(|(k, b)| boxed(k, b)).collect();
+        }
+        let length = |children: &[(Vec<u8>, Vec<u8>)]| {
+            4 + children.iter().map(|(_, b)| b.len() + 8).sum::<usize>()
+        };
+        let grown = u32::try_from(length(&children) - old.len()).unwrap();
+        // The data of the items lie behind the description, which has grown.
+        for (kind, body) in &mut children {
+            if kind != b"iloc" {
+                continue;
+            }
+            // Behind version, sizes and count: entries of 16 bytes.
+            for entry in body[8..].as_chunks_mut::<16>().0 {
+                if entry[3] == 0 {
+                    let start = u32::from_be_bytes(entry[8..12].try_into().unwrap()) + grown;
+                    entry[8..12].copy_from_slice(&start.to_be_bytes());
+                }
+            }
+        }
+        let inner: Vec<u8> = children.iter().flat_map(|(k, b)| boxed(k, b)).collect();
+        top[at].1 = [&old[..4], &inner].concat();
+        let path = dir.join(name);
+        let bytes: Vec<u8> = top.iter().flat_map(|(k, b)| boxed(k, b)).collect();
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_tiled_heic_keeps_its_profile() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let profile = exchanged().encode().unwrap();
+        for (name, of) in [
+            ("grid.heic", &[7_u16][..]),
+            ("tiles.heic", &[1, 2, 3, 4, 5, 6]),
+        ] {
+            let source = tiled_with_profile(dir.path(), name, of, &profile);
+            let (measured, copy) = copied(&source);
+            assert_eq!((measured.width, measured.height), (144, 100), "{name}");
+            // The left half is red above, which the profile makes blue.
+            let found = pixel(&copy, 30, 20);
+            assert!(close(found, [0, 0, 255], 12), "{name} {found:?}");
+        }
+    }
+
+    #[test]
+    fn an_unusable_profile_leaves_the_pixels() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let mut grey = ColorProfile::new_srgb();
+        grey.color_space = moxcms::DataColorSpace::Gray;
+        for (name, profile) in [
+            ("broken.jpg", vec![7_u8; 200]),
+            ("grey.jpg", grey.encode().unwrap()),
+        ] {
+            let source = filled(dir.path(), name, "64x64", "0xC83C3C");
+            let plain = pixel(&source, 32, 32);
+            with_profile(&source, &profile);
+            let (_, copy) = copied(&source);
+            let found = pixel(&copy, 32, 32);
+            assert!(close(found, plain, 3), "{name} {found:?} {plain:?}");
+        }
+    }
+
+    #[test]
+    fn a_turned_photo_is_upright() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = filled(dir.path(), "a.jpg", "40x20", "red");
+        with_exif(&source, &[field(Tag::Orientation, Value::Short(vec![6]))]);
+        let (m, _) = copied(&source);
+        assert_eq!((m.width, m.height), (20, 40));
+        assert!(m.portrait());
+    }
+
+    #[test]
+    fn a_large_photo_is_made_smaller_a_small_one_stays() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        for (name, size, expected) in [
+            ("big.jpg", "4000x3000", (3600, 2700)),
+            ("tall.jpg", "1000x7200", (500, 3600)),
+            ("small.jpg", "400x300", (400, 300)),
+            ("dot.png", "1x1", (1, 1)),
+            ("panorama.png", "20000x2", (3600, 2)),
+        ] {
+            let source = filled(dir.path(), name, size, "gray");
+            let (m, copy) = copied(&source);
+            assert_eq!((m.width, m.height), expected, "{name}");
+            let image = decoded(&std::fs::read(&copy).unwrap()).0;
+            assert_eq!(image.dimensions(), expected, "{name}");
+            // And such a picture can be cut too.
+            let cut = cut(&copy, 100.0, 100.0, Crop::default(), 150.0).unwrap();
+            assert!(!cut.is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_copy_has_no_place() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = filled(dir.path(), "a.jpg", "64x64", "red");
+        let degrees =
+            |parts: [u32; 3]| Value::Rational(parts.map(|num| Rational { num, denom: 1 }).to_vec());
+        with_exif(
+            &source,
+            &[
+                field(Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
+                field(Tag::GPSLatitude, degrees([47, 1, 0])),
+                field(Tag::GPSLongitudeRef, Value::Ascii(vec![b"E".to_vec()])),
+                field(Tag::GPSLongitude, degrees([11, 15, 0])),
+            ],
+        );
+        assert!(crate::exif::read_place(&source).is_some());
+        let before = std::fs::read(&source).unwrap();
+        let (_, copy) = copied(&source);
+        assert!(exif_of(&copy).is_none());
+        assert!(
+            !std::fs::read(&copy)
+                .unwrap()
+                .windows(4)
+                .any(|w| w == b"Exif")
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), before);
+    }
+
+    #[test]
+    fn a_blurred_photo_is_less_sharp() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let sharp = made(dir.path(), "a.jpg", "testsrc2=size=1024x768");
+        let blurred = made(dir.path(), "b.jpg", "testsrc2=size=1024x768,gblur=sigma=4");
+        let (sharp, blurred) = (copied(&sharp).0, copied(&blurred).0);
+        assert!(
+            sharp.sharpness > 4.0 * blurred.sharpness,
+            "{} {}",
+            sharp.sharpness,
+            blurred.sharpness
+        );
+    }
+
+    #[test]
+    fn clipped_pixels_make_a_worse_exposure() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let half = made(
+            dir.path(),
+            "half.jpg",
+            "color=gray:size=64x64,format=rgb24,drawbox=0:0:32:64:black:fill",
+        );
+        for (source, expected) in [
+            (filled(dir.path(), "gray.jpg", "64x64", "gray"), 1.0),
+            (filled(dir.path(), "white.jpg", "64x64", "white"), 0.0),
+            (half, 0.5),
+        ] {
+            let found = copied(&source).0.exposure;
+            assert!((found - expected).abs() < 0.02, "{source:?} {found}");
+        }
+    }
+
+    #[test]
+    fn the_same_view_twice_is_alike_another_is_not() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let view = "testsrc2=size=640x480";
+        let a = copied(&made(dir.path(), "a.jpg", view)).0;
+        let brighter = format!("{view},eq=brightness=0.08");
+        let brighter = copied(&made(dir.path(), "b.jpg", &brighter)).0;
+        let other = copied(&made(dir.path(), "c.jpg", "mandelbrot=size=640x480")).0;
+        assert!(a.alike(&brighter), "{:x} {:x}", a.print, brighter.print);
+        assert!(!a.alike(&other), "{:x} {:x}", a.print, other.print);
+    }
+
+    #[test]
+    fn alike_is_at_most_ten_bits_apart() {
+        let of = |print| Measured {
+            width: 2,
+            height: 1,
+            sharpness: 0.0,
+            exposure: 1.0,
+            print,
+        };
+        assert!(of(0).alike(&of(0x3FF)));
+        assert!(!of(0).alike(&of(0x7FF)));
+        assert!(!of(0).portrait());
+    }
+
+    /// A copy of the given size, left half red and right half blue.
+    fn halves(dir: &Path, w: u32, h: u32) -> PathBuf {
+        let filters = format!(
+            "color=red:size={w}x{h},format=rgb24,drawbox={}:0:{}:{h}:blue:fill",
+            w / 2,
+            w / 2
+        );
+        made(dir, &format!("halves-{w}x{h}.jpg"), &filters)
+    }
+
+    #[test]
+    fn a_cut_has_the_shape_of_its_place() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = halves(dir.path(), 4000, 3000);
+        let bytes = cut(&copy, 100.0, 100.0, Crop::default(), 150.0).unwrap();
+        let (image, profile) = decoded(&bytes);
+        assert_eq!(image.dimensions(), (591, 591));
+        assert!(profile.is_none());
+        // The middle of the picture: red meets blue in the middle of the cut.
+        assert!(close(image.get_pixel(280, 300).0, [255, 0, 0], 8));
+        assert!(close(image.get_pixel(310, 300).0, [0, 0, 255], 8));
+    }
+
+    #[test]
+    fn a_cut_is_never_enlarged() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = halves(dir.path(), 400, 300);
+        let bytes = cut(&copy, 100.0, 75.0, Crop::default(), 300.0).unwrap();
+        assert_eq!(decoded(&bytes).0.dimensions(), (400, 300));
+    }
+
+    #[test]
+    fn the_crop_stays_inside_the_photo() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = halves(dir.path(), 4000, 3000);
+        let at = |x: f32, y: f32| {
+            let bytes = cut(&copy, 100.0, 100.0, Crop { x, y }, 150.0).unwrap();
+            let image = decoded(&bytes).0;
+            assert_eq!(image.dimensions(), (591, 591));
+            // Red to the left of where the colours meet, blue to the right.
+            (0..591)
+                .filter(|&x| image.get_pixel(x, 300).0[0] > 128)
+                .count()
+        };
+        // 3000 of 4000 pixels are shown: 2000 or 1000 of them red.
+        let (left, right) = (at(0.0, 0.5), at(1.0, 0.0));
+        assert!(left.abs_diff(394) <= 2, "{left}");
+        assert!(right.abs_diff(197) <= 2, "{right}");
+        assert_eq!(at(-7.0, 9.0), left);
+        assert_eq!(at(f32::INFINITY, f32::NEG_INFINITY), right);
+        assert_eq!(at(f32::NAN, f32::NAN), at(0.5, 0.5));
+    }
+
+    #[test]
+    fn a_place_without_a_size_is_an_error() {
+        let copy = Path::new("no-such-copy.jpg");
+        for (w, h, dpi) in [
+            (0.0, 10.0, 150.0),
+            (10.0, f32::NAN, 150.0),
+            (10.0, 10.0, 0.0),
+            (10.0, 10.0, 150.0),
+        ] {
+            assert!(
+                cut(copy, w, h, Crop::default(), dpi).is_err(),
+                "{w} {h} {dpi}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_resolution_of_a_place_is_that_of_the_part_shown() {
+        let photo = Measured {
+            width: 3000,
+            height: 2000,
+            sharpness: 0.0,
+            exposure: 1.0,
+            print: 0,
+        };
+        // The width decides for a flat place, the height for a square one.
+        assert!((dpi_of(&photo, 254.0, 25.4) - 300.0).abs() < 0.1);
+        assert!((dpi_of(&photo, 254.0, 254.0) - 200.0).abs() < 0.1);
+        assert_eq!(dpi_of(&photo, 0.0, 10.0), 0.0);
+    }
+
+    fn photo(file: PathBuf) -> Photo {
+        Photo {
+            id: Uuid::now_v7(),
+            file,
+            tour: None,
+            taken: None,
+            place: None,
+        }
+    }
+
+    #[test]
+    fn a_broken_photo_is_reported_not_fatal() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let broken = dir.path().join("broken.jpg");
+        std::fs::write(&broken, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]).unwrap();
+        let photos = [
+            photo(filled(dir.path(), "a.jpg", "64x48", "red")),
+            photo(broken),
+            photo(filled(dir.path(), "b.png", "48x64", "blue")),
+        ];
+        let seen = Mutex::new(Vec::new());
+        let copies = dir.path().join("copies");
+        let (ok, bad) = copy_all(&photos, &copies, &|done, total| {
+            seen.lock().unwrap().push((done, total));
+        });
+        assert_eq!((ok.len(), bad.len()), (2, 1));
+        assert!(bad[0].starts_with("broken.jpg: "), "{}", bad[0]);
+        let folder = dir.path().to_string_lossy();
+        assert!(!bad[0].contains(folder.as_ref()), "{}", bad[0]);
+        for good in [&photos[0], &photos[2]] {
+            assert!(copies.join(format!("{}.jpg", good.id)).is_file());
+            assert!(ok.contains_key(&good.id));
+        }
+        // Nothing else, no rest of a failed one.
+        assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 2);
+        assert_eq!(*seen.lock().unwrap(), [(1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[test]
+    fn a_file_of_another_kind_is_reported_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("notes.jpg");
+        std::fs::write(&text, "no picture").unwrap();
+        let missing = dir.path().join("gone.jpg");
+        let (ok, bad) = copy_all(&[photo(text), photo(missing)], dir.path(), &|_, _| {});
+        assert!(ok.is_empty());
+        let folder = dir.path().to_string_lossy();
+        assert!(bad[0].starts_with("notes.jpg: "), "{}", bad[0]);
+        assert!(bad[1].starts_with("gone.jpg: "), "{}", bad[1]);
+        assert!(bad.iter().all(|b| !b.contains(folder.as_ref())), "{bad:?}");
+    }
+}

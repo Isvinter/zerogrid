@@ -77,6 +77,9 @@ serde_json = "1.0"
 thiserror = "2.0"
 toml = "1.2"
 unicode-normalization = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# The version `image` uses.
+moxcms = "0.8"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 # Only deflate, through flate2 with its pure-Rust backend.

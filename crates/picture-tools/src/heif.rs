@@ -96,6 +96,8 @@ struct Items {
     /// The properties of each item in their order: whether a reader must know
     /// it, and its place in `properties`, from 1.
     own: HashMap<u32, Vec<(bool, usize)>>,
+    /// The first of the items each derived one is made of.
+    first_source: HashMap<u32, u32>,
 }
 
 impl Items {
@@ -139,10 +141,39 @@ impl Items {
                         }
                     }
                 }
+                b"iref" => {
+                    let (version, _) = body.version()?;
+                    for (kind, body) in body.boxes()? {
+                        if &kind != b"dimg" {
+                            continue;
+                        }
+                        let mut body = Bytes(body);
+                        let from = body.id(version > 0)?;
+                        if body.number(2)? > 0 {
+                            let first = body.id(version > 0)?;
+                            items.first_source.insert(from, first);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
         Some(items)
+    }
+
+    /// The colour profile of the main picture, or of its first tile.
+    fn profile(&self) -> Option<Vec<u8>> {
+        let of = |item: &u32| {
+            self.own.get(item)?.iter().find_map(|&(_, place)| {
+                let (kind, body) = self.properties.get(place.checked_sub(1)?)?;
+                // The other kind of `colr` has numbers, no profile.
+                let profile = body
+                    .strip_prefix(b"prof")
+                    .or_else(|| body.strip_prefix(b"rICC"));
+                profile.filter(|_| kind == b"colr").map(<[u8]>::to_vec)
+            })
+        };
+        of(&self.primary).or_else(|| of(self.first_source.get(&self.primary)?))
     }
 
     fn parse_associations(&mut self, mut body: Bytes<'_>) -> Option<()> {
@@ -380,6 +411,12 @@ fn check_cover(grid: &Grid, tiles: &[[u64; 4]]) -> Result<(), String> {
     Ok(())
 }
 
+/// The ICC profile of the HEIF file at `path`, as the file says it; `None` if
+/// it has none or cannot be read. ffmpeg loses it where it puts tiles together.
+pub fn color_profile(path: &Path) -> Option<Vec<u8>> {
+    Items::parse(&read_meta(path).ok()??)?.profile()
+}
+
 /// The ffmpeg filters that make the whole, upright picture out of the tiles of
 /// the HEIC file at `path`; `None` for a picture that is not made of others,
 /// of any format, which ffmpeg converts and turns by itself. An error for a
@@ -565,6 +602,41 @@ mod tests {
             assert!(error.contains(reason), "{list} {at} {key} {value}: {error}");
         }
         assert!(with(places, 0, "stream_index", (-1).into()).is_err());
+    }
+
+    #[test]
+    fn the_profile_is_that_of_the_picture_or_of_its_first_tile() {
+        let boxed = |kind: &[u8], body: &[u8]| {
+            let size = u32::try_from(body.len() + 8).unwrap().to_be_bytes();
+            [&size[..], kind, body].concat()
+        };
+        // Item 7 is made of the items 1 and 2; property 1 is a profile,
+        // property 2 one of numbers only. `of` has property `place`.
+        let meta = |of: u8, place: u8| {
+            let ipco = [
+                boxed(b"colr", b"profTHE PROFILE"),
+                boxed(b"colr", b"nclx\0\x0c\0\x0d\0\x01\x80"),
+            ];
+            let ipma = [&[0; 4][..], &1_u32.to_be_bytes(), &[0, of, 1, place]].concat();
+            let iprp = [boxed(b"ipco", &ipco.concat()), boxed(b"ipma", &ipma)];
+            let dimg = boxed(b"dimg", &[0, 7, 0, 2, 0, 1, 0, 2]);
+            [
+                vec![0; 4],
+                boxed(b"pitm", &[0, 0, 0, 0, 0, 7]),
+                boxed(b"iref", &[&[0; 4][..], &dimg].concat()),
+                boxed(b"iprp", &iprp.concat()),
+            ]
+            .concat()
+        };
+        let of = |item, place| Items::parse(&meta(item, place)).unwrap().profile();
+        let found = Some(b"THE PROFILE".to_vec());
+        assert_eq!(of(7, 1), found);
+        assert_eq!(of(1, 1), found);
+        // Another tile, numbers instead of a profile, a property that is not there.
+        assert_eq!(of(2, 1), None);
+        assert_eq!(of(7, 2), None);
+        assert_eq!(of(7, 3), None);
+        assert_eq!(color_profile(&fixture("tiled.heic")), None);
     }
 
     /// Only the main picture counts, not a grid of another one.

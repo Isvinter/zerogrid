@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 core-gpx.workspace = true
 core-track.workspace = true
+image.workspace = true
+moxcms.workspace = true
 picture-tools.workspace = true
 serde.workspace = true
 thiserror.workspace = true

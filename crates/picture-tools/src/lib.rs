@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 mod heif;
 pub mod metadata;
 
+pub use heif::color_profile;
+
 /// The file extensions, in lower case, of the pictures of these formats.
 pub const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "heic", "heif", "webp"];
 

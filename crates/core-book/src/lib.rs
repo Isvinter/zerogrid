@@ -3,11 +3,13 @@
 
 pub mod exif;
 pub mod folder;
+pub mod picture;
 pub mod source;
 pub mod when;
 
 pub use exif::{Taken, read_place, read_taken};
 pub use folder::from_folder;
+pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of};
 pub use source::{Day, Note, Photo, Source, Tour, days};
 pub use when::LocalTime;
 
