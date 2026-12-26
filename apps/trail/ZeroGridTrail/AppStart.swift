@@ -151,7 +151,8 @@ enum AppStart {
             try? files.removeItem(at: data)
             try? files.removeItem(at: documents.appendingPathComponent("Import"))
         }
-        let host = try CoreHost(dataDirectory: data, documentsDirectory: documents)
+        // Only now, after `-resetData`: opening creates the database.
+        let host = try CoreHost.shared.get()
         TransferController.excludeOutboxFromBackup(host.core)
         let engine = ValhallaMobileEngine()
         host.core.setValhallaEngine(engine: engine)

@@ -22,6 +22,9 @@ private final class FakeCallCore: @unchecked Sendable {
     private var _holds = false
     private var _known: Bool? = true
     private var _available: Bool? = true
+    private var _why = "unreachable"
+    private var _holdsSupport = false
+    private let supportGate = DispatchSemaphore(value: 0)
 
     init(_ log: CallLog) { self.log = log }
 
@@ -39,6 +42,18 @@ private final class FakeCallCore: @unchecked Sendable {
         set { lock.withLock { _available = newValue } }
     }
 
+    /// The error of `available` when it is nil.
+    var why: String {
+        get { lock.withLock { _why } }
+        set { lock.withLock { _why = newValue } }
+    }
+    /// `available` waits for `answerSupport`.
+    var holdsSupport: Bool {
+        get { lock.withLock { _holdsSupport } }
+        set { lock.withLock { _holdsSupport = newValue } }
+    }
+    func answerSupport() { supportGate.signal() }
+
     func willReturn(_ id: String) { lock.withLock { _ids.append(.success(id)) } }
     func willFail(_ code: String) {
         lock.withLock { _ids.append(.failure(CoreError.Failed(code: code, message: "broken"))) }
@@ -51,13 +66,17 @@ private final class FakeCallCore: @unchecked Sendable {
     }
 
     private func answer(_ value: Bool?) throws -> Bool {
-        guard let value else { throw CoreError.Failed(code: "unreachable", message: "broken") }
+        guard let value else { throw CoreError.Failed(code: why, message: "broken") }
         return value
     }
 
     var calls: CallCalls {
         CallCalls(
-            available: { self.offMain("core available"); return try self.answer(self.available) },
+            available: {
+                self.offMain("core available")
+                if self.holdsSupport { self.supportGate.wait() }
+                return try self.answer(self.available)
+            },
             known: { self.offMain("core known"); return try self.answer(self.known) },
             start: { peer in
                 self.offMain("core start \(peer)")
@@ -67,6 +86,7 @@ private final class FakeCallCore: @unchecked Sendable {
             answer: { self.log.add("core answer \($0)") },
             decline: { self.log.add("core decline \($0)") },
             hangup: { self.log.add("core hangup \($0)") },
+            woken: { self.log.add("core woken") },
             listen: { self.log.add("core listen \($0)") },
             networkChanged: { self.log.add("core network") },
             media: { call, _ in self.log.add("core media \(call)") })
@@ -81,7 +101,10 @@ private final class FakeSystem: CallSystem {
     var confirms = true
     /// What `ring` returns; nil waits for `rang`.
     var rings: Bool? = true
+    /// What `ringNow` tells before it returns; nil waits for `rangNow`.
+    var ringsNow: Bool? = true
     private(set) var ids: [UUID] = []
+    private var ringingNow: [@MainActor (Bool) -> Void] = []
     private var ringing: CheckedContinuation<Bool, Never>?
     private let log: CallLog
 
@@ -108,6 +131,16 @@ private final class FakeSystem: CallSystem {
         ringing?.resume(returning: shows)
         ringing = nil
     }
+    func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
+        note("ringNow \(name)", id)
+        if let ringsNow { done(ringsNow) } else { ringingNow.append(done) }
+    }
+    func rangNow(_ shows: Bool) {
+        let done = ringingNow
+        ringingNow = []
+        done.forEach { $0(shows) }
+    }
+    func rename(_ id: UUID, name: String) { note("rename \(name)", id) }
     func answer(_ id: UUID) {
         note("answer", id)
         if confirms { delegate?.systemAnswered(id) }
@@ -230,7 +263,7 @@ final class CallControllerTests: XCTestCase {
         calls = CallController(
             calls: core.calls, system: system, sound: sound, network: network, permissions: microphone,
             background: background, news: news.eraseToAnyPublisher(), endSeconds: 0.1,
-            tellSeconds: 0.4, expiredSeconds: 0.05)
+            tellSeconds: 0.4, expiredSeconds: 0.05, wokenSeconds: 0.3)
         let log = log!
         calls.onRuns = { log.add("runs \($0)") }
         calls.onRinging = { log.add("tone \($0)") }
@@ -855,6 +888,655 @@ final class CallControllerTests: XCTestCase {
         XCTAssertFalse(background.holds)
     }
 
+    // MARK: - Woken by a push
+
+    private func ended() -> [String] { log.lines.filter { $0.hasPrefix("system ended") } }
+
+    func testAPushShowsACallBeforeItReturns() {
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"])
+        XCTAssertTrue(background.holds)
+        XCTAssertNil(calls.shown)
+    }
+
+    func testTheNameFollows() async {
+        calls.woken()
+        let id = system.id
+        tell("B", .incoming, own: false)
+        await settle()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "system rename Kim"])
+        XCTAssertNil(calls.shown, "iOS shows it")
+        XCTAssertTrue(background.holds)
+        // The core has told, so its silence means nothing any more.
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(ended(), [])
+        system.delegate?.systemAnswered(id)
+        XCTAssertEqual(calls.shown?.name, "Kim")
+        XCTAssertEqual(log.count("runs true"), 1)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertFalse(background.holds)
+        XCTAssertEqual(system.ids, [id])
+        XCTAssertEqual(background.begun, 1)
+    }
+
+    func testTheNameWaitsUntilTheSystemShowsTheCall() async {
+        system.ringsNow = nil
+        calls.woken()
+        tell("B", .incoming, own: false)
+        await settle()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"])
+        system.rangNow(true)
+        XCTAssertEqual(log.lines.last, "system rename Kim")
+
+        // Answered before that.
+        tell("B", .over(reason: "cancelled"), own: false)
+        log.clear()
+        calls.woken()
+        tell("D", .incoming, own: false)
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer D"), 1)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        system.rangNow(true)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        XCTAssertEqual(log.count("core answer D"), 1)
+    }
+
+    func testTheAppShowsTheCallOfAPushOnceItIsKnown() {
+        system.showsIncoming = false
+        calls.woken()
+        XCTAssertNil(calls.shown)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(calls.shown?.phase, .incoming)
+        XCTAssertEqual(calls.shown?.id, system.id)
+    }
+
+    func testAnsweringBeforeTheCallIsKnown() async {
+        calls.woken()
+        let id = system.id
+        system.delegate?.systemAnswered(id)
+        system.delegate?.systemAnswered(id)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core answer") })
+        tell("B", .incoming, own: false)
+        await settle()
+        XCTAssertEqual(
+            log.lines,
+            ["system ringNow ZeroGrid", "core woken", "runs true", "core answer B", "system rename Kim"])
+        XCTAssertEqual(calls.shown?.id, id)
+        XCTAssertEqual(calls.shown?.phase, .connecting)
+        XCTAssertTrue(calls.pageOpen)
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertFalse(background.holds)
+        calls.hangup()
+        XCTAssertEqual(log.count("core hangup B"), 1)
+        XCTAssertEqual(log.count("runs false"), 1)
+    }
+
+    func testDecliningBeforeTheCallIsKnown() async {
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core decline") })
+        XCTAssertTrue(background.holds, "the core has not told yet")
+        tell("B", .incoming, own: false)
+        tell("B", .incoming, own: false)
+        await settle()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "core decline B"])
+        XCTAssertNil(calls.shown)
+        XCTAssertTrue(background.holds, "the core has only queued it")
+        await wait("given back") { !background.holds }
+        tell("B", .over(reason: "declined"), own: false)
+        XCTAssertEqual(ended(), [])
+    }
+
+    func testAPushAfterDecliningDoesNotRingAgain() async {
+        system.ringsNow = nil
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        calls.woken()
+        XCTAssertEqual(system.ids.count, 2, "the system knows the first as ended")
+        XCTAssertEqual(log.count("core woken"), 2)
+        tell("B", .incoming, own: false)
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        XCTAssertEqual(log.count("core decline B"), 1)
+        await wait("given back") { !background.holds }
+    }
+
+    func testAnsweringAnUnknownCallTakesTheAudio() async {
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.lines.last, "runs true")
+        XCTAssertNil(calls.shown)
+        XCTAssertFalse(calls.pageOpen)
+        news.send(.nothingRings)
+        XCTAssertEqual(
+            log.lines, ["system ringNow ZeroGrid", "core woken", "runs true", "runs false", "system ended remote"])
+        XCTAssertNil(calls.shown, "nothing to say")
+        XCTAssertFalse(background.holds)
+    }
+
+    func testHangingUpAnUnknownCall() {
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        system.delegate?.systemEnded(system.id)
+        XCTAssertEqual(log.lines.suffix(2), ["runs true", "runs false"])
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.lines.last, "core decline B")
+        XCTAssertNil(calls.shown)
+    }
+
+    /// The mute button of iOS is there as soon as the call is answered.
+    func testMutingAnUnknownCall() {
+        calls.woken()
+        system.delegate?.systemMuted(system.id, true)
+        XCTAssertFalse(calls.muted, "it only rings")
+        system.delegate?.systemAnswered(system.id)
+        system.delegate?.systemMuted(system.id, true)
+        tell("B", .incoming, own: false)
+        XCTAssertTrue(calls.muted)
+        tell("B", .over(reason: "hangup"), own: false)
+        XCTAssertFalse(calls.muted)
+
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        system.delegate?.systemMuted(system.id, true)
+        news.send(.nothingRings)
+        XCTAssertFalse(calls.muted)
+    }
+
+    func testNothingRingsEndsTheCall() async {
+        calls.woken()
+        news.send(.nothingRings)
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "system ended remote"])
+        XCTAssertFalse(background.holds)
+        news.send(.nothingRings)
+        // The answer here was on its way.
+        system.delegate?.systemAnswered(system.id)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(ended().count, 1)
+        XCTAssertEqual(log.count("runs true"), 0)
+        // The next call rings as ever.
+        await kimCalls()
+        XCTAssertEqual(system.ids.count, 2)
+    }
+
+    func testNothingRingsBeforeTheSystemShowsTheCall() async {
+        system.ringsNow = nil
+        calls.woken()
+        news.send(.nothingRings)
+        XCTAssertEqual(ended(), [], "iOS does not know it yet")
+        XCTAssertTrue(background.holds, "somebody has to end it")
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended remote"])
+        await wait("given back") { !background.holds }
+    }
+
+    func testACallOfAPushThatEndsBeforeTheSystemShowsIt() {
+        system.ringsNow = nil
+        calls.woken()
+        tell("B", .incoming, own: false)
+        tell("B", .over(reason: "cancelled"), own: false)
+        XCTAssertEqual(ended(), [])
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended remote"])
+        XCTAssertEqual(log.count("system rename Kim"), 0)
+    }
+
+    func testNoAnswerOfTheCoreEndsTheCall() async {
+        calls.woken()
+        await wait(for: "system ended remote")
+        XCTAssertFalse(background.holds)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core decline") })
+    }
+
+    /// The core waits anew with every push.
+    func testASecondPushIsTheSameCallAndWaitsAnew() async {
+        calls.woken()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        system.ringsNow = false
+        calls.woken()
+        XCTAssertEqual(system.ids.count, 1)
+        XCTAssertEqual(log.count("system ringNow ZeroGrid"), 2)
+        XCTAssertEqual(log.count("core woken"), 2)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(ended(), [])
+        await wait(for: "system ended remote")
+        XCTAssertEqual(background.begun, 1)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testAPushForTheCallThatRingsIsTheSameCall() async {
+        await kimCalls()
+        let id = system.id
+        system.ringsNow = false
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ring Kim", "system ringNow Kim", "core woken"])
+        // The core tells it once more.
+        tell("B", .incoming, own: false)
+        await settle()
+        XCTAssertEqual(system.ids, [id])
+        XCTAssertEqual(log.lines.count, 3)
+        system.delegate?.systemAnswered(id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        XCTAssertEqual(background.begun, 1)
+    }
+
+    func testAPushBeforeTheSystemWasAskedForTheCall() async {
+        tell("B", .incoming, own: false)
+        calls.woken()
+        await settle()
+        XCTAssertEqual(log.lines, ["system ringNow Kim", "core woken"], "one is enough")
+        tell("B", .over(reason: "cancelled"), own: false)
+        XCTAssertEqual(ended(), ["system ended remote"])
+
+        // It ends before the system has answered.
+        system.ringsNow = nil
+        log.clear()
+        tell("D", .incoming, own: false)
+        calls.woken()
+        tell("D", .over(reason: "cancelled"), own: false)
+        await settle()
+        XCTAssertEqual(ended(), [])
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended remote"])
+    }
+
+    /// Trail was halted while Kim's call B rang in silence, so nobody told of its end. The push is
+    /// for the next call, but the core still takes it for B.
+    private func pushAfterAnUnheardEnd(refused: Bool, line: UInt = #line) async {
+        system.rings = !refused
+        await kimCalls(line: line)
+        if !refused { background.expire() }
+        XCTAssertFalse(background.holds, line: line)
+        system.rings = true
+        log.clear()
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"], "it may be somebody else", line: line)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.lines.last, "system rename Kim", line: line)
+        tell("B", .over(reason: "no_answer"), own: false)
+        XCTAssertEqual(ended(), ["system ended unanswered"], line: line)
+        XCTAssertEqual(log.count("core woken"), 2, "is there another one?", line: line)
+        XCTAssertTrue(background.holds, line: line)
+    }
+
+    private func theNextCallRings(line: UInt = #line) async {
+        tell("D", .incoming, peer: "alex", own: false)
+        await wait(for: "system ring Alex", line: line)
+        await settle()
+        XCTAssertEqual(system.ids.count, 3, "B had two", line: line)
+        XCTAssertTrue(background.holds, line: line)
+        system.delegate?.systemAnswered(system.id)
+        tell("D", .talking, peer: "alex", own: false, ms: 0)
+        XCTAssertFalse(background.holds, line: line)
+        tell("D", .over(reason: "hangup"), peer: "alex", own: false)
+        XCTAssertEqual(log.count("core woken"), 2, "one question for a push", line: line)
+        XCTAssertFalse(background.holds, line: line)
+    }
+
+    func testTheCallAfterAnUnheardEndRings() async {
+        await pushAfterAnUnheardEnd(refused: false)
+        await theNextCallRings()
+    }
+
+    func testTheCallAfterOneThatDidNotRingRings() async {
+        await pushAfterAnUnheardEnd(refused: true)
+        await theNextCallRings()
+    }
+
+    func testNoCallAfterAnUnheardEnd() async {
+        await pushAfterAnUnheardEnd(refused: false)
+        news.send(.nothingRings)
+        XCTAssertFalse(background.holds)
+        news.send(.nothingRings)
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(log.count("core woken"), 2)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testNoAnswerAfterAnUnheardEnd() async {
+        await pushAfterAnUnheardEnd(refused: true)
+        await wait("given back") { !background.holds }
+        news.send(.nothingRings)
+        XCTAssertEqual(log.count("core woken"), 2)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testAnAnsweredCallThatWasOverAsksForTheNext() async {
+        await kimCalls()
+        background.expire()
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("system rename Kim"), 0)
+        tell("B", .connecting, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        tell("B", .over(reason: "cancelled"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+        news.send(.nothingRings)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testNothingIsAskedAfterATalkOrADecisionHere() async {
+        await kimCalls()
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        tell("B", .over(reason: "declined"), own: false)
+        XCTAssertEqual(log.count("core woken"), 1)
+
+        tell("D", .incoming, own: false)
+        await wait("the next one") { log.count("system ring Kim") == 2 }
+        await settle()
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        tell("D", .talking, own: false, ms: 0)
+        tell("D", .over(reason: "hangup"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+    }
+
+    /// The button takes the silent call by one of its own; the push was for the next one all the same.
+    func testTheButtonForASilentCallThatWasOver() async {
+        system.rings = false
+        await kimCalls()
+        system.ringsNow = false
+        calls.woken()
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertEqual(log.count("core answer B"), 1)
+        tell("B", .over(reason: "no_answer"), own: false)
+        XCTAssertEqual(log.count("core woken"), 2)
+    }
+
+    /// iOS did not let the call ring, or no longer; the push may bring it back.
+    func testAPushForACallThatRingsInSilence() async {
+        system.rings = false
+        await kimCalls()
+        system.ringsNow = false
+        calls.woken()
+        XCTAssertFalse(background.holds)
+        system.ringsNow = true
+        calls.woken()
+        XCTAssertTrue(background.holds)
+        XCTAssertEqual(system.ids.count, 3, "never again one that was refused")
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+    }
+
+    /// The system may refuse an id that it was told is over, and the phone would stay silent.
+    func testAPushForASilentCallHasANewId() async {
+        await kimCalls()
+        let old = system.id
+        background.expire()
+        XCTAssertEqual(ended(), ["system ended unanswered"])
+        calls.woken()
+        let new = system.id
+        XCTAssertNotEqual(new, old)
+        // What comes late for the old one touches nothing.
+        system.delegate?.systemAnswered(old)
+        system.delegate?.systemEnded(old)
+        calls.wokenShows(old, false)
+        XCTAssertEqual(log.count("runs true"), 0)
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("core answer") || $0.hasPrefix("core decline") })
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        // One more push for the one that is shown now.
+        calls.woken()
+        XCTAssertEqual(system.ids, [old, new])
+        system.delegate?.systemAnswered(new)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        let shown = calls.shown?.id
+        tell("B", .talking, own: false, ms: 0)
+        XCTAssertEqual(calls.shown?.id, shown)
+        XCTAssertEqual(calls.shown?.phase, .talking)
+        system.delegate?.systemMuted(old, true)
+        system.delegate?.systemEnded(old)
+        XCTAssertFalse(calls.muted)
+        XCTAssertEqual(calls.shown?.phase, .talking)
+        tell("B", .over(reason: "hangup"), own: false)
+        XCTAssertEqual(ended(), ["system ended unanswered", "system ended remote"])
+        XCTAssertEqual(log.count("runs true"), 1)
+        XCTAssertEqual(log.count("runs false"), 1)
+        XCTAssertFalse(background.holds)
+    }
+
+    func testAPushForADeclinedCallHasANewId() async {
+        calls.woken()
+        let old = system.id
+        system.delegate?.systemEnded(old)
+        system.ringsNow = nil
+        calls.woken()
+        let new = system.id
+        XCTAssertNotEqual(new, old)
+        for id in [old, new] {
+            system.delegate?.systemAnswered(id)
+            system.delegate?.systemEnded(id)
+        }
+        XCTAssertEqual(log.count("runs true"), 0)
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("core decline B"), 1)
+        XCTAssertEqual(log.count("core answer B"), 0)
+        await wait("given back") { !background.holds }
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testAPushAfterARefusedOneHasANewId() async {
+        system.ringsNow = false
+        calls.woken()
+        let old = system.id
+        system.ringsNow = true
+        calls.woken()
+        XCTAssertNotEqual(system.id, old)
+        calls.wokenShows(old, false)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("system rename Kim"), 1)
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        XCTAssertEqual(background.begun, 1)
+    }
+
+    /// The end waits for the answer of the system; the push takes it back, and there is one display.
+    func testAPushForASilentCallTheSystemHasNotAnsweredFor() async {
+        system.rings = nil
+        await kimCalls()
+        background.expire()
+        XCTAssertEqual(ended(), [], "the system does not know it yet")
+        calls.woken()
+        XCTAssertEqual(system.ids.count, 1)
+        system.rang(true)
+        await settle()
+        XCTAssertEqual(ended(), [])
+        system.delegate?.systemAnswered(system.id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+    }
+
+    func testAPushDuringATalkShowsAndEndsAtOnce() async {
+        await talkToKim()
+        let id = system.id
+        log.clear()
+        system.ringsNow = nil
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid"], "the core is not asked")
+        XCTAssertNotEqual(system.id, id)
+        system.rangNow(true)
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "system ended failed"])
+        XCTAssertEqual(calls.shown?.id, id)
+        XCTAssertEqual(calls.shown?.phase, .talking)
+
+        log.clear()
+        system.ringsNow = false
+        calls.woken()
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid"], "nothing to end")
+    }
+
+    func testAPushDuringAnOwnCallLeavesIt() async {
+        await callKim()
+        calls.woken()
+        XCTAssertEqual(ended(), ["system ended failed"])
+        XCTAssertEqual(log.count("core woken"), 0)
+        XCTAssertEqual(calls.shown?.phase, .calling)
+    }
+
+    func testNotDisturbedAfterAPushDeclinesNothing() async {
+        for late in [false, true] {
+            log.clear()
+            system.ringsNow = late ? nil : false
+            calls.woken()
+            tell(late ? "D" : "B", .incoming, own: false)
+            system.rangNow(false)
+            await settle()
+            XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"])
+            XCTAssertNil(calls.shown)
+            XCTAssertFalse(background.holds)
+            tell(late ? "D" : "B", .over(reason: "no_answer"), own: false)
+            XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "sound close"])
+        }
+        // Nobody calls.
+        log.clear()
+        system.ringsNow = false
+        calls.woken()
+        news.send(.nothingRings)
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken"])
+        XCTAssertFalse(background.holds)
+    }
+
+    func testTheButtonWhileACallIsUnknown() async {
+        calls.woken()
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertEqual(calls.message, CallTexts.running)
+        await settle()
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("system start") })
+        // It was Kim: now the button takes the call.
+        tell("B", .incoming, own: false)
+        calls.call(peer: "kim", name: "Kim")
+        XCTAssertNil(calls.message)
+        XCTAssertEqual(log.count("core answer B"), 1)
+    }
+
+    func testAPushWhileTheMicrophoneIsAskedFor() async {
+        microphone.now = .undetermined
+        calls.call(peer: "kim", name: "Kim")
+        await wait("the question") { microphone.asked == 1 }
+        calls.woken()
+        microphone.answer(true)
+        await settle()
+        XCTAssertFalse(log.lines.contains { $0.hasPrefix("system start") })
+        XCTAssertEqual(calls.message, CallTexts.running)
+    }
+
+    func testAnUnknownCallEndsWhenTheTimeInTheBackgroundIsOver() {
+        calls.woken()
+        background.expire()
+        XCTAssertEqual(ended(), ["system ended unanswered"])
+        XCTAssertFalse(background.holds)
+
+        // A declined one is still declined should the core tell of it.
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        background.expire()
+        XCTAssertFalse(background.holds)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.count("core decline B"), 1)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testResetEndsAWokenCall() {
+        calls.woken()
+        system.delegate?.systemAnswered(system.id)
+        calls.reset()
+        XCTAssertEqual(ended(), ["system ended failed"])
+        XCTAssertEqual(log.count("runs false"), 1)
+        XCTAssertFalse(background.holds)
+        news.send(.nothingRings)
+        XCTAssertEqual(ended().count, 1)
+    }
+
+    func testTheSystemForgetsAWokenCall() {
+        calls.woken()
+        system.delegate?.systemReset()
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(log.lines, ["system ringNow ZeroGrid", "core woken", "core decline B"])
+    }
+
+    func testTheEndForLackOfTimeIsNotHeldForLong() async {
+        system.ringsNow = nil
+        calls.woken()
+        background.expire()
+        XCTAssertTrue(background.holds, "somebody has to end it")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertFalse(background.holds)
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended unanswered"])
+    }
+
+    func testADeclinedCallThatIsShownAgainIsEndedInTime() async {
+        calls.woken()
+        system.delegate?.systemEnded(system.id)
+        system.ringsNow = nil
+        calls.woken()
+        news.send(.nothingRings)
+        XCTAssertTrue(background.holds, "somebody has to end it")
+        system.rangNow(true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        await wait("given back") { !background.holds }
+    }
+
+    func testACallShownBeforeIsTooMuchBesideAnother() async {
+        await kimCalls()
+        let id = system.id
+        log.clear()
+        calls.woken(shown: UUID(), shows: true)
+        XCTAssertEqual(log.lines, ["system ended failed", "core woken"])
+        log.clear()
+        let late = UUID()
+        calls.woken(shown: late, shows: nil)
+        XCTAssertEqual(log.lines, ["core woken"])
+        calls.wokenShows(late, true)
+        XCTAssertEqual(ended(), ["system ended failed"])
+        system.delegate?.systemAnswered(id)
+        XCTAssertEqual(log.count("core answer B"), 1)
+        calls.reset()
+        // The question for the support, which is on another thread.
+        await settle()
+
+        // Beside one that waits.
+        calls.woken()
+        let waits = system.id
+        log.clear()
+        calls.woken(shown: UUID(), shows: true)
+        XCTAssertEqual(log.lines, ["system ended failed", "core woken"])
+        tell("D", .incoming, own: false)
+        XCTAssertEqual(calls.shown, nil)
+        system.delegate?.systemAnswered(waits)
+        XCTAssertEqual(log.count("core answer D"), 1)
+    }
+
+    /// The push came before there was a controller.
+    func testACallTheSystemWasAskedToShowBefore() async {
+        let id = UUID()
+        calls.woken(shown: id, shows: nil)
+        XCTAssertEqual(log.lines, ["core woken"])
+        XCTAssertTrue(background.holds)
+        tell("B", .incoming, own: false)
+        calls.wokenShows(id, true)
+        XCTAssertEqual(log.lines, ["core woken", "system rename Kim"])
+        XCTAssertEqual(system.id, id)
+        tell("B", .over(reason: "cancelled"), own: false)
+
+        // iOS has said so before.
+        log.clear()
+        calls.woken(shown: UUID(), shows: true)
+        news.send(.nothingRings)
+        XCTAssertEqual(log.lines, ["core woken", "system ended remote"])
+
+        // Over before iOS has said whether it shows the call.
+        log.clear()
+        let last = UUID()
+        calls.woken(shown: last, shows: nil)
+        news.send(.nothingRings)
+        calls.wokenShows(last, true)
+        XCTAssertEqual(log.lines, ["core woken", "system ended remote"])
+    }
+
     // MARK: - The microphone
 
     func testAnsweringWithoutTheMicrophoneSaysSo() async {
@@ -1044,6 +1726,147 @@ final class CallControllerTests: XCTestCase {
         XCTAssertEqual(log.lines.last, "core listen false")
         calls.setInFront(true)
         await wait("the server's answer") { !calls.supported }
+    }
+
+    /// What was known before is no answer of the server, nor is an error.
+    func testTheServersOwnAnswerIsTold() async {
+        var told: [Bool] = []
+        calls.onSupport = { told.append($0) }
+        core.known = true
+        core.available = nil
+        calls.refreshSupport()
+        await wait(for: "core available")
+        await settle()
+        XCTAssertEqual(told, [])
+        core.available = true
+        calls.refreshSupport()
+        await wait("the answer") { !told.isEmpty }
+        XCTAssertEqual(told, [true], "also when nothing changes here")
+        core.known = false
+        core.available = false
+        calls.refreshSupport()
+        await wait("the answer") { told.count == 2 }
+        XCTAssertEqual(told, [true, false])
+    }
+
+    /// Signed out, but Trail ended before it could say so: nothing may go on ringing here.
+    func testNobodySignedInIsToldAsNoCalls() async {
+        var told: [Bool] = []
+        calls.onSupport = { told.append($0) }
+        core.known = false
+        core.available = nil
+        calls.refreshSupport()
+        await wait(for: "core available")
+        await settle()
+        XCTAssertEqual(told, [], "not reached")
+        core.why = "not_signed_in"
+        calls.refreshSupport()
+        await wait("the answer") { !told.isEmpty }
+        XCTAssertEqual(told, [false])
+        // Of an account that went.
+        core.holdsSupport = true
+        calls.refreshSupport()
+        await wait("the question") { log.count("core available") == 3 }
+        core.holdsSupport = false
+        core.available = true
+        calls.reset()
+        core.answerSupport()
+        await wait("the new account") { told.count == 2 }
+        await settle()
+        XCTAssertEqual(told, [false, true])
+    }
+
+    /// Back from the Control Centre, where the network was turned on: Trail was in front all along.
+    func testTheServerIsAskedAgainUntilItAnswers() async {
+        core.known = false
+        core.available = nil
+        calls.setInFront(true)
+        await wait(for: "core available")
+        await settle()
+        core.available = true
+        calls.setInFront(true)
+        await wait("the support") { calls.supported }
+        await settle()
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2, "it has answered")
+        XCTAssertEqual(log.count("core listen true"), 1)
+        calls.reset()
+        await wait("the new account") { log.count("core available") == 3 }
+        await settle()
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 3)
+    }
+
+    /// The network came by itself while Trail was in front all along.
+    func testTheServerIsAskedAgainWithTheNetwork() async {
+        core.known = false
+        core.available = nil
+        network.onChange?()
+        await settle()
+        XCTAssertEqual(log.count("core available"), 0, "not in front")
+        calls.setInFront(true)
+        await wait(for: "core available")
+        await settle()
+        core.available = true
+        network.onChange?()
+        await wait("the support") { calls.supported }
+        await settle()
+        network.onChange?()
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2, "it has answered")
+        XCTAssertEqual(log.count("core network"), 3)
+    }
+
+    func testAnotherNetworkIsTold() {
+        var told = 0
+        calls.onNetwork = { told += 1 }
+        network.onChange?()
+        XCTAssertEqual(told, 1)
+    }
+
+    func testOneQuestionForTheSupportAtATime() async {
+        core.known = false
+        core.available = nil
+        core.holdsSupport = true
+        calls.setInFront(true)
+        await wait(for: "core available")
+        calls.setInFront(true)
+        calls.setInFront(true)
+        await settle()
+        XCTAssertEqual(log.count("core available"), 1)
+        core.holdsSupport = false
+        core.available = true
+        core.answerSupport()
+        await wait("the support") { calls.supported }
+        await settle()
+        XCTAssertEqual(log.count("core available"), 1)
+    }
+
+    /// iOS halts Trail with the question under way, which then fails: that must not use up the return.
+    func testAQuestionThatFailsAfterTheReturnIsAskedAgainOnce() async {
+        core.known = false
+        core.available = nil
+        core.holdsSupport = true
+        calls.setInFront(true)
+        await wait(for: "core available")
+        calls.setInFront(false)
+        calls.setInFront(true)
+        core.holdsSupport = false
+        core.answerSupport()
+        await wait("the second question") { log.count("core available") == 2 }
+        await settle()
+        XCTAssertEqual(log.count("core available"), 2)
+    }
+
+    func testTheCallerOfAPushIsTold() async {
+        var known = 0
+        calls.onCallerKnown = { known += 1 }
+        calls.woken()
+        XCTAssertEqual(known, 0)
+        tell("B", .incoming, own: false)
+        XCTAssertEqual(known, 1)
     }
 
     func testResetEndsEverything() async {

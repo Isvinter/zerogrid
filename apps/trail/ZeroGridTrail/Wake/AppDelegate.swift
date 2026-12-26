@@ -1,11 +1,11 @@
 import UIKit
 import UserNotifications
 
-/// The app's delegate, for what only it hears of: Apple's token for wake-ups, and
-/// the notices of messages, tapped or arriving while Trail is in front. A token
-/// or a tap that comes before the app has started waits here for it. On its own
-/// it asks and registers nothing: in the unit tests and with `-messageFakes` no
-/// controller comes.
+/// The app's delegate, for what only it hears of: Apple's token for wake-ups, the
+/// notices of messages, tapped or arriving while Trail is in front, and the launch
+/// for a call. A token or a tap that comes before the app has started waits here
+/// for it. On its own it asks and registers nothing: in the unit tests and with
+/// `-messageFakes` no controller comes.
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
     private var wake: WakeController?
@@ -16,6 +16,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private var heldTap: WakeTap?
     /// Whether a notice of this peer shows while Trail is in front.
     private var presents: ((String?) -> Bool)?
+    /// The pushes for calls.
+    let callWake = CallWake()
 
     func application(
         _ application: UIApplication,
@@ -23,6 +25,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) -> Bool {
         // Before the launch ends, or the tap that starts the app is not told.
         UNUserNotificationCenter.current().delegate = self
+        callWake.launched()
         return true
     }
 

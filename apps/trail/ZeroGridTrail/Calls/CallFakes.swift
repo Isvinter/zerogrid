@@ -28,6 +28,7 @@ private final class FakeCallStore: @unchecked Sendable {
             answer: { [self] in talk($0, after: 0) },
             decline: { [self] in end($0) },
             hangup: { [self] in end($0) },
+            woken: {},
             listen: { [self] in if $0 { kimCalls() } },
             networkChanged: {},
             media: { _, _ in })
@@ -96,8 +97,8 @@ extension CallController {
         let calls = CallCalls(
             available: { false }, known: { false },
             start: { _ in throw CoreError.Failed(code: "calls_unsupported", message: "no calls") },
-            answer: { _ in }, decline: { _ in }, hangup: { _ in }, listen: { _ in }, networkChanged: {},
-            media: { _, _ in })
+            answer: { _ in }, decline: { _ in }, hangup: { _ in }, woken: {}, listen: { _ in },
+            networkChanged: {}, media: { _, _ in })
         return standIn(calls, news: PassthroughSubject())
     }
 

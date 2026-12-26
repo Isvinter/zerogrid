@@ -18,6 +18,10 @@ final class CallKitSystem: NSObject, CallSystem {
     private let audio = CallAudio()
     /// The calls whose end neither side has told yet, so that each end is told once.
     private var calls: Set<UUID> = []
+    /// Those among them that CallKit took and so shows, whatever it says to a second report.
+    private var taken: Set<UUID> = []
+    /// Those whose first report CallKit has not answered yet.
+    private var asked: Set<UUID> = []
 
     override init() {
         let configuration = CXProviderConfiguration()
@@ -39,16 +43,43 @@ final class CallKitSystem: NSObject, CallSystem {
     }
 
     func ring(_ id: UUID, name: String) async -> Bool {
+        await withCheckedContinuation { continuation in
+            ringNow(id, name: name) { continuation.resume(returning: $0) }
+        }
+    }
+
+    func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
         calls.insert(id)
-        return await withCheckedContinuation { continuation in
-            provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
-                if let error { Self.logFailure("ring", error) }
-                DispatchQueue.main.async {
-                    if error != nil { self.calls.remove(id) }
-                    continuation.resume(returning: error == nil)
-                }
+        let first = asked.insert(id).inserted
+        provider.reportNewIncomingCall(with: id, update: Self.update(name)) { error in
+            DispatchQueue.main.async {
+                if first { self.asked.remove(id) }
+                done(self.reported(id, error, again: !first))
             }
         }
+    }
+
+    /// What CallKit says to a report; true if it shows the call.
+    private func reported(_ id: UUID, _ error: Error?, again: Bool) -> Bool {
+        if let error {
+            // One that is shown already stays, for whatever reason the second report is refused.
+            if taken.contains(id) || (again && asked.contains(id)) { return true }
+            Self.logFailure("ring", error)
+            calls.remove(id)
+            return false
+        }
+        if calls.contains(id) {
+            taken.insert(id)
+        } else {
+            // It ended here while the report was on its way: nobody else would end it there.
+            provider.reportCall(with: id, endedAt: nil, reason: .failed)
+        }
+        return true
+    }
+
+    func rename(_ id: UUID, name: String) {
+        guard calls.contains(id) else { return }
+        provider.reportCall(with: id, updated: Self.update(name))
     }
 
     func answer(_ id: UUID) {
@@ -79,6 +110,7 @@ final class CallKitSystem: NSObject, CallSystem {
 
     func ended(_ id: UUID, _ why: CallSystemEnd) {
         guard calls.remove(id) != nil else { return }
+        taken.remove(id)
         let reason: CXCallEndedReason
         switch why {
         case .remote: reason = .remoteEnded
@@ -94,6 +126,7 @@ final class CallKitSystem: NSObject, CallSystem {
     /// The call ended by a wish of the user, or because CallKit does not take it.
     private func over(_ id: UUID) {
         guard calls.remove(id) != nil else { return }
+        taken.remove(id)
         delegate?.systemEnded(id)
     }
 
@@ -179,6 +212,7 @@ extension CallKitSystem: CXProviderDelegate {
         MainActor.assumeIsolated {
             audio.systemDeactivated(AVAudioSession.sharedInstance())
             calls = []
+            taken = []
             delegate?.systemReset()
         }
     }

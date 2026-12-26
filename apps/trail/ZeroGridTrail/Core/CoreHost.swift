@@ -123,7 +123,7 @@ private final class CallNewsListener: CallListener, @unchecked Sendable {
     }
 }
 
-/// The Rust core and the directories it works in. One instance per app start;
+/// The Rust core and the directories it works in. One instance per app start (`shared`);
 /// as thread-safe as `CoreApp` itself.
 final class CoreHost {
     let core: CoreApp
@@ -252,6 +252,13 @@ final class CoreHost {
                     return .failed(folder: folder.lastPathComponent, code: "unknown", message: describe(error))
                 }
             }
+    }
+}
+
+extension CoreHost {
+    /// The core of this process, for the screen and for whoever runs without one.
+    static let shared = OpenedOnce<CoreHost> {
+        try CoreHost(dataDirectory: dataDirectory(), documentsDirectory: documentsDirectory())
     }
 }
 

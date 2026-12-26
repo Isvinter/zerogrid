@@ -13,6 +13,8 @@ struct CallCalls {
     var answer: (_ call: String) -> Void
     var decline: (_ call: String) -> Void
     var hangup: (_ call: String) -> Void
+    /// A push came for a call: the news bring it, or that nothing rings.
+    var woken: () -> Void
     var listen: (_ on: Bool) -> Void
     var networkChanged: () -> Void
     var media: (_ call: String, _ event: CallMediaEvent) -> Void
@@ -27,6 +29,7 @@ extension CallCalls {
             answer: { core.callAnswer(call: $0) },
             decline: { core.callDecline(call: $0) },
             hangup: { core.callHangup(call: $0) },
+            woken: { core.callWoken() },
             listen: { core.callListen(on: $0) },
             networkChanged: { core.callNetworkChanged() },
             media: { core.callMedia(call: $0, event: $1) })

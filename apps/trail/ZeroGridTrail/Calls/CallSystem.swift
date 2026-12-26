@@ -19,6 +19,11 @@ protocol CallSystem: AnyObject {
     func start(_ id: UUID, name: String)
     /// Returns once the system shows the call; false: iOS does not let it ring.
     func ring(_ id: UUID, name: String) async -> Bool
+    /// Shows a call before it returns, as Apple wants after a push; `done` hears whether iOS shows
+    /// it. Also for a call that is shown already: then nothing changes, and `done` hears yes.
+    func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void)
+    /// The name of a call that is shown.
+    func rename(_ id: UUID, name: String)
     func answer(_ id: UUID)
     /// Followed by `systemEnded` in any case, also if the system refuses.
     func end(_ id: UUID)

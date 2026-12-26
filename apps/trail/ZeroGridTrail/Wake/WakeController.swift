@@ -337,7 +337,7 @@ final class WakeController: ObservableObject {
         }
     }
 
-    private nonisolated static func code(_ error: Error) -> String? {
+    nonisolated static func code(_ error: Error) -> String? {
         guard case CoreError.Failed(let code, _) = error else { return nil }
         return code
     }
@@ -355,7 +355,7 @@ final class WakeController: ObservableObject {
         key.count == 64 && key.allSatisfy { "0123456789abcdef".contains($0) }
     }
 
-    private nonisolated static func hex(_ data: Data) -> String {
+    nonisolated static func hex(_ data: Data) -> String {
         let digits = Array("0123456789abcdef")
         return String(data.flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 0x0f)]] })
     }

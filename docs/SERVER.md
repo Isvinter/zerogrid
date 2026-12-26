@@ -138,6 +138,20 @@ das Heimnetz.
    Offen sind danach: SSH und Port 8770 aus dem Heimnetz, Port 8770 aus dem Tunnel, UDP 51820
    von überall; dazu UDP 3478 und 49160–49200 für [Anrufe](#anrufe), nur aus dem Heimnetz und dem
    Tunnel.
+   **Antworten über den Router.** Manche Geräte erreichen den Server zeitweise nur auf dem Umweg über
+   den Router, obwohl beide im Heimnetz sind (beobachtet am iPhone nach etwa einer Stunde im WLAN;
+   WLAN aus und an behebt es für eine Weile). Der Server antwortet direkt, der Router sieht nur die
+   halbe Verbindung und verwirft den Rest: Die Apps erreichen den Server nicht, ein Anruf klingelt
+   nur als „ZeroGrid“ und endet nach 8 s. Mit diesen Regeln antwortet der Server auf demselben Weg.
+   `router-way.nft.example` nach `/etc/zerogrid/router-way.nft`, `IF` (Netzwerkkarte aus `ip -br a`),
+   `ROUTER` (MAC aus `ip neigh show <Adresse des Routers>`) und `LAN` anpassen,
+   `zerogrid-router-way@.service` nach `/etc/systemd/system/`, dann mit dem Namen der Karte:
+
+   ```bash
+   sudo systemctl enable --now zerogrid-router-way@<Netzwerkkarte>.service
+   ```
+
+   Bei einem neuen Router die MAC anpassen und den Dienst neu starten.
 6. **Fester Name:** Die öffentliche Adresse eines Anschlusses wechselt; ein DynDNS-Name folgt
    ihr. Die Vorlage meldet sie an [dynv6](https://dynv6.com) (Konto anlegen, **E-Mail-Adresse
    bestätigen**, sonst wird der Name nicht veröffentlicht; eine Zone anlegen, IPv4 und IPv6 leer
@@ -390,8 +404,8 @@ wer wen ruft, und schreibt am Ende eine Zeile in die Unterhaltung („Anruf · 3
 Anruf“). Den Ton leitet ein zweites Programm auf demselben Rechner weiter, das Relay
 [coturn](https://github.com/coturn/coturn); er ist zwischen den beiden Geräten verschlüsselt, das Relay
 kann nicht mithören. Ohne den Abschnitt läuft der Server wie vorher, ohne Anrufe. Er braucht `data`.
-Trail für iOS ruft an und klingelt, solange es offen ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android
-und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
+Trail für iOS ruft an und klingelt, mit [`[apple]`](#weckruf-über-apple) auch bei geschlossener App, sonst
+nur, solange es vorn ist (siehe [Trail](TRAIL-IOS.md)); Trail für Android und Base können es noch nicht. Ohne iPhone prüft man mit [`call-cli`](KOMMANDOZEILE.md).
 
 **Neustart im Gespräch:** Ein Update oder die tägliche Sicherung unterbricht kein Gespräch, solange der Server
 binnen 2 Minuten zurück ist. Beim Beenden
@@ -481,7 +495,7 @@ Protokoll.
 
 ### Regeln
 
-- Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die gerade verbunden sind.
+- Es klingelt höchstens 45 Sekunden, auf allen Geräten des Kontos, die verbunden sind oder geweckt werden.
   Annehmen oder Ablehnen auf einem gilt für alle. Verschwindet der Anrufer beim Klingeln, hört es nach
   10 Sekunden auf; hört der Server im Gespräch 30 Sekunden nichts von einem der beiden, endet es.
   Eine App, die mitten im Anruf neu gestartet wurde, kennt ihn nicht mehr und hält ihn auch nicht am
@@ -489,8 +503,9 @@ Protokoll.
 - Mit `[apple]` weckt der Server iPhones, die sich für Anrufe angemeldet haben und nicht binnen 1,5
   Sekunden klingeln, mit einem eigenen Weckruf. Er trägt gar nichts: keinen Namen, kein Konto, keine
   Kennung; Apple erfährt nur, dass und wann es klingeln soll. Wer ruft, fragt Trail beim Server.
-- Anrufe stehen nur im Arbeitsspeicher. Startet der Server im Gespräch neu, geht das Gespräch weiter,
-  aber es entsteht keine Zeile.
+- Laufende Gespräche überstehen einen normalen Neustart des Servers (`data/calls.json`, siehe oben „Neustart
+  im Gespräch“) und bekommen am Ende ihre Zeile. Nur nach einem Absturz fehlt sie. Ein Anruf, der beim
+  Neustart erst klingelt, geht verloren.
 - Wer wen anruft, steht nicht im Protokoll, weder beim Server noch bei coturn; in der Unterhaltung der
   beiden steht es, wie eine Nachricht. coturn schreibt mit der Vorlage nur seinen Start und Fehler auf:
   bei einem falschen Zugang dessen Namen (Ablauf und Zufallszahl), bei einem verbotenen Ziel dessen

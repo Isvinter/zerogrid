@@ -2,13 +2,7 @@ import Foundation
 
 extension CallController {
     /// The calls of the core. Once per app start: there is one CallKit and one audio session.
-    convenience init(host: CoreHost) {
-        // Before the first connection is opened: with that WebRTC takes the audio as it is set up.
-        #if targetEnvironment(simulator)
-        let system = AppCallSystem(audio: CallAudio())
-        #else
-        let system = CallKitSystem()
-        #endif
+    convenience init(host: CoreHost, system: CallSystem) {
         let network = CallNetwork()
         network.watch()
         self.init(
@@ -17,5 +11,7 @@ extension CallController {
             news: host.callNews)
         let ringback = Ringback()
         onRinging = { $0 ? ringback.start() : ringback.stop() }
+        // The voice of the guidance and the notes leave the audio to a call, also one without a screen.
+        onRuns = { AudioUse.shared.callRuns = $0 }
     }
 }

@@ -27,6 +27,14 @@ final class AppCallSystem: CallSystem {
         return true
     }
 
+    func ringNow(_ id: UUID, name: String, done: @escaping @MainActor (Bool) -> Void) {
+        guard call == nil || call == id else { return done(false) }
+        call = id
+        done(true)
+    }
+
+    func rename(_ id: UUID, name: String) {}
+
     func answer(_ id: UUID) {
         guard call == id else { return }
         delegate?.systemAnswered(id)

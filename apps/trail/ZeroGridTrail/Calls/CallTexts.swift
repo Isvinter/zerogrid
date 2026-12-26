@@ -26,6 +26,8 @@ enum CallTexts {
 
     // MARK: The page of a call
 
+    /// Who calls, as long as only the push is known.
+    static let unknown = "ZeroGrid"
     static let noNetwork = "Kein Netz – Anruf nicht möglich"
     static let running = "Du bist schon in einem Anruf"
     static let reconnecting = "Verbindung wird wiederhergestellt …"
