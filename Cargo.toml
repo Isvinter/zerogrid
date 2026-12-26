@@ -86,6 +86,14 @@ uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }
 kamadak-exif = "0.6"
+# Sets the pages of a photo book; only core-book has it. No typst-kit: nothing is
+# read from the system or from the network.
+typst = "0.15"
+typst-layout = "0.15"
+typst-pdf = "0.15"
+typst-render = "0.15"
+# Reads the page boxes of a PDF back in tests.
+lopdf = { version = "0.48", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

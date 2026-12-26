@@ -1,0 +1,1210 @@
+//! Sets the pages of a book with Typst. All that is reckoned and worded is
+//! done here; the template only draws it. Typst sees nothing but what is given
+//! to it in memory: no disk, no network, no fonts of the system.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use rayon::prelude::*;
+use serde::Serialize;
+use typst::diag::{FileError, FileResult, SourceDiagnostic, Warned};
+use typst::foundations::{Bytes, Datetime, Duration};
+use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
+use typst::text::{Font, FontBook};
+use typst::utils::LazyHash;
+use typst::{Library, LibraryExt, World};
+use typst_layout::PagedDocument;
+use typst_pdf::PdfOptions;
+use typst_render::RenderOptions;
+use unicode_normalization::UnicodeNormalization;
+use uuid::Uuid;
+
+use crate::BookError;
+use crate::book::{Book, BookDay, Route, Spread};
+use crate::picture::{Crop, Measured, cut, dpi_of};
+use crate::templates::{Rect, Spot, spots};
+use crate::when::LocalTime;
+
+const TEMPLATE: &str = include_str!("typst/tourenbuch.typ");
+const TEMPLATE_NAME: &str = "tourenbuch.typ";
+const DATA_NAME: &str = "book.json";
+const COVER: &str = "Einband";
+
+const BLEED: f32 = 3.0;
+/// Below this, a printed photo looks coarse.
+const COARSE_DPI: u32 = 150;
+/// The most a page is rendered with; A4 has 7000 px across then.
+const PNG_MOST_DPI: f32 = 600.0;
+
+/// The fold of a double page; no text comes nearer to it than 8 mm.
+const FOLD: f32 = 297.0;
+const TEXT_MARGIN: f32 = 8.0;
+/// The time axis: its height on the page, and what it is on a whole double
+/// page, on the left and on the right half.
+const AXIS_Y: f32 = 190.0;
+const AXIS: (f32, f32) = (20.0, 554.0);
+const LEFT_AXIS: (f32, f32) = (20.0, 262.0);
+const RIGHT_AXIS: (f32, f32) = (312.0, 262.0);
+const AXIS_THICK: f32 = 0.5;
+const DOT: f32 = 3.4;
+/// The room for "10 Uhr" below the axis.
+const HOUR_WIDTH: f32 = 12.0;
+
+const HEADING_HEIGHT: f32 = 10.2;
+/// From the top of a heading to the text below it.
+const BELOW_HEADING: f32 = 16.0;
+const CAPTION_GAP: f32 = 2.0;
+
+const TRACK: Rect = rect(24.0, 24.0, 250.0, 146.0);
+/// Room around a track for the marks at its ends.
+const MARK: f32 = 3.0;
+/// Points of a track nearer than this to the last one say nothing in print.
+const TRACK_STEP: f32 = 0.1;
+const PROFILE: Rect = rect(317.0, 120.0, 257.0, 50.0);
+/// The least difference of height a profile is as high as, in metres: a way
+/// along a lake must not look like the Alps.
+const PROFILE_LEAST_M: f32 = 50.0;
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// What a book is set for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    /// Photos with 150 dpi, no bleed.
+    Screen,
+    /// Photos with up to 300 dpi and 3 mm bleed.
+    Print,
+}
+
+/// The finished pages of a book.
+#[derive(Debug, Clone)]
+pub struct Typeset {
+    document: PagedDocument,
+}
+
+/// Sets a book. `photos` is the folder of the book copies (`<id>.jpg`); one
+/// that is missing is an error with the name of its day.
+pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, BookError> {
+    let (dpi, bleed) = match purpose {
+        Purpose::Screen => (150.0, 0.0),
+        Purpose::Print => (300.0, BLEED),
+    };
+    let mut cuts = Vec::new();
+    let data = Data {
+        title: clean(book.title.shown(), false),
+        bleed,
+        cover: cover(book, &mut cuts),
+        spreads: (0..book.spreads.len())
+            .map(|i| spread(book, i, &mut cuts))
+            .collect::<Result<_, _>>()?,
+    };
+    let data = serde_json::to_vec(&data).map_err(|e| BookError::Typeset(e.to_string()))?;
+    let mut files = cuts
+        .par_iter()
+        .map(|c| {
+            let copy = photos.join(format!("{}.jpg", c.photo));
+            match cut(&copy, c.w, c.h, c.crop, dpi) {
+                Ok(jpeg) => Ok((c.file.clone(), jpeg)),
+                Err(BookError::Picture(why) | BookError::Io(why)) => {
+                    Err(BookError::Picture(format!("{}: {why}", c.day)))
+                }
+                Err(other) => Err(other),
+            }
+        })
+        .collect::<Result<HashMap<_, _>, _>>()?;
+    files.insert(DATA_NAME.to_owned(), data);
+    let document = compile(TEMPLATE, files)?;
+    Ok(Typeset { document })
+}
+
+impl Typeset {
+    pub fn pages(&self) -> usize {
+        self.document.pages().len()
+    }
+
+    /// The same book always gives the same bytes: no time is written.
+    pub fn pdf(&self) -> Result<Vec<u8>, BookError> {
+        typst_pdf::pdf(&self.document, &PdfOptions::default()).map_err(|e| refused(&e))
+    }
+
+    /// A page as a picture, with its bleed if it has one.
+    pub fn png(&self, page: usize, dpi: f32) -> Result<Vec<u8>, BookError> {
+        let wrong = |why: String| BookError::Typeset(why);
+        if !(dpi > 0.0 && dpi <= PNG_MOST_DPI) {
+            return Err(wrong(format!("a page cannot be drawn with {dpi} dpi")));
+        }
+        let page = self
+            .document
+            .pages()
+            .get(page)
+            .ok_or_else(|| wrong(format!("there is no page {page}")))?;
+        let options = RenderOptions {
+            pixel_per_pt: (f64::from(dpi) / 72.0).into(),
+            render_bleed: true,
+        };
+        typst_render::render(page, &options)
+            .encode_png()
+            .map_err(|e| wrong(e.to_string()))
+    }
+}
+
+/// Photos printed below 150 dpi: name of the day and the resolution.
+pub fn too_coarse(book: &Book) -> Vec<(String, u32)> {
+    let on_cover = book.cover.shown().map(|photo| {
+        let place = cover_photo(book, photo);
+        (COVER.to_owned(), photo, place)
+    });
+    let on_spreads = (0..book.spreads.len())
+        .flat_map(|i| spots(book, i))
+        .filter_map(|(spot, place)| match spot {
+            Spot::Photo(photo) => Some((name_of_day(book, photo), photo, place)),
+            _ => None,
+        });
+    on_cover
+        .into_iter()
+        .chain(on_spreads)
+        .filter_map(|(day, photo, place)| {
+            let photo = book.photos.get(&photo)?;
+            let measured = Measured {
+                width: photo.width,
+                height: photo.height,
+                sharpness: 0.0,
+                exposure: 0.0,
+                print: 0,
+            };
+            let dpi = dpi_of(&measured, place.w, place.h).round() as u32;
+            (dpi < COARSE_DPI).then_some((day, dpi))
+        })
+        .collect()
+}
+
+/// What the template gets.
+#[derive(Serialize)]
+struct Data {
+    title: String,
+    bleed: f32,
+    cover: Vec<Item>,
+    spreads: Vec<Vec<Item>>,
+}
+
+/// Something on a double page, in millimetres.
+#[derive(Serialize)]
+struct Item {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    #[serde(flatten)]
+    what: What,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum What {
+    Photo {
+        file: String,
+    },
+    Text {
+        style: &'static str,
+        clock: Option<String>,
+        text: String,
+    },
+    Axis,
+    Rule,
+    Dot,
+    /// Points from the upper left corner of the item, as those of a profile.
+    Track {
+        sections: Vec<Vec<[f32; 2]>>,
+        start: [f32; 2],
+        goal: [f32; 2],
+    },
+    Profile {
+        points: Vec<[f32; 2]>,
+    },
+}
+
+/// The part of a photo that is on a page.
+struct Cut {
+    file: String,
+    photo: Uuid,
+    crop: Crop,
+    w: f32,
+    h: f32,
+    day: String,
+}
+
+const fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect { x, y, w, h }
+}
+
+fn item(place: Rect, what: What) -> Item {
+    let Rect { x, y, w, h } = place;
+    Item { x, y, w, h, what }
+}
+
+fn text(style: &'static str, place: Rect, text: &str) -> Item {
+    // Only the text of a day and a quote may have lines of their own.
+    let text = clean(text, matches!(style, "body" | "quote"));
+    let clock = None;
+    item(place, What::Text { style, clock, text })
+}
+
+fn photo(book: &Book, photo: Uuid, place: Rect, day: String, cuts: &mut Vec<Cut>) -> Item {
+    let file = format!("{}.jpg", cuts.len());
+    cuts.push(Cut {
+        file: file.clone(),
+        photo,
+        crop: book
+            .photos
+            .get(&photo)
+            .map_or_else(Crop::default, |p| *p.crop.shown()),
+        w: place.w,
+        h: place.h,
+        day,
+    });
+    item(place, What::Photo { file })
+}
+
+fn name_of_day(book: &Book, photo: Uuid) -> String {
+    let day = book.days.iter().find(|day| day.photos.contains(&photo));
+    day.map(|day| day.heading.clone()).unwrap_or_default()
+}
+
+fn cover_photo(book: &Book, photo: Uuid) -> Rect {
+    let upright = book.photos.get(&photo).is_some_and(|p| p.height > p.width);
+    if upright {
+        rect(102.5, 24.0, 92.0, 123.0)
+    } else {
+        rect(78.5, 38.0, 140.0, 105.0)
+    }
+}
+
+fn cover(book: &Book, cuts: &mut Vec<Cut>) -> Vec<Item> {
+    let shown = *book.cover.shown();
+    let top = if shown.is_some() { 156.0 } else { 90.0 };
+    let mut items = vec![
+        text("title", rect(20.0, top, 257.0, 16.0), book.title.shown()),
+        text("period", rect(20.0, top + 18.0, 257.0, 7.0), &book.period),
+    ];
+    if let Some(id) = shown {
+        let place = cover_photo(book, id);
+        items.push(photo(book, id, place, COVER.to_owned(), cuts));
+    }
+    items
+}
+
+fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, BookError> {
+    let day_of = |day: usize| {
+        let missing = || BookError::Typeset(format!("there is no day {day} in the book"));
+        book.days.get(day).ok_or_else(missing)
+    };
+    let mut items = Vec::new();
+    let mut parts = Vec::new();
+    match &book.spreads[index] {
+        Spread::Day {
+            day,
+            template,
+            places,
+            ..
+        } => parts.push((day_of(*day)?, template, places, AXIS)),
+        Spread::TwoDays { left, right } => {
+            for (half, axis) in [(left, LEFT_AXIS), (right, RIGHT_AXIS)] {
+                parts.push((day_of(half.day)?, &half.template, &half.places, axis));
+            }
+        }
+        Spread::Route { route } => {
+            let missing = || BookError::Typeset(format!("there is no route {route} in the book"));
+            let several = book.routes.len() > 1;
+            return Ok(route_items(
+                book.routes.get(*route).ok_or_else(missing)?,
+                several,
+            ));
+        }
+    }
+    let spots = spots(book, index);
+    for (day, template, places, (x, w)) in parts {
+        for id in places {
+            // A photo must not be missing without a word.
+            if !spots.iter().any(|(spot, _)| *spot == Spot::Photo(*id)) {
+                let (day, n) = (&day.heading, places.len());
+                return Err(BookError::Typeset(format!(
+                    "{day}: the layout \"{template}\" has no places for {n} photos"
+                )));
+            }
+        }
+        if let Some(axis) = Axis::of(day, x, w) {
+            items.extend(axis.items(book, places));
+        }
+    }
+    for (spot, place) in spots {
+        match spot {
+            Spot::Photo(id) => items.push(photo(book, id, place, name_of_day(book, id), cuts)),
+            Spot::Caption(id) => items.extend(caption(book, id, place)),
+            Spot::DayText(day) => {
+                let day = day_of(day)?;
+                let heading = Rect {
+                    h: HEADING_HEIGHT,
+                    ..place
+                };
+                items.push(text("heading", heading, &day.heading));
+                let body = Rect {
+                    y: place.y + BELOW_HEADING,
+                    h: place.h - BELOW_HEADING,
+                    ..place
+                };
+                items.push(text("body", body, day.text.shown()));
+            }
+            Spot::Quote(day) => {
+                let quote = day_of(day)?.quote.shown().as_deref().unwrap_or_default();
+                // Without words there are no quotation marks either.
+                if !clean(quote, false).is_empty() {
+                    items.push(text("quote", place, quote));
+                }
+            }
+        }
+    }
+    Ok(items)
+}
+
+fn caption(book: &Book, photo: Uuid, room: Rect) -> Option<Item> {
+    let photo = book.photos.get(&photo)?;
+    let place = Rect {
+        y: room.y + CAPTION_GAP,
+        h: room.h - CAPTION_GAP,
+        ..room
+    };
+    Some(item(
+        place,
+        What::Text {
+            style: "caption",
+            clock: photo.taken.map(LocalTime::clock),
+            text: clean(photo.caption.shown(), false),
+        },
+    ))
+}
+
+/// The time axis of a day, in full hours since 1970.
+struct Axis {
+    first: i64,
+    last: i64,
+    midnight: i64,
+    x: f32,
+    w: f32,
+}
+
+impl Axis {
+    /// `None` for a day of which no time is known.
+    fn of(day: &BookDay, x: f32, w: f32) -> Option<Axis> {
+        let (from, to) = day.from.zip(day.to)?;
+        let first = from.0.div_euclid(HOUR_MS);
+        let midnight = first.div_euclid(24) * 24;
+        let after = to.0.div_euclid(HOUR_MS) + i64::from(to.0.rem_euclid(HOUR_MS) > 0);
+        Some(Axis {
+            first,
+            last: after.min(midnight + 24).max(first + 1),
+            midnight,
+            x,
+            w,
+        })
+    }
+
+    fn at(&self, time: LocalTime) -> f32 {
+        let since = (time.0 as f64 / HOUR_MS as f64 - self.first as f64).max(0.0);
+        let share = since / (self.last - self.first) as f64;
+        self.x + self.w * share.min(1.0) as f32
+    }
+
+    /// The hours of the day that are named.
+    fn labels(&self) -> Vec<i64> {
+        let step = match self.last - self.first {
+            1 => 1,
+            2..=12 => 2,
+            _ => 3,
+        };
+        (self.first..=self.last)
+            .step_by(step)
+            .map(|hour| hour - self.midnight)
+            .collect()
+    }
+
+    fn items(&self, book: &Book, photos: &[Uuid]) -> Vec<Item> {
+        let line = rect(self.x, AXIS_Y - AXIS_THICK / 2.0, self.w, AXIS_THICK);
+        let mut items = vec![item(line, What::Axis)];
+        for hour in self.labels() {
+            let middle = self.at(LocalTime((self.midnight + hour) * HOUR_MS));
+            // One in the fold is left out: elsewhere it would name a wrong hour.
+            if (middle - FOLD).abs() < TEXT_MARGIN + HOUR_WIDTH / 2.0 {
+                continue;
+            }
+            let place = rect(middle - HOUR_WIDTH / 2.0, AXIS_Y + 4.0, HOUR_WIDTH, 4.0);
+            items.push(text("hour", place, &format!("{hour} Uhr")));
+        }
+        let taken = photos.iter().filter_map(|id| book.photos.get(id)?.taken);
+        items.extend(taken.map(|time| {
+            let place = rect(self.at(time) - DOT / 2.0, AXIS_Y - DOT / 2.0, DOT, DOT);
+            item(place, What::Dot)
+        }));
+        items
+    }
+}
+
+fn route_items(route: &Route, several: bool) -> Vec<Item> {
+    let mut items = Vec::new();
+    let sections = way(&route.line, &TRACK);
+    let start = sections.first().and_then(|s| s.first()).copied();
+    let goal = sections.last().and_then(|s| s.last()).copied();
+    if let Some((start, goal)) = start.zip(goal) {
+        items.push(item(
+            TRACK,
+            What::Track {
+                sections,
+                start,
+                goal,
+            },
+        ));
+    }
+    let left = PROFILE.x;
+    let heading = rect(left, 22.0, PROFILE.w, HEADING_HEIGHT);
+    items.push(text("heading", heading, "Die Strecke"));
+    if several {
+        items.push(text("name", rect(left, 34.0, PROFILE.w, 7.0), &route.name));
+    }
+    let mut y = 44.0;
+    for (label, value) in &route.rows {
+        items.push(text("name", rect(left, y + 2.4, 75.0, 6.5), label));
+        items.push(text("value", rect(left + 75.0, y + 2.4, 75.0, 6.5), value));
+        y += 11.3;
+        items.push(item(rect(left, y, 150.0, 0.2), What::Rule));
+    }
+    if let Some(points) = profile(&route.profile) {
+        items.push(item(PROFILE, What::Profile { points }));
+        let below = rect(left, PROFILE.y + PROFILE.h + CAPTION_GAP, PROFILE.w, 8.0);
+        let told = "Höhenprofil vom Start bis zum Ziel";
+        items.push(text("caption", below, told));
+    }
+    items
+}
+
+/// The line of a track in millimetres from the corner of `room`: as large as
+/// it fits, in the middle, north up, and with its angles as they are.
+fn way(line: &[Vec<[f64; 2]>], room: &Rect) -> Vec<Vec<[f32; 2]>> {
+    let points = || line.iter().flatten().copied();
+    let Some([origin, _]) = points().next() else {
+        return Vec::new();
+    };
+    // Along the shorter way round the world.
+    let lon = |lon: f64| (lon - origin + 540.0).rem_euclid(360.0) - 180.0;
+    let bounds = |values: &mut dyn Iterator<Item = f64>| {
+        values.fold((f64::MAX, f64::MIN), |(low, high), v| {
+            (low.min(v), high.max(v))
+        })
+    };
+    let (west, east) = bounds(&mut points().map(|p| lon(p[0])));
+    let (south, north) = bounds(&mut points().map(|p| p[1]));
+    let narrow = ((south + north) / 2.0).to_radians().cos().max(0.01);
+    let (w, h) = (f64::from(room.w), f64::from(room.h));
+    let inner = |side: f64| side - 2.0 * f64::from(MARK);
+    let scale = (inner(w) / ((east - west) * narrow))
+        .min(inner(h) / (north - south))
+        // A track of one place has no size.
+        .min(1e9);
+    let place = |[x, y]: [f64; 2]| {
+        let right = (lon(x) - (west + east) / 2.0) * narrow * scale;
+        let up = (y - (south + north) / 2.0) * scale;
+        [(w / 2.0 + right) as f32, (h / 2.0 - up) as f32]
+    };
+    line.iter()
+        .filter(|section| !section.is_empty())
+        .map(|section| thinned(section.iter().map(|p| place(*p))))
+        .collect()
+}
+
+/// Without points that lie almost on the one before; the last one stays.
+fn thinned(points: impl Iterator<Item = [f32; 2]>) -> Vec<[f32; 2]> {
+    let mut kept: Vec<[f32; 2]> = Vec::new();
+    let mut skipped = None;
+    for point in points {
+        let near = kept
+            .last()
+            .is_some_and(|k| (k[0] - point[0]).hypot(k[1] - point[1]) < TRACK_STEP);
+        if near {
+            skipped = Some(point);
+        } else {
+            kept.push(point);
+            skipped = None;
+        }
+    }
+    if let Some(last) = skipped {
+        if kept.len() > 1 {
+            kept.pop();
+        }
+        kept.push(last);
+    }
+    kept
+}
+
+/// A height profile in millimetres from the corner of its place; `None` if
+/// there is none to show.
+fn profile(profile: &[[f32; 2]]) -> Option<Vec<[f32; 2]>> {
+    let known = |p: &&[f32; 2]| p.iter().all(|v| v.is_finite());
+    let points: Vec<[f32; 2]> = profile.iter().filter(known).copied().collect();
+    let ([start, _], [end, _]) = (*points.first()?, *points.last()?);
+    let length = end - start;
+    if length <= 0.0 {
+        return None;
+    }
+    let low = points.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+    let high = points.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+    let range = (high - low).max(PROFILE_LEAST_M);
+    let place = |[along, height]: [f32; 2]| {
+        [
+            (along - start) / length * PROFILE.w,
+            // A little ground below the lowest point.
+            PROFILE.h * (1.0 - 0.95 * (height - low) / range - 0.05),
+        ]
+    };
+    Some(points.into_iter().map(place).collect())
+}
+
+/// A text as it can be printed: letters and accents joined, blanks single,
+/// and without signs the fonts do not have, such as emoji. Letters they do not
+/// have stay, so that one sees that something is missing.
+fn clean(text: &str, keep_lines: bool) -> String {
+    let coverage = FONTS.fonts.first().map(|font| &font.info().coverage);
+    let printable = |c: &char| {
+        c.is_whitespace()
+            || c.is_alphanumeric()
+            || !c.is_control() && coverage.is_some_and(|known| known.contains(*c as u32))
+    };
+    let text: String = text.nfc().filter(printable).collect();
+    let joined = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if keep_lines {
+        let lines: Vec<String> = text.trim().lines().map(joined).collect();
+        lines.join("\n")
+    } else {
+        joined(&text)
+    }
+}
+
+struct Fonts {
+    /// The regular one first.
+    fonts: Vec<Font>,
+    book: LazyHash<FontBook>,
+    library: LazyHash<Library>,
+}
+
+static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
+    let files: [&[u8]; 3] = [
+        include_bytes!("../fonts/texgyreschola-regular.otf"),
+        include_bytes!("../fonts/texgyreschola-bold.otf"),
+        include_bytes!("../fonts/texgyreschola-italic.otf"),
+    ];
+    let fonts: Vec<Font> = files
+        .into_iter()
+        .filter_map(|file| Font::new(Bytes::new(file), 0))
+        .collect();
+    Fonts {
+        book: LazyHash::new(FontBook::from_fonts(&fonts)),
+        fonts,
+        library: LazyHash::new(Library::default()),
+    }
+});
+
+/// All there is for Typst: the template, the files in memory and the fonts.
+struct Memory {
+    main: Source,
+    files: HashMap<FileId, Bytes>,
+}
+
+fn file_id(name: &str) -> Result<FileId, BookError> {
+    let path = VirtualPath::new(name).map_err(|e| BookError::Typeset(e.to_string()))?;
+    Ok(RootedPath::new(VirtualRoot::Project, path).intern())
+}
+
+fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<PagedDocument, BookError> {
+    let memory = Memory {
+        main: Source::new(file_id(TEMPLATE_NAME)?, template.to_owned()),
+        files: files
+            .into_iter()
+            .map(|(name, bytes)| Ok((file_id(&name)?, Bytes::new(bytes))))
+            .collect::<Result<_, BookError>>()?,
+    };
+    let Warned { output, .. } = typst::compile::<PagedDocument>(&memory);
+    // Typst remembers what it did, photos included; two books are enough.
+    typst::comemo::evict(2);
+    output.map_err(|e| refused(&e))
+}
+
+fn refused(errors: &[SourceDiagnostic]) -> BookError {
+    let errors: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
+    BookError::Typeset(errors.join("; "))
+}
+
+impl World for Memory {
+    fn library(&self) -> &LazyHash<Library> {
+        &FONTS.library
+    }
+
+    fn book(&self) -> &LazyHash<FontBook> {
+        &FONTS.book
+    }
+
+    fn main(&self) -> FileId {
+        self.main.id()
+    }
+
+    fn source(&self, id: FileId) -> FileResult<Source> {
+        if id == self.main.id() {
+            Ok(self.main.clone())
+        } else {
+            Err(not_there(id))
+        }
+    }
+
+    fn file(&self, id: FileId) -> FileResult<Bytes> {
+        self.files.get(&id).cloned().ok_or_else(|| not_there(id))
+    }
+
+    fn font(&self, index: usize) -> Option<Font> {
+        FONTS.fonts.get(index).cloned()
+    }
+
+    fn today(&self, _: Option<Duration>) -> Option<Datetime> {
+        None
+    }
+}
+
+fn not_there(id: FileId) -> FileError {
+    FileError::NotFound(id.get().vpath().get_without_slash().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use image::RgbImage;
+    use image::codecs::jpeg::JpegEncoder;
+    use lopdf::{Document, Object};
+    use tempfile::TempDir;
+    use typst::layout::{Frame, FrameItem, Point};
+    use typst::text::TextItem;
+    use typst::visualize::{Color, Paint};
+
+    use super::*;
+    use crate::book::make;
+    use crate::book::tests::{HOUR, L, P, days_of, note, source, tour};
+    use crate::select::Amount;
+    use crate::source::Source;
+    use crate::when::LocalTime;
+
+    const PT_PER_MM: f64 = 72.0 / 25.4;
+    /// The area of the text of a day below its heading: left, top, right, bottom.
+    const DAY_BODY: (f64, f64, f64, f64) = (20.0, 29.0, 138.0, 88.0);
+
+    /// A book of all photos of a source, and the folder of their copies.
+    fn sample(source: &Source) -> (Book, TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        for photo in &source.photos {
+            let upright = photo.file.to_str() == Some("3000x4000");
+            let (w, h) = if upright { (90, 120) } else { (120, 90) };
+            let image = RgbImage::from_fn(w, h, |x, y| [2 * x as u8, 2 * y as u8, 90].into());
+            let file = std::fs::File::create(dir.path().join(format!("{}.jpg", photo.id)));
+            JpegEncoder::new(file.unwrap())
+                .encode_image(&image)
+                .unwrap();
+        }
+        (make(source, &days_of(source), Amount::Normal), dir)
+    }
+
+    fn set(sample: &(Book, TempDir)) -> Typeset {
+        typeset(&sample.0, sample.1.path(), Purpose::Screen).unwrap()
+    }
+
+    fn walk(frame: &Frame, from: Point, see: &mut impl FnMut(Point, &FrameItem)) {
+        for (at, item) in frame.items() {
+            let at = from + *at;
+            see(at, item);
+            if let FrameItem::Group(group) = item {
+                let moved = Point::new(group.transform.tx, group.transform.ty);
+                walk(&group.frame, at + moved, see);
+            }
+        }
+    }
+
+    /// The texts of a page with their left, upper, right and lower edge in mm.
+    fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
+        let mut found = Vec::new();
+        walk(
+            &t.document.pages()[page].frame,
+            Point::zero(),
+            &mut |at, item| {
+                if let FrameItem::Text(text) = item {
+                    let (x, y, size) = (at.x.to_mm(), at.y.to_mm(), text.size.to_mm());
+                    let right = x + text.width().to_mm();
+                    found.push((text.clone(), [x, y - 0.75 * size, right, y + 0.25 * size]));
+                }
+            },
+        );
+        found
+    }
+
+    /// What is written on a page, without the marks where a word may break.
+    fn text(t: &Typeset, page: usize) -> String {
+        let texts = texts(t, page);
+        let texts: Vec<&str> = texts.iter().map(|(t, _)| t.text.as_str()).collect();
+        texts.join("|").replace('\u{200b}', "")
+    }
+
+    fn missing_glyphs(t: &Typeset) -> usize {
+        (0..t.pages())
+            .flat_map(|page| texts(t, page))
+            .flat_map(|(text, _)| text.glyphs)
+            .filter(|glyph| glyph.id == 0)
+            .count()
+    }
+
+    /// Whether all texts of a page keep 8 mm from its edges, the fold too.
+    fn inside_page(t: &Typeset, page: usize) -> bool {
+        texts(t, page)
+            .iter()
+            .all(|(_, [left, top, right, bottom])| {
+                *left >= 8.0 && *top >= 8.0 && *right <= 289.0 && *bottom <= 202.0
+            })
+    }
+
+    /// Where the dots of the time axis are on a page: their middle in mm.
+    fn places_of_dots(t: &Typeset, page: usize) -> Vec<f64> {
+        let red = Paint::Solid(Color::from_u8(0xc8, 0x20, 0x2b, 0xff));
+        let mut found = Vec::new();
+        walk(
+            &t.document.pages()[page].frame,
+            Point::zero(),
+            &mut |at, item| {
+                if let FrameItem::Shape(shape, _) = item
+                    && shape.fill.as_ref() == Some(&red)
+                {
+                    found.push(at.x.to_mm() + 1.7);
+                }
+            },
+        );
+        found
+    }
+
+    fn dots_on(t: &Typeset, page: usize) -> usize {
+        places_of_dots(t, page).len()
+    }
+
+    fn dots(t: &Typeset) -> usize {
+        (0..t.pages()).map(|page| dots_on(t, page)).sum()
+    }
+
+    /// Width and height in mm of a box of the first page.
+    fn page_box(pdf: &[u8], name: &str) -> Option<(f64, f64)> {
+        let pdf = Document::load_mem(pdf).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&1]).unwrap();
+        let corners: Vec<f64> = page
+            .get(name.as_bytes())
+            .ok()?
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| f64::from(n.as_float().unwrap()) / PT_PER_MM)
+            .collect();
+        let rounded = |mm: f64| (mm * 100.0).round() / 100.0;
+        Some((
+            rounded(corners[2] - corners[0]),
+            rounded(corners[3] - corners[1]),
+        ))
+    }
+
+    #[test]
+    fn a_book_has_covers_and_two_pages_per_spread() {
+        let mut source = source(&[&[L, P, L], &[L], &[P]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let sample = sample(&source);
+        assert_eq!(sample.0.spreads.len(), 3);
+        assert_eq!(set(&sample).pages(), 2 + 2 * 3);
+        // Nothing but the covers, and also without a photo on them.
+        assert_eq!(set(&self::sample(&Source::default())).pages(), 2);
+    }
+
+    #[test]
+    fn print_has_bleed_screen_has_none() {
+        let (book, dir) = sample(&source(&[&[L]]));
+        let of = |purpose| {
+            let t = typeset(&book, dir.path(), purpose).unwrap();
+            t.pdf().unwrap()
+        };
+        let (print, screen) = (of(Purpose::Print), of(Purpose::Screen));
+        assert_eq!(page_box(&print, "MediaBox"), Some((303.0, 216.0)));
+        assert_eq!(page_box(&print, "TrimBox"), Some((297.0, 210.0)));
+        assert_eq!(page_box(&screen, "MediaBox"), Some((297.0, 210.0)));
+    }
+
+    #[test]
+    fn markup_in_texts_is_printed_as_it_is() {
+        let markup = r#"#panic() $x$ "a" \ *b* -- [c] @d <e> //f"#;
+        let mut source = source(&[&[L]]);
+        source.title = Some(markup.into());
+        source.notes.push(note(0, markup));
+        let mut sample = sample(&source);
+        sample.0.days[0].text.edited = Some(markup.into());
+        for photo in sample.0.photos.values_mut() {
+            photo.caption.edited = Some(markup.into());
+        }
+        let t = set(&sample);
+        assert!(text(&t, 0).contains(markup), "{}", text(&t, 0));
+        assert!(text(&t, 1).contains(markup), "{}", text(&t, 1));
+        let quote = text(&t, 1).replace('|', "");
+        assert!(quote.contains(&format!("„{markup}“")), "{quote}");
+        assert!(text(&t, 2).contains(markup), "{}", text(&t, 2));
+    }
+
+    #[test]
+    fn a_long_title_fits() {
+        let mut source = source(&[&[L]]);
+        source.title = Some("M".repeat(200));
+        let t = set(&sample(&source));
+        assert_eq!(t.pages(), 4);
+        assert!(inside_page(&t, 0));
+        assert!(text(&t, 0).contains("MM…"), "{}", text(&t, 0));
+        // Not over the period below it.
+        let texts = texts(&t, 0);
+        let title = texts.iter().filter(|(t, _)| t.text.contains('M'));
+        assert!(title.map(|(_, at)| at[3]).all(|bottom| bottom <= 173.0));
+        assert!(text(&t, 0).contains("1. Januar 1970"));
+    }
+
+    #[test]
+    fn umlauts_and_dashes_have_glyphs() {
+        let all = "Größe – „Übergang“ … ÄÖÜäöüß ‚é‘ 3.798 m · 5 °C − ½ × » « ’ €";
+        let mut source = source(&[&[L]]);
+        source.title = Some(all.into());
+        source.notes.push(note(0, all));
+        let mut sample = sample(&source);
+        sample.0.days[0].text.edited = Some(all.into());
+        let t = set(&sample);
+        assert_eq!(missing_glyphs(&t), 0);
+        assert!(text(&t, 0).contains("„Übergang“"), "{}", text(&t, 0));
+    }
+
+    #[test]
+    fn signs_without_a_glyph_are_left_out_and_split_umlauts_are_joined() {
+        let mut source = source(&[&[L]]);
+        // As macOS writes file names.
+        source.title = Some("Gro\u{308}ße \u{1f3d4}\u{fe0f} am See\u{7}\n".into());
+        let t = set(&sample(&source));
+        assert_eq!(missing_glyphs(&t), 0);
+        assert!(text(&t, 0).contains("Größe am See"), "{}", text(&t, 0));
+    }
+
+    #[test]
+    fn an_undated_day_has_no_time_axis() {
+        let mut source = source(&[&[L, L]]);
+        source.photos.iter_mut().for_each(|p| p.taken = None);
+        let t = set(&sample(&source));
+        assert!(text(&t, 1).contains("Ohne Datum"));
+        for page in 1..3 {
+            assert!(!text(&t, page).contains("Uhr"), "{}", text(&t, page));
+        }
+        assert_eq!(dots(&t), 0);
+    }
+
+    #[test]
+    fn a_photo_without_a_time_has_no_dot_and_no_clock() {
+        let mut source = source(&[&[L, L, L]]);
+        source.photos[1].taken = None;
+        let t = set(&sample(&source));
+        assert_eq!(dots(&t), 2);
+        let all = text(&t, 1) + &text(&t, 2);
+        assert!(all.contains("08:00") && all.contains("10:00"), "{all}");
+        assert!(!all.contains("09:00"), "{all}");
+    }
+
+    #[test]
+    fn a_day_with_a_track_only_has_an_axis_without_dots() {
+        let mut source = source(&[&[L]]);
+        source.photos[0].taken = None;
+        source.tours.push(tour(1, &[8 * HOUR, 11 * HOUR]));
+        let t = set(&sample(&source));
+        assert!(text(&t, 1).starts_with("8 Uhr|"), "{}", text(&t, 1));
+        assert!(text(&t, 2).starts_with("10 Uhr"), "{}", text(&t, 2));
+        assert_eq!(dots(&t), 0);
+    }
+
+    #[test]
+    fn a_track_without_elevation_has_no_profile() {
+        let mut source = source(&[&[L]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let mut sample = sample(&source);
+        let t = set(&sample);
+        assert!(!text(&t, 4).contains("Höhenprofil"), "{}", text(&t, 4));
+        assert!(text(&t, 4).contains("Die Strecke|Strecke|0,1 km"));
+        sample.0.routes[0].profile = vec![[0.0, 100.0], [50.0, 200.0], [111.0, 150.0]];
+        assert!(text(&set(&sample), 4).contains("Höhenprofil"));
+    }
+
+    #[test]
+    fn a_route_is_named_only_among_several() {
+        let mut source = source(&[&[L]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        source.tours[0].name = Some("Rund um den See".into());
+        assert!(!text(&set(&sample(&source)), 4).contains("Rund"));
+        source.tours.push(tour(2, &[10 * HOUR, 11 * HOUR]));
+        assert!(text(&set(&sample(&source)), 4).contains("Rund um den See"));
+    }
+
+    #[test]
+    fn a_track_keeps_its_angles_with_north_up() {
+        let room = rect(24.0, 24.0, 250.0, 146.0);
+        // At 60° north a degree of longitude is half as long as one of
+        // latitude, so this is a square with a gap.
+        let square = vec![
+            vec![[10.0, 59.995], [10.0, 60.005]],
+            vec![[10.02, 60.005], [10.02, 59.995], [10.02, 59.995]],
+        ];
+        let way = way(&square, &room);
+        let (a, b, c, d) = (way[0][0], way[0][1], way[1][0], way[1][1]);
+        let close = |a: f32, b: f32| (a - b).abs() < 0.1;
+        assert!(a[1] > b[1], "north is up");
+        assert!(c[0] > b[0], "east is right");
+        assert!(close(a[1] - b[1], c[0] - b[0]), "{way:?}");
+        assert!(close(b[1], MARK) && close(d[1], 146.0 - MARK), "{way:?}");
+        assert!(close((a[0] + c[0]) / 2.0, 125.0), "in the middle: {way:?}");
+        // The last point says nothing new.
+        assert_eq!(way[1].len(), 2);
+        // Over the edge of the calendar day it is not round the world.
+        let over = self::way(&[vec![[179.99, 0.0], [-179.99, 0.01]]], &room);
+        assert!(over[0][1][0] - over[0][0][0] > 100.0, "{over:?}");
+        // One place only.
+        assert_eq!(self::way(&[vec![[1.0, 2.0]]], &room), [[[125.0, 73.0]]]);
+        assert!(self::way(&[], &room).is_empty());
+    }
+
+    #[test]
+    fn the_time_axis_goes_on_over_the_fold() {
+        let mut source = source(&[&[L, L]]);
+        source.photos[1].taken = Some(LocalTime(16 * HOUR));
+        let t = set(&sample(&source));
+        assert_eq!((dots_on(&t, 1), dots_on(&t, 2)), (1, 1));
+        // From end to end; 12 Uhr would stand in the fold.
+        assert!((places_of_dots(&t, 1)[0] - 20.0).abs() < 0.01);
+        assert!((places_of_dots(&t, 2)[0] - 277.0).abs() < 0.01);
+        assert!(text(&t, 1).starts_with("8 Uhr|10 Uhr|D"), "{}", text(&t, 1));
+        assert!(
+            text(&t, 2).starts_with("14 Uhr|16 Uhr|1"),
+            "{}",
+            text(&t, 2)
+        );
+    }
+
+    #[test]
+    fn two_short_days_have_an_axis_each() {
+        let t = set(&sample(&source(&[&[L, L], &[P]])));
+        let (left, right) = (places_of_dots(&t, 1), places_of_dots(&t, 2));
+        assert_eq!((left.len(), right.len()), (2, 1));
+        assert!((left[1] - 282.0).abs() < 0.01, "{left:?}");
+        assert!((right[0] - 15.0).abs() < 0.01, "{right:?}");
+        assert!(text(&t, 1).starts_with("8 Uhr|9 Uhr|"), "{}", text(&t, 1));
+        assert!(text(&t, 2).starts_with("8 Uhr|9 Uhr|"), "{}", text(&t, 2));
+    }
+
+    #[test]
+    fn the_hours_of_an_axis_are_full_ones() {
+        let hours = |from: i64, to: i64| {
+            let day = BookDay {
+                from: Some(LocalTime(from * HOUR / 60)),
+                to: Some(LocalTime(to * HOUR / 60)),
+                ..sample(&source(&[&[L]])).0.days[0].clone()
+            };
+            let axis = Axis::of(&day, 0.0, 100.0).unwrap();
+            (axis.labels(), axis.at(LocalTime(to * HOUR / 60)))
+        };
+        assert_eq!(hours(430, 1000).0, [7, 9, 11, 13, 15, 17]);
+        assert_eq!(hours(300, 1081).0, [5, 8, 11, 14, 17]);
+        // Twelve hours are not more than twelve.
+        assert_eq!(hours(360, 1080), (vec![6, 8, 10, 12, 14, 16, 18], 100.0));
+        assert_eq!(hours(0, 1439).0, [0, 3, 6, 9, 12, 15, 18, 21, 24]);
+        // One moment.
+        assert_eq!(hours(480, 480), (vec![8, 9], 0.0));
+        assert_eq!(hours(510, 510), (vec![8, 9], 50.0));
+    }
+
+    #[test]
+    fn long_texts_stay_in_their_areas() {
+        let words = "Über Stock und Stein bis zum See. ".repeat(60);
+        let mut source = source(&[&[L, L, L, L, L, L], &[P], &[L]]);
+        source.notes.push(note(1, &"Weit".repeat(40)));
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        source.tours.push(tour(2, &[8 * HOUR, 9 * HOUR]));
+        source.tours[0].name = Some("x".repeat(400));
+        let mut sample = sample(&source);
+        for day in &mut sample.0.days {
+            day.text.edited = Some(words.clone());
+        }
+        for photo in sample.0.photos.values_mut() {
+            photo.caption.edited = Some("Donaudampfschifffahrt".repeat(20));
+        }
+        let t = set(&sample);
+        for page in 0..t.pages() {
+            assert!(inside_page(&t, page), "page {page}");
+        }
+        // Above the first photo, as small as allowed, and cut short.
+        let is_body = |t: &TextItem| t.text.contains("Stock");
+        let body: Vec<_> = texts(&t, 1)
+            .into_iter()
+            .filter(|(t, _)| is_body(t))
+            .collect();
+        assert!(!body.is_empty());
+        for (text, [left, top, right, bottom]) in body {
+            let (x, y, end, low) = DAY_BODY;
+            assert!(left >= x && right <= end + 0.01 && top >= y && bottom <= low);
+            assert!((text.size.to_mm() - 0.7 * 4.5).abs() < 0.01);
+        }
+        assert!(text(&t, 1).contains('…'));
+        // No text lies on another one.
+        for page in 0..t.pages() {
+            let texts = texts(&t, page);
+            for (i, (a, p)) in texts.iter().enumerate() {
+                for (b, q) in &texts[i + 1..] {
+                    let apart = p[2] <= q[0] + 0.01
+                        || q[2] <= p[0] + 0.01
+                        || p[3] <= q[1] + 0.01
+                        || q[3] <= p[1] + 0.01;
+                    assert!(apart, "page {page}: {} / {}", a.text, b.text);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_is_made_smaller_before_it_is_cut() {
+        let mut sample = sample(&source(&[&[L]]));
+        sample.0.days[0].text.edited = Some("Über Stock und Stein. ".repeat(32));
+        let t = set(&sample);
+        let size = |t: &Typeset| {
+            let texts = texts(t, 1);
+            let body = texts.iter().find(|(t, _)| t.text.contains("Stock"));
+            body.unwrap().0.size.to_mm()
+        };
+        assert!((3.2..4.4).contains(&size(&t)), "{}", size(&t));
+        assert!(!text(&t, 1).contains('…'));
+        sample.0.days[0].text.edited = Some("Über Stock und Stein.".into());
+        assert!((size(&set(&sample)) - 4.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_photo_that_is_not_there_is_an_error_with_its_day() {
+        let source = source(&[&[L, L]]);
+        let (mut book, dir) = sample(&source);
+        std::fs::remove_file(dir.path().join(format!("{}.jpg", source.photos[1].id))).unwrap();
+        let error = |book: &Book| {
+            let made = typeset(book, dir.path(), Purpose::Screen);
+            made.unwrap_err().to_string()
+        };
+        let told = error(&book);
+        assert!(told.contains("Donnerstag, 1. Januar"), "{told}");
+        assert!(!told.contains(dir.path().to_str().unwrap()), "{told}");
+        book.cover.edited = Some(Some(source.photos[1].id));
+        assert!(error(&book).contains("Einband"), "{}", error(&book));
+    }
+
+    #[test]
+    fn a_layout_that_is_not_known_is_an_error() {
+        let (mut book, dir) = sample(&source(&[&[L, L]]));
+        let Spread::Day { template, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        *template = "9z".into();
+        let error = typeset(&book, dir.path(), Purpose::Screen).unwrap_err();
+        assert!(error.to_string().contains("9z"), "{error}");
+        book.spreads = vec![Spread::Route { route: 0 }];
+        assert!(typeset(&book, dir.path(), Purpose::Screen).is_err());
+    }
+
+    #[test]
+    fn nothing_outside_is_read() {
+        for template in [
+            r#"#read("/etc/hostname")"#,
+            r#"#read("../../../../etc/hostname")"#,
+            r#"#image("/etc/hostname")"#,
+            r#"#include "/etc/hostname""#,
+            r#"#import "@preview/example:0.1.0": add"#,
+        ] {
+            let error = compile(template, HashMap::new()).unwrap_err();
+            assert!(matches!(error, BookError::Typeset(_)), "{error}");
+        }
+        assert!(compile("#read(\"a\")", HashMap::from([("a".into(), b"b".to_vec())])).is_ok());
+    }
+
+    #[test]
+    fn the_same_book_gives_the_same_pdf() {
+        let mut source = source(&[&[L, P, L]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let sample = sample(&source);
+        assert_eq!(set(&sample).pdf().unwrap(), set(&sample).pdf().unwrap());
+    }
+
+    #[test]
+    fn a_pdf_tells_its_title_and_nothing_else() {
+        let mut source = source(&[&[L]]);
+        source.title = Some("Vier Tage".into());
+        let (book, dir) = sample(&source);
+        let pdf = typeset(&book, dir.path(), Purpose::Print).unwrap();
+        let bytes = pdf.pdf().unwrap();
+        let pdf = Document::load_mem(&bytes).unwrap();
+        let info = pdf.trailer.get(b"Info").unwrap().as_reference().unwrap();
+        let info = pdf.get_dictionary(info).unwrap();
+        let title = info.get(b"Title").and_then(Object::as_str).unwrap();
+        assert_eq!(title, b"Vier Tage");
+        let keys: Vec<_> = info.iter().map(|(key, _)| key.as_slice()).collect();
+        for key in [&b"Author"[..], b"CreationDate", b"ModDate"] {
+            assert!(!keys.contains(&key), "{keys:?}");
+        }
+        let path = dir.path().to_str().unwrap().as_bytes();
+        assert!(!bytes.windows(path.len()).any(|part| part == path));
+    }
+
+    #[test]
+    fn a_page_is_a_picture_with_its_bleed() {
+        let (book, dir) = sample(&source(&[&[L]]));
+        let size = |purpose, dpi| {
+            let t = typeset(&book, dir.path(), purpose).unwrap();
+            let png = t.png(0, dpi).unwrap();
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+            let at = |i: usize| u32::from_be_bytes(png[i..i + 4].try_into().unwrap());
+            (at(16), at(20))
+        };
+        assert_eq!(size(Purpose::Screen, 25.4), (297, 210));
+        assert_eq!(size(Purpose::Print, 50.8), (606, 432));
+        let t = typeset(&book, dir.path(), Purpose::Screen).unwrap();
+        for (page, dpi) in [(4, 50.0), (0, 0.0), (0, f32::NAN), (0, 1e9)] {
+            assert!(t.png(page, dpi).is_err(), "{page} {dpi}");
+        }
+    }
+
+    #[test]
+    fn too_coarse_names_the_day_and_the_resolution() {
+        let mut source = source(&[&[L, L]]);
+        let (mut book, _) = sample(&source);
+        assert_eq!(too_coarse(&book), []);
+        // 700 px on the 140 mm of the cover, and on the 196 mm of place 2.
+        let second = book.photos.get_mut(&source.photos[1].id).unwrap();
+        (second.width, second.height) = (700, 525);
+        book.cover.edited = Some(Some(source.photos[1].id));
+        assert_eq!(
+            too_coarse(&book),
+            [
+                ("Einband".to_owned(), 127),
+                ("Donnerstag, 1. Januar".to_owned(), 91)
+            ]
+        );
+        // Without a date there is a name, too.
+        source.photos.iter_mut().for_each(|p| p.taken = None);
+        let (mut book, _) = sample(&source);
+        book.cover.edited = Some(None);
+        for photo in book.photos.values_mut() {
+            (photo.width, photo.height) = (700, 525);
+        }
+        assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 91));
+    }
+}

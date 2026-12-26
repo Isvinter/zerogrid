@@ -1,0 +1,168 @@
+// The pages of the style "Tourenbuch". What stands where, in millimetres on the
+// double page, comes ready from render.rs in book.json; texts are only data.
+
+#let book = json("book.json")
+#let page-width = 297
+#let page-height = 210
+
+#let blue = rgb("#1f4aa8")
+#let thread = rgb("#2f58af")
+#let red = rgb("#c8202b")
+#let grey = rgb("#555555")
+#let pale = rgb("#dfe6f3")
+#let hairline = rgb("#bcc8de")
+
+#set document(title: book.title, date: none)
+// A line is exactly as high as its size, so that the areas can be reckoned.
+#set text(
+  font: "TeX Gyre Schola",
+  fallback: false,
+  lang: "de",
+  hyphenate: false,
+  top-edge: 0.75em,
+  bottom-edge: -0.25em,
+)
+#set par(leading: 0.35em, spacing: 0.35em, justify: false)
+
+// Size in mm, the look, and how the text is put together.
+#let plain(it, body) = body
+#let styles = (
+  title: (size: 13, look: text.with(fill: white), at: center, whole: plain),
+  period: (size: 5, look: text.with(fill: white), at: center, whole: plain),
+  heading: (size: 8.5, look: text.with(fill: blue, weight: "bold"), at: left, whole: plain),
+  body: (size: 4.5, look: text.with(fill: black), at: left, whole: plain),
+  caption: (
+    size: 3.4,
+    look: text.with(fill: grey),
+    at: left,
+    whole: (it, body) => {
+      if it.clock != none { text(fill: blue, weight: "bold", it.clock) }
+      if it.clock != none and it.text != "" { " " }
+      body
+    },
+  ),
+  quote: (
+    size: 5.4,
+    look: text.with(fill: blue, style: "italic"),
+    at: left,
+    whole: (it, body) => "„" + body + "“",
+  ),
+  hour: (size: 3.2, look: text.with(fill: grey), at: center, whole: plain),
+  name: (size: 5, look: text.with(fill: grey), at: left, whole: plain),
+  value: (size: 5, look: text.with(fill: black), at: right, whole: plain),
+)
+
+// 100 % to 70 %.
+#let steps = range(100, 69, step: -5).map(n => n / 100)
+
+// The text in its area: smaller if it must be, then with words broken that are
+// wider than the area, at last cut short.
+#let fitted(it) = context {
+  let style = styles.at(it.style)
+  let set-at(scale, body) = (style.look)(size: style.size * scale * 1mm, body)
+  let wide(scale, word) = measure(set-at(scale, word)).width > it.w * 1mm
+  let whole(scale, body) = block(
+    width: it.w * 1mm,
+    align(style.at, set-at(scale, (style.whole)(it, body))),
+  )
+  let low(scale, body) = measure(whole(scale, body)).height <= it.h * 1mm + 0.01pt
+  // A zero width space allows a break after each character.
+  let broken(scale, string) = {
+    string
+      .split("\n")
+      .map(line => line
+        .split(" ")
+        .map(word => if wide(scale, word) { word.clusters().join("\u{200b}") } else { word })
+        .join(" "))
+      .join("\n")
+  }
+  let words = it.text.split(regex("[ \n]")).dedup()
+
+  let scale = steps.find(s => words.all(w => not wide(s, w)) and low(s, it.text))
+  if scale != none { return whole(scale, it.text) }
+  let scale = steps.find(s => low(s, broken(s, it.text)))
+  if scale != none { return whole(scale, broken(scale, it.text)) }
+
+  let scale = steps.last()
+  let characters = it.text.clusters()
+  let short(n) = broken(scale, characters.slice(0, n).join("").trim() + "…")
+  let (fits, too-long) = (1, characters.len())
+  while too-long - fits > 1 {
+    let middle = calc.quo(fits + too-long, 2)
+    if low(scale, short(middle)) { fits = middle } else { too-long = middle }
+  }
+  whole(scale, short(fits))
+}
+
+#let points(list) = list.map(((x, y)) => (x * 1mm, y * 1mm))
+
+#let way(list, thickness) = {
+  let (first, ..others) = points(list)
+  curve(
+    stroke: (paint: blue, thickness: thickness, cap: "round", join: "round"),
+    curve.move(first),
+    ..others.map(p => curve.line(p)),
+  )
+}
+
+#let mark(at, radius, ..look) = {
+  let (x, y) = at
+  place(dx: (x - radius) * 1mm, dy: (y - radius) * 1mm, circle(radius: radius * 1mm, ..look))
+}
+
+#let drawn = (
+  photo: it => image(it.file, width: it.w * 1mm, height: it.h * 1mm, fit: "stretch"),
+  text: fitted,
+  axis: it => rect(width: it.w * 1mm, height: it.h * 1mm, fill: blue),
+  // A stroke: a filled area this thin can vanish on a screen.
+  rule: it => line(length: it.w * 1mm, stroke: it.h * 1mm + hairline),
+  dot: it => ellipse(width: it.w * 1mm, height: it.h * 1mm, fill: red),
+  track: it => {
+    for section in it.sections.filter(s => s.len() > 1) { place(way(section, 0.7mm)) }
+    // The start fits into the ring of the goal: a round tour shows both.
+    mark(it.goal, 2.3, fill: white, stroke: 0.7mm + blue)
+    mark(it.start, 1.4, fill: blue)
+  },
+  profile: it => {
+    let (first, last) = (it.points.first(), it.points.last())
+    place(polygon(
+      fill: pale,
+      ..points(((first.at(0), it.h), ..it.points, (last.at(0), it.h))),
+    ))
+    place(way(it.points, 0.4mm))
+  },
+)
+
+// What of a double page is on the page that starts `from` mm from its left edge.
+#let part(items, from) = {
+  for it in items {
+    if it.x < from + page-width + book.bleed and it.x + it.w > from - book.bleed {
+      place(dx: (it.x - from) * 1mm, dy: it.y * 1mm, (drawn.at(it.kind))(it))
+    }
+  }
+}
+
+#set page(
+  width: page-width * 1mm,
+  height: page-height * 1mm,
+  margin: 0mm,
+  bleed: book.bleed * 1mm,
+)
+
+#page(fill: blue, {
+  // Threads as in linen, also in the bleed.
+  let pitch = 1
+  for n in range(calc.ceil((page-height + 2 * book.bleed) / pitch)) {
+    place(
+      dx: -book.bleed * 1mm,
+      dy: (n * pitch - book.bleed) * 1mm,
+      line(length: (page-width + 2 * book.bleed) * 1mm, stroke: 0.3mm + thread),
+    )
+  }
+  part(book.cover, 0)
+})
+#for spread in book.spreads {
+  page(part(spread, 0))
+  page(part(spread, page-width))
+}
+#page(fill: blue, none)
