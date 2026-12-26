@@ -14,8 +14,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::media::Tools;
-use crate::pictures::{Failed, Format, read_from, run};
+use crate::{Failed, Format, Tools, read_from, run};
 
 /// The description of the pictures is a few kilobytes; more is not believed.
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
@@ -408,12 +407,12 @@ pub fn tile_filters(path: &Path, tools: Tools<'_>) -> Result<Option<String>, Fai
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::TOOLS;
+    use crate::TOOLS;
     use std::path::PathBuf;
 
     fn fixture(name: &str) -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../fixtures/heic")
+            .join("../../fixtures/heic")
             .join(name)
     }
 
@@ -571,7 +570,7 @@ mod tests {
     /// Only the main picture counts, not a grid of another one.
     #[test]
     fn other_kinds_of_pictures() {
-        let dir = std::env::temp_dir().join(format!("base-heif-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("picture-tools-heif-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("changed.heic");
         let ask = |bytes: &[u8]| {

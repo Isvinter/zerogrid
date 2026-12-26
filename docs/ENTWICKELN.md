@@ -126,6 +126,7 @@ Abweichung geprüft.
 | `crates/core-maps` | Offline-Regionen: Katalog, Download, PMTiles lesen und schreiben, Kachelzugriff, Höhen aus dem Geländemodell |
 | `crates/core-routing` | Routenprofile, Router-Schnittstelle, Valhalla (Feature `valhalla`), manuelle Route, DIN-Gehzeit |
 | `crates/core-app` | Anwendungsdienste; einzige Schnittstelle für Oberflächen |
+| `crates/picture-tools` | Fotos mit ffmpeg lesen: Format erkennen, aufrecht drehen, HEIC-Kacheln zusammensetzen |
 | `apps/base/src-tauri` | Tauri-Hülle: Commands und Events, keine Fachlogik |
 | `apps/base/ui` | Frontend (TypeScript, MapLibre GL JS), nur Darstellung |
 | `crates/core-ffi` | UniFFI-Hülle um `core-app` für die mobilen Apps |

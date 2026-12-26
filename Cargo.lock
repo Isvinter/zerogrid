@@ -3858,6 +3858,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "picture-tools"
+version = "0.1.0"
+dependencies = [
+ "kamadak-exif",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7396,6 +7405,7 @@ dependencies = [
  "dirs",
  "flight-core",
  "kamadak-exif",
+ "picture-tools",
  "region-builder",
  "serde",
  "serde_json",
