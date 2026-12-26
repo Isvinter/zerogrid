@@ -54,9 +54,11 @@ Keine: Simulator und iPhone bauten den Stand unverändert.
 | 33 | grün. Direkt nach Nr. 32 weggewischt, gesperrt, Kim ruft 18:08:22: klingelt normal mit Namen. |
 | 30 | **rot.** WLAN, Trail eine Stunde im Hintergrund, iPhone gesperrt. Kim ruft 19:10:45: klingelt nur als „ZeroGrid“, kein Name, endet nach etwa 8 s von selbst (nicht angenommen). Log: `push arrived` 19:10:47.336, `reported after 6 ms`; kein `core open`, denn der Prozess (592) lief schon vor dem Weckruf und wurde nur fortgesetzt, Trail war also nicht weggewischt. Kein `caller known`. CallKit-Ende um 19:10:55.345 mit Grund 2 (`remoteEnded`): das ist das `NothingRings` der 8-s-Grenze `timing.woken` in `machine.rs`, ein Welcome vom Server kam also nie an. In den 8 s steht im Trail-Prozess kein Verbindungsversuch, nur drei `com.apple.network:path`-Zeilen. Vermutung für Linux: Nach einer Stunde Pause baut der Kern auf `woken()` die Verbindung nicht neu auf (der alte Socket ist tot, oder die Schleife hängt im Wartezustand). Kims Log im Simulator hat ab 17:36 keine Zeilen mehr, darum fehlt Kims Seite. |
 | 30 (Wiederholung) | **rot, derselbe Fehler, diesmal richtig weggewischt.** Trail weggewischt (geprüft im App-Umschalter), gesperrt, WLAN; Start 19:39:24, Kim ruft 20:40:24. Klingelt kurz als „ZeroGrid“, ist weg, bevor man annehmen kann. Log: neuer Prozess (815), `push arrived` 20:40:26.820, `reported after 0 ms`, `core open after 66 ms`, kein `caller known`; CallKit-Ende 20:40:34.887 mit Grund 2, also wieder genau die 8-s-Grenze `timing.woken` ohne Welcome. Kims Anrufvorschau stand dabei bis etwa 20:41:12 (Kim klingelte also weiter, der Server kannte den Anruf). Nach kurzen Pausen (Nr. 2–28, 33) kam der Name nach 0,02–0,6 s. Nach einer Stunde kommt die Verbindung zum Server in 8 s nicht zustande, egal ob Trail weggewischt war oder nicht. Für Linux: im Serverlog nachsehen, ob sich das iPhone 20:40:26–20:40:35 überhaupt meldet (und 19:10:47–19:10:55 beim ersten Versuch). |
-| 19 | offen. Braucht `lea`, das ist deaktiviert; wird mit der Version nach dem Fix nachgeholt. |
-| 29 | offen. Draußen mit Aufnahme; wird mit der Version nach dem Fix nachgeholt. |
-| 31 | offen. Erst nach dem Fix von Nr. 30, der Fehler träfe sie genauso. |
+| 30 (nach dem Fix am Router) | **grün.** Ursache der roten Versuche war der Router (Linux). Trail weggewischt, gesperrt, WLAN, VPN aus; Start 22:41:13, Kim ruft 23:41:13: klingelt mit Namen, angenommen, Ton in beide Richtungen. Das iPhone verband sich dabei direkt mit dem Server, nicht über den Router; Log: `push arrived` 23:41:15.257, `reported after 1 ms`, `core open after 53 ms`, `caller known after 197 ms`; Verbindungen zu `<…>:8770` über `en0` antworten sofort (0 wiederholte Pakete). |
+| 30 (über Nacht) | **grün.** iPhone von 23:49 bis zum Morgen gesperrt im WLAN, VPN aus; der Server zeichnete die Pakete auf, um den Weg über den Router zu prüfen (Auswertung unter Linux). Kim ruft 2026-12-26 10:30:00: klingelt mit Namen, angenommen, Ton in beide Richtungen. Log: `push arrived` 10:30:02.473, `reported after 0 ms`, kein `core open` (Trail lief seit dem Anruf um 23:41 noch im Hintergrund), `caller known after 48 ms`; Verbindung über `en0`, keine Wiederholungen. |
+| 19 | nicht geprüft. Braucht das dritte Konto `lea`; mit der Linux-Seite abgesprochen, dass es entfällt. |
+| 29 | **grün, mit Einschränkung.** Draußen mit dem Longboard, Aufzeichnung läuft, iPhone gesperrt, Trail nicht weggewischt, Mobilfunk. Kim ruft 13:38:02 und 13:42:05: beide Male klingelt es mit Namen; beide Male versehentlich angenommen, Ton in beide Richtungen (am Mac mitgehört). Der Fall „nicht annehmen“ wurde nicht geprüft und kommt beim nächsten ähnlichen Test dran; er hält den Merge nicht auf. Log: `push arrived` 13:38:04.135, `reported after 2 ms`, `caller known after 247 ms`, `first sound 1146 ms after open`, `rtt 92 ms`; 13:42:06.572, `reported after 2 ms`, `caller known after 170 ms`, `first sound 798 ms after open`. Track lückenlos, auch um 13:38 und 13:42 (in Trail angesehen). |
+| 31 | **grün.** Mobilfunk mit VPN, WLAN aus, Trail weggewischt, iPhone gesperrt; Start 14:41:18, Kim ruft 15:41:18: klingelt mit Namen, angenommen, Ton in beide Richtungen. |
 
 ## Zeiten
 
@@ -72,7 +74,9 @@ Keine: Simulator und iPhone bauten den Stand unverändert.
 | 8 (WLAN, gesperrt) | 1,0 | 0 | – | 39 | 675 |
 | 30 (WLAN, eine Stunde, nicht weggewischt) | – (nur „ZeroGrid“, Ende nach 8 s) | 6 | – | – | – |
 | 30 (Wiederholung, weggewischt) | – (nur „ZeroGrid“, Ende nach 8 s) | 0 | 66 | – | – |
-| 31 (Mobilfunk, eine Stunde) | | | | | |
+| 30 (nach dem Fix, weggewischt) | 2,3 s | 1 | 53 | 197 | – |
+| 30 (über Nacht, im Hintergrund) | 2,5 s | 0 | – | 48 | – |
+| 31 (Mobilfunk, eine Stunde) | – (kein Log geholt) | | | | |
 
 Log `klingeln1` (16:54–17:01): keine Zeile `CallKit refused` oder `failed`.
 
