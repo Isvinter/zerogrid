@@ -50,7 +50,7 @@ pub enum Spot {
     Quote(usize),
 }
 
-static FULL: [Template; 19] = [
+static FULL: [Template; 30] = [
     Template {
         name: "6a",
         places: &[
@@ -100,6 +100,30 @@ static FULL: [Template; 19] = [
         quote: None,
     },
     Template {
+        name: "6e",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 110.0, 147.0),
+            rect(432.0, 20.0, 126.0, 94.0),
+            rect(432.0, 127.0, 56.0, 42.0),
+            rect(502.0, 127.0, 56.0, 42.0),
+        ],
+        quote: None,
+    },
+    Template {
+        name: "6f",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 132.0, 99.0),
+            rect(150.0, 132.0, 48.0, 36.0),
+            rect(312.0, 20.0, 80.0, 107.0),
+            rect(403.0, 20.0, 80.0, 107.0),
+            rect(494.0, 20.0, 80.0, 107.0),
+        ],
+        quote: None,
+    },
+    Template {
         name: "5a",
         places: &[
             rect(20.0, 98.0, 92.0, 69.0),
@@ -144,6 +168,39 @@ static FULL: [Template; 19] = [
         quote: None,
     },
     Template {
+        name: "5e",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 110.0, 147.0),
+            rect(432.0, 20.0, 126.0, 94.0),
+            rect(432.0, 127.0, 56.0, 42.0),
+        ],
+        quote: None,
+    },
+    Template {
+        name: "5f",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 132.0, 99.0),
+            rect(312.0, 20.0, 80.0, 107.0),
+            rect(403.0, 20.0, 80.0, 107.0),
+            rect(494.0, 20.0, 80.0, 107.0),
+        ],
+        quote: None,
+    },
+    Template {
+        name: "5g",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 80.0, 107.0),
+            rect(403.0, 20.0, 80.0, 107.0),
+            rect(494.0, 20.0, 80.0, 107.0),
+        ],
+        quote: None,
+    },
+    Template {
         name: "4a",
         places: &[
             rect(20.0, 98.0, 92.0, 69.0),
@@ -174,6 +231,36 @@ static FULL: [Template; 19] = [
         quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
     },
     Template {
+        name: "4d",
+        places: &[
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 80.0, 107.0),
+            rect(403.0, 20.0, 80.0, 107.0),
+            rect(494.0, 20.0, 80.0, 107.0),
+        ],
+        quote: Some(rect(312.0, 140.0, 262.0, 30.0)),
+    },
+    Template {
+        name: "4e",
+        places: &[
+            rect(20.0, 98.0, 92.0, 69.0),
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 126.0, 94.0),
+            rect(448.0, 73.0, 126.0, 94.0),
+        ],
+        quote: Some(rect(312.0, 130.0, 126.0, 38.0)),
+    },
+    Template {
+        name: "4f",
+        places: &[
+            rect(150.0, 20.0, 132.0, 99.0),
+            rect(312.0, 20.0, 80.0, 107.0),
+            rect(403.0, 20.0, 80.0, 107.0),
+            rect(494.0, 20.0, 80.0, 107.0),
+        ],
+        quote: Some(rect(312.0, 140.0, 262.0, 30.0)),
+    },
+    Template {
         name: "3a",
         places: &[
             rect(20.0, 98.0, 92.0, 69.0),
@@ -201,6 +288,24 @@ static FULL: [Template; 19] = [
         quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
     },
     Template {
+        name: "3d",
+        places: &[
+            rect(150.0, 20.0, 110.0, 147.0),
+            rect(312.0, 20.0, 110.0, 147.0),
+            rect(432.0, 20.0, 110.0, 147.0),
+        ],
+        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
+    },
+    Template {
+        name: "3e",
+        places: &[
+            rect(150.0, 20.0, 132.0, 99.0),
+            rect(312.0, 20.0, 110.0, 147.0),
+            rect(432.0, 20.0, 110.0, 147.0),
+        ],
+        quote: Some(rect(150.0, 134.0, 132.0, 34.0)),
+    },
+    Template {
         name: "2a",
         places: &[
             rect(150.0, 45.0, 132.0, 99.0),
@@ -215,6 +320,14 @@ static FULL: [Template; 19] = [
             rect(312.0, 20.0, 110.0, 147.0),
         ],
         quote: Some(rect(432.0, 20.0, 142.0, 60.0)),
+    },
+    Template {
+        name: "2c",
+        places: &[
+            rect(150.0, 45.0, 132.0, 99.0),
+            rect(312.0, 20.0, 110.0, 147.0),
+        ],
+        quote: Some(rect(20.0, 110.0, 118.0, 50.0)),
     },
     Template {
         name: "1a",
@@ -233,7 +346,7 @@ static FULL: [Template; 19] = [
     },
 ];
 
-static HALF: [Template; 5] = [
+static HALF: [Template; 6] = [
     Template {
         name: "half 2a",
         places: &[
@@ -246,6 +359,14 @@ static HALF: [Template; 5] = [
         name: "half 2b",
         places: &[
             rect(20.0, 92.0, 100.0, 75.0),
+            rect(150.0, 20.0, 110.0, 147.0),
+        ],
+        quote: None,
+    },
+    Template {
+        name: "half 2c",
+        places: &[
+            rect(20.0, 92.0, 56.0, 75.0),
             rect(150.0, 20.0, 110.0, 147.0),
         ],
         quote: None,
@@ -411,17 +532,17 @@ mod tests {
             [
                 "0a",
                 "1a 1b",
-                "2a 2b",
-                "3a 3b 3c",
-                "4a 4b 4c",
-                "5a 5b 5c 5d",
-                "6a 6b 6c 6d"
+                "2a 2b 2c",
+                "3a 3b 3c 3d 3e",
+                "4a 4b 4c 4d 4e 4f",
+                "5a 5b 5c 5d 5e 5f 5g",
+                "6a 6b 6c 6d 6e 6f"
             ]
         );
         let halves = (0..=2).map(|n| names(half(n).collect()));
         assert_eq!(
             halves.collect::<Vec<_>>(),
-            ["half 0a", "half 1a half 1b", "half 2a half 2b"]
+            ["half 0a", "half 1a half 1b", "half 2a half 2b half 2c"]
         );
     }
 

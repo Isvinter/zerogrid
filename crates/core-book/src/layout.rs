@@ -11,8 +11,13 @@ use crate::templates::{Rect, Template, full, half};
 const FULL_MOST: usize = 6;
 /// The most photos of a day that shares its spread with another.
 const HALF_MOST: usize = 2;
+/// What it costs to cut off a whole photo. So much that the shape of a photo
+/// counts more than one big place, also if all photos are weak.
+const CUT_OFF: f32 = 6.0;
 /// What it costs to look like the page of a day before.
 const SAME_AGAIN: f32 = 0.3;
+/// What it costs that a photo stands before an earlier one.
+const OUT_OF_ORDER: f32 = 0.15;
 
 type Photos = BTreeMap<Uuid, BookPhoto>;
 
@@ -100,31 +105,66 @@ fn last_template(spreads: &[Spread]) -> Option<&str> {
 }
 
 /// The name of the best template for those of `ids` that are not left out,
-/// and them. `templates` gives those for a number of photos; there is one for
-/// every number a spread or half of one is given.
+/// and them in the order of its places. `ids` are in the order of time.
+/// `templates` gives those for a number of photos; there is one for every
+/// number a spread or half of one is given.
 fn lay<I: Iterator<Item = &'static Template>>(
     photos: &Photos,
     ids: &[Uuid],
     templates: impl Fn(usize) -> I,
     previous: Option<&str>,
 ) -> (String, Vec<Uuid>) {
-    let (places, shown): (Vec<Uuid>, Vec<&BookPhoto>) = ids
+    let (ids, shown): (Vec<Uuid>, Vec<&BookPhoto>) = ids
         .iter()
         .filter_map(|id| Some((*id, photos.get(id)?)))
         .filter(|(_, photo)| !photo.left_out)
         .unzip();
-    let cost = |template: &Template| {
-        let again = previous == Some(template.name);
-        cost(template, &shown) + if again { SAME_AGAIN } else { 0.0 }
-    };
-    // Of equally good ones the first.
-    let best = templates(shown.len()).min_by(|a, b| cost(a).total_cmp(&cost(b)));
-    (best.map_or("", |t| t.name).to_owned(), places)
+    // The first of the least cost wins: templates come in their order, and
+    // orders with fewer photos out of time first.
+    let best = templates(shown.len())
+        .flat_map(|template| orders(shown.len()).into_iter().map(move |o| (template, o)))
+        .min_by_key(|(template, (swapped, order))| {
+            let again = if previous == Some(template.name) {
+                SAME_AGAIN
+            } else {
+                0.0
+            };
+            let in_places = order.iter().map(|&i| shown[i]);
+            let cost = cost(template, in_places) + again + OUT_OF_ORDER * *swapped as f32;
+            // Rounded, as the same summands in another order may differ a bit.
+            (cost * 10_000.0).round() as i64
+        });
+    match best {
+        Some((template, (_, order))) => (
+            template.name.to_owned(),
+            order.into_iter().map(|i| ids[i]).collect(),
+        ),
+        None => (String::new(), ids),
+    }
 }
 
-/// How badly the photos suit the places of a template: by what is cut off, and
-/// by weak photos in big places.
-fn cost(template: &Template, photos: &[&BookPhoto]) -> f32 {
+/// All orders of `n` things, each with how many pairs are out of order; by
+/// that number, then by the first things.
+fn orders(n: usize) -> Vec<(usize, Vec<usize>)> {
+    let mut orders = vec![(0, Vec::new())];
+    for _ in 0..n {
+        orders = orders
+            .iter()
+            .flat_map(|(swapped, order)| {
+                (0..n).filter(|i| !order.contains(i)).map(move |i| {
+                    let later = order.iter().filter(|&&o| o > i).count();
+                    (swapped + later, [&order[..], &[i]].concat())
+                })
+            })
+            .collect();
+    }
+    orders.sort();
+    orders
+}
+
+/// How badly photos suit the places of a template: by what is cut off, and by
+/// weak photos in big places. `photos` are in the order of the places.
+fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) -> f32 {
     let area = |place: &Rect| place.w * place.h;
     let largest = template.places.iter().map(area).fold(0.0, f32::max);
     template
@@ -132,7 +172,7 @@ fn cost(template: &Template, photos: &[&BookPhoto]) -> f32 {
         .iter()
         .zip(photos)
         .map(|(place, photo)| {
-            2.0 * cut_off(photo, place) + area(place) / largest * (1.0 - photo.score)
+            CUT_OFF * cut_off(photo, place) + area(place) / largest * (1.0 - photo.score)
         })
         .sum()
 }
@@ -238,6 +278,102 @@ mod tests {
         }
     }
 
+    /// Every order of `n` landscape and upright photos with at most `uprights`.
+    fn mixes(n: usize, uprights: u32) -> Vec<Vec<(u32, u32)>> {
+        (0..1_u32 << n)
+            .filter(|mix| mix.count_ones() <= uprights)
+            .map(|mix| {
+                let shape = |i| if mix >> i & 1 == 1 { P } else { L };
+                (0..n).map(shape).collect()
+            })
+            .collect()
+    }
+
+    /// The photos of a spread that lose more than a tenth.
+    fn cropped(book: &Book, spread: usize) -> Vec<String> {
+        let mut found = Vec::new();
+        for (spot, place) in spots(book, spread) {
+            if let Spot::Photo(id) = spot {
+                let photo = &book.photos[&id];
+                let lost = cut_off(photo, &place);
+                if lost > 0.1 {
+                    found.push(format!("{}: {} loses {lost}", template(book, spread), id));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn no_mix_of_shapes_is_cropped_much() {
+        let mut bad = Vec::new();
+        let mut spreads = Vec::new();
+        for (n, uprights) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 4), (6, 3)] {
+            for mix in mixes(n, uprights) {
+                spreads.push(vec![mix]);
+            }
+        }
+        for left in [mixes(1, 1), mixes(2, 2)].concat() {
+            for right in [mixes(1, 1), mixes(2, 2)].concat() {
+                spreads.push(vec![left.clone(), right]);
+            }
+        }
+        // Equally good photos, weak ones and mixed ones.
+        for scores in [[0.5; 6], [0.0; 6], [0.1, 0.9, 0.4, 1.0, 0.0, 0.7]] {
+            for days in &spreads {
+                let days: Vec<&[(u32, u32)]> = days.iter().map(Vec::as_slice).collect();
+                let source = source(&days);
+                let mut picked = days_of(&source);
+                for day in &mut picked {
+                    for (photo, score) in day.chosen.iter_mut().zip(scores) {
+                        photo.score = score;
+                    }
+                }
+                let book = make(&source, &picked, Amount::Normal);
+                for photo in cropped(&book, 0) {
+                    bad.push(format!("{scores:?} {days:?} {photo}"));
+                }
+                // Equally good photos of one shape are in the order of time.
+                for shape in [L, P] {
+                    let mut same = shown(&book, 0);
+                    same.retain(|id| (book.photos[id].width, book.photos[id].height) == shape);
+                    assert!(same.is_sorted() || scores[0] != scores[1], "{days:?}");
+                }
+                let again = make(&source, &picked, Amount::Normal);
+                assert_eq!(again.spreads, book.spreads);
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn orders_are_all_there_and_those_near_to_time_come_first() {
+        assert_eq!(orders(0), [(0, vec![])]);
+        let three: Vec<(usize, Vec<usize>)> = orders(3);
+        let expected = [
+            (0, [0, 1, 2]),
+            (1, [0, 2, 1]),
+            (1, [1, 0, 2]),
+            (2, [1, 2, 0]),
+            (2, [2, 0, 1]),
+            (3, [2, 1, 0]),
+        ];
+        assert_eq!(three, expected.map(|(n, order)| (n, order.to_vec())));
+        assert_eq!(orders(6).len(), 720);
+    }
+
+    #[test]
+    fn an_upright_first_photo_stays_whole() {
+        let book = book(&source(&[&[P, L, L]]));
+        assert!(cropped(&book, 0).is_empty());
+        // The spread still knows the order of time.
+        let Spread::Day { places, photos, .. } = &book.spreads[0] else {
+            unreachable!()
+        };
+        assert_ne!(places, photos);
+        assert_eq!(*photos, ids(&[1, 2, 3]));
+    }
+
     #[test]
     fn neighbours_do_not_look_the_same() {
         for n in 3..=6 {
@@ -247,12 +383,7 @@ mod tests {
             assert_ne!(of(0), of(1), "{n} photos");
             assert_ne!(of(1), of(2), "{n} photos");
             for spread in 0..3 {
-                for (spot, place) in spots(&book, spread) {
-                    if let Spot::Photo(id) = spot {
-                        let lost = cut_off(&book.photos[&id], &place);
-                        assert!(lost <= 0.1, "{}: {lost}", of(spread));
-                    }
-                }
+                assert!(cropped(&book, spread).is_empty());
             }
         }
     }
@@ -336,13 +467,17 @@ mod tests {
 
     #[test]
     fn edits_survive_a_new_layout() {
-        let mut book = book(&source(&[&[L, P, L], &[L; 4]]));
+        let mut source = source(&[&[L, P, L], &[L; 4]]);
+        source.notes.push(note(0, "kurz und gut"));
+        let mut book = book(&source);
         let (id, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let before = book.spreads.clone();
         let photo = book.photos.get_mut(&id).unwrap();
         photo.caption.edited = Some("Mein Text".into());
         photo.crop.edited = Some(Crop { x: 0.2, y: 0.5 });
         book.days[0].text.edited = Some("Eigener Text".into());
+        book.days[0].quote.edited = Some(Some("Eigenes Zitat".into()));
+        book.title.edited = Some("Eigener Titel".into());
 
         book.photos.get_mut(&other).unwrap().left_out = true;
         relayout(&mut book, 0);
@@ -356,6 +491,8 @@ mod tests {
         assert_eq!(book.photos[&id].caption.shown(), "Mein Text");
         assert_eq!(book.photos[&id].crop.shown().x, 0.2);
         assert_eq!(book.days[0].text.shown(), "Eigener Text");
+        assert_eq!(book.days[0].quote.shown().as_deref(), Some("Eigenes Zitat"));
+        assert_eq!(book.title.shown(), "Eigener Titel");
     }
 
     #[test]

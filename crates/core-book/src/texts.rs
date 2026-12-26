@@ -80,7 +80,7 @@ pub(crate) fn tour_name(tour: &Tour) -> String {
     }
     let what = match tour.activity {
         Activity::Other => "Tour",
-        activity => label(activity),
+        activity => activity.german_name(),
     };
     match tour.times().min().map(LocalTime::date).or(by_app) {
         Some(date) => format!("{what} am {}", full_date(date)),
@@ -120,23 +120,10 @@ fn date_of_recording(name: &str) -> Option<Date> {
     let by_itself = rest.is_empty()
         || rest
             .strip_prefix(' ')
-            .is_some_and(|rest| Activity::ALL.iter().any(|&a| label(a) == rest));
+            .is_some_and(|rest| Activity::ALL.iter().any(|a| a.german_name() == rest));
     (clock && by_itself)
         .then(|| date_of_name(start))?
         .map(LocalTime::date)
-}
-
-/// The names of the activities as in Base.
-fn label(activity: Activity) -> &'static str {
-    match activity {
-        Activity::Bike => "Rad",
-        Activity::Longboard => "Longboard",
-        Activity::Mtb => "MTB",
-        Activity::Hike => "Wandern",
-        Activity::SkiTour => "Skitour",
-        Activity::Other => "Keine Angabe",
-        Activity::Flight => "Flug",
-    }
 }
 
 fn distance(m: f64) -> Option<String> {

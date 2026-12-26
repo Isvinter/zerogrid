@@ -637,18 +637,15 @@ pub(crate) mod tests {
         // The numbers of the whole tour are not those of a day.
         tour.stats.distance_m = 99_000.0;
         let book = with_tour(tour);
-        // 150 + 9 steps of 11.12 m; 9 steps of 5 m up, less the smoothing.
+        // 150 + 9 steps of 11.12 m; 9 steps of 5 m up, of which the
+        // smoothing takes half a step at each end.
         let texts: Vec<&str> = book.days.iter().map(|d| d.text.shown().as_str()).collect();
-        assert_eq!(texts.len(), 2);
-        assert!(texts[0].starts_with("1,8 km, "), "{texts:?}");
-        assert!(
-            texts[0].ends_with(" m Aufstieg, 09:00 bis 23:59 Uhr"),
-            "{texts:?}"
-        );
-        assert!(texts[1].starts_with("0,1 km, "), "{texts:?}");
-        assert!(
-            texts[1].ends_with(" m Aufstieg, 00:00 bis 00:01 Uhr"),
-            "{texts:?}"
+        assert_eq!(
+            texts,
+            [
+                "1,8 km, 40 m Aufstieg, 09:00 bis 23:59 Uhr",
+                "0,1 km, 40 m Aufstieg, 00:00 bis 00:01 Uhr",
+            ]
         );
     }
 
@@ -695,7 +692,8 @@ pub(crate) mod tests {
     #[test]
     fn a_long_profile_is_thinned_but_keeps_ends_and_top() {
         let mut heights: Vec<Option<f64>> = (0..5_000).map(|i| Some(f64::from(i % 7))).collect();
-        heights[1_234] = Some(2_000.0);
+        // Not one of the evenly chosen points: 1234 is, its neighbours are not.
+        heights[1_235] = Some(2_000.0);
         let tour = of_segments(
             1,
             vec![segment(climb(0, 0, &heights), SegmentReason::Start)],
