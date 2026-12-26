@@ -766,9 +766,6 @@ mod tests {
     use crate::when::LocalTime;
 
     const PT_PER_MM: f64 = 72.0 / 25.4;
-    /// The area of the text of a day below its heading: left, top, right, bottom.
-    const DAY_BODY: (f64, f64, f64, f64) = (15.0, 29.0, 283.0, 75.0);
-
     /// A book of all photos of a source, and the folder of their copies.
     fn sample(source: &Source) -> (Book, TempDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -1336,7 +1333,11 @@ mod tests {
         for page in 0..t.pages() {
             assert!(inside_page(&t, page), "page {page}");
         }
-        // Above the first photo, as small as allowed, and cut short.
+        let room = spots(&sample.0, 0);
+        let (_, room) = room.iter().find(|(s, _)| *s == Spot::DayText(0)).unwrap();
+        let (x, y) = (f64::from(room.x), f64::from(room.y + BELOW_HEADING));
+        let (end, low) = (f64::from(room.x + room.w), f64::from(room.y + room.h));
+        // In its area, as small as allowed, and cut short.
         let is_body = |t: &TextItem| t.text.contains("Stock");
         let body: Vec<_> = texts(&t, 1)
             .into_iter()
@@ -1344,7 +1345,6 @@ mod tests {
             .collect();
         assert!(!body.is_empty());
         for (text, [left, top, right, bottom]) in body {
-            let (x, y, end, low) = DAY_BODY;
             assert!(left >= x && right <= end + 0.01 && top >= y && bottom <= low);
             assert!((text.size.to_mm() - 0.7 * 4.8).abs() < 0.01);
         }

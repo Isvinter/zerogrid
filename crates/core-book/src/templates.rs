@@ -100,12 +100,12 @@ const fn page(
     }
 }
 
-/// An upright photo as high as the page allows, at the fold.
+/// An upright photo as high as the page allows, on its right side.
 const UPRIGHT: Rect = rect(168.0, 14.0, 115.0, 153.0);
 
 /// Names: what the page begins with, the photos (L landscape, P upright), and
 /// "quote" if there is a place for one.
-static LINE: [Page; 10] = [
+static LINE: [Page; 12] = [
     page("line", Some(rect(15.0, 13.0, 268.0, 24.0)), &[], None),
     page(
         "line quote",
@@ -167,19 +167,43 @@ static LINE: [Page; 10] = [
         &[rect(67.0, 40.0, 95.0, 127.0), UPRIGHT],
         None,
     ),
+    page(
+        "line LP quote",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[rect(15.0, 78.5, 118.0, 88.5), UPRIGHT],
+        Some(rect(15.0, 40.0, 147.0, 34.0)),
+    ),
+    page(
+        "line PP quote",
+        Some(rect(15.0, 13.0, 147.0, 24.0)),
+        &[rect(15.0, 78.5, 66.4, 88.5), UPRIGHT],
+        Some(rect(15.0, 40.0, 147.0, 34.0)),
+    ),
 ];
 
 /// Not for a day that shares its spread: it has at most two photos.
-static LINE_THREE: [Page; 1] = [page(
-    "line LLL",
-    Some(rect(15.0, 13.0, 169.0, 24.0)),
-    &[
-        rect(15.0, 40.0, 169.3, 127.0),
-        rect(190.0, 14.0, 93.0, 69.75),
-        rect(190.0, 97.25, 93.0, 69.75),
-    ],
-    None,
-)];
+static LINE_THREE: [Page; 2] = [
+    page(
+        "line LLL",
+        Some(rect(15.0, 13.0, 169.0, 24.0)),
+        &[
+            rect(15.0, 40.0, 169.3, 127.0),
+            rect(190.0, 14.0, 93.0, 69.75),
+            rect(190.0, 97.25, 93.0, 69.75),
+        ],
+        None,
+    ),
+    page(
+        "line PPP",
+        Some(rect(15.0, 13.0, 268.0, 24.0)),
+        &[
+            rect(15.0, 53.2, 85.3, 113.8),
+            rect(106.3, 53.2, 85.3, 113.8),
+            rect(197.6, 53.2, 85.3, 113.8),
+        ],
+        None,
+    ),
+];
 
 static TEXT: [Page; 10] = [
     page("text", Some(rect(15.0, 13.0, 268.0, 75.0)), &[], None),
@@ -245,19 +269,31 @@ static TEXT: [Page; 10] = [
     ),
 ];
 
-static TEXT_THREE: [Page; 1] = [page(
-    "text LLL",
-    Some(rect(15.0, 13.0, 168.0, 62.0)),
-    &[
-        rect(15.0, 78.5, 118.0, 88.5),
-        rect(189.0, 14.0, 94.0, 70.5),
-        rect(189.0, 96.5, 94.0, 70.5),
-    ],
-    None,
-)];
+static TEXT_THREE: [Page; 2] = [
+    page(
+        "text LLL",
+        Some(rect(15.0, 13.0, 168.0, 62.0)),
+        &[
+            rect(15.0, 78.5, 118.0, 88.5),
+            rect(189.0, 14.0, 94.0, 70.5),
+            rect(189.0, 96.5, 94.0, 70.5),
+        ],
+        None,
+    ),
+    page(
+        "text PPP",
+        Some(rect(15.0, 13.0, 268.0, 62.0)),
+        &[
+            rect(15.0, 78.5, 66.4, 88.5),
+            rect(87.4, 78.5, 66.4, 88.5),
+            rect(159.8, 78.5, 66.4, 88.5),
+        ],
+        None,
+    ),
+];
 
 /// Pages with nothing but photos. An "a" and a "b" are mirrored.
-static PHOTOS: [Page; 17] = [
+static PHOTOS: [Page; 18] = [
     page("", None, &[], None),
     page("L", None, &[rect(47.0, 14.0, 204.0, 153.0)], None),
     page("P", None, &[rect(91.5, 14.0, 115.0, 153.0)], None),
@@ -339,6 +375,16 @@ static PHOTOS: [Page; 17] = [
             rect(15.0, 14.0, 85.3, 113.8),
             rect(106.3, 14.0, 85.3, 113.8),
             rect(197.6, 14.0, 85.3, 113.8),
+        ],
+        None,
+    ),
+    page(
+        "LPP",
+        None,
+        &[
+            rect(15.5, 45.0, 120.0, 90.0),
+            rect(141.5, 45.0, 67.5, 90.0),
+            rect(215.0, 45.0, 67.5, 90.0),
         ],
         None,
     ),
@@ -634,12 +680,12 @@ mod tests {
         let photos = book.days[0].photos.clone();
         let spots = spots(&book, 0);
         assert_eq!(spots.len(), 2 * photos.len() + 2);
-        // Template "line L quote | PL".
+        // Template "line LP quote | L".
         for (spot, place) in [
-            (Spot::DayText(0), rect(15.0, 13.0, 268.0, 24.0)),
-            (Spot::Quote(0), rect(192.0, 40.0, 91.0, 127.0)),
-            (Spot::Photo(photos[1]), rect(311.0, 14.0, 115.0, 153.0)),
-            (Spot::Caption(photos[1]), rect(311.0, 167.0, 115.0, 11.0)),
+            (Spot::DayText(0), rect(15.0, 13.0, 147.0, 24.0)),
+            (Spot::Quote(0), rect(15.0, 40.0, 147.0, 34.0)),
+            (Spot::Photo(photos[1]), UPRIGHT),
+            (Spot::Caption(photos[1]), rect(168.0, 167.0, 115.0, 11.0)),
         ] {
             assert!(spots.contains(&(spot, place)), "{spot:?} in {spots:?}");
         }

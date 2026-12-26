@@ -5,15 +5,16 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 use crate::book::{Book, BookDay, BookPhoto, Half, Spread};
+use crate::render::is_printable;
 use crate::templates::{Rect, Start, Template, full, half};
 
 /// The most photos of a spread.
 const FULL_MOST: usize = 6;
 /// The most photos of a day that shares its spread with another.
 const HALF_MOST: usize = 2;
-/// What it costs to cut off a whole photo. So much that the shape of a photo
-/// counts more than one big place, also if all photos are weak.
-const CUT_OFF: f32 = 6.0;
+/// What it costs to cut off a whole photo. So much that one photo in a place
+/// of the wrong shape costs more than all else together.
+const CUT_OFF: f32 = 30.0;
 /// What it costs to look like the page of a day before.
 const SAME_AGAIN: f32 = 0.9;
 /// What it costs that a photo stands before an earlier one.
@@ -68,8 +69,8 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
     spreads
 }
 
-/// Lays out one spread anew after `left_out` or the text of its day changed:
-/// a long text needs another template than a line. No other spread is
+/// Lays out one spread anew after `left_out` or the text or quote of its
+/// day changed: they need room. No other spread is
 /// touched, and texts, captions and crops stay.
 pub fn relayout(book: &mut Book, spread: usize) {
     let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
@@ -125,13 +126,18 @@ impl Words {
         }
         Words {
             start: Start::of(day.text.shown()),
-            quote: day.quote.shown().is_some(),
+            quote: has_quote(day),
         }
     }
 }
 
 fn is_shown(day: &BookDay) -> bool {
-    !day.photos.is_empty() || day.quote.shown().is_some()
+    !day.photos.is_empty() || has_quote(day)
+}
+
+/// Whether a day has a quote of which something can be printed.
+fn has_quote(day: &BookDay) -> bool {
+    day.quote.shown().as_deref().is_some_and(is_printable)
 }
 
 fn half_of(day: usize, of: &BookDay, photos: &Photos, previous: Option<&str>) -> Half {
@@ -368,7 +374,7 @@ mod tests {
     fn no_mix_of_shapes_is_cropped_much() {
         let mut bad = Vec::new();
         let mut spreads = Vec::new();
-        for (n, uprights) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 4), (6, 3)] {
+        for (n, uprights) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6)] {
             for mix in mixes(n, uprights) {
                 spreads.push(vec![mix]);
             }
@@ -404,6 +410,43 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// The second of two such days must not look like the first, and a longer
+    /// text and a quote take their room.
+    #[test]
+    fn no_mix_is_cropped_beside_words_or_on_a_second_day() {
+        let mut bad = Vec::new();
+        for (long, quoted) in [(false, false), (false, true), (true, false), (true, true)] {
+            for mix in (1..=6).flat_map(|n| mixes(n, 6)) {
+                let mut source = source(&[&mix, &mix]);
+                if quoted {
+                    source.notes = vec![note(0, "kurz"), note(1, "gut")];
+                }
+                for score in [0.0, 0.5] {
+                    let mut picked = days_of(&source);
+                    let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
+                    photos.for_each(|r| r.score = score);
+                    let mut book = make(&source, &picked, Amount::Normal);
+                    if long {
+                        for day in &mut book.days {
+                            day.text.edited = Some("Weit hinauf. ".repeat(20));
+                        }
+                        (0..book.spreads.len()).for_each(|i| relayout(&mut book, i));
+                    }
+                    let cropped = (0..book.spreads.len()).flat_map(|i| cropped(&book, i));
+                    bad.extend(cropped.map(|c| format!("{long} {quoted} {score} {mix:?} {c}")));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} {bad:#?}", bad.len());
+    }
+
+    #[test]
+    fn a_quote_without_printable_letters_gets_no_room() {
+        let mut source = source(&[&[L, L]]);
+        source.notes.push(note(0, "\u{1F44D}"));
+        assert!(!template(&book(&source), 0).contains("quote"));
     }
 
     #[test]
