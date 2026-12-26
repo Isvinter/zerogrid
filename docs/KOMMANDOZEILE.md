@@ -203,7 +203,9 @@ dem Base selbst arbeitet, lehnt es ab.
 
 Das Programm kann die Datenbank **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die
 Kopie deshalb nicht in Base zurück; sie ist kein Backup. Es gleicht nichts mit dem Server ab. Flüge
-nimmt es nicht. Sprachnotizen kommen nur mit, wenn Base sie schon in Text umgewandelt hat.
+nimmt es nicht. Sprachnotizen kommen nur mit, wenn Base sie schon in Text umgewandelt hat. Aufstieg
+und Höhen im Buch sind die aufgezeichneten; die Werte „aus dem Geländemodell“, die Base zusätzlich
+zeigt, stehen nicht darin.
 
 Beide Aufrufe kennen diese Angaben:
 

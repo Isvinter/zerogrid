@@ -9,19 +9,62 @@ use std::path::{Component, Path, PathBuf};
 
 pub const DATABASE: &str = "outdoor.sqlite";
 const FOLDER: &str = "de.zeibig.zerogrid.base";
+/// Names another folder for Base, see its `main.rs`.
+const OWN_FOLDER: &str = "OUTDOOR_DATA_DIR";
+
+/// A folder Base may work in; it need not exist.
+struct Live {
+    /// Without links.
+    place: PathBuf,
+    /// Where its name and those of the folders above it stand, each of which
+    /// may be a link to somewhere else.
+    names: Vec<PathBuf>,
+}
+
+impl Live {
+    fn of(path: &Path) -> Result<Live, String> {
+        let names = path
+            .ancestors()
+            .filter(|above| matches!(above.components().next_back(), Some(Component::Normal(_))))
+            .map(name_place)
+            .collect::<Result<_, _>>()?;
+        Ok(Live {
+            place: resolved(path)?,
+            names,
+        })
+    }
+
+    fn holds(&self, place: &Path) -> bool {
+        place.starts_with(&self.place)
+    }
+
+    fn lies_in(&self, place: &Path) -> bool {
+        self.place.starts_with(place) || self.names.iter().any(|name| name.starts_with(place))
+    }
+}
 
 /// Refuses `data` if it is the folder of Base, lies in it or holds it, or if
 /// something in it leads there. Only looks at names, links and numbers of
 /// files; opens and creates nothing.
 pub fn check_data(data: &Path) -> Result<(), String> {
     let place = data.canonicalize().map_err(|e| unresolved(data, &e))?;
-    for live in folders()? {
-        if place.starts_with(&live) || live.starts_with(&place) {
-            return Err(refused(data));
-        }
+    let folders = folders()?;
+    if folders
+        .iter()
+        .any(|live| live.holds(&place) || live.lies_in(&place))
+    {
+        return Err(refused(data));
+    }
+    if !place.is_dir() {
+        return Err(format!(
+            "„{}“ ist eine Datei. Gemeint ist der Ordner, in dem sie liegt.",
+            data.display()
+        ));
+    }
+    for live in folders {
         // The same folder mounted twice, or a database with two names.
         for name in ["", DATABASE] {
-            if same_file(&place.join(name), &live.join(name)) {
+            if same_file(&place.join(name), &live.place.join(name)) {
                 return Err(refused(data));
             }
         }
@@ -30,7 +73,7 @@ pub fn check_data(data: &Path) -> Result<(), String> {
             let entry = entry.map_err(|e| unresolved(data, &e))?.path();
             if entry.is_symlink() {
                 let target = entry.canonicalize().map_err(|e| unresolved(&entry, &e))?;
-                if target.starts_with(&live) {
+                if live.holds(&target) {
                     return Err(refused(&entry));
                 }
             }
@@ -42,7 +85,7 @@ pub fn check_data(data: &Path) -> Result<(), String> {
 /// Refuses a folder or file in the folder of Base; it need not exist.
 pub fn check_outside(path: &Path) -> Result<(), String> {
     let place = resolved(path)?;
-    match folders()?.iter().any(|live| place.starts_with(live)) {
+    match folders()?.iter().any(|live| live.holds(&place)) {
         true => Err(refused(path)),
         false => Ok(()),
     }
@@ -64,31 +107,34 @@ fn unresolved(path: &Path, error: &std::io::Error) -> String {
 }
 
 /// Where Base may have its data: always in the home folder, for a terminal may
-/// have an XDG_DATA_HOME of its own, and there too.
-fn folders() -> Result<Vec<PathBuf>, String> {
+/// have an XDG_DATA_HOME of its own, there too, and where it was told to.
+fn folders() -> Result<Vec<Live>, String> {
+    let set = |name: &str| {
+        std::env::var_os(name)
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+    };
     let home = std::env::home_dir()
         .filter(|home| !home.as_os_str().is_empty())
         .ok_or("Der persönliche Ordner (HOME) ist nicht zu finden.")?;
-    let mut places = vec![home.join(".local/share")];
-    places.extend(
-        std::env::var_os("XDG_DATA_HOME")
-            .filter(|dir| !dir.is_empty())
-            .map(PathBuf::from),
-    );
-    places
-        .into_iter()
-        .map(|place| resolved(&place.join(FOLDER)))
-        .collect()
+    let mut places = vec![home.join(".local/share").join(FOLDER)];
+    places.extend(set("XDG_DATA_HOME").map(|dir| dir.join(FOLDER)));
+    places.extend(set(OWN_FOLDER));
+    places.iter().map(|place| Live::of(place)).collect()
 }
 
 /// `path` without links, also if its end does not exist yet.
 fn resolved(path: &Path) -> Result<PathBuf, String> {
     match path.canonicalize() {
-        Ok(place) => return Ok(place),
+        Ok(place) => Ok(place),
         // A link to nowhere is there and still cannot be resolved.
-        Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => {}
-        Err(e) => return Err(unresolved(path, &e)),
+        Err(e) if e.kind() == ErrorKind::NotFound && !path.is_symlink() => name_place(path),
+        Err(e) => Err(unresolved(path, &e)),
     }
+}
+
+/// Where the name `path` ends with stands, be it a link or not.
+fn name_place(path: &Path) -> Result<PathBuf, String> {
     let parent = match path.parent() {
         Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
         Some(parent) => parent,

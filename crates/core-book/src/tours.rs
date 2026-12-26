@@ -115,9 +115,9 @@ fn read_tour(
         .collect();
     offsets.sort_by_key(|(time, _)| *time);
     let offset_min = offset_of(&track, &offsets, zone);
-    let stats = detail
-        .dem_stats
-        .or(record.stats)
+    // As recorded, like the days and the profile: the terrain model has others.
+    let stats = record
+        .stats
         .unwrap_or_else(|| compute_section_stats(&track, StatsParams::for_activity).0);
     let tour = Tour {
         id,
@@ -187,6 +187,9 @@ mod tests {
     /// 2013-07-13 08:00:00 UTC
     const START: i64 = 1_373_702_400_000;
     const HOUR: i64 = 3_600_000;
+    /// In the region of `fixtures/regions/mini`.
+    const LAT: f64 = 47.571;
+    const LON: f64 = 11.55;
 
     struct Quiet;
     impl AppListener for Quiet {
@@ -282,6 +285,54 @@ mod tests {
         assert!(stored.distance_m > 1000.0);
         assert_eq!(tour.stats, stored);
         assert!(source.problems.is_empty());
+    }
+
+    #[test]
+    fn the_days_and_the_whole_tour_have_the_recorded_elevations() {
+        let dir = tempfile::tempdir().unwrap();
+        // With a terrain model that says something else.
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/regions/mini");
+        let region = dir.path().join("regions/mini");
+        std::fs::create_dir_all(&region).unwrap();
+        for file in std::fs::read_dir(model).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), region.join(file.file_name())).unwrap();
+        }
+        let app = open(dir.path());
+        // Up from 500 to 900 m on one day, on to 1200 m on the next.
+        let points: String = (0..=70i32)
+            .map(|i| {
+                let (day, minute, ele) = match i {
+                    0..=40 => (13, i, 500 + (i - 5).clamp(0, 25) * 16),
+                    _ => (14, i - 40, 900 + (i - 50).clamp(0, 10) * 30),
+                };
+                let lat = LAT + f64::from(i) * 0.0001;
+                format!(
+                    r#"<trkpt lat="{lat}" lon="{LON}"><ele>{ele}</ele><time>2013-07-{day}T08:{minute:02}:00Z</time></trkpt>"#
+                )
+            })
+            .collect();
+        let id = import(&app, &points);
+        let detail = app.track_detail(id).unwrap();
+        let recorded = detail.record.stats.unwrap();
+        assert_ne!(detail.dem_stats.unwrap().ascent_m, recorded.ascent_m);
+
+        let source = from_tours(&app, &[id], false, &zone).unwrap();
+        assert_eq!(source.tours[0].stats, recorded);
+        let book = crate::make(&source, &[], crate::Amount::Normal);
+        let texts: Vec<&str> = book.days.iter().map(|d| d.text.shown().as_str()).collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].contains(" 400 m Aufstieg"), "{texts:?}");
+        assert!(texts[1].contains(" 300 m Aufstieg"), "{texts:?}");
+        let rows = &book.routes[0].rows;
+        assert!(
+            rows.contains(&("Aufstieg".into(), "700 m".into())),
+            "{rows:?}"
+        );
+        assert!(
+            rows.contains(&("Höchster Punkt".into(), "1200 m".into())),
+            "{rows:?}"
+        );
     }
 
     #[test]

@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, ErrorKind};
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -51,6 +52,7 @@ impl Home {
             .current_dir(self.0.path())
             .env("HOME", self.path("home"))
             .env("XDG_DATA_HOME", self.path("xdg"))
+            .env_remove("OUTDOOR_DATA_DIR")
             .env("TZ", "UTC");
         command
     }
@@ -153,7 +155,11 @@ fn snapshot(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, SystemTime)> {
             all.extend(snapshot(&path));
             all.insert(path, (Vec::new(), changed));
         } else {
-            all.insert(path.clone(), (fs::read(&path).unwrap(), changed));
+            let content = match fs::read_link(&path) {
+                Ok(target) => target.into_os_string().into_encoded_bytes(),
+                Err(_) => fs::read(&path).unwrap(),
+            };
+            all.insert(path, (content, changed));
         }
     }
     all
@@ -263,6 +269,78 @@ fn a_place_for_the_folder_of_base_is_refused_before_there_is_one() {
     );
     let missing = home.run(&["tours", "--data", "nowhere", "--list"]);
     fails(&missing, "nowhere");
+}
+
+#[test]
+fn a_folder_of_base_that_is_a_link_is_refused_from_both_sides() {
+    let home = Home::new();
+    let target = live(&home.path("disk/deep"));
+    let share = home.path("home/.local/share");
+    symlink(&target, share.join(BASE)).unwrap();
+    // A stray database, so that only the check of the place can refuse them.
+    let holders = [
+        home.path("home/.local"),
+        home.path("home"),
+        home.path("disk"),
+    ];
+    for holder in &holders {
+        fs::write(holder.join("outdoor.sqlite"), "").unwrap();
+    }
+    let before = snapshot(&home.path(""));
+    let places = [
+        target.clone(),
+        target.join("media"),
+        share.join(BASE),
+        share,
+    ];
+    for place in places.iter().chain(&holders) {
+        fails(
+            &home.run(&["tours", "--data", text(place), "--list"]),
+            REFUSED,
+        );
+    }
+    assert_eq!(snapshot(&home.path("")), before);
+}
+
+#[test]
+fn a_link_above_the_folder_of_base_is_refused_too() {
+    let home = Home::new();
+    live(&home.path("disk/share"));
+    fs::remove_dir(home.path("home/.local/share")).unwrap();
+    symlink(home.path("disk/share"), home.path("home/.local/share")).unwrap();
+    fs::write(home.path("home/.local/outdoor.sqlite"), "").unwrap();
+    let before = snapshot(&home.path(""));
+    let o = home.run(&["tours", "--data", "home/.local", "--list"]);
+    fails(&o, REFUSED);
+    assert_eq!(snapshot(&home.path("")), before);
+}
+
+#[test]
+fn the_folder_base_was_told_to_use_is_refused() {
+    let home = Home::new();
+    let own = home.path("own/data");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("outdoor.sqlite"), "of the running Base").unwrap();
+    let before = snapshot(&own);
+    for (set, data) in [
+        (text(&own), text(&own)),
+        ("own/data", "own"),
+        (text(&own), "own/data"),
+    ] {
+        let args = ["tours", "--data", data, "--list"];
+        let mut command = home.command();
+        let o = command.args(args).env("OUTDOOR_DATA_DIR", set).output();
+        fails(&o.unwrap(), REFUSED);
+    }
+    assert_eq!(snapshot(&own), before);
+}
+
+#[test]
+fn the_database_itself_is_not_the_folder() {
+    let home = Home::new();
+    drop(open(&home.path("copy")));
+    let o = home.run(&["tours", "--data", "copy/outdoor.sqlite", "--list"]);
+    fails(&o, "Gemeint ist der Ordner");
 }
 
 #[test]
@@ -539,6 +617,40 @@ fn a_name_of_several_tours_is_an_error_that_lists_them() {
 }
 
 #[test]
+fn an_exact_name_wins_and_an_id_may_be_in_capitals() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let app = open(&home.path("copy"));
+    let exact = tour(&app, "Up");
+    tour(&app, "UP");
+    let igc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/flights/gaggle.igc");
+    app.import_flight(&igc, core_app::FlightMode::Default)
+        .unwrap();
+    let tracks = app.list_tracks().unwrap();
+    let flight = tracks
+        .iter()
+        .find(|t| t.activity.as_str() == "flight")
+        .unwrap()
+        .id;
+    app.rename_track(flight, "up").unwrap();
+    drop(app);
+    let run = |wanted: &str, pdf: &str| {
+        home.run(&["tours", "--data", "copy", "--tour", wanted, "-o", pdf])
+    };
+    succeeds(&run("Up", "a.pdf"));
+    succeeds(&run(&exact.to_string().to_uppercase(), "b.pdf"));
+    // Written like none of them.
+    let o = run("uP", "c.pdf");
+    fails(&o, "mehrere");
+    let err = stderr(&o);
+    let flights: Vec<_> = err.lines().filter(|l| l.contains("Flug")).collect();
+    assert_eq!(flights.len(), 1, "{err}");
+    assert!(flights[0].contains(&flight.to_string()), "{err}");
+}
+
+#[test]
 fn a_flight_is_named_as_such() {
     if !ffmpeg_available() {
         return;
@@ -559,23 +671,23 @@ fn a_flight_is_named_as_such() {
     assert!(!stdout(&o).contains(&flight), "{}", stdout(&o));
 }
 
-#[test]
-fn with_accounts_a_login_is_needed() {
-    let home = Home::new();
+/// A copy with an account for each of `logins`, their server at `server`; the
+/// first one has the tour "Up".
+fn with_accounts(home: &Home, logins: &[&str], server: &str, token: Option<&str>) {
     let data = home.path("copy");
     fs::create_dir(&data).unwrap();
     let mut storage = Storage::open(&data.join("outdoor.sqlite")).unwrap();
     let mut users = Vec::new();
-    for login in ["alex", "kim"] {
+    for &login in logins {
         let user_id = Uuid::now_v7();
         users.push(user_id);
         let row = AccountRow {
             user_id,
             login: login.into(),
             display: login.to_uppercase(),
-            server: "http://127.0.0.1:9".into(),
+            server: server.into(),
             device_id: Uuid::now_v7(),
-            token: None,
+            token: token.map(str::to_owned),
             verifier: None,
             cursor: 0,
             added_at: 0,
@@ -585,12 +697,50 @@ fn with_accounts_a_login_is_needed() {
         };
         storage.save_account(&row).unwrap();
     }
+    // Else the account counts as one of another server, and nobody calls it.
+    storage.set_setting("publish.server", server, 0).unwrap();
     drop(storage);
     let app = open(&data);
     core_app::testing::set_sync_manual(&app, true);
     core_app::testing::open_account(&app, users[0]).unwrap();
     tour(&app, "Up");
-    drop(app);
+}
+
+#[test]
+fn a_login_without_accounts_is_told_to_count_for_nothing() {
+    let home = Home::new();
+    tour(&open(&home.path("copy")), "Up");
+    let o = home.run(&["tours", "--data", "copy", "--login", "alex", "--list"]);
+    succeeds(&o);
+    assert!(stdout(&o).contains("keine Konten"), "{}", stdout(&o));
+    assert!(stdout(&o).contains("Up"), "{}", stdout(&o));
+}
+
+#[test]
+fn the_server_of_the_account_is_never_called() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    // Written as the apps store it, else nobody would call it anyway.
+    let address = format!("http://{}/", server.local_addr().unwrap());
+    // As the server gives them out: 32 bytes in base64.
+    let token = "A".repeat(43);
+    with_accounts(&home, &["alex"], &address, Some(&token));
+    let args = ["tours", "--data", "copy", "--login", "alex"];
+    succeeds(&home.run(&[&args[..], &["--list"]].concat()));
+    succeeds(&home.run(&[&args[..], &["--tour", "Up", "-o", "buch.pdf"]].concat()));
+    // Whoever connected stands in line, also after the program ended.
+    let called = server.accept().map(|(_, from)| from);
+    assert_eq!(called.unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[test]
+fn with_accounts_a_login_is_needed() {
+    let home = Home::new();
+    with_accounts(&home, &["alex", "kim"], "http://127.0.0.1:9", None);
     let run = |more: &[&str]| home.run(&[&["tours", "--data", "copy", "--list"], more].concat());
     for wrong in [&[][..], &["--login", "sam"]] {
         let o = run(wrong);

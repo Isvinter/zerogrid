@@ -43,7 +43,11 @@ pub fn open(data: &Path, login: Option<&str>) -> Result<App, String> {
     core_app::testing::set_sync_manual(&app, true);
     app.set_app_kind(AppKind::Base);
     let accounts = app.accounts().map_err(unreadable)?.accounts;
-    if !accounts.is_empty() {
+    if accounts.is_empty() {
+        if login.is_some() {
+            crate::say("In dieser Kopie gibt es keine Konten. --login zählt hier nicht.");
+        }
+    } else {
         let Some(account) = accounts.iter().find(|a| Some(a.login.as_str()) == login) else {
             let logins: Vec<&str> = accounts.iter().map(|a| a.login.as_str()).collect();
             return Err(format!(
@@ -91,7 +95,8 @@ struct Entry {
 impl Entry {
     fn line(&self) -> String {
         let name = self.name.as_deref().unwrap_or("(ohne Namen)");
-        format!("{}  {}  {name}", self.id, self.date)
+        let flight = if self.flight { "  (Flug)" } else { "" };
+        format!("{}  {}  {name}{flight}", self.id, self.date)
     }
 }
 
@@ -121,15 +126,21 @@ pub fn read(app: &App, wanted: &[String], other_days: bool, zone: &Zone) -> Resu
 }
 
 fn choose(entries: &[Entry], wanted: &str) -> Result<Uuid, String> {
-    if let Some(entry) = entries.iter().find(|e| e.id.to_string() == wanted) {
+    let wanted = wanted.trim();
+    let is_id = |e: &&Entry| e.id.to_string().eq_ignore_ascii_case(wanted);
+    if let Some(entry) = entries.iter().find(is_id) {
         return Ok(entry.id);
     }
-    let same = |name: &str| name.trim().to_lowercase() == wanted.trim().to_lowercase();
-    let named: Vec<&Entry> = entries
-        .iter()
-        .filter(|e| e.name.as_deref().is_some_and(same))
-        .collect();
-    match &named[..] {
+    let named = |same: &dyn Fn(&str) -> bool| -> Vec<&Entry> {
+        let is_named = |e: &&Entry| e.name.as_deref().is_some_and(|name| same(name.trim()));
+        entries.iter().filter(is_named).collect()
+    };
+    // Written exactly, the others do not count.
+    let mut named_so = named(&|name| name == wanted);
+    if named_so.is_empty() {
+        named_so = named(&|name| name.to_lowercase() == wanted.to_lowercase());
+    }
+    match &named_so[..] {
         [entry] => Ok(entry.id),
         [] => Err(format!(
             "Eine Tour „{wanted}“ gibt es nicht. Alle Touren zeigt --list."
