@@ -63,6 +63,19 @@ pub fn problem(text: &str) -> String {
     text.to_owned()
 }
 
+/// Tells of `n` notes that are not in the book, and why.
+pub fn notes_left_out(n: usize) -> Option<String> {
+    let start = match n {
+        0 => return None,
+        1 => "1 Notiz steht".to_owned(),
+        n => format!("{n} Notizen stehen"),
+    };
+    Some(format!(
+        "{start} nicht im Buch: Je Tag kommt höchstens eine kurze (bis 160 Zeichen) als Zitat \
+         hinein, wenn auf der Seite Platz ist"
+    ))
+}
+
 /// "1 Foto", "2 Fotos"
 pub fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })

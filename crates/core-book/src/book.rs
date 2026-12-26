@@ -14,8 +14,10 @@ use time::Date;
 use uuid::Uuid;
 
 use crate::picture::Crop;
+use crate::render::is_printable;
 use crate::select::{Amount, Picked, Rated, cover};
 use crate::source::{Day, Source, Tour, days};
+use crate::templates::{Spot, spots};
 use crate::when::LocalTime;
 use crate::{layout, texts};
 
@@ -222,6 +224,27 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
         days: book_days,
         routes,
     }
+}
+
+/// How many notes of `source` are not printed in `book`, which was made of it.
+/// One a day at most is, as the quote, however the user changed its words.
+pub fn notes_left_out(source: &Source, book: &Book) -> usize {
+    let quoted: BTreeSet<usize> = (0..book.spreads.len())
+        .flat_map(|spread| spots(book, spread))
+        .filter_map(|(spot, _)| match spot {
+            Spot::Quote(day) => Some(day),
+            _ => None,
+        })
+        .filter(|&day| {
+            let quote = book.days.get(day).and_then(|d| d.quote.shown().as_ref());
+            quote.is_some_and(|text| is_printable(text))
+        })
+        .collect();
+    let left_out = |(i, day): (usize, &Day)| {
+        let notes = day.notes.iter().filter(|n| !n.text.trim().is_empty());
+        notes.count().saturating_sub(quoted.contains(&i).into())
+    };
+    days(source).iter().enumerate().map(left_out).sum()
 }
 
 fn book_photo(rated: &Rated) -> BookPhoto {
@@ -514,6 +537,41 @@ pub(crate) mod tests {
         );
         assert_eq!(quote(&[" \n", "zwei"]), Some("zwei".into()));
         assert_eq!(quote(&[]), None);
+    }
+
+    #[test]
+    fn notes_that_are_not_printed_are_counted() {
+        let left_out = |photos: &[(u32, u32)], notes: &[&str]| {
+            let mut source = source(&[photos]);
+            source.notes = notes.iter().map(|text| note(0, text)).collect();
+            notes_left_out(&source, &book(&source))
+        };
+        let long = "x".repeat(161);
+        assert_eq!(left_out(&[L], &[]), 0);
+        assert_eq!(left_out(&[L], &["kurz"]), 0);
+        assert_eq!(left_out(&[L], &[&long]), 1);
+        assert_eq!(left_out(&[L], &["kurz", "zwei"]), 1);
+        assert_eq!(left_out(&[L], &[&long, "zwei", "drei"]), 2);
+        // No place for a quote beside so many photos.
+        assert_eq!(left_out(&[L; 5], &["kurz"]), 1);
+        // The font has no letters for it.
+        assert_eq!(left_out(&[L], &["\u{1F44D}"]), 1);
+        // There is nothing in it to miss.
+        assert_eq!(left_out(&[L], &[" \n"]), 0);
+        // A day that is not in the book at all.
+        assert_eq!(left_out(&[], &[&long]), 1);
+    }
+
+    #[test]
+    fn a_quote_the_user_took_away_leaves_its_note_out() {
+        let mut source = source(&[&[L]]);
+        source.notes = vec![note(0, "kurz")];
+        let mut book = book(&source);
+        book.days[0].quote.edited = Some(None);
+        assert_eq!(notes_left_out(&source, &book), 1);
+        // Said in other words, it is still there.
+        book.days[0].quote.edited = Some(Some("anders".into()));
+        assert_eq!(notes_left_out(&source, &book), 0);
     }
 
     #[test]

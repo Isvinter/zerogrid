@@ -359,6 +359,7 @@ mod tests {
     macro_rules! needs_ffmpeg {
         () => {
             if Command::new("ffmpeg").arg("-version").output().is_err() {
+                assert!(std::env::var_os("CI").is_none(), "CI needs ffmpeg");
                 eprintln!("skipped: ffmpeg is not installed");
                 return;
             }

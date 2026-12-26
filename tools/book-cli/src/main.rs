@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Program, ExitCode};
 
 use core_book::{
-    Book, Picked, Purpose, Source, copy_all, days, from_folder, make, pick, too_coarse, typeset,
+    Book, Picked, Purpose, Source, copy_all, days, from_folder, make, notes_left_out, pick,
+    too_coarse, typeset,
 };
 use picture_tools::TOOLS;
 
@@ -222,6 +223,7 @@ fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), St
     let (book, unreadable) = arrange(source, args, copies);
     let mut problems = source.problems.clone();
     problems.extend(unreadable);
+    problems.extend(german::notes_left_out(notes_left_out(source, &book)));
     if book.spreads.is_empty() {
         return Err(german::nothing(&problems));
     }

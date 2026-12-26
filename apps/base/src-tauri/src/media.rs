@@ -459,14 +459,20 @@ fn remove_conversions(app: &App, gone: impl Fn(Item, &str) -> bool) {
     }
 }
 
+/// For tests that need it. In the CI it has to be there, so they fail without.
 #[cfg(test)]
 pub(crate) fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
+    let available = Command::new("ffmpeg")
         .arg("-version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .is_ok_and(|s| s.success())
+        .is_ok_and(|s| s.success());
+    assert!(
+        available || std::env::var_os("CI").is_none(),
+        "CI needs ffmpeg"
+    );
+    available
 }
 
 #[cfg(test)]

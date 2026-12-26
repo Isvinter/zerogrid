@@ -114,7 +114,16 @@ fn read_tour(
         .filter_map(|(_, _, taken, _)| Some((taken.as_ref()?.local, taken.as_ref()?.offset_min?)))
         .collect();
     offsets.sort_by_key(|(time, _)| *time);
-    let offset_min = offset_of(&track, &offsets, zone);
+    let mut points = track.segments.iter().flat_map(|s| &s.points);
+    let offset_min = if points.any(|p| p.time_ms.is_some()) {
+        offset_of(&track, &offsets, zone)
+    } else if let Some((_, offset)) = offsets.first() {
+        *offset
+    } else {
+        // The stored times of photos and notes are in UTC all the same.
+        let stored = detail.media.iter().filter_map(|m| m.record.time_ms).min();
+        stored.or(record.started_at_ms).map_or(0, zone)
+    };
     // As recorded, like the days and the profile: the terrain model has others.
     let stats = record
         .stats
@@ -382,6 +391,73 @@ mod tests {
             Some(LocalTime::from_utc(START + HOUR / 2, 60))
         );
         assert_eq!(source.photos[0].place, Some([20.0, 10.0]));
+    }
+
+    /// A tour of a track that has places but no times.
+    fn planned(app: &App) -> Uuid {
+        import(
+            app,
+            r#"<trkpt lat="10" lon="20"/><trkpt lat="10.01" lon="20"/>"#,
+        )
+    }
+
+    /// A photo taken in Trail, with a stored time only.
+    fn camera(app: &App, tour: Uuid, name: &str, time_ms: i64) -> Uuid {
+        jpeg(&app.media_dir(), name, &[]);
+        let input = MediaInput {
+            file: Some(format!("media/{name}")),
+            time_ms: Some(time_ms),
+            ..medium(MediaKind::Photo, MediaSource::Camera)
+        };
+        add(app, tour, input)
+    }
+
+    #[test]
+    fn without_times_in_the_track_the_stored_times_are_in_the_zone_of_the_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = open(dir.path());
+        let tour = planned(&app);
+        camera(&app, tour, "a.jpg", START);
+        // 22:30 UTC on the 13th, the 14th two hours ahead.
+        let night = MediaInput {
+            text: Some("Late.".into()),
+            time_ms: Some(START + 14 * HOUR + HOUR / 2),
+            ..medium(MediaKind::Text, MediaSource::Typed)
+        };
+        add(&app, tour, night);
+        let zone = |ms: i64| {
+            // The earliest stored time.
+            assert_eq!(ms, START);
+            120
+        };
+        let source = from_tours(&app, &[tour], false, &zone).unwrap();
+        assert_eq!(source.tours[0].offset_min, 120);
+        assert_eq!(source.photos[0].taken.unwrap().clock(), "10:00");
+        assert_eq!(source.notes[0].taken.unwrap().clock(), "00:30");
+        let days = days(&source);
+        let dates: Vec<_> = days.iter().map(|d| d.date.unwrap().to_string()).collect();
+        assert_eq!(dates, ["2013-07-13", "2013-07-14"]);
+        assert_eq!((days[0].notes.len(), days[1].notes.len()), (0, 1));
+    }
+
+    #[test]
+    fn without_times_in_the_track_the_first_photo_with_an_offset_gives_the_zone() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = open(dir.path());
+        let tour = planned(&app);
+        camera(&app, tour, "a.jpg", START);
+        // Added first, taken last.
+        for (name, taken, offset) in [
+            ("b.jpg", "2013:07:15 12:00:00", "-03:00"),
+            ("c.jpg", "2013:07:14 12:00:00", "+07:00"),
+        ] {
+            let said = Some((taken, Some(offset)));
+            photo(&app, tour, MediaSource::Library, name, said);
+        }
+        let source = from_tours(&app, &[tour], false, &zone).unwrap();
+        assert_eq!(source.tours[0].offset_min, 420);
+        let taken = source.photos.iter().find(|p| p.file.ends_with("a.jpg"));
+        assert_eq!(taken.unwrap().taken.unwrap().clock(), "15:00");
     }
 
     #[test]

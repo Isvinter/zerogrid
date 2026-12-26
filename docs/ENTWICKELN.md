@@ -12,6 +12,7 @@ sudo apt install build-essential curl git pkg-config \
   libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
   libssl-dev libxdo-dev \
   clang cmake libboost-dev libprotobuf-dev protobuf-compiler zlib1g-dev   # für Valhalla (Routing)
+sudo apt install ffmpeg   # für Fotos und Sprachnotizen, auch in den Tests
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust ≥ 1.92 (Fotobuch; der Rest ab 1.90)
 # Node.js ≥ 22 und pnpm ≥ 10 für das Frontend:
 curl -fsSL https://get.pnpm.io/install.sh | sh -

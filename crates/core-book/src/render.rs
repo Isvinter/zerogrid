@@ -403,7 +403,7 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
             Spot::Quote(day) => {
                 let quote = day_of(day)?.quote.shown().as_deref().unwrap_or_default();
                 // Without words there are no quotation marks either.
-                if !clean(quote, false).is_empty() {
+                if is_printable(quote) {
                     items.push(text("quote", place, quote));
                 }
             }
@@ -615,6 +615,11 @@ fn profile(profile: &[[f32; 2]]) -> Option<Vec<[f32; 2]>> {
         ]
     };
     Some(points.into_iter().map(place).collect())
+}
+
+/// Whether anything of `text` is left on paper.
+pub(crate) fn is_printable(text: &str) -> bool {
+    !clean(text, false).is_empty()
 }
 
 /// A text as it can be printed: letters and accents joined, blanks single. A

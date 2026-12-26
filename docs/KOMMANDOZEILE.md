@@ -156,9 +156,14 @@ erst gebaut wird. Es braucht `ffmpeg`:
 sudo apt install ffmpeg
 ```
 
-**Aus einem Ordner mit Fotos.** Liegen GPX-Dateien (`.gpx`) oder Textnotizen (`.txt`) im selben Ordner,
-kommen sie mit ins Buch. Beginnt der Name einer Notiz mit einem Datum, etwa `2013-07-13 abend.txt`,
-steht sie an diesem Tag. Unterordner zählen nicht mit. Hier heißt der Ordner `Sommer`, das PDF liegt
+Von den Notizen druckt es je Tag höchstens eine als Zitat: die erste mit höchstens 160 Zeichen, und nur,
+wenn auf der Seite Platz dafür ist. Wie viele Notizen fehlen, sagt es am Ende.
+
+**Aus einem Ordner mit Fotos.** Fotos nimmt es als JPEG (`.jpg`, `.jpeg`), PNG (`.png`), HEIC (`.heic`,
+`.heif`) und WebP (`.webp`). Andere Bilder, etwa `.dng` oder `.tif`, und Videos lässt es weg und nennt am
+Ende ihre Zahl. Liegen GPX-Dateien (`.gpx`) oder Textnotizen (`.txt`) im selben Ordner, liest es sie mit.
+Beginnt der Name einer Notiz mit einem Datum, etwa `2013-07-13 abend.txt`, gehört sie zu diesem Tag.
+Unterordner zählen nicht mit. Hier heißt der Ordner `Sommer`, das PDF liegt
 danach auf dem Schreibtisch:
 
 ```sh

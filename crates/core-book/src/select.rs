@@ -178,7 +178,7 @@ fn sharpness(measured: &Measured) -> f32 {
 /// the `others` of its day, and its exposure.
 fn score(measured: &Measured, judgement: Option<&Judgement>, others: &[f32]) -> f32 {
     if let Some(judgement) = judgement {
-        return f32::from(judgement.mark) / 10.0;
+        return f32::from(judgement.mark.clamp(1, 10)) / 10.0;
     }
     let less = others.iter().filter(|&&s| s < sharpness(measured)).count();
     let rank = match others.len() {
@@ -427,6 +427,14 @@ mod tests {
         // A single photo has the highest rank.
         let one = pick(vec![shot(1, Some(0), 0.0)], Amount::Normal);
         assert!((one.chosen[0].score - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_mark_out_of_range_counts_as_the_nearest_one() {
+        for (mark, score) in [(0, 0.1), (1, 0.1), (10, 1.0), (255, 1.0)] {
+            let picked = pick(vec![marked(shot(1, Some(0), 1.0), mark)], Amount::Normal);
+            assert_eq!(picked.chosen[0].score, score, "{mark}");
+        }
     }
 
     #[test]

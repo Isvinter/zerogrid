@@ -86,11 +86,17 @@ fn succeeds(o: &Output) {
     assert!(o.status.success(), "{}{}", stdout(o), stderr(o));
 }
 
+/// Where it has to be there, a test without it fails.
 fn ffmpeg_available() -> bool {
-    ["ffmpeg", "ffprobe"].iter().all(|tool| {
+    let available = ["ffmpeg", "ffprobe"].iter().all(|tool| {
         let found = Command::new(tool).arg("-version").output();
         found.is_ok_and(|o| o.status.success())
-    })
+    });
+    if !available {
+        assert!(std::env::var_os("CI").is_none(), "CI needs ffmpeg");
+        eprintln!("skipped: ffmpeg is not installed");
+    }
+    available
 }
 
 /// A photo of 1200 x 900 with a pattern of its own, taken at `time`.
@@ -220,6 +226,30 @@ fn a_folder_becomes_a_pdf() {
     assert_eq!(stderr(&o), "");
     // Nothing else is left beside it.
     assert_eq!(snapshot(&home.path("out")).len(), 1);
+}
+
+#[test]
+fn what_is_not_in_the_book_is_told() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let folder = home.path("Fotos");
+    fs::create_dir(&folder).unwrap();
+    photo(&folder.join("a.jpg"), 1, Some("2013:07:13 09:00:00"));
+    fs::write(folder.join("b.mov"), "").unwrap();
+    fs::write(folder.join("2013-07-13 a.txt"), "x".repeat(161)).unwrap();
+    fs::write(folder.join("2013-07-13 b.txt"), "Kurz.").unwrap();
+    fs::write(folder.join("2013-07-13 c.txt"), "Auch kurz.").unwrap();
+    let o = home.run(&["folder", text(&folder), "-o", "buch.pdf"]);
+    succeeds(&o);
+    let told = stdout(&o);
+    let (_, missing) = told.split_once("Nicht alles ist im Buch:").unwrap();
+    assert!(
+        missing.contains("  2 Notizen stehen nicht im Buch: "),
+        "{told}"
+    );
+    assert!(missing.contains("(.mov)"), "{told}");
 }
 
 #[test]

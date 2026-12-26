@@ -15,7 +15,9 @@ pub mod texts;
 pub mod tours;
 pub mod when;
 
-pub use book::{Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make};
+pub use book::{
+    Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
+};
 pub use exif::{Taken, read_place, read_taken};
 pub use folder::from_folder;
 pub use layout::relayout;

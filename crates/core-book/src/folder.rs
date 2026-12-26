@@ -1,5 +1,6 @@
 //! A plain folder as the source of a book: pictures, GPX tracks and notes.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use core_gpx::parse_gpx;
@@ -14,8 +15,17 @@ use crate::exif::{place, taken};
 use crate::source::{Note, Photo, Source, Tour};
 use crate::when::LocalTime;
 
+/// Pictures and videos that cannot be in a book, which the user may miss.
+const OTHER_FORMATS: [&str; 34] = [
+    "dng", "tif", "tiff", "gif", "bmp", "avif", "jxl", // pictures
+    "mov", "mp4", "m4v", "avi", "mkv", "webm", "3gp", "mts", // videos
+    "3fr", "arw", "cr2", "cr3", "crw", "dcr", "erf", "iiq", "kdc", "mrw", "nef", "nrw", "orf",
+    "pef", "raf", "raw", "rw2", "sr2", "srw", // as cameras keep them
+];
+
 /// Reads the files of `dir`, not of folders in it. Hidden files and other types
-/// are left out. `zone` gives the computer's offset in minutes at a UTC time.
+/// are left out; how many pictures and videos those are is a problem, told in
+/// German. `zone` gives the computer's offset in minutes at a UTC time.
 pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, BookError> {
     let files = files(dir).map_err(|e| BookError::Folder(format!("{}: {e}", dir.display())))?;
     let mut source = Source {
@@ -25,6 +35,7 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
     let mut tracks = Vec::new();
     // Where photos say their offset: the day and the offset.
     let mut offsets = Vec::new();
+    let mut other_formats = Vec::new();
     for file in files {
         let name = file.file_name().unwrap_or_default();
         let shown = name.to_string_lossy().into_owned();
@@ -78,9 +89,11 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
                     file,
                 });
             }
+            _ if OTHER_FORMATS.contains(&kind.as_str()) => other_formats.push(kind),
             _ => {}
         }
     }
+    source.problems.extend(in_other_formats(&other_formats));
     // Stable, so photos of the same time stay in the order of their files.
     offsets.sort_by_key(|(time, _)| *time);
     source.tours = tracks
@@ -91,6 +104,21 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
         return Err(BookError::NoContent(source.problems));
     }
     Ok(source)
+}
+
+/// `kinds` are the endings of the files, one for each.
+fn in_other_formats(kinds: &[String]) -> Option<String> {
+    let named: BTreeSet<String> = kinds.iter().map(|kind| format!(".{kind}")).collect();
+    let named = named.into_iter().collect::<Vec<_>>().join(", ");
+    match kinds.len() {
+        0 => None,
+        1 => Some(format!(
+            "1 Bild oder Video in einem anderen Format fehlt im Buch ({named})"
+        )),
+        n => Some(format!(
+            "{n} Bilder oder Videos in anderen Formaten fehlen im Buch ({named})"
+        )),
+    }
 }
 
 /// The files of a folder in the order of their paths.
@@ -162,7 +190,7 @@ pub(crate) fn offset_of(
     });
     match of_a_photo {
         Some((_, offset)) => *offset,
-        // Without times there is nothing an offset would change.
+        // Nothing in a folder is in UTC but the times of tracks.
         None => times().min().map_or(0, zone),
     }
 }
@@ -301,7 +329,7 @@ mod tests {
         for name in ["a.JPG", "b.Jpeg", "c.HEIC", "d.heif", "e.webp", "f.png"] {
             text(dir.path(), name, "");
         }
-        for name in [".hidden.jpg", "film.mp4", "jpg", "list.md"] {
+        for name in [".hidden.jpg", ".film.mp4", "jpg", "list.md"] {
             text(dir.path(), name, "");
         }
         std::fs::create_dir(dir.path().join("sub.jpg")).unwrap();
@@ -313,6 +341,34 @@ mod tests {
         let source = from_folder(dir.path(), &zone).unwrap();
         assert_eq!(source.photos.len(), 6);
         assert!(source.problems.is_empty());
+    }
+
+    #[test]
+    fn pictures_and_videos_of_other_formats_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["a.jpg", "list.md", "b.MOV"] {
+            text(dir.path(), name, "");
+        }
+        let problems = || from_folder(dir.path(), &zone).unwrap().problems;
+        assert_eq!(
+            problems(),
+            ["1 Bild oder Video in einem anderen Format fehlt im Buch (.mov)"]
+        );
+        for name in ["c.mov", "d.dng", "e.tiff", "f.avif"] {
+            text(dir.path(), name, "");
+        }
+        assert_eq!(
+            problems(),
+            ["5 Bilder oder Videos in anderen Formaten fehlen im Buch (.avif, .dng, .mov, .tiff)"]
+        );
+    }
+
+    #[test]
+    fn a_folder_with_other_formats_only_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        text(dir.path(), "a.dng", "");
+        let error = from_folder(dir.path(), &zone).unwrap_err();
+        assert!(matches!(&error, BookError::NoContent(problems) if problems.len() == 1));
     }
 
     #[test]
