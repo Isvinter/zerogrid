@@ -39,11 +39,9 @@ impl Problem {
     /// One German line, without advice for a command line.
     pub fn german(&self) -> String {
         match self {
-            Problem::MissingFiles(1) => {
-                "1 Foto fehlt, seine Datei ist nicht im Ordner „media“".to_owned()
-            }
+            Problem::MissingFiles(1) => "1 Foto fehlt auf diesem Rechner".to_owned(),
             Problem::MissingFiles(n) => {
-                format!("{n} Fotos fehlen, ihre Dateien sind nicht im Ordner „media“")
+                format!("{n} Fotos fehlen auf diesem Rechner")
             }
             Problem::OtherDays(1) => "1 Foto ist von einem anderen Tag".to_owned(),
             Problem::OtherDays(n) => format!("{n} Fotos sind von anderen Tagen"),
@@ -336,13 +334,10 @@ mod tests {
     #[test]
     fn problems_give_no_advice_for_the_command_line() {
         for (problem, told) in [
-            (
-                Problem::MissingFiles(1),
-                "1 Foto fehlt, seine Datei ist nicht im Ordner „media“",
-            ),
+            (Problem::MissingFiles(1), "1 Foto fehlt auf diesem Rechner"),
             (
                 Problem::MissingFiles(2),
-                "2 Fotos fehlen, ihre Dateien sind nicht im Ordner „media“",
+                "2 Fotos fehlen auf diesem Rechner",
             ),
             (Problem::OtherDays(1), "1 Foto ist von einem anderen Tag"),
             (Problem::OtherDays(12), "12 Fotos sind von anderen Tagen"),

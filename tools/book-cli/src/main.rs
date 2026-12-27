@@ -19,7 +19,7 @@ use std::sync::{Mutex, Once, PoisonError};
 
 use core_book::{
     Amount, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run, Source, Stage, days,
-    from_folder, notes_left_out, picked, produce, ranks, too_coarse, typeset,
+    from_folder, notes_left_out, picked, produce, ranks, too_coarse, typeset, words,
 };
 use picture_tools::TOOLS;
 use serde::Serialize;
@@ -248,8 +248,8 @@ fn make_book(
         quotes_written,
     } = arrange(source, args, models, &copies)?;
     let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
-    problems.extend(unreadable.iter().map(|photo| german::unreadable(photo)));
-    problems.extend(german::notes_left_out(
+    problems.extend(unreadable.iter().map(|photo| words::unreadable(photo)));
+    problems.extend(words::notes_missing(
         notes_left_out(source, &book),
         quotes_written,
     ));

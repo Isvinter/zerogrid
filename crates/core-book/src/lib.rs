@@ -18,6 +18,7 @@ pub mod texts;
 #[cfg(feature = "tours")]
 pub mod tours;
 pub mod when;
+pub mod words;
 pub mod work;
 pub mod write;
 

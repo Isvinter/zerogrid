@@ -17,8 +17,10 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{BOOK_VERSION, Book};
+use crate::render::part_key;
 use crate::select::Amount;
 use crate::source::Source;
+use crate::templates::Part;
 use crate::work::Done;
 
 /// Of all files of a folder but `book.json`, which has its own.
@@ -93,6 +95,8 @@ pub struct Entry {
     pub period: String,
     /// With the cover; 0 if there is no book yet.
     pub pages: usize,
+    /// The [`part_key`] of its cover, once there is a book.
+    pub cover: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -345,6 +349,7 @@ impl Store {
             title: String::new(),
             period: String::new(),
             pages: 0,
+            cover: None,
         };
         let state = match self.state(id) {
             Ok(state) if state.owner == owner => state,
@@ -366,6 +371,7 @@ impl Store {
             Ok(book) => Entry {
                 title: book.title.shown().clone(),
                 pages: 2 + 2 * book.spreads.iter().filter(|s| !s.left_out()).count(),
+                cover: Some(part_key(&book, Part::Cover)),
                 period: book.period,
                 state: Some(state),
                 ..entry
@@ -707,6 +713,7 @@ mod tests {
         let entry = &place.store.list(None)[0];
         assert_eq!((entry.id, entry.damaged), (started, false));
         assert_eq!((entry.title.as_str(), entry.pages), ("Am See", 0));
+        assert_eq!(entry.cover, None);
         let state = entry.state.clone().unwrap();
         assert_eq!((state.order, state.stage), (order(), STOPPED));
         assert!(state.created_ms > 1_700_000_000_000);
@@ -724,6 +731,8 @@ mod tests {
         let spreads = book().spreads.len();
         let (title, period, pages) = of(place.store.list(None));
         assert_eq!((title, period), expected);
+        let key = part_key(&place.store.book(finished).unwrap(), Part::Cover);
+        assert_eq!(place.store.list(None)[0].cover, Some(key));
         assert_eq!(pages, 2 + 2 * spreads);
         // What the user left out is not printed.
         place
