@@ -854,6 +854,13 @@ fn compile(main: Source, files: HashMap<String, Vec<u8>>) -> Result<Typeset, Boo
     })
 }
 
+/// Gives back the decoded photos of the pages set last, which Typst keeps. Call
+/// it once a [`Typeset`] is dropped: of a whole book they are a gigabyte. What
+/// another thread is setting or drawing stays correct, it only decodes anew.
+pub fn forget_photos() {
+    typst::comemo::evict(0);
+}
+
 fn refused(errors: &[SourceDiagnostic]) -> BookError {
     let errors: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
     BookError::Typeset(errors.join("; "))
@@ -900,14 +907,16 @@ fn not_there(id: FileId) -> FileError {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Weak};
 
-    use image::RgbImage;
     use image::codecs::jpeg::JpegEncoder;
+    use image::{DynamicImage, RgbImage};
     use lopdf::{Document, Object};
     use tempfile::TempDir;
     use typst::layout::{Frame, FrameItem, Point};
     use typst::text::TextItem;
-    use typst::visualize::{Color, Paint};
+    use typst::visualize::{Color, ImageKind, Paint};
 
     use super::*;
     use crate::book::make;
@@ -1244,6 +1253,117 @@ mod tests {
         // A single part is no finer than asked for.
         let cover = set_part(&book, dir.path(), Part::Cover, 60.0).unwrap();
         assert_eq!(narrowest(cover), Some(331));
+    }
+
+    /// The decoded photos on the pages.
+    fn decoded(t: &Typeset) -> Vec<Weak<DynamicImage>> {
+        let mut found = Vec::new();
+        for page in t.document.pages() {
+            walk(&page.frame, Point::zero(), &mut |_, item| {
+                if let FrameItem::Image(image, ..) = item
+                    && let ImageKind::Raster(raster) = image.kind()
+                {
+                    found.push(Arc::downgrade(raster.dynamic()));
+                }
+            });
+        }
+        found
+    }
+
+    #[test]
+    fn nothing_stays_of_the_photos_once_forgotten() {
+        let source = source(&[&[L, P, L]]);
+        let (book, dir) = sample(&source);
+        // Not those of the other tests, which run at the same time.
+        for photo in &source.photos {
+            let own = RgbImage::from_pixel(120, 90, [7, 77, photo.id.as_u128() as u8].into());
+            own.save(copy_of(&dir, photo.id)).unwrap();
+        }
+        let set = typeset(&book, dir.path(), Purpose::Print).unwrap();
+        set.pdf().unwrap();
+        set.png(1, 40.0).unwrap();
+        let photos = decoded(&set);
+        assert!(photos.len() > 3 && photos.iter().all(|photo| photo.upgrade().is_some()));
+        drop(set);
+        forget_photos();
+        assert!(photos.iter().all(|photo| photo.upgrade().is_none()));
+    }
+
+    #[test]
+    fn a_page_is_the_same_while_photos_are_forgotten() {
+        let (book, dir) = sample(&source(&[&[L, P, L]]));
+        let draw = || preview(&book, dir.path(), Part::Spread(0), 60.0).unwrap();
+        let alone = draw();
+        let over = AtomicBool::new(false);
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                while !over.load(Ordering::Relaxed) {
+                    forget_photos();
+                }
+            });
+            let same = (0..8).all(|_| draw() == alone);
+            over.store(true, Ordering::Relaxed);
+            assert!(same);
+        });
+    }
+
+    /// Prints what a large book takes, for a look at it by hand:
+    /// `cargo test -p core-book --lib memory_of -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "takes minutes and only prints"]
+    fn memory_of_a_large_book() {
+        let mib = || {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find_map(|line| line.strip_prefix("VmRSS:"));
+            line.unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+                / 1024
+        };
+        let source = source(&[&[L, P, L, L, P, L] as &[_]; 33]);
+        let (book, dir) = sample(&source);
+        source.photos.iter().for_each(|photo| {
+            let (w, h) = if photo.file.to_str() == Some("3000x4000") {
+                (2700, 3600)
+            } else {
+                (3600, 2700)
+            };
+            let of = photo.id.as_u128() as u32;
+            let pixel = |x: u32, y: u32| {
+                [(x / 9 + of) as u8, (y / 7) as u8, (x * y / 999 * of) as u8].into()
+            };
+            RgbImage::from_fn(w, h, pixel)
+                .save(copy_of(&dir, photo.id))
+                .unwrap();
+        });
+        println!(
+            "{} spreads, {} photos: {} MiB",
+            book.spreads.len(),
+            source.photos.len(),
+            mib()
+        );
+        for round in 1..=2 {
+            for i in 0..book.spreads.len() {
+                preview(&book, dir.path(), Part::Spread(i), 100.0).unwrap();
+                if i % 8 == 7 {
+                    println!("round {round}, {} spreads seen: {} MiB", i + 1, mib());
+                }
+            }
+        }
+        forget_photos();
+        println!("forgotten: {} MiB", mib());
+        for purpose in [Purpose::Print, Purpose::Screen, Purpose::Print] {
+            let set = typeset(&book, dir.path(), purpose).unwrap();
+            let pdf = set.pdf().unwrap();
+            println!("{purpose:?}, {} MiB of PDF: {} MiB", pdf.len() >> 20, mib());
+            drop((set, pdf));
+            println!("dropped: {} MiB", mib());
+            forget_photos();
+            println!("forgotten: {} MiB", mib());
+        }
     }
 
     #[test]

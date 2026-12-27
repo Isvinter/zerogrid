@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use core_app::App;
 use core_book::{
     Amount, Book, Entry, Order, Problem, Progress, Purpose, Source, Spot, Store, StoreError, Why,
-    from_tours, map_place, part_key, spots_of_part, texts, too_coarse, typeset,
+    forget_photos, from_tours, map_place, part_key, spots_of_part, texts, too_coarse, typeset,
 };
 use core_storage::Scope;
 use ollama_model::Ollama;
@@ -486,10 +486,15 @@ impl Books {
             true => Purpose::Print,
             false => Purpose::Screen,
         };
-        let set = typeset(&book, &self.store.folder(id), purpose)?;
-        target.write(&set.pdf()?)?;
+        let set = typeset(&book, &self.store.folder(id), purpose);
+        // The pages go with the closure, else their photos would stay.
+        let made = set.and_then(|set| Ok((set.pages(), set.pdf()?)));
+        // Also after a failure.
+        forget_photos();
+        let (pages, pdf) = made?;
+        target.write(&pdf)?;
         Ok(SavedPdf {
-            pages: set.pages(),
+            pages,
             coarse: too_coarse(&book),
         })
     }
