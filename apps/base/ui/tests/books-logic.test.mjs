@@ -88,15 +88,19 @@ test("an empty title says who fills it", () => {
   assert.equal(titleHint({ ...check, models: silent }, ["A", "B"]), "Leer: dieser Titel");
 });
 
-test("a book is one of four kinds in the list", () => {
-  const entry = (stage, damaged = false) => ({ id: "a", stage, damaged });
+test("a book is one of five kinds in the list", () => {
+  const entry = (stage, unread = null) => ({ id: "a", stage, unread });
   const running = { book: "a", stage: "photos", done: 0, total: 0 };
   assert.equal(kindOf(entry("stopped"), running), "running");
   assert.equal(kindOf(entry("stopped"), { ...running, book: "b" }), "halted");
   assert.equal(kindOf(entry("finished"), null), "finished");
-  assert.equal(kindOf(entry("finished", true), null), "unreadable");
-  assert.equal(kindOf(entry(null), null), "unreadable");
+  assert.equal(kindOf(entry("finished", "damaged"), null), "unreadable");
+  assert.equal(kindOf(entry(null, "damaged"), null), "unreadable");
+  // Healthy: only this Base is too old for it.
+  assert.equal(kindOf(entry("finished", "newer"), null), "newer");
+  assert.equal(kindOf(entry(null, "newer"), null), "newer");
 });
+
 test("a book that waits says why", () => {
   assert.equal(haltText("stopped", []), "Angehalten. Was fertig ist, bleibt erhalten.");
   assert.equal(haltText("failed", ["Ein Foto fehlt.", "Mehr."]), "Ein Foto fehlt.");

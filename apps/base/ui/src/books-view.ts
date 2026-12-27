@@ -142,10 +142,11 @@ export class BooksView {
     $("book-resume-plain").addEventListener("click", () => this.resumeShown(true));
     $("book-progress").append(this.onPage.el, make("p", "gear-note", t("books.progress.leave")));
     const more = $("book-more");
-    more.innerHTML = icon("more", 18);
-    more.title = t("action.more");
-    more.setAttribute("aria-label", t("action.more"));
-    more.addEventListener("click", () => this.openMore(more));
+    this.menuOf(more, () => {
+      if (!this.shown) return [];
+      const { entry, order } = this.shown;
+      return [{ id: "again", label: t("books.again"), run: () => this.begin(order) }, this.deletion(entry)];
+    });
   }
 
   /** "Neues Buch" with these tours ticked. */
@@ -373,9 +374,11 @@ export class BooksView {
   }
 
   private async remove(entry: BookEntry): Promise<void> {
-    const readable = kindOf(entry, null) !== "unreadable";
+    const kind = kindOf(entry, null);
     const title = entry.title || t("books.untitled");
-    const question = readable ? t("books.delete.confirm", { title }) : t("books.delete.confirm.unreadable");
+    // Of a newer one the title may not be known.
+    const known = kind === "newer" ? entry.title !== "" : kind !== "unreadable";
+    const question = known ? t("books.delete.confirm", { title }) : t("books.delete.confirm.unreadable");
     if (!(this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question))) return;
     await books.delete(entry.id);
     this.pdf.stop(entry.id);
@@ -411,14 +414,16 @@ export class BooksView {
     item.dataset.book = entry.id;
     item.dataset.kind = kind;
     // One that cannot be read cannot be opened.
-    const head = kind === "unreadable" ? make("div", "zg-list-head book-row") : make("button", "zg-list-head book-row");
+    const closed = kind === "unreadable" || kind === "newer";
+    const head = closed ? make("div", "zg-list-head book-row") : make("button", "zg-list-head book-row");
     if (head instanceof HTMLButtonElement) {
       head.type = "button";
       head.id = `book-row-${entry.id}`;
       head.addEventListener("click", () => void this.act(() => this.open(entry.id)));
     }
     const cover = make("span", "book-cover");
-    if (entry.cover !== null && kind !== "unreadable") {
+    // Out of sight none is asked for: each takes time to draw. `setActive` draws the list again.
+    if (entry.cover !== null && !closed && this.host.current() === "creative") {
       const picture = make("img");
       picture.src = bookPartUrl(entry.id, 0, entry.cover, COVER_PX);
       picture.alt = "";
@@ -431,6 +436,7 @@ export class BooksView {
     const facts = this.facts(entry);
     if (facts !== "") text.append(make("span", "zg-list-facts", facts));
     head.append(cover, text);
+    if (kind === "newer") head.append(this.moreOf(entry));
     item.append(head);
     const body = (...content: HTMLElement[]) => {
       const box = make("div", "zg-list-body book-body");
@@ -451,12 +457,23 @@ export class BooksView {
       }
       body(make("p", "", haltText(entry.stage, this.reasons.get(entry.id) ?? [])), actions);
     }
+    if (kind === "newer") body(make("p", "", t("error.book_newer")));
     if (kind === "unreadable") {
       const remove = act("book-delete", t("books.delete"), () => void this.act(() => this.remove(entry)));
       remove.className = "danger";
       body(make("p", "", t("books.unreadable")), remove);
     }
     return item;
+  }
+
+  /** "⋯" in the row of a book that has no page of its own. */
+  private moreOf(entry: BookEntry): HTMLButtonElement {
+    const more = button(`book-more-${entry.id}`, "");
+    more.className = "icon";
+    more.setAttribute("aria-haspopup", "menu");
+    more.setAttribute("aria-expanded", "false");
+    this.menuOf(more, () => [this.deletion(entry)]);
+    return more;
   }
 
   private facts(entry: BookEntry): string {
@@ -489,17 +506,22 @@ export class BooksView {
     if (this.host.current() === "creative-book") this.host.arrange();
   }
 
-  private openMore(more: HTMLElement): void {
-    if (more.getAttribute("aria-expanded") === "true") {
-      closeMenu(more);
-      return;
-    }
-    if (!this.shown) return;
-    const { entry, order } = this.shown;
-    const items: BarAction[] = [
-      { id: "again", label: t("books.again"), run: () => this.begin(order) },
-      { id: "delete", label: t("books.delete.named"), danger: true, run: () => void this.act(() => this.remove(entry)) },
-    ];
-    openMenu(more, items);
+  /** Makes `more` a "⋯" button; no `items`: it does nothing. */
+  private menuOf(more: HTMLElement, items: () => BarAction[]): void {
+    more.innerHTML = icon("more", 18);
+    more.title = t("action.more");
+    more.setAttribute("aria-label", t("action.more"));
+    more.addEventListener("click", () => {
+      if (more.getAttribute("aria-expanded") === "true") {
+        closeMenu(more);
+        return;
+      }
+      const offered = items();
+      if (offered.length > 0) openMenu(more, offered);
+    });
+  }
+
+  private deletion(entry: BookEntry): BarAction {
+    return { id: "delete", label: t("books.delete.named"), danger: true, run: () => void this.act(() => this.remove(entry)) };
   }
 }

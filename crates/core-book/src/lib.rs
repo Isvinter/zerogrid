@@ -37,7 +37,7 @@ pub use render::{
 };
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
 pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
-pub use store::{Entry, Order, PHOTOS, Progress, State, Store, StoreError, Why};
+pub use store::{Entry, Order, PHOTOS, Progress, State, Store, StoreError, Unread, Why};
 pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;

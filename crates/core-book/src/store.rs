@@ -88,8 +88,8 @@ pub struct Entry {
     pub id: Uuid,
     /// `None`: it cannot be read, so nobody knows whose book it is.
     pub state: Option<State>,
-    /// Whether something of it cannot be read, or not by this version.
-    pub damaged: bool,
+    /// Why something of it cannot be read, if so.
+    pub unread: Option<Unread>,
     /// Empty if there is no book yet and the user gave none.
     pub title: String,
     pub period: String,
@@ -97,6 +97,22 @@ pub struct Entry {
     pub pages: usize,
     /// The [`part_key`] of its cover, once there is a book.
     pub cover: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    Damaged,
+    /// Healthy, but from a newer version.
+    Newer,
+}
+
+impl From<StoreError> for Unread {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Newer => Unread::Newer,
+            _ => Unread::Damaged,
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -354,7 +370,7 @@ impl Store {
         let nothing = Entry {
             id,
             state: None,
-            damaged: true,
+            unread: Some(Unread::Damaged),
             title: String::new(),
             period: String::new(),
             pages: 0,
@@ -369,10 +385,15 @@ impl Store {
                 let some = [SOURCE, DONE, BOOK].iter().any(|f| folder.join(f).exists());
                 return some.then_some(nothing);
             }
-            Err(_) => return Some(nothing),
+            Err(error) => {
+                return Some(Entry {
+                    unread: Some(error.into()),
+                    ..nothing
+                });
+            }
         };
         let entry = Entry {
-            damaged: false,
+            unread: None,
             title: state.order.title.clone().unwrap_or_default(),
             ..nothing
         };
@@ -385,8 +406,13 @@ impl Store {
                 state: Some(state),
                 ..entry
             },
+            // Not made yet.
+            Err(StoreError::Gone) if state.stage != Progress::Finished => Entry {
+                state: Some(state),
+                ..entry
+            },
             Err(error) => Entry {
-                damaged: !matches!(error, StoreError::Gone) || state.stage == Progress::Finished,
+                unread: Some(error.into()),
                 state: Some(state),
                 ..entry
             },
@@ -718,7 +744,7 @@ mod tests {
         let place = Place::new();
         let started = place.started(None);
         let entry = &place.store.list(None)[0];
-        assert_eq!((entry.id, entry.damaged), (started, false));
+        assert_eq!((entry.id, entry.unread), (started, None));
         assert_eq!((entry.title.as_str(), entry.pages), ("Am See", 0));
         assert_eq!(entry.cover, None);
         let state = entry.state.clone().unwrap();
@@ -781,8 +807,12 @@ mod tests {
 
             let list = store.list(None);
             assert_eq!(list.len(), 2);
-            assert_eq!((list[0].id, list[0].damaged), (id, true));
-            assert!(list[0].state.is_some() && !list[1].damaged);
+            let why = match newer {
+                true => Unread::Newer,
+                false => Unread::Damaged,
+            };
+            assert_eq!((list[0].id, list[0].unread), (id, Some(why)));
+            assert!(list[0].state.is_some() && list[1].unread.is_none());
             assert!(store.list(Some(ANNA)).is_empty());
         }
     }
@@ -792,13 +822,17 @@ mod tests {
         let place = Place::new();
         let id = place.finished(None);
         fs::remove_file(place.file(id, BOOK)).unwrap();
-        assert!(place.store.list(None)[0].damaged);
+        assert_eq!(place.store.list(None)[0].unread, Some(Unread::Damaged));
     }
 
     #[test]
     fn a_book_of_nobody_known_is_shown_to_all_and_left_alone() {
         let lose = |file: &Path| fs::remove_file(file).unwrap();
-        for spoil in [cut as fn(&Path), make_newer, lose] {
+        for (spoil, why) in [
+            (cut as fn(&Path), Unread::Damaged),
+            (make_newer, Unread::Newer),
+            (lose, Unread::Damaged),
+        ] {
             let place = Place::new();
             let id = place.finished(Some(ANNA));
             spoil(&place.file(id, STATE));
@@ -812,7 +846,8 @@ mod tests {
             for owner in [None, Some(ANNA), Some(BEN)] {
                 let list = place.store.list(owner);
                 assert_eq!(list.len(), 1);
-                assert!(list[0].state.is_none() && list[0].damaged);
+                assert!(list[0].state.is_none());
+                assert_eq!(list[0].unread, Some(why));
                 // Nothing that is somebody else's.
                 assert_eq!((list[0].title.as_str(), list[0].pages), ("", 0));
             }

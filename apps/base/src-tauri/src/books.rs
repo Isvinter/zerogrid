@@ -14,8 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use core_app::App;
 use core_book::{
-    Amount, Book, Entry, Order, Problem, Progress, Purpose, Source, Spot, Store, StoreError, Why,
-    forget_photos, from_tours, map_place, part_key, spots_of_part, texts, too_coarse, typeset,
+    Amount, Book, Entry, Order, Problem, Progress, Purpose, Source, Spot, Store, StoreError,
+    Unread, Why, forget_photos, from_tours, map_place, part_key, spots_of_part, texts, too_coarse,
+    typeset,
 };
 use core_storage::Scope;
 use ollama_model::Ollama;
@@ -132,7 +133,8 @@ pub struct BookEntry {
     /// `None`: nobody knows, and it can only be deleted.
     stage: Option<&'static str>,
     created_ms: Option<i64>,
-    damaged: bool,
+    /// Why it cannot be read, if so: `damaged` or `newer`.
+    unread: Option<&'static str>,
 }
 
 impl From<Entry> for BookEntry {
@@ -150,7 +152,10 @@ impl From<Entry> for BookEntry {
                 Progress::Unfinished(Why::Failed) => "failed",
             }),
             created_ms: entry.state.map(|state| state.created_ms),
-            damaged: entry.damaged,
+            unread: entry.unread.map(|why| match why {
+                Unread::Damaged => "damaged",
+                Unread::Newer => "newer",
+            }),
         }
     }
 }
@@ -169,7 +174,6 @@ pub struct OpenBook {
     map_place: Size,
     /// None if the book is not finished.
     parts: Vec<OpenPart>,
-    coarse: Vec<(String, u32)>,
     maps: Vec<WantedMap>,
 }
 
@@ -409,7 +413,9 @@ impl Books {
         // Tells also what is wrong with one that cannot be read.
         let state = self.store.state(id)?;
         let book = match self.store.book(id) {
-            Err(StoreError::Gone) if entry.damaged => return Err(StoreError::Damaged.into()),
+            Err(StoreError::Gone) if entry.unread.is_some() => {
+                return Err(StoreError::Damaged.into());
+            }
             Err(StoreError::Gone) => None,
             book => Some(book?),
         };
@@ -420,7 +426,6 @@ impl Books {
             remarks: state.remarks,
             map_place: Size { width, height },
             parts: of_book.map(open_parts).unwrap_or_default(),
-            coarse: of_book.map(too_coarse).unwrap_or_default(),
             maps: of_book.map(wanted_maps).unwrap_or_default(),
             entry: entry.into(),
         })
@@ -1280,8 +1285,8 @@ pub(crate) mod tests {
         assert_eq!(entry["title"], NAME);
         assert_eq!(entry["id"], json!(id));
         assert_eq!(
-            (&entry["stage"], &entry["damaged"]),
-            (&json!("finished"), &json!(false))
+            (&entry["stage"], &entry["unread"]),
+            (&json!("finished"), &Value::Null)
         );
         assert_eq!(entry["pages"], 2 + 2 * book.spreads.len());
         assert_eq!(
@@ -1302,9 +1307,6 @@ pub(crate) mod tests {
         assert!(parts[0]["spots"][1]["photo"].is_string());
         assert!(parts[0]["spots"][1]["w"].as_f64().unwrap() > 50.0);
         assert!(kinds(parts.last().unwrap()).is_empty());
-        // The photos of the test are tiny.
-        assert_eq!(open["coarse"][0][0], "Einband");
-        assert!(open["coarse"][0][1].is_u64());
         let maps = &open["maps"];
         assert_eq!(maps[0]["route"], 0);
         assert_eq!(maps[0]["line"][0][0], json!([20.0, 10.0]));
@@ -1325,6 +1327,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_book_of_a_newer_base_says_so() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(Scope::Unowned);
+        let books = &place.books;
+        for file in ["book.json", "state.json"] {
+            let newer = json!({"version": 99}).to_string();
+            std::fs::write(books.store.folder(id).join(file), newer).unwrap();
+            let entry = &json_of(books.overview(Scope::Unowned))["books"][0];
+            assert_eq!(entry["unread"], "newer", "{file}");
+            assert_eq!(code(books.open(Scope::Unowned, id)), "book_newer");
+        }
+        books.delete(Scope::Unowned, id).unwrap();
+        assert!(place.listed(Scope::Unowned).is_empty());
+    }
+
+    #[test]
     fn a_book_nobody_can_read_can_only_be_deleted() {
         let place = Place::new();
         let id = place.begin(Scope::Owner(ALEX)).book;
@@ -1334,7 +1355,7 @@ pub(crate) mod tests {
         let books = &place.books;
         let listed = json_of(books.overview(KIM));
         assert_eq!(listed["books"][0]["stage"], Value::Null);
-        assert_eq!(listed["books"][0]["damaged"], true);
+        assert_eq!(listed["books"][0]["unread"], "damaged");
         // It is not known whose it is, so it goes with nobody.
         assert_eq!(books.count(KIM), 0);
         assert_eq!(code(books.open(KIM, id)), "book_damaged");

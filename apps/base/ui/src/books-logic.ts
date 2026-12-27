@@ -143,12 +143,13 @@ export function newerRunning(read: RunningBook | null, seen: RunningBook | null,
   return toldSince && read !== null && read.book === seen?.book ? seen : read;
 }
 
-export type BookKind = "running" | "finished" | "halted" | "unreadable";
+export type BookKind = "running" | "finished" | "halted" | "newer" | "unreadable";
 
-/** What can be done with a book; of an unreadable one only its deletion. */
+/** What can be done with a book; one that is `newer` or unreadable cannot be opened. */
 export function kindOf(entry: BookEntry, running: RunningBook | null): BookKind {
   if (running?.book === entry.id) return "running";
-  if (entry.stage === null || entry.damaged) return "unreadable";
+  if (entry.unread === "newer") return "newer";
+  if (entry.stage === null || entry.unread !== null) return "unreadable";
   return entry.stage === "finished" ? "finished" : "halted";
 }
 
@@ -227,7 +228,6 @@ export function bestRegion(regions: Bbox[], line: Line, frame: Bbox): Bbox | nul
     .reduce<Bbox | null>((best, region) => (best === null || filled(region) > filled(best) ? region : best), null);
 }
 
-/**
 /** The layers of a style with `added` above all but its names and signs. */
 export function belowNames<L extends { type: string }>(layers: L[], added: L[]): L[] {
   const first = layers.findIndex(({ type }) => type === "symbol");
@@ -235,6 +235,7 @@ export function belowNames<L extends { type: string }>(layers: L[], added: L[]):
   return [...layers.slice(0, at), ...added, ...layers.slice(at)];
 }
 
+/**
  * How far the frame of a map moves, along one axis, to show as little as it can of what lies outside
  * the region: there the map is empty. The way keeps a `margin`, a part of the length of the frame.
  */

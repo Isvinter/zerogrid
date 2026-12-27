@@ -1541,7 +1541,7 @@ export const packList = {
   deleteList: (route: string) => invoke<PackListView>("pack_delete_list", { route }),
 };
 
-/** `stopped`: by the user or the end of Base; `null`: unreadable, it can only be deleted. */
+/** `stopped`: by the user or the end of Base; `null`: not known, see `unread`. */
 export type BookStage = "finished" | "stopped" | "model_gone" | "failed" | null;
 
 export interface BookEntry {
@@ -1554,7 +1554,8 @@ export interface BookEntry {
   cover: string | null;
   stage: BookStage;
   created_ms: number | null;
-  damaged: boolean;
+  /** Why it cannot be read, if so; `newer`: it is healthy, a newer Base made it. */
+  unread: "damaged" | "newer" | null;
 }
 
 /** How far the book being made is; `total` 0: not known yet. */

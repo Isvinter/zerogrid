@@ -132,7 +132,7 @@ pub struct Route {
     pub profile: Vec<[f32; 2]>,
     /// What is known about it, as label and value.
     pub rows: Vec<(String, String)>,
-    /// The file of a map picture.
+    /// The plain file name of the map picture, a JPEG in the folder of the book.
     pub map: Option<String>,
     /// Whether a map was asked for, also if there is none.
     pub map_tried: bool,
