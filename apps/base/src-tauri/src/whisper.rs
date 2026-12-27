@@ -142,6 +142,44 @@ pub(crate) fn transcribe(
     id: Uuid,
     config: &WhisperConfig,
 ) -> Result<MediaDetail, CommandError> {
+    let text = recognise(app, id, config)?;
+    Ok(app.set_media_transcript(id, &text)?)
+}
+
+/// As [`transcribe`], but nobody asked for this note itself: a text it has, or
+/// gets while it is being listened to, stays.
+pub(crate) fn transcribe_if_empty(
+    app: &App,
+    track: Uuid,
+    id: Uuid,
+    config: &WhisperConfig,
+) -> Result<(), CommandError> {
+    if !lacks_text(app, track, id)? {
+        return Ok(());
+    }
+    let text = recognise(app, id, config)?;
+    let _alone = writing_text();
+    if lacks_text(app, track, id)? {
+        app.set_media_transcript(id, &text)?;
+    }
+    Ok(())
+}
+
+/// Whoever writes the text of a note for the user holds this, so that none
+/// comes between the last look at a note and the storing of its transcript.
+pub(crate) fn writing_text() -> MutexGuard<'static, ()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    WRITING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Not if the note is gone.
+fn lacks_text(app: &App, track: Uuid, id: Uuid) -> Result<bool, CommandError> {
+    let media = app.track_detail(track)?.media;
+    let note = media.into_iter().find(|medium| medium.record.id == id);
+    Ok(note.is_some_and(|note| note.record.text.is_none_or(|text| text.trim().is_empty())))
+}
+
+fn recognise(app: &App, id: Uuid, config: &WhisperConfig) -> Result<String, CommandError> {
     let program = config
         .program
         .as_ref()
@@ -185,7 +223,7 @@ pub(crate) fn transcribe(
     if text.is_empty() {
         return Err(failed("no speech was recognised"));
     }
-    Ok(app.set_media_transcript(id, &text)?)
+    Ok(text)
 }
 
 // --- model download ------------------------------------------------------

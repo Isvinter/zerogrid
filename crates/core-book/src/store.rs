@@ -131,9 +131,14 @@ impl Store {
         let store = Store {
             books: data_dir.join("books"),
         };
+        clear_parts(&store.books);
         for name in store.folders().unwrap_or_default() {
             if let Some(id) = id_of(&name) {
-                alone(id, || clear_parts(&store.folder(id)));
+                let folder = store.folder(id);
+                alone(id, || {
+                    clear_parts(&folder);
+                    clear_parts(&folder.join(PHOTOS));
+                });
             }
             let id = name.strip_prefix(NEW).or(name.strip_prefix(AWAY));
             if let Some(id) = id.and_then(id_of) {
@@ -538,19 +543,17 @@ pub(crate) fn part_of(target: &Path) -> PathBuf {
     target.with_extension(format!("{}.{PART}", std::process::id()))
 }
 
-/// Removes the temporary files a crash left in the folder of a book, but none
-/// that another program may be just writing.
+/// Removes the temporary files a crash left in a folder, but none that another
+/// program may be just writing.
 fn clear_parts(folder: &Path) {
     let old = |path: &Path| {
         let changed = fs::metadata(path).and_then(|about| about.modified());
         changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > PART_AGE))
     };
-    for folder in [folder, &folder.join(PHOTOS)] {
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.extension().is_some_and(|end| end == PART) && old(&path) {
-                let _ = fs::remove_file(path);
-            }
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().is_some_and(|end| end == PART) && old(&path) {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -886,10 +889,12 @@ mod tests {
         let left = place.file(id, "book.1.part");
         let copy = place.file(id, "photos/a.1.part");
         let fresh = place.file(id, "state.2.part");
-        for part in [&left, &copy, &fresh] {
+        // Of the settings, which lie beside the books.
+        let beside = place.dir.path().join("books/.tmp1.part");
+        for part in [&left, &copy, &beside, &fresh] {
             fs::write(part, b"{\"version\":").unwrap();
         }
-        for part in [&left, &copy] {
+        for part in [&left, &copy, &beside] {
             let file = File::options().write(true).open(part).unwrap();
             file.set_modified(SystemTime::now() - 2 * PART_AGE).unwrap();
         }
@@ -908,7 +913,7 @@ mod tests {
                 .all(|n| !n.contains(&own_part()))
         );
         Store::at(place.dir.path());
-        assert!(!left.exists() && !copy.exists() && fresh.exists());
+        assert!(!left.exists() && !copy.exists() && !beside.exists() && fresh.exists());
     }
 
     #[test]

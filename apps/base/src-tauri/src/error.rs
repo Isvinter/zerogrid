@@ -156,7 +156,7 @@ impl From<StoreError> for CommandError {
             StoreError::Damaged => "book_damaged",
             StoreError::Newer => "book_newer",
             StoreError::Finished => "book_finished",
-            StoreError::Book(_) => return Self::book(&e),
+            StoreError::Book(_) => return Self::book(),
             StoreError::Io(_) => "io",
         };
         Self::new(code, e.to_string())
@@ -172,16 +172,17 @@ impl From<BookError> for CommandError {
             BookError::Folder(_) | BookError::Tour(_) => {
                 Self::new("book_tour", "a tour cannot be read")
             }
-            BookError::Picture(_) | BookError::Typeset(_) => Self::book(&e),
+            BookError::Picture(_) | BookError::Typeset(_) => Self::book(),
             BookError::Io(_) => Self::new("io", e.to_string()),
         }
     }
 }
 
 impl CommandError {
-    /// The pages of a book cannot be made.
-    fn book(e: &dyn std::fmt::Display) -> Self {
-        Self::new("book_pages", e.to_string())
+    /// The pages of a book cannot be made. The reason is left out: it can have
+    /// the heading of a day in it.
+    fn book() -> Self {
+        Self::new("book_pages", "the pages cannot be made")
     }
 
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {

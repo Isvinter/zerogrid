@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use core_app::{App, MediaKind};
 use core_book::{
-    BookError, Done, Halt, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
+    Book, BookError, Done, Halt, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
     Stage, Store, StoreError, Why, from_tours, notes_left_out, produce, words,
 };
 use jiff::Timestamp;
@@ -31,7 +31,7 @@ pub struct Work<'a> {
     pub book: Uuid,
     pub stop: &'a AtomicBool,
     /// Stores the text of a voice note with it.
-    pub transcribe: &'a dyn Fn(Uuid) -> CommandResult<()>,
+    pub transcribe: &'a dyn Fn(Uuid, Uuid) -> CommandResult<()>,
     /// `None`: without models; what they did before stays.
     pub models: Option<&'a ModelSettings>,
     /// Hears the stage and how many of all are done; of 0 it is not known yet.
@@ -159,7 +159,7 @@ fn make(work: &Work) -> Result<(), Halted> {
     let state = store.state(id)?;
     match store.book(id) {
         // The program ended just before it could note that.
-        Ok(book) => return Ok(store.finish(id, &book, state.remarks)?),
+        Ok(book) => return finish(work, &book, state.remarks),
         Err(StoreError::Gone) => {}
         Err(error) => return Err(error.into()),
     }
@@ -209,9 +209,17 @@ fn make(work: &Work) -> Result<(), Halted> {
     }
     remarks.extend(models.remarks);
     remarks.extend(produced.plain);
-    store.finish(id, &produced.book, remarks)?;
+    finish(work, &produced.book, remarks)?;
     (work.tell)(PAGES, 1, 1);
     Ok(())
+}
+
+/// One that is finished already is what was wanted.
+fn finish(work: &Work, book: &Book, remarks: Vec<String>) -> Result<(), Halted> {
+    match work.store.finish(work.book, book, remarks) {
+        Ok(()) | Err(StoreError::Finished) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn name_of(stage: Stage) -> &'static str {
@@ -252,16 +260,16 @@ fn transcribe_missing(work: &Work, tours: &[Uuid]) -> Result<Option<&'static str
             let record = medium.record;
             let text = record.text.as_deref().unwrap_or_default();
             let missing = record.kind == MediaKind::Voice && text.trim().is_empty();
-            if missing && !notes.contains(&record.id) {
-                notes.push(record.id);
+            if missing && !notes.contains(&(tour, record.id)) {
+                notes.push((tour, record.id));
             }
         }
     }
     let mut lost = None;
-    for (i, &note) in notes.iter().enumerate() {
+    for (i, &(tour, note)) in notes.iter().enumerate() {
         work.go_on()?;
         (work.tell)(SPEECH, i, notes.len());
-        match (work.transcribe)(note).map_err(|e| e.code) {
+        match (work.transcribe)(tour, note).map_err(|e| e.code) {
             Ok(()) => {}
             Err("whisper_missing" | "whisper_model_missing") => return Ok(Some(NO_SPEECH)),
             Err(_) => lost = Some(SPEECH_FAILED),
@@ -277,7 +285,10 @@ fn lacks(source: &Source, produced: &Produced) -> Vec<String> {
         Problem::OtherDays(_) => format!("{} und nicht im Buch", problem.german()),
         _ => problem.german(),
     });
-    let unreadable = produced.unreadable.iter().map(|p| words::unreadable(p));
+    let unreadable = produced
+        .unreadable
+        .iter()
+        .map(|p| words::unreadable_plain(p));
     let notes = notes_left_out(source, &produced.book);
     let notes = words::notes_missing(notes, produced.quotes_written);
     let all = problems.chain(unreadable).chain(notes);
@@ -452,6 +463,93 @@ mod tests {
         assert_eq!(seen.lock().unwrap()[..2], ["speech", "photos"]);
         assert_eq!(place.stage(started.book), Finished);
         assert!(place.remarks(started.book).is_empty());
+    }
+
+    /// The texts of the notes in the source of a finished book.
+    fn in_book(place: &Place, book: Uuid) -> Vec<String> {
+        assert_eq!(place.stage(book), Finished);
+        let source = place.books.store().source(book, &|_| None).unwrap();
+        source.notes.into_iter().map(|note| note.text).collect()
+    }
+
+    #[test]
+    fn a_text_written_before_its_turn_stays() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        place.add_voice();
+        let second = place.add_voice();
+        let started = place.begin(MINE);
+        place.run(
+            &started,
+            &How {
+                speech: whisper(),
+                tell: &|place, stage, done, _| {
+                    if (stage, done) == (SPEECH, 0) {
+                        place.app.set_media_text(second, "Von mir").unwrap();
+                    }
+                },
+                ..PLAIN
+            },
+        );
+        let heard = "Abzweig zur Hütte ist zu.".to_owned();
+        let mine = "Von mir".to_owned();
+        let texts: Vec<String> = texts(&place).into_iter().flatten().collect();
+        assert_eq!(texts, [heard.clone(), mine.clone()]);
+        assert_eq!(in_book(&place, started.book), [heard, mine]);
+    }
+
+    #[test]
+    fn a_text_written_while_its_note_is_heard_stays() {
+        use std::os::unix::fs::PermissionsExt;
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let note = place.add_voice();
+        // Says when it listens, and goes on when told.
+        let program = place.dir.join("slow-whisper.sh");
+        let file = |end: &str| place.dir.join(format!("slow-whisper.sh.{end}"));
+        let script = "#!/bin/sh\n: > \"$0.listens\"\n\
+             n=0; while [ ! -e \"$0.go\" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done\n\
+             echo Gehört\n";
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = place.begin(MINE);
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| {
+                let how = How {
+                    speech: Some(program.clone()),
+                    ..PLAIN
+                };
+                place.run(&started, &how);
+            });
+            while !file("listens").exists() && !run.is_finished() {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            place.app.set_media_text(note, "Von mir").unwrap();
+            std::fs::write(file("go"), "").unwrap();
+        });
+        assert_eq!(texts(&place), [Some("Von mir".into())]);
+        assert_eq!(in_book(&place, started.book), ["Von mir"]);
+    }
+
+    #[test]
+    fn a_book_finished_meanwhile_stays_finished() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(MINE);
+        let late = crate::books::Started {
+            book: id,
+            owner: None,
+            stop: Default::default(),
+        };
+        place.run(&late, &PLAIN);
+        assert_eq!(place.stage(id), Finished);
+        assert!(place.remarks(id).is_empty());
     }
 
     #[test]

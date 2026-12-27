@@ -465,7 +465,11 @@ impl Books {
         });
         let unused = match &changed {
             Ok(old) => old.as_ref(),
-            Err(_) => new.as_ref(),
+            // It may have failed after the book was written.
+            Err(_) => new.as_ref().filter(|new| {
+                let book = self.store.book(id);
+                book.is_ok_and(|b| b.routes.iter().all(|r| r.map.as_ref() != Some(*new)))
+            }),
         };
         if let Some(name) = unused.filter(|name| is_plain(name)) {
             let _ = std::fs::remove_file(folder.join(name));
@@ -724,12 +728,12 @@ fn make_in_background(handle: &AppHandle, started: Started, plain: bool) {
             store: books.store(),
             book: started.book,
             stop: &started.stop,
-            transcribe: &|note| {
+            transcribe: &|tour, note| {
                 let _job = accounts.job();
                 if !is_open() {
                     return Err(not_found());
                 }
-                whisper::transcribe(&app, note, &whisper::config(&app)?).map(drop)
+                whisper::transcribe_if_empty(&app, tour, note, &whisper::config(&app)?)
             },
             models: settings.as_ref(),
             tell: &|stage, done, total| {
@@ -1022,7 +1026,9 @@ pub(crate) mod tests {
                 store: &self.books.store,
                 book: started.book,
                 stop: &started.stop,
-                transcribe: &|note| whisper::transcribe(&self.app, note, &config).map(drop),
+                transcribe: &|tour, note| {
+                    whisper::transcribe_if_empty(&self.app, tour, note, &config)
+                },
                 models: how.models,
                 tell: &|stage, done, total| {
                     self.books.progress(stage, done, total);
@@ -1047,7 +1053,7 @@ pub(crate) mod tests {
             self.books.store.state(book).unwrap().remarks
         }
 
-        pub fn add_voice(&self) {
+        pub fn add_voice(&self) -> Uuid {
             let file = format!("media/{}.m4a", Uuid::now_v7());
             std::fs::copy(fixture("voice.m4a"), self.dir.join(&file)).unwrap();
             let voice = MediaInput {
@@ -1059,7 +1065,8 @@ pub(crate) mod tests {
                 lat: None,
                 lon: None,
             };
-            self.app.add_track_media(self.tour, None, voice).unwrap();
+            let added = self.app.add_track_media(self.tour, None, voice);
+            added.unwrap().record.id
         }
 
         fn listed(&self, scope: Scope) -> Vec<Uuid> {
@@ -1374,6 +1381,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_map_the_book_names_stays_whatever_failed() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(Scope::Unowned);
+        let store = &place.books.store;
+        let folder = store.folder(id);
+        let allow = |mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(&folder, mode).unwrap();
+        };
+        // The book is written, but its folder cannot be opened to be synced.
+        allow(0o300);
+        let jpeg = std::fs::read(fixture("a.jpg")).unwrap();
+        let set = place.books.set_map(Scope::Unowned, id, 0, None, &jpeg);
+        allow(0o700);
+        assert_eq!(code(set), "io");
+        let map = store.book(id).unwrap().routes.remove(0).map.unwrap();
+        assert!(folder.join(map).is_file());
+    }
+
+    #[test]
     fn a_failed_pdf_leaves_the_old_file() {
         if !ffmpeg_available() {
             return;
@@ -1388,7 +1418,10 @@ pub(crate) mod tests {
         let hidden = photos.with_extension("away");
         std::fs::rename(&photos, &hidden).unwrap();
         let save = |to: &Path| place.books.save_pdf(Scope::Unowned, id, false, to);
-        assert_eq!(code(save(&old)), "book_pages");
+        let failed = save(&old).unwrap_err();
+        assert_eq!(failed.code, "book_pages");
+        // No heading of a day: it may be logged.
+        assert_eq!(failed.message, "the pages cannot be made");
         assert_eq!(std::fs::read(&old).unwrap(), before);
         assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1);
         // The dialog has asked whether to replace it.
