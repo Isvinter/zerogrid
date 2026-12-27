@@ -28,7 +28,7 @@ const FAILURES: u32 = 3;
 /// Why a model cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OllamaError {
-    /// With the address.
+    /// With the address, but without a user.
     #[error("not an http address of this computer: {0}")]
     NotHere(String),
     #[error("Ollama does not answer")]
@@ -73,7 +73,7 @@ impl Ollama {
 
     /// Like `at`, with the time a whole request may take.
     pub(crate) fn waiting(address: &str, whole: Duration) -> Result<Ollama, OllamaError> {
-        let here = loopback(address).ok_or_else(|| OllamaError::NotHere(address.to_string()))?;
+        let here = loopback(address).ok_or_else(|| not_here(address))?;
         let config = Agent::config_builder()
             // Not even one from the environment.
             .proxy(None)
@@ -94,12 +94,17 @@ impl Ollama {
     /// The models that can write or decide, without those in the cloud.
     pub fn models(&self) -> Result<Vec<Model>, OllamaError> {
         let Tags { models } = self.line.get("/api/tags").map_err(other)?;
+        // An odd entry must not hide the others.
+        let models: Vec<Tag> = models
+            .into_iter()
+            .filter_map(|entry| serde_json::from_value(entry).ok())
+            .collect();
         if !models.is_empty() && models.iter().all(|m| m.about.capabilities.is_none()) {
             return Err(self.too_old());
         }
         Ok(models
             .into_iter()
-            .filter(|m| !m.about.elsewhere(&m.name))
+            .filter(|m| !in_cloud(&m.name) && !m.about.elsewhere())
             .map(|m| Model {
                 sees: m.about.can("vision"),
                 writes: m.about.can("completion"),
@@ -112,6 +117,7 @@ impl Ollama {
     }
 
     pub fn judge(&self, model: &str) -> Result<Box<dyn Judge>, OllamaError> {
+        let model = plain(model)?;
         let about = self.about(model)?;
         let cannot = |what| cannot(model, what);
         if !about.can("vision") {
@@ -136,6 +142,7 @@ impl Ollama {
         sees: bool,
         temperature: f32,
     ) -> Result<Box<dyn Writer>, OllamaError> {
+        let model = plain(model)?;
         let about = self.about(model)?;
         if !about.can("completion") {
             return Err(cannot(model, "write texts"));
@@ -151,10 +158,11 @@ impl Ollama {
         }))
     }
 
-    fn chat(&self, model: &str) -> Chat {
+    /// `model` as `plain` gives it.
+    pub(crate) fn chat(&self, model: &str) -> Chat {
         Chat {
             line: self.line.clone(),
-            model: model.to_string(),
+            model: format!("{model}:local"),
             failures: Cell::new(0),
         }
     }
@@ -166,7 +174,7 @@ impl Ollama {
             Fault::Status(400 | 404) => OllamaError::Unknown(model.to_string()),
             fault => other(fault),
         })?;
-        if about.elsewhere(model) {
+        if about.elsewhere() {
             return Err(OllamaError::Elsewhere(model.to_string()));
         }
         if about.capabilities.is_none() {
@@ -209,6 +217,36 @@ fn loopback(address: &str) -> Option<SocketAddr> {
     ip.is_loopback().then_some(SocketAddr::new(ip, port))
 }
 
+fn not_here(address: &str) -> OllamaError {
+    OllamaError::NotHere(match address.rsplit_once('@') {
+        Some((_, host)) => format!("…@{host}"),
+        None => address.to_string(),
+    })
+}
+
+/// The name without `:local`, unless it names a cloud model. Ollama drops
+/// blanks when it reads a name, so one with blanks could hide a cloud model.
+fn plain(model: &str) -> Result<&str, OllamaError> {
+    let mut name = model;
+    while let Some((rest, end)) = name.rsplit_once(':')
+        && end.eq_ignore_ascii_case("local")
+    {
+        name = rest;
+    }
+    if name.is_empty() || name.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return Err(OllamaError::Unknown(model.to_string()));
+    }
+    if in_cloud(name) {
+        return Err(OllamaError::Elsewhere(model.to_string()));
+    }
+    Ok(name)
+}
+
+fn in_cloud(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(":cloud") || name.ends_with("-cloud")
+}
+
 fn cannot(model: &str, what: &'static str) -> OllamaError {
     OllamaError::Cannot {
         model: model.to_string(),
@@ -231,7 +269,7 @@ struct Version {
 
 #[derive(Deserialize)]
 struct Tags {
-    models: Vec<Tag>,
+    models: Vec<Value>,
 }
 
 #[derive(Deserialize)]
@@ -258,12 +296,9 @@ impl About {
     }
 
     /// Whether Ollama passes requests to this model on to the net.
-    fn elsewhere(&self, name: &str) -> bool {
-        let name = name.to_ascii_lowercase();
+    fn elsewhere(&self) -> bool {
         let remote = [&self.remote_host, &self.remote_model];
-        name.ends_with(":cloud")
-            || name.ends_with("-cloud")
-            || remote.into_iter().flatten().any(|r| !r.is_empty())
+        remote.into_iter().flatten().any(|r| !r.is_empty())
     }
 
     /// The lowest level of thinking, if it cannot be switched off.
@@ -332,6 +367,8 @@ fn fault(error: ureq::Error) -> Fault {
 /// Requests to one model.
 pub(crate) struct Chat {
     line: Line,
+    /// Ends in `:local`: should the name have come to mean a model in the cloud
+    /// since it was checked, Ollama refuses instead of passing photos on.
     pub model: String,
     /// Failures of the server in a row.
     failures: Cell<u32>,
@@ -374,6 +411,9 @@ impl Chat {
         self.failures.set(failures);
         result.map_err(|fault| match fault {
             Fault::Silent => ModelError::Gone("Ollama does not answer".into()),
+            Fault::Status(404) => {
+                ModelError::Gone("the model is no longer on this computer".into())
+            }
             Fault::Status(status) if failures >= FAILURES => {
                 ModelError::Gone(format!("status {status}, {failures} times in a row"))
             }
@@ -413,8 +453,8 @@ pub(crate) struct Token {
 
 #[derive(Deserialize)]
 pub(crate) struct Top {
-    pub token: String,
-    pub logprob: f64,
+    pub token: Option<String>,
+    pub logprob: Option<f64>,
 }
 
 impl Said {
@@ -446,7 +486,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::server::{Reply, Server, says, sees, status};
+    use crate::server::{Nobody, Reply, Server, says, sees, status};
 
     #[test]
     fn an_address_elsewhere_is_refused() {
@@ -465,6 +505,12 @@ mod tests {
             "http://127.1:11434",
             "http://2130706433:11434",
             "http://0x7f.0.0.1:11434",
+            "http://0177.0.0.1:11434",
+            "http://127.0.0.01:11434",
+            "http://127.0.0.1.:11434",
+            "http://localhost.:11434",
+            "http://[::1%lo]:11434",
+            "http://[::1%25lo]:11434",
             "http://127.0.0.1:99999",
             "http://127.0.0.1:",
             "http://127.0.0.1:11434/elsewhere",
@@ -490,6 +536,97 @@ mod tests {
         ] {
             assert_eq!(Ollama::at(given).unwrap().line.base, asked);
         }
+    }
+
+    #[test]
+    fn a_refused_address_does_not_tell_its_user() {
+        for address in [
+            "http://me:secret@127.0.0.1:11434",
+            "http://me:secret@pass@example.com",
+            "me:secret://x@example.com",
+            "http://me:secret@not an address",
+        ] {
+            let e = Ollama::at(address).unwrap_err();
+            let told = format!("{e} {e:?}");
+            assert!(!told.contains("secret") && !told.contains("me:"), "{told}");
+        }
+        let e = Ollama::at("http://192.168.1.5:11434").unwrap_err();
+        assert!(e.to_string().contains("http://192.168.1.5:11434"));
+    }
+
+    #[test]
+    fn a_connection_has_5_s_and_a_whole_request_180_s() {
+        let ollama = Ollama::at(DEFAULT_ADDRESS).unwrap();
+        let limits = ollama.line.agent.config().timeouts();
+        assert_eq!(limits.connect, Some(Duration::from_secs(5)));
+        assert_eq!(limits.global, Some(Duration::from_secs(180)));
+    }
+
+    #[test]
+    fn a_name_that_ollama_would_read_otherwise_is_never_sent() {
+        let server = Server::start(|_| sees().into());
+        let ollama = Ollama::at(&server.address()).unwrap();
+        for name in [
+            "big:cloud ",
+            " big:cloud",
+            "big: cloud",
+            "big:120b-cloud\n",
+            "big:cloud\u{a0}",
+            "big:cloud\u{0}",
+            "big:cloud :local",
+            "here:4b ",
+            "",
+            ":local",
+        ] {
+            let judge = ollama.judge(name).err();
+            assert!(matches!(judge, Some(OllamaError::Unknown(_))), "{name:?}");
+            let writer = ollama.writer(name, false, 0.2).err();
+            assert!(matches!(writer, Some(OllamaError::Unknown(_))), "{name:?}");
+        }
+        for name in ["big:CLOUD", "big:120b-Cloud", "big:cloud:local"] {
+            let judge = ollama.judge(name).err();
+            assert!(matches!(judge, Some(OllamaError::Elsewhere(_))), "{name}");
+        }
+        assert_eq!(server.requests(), 0);
+    }
+
+    #[test]
+    fn local_is_said_once_and_only_with_content() {
+        let server = Server::ollama(sees(), |_| says("Hallo").into());
+        let ollama = Ollama::at(&server.address()).unwrap();
+        for name in ["m", "m:4b", "m:4b:local", "m:4b:Local", "m:local:local"] {
+            let writer = ollama.writer(name, false, 0.2).unwrap();
+            writer.write("x", None).unwrap();
+        }
+        let names = |path| -> Vec<Value> {
+            let sent = server.sent(path);
+            sent.iter().map(|body| body["model"].clone()).collect()
+        };
+        assert_eq!(names("/api/show"), ["m", "m:4b", "m:4b", "m:4b", "m"]);
+        assert_eq!(
+            names("/v1/chat/completions"),
+            [
+                "m:local",
+                "m:4b:local",
+                "m:4b:local",
+                "m:4b:local",
+                "m:local"
+            ]
+        );
+    }
+
+    #[test]
+    fn an_odd_entry_does_not_hide_the_other_models() {
+        let tags = json!({"models": [
+            {"name": "odd", "size": null, "capabilities": ["completion"]},
+            {"size": 7, "capabilities": ["completion"]},
+            "odd",
+            entry("here:4b", &["completion"]),
+        ]});
+        let server = Server::start(move |_| tags.clone().into());
+        let models = Ollama::at(&server.address()).unwrap().models().unwrap();
+        let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, ["here:4b"]);
     }
 
     const CHILD: &str = "OLLAMA_MODEL_TEST_ADDRESS";
@@ -634,11 +771,16 @@ mod tests {
     }
 
     #[test]
-    fn without_an_ollama_it_is_silent() {
+    fn a_failure_of_the_server_is_told_by_its_status_only() {
         let server = Server::start(|_| status(500));
-        let ollama = Ollama::at(&server.address()).unwrap();
-        assert!(matches!(ollama.models(), Err(OllamaError::Other(_))));
-        drop(server);
+        let e = Ollama::at(&server.address()).unwrap().models().unwrap_err();
+        assert_eq!(e, OllamaError::Other("status 500".into()));
+    }
+
+    #[test]
+    fn without_an_ollama_it_is_silent() {
+        let nobody = Nobody::new();
+        let ollama = Ollama::at(&nobody.address()).unwrap();
         assert!(matches!(ollama.models(), Err(OllamaError::Silent)));
         assert!(matches!(ollama.judge("m"), Err(OllamaError::Silent)));
     }

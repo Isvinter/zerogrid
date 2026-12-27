@@ -94,6 +94,27 @@ impl Server {
     }
 }
 
+/// An address nobody listens at. The port stays taken by a connection of its
+/// own, so that no other test gets it.
+pub struct Nobody {
+    stream: TcpStream,
+    _other_end: TcpListener,
+}
+
+impl Nobody {
+    pub fn new() -> Nobody {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        Nobody {
+            stream: TcpStream::connect(listener.local_addr().unwrap()).unwrap(),
+            _other_end: listener,
+        }
+    }
+
+    pub fn address(&self) -> String {
+        format!("http://{}", self.stream.local_addr().unwrap())
+    }
+}
+
 /// Afterwards nobody listens at the address.
 impl Drop for Server {
     fn drop(&mut self) {

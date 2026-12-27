@@ -46,7 +46,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::server::{Reply, Server, always_thinks, says, sees, status};
+    use crate::server::{Nobody, Reply, Server, always_thinks, says, sees, status};
     use crate::{Ollama, OllamaError};
 
     fn writer(server: &Server) -> Box<dyn Writer> {
@@ -67,7 +67,7 @@ mod tests {
         answer["choices"][0]["message"]["reasoning"] = json!("secret words");
         let (sent, text) = written(sees(), answer);
         assert_eq!(text.unwrap(), "Rast am Bach");
-        assert_eq!(sent["model"], "m");
+        assert_eq!(sent["model"], "m:local");
         assert_eq!(sent["temperature"], 0.5);
         assert_eq!(sent["reasoning_effort"], "none");
         assert_eq!(sent["max_tokens"], 400);
@@ -152,25 +152,38 @@ mod tests {
         assert!(matches!(text, Err(ModelError::Answer(_))));
     }
 
+    /// A writer made without asking what the model can do.
+    fn unchecked(ollama: &Ollama) -> Author {
+        Author {
+            chat: ollama.chat("m"),
+            sees: true,
+            temperature: 0.2,
+            level: None,
+        }
+    }
+
     #[test]
     fn nobody_there_is_gone() {
-        let server = Server::ollama(sees(), |_| status(500));
-        let writer = writer(&server);
-        drop(server);
-        let e = writer.write("x", None).unwrap_err();
+        let nobody = Nobody::new();
+        let ollama = Ollama::at(&nobody.address()).unwrap();
+        let e = unchecked(&ollama).write("x", None).unwrap_err();
         assert!(matches!(e, ModelError::Gone(_)));
     }
 
     #[test]
     fn no_answer_in_time_is_gone() {
-        let server = Server::ollama(sees(), |_| {
+        let server = Server::start(|_| {
             std::thread::sleep(Duration::from_millis(600));
             says("Rast").into()
         });
         let ollama = Ollama::waiting(&server.address(), Duration::from_millis(200)).unwrap();
-        let writer = ollama.writer("m", true, 0.2).unwrap();
-        let e = writer.write("x", None).unwrap_err();
+        let e = unchecked(&ollama).write("x", None).unwrap_err();
         assert!(matches!(e, ModelError::Gone(_)));
+    }
+
+    #[test]
+    fn a_model_no_longer_on_this_computer_is_gone() {
+        assert_eq!(course(vec![status(404)]), "g");
     }
 
     /// The writer's answers to these replies: `t`ext, `a`nswer or `g`one.

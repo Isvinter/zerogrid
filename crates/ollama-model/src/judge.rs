@@ -128,8 +128,10 @@ fn mark_of(said: &Said) -> Option<f32> {
     let token = said.tokens().find(|token| digit(&token.token).is_some());
     let (mut sum, mut all) = (0.0, 0.0);
     for top in token.iter().flat_map(|t| &t.top_logprobs).flatten() {
-        if let Some(digit) = digit(&top.token) {
-            let likely = top.logprob.exp();
+        if let (Some(token), Some(logprob)) = (&top.token, top.logprob)
+            && let Some(digit) = digit(token)
+        {
+            let likely = logprob.exp();
             sum += f64::from(digit) * likely;
             all += likely;
         }
@@ -281,6 +283,24 @@ mod tests {
     }
 
     #[test]
+    fn probabilities_that_say_nothing_leave_the_digit() {
+        let mut mark = likely(&[("7", &[("8", 0.5)])]);
+        let tops = [
+            json!([{"token": "8", "logprob": null}, {"token": null, "logprob": -0.1}]),
+            json!([{"token": "8", "logprob": -9999.0}]),
+        ];
+        for top in tops {
+            mark["choices"][0]["logprobs"]["content"][0]["top_logprobs"] = top;
+            let j = judge(&ordinary(mark.clone(), hut())).unwrap();
+            assert_eq!(j.mark, 7.0);
+        }
+        // One odd entry does not spoil the others.
+        mark["choices"][0]["logprobs"]["content"][0]["top_logprobs"] =
+            json!([{"token": "9", "logprob": null}, {"token": "8", "logprob": -0.1}]);
+        assert_eq!(judge(&ordinary(mark, hut())).unwrap().mark, 8.0);
+    }
+
+    #[test]
     fn what_is_no_mark_or_kind_is_no_answer() {
         for mark in ["0", "10", "77", "gut", ""] {
             let e = judge(&ordinary(says(mark), hut()));
@@ -302,7 +322,7 @@ mod tests {
         let sent = server.sent("/v1/chat/completions");
         assert_eq!(sent.len(), 2);
         for request in &sent {
-            assert_eq!(request["model"], "m");
+            assert_eq!(request["model"], "m:local");
             assert_eq!(request["temperature"], 0);
             assert_eq!(request["reasoning_effort"], "none");
             let picture = &request["messages"][0]["content"][1];
@@ -352,6 +372,7 @@ mod tests {
         // One more request asked what the model can do.
         let requests = server.requests() - 1;
         assert_eq!((j.mark, j.kind, requests), (7.0, Kind::Lodging, 1));
+        assert_eq!(sent[0]["model"], "m:local");
         assert_eq!(sent[0]["images"], json!(["anBlZw=="]));
         assert_eq!(
             sent[0]["state"],
