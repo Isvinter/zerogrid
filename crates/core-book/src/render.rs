@@ -102,7 +102,7 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
         title: clean(book.title.shown(), false),
         bleed,
         cover: cover(book, &mut cuts),
-        spreads: (0..book.spreads.len())
+        spreads: printed(book)
             .map(|i| spread(book, i, &mut cuts))
             .collect::<Result<_, _>>()?,
     };
@@ -126,6 +126,11 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
     let mut files = cut.into_iter().collect::<Result<HashMap<_, _>, _>>()?;
     files.insert(DATA_NAME.to_owned(), data);
     compile(TEMPLATE, files)
+}
+
+/// The places of the spreads that are not left out.
+fn printed(book: &Book) -> impl Iterator<Item = usize> {
+    (0..book.spreads.len()).filter(|&i| !book.spreads[i].left_out())
 }
 
 impl Typeset {
@@ -170,10 +175,10 @@ pub fn too_coarse(book: &Book) -> Vec<(String, u32)> {
         let place = cover_photo(book, photo);
         (COVER.to_owned(), photo, place)
     });
-    let on_spreads = (0..book.spreads.len())
-        .flat_map(|i| spots(book, i))
-        .filter_map(|(spot, place)| match spot {
-            Spot::Photo(photo) => Some((name_of_day(book, photo), photo, place)),
+    let on_spreads = printed(book)
+        .flat_map(|i| spots(book, i).into_iter().map(move |spot| (i, spot)))
+        .filter_map(|(i, (spot, place))| match spot {
+            Spot::Photo(photo) => Some((name_of_day(book, i, photo), photo, place)),
             _ => None,
         });
     on_cover
@@ -288,9 +293,15 @@ fn photo(book: &Book, photo: Uuid, place: Rect, day: String, cuts: &mut Vec<Cut>
     item(place, What::Photo { file })
 }
 
-fn name_of_day(book: &Book, photo: Uuid) -> String {
-    let day = book.days.iter().find(|day| day.photos.contains(&photo));
-    day.map(|day| day.heading.clone()).unwrap_or_default()
+/// The day a photo is on in a spread: one the user put there was not chosen for
+/// any day.
+fn name_of_day(book: &Book, spread: usize, photo: Uuid) -> String {
+    let days = book.spreads.get(spread).map(Spread::days);
+    let mut days = days.unwrap_or_default().into_iter();
+    days.find(|(_, laid)| laid.shown(&book.photos).contains(&photo))
+        .and_then(|(day, _)| book.days.get(day))
+        .map(|day| day.heading.clone())
+        .unwrap_or_default()
 }
 
 fn cover_photo(book: &Book, photo: Uuid) -> Rect {
@@ -345,21 +356,11 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
         let missing = || BookError::Typeset(format!("there is no day {day} in the book"));
         book.days.get(day).ok_or_else(missing)
     };
-    let mut items = Vec::new();
-    let mut parts = Vec::new();
-    match &book.spreads[index] {
-        Spread::Day {
-            day,
-            template,
-            places,
-            ..
-        } => parts.push((day_of(*day)?, template, places, AXIS)),
-        Spread::TwoDays { left, right } => {
-            for (half, axis) in [(left, LEFT_AXIS), (right, RIGHT_AXIS)] {
-                parts.push((day_of(half.day)?, &half.template, &half.places, axis));
-            }
-        }
-        Spread::Route { route } => {
+    let this = &book.spreads[index];
+    let axes = match this {
+        Spread::Day { .. } => &[AXIS][..],
+        Spread::TwoDays { .. } => &[LEFT_AXIS, RIGHT_AXIS],
+        Spread::Route { route, .. } => {
             let missing = || BookError::Typeset(format!("there is no route {route} in the book"));
             let several = book.routes.len() > 1;
             return Ok(route_items(
@@ -367,25 +368,32 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
                 several,
             ));
         }
-    }
+    };
+    let mut items = Vec::new();
     let spots = spots(book, index);
-    for (day, template, places, (x, w)) in parts {
-        for id in places {
+    for ((day, laid), &(x, w)) in this.days().into_iter().zip(axes) {
+        let day = day_of(day)?;
+        let shown = laid.shown(&book.photos);
+        for id in &shown {
             // A photo must not be missing without a word.
             if !spots.iter().any(|(spot, _)| *spot == Spot::Photo(*id)) {
-                let (day, n) = (&day.heading, places.len());
+                let (day, n) = (&day.heading, shown.len());
+                let template = laid.template.shown();
                 return Err(BookError::Typeset(format!(
                     "{day}: the layout \"{template}\" has no places for {n} photos"
                 )));
             }
         }
         if let Some(axis) = Axis::of(day, x, w) {
-            items.extend(axis.items(book, places));
+            let photos: Vec<Uuid> = laid.in_places(&book.photos).into_iter().flatten().collect();
+            items.extend(axis.items(book, &photos));
         }
     }
     for (spot, place) in spots {
         match spot {
-            Spot::Photo(id) => items.push(photo(book, id, place, name_of_day(book, id), cuts)),
+            Spot::Photo(id) => {
+                items.push(photo(book, id, place, name_of_day(book, index, id), cuts))
+            }
             Spot::Caption(id) => items.extend(caption(book, id, place)),
             Spot::DayText(day) => {
                 let day = day_of(day)?;
@@ -1040,10 +1048,10 @@ mod tests {
         let mut sample = sample(&source(&[&[L; 8]]));
         sample.0.days[0].second = Some(LONG_NOTE.to_owned()).into();
         for (name, page, x) in [("L quote | LLLb", 3, 225.0), ("LLLa | L quote", 4, 224.0)] {
-            let Spread::Day { template, .. } = &mut sample.0.spreads[1] else {
+            let Spread::Day { laid, .. } = &mut sample.0.spreads[1] else {
                 unreachable!()
             };
-            *template = name.into();
+            laid.template = name.to_owned().into();
             let t = set(&sample);
             assert!(inside_page(&t, page));
             let lines: Vec<_> = texts(&t, page)
@@ -1253,7 +1261,9 @@ mod tests {
             heading: String::new(),
             text: String::new().into(),
             quote: None.into(),
+            quote_note: None,
             second: None.into(),
+            second_note: None,
             photos: Vec::new(),
         };
         Axis::of(&day, x, w).unwrap()
@@ -1417,6 +1427,137 @@ mod tests {
         assert!((size(&set(&sample)) - 4.8).abs() < 0.01);
     }
 
+    /// Puts photo 9, taken at 20:00, in the place of the first one.
+    fn replaced(sample: &mut (Book, TempDir)) -> [Uuid; 2] {
+        let (book, dir) = sample;
+        let (first, spare) = (book.days[0].photos[0], Uuid::from_u128(9));
+        let mut photo = book.photos[&first].clone();
+        photo.taken = Some(LocalTime(20 * HOUR));
+        photo.caption = "Abends am See".to_owned().into();
+        book.photos.insert(spare, photo);
+        book.photos.get_mut(&first).unwrap().caption = "Morgens".to_owned().into();
+        let copy = |id: Uuid| dir.path().join(format!("{id}.jpg"));
+        std::fs::rename(copy(first), copy(spare)).unwrap();
+        book.cover.edited = Some(None);
+        // Else it names the hours of the day.
+        book.days[0].text = String::new().into();
+        let Spread::Day { laid, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        laid.slots[0].photo.edited = Some(spare);
+        [first, spare]
+    }
+
+    #[test]
+    fn a_replaced_photo_stands_on_the_page_and_in_the_time_line() {
+        let source = source(&[&[L, L, L]]);
+        let mut sample = sample(&source);
+        sample.0.days[0].to = Some(LocalTime(20 * HOUR));
+        let [first, spare] = replaced(&mut sample);
+        for _ in 0..2 {
+            let spots = spots(&sample.0, 0);
+            let shown: Vec<Uuid> = spots
+                .iter()
+                .filter_map(|(spot, _)| match spot {
+                    Spot::Photo(id) => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            assert!(shown.contains(&spare) && !shown.contains(&first));
+            assert!(spots.iter().any(|(s, _)| *s == Spot::Caption(spare)));
+            // The copy of the first one is gone, so nothing asks for it.
+            let t = set(&sample);
+            let all = text(&t, 1) + &text(&t, 2);
+            assert!(
+                all.contains("20:00") && all.contains("Abends am See"),
+                "{all}"
+            );
+            assert!(!all.contains("08:00") && !all.contains("Morgens"), "{all}");
+            // The end of the axis, and none at its start.
+            assert_eq!(dots(&t), 3);
+            assert!((places_of_dots(&t, 2).last().unwrap() - 282.0).abs() < 0.01);
+            assert!(places_of_dots(&t, 1)[0] > 16.0);
+            relayout(&mut sample.0, 0);
+        }
+    }
+
+    #[test]
+    fn a_replaced_photo_is_named_by_the_day_it_is_on() {
+        let mut sample = sample(&source(&[&[L, L]]));
+        let [_, spare] = replaced(&mut sample);
+        let photo = sample.0.photos.get_mut(&spare).unwrap();
+        (photo.width, photo.height) = (400, 300);
+        let coarse = too_coarse(&sample.0);
+        assert_eq!(coarse.len(), 1);
+        assert_eq!(coarse[0].0, "Donnerstag, 1. Januar");
+        std::fs::remove_file(sample.1.path().join(format!("{spare}.jpg"))).unwrap();
+        let error = typeset(&sample.0, sample.1.path(), Purpose::Screen).unwrap_err();
+        assert!(error.to_string().contains("Donnerstag"), "{error}");
+    }
+
+    #[test]
+    fn a_photo_left_out_is_neither_on_the_page_nor_in_the_time_line() {
+        let source = source(&[&[L, L, L]]);
+        let mut sample = sample(&source);
+        let id = source.photos[1].id;
+        // So that no dot is on both pages, in the fold.
+        sample.0.days[0].to = Some(LocalTime(13 * HOUR));
+        sample.0.photos.get_mut(&id).unwrap().left_out = true;
+        // Also before the others get its room.
+        for _ in 0..2 {
+            assert!(
+                !spots(&sample.0, 0)
+                    .iter()
+                    .any(|(s, _)| *s == Spot::Photo(id))
+            );
+            let t = set(&sample);
+            assert_eq!(dots(&t), 2);
+            assert!(!(text(&t, 1) + &text(&t, 2)).contains("09:00"));
+            relayout(&mut sample.0, 0);
+        }
+        // Back again without a place, it must not be missing without a word.
+        sample.0.photos.get_mut(&id).unwrap().left_out = false;
+        assert!(typeset(&sample.0, sample.1.path(), Purpose::Screen).is_err());
+        relayout(&mut sample.0, 0);
+        assert_eq!(dots(&set(&sample)), 3);
+    }
+
+    #[test]
+    fn a_spread_left_out_is_not_printed() {
+        let mut source = source(&[&[L; 3], &[L], &[L]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let (mut book, dir) = sample(&source);
+        book.cover.edited = Some(None);
+        for photo in book.photos.values_mut() {
+            (photo.width, photo.height) = (400, 300);
+        }
+        assert_eq!(book.spreads.len(), 3);
+        for i in 0..3 {
+            let mut book = book.clone();
+            let before = typeset(&book, dir.path(), Purpose::Screen).unwrap().pages();
+            let coarse = too_coarse(&book).len();
+            let photos = match &mut book.spreads[i] {
+                Spread::Day { left_out, laid, .. } => {
+                    *left_out = true;
+                    laid.slots.len()
+                }
+                Spread::TwoDays { left_out, .. } => {
+                    *left_out = true;
+                    2
+                }
+                Spread::Route { left_out, .. } => {
+                    *left_out = true;
+                    0
+                }
+            };
+            assert_eq!(
+                typeset(&book, dir.path(), Purpose::Screen).unwrap().pages(),
+                before - 2
+            );
+            assert_eq!(too_coarse(&book).len(), coarse - photos);
+        }
+    }
+
     #[test]
     fn a_photo_that_is_not_there_is_an_error_with_its_day() {
         let source = source(&[&[L, L]]);
@@ -1436,13 +1577,16 @@ mod tests {
     #[test]
     fn a_layout_that_is_not_known_is_an_error() {
         let (mut book, dir) = sample(&source(&[&[L, L]]));
-        let Spread::Day { template, .. } = &mut book.spreads[0] else {
+        let Spread::Day { laid, .. } = &mut book.spreads[0] else {
             unreachable!()
         };
-        *template = "9z".into();
+        laid.template.edited = Some("9z".into());
         let error = typeset(&book, dir.path(), Purpose::Screen).unwrap_err();
         assert!(error.to_string().contains("9z"), "{error}");
-        book.spreads = vec![Spread::Route { route: 0 }];
+        book.spreads = vec![Spread::Route {
+            route: 0,
+            left_out: false,
+        }];
         assert!(typeset(&book, dir.path(), Purpose::Screen).is_err());
     }
 

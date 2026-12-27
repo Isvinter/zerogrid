@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::exif::{place, taken};
-use crate::source::{Note, Photo, Source, Tour};
+use crate::source::{Note, Photo, Problem, Source, Tour};
 use crate::when::LocalTime;
 
 /// Pictures and videos that cannot be in a book, which the user may miss.
@@ -58,7 +58,9 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
                         tracks.push((id(&key), track));
                     }
                 }
-                Err(e) => source.problems.push(format!("{shown}: {e}")),
+                Err(why) => source
+                    .problems
+                    .push(Problem::Other(format!("{shown}: {why}"))),
             },
             "txt" => match std::fs::read_to_string(&file) {
                 Ok(text) => {
@@ -71,7 +73,9 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
                         });
                     }
                 }
-                Err(e) => source.problems.push(format!("{shown}: {e}")),
+                Err(e) => source.problems.push(Problem::Other(format!(
+                    "{shown}: Diese Notiz lässt sich nicht lesen ({e})"
+                ))),
             },
             kind if EXTENSIONS.contains(&kind) => {
                 let found = read_exif(&file);
@@ -107,18 +111,15 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
 }
 
 /// `kinds` are the endings of the files, one for each.
-fn in_other_formats(kinds: &[String]) -> Option<String> {
+fn in_other_formats(kinds: &[String]) -> Option<Problem> {
     let named: BTreeSet<String> = kinds.iter().map(|kind| format!(".{kind}")).collect();
     let named = named.into_iter().collect::<Vec<_>>().join(", ");
-    match kinds.len() {
-        0 => None,
-        1 => Some(format!(
-            "1 Bild oder Video in einem anderen Format fehlt im Buch ({named})"
-        )),
-        n => Some(format!(
-            "{n} Bilder oder Videos in anderen Formaten fehlen im Buch ({named})"
-        )),
-    }
+    let told = match kinds.len() {
+        0 => return None,
+        1 => format!("1 Bild oder Video in einem anderen Format fehlt im Buch ({named})"),
+        n => format!("{n} Bilder oder Videos in anderen Formaten fehlen im Buch ({named})"),
+    };
+    Some(Problem::Other(told))
 }
 
 /// The files of a folder in the order of their paths.
@@ -144,14 +145,15 @@ fn id(key: &[u8]) -> Uuid {
     Uuid::new_v5(&Uuid::NAMESPACE_OID, key)
 }
 
-/// The tracks of a GPX file that have points; an error if there is none.
+/// The tracks of a GPX file that have points; if there is none, why, in German.
 fn read_tracks(file: &Path) -> Result<Vec<Track>, String> {
-    let xml = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
-    let document = parse_gpx(&xml).map_err(|e| e.to_string())?;
+    let unreadable = |why: String| format!("Diese GPX-Datei lässt sich nicht lesen ({why})");
+    let xml = std::fs::read_to_string(file).map_err(|e| unreadable(e.to_string()))?;
+    let document = parse_gpx(&xml).map_err(|e| unreadable(e.to_string()))?;
     let mut tracks = document.tracks;
     tracks.retain(|t| t.segments.iter().any(|s| !s.points.is_empty()));
     if tracks.is_empty() {
-        return Err("no track in it".to_owned());
+        return Err("In dieser GPX-Datei ist kein Track".to_owned());
     }
     for track in &mut tracks {
         track.name = track.name.take().or_else(|| document.name.clone());
@@ -253,6 +255,10 @@ mod tests {
         );
     }
 
+    fn german(problems: &[Problem]) -> Vec<String> {
+        problems.iter().map(Problem::german).collect()
+    }
+
     #[test]
     fn a_folder_becomes_days() {
         let dir = tempfile::tempdir().unwrap();
@@ -349,7 +355,7 @@ mod tests {
         for name in ["a.jpg", "list.md", "b.MOV"] {
             text(dir.path(), name, "");
         }
-        let problems = || from_folder(dir.path(), &zone).unwrap().problems;
+        let problems = || german(&from_folder(dir.path(), &zone).unwrap().problems);
         assert_eq!(
             problems(),
             ["1 Bild oder Video in einem anderen Format fehlt im Buch (.mov)"]
@@ -489,7 +495,9 @@ mod tests {
         text(dir.path(), "broken.gpx", "<gpx><trk>");
         let source = from_folder(dir.path(), &zone).unwrap();
         assert_eq!(source.problems.len(), 1);
-        assert!(source.problems[0].starts_with("broken.gpx: "));
+        let told = source.problems[0].german();
+        let start = "broken.gpx: Diese GPX-Datei lässt sich nicht lesen (";
+        assert!(told.starts_with(start), "{told}");
         assert_eq!(source.photos.len(), 1);
         assert!(source.tours.is_empty());
     }
@@ -505,7 +513,11 @@ mod tests {
         );
         std::fs::write(dir.path().join("latin.txt"), [0xE4, 0x20]).unwrap();
         let source = from_folder(dir.path(), &zone).unwrap();
-        assert_eq!(source.problems.len(), 2);
+        let told = german(&source.problems);
+        assert_eq!(told.len(), 2);
+        let start = "latin.txt: Diese Notiz lässt sich nicht lesen (";
+        assert!(told[0].starts_with(start), "{told:?}");
+        assert_eq!(told[1], "points.gpx: In dieser GPX-Datei ist kein Track");
         assert!(source.notes.is_empty());
     }
 
@@ -533,12 +545,12 @@ mod tests {
             panic!("{error}");
         };
         assert_eq!(problems.len(), 1);
-        assert!(problems[0].starts_with("broken.gpx: "));
+        assert!(problems[0].german().starts_with("broken.gpx: "));
         assert_eq!(
             error.to_string(),
             format!(
                 "there are no tracks, photos or notes for a book: {}",
-                problems[0]
+                problems[0].german()
             )
         );
     }

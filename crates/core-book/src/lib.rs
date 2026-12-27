@@ -20,7 +20,7 @@ pub mod when;
 pub mod write;
 
 pub use book::{
-    Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
+    Book, BookDay, BookPhoto, Choice, Half, Laid, Route, Slot, Spread, Style, make, notes_left_out,
 };
 pub use checks::QUOTE_CHARS;
 pub use exif::{Taken, read_place, read_taken};
@@ -31,7 +31,7 @@ pub use model::{Judge, Kind, ModelError, Writer, judge_all};
 pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of, for_model};
 pub use render::{Purpose, Typeset, too_coarse, typeset};
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
-pub use source::{Day, Note, Photo, Source, Tour, days};
+pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
 pub use templates::{Rect, Spot, Template, spots};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
@@ -45,7 +45,7 @@ pub enum BookError {
     Folder(String),
     /// With what could not be read, if that is why.
     #[error("there are no tracks, photos or notes for a book{}", reasons(.0))]
-    NoContent(Vec<String>),
+    NoContent(Vec<Problem>),
     /// With its name.
     #[error("a flight cannot be in a book: {0}")]
     Flight(String),
@@ -59,10 +59,11 @@ pub enum BookError {
     Io(String),
 }
 
-fn reasons(problems: &[String]) -> String {
+fn reasons(problems: &[Problem]) -> String {
     if problems.is_empty() {
         String::new()
     } else {
+        let problems: Vec<String> = problems.iter().map(Problem::german).collect();
         format!(": {}", problems.join("; "))
     }
 }

@@ -154,7 +154,10 @@ pub struct Texts {
 pub struct DayTexts {
     pub text: Option<String>,
     pub quote: Option<String>,
+    /// The note the quote is from, by its place in [`Day::notes`].
+    pub quote_note: Option<usize>,
     pub second: Option<String>,
+    pub second_note: Option<usize>,
 }
 
 /// Who writes what; `None` leaves these texts plain.
@@ -396,11 +399,12 @@ fn write_days(
     for (i, day) in source_days.iter().enumerate() {
         let mut written = DayTexts::default();
         if worth(day) {
-            let notes = notes_of(day);
+            let (places, notes): (Vec<usize>, Vec<String>) = notes_of(day).into_iter().unzip();
             if !notes.is_empty() {
-                let mut quotes = quotes(desk, &notes).into_iter();
-                written.quote = quotes.next();
-                written.second = quotes.next();
+                let quotes = quotes(desk, &notes).into_iter();
+                let mut quotes = quotes.map(|(note, quote)| (places[note], quote));
+                (written.quote_note, written.quote) = quotes.next().unzip();
+                (written.second_note, written.second) = quotes.next().unzip();
                 if written.quote.is_none() {
                     no_quote.count(desk);
                 }
@@ -478,8 +482,8 @@ fn tours_of<'a>(source: &'a Source, day: &'a Day) -> impl Iterator<Item = &'a To
 }
 
 /// The longest notes of a day that say something, in its order, each cut and
-/// without marks.
-fn notes_of(day: &Day) -> Vec<String> {
+/// without marks, after its place in [`Day::notes`].
+fn notes_of(day: &Day) -> Vec<(usize, String)> {
     let mut seen = BTreeSet::new();
     // What is left of a mark says nothing.
     let says = |text: &str| {
@@ -490,15 +494,15 @@ fn notes_of(day: &Day) -> Vec<String> {
         .notes
         .iter()
         .map(|note| without_marks(&note.text).trim().to_owned())
-        .filter(|text| says(text) && seen.insert(text.clone()))
         .enumerate()
+        .filter(|(_, text)| says(text) && seen.insert(text.clone()))
         .collect();
     notes.sort_by_key(|(_, text)| std::cmp::Reverse(text.chars().count()));
     notes.truncate(NOTES_MOST);
     notes.sort_by_key(|(i, _)| *i);
     notes
         .into_iter()
-        .map(|(_, text)| cut(&text, NOTE_CHARS))
+        .map(|(i, text)| (i, cut(&text, NOTE_CHARS)))
         .collect()
 }
 
@@ -527,8 +531,9 @@ fn marked(note: &str) -> String {
     format!("{open}\n{note}\n{close}")
 }
 
-/// Up to two quotes, the best first, each from one note.
-fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
+/// Up to two quotes, the best first, each after the place in `notes` of the one
+/// it is from.
+fn quotes(desk: &Desk, notes: &[String]) -> Vec<(usize, String)> {
     let named = match notes {
         [_] => vec![0],
         _ => desk
@@ -543,7 +548,7 @@ fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
     };
     let others = (0..notes.len()).filter(|i| !named.contains(i));
     let rules = quote_rules();
-    let mut quotes = Vec::new();
+    let mut quotes: Vec<(usize, String)> = Vec::new();
     for i in named.iter().copied().chain(others).take(NOTES_SMOOTHED) {
         if quotes.len() == wanted {
             break;
@@ -557,7 +562,8 @@ fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
             }
             no_example(text, &rules, "Zitat: ")
         });
-        quotes.extend(quote.filter(|quote| !quotes.contains(quote)));
+        let quote = quote.filter(|quote| quotes.iter().all(|(_, other)| other != quote));
+        quotes.extend(quote.map(|quote| (i, quote)));
     }
     quotes
 }
@@ -654,7 +660,7 @@ fn name_of(tour: &Tour) -> Option<String> {
 fn notes_of_all(days: &[Day]) -> Vec<String> {
     let mut notes: Vec<(usize, String)> = Vec::new();
     for day in days {
-        let mut of_day = notes_of(day);
+        let mut of_day: Vec<String> = notes_of(day).into_iter().map(|(_, note)| note).collect();
         of_day.sort_by_key(|note| std::cmp::Reverse(note.chars().count()));
         notes.extend(of_day.into_iter().enumerate());
     }
@@ -927,6 +933,7 @@ mod tests {
         let book = book(&source, &texts);
         let quote = book.days[0].quote.shown().as_deref();
         assert_eq!(quote, Some("Der Käse war echt nicht schlecht."));
+        assert_eq!(book.days[0].quote_note, Some(1));
         assert_eq!(*book.days[0].second.shown(), None);
         assert!(problems.is_empty());
     }
@@ -938,6 +945,16 @@ mod tests {
         let day = tell(&source, &played).0.days.remove(0);
         assert_eq!(day.quote.as_deref(), Some("Der Käse war gut."));
         assert_eq!(day.second.as_deref(), Some("Der Bus war voll."));
+        assert_eq!((day.quote_note, day.second_note), (Some(2), Some(0)));
+    }
+
+    #[test]
+    fn a_quote_names_the_place_of_its_note_among_all_of_the_day() {
+        // The model never sees the first, nor the third, which is the second again.
+        let notes = ["…", "ähm der Bus war voll", "ähm der Bus war voll", "Käse"];
+        let played = Played::new(&["2, 1", "Käse.", "Der Bus war voll.", GOOD]);
+        let day = tell(&hike(&notes), &played).0.days.remove(0);
+        assert_eq!((day.quote_note, day.second_note), (Some(3), Some(1)));
     }
 
     #[test]

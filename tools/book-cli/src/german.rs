@@ -1,6 +1,6 @@
 //! The errors and problems of core-book and ollama-model, in German.
 
-use core_book::{BookError, QUOTE_CHARS};
+use core_book::{BookError, Problem, QUOTE_CHARS};
 use ollama_model::{Lack, OllamaError};
 
 /// What the user types to see the models, and the help.
@@ -10,7 +10,9 @@ pub const HELP: &str = "cargo run --release -p book-cli -- --help";
 pub fn error(error: BookError) -> String {
     match error {
         BookError::Folder(why) => format!("Der Ordner lässt sich nicht lesen: {why}"),
-        BookError::NoContent(problems) => nothing(&problems),
+        BookError::NoContent(problems) => {
+            nothing(&problems.iter().map(problem).collect::<Vec<_>>())
+        }
         BookError::Flight(name) if name.is_empty() => {
             "Das ist ein Flug. Ein Buch gibt es nur von Touren.".to_owned()
         }
@@ -60,19 +62,29 @@ pub fn ollama(error: OllamaError) -> String {
     }
 }
 
-/// There is nothing for a book, perhaps because of `problems`.
+/// There is nothing for a book, perhaps because of `problems`, told in German.
 pub fn nothing(problems: &[String]) -> String {
     let mut text = "Für ein Buch ist nichts da: kein Foto, kein Track, keine Notiz.".to_owned();
-    for one in problems {
+    for problem in problems {
         text.push_str("\n  ");
-        text.push_str(&problem(one));
+        text.push_str(problem);
     }
     text
 }
 
-/// A problem names the file first, as in "a.jpg: it cannot be decoded". Those
-/// of stored tours are German already.
-pub fn problem(text: &str) -> String {
+/// What is not in the book, and how it gets there.
+pub fn problem(problem: &Problem) -> String {
+    let told = problem.german();
+    match problem {
+        Problem::OtherDays(1) => format!("{told}, mit --other-days kommt es mit"),
+        Problem::OtherDays(_) => format!("{told}, mit --other-days kommen sie mit"),
+        _ => told,
+    }
+}
+
+/// Of a photo without a copy, with the name of its file first, as in "a.jpg: it
+/// cannot be decoded".
+pub fn unreadable(text: &str) -> String {
     for reason in [
         "it cannot be decoded",
         "it cannot be read or is no picture of a known format",
@@ -81,24 +93,14 @@ pub fn problem(text: &str) -> String {
             return format!("{file}Dieses Foto lässt sich nicht lesen");
         }
     }
-    if let Some(file) = text.strip_suffix("no track in it") {
-        return format!("{file}In dieser GPX-Datei ist kein Track");
-    }
     let lower = text.to_ascii_lowercase();
     let kinds = [
-        (".gpx: ", "Diese GPX-Datei lässt sich nicht lesen"),
-        (".txt: ", "Diese Notiz lässt sich nicht lesen"),
-        (".jpg: ", "Dieses Foto ist nicht im Buch"),
-        (".jpeg: ", "Dieses Foto ist nicht im Buch"),
-        (".png: ", "Dieses Foto ist nicht im Buch"),
-        (".webp: ", "Dieses Foto ist nicht im Buch"),
-        (".heic: ", "Dieses Foto ist nicht im Buch"),
-        (".heif: ", "Dieses Foto ist nicht im Buch"),
+        ".jpg: ", ".jpeg: ", ".png: ", ".webp: ", ".heic: ", ".heif: ",
     ];
-    for (ending, what) in kinds {
+    for ending in kinds {
         if let Some(at) = lower.find(ending) {
             let (file, reason) = text.split_at(at + ending.len());
-            return format!("{file}{what} ({reason})");
+            return format!("{file}Dieses Foto ist nicht im Buch ({reason})");
         }
     }
     text.to_owned()
@@ -130,26 +132,41 @@ pub fn count(n: usize, one: &str, many: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::problem;
+    use core_book::Problem;
+
+    use super::{problem, unreadable};
 
     #[test]
-    fn a_problem_keeps_the_name_of_its_file() {
+    fn only_here_is_told_how_photos_of_other_days_come_along() {
+        for (n, told) in [
+            (
+                1,
+                "1 Foto ist von einem anderen Tag, mit --other-days kommt es mit",
+            ),
+            (
+                2,
+                "2 Fotos sind von anderen Tagen, mit --other-days kommen sie mit",
+            ),
+        ] {
+            assert_eq!(problem(&Problem::OtherDays(n)), told);
+        }
+        let missing = Problem::MissingFiles(2);
+        assert_eq!(problem(&missing), missing.german());
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_read_keeps_its_name() {
         for (found, told) in [
             (
                 "a: b.jpg: it cannot be decoded",
                 "a: b.jpg: Dieses Foto lässt sich nicht lesen",
             ),
             (
-                "Points.GPX: no track in it",
-                "Points.GPX: In dieser GPX-Datei ist kein Track",
+                "Übung.JPG: ffmpeg was stopped",
+                "Übung.JPG: Dieses Foto ist nicht im Buch (ffmpeg was stopped)",
             ),
-            (
-                "Übung.txt: not UTF-8",
-                "Übung.txt: Diese Notiz lässt sich nicht lesen (not UTF-8)",
-            ),
-            ("1 Foto fehlt", "1 Foto fehlt"),
         ] {
-            assert_eq!(problem(found), told);
+            assert_eq!(unreadable(found), told);
         }
     }
 }

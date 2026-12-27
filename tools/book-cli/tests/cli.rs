@@ -540,7 +540,7 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
     ]);
     succeeds(&o);
     assert!(
-        stdout(&o).contains("1 Foto ist von einem anderen Tag"),
+        stdout(&o).contains("1 Foto ist von einem anderen Tag, mit --other-days kommt es mit"),
         "{}",
         stdout(&o)
     );

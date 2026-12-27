@@ -106,9 +106,11 @@ pub struct BookDay {
     pub heading: String,
     pub text: Choice<String>,
     pub quote: Choice<Option<String>>,
-    /// One more quote; books of before have none.
-    #[serde(default)]
+    /// The note the suggested quote is from, by its place in [`Day::notes`].
+    pub quote_note: Option<usize>,
+    /// One more quote, and its note.
     pub second: Choice<Option<String>>,
+    pub second_note: Option<usize>,
     /// The chosen photos in the order of time.
     pub photos: Vec<Uuid>,
     /// The first and the last moment known from a track or a photo.
@@ -119,6 +121,7 @@ pub struct BookDay {
 /// The way of one tour.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Route {
+    pub tour: Uuid,
     pub name: String,
     /// Longitude and latitude, section by section.
     pub line: Vec<Vec<[f64; 2]>>,
@@ -128,6 +131,10 @@ pub struct Route {
     pub rows: Vec<(String, String)>,
     /// The file of a map picture.
     pub map: Option<String>,
+    /// Whether a map was asked for, also if there is none.
+    pub map_tried: bool,
+    /// Whom the map is from.
+    pub credit: Option<String>,
 }
 
 /// Two facing pages. `day` and `route` are places in [`Book::days`] and
@@ -136,28 +143,92 @@ pub struct Route {
 pub enum Spread {
     Day {
         day: usize,
-        template: String,
-        /// The photos shown, in the order of the places of the template.
-        places: Vec<Uuid>,
-        /// All photos of this spread, also those left out.
-        photos: Vec<Uuid>,
+        laid: Laid,
+        /// By the user; so in the others.
+        left_out: bool,
     },
     TwoDays {
         left: Half,
         right: Half,
+        left_out: bool,
     },
     Route {
         route: usize,
+        left_out: bool,
     },
 }
 
-/// A short day on one half of a spread; the fields are as in [`Spread::Day`].
+/// A short day on one half of a spread.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Half {
     pub day: usize,
-    pub template: String,
-    pub places: Vec<Uuid>,
-    pub photos: Vec<Uuid>,
+    pub laid: Laid,
+}
+
+/// The photos of a day on a spread or half of one, and how they are laid out.
+/// A layout the user chose is a template together with its places.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Laid {
+    pub template: Choice<String>,
+    /// Which slot is in each place of the template, named by the photo
+    /// *suggested* for it: so a photo that is replaced leaves the layout alone.
+    pub places: Choice<Vec<Uuid>>,
+    /// All of them in the order of time, also those left out.
+    pub slots: Vec<Slot>,
+}
+
+/// Room for one photo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Slot {
+    /// Edited, if the user put another one there.
+    pub photo: Choice<Uuid>,
+}
+
+impl Spread {
+    pub fn left_out(&self) -> bool {
+        match self {
+            Spread::Day { left_out, .. }
+            | Spread::TwoDays { left_out, .. }
+            | Spread::Route { left_out, .. } => *left_out,
+        }
+    }
+
+    /// The days on it with their photos, from left to right.
+    pub(crate) fn days(&self) -> Vec<(usize, &Laid)> {
+        match self {
+            Spread::Day { day, laid, .. } => vec![(*day, laid)],
+            Spread::TwoDays { left, right, .. } => {
+                vec![(left.day, &left.laid), (right.day, &right.laid)]
+            }
+            Spread::Route { .. } => Vec::new(),
+        }
+    }
+}
+
+impl Laid {
+    /// The photos to show, in the order of the slots.
+    pub(crate) fn shown(&self, photos: &BTreeMap<Uuid, BookPhoto>) -> Vec<Uuid> {
+        let shown = self.slots.iter().map(|slot| *slot.photo.shown());
+        shown.filter(|id| is_in(photos, id)).collect()
+    }
+
+    /// The photo in each place of the template; `None` where it is left out.
+    pub(crate) fn in_places(&self, photos: &BTreeMap<Uuid, BookPhoto>) -> Vec<Option<Uuid>> {
+        let in_slot = |id: &Uuid| {
+            let slot = self.slots.iter().find(|s| s.photo.suggested == *id);
+            slot.map_or(*id, |slot| *slot.photo.shown())
+        };
+        let places = self.places.shown().iter().map(in_slot);
+        places
+            .map(|id| Some(id).filter(|id| is_in(photos, id)))
+            .collect()
+    }
+}
+
+/// Whether a photo is not left out. One that is not known counts as shown, so
+/// that it is missed.
+fn is_in(photos: &BTreeMap<Uuid, BookPhoto>, id: &Uuid) -> bool {
+    photos.get(id).is_none_or(|photo| !photo.left_out)
 }
 
 /// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`,
@@ -211,7 +282,7 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
     let first = dates.next();
     let last = dates.next_back().or(first);
     Book {
-        version: 1,
+        version: 2,
         id: Uuid::now_v7(),
         style: Style::Tourenbuch,
         amount,
@@ -234,18 +305,23 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
 
 /// How many notes of `source` are not printed in `book`, which was made of it.
 /// Two a day at most are, as its quotes, however the user changed their words.
+/// A quote where none was suggested is none of the notes.
 pub fn notes_left_out(source: &Source, book: &Book) -> usize {
-    let quoted: Vec<usize> = (0..book.spreads.len())
+    // The day and the place of each note that is printed.
+    let printed: BTreeSet<(usize, usize)> = (0..book.spreads.len())
+        .filter(|&spread| !book.spreads[spread].left_out())
         .flat_map(|spread| spots(book, spread))
         .filter_map(|(spot, _)| match spot {
-            Spot::Quote(day) | Spot::Second(day) => Some(day),
+            Spot::Quote(day) => Some((day, book.days.get(day)?.quote_note?)),
+            Spot::Second(day) => Some((day, book.days.get(day)?.second_note?)),
             _ => None,
         })
         .collect();
     let left_out = |(i, day): (usize, &Day)| {
-        let notes = day.notes.iter().filter(|n| !n.text.trim().is_empty());
-        let printed = quoted.iter().filter(|&&day| day == i);
-        notes.count().saturating_sub(printed.count())
+        let notes = day.notes.iter().enumerate();
+        notes
+            .filter(|(place, note)| !note.text.trim().is_empty() && !printed.contains(&(i, *place)))
+            .count()
     };
     days(source).iter().enumerate().map(left_out).sum()
 }
@@ -287,7 +363,12 @@ fn book_day(
         .notes
         .iter()
         .map(|note| &note.text)
-        .find(|text| !text.trim().is_empty() && text.chars().count() <= QUOTE_CHARS);
+        .enumerate()
+        .find(|(_, text)| !text.trim().is_empty() && text.chars().count() <= QUOTE_CHARS);
+    let (quote_note, quote) = match written.quote {
+        Some(quote) => (written.quote_note, Some(quote)),
+        None => short.map(|(place, text)| (place, text.clone())).unzip(),
+    };
     BookDay {
         date: day.date,
         heading: texts::heading(day.date),
@@ -295,8 +376,10 @@ fn book_day(
             .text
             .unwrap_or_else(|| texts::plain(&stats.iter().collect::<Vec<_>>(), from, to))
             .into(),
-        quote: written.quote.or_else(|| short.cloned()).into(),
+        quote: quote.into(),
+        quote_note,
         second: written.second.into(),
+        second_note: written.second_note,
         photos: chosen.iter().map(|r| r.photo.id).collect(),
         from,
         to,
@@ -348,11 +431,14 @@ fn route(tour: &Tour) -> Option<Route> {
         .collect();
     let rows = texts::rows(&tour.stats);
     (!line.is_empty() || !rows.is_empty()).then(|| Route {
+        tour: tour.id,
         name: texts::tour_name(tour),
         line,
         profile: profile(&tour.track),
         rows,
         map: None,
+        map_tried: false,
+        credit: None,
     })
 }
 
@@ -439,6 +525,7 @@ fn thinned(profile: &[[f32; 2]]) -> Vec<[f32; 2]> {
 #[cfg(test)]
 pub(crate) mod tests {
     use core_track::Activity;
+    use serde_json::{Value, json};
 
     use super::*;
     use crate::picture::Measured;
@@ -612,6 +699,59 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_quote_knows_its_note() {
+        let mut source = source(&[&[L]]);
+        source.notes = vec![note(0, &"x".repeat(161)), note(0, "kurz und gut")];
+        assert_eq!(book(&source).days[0].quote_note, Some(1));
+        source.notes.pop();
+        assert_eq!(book(&source).days[0].quote_note, None);
+        // Those of a model.
+        let day = DayTexts {
+            quote: Some("Kurz.".into()),
+            quote_note: Some(2),
+            second: Some("Gut.".into()),
+            second_note: Some(0),
+            ..DayTexts::default()
+        };
+        let texts = Texts {
+            days: vec![day],
+            ..Texts::default()
+        };
+        let book = make(&source, &days_of(&source), Amount::Normal, &texts);
+        let day = &book.days[0];
+        assert_eq!((day.quote_note, day.second_note), (Some(2), Some(0)));
+    }
+
+    #[test]
+    fn the_words_of_the_user_are_no_note() {
+        let mut source = source(&[&[L]]);
+        source.notes = vec![note(0, &"x".repeat(161))];
+        let mut book = book(&source);
+        // On the page, but nothing of what was said.
+        book.days[0].quote.edited = Some(Some("Eigene Worte".into()));
+        crate::relayout(&mut book, 0);
+        assert!(
+            spots(&book, 0)
+                .iter()
+                .any(|(s, _)| *s == crate::Spot::Quote(0))
+        );
+        assert_eq!(notes_left_out(&source, &book), 1);
+    }
+
+    #[test]
+    fn a_note_on_a_spread_left_out_is_left_out() {
+        let mut source = source(&[&[L; 3]]);
+        source.notes = vec![note(0, "kurz")];
+        let mut book = book(&source);
+        assert_eq!(notes_left_out(&source, &book), 0);
+        let Spread::Day { left_out, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        *left_out = true;
+        assert_eq!(notes_left_out(&source, &book), 1);
+    }
+
+    #[test]
     fn a_quote_the_user_took_away_leaves_its_note_out() {
         let mut source = source(&[&[L]]);
         source.notes = vec![note(0, "kurz")];
@@ -634,7 +774,7 @@ pub(crate) mod tests {
             ..Texts::default()
         };
         let book = make(&source, &picked, Amount::Many, &texts);
-        assert_eq!((book.version, book.amount), (1, Amount::Many));
+        assert_eq!((book.version, book.amount), (2, Amount::Many));
         assert_eq!(book.id.get_version_num(), 7);
         let id = Uuid::from_u128;
         assert_eq!(
@@ -671,7 +811,7 @@ pub(crate) mod tests {
     #[test]
     fn an_empty_source_makes_an_empty_book() {
         let book = make(&Source::default(), &[], Amount::Normal, &Texts::default());
-        assert_eq!(book.version, 1);
+        assert_eq!(book.version, 2);
         assert_eq!(*book.cover.shown(), None);
         assert!(book.days.is_empty() && book.spreads.is_empty());
     }
@@ -778,7 +918,9 @@ pub(crate) mod tests {
         assert!((route.profile[1][0] - 22.24).abs() < 0.01);
         assert_eq!(route.profile[1][1], 120.0);
         assert_eq!(route.rows, [("Strecke".to_owned(), "5,2 km".to_owned())]);
-        assert_eq!(route.map, None);
+        assert_eq!(route.tour, Uuid::from_u128(1));
+        assert_eq!((&route.map, route.map_tried), (&None, false));
+        assert_eq!(route.credit, None);
     }
 
     #[test]
@@ -843,7 +985,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_book_reads_back_as_it_was_written() {
+    fn a_book_is_read_back_as_it_was() {
         let mut source = source(&[&[L, P, L], &[L], &[P]]);
         source.notes.push(note(0, "kurz und gut"));
         let heights = [Some(1.0 / 3.0), Some(700.1)];
@@ -856,6 +998,22 @@ pub(crate) mod tests {
         let mut book = book(&source);
         book.days[0].quote.edited = Some(Some("anders".into()));
         assert_eq!(book.spreads.len(), 3);
+        for spread in &mut book.spreads {
+            match spread {
+                Spread::Day { laid, left_out, .. } => {
+                    laid.slots[0].photo.edited = Some(Uuid::from_u128(9));
+                    laid.template.edited = Some("line LL | P".into());
+                    laid.places.edited = Some(laid.places.suggested.clone());
+                    *left_out = true;
+                }
+                Spread::TwoDays { left_out, .. } | Spread::Route { left_out, .. } => {
+                    *left_out = true;
+                }
+            }
+        }
+        book.routes[0].map = Some("map-0.png".into());
+        book.routes[0].map_tried = true;
+        book.routes[0].credit = Some("© somebody".into());
         let json = serde_json::to_string(&book).unwrap();
         assert_eq!(serde_json::from_str::<Book>(&json).unwrap(), book);
         assert!(json.contains(r#""date":"1970-01-01""#), "{json}");
@@ -931,11 +1089,51 @@ pub(crate) mod tests {
         (source, picked)
     }
 
+    /// A book of version 1 in the shape of this one, with what it did not know:
+    /// the notes of its quotes and the tours of its routes.
+    fn reshaped(mut book: Value, quote_notes: &[Option<usize>], tours: &[Uuid]) -> Book {
+        fn laid(of: &mut Value) {
+            let of = of.as_object_mut().unwrap();
+            let slot = |id: &Value| json!({"photo": {"suggested": id}});
+            let photos = of.remove("photos").unwrap();
+            let slots: Vec<Value> = photos.as_array().unwrap().iter().map(slot).collect();
+            let laid = json!({
+                "template": {"suggested": of.remove("template")},
+                "places": {"suggested": of.remove("places")},
+                "slots": slots,
+            });
+            of.insert("laid".into(), laid);
+        }
+        book["version"] = 2.into();
+        for spread in book["spreads"].as_array_mut().unwrap() {
+            let (kind, spread) = spread.as_object_mut().unwrap().iter_mut().next().unwrap();
+            match kind.as_str() {
+                "Day" => laid(spread),
+                "TwoDays" => ["left", "right"].iter().for_each(|h| laid(&mut spread[h])),
+                _ => {}
+            }
+            spread["left_out"] = false.into();
+        }
+        let days = book["days"].as_array_mut().unwrap();
+        for (day, note) in days.iter_mut().zip(quote_notes) {
+            day["quote_note"] = json!(note);
+            day["second"] = json!({"suggested": null});
+        }
+        let routes = book["routes"].as_array_mut().unwrap();
+        for (route, tour) in routes.iter_mut().zip(tours) {
+            route["tour"] = json!(tour);
+            route["map_tried"] = false.into();
+        }
+        serde_json::from_value(book).unwrap()
+    }
+
     #[test]
     fn without_texts_the_book_is_that_of_step_1() {
         // Written by the code of step 1 (23a2989e) for the same source.
         let stored = include_str!("../../../fixtures/books/step-1.json");
-        let stored: Book = serde_json::from_str(stored).unwrap();
+        let tours = [1, 2].map(Uuid::from_u128);
+        let stored = serde_json::from_str(stored).unwrap();
+        let stored = reshaped(stored, &[Some(1), Some(0), None], &tours);
         let (source, picked) = invented();
         let mut book = make(&source, &picked, Amount::Short, &Texts::default());
         book.id = stored.id;
@@ -949,6 +1147,7 @@ pub(crate) mod tests {
             text: Some("Früh los. Spät heim.".into()),
             quote: Some("Kurz und gut!".into()),
             second: Some("Es war weit.".into()),
+            ..DayTexts::default()
         };
         let texts = Texts {
             days: vec![day],

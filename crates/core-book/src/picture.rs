@@ -35,6 +35,8 @@ const SHARPNESS_SIDE: u32 = 512;
 /// The most photos that are worked on at a time; each may take 30 MB.
 pub(crate) const MAX_THREADS: usize = 4;
 const MM_PER_INCH: f32 = 25.4;
+const NOT_READ: &str = "it cannot be read or is no picture of a known format";
+const NOT_DECODED: &str = "it cannot be decoded";
 
 /// What the selection needs to know about a book copy.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -104,8 +106,13 @@ pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError
 
 /// The pixels of `source`, upright, made smaller and in sRGB.
 fn read_upright(source: &Path) -> Result<RgbImage, BookError> {
-    let format = Format::of(source)
-        .ok_or_else(|| picture_error("it cannot be read or is no picture of a known format"))?;
+    let format = Format::of(source).ok_or_else(|| picture_error(NOT_READ))?;
+    if format == Format::Jpeg {
+        let jpeg = std::fs::read(source).map_err(|_| picture_error(NOT_READ))?;
+        if !is_whole(&jpeg) {
+            return Err(picture_error(NOT_DECODED));
+        }
+    }
     let (mut image, mut profile) = converted(source, format, FIT, true, TOOLS)?;
     match format {
         Format::Jpeg => {}
@@ -120,6 +127,29 @@ fn read_upright(source: &Path) -> Result<RgbImage, BookError> {
         to_srgb(&mut image, &profile);
     }
     Ok(image)
+}
+
+/// Whether the picture of a JPEG goes on to its end. ffmpeg would fill the rest
+/// of one that does not with grey, and say nothing. What is behind the end does
+/// not count: phones put films there.
+fn is_whole(jpeg: &[u8]) -> bool {
+    let mut rest = jpeg;
+    // From marker to marker; between them are the pixels.
+    while let Some(at) = rest.iter().position(|&byte| byte == 0xFF) {
+        rest = &rest[at + 1..];
+        match rest {
+            [0xD9, ..] => return true,
+            // A fill byte, a 0xFF among the pixels, or a marker without a length.
+            [0xFF | 0 | 1 | 0xD0..=0xD8, ..] | [] => {}
+            // Its content may have an end too, that of a small preview.
+            [_, high, low, ..] => {
+                let length = usize::from(u16::from_be_bytes([*high, *low]));
+                rest = rest.get(1 + length..).unwrap_or_default();
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The colour profile ffmpeg keeps where nothing is done to `source`; `None`
@@ -148,7 +178,7 @@ fn converted(
 fn tool_error(failed: Failed) -> BookError {
     match failed {
         Failed::Start(text) | Failed::Stopped(text) => BookError::Picture(text),
-        Failed::Picture(_) => picture_error("it cannot be decoded"),
+        Failed::Picture(_) => picture_error(NOT_DECODED),
     }
 }
 
@@ -1116,6 +1146,70 @@ mod tests {
         // Nothing else, no rest of a failed one.
         assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 2);
         assert_eq!(*seen.lock().unwrap(), [(1, 3), (2, 3), (3, 3)]);
+    }
+
+    /// The JPEG at `path` without the second half of its picture.
+    fn halved(path: &Path) -> PathBuf {
+        let bytes = std::fs::read(path).unwrap();
+        let half = path.with_extension("half.jpg");
+        std::fs::write(&half, &bytes[..bytes.len() / 2]).unwrap();
+        half
+    }
+
+    #[test]
+    fn a_photo_cut_in_half_is_named() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let whole = made(dir.path(), "a.jpg", "testsrc2=size=640x480");
+        // One with a small picture in its data, which ends before the large one.
+        let nested = made(dir.path(), "b.jpg", "testsrc2=size=640x480");
+        let small = std::fs::read(filled(dir.path(), "c.jpg", "16x16", "red")).unwrap();
+        with_segment(&nested, 0xE1, &small);
+        let target = dir.path().join("target.jpg");
+        for whole in [whole, nested] {
+            assert!(copy_for_book(&whole, &target).is_ok());
+            std::fs::remove_file(&target).unwrap();
+            let half = halved(&whole);
+            assert!(copy_for_book(&half, &target).is_err());
+            assert!(!target.exists());
+            let (ok, bad) = copy_all(&[photo(half)], &dir.path().join("copies"), &|_, _| {});
+            assert!(ok.is_empty());
+            assert!(
+                bad[0].ends_with(".half.jpg: it cannot be decoded"),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bytes_behind_the_picture_do_no_harm() {
+        needs_ffmpeg!();
+        let dir = tempfile::tempdir().unwrap();
+        let source = made(dir.path(), "a.jpg", "testsrc2=size=640x480");
+        let target = dir.path().join("target.jpg");
+        let plain = copy_for_book(&source, &target).unwrap();
+        // A film, as phones put it there, and a second picture that is cut.
+        let mut with_video = std::fs::read(&source).unwrap();
+        with_video.extend(b"\0\0\0\x18ftypmp42\0\0\0\0isommp42");
+        with_video.extend([0xFF, 0xD8, 0xFF, 0xE0, 0x7F, 0xFF, 1, 2]);
+        std::fs::write(&source, with_video).unwrap();
+        assert_eq!(copy_for_book(&source, &target).unwrap(), plain);
+    }
+
+    #[test]
+    fn a_jpeg_is_whole_if_its_picture_ends() {
+        // A segment with an end in it, then a scan with a stuffed byte, a
+        // restart and a filled marker.
+        let start = [0xFF, 0xD8, 0xFF, 0xE1, 0, 4, 0xFF, 0xD9];
+        let scan = [0xFF, 0xDA, 0, 2, 7, 0xFF, 0, 0xFF, 0xD0, 7];
+        let jpeg = [&start[..], &scan, &[0xFF, 0xFF, 0xD9]].concat();
+        assert!(is_whole(&jpeg));
+        assert!(is_whole(&[&jpeg[..], &[1, 2, 3]].concat()));
+        for end in 0..jpeg.len() {
+            assert!(!is_whole(&jpeg[..end]), "{end}");
+        }
+        // The rest of the file was never written.
+        assert!(!is_whole(&[&start[..], &scan, &[0; 64]].concat()));
     }
 
     #[test]

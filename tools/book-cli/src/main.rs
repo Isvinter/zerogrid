@@ -246,8 +246,8 @@ fn make_book(
         plain,
         quotes_written,
     } = arrange(source, args, models, copies)?;
-    let mut problems = source.problems.clone();
-    problems.extend(unreadable);
+    let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
+    problems.extend(unreadable.iter().map(|photo| german::unreadable(photo)));
     problems.extend(german::notes_left_out(
         notes_left_out(source, &book),
         quotes_written,
@@ -293,7 +293,7 @@ fn make_book(
     if !problems.is_empty() {
         say("Nicht alles ist im Buch:");
         for problem in &problems {
-            say(&format!("  {}", german::problem(problem)));
+            say(&format!("  {problem}"));
         }
     }
     let coarse = too_coarse(&book);
