@@ -41,7 +41,8 @@ const BETWEEN: &str = "\
     echt eigentlich ein einmal für ganz gar gerade gewesen geworden glaub hab halt hat \
     heute ich immer irgendwie ist jetzt leider mal man mehr mein mich mir mit nur oder \
     richtig schon sein sie sogar sonderlich unbedingt und uns viel vom von war waren was \
-    weil wenn werden wie wieder wir wirklich worden zum zur ähm überhaupt";
+    weil wenn werden wie wieder wir wirklich worden zum zur ähm überhaupt \
+    gab gibt kam sieht";
 
 pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
     let text = without_dot(text)?;
@@ -88,10 +89,25 @@ fn of_the_picture(caption: &str) -> bool {
         "selbstauslöser",
         "luftaufnahme",
     ];
-    words(caption).any(|w| PARTS.iter().any(|part| w.contains(part)))
-        || ["im bild", "auf dem bild", "auf dem foto"]
-            .iter()
-            .any(|phrase| has_phrase(caption, phrase))
+    const PHRASES: [&str; 8] = [
+        "im bild",
+        "im foto",
+        "auf dem bild",
+        "auf dem foto",
+        "auf diesem bild",
+        "auf diesem foto",
+        "bild zeigt",
+        "foto zeigt",
+    ];
+    const ARTICLES: [&str; 12] = [
+        "der", "die", "das", "des", "dem", "den", "ein", "eine", "eines", "einer", "einem", "einen",
+    ];
+    let mut start = words(caption);
+    let of_something = matches!(start.next(), Some("foto" | "bild"))
+        && start.next().is_some_and(|w| ARTICLES.contains(&w));
+    of_something
+        || words(caption).any(|w| PARTS.iter().any(|part| w.contains(part)))
+        || PHRASES.iter().any(|phrase| has_phrase(caption, phrase))
 }
 
 /// Whether the words of `phrase` stand in `text` one after the other. Both in
@@ -101,11 +117,12 @@ fn has_phrase(text: &str, phrase: &str) -> bool {
     text.windows(phrase.len().max(1)).any(|part| part == phrase)
 }
 
-/// Whether `text` has a phrase that the note does not speak of.
+/// Whether `text` has a phrase that the note does not speak of: one of the
+/// words that say much is missing there.
 pub(crate) fn copies(text: &str, phrase: &str, note: &str) -> bool {
     let [text, phrase, note] = [text, phrase, note].map(|t| joined(t).to_lowercase());
     let noted = |word| words(&note).any(|other| alike(word, other));
-    has_phrase(&text, &phrase) && !words(&phrase).all(noted)
+    has_phrase(&text, &phrase) && !words(&phrase).filter(|w| says_much(w)).all(noted)
 }
 
 /// `known`: facts, notes, names and heading, everything the text may rest on.
@@ -183,7 +200,7 @@ pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
     let long = |w: &&str| w.chars().count() >= 4;
     let said: Vec<&str> = words(&note).collect();
     let checked: Vec<&str> = words(&lower)
-        .filter(|w| long(w) && !LITTLE_WORDS.contains(w))
+        .filter(|w| long(w) && !LITTLE_WORDS.contains(w) && !negates(w))
         .collect();
     let rests = if checked.is_empty() {
         // Nothing to take a share of: then every word has to be one of the note.
@@ -211,11 +228,26 @@ pub(crate) fn title(text: &str, known: &str) -> Result<String, String> {
 }
 
 fn negates(word: &str) -> bool {
-    const WORDS: [&str; 15] = [
-        "nicht", "nichts", "nie", "niemals", "niemand", "nirgends", "nix", "nich", "net", "nit",
-        "ned", "garnicht", "ohne", "kaum", "weder",
+    const WORDS: [&str; 16] = [
+        "nicht",
+        "nichts",
+        "nie",
+        "niemals",
+        "nimmer",
+        "nix",
+        "nich",
+        "net",
+        "nit",
+        "ned",
+        "garnicht",
+        "garnichts",
+        "garnix",
+        "ohne",
+        "kaum",
+        "weder",
     ];
-    WORDS.contains(&word) || word.starts_with("kein")
+    const STARTS: [&str; 3] = ["kein", "niemand", "nirgend"];
+    WORDS.contains(&word) || STARTS.iter().any(|start| word.starts_with(start))
 }
 
 /// Whether a word is one that a negation can be about.
@@ -228,12 +260,16 @@ fn says_much(word: &str) -> bool {
 
 /// What a note in lower case denies: for each negation the next word that says
 /// much. If its part of the sentence has none, the one before ("weit war es
-/// nicht"), else the next one of all.
+/// nicht"), else the next one, unless a "but" comes first.
 fn denied(note: &str) -> Vec<&str> {
     let parts: Vec<Vec<&str>> = note
         .split(['.', ',', ';', ':', '!', '?', '…', '–', '—', '\n'])
         .map(|part| words(part).collect())
         .collect();
+    let but = |part: &&Vec<&str>| {
+        let first = part.first();
+        first.is_some_and(|w| ["nur", "aber", "sondern", "dafür"].contains(w))
+    };
     let mut denied = Vec::new();
     for (p, part) in parts.iter().enumerate() {
         for (i, _) in part.iter().enumerate().filter(|(_, w)| negates(w)) {
@@ -245,7 +281,11 @@ fn denied(note: &str) -> Vec<&str> {
             let much = |w: &&&str| says_much(w);
             let next = after.iter().find(much);
             let next = next.or_else(|| before.iter().rev().find(much));
-            denied.extend(next.or_else(|| parts[p + 1..].iter().flatten().find(much)));
+            let mut later = parts[p + 1..]
+                .iter()
+                .take_while(|part| !but(part))
+                .flatten();
+            denied.extend(next.or_else(|| later.find(much)));
         }
     }
     denied
@@ -268,7 +308,7 @@ pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
     let chars: Vec<char> = text.chars().collect();
     let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
     let three = |i: usize| digit(i) && digit(i + 1) && digit(i + 2) && !digit(i + 3);
-    // "7.30 Uhr" is a time, "29.11." is not.
+    // "7.30 Uhr" is a time, "24.12." is not.
     let clock = |i: usize| {
         let after = chars.iter().skip(i + 2).skip_while(|c| c.is_whitespace());
         digit(i) && digit(i + 1) && !digit(i + 2) && after.take(3).eq(&['U', 'h', 'r'])
@@ -1108,6 +1148,13 @@ mod tests {
             ("Der Weg war nicht. Äh, weit", "Der Weg war weit."),
             ("Weit war es heute nicht.", "Weit war es."),
             ("war nicht besonders weit", "war weit"),
+            ("nirgendwo ein Brunnen", "Ein Brunnen."),
+            ("nimmer weit bis zum See", "Weit bis zum See."),
+            ("garnichts gesehen da oben", "Da oben gesehen."),
+            (
+                "Kuchen gab es keinen, dafür gab es Eis am See",
+                "Es gab Kuchen.",
+            ),
         ] {
             let refused = quote(text, note).unwrap_err();
             assert!(refused.contains("Verneinung"), "{text}: {refused}");
@@ -1162,6 +1209,17 @@ mod tests {
                 "Der Hund ist so schnell.",
             ),
             (
+                "wir haben niemand getroffen",
+                "Wir haben niemanden getroffen.",
+            ),
+            ("nirgends ein Brunnen", "Nirgendwo ein Brunnen."),
+            ("garnix gesehen", "Gar nichts gesehen."),
+            (
+                "Kuchen gab es keinen, dafür gab es Eis am See",
+                "Es gab Eis am See.",
+            ),
+            ("man sieht nichts, nur Nebel", "Nur Nebel sieht man."),
+            (
                 "niemand unterwegs außer uns und den Kühen",
                 "Niemand unterwegs außer uns und den Kühen.",
             ),
@@ -1185,6 +1243,13 @@ mod tests {
             "Gruppe mit Selbstauslöser",
             "Luftaufnahme vom See",
             "Luftaufnahmen vom See",
+            "Zwei Kühe im Foto",
+            "Auf diesem Foto ein Hund",
+            "Hütte auf diesem Bild",
+            "Das Foto zeigt eine Hütte",
+            "Dieses Bild zeigt den See",
+            "Foto einer Hütte",
+            "Bild der Kühe am Zaun",
         ] {
             let refused = Err("Beschreibe, was da ist, nicht das Bild.".into());
             assert_eq!(caption(text, &[]), refused, "{text}");
@@ -1202,6 +1267,8 @@ mod tests {
             "Blick durch das Fenster auf den See",
             "Hund auf dem Boot",
             "Fotografin am Ufer",
+            "Bild an der Wand der Hütte",
+            "Kind zeigt ein Foto",
         ] {
             assert_eq!(caption(text, &[]).as_deref(), Ok(text));
         }

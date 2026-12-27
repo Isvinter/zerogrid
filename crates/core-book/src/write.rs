@@ -1281,9 +1281,13 @@ mod tests {
         tell(&hike(&[note]), &played);
         assert!(played.orders()[1].contains(EXAMPLE));
 
-        let source = hike(&["das war also mein erster Flug im Winter"]);
-        let (texts, _) = tell(&source, &Played::new(&[flight, GOOD]));
-        assert_eq!(texts.days[0].quote.as_deref(), Some(flight));
+        for note in [
+            "das war also mein erster Flug im Winter",
+            "so erster Flug im Winter heute",
+        ] {
+            let (texts, _) = tell(&hike(&[note]), &Played::new(&[flight, GOOD]));
+            assert_eq!(texts.days[0].quote.as_deref(), Some(flight), "{note}");
+        }
     }
 
     /// What a note says is known, also what it orders. So a model that obeys it

@@ -24,7 +24,7 @@ Daraus folgt:
 - **Ganze Noten taugen nicht zum Auswählen.** Brauchbar ist die *erwartete Note*: Das Modell antwortet mit einer Ziffer, und gerechnet wird mit den Wahrscheinlichkeiten aller neun Ziffern. Genau so antworten Entscheidungsmodelle (`clef-flash`) von sich aus; gewöhnliche Modelle können es über `logprobs` auch.
 - **Die Skalen sind je Modell verschieden.** Das Buch rechnet deshalb mit dem Rang im Buch, nicht mit der Note. So ändert ein Modellwechsel keine Schwellen.
 - **Modelle bevorzugen Panoramen.** `qwen3.5:9b` setzt die Hütte unter die schlechtesten zehn. Ein Tag braucht aber auch Hütte und Menschen, also zählt die Art bei der Auswahl mit.
-- **Einzeln geschriebene Unterschriften wiederholen sich** („Verschneite Berggipfel unter blauem Himmel“ dreimal unter sechs). Das Modell muss die schon vergebenen kennen.
+- **Einzeln geschriebene Unterschriften wiederholen sich** (etwa „Grüne Hügel unter hellem Himmel“, dreimal unter sechs). Das Modell muss die schon vergebenen kennen.
 - **Tagestexte aus bloßen Angaben lesen sich wie ein Protokoll** und zählen Fotos auf. Dagegen helfen Beispiele in der Anweisung und eine Grenze für Zahlen.
 - **Eine erfundene Notiz glätten beide großen Modelle gut**; eines überschritt 160 Zeichen, also muss Code die Länge prüfen.
 
@@ -408,7 +408,7 @@ Nichts davon kommt ins Repo außer dem Ergebnis in Worten.
 
 Kandidaten zum Bewerten: `gemma4:31b`, `qwen4:35b`, `qwen3.5:9b`, `clef-flash`. Für Texte: `gemma4:31b`, `qwen4:35b`, `muse-glimmer-1.5`. Für Unterschriften dieselben drei. `qwen3.8:27b` ist auf Wunsch des Nutzers nicht dabei.
 
-Zu laden, nur mit Zustimmung des Nutzers: `clef-flash` (rund 12 GB, Entscheidungsmodell, Grundlage ist `qwen3.5:9b`, damit direkt vergleichbar). Von `qwen4:35b` ist nur eine nachträglich veränderte Fassung („abliterated“) da; erfindet sie im Vergleich viel oder schreibt kaputte Wörter, lohnt das Original (`qwen4:35b-a3b`, 37 GB), wieder nach Rückfrage. Das größere `clef` nur, wenn `clef-flash` klar vorn liegt.
+Zu laden, nur mit Zustimmung des Nutzers: `clef-flash` (etwa 10 GB, Entscheidungsmodell, Grundlage ist `qwen3.5:9b`, damit direkt vergleichbar). Von `qwen4:35b` ist nur eine nachträglich veränderte Fassung („abliterated“) da; erfindet sie im Vergleich viel oder schreibt kaputte Wörter, lohnt das Original (`qwen4:35b-a3b`, 37 GB), wieder nach Rückfrage. Das größere `clef` nur, wenn `clef-flash` klar vorn liegt.
 
 - [ ] **Step 1:** Mit Zustimmung laden. Prüfen, was `/api/show` zu `clef-flash` meldet, und die Erkennung in Aufgabe 6 daran festmachen.
 - [ ] **Step 2: Fotos.** Eine lokale Seite mit 40 Paaren aus beiden Probesätzen (keine Serien, je zur Hälfte Paare, bei denen die Modelle sich uneinig sind): Der Nutzer tippt je Paar an, welches er drucken würde. Dauer etwa 5 Minuten. Danach je Modell zählen, wie oft es zustimmt; zum Vergleich die Auswahl ohne Modell. Bei 40 Paaren zählen nur Abstände ab 6 Paaren.
