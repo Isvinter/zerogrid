@@ -27,13 +27,13 @@ pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Laid, Route, Slot, Spread, Style, make, notes_left_out,
 };
 pub use checks::QUOTE_CHARS;
-pub use edit::{Edit, EditError, add_photo, apply};
+pub use edit::{Edit, EditError, add_photo, apply, texts_on};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;
 pub use layout::{layouts, relayout};
 pub use model::{Judge, Kind, ModelError, Writer};
-pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
+pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model, thumb};
 pub use render::{
     Purpose, Typeset, forget_photos, map_place, part_key, preview, too_coarse, typeset,
 };

@@ -1,5 +1,5 @@
 use core_app::{AppError, OwnedCounts, SyncError};
-use core_book::{BookError, StoreError};
+use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
 use serde::Serialize;
 
@@ -15,6 +15,9 @@ pub struct CommandError {
     /// With `too_many_attempts`: seconds until the next try.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
+    /// With `book_too_long`: the most characters there may be.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most: Option<usize>,
 }
 
 impl From<AppError> for CommandError {
@@ -157,9 +160,27 @@ impl From<StoreError> for CommandError {
             StoreError::Newer => "book_newer",
             StoreError::Finished => "book_finished",
             StoreError::Book(_) => return Self::book(),
+            StoreError::Edit(e) => return Self::from(*e),
             StoreError::Io(_) => "io",
         };
         Self::new(code, e.to_string())
+    }
+}
+
+impl From<EditError> for CommandError {
+    fn from(e: EditError) -> Self {
+        let code = match e {
+            EditError::NotHere => "book_not_here",
+            EditError::LastPhoto => "book_last_photo",
+            EditError::LastSpread => "book_last_spread",
+            EditError::NoOther => "book_no_other",
+            EditError::TooLong(_) => "book_too_long",
+        };
+        let mut error = Self::new(code, e.to_string());
+        if let EditError::TooLong(most) = e {
+            error.most = Some(most);
+        }
+        error
     }
 }
 
@@ -185,12 +206,21 @@ impl CommandError {
         Self::new("book_pages", "the pages cannot be made")
     }
 
+    /// A photo cannot be copied into a book.
+    pub fn photo(e: BookError) -> Self {
+        match e {
+            BookError::Picture(_) => Self::new("book_photo", "the photo cannot be read"),
+            e => e.into(),
+        }
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
             claim: None,
             retry_after_s: None,
+            most: None,
         }
     }
 
@@ -247,6 +277,32 @@ mod tests {
         assert_eq!(code(PackError::Count), "pack_count");
         assert_eq!(code(PackError::Elevation), "pack_elevation");
         assert_eq!(code(PackError::TooManyItems), "pack_too_many");
+    }
+
+    #[test]
+    fn an_edit_that_is_refused_has_a_code() {
+        let json = |e: EditError| {
+            // As it comes out of the store.
+            serde_json::to_value(CommandError::from(StoreError::from(e))).unwrap()
+        };
+        assert_eq!(json(EditError::NotHere)["code"], "book_not_here");
+        assert_eq!(json(EditError::LastPhoto)["code"], "book_last_photo");
+        assert_eq!(json(EditError::LastSpread)["code"], "book_last_spread");
+        assert_eq!(
+            json(EditError::NoOther),
+            serde_json::json!({
+                "code": "book_no_other",
+                "message": "this spread would look as before",
+            })
+        );
+        assert_eq!(
+            json(EditError::TooLong(120)),
+            serde_json::json!({
+                "code": "book_too_long",
+                "message": "the text is longer than 120 characters",
+                "most": 120,
+            })
+        );
     }
 
     #[test]

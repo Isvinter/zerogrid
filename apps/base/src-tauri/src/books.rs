@@ -7,6 +7,7 @@
 //! not exist. Only one whose state cannot be read is everybody's, to delete it.
 
 pub mod commands;
+mod edit;
 mod forms;
 mod pdf;
 #[cfg(test)]
@@ -24,7 +25,10 @@ use picture_tools::Format;
 use serde::Serialize;
 use uuid::Uuid;
 
-use self::forms::{BookEntry, BooksOverview, OpenBook, Size, open_parts, wanted_maps};
+use self::forms::{
+    BookEntry, BooksOverview, MostChars, OpenBook, Size, day_forms, open_parts, photo_forms,
+    wanted_maps,
+};
 use crate::book_job;
 use crate::book_models::ModelSettings;
 use crate::book_pages::Pages;
@@ -38,6 +42,8 @@ pub struct Books {
     store: Store,
     data_dir: PathBuf,
     running: Mutex<Option<Running>>,
+    /// Held while a model writes a single text anew.
+    rewriting: Mutex<()>,
     pages: Pages,
 }
 
@@ -88,6 +94,7 @@ impl Books {
             store: Store::at(data_dir),
             data_dir: data_dir.to_owned(),
             running: Mutex::default(),
+            rewriting: Mutex::default(),
             pages: Pages::default(),
         }
     }
@@ -249,6 +256,11 @@ impl Books {
             map_place: Size { width, height },
             parts: of_book.map(open_parts).unwrap_or_default(),
             maps: of_book.map(wanted_maps).unwrap_or_default(),
+            title: of_book.map(|b| (&b.title).into()).unwrap_or_default(),
+            cover: of_book.map(|b| (&b.cover).into()).unwrap_or_default(),
+            photos: of_book.map(photo_forms).unwrap_or_default(),
+            days: of_book.map(day_forms).unwrap_or_default(),
+            most: MostChars::ALLOWED,
             entry: entry.into(),
         })
     }

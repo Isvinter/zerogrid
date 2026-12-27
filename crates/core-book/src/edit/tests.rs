@@ -86,6 +86,12 @@ fn leave_out(spread: usize, photo: Uuid, out: bool) -> Edit {
     Edit::LeaveOut { spread, photo, out }
 }
 
+fn all_texts(book: &Book) -> Vec<Vec<Which>> {
+    (0..=book.spreads.len())
+        .map(|i| texts_on(book, i))
+        .collect()
+}
+
 fn quote(second: bool, text: Option<&str>) -> Edit {
     Edit::Quote {
         day: 0,
@@ -1073,4 +1079,39 @@ fn no_sequence_of_edits_harms_the_book() {
         assert_eq!(book, start, "{run} {log:?}");
     }
     assert!(done > RUNS * 4, "{done}");
+}
+
+#[test]
+fn each_text_belongs_to_the_spread_it_would_stand_on() {
+    let mut book = full_book();
+    let texts = [
+        vec![Which::DayText(0), which_quote(0, false)],
+        vec![which_quote(0, true)],
+        vec![],
+        vec![
+            Which::DayText(1),
+            which_quote(1, false),
+            Which::DayText(2),
+            which_quote(2, false),
+        ],
+        // There is no such spread.
+        vec![],
+    ];
+    assert_eq!(all_texts(&book), texts);
+    // Also once they are cleared, or were never there.
+    apply(&mut book, quote(false, Some(""))).unwrap();
+    apply(&mut book, day_text(Some(""))).unwrap();
+    assert_eq!(all_texts(&book), texts);
+    // They are those that can be changed, and no others.
+    let known: Vec<Which> = texts.into_iter().flatten().collect();
+    for day in 0..4 {
+        for which in [
+            Which::DayText(day),
+            which_quote(day, false),
+            which_quote(day, true),
+        ] {
+            let taken = apply(&mut book.clone(), take(which, "Neu"));
+            assert_eq!(taken.is_ok(), known.contains(&which), "{which:?}");
+        }
+    }
 }

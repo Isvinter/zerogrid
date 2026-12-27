@@ -16,10 +16,10 @@ use crate::write::Which;
 mod tests;
 
 /// The most characters of what the user writes.
-pub(crate) const TITLE_MOST: usize = 80;
-pub(crate) const CAPTION_MOST: usize = 120;
-pub(crate) const DAY_TEXT_MOST: usize = 900;
-pub(crate) const QUOTE_MOST: usize = 240;
+pub const TITLE_MOST: usize = 80;
+pub const CAPTION_MOST: usize = 120;
+pub const DAY_TEXT_MOST: usize = 900;
+pub const QUOTE_MOST: usize = 240;
 /// For a photo nobody has judged: neither good nor bad.
 const UNJUDGED: f32 = 0.5;
 
@@ -267,6 +267,21 @@ fn put(
         }
     }
     Ok(Vec::new())
+}
+
+/// The texts of the days that belong to a spread, also if there is none or it
+/// has no place there: those that can be changed.
+pub fn texts_on(book: &Book, spread: usize) -> Vec<Which> {
+    let on = book.spreads.get(spread).map(Spread::days);
+    let of_day = |(day, _): (usize, &Laid)| {
+        let nth = spreads_of(book, day).iter().position(|on| *on == spread);
+        match nth {
+            Some(0) => vec![Which::DayText(day), Which::Quote { day, second: false }],
+            Some(1) => vec![Which::Quote { day, second: true }],
+            _ => Vec::new(),
+        }
+    };
+    on.into_iter().flatten().flat_map(of_day).collect()
 }
 
 /// As [`choose`], and minds who wrote it. A text of the model that comes back

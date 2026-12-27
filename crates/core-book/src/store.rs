@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{BOOK_VERSION, Book, OLDEST_BOOK_VERSION};
+use crate::edit::EditError;
 use crate::render::part_key;
 use crate::select::Amount;
 use crate::source::Source;
@@ -128,6 +129,9 @@ pub enum StoreError {
     Finished,
     #[error(transparent)]
     Book(#[from] BookError),
+    /// Refused by [`crate::apply`].
+    #[error(transparent)]
+    Edit(#[from] EditError),
     #[error("{0}")]
     Io(String),
 }
@@ -317,6 +321,16 @@ impl Store {
             self.write_lasting(id, BOOK, &book)?;
             Ok(result)
         })
+    }
+
+    /// Removes the copies the book does not name. Whoever adds one must do it
+    /// within the [`Store::change`] that names it, else it may go here.
+    pub fn tidy(&self, id: Uuid) {
+        alone(id, || {
+            if let Ok(book) = self.book(id) {
+                self.remove_unused(id, &book);
+            }
+        });
     }
 
     /// Also deletes a damaged book.
@@ -996,6 +1010,27 @@ mod tests {
         used.sort();
         assert_eq!(names(&photos), used);
         assert!(place.file(id, "map-1.jpg").exists());
+    }
+
+    #[test]
+    fn a_copy_of_a_change_that_failed_goes() {
+        let place = Place::new();
+        let store = &place.store;
+        let id = place.finished(None);
+        let photos = place.file(id, PHOTOS);
+        let named = format!("{}.jpg", Uuid::from_u128(1));
+        let other = format!("{}.jpg", Uuid::from_u128(99));
+        for name in [&named, &other] {
+            fs::write(photos.join(name), "x").unwrap();
+        }
+        store.tidy(id);
+        assert_eq!(names(&photos), [named]);
+        // One that is still being made needs them all.
+        let id = place.started(None);
+        let copy = place.file(id, PHOTOS).join(other);
+        fs::write(&copy, "x").unwrap();
+        store.tidy(id);
+        assert!(copy.is_file());
     }
 
     #[test]

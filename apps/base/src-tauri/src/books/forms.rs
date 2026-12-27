@@ -1,7 +1,11 @@
 //! The books as the page has them.
 
+use std::collections::BTreeMap;
+
+use core_book::edit::{CAPTION_MOST, DAY_TEXT_MOST, QUOTE_MOST, TITLE_MOST};
 use core_book::{
-    Amount, Book, Entry, Order, Progress, Spot, Spread, Unread, Why, part_key, spots_of_part,
+    Amount, Book, BookDay, BookPhoto, Choice, Crop, Entry, LocalTime, Order, Part, Progress, Spot,
+    Spread, Unread, Which, Why, layouts, part_key, spots_of_part, texts_on,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,6 +116,116 @@ pub struct OpenBook {
     /// None if the book is not finished.
     pub(super) parts: Vec<OpenPart>,
     pub(super) maps: Vec<WantedMap>,
+    /// This and the rest: what can be changed, and what was suggested.
+    pub(super) title: TextForm,
+    pub(super) cover: PhotoChoice,
+    /// All the book knows, also those left out or replaced.
+    pub(super) photos: BTreeMap<Uuid, PhotoForm>,
+    /// Named by their places here in spots, texts and edits.
+    pub(super) days: Vec<DayForm>,
+    pub(super) most: MostChars,
+}
+
+/// A text with its suggestion; an empty one is none.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub(super) struct TextForm {
+    pub(super) suggested: String,
+    /// `None`: as suggested.
+    pub(super) edited: Option<String>,
+    /// Whether `edited` was only taken over from the model.
+    pub(super) by_model: bool,
+}
+
+impl From<&Choice<String>> for TextForm {
+    fn from(text: &Choice<String>) -> TextForm {
+        TextForm {
+            suggested: text.suggested.clone(),
+            edited: text.edited.clone(),
+            by_model: text.by_model,
+        }
+    }
+}
+
+impl From<&Choice<Option<String>>> for TextForm {
+    fn from(quote: &Choice<Option<String>>) -> TextForm {
+        TextForm {
+            suggested: quote.suggested.clone().unwrap_or_default(),
+            edited: quote.edited.clone().map(Option::unwrap_or_default),
+            by_model: quote.by_model,
+        }
+    }
+}
+
+/// The photo in a place, and the one suggested for it.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub(super) struct PhotoChoice {
+    pub(super) photo: Option<Uuid>,
+    pub(super) suggested: Option<Uuid>,
+}
+
+impl From<&Choice<Option<Uuid>>> for PhotoChoice {
+    fn from(cover: &Choice<Option<Uuid>>) -> PhotoChoice {
+        PhotoChoice {
+            photo: *cover.shown(),
+            suggested: cover.suggested,
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct PhotoForm {
+    /// In pixels, of the copy in the book.
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) taken: Option<LocalTime>,
+    pub(super) caption: TextForm,
+    /// The one shown.
+    pub(super) crop: Crop,
+    pub(super) crop_edited: bool,
+    pub(super) left_out: bool,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct DayForm {
+    pub(super) heading: String,
+    pub(super) text: TextForm,
+    pub(super) quote: TextForm,
+    pub(super) second: TextForm,
+}
+
+/// How many characters a text may have, without blanks around it.
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct MostChars {
+    title: usize,
+    caption: usize,
+    day_text: usize,
+    quote: usize,
+}
+
+impl MostChars {
+    pub(super) const ALLOWED: MostChars = MostChars {
+        title: TITLE_MOST,
+        caption: CAPTION_MOST,
+        day_text: DAY_TEXT_MOST,
+        quote: QUOTE_MOST,
+    };
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Candidates {
+    pub(super) photos: Vec<Candidate>,
+    /// How many more there were that day which are not in Base any more.
+    pub(super) gone: usize,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+pub(super) struct Candidate {
+    pub(super) photo: Uuid,
+    /// Whether it is seen on a page that is not left out.
+    pub(super) used: bool,
+    pub(super) taken: Option<LocalTime>,
+    /// Whether the book has a copy; else its tour has it.
+    pub(super) in_book: bool,
 }
 
 /// In millimetres.
@@ -126,6 +240,14 @@ pub(super) struct OpenPart {
     pub(super) key: String,
     pub(super) left_out: bool,
     pub(super) spots: Vec<OpenSpot>,
+    /// How many layouts there are to choose from; 0 where there is no day.
+    pub(super) layouts: usize,
+    pub(super) layout_edited: bool,
+    /// The photos of its places, also those left out; not that of the cover.
+    pub(super) photos: Vec<PhotoChoice>,
+    /// Those that belong here but for the captions, also one without words or
+    /// without a place on the page.
+    pub(super) texts: Vec<Which>,
 }
 
 /// In millimetres from the upper left corner of the part.
@@ -173,12 +295,61 @@ pub(super) struct WantedMap {
     pub(super) line: Vec<Vec<[f64; 2]>>,
 }
 
+pub(super) fn photo_forms(book: &Book) -> BTreeMap<Uuid, PhotoForm> {
+    let form = |photo: &BookPhoto| PhotoForm {
+        width: photo.width,
+        height: photo.height,
+        taken: photo.taken,
+        caption: (&photo.caption).into(),
+        crop: *photo.crop.shown(),
+        crop_edited: photo.crop.edited.is_some(),
+        left_out: photo.left_out,
+    };
+    let photos = book.photos.iter();
+    photos.map(|(id, photo)| (*id, form(photo))).collect()
+}
+
+pub(super) fn day_forms(book: &Book) -> Vec<DayForm> {
+    let form = |day: &BookDay| DayForm {
+        heading: day.heading.clone(),
+        text: (&day.text).into(),
+        quote: (&day.quote).into(),
+        second: (&day.second).into(),
+    };
+    book.days.iter().map(form).collect()
+}
+
 pub(super) fn open_parts(book: &Book) -> Vec<OpenPart> {
-    let open = |part| OpenPart {
+    parts(book)
+        .into_iter()
+        .map(|p| open_part(book, p))
+        .collect()
+}
+
+fn open_part(book: &Book, part: Part) -> OpenPart {
+    let spread = match part {
+        Part::Spread(i) => book.spreads.get(i).map(|spread| (i, spread)),
+        Part::Cover | Part::Back => None,
+    };
+    let days = spread.map(|(_, spread)| spread.days()).unwrap_or_default();
+    let slots = days.iter().flat_map(|(_, laid)| &laid.slots);
+    OpenPart {
         key: part_key(book, part),
-        left_out: match part {
-            core_book::Part::Spread(i) => book.spreads.get(i).is_some_and(|s| s.left_out()),
-            _ => false,
+        left_out: spread.is_some_and(|(_, spread)| spread.left_out()),
+        layouts: spread.map_or(0, |(i, _)| layouts(book, i).len()),
+        layout_edited: days
+            .iter()
+            .any(|(_, laid)| laid.template.edited.is_some() || laid.places.edited.is_some()),
+        photos: slots
+            .map(|slot| PhotoChoice {
+                photo: Some(*slot.photo.shown()),
+                suggested: Some(slot.photo.suggested),
+            })
+            .collect(),
+        texts: match part {
+            Part::Cover => vec![Which::Title],
+            Part::Spread(i) => texts_on(book, i),
+            Part::Back => Vec::new(),
         },
         spots: spots_of_part(book, part)
             .into_iter()
@@ -190,8 +361,7 @@ pub(super) fn open_parts(book: &Book) -> Vec<OpenPart> {
                 h: place.h,
             })
             .collect(),
-    };
-    parts(book).into_iter().map(open).collect()
+    }
 }
 
 /// None for the tours of the table: they are lines beside it.

@@ -230,7 +230,7 @@ impl Spread {
     }
 
     /// The days on it with their photos, from left to right.
-    pub(crate) fn days(&self) -> Vec<(usize, &Laid)> {
+    pub fn days(&self) -> Vec<(usize, &Laid)> {
         match self {
             Spread::Day { day, laid, .. } => vec![(*day, laid)],
             Spread::TwoDays { left, right, .. } => {

@@ -29,7 +29,10 @@ const COPY_QUALITY: u8 = 92;
 const CUT_QUALITY: u8 = 90;
 /// The longer side of a picture for a model, at most.
 const MODEL_SIDE: u32 = 896;
-const MODEL_QUALITY: u8 = 85;
+/// As the small pictures of the photos of a tour in Base.
+const THUMB_SIDE: u32 = 240;
+/// Of both.
+const SMALL_QUALITY: u8 = 85;
 /// The longer side of the picture the sharpness is measured on.
 const SHARPNESS_SIDE: u32 = 512;
 /// The most photos that are worked on at a time; each may take 30 MB.
@@ -479,13 +482,23 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
 /// A small JPEG of a book copy for a model, its longer side at most 896 px,
 /// never enlarged and with nothing but the picture in it.
 pub fn for_model(copy: &Path) -> Result<Vec<u8>, BookError> {
+    smaller(copy, MODEL_SIDE)
+}
+
+/// A small JPEG of a book copy to choose it by.
+pub fn thumb(copy: &Path) -> Result<Vec<u8>, BookError> {
+    smaller(copy, THUMB_SIDE)
+}
+
+/// A copy with its longer side at most `side` px.
+fn smaller(copy: &Path, side: u32) -> Result<Vec<u8>, BookError> {
     let mut image = read_copy(copy)?;
     let (width, height) = image.dimensions();
-    if width.max(height) > MODEL_SIDE {
-        let (width, height) = scaled(width, height, MODEL_SIDE);
+    if width.max(height) > side {
+        let (width, height) = scaled(width, height, side);
         image = imageops::resize(&image, width, height, FilterType::CatmullRom);
     }
-    encode(&image, MODEL_QUALITY)
+    encode(&image, SMALL_QUALITY)
 }
 
 fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
@@ -1140,6 +1153,18 @@ pub(crate) mod tests {
             taken: None,
             place: None,
         }
+    }
+
+    #[test]
+    fn the_picture_to_choose_by_is_tiny() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy.jpg");
+        for ((w, h), expected) in [((1800, 1350), (240, 180)), ((90, 120), (90, 120))] {
+            let image = RgbImage::from_pixel(w, h, image::Rgb([200, 60, 60]));
+            std::fs::write(&copy, encode(&image, 92).unwrap()).unwrap();
+            assert_eq!(decoded(&thumb(&copy).unwrap()).0.dimensions(), expected);
+        }
+        assert!(thumb(&dir.path().join("missing.jpg")).is_err());
     }
 
     #[test]

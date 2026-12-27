@@ -163,11 +163,11 @@ impl Place {
     }
 }
 
-fn json_of(value: impl Serialize) -> Value {
+pub(crate) fn json_of(value: impl Serialize) -> Value {
     serde_json::to_value(value).unwrap()
 }
 
-fn code<T: std::fmt::Debug>(result: CommandResult<T>) -> &'static str {
+pub(crate) fn code<T: std::fmt::Debug>(result: CommandResult<T>) -> &'static str {
     result.unwrap_err().code
 }
 

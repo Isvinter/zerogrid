@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use core_app::App;
-use core_book::{Problem, from_tours, texts};
+use core_book::{Edit, Problem, Which, from_tours, texts};
 use core_storage::Scope;
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -11,7 +11,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use super::forms::{BooksOverview, OpenBook, OrderForm};
+use super::forms::{BooksOverview, Candidates, OpenBook, OrderForm};
 use super::pdf::SavedPdf;
 use super::{Books, Started, not_found, owner_of};
 use crate::account::Accounts;
@@ -198,6 +198,54 @@ pub async fn book_resume(handle: AppHandle, id: Uuid, plain: bool) -> CommandRes
 #[tauri::command]
 pub async fn book_open(handle: AppHandle, id: Uuid) -> CommandResult<OpenBook> {
     with_books(handle, move |books, scope| books.open(scope, id)).await
+}
+
+/// Changes a finished book and gives it back; if that fails, nothing changed.
+/// `book_busy` only for the one that is being made. `books:changed` does not
+/// follow.
+#[tauri::command]
+pub async fn book_edit(handle: AppHandle, id: Uuid, edit: Edit) -> CommandResult<OpenBook> {
+    blocking(handle, move |handle| {
+        let accounts = handle.state::<Accounts>();
+        // A new photo is read from the tours of the account.
+        let _job = accounts.job();
+        let books = handle.state::<Books>();
+        books.edit(&handle.state::<App>(), accounts.scope(), id, edit)
+    })
+    .await
+}
+
+/// The photos that can take the place of `photo` on a spread, or on the cover
+/// if there is no `spread`.
+#[tauri::command]
+pub async fn book_candidates(
+    handle: AppHandle,
+    id: Uuid,
+    spread: Option<usize>,
+    photo: Uuid,
+) -> CommandResult<Candidates> {
+    with_books(handle.clone(), move |books, scope| {
+        books.candidates(&handle.state::<App>(), scope, id, spread, photo)
+    })
+    .await
+}
+
+/// Another text for a place of the book, only proposed: nothing is stored.
+/// `null` if the model had none that is good enough. `book_busy` while any book
+/// is being made, `book_rewriting` while another text is written.
+#[tauri::command]
+pub async fn book_rewrite(
+    handle: AppHandle,
+    id: Uuid,
+    which: Which,
+) -> CommandResult<Option<String>> {
+    // No job: a change of the account must not wait for the model.
+    blocking(handle, move |handle| {
+        let accounts = handle.state::<Accounts>();
+        let books = handle.state::<Books>();
+        books.rewrite(&|| accounts.scope(), id, which)
+    })
+    .await
 }
 
 /// The body is the JPEG of a map, empty if none can be drawn. Headers: `book`,
