@@ -619,7 +619,7 @@ button.icon svg { display: block; margin: auto; }
 }
 #account-remove-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
 #account-remove-dialog p { margin: 0 0 8px; overflow-wrap: anywhere; }
-#account-remove-unsynced { padding: 8px; border-radius: var(--zg-radius-tile); border: 1px solid var(--warn-line); background: var(--warn-bg); }
+#account-remove-unsynced, #account-remove-books { padding: 8px; border-radius: var(--zg-radius-tile); border: 1px solid var(--warn-line); background: var(--warn-bg); }
 #account-remove-dialog .stacked input { margin: 0; }
 #account-remove-message { min-height: 1.4em; color: var(--muted); }
 #account-remove-message.error { color: var(--danger); }
@@ -762,3 +762,58 @@ button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-m
 #energy-sub { margin: 0; }
 .energy-load-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-1) var(--zg-space-2); }
 #energy-load { flex: none; width: 72px; margin: 0; font-variant-numeric: tabular-nums; }
+
+/* "Kreativ": the list of the books with their covers, a new one, one book with its progress. */
+.unseen { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.book-row { align-items: flex-start; }
+.book-cover {
+  display: grid; place-items: center; color: var(--zg-muted); flex: none; width: 72px; aspect-ratio: 297 / 210; overflow: hidden; border: 1px solid var(--zg-line); border-radius: 4px;
+  background: var(--zg-surface);
+}
+.book-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.book-row :is(.zg-list-title, .zg-list-facts) { overflow-wrap: anywhere; }
+.book-body { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.book-body p, .book-halted p { margin: 0; color: var(--zg-muted); overflow-wrap: anywhere; }
+.book-body > button { align-self: flex-start; }
+.book-progress { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-1) var(--zg-space-2); font-variant-numeric: tabular-nums; }
+.book-progress progress { flex: 1 0 100%; height: 8px; accent-color: var(--zg-accent); }
+.book-progress span { flex: 1; min-width: 0; color: var(--zg-muted); }
+#book-progress { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+#book-progress p { margin: 0; }
+.book-halted { display: flex; flex-direction: column; gap: var(--zg-space-3); }
+:is(#book-progress, .book-halted, .book-facts, .book-remarks)[hidden] { display: none; }
+.book-head { display: flex; align-items: flex-start; gap: var(--zg-space-2); }
+h2.book-title {
+  flex: 1; min-width: 0; margin: 0; color: var(--zg-text); font-size: var(--zg-font-title); font-weight: 700;
+  letter-spacing: normal; line-height: 1.25; text-transform: none; overflow-wrap: anywhere;
+}
+/* It only takes the focus to be read out; nothing happens there. */
+h2.book-title:focus { outline: none; }
+.book-facts { margin: 0; color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+.book-remarks summary { cursor: pointer; color: var(--zg-muted); }
+.book-remarks ul { margin: var(--zg-space-2) 0 0; padding-left: 18px; }
+.book-remarks li { margin-bottom: var(--zg-space-1); overflow-wrap: anywhere; }
+#book-new-form { gap: var(--zg-space-4); padding: 0; }
+#book-new-form[hidden], #book-new-other[hidden] { display: none; }
+#book-new-form p { margin: 0; }
+#book-new-search { margin-bottom: var(--zg-space-1); }
+/* Scrolls by itself, so that "Buch erstellen" stays near also with many tours. */
+.book-tours {
+  max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; border: 1px solid var(--zg-tile-border);
+  border-radius: var(--zg-radius-tile); background: var(--zg-tile);
+}
+.book-tours li { border-bottom: 1px solid var(--zg-line); }
+.book-tours li:last-child { border-bottom: 0; }
+.book-tours li.gear-note, .book-tours .check { padding: var(--zg-space-2) var(--zg-space-3); }
+.book-tours .check { align-items: flex-start; gap: var(--zg-space-2); cursor: pointer; }
+.book-tours input { flex: none; margin-top: 4px; }
+.book-tour-title { overflow-wrap: anywhere; }
+.book-tour-facts { color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; }
+#book-new-amount > button[aria-pressed="true"] { background: var(--zg-selected); color: var(--zg-accent); font-weight: 600; }
+.book-hints { display: flex; flex-direction: column; gap: var(--zg-space-1); color: var(--zg-muted); font-size: var(--zg-font-label); overflow-wrap: anywhere; }
+.book-hints:empty { display: none; }
+#book-models { display: flex; flex-direction: column; gap: var(--zg-space-3); }
+#book-models input { flex: 1; min-width: 0; margin: 0; }
+#book-models select { width: 100%; min-width: 0; }
+#book-models p { margin: 0; overflow-wrap: anywhere; }
+.book-models-status { min-height: 1.4em; }

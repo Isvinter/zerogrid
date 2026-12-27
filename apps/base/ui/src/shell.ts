@@ -2,8 +2,8 @@
 import { ICONS, icon } from "./icons";
 import { t } from "./i18n";
 
-export type ViewName = "plan" | "tours" | "stats" | "gear" | "messages" | "maps" | "settings";
-export const VIEWS: ViewName[] = ["plan", "tours", "stats", "gear", "messages", "maps", "settings"];
+export type ViewName = "plan" | "tours" | "stats" | "creative" | "gear" | "messages" | "maps" | "settings";
+export const VIEWS: ViewName[] = ["plan", "tours", "stats", "creative", "gear", "messages", "maps", "settings"];
 /** Base always opens with the tours (user's choice), whatever was open last. */
 export const START_VIEW: ViewName = "tours";
 
@@ -16,6 +16,7 @@ const PARENTS = {
   plan: "plan",
   tours: "tours",
   stats: "stats",
+  creative: "creative",
   gear: "gear",
   messages: "messages",
   maps: "maps",
@@ -26,10 +27,13 @@ const PARENTS = {
   advanced: "settings",
   about: "settings",
   body: "settings",
+  "creative-models": "settings",
   "maps-regions": "maps",
   "maps-build": "maps",
   "maps-airspace": "maps",
   "plan-pack": "plan",
+  "creative-new": "creative",
+  "creative-book": "creative",
 } as const satisfies Record<string, ViewName>;
 
 export type Section = keyof typeof PARENTS;
@@ -39,6 +43,14 @@ const SECTIONS = Object.keys(PARENTS) as Section[];
 export function parentOf(section: Section): ViewName {
   return PARENTS[section];
 }
+
+/** What leads back to an area with subpages. */
+const BACK = {
+  plan: "plan.back",
+  creative: "creative.back",
+  maps: "maps.back",
+  settings: "settings.back",
+} as const;
 
 export class Shell {
   private active: Section = START_VIEW;
@@ -65,8 +77,7 @@ export class Shell {
     account.addEventListener("click", onAccount);
     for (const back of document.querySelectorAll<HTMLElement>("[data-back]")) {
       const parent = parentOf(back.closest(".view")!.id.slice("view-".length) as Section);
-      // Only "Planen", "Karten" and "Einstellungen" have subpages.
-      back.textContent = t(parent === "plan" ? "plan.back" : parent === "maps" ? "maps.back" : "settings.back");
+      if (parent in BACK) back.textContent = t(BACK[parent as keyof typeof BACK]);
       back.addEventListener("click", () => this.show(parent));
     }
   }

@@ -22,7 +22,7 @@ import {
   type TrackRecord,
   type TrackStats,
 } from "./api";
-import { closeMenu, listRow, openMenu, rowToFocus, visible } from "./action-bar";
+import { closeMenu, listRow, openMenu, rowToFocus, visible, type BarAction } from "./action-bar";
 import { bodyErrorCode, energyLine, kgText, loadGrams, sectionEnergy } from "./body-logic";
 import { flightTiles } from "./flight-pane";
 import {
@@ -82,6 +82,8 @@ export interface ToursHost {
   saveNotes(): Promise<boolean>;
   /** "Senden an …" for the open tour. */
   send(tour: string): void;
+  /** "Buch erstellen" with these tours. */
+  makeBook(tours: string[]): void;
   /** A tour began or ceased to count: the statistics are computed anew. */
   countsChanged(): void;
   /** "Körperdaten fehlen" at a tour: the body data are to be entered. */
@@ -444,7 +446,12 @@ export class ToursPanel {
         await this.deleteShown();
         this.focusList(null);
       });
-      openMenu(more, [{ id: "delete", label: t("tracks.delete"), danger: true, run: remove }], list);
+      const items: BarAction[] = [{ id: "delete", label: t("tracks.delete"), danger: true, run: remove }];
+      // There are no books of flights.
+      if (!isFlight(this.detail.record)) {
+        items.unshift({ id: "book", label: t("tracks.book"), run: () => this.host.makeBook(this.toursForBook()) });
+      }
+      openMenu(more, items, list);
     });
     // Not `action()`: committing a name by leaving the field must not take away a message with a button
     // (leaving the field for "Anzeigen" would remove the button before its click).
@@ -1069,6 +1076,13 @@ export class ToursPanel {
     if (load < (this.taken.get(id) ?? 0)) return false;
     this.taken.set(id, load);
     return true;
+  }
+
+  /** The open tour and the ticked ones on the map with it, without flights. */
+  private toursForBook(): string[] {
+    return this.items
+      .filter((item) => this.isOnMap(item) && !isFlight(item.record))
+      .map((item) => item.record.id);
   }
 
   /** The tour as the list has it, whatever the filters hide. */

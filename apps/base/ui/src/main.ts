@@ -45,6 +45,8 @@ import { bodyWords } from "./format";
 import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
+import { BooksView } from "./books-view";
+import { BookSettings } from "./book-settings";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -113,12 +115,14 @@ const shell = new Shell(
     gear.setActive(area === "gear");
     arrangeMain();
     packPage.setActive(section === "plan-pack");
+    booksView.setActive(section);
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
     // in "Einstellungen" and with the marks of the server in "Meine Karten".
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
     if (section === "settings") void pictureSetting.refresh();
+    if (section === "settings" || section === "creative-models") void bookSettings.refresh();
     if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
@@ -241,6 +245,15 @@ const PLAIN_ERRORS = new Set([
   "not_a_takeover",
   "message_text",
   "no_such_contact",
+  "books_left",
+  "book_busy",
+  "book_finished",
+  "book_damaged",
+  "book_newer",
+  "book_empty",
+  "book_flight",
+  "book_tour",
+  "book_pages",
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -254,6 +267,15 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_a_takeover": true,
   "error.message_text": true,
   "error.no_such_contact": true,
+  "error.books_left": true,
+  "error.book_busy": true,
+  "error.book_finished": true,
+  "error.book_damaged": true,
+  "error.book_newer": true,
+  "error.book_empty": true,
+  "error.book_flight": true,
+  "error.book_tour": true,
+  "error.book_pages": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -636,6 +658,7 @@ const tours = new ToursPanel(view, {
   // Declared further down; asked only once the page runs.
   saveNotes: async () => (await notes.flush(NOTE_SAVE_WAIT_MS)) === "saved",
   send: (id) => sendTo.open({ kind: "tour", id }),
+  makeBook: (ids) => booksView.openNew(ids),
   countsChanged: () => void stats.refresh(),
   openBody: () => openBody(),
 });
@@ -708,6 +731,26 @@ const gear = new GearView({
   showError,
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
+});
+const booksView = new BooksView({
+  show: (section) => shell.show(section),
+  current: () => shell.current(),
+  choices: () => tourChoices((item) => tours.titleOfItem(item)),
+  showMessage: (text) => showMessage(text),
+  tell: (text, action) => {
+    if ($("message").querySelector("button") !== null) {
+      showNotice(text);
+      return () => undefined;
+    }
+    showMessage(text, "info", action);
+    const number = messageNumber;
+    return () => {
+      if (number === messageNumber) showMessage("");
+    };
+  },
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  running: (on) => shell.setBadge("creative", on),
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
@@ -875,6 +918,7 @@ const settings = new SettingsOverview({
     if (section === "account") void syncLine.refresh();
   },
 });
+const bookSettings = new BookSettings({ showError, stateChanged: (text) => settings.setCreative(text) });
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -952,6 +996,7 @@ const accountPanel = new AccountPanel({
     () => undefined,
     (e) => api.log("error", `removing: ${String(e)}`),
   ),
+  showError,
 });
 const syncLine = new SyncStatusLine($("account-sync"));
 
@@ -986,6 +1031,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   stats.reset();
   gear.reset();
   packPage.reset();
+  booksView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -999,7 +1045,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh()]);
+  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -1027,6 +1073,7 @@ async function loadAccounts(): Promise<void> {
       void messagesView.refresh();
       livePeople.reset(signedIn);
       void livePeople.refresh();
+      booksView.refresh().catch(showError);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -1188,6 +1235,8 @@ async function start(): Promise<void> {
   // repeated. Also out of sight: the counter on the rail and the notice of the system.
   await events.onSyncMessages(() => void messagesView.synced());
   await events.onLivePositions(() => void livePeople.refresh());
+  await events.onBooksProgress((running) => booksView.progress(running));
+  await events.onBooksChanged(() => void booksView.refresh().catch(showError));
   await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),

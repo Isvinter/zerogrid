@@ -6,6 +6,7 @@
  */
 import {
   api,
+  books,
   isCommandError,
   type AccountDevice,
   type AccountInfo,
@@ -518,6 +519,8 @@ export interface AccountPanelHost {
   lock(): Promise<void>;
   /** Saves what the page still holds, before the account is removed; never fails. */
   save(): Promise<void>;
+  /** What failed once the account, and with it its section, was gone. */
+  showError(e: unknown): void;
 }
 
 /** "gerade eben", "vor 5 Minuten", "gestern" … */
@@ -747,10 +750,20 @@ export class AccountPanel {
     } catch (e) {
       api.log("error", `unsynced: ${isCommandError(e) ? e.code : String(e)}`);
     }
+    let count = 0;
+    try {
+      count = await books.ofAccount();
+    } catch (e) {
+      api.log("error", `books: ${isCommandError(e) ? e.code : String(e)}`);
+    }
     // Closed, or opened again, meanwhile; or the account went.
     if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
     $("account-remove-unsynced").textContent = warning;
     $("account-remove-unsynced").hidden = warning === "";
+    $("account-remove-books").textContent = t(count === 1 ? "account.remove.books.one" : "account.remove.books.many", {
+      n: count,
+    });
+    $("account-remove-books").hidden = count === 0;
     this.renderRemove();
     if (!dialog.open) dialog.showModal();
     $("account-remove-password").focus();
@@ -792,7 +805,9 @@ export class AccountPanel {
       await api.accountRemove(password);
       if (opened === this.removeOpened) this.closeRemove();
     } catch (e) {
-      if (opened === this.removeOpened) {
+      // The account is gone and the dialog with it.
+      if (isCommandError(e) && e.code === "books_left") this.host.showError(e);
+      else if (opened === this.removeOpened) {
         this.sayRemove(accountErrorText(e), true);
         field.focus();
       }

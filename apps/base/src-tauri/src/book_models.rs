@@ -42,6 +42,8 @@ pub struct ModelChoice {
 pub struct ModelState {
     pub address: String,
     pub chosen: ByRole<Option<String>>,
+    /// Those Base takes where nothing is chosen.
+    pub suggested: ByRole<Option<String>>,
     /// Those a book would be made with: the chosen ones if they are there.
     pub used: ByRole<Option<String>>,
     pub choices: ByRole<Vec<ModelChoice>>,
@@ -62,6 +64,7 @@ impl ModelState {
                 judge: settings.judge.clone(),
                 writer: settings.writer.clone(),
             },
+            suggested: ByRole::default(),
             used: ByRole::default(),
             choices: ByRole::default(),
             problem: None,
@@ -74,13 +77,21 @@ impl ModelState {
                 return state;
             }
         };
-        let used = |chosen: &Option<String>, able: &[Model], suggested: Option<String>| {
+        state.suggested = ByRole {
+            judge: suggest(&judges).judge,
+            writer: suggest(&writers).writer,
+        };
+        let used = |chosen: &Option<String>, able: &[Model], suggested: &Option<String>| {
             let there = |name: &&String| able.iter().any(|m| m.name == **name);
-            chosen.as_ref().filter(there).cloned().or(suggested)
+            chosen
+                .as_ref()
+                .filter(there)
+                .or(suggested.as_ref())
+                .cloned()
         };
         state.used = ByRole {
-            judge: used(&state.chosen.judge, &judges, suggest(&judges).judge),
-            writer: used(&state.chosen.writer, &writers, suggest(&writers).writer),
+            judge: used(&state.chosen.judge, &judges, &state.suggested.judge),
+            writer: used(&state.chosen.writer, &writers, &state.suggested.writer),
         };
         let lost = |chosen: &Option<String>, used| chosen.is_some() && chosen != used;
         state.problem = if lost(&state.chosen.judge, &state.used.judge)
@@ -325,6 +336,9 @@ pub(crate) mod tests {
             Some("muse-glimmer-1.5:latest")
         );
         assert_eq!(state.problem, Some("model_missing"));
+        // What Base would take by itself, whatever is chosen.
+        assert_eq!(state.suggested.judge.as_deref(), Some("gemma4:31b"));
+        assert_eq!(state.suggested.writer, state.used.writer);
         assert_eq!(Models::open(&settings).unwrap().remarks.len(), 1);
     }
 
