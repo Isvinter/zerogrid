@@ -2,6 +2,7 @@
 //! book data and typesetting.
 
 pub mod book;
+mod checks;
 pub mod exif;
 pub mod facts;
 pub mod folder;

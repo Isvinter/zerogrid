@@ -1,0 +1,604 @@
+//! What a model writes about a day is printed only if ordinary code finds
+//! nothing invented in it. A reason to refuse a text is in German and says
+//! what to do better: it goes into the next request to the model.
+
+// Nothing but the tests calls these yet.
+#![cfg_attr(not(test), expect(dead_code))]
+
+use std::collections::BTreeSet;
+
+use crate::facts::Facts;
+use crate::render::is_printable;
+
+const CAPTION_WORDS: usize = 8;
+const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;
+const DAY_CHARS: usize = 420;
+const DAY_NUMBERS: usize = 3;
+const QUOTE_CHARS: usize = 160;
+const TITLE_CHARS: usize = 40;
+
+pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
+    let text = without_dot(text)?;
+    let count = text
+        .split_whitespace()
+        .filter(|w| w.contains(char::is_alphanumeric))
+        .count();
+    if count > CAPTION_WORDS {
+        return Err(format!(
+            "Die Unterschrift ist zu lang: höchstens {CAPTION_WORDS} Wörter."
+        ));
+    }
+    let same = |other: &String| words(&other.to_lowercase()).eq(words(&text.to_lowercase()));
+    if used.iter().any(same) {
+        return Err("Diese Unterschrift gibt es schon: Schreibe eine andere.".into());
+    }
+    Ok(text)
+}
+
+/// `known`: facts, captions, notes and heading, everything the text may rest on.
+pub(crate) fn day_text(
+    text: &str,
+    known: &str,
+    notes: &str,
+    facts: &Facts,
+) -> Result<String, String> {
+    let text = clean(text)?;
+    at_most(&text, DAY_CHARS)?;
+    if !DAY_SENTENCES.contains(&sentences(&text)) {
+        return Err("Schreibe 2 bis 4 Sätze.".into());
+    }
+    if numbers(&text).len() > DAY_NUMBERS {
+        return Err(format!("Nenne höchstens {DAY_NUMBERS} Zahlen."));
+    }
+    numbers_from(&text, known, "den Angaben")?;
+
+    let notes = notes.to_lowercase();
+    let noted: BTreeSet<&str> = words(&notes).filter_map(claim).collect();
+    for word in words(&text.to_lowercase()) {
+        if ["foto", "fotos"].iter().any(|end| word.ends_with(end))
+            || word.starts_with("foto") && !word.starts_with("fotovoltaik")
+            || [
+                "bild",
+                "bilds",
+                "bildes",
+                "bilde",
+                "bilder",
+                "bildern",
+                "aufnahme",
+                "aufnahmen",
+            ]
+            .contains(&word)
+        {
+            return Err("Schreibe über den Tag, nicht über Fotos oder Bilder.".into());
+        }
+        let Some(claim) = claim(word) else { continue };
+        let measured = claim == "steil" && facts.steep || claim == "anstrengend" && facts.strenuous;
+        if !measured && !noted.contains(claim) {
+            return Err(format!(
+                "Schreibe nicht „{claim}“: Davon steht nichts in den Notizen."
+            ));
+        }
+    }
+    Ok(text)
+}
+
+pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
+    let text = clean(text)?;
+    at_most(&text, QUOTE_CHARS)?;
+    numbers_from(&text, note, "der Notiz")?;
+
+    let (lower, note) = (text.to_lowercase(), note.to_lowercase());
+    let long = |w: &&str| w.chars().count() >= 4;
+    let said: Vec<&str> = words(&note).collect();
+    let checked: Vec<&str> = words(&lower).filter(long).collect();
+    let rests = if checked.is_empty() {
+        // Nothing to take a share of: then every word has to be one of the note.
+        words(&lower).all(|w| said.contains(&w))
+    } else {
+        let found = checked
+            .iter()
+            .filter(|w| said.iter().filter(|s| long(s)).any(|s| alike(w, s)))
+            .count();
+        found * 10 >= checked.len() * 7
+    };
+    if !rests {
+        return Err("Bleib bei den Wörtern der Notiz und erfinde nichts dazu.".into());
+    }
+    Ok(text)
+}
+
+pub(crate) fn title(text: &str, known: &str) -> Result<String, String> {
+    let text = without_dot(text)?;
+    at_most(&text, TITLE_CHARS)?;
+    numbers_from(&text, known, "den Angaben")?;
+    Ok(text)
+}
+
+/// The numbers a text names, in digits or words, written one way: without the
+/// dot of thousands, a time with two digits for the hour.
+pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
+    let mut found: BTreeSet<String> = words(&text.to_lowercase())
+        .filter_map(number_word)
+        .map(|n| n.to_string())
+        .collect();
+
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let mut number = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if c.is_ascii_digit() {
+            number.push(c);
+            continue;
+        }
+        let inside = !number.is_empty() && digit(i + 1);
+        match c {
+            '.' if inside && digit(i + 2) && digit(i + 3) && !digit(i + 4) => {}
+            ',' if inside => number.push(c),
+            ':' if inside => {
+                if number.len() == 1 {
+                    number.insert(0, '0');
+                }
+                number.push(c);
+            }
+            _ if !number.is_empty() => {
+                found.insert(std::mem::take(&mut number));
+            }
+            _ => {}
+        }
+    }
+    if !number.is_empty() {
+        found.insert(number);
+    }
+    found
+}
+
+/// The value of a word for a number, also at the start of "dreißigminütig" or
+/// "vierfach". "ein" alone is an article and counts nothing.
+fn number_word(word: &str) -> Option<u64> {
+    let counted = ["minütig", "stündig", "tägig", "fach"]
+        .iter()
+        .find_map(|root| {
+            ["", "e", "er", "es", "en", "em"]
+                .iter()
+                .find_map(|end| word.strip_suffix(end)?.strip_suffix(root))
+        });
+    let word = counted.unwrap_or(word);
+    for (name, value) in [("hundert", 100), ("tausend", 1_000)] {
+        if let Some(times) = word.strip_suffix(name) {
+            return match times {
+                "" | "ein" => Some(value),
+                _ => Some(small_number(times)? * value),
+            };
+        }
+    }
+    small_number(word)
+}
+
+fn small_number(word: &str) -> Option<u64> {
+    Some(match word {
+        "zwei" => 2,
+        "drei" => 3,
+        "vier" => 4,
+        "fünf" => 5,
+        "sechs" => 6,
+        "sieben" => 7,
+        "acht" => 8,
+        "neun" => 9,
+        "zehn" => 10,
+        "elf" => 11,
+        "zwölf" => 12,
+        "zwanzig" => 20,
+        "dreißig" | "dreissig" => 30,
+        "vierzig" => 40,
+        "fünfzig" => 50,
+        "sechzig" => 60,
+        "siebzig" => 70,
+        "achtzig" => 80,
+        "neunzig" => 90,
+        _ => return None,
+    })
+}
+
+/// What a word in lower case says that needs a ground: a feeling, or that the
+/// way was steep or hard.
+fn claim(word: &str) -> Option<&'static str> {
+    const STARTS: [(&str, &str); 6] = [
+        ("steil", "steil"),
+        ("anstreng", "anstrengend"),
+        ("angestreng", "anstrengend"),
+        ("stolz", "stolz"),
+        ("fröhlich", "froh"),
+        ("idyll", "idyllisch"),
+    ];
+    const PARTS: [(&str, &str); 13] = [
+        ("glücklich", "glücklich"),
+        ("erschöpf", "erschöpft"),
+        ("müde", "müde"),
+        ("müdigkeit", "müde"),
+        ("begeister", "begeistert"),
+        ("atemberaub", "atemberaubend"),
+        ("unvergesslich", "unvergesslich"),
+        ("wunderschön", "wunderschön"),
+        ("traumhaft", "traumhaft"),
+        ("beeindruck", "beeindruckend"),
+        ("herrlich", "herrlich"),
+        ("majestät", "majestätisch"),
+        ("malerisch", "malerisch"),
+    ];
+    // "froh" only as itself: not "Frohnau".
+    if let Some(end) = word
+        .strip_prefix("heil")
+        .unwrap_or(word)
+        .strip_prefix("froh")
+        && ["", "e", "er", "es", "en", "em"].contains(&end)
+    {
+        return Some("froh");
+    }
+    let start = STARTS.iter().find(|(stem, _)| word.starts_with(stem));
+    start
+        .or_else(|| PARTS.iter().find(|(stem, _)| word.contains(stem)))
+        .map(|(_, claim)| *claim)
+}
+
+/// Whether two words are the same in their first five letters, or the shorter
+/// one is the start of the other.
+fn alike(a: &str, b: &str) -> bool {
+    a.chars()
+        .zip(b.chars())
+        .take(5)
+        .take_while(|(x, y)| x == y)
+        .count()
+        >= a.chars().count().min(b.chars().count()).min(5)
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
+/// How many sentences a text has. A dot after a day of a month or after a
+/// common abbreviation ends none.
+fn sentences(text: &str) -> usize {
+    let mut count = 0;
+    let mut open = false;
+    let mut tokens = text.split_whitespace().peekable();
+    while let Some(token) = tokens.next() {
+        open |= token.contains(char::is_alphanumeric);
+        let token = token.trim_end_matches(['"', '“', '”', '‘', '’', '«', '»', ')']);
+        if !open || !token.ends_with(['.', '!', '?', '…']) {
+            continue;
+        }
+        let last = token.strip_suffix('.').unwrap_or_default();
+        let last = last.rsplit(['.', '(']).next().unwrap_or_default();
+        let day = (1..=2).contains(&last.len()) && last.chars().all(|c| c.is_ascii_digit());
+        let letter =
+            last.chars().count() == 1 && last != "m" && last.chars().all(char::is_alphabetic);
+        let short = ["ca", "bzw", "vgl", "evtl", "ggf", "inkl", "St", "Dr"].contains(&last);
+        if tokens.peek().is_some() && (day || letter || short) {
+            continue;
+        }
+        count += 1;
+        open = false;
+    }
+    count + usize::from(open)
+}
+
+/// The text without what a model puts around it, if it can be printed as one
+/// line of German.
+fn clean(text: &str) -> Result<String, String> {
+    let text = text.replace('*', "");
+    let mut text = text.trim();
+    loop {
+        let mut inner = text.chars();
+        let around = (inner.next(), inner.next_back());
+        let quoted = matches!(
+            around,
+            (
+                Some('"' | '„' | '“' | '»' | '«'),
+                Some('"' | '“' | '”' | '«' | '»')
+            ) | (Some('\'' | '‚' | '‘'), Some('\'' | '‘' | '’'))
+        );
+        // Not if the two marks belong to different words within.
+        let inner = inner.as_str();
+        if !quoted || inner.contains(['"', '„', '“', '”', '»', '«']) {
+            break;
+        }
+        text = inner.trim();
+    }
+    if !is_printable(text) {
+        return Err("Die Antwort ist leer: Schreibe einen Text.".into());
+    }
+    if text.contains(['\n', '\r']) {
+        return Err("Schreibe alles in eine Zeile.".into());
+    }
+    let english = words(&text.to_lowercase())
+        .filter(|w| ["the", "and", "with", "of", "is", "on"].contains(w))
+        .count();
+    if english >= 2 {
+        return Err("Schreibe auf Deutsch.".into());
+    }
+    Ok(text.to_owned())
+}
+
+/// [`clean`] for a line that ends without a full stop.
+fn without_dot(text: &str) -> Result<String, String> {
+    // The dot may stand before or after the closing quotation mark.
+    let text = clean(text)?;
+    clean(text.trim_end_matches('.')).and_then(|text| clean(text.trim_end_matches('.')))
+}
+
+fn at_most(text: &str, chars: usize) -> Result<(), String> {
+    if text.chars().count() > chars {
+        return Err(format!("Der Text ist zu lang: höchstens {chars} Zeichen."));
+    }
+    Ok(())
+}
+
+fn numbers_from(text: &str, known: &str, place: &str) -> Result<(), String> {
+    match numbers(text).difference(&numbers(known)).next() {
+        Some(number) => Err(format!("Die Zahl {number} steht nicht in {place}.")),
+        None => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOTE: &str = "ähm ja also wir sind jetzt oben äh am Sattel, war schon ziemlich steil das letzte Stück, also so 200 Höhenmeter waren das glaub ich, und ähm der Wind pfeift hier ganz schön, aber die Aussicht die Aussicht ist echt klasse, gleich gibts erstmal Tee";
+
+    fn facts(steep: bool, strenuous: bool) -> Facts {
+        Facts {
+            rows: Vec::new(),
+            steep,
+            strenuous,
+        }
+    }
+
+    fn set<const N: usize>(numbers: [&str; N]) -> BTreeSet<String> {
+        numbers.map(str::to_owned).into()
+    }
+
+    /// A day text of an easy day.
+    fn easy(text: &str, notes: &str) -> Result<String, String> {
+        day_text(text, notes, notes, &facts(false, false))
+    }
+
+    #[test]
+    fn a_smoothed_note_passes() {
+        let text = "Wir sind oben am Sattel. Das letzte Stück war steil, etwa 200 Höhenmeter. Der Wind pfeift hier stark, aber die Aussicht ist klasse. Gleich gibt es erst mal Tee.";
+        assert_eq!(quote(text, NOTE).as_deref(), Ok(text));
+    }
+
+    #[test]
+    fn a_number_that_is_not_in_the_note_fails() {
+        assert_eq!(
+            quote("Das letzte Stück war steil, etwa 300 Höhenmeter.", NOTE),
+            Err("Die Zahl 300 steht nicht in der Notiz.".into())
+        );
+    }
+
+    #[test]
+    fn an_invented_scene_fails() {
+        assert!(
+            quote(
+                "Am Abend saßen wir glücklich vor der Hütte und lachten.",
+                NOTE
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_long_quote_fails() {
+        assert_eq!(
+            quote(&NOTE[..NOTE.floor_char_boundary(200)], NOTE),
+            Err("Der Text ist zu lang: höchstens 160 Zeichen.".into())
+        );
+    }
+
+    #[test]
+    fn a_quote_is_measured_in_letters_not_bytes() {
+        let note = "äöü ".repeat(40);
+        assert!(quote(note.trim(), &note).is_ok());
+    }
+
+    #[test]
+    fn a_quote_of_short_words_must_use_those_of_the_note() {
+        assert!(quote("Tee am See.", "so, Tee am See").is_ok());
+        assert!(quote("Er ist weg.", NOTE).is_err());
+    }
+
+    #[test]
+    fn a_short_word_of_the_note_does_not_carry_a_long_one() {
+        assert!(quote("Sonnenbrand, Sofortbad, Sommerfest.", "so").is_err());
+    }
+
+    #[test]
+    fn numbers_are_read_in_words_and_digits() {
+        assert_eq!(
+            numbers("zweihundert Meter um 7:10, 2.310 m und 5,2 km"),
+            set(["200", "07:10", "2310", "5,2"])
+        );
+        assert_eq!(numbers("um 07:10"), numbers("um 7:10"));
+        assert_eq!(
+            numbers("Am 29. November ging es bis 940."),
+            set(["29", "940"])
+        );
+        assert_eq!(
+            numbers("Zwölf Leute, dreißig Schritte, tausend Stufen, dreitausend Meter"),
+            set(["12", "30", "1000", "3000"])
+        );
+    }
+
+    #[test]
+    fn a_number_inside_a_word_is_read() {
+        assert_eq!(numbers("eine dreißigminütige Pause"), set(["30"]));
+        assert_eq!(
+            numbers("zweistündig, ein dreitägiger Weg, das Vierfache, 20-minütig"),
+            set(["2", "3", "4", "20"])
+        );
+    }
+
+    #[test]
+    fn words_that_only_look_like_numbers_are_none() {
+        let text = "Ein Zweig, zweifellos einfach: wir achten im Dreieck auf das siebte, \
+                    elfenbeinfarbene Zelt, einen Moment, eintägig, Hunderte Male";
+        assert_eq!(numbers(text), set([]));
+    }
+
+    #[test]
+    fn a_rounded_number_fails() {
+        let text = "Es ging los. Knapp 1000 Meter führte der Weg hinauf.";
+        assert_eq!(
+            day_text(text, "Aufstieg 940 m", "", &facts(false, false)),
+            Err("Die Zahl 1000 steht nicht in den Angaben.".into())
+        );
+    }
+
+    #[test]
+    fn a_day_text_holds_at_most_three_numbers() {
+        let known = "1, 2, 3, 4";
+        let f = facts(false, false);
+        assert!(day_text("Es waren 1, 2 und 3 Stück. Gut.", known, "", &f).is_ok());
+        assert!(day_text("Es waren 1, 2, 3 und 4 Stück. Gut.", known, "", &f).is_err());
+    }
+
+    #[test]
+    fn a_day_text_has_two_to_four_sentences() {
+        assert!(easy("Es ging los.", "").is_err());
+        assert!(easy("Los. Weiter. Hoch. Da.", "").is_ok());
+        assert!(easy("Los. Weiter. Hoch. Da. Heim.", "").is_err());
+        let known = "29 940";
+        let f = facts(false, false);
+        let dated = "Am 29. November ging es z. B. am See entlang.";
+        assert!(day_text(dated, known, "", &f).is_err());
+        assert!(day_text("Es ging auf 940 m. Dort war Rast.", known, "", &f).is_ok());
+        assert!(day_text("Der Weg führte bis 940. Dort war Rast.", known, "", &f).is_ok());
+    }
+
+    #[test]
+    fn a_long_day_text_fails() {
+        let text = format!("Es ging los. {} an.", "weiter ".repeat(60));
+        assert_eq!(
+            easy(&text, ""),
+            Err("Der Text ist zu lang: höchstens 420 Zeichen.".into())
+        );
+    }
+
+    #[test]
+    fn steep_needs_the_numbers_or_the_note() {
+        for text in [
+            "Früh ging es los. Dann wurde es steil.",
+            "Los. Ein Steilhang.",
+        ] {
+            assert!(day_text(text, "", "", &facts(true, false)).is_ok());
+            assert!(easy(text, "war ziemlich steile Sache").is_ok());
+            assert!(day_text(text, "", "", &facts(false, true)).is_err());
+        }
+        assert!(easy("Los. Die Arbeitsteilung klappte.", "").is_ok());
+    }
+
+    #[test]
+    fn strenuous_needs_the_numbers_or_the_note() {
+        let text = "Los. Es war eine anstrengende Runde.";
+        assert!(day_text(text, "", "", &facts(false, true)).is_ok());
+        assert!(easy(text, "puh, anstrengend").is_ok());
+        assert!(day_text(text, "", "", &facts(true, false)).is_err());
+    }
+
+    #[test]
+    fn a_feeling_needs_a_note() {
+        let text = "Müde ging es hinab. Dann heim.";
+        assert_eq!(
+            easy(text, ""),
+            Err("Schreibe nicht „müde“: Davon steht nichts in den Notizen.".into())
+        );
+        assert!(easy(text, "bin müde").is_ok());
+        for feeling in [
+            "Stolzer",
+            "Überglücklich",
+            "Erschöpft",
+            "Fröhlich",
+            "Begeistert",
+            "Atemberaubend",
+            "Unvergesslich",
+            "Wunderschön",
+            "Traumhaft",
+            "Beeindruckt",
+            "Herrlich",
+            "Idyllisch",
+            "Majestätisch",
+            "Malerisch",
+        ] {
+            assert!(
+                easy(&format!("{feeling}. Dann heim."), "").is_err(),
+                "{feeling}"
+            );
+        }
+        assert!(easy("Am Stollen vorbei. Zum Glück nach Frohnau.", "").is_ok());
+    }
+
+    #[test]
+    fn a_text_about_photos_fails() {
+        for text in [
+            "Früh ging es los. Die Fotos zeigen einen Hang.",
+            "Los. Ein Gipfelfoto.",
+            "Los. Auf den Bildern ist Nebel.",
+            "Los. Die Aufnahme zeigt Nebel.",
+        ] {
+            assert!(easy(text, "Foto").is_err(), "{text}");
+        }
+        assert!(easy("Los. Am Bildstock vorbei.", "").is_ok());
+    }
+
+    #[test]
+    fn the_same_caption_twice_fails() {
+        assert!(caption("Gipfel im Nebel.", &["gipfel im Nebel".into()]).is_err());
+    }
+
+    #[test]
+    fn the_dot_of_a_caption_goes() {
+        assert_eq!(caption("„Hütte am Hang.“", &[]).unwrap(), "Hütte am Hang");
+        assert_eq!(
+            caption("**\"Hütte am Hang\".**", &[]).unwrap(),
+            "Hütte am Hang"
+        );
+    }
+
+    #[test]
+    fn a_caption_has_at_most_eight_words() {
+        assert!(caption("a b c d e f g – h", &[]).is_ok());
+        assert!(caption("a b c d e f g h i", &[]).is_err());
+    }
+
+    #[test]
+    fn quotation_marks_inside_stay() {
+        let text = "„Alm“ und „See“";
+        assert_eq!(caption(text, &[]).unwrap(), text);
+    }
+
+    #[test]
+    fn a_text_that_cannot_be_printed_as_one_line_fails() {
+        for text in ["", " „“ ", "**", "🎉", "Eine Zeile\nund noch eine"] {
+            assert!(caption(text, &[]).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn an_english_text_fails() {
+        assert!(caption("A hut on the slope with snow", &[]).is_err());
+        assert!(caption("Rast an der Hütte „The Rock“", &[]).is_ok());
+    }
+
+    #[test]
+    fn a_title_is_short_and_rests_on_what_is_known() {
+        assert_eq!(
+            title("*Drei Tage am Grat.*", "3 Tage"),
+            Ok("Drei Tage am Grat".into())
+        );
+        assert!(title("Vier Tage am Grat", "3 Tage").is_err());
+        assert!(title(&"ü".repeat(40), "").is_ok());
+        assert!(title(&"ü".repeat(41), "").is_err());
+    }
+}
