@@ -42,8 +42,8 @@ pub trait Writer {
 }
 
 /// Judges the photos that can be chosen, one after the other, by their copies
-/// in `copies`, and tells `progress` after each how many of all are done. The
-/// second part says what went wrong, in words for the user. Once the judge is
+/// in `copies`, and tells `progress` before the first and after each how many of
+/// all are done. The second part says what went wrong, in words for the user. Once the judge is
 /// gone it stops, so `progress` does not hear of the rest.
 pub fn judge_all(
     judge: &dyn Judge,
@@ -55,6 +55,9 @@ pub fn judge_all(
     let mut marks = HashMap::new();
     let mut failed = 0;
     let mut unasked = 0;
+    if !photos.is_empty() {
+        progress(0, photos.len());
+    }
     for (done, &id) in photos.iter().enumerate() {
         let judged = for_model(&copies.join(format!("{id}.jpg")))
             .map_err(|e| ModelError::Answer(e.to_string()))
@@ -202,7 +205,10 @@ mod tests {
         let (marks, problems) = judge_all(&judge, &days, dir.path(), &progress);
         assert_eq!((judge.calls.get(), marks.len()), (4, 2));
         assert_eq!(problems, ["3 Fotos konnte das Modell nicht bewerten."]);
-        assert_eq!(*seen.borrow(), [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]);
+        assert_eq!(
+            *seen.borrow(),
+            [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]
+        );
     }
 
     #[test]
@@ -249,14 +255,15 @@ mod tests {
         let (marks, problems) = judge_all(&judge, &days, dir.path(), &progress);
         assert_eq!(marks.keys().collect::<Vec<_>>(), [&Uuid::from_u128(2)]);
         assert!(problems.is_empty());
-        assert_eq!(*seen.borrow(), [(1, 1)]);
+        assert_eq!(*seen.borrow(), [(0, 1), (1, 1)]);
     }
 
     #[test]
     fn without_photos_nobody_is_asked() {
         let judge = Played::new(Vec::new());
         let dir = tempfile::tempdir().unwrap();
-        let (marks, problems) = judge_all(&judge, &[Vec::new()], dir.path(), &|_, _| {});
+        let progress = |_, _| panic!("nothing to tell");
+        let (marks, problems) = judge_all(&judge, &[Vec::new()], dir.path(), &progress);
         assert!(marks.is_empty() && problems.is_empty());
     }
 }

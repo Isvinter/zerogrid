@@ -844,7 +844,7 @@ fn a_wrong_call_is_explained_in_german() {
         (&["folder", "x", "--temperature", "warm"], "0 bis 2"),
         (&["folder"], "Es fehlt"),
         (&["buch"], "buch"),
-        (&[], "--help"),
+        (&[], "cargo run --release -p book-cli -- --help"),
     ] {
         let o = home.run(args);
         assert_eq!(o.status.code(), Some(2), "{args:?}");
@@ -869,8 +869,10 @@ fn a_wrong_call_is_explained_in_german() {
     }
 }
 
+const LOADING: &str = "erst laden";
 const CHAT: &str = "/v1/chat/completions";
 const DAY_TEXT: &str = "Früh ging es los. Am Nachmittag war es geschafft.";
+const QUOTE: &str = "Jetzt gibt es Kuchen am See.";
 const CAPTIONS: [&str; 5] = [
     "Hütte am Hang",
     "Kuh am Zaun",
@@ -880,17 +882,22 @@ const CAPTIONS: [&str; 5] = [
 ];
 
 /// Answers every order of a book. The photos get `marks`, one after the other.
-fn answers(marks: [u8; 5]) -> impl Fn(&Request) -> Reply + Send + 'static {
+fn answers(marks: impl Into<Vec<u8>>) -> impl Fn(&Request) -> Reply + Send + 'static {
+    let marks = marks.into();
     let (judged, written) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let next = |count: &AtomicUsize| count.fetch_add(1, Ordering::SeqCst) % 5;
+    let next = |count: &AtomicUsize, of: usize| count.fetch_add(1, Ordering::SeqCst) % of;
     move |request| {
         let order = request.body.to_string();
         let text = if order.contains("Antworte als JSON") {
             r#"{"art": "Landschaft"}"#.to_owned()
         } else if order.contains("Antworte nur mit einer Ziffer") {
-            marks[next(&judged)].to_string()
+            marks[next(&judged, marks.len())].to_string()
         } else if order.contains("Schreibe die Bildunterschrift") {
-            CAPTIONS[next(&written)].to_owned()
+            CAPTIONS[next(&written, CAPTIONS.len())].to_owned()
+        } else if order.contains("Wähle die eine oder die zwei") {
+            "1".to_owned()
+        } else if order.contains("Glätte die gesprochene Notiz") {
+            QUOTE.to_owned()
         } else if order.contains("Schreibe den Titel") {
             "Wege am See".to_owned()
         } else {
@@ -971,6 +978,7 @@ fn with_a_model_the_book_has_its_texts() {
     assert_eq!(home.captions(), captions);
     assert_eq!(home.day_text(), DAY_TEXT);
     assert!(!stdout(&o).contains("schlicht"), "{}", stdout(&o));
+    assert_eq!(stdout(&o).matches(LOADING).count(), 1, "{}", stdout(&o));
     assert_eq!(stderr(&o), "");
     assert_eq!(snapshot(&folder), before);
 }
@@ -985,9 +993,11 @@ fn without_a_model_nobody_is_asked() {
     let server = ollama();
     // An address alone asks nobody either, but is most likely a mistake.
     fails(&home.with_model(&folder, &server, &[]), "--model");
-    let args = ["folder", text(&folder), "-o", "buch.pdf", "--keep", "kept"];
-    succeeds(&home.run(&args));
     assert_eq!(server.requests(), 0);
+    let args = ["folder", text(&folder), "-o", "buch.pdf", "--keep", "kept"];
+    let o = home.run(&args);
+    succeeds(&o);
+    assert!(!stdout(&o).contains(LOADING), "{}", stdout(&o));
     assert_eq!(home.captions(), [""; 5]);
     assert!(!home.path("kept/judgements.json").exists());
 }
@@ -1251,7 +1261,7 @@ fn a_model_for_everything_only_has_to_do_what_is_left_to_it() {
     let answer = answers([5; 5]);
     let server = Server::start(move |request| match request.path.as_str() {
         "/api/show" => match request.body["model"].as_str() {
-            Some("thinks") => always_thinks().into(),
+            Some("thinks" | "thinks:local") => always_thinks().into(),
             _ => sees().into(),
         },
         _ => answer(request),
@@ -1339,16 +1349,23 @@ fn the_models_are_listed_with_what_they_can_do() {
         {"name": "decides", "size": 940_000_000, "capabilities": ["decision", "vision"]},
         {"name": "blind", "size": 2_000_000_000, "capabilities": ["completion"]},
         {"name": "embeds", "size": 1, "capabilities": ["embedding"]},
+        {"name": "odd", "size": 1, "capabilities": ["completion"]},
+        {"name": "blind-decides", "size": 1, "capabilities": ["decision"]},
         {"name": "far:cloud", "size": 1, "capabilities": ["completion", "vision"]},
     ]});
     let server = Server::start(move |request| match request.path.as_str() {
         "/api/tags" => tags.clone().into(),
-        "/api/show" => match request.body["model"].as_str() {
-            Some("sees:31b") => sees().into(),
-            Some("thinks:27b") => always_thinks().into(),
-            Some("decides") => decides().into(),
-            _ => json!({"capabilities": ["completion"]}).into(),
-        },
+        "/api/show" => {
+            let name = request.body["model"].as_str().unwrap();
+            match name.strip_suffix(":local").unwrap_or(name) {
+                "sees:31b" => sees().into(),
+                "thinks:27b" => always_thinks().into(),
+                "decides" => decides().into(),
+                "odd" => status(500),
+                "blind-decides" => json!({"capabilities": ["decision"]}).into(),
+                _ => json!({"capabilities": ["completion"]}).into(),
+            }
+        }
         _ => status(500),
     });
     let o = home.run(&["models", "--ollama", &server.address()]);
@@ -1384,4 +1401,154 @@ fn without_a_model_that_fits_the_list_says_so() {
         succeeds(&o);
         assert!(stdout(&o).contains("kein Modell"), "{}", stdout(&o));
     }
+}
+
+#[test]
+fn a_model_that_can_do_nothing_for_a_book_gets_no_advice_to_use_it() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    for can in [&["embedding"][..], &["embedding", "vision"], &["decision"]] {
+        let show = json!({"capabilities": can});
+        let server = Server::ollama(show, |_| status(500));
+        for option in [
+            "--model",
+            "--judge-model",
+            "--caption-model",
+            "--text-model",
+        ] {
+            let o = home.with_model(&folder, &server, &[option, "m"]);
+            fails(
+                &o,
+                "„m“ kann bei einem Buch nicht helfen. Nimm ein anderes.",
+            );
+            let err = stderr(&o);
+            assert!(err.contains(MODELS) && !err.contains("-model"), "{err}");
+        }
+    }
+}
+
+const MODELS: &str = "cargo run --release -p book-cli -- models";
+
+#[test]
+fn an_ollama_that_is_too_old_is_told_as_such() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let server = Server::start(|request| match request.path.as_str() {
+        "/api/version" => json!({"version": "0.11.0"}).into(),
+        "/api/tags" => json!({"models": [{"name": "m", "capabilities": ["completion"]}]}).into(),
+        _ if request.body["model"] == "m" => sees().into(),
+        _ => status(404),
+    });
+    let o = home.with_model(&folder, &server, &["--model", "m"]);
+    fails(&o, "Ollama 0.11.0 ist zu alt");
+    assert!(!home.path("kept").exists());
+    let o = home.run(&["models", "--ollama", &server.address()]);
+    fails(&o, "Ollama 0.11.0 ist zu alt");
+}
+
+#[test]
+fn an_answer_that_is_no_good_is_told_in_german() {
+    let home = Home::new();
+    let odd: [fn(&Request) -> Reply; 2] = [|_| status(500), |_| says("x").into()];
+    for answer in odd {
+        let server = Server::start(answer);
+        let o = home.run(&["models", "--ollama", &server.address()]);
+        fails(&o, "keine brauchbare Antwort");
+        let err = stderr(&o);
+        assert!(!err.contains("status") && !err.contains("form"), "{err}");
+    }
+}
+
+#[test]
+fn what_the_model_did_is_kept_when_the_pages_fail() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let (answer, kept) = (answers([5; 5]), home.path("kept"));
+    let server = Server::ollama(sees(), move |request| {
+        // The last order: from now on a photo is missing.
+        if request
+            .body
+            .to_string()
+            .contains("Schreibe den Text zu einem Tag")
+        {
+            for file in snapshot(&kept).into_keys() {
+                fs::remove_file(file).unwrap();
+            }
+        }
+        answer(request)
+    });
+    let o = home.with_model(&folder, &server, &["--model", "a"]);
+    fails(&o, "Ein Foto lässt sich nicht vorbereiten");
+    assert!(!home.path("buch.pdf").exists());
+    assert_eq!(home.day_text(), DAY_TEXT);
+    assert_eq!(home.kept("judgements.json").as_array().unwrap().len(), 5);
+}
+
+#[test]
+fn only_quotes_that_were_written_change_what_is_said_of_notes() {
+    if !ffmpeg_available() {
+        return;
+    }
+    // The quote rests on the first notes only.
+    for (notes, says) in [
+        (
+            ["Jetzt gibt es Kuchen am See.", "Zum See.", "Kuchen."],
+            "höchstens zwei",
+        ),
+        (
+            ["Nasse Schuhe.", "Zelt steht.", "Bus verpasst."],
+            "höchstens eine kurze",
+        ),
+    ] {
+        let home = Home::new();
+        let folder = photo_folder(&home);
+        for (i, note) in notes.iter().enumerate() {
+            fs::write(folder.join(format!("2013-07-13 {i}.txt")), note).unwrap();
+        }
+        let o = home.with_model(&folder, &ollama(), &["--text-model", "a"]);
+        succeeds(&o);
+        assert!(stdout(&o).contains(says), "{}", stdout(&o));
+    }
+}
+
+#[test]
+fn marks_are_ranked_over_all_days_and_stay_with_their_photos() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let home = Home::new();
+    let folder = home.path("Sommer");
+    fs::create_dir(&folder).unwrap();
+    for i in 0..10 {
+        let time = format!("2013:07:{} 08:{:02}:00", 13 + i / 5, i % 5 * 10 + 5);
+        photo(&folder.join(format!("{i}.jpg")), i, Some(&time));
+    }
+    // All of the second day are better than all of the first.
+    let marks = [1, 2, 1, 3, 2, 7, 8, 7, 8, 9];
+    let server = Server::ollama(sees(), answers(marks));
+    let args = ["--judge-model", "a", "--amount", "kurz"];
+    succeeds(&home.with_model(&folder, &server, &args));
+
+    let kept = home.kept("judgements.json");
+    let kept = kept.as_array().unwrap();
+    let ranks: Vec<f64> = kept.iter().map(|p| p["rank"].as_f64().unwrap()).collect();
+    let worst = ranks[5..].iter().copied().fold(1.0, f64::min);
+    assert!(ranks[..5].iter().all(|rank| *rank < worst), "{ranks:?}");
+    assert_eq!(ranks[9], 1.0);
+
+    // Of the last two of each day the better one.
+    let book = home.kept("book.json");
+    let ids = |places: [usize; 4]| Json::from(places.map(|i| kept[i]["id"].clone()).to_vec());
+    assert_eq!(book["days"][0]["photos"], ids([0, 1, 2, 3]));
+    assert_eq!(book["days"][1]["photos"], ids([5, 6, 7, 9]));
+    assert_eq!(book["cover"]["suggested"], kept[9]["id"]);
 }

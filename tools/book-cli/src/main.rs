@@ -245,16 +245,23 @@ fn make_book(
         unreadable,
         plain,
         judgements,
+        quotes_written,
     } = arrange(source, args, models, copies);
     let mut problems = source.problems.clone();
     problems.extend(unreadable);
-    let smoothed = models.writers().texts.is_some();
     problems.extend(german::notes_left_out(
         notes_left_out(source, &book),
-        smoothed,
+        quotes_written,
     ));
     if book.spreads.is_empty() {
         return Err(german::nothing(&problems));
+    }
+    // Before anything else can fail: the models took long.
+    if let Some(dir) = &args.keep {
+        keep_json(&dir.join("book.json"), &book)?;
+        if let Some(judgements) = &judgements {
+            keep_json(&dir.join("judgements.json"), judgements)?;
+        }
     }
 
     say("Setze die Seiten …");
@@ -271,12 +278,6 @@ fn make_book(
             let png = pages.png(page, PNG_DPI).map_err(german::error)?;
             let file = dir.join(format!("seite-{:0digits$}.png", page + 1));
             std::fs::write(&file, png).map_err(|e| not_written(&file, &e))?;
-        }
-    }
-    if let Some(dir) = &args.keep {
-        keep_json(&dir.join("book.json"), &book)?;
-        if let Some(judgements) = &judgements {
-            keep_json(&dir.join("judgements.json"), judgements)?;
         }
     }
     target.write(&pdf)?;
@@ -331,6 +332,8 @@ struct Arranged {
     plain: Vec<String>,
     /// If a model judged.
     judgements: Option<Vec<Judged>>,
+    /// Whether a model wrote any quote.
+    quotes_written: bool,
 }
 
 /// What `judgements.json` says of a photo, to compare models by it.
@@ -366,6 +369,9 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
         })
         .collect();
 
+    if models.any() {
+        say("Ollama muss das Modell vielleicht erst laden, dann dauert der Anfang etwas.");
+    }
     let mut plain = Vec::new();
     let marks = models.judge.as_ref().map(|judge| {
         let (marks, problems) = judge_all(judge.as_ref(), &days, copies, &|done, all| {
@@ -432,6 +438,7 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
     );
     progress.end();
     plain.extend(problems);
+    let quotes_written = texts.days.iter().any(|day| day.quote.is_some());
     let mut book = make(source, &picked, amount, &texts);
     book.title.edited = title;
     Arranged {
@@ -439,5 +446,6 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
         unreadable,
         plain,
         judgements,
+        quotes_written,
     }
 }

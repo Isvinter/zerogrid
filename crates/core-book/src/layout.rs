@@ -79,8 +79,9 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
 }
 
 /// Lays out one spread anew after `left_out` or the text or a quote of its
-/// day changed: they need room. No other spread is
-/// touched, and texts, captions and crops stay.
+/// day changed: they need room. The first spread of a day also depends on
+/// whether there is a second note, though that one stands on the next. No other
+/// spread is touched, and texts, captions and crops stay.
 pub fn relayout(book: &mut Book, spread: usize) {
     let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
         return;
@@ -625,12 +626,21 @@ mod tests {
         let quote = (Spot::Quote(0), 521.0);
         let on_right = |(s, place): &(Spot, Rect)| (*s, place.x) == quote;
         assert!(spots(&with_second(&source), 0).iter().any(on_right));
-        for mix in (1..=6).flat_map(|n| mixes(n, 6)) {
-            let mut source = self::source(&[&mix]);
-            source.notes = vec![note(0, "kurz und gut")];
-            let book = with_second(&source);
-            assert!(cropped(&book, 0).is_empty(), "{:?}", cropped(&book, 0));
-            assert!(!has_second(&book, 0));
+        for (long, score) in [(false, 0.5), (false, 0.0), (true, 0.5), (true, 0.0)] {
+            for mix in (1..=6).flat_map(|n| mixes(n, 6)) {
+                let mut source = self::source(&[&mix]);
+                source.notes = vec![note(0, "kurz und gut")];
+                let mut book = with_second(&source);
+                let photos = book.photos.values_mut();
+                photos.for_each(|photo| photo.score = score);
+                if long {
+                    book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+                }
+                relayout(&mut book, 0);
+                let cropped = cropped(&book, 0);
+                assert!(cropped.is_empty(), "{long} {score} {mix:?} {cropped:?}");
+                assert!(!has_second(&book, 0));
+            }
         }
     }
 
@@ -641,6 +651,17 @@ mod tests {
         let mut book = with_second(&source);
         assert_eq!(notes_left_out(&source, &book), 0);
         book.days[0].second.edited = Some(None);
+        assert_eq!(notes_left_out(&source, &book), 1);
+        // A spread without photos has no place for it.
+        let mut book = with_second(&source);
+        let Spread::Day { photos, .. } = book.spreads[1].clone() else {
+            unreachable!()
+        };
+        for id in photos {
+            book.photos.get_mut(&id).unwrap().left_out = true;
+        }
+        relayout(&mut book, 1);
+        assert!(!has_second(&book, 1));
         assert_eq!(notes_left_out(&source, &book), 1);
         // There is no second spread for it.
         source.photos.truncate(4);

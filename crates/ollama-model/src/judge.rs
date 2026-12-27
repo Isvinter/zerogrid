@@ -4,7 +4,7 @@ use core_book::{Judge, Judgement, Kind, ModelError};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::client::{Chat, Fault, Said};
+use crate::client::{Chat, Fault, Said, Token};
 
 const MARK_ORDER: &str = "Wie gut eignet sich dieses Foto für ein gedrucktes Tourenbuch? \
     1 = unbrauchbar, 5 = durchschnittlich, 9 = herausragend. \
@@ -125,7 +125,8 @@ fn mark_of(said: &Said) -> Option<f32> {
     let end = number.find(|c: char| !c.is_ascii_digit());
     let written = digit(&number[..end.unwrap_or(number.len())])?;
 
-    let token = said.tokens().find(|token| digit(&token.token).is_some());
+    let is_digit = |token: &&Token| token.token.as_deref().and_then(digit).is_some();
+    let token = said.tokens().find(is_digit);
     let (mut sum, mut all) = (0.0, 0.0);
     for top in token.iter().flat_map(|t| &t.top_logprobs).flatten() {
         if let (Some(token), Some(logprob)) = (&top.token, top.logprob)
@@ -211,7 +212,7 @@ impl Decider {
 mod tests {
     use super::*;
     use crate::server::{Reply, Server, always_thinks, says, sees, status};
-    use crate::{Ollama, OllamaError};
+    use crate::{Lack, Ollama, OllamaError};
 
     /// A server that gives `mark` when asked for the mark and `kind` for the kind.
     fn ordinary(mark: Value, kind: Value) -> Server {
@@ -298,6 +299,13 @@ mod tests {
         mark["choices"][0]["logprobs"]["content"][0]["top_logprobs"] =
             json!([{"token": "9", "logprob": null}, {"token": "8", "logprob": -0.1}]);
         assert_eq!(judge(&ordinary(mark, hut())).unwrap().mark, 8.0);
+
+        // Neither does a token without a text, before or instead of the digit.
+        let mut mark = likely(&[("", &[]), ("7", &[("8", 0.5)])]);
+        mark["choices"][0]["logprobs"]["content"][0]["token"] = json!(null);
+        assert_eq!(judge(&ordinary(mark.clone(), hut())).unwrap().mark, 8.0);
+        mark["choices"][0]["logprobs"]["content"][1]["token"] = json!(null);
+        assert_eq!(judge(&ordinary(mark, hut())).unwrap().mark, 7.0);
     }
 
     #[test]
@@ -369,8 +377,8 @@ mod tests {
         let server = decider(json!(3.0), "Unterkunft");
         let j = judge(&server).unwrap();
         let sent = server.sent("/v1/systemone");
-        // One more request asked what the model can do.
-        let requests = server.requests() - 1;
+        // Two more asked what the model can do.
+        let requests = server.requests() - 2;
         assert_eq!((j.mark, j.kind, requests), (7.0, Kind::Lodging, 1));
         assert_eq!(sent[0]["model"], "m:local");
         assert_eq!(sent[0]["images"], json!(["anBlZw=="]));
@@ -403,18 +411,27 @@ mod tests {
 
     #[test]
     fn a_model_that_always_thinks_does_not_judge() {
-        let e = refused(always_thinks());
-        assert!(matches!(e, OllamaError::Cannot { .. }));
+        assert_eq!(lack(always_thinks()), Lack::AlwaysThinks);
     }
 
     #[test]
     fn a_model_that_cannot_see_does_not_judge() {
-        for can in ["completion", "decision"] {
-            let e = refused(json!({"capabilities": [can]}));
-            assert!(matches!(e, OllamaError::Cannot { .. }), "{can}");
+        let blind = json!({"capabilities": ["completion"]});
+        assert_eq!(lack(blind), Lack::Seeing);
+    }
+
+    #[test]
+    fn a_model_without_any_use_is_refused_as_such() {
+        for can in [&["embedding"][..], &["embedding", "vision"], &["decision"]] {
+            assert_eq!(lack(json!({"capabilities": can})), Lack::Anything);
         }
-        let e = refused(json!({"capabilities": ["embedding", "vision"]}));
-        assert!(matches!(e, OllamaError::Cannot { .. }));
+    }
+
+    fn lack(show: Value) -> Lack {
+        match refused(show) {
+            OllamaError::Cannot { what, .. } => what,
+            e => panic!("{e}"),
+        }
     }
 
     #[test]

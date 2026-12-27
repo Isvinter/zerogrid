@@ -1,10 +1,10 @@
 //! Which model does what for a book, checked before any work.
 
 use core_book::{Judge, Writer, Writers};
-use ollama_model::{DEFAULT_ADDRESS, Ollama, OllamaError};
+use ollama_model::{DEFAULT_ADDRESS, Lack, Ollama, OllamaError};
 
 use crate::cli::ModelArgs;
-use crate::german;
+use crate::german::{self, MODELS};
 
 /// Keeps a text close to its notes, without always saying the same.
 const TEMPERATURE: f32 = 0.2;
@@ -70,6 +70,10 @@ impl Models {
         })
     }
 
+    pub fn any(&self) -> bool {
+        self.judge.is_some() || self.captions.is_some() || self.texts.is_some()
+    }
+
     pub fn writers(&self) -> Writers<'_> {
         Writers {
             captions: self.captions.as_deref(),
@@ -88,19 +92,20 @@ fn refused(error: OllamaError, own: Option<&str>) -> String {
     let OllamaError::Cannot { model, what } = &error else {
         return german::ollama(error);
     };
-    let advice = match (own, *what) {
-        (Some(option), _) => {
-            format!("Nimm für {option} ein anderes. Welche passen, zeigt: book-cli models")
+    let advice = match (own, what) {
+        (_, Lack::Anything) => format!("Nimm ein anderes. Welche passen, zeigt: {MODELS}"),
+        (Some(option), Lack::Seeing | Lack::Writing | Lack::AlwaysThinks) => {
+            format!("Nimm für {option} ein anderes. Welche passen, zeigt: {MODELS}")
         }
-        (None, "write texts") => format!(
+        (None, Lack::Writing) => format!(
             "Ein Modell, das nur entscheidet, ist zum Bewerten da. Zum Schreiben braucht es ein \
              zweites, zum Beispiel: --judge-model {model} --model gemma4:31b"
         ),
-        (None, "see photos") => format!(
+        (None, Lack::Seeing) => format!(
             "Es kann nur Tagestexte, Zitate und den Titel schreiben. Für das Übrige braucht es \
              ein zweites, zum Beispiel: --text-model {model} --model gemma4:31b"
         ),
-        (None, _) => "Nimm zum Bewerten ein anderes dazu, zum Beispiel: \
+        (None, Lack::AlwaysThinks) => "Nimm zum Bewerten ein anderes dazu, zum Beispiel: \
                       --judge-model gemma4:31b"
             .to_owned(),
     };
@@ -116,7 +121,9 @@ pub fn list(address: Option<&str>) -> Result<Vec<String>, String> {
         let judges = match ollama.judge(&model.name) {
             Ok(_) => true,
             Err(OllamaError::Cannot { .. }) => false,
-            Err(OllamaError::Silent) => return Err(german::ollama(OllamaError::Silent)),
+            Err(e @ (OllamaError::Silent | OllamaError::TooOld(_))) => {
+                return Err(german::ollama(e));
+            }
             // One odd model must not hide the others.
             Err(_) => continue,
         };

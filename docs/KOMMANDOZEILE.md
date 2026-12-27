@@ -156,8 +156,8 @@ erst gebaut wird. Es braucht `ffmpeg`:
 sudo apt install ffmpeg
 ```
 
-Ohne ein Modell druckt es von den Notizen je Tag höchstens eine als Zitat: die erste mit höchstens 160 Zeichen, und nur,
-wenn auf der Seite Platz dafür ist. Wie viele Notizen fehlen, sagt es am Ende.
+Ohne ein Modell druckt es von den Notizen je Tag höchstens eine als Zitat: die erste mit höchstens 160
+Zeichen, und nur, wenn auf der Seite Platz dafür ist. Wie viele Notizen fehlen, sagt es am Ende.
 
 **Aus einem Ordner mit Fotos.** Fotos nimmt es als JPEG (`.jpg`, `.jpeg`), PNG (`.png`), HEIC (`.heic`,
 `.heif`) und WebP (`.webp`). Andere Bilder, etwa `.dng` oder `.tif`, und Videos lässt es weg und nennt am
@@ -291,7 +291,7 @@ das Programm nie.
 
 Jeden Text prüft das Programm, zum Beispiel ob seine Zahlen stimmen. Was auch beim zweiten Versuch nicht
 passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem. Am Ende steht, was schlicht geblieben
-ist und warum. Bevor die erste Zahl erscheint, kann es etwas dauern, weil Ollama das Modell erst lädt.
+ist und warum. Der Anfang kann etwas dauern, weil Ollama das Modell erst lädt; so lange steht „0 von …“ da.
 
 **Modelle vergleichen.** Dasselbe Buch zweimal machen, jedes Mal mit einem anderen Modell und einem
 eigenen Ordner für `--keep`. Die Ordner dürfen vorher nicht da sein:

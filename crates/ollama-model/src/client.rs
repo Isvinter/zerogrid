@@ -34,16 +34,33 @@ pub enum OllamaError {
     #[error("Ollama does not answer")]
     Silent,
     /// With its version.
-    #[error("Ollama {0} is too old: it does not tell what its models can do")]
+    #[error("Ollama {0} is too old: it does not tell what its models can do and where they run")]
     TooOld(String),
     #[error("Ollama has no model {0}")]
     Unknown(String),
     #[error("the model {0} does not run on this computer")]
     Elsewhere(String),
     #[error("the model {model} cannot {what}")]
-    Cannot { model: String, what: &'static str },
+    Cannot { model: String, what: Lack },
     #[error("Ollama gave no good answer: {0}")]
     Other(String),
+}
+
+/// What a model cannot do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Lack {
+    /// It neither writes nor decides about photos.
+    #[error("do anything for a book")]
+    Anything,
+    /// It writes, but not about photos.
+    #[error("see photos")]
+    Seeing,
+    /// It only decides about photos.
+    #[error("write texts")]
+    Writing,
+    /// It writes, also about photos.
+    #[error("judge photos, because it always thinks")]
+    AlwaysThinks,
 }
 
 /// A model on this computer and what it can do.
@@ -119,18 +136,14 @@ impl Ollama {
     pub fn judge(&self, model: &str) -> Result<Box<dyn Judge>, OllamaError> {
         let model = plain(model)?;
         let about = self.about(model)?;
-        let cannot = |what| cannot(model, what);
         if !about.can("vision") {
-            return Err(cannot("see photos"));
+            return Err(cannot(model, Lack::Seeing));
         }
         if about.can("decision") {
             return Ok(Box::new(Decider(self.chat(model))));
         }
-        if !about.can("completion") {
-            return Err(cannot("judge photos"));
-        }
         if about.level().is_some() {
-            return Err(cannot("judge photos, because it always thinks"));
+            return Err(cannot(model, Lack::AlwaysThinks));
         }
         Ok(Box::new(Ordinary(self.chat(model))))
     }
@@ -145,10 +158,10 @@ impl Ollama {
         let model = plain(model)?;
         let about = self.about(model)?;
         if !about.can("completion") {
-            return Err(cannot(model, "write texts"));
+            return Err(cannot(model, Lack::Writing));
         }
         if sees && !about.can("vision") {
-            return Err(cannot(model, "see photos"));
+            return Err(cannot(model, Lack::Seeing));
         }
         Ok(Box::new(Author {
             chat: self.chat(model),
@@ -162,15 +175,17 @@ impl Ollama {
     pub(crate) fn chat(&self, model: &str) -> Chat {
         Chat {
             line: self.line.clone(),
-            model: format!("{model}:local"),
+            model: local(model),
             failures: Cell::new(0),
         }
     }
 
-    /// What Ollama says of a model on this computer.
+    /// What Ollama says of a model on this computer that can help.
     fn about(&self, model: &str) -> Result<About, OllamaError> {
-        let shown = self.line.post("/api/show", &json!({"model": model}));
-        let about: About = shown.map_err(|fault| match fault {
+        let show = |name: &str| -> Result<About, Fault> {
+            self.line.post("/api/show", &json!({"model": name}))
+        };
+        let about = show(model).map_err(|fault| match fault {
             Fault::Status(400 | 404) => OllamaError::Unknown(model.to_string()),
             fault => other(fault),
         })?;
@@ -179,6 +194,14 @@ impl Ollama {
         }
         if about.capabilities.is_none() {
             return Err(self.too_old());
+        }
+        // Photos and notes are only sent to this name.
+        show(&local(model)).map_err(|fault| match fault {
+            Fault::Status(400 | 404) => self.too_old(),
+            fault => other(fault),
+        })?;
+        if !about.can("completion") && !(about.can("decision") && about.can("vision")) {
+            return Err(cannot(model, Lack::Anything));
         }
         Ok(about)
     }
@@ -242,12 +265,17 @@ fn plain(model: &str) -> Result<&str, OllamaError> {
     Ok(name)
 }
 
+/// The name that never means a model in the cloud.
+fn local(model: &str) -> String {
+    format!("{model}:local")
+}
+
 fn in_cloud(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     name.ends_with(":cloud") || name.ends_with("-cloud")
 }
 
-fn cannot(model: &str, what: &'static str) -> OllamaError {
+fn cannot(model: &str, what: Lack) -> OllamaError {
     OllamaError::Cannot {
         model: model.to_string(),
         what,
@@ -447,7 +475,7 @@ struct Logprobs {
 
 #[derive(Deserialize)]
 pub(crate) struct Token {
-    pub token: String,
+    pub token: Option<String>,
     pub top_logprobs: Option<Vec<Top>>,
 }
 
@@ -591,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn local_is_said_once_and_only_with_content() {
+    fn local_is_said_once() {
         let server = Server::ollama(sees(), |_| says("Hallo").into());
         let ollama = Ollama::at(&server.address()).unwrap();
         for name in ["m", "m:4b", "m:4b:local", "m:4b:Local", "m:local:local"] {
@@ -602,7 +630,12 @@ mod tests {
             let sent = server.sent(path);
             sent.iter().map(|body| body["model"].clone()).collect()
         };
-        assert_eq!(names("/api/show"), ["m", "m:4b", "m:4b", "m:4b", "m"]);
+        // The plain name first: only it tells of a cloud model.
+        let shown = |name: &str| [json!(name), json!(format!("{name}:local"))];
+        assert_eq!(
+            names("/api/show"),
+            ["m", "m:4b", "m:4b", "m:4b", "m"].map(shown).concat()
+        );
         assert_eq!(
             names("/v1/chat/completions"),
             [
@@ -656,7 +689,7 @@ mod tests {
         let done = child.output().unwrap();
         assert_eq!(proxy.requests(), 0);
         assert!(done.status.success());
-        assert_eq!(server.requests(), 2);
+        assert_eq!(server.requests(), 3);
     }
 
     #[test]
@@ -760,6 +793,36 @@ mod tests {
         for e in [ollama.models().err(), ollama.judge("m").err()] {
             assert!(matches!(e, Some(OllamaError::TooOld(v)) if v == "0.5.1"));
         }
+    }
+
+    #[test]
+    fn an_ollama_that_does_not_know_local_is_too_old() {
+        for refusal in [400, 404] {
+            let server = Server::start(move |request| match request.path.as_str() {
+                "/api/version" => json!({"version": "0.11.0"}).into(),
+                _ if request.body["model"] == "m:local" => status(refusal),
+                _ if request.body["model"] == "far" => {
+                    let mut show = sees();
+                    show["remote_model"] = json!("big");
+                    show.into()
+                }
+                _ => sees().into(),
+            });
+            let ollama = Ollama::at(&server.address()).unwrap();
+            let writer = ollama.writer("m", false, 0.2).err();
+            for e in [ollama.judge("m").err(), writer] {
+                assert!(matches!(e, Some(OllamaError::TooOld(v)) if v == "0.11.0"));
+            }
+            let e = ollama.judge("far").err();
+            assert!(matches!(e, Some(OllamaError::Elsewhere(_))));
+        }
+        // Another failure says nothing of its age.
+        let server = Server::start(|request| match request.body["model"].as_str() {
+            Some("m") => sees().into(),
+            _ => status(500),
+        });
+        let e = Ollama::at(&server.address()).unwrap().judge("m").err();
+        assert!(matches!(e, Some(OllamaError::Other(_))));
     }
 
     #[test]

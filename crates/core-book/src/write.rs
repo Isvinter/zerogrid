@@ -215,8 +215,8 @@ impl Missing {
 /// Lets the writers write for the chosen photos, by their copies in `copies`,
 /// and for the days of `source`; `picked[i]` belongs to `days(source)[i]`. All
 /// captions come first, so that Ollama changes the model once at most.
-/// `progress` hears after each photo or day how many of all are done, but not
-/// of those a writer that is gone leaves. The second part says what stayed
+/// `progress` hears before the first and after each photo or day how many of all
+/// are done, but not of those a writer that is gone leaves. The second part says what stayed
 /// plain, in words for the user.
 pub fn write(
     source: &Source,
@@ -253,6 +253,9 @@ fn captions(
     problems: &mut Vec<String>,
 ) -> BTreeMap<Uuid, String> {
     let all = picked.iter().map(|p| p.chosen.len()).sum();
+    if all > 0 {
+        progress(0, all);
+    }
     let mut done = 0;
     let mut captions = BTreeMap::new();
     let mut missing = Missing::default();
@@ -327,6 +330,9 @@ fn write_days(
     };
     let untitled = given_title(source).is_none();
     let all = source_days.iter().filter(|day| worth(day)).count() + usize::from(untitled);
+    if all > 0 {
+        progress(0, all);
+    }
     let mut done = 0;
     let mut step = || {
         if !desk.gone.get() {
@@ -936,7 +942,7 @@ mod tests {
             problems,
             ["3 Fotos sind ohne Unterschrift geblieben: Das Modell antwortet nicht mehr."]
         );
-        assert_eq!(progress, [(Step::Captions, 1, 4)]);
+        assert_eq!(progress, [(Step::Captions, 0, 4), (Step::Captions, 1, 4)]);
     }
 
     #[test]
@@ -957,7 +963,7 @@ mod tests {
                 "An einem Tag ist keine Notiz geglättet: Das Modell antwortet nicht mehr.",
             ]
         );
-        assert!(progress.is_empty());
+        assert_eq!(progress, [(Step::Captions, 0, 3), (Step::Texts, 0, 2)]);
     }
 
     #[test]
@@ -974,8 +980,10 @@ mod tests {
         assert_eq!(
             progress,
             [
+                (Step::Captions, 0, 2),
                 (Step::Captions, 1, 2),
                 (Step::Captions, 2, 2),
+                (Step::Texts, 0, 1),
                 (Step::Texts, 1, 1)
             ]
         );

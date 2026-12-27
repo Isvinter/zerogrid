@@ -47,7 +47,7 @@ mod tests {
 
     use super::*;
     use crate::server::{Nobody, Reply, Server, always_thinks, says, sees, status};
-    use crate::{Ollama, OllamaError};
+    use crate::{Lack, Ollama, OllamaError};
 
     fn writer(server: &Server) -> Box<dyn Writer> {
         let ollama = Ollama::at(&server.address()).unwrap();
@@ -100,7 +100,13 @@ mod tests {
         let server = Server::ollama(show, |_| status(500));
         let ollama = Ollama::at(&server.address()).unwrap();
         let e = ollama.writer("m", false, 0.2).err();
-        assert!(matches!(e, Some(OllamaError::Cannot { .. })));
+        assert!(matches!(
+            e,
+            Some(OllamaError::Cannot {
+                what: Lack::Writing,
+                ..
+            })
+        ));
     }
 
     #[test]

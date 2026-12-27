@@ -8,4 +8,4 @@ mod judge;
 mod server;
 mod writer;
 
-pub use client::{DEFAULT_ADDRESS, Model, Ollama, OllamaError};
+pub use client::{DEFAULT_ADDRESS, Lack, Model, Ollama, OllamaError};

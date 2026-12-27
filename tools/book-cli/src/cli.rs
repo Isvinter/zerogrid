@@ -7,6 +7,8 @@ use clap::error::{ContextKind, ErrorKind};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use core_book::Amount;
 
+use crate::german;
+
 const HELP: &str = "{about}\n\nAufruf: {usage}\n\n{all-args}";
 const HEADING: &str = "Angaben";
 
@@ -75,7 +77,7 @@ pub enum Command {
     },
     /// Zeigt die Modelle in Ollama: Name, Größe und was sie für ein Buch können
     #[command(
-        override_usage = "book-cli models",
+        override_usage = "book-cli models [ANGABEN]",
         help_template = HELP,
         next_help_heading = HEADING
     )]
@@ -176,7 +178,7 @@ pub fn parse() -> Result<Cli, String> {
         if error.kind() == ErrorKind::DisplayHelp {
             error.exit();
         }
-        format!("{} Hilfe: book-cli --help", explained(&error))
+        format!("{} Hilfe: {}", explained(&error), german::HELP)
     })
 }
 
