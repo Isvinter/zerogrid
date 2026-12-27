@@ -16,6 +16,9 @@ const BURST_MS: i64 = 120_000;
 /// others of that kind, and how much that is at most.
 const SAME_KIND: f32 = 0.15;
 const SAME_KIND_MOST: f32 = 0.45;
+/// What people add to the rank: a tour is remembered by them, while models
+/// like views best.
+const PEOPLE: f32 = 0.4;
 /// From this rank on a photo gets in for a kind the day would lack, if another
 /// kind has this many.
 const RARE_RANK: f32 = 0.2;
@@ -63,7 +66,7 @@ pub type Ranked = (Kind, f32);
 pub struct Rated {
     pub photo: Photo,
     pub measured: Measured,
-    /// The higher, the better; from 0 to 1.
+    /// The higher, the better; from 0 to 1, and with people up to `PEOPLE` more.
     pub score: f32,
     /// Whether the score is the rank of a mark. Only such scores can be
     /// compared from day to day.
@@ -130,9 +133,11 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
         .into_iter()
         .map(|(photo, measured, judged)| {
             let rank = judged.map(|(_, rank)| rank).filter(|rank| !rank.is_nan());
+            let people = judged.is_some_and(|(kind, _)| kind == Kind::People);
             Rated {
                 score: if by_mark {
-                    rank.map_or(0.5, |rank| rank.clamp(0.0, 1.0))
+                    let more = if people { PEOPLE } else { 0.0 };
+                    rank.map_or(0.5, |rank| rank.clamp(0.0, 1.0)) + more
                 } else {
                     score(&measured, &sharpnesses)
                 },
@@ -685,8 +690,8 @@ mod tests {
         // The landscapes have room for two others only.
         let photos = vec![
             marked(shot(1, Some(0), 1.0), 1.0),
-            of_kind(shot(2, Some(SECOND), 1.0), Kind::Lodging, 0.2),
-            of_kind(shot(3, Some(2 * SECOND), 1.0), Kind::People, 0.2),
+            of_kind(shot(2, Some(SECOND), 1.0), Kind::Lodging, PEOPLE),
+            of_kind(shot(3, Some(2 * SECOND), 1.0), Kind::People, 0.0),
             of_kind(shot(4, Some(3 * SECOND), 1.0), Kind::Detail, 0.9),
             marked(shot(5, Some(HOUR), 1.0), 0.9),
             marked(shot(6, Some(2 * HOUR), 1.0), 0.8),
@@ -694,6 +699,25 @@ mod tests {
         ];
         // Of the two equal ones the earlier.
         assert_eq!(ids(&pick(photos, Amount::Short).chosen), [1, 2, 4, 5]);
+    }
+
+    #[test]
+    fn people_come_before_a_somewhat_better_view() {
+        let day = |people| {
+            let mut photos: Vec<Input> = (1..5)
+                .map(|i| marked(shot(i, Some(i as i64 * HOUR), 1.0), 0.7))
+                .collect();
+            photos.extend((5..9).map(|i| {
+                let taken = Some((i as i64 - 4) * HOUR + SECOND);
+                of_kind(shot(i, taken, 1.0), Kind::People, people)
+            }));
+            let kinds = pick(photos, Amount::Short).chosen;
+            kinds.iter().filter(|r| r.photo.id.as_u128() > 4).count()
+        };
+        // Views still belong in: each one chosen makes the next less likely.
+        assert_eq!(day(0.7), 3);
+        assert_eq!(day(0.5), 3);
+        assert_eq!(day(0.0), 1);
     }
 
     #[test]

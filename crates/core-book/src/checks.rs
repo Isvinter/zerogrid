@@ -63,6 +63,9 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
     if of_the_picture(&lower) {
         return Err("Beschreibe, was da ist, nicht das Bild.".into());
     }
+    if words(&lower).any(is_a_stranger) {
+        return Err("Die Leute sind bekannt: Sag, was geschieht, nicht, wer es tut.".into());
+    }
     // That a way is steep can be seen on a photo.
     let felt = words(&lower)
         .filter_map(claim)
@@ -76,6 +79,36 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
         return Err("Diese Unterschrift gibt es schon: Schreibe eine andere.".into());
     }
     Ok(text)
+}
+
+/// Words for people nobody knows. Those in a private book are known, only not
+/// to the model.
+fn is_a_stranger(word: &str) -> bool {
+    const WORDS: [&str; 22] = [
+        "person",
+        "personen",
+        "mensch",
+        "menschen",
+        "mann",
+        "männer",
+        "frau",
+        "frauen",
+        "wanderer",
+        "wanderin",
+        "wanderern",
+        "bergsteiger",
+        "bergsteigerin",
+        "bergsteigern",
+        "kletterer",
+        "kletterin",
+        "kletterern",
+        "radfahrer",
+        "radfahrerin",
+        "radler",
+        "skifahrer",
+        "jemand",
+    ];
+    WORDS.contains(&word)
 }
 
 /// Whether a caption in lower case speaks of the picture, not of what is on it.
@@ -758,6 +791,27 @@ mod tests {
     }
 
     #[test]
+    fn a_caption_makes_no_strangers_of_the_people() {
+        for text in [
+            "Person am Fels",
+            "Ein Mann mit Mütze",
+            "Zwei Bergsteiger am Seil",
+        ] {
+            assert!(
+                caption(text, &[]).unwrap_err().contains("bekannt"),
+                "{text}"
+            );
+        }
+        for text in [
+            "Trinkpause auf dem Gletscher",
+            "Selfie im Wald",
+            "Schneemann am Zaun",
+        ] {
+            assert_eq!(caption(text, &[]).as_deref(), Ok(text));
+        }
+    }
+
+    #[test]
     fn words_that_only_look_like_numbers_are_none() {
         let text = "Ein Zweig, zweifellos einfach: wir achten im Dreieck auf das siebte, \
                     elfenbeinfarbene Zelt, einen Moment, eintägig, Hunderte Male";
@@ -1014,7 +1068,7 @@ mod tests {
             caption("Hütte auf 1900 m", &[]),
             Err("Ohne Zahlen in Ziffern.".into())
         );
-        assert!(caption("Müde Wanderer am Hang", &[]).is_err());
+        assert!(caption("Müde Kühe am Hang", &[]).is_err());
         assert!(caption("Herrliche Sicht", &[]).is_err());
         assert!(caption("Zwei Kühe am Zaun", &[]).is_ok());
         assert!(caption("Steiler, anstrengender Hang", &[]).is_ok());

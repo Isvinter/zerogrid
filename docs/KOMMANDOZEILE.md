@@ -271,6 +271,14 @@ Jede Aufgabe kann auch ein eigenes Modell haben. Hier bewertet `clef-flash`, den
 cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --judge-model clef-flash --model gemma4:31b
 ```
 
+Am besten gefielen im Vergleich `qwen3.5:9b` zum Bewerten und `muse-glimmer-1.5` zum Schreiben:
+
+```sh
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --judge-model qwen3.5:9b --model muse-glimmer-1.5
+```
+
+Wer Fotos bewerten lässt, bekommt mehr mit Menschen: Sie haben Vorrang vor Landschaften.
+
 Bei `tours` gelten dieselben Angaben:
 
 | Angabe | Wirkung |
@@ -279,7 +287,7 @@ Bei `tours` gelten dieselben Angaben:
 | `--judge-model clef-flash` | bewertet die Fotos; geht vor `--model` |
 | `--caption-model gemma4:31b` | schreibt die Unterschriften der Fotos; geht vor `--model` |
 | `--text-model gemma4:31b` | schreibt Tagestexte, Zitate und den Titel; geht vor `--model` |
-| `--temperature 0.7` | wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.2. Mehr klingt lebendiger, geht aber öfter daneben. Fürs Bewerten gilt es nicht |
+| `--temperature 0.7` | wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.5. Mehr klingt lebendiger, geht aber öfter daneben. Fürs Bewerten gilt es nicht |
 | `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
 
 Wer nur einen Teil angibt, bekommt nur diesen: Mit `--judge-model` allein wählt das Modell die Fotos mit

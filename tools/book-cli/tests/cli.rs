@@ -1024,7 +1024,7 @@ fn a_model_for_one_part_leaves_the_others_plain() {
 #[test]
 fn the_temperature_is_for_writing_only() {
     needs_ffmpeg();
-    for (more, expected) in [(&["--temperature", "0,7"][..], 0.7), (&[], 0.2)] {
+    for (more, expected) in [(&["--temperature", "0,7"][..], 0.7), (&[], 0.5)] {
         let home = Home::new();
         let folder = photo_folder(&home);
         let server = ollama();

@@ -7,7 +7,7 @@ use crate::cli::ModelArgs;
 use crate::german::{self, MODELS};
 
 /// Keeps a text close to its notes, without always saying the same.
-const TEMPERATURE: f32 = 0.2;
+const TEMPERATURE: f32 = 0.5;
 
 /// What nobody does stays as it is without a model.
 #[derive(Default)]
