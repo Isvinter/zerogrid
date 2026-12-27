@@ -37,10 +37,19 @@ const SAME_SHAPE: f32 = 0.01;
 /// The room for photos on both pages of a spread, in mm².
 const SPREAD_AREA: f32 = 2.0 * 268.0 * 153.0;
 
+/// The most tours in the table on a spread.
+const TABLE_MOST: usize = 12;
+
 type Photos = BTreeMap<Uuid, BookPhoto>;
 
-/// The spreads of a book. `routes[i]` are the routes that end on day `i`.
-pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) -> Vec<Spread> {
+/// The spreads of a book. `routes[i]` are the routes that end on day `i`. Those
+/// that are `in_table` have no spread of their own, but share the last ones.
+pub(crate) fn spreads(
+    days: &[BookDay],
+    photos: &Photos,
+    routes: &[Vec<usize>],
+    in_table: &[usize],
+) -> Vec<Spread> {
     // Whether a day fits on half a spread, and has something to show there.
     let short =
         |day: Option<&BookDay>| day.is_some_and(|d| d.photos.len() <= HALF_MOST && is_shown(d));
@@ -74,12 +83,18 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
             }
         }
         let ended = routes.iter().take(next).skip(day).flatten();
+        let ended = ended.filter(|route| !in_table.contains(route));
         spreads.extend(ended.map(|&route| Spread::Route {
             route,
             left_out: false,
         }));
         day = next;
     }
+    let (n, parts) = (in_table.len(), in_table.len().div_ceil(TABLE_MOST));
+    spreads.extend((0..parts).map(|part| Spread::Tours {
+        routes: in_table[part * n / parts..(part + 1) * n / parts].to_vec(),
+        left_out: false,
+    }));
     spreads
 }
 
@@ -115,7 +130,7 @@ pub fn relayout(book: &mut Book, spread: usize) {
                 previous = Some(laid.template.shown());
             }
         }
-        Spread::Route { .. } => {}
+        Spread::Route { .. } | Spread::Tours { .. } => {}
     }
 }
 
@@ -389,8 +404,8 @@ mod tests {
     use crate::book::tests::{DAY, HOUR, L, P, days_of, note, source, tour};
     use crate::book::{Choice, make, notes_left_out};
     use crate::picture::Crop;
-    use crate::select::Amount;
-    use crate::source::Source;
+    use crate::select::{Amount, Picked};
+    use crate::source::{Note, Source, Tour};
     use crate::templates::{Spot, spots};
     use crate::write::{DayTexts, Texts};
 
@@ -398,12 +413,13 @@ mod tests {
         make(source, &days_of(source), Amount::Normal, &Texts::default())
     }
 
-    /// D: a day, T: two days, R: a route.
+    /// D: a day, T: two days, R: a route, O: other tours, in a table.
     fn kinds(book: &Book) -> String {
         let kind = |s: &Spread| match s {
             Spread::Day { .. } => 'D',
             Spread::TwoDays { .. } => 'T',
             Spread::Route { .. } => 'R',
+            Spread::Tours { .. } => 'O',
         };
         book.spreads.iter().map(kind).collect()
     }
@@ -416,7 +432,7 @@ mod tests {
                 let of = |half: &Half| half.laid.template.shown().clone();
                 format!("{}|{}", of(left), of(right))
             }
-            Spread::Route { .. } => String::new(),
+            Spread::Route { .. } | Spread::Tours { .. } => String::new(),
         }
     }
 
@@ -426,7 +442,7 @@ mod tests {
             Spread::TwoDays { left, right, .. } => [&left.laid, &right.laid]
                 .map(|l| &l.places.shown()[..])
                 .concat(),
-            Spread::Route { .. } => Vec::new(),
+            Spread::Route { .. } | Spread::Tours { .. } => Vec::new(),
         }
     }
 
@@ -877,6 +893,150 @@ mod tests {
         let mut source = source(&[&[L; 3], &[L; 3], &[L; 3]]);
         source.tours = vec![tour(1, &[HOUR, DAY + HOUR]), tour(2, &[2 * DAY + HOUR])];
         assert_eq!(kinds(&book(&source)), "DDRDR");
+    }
+
+    /// Tours on one day after the other, without anything else.
+    fn bare(tours: u128) -> Vec<Tour> {
+        (0..tours)
+            .map(|i| tour(i + 1, &[i as i64 * DAY + HOUR, i as i64 * DAY + 2 * HOUR]))
+            .collect()
+    }
+
+    fn timeless(id: u128) -> Tour {
+        let mut tour = tour(id, &[0, HOUR]);
+        for point in &mut tour.track.segments[0].points {
+            point.time_ms = None;
+        }
+        tour
+    }
+
+    fn of_tour(tour: u128, note: Note) -> Note {
+        Note {
+            tour: Some(Uuid::from_u128(tour)),
+            ..note
+        }
+    }
+
+    /// Four tours on four days: the first has photos, the third a note.
+    fn mixed(note: Note) -> Source {
+        let mut source = source(&[&[L; 3]]);
+        for photo in &mut source.photos {
+            photo.tour = Some(Uuid::from_u128(1));
+        }
+        source.tours = bare(4);
+        source.notes = vec![of_tour(3, note)];
+        source
+    }
+
+    fn tables(book: &Book) -> Vec<&[usize]> {
+        let routes = |s: &'_ Spread| matches!(s, Spread::Tours { .. });
+        let tables = book.spreads.iter().filter(|s| routes(s));
+        tables
+            .map(|s| match s {
+                Spread::Tours { routes, .. } => &routes[..],
+                _ => &[],
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tours_without_photos_and_notes_share_a_table() {
+        // Too long to be printed, but there.
+        let book = book(&mixed(note(2, &"x".repeat(161))));
+        assert_eq!(kinds(&book), "DRRO");
+        assert_eq!(tables(&book), [[1, 3]]);
+        assert!(matches!(book.spreads[1], Spread::Route { route: 0, .. }));
+        assert!(matches!(book.spreads[2], Spread::Route { route: 2, .. }));
+        assert_eq!(book.routes[3].date, "04.01.1970");
+    }
+
+    #[test]
+    fn a_single_tour_keeps_its_way() {
+        let source = Source {
+            tours: bare(1),
+            ..Source::default()
+        };
+        assert_eq!(kinds(&book(&source)), "R");
+    }
+
+    #[test]
+    fn a_note_without_text_does_not_count() {
+        let book = book(&mixed(note(2, " \n")));
+        assert_eq!(kinds(&book).chars().last(), Some('O'));
+        assert_eq!(tables(&book), [[1, 2, 3]]);
+    }
+
+    #[test]
+    fn a_tour_of_which_no_photo_was_chosen_keeps_its_way() {
+        let source = mixed(note(2, "kurz"));
+        let nothing = vec![Picked::default(); 4];
+        let book = make(&source, &nothing, Amount::Normal, &Texts::default());
+        assert!(matches!(book.spreads[0], Spread::Route { route: 0, .. }));
+        assert_eq!(tables(&book), [[1, 3]]);
+    }
+
+    #[test]
+    fn what_names_no_tour_belongs_to_the_tours_of_its_day() {
+        // As in a folder, where no photo and no note knows its tour.
+        let mut source = source(&[&[L; 3]]);
+        source.tours = bare(3);
+        source.notes = vec![note(1, &"x".repeat(161))];
+        let book = book(&source);
+        assert_eq!(kinds(&book), "DRRO");
+        assert_eq!(tables(&book), [[2]]);
+    }
+
+    #[test]
+    fn many_tours_are_spread_evenly() {
+        let rows_per_spread = |tours| -> Vec<usize> {
+            let book = book(&Source {
+                tours: bare(tours),
+                ..Source::default()
+            });
+            assert!(tables(&book).concat().into_iter().eq(0..tours as usize));
+            tables(&book).iter().map(|t| t.len()).collect()
+        };
+        assert_eq!(rows_per_spread(25), [8, 8, 9]);
+        assert_eq!(rows_per_spread(12), [12]);
+        assert_eq!(rows_per_spread(13), [6, 7]);
+    }
+
+    #[test]
+    fn a_table_is_in_the_order_of_the_starts() {
+        // The first one ends after the others.
+        let tours = vec![
+            tour(1, &[HOUR, 2 * DAY + HOUR]),
+            tour(2, &[DAY + 2 * HOUR]),
+            tour(3, &[DAY + HOUR]),
+            // Without a time, but with a line; only the second has a day.
+            Tour {
+                name: Some("Am See".into()),
+                ..timeless(4)
+            },
+            Tour {
+                name: Some("1970-01-02 10:05 Wandern".into()),
+                ..timeless(5)
+            },
+        ];
+        let book = book(&Source {
+            tours,
+            ..Source::default()
+        });
+        let [table] = tables(&book)[..] else {
+            unreachable!()
+        };
+        let of = |&route: &usize| book.routes[route].tour;
+        assert_eq!(
+            table.iter().map(of).collect::<Vec<_>>(),
+            ids(&[1, 5, 3, 2, 4])
+        );
+        assert_eq!(
+            table
+                .iter()
+                .map(|&r| book.routes[r].date.as_str())
+                .collect::<Vec<_>>(),
+            ["01.01.1970", "02.01.1970", "02.01.1970", "02.01.1970", ""]
+        );
     }
 
     #[test]

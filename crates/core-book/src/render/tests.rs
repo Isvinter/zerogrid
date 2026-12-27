@@ -39,7 +39,7 @@ fn copy_of(dir: &TempDir, photo: Uuid) -> PathBuf {
 }
 
 /// A book of all photos of a source, and its folder with their copies.
-fn sample(source: &Source) -> (Book, TempDir) {
+pub(super) fn sample(source: &Source) -> (Book, TempDir) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join(PHOTOS)).unwrap();
     for photo in &source.photos {
@@ -57,7 +57,7 @@ fn sample(source: &Source) -> (Book, TempDir) {
     )
 }
 
-fn set(sample: &(Book, TempDir)) -> Typeset {
+pub(super) fn set(sample: &(Book, TempDir)) -> Typeset {
     typeset(&sample.0, sample.1.path(), Purpose::Screen).unwrap()
 }
 
@@ -73,7 +73,7 @@ fn walk(frame: &Frame, from: Point, see: &mut impl FnMut(Point, &FrameItem)) {
 }
 
 /// The texts of a page with their left, upper, right and lower edge in mm.
-fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
+pub(super) fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
     let mut found = Vec::new();
     walk(
         &t.document.pages()[page].frame,
@@ -90,7 +90,7 @@ fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
 }
 
 /// What is written on a page, without the marks where a word may break.
-fn text(t: &Typeset, page: usize) -> String {
+pub(super) fn text(t: &Typeset, page: usize) -> String {
     let texts = texts(t, page);
     let texts: Vec<&str> = texts.iter().map(|(t, _)| t.text.as_str()).collect();
     texts.join("|").replace('\u{200b}', "")
@@ -105,7 +105,7 @@ fn missing_glyphs(t: &Typeset) -> usize {
 }
 
 /// Whether all texts of a page keep 8 mm from its edges, the fold too.
-fn inside_page(t: &Typeset, page: usize) -> bool {
+pub(super) fn inside_page(t: &Typeset, page: usize) -> bool {
     texts(t, page)
         .iter()
         .all(|(_, [left, top, right, bottom])| {
@@ -770,9 +770,13 @@ fn stay_in_their_areas(sample: &(Book, TempDir)) {
         assert!((text.size.to_mm() - 0.7 * 4.8).abs() < 0.01);
     }
     assert!(text(&t, 1).contains('…'));
-    // No text lies on another one.
+    nothing_overlaps(&t);
+}
+
+/// No text lies on another one.
+pub(super) fn nothing_overlaps(t: &Typeset) {
     for page in 0..t.pages() {
-        let texts = texts(&t, page);
+        let texts = texts(t, page);
         for (i, (a, p)) in texts.iter().enumerate() {
             for (b, q) in &texts[i + 1..] {
                 let apart = p[2] <= q[0] + 0.01
@@ -919,7 +923,7 @@ fn a_spread_left_out_is_not_printed() {
                 *left_out = true;
                 2
             }
-            Spread::Route { left_out, .. } => {
+            Spread::Route { left_out, .. } | Spread::Tours { left_out, .. } => {
                 *left_out = true;
                 0
             }

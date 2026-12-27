@@ -92,20 +92,32 @@ pub(crate) fn tour_name(tour: &Tour) -> String {
     if let Some(name) = given_name(tour) {
         return name.to_owned();
     }
-    let by_app = tour
-        .name
-        .as_deref()
-        .map(str::trim)
-        .and_then(date_of_recording);
     let what = match tour.activity {
         Activity::Other => "Tour",
         activity => activity.german_name(),
     };
-    match tour.times().min().map(LocalTime::date).or(by_app) {
+    match day_of(tour) {
         Some(date) => format!("{what} am {}", full_date(date)),
         None => what.to_owned(),
     }
 }
+
+/// The day a tour began, by its points or by the name Trail gave it.
+pub(crate) fn day_of(tour: &Tour) -> Option<Date> {
+    let by_app = || date_of_recording(tour.name.as_deref()?.trim());
+    tour.times().min().map(LocalTime::date).or_else(by_app)
+}
+
+/// "12.07.2026"
+pub(crate) fn short_date(date: Date) -> String {
+    let (day, month) = (date.day(), u8::from(date.month()));
+    format!("{day:02}.{month:02}.{:04}", date.year())
+}
+
+/// Labels of [`rows`], by which the table finds its values.
+pub(crate) const DISTANCE: &str = "Strecke";
+pub(crate) const ASCENT: &str = "Aufstieg";
+pub(crate) const DURATION: &str = "Dauer";
 
 /// What is known about a route, as label and value.
 pub(crate) fn rows(stats: &TrackStats) -> Vec<(String, String)> {
@@ -113,9 +125,9 @@ pub(crate) fn rows(stats: &TrackStats) -> Vec<(String, String)> {
     let duration = (minutes > 0).then(|| format!("{}:{:02} Stunden", minutes / 60, minutes % 60));
     let highest = stats.max_ele_m.filter(|m| m.is_finite()).map(metres);
     [
-        ("Strecke", distance(stats.distance_m)),
-        ("Aufstieg", ascent(stats.ascent_m)),
-        ("Dauer", duration),
+        (DISTANCE, distance(stats.distance_m)),
+        (ASCENT, ascent(stats.ascent_m)),
+        (DURATION, duration),
         ("Höchster Punkt", highest),
     ]
     .into_iter()

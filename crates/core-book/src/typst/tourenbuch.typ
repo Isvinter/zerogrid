@@ -51,6 +51,11 @@
   ),
   hour: (size: 3.6, look: text.with(fill: grey), at: center, whole: plain),
   name: (size: 5, look: text.with(fill: grey), at: left, whole: plain),
+  // The names of tours in a table and below their ways. Beside others in the
+  // same line, so also a smaller one keeps the baseline.
+  entry: (size: 5, look: text.with(fill: black), at: left, whole: plain, baseline: true),
+  way: (size: 3.8, look: text.with(fill: grey), at: center, whole: plain, baseline: true),
+  column: (size: 5, look: text.with(fill: grey), at: right, whole: plain),
   value: (size: 5, look: text.with(fill: black), at: right, whole: plain),
 )
 
@@ -139,7 +144,12 @@
 
 #let drawn = (
   photo: it => image(it.file, width: it.w * 1mm, height: it.h * 1mm, fit: "stretch"),
-  text: it => context fit(it, it.h, steps),
+  text: it => context {
+    let (style, body) = (styles.at(it.style), fit(it, it.h, steps))
+    if style.at("baseline", default: false) {
+      move(dy: 0.75 * (style.size * 1mm - measure(body).height), body)
+    } else { body }
+  },
   title: it => titled((style: "title", ..it)),
   axis: it => rect(width: it.w * 1mm, height: it.h * 1mm, fill: blue),
   // A stroke: a filled area this thin can vanish on a screen.

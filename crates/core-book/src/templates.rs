@@ -545,7 +545,7 @@ pub(crate) fn named(name: &str) -> Option<Template> {
 }
 
 /// What lies where on a spread, for the setting and later for clicks in Base.
-/// Nothing on the page of a route. The text and the quote of a day are on its
+/// Nothing on the pages of routes. The text and the quote of a day are on its
 /// first spread only, its second note on the second one. A spread that is left
 /// out has its spots all the same, a photo that is left out has none.
 pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
@@ -857,14 +857,18 @@ mod tests {
     }
 
     #[test]
-    fn a_route_and_a_spread_that_is_not_there_have_no_spots() {
+    fn ways_and_a_spread_that_is_not_there_have_no_spots() {
         let mut book = make(&source(&[]), &[], Amount::Normal, &Texts::default());
         book.title = Choice::from(String::new());
         book.spreads = vec![Spread::Route {
             route: 0,
             left_out: false,
         }];
-        assert!(spots(&book, 0).is_empty());
+        book.spreads.push(Spread::Tours {
+            routes: vec![0],
+            left_out: false,
+        });
+        assert!(spots(&book, 0).is_empty() && spots(&book, 1).is_empty());
         assert!(spots(&book, 7).is_empty());
     }
 

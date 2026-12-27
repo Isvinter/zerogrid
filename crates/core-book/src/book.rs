@@ -24,7 +24,9 @@ use crate::write::{DayTexts, Texts};
 use crate::{layout, texts};
 
 /// Of the shape a [`Book`] is stored in; to be raised when it changes.
-pub(crate) const BOOK_VERSION: u32 = 2;
+pub(crate) const BOOK_VERSION: u32 = 3;
+/// The oldest that can still be read: version 2 has no table of tours.
+pub(crate) const OLDEST_BOOK_VERSION: u32 = 2;
 
 /// The most points of a height profile.
 const PROFILE_MOST: usize = 500;
@@ -126,6 +128,10 @@ pub struct BookDay {
 pub struct Route {
     pub tour: Uuid,
     pub name: String,
+    /// The day of the tour for the table, "12.07.2026"; empty if unknown, as in
+    /// every book of version 2.
+    #[serde(default)]
+    pub date: String,
     /// Longitude and latitude, section by section.
     pub line: Vec<Vec<[f64; 2]>>,
     /// Metres along and metres high; empty if the heights are not known.
@@ -157,6 +163,11 @@ pub enum Spread {
     },
     Route {
         route: usize,
+        left_out: bool,
+    },
+    /// Tours without photos and notes, by their places in [`Book::routes`].
+    Tours {
+        routes: Vec<usize>,
         left_out: bool,
     },
 }
@@ -192,7 +203,8 @@ impl Spread {
         match self {
             Spread::Day { left_out, .. }
             | Spread::TwoDays { left_out, .. }
-            | Spread::Route { left_out, .. } => *left_out,
+            | Spread::Route { left_out, .. }
+            | Spread::Tours { left_out, .. } => *left_out,
         }
     }
 
@@ -203,7 +215,7 @@ impl Spread {
             Spread::TwoDays { left, right, .. } => {
                 vec![(left.day, &left.laid), (right.day, &right.laid)]
             }
-            Spread::Route { .. } => Vec::new(),
+            Spread::Route { .. } | Spread::Tours { .. } => Vec::new(),
         }
     }
 }
@@ -272,6 +284,7 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
         ended.push(ending);
     }
 
+    let in_table = bare(source, &source_days, &routes);
     let photos = picked
         .iter()
         .flat_map(|p| &p.chosen)
@@ -299,11 +312,40 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
             .map(|(first, last)| texts::period(first, last))
             .unwrap_or_default(),
         cover: cover(picked).into(),
-        spreads: layout::spreads(&book_days, &photos, &ended),
+        spreads: layout::spreads(&book_days, &photos, &ended, &in_table),
         photos,
         days: book_days,
         routes,
     }
+}
+
+/// The places of the routes of which there is nothing but the way: no photo, not
+/// even one that was not chosen, and no note with a text. In the order of their
+/// starts, last what has no date. None if there is only one route.
+fn bare(source: &Source, days: &[Day], routes: &[Route]) -> Vec<usize> {
+    if routes.len() < 2 {
+        return Vec::new();
+    }
+    let has_more = |tour: Uuid| {
+        days.iter().any(|day| {
+            // What names no tour, as in a folder, belongs to those of its day.
+            let is_of = |of: Option<Uuid>| match of {
+                Some(of) => of == tour,
+                None => day.tours.contains(&tour),
+            };
+            let mut notes = day.notes.iter().filter(|n| !n.text.trim().is_empty());
+            day.photos.iter().any(|p| is_of(p.tour)) || notes.any(|n| is_of(n.tour))
+        })
+    };
+    let mut bare: Vec<usize> = (0..routes.len())
+        .filter(|&i| !has_more(routes[i].tour))
+        .collect();
+    bare.sort_by_key(|&i| {
+        let tour = source.tours.iter().find(|t| t.id == routes[i].tour);
+        let day = tour.and_then(texts::day_of);
+        (day.is_none(), day, tour.and_then(|tour| tour.times().min()))
+    });
+    bare
 }
 
 /// How many notes of `source` are not printed in `book`, which was made of it.
@@ -436,6 +478,9 @@ fn route(tour: &Tour) -> Option<Route> {
     (!line.is_empty() || !rows.is_empty()).then(|| Route {
         tour: tour.id,
         name: texts::tour_name(tour),
+        date: texts::day_of(tour)
+            .map(texts::short_date)
+            .unwrap_or_default(),
         line,
         profile: profile(&tour.track),
         rows,
@@ -777,7 +822,7 @@ pub(crate) mod tests {
             ..Texts::default()
         };
         let book = make(&source, &picked, Amount::Many, &texts);
-        assert_eq!((book.version, book.amount), (2, Amount::Many));
+        assert_eq!((book.version, book.amount), (3, Amount::Many));
         assert_eq!(book.id.get_version_num(), 7);
         let id = Uuid::from_u128;
         assert_eq!(
@@ -814,7 +859,7 @@ pub(crate) mod tests {
     #[test]
     fn an_empty_source_makes_an_empty_book() {
         let book = make(&Source::default(), &[], Amount::Normal, &Texts::default());
-        assert_eq!(book.version, 2);
+        assert_eq!(book.version, 3);
         assert_eq!(*book.cover.shown(), None);
         assert!(book.days.is_empty() && book.spreads.is_empty());
     }
@@ -1001,6 +1046,10 @@ pub(crate) mod tests {
         let mut book = book(&source);
         book.days[0].quote.edited = Some(Some("anders".into()));
         assert_eq!(book.spreads.len(), 3);
+        book.spreads.push(Spread::Tours {
+            routes: vec![0],
+            left_out: false,
+        });
         for spread in &mut book.spreads {
             match spread {
                 Spread::Day { laid, left_out, .. } => {
@@ -1009,7 +1058,9 @@ pub(crate) mod tests {
                     laid.places.edited = Some(laid.places.suggested.clone());
                     *left_out = true;
                 }
-                Spread::TwoDays { left_out, .. } | Spread::Route { left_out, .. } => {
+                Spread::TwoDays { left_out, .. }
+                | Spread::Route { left_out, .. }
+                | Spread::Tours { left_out, .. } => {
                     *left_out = true;
                 }
             }
@@ -1093,8 +1144,8 @@ pub(crate) mod tests {
     }
 
     /// A book of version 1 in the shape of this one, with what it did not know:
-    /// the notes of its quotes and the tours of its routes.
-    fn reshaped(mut book: Value, quote_notes: &[Option<usize>], tours: &[Uuid]) -> Book {
+    /// the notes of its quotes, and the tours of its routes with their days.
+    fn reshaped(mut book: Value, quote_notes: &[Option<usize>], tours: &[(Uuid, &str)]) -> Book {
         fn laid(of: &mut Value) {
             let of = of.as_object_mut().unwrap();
             let slot = |id: &Value| json!({"photo": {"suggested": id}});
@@ -1107,7 +1158,7 @@ pub(crate) mod tests {
             });
             of.insert("laid".into(), laid);
         }
-        book["version"] = 2.into();
+        book["version"] = 3.into();
         for spread in book["spreads"].as_array_mut().unwrap() {
             let (kind, spread) = spread.as_object_mut().unwrap().iter_mut().next().unwrap();
             match kind.as_str() {
@@ -1123,8 +1174,9 @@ pub(crate) mod tests {
             day["second"] = json!({"suggested": null});
         }
         let routes = book["routes"].as_array_mut().unwrap();
-        for (route, tour) in routes.iter_mut().zip(tours) {
+        for (route, (tour, date)) in routes.iter_mut().zip(tours) {
             route["tour"] = json!(tour);
+            route["date"] = json!(date);
             route["map_tried"] = false.into();
         }
         serde_json::from_value(book).unwrap()
@@ -1134,7 +1186,8 @@ pub(crate) mod tests {
     fn without_texts_the_book_is_that_of_step_1() {
         // Written by the code of step 1 (23a2989e) for the same source.
         let stored = include_str!("../../../fixtures/books/step-1.json");
-        let tours = [1, 2].map(Uuid::from_u128);
+        let tours = [(1, "01.01.1970"), (2, "02.01.1970")];
+        let tours = tours.map(|(id, date)| (Uuid::from_u128(id), date));
         let stored = serde_json::from_str(stored).unwrap();
         let stored = reshaped(stored, &[Some(1), Some(0), None], &tours);
         let (source, picked) = invented();

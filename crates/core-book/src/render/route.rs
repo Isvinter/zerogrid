@@ -15,43 +15,42 @@ pub(super) const MAP: Rect = rect(24.0, 24.0, 250.0, 146.0);
 pub(super) const MARK: f32 = 3.0;
 /// Points of a track nearer than this to the last one say nothing in print.
 const TRACK_STEP: f32 = 0.1;
+/// The top of the heading, and of the first row; how high each row is, and
+/// where its text stands in it. A rule ends it.
+pub(super) const HEADING_TOP: f32 = 22.0;
+pub(super) const ROWS_TOP: f32 = 44.0;
+pub(super) const ROW: f32 = 11.3;
+pub(super) const IN_ROW: f32 = 2.4;
+pub(super) const ROW_TEXT: f32 = 6.5;
+pub(super) const RULE: f32 = 0.2;
 const PROFILE: Rect = rect(317.0, 120.0, 257.0, 50.0);
 /// The least difference of height a profile is as high as, in metres: a way
 /// along a lake must not look like the Alps.
 const PROFILE_LEAST_M: f32 = 50.0;
 
 pub(super) fn route_items(route: &Route, several: bool, cuts: &mut Vec<Cut>) -> Vec<Item> {
-    let mut items = Vec::new();
-    let sections = way(&route.line, &MAP);
-    let start = sections.first().and_then(|s| s.first()).copied();
-    let goal = sections.last().and_then(|s| s.last()).copied();
-    if let Some((start, goal)) = start.zip(goal) {
-        items.push(item(
-            MAP,
-            What::Track {
-                sections,
-                start,
-                goal,
-            },
-        ));
-    }
+    let mut items = Vec::from_iter(track(&route.line, MAP));
     if let Some(map) = route.map.as_ref().filter(|map| is_plain_name(map)) {
         let file = cut_from(map.clone(), Crop::default(), MAP, None, cuts);
         let credit = clean(route.credit.as_deref().unwrap_or_default(), false);
         items.push(item(MAP, What::Map { file, credit }));
     }
     let left = PROFILE.x;
-    let heading = rect(left, 22.0, PROFILE.w, HEADING_HEIGHT);
+    let heading = rect(left, HEADING_TOP, PROFILE.w, HEADING_HEIGHT);
     items.push(text("heading", heading, "Die Strecke"));
     if several {
         items.push(text("name", rect(left, 34.0, PROFILE.w, 7.0), &route.name));
     }
-    let mut y = 44.0;
+    let mut y = ROWS_TOP;
     for (label, value) in &route.rows {
-        items.push(text("name", rect(left, y + 2.4, 75.0, 6.5), label));
-        items.push(text("value", rect(left + 75.0, y + 2.4, 75.0, 6.5), value));
-        y += 11.3;
-        items.push(item(rect(left, y, 150.0, 0.2), What::Rule));
+        items.push(text("name", rect(left, y + IN_ROW, 75.0, ROW_TEXT), label));
+        items.push(text(
+            "value",
+            rect(left + 75.0, y + IN_ROW, 75.0, ROW_TEXT),
+            value,
+        ));
+        y += ROW;
+        items.push(item(rect(left, y, 150.0, RULE), What::Rule));
     }
     if let Some(points) = profile(&route.profile) {
         items.push(item(PROFILE, What::Profile { points }));
@@ -60,6 +59,19 @@ pub(super) fn route_items(route: &Route, several: bool, cuts: &mut Vec<Cut>) -> 
         items.push(text("caption", below, told));
     }
     items
+}
+
+/// A track with the marks at its ends; `None` if it has no point.
+pub(super) fn track(line: &[Vec<[f64; 2]>], place: Rect) -> Option<Item> {
+    let sections = way(line, &place);
+    let start = *sections.first()?.first()?;
+    let goal = *sections.last()?.last()?;
+    let track = What::Track {
+        sections,
+        start,
+        goal,
+    };
+    Some(item(place, track))
 }
 
 /// Whether it is the name of a file and no path, which could lead out of the

@@ -185,6 +185,9 @@ export async function booksSelfTest(
     await openView("tours");
     await tours.importPaths([...setup.tours]);
     await until("two tours", () => document.querySelectorAll("#track-list li[data-id]").length === 2);
+    // Without a note it would only be a line in the table, and have no map.
+    const way = (await api.tracksList()).find(({ name }) => name === WAY)!;
+    await api.noteAdd(way.id, null, "Blick auf den Eibsee.");
     await openView("plan");
     await mapRests(view);
     const map = mapState(view);

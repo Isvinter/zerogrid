@@ -6,8 +6,9 @@ use uuid::Uuid;
 use super::axis::{AXIS, Axis, LEFT_AXIS, RIGHT_AXIS};
 use super::fonts::clean;
 use super::route::route_items;
+use super::table::table_items;
 use crate::BookError;
-use crate::book::{Book, Choice, Spread};
+use crate::book::{Book, Choice, Route, Spread};
 use crate::picture::Crop;
 use crate::store::PHOTOS;
 use crate::templates::{Rect, Spot, cover_places, spots};
@@ -141,6 +142,12 @@ pub(super) fn cut_from(
     file
 }
 
+/// Whether a tour of the book has pages of its own.
+fn has_ways(book: &Book) -> bool {
+    let mut spreads = book.spreads.iter();
+    spreads.any(|spread| matches!(spread, Spread::Route { .. }))
+}
+
 /// The day a photo is on in a spread: one the user put there was not chosen for
 /// any day.
 pub(super) fn name_of_day(book: &Book, spread: usize, photo: Uuid) -> String {
@@ -198,17 +205,23 @@ pub(super) fn spread(
     };
     let missing = || BookError::Typeset(format!("there is no spread {index} in the book"));
     let this = book.spreads.get(index).ok_or_else(missing)?;
+    let route_of = |route: usize| {
+        let missing = || BookError::Typeset(format!("there is no route {route} in the book"));
+        book.routes.get(route).ok_or_else(missing)
+    };
     let axes = match this {
         Spread::Day { .. } => &[AXIS][..],
         Spread::TwoDays { .. } => &[LEFT_AXIS, RIGHT_AXIS],
         Spread::Route { route, .. } => {
-            let missing = || BookError::Typeset(format!("there is no route {route} in the book"));
             let several = book.routes.len() > 1;
-            return Ok(route_items(
-                book.routes.get(*route).ok_or_else(missing)?,
-                several,
-                cuts,
-            ));
+            return Ok(route_items(route_of(*route)?, several, cuts));
+        }
+        Spread::Tours { routes, .. } => {
+            let tours: Vec<&Route> = routes
+                .iter()
+                .map(|route| route_of(*route))
+                .collect::<Result<_, _>>()?;
+            return Ok(table_items(&tours, has_ways(book)));
         }
     };
     let mut items = Vec::new();

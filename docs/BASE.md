@@ -363,7 +363,8 @@ Das erste Öffnen nach dem Start der App liest alle Dateien einmal.
 ## Kreativ
 
 „Kreativ“ in der Leiste macht aus Touren ein **Fotobuch** im Format A4 quer. Base wählt die Fotos aus,
-verteilt sie auf die Seiten und setzt Notizen, Strecke und Höhenprofil dazu. Flüge kommen nicht hinein.
+verteilt sie auf die Seiten und setzt Notizen, Strecke und Höhenprofil dazu. In einem Buch aus mehreren
+Touren stehen die ohne Fotos und Notizen zusammen in einer Tabelle am Ende. Flüge kommen nicht hinein.
 Deine Fotos und Touren werden dabei nur gelesen.
 
 **Ein Buch machen:**
@@ -407,9 +408,9 @@ Belichtung und mit schlichten Texten.
 ein Modell, das nicht mehr antwortet. Was fertig ist, bleibt, und „Fortsetzen“ macht dort weiter.
 Antwortet das Modell nicht mehr, gibt es auch „Ohne Modell fertigstellen“.
 
-**Karten:** Zu jeder Strecke zeichnet Base eine Karte, wenn eine installierte und eingeblendete Region
-die ganze Strecke enthält. Sonst steht nur die Linie da, und sie bleibt in diesem Buch auch dann, wenn die
-Region später dazukommt; dafür das Buch neu erstellen. Karten aus dem Netz benutzt Base dafür nie.
+**Karten:** Zu jeder Strecke mit eigener Seite zeichnet Base eine Karte, wenn eine installierte und
+eingeblendete Region die ganze Strecke enthält. Sonst steht nur die Linie da, und sie bleibt in diesem
+Buch auch dann, wenn die Region später dazukommt; dafür das Buch neu erstellen. Karten aus dem Netz benutzt Base dafür nie.
 
 **PDF:** „Als PDF speichern …“ bietet zwei Arten an:
 

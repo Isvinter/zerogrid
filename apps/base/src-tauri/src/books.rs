@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use core_app::App;
 use core_book::{
-    Amount, Book, Entry, Order, Problem, Progress, Purpose, Source, Spot, Store, StoreError,
-    Unread, Why, forget_photos, from_tours, map_place, part_key, spots_of_part, texts, too_coarse,
-    typeset,
+    Amount, Book, Entry, Order, Problem, Progress, Purpose, Source, Spot, Spread, Store,
+    StoreError, Unread, Why, forget_photos, from_tours, map_place, part_key, spots_of_part, texts,
+    too_coarse, typeset,
 };
 use core_storage::Scope;
 use ollama_model::Ollama;
@@ -573,10 +573,16 @@ fn open_parts(book: &Book) -> Vec<OpenPart> {
     parts(book).into_iter().map(open).collect()
 }
 
+/// None for the tours of the table: they are lines beside it.
 fn wanted_maps(book: &Book) -> Vec<WantedMap> {
+    let in_table = |route: usize| {
+        let mut spreads = book.spreads.iter();
+        spreads.any(|s| matches!(s, Spread::Tours { routes, .. } if routes.contains(&route)))
+    };
     let routes = book.routes.iter().enumerate();
     routes
         .filter(|(_, route)| route.map.is_none() && !route.map_tried)
+        .filter(|(i, _)| !in_table(*i))
         .map(|(i, route)| WantedMap {
             route: i,
             line: route.line.clone(),
@@ -1404,6 +1410,25 @@ pub(crate) mod tests {
         assert_eq!((route().map, route().credit), (None, None));
         assert!(route().map_tried && files().is_empty());
         assert_eq!(wanted(), 0);
+    }
+
+    #[test]
+    fn no_map_is_asked_for_a_tour_of_the_table() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(Scope::Unowned);
+        let mut book = place.books.store.book(id).unwrap();
+        let bare = book.routes.len();
+        book.routes.push(book.routes[0].clone());
+        assert!(wanted_maps(&book).iter().any(|m| m.route == bare));
+        book.spreads.push(Spread::Tours {
+            routes: vec![bare],
+            left_out: false,
+        });
+        assert!(wanted_maps(&book).iter().all(|m| m.route != bare));
+        assert_eq!(wanted_maps(&book).len(), bare);
     }
 
     #[test]

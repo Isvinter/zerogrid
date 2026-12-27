@@ -6,6 +6,7 @@ mod axis;
 mod fonts;
 mod pages;
 mod route;
+mod table;
 #[cfg(test)]
 mod tests;
 mod world;
