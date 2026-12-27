@@ -31,11 +31,11 @@ pub use folder::from_folder;
 pub use layout::relayout;
 pub use model::{Judge, Kind, ModelError, Writer};
 pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
-pub use render::{Purpose, Typeset, too_coarse, typeset};
+pub use render::{Purpose, Typeset, map_place, part_key, preview, too_coarse, typeset};
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
 pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
-pub use store::{Entry, Order, Progress, State, Store, StoreError, Why};
-pub use templates::{Rect, Spot, Template, spots};
+pub use store::{Entry, Order, PHOTOS, Progress, State, Store, StoreError, Why};
+pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;

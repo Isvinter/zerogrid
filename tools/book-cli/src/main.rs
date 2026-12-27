@@ -18,7 +18,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Mutex, Once, PoisonError};
 
 use core_book::{
-    Amount, Done, Halt, Helpers, Kind, OnGone, Produced, Purpose, Run, Source, Stage, days,
+    Amount, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run, Source, Stage, days,
     from_folder, notes_left_out, picked, produce, ranks, too_coarse, typeset,
 };
 use picture_tools::TOOLS;
@@ -229,25 +229,24 @@ fn make_book(
         count(source.photos.len(), "Foto", "Fotos"),
         count(source.notes.len(), "Notiz", "Notizen"),
     ));
-    // Gone at the end, unless the copies are to be kept.
+    // The folder of the book; gone at the end, unless it is to be kept.
     let temporary;
-    let copies = match &args.keep {
-        Some(dir) => {
-            std::fs::create_dir_all(dir).map_err(|e| not_written(dir, &e))?;
-            dir.as_path()
-        }
+    let folder = match &args.keep {
+        Some(dir) => dir.as_path(),
         None => {
             temporary = tempfile::tempdir()
                 .map_err(|e| format!("Ein Ordner für die Kopien lässt sich nicht anlegen: {e}"))?;
             temporary.path()
         }
     };
+    let copies = folder.join(PHOTOS);
+    std::fs::create_dir_all(&copies).map_err(|e| not_written(&copies, &e))?;
     let Produced {
         book,
         unreadable,
         plain,
         quotes_written,
-    } = arrange(source, args, models, copies)?;
+    } = arrange(source, args, models, &copies)?;
     let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
     problems.extend(unreadable.iter().map(|photo| german::unreadable(photo)));
     problems.extend(german::notes_left_out(
@@ -267,7 +266,7 @@ fn make_book(
         true => Purpose::Print,
         false => Purpose::Screen,
     };
-    let pages = typeset(&book, copies, purpose).map_err(german::error)?;
+    let pages = typeset(&book, folder, purpose).map_err(german::error)?;
     let pdf = pages.pdf().map_err(german::error)?;
     if let Some(dir) = &args.png {
         std::fs::create_dir_all(dir).map_err(|e| not_written(dir, &e))?;

@@ -36,6 +36,7 @@ uuid.workspace = true
 core-location.workspace = true
 kamadak-exif.workspace = true
 lopdf.workspace = true
+png.workspace = true
 tempfile.workspace = true
 
 [lints]

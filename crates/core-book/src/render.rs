@@ -3,18 +3,21 @@
 //! to it in memory: no disk, no network, no fonts of the system.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use image::RgbImage;
+use image::imageops;
 use rayon::prelude::*;
 use serde::Serialize;
 use typst::diag::{FileError, FileResult, SourceDiagnostic, Warned};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
 use typst::text::{Font, FontBook, is_default_ignorable};
-use typst::utils::LazyHash;
+use typst::utils::{LazyHash, hash128};
 use typst::{Library, LibraryExt, World};
-use typst_layout::PagedDocument;
+use typst_layout::{Page, PagedDocument};
 use typst_pdf::PdfOptions;
 use typst_render::RenderOptions;
 use unicode_normalization::UnicodeNormalization;
@@ -23,8 +26,9 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, BookDay, Choice, Route, Spread};
-use crate::picture::{Crop, MAX_THREADS, Measured, cut, dpi_of};
-use crate::templates::{Rect, Spot, spots};
+use crate::picture::{Crop, MAX_THREADS, Measured, cut, dpi_of, encode};
+use crate::store::PHOTOS;
+use crate::templates::{Part, Rect, Spot, cover_places, spots};
 use crate::when::LocalTime;
 
 const TEMPLATE: &str = include_str!("typst/tourenbuch.typ");
@@ -36,7 +40,8 @@ const BLEED: f32 = 3.0;
 /// Below this, a printed photo looks coarse.
 const COARSE_DPI: u32 = 150;
 /// The most a page is rendered with; A4 has 7000 px across then.
-const PNG_MOST_DPI: f32 = 600.0;
+const MOST_DPI: f32 = 600.0;
+const PREVIEW_QUALITY: u8 = 85;
 
 /// The fold of a double page; no text comes nearer to it than 8 mm.
 const FOLD: f32 = 297.0;
@@ -62,7 +67,8 @@ const HEADING_HEIGHT: f32 = 10.2;
 const BELOW_HEADING: f32 = 16.0;
 const CAPTION_GAP: f32 = 2.0;
 
-const TRACK: Rect = rect(24.0, 24.0, 250.0, 146.0);
+/// The place of a track, or of a map with the track on it.
+const MAP: Rect = rect(24.0, 24.0, 250.0, 146.0);
 /// Room around a track for the marks at its ends.
 const MARK: f32 = 3.0;
 /// Points of a track nearer than this to the last one say nothing in print.
@@ -90,9 +96,10 @@ pub struct Typeset {
     warnings: Vec<String>,
 }
 
-/// Sets a book. `photos` is the folder of the book copies (`<id>.jpg`); one
-/// that is missing is an error with the name of its day.
-pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, BookError> {
+/// Sets a book. `dir` is its folder, with the copies in `photos` (`<id>.jpg`)
+/// and its maps. A copy that is missing is an error with the name of its day; a
+/// map that is missing or no JPEG is replaced by the line of the way.
+pub fn typeset(book: &Book, dir: &Path, purpose: Purpose) -> Result<Typeset, BookError> {
     let (dpi, bleed) = match purpose {
         Purpose::Screen => (150.0, 0.0),
         Purpose::Print => (300.0, BLEED),
@@ -101,21 +108,82 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
     let data = Data {
         title: clean(book.title.shown(), false),
         bleed,
-        cover: cover(book, &mut cuts),
+        cover: Some(cover(book, &mut cuts)),
         spreads: printed(book)
             .map(|i| spread(book, i, &mut cuts))
             .collect::<Result<_, _>>()?,
+        back: true,
     };
-    let data = serde_json::to_vec(&data).map_err(|e| BookError::Typeset(e.to_string()))?;
-    let cut_out = |c: &Cut| {
-        let copy = photos.join(format!("{}.jpg", c.photo));
-        match cut(&copy, c.w, c.h, c.crop, dpi) {
-            Ok(jpeg) => Ok((c.file.clone(), jpeg)),
-            Err(BookError::Picture(why) | BookError::Io(why)) => {
-                Err(BookError::Picture(format!("{}: {why}", c.day)))
-            }
-            Err(other) => Err(other),
+    set(data, &cuts, dir, dpi)
+}
+
+/// A part of the book as JPEG, as it is in the PDF for the screen: one page of
+/// the cover, or both pages of a spread side by side, also of one that is left
+/// out. `dir` is as in [`typeset`].
+pub fn preview(book: &Book, dir: &Path, part: Part, dpi: f32) -> Result<Vec<u8>, BookError> {
+    let set = set_part(book, dir, part, dpi)?;
+    let pages: Vec<RgbImage> = (0..set.pages())
+        .map(|page| set.picture(page, dpi))
+        .collect::<Result<_, _>>()?;
+    let width = pages.iter().map(RgbImage::width).sum();
+    let height = pages.iter().map(RgbImage::height).max().unwrap_or(0);
+    let mut whole = RgbImage::new(width, height);
+    let mut x = 0;
+    for page in &pages {
+        imageops::replace(&mut whole, page, x, 0);
+        x += i64::from(page.width());
+    }
+    encode(&whole, PREVIEW_QUALITY)
+}
+
+/// Changes whenever the picture of the part would, if the files in the folder
+/// of the book stay as they are: another map needs another name. It says
+/// nothing of the resolution, and may change with a version of the program.
+pub fn part_key(book: &Book, part: Part) -> String {
+    let content = content_of(book, part)
+        .map_err(|e| e.to_string())
+        .and_then(|content| serde_json::to_string(&content).map_err(|e| e.to_string()));
+    format!("{:032x}", hash128(&content))
+}
+
+/// Width and height of the place of the map in millimetres.
+pub fn map_place() -> (f32, f32) {
+    (MAP.w, MAP.h)
+}
+
+fn set_part(book: &Book, dir: &Path, part: Part, dpi: f32) -> Result<Typeset, BookError> {
+    check_dpi(dpi)?;
+    let (data, cuts) = content_of(book, part)?;
+    set(data, &cuts, dir, dpi)
+}
+
+/// All that makes the picture of a part, but for the files.
+fn content_of(book: &Book, part: Part) -> Result<(Data, Vec<Cut>), BookError> {
+    let mut cuts = Vec::new();
+    let mut data = Data {
+        // Not seen on a page, so not the title: each part would have a new key.
+        title: String::new(),
+        bleed: 0.0,
+        cover: None,
+        spreads: Vec::new(),
+        back: false,
+    };
+    match part {
+        Part::Cover => data.cover = Some(cover(book, &mut cuts)),
+        Part::Spread(index) => data.spreads.push(spread(book, index, &mut cuts)?),
+        Part::Back => data.back = true,
+    }
+    Ok((data, cuts))
+}
+
+fn set(mut data: Data, cuts: &[Cut], dir: &Path, dpi: f32) -> Result<Typeset, BookError> {
+    let cut_out = |c: &Cut| match (cut(&dir.join(&c.from), c.w, c.h, c.crop, dpi), &c.day) {
+        (Ok(jpeg), _) => Ok(Some((c.file.clone(), jpeg))),
+        (Err(_), None) => Ok(None),
+        (Err(BookError::Picture(why) | BookError::Io(why)), Some(day)) => {
+            Err(BookError::Picture(format!("{day}: {why}")))
         }
+        (Err(other), _) => Err(other),
     };
     let threads = rayon::ThreadPoolBuilder::new()
         .num_threads(MAX_THREADS)
@@ -123,9 +191,27 @@ pub fn typeset(book: &Book, photos: &Path, purpose: Purpose) -> Result<Typeset, 
         .map_err(|e| BookError::Typeset(e.to_string()))?;
     // All first: of several that fail, always the first of the book is named.
     let cut: Vec<_> = threads.install(|| cuts.par_iter().map(cut_out).collect());
-    let mut files = cut.into_iter().collect::<Result<HashMap<_, _>, _>>()?;
+    let cut = cut.into_iter().filter_map(Result::transpose);
+    let mut files = cut.collect::<Result<HashMap<_, _>, _>>()?;
+    for items in &mut data.spreads {
+        map_or_line(items, &files);
+    }
+    let data = serde_json::to_vec(&data).map_err(|e| BookError::Typeset(e.to_string()))?;
     files.insert(DATA_NAME.to_owned(), data);
-    compile(TEMPLATE, files)
+    let template = TEMPLATE_SOURCE.clone();
+    let template = template.ok_or_else(|| BookError::Typeset("there is no template".to_owned()))?;
+    compile(template, files)
+}
+
+/// Leaves the map if its file is there, else the line.
+fn map_or_line(items: &mut Vec<Item>, files: &HashMap<String, Vec<u8>>) {
+    let there =
+        |item: &Item| matches!(&item.what, What::Map { file, .. } if files.contains_key(file));
+    if items.iter().any(there) {
+        items.retain(|item| !matches!(item.what, What::Track { .. }));
+    } else {
+        items.retain(|item| !matches!(item.what, What::Map { .. }));
+    }
 }
 
 /// The places of the spreads that are not left out.
@@ -150,31 +236,52 @@ impl Typeset {
 
     /// A page as a picture, with its bleed if it has one.
     pub fn png(&self, page: usize, dpi: f32) -> Result<Vec<u8>, BookError> {
-        let wrong = |why: String| BookError::Typeset(why);
-        if !(dpi > 0.0 && dpi <= PNG_MOST_DPI) {
-            return Err(wrong(format!("a page cannot be drawn with {dpi} dpi")));
-        }
-        let page = self
-            .document
-            .pages()
-            .get(page)
-            .ok_or_else(|| wrong(format!("there is no page {page}")))?;
+        let (page, options) = self.to_draw(page, dpi)?;
+        typst_render::render(page, &options)
+            .encode_png()
+            .map_err(|e| BookError::Typeset(e.to_string()))
+    }
+
+    /// The same in memory. A page has a colour everywhere, so no pixel is
+    /// transparent.
+    fn picture(&self, page: usize, dpi: f32) -> Result<RgbImage, BookError> {
+        let (page, options) = self.to_draw(page, dpi)?;
+        let drawn = typst_render::render(page, &options);
+        let rgb = drawn
+            .data()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]]);
+        RgbImage::from_raw(drawn.width(), drawn.height(), rgb.collect())
+            .ok_or_else(|| BookError::Typeset("a page has too few pixels".to_owned()))
+    }
+
+    fn to_draw(&self, page: usize, dpi: f32) -> Result<(&Page, RenderOptions), BookError> {
+        check_dpi(dpi)?;
+        let missing = || BookError::Typeset(format!("there is no page {page}"));
+        let page = self.document.pages().get(page).ok_or_else(missing)?;
         let options = RenderOptions {
             pixel_per_pt: (f64::from(dpi) / 72.0).into(),
             render_bleed: true,
         };
-        typst_render::render(page, &options)
-            .encode_png()
-            .map_err(|e| wrong(e.to_string()))
+        Ok((page, options))
+    }
+}
+
+fn check_dpi(dpi: f32) -> Result<(), BookError> {
+    if dpi > 0.0 && dpi <= MOST_DPI {
+        Ok(())
+    } else {
+        let why = format!("a page cannot be drawn with {dpi} dpi");
+        Err(BookError::Typeset(why))
     }
 }
 
 /// Photos printed below 150 dpi: name of the day and the resolution.
 pub fn too_coarse(book: &Book) -> Vec<(String, u32)> {
-    let on_cover = book.cover.shown().map(|photo| {
-        let place = cover_photo(book, photo);
-        (COVER.to_owned(), photo, place)
-    });
+    let (_, on_cover) = cover_places(book);
+    let on_cover = on_cover.map(|(photo, place)| (COVER.to_owned(), photo, place));
     let on_spreads = printed(book)
         .flat_map(|i| spots(book, i).into_iter().map(move |spot| (i, spot)))
         .filter_map(|(i, (spot, place))| match spot {
@@ -205,8 +312,11 @@ pub fn too_coarse(book: &Book) -> Vec<(String, u32)> {
 struct Data {
     title: String,
     bleed: f32,
-    cover: Vec<Item>,
+    /// The front, if it is to be drawn.
+    cover: Option<Vec<Item>>,
     spreads: Vec<Vec<Item>>,
+    /// Whether the back is to be drawn.
+    back: bool,
 }
 
 /// Something on a double page, in millimetres.
@@ -246,19 +356,29 @@ enum What {
         start: [f32; 2],
         goal: [f32; 2],
     },
+    /// In the same place as the track, of which only one is drawn.
+    Map {
+        file: String,
+        credit: String,
+    },
     Profile {
         points: Vec<[f32; 2]>,
     },
 }
 
-/// The part of a photo that is on a page.
+/// The part of a photo or a map that is on a page.
+#[derive(Serialize)]
 struct Cut {
+    /// Its name for the template.
     file: String,
-    photo: Uuid,
+    /// What it is cut from, in the folder of the book.
+    from: String,
     crop: Crop,
     w: f32,
     h: f32,
-    day: String,
+    /// The day a photo is named by if it is missing; a map may be.
+    #[serde(skip)]
+    day: Option<String>,
 }
 
 const fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
@@ -278,19 +398,30 @@ fn text(style: &'static str, place: Rect, text: &str) -> Item {
 }
 
 fn photo(book: &Book, photo: Uuid, place: Rect, day: String, cuts: &mut Vec<Cut>) -> Item {
+    let crop = book.photos.get(&photo).map(|p| *p.crop.shown());
+    let from = format!("{PHOTOS}/{photo}.jpg");
+    let file = cut_from(from, crop.unwrap_or_default(), place, Some(day), cuts);
+    item(place, What::Photo { file })
+}
+
+/// Has `place` filled from a file of the book, and names what comes of it.
+fn cut_from(
+    from: String,
+    crop: Crop,
+    place: Rect,
+    day: Option<String>,
+    cuts: &mut Vec<Cut>,
+) -> String {
     let file = format!("{}.jpg", cuts.len());
     cuts.push(Cut {
         file: file.clone(),
-        photo,
-        crop: book
-            .photos
-            .get(&photo)
-            .map_or_else(Crop::default, |p| *p.crop.shown()),
+        from,
+        crop,
         w: place.w,
         h: place.h,
         day,
     });
-    item(place, What::Photo { file })
+    file
 }
 
 /// The day a photo is on in a spread: one the user put there was not chosen for
@@ -304,35 +435,23 @@ fn name_of_day(book: &Book, spread: usize, photo: Uuid) -> String {
         .unwrap_or_default()
 }
 
-fn cover_photo(book: &Book, photo: Uuid) -> Rect {
-    let upright = book.photos.get(&photo).is_some_and(|p| p.height > p.width);
-    if upright {
-        rect(102.5, 24.0, 92.0, 123.0)
-    } else {
-        rect(78.5, 38.0, 140.0, 105.0)
-    }
-}
-
 fn cover(book: &Book, cuts: &mut Vec<Cut>) -> Vec<Item> {
-    let shown = *book.cover.shown();
-    let top = if shown.is_some() { 156.0 } else { 90.0 };
+    let (place, shown) = cover_places(book);
     let title = clean(book.title.shown(), false);
     let mut period = clean(&book.period, false);
     // The name given to a tour without one has its day in it.
     if says(&title, &period) {
         period.clear();
     }
-    // Room for two lines and the period, with 8 mm to the edge below.
     let mut items = vec![item(
-        rect(20.0, top, 257.0, 46.0),
+        place,
         What::Title {
             text: title,
             period,
             below: 18.0,
         },
     )];
-    if let Some(id) = shown {
-        let place = cover_photo(book, id);
+    if let Some((id, place)) = shown {
         items.push(photo(book, id, place, COVER.to_owned(), cuts));
     }
     items
@@ -356,7 +475,8 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
         let missing = || BookError::Typeset(format!("there is no day {day} in the book"));
         book.days.get(day).ok_or_else(missing)
     };
-    let this = &book.spreads[index];
+    let missing = || BookError::Typeset(format!("there is no spread {index} in the book"));
+    let this = book.spreads.get(index).ok_or_else(missing)?;
     let axes = match this {
         Spread::Day { .. } => &[AXIS][..],
         Spread::TwoDays { .. } => &[LEFT_AXIS, RIGHT_AXIS],
@@ -366,6 +486,7 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
             return Ok(route_items(
                 book.routes.get(*route).ok_or_else(missing)?,
                 several,
+                cuts,
             ));
         }
     };
@@ -411,6 +532,8 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
             }
             Spot::Quote(day) => items.extend(quote(&day_of(day)?.quote, place)),
             Spot::Second(day) => items.extend(quote(&day_of(day)?.second, place)),
+            // Not on a spread.
+            Spot::Title | Spot::Cover(_) => {}
         }
     }
     Ok(items)
@@ -508,20 +631,25 @@ impl Axis {
     }
 }
 
-fn route_items(route: &Route, several: bool) -> Vec<Item> {
+fn route_items(route: &Route, several: bool, cuts: &mut Vec<Cut>) -> Vec<Item> {
     let mut items = Vec::new();
-    let sections = way(&route.line, &TRACK);
+    let sections = way(&route.line, &MAP);
     let start = sections.first().and_then(|s| s.first()).copied();
     let goal = sections.last().and_then(|s| s.last()).copied();
     if let Some((start, goal)) = start.zip(goal) {
         items.push(item(
-            TRACK,
+            MAP,
             What::Track {
                 sections,
                 start,
                 goal,
             },
         ));
+    }
+    if let Some(map) = route.map.as_ref().filter(|map| is_plain_name(map)) {
+        let file = cut_from(map.clone(), Crop::default(), MAP, None, cuts);
+        let credit = clean(route.credit.as_deref().unwrap_or_default(), false);
+        items.push(item(MAP, What::Map { file, credit }));
     }
     let left = PROFILE.x;
     let heading = rect(left, 22.0, PROFILE.w, HEADING_HEIGHT);
@@ -543,6 +671,12 @@ fn route_items(route: &Route, several: bool) -> Vec<Item> {
         items.push(text("caption", below, told));
     }
     items
+}
+
+/// Whether it is the name of a file and no path, which could lead out of the
+/// folder of the book.
+fn is_plain_name(name: &str) -> bool {
+    Path::new(name).file_name() == Some(OsStr::new(name))
 }
 
 /// The line of a track in millimetres from the corner of `room`: as large as
@@ -682,6 +816,13 @@ static FONTS: LazyLock<Fonts> = LazyLock::new(|| {
     }
 });
 
+/// Read once, not for every preview.
+static TEMPLATE_SOURCE: LazyLock<Option<Source>> = LazyLock::new(|| source_of(TEMPLATE).ok());
+
+fn source_of(template: &str) -> Result<Source, BookError> {
+    Ok(Source::new(file_id(TEMPLATE_NAME)?, template.to_owned()))
+}
+
 /// All there is for Typst: the template, the files in memory and the fonts.
 struct Memory {
     main: Source,
@@ -693,12 +834,12 @@ fn file_id(name: &str) -> Result<FileId, BookError> {
     Ok(RootedPath::new(VirtualRoot::Project, path).intern())
 }
 
-fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
+fn compile(main: Source, files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
     if FONTS.fonts.len() != FONT_FILES.len() {
         return Err(BookError::Typeset("a font cannot be read".to_owned()));
     }
     let memory = Memory {
-        main: Source::new(file_id(TEMPLATE_NAME)?, template.to_owned()),
+        main,
         files: files
             .into_iter()
             .map(|(name, bytes)| Ok((file_id(&name)?, Bytes::new(bytes))))
@@ -758,6 +899,8 @@ fn not_there(id: FileId) -> FileError {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use image::RgbImage;
     use image::codecs::jpeg::JpegEncoder;
     use lopdf::{Document, Object};
@@ -776,14 +919,25 @@ mod tests {
     use crate::write::Texts;
 
     const PT_PER_MM: f64 = 72.0 / 25.4;
-    /// A book of all photos of a source, and the folder of their copies.
+
+    /// As the pages of a book are set, but with any template.
+    fn compile(template: &str, files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
+        super::compile(source_of(template).unwrap(), files)
+    }
+
+    fn copy_of(dir: &TempDir, photo: Uuid) -> PathBuf {
+        dir.path().join(PHOTOS).join(format!("{photo}.jpg"))
+    }
+
+    /// A book of all photos of a source, and its folder with their copies.
     fn sample(source: &Source) -> (Book, TempDir) {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(PHOTOS)).unwrap();
         for photo in &source.photos {
             let upright = photo.file.to_str() == Some("3000x4000");
             let (w, h) = if upright { (90, 120) } else { (120, 90) };
             let image = RgbImage::from_fn(w, h, |x, y| [2 * x as u8, 2 * y as u8, 90].into());
-            let file = std::fs::File::create(dir.path().join(format!("{}.jpg", photo.id)));
+            let file = std::fs::File::create(copy_of(&dir, photo.id));
             JpegEncoder::new(file.unwrap())
                 .encode_image(&image)
                 .unwrap();
@@ -1011,11 +1165,12 @@ mod tests {
             let data = Data {
                 title: String::new(),
                 bleed: 0.0,
-                cover: Vec::new(),
+                cover: Some(Vec::new()),
                 spreads: lengths
                     .clone()
                     .map(|n| vec![super::text("quote", place, &"n".repeat(n))])
                     .collect(),
+                back: true,
             };
             let data = serde_json::to_vec(&data).unwrap();
             let t = compile(TEMPLATE, HashMap::from([(DATA_NAME.into(), data)])).unwrap();
@@ -1072,11 +1227,8 @@ mod tests {
         let source = source(&[&[L]]);
         let (book, dir) = sample(&source);
         let large = RgbImage::new(2000, 1500);
-        large
-            .save(dir.path().join(format!("{}.jpg", source.photos[0].id)))
-            .unwrap();
-        let narrowest = |purpose| {
-            let t = typeset(&book, dir.path(), purpose).unwrap();
+        large.save(copy_of(&dir, source.photos[0].id)).unwrap();
+        let narrowest = |t: Typeset| {
             let pdf = Document::load_mem(&t.pdf().unwrap()).unwrap();
             let widths = pdf.objects.values().filter_map(|object| {
                 let dict = &object.as_stream().ok()?.dict;
@@ -1086,8 +1238,12 @@ mod tests {
             // The smaller one is on the cover, 140 mm wide.
             widths.min()
         };
-        assert_eq!(narrowest(Purpose::Screen), Some(827));
-        assert_eq!(narrowest(Purpose::Print), Some(1654));
+        let whole = |purpose| typeset(&book, dir.path(), purpose).unwrap();
+        assert_eq!(narrowest(whole(Purpose::Screen)), Some(827));
+        assert_eq!(narrowest(whole(Purpose::Print)), Some(1654));
+        // A single part is no finer than asked for.
+        let cover = set_part(&book, dir.path(), Part::Cover, 60.0).unwrap();
+        assert_eq!(narrowest(cover), Some(331));
     }
 
     #[test]
@@ -1436,8 +1592,7 @@ mod tests {
         photo.caption = "Abends am See".to_owned().into();
         book.photos.insert(spare, photo);
         book.photos.get_mut(&first).unwrap().caption = "Morgens".to_owned().into();
-        let copy = |id: Uuid| dir.path().join(format!("{id}.jpg"));
-        std::fs::rename(copy(first), copy(spare)).unwrap();
+        std::fs::rename(copy_of(dir, first), copy_of(dir, spare)).unwrap();
         book.cover.edited = Some(None);
         // Else it names the hours of the day.
         book.days[0].text = String::new().into();
@@ -1490,7 +1645,7 @@ mod tests {
         let coarse = too_coarse(&sample.0);
         assert_eq!(coarse.len(), 1);
         assert_eq!(coarse[0].0, "Donnerstag, 1. Januar");
-        std::fs::remove_file(sample.1.path().join(format!("{spare}.jpg"))).unwrap();
+        std::fs::remove_file(copy_of(&sample.1, spare)).unwrap();
         let error = typeset(&sample.0, sample.1.path(), Purpose::Screen).unwrap_err();
         assert!(error.to_string().contains("Donnerstag"), "{error}");
     }
@@ -1562,7 +1717,7 @@ mod tests {
     fn a_photo_that_is_not_there_is_an_error_with_its_day() {
         let source = source(&[&[L, L]]);
         let (mut book, dir) = sample(&source);
-        std::fs::remove_file(dir.path().join(format!("{}.jpg", source.photos[1].id))).unwrap();
+        std::fs::remove_file(copy_of(&dir, source.photos[1].id)).unwrap();
         let error = |book: &Book| {
             let made = typeset(book, dir.path(), Purpose::Screen);
             made.unwrap_err().to_string()
@@ -1678,5 +1833,268 @@ mod tests {
             (photo.width, photo.height) = (700, 525);
         }
         assert_eq!(too_coarse(&book)[1], ("Ohne Datum".to_owned(), 66));
+    }
+
+    fn from_png(png: &[u8]) -> RgbImage {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut rgba).unwrap();
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        let rgb = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| [p[0], p[1], p[2]]);
+        RgbImage::from_raw(info.width, info.height, rgb.collect()).unwrap()
+    }
+
+    fn from_jpeg(jpeg: &[u8]) -> RgbImage {
+        image::load_from_memory(jpeg).unwrap().into_rgb8()
+    }
+
+    fn mean_difference(a: &RgbImage, b: &RgbImage) -> f64 {
+        assert_eq!(a.dimensions(), b.dimensions());
+        let off = a
+            .iter()
+            .zip(b.iter())
+            .map(|(a, b)| f64::from(a.abs_diff(*b)));
+        off.sum::<f64>() / a.len() as f64
+    }
+
+    #[test]
+    fn a_part_looks_like_its_pages_in_the_book() {
+        let mut source = source(&[&[L, P, L], &[L], &[P]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let sample = sample(&source);
+        let t = set(&sample);
+        assert_eq!(t.pages(), 8);
+        let page = |page| from_png(&t.png(page, 60.0).unwrap());
+        let seen = |part| from_jpeg(&preview(&sample.0, sample.1.path(), part, 60.0).unwrap());
+        assert!(mean_difference(&seen(Part::Cover), &page(0)) < 2.0);
+        assert!(mean_difference(&seen(Part::Back), &page(7)) < 2.0);
+        for spread in 0..3 {
+            let (left, right) = (page(1 + 2 * spread), page(2 + 2 * spread));
+            let part = seen(Part::Spread(spread));
+            assert_eq!(part.width(), left.width() + right.width());
+            let half = |x| imageops::crop_imm(&part, x, 0, left.width(), part.height()).to_image();
+            let empty = RgbImage::from_pixel(left.width(), left.height(), [255; 3].into());
+            for (half, page) in [(half(0), &left), (half(left.width()), &right)] {
+                let off = mean_difference(&half, page);
+                assert!(off < 2.0, "{spread}: {off}");
+                // Not only because there is little on the page.
+                assert!(3.0 * off < mean_difference(&empty, page), "{spread}: {off}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_spread_left_out_looks_as_before() {
+        let mut sample = sample(&source(&[&[L, P, L]]));
+        let seen = |book: &Book| preview(book, sample.1.path(), Part::Spread(0), 40.0).unwrap();
+        let before = (seen(&sample.0), part_key(&sample.0, Part::Spread(0)));
+        let Spread::Day { left_out, .. } = &mut sample.0.spreads[0] else {
+            unreachable!()
+        };
+        *left_out = true;
+        let after = (seen(&sample.0), part_key(&sample.0, Part::Spread(0)));
+        assert!(before == after);
+    }
+
+    #[test]
+    fn a_part_that_cannot_be_drawn_is_an_error() {
+        let source = source(&[&[L, L]]);
+        let (book, dir) = sample(&source);
+        let told = |part, dpi| {
+            let made = preview(&book, dir.path(), part, dpi);
+            made.unwrap_err().to_string()
+        };
+        assert!(told(Part::Spread(1), 60.0).contains("no spread 1"));
+        for dpi in [0.0, f32::NAN, 1e9] {
+            assert!(told(Part::Spread(0), dpi).contains("dpi"), "{dpi}");
+        }
+        std::fs::remove_file(copy_of(&dir, source.photos[1].id)).unwrap();
+        let told = told(Part::Spread(0), 60.0);
+        assert!(told.contains("Donnerstag, 1. Januar"), "{told}");
+        // It is not on this one.
+        assert!(preview(&book, dir.path(), Part::Back, 60.0).is_ok());
+    }
+
+    #[test]
+    fn only_the_part_that_changed_has_a_new_key() {
+        let mut source = source(&[&[L; 3], &[L; 3], &[L; 3]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let (book, _) = sample(&source);
+        assert_eq!(book.spreads.len(), 4);
+        let (route, on_cover) = (1, book.cover.suggested.unwrap());
+        assert!(matches!(book.spreads[route], Spread::Route { .. }));
+        // The cover, the spreads, the back.
+        let keys = |book: &Book| -> Vec<String> {
+            let spreads = (0..4).map(Part::Spread);
+            let parts = [Part::Cover].into_iter().chain(spreads).chain([Part::Back]);
+            parts.map(|part| part_key(book, part)).collect()
+        };
+        let before = keys(&book);
+        assert_eq!(before, keys(&book.clone()));
+        // The places in `keys` of what `change` gave a new one.
+        let changed = |change: &dyn Fn(&mut Book)| -> Vec<usize> {
+            let mut book = book.clone();
+            change(&mut book);
+            let after = keys(&book);
+            (0..6).filter(|&i| before[i] != after[i]).collect()
+        };
+        let photo = |day: usize| {
+            let mut photos = book.days[day].photos.iter();
+            *photos.find(|id| **id != on_cover).unwrap()
+        };
+        let (second, third) = (photo(1), photo(2));
+        let caption = |b: &mut Book| {
+            b.photos.get_mut(&second).unwrap().caption.edited = Some("Am See".into());
+        };
+        assert_eq!(changed(&caption), [3]);
+        let crop = |b: &mut Book| {
+            b.photos.get_mut(&third).unwrap().crop.edited = Some(Crop { x: 0.2, y: 0.5 });
+        };
+        assert_eq!(changed(&crop), [4]);
+        // By one with the same time and words.
+        let replaced = |b: &mut Book| {
+            let twin = Uuid::from_u128(999);
+            b.photos.insert(twin, b.photos[&second].clone());
+            let Spread::Day { laid, .. } = &mut b.spreads[2] else {
+                unreachable!()
+            };
+            let slot = laid.slots.iter_mut();
+            let slot = slot.filter(|s| s.photo.suggested == second);
+            slot.for_each(|s| s.photo.edited = Some(twin));
+        };
+        assert_eq!(changed(&replaced), [3]);
+        assert_eq!(changed(&|b| b.title.edited = Some("Neu".into())), [0]);
+        assert_eq!(changed(&|b| b.cover.edited = Some(None)), [0]);
+        assert_eq!(
+            changed(&|b| b.days[2].text.edited = Some("Regen".into())),
+            [4]
+        );
+        assert_eq!(
+            changed(&|b| b.routes[0].map = Some("map-0.jpg".into())),
+            [1 + route]
+        );
+        let credited = |b: &mut Book| b.routes[0].credit = Some("Karte".into());
+        assert!(changed(&credited).is_empty(), "there is no map");
+        // On no page at all.
+        assert!(changed(&|b| b.photos.get_mut(&second).unwrap().score = 0.1).is_empty());
+    }
+
+    /// A book with the page of a way as its second spread, and its folder.
+    fn with_way() -> (Book, TempDir) {
+        let mut source = source(&[&[L]]);
+        source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
+        let (mut book, dir) = sample(&source);
+        assert!(matches!(book.spreads[1], Spread::Route { .. }));
+        book.routes[0].credit = Some("© OpenStreetMap-Mitwirkende".into());
+        (book, dir)
+    }
+
+    fn is_green(pixel: [u8; 3]) -> bool {
+        let [r, g, b] = pixel;
+        g > 120 && r < 60 && b < 60
+    }
+
+    #[test]
+    fn a_map_takes_the_place_of_the_line_and_names_its_source() {
+        let (mut book, dir) = with_way();
+        // A square: what is red does not belong to the shape of the place.
+        let (w, h) = map_place();
+        let edge = (500.0 * (1.0 - h / w) / 2.0) as u32;
+        let map = RgbImage::from_fn(500, 500, |_, y| match (edge..500 - edge).contains(&y) {
+            true => [20, 160, 20].into(),
+            false => [200, 20, 20].into(),
+        });
+        map.save(dir.path().join("map-0.jpg")).unwrap();
+        book.routes[0].map = Some("map-0.jpg".into());
+
+        let seen = from_jpeg(&preview(&book, dir.path(), Part::Spread(1), 50.8).unwrap());
+        // Two pixels per millimetre.
+        let at = |x: f32, y: f32| seen.get_pixel((2.0 * x) as u32, (2.0 * y) as u32).0;
+        let (left, top) = (MAP.x + 1.5, MAP.y + 1.5);
+        let (right, low) = (MAP.x + MAP.w - 1.5, MAP.y + MAP.h - 1.5);
+        for (x, y) in [(left, top), (right, top), (left, low)] {
+            assert!(is_green(at(x, y)), "{x} {y}: {:?}", at(x, y));
+        }
+        // The way lies across the place; nothing of it is left.
+        for y in (30..160).step_by(2) {
+            for x in (30..268).step_by(2) {
+                assert!(is_green(at(x as f32, y as f32)), "{x} {y}");
+            }
+        }
+        assert_eq!(at(MAP.x - 2.0, MAP.y + 50.0), [255; 3]);
+
+        let t = typeset(&book, dir.path(), Purpose::Print).unwrap();
+        assert_eq!(t.warnings(), [""; 0]);
+        let credit = |t: &Typeset| {
+            let texts = texts(t, 3).into_iter();
+            texts
+                .filter(|(t, _)| t.text.contains("OpenStreetMap"))
+                .collect::<Vec<_>>()
+        };
+        let [(line, [_, y, x, low])] = &credit(&t)[..] else {
+            unreachable!()
+        };
+        assert!(line.size.to_pt() >= 6.0);
+        let (right, bottom) = (f64::from(MAP.x + MAP.w), f64::from(MAP.y + MAP.h));
+        assert!((right - 3.0..=right).contains(x) && *y > bottom - 6.0 && *low <= bottom);
+        // Without a map there is nobody to name.
+        book.routes[0].map = None;
+        let t = typeset(&book, dir.path(), Purpose::Print).unwrap();
+        assert!(credit(&t).is_empty());
+    }
+
+    #[test]
+    fn a_long_credit_stays_on_its_map() {
+        let (mut book, dir) = with_way();
+        let map = RgbImage::new(250, 146);
+        map.save(dir.path().join("map-0.jpg")).unwrap();
+        book.routes[0].map = Some("map-0.jpg".into());
+        book.routes[0].credit = Some("© Alle, die mitgezeichnet haben, ".repeat(12));
+        let t = typeset(&book, dir.path(), Purpose::Screen).unwrap();
+        let texts = texts(&t, 3);
+        assert!(texts.len() > 1);
+        for (_, [left, _, right, low]) in texts {
+            assert!(left >= f64::from(MAP.x) && right <= f64::from(MAP.x + MAP.w));
+            assert!(low <= f64::from(MAP.y + MAP.h));
+        }
+    }
+
+    #[test]
+    fn without_its_file_a_map_is_the_line_again() {
+        let (mut book, dir) = with_way();
+        let line = preview(&book, dir.path(), Part::Spread(1), 60.0).unwrap();
+        let folder = dir.path().join("inner");
+        std::fs::create_dir(&folder).unwrap();
+        RgbImage::new(250, 146)
+            .save(dir.path().join("map-0.jpg"))
+            .unwrap();
+        std::fs::write(folder.join("no-picture.jpg"), "not a picture").unwrap();
+        let whole = dir.path().join("map-0.jpg");
+        for map in [
+            "map-7.jpg",
+            "no-picture.jpg",
+            "",
+            "..",
+            // Such a file is there, but it is none of the book.
+            "../map-0.jpg",
+            whole.to_str().unwrap(),
+        ] {
+            book.routes[0].map = Some(map.into());
+            let seen = preview(&book, &folder, Part::Spread(1), 60.0).unwrap();
+            assert!(seen == line, "{map}");
+        }
+        assert!(preview(&book, dir.path(), Part::Spread(0), 60.0).is_ok());
+        book.routes[0].map = Some("map-7.jpg".into());
+        let t = typeset(&book, dir.path(), Purpose::Print).unwrap();
+        assert!(!text(&t, 3).contains("OpenStreetMap"));
+        // The line itself is there: the same page with a map differs.
+        book.routes[0].map = Some("map-0.jpg".into());
+        assert!(preview(&book, dir.path(), Part::Spread(1), 60.0).unwrap() != line);
     }
 }

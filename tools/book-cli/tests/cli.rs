@@ -559,8 +559,9 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
     assert_eq!(book["title"]["edited"], "Mein Sommer");
     assert_eq!(book["title"]["suggested"], "Über den Grat");
     assert_eq!(book["amount"], "Short");
-    assert!(home.path(&format!("kept/{near}.jpg")).is_file());
-    assert_eq!(snapshot(&home.path("kept")).len(), 2);
+    assert!(home.path(&format!("kept/photos/{near}.jpg")).is_file());
+    // The folder, too.
+    assert_eq!(snapshot(&home.path("kept")).len(), 3);
 
     let pages: Vec<_> = snapshot(&home.path("pages")).into_iter().collect();
     assert_eq!(pages.len(), 6);
@@ -584,7 +585,7 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
         "bleed",
     ]);
     succeeds(&o);
-    assert!(home.path(&format!("all/{far}.jpg")).is_file());
+    assert!(home.path(&format!("all/photos/{far}.jpg")).is_file());
     // 3 mm more on each side.
     let (w, _) = size(&fs::read(home.path("bleed/seite-01.png")).unwrap());
     assert!(w.abs_diff(1193) <= 1, "{w}");

@@ -227,7 +227,7 @@ fn to_srgb(image: &mut RgbImage, profile: &[u8]) {
     }
 }
 
-fn encode(image: &RgbImage, quality: u8) -> Result<Vec<u8>, BookError> {
+pub(crate) fn encode(image: &RgbImage, quality: u8) -> Result<Vec<u8>, BookError> {
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, quality)
         .encode_image(image)

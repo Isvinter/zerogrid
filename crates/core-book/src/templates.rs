@@ -85,6 +85,20 @@ pub enum Spot {
     Quote(usize),
     /// The second note of a day, by the same.
     Second(usize),
+    /// The title of the book on its cover.
+    Title,
+    /// The photo on the cover.
+    Cover(Uuid),
+}
+
+/// What of a book is seen at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The front of the cover.
+    Cover,
+    /// Two facing pages, by their place in [`Book::spreads`].
+    Spread(usize),
+    Back,
 }
 
 /// The template of one page, as the left one of its spread.
@@ -543,6 +557,36 @@ pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
         .collect()
 }
 
+/// What lies where on a part, from its upper left corner; on a spread as in
+/// [`spots`], on the back nothing.
+pub fn spots_of_part(book: &Book, part: Part) -> Vec<(Spot, Rect)> {
+    match part {
+        Part::Cover => {
+            let (title, photo) = cover_places(book);
+            let photo = photo.map(|(id, place)| (Spot::Cover(id), place));
+            [(Spot::Title, title)].into_iter().chain(photo).collect()
+        }
+        Part::Spread(spread) => spots(book, spread),
+        Part::Back => Vec::new(),
+    }
+}
+
+/// The room for title and period on the cover, and the photo if there is one.
+pub(crate) fn cover_places(book: &Book) -> (Rect, Option<(Uuid, Rect)>) {
+    let photo = book.cover.shown().map(|id| {
+        let upright = book.photos.get(&id).is_some_and(|p| p.height > p.width);
+        let place = if upright {
+            rect(102.5, 24.0, 92.0, 123.0)
+        } else {
+            rect(78.5, 38.0, 140.0, 105.0)
+        };
+        (id, place)
+    });
+    let top = if photo.is_some() { 156.0 } else { 90.0 };
+    // For two lines and the period, with 8 mm to the edge below.
+    (rect(20.0, top, 257.0, 46.0), photo)
+}
+
 /// Whether there is a quote of which something can be printed.
 pub(crate) fn is_printed(quote: &Choice<Option<String>>) -> bool {
     quote.shown().as_deref().is_some_and(is_printable)
@@ -822,5 +866,58 @@ mod tests {
         }];
         assert!(spots(&book, 0).is_empty());
         assert!(spots(&book, 7).is_empty());
+    }
+
+    #[test]
+    fn the_title_and_the_photo_of_the_cover_can_be_hit() {
+        let source = source(&[&[L, P]]);
+        let mut book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
+        for (photo, place) in [
+            (book.days[0].photos[0], rect(78.5, 38.0, 140.0, 105.0)),
+            (book.days[0].photos[1], rect(102.5, 24.0, 92.0, 123.0)),
+        ] {
+            book.cover.edited = Some(Some(photo));
+            let title = (Spot::Title, rect(20.0, 156.0, 257.0, 46.0));
+            assert_eq!(
+                spots_of_part(&book, Part::Cover),
+                [title, (Spot::Cover(photo), place)]
+            );
+        }
+        book.cover.edited = Some(None);
+        assert_eq!(
+            spots_of_part(&book, Part::Cover),
+            [(Spot::Title, rect(20.0, 90.0, 257.0, 46.0))]
+        );
+        assert!(spots_of_part(&book, Part::Back).is_empty());
+    }
+
+    #[test]
+    fn a_part_that_is_left_out_can_be_hit_all_the_same() {
+        let source = source(&[&[L, P]]);
+        let mut book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
+        let before = spots_of_part(&book, Part::Spread(0));
+        assert_eq!(before, spots(&book, 0));
+        assert_eq!(before.len(), 5);
+        let Spread::Day { left_out, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        *left_out = true;
+        assert_eq!(spots_of_part(&book, Part::Spread(0)), before);
+        book.spreads = vec![Spread::Route {
+            route: 0,
+            left_out: false,
+        }];
+        assert!(spots_of_part(&book, Part::Spread(0)).is_empty());
+        assert!(spots_of_part(&book, Part::Spread(7)).is_empty());
     }
 }

@@ -27,7 +27,8 @@ const STATE: &str = "state.json";
 const SOURCE: &str = "source.json";
 const DONE: &str = "done.json";
 const BOOK: &str = "book.json";
-const PHOTOS: &str = "photos";
+/// The folder of the copies in the folder of a book.
+pub const PHOTOS: &str = "photos";
 /// Before the id: a folder that is not a book yet, and one that is none any more.
 const NEW: &str = ".neu-";
 const AWAY: &str = ".weg-";
