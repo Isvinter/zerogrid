@@ -54,23 +54,23 @@ impl Kind {
 static CONVERSIONS: Slots = Slots::new(4);
 
 /// Lets a limited number of threads work at the same time; the others wait.
-struct Slots {
+pub(crate) struct Slots {
     free: Mutex<usize>,
     freed: Condvar,
 }
 
 /// One place, given back when dropped.
-struct Slot<'a>(&'a Slots);
+pub(crate) struct Slot<'a>(&'a Slots);
 
 impl Slots {
-    const fn new(count: usize) -> Slots {
+    pub(crate) const fn new(count: usize) -> Slots {
         Slots {
             free: Mutex::new(count),
             freed: Condvar::new(),
         }
     }
 
-    fn take(&self) -> Slot<'_> {
+    pub(crate) fn take(&self) -> Slot<'_> {
         let free = self.free.lock().unwrap_or_else(PoisonError::into_inner);
         let free = self.freed.wait_while(free, |free| *free == 0);
         *free.unwrap_or_else(PoisonError::into_inner) -= 1;
@@ -87,7 +87,7 @@ impl Drop for Slot<'_> {
     }
 }
 
-fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+pub(crate) fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
     let mut response = Response::new(body);
     *response.status_mut() = status;
     let headers = response.headers_mut();
@@ -102,7 +102,7 @@ fn response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> 
     response
 }
 
-fn failure(status: StatusCode, text: &str) -> Response<Vec<u8>> {
+pub(crate) fn failure(status: StatusCode, text: &str) -> Response<Vec<u8>> {
     response(
         status,
         "text/plain; charset=utf-8",

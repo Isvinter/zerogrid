@@ -1,0 +1,534 @@
+//! The work of making a book, from the voice notes to the stored book. It knows
+//! nothing of the window: whoever runs it is told how far it is, and the store
+//! what became of it.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use core_app::{App, MediaKind};
+use core_book::{
+    BookError, Done, Halt, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
+    Stage, Store, StoreError, Why, from_tours, notes_left_out, produce, words,
+};
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use uuid::Uuid;
+
+use crate::book_models::{ModelSettings, Models};
+use crate::error::CommandResult;
+
+pub const SPEECH: &str = "speech";
+pub const PHOTOS_STAGE: &str = "photos";
+const PAGES: &str = "pages";
+
+const NO_SPEECH: &str = "Die Spracherkennung ist nicht eingerichtet";
+const SPEECH_FAILED: &str = "Die Umwandlung in Text ist gescheitert";
+
+/// One run for a book that is not finished.
+pub struct Work<'a> {
+    pub app: &'a App,
+    pub store: &'a Store,
+    pub book: Uuid,
+    pub stop: &'a AtomicBool,
+    /// Stores the text of a voice note with it.
+    pub transcribe: &'a dyn Fn(Uuid) -> CommandResult<()>,
+    /// `None`: without models; what they did before stays.
+    pub models: Option<&'a ModelSettings>,
+    /// Hears the stage and how many of all are done; of 0 it is not known yet.
+    pub tell: &'a (dyn Fn(&'static str, usize, usize) + Sync),
+}
+
+/// Why there is no book yet, with words for the user.
+struct Halted {
+    why: Why,
+    remarks: Vec<String>,
+}
+
+impl Halted {
+    fn failed(remark: &str) -> Halted {
+        Halted {
+            why: Why::Failed,
+            remarks: vec![remark.to_owned()],
+        }
+    }
+
+    fn gone(remark: String) -> Halted {
+        Halted {
+            why: Why::ModelGone,
+            remarks: vec![remark],
+        }
+    }
+}
+
+const STOPPED: Halted = Halted {
+    why: Why::Stopped,
+    remarks: Vec::new(),
+};
+
+impl From<StoreError> for Halted {
+    fn from(error: StoreError) -> Self {
+        Halted::failed(match error {
+            StoreError::Damaged => "Das Buch ist beschädigt.",
+            StoreError::Newer => "Das Buch ist von einer neueren Version von Base.",
+            // Nobody reads it: there is no book any more.
+            StoreError::Gone => "Das Buch ist gelöscht.",
+            StoreError::Finished => "Das Buch ist schon fertig.",
+            StoreError::Book(error) => return error.into(),
+            StoreError::Io(why) => {
+                eprintln!("error: a book cannot be stored: {why}");
+                NOT_WRITTEN
+            }
+        })
+    }
+}
+
+const NOT_WRITTEN: &str = "Lesen oder Schreiben ist gescheitert. Vielleicht ist kein Platz mehr \
+                           auf der Festplatte, oder das Programm ffmpeg fehlt.";
+
+impl From<BookError> for Halted {
+    fn from(error: BookError) -> Self {
+        Halted::failed(match error {
+            BookError::NoContent(_) => NOTHING,
+            BookError::Flight(_) => "Ein Flug kann nicht in ein Buch.",
+            BookError::Folder(_) | BookError::Tour(_) => {
+                "Eine Tour lässt sich nicht lesen. Vielleicht ist sie gelöscht."
+            }
+            BookError::Picture(_) => "Ein Foto lässt sich nicht vorbereiten.",
+            BookError::Typeset(_) => "Die Seiten lassen sich nicht setzen.",
+            BookError::Io(why) => {
+                eprintln!("error: a book cannot be made: {why}");
+                NOT_WRITTEN
+            }
+        })
+    }
+}
+
+const NOTHING: &str = "Für ein Buch ist nichts da: kein Foto, keine Strecke, keine Notiz.";
+
+impl From<Halt> for Halted {
+    fn from(halt: Halt) -> Self {
+        match halt {
+            Halt::Stopped => STOPPED,
+            Halt::Gone => Halted::gone("Das Modell antwortet nicht mehr.".to_owned()),
+            Halt::Failed(error) => error.into(),
+        }
+    }
+}
+
+/// Goes on with the book until it is finished or something halts it, and
+/// stores which of the two.
+pub fn run(work: &Work) {
+    let Err(Halted { why, remarks }) = make(work) else {
+        return;
+    };
+    // Whatever happened after a stop, such as photos that went with their
+    // account, is not told: the user goes on or not.
+    let (why, remarks) = match work.is_stopped() {
+        true => (Why::Stopped, Vec::new()),
+        false => (why, remarks),
+    };
+    let stage = Progress::Unfinished(why);
+    match work.store.set_stage(work.book, stage, remarks) {
+        // Deleted meanwhile.
+        Ok(()) | Err(StoreError::Gone) => {}
+        Err(e) => eprintln!("error: cannot store why a book is not finished: {e}"),
+    }
+}
+
+impl Work<'_> {
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn go_on(&self) -> Result<(), Halted> {
+        match self.is_stopped() {
+            true => Err(STOPPED),
+            false => Ok(()),
+        }
+    }
+
+    fn original(&self, photo: Uuid) -> Option<PathBuf> {
+        self.app.media_path(photo).filter(|file| file.is_file())
+    }
+}
+
+fn make(work: &Work) -> Result<(), Halted> {
+    let Work {
+        store, book: id, ..
+    } = *work;
+    let state = store.state(id)?;
+    match store.book(id) {
+        // The program ended just before it could note that.
+        Ok(book) => return Ok(store.finish(id, &book, state.remarks)?),
+        Err(StoreError::Gone) => {}
+        Err(error) => return Err(error.into()),
+    }
+    // What an earlier run said does not count any more.
+    store.set_stage(id, Progress::Unfinished(Why::Stopped), Vec::new())?;
+    let order = state.order;
+    let mut source = store.source(id, &|photo| work.original(photo))?;
+    if source.tours.is_empty() {
+        source = read(work, &order.tours, order.other_days)?;
+        store.set_source(id, &source)?;
+    }
+    // Another account may have been opened while the files were looked for.
+    work.go_on()?;
+
+    let models = work.models.map(Models::open).transpose();
+    let models = models.map_err(Halted::gone)?.unwrap_or_default();
+    let mut done = store.done(id)?;
+    let produced = produce(
+        &source,
+        order.amount,
+        order.title,
+        &store.folder(id).join(PHOTOS),
+        &Helpers {
+            judge: models.judge.as_deref(),
+            writers: models.writers(),
+        },
+        &mut done,
+        &Run {
+            progress: &|stage, n, all| (work.tell)(name_of(stage), n, all),
+            keep: &|done: &Done| {
+                store
+                    .keep(id, done)
+                    .map_err(|e| BookError::Io(e.to_string()))
+            },
+            stop: work.stop,
+            on_gone: OnGone::Stop,
+        },
+    )?;
+    (work.tell)(PAGES, 0, 1);
+    let mut remarks = lacks(&source, &produced);
+    if produced.book.spreads.is_empty() {
+        remarks.insert(0, NOTHING.to_owned());
+        return Err(Halted {
+            why: Why::Failed,
+            remarks,
+        });
+    }
+    remarks.extend(models.remarks);
+    remarks.extend(produced.plain);
+    store.finish(id, &produced.book, remarks)?;
+    (work.tell)(PAGES, 1, 1);
+    Ok(())
+}
+
+fn name_of(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Photos => PHOTOS_STAGE,
+        Stage::Judge => "judge",
+        Stage::Captions => "captions",
+        Stage::Texts => "texts",
+    }
+}
+
+/// The source of the tours, after their voice notes became texts.
+fn read(work: &Work, tours: &[Uuid], other_days: bool) -> Result<Source, Halted> {
+    let lost = transcribe_missing(work, tours)?;
+    (work.tell)(PHOTOS_STAGE, 0, 0);
+    let source = from_tours(work.app, tours, other_days, &offset_min);
+    // With another account open, its tours are not found, or not all of them.
+    work.go_on()?;
+    let mut source = source?;
+    if let Some(reason) = lost {
+        for problem in &mut source.problems {
+            if matches!(problem, Problem::NoTranscript(_)) {
+                *problem = Problem::Other(format!("{}: {reason}", problem.german()));
+            }
+        }
+    }
+    Ok(source)
+}
+
+/// Turns the voice notes without a text into text. Returns why some have none
+/// still; the book is made without them.
+fn transcribe_missing(work: &Work, tours: &[Uuid]) -> Result<Option<&'static str>, Halted> {
+    let mut notes = Vec::new();
+    for &tour in tours {
+        // Why a tour cannot be read is told when it is read for the book.
+        let media = work.app.track_detail(tour).map(|detail| detail.media);
+        for medium in media.unwrap_or_default() {
+            let record = medium.record;
+            let text = record.text.as_deref().unwrap_or_default();
+            let missing = record.kind == MediaKind::Voice && text.trim().is_empty();
+            if missing && !notes.contains(&record.id) {
+                notes.push(record.id);
+            }
+        }
+    }
+    let mut lost = None;
+    for (i, &note) in notes.iter().enumerate() {
+        work.go_on()?;
+        (work.tell)(SPEECH, i, notes.len());
+        match (work.transcribe)(note).map_err(|e| e.code) {
+            Ok(()) => {}
+            Err("whisper_missing" | "whisper_model_missing") => return Ok(Some(NO_SPEECH)),
+            Err(_) => lost = Some(SPEECH_FAILED),
+        }
+    }
+    work.go_on()?;
+    Ok(lost)
+}
+
+/// What is not in the book although it is in the tours.
+fn lacks(source: &Source, produced: &Produced) -> Vec<String> {
+    let problems = source.problems.iter().map(|problem| match problem {
+        Problem::OtherDays(_) => format!("{} und nicht im Buch", problem.german()),
+        _ => problem.german(),
+    });
+    let unreadable = produced.unreadable.iter().map(|p| words::unreadable(p));
+    let notes = notes_left_out(source, &produced.book);
+    let notes = words::notes_missing(notes, produced.quotes_written);
+    let all = problems.chain(unreadable).chain(notes);
+    all.map(|line| format!("{line}.")).collect()
+}
+
+/// How far the clocks of this computer are ahead of UTC at a time, in minutes;
+/// not at all if its zone is not known.
+pub fn offset_min(ms: i64) -> i32 {
+    let zone = TimeZone::try_system().unwrap_or(TimeZone::UTC);
+    Timestamp::from_millisecond(ms).map_or(0, |time| zone.to_offset(time).seconds() / 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+    use std::sync::Mutex;
+
+    use core_book::Progress::{Finished, Unfinished};
+    use core_storage::Scope;
+    use ollama_model::server::sees;
+
+    use super::*;
+    use crate::book_models::tests::{helpful, helpful_until, ollama, settings};
+    use crate::books::tests::{How, PLAIN, Place};
+    use crate::media::ffmpeg_available;
+
+    const MINE: Scope = Scope::Unowned;
+
+    fn whisper() -> Option<PathBuf> {
+        Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-whisper.sh"))
+    }
+
+    fn texts(place: &Place) -> Vec<Option<String>> {
+        let media = place.app.track_detail(place.tour).unwrap().media;
+        let voices = media.into_iter().map(|m| m.record);
+        let voices = voices.filter(|r| r.kind == MediaKind::Voice);
+        voices.map(|r| r.text).collect()
+    }
+
+    #[test]
+    fn a_book_of_a_tour_is_made_and_listed() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let server = ollama(vec![("m", sees())], helpful);
+        let started = place.begin(MINE);
+        let seen = Mutex::new(Vec::new());
+        place.run(
+            &started,
+            &How {
+                models: Some(&settings(server.address())),
+                tell: &|_, stage, _, _| {
+                    let mut seen = seen.lock().unwrap();
+                    if seen.last() != Some(&stage) {
+                        seen.push(stage);
+                    }
+                },
+                ..PLAIN
+            },
+        );
+        assert_eq!(place.stage(started.book), Finished);
+        let books = place.books.store().list(None);
+        assert_eq!((books.len(), books[0].id), (1, started.book));
+        assert_eq!(books[0].pages % 2, 0);
+        assert!(books[0].pages > 2);
+        assert_eq!(
+            seen.into_inner().unwrap(),
+            ["photos", "judge", "captions", "texts", "pages"]
+        );
+        let book = place.books.store().book(started.book).unwrap();
+        let captions: Vec<&str> = book.photos.values().map(|p| &**p.caption.shown()).collect();
+        assert!(captions.contains(&"Rast am Bach"), "{captions:?}");
+    }
+
+    #[test]
+    fn cancelled_it_can_be_resumed() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        // While the tour is read, while photos are copied and between the two
+        // photos of the judge.
+        for (at, reached) in [("photos", 0), ("photos", 1), ("judge", 1)] {
+            let server = ollama(vec![("m", sees())], helpful);
+            let settings = settings(server.address());
+            let started = place.begin(MINE);
+            let how = How {
+                models: Some(&settings),
+                tell: &|_, stage, done, _| {
+                    if (stage, done) == (at, reached) {
+                        started.stop.store(true, Ordering::SeqCst);
+                    }
+                },
+                ..PLAIN
+            };
+            place.run(&started, &how);
+            assert_eq!(place.stage(started.book), Unfinished(Why::Stopped));
+            assert!(place.remarks(started.book).is_empty());
+            let source = place.books.store().source(started.book, &|_| None);
+            let is_read = !source.unwrap().tours.is_empty();
+            assert_eq!(is_read, reached > 0, "{at} {reached}");
+
+            let again = place.books.begin_again(MINE, started.book).unwrap();
+            let how = How { ..PLAIN };
+            place.run(&again, &how);
+            assert_eq!(place.stage(started.book), Finished);
+            let done = place.books.store().done(started.book).unwrap();
+            assert_eq!(done.marks.len(), usize::from(at == "judge"));
+            let refused = place.books.begin_again(MINE, started.book);
+            assert_eq!(refused.unwrap_err().code, "book_finished");
+        }
+    }
+
+    #[test]
+    fn when_ollama_goes_the_book_waits() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        // A mark takes two requests.
+        let server = ollama(vec![("m", sees())], helpful_until(2));
+        let started = place.begin(MINE);
+        let run = |started: &_, address| {
+            let settings = settings(address);
+            let how = How {
+                models: Some(&settings),
+                ..PLAIN
+            };
+            place.run(started, &how);
+            place.stage(started.book)
+        };
+        assert_eq!(run(&started, server.address()), Unfinished(Why::ModelGone));
+        assert_eq!(place.remarks(started.book).len(), 1);
+        let marks = place.books.store().done(started.book).unwrap().marks;
+        assert_eq!(marks.len(), 1);
+        // Nobody is there at all.
+        let address = server.address();
+        drop(server);
+        let again = place.books.begin_again(MINE, started.book).unwrap();
+        assert_eq!(run(&again, address), Unfinished(Why::ModelGone));
+        assert_eq!(place.remarks(started.book), ["Ollama antwortet nicht."]);
+        // The user may do without; the mark still counts.
+        let again = place.books.begin_again(MINE, started.book).unwrap();
+        place.run(&again, &PLAIN);
+        assert_eq!(place.stage(started.book), Finished);
+        let done = place.books.store().done(started.book).unwrap();
+        assert_eq!(done.marks, marks);
+    }
+
+    #[test]
+    fn missing_voice_notes_become_text_first() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        place.add_voice();
+        let started = place.begin(MINE);
+        let seen = Mutex::new(Vec::new());
+        place.run(
+            &started,
+            &How {
+                speech: whisper(),
+                tell: &|_, stage, _, _| seen.lock().unwrap().push(stage),
+                ..PLAIN
+            },
+        );
+        assert_eq!(texts(&place), [Some("Abzweig zur Hütte ist zu.".into())]);
+        let source = place.books.store().source(started.book, &|_| None).unwrap();
+        assert_eq!(source.notes.len(), 1);
+        assert_eq!(seen.lock().unwrap()[..2], ["speech", "photos"]);
+        assert_eq!(place.stage(started.book), Finished);
+        assert!(place.remarks(started.book).is_empty());
+    }
+
+    #[test]
+    fn without_speech_recognition_it_goes_on() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        place.add_voice();
+        place.add_voice();
+        // It is not there, and it fails.
+        for (speech, why) in [
+            (None, NO_SPEECH),
+            (Some("/bin/false".into()), SPEECH_FAILED),
+        ] {
+            let started = place.begin(MINE);
+            place.run(&started, &How { speech, ..PLAIN });
+            assert_eq!(place.stage(started.book), Finished);
+            let state = place.books.store().state(started.book).unwrap();
+            assert_eq!(state.remarks.len(), 1, "{:?}", state.remarks);
+            assert_eq!(
+                state.remarks[0],
+                format!("2 Sprachnotizen haben noch keinen Text und fehlen im Buch: {why}.")
+            );
+        }
+        assert_eq!(texts(&place), [None, None]);
+    }
+
+    #[test]
+    fn a_book_that_was_only_not_noted_is_kept() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(MINE);
+        let store = place.books.store();
+        store
+            .change(id, |book| {
+                book.title.edited = Some("Meins".into());
+                Ok(())
+            })
+            .unwrap();
+        // As if the program had ended between the two files.
+        store
+            .set_stage(id, Unfinished(Why::Stopped), Vec::new())
+            .unwrap();
+        let again = place.books.begin_again(MINE, id).unwrap();
+        place.run(&again, &PLAIN);
+        assert_eq!(place.stage(id), Finished);
+        assert_eq!(store.book(id).unwrap().title.shown(), "Meins");
+    }
+
+    #[test]
+    fn a_tour_that_is_gone_is_told() {
+        let place = Place::new();
+        let started = place.begin(MINE);
+        place.app.delete_track(place.tour).unwrap();
+        place.run(&started, &PLAIN);
+        assert_eq!(place.stage(started.book), Unfinished(Why::Failed));
+        assert_eq!(place.remarks(started.book).len(), 1);
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_read_is_named_in_german() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let media = place.app.track_detail(place.tour).unwrap().media;
+        let file = place.app.media_path(media[0].record.id).unwrap();
+        std::fs::write(&file, "no picture").unwrap();
+        let started = place.begin(MINE);
+        place.run(&started, &PLAIN);
+        assert_eq!(place.stage(started.book), Finished);
+        let remarks = place.remarks(started.book);
+        assert_eq!(remarks.len(), 1);
+        let told = "Dieses Foto lässt sich nicht lesen.";
+        assert!(remarks[0].ends_with(told), "{remarks:?}");
+    }
+}

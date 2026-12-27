@@ -45,6 +45,13 @@ pub struct WhisperConfig {
     pub language: String,
 }
 
+impl WhisperConfig {
+    /// Whether the program and the model are there.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.program.is_some() && self.model.is_file()
+    }
+}
+
 fn failed(message: impl Into<String>) -> CommandError {
     CommandError::new("transcribe_failed", message.into())
 }
@@ -81,7 +88,7 @@ fn data_dir(app: &App) -> PathBuf {
 
 /// Resolved from the environment and the settings on every call, so a program
 /// installed or a model downloaded meanwhile is noticed.
-fn config(app: &App) -> Result<WhisperConfig, CommandError> {
+pub(crate) fn config(app: &App) -> Result<WhisperConfig, CommandError> {
     Ok(WhisperConfig {
         program: find_program(
             std::env::var_os(PROGRAM_ENV),
@@ -130,7 +137,11 @@ fn run(command: &mut Command, what: &str) -> Result<std::process::Output, Comman
 }
 
 /// Transcribes the audio of voice note `id` and stores the text with it.
-fn transcribe(app: &App, id: Uuid, config: &WhisperConfig) -> Result<MediaDetail, CommandError> {
+pub(crate) fn transcribe(
+    app: &App,
+    id: Uuid,
+    config: &WhisperConfig,
+) -> Result<MediaDetail, CommandError> {
     let program = config
         .program
         .as_ref()

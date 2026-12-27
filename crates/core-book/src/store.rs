@@ -152,7 +152,7 @@ impl Store {
         // Ids of version 7 begin with the time.
         ids.sort_by(|a, b| b.cmp(a));
         ids.into_iter()
-            .filter_map(|id| alone(id, || self.entry(id, owner)))
+            .filter_map(|id| self.entry(id, owner))
             .collect()
     }
 
@@ -282,7 +282,7 @@ impl Store {
 
     /// Reads, changes and stores in one go; changes of one book wait for each
     /// other. If `change` fails, nothing is stored. It must not write to the
-    /// same book through a [`Store`], nor call [`Store::list`]: that would wait
+    /// same book through a [`Store`], nor look at it in the list: that would wait
     /// for ever.
     pub fn change<T>(
         &self,
@@ -340,8 +340,12 @@ impl Store {
         failed.map_or(Ok(count), Err)
     }
 
-    /// `None` if it is somebody else's, or no book.
-    fn entry(&self, id: Uuid, owner: Option<Uuid>) -> Option<Entry> {
+    /// One of the list; `None` if it is somebody else's, or no book.
+    pub fn entry(&self, id: Uuid, owner: Option<Uuid>) -> Option<Entry> {
+        alone(id, || self.look_at(id, owner))
+    }
+
+    fn look_at(&self, id: Uuid, owner: Option<Uuid>) -> Option<Entry> {
         let nothing = Entry {
             id,
             state: None,

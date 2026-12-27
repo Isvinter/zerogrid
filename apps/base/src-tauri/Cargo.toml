@@ -3,7 +3,8 @@ name = "zerogrid-base"
 description = "ZeroGrid Base: desktop app (Tauri) for planning and building maps"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# As core-book: Typst needs it.
+rust-version = "1.92"
 publish.workspace = true
 
 [features]
@@ -18,6 +19,7 @@ tauri-build = { version = "2.7", features = [] }
 [dependencies]
 airspace-store.workspace = true
 core-app.workspace = true
+core-book = { workspace = true, features = ["tours"] }
 core-gpx.workspace = true
 core-location.workspace = true
 core-maps.workspace = true
@@ -31,6 +33,10 @@ core-track.workspace = true
 core-transfer.workspace = true
 dirs = "7"
 flight-core.workspace = true
+jiff.workspace = true
+# With its test server, as Base has those of its other self-tests.
+ollama-model = { workspace = true, features = ["test-server"] }
+percent-encoding = "2"
 picture-tools.workspace = true
 region-builder.workspace = true
 serde.workspace = true
@@ -38,6 +44,7 @@ serde_json.workspace = true
 tauri = { version = "2.12", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2.8"
 tauri-plugin-notification = "2"
+tempfile.workspace = true
 ureq.workspace = true
 uuid.workspace = true
 
