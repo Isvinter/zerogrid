@@ -156,7 +156,7 @@ erst gebaut wird. Es braucht `ffmpeg`:
 sudo apt install ffmpeg
 ```
 
-Von den Notizen druckt es je Tag höchstens eine als Zitat: die erste mit höchstens 160 Zeichen, und nur,
+Ohne ein Modell druckt es von den Notizen je Tag höchstens eine als Zitat: die erste mit höchstens 160 Zeichen, und nur,
 wenn auf der Seite Platz dafür ist. Wie viele Notizen fehlen, sagt es am Ende.
 
 **Aus einem Ordner mit Fotos.** Fotos nimmt es als JPEG (`.jpg`, `.jpeg`), PNG (`.png`), HEIC (`.heic`,
@@ -221,9 +221,98 @@ Beide Aufrufe kennen diese Angaben:
 | `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
 | `--force` | ersetzt ein PDF, das es schon gibt |
 | `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
-| `--keep ~/buch` | behält `book.json` und die verkleinerten Kopien der Fotos; der Ordner muss neu oder leer sein |
+| `--keep ~/buch` | behält `book.json`, die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu oder leer sein |
 | `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
+
+Dazu kommen die Angaben unter „Mit einem Modell“.
 
 Am Ende nennt das Programm die Seitenzahl, was nicht im Buch ist und welche Fotos für einen guten Druck
 zu grob sind. Ein Foto, das sich nicht lesen lässt, hält das Buch nicht auf. Geht etwas schief, steht der
 Grund hinter „Fehler:“, und es entsteht kein PDF.
+
+### Mit einem Modell
+
+Ein Modell in [Ollama](https://ollama.com) kann die Fotos bewerten, damit die besseren ins Buch kommen,
+und Unterschriften, Tagestexte, Zitate aus den Notizen und einen Titel schreiben. Ohne die Angaben unten
+fragt das Programm kein Modell.
+
+**Alles bleibt auf diesem Rechner.** Fotos und Notizen gehen nur an Ollama auf demselben Rechner. Eine
+Adresse im Netz lehnt das Programm ab, ebenso Modelle, die Ollama ins Netz weiterreicht (`…-cloud`).
+
+Zuerst nachsehen, welche Modelle da sind und was jedes kann:
+
+```sh
+cargo run --release -p book-cli -- models
+```
+
+Die Ausgabe sieht zum Beispiel so aus:
+
+```text
+gemma4:31b   19,9 GB  bewerten, Unterschriften, Texte
+clef-flash    2,1 GB  bewerten
+```
+
+Fehlt ein Modell, holt es Ollama aus dem Netz:
+
+```sh
+ollama pull gemma4:31b
+```
+
+Ein Buch, bei dem ein Modell alles macht:
+
+```sh
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --model gemma4:31b
+```
+
+Jede Aufgabe kann auch ein eigenes Modell haben. Hier bewertet `clef-flash`, den Rest macht `gemma4:31b`:
+
+```sh
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --judge-model clef-flash --model gemma4:31b
+```
+
+Bei `tours` gelten dieselben Angaben:
+
+| Angabe | Wirkung |
+|---|---|
+| `--model gemma4:31b` | ein Modell für alles |
+| `--judge-model clef-flash` | bewertet die Fotos; geht vor `--model` |
+| `--caption-model gemma4:31b` | schreibt die Unterschriften der Fotos; geht vor `--model` |
+| `--text-model gemma4:31b` | schreibt Tagestexte, Zitate und den Titel; geht vor `--model` |
+| `--temperature 0.7` | wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.2. Mehr klingt lebendiger, geht aber öfter daneben. Fürs Bewerten gilt es nicht |
+| `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
+
+Wer nur einen Teil angibt, bekommt nur diesen: Mit `--judge-model` allein wählt das Modell die Fotos mit
+aus, schreibt aber nichts. Ein Modell, das immer nachdenkt, kann nicht bewerten, aber schreiben. Ein Titel
+wird nur geschrieben, wenn es keinen gibt: weder mit `--title` noch durch den Namen des Ordners oder der
+einzigen Tour.
+
+Aus den Notizen werden je Tag bis zu zwei geglättete Zitate, auch aus langen. Die Notizen selbst ändert
+das Programm nie.
+
+Jeden Text prüft das Programm, zum Beispiel ob seine Zahlen stimmen. Was auch beim zweiten Versuch nicht
+passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem. Am Ende steht, was schlicht geblieben
+ist und warum. Bevor die erste Zahl erscheint, kann es etwas dauern, weil Ollama das Modell erst lädt.
+
+**Modelle vergleichen.** Dasselbe Buch zweimal machen, jedes Mal mit einem anderen Modell und einem
+eigenen Ordner für `--keep`. Die Ordner dürfen vorher nicht da sein:
+
+```sh
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer-a.pdf --keep ~/vergleich-a --model gemma4:31b
+cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer-b.pdf --keep ~/vergleich-b --judge-model clef-flash --model qwen4:35b
+```
+
+Danach die beiden PDFs nebeneinander ansehen. In jedem der Ordner liegt außerdem `judgements.json`, wenn
+ein Modell bewertet hat. Darin steht zu jedem Foto:
+
+| Eintrag | Bedeutung |
+|---|---|
+| `id` | Kennung; so heißt auch die Kopie im selben Ordner |
+| `file` | Name der Datei |
+| `mark` | Note von 1 (unbrauchbar) bis 9 (herausragend) |
+| `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other` |
+| `rank` | Platz im ganzen Buch, von 0 (schlechteste Note) bis 1 (beste) |
+| `chosen` | ob es im Buch ist |
+
+Ohne Note steht `null` da: Von fast gleichen Fotos kurz nacheinander wird nur das schärfste bewertet, und
+manchmal gibt das Modell keine brauchbare Antwort. Verschiedene Modelle sind verschieden streng; vergleiche
+deshalb eher `rank` als `mark`. Die Unterschriften und Texte stehen in `book.json`.

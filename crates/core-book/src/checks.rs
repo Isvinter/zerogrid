@@ -419,6 +419,10 @@ fn sentences(text: &str) -> usize {
 /// line of German.
 fn clean(text: &str) -> Result<String, String> {
     let text = nfc(text).replace('*', "");
+    let bare = |label: &str| {
+        let around = |c: char| matches!(c, '_' | '`') || c.is_whitespace();
+        label.trim_matches(around).to_lowercase()
+    };
     let mut text = text.trim();
     let mut labelled = false;
     loop {
@@ -438,7 +442,7 @@ fn clean(text: &str) -> Result<String, String> {
             text = inner.trim();
         } else if let Some((label, rest)) = text.split_once(':')
             && !labelled
-            && LABELS.contains(&label.to_lowercase().as_str())
+            && LABELS.contains(&bare(label).as_str())
         {
             labelled = true;
             text = rest.trim();
@@ -874,6 +878,9 @@ mod tests {
             "Titel: „Hütte am Hang“",
             "„Antwort: Hütte am Hang“",
             "text:\nHütte am Hang",
+            "Unterschrift : Hütte am Hang",
+            "_Titel_: Hütte am Hang",
+            "`Titel` : Hütte am Hang",
         ] {
             assert_eq!(caption(text, &[]).as_deref(), Ok("Hütte am Hang"), "{text}");
         }

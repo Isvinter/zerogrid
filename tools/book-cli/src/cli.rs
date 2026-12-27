@@ -16,7 +16,8 @@ const HEADING: &str = "Angaben";
     about = "Macht aus Fotos, Tracks und Notizen ein Fotobuch als PDF.",
     override_usage = "book-cli folder <ORDNER> -o <BUCH.PDF>\n        \
         book-cli tours --data <KOPIE> --tour <ID ODER NAME> -o <BUCH.PDF>\n        \
-        book-cli tours --data <KOPIE> --list",
+        book-cli tours --data <KOPIE> --list\n        \
+        book-cli models",
     help_template = HELP,
     subcommand_help_heading = "Befehle",
     next_help_heading = HEADING,
@@ -72,6 +73,17 @@ pub enum Command {
         #[command(flatten)]
         book: BookArgs,
     },
+    /// Zeigt die Modelle in Ollama: Name, Größe und was sie für ein Buch können
+    #[command(
+        override_usage = "book-cli models",
+        help_template = HELP,
+        next_help_heading = HEADING
+    )]
+    Models {
+        /// Adresse von Ollama auf diesem Rechner; ohne Angabe http://127.0.0.1:11434
+        #[arg(long, value_name = "ADRESSE")]
+        ollama: Option<String>,
+    },
 }
 
 #[derive(Args)]
@@ -94,7 +106,7 @@ pub struct BookArgs {
     /// Schreibt auch jede Seite als Bild in diesen neuen oder leeren Ordner
     #[arg(long, value_name = "ORDNER")]
     pub png: Option<PathBuf>,
-    /// Behält book.json und die Kopien der Fotos in diesem neuen oder leeren Ordner
+    /// Behält book.json, die Kopien der Fotos und die Noten eines Modells in diesem neuen oder leeren Ordner
     #[arg(long, value_name = "ORDNER")]
     pub keep: Option<PathBuf>,
     /// Titel des Buchs statt des vorgeschlagenen
@@ -103,6 +115,42 @@ pub struct BookArgs {
     /// Ersetzt ein PDF, das es schon gibt
     #[arg(long)]
     pub force: bool,
+    #[command(flatten)]
+    pub models: ModelArgs,
+}
+
+/// Without any of them no model is asked.
+#[derive(Args)]
+#[command(
+    next_help_heading = "Mit einem Modell in Ollama; Fotos und Notizen bleiben auf diesem Rechner"
+)]
+pub struct ModelArgs {
+    /// Ein Modell für alles: Fotos bewerten, Unterschriften und Texte schreiben
+    #[arg(long, value_name = "NAME")]
+    pub model: Option<String>,
+    /// Modell, das die Fotos bewertet; geht vor --model
+    #[arg(long, value_name = "NAME")]
+    pub judge_model: Option<String>,
+    /// Modell für die Unterschriften der Fotos; geht vor --model
+    #[arg(long, value_name = "NAME")]
+    pub caption_model: Option<String>,
+    /// Modell für Tagestexte, Zitate und den Titel; geht vor --model
+    #[arg(long, value_name = "NAME")]
+    pub text_model: Option<String>,
+    /// Wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.2; gilt nicht fürs Bewerten
+    #[arg(long, value_name = "ZAHL", value_parser = temperature, allow_negative_numbers = true)]
+    pub temperature: Option<f32>,
+    /// Adresse von Ollama auf diesem Rechner; ohne Angabe http://127.0.0.1:11434
+    #[arg(long, value_name = "ADRESSE")]
+    pub ollama: Option<String>,
+}
+
+/// Also with a comma, as Germans write it.
+fn temperature(text: &str) -> Result<f32, String> {
+    let number = text.replace(',', ".").parse().ok();
+    number
+        .filter(|number| (0.0..=2.0).contains(number))
+        .ok_or_else(|| "Es muss eine Zahl von 0 bis 2 sein, zum Beispiel 0.7".to_owned())
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -139,10 +187,10 @@ fn explained(error: &clap::Error) -> String {
         ErrorKind::UnknownArgument => format!("Die Angabe „{argument}“ gibt es nicht."),
         ErrorKind::InvalidSubcommand => {
             let command = named(ContextKind::InvalidSubcommand).unwrap_or_default();
-            format!("Den Befehl „{command}“ gibt es nicht, nur „folder“ und „tours“.")
+            format!("Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“ und „models“.")
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "Es fehlt der Befehl: „folder“ oder „tours“.".to_owned()
+            "Es fehlt der Befehl: „folder“, „tours“ oder „models“.".to_owned()
         }
         ErrorKind::MissingRequiredArgument => format!("Es fehlt: {argument}."),
         ErrorKind::InvalidValue => match named(ContextKind::InvalidValue) {
@@ -151,6 +199,12 @@ fn explained(error: &clap::Error) -> String {
             }
             _ => format!("Nach {argument} fehlt etwas."),
         },
+        ErrorKind::ValueValidation => {
+            let value = named(ContextKind::InvalidValue).unwrap_or_default();
+            let why = std::error::Error::source(error).map(ToString::to_string);
+            let why = why.unwrap_or_default();
+            format!("„{value}“ passt nicht zu {argument}. {why}.")
+        }
         ErrorKind::ArgumentConflict => match named(ContextKind::PriorArg) {
             Some(prior) if prior != argument => {
                 format!("{argument} geht nicht zusammen mit {prior}.")

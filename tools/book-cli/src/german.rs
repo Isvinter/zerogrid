@@ -1,6 +1,7 @@
-//! The errors and problems of core-book, in German.
+//! The errors and problems of core-book and ollama-model, in German.
 
 use core_book::BookError;
+use ollama_model::OllamaError;
 
 pub fn error(error: BookError) -> String {
     match error {
@@ -16,6 +17,41 @@ pub fn error(error: BookError) -> String {
         BookError::Picture(why) => format!("Ein Foto lässt sich nicht vorbereiten: {why}"),
         BookError::Typeset(why) => format!("Die Seiten lassen sich nicht setzen: {why}"),
         BookError::Io(why) => format!("Lesen oder Schreiben ist gescheitert: {why}"),
+    }
+}
+
+pub fn ollama(error: OllamaError) -> String {
+    match error {
+        OllamaError::NotHere(address) => format!(
+            "„{address}“ geht nicht: Ollama muss auf diesem Rechner laufen, damit Fotos und \
+             Notizen hier bleiben. Zum Beispiel: --ollama http://127.0.0.1:11434"
+        ),
+        OllamaError::Silent => "Ollama antwortet nicht. Meist startet es dieser Befehl: \
+                                sudo systemctl start ollama"
+            .to_owned(),
+        OllamaError::TooOld(version) => format!(
+            "Ollama {version} ist zu alt: Es sagt nicht, was seine Modelle können. Die neue \
+             Version installiert: curl -fsSL https://ollama.com/install.sh | sh"
+        ),
+        OllamaError::Unknown(model) => format!(
+            "Das Modell „{model}“ gibt es in Ollama nicht. Welche da sind, zeigt: book-cli models"
+        ),
+        OllamaError::Elsewhere(model) => format!(
+            "Das Modell „{model}“ läuft nicht auf diesem Rechner, sondern im Netz. Fotos und \
+             Notizen bleiben aber hier. Welche Modelle gehen, zeigt: book-cli models"
+        ),
+        OllamaError::Cannot { model, what } => {
+            let what = match what {
+                "see photos" => "kann keine Fotos sehen",
+                "write texts" => "kann keine Texte schreiben",
+                "judge photos, because it always thinks" => {
+                    "denkt immer nach und kann deshalb keine Fotos bewerten"
+                }
+                _ => "kann das nicht",
+            };
+            format!("Das Modell „{model}“ {what}.")
+        }
+        OllamaError::Other(why) => format!("Ollama hat keine brauchbare Antwort gegeben ({why})."),
     }
 }
 
@@ -63,17 +99,21 @@ pub fn problem(text: &str) -> String {
     text.to_owned()
 }
 
-/// Tells of `n` notes that are not in the book, and why.
-pub fn notes_left_out(n: usize) -> Option<String> {
+/// Tells of `n` notes that are not in the book, and why. `smoothed`: a model
+/// made the quotes.
+pub fn notes_left_out(n: usize, smoothed: bool) -> Option<String> {
     let start = match n {
         0 => return None,
         1 => "1 Notiz steht".to_owned(),
         n => format!("{n} Notizen stehen"),
     };
-    Some(format!(
-        "{start} nicht im Buch: Je Tag kommt höchstens eine kurze (bis 160 Zeichen) als Zitat \
-         hinein, wenn auf der Seite Platz ist"
-    ))
+    let why = if smoothed {
+        "Je Tag kommen höchstens zwei als Zitat hinein, wenn auf der Seite Platz ist"
+    } else {
+        "Je Tag kommt höchstens eine kurze (bis 160 Zeichen) als Zitat hinein, wenn auf der \
+         Seite Platz ist"
+    };
+    Some(format!("{start} nicht im Buch: {why}"))
 }
 
 /// "1 Foto", "2 Fotos"

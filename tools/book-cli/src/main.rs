@@ -4,22 +4,29 @@
 mod cli;
 mod german;
 mod live;
+mod models;
+mod progress;
 mod tours;
 mod zone;
 
-use std::io::{IsTerminal, Write};
+use std::collections::HashSet;
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, ExitCode};
 
 use core_book::{
-    Book, Picked, Purpose, Source, Texts, copy_all, days, from_folder, make, notes_left_out, pick,
-    too_coarse, typeset,
+    Book, Kind, Measured, Photo, Picked, Purpose, Source, Step, copy_all, days, from_folder,
+    judge_all, make, notes_left_out, pick, ranks, too_coarse, typeset, write,
 };
 use picture_tools::TOOLS;
+use serde::Serialize;
+use uuid::Uuid;
 
 use crate::cli::{BookArgs, Command};
 use crate::german::count;
+use crate::models::Models;
+use crate::progress::Progress;
 use crate::zone::Zone;
 
 const PNG_DPI: f32 = 100.0;
@@ -56,9 +63,16 @@ fn run(command: Command) -> Result<(), String> {
             live::check_outside(&folder)?;
             let target = Target::check(&book)?;
             check_tools()?;
+            let models = Models::check(&book.models)?;
             let zone = zone();
             let source = from_folder(&folder, &|ms| zone.offset_min(ms)).map_err(german::error)?;
-            make_book(&source, &book, &target)
+            make_book(&source, &book, &models, &target)
+        }
+        Command::Models { ollama } => {
+            for line in models::list(ollama.as_deref())? {
+                say(&line);
+            }
+            Ok(())
         }
         Command::Tours {
             data,
@@ -82,10 +96,11 @@ fn run(command: Command) -> Result<(), String> {
             }
             let target = Target::check(&book)?;
             check_tools()?;
+            let models = Models::check(&book.models)?;
             let app = tours::open(&data, login.as_deref())?;
             let source = tours::read(&app, &wanted, other_days, &zone())?;
             drop(app);
-            make_book(&source, &book, &target)
+            make_book(&source, &book, &models, &target)
         }
     }
 }
@@ -200,7 +215,12 @@ fn there_already(pdf: &Path) -> String {
     )
 }
 
-fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), String> {
+fn make_book(
+    source: &Source,
+    args: &BookArgs,
+    models: &Models,
+    target: &Target,
+) -> Result<(), String> {
     say(&format!(
         "Gefunden: {}, {}, {}",
         count(source.tours.len(), "Tour", "Touren"),
@@ -220,10 +240,19 @@ fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), St
             temporary.path()
         }
     };
-    let (book, unreadable) = arrange(source, args, copies);
+    let Arranged {
+        book,
+        unreadable,
+        plain,
+        judgements,
+    } = arrange(source, args, models, copies);
     let mut problems = source.problems.clone();
     problems.extend(unreadable);
-    problems.extend(german::notes_left_out(notes_left_out(source, &book)));
+    let smoothed = models.writers().texts.is_some();
+    problems.extend(german::notes_left_out(
+        notes_left_out(source, &book),
+        smoothed,
+    ));
     if book.spreads.is_empty() {
         return Err(german::nothing(&problems));
     }
@@ -245,10 +274,10 @@ fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), St
         }
     }
     if let Some(dir) = &args.keep {
-        let file = dir.join("book.json");
-        let json = serde_json::to_vec_pretty(&book)
-            .map_err(|e| format!("Das Buch lässt sich nicht speichern: {e}"))?;
-        std::fs::write(&file, json).map_err(|e| not_written(&file, &e))?;
+        keep_json(&dir.join("book.json"), &book)?;
+        if let Some(judgements) = &judgements {
+            keep_json(&dir.join("judgements.json"), judgements)?;
+        }
     }
     target.write(&pdf)?;
 
@@ -258,6 +287,12 @@ fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), St
         target.pdf.display(),
         count(pages.pages(), "Seite", "Seiten"),
     ));
+    if !plain.is_empty() {
+        say("Nicht alles kam vom Modell, der Rest ist schlicht:");
+        for one in &plain {
+            say(&format!("  {one}"));
+        }
+    }
     if !problems.is_empty() {
         say("Nicht alles ist im Buch:");
         for problem in &problems {
@@ -277,38 +312,132 @@ fn make_book(source: &Source, args: &BookArgs, target: &Target) -> Result<(), St
     Ok(())
 }
 
+fn keep_json(file: &Path, content: &impl Serialize) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(content)
+        .map_err(|e| format!("„{}“ lässt sich nicht schreiben: {e}", file.display()))?;
+    std::fs::write(file, json).map_err(|e| not_written(file, &e))
+}
+
 fn not_written(path: &Path, error: &std::io::Error) -> String {
     format!("„{}“ lässt sich nicht schreiben: {error}", path.display())
 }
 
-/// Copies the photos into `copies`, chooses among them and lays out the book.
-/// The second part names the photos that could not be read.
-fn arrange(source: &Source, args: &BookArgs, copies: &Path) -> (Book, Vec<String>) {
-    let terminal = std::io::stdout().is_terminal();
-    let progress = |done: usize, all: usize| {
-        if terminal {
-            let end = if done == all { "\n" } else { "" };
-            let mut out = std::io::stdout();
-            let _ = write!(out, "\rSehe die Fotos an: {done} von {all}{end}");
-            let _ = out.flush();
-        }
-    };
-    let (measured, unreadable) = copy_all(&source.photos, copies, &progress);
-    let amount = args.amount.into();
-    let picked: Vec<Picked> = days(source)
+/// A book and what is to be told about it.
+struct Arranged {
+    book: Book,
+    /// The photos that could not be read.
+    unreadable: Vec<String>,
+    /// What a model should have done but did not.
+    plain: Vec<String>,
+    /// If a model judged.
+    judgements: Option<Vec<Judged>>,
+}
+
+/// What `judgements.json` says of a photo, to compare models by it.
+#[derive(Serialize)]
+struct Judged {
+    id: Uuid,
+    /// Only the name: where the photos are is nobody's business.
+    file: String,
+    mark: Option<f32>,
+    kind: Option<Kind>,
+    /// The place of the mark among all of the book, from 0 to 1.
+    rank: Option<f32>,
+    chosen: bool,
+}
+
+/// Copies the photos into `copies`, chooses among them, has the texts written
+/// and lays out the book.
+fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> Arranged {
+    let progress = Progress::of_this_terminal();
+    let (measured, unreadable) = copy_all(&source.photos, copies, &|done, all| {
+        progress.show("Sehe die Fotos an", done, all);
+    });
+    let days: Vec<Vec<(Photo, Measured)>> = days(source)
         .into_iter()
         .map(|day| {
-            let photos = day.photos.into_iter().filter_map(|photo| {
-                let found = *measured.get(&photo.id)?;
-                Some((photo, found, None))
+            let photos = day.photos.into_iter();
+            photos
+                .filter_map(|photo| {
+                    let found = *measured.get(&photo.id)?;
+                    Some((photo, found))
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut plain = Vec::new();
+    let marks = models.judge.as_ref().map(|judge| {
+        let (marks, problems) = judge_all(judge.as_ref(), &days, copies, &|done, all| {
+            progress.show("Bewerte die Fotos", done, all);
+        });
+        progress.end();
+        plain.extend(problems);
+        marks
+    });
+    let ranks = marks.as_ref().map(ranks).unwrap_or_default();
+    let mark = |id: &Uuid| marks.as_ref()?.get(id);
+    let amount = args.amount.into();
+    let picked: Vec<Picked> = days
+        .iter()
+        .map(|day| {
+            let photos = day.iter().map(|(photo, measured)| {
+                let ranked = mark(&photo.id).zip(ranks.get(&photo.id));
+                let ranked = ranked.map(|(judgement, rank)| (judgement.kind, *rank));
+                (photo.clone(), *measured, ranked)
             });
             pick(photos.collect(), amount)
         })
         .collect();
-    let mut book = make(source, &picked, amount, &Texts::default());
+    let judgements = marks.as_ref().map(|_| {
+        let chosen: HashSet<Uuid> = picked
+            .iter()
+            .flat_map(|day| &day.chosen)
+            .map(|rated| rated.photo.id)
+            .collect();
+        let judged = |(photo, _): &(Photo, Measured)| Judged {
+            id: photo.id,
+            file: photo
+                .file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            mark: mark(&photo.id).map(|judgement| judgement.mark),
+            kind: mark(&photo.id).map(|judgement| judgement.kind),
+            rank: ranks.get(&photo.id).copied(),
+            chosen: chosen.contains(&photo.id),
+        };
+        days.iter().flatten().map(judged).collect()
+    });
+
     let title = args.title.as_deref().map(str::trim);
-    if let Some(title) = title.filter(|title| !title.is_empty()) {
-        book.title.edited = Some(title.to_owned());
+    let title = title.filter(|title| !title.is_empty()).map(str::to_owned);
+    // Then no model writes one for nothing.
+    let titled = title.clone().map(|title| Source {
+        title: Some(title),
+        ..source.clone()
+    });
+    let (texts, problems) = write(
+        titled.as_ref().unwrap_or(source),
+        &picked,
+        copies,
+        &models.writers(),
+        &|step, done, all| {
+            let step = match step {
+                Step::Captions => "Schreibe Unterschriften",
+                Step::Texts => "Schreibe Texte",
+            };
+            progress.show(step, done, all);
+        },
+    );
+    progress.end();
+    plain.extend(problems);
+    let mut book = make(source, &picked, amount, &texts);
+    book.title.edited = title;
+    Arranged {
+        book,
+        unreadable,
+        plain,
+        judgements,
     }
-    (book, unreadable)
 }
