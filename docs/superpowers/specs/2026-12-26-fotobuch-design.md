@@ -180,7 +180,8 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 ### Texte
 
 - **Unterschrift:** höchstens acht Wörter und 80 Zeichen, wie jemand ein Album beschriftet, der dabei
-  war, ohne über das Bild selbst zu reden („im Vordergrund“); keine zweimal am selben Tag. Die Leute auf
+  war, ohne über das Bild selbst zu reden („im Vordergrund“); keine zweimal am selben Tag.
+  Sie nennt, was dieses Foto von ähnlichen unterscheidet: die Spur, nicht den „Schneebedeckten Gipfel“. Die Leute auf
   den Fotos kennt der Leser, das Modell nicht: „Person“, „Mann“ oder „Wanderer“ werden abgelehnt, dort
   steht, was geschieht („Mittagspause am Brunnen“). Das Modell erfährt die Uhrzeit, um das Licht
   richtig zu deuten. Namen erst, wenn Base Personen erkennt (eigenes Vorhaben).

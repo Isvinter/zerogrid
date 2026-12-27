@@ -48,7 +48,7 @@ fn caption_rules() -> String {
         "\
 Schreibe die Bildunterschrift zu diesem Foto für ein privates Fotobuch.
 - Deutsch, höchstens {CAPTION_WORDS} Wörter und {CAPTION_CHARS} Zeichen, keine Ziffern, kein Punkt am Ende.
-- Schreibe wie jemand, der dabei war und das Album beschriftet, nicht wie ein Archiv: Nimm die eine Sache, wegen der man das Foto aufhebt, und lass den Rest weg.
+- Schreibe wie jemand, der dabei war und das Album beschriftet, nicht wie ein Archiv: Nimm die eine Sache, die es auf diesem Foto gibt und auf hundert ähnlichen nicht, auch wenn sie klein ist, und lass den Rest weg. Was auf jedes Foto dieser Art passt, taugt nicht: „Schneebedeckter Gipfel“, „Blick ins Tal“.
 - Die Leute auf dem Foto kennt jeder, der das Buch ansieht. Nenne sie nicht „Person“, „Mann“, „Frau“ oder „Wanderer“, und beschreibe weder Kleidung noch Aussehen. Sag, was gerade geschieht.
 - Schreibe nur, was deutlich zu sehen ist. Was du nicht sicher erkennst, lass weg. Ob es hinauf oder hinunter geht, siehst du nicht.
 - Beschreibe, was da ist, nicht das Bild: kein „im Vordergrund“, kein „auf dem Foto“.
