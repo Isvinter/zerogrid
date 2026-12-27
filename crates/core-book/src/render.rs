@@ -22,7 +22,7 @@ use unicode_normalization::char::is_combining_mark;
 use uuid::Uuid;
 
 use crate::BookError;
-use crate::book::{Book, BookDay, Route, Spread};
+use crate::book::{Book, BookDay, Choice, Route, Spread};
 use crate::picture::{Crop, MAX_THREADS, Measured, cut, dpi_of};
 use crate::templates::{Rect, Spot, spots};
 use crate::when::LocalTime;
@@ -401,16 +401,16 @@ fn spread(book: &Book, index: usize, cuts: &mut Vec<Cut>) -> Result<Vec<Item>, B
                 };
                 items.push(text("body", body, day.text.shown()));
             }
-            Spot::Quote(day) => {
-                let quote = day_of(day)?.quote.shown().as_deref().unwrap_or_default();
-                // Without words there are no quotation marks either.
-                if is_printable(quote) {
-                    items.push(text("quote", place, quote));
-                }
-            }
+            Spot::Quote(day) => items.extend(quote(&day_of(day)?.quote, place)),
+            Spot::Second(day) => items.extend(quote(&day_of(day)?.second, place)),
         }
     }
     Ok(items)
+}
+
+fn quote(quote: &Choice<Option<String>>, place: Rect) -> Option<Item> {
+    let quote = quote.shown().as_deref()?;
+    Some(text("quote", place, quote))
 }
 
 fn caption(book: &Book, photo: Uuid, room: Rect) -> Option<Item> {
@@ -1026,6 +1026,36 @@ mod tests {
                 }
             }
             assert!(seen >= lengths.count());
+        }
+    }
+
+    /// 160 characters, with words that are nearly as wide as the column.
+    const LONG_NOTE: &str = "Laut Wegbeschreibung kam diese Sonnenaufgangsstimmung, dann \
+        Regenschauer, Hochnebelfelder und eine Rucksackverpflegung, die fast bis zum \
+        Aussichtspunkt reichte.";
+
+    #[test]
+    fn a_second_note_is_whole_in_its_column() {
+        assert_eq!(LONG_NOTE.chars().count(), 160);
+        let mut sample = sample(&source(&[&[L; 8]]));
+        sample.0.days[0].second = Some(LONG_NOTE.to_owned()).into();
+        for (name, page, x) in [("L quote | LLLb", 3, 225.0), ("LLLa | L quote", 4, 224.0)] {
+            let Spread::Day { template, .. } = &mut sample.0.spreads[1] else {
+                unreachable!()
+            };
+            *template = name.into();
+            let t = set(&sample);
+            assert!(inside_page(&t, page));
+            let lines: Vec<_> = texts(&t, page)
+                .into_iter()
+                .filter(|(_, [left, top, ..])| *left >= x - 0.01 && *top < 167.0)
+                .collect();
+            let words: Vec<&str> = lines.iter().map(|(t, _)| t.text.trim()).collect();
+            assert_eq!(words.join(" "), format!("„{LONG_NOTE}“"));
+            for (line, [left, _, right, bottom]) in &lines {
+                assert!(*left >= x - 0.01 && *right <= x + 58.01 && *bottom <= 167.01);
+                assert!(line.size.to_mm() > 3.8, "{}", line.size.to_mm());
+            }
         }
     }
 

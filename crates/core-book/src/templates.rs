@@ -6,7 +6,8 @@
 
 use uuid::Uuid;
 
-use crate::book::{Book, Spread};
+use crate::book::{Book, Choice, Spread};
+use crate::render::is_printable;
 
 /// How far the right page of a spread is from the left one, from margin to
 /// margin.
@@ -47,6 +48,12 @@ pub struct Template {
     pub quote: Option<Rect>,
 }
 
+impl Template {
+    pub(crate) fn quote_on_right(&self) -> bool {
+        self.quote.is_some_and(|place| place.x > RIGHT)
+    }
+}
+
 /// What a page begins with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Start {
@@ -76,6 +83,8 @@ pub enum Spot {
     /// Heading and text of a day, by its place in [`Book::days`].
     DayText(usize),
     Quote(usize),
+    /// The second note of a day, by the same.
+    Second(usize),
 }
 
 /// The template of one page, as the left one of its spread.
@@ -293,10 +302,17 @@ static TEXT_THREE: [Page; 2] = [
 ];
 
 /// Pages with nothing but photos. An "a" and a "b" are mirrored. A landscape
-/// photo alone is trimmed above and below to fill the page.
-static PHOTOS: [Page; 18] = [
+/// photo alone is trimmed above and below to fill the page, or it is whole and
+/// has a quote beside it.
+static PHOTOS: [Page; 19] = [
     page("", None, &[], None),
     page("L", None, &[rect(15.0, 14.0, 268.0, 153.0)], None),
+    page(
+        "L quote",
+        None,
+        &[rect(15.0, 14.0, 204.0, 153.0)],
+        Some(rect(225.0, 14.0, 58.0, 153.0)),
+    ),
     page("P", None, &[rect(91.5, 14.0, 115.0, 153.0)], None),
     page(
         "LLa",
@@ -454,14 +470,14 @@ fn lefts(start: Start) -> impl Iterator<Item = &'static Page> {
     pages.iter().chain(more)
 }
 
-/// Two pages next to each other. Only the left one has words.
+/// Two pages next to each other. Only one of them has a quote.
 fn joined(left: &Page, right: &Page) -> Template {
     let moved = right.places.iter().map(|p| p.moved(RIGHT));
     Template {
         name: format!("{} | {}", left.name, right.name),
         text: left.text,
         places: left.places.iter().copied().chain(moved).collect(),
-        quote: left.quote,
+        quote: left.quote.or(right.quote.map(|place| place.moved(RIGHT))),
     }
 }
 
@@ -482,6 +498,7 @@ pub(crate) fn full(n: usize, start: Start) -> Vec<Template> {
         left.places.len() + right.places.len() == n
             && (n == 0 || !right.places.is_empty())
             && (n < 2 || !left.places.is_empty())
+            && (left.quote.is_none() || right.quote.is_none())
     };
     lefts(start)
         .flat_map(|left| PHOTOS.iter().map(move |right| (left, right)))
@@ -515,7 +532,7 @@ fn named(name: &str) -> Option<Template> {
 
 /// What lies where on a spread, for the setting and later for clicks in Base.
 /// Nothing on the page of a route. The text and the quote of a day are on its
-/// first spread only.
+/// first spread only, its second note on the second one.
 pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
     match book.spreads.get(spread) {
         Some(Spread::Day {
@@ -532,6 +549,11 @@ pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
     }
 }
 
+/// Whether there is a quote of which something can be printed.
+pub(crate) fn is_printed(quote: &Choice<Option<String>>) -> bool {
+    quote.shown().as_deref().is_some_and(is_printable)
+}
+
 /// The spots of one day on a spread.
 fn spots_of(
     book: &Book,
@@ -543,16 +565,20 @@ fn spots_of(
     let Some(template) = named(template) else {
         return Vec::new();
     };
-    let quoted = book
-        .days
-        .get(day)
-        .is_some_and(|d| d.quote.shown().is_some());
     let text = template.text.map(|place| (Spot::DayText(day), place));
-    let quote = template.quote.filter(|_| quoted);
-    let mut spots: Vec<(Spot, Rect)> = text
-        .into_iter()
-        .chain(quote.map(|place| (Spot::Quote(day), place)))
-        .collect();
+    let quote = template
+        .quote
+        .zip(book.days.get(day))
+        .and_then(|(place, of)| {
+            // Only the first spread of a day begins with its text.
+            let (spot, quote) = if template.text.is_some() {
+                (Spot::Quote(day), &of.quote)
+            } else {
+                (Spot::Second(day), &of.second)
+            };
+            is_printed(quote).then_some((spot, place))
+        });
+    let mut spots: Vec<(Spot, Rect)> = text.into_iter().chain(quote).collect();
     for (&photo, &place) in photos.iter().zip(&template.places) {
         spots.push((Spot::Photo(photo), place));
         let below = Rect {
@@ -571,10 +597,10 @@ fn spots_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::book::make;
     use crate::book::tests::{L, P, days_of, note, source};
-    use crate::book::{Choice, make};
     use crate::select::Amount;
-    use crate::write::Texts;
+    use crate::write::{DayTexts, Texts};
 
     const STARTS: [Start; 3] = [Start::Line, Start::Text, Start::Photos];
 
@@ -712,6 +738,45 @@ mod tests {
         assert!(!spots(&book, 0).iter().any(|(s, _)| *s == Spot::Quote(0)));
         book.days[0].quote.reset();
         assert!(spots(&book, 0).iter().any(|(s, _)| *s == Spot::Quote(0)));
+    }
+
+    #[test]
+    fn a_second_note_has_a_spot_only_while_it_is_shown() {
+        let source = source(&[&[L; 8]]);
+        let day = DayTexts {
+            second: Some("Der Bus war voll.".into()),
+            ..DayTexts::default()
+        };
+        let texts = Texts {
+            days: vec![day],
+            ..Texts::default()
+        };
+        let mut book = make(&source, &days_of(&source), Amount::Normal, &texts);
+        // On either page, with the room of the photo beside it.
+        for (name, moved) in [("L quote | LLLb", 0.0), ("LLLa | L quote", RIGHT)] {
+            let Spread::Day { template, .. } = &mut book.spreads[1] else {
+                unreachable!()
+            };
+            *template = name.into();
+            let second = (Spot::Second(0), rect(225.0 + moved, 14.0, 58.0, 153.0));
+            assert_eq!(spots(&book, 1)[0], second);
+            for nothing in [None, Some("\u{1F44D}".to_owned())] {
+                book.days[0].second.edited = Some(nothing);
+                assert_eq!(spots(&book, 1).len(), 8);
+            }
+            book.days[0].second.reset();
+        }
+    }
+
+    #[test]
+    fn no_spread_has_two_quotes() {
+        for t in STARTS
+            .into_iter()
+            .flat_map(|start| (0..=6).flat_map(move |n| full(n, start)))
+        {
+            assert!(t.name.matches("quote").count() < 2, "{}", t.name);
+            assert_eq!(t.name.contains("quote"), t.quote.is_some(), "{}", t.name);
+        }
     }
 
     #[test]

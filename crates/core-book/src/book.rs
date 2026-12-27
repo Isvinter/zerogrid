@@ -15,7 +15,6 @@ use time::Date;
 use uuid::Uuid;
 
 use crate::picture::Crop;
-use crate::render::is_printable;
 use crate::select::{Amount, Picked, Rated, cover};
 use crate::source::{Day, Source, Tour, days};
 use crate::templates::{Spot, spots};
@@ -235,22 +234,19 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
 }
 
 /// How many notes of `source` are not printed in `book`, which was made of it.
-/// One a day at most is, as the quote, however the user changed its words.
+/// Two a day at most are, as its quotes, however the user changed their words.
 pub fn notes_left_out(source: &Source, book: &Book) -> usize {
-    let quoted: BTreeSet<usize> = (0..book.spreads.len())
+    let quoted: Vec<usize> = (0..book.spreads.len())
         .flat_map(|spread| spots(book, spread))
         .filter_map(|(spot, _)| match spot {
-            Spot::Quote(day) => Some(day),
+            Spot::Quote(day) | Spot::Second(day) => Some(day),
             _ => None,
-        })
-        .filter(|&day| {
-            let quote = book.days.get(day).and_then(|d| d.quote.shown().as_ref());
-            quote.is_some_and(|text| is_printable(text))
         })
         .collect();
     let left_out = |(i, day): (usize, &Day)| {
         let notes = day.notes.iter().filter(|n| !n.text.trim().is_empty());
-        notes.count().saturating_sub(quoted.contains(&i).into())
+        let printed = quoted.iter().filter(|&&day| day == i);
+        notes.count().saturating_sub(printed.count())
     };
     days(source).iter().enumerate().map(left_out).sum()
 }
