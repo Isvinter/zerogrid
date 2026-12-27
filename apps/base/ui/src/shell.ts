@@ -99,9 +99,12 @@ export class Shell {
     return this.active;
   }
 
-  /** A dot on the section's button, e.g. while a recording runs out of sight. */
-  setBadge(view: ViewName, on: boolean): void {
-    this.button(view).classList.toggle("badge", on);
+  /** A dot on the section's button, e.g. while a recording runs out of sight; `said` is added to its name. */
+  setBadge(view: ViewName, on: boolean, said = ""): void {
+    const button = this.button(view);
+    button.classList.toggle("badge", on);
+    const name = t(`nav.${view}`);
+    button.setAttribute("aria-label", on && said !== "" ? `${name} (${said})` : name);
   }
 
   /**

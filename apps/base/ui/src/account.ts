@@ -264,6 +264,11 @@ export class AccountGate {
     $("account-retry").focus();
   }
 
+  /** Says on the page what the message line behind it cannot. */
+  tell(text: string): void {
+    this.say(text, true);
+  }
+
   private async tryAgain(): Promise<void> {
     const retry = this.retry;
     if (retry === null || this.working) return;
@@ -519,8 +524,8 @@ export interface AccountPanelHost {
   lock(): Promise<void>;
   /** Saves what the page still holds, before the account is removed; never fails. */
   save(): Promise<void>;
-  /** What failed once the account, and with it its section, was gone. */
-  showError(e: unknown): void;
+  /** The account is gone, and with it its section, but this went wrong. */
+  removedWith(e: unknown): void;
 }
 
 /** "gerade eben", "vor 5 Minuten", "gestern" … */
@@ -806,7 +811,7 @@ export class AccountPanel {
       if (opened === this.removeOpened) this.closeRemove();
     } catch (e) {
       // The account is gone and the dialog with it.
-      if (isCommandError(e) && e.code === "books_left") this.host.showError(e);
+      if (isCommandError(e) && e.code === "books_left") this.host.removedWith(e);
       else if (opened === this.removeOpened) {
         this.sayRemove(accountErrorText(e), true);
         field.focus();

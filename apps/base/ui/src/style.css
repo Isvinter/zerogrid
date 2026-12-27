@@ -767,8 +767,8 @@ button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-m
 .unseen { position: absolute; top: 0; left: 0; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .book-row { align-items: flex-start; }
 .book-cover {
-  display: grid; place-items: center; color: var(--zg-muted); flex: none; width: 72px; aspect-ratio: 297 / 210; overflow: hidden; border: 1px solid var(--zg-line); border-radius: 4px;
-  background: var(--zg-surface);
+  display: grid; place-items: center; color: var(--zg-muted); flex: none; width: 72px; aspect-ratio: 297 / 210; overflow: hidden; border: 1px solid var(--zg-line);
+  border-radius: calc(var(--zg-radius-tile) - var(--zg-space-2)); background: var(--zg-surface);
 }
 .book-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .book-row :is(.zg-list-title, .zg-list-facts) { overflow-wrap: anywhere; }
@@ -791,7 +791,7 @@ h2.book-title {
 h2.book-title:focus { outline: none; }
 .book-facts { margin: 0; color: var(--zg-muted); font-variant-numeric: tabular-nums; }
 .book-remarks summary { cursor: pointer; color: var(--zg-muted); }
-.book-remarks ul { margin: var(--zg-space-2) 0 0; padding-left: 18px; }
+.book-remarks ul { margin: var(--zg-space-2) 0 0; padding-left: var(--zg-space-4); }
 .book-remarks li { margin-bottom: var(--zg-space-1); overflow-wrap: anywhere; }
 #book-new-form { gap: var(--zg-space-4); padding: 0; }
 #book-new-form[hidden], #book-new-other[hidden] { display: none; }
@@ -806,7 +806,7 @@ h2.book-title:focus { outline: none; }
 .book-tours li:last-child { border-bottom: 0; }
 .book-tours li.gear-note, .book-tours .check { padding: var(--zg-space-2) var(--zg-space-3); }
 .book-tours .check { align-items: flex-start; gap: var(--zg-space-2); cursor: pointer; }
-.book-tours input { flex: none; margin-top: 4px; }
+.book-tours input { flex: none; margin-top: var(--zg-space-1); }
 .book-tour-title { overflow-wrap: anywhere; }
 .book-tour-facts { color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; }
 #book-new-amount > button[aria-pressed="true"] { background: var(--zg-selected); color: var(--zg-accent); font-weight: 600; }

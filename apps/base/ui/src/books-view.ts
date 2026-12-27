@@ -6,13 +6,13 @@
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import { bookPartUrl, books, type BookEntry, type BookOrder, type BooksOverview, type OpenBook, type RunningBook } from "./api";
 import { BookNew } from "./book-new";
-import { haltText, kindOf, progressText, speakWith } from "./books-logic";
+import { haltText, kindOf, newerRunning, progressText, speakWith } from "./books-logic";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { icon, ICONS } from "./icons";
 import type { MessageAction } from "./incoming";
 import type { Choice } from "./message-choose";
-import type { Section } from "./shell";
+import { parentOf, type Section } from "./shell";
 import { day } from "./tours";
 
 export interface BooksHost {
@@ -80,6 +80,8 @@ export class BooksView {
   /** Counts the readings of the list and the openings of a book: only the newest answer counts. */
   private loads = 0;
   private opens = 0;
+  /** Counts the `books:progress`. */
+  private steps = 0;
   private section: Section | null = null;
   private readonly inRow = new ProgressBox("books-cancel", () => void this.cancel());
   private readonly onPage = new ProgressBox("book-cancel", () => void this.cancel());
@@ -122,6 +124,7 @@ export class BooksView {
     const opened = ++this.opens;
     const book = await books.open(id);
     if (opened !== this.opens) return;
+    if (this.shown?.entry.id !== id) $<HTMLDetailsElement>("book-remarks").open = false;
     this.shown = book;
     this.renderBook();
     if (this.told?.id === id) this.told.takeBack();
@@ -137,6 +140,7 @@ export class BooksView {
   /** Reads the list again, and tells the end of a book that was being made. */
   async refresh(): Promise<void> {
     const load = ++this.loads;
+    const { steps } = this;
     const overview: BooksOverview = await books.overview();
     const reasons = new Map<string, string[]>();
     await Promise.all(
@@ -151,7 +155,7 @@ export class BooksView {
     if (load !== this.loads) return;
     this.entries = overview.books;
     this.reasons = reasons;
-    this.setRunning(overview.running);
+    this.setRunning(newerRunning(overview.running, this.running, steps !== this.steps));
     this.renderList();
     // It may have been opened before it was known to be made.
     if (overview.running !== null && this.host.current() === "creative-book") this.renderBook();
@@ -186,6 +190,9 @@ export class BooksView {
     this.section = section;
     // A book still being read must not come into sight over what was chosen meanwhile.
     if (section !== "creative-book") this.opens++;
+    // The last reading may have failed, and with it the end of a book be unknown.
+    const comes = parentOf(section) === "creative" && (before === null || parentOf(before) !== "creative");
+    if (comes || section === "creative") void this.act(() => this.refresh());
     if (section !== "creative" || (before !== "creative-book" && before !== "creative-new")) return;
     // Back with "‹ Kreativ", which went with its page. The rail keeps the focus it has.
     if ($("rail").contains(document.activeElement)) return;
@@ -195,6 +202,7 @@ export class BooksView {
 
   /** `books:progress`. */
   progress(running: RunningBook): void {
+    this.steps++;
     this.setRunning(running);
   }
 
@@ -253,6 +261,10 @@ export class BooksView {
   private async cancel(): Promise<void> {
     if (this.running === null || this.stopping) return;
     this.stopping = true;
+    // The button is greyed out and would take the focus with it.
+    const focused = document.activeElement?.id;
+    if (focused === "book-cancel") $("book-title").focus({ preventScroll: true });
+    if (focused === "books-cancel") $(`book-row-${this.running.book}`).focus({ preventScroll: true });
     this.inRow.update(this.running, true);
     this.onPage.update(this.running, true);
     $("books-live").textContent = t("books.stopping");
@@ -260,6 +272,10 @@ export class BooksView {
       await books.cancel();
     } catch (e) {
       this.stopping = false;
+      if (this.running !== null) {
+        this.inRow.update(this.running, false);
+        this.onPage.update(this.running, false);
+      }
       this.host.showError(e);
     }
   }
@@ -300,12 +316,14 @@ export class BooksView {
   // --- the list -----------------------------------------------------------------
 
   private renderList(): void {
-    const focused = document.activeElement?.id ?? "";
+    const focused = document.activeElement;
+    const book = focused?.closest<HTMLElement>("#books-list > li")?.dataset.book;
     $("books-empty").hidden = this.entries.length > 0;
     $("books-list").replaceChildren(...this.entries.map((entry) => this.row(entry)));
-    if (focused !== "" && document.activeElement === document.body) {
-      document.getElementById(focused)?.focus({ preventScroll: true });
-    }
+    if (book === undefined) return;
+    // "Fortsetzen" and "Abbrechen" go with what they did: then the row itself.
+    const again = document.getElementById(focused!.id) ?? document.getElementById(`book-row-${book}`) ?? $("books-new");
+    again.focus({ preventScroll: true });
   }
 
   private row(entry: BookEntry): HTMLLIElement {

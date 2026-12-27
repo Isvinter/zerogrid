@@ -750,7 +750,7 @@ const booksView = new BooksView({
   },
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
-  running: (on) => shell.setBadge("creative", on),
+  running: (on) => shell.setBadge("creative", on, t("books.badge")),
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
@@ -996,8 +996,22 @@ const accountPanel = new AccountPanel({
     () => undefined,
     (e) => api.log("error", `removing: ${String(e)}`),
   ),
-  showError,
+  removedWith: (e) => {
+    const text = describeError(e);
+    // `account-changed` clears the messages and may still be on its way.
+    if (signedIn) removalFailed = text;
+    else tellRemoval(text);
+  },
 });
+/** What went wrong at the removal of an account, until the page shows that it is gone. */
+let removalFailed: string | null = null;
+
+/** Where it is seen: the sign-in page covers the message line while other accounts are left. */
+function tellRemoval(text: string): void {
+  if (accountGate.shown()) accountGate.tell(text);
+  else showMessage(text, "error");
+}
+
 const syncLine = new SyncStatusLine($("account-sync"));
 
 /** The account whose synchronisation the page shows; `null` while none is open. */
@@ -1025,6 +1039,8 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   syncedTours = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
+  if (removalFailed !== null && !signedIn) tellRemoval(removalFailed);
+  removalFailed = null;
   airspacePopup.hide();
   dropSelection();
   // The statistics of the last account go at once; `refresh` below loads this one's.

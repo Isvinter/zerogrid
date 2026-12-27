@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { DEFAULT_ADDRESS, addressToStore, defaultPath, haltText, kindOf, modelOptions, modelsLine, progressText, speakWith, startState, titleHint } =
+const { DEFAULT_ADDRESS, addressToStore, defaultPath, haltText, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, progressText, speakWith, startState, titleHint } =
   await import("../src/books-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -124,4 +124,24 @@ test("the usual address is not stored", () => {
   assert.equal(addressToStore(` ${DEFAULT_ADDRESS}/ `), null);
   assert.equal(addressToStore(""), null);
   assert.equal(addressToStore("http://127.0.0.1:9 "), "http://127.0.0.1:9");
+});
+
+test("only what was edited is stored anew", () => {
+  const known = { ...models, address: "http://127.0.0.1:9", chosen: { judge: "eye:1", writer: null } };
+  const stored = { address: "http://127.0.0.1:9", judge: "eye:1", writer: null };
+  assert.deepEqual(modelsToStore(known, {}), stored);
+  assert.deepEqual(modelsToStore(known, { writer: "pen:1" }), { ...stored, writer: "pen:1" });
+  assert.deepEqual(modelsToStore(known, { judge: "" }), { ...stored, judge: null });
+  assert.deepEqual(modelsToStore(known, { address: " " }), { ...stored, address: null });
+  // The usual address stays Base's own choice.
+  assert.equal(modelsToStore(models, { judge: "eye:1" }).address, null);
+});
+
+test("an overview read before does not turn the progress back", () => {
+  const at = (done, book = "a") => ({ book, stage: "photos", done, total: 9 });
+  assert.deepEqual(newerRunning(at(3), at(5), true), at(5));
+  assert.deepEqual(newerRunning(at(3), at(5), false), at(3));
+  assert.deepEqual(newerRunning(at(3, "b"), at(5), true), at(3, "b"));
+  assert.equal(newerRunning(null, at(5), true), null);
+  assert.deepEqual(newerRunning(at(3), null, true), at(3));
 });

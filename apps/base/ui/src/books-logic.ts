@@ -122,6 +122,27 @@ export function addressToStore(typed: string): string | null {
   return address.replace(/\/+$/, "") === DEFAULT_ADDRESS || address === "" ? null : address;
 }
 
+/** What the user changed on "Einstellungen → Kreativ"; a model "" leaves it to Base. */
+export interface ModelsEdit {
+  address?: string;
+  judge?: string;
+  writer?: string;
+}
+
+/** The values to store after `edit`: all three go together, so the others are those last read. */
+export function modelsToStore(known: BookModels, edit: ModelsEdit): Record<"address" | Role, string | null> {
+  const model = (role: Role) => {
+    const chosen = edit[role];
+    return chosen === undefined ? known.chosen[role] : chosen || null;
+  };
+  return { address: addressToStore(edit.address ?? known.address), judge: model("judge"), writer: model("writer") };
+}
+
+/** How far a book is: `seen` if it was told while `read` was still being read, and is of the same book. */
+export function newerRunning(read: RunningBook | null, seen: RunningBook | null, toldSince: boolean): RunningBook | null {
+  return toldSince && read !== null && read.book === seen?.book ? seen : read;
+}
+
 export type BookKind = "running" | "finished" | "halted" | "unreadable";
 
 /** What can be done with a book; of an unreadable one only its deletion. */

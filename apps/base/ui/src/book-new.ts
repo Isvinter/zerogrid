@@ -36,6 +36,8 @@ export class BookNew {
   private checked: BookCheck | null = null;
   /** Counts what makes an answer under way obsolete. */
   private asked = 0;
+  /** Counts the forms: an order of an earlier one leads nowhere. */
+  private forms = 0;
   private pause: number | undefined;
   private creating = false;
 
@@ -55,6 +57,10 @@ export class BookNew {
         this.renderAmount();
       });
     }
+    // Whoever read that something is missing may have started it in another window.
+    window.addEventListener("focus", () => {
+      if (this.checked !== null && this.lacks(this.checked) && $("book-new-form").offsetParent !== null) this.askCore(0);
+    });
     $("book-new-form").addEventListener("submit", (e) => {
       e.preventDefault();
       void this.create();
@@ -93,6 +99,7 @@ export class BookNew {
   /** Forgets everything shown and every answer under way. */
   reset(): void {
     this.asked++;
+    this.forms++;
     window.clearTimeout(this.pause);
     this.choices = [];
     this.ticked.clear();
@@ -138,10 +145,15 @@ export class BookNew {
 
   /** Asks the core what the ticked tours have, once the ticks rest. */
   private ask(): void {
+    this.checked = null;
+    this.askCore(CHECK_PAUSE_MS);
+    this.renderCheck();
+  }
+
+  /** What is known stays usable until the answer is there. */
+  private askCore(pauseMs: number): void {
     const asked = ++this.asked;
     window.clearTimeout(this.pause);
-    this.checked = null;
-    this.renderCheck();
     if (this.ticked.size === 0) return;
     this.pause = window.setTimeout(async () => {
       try {
@@ -154,7 +166,12 @@ export class BookNew {
         $("book-new-found").textContent = "";
         this.host.showError(e);
       }
-    }, CHECK_PAUSE_MS);
+    }, pauseMs);
+  }
+
+  /** Whether something is missing that the user can set up. */
+  private lacks({ models, untranscribed, speech_ready }: BookCheck): boolean {
+    return models.problem !== null || (untranscribed > 0 && !speech_ready);
   }
 
   /** What was found, with the photos of other days if they come along. */
@@ -215,14 +232,14 @@ export class BookNew {
       amount: this.amount,
       title: title === "" ? null : title,
     };
-    const { asked } = this;
+    const { forms } = this;
     this.creating = true;
     this.renderCheck();
     try {
       const id = await books.create(order, offerPlain);
-      if (asked === this.asked) this.host.created(id);
+      if (forms === this.forms) this.host.created(id);
     } catch (e) {
-      if (asked === this.asked) this.host.showError(e);
+      if (forms === this.forms) this.host.showError(e);
     } finally {
       this.creating = false;
       this.renderCheck();

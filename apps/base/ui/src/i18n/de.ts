@@ -1258,6 +1258,7 @@ export const de = {
   "books.begun": "begonnen am {day}",
   "books.unreadable": "Dieses Buch lässt sich nicht lesen",
   "books.busy": "Es entsteht gerade ein Buch. Danach kann das nächste beginnen.",
+  "books.badge": "ein Buch entsteht",
   "books.resume": "Fortsetzen",
   "books.resume.plain": "Ohne Modell fertigstellen",
   "books.cancel": "Abbrechen",
