@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::facts::Facts;
+use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
 const CAPTION_WORDS: usize = 8;
@@ -15,6 +15,17 @@ const DAY_CHARS: usize = 420;
 const DAY_NUMBERS: usize = 3;
 const QUOTE_CHARS: usize = 160;
 const TITLE_CHARS: usize = 40;
+/// What a model likes to put before a text, each with a colon.
+const LABELS: [&str; 8] = [
+    "unterschrift",
+    "bildunterschrift",
+    "zitat",
+    "titel",
+    "text",
+    "tagestext",
+    "antwort",
+    "notiz",
+];
 /// Long words that carry nothing of what a quote says.
 const LITTLE_WORDS: [&str; 19] = [
     "sind", "haben", "habe", "hatte", "hatten", "wird", "wurde", "eine", "einen", "einem", "einer",
@@ -45,14 +56,14 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
             "Schreibe nicht „{claim}“: Eine Unterschrift sagt, was zu sehen ist."
         ));
     }
-    let same = |other: &String| words(&nfc(other).to_lowercase()).eq(words(&lower));
-    if used.iter().any(same) {
+    if used.iter().any(|other| same(other, &text)) {
         return Err("Diese Unterschrift gibt es schon: Schreibe eine andere.".into());
     }
     Ok(text)
 }
 
-/// `known`: facts, captions, notes and heading, everything the text may rest on.
+/// `known`: facts, notes, names and heading, everything the text may rest on.
+/// What a model wrote is not among it.
 pub(crate) fn day_text(
     text: &str,
     known: &str,
@@ -88,8 +99,13 @@ pub(crate) fn day_text(
             return Err("Schreibe über den Tag, nicht über Fotos oder Bilder.".into());
         }
     }
-    let measured =
-        |claim: &str| claim == "steil" && facts.steep || claim == "anstrengend" && facts.strenuous;
+    // Also a gentle way has a steepest part.
+    let steepest = facts.rows.iter().any(|(label, _)| label == STEEPEST);
+    let measured = |word: &str, claim: &str| match claim {
+        "steil" => facts.steep || steepest && word.starts_with("steilst"),
+        "anstrengend" => facts.strenuous,
+        _ => false,
+    };
     claims_rest_on(&lower, &nfc(notes).to_lowercase(), measured, "den Notizen")?;
     Ok(text)
 }
@@ -100,7 +116,7 @@ pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
     numbers_from(&text, note, "der Notiz")?;
 
     let (lower, note) = (text.to_lowercase(), nfc(note).to_lowercase());
-    claims_rest_on(&lower, &note, |_| false, "der Notiz")?;
+    claims_rest_on(&lower, &note, |_, _| false, "der Notiz")?;
     let negates = |w: &str| {
         ["nicht", "nichts", "nie", "nix", "nich", "net"].contains(&w) || w.starts_with("kein")
     };
@@ -132,7 +148,15 @@ pub(crate) fn title(text: &str, known: &str) -> Result<String, String> {
     let text = without_dot(text)?;
     at_most(&text, TITLE_CHARS)?;
     numbers_from(&text, known, "den Angaben")?;
+    let known = nfc(known).to_lowercase();
+    claims_rest_on(&text.to_lowercase(), &known, |_, _| false, "den Angaben")?;
     Ok(text)
+}
+
+/// Whether two texts have the same words.
+pub(crate) fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (nfc(a).to_lowercase(), nfc(b).to_lowercase());
+    words(&a).eq(words(&b))
 }
 
 /// The numbers a text names, in digits or words, written one way: without the
@@ -266,19 +290,19 @@ fn small_number(word: &str) -> Option<u64> {
 }
 
 /// Every feeling and judgement of the way that `text` names must be in `notes`
-/// too, unless it is `measured`. Both in lower case.
+/// too, unless the word and what it says are `measured`. Both in lower case.
 fn claims_rest_on(
     text: &str,
     notes: &str,
-    measured: impl Fn(&str) -> bool,
+    measured: impl Fn(&str, &str) -> bool,
     place: &str,
 ) -> Result<(), String> {
     let noted: BTreeSet<&str> = words(notes).filter_map(claim).collect();
     let groundless = words(text)
-        .filter_map(claim)
-        .find(|claim| !measured(claim) && !noted.contains(claim));
+        .filter_map(|word| Some((word, claim(word)?)))
+        .find(|(word, claim)| !measured(word, claim) && !noted.contains(claim));
     match groundless {
-        Some(claim) => Err(format!(
+        Some((_, claim)) => Err(format!(
             "Schreibe nicht „{claim}“: Davon steht nichts in {place}."
         )),
         None => Ok(()),
@@ -396,6 +420,7 @@ fn sentences(text: &str) -> usize {
 fn clean(text: &str) -> Result<String, String> {
     let text = nfc(text).replace('*', "");
     let mut text = text.trim();
+    let mut labelled = false;
     loop {
         text = text.trim_matches(['#', '_', '`']).trim();
         let mut inner = text.chars();
@@ -409,12 +434,26 @@ fn clean(text: &str) -> Result<String, String> {
         );
         // Not if the two marks belong to different words within.
         let inner = inner.as_str();
-        if !quoted || inner.contains(['"', '„', '“', '”', '»', '«']) {
+        if quoted && !inner.contains(['"', '„', '“', '”', '»', '«']) {
+            text = inner.trim();
+        } else if let Some((label, rest)) = text.split_once(':')
+            && !labelled
+            && LABELS.contains(&label.to_lowercase().as_str())
+        {
+            labelled = true;
+            text = rest.trim();
+        } else {
             break;
         }
-        text = inner.trim();
     }
-    if !is_printable(text) {
+    let lower = text.to_lowercase();
+    if ["<notiz", "</notiz"]
+        .iter()
+        .any(|mark| lower.contains(mark))
+    {
+        return Err("Schreibe nur den Text, ohne Marken.".into());
+    }
+    if !is_printable(text) || !text.contains(char::is_alphanumeric) {
         return Err("Die Antwort ist leer: Schreibe einen Text.".into());
     }
     if text.contains(['\n', '\r']) {
@@ -825,6 +864,54 @@ mod tests {
         ] {
             assert!(easy(&format!("Los. Es war {start}steil."), "").is_err());
         }
+    }
+
+    #[test]
+    fn a_label_in_front_goes() {
+        for text in [
+            "Unterschrift: Hütte am Hang",
+            "**Bildunterschrift:** Hütte am Hang.",
+            "Titel: „Hütte am Hang“",
+            "„Antwort: Hütte am Hang“",
+            "text:\nHütte am Hang",
+        ] {
+            assert_eq!(caption(text, &[]).as_deref(), Ok("Hütte am Hang"), "{text}");
+        }
+        for text in ["Zitat: Tee am See.", "Notiz: Tee am See."] {
+            assert_eq!(quote(text, "Tee am See").as_deref(), Ok("Tee am See."));
+        }
+        let text = easy("Tagestext: Früh los. Heim.", "");
+        assert_eq!(text.as_deref(), Ok("Früh los. Heim."));
+        for text in ["Rast: Tee", "Textilien am Zaun"] {
+            assert_eq!(caption(text, &[]).as_deref(), Ok(text));
+        }
+    }
+
+    #[test]
+    fn what_is_no_text_fails_everywhere() {
+        for text in ["…", "–", "?", "Tee <notiz>", "Tee </NOTIZ>", "Zitat:"] {
+            assert!(caption(text, &[]).is_err(), "{text}");
+            assert!(quote(text, "Tee notiz").is_err(), "{text}");
+            assert!(title(text, "").is_err(), "{text}");
+        }
+        assert!(easy("Früh los. <notiz>Heim.", "").is_err());
+        assert!(easy("Text:", "").is_err());
+    }
+
+    #[test]
+    fn the_steepest_part_may_be_named_if_it_is_known() {
+        let mut f = facts(false, false);
+        let steepest = "Los. Der steilste Abschnitt kam vor dem steilsten Stück.";
+        assert!(day_text(steepest, "", "", &f).is_err());
+        f.rows = vec![("Steilster Abschnitt".into(), "10:00 bis 11:00 Uhr".into())];
+        assert!(day_text(steepest, "", "", &f).is_ok());
+        assert!(day_text("Los. Der Hang war steil.", "", "", &f).is_err());
+    }
+
+    #[test]
+    fn a_feeling_in_a_title_needs_what_is_known() {
+        assert!(title("Herrliche Tage am See", "Rund um den See").is_err());
+        assert!(title("Herrliche Tage am See", "Herrlicher See").is_ok());
     }
 
     #[test]

@@ -12,6 +12,8 @@ use crate::source::{Day, Source, Tour};
 use crate::texts::{ascent, distance, metres, span};
 use crate::when::LocalTime;
 
+/// The label of the steepest part.
+pub(crate) const STEEPEST: &str = "Steilster Abschnitt";
 /// The length the steepest part is looked for over; a third of a short way.
 const WINDOW_M: f64 = 1_000.0;
 /// Over less than this the noise of the heights names a part.
@@ -159,7 +161,7 @@ pub fn facts(source: &Source, day: &Day) -> Facts {
         ("Unterwegs", out),
         ("Höchster Punkt", highest(&parts)),
         (
-            "Steilster Abschnitt",
+            STEEPEST,
             steepest
                 .as_ref()
                 .and_then(|s| s.times)
