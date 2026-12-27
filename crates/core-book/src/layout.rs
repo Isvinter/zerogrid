@@ -27,8 +27,9 @@ const EMPTY: f32 = 3.0;
 /// What it costs that the quote of a day has no place: more than emptier
 /// pages, less than to cut off a good part of a photo.
 const NO_QUOTE: f32 = 5.0;
-/// What it costs that the second note of a day has no place: little, as a
-/// spread must not get worse for it.
+/// What it costs that the second note of a day has no place: enough for it to
+/// stand wherever a landscape photo would be alone. That one gets smaller, so
+/// all others weigh up to 0.3 more.
 const NO_SECOND: f32 = 0.5;
 /// Places of one shape differ by less than this share.
 const SAME_SHAPE: f32 = 0.01;
@@ -226,8 +227,10 @@ fn lay(
                 let again = when(previous == Some(template.name.as_str()), SAME_AGAIN);
                 let missing = when(template.quote.is_none(), words.quote.missing());
                 let in_places = order.iter().map(|&i| shown[i]);
-                let cost =
-                    cost(template, in_places) + again + missing + OUT_OF_ORDER * *swapped as f32;
+                let cost = cost(template, in_places, words.quote)
+                    + again
+                    + missing
+                    + OUT_OF_ORDER * *swapped as f32;
                 // Rounded, as the same summands in another order may differ a bit.
                 (cost * 10_000.0).round() as i64
             })
@@ -277,10 +280,15 @@ fn orders(n: usize) -> Vec<(usize, Vec<usize>)> {
 
 /// How badly photos suit the places of a template: by what is cut off, by weak
 /// photos in big places, and by the room that stays empty. `photos` are in the order of the places.
-fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) -> f32 {
+fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>, quote: Quote) -> f32 {
     let area = |place: &Rect| place.w * place.h;
     let largest = template.places.iter().map(area).fold(0.0, f32::max);
-    let filled = template.places.iter().map(area).sum::<f32>() / SPREAD_AREA;
+    // A second note fills the room that its photo leaves.
+    let note = match quote {
+        Quote::Second => template.quote.as_ref().map_or(0.0, area),
+        _ => 0.0,
+    };
+    let filled = (template.places.iter().map(area).sum::<f32>() + note) / SPREAD_AREA;
     let suited: f32 = template
         .places
         .iter()
@@ -317,6 +325,8 @@ fn cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use rayon::prelude::*;
+
     use super::*;
     use crate::book::tests::{DAY, HOUR, L, P, days_of, note, source, tour};
     use crate::book::{make, notes_left_out};
@@ -562,38 +572,48 @@ mod tests {
         assert!(lost(&book, 1).values().any(|lost| *lost > 0.2));
     }
 
+    /// On a second spread, whatever its photos are.
     #[test]
-    fn a_second_note_never_costs_a_photo_more_of_its_edges() {
-        let mut beside = 0;
+    fn a_second_note_stands_wherever_a_landscape_photo_is_alone() {
         // Two full spreads, of which the second gets other photos.
         let source = source(&[&[L; 12]]);
         let books = [book(&source), with_second(&source)];
-        for mix in (1..=6).flat_map(|n| mixes(n, 6)) {
-            for scores in [[0.5; 6], [0.0; 6], [0.1, 0.9, 0.4, 1.0, 0.0, 0.7]] {
-                let [without, with] = books.clone().map(|mut book| {
-                    for (i, photo) in book.photos.values_mut().skip(6).enumerate() {
-                        photo.score = scores[i];
-                        photo.left_out = i >= mix.len();
-                        (photo.width, photo.height) = *mix.get(i).unwrap_or(&L);
-                    }
-                    relayout(&mut book, 1);
-                    book
-                });
-                assert!(!template(&without, 1).contains("quote"));
-                assert_eq!(template(&with, 1).contains("quote"), has_second(&with, 1));
-                let before = lost(&without, 1);
-                for (id, now) in lost(&with, 1) {
-                    assert!(now < before[&id] + 0.01, "{mix:?} {scores:?} {id}");
+        let scores = [
+            [0.5; 6],
+            [0.0; 6],
+            [1.0; 6],
+            [0.1, 0.9, 0.4, 1.0, 0.0, 0.7],
+            [0.4, 0.6, 0.5, 0.7, 0.3, 0.5],
+        ];
+        let all: Vec<_> = (1..=6)
+            .flat_map(|n| mixes(n, 6))
+            .flat_map(|mix| scores.map(|scores| (mix.clone(), scores)))
+            .collect();
+        let alone = all.par_iter().filter(|(mix, scores)| {
+            let [without, with] = books.clone().map(|mut book| {
+                for (i, photo) in book.photos.values_mut().skip(6).enumerate() {
+                    photo.score = scores[i];
+                    photo.left_out = i >= mix.len();
+                    (photo.width, photo.height) = *mix.get(i).unwrap_or(&L);
                 }
-                if has_second(&with, 1) {
-                    beside += 1;
-                } else {
-                    // All stays as it is.
-                    assert_eq!(with.spreads, without.spreads);
-                }
+                relayout(&mut book, 1);
+                book
+            });
+            assert!(!template(&without, 1).contains("quote"));
+            assert_eq!(template(&with, 1).contains("quote"), has_second(&with, 1));
+            // It never costs a photo more of its edges.
+            let before = lost(&without, 1);
+            for (id, now) in lost(&with, 1) {
+                assert!(now < before[&id] + 0.01, "{mix:?} {scores:?} {id}");
             }
-        }
-        assert!(beside > 50, "{beside}");
+            if !has_second(&with, 1) {
+                assert_eq!(with.spreads, without.spreads);
+            }
+            let alone = template(&without, 1).split(" | ").any(|page| page == "L");
+            assert!(!alone || has_second(&with, 1), "{mix:?} {scores:?}");
+            alone
+        });
+        assert!(alone.count() > 100);
     }
 
     #[test]
