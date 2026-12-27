@@ -14,8 +14,8 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, ExitCode};
-use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, Once, OnceLock, PoisonError};
 
 use core_book::{
     Amount, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run, Source, Stage, days,
@@ -360,6 +360,7 @@ fn arrange(
     };
     let so_far = Mutex::new(Done::default());
     let lock = || so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    let (stop, not_kept) = (AtomicBool::new(false), OnceLock::new());
     let mut done = Done::default();
     let made = produce(
         source,
@@ -377,8 +378,11 @@ fn arrange(
                     tell_loading();
                 }
                 if n == 0 && matches!(stage, Stage::Captions | Stage::Texts) {
-                    // If this fails, it does at the end too and is told there.
-                    let _ = keep_judged(&lock());
+                    // Writing takes long and would be lost if the end could not be kept either.
+                    if let Err(why) = keep_judged(&lock()) {
+                        let _ = not_kept.set(why);
+                        stop.store(true, Ordering::Relaxed);
+                    }
                 }
                 let step = match stage {
                     Stage::Photos => "Sehe die Fotos an",
@@ -392,11 +396,14 @@ fn arrange(
                 *lock() = done.clone();
                 Ok(())
             },
-            stop: &AtomicBool::new(false),
+            stop: &stop,
             on_gone: OnGone::Plain,
         },
     );
     progress.end();
+    if let Some(why) = not_kept.into_inner() {
+        return Err(why);
+    }
     let produced = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped | Halt::Gone => "Das Buch ist nicht fertig geworden.".to_owned(),

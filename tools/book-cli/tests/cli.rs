@@ -1469,6 +1469,23 @@ fn the_marks_are_kept_before_anything_is_written() {
 }
 
 #[test]
+fn marks_that_cannot_be_kept_stop_the_run_before_the_writing() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let (answer, in_the_way) = (answers([5; 5]), home.path("kept/judgements.json"));
+    let server = Server::ollama(sees(), move |request| {
+        let _ = fs::create_dir(&in_the_way);
+        answer(request)
+    });
+    let o = home.with_model(&folder, &server, &["--model", "a"]);
+    fails(&o, "judgements.json“ lässt sich nicht schreiben");
+    let sent = server.sent(CHAT);
+    assert_eq!((sent.len(), sent.iter().all(judges)), (10, true));
+    assert!(!home.path("buch.pdf").exists());
+}
+
+#[test]
 fn only_quotes_that_were_written_change_what_is_said_of_notes() {
     needs_ffmpeg();
     // The quote rests on the first notes only.

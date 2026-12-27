@@ -275,6 +275,36 @@ mod tests {
             files
         }
 
+        /// More photos of one day than a book takes, in the order of their
+        /// files: two and two of the same time, and some without any.
+        fn with_equal_and_missing_times() -> Files {
+            let mut files = Files::new();
+            let hours = [8, 8, 9, 9, 10, 11].map(Some);
+            let hours = hours.into_iter().chain([None; 6]);
+            files.source.photos = hours
+                .zip(1_u8..)
+                .map(|(hour, i)| {
+                    let file = files.dir.path().join(format!("{i:02}.png"));
+                    // Not alike, else those of one time would be a burst.
+                    RgbImage::from_fn(64, 48, |x, y| {
+                        let bright = (x / 8 + y / 8 * 8 + 1) * u32::from(i) % 7 < 3;
+                        image::Rgb([if bright { 220 } else { 40 }; 3])
+                    })
+                    .save(&file)
+                    .unwrap();
+                    Photo {
+                        id: Uuid::from_u128(i.into()),
+                        file,
+                        tour: None,
+                        taken: hour.map(|hour| LocalTime(hour * HOUR)),
+                        place: None,
+                    }
+                })
+                .collect();
+            files.source.notes.clear();
+            files
+        }
+
         fn copies(&self, name: &str) -> PathBuf {
             let copies = self.dir.path().join(name);
             let _ = std::fs::create_dir_all(&copies);
@@ -608,6 +638,23 @@ mod tests {
         let made = go_on(&files, "copies", &helpers, &mut again, 0, OnGone::Stop).unwrap();
         assert_eq!(made.unreadable.len(), 1);
         assert_eq!((made.book.photos.len(), again.measured.len()), (4, 4));
+
+        // Without paths the order of the source settles what the times leave open.
+        let mut files = Files::with_equal_and_missing_times();
+        let mut done = Done::default();
+        let whole = go_on(&files, "ties", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        let chosen = |done: &Done, files: &Files| -> Vec<u128> {
+            let picked = picked(&files.source, Amount::Normal, done);
+            let chosen = picked.iter().flat_map(|day| &day.chosen);
+            chosen.map(|rated| rated.photo.id.as_u128()).collect()
+        };
+        let before = chosen(&done, &files);
+        assert_eq!(before.len(), Amount::Normal.per_day());
+        assert!(before.is_sorted() && before.contains(&10), "{before:?}");
+        files.lose_originals();
+        assert_eq!(chosen(&done, &files), before);
+        let made = go_on(&files, "ties", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        same(made, whole);
     }
 
     #[test]
