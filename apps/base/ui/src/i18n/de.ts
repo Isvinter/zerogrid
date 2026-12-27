@@ -1289,6 +1289,7 @@ export const de = {
   "books.page.next": "Weiterblättern",
   "books.page.broken": "Diese Seite lässt sich nicht zeigen.",
   "books.pdf": "Als PDF speichern …",
+  "books.pdf.drawing": "Karten werden gezeichnet …",
   "books.pdf.saving": "PDF wird geschrieben …",
   "books.pdf.screen": "Zum Ansehen",
   "books.pdf.print": "Zum Drucken",

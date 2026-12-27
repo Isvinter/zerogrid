@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { DEFAULT_ADDRESS, addressToStore, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
+const { DEFAULT_ADDRESS, addressToStore, bestRegion, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pdfError, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
   await import("../src/books-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -162,6 +162,24 @@ test("one region has to hold all of the way", () => {
   assert.equal(holds([[11, 47, 12, 48], [11, 47, 13, 48]], way), true);
   assert.equal(holds([], way), false);
   assert.equal(holds([[11, 47, 12, 48]], []), false);
+});
+
+test("of the regions that hold the way, the one that fills most of the map counts", () => {
+  const way = [[[11.4, 47.4], [11.6, 47.6]]];
+  const frame = [11.2, 47.2, 11.8, 47.8];
+  const [small, whole, beside] = [[11.3, 47.3, 11.7, 47.7], [11, 47, 12, 48], [11.5, 47, 13, 48]];
+  assert.deepEqual(bestRegion([small, beside, whole], way, frame), whole);
+  assert.deepEqual(bestRegion([beside, small], way, frame), small);
+  assert.equal(bestRegion([beside], way, frame), null);
+});
+
+test("what went wrong with a PDF is told without the words of the core", () => {
+  assert.equal(pdfError({ code: "not_found", message: "x" }), null);
+  assert.equal(pdfError({ code: "not_signed_in", message: "x" }), null);
+  assert.deepEqual(pdfError({ code: "exists", message: "x" }), { code: "exists", message: "x" });
+  // Others show their text to the user, so they become the one of the PDF; the log needs no folder.
+  assert.deepEqual(pdfError({ code: "io", message: 'the PDF: denied at path "/home/x"' }), { code: "book_pdf", message: "io: the PDF: denied" });
+  assert.deepEqual(pdfError(new Error("no dialog")), { code: "book_pdf", message: "Error: no dialog" });
 });
 
 const near = (is, want) => assert.ok(Math.abs(is - want) < 1e-9, `${is} is not ${want}`);

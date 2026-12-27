@@ -441,6 +441,23 @@ function forgetContourTiles(): Promise<unknown> {
   });
 }
 
+/** The elevation data the contour cache was filled from. */
+let contourData: string | null = null;
+let contoursFresh: Promise<unknown> = Promise.resolve();
+
+/** Empties the contour cache, which all maps share, if the regions have other elevation data than before. */
+export function freshContours(overview: RegionsOverview): Promise<unknown> {
+  // One after the other: nobody goes on while another still empties it.
+  contoursFresh = contoursFresh
+    .catch(() => undefined)
+    .then(async () => {
+      const data = JSON.stringify(overview.dem_regions);
+      if (contourData !== null && data !== contourData) await forgetContourTiles();
+      contourData = data;
+    });
+  return contoursFresh;
+}
+
 const multiLine = (line: Line) => ({
   type: "Feature" as const,
   properties: {},
@@ -610,8 +627,6 @@ export class MapView {
   private quietTours = false;
   /** Counts style changes so that a slow style load cannot overwrite a newer choice. */
   private styleRequest = 0;
-  /** The elevation data the contour cache was filled from. */
-  private contourData: string | null = null;
   private slopeOpacity = 0.6;
   private airspaceData: AirspaceCollection = { type: "FeatureCollection", features: [] };
   private airspaceVisible = false;
@@ -667,9 +682,7 @@ export class MapView {
   /** Switches the base map. The offline style only covers the installed regions. */
   async setBaseStyle(base: BaseStyle, overview: RegionsOverview | null): Promise<void> {
     const request = ++this.styleRequest;
-    const demData = overview ? JSON.stringify(overview.dem_regions) : this.contourData;
-    if (this.contourData !== null && demData !== this.contourData) await forgetContourTiles();
-    this.contourData = demData;
+    if (overview) await freshContours(overview);
     const style = base === "online" ? ONLINE_STYLE : await offlineStyle(OFFLINE_STYLES[base], overview);
     if (request === this.styleRequest) this.map.setStyle(style, { diff: false });
   }

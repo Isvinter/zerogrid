@@ -3,9 +3,10 @@
  * print resolution, then it goes. It uses the installed regions only.
  */
 import { LngLatBounds, Map as MapLibreMap, type StyleSpecification } from "maplibre-gl";
-import { api, books, isCommandError, type Bbox, type Line, type RegionsOverview } from "./api";
-import { holds, shiftInto } from "./books-logic";
-import { drawIcon, offlineStyle } from "./map";
+import type { Bbox, Line, RegionsOverview } from "./api";
+import type { BookMap } from "./book-work";
+import { bestRegion, holds, shiftInto } from "./books-logic";
+import { drawIcon, freshContours, offlineStyle } from "./map";
 
 /** The width of the map in pixels of the page; its height follows from the place in the book. */
 const WIDTH = 1000;
@@ -20,12 +21,6 @@ const QUALITY = 0.9;
 /** The way as the book draws it without a map (`tourenbuch.typ`), and white around it. */
 const WAY = "#1f4aa8";
 const WHITE = "#ffffff";
-
-export interface BookMap {
-  jpeg: Uint8Array;
-  /** Whose data the map shows. */
-  credit: string;
-}
 
 /** The style with the way on top: the goal is a ring, and the start a dot that fits into it. */
 function withWay(style: StyleSpecification, line: Line): StyleSpecification {
@@ -82,18 +77,23 @@ function withWay(style: StyleSpecification, line: Line): StyleSpecification {
 }
 
 /** Resolves when all of the map is drawn; what fails on the way fails the picture. */
-function drawn(map: MapLibreMap, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("the map took too long")), TIMEOUT_MS);
-    const end = (then: () => void) => () => {
-      clearTimeout(timer);
-      then();
-    };
-    signal.addEventListener("abort", end(() => reject(new Error("no longer wanted"))), { once: true });
-    // Without a word about which tile: that would name the place.
-    map.on("error", end(() => reject(new Error("a part of the map is missing"))));
-    map.once("idle", end(resolve));
-  });
+async function drawn(map: MapLibreMap, signal: AbortSignal): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abort = () => {};
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("the map took too long")), TIMEOUT_MS);
+      abort = () => reject(new Error("no longer wanted"));
+      signal.addEventListener("abort", abort);
+      // Without a word about which tile: that would name the place.
+      map.on("error", () => reject(new Error("a part of the map is missing")));
+      map.once("idle", () => resolve());
+    });
+  } finally {
+    clearTimeout(timer);
+    // The signal outlives the map and would keep it in memory.
+    signal.removeEventListener("abort", abort);
+  }
 }
 
 /**
@@ -106,9 +106,9 @@ export async function drawBookMap(
   place: { width: number; height: number },
   signal: AbortSignal,
 ): Promise<BookMap | null> {
-  const installed = overview.regions.filter((region) => region.installed_version !== null && region.enabled);
-  const region = installed.map(({ bbox }) => bbox).find((bbox) => holds([bbox], line));
-  if (region === undefined) return null;
+  const regions = overview.regions.filter((region) => region.installed_version !== null && region.enabled).map(({ bbox }) => bbox);
+  if (!holds(regions, line)) return null;
+  await freshContours(overview);
   const style = withWay(await offlineStyle("topo-summer.json", overview), line);
   signal.throwIfAborted();
   const height = Math.round((WIDTH * place.height) / place.width);
@@ -137,7 +137,7 @@ export async function drawBookMap(
       canvasContextAttributes: { preserveDrawingBuffer: true },
     });
     try {
-      moveInto(map, points, region);
+      moveInto(map, points, line, regions);
       return { jpeg: await pictureOf(map, signal), credit: overview.attribution.join(" · ") };
     } finally {
       // Gives back its WebGL context too.
@@ -148,82 +148,27 @@ export async function drawBookMap(
   }
 }
 
-/** Moves the map off the edge of the region, as far as the way allows. */
-function moveInto(map: MapLibreMap, way: LngLatBounds, [west, south, east, north]: Bbox): void {
-  const [frame, { lng, lat }] = [map.getBounds(), map.getCenter()];
+/** Moves the map off the edge of its region, as far as the way allows. */
+function moveInto(map: MapLibreMap, way: LngLatBounds, line: Line, regions: Bbox[]): void {
+  const [bounds, { lng, lat }] = [map.getBounds(), map.getCenter()];
+  const frame: Bbox = [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()];
+  const region = bestRegion(regions, line, frame);
+  if (region === null) return;
   map.setCenter([
-    lng + shiftInto([way.getWest(), way.getEast()], [frame.getWest(), frame.getEast()], [west, east], MARGIN),
-    lat + shiftInto([way.getSouth(), way.getNorth()], [frame.getSouth(), frame.getNorth()], [south, north], MARGIN),
+    lng + shiftInto([way.getWest(), way.getEast()], [frame[0], frame[2]], [region[0], region[2]], MARGIN),
+    lat + shiftInto([way.getSouth(), way.getNorth()], [frame[1], frame[3]], [region[1], region[3]], MARGIN),
   ]);
 }
 
 async function pictureOf(map: MapLibreMap, signal: AbortSignal): Promise<Uint8Array> {
-  map.on("styleimagemissing", (e) => {
-    const image = drawIcon(e.id);
-    if (image && !map.hasImage(e.id)) map.addImage(e.id, image, { pixelRatio: 2 });
+  // Not the event "styleimagemissing": it comes after the tile went on without the sign, and the
+  // picture may be taken before the tile is made again.
+  map.setMissingStyleImageResolver(async (id) => {
+    const image = drawIcon(id);
+    if (image && !map.hasImage(id)) map.addImage(id, image, { pixelRatio: 2 });
   });
   await drawn(map, signal);
   const jpeg = await new Promise<Blob | null>((resolve) => map.getCanvas().toBlob(resolve, "image/jpeg", QUALITY));
   if (jpeg === null) throw new Error("the map gave no picture");
   return new Uint8Array(await jpeg.arrayBuffer());
-}
-
-export interface BookMapsHost {
-  regions(): Promise<RegionsOverview>;
-  /** A page of the book shows a map now. */
-  drawn(book: string): void;
-}
-
-/** Draws the maps books still lack, one after the other. */
-export class BookMaps {
-  private readonly jobs = new Map<string, Promise<void>>();
-  private last: Promise<void> = Promise.resolve();
-  private stopper = new AbortController();
-
-  constructor(private readonly host: BookMapsHost) {}
-
-  /** One that fails keeps its line and is tried again the next time. */
-  draw(book: string): void {
-    if (this.jobs.has(book)) return;
-    const { signal } = this.stopper;
-    const job = this.last
-      .then(() => this.drawAll(book, signal))
-      // It cannot be read, or not any more.
-      .catch(() => undefined)
-      .finally(() => {
-        if (this.jobs.get(book) === job) this.jobs.delete(book);
-      });
-    this.jobs.set(book, job);
-    this.last = job;
-  }
-
-  /** Resolves when no map of the book is being drawn. */
-  ready(book: string): Promise<void> {
-    return this.jobs.get(book) ?? Promise.resolve();
-  }
-
-  /** The account changes: nothing more is drawn for the last one. */
-  stop(): void {
-    this.stopper.abort();
-    this.stopper = new AbortController();
-    this.jobs.clear();
-  }
-
-  private async drawAll(book: string, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) return;
-    const { maps, map_place } = await books.open(book);
-    for (const { route, line } of maps) {
-      try {
-        const map = await drawBookMap(line, await this.host.regions(), map_place, signal);
-        if (signal.aborted) return;
-        await books.setMap(book, route, map);
-        if (map !== null) this.host.drawn(book);
-      } catch (e) {
-        const code = isCommandError(e) ? e.code : null;
-        // Deleted meanwhile, or its account is closed.
-        if (signal.aborted || code === "not_found" || code === "not_signed_in") return;
-        api.log("info", `map of a book: ${code ?? (e instanceof Error ? e.message : "failed")}`);
-      }
-    }
-  }
 }

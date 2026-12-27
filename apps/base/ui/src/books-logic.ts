@@ -217,6 +217,16 @@ export function holds(regions: Bbox[], line: Line): boolean {
   );
 }
 
+/** Of the regions that hold all of the way, the one that fills most of the frame of its map; `null` if none does. */
+export function bestRegion(regions: Bbox[], line: Line, frame: Bbox): Bbox | null {
+  const filled = ([west, south, east, north]: Bbox) =>
+    Math.max(0, Math.min(east, frame[2]) - Math.max(west, frame[0])) *
+    Math.max(0, Math.min(north, frame[3]) - Math.max(south, frame[1]));
+  return regions
+    .filter((region) => holds([region], line))
+    .reduce<Bbox | null>((best, region) => (best === null || filled(region) > filled(best) ? region : best), null);
+}
+
 /**
  * How far the frame of a map moves, along one axis, to show as little as it can of what lies outside
  * the region: there the map is empty. The way keeps a `margin`, a part of the length of the frame.
@@ -236,4 +246,30 @@ export function coarseLines(coarse: [string, number][]): string[] {
     const dpi = Math.min(...of);
     return of.length === 1 ? say("books.pdf.coarse.one", { day, dpi }) : say("books.pdf.coarse.many", { day, n: of.length, dpi });
   });
+}
+
+/** The error says that the book is deleted, or its account closed. */
+export function isGone(e: unknown): boolean {
+  const { code } = codeOf(e);
+  return code === "not_found" || code === "not_signed_in";
+}
+
+/** What went wrong with a PDF whose own text says enough. */
+const PDF_ERRORS = ["exists", "in_data_folder", "book_pages", "book_damaged", "book_newer"];
+
+/**
+ * What to tell of an error while a PDF is saved; `null`: nothing. All codes it
+ * gives have a text of their own, the message is for the log and names no folder.
+ */
+export function pdfError(e: unknown): { code: string; message: string } | null {
+  if (isGone(e)) return null;
+  const { code, message } = codeOf(e);
+  if (code !== null && PDF_ERRORS.includes(code)) return { code, message };
+  const reason = code === null ? String(e) : `${code}: ${message}`;
+  return { code: "book_pdf", message: reason.replace(/ at path .*/s, "") };
+}
+
+function codeOf(e: unknown): { code: string | null; message: string } {
+  const { code, message } = (typeof e === "object" && e !== null ? e : {}) as { code?: unknown; message?: unknown };
+  return { code: typeof code === "string" ? code : null, message: String(message ?? "") };
 }
