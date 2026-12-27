@@ -1,6 +1,6 @@
 //! The errors and problems of core-book and ollama-model, in German.
 
-use core_book::BookError;
+use core_book::{BookError, QUOTE_CHARS};
 use ollama_model::{Lack, OllamaError};
 
 /// What the user types to see the models, and the help.
@@ -113,10 +113,12 @@ pub fn notes_left_out(n: usize, smoothed: bool) -> Option<String> {
         n => format!("{n} Notizen stehen"),
     };
     let why = if smoothed {
-        "Je Tag kommen höchstens zwei als Zitat hinein, wenn auf der Seite Platz ist"
+        "Je Tag kommen höchstens zwei als Zitat hinein, wenn auf der Seite Platz ist".to_owned()
     } else {
-        "Je Tag kommt höchstens eine kurze (bis 160 Zeichen) als Zitat hinein, wenn auf der \
-         Seite Platz ist"
+        format!(
+            "Je Tag kommt höchstens eine kurze (bis {QUOTE_CHARS} Zeichen) als Zitat hinein, \
+             wenn auf der Seite Platz ist"
+        )
     };
     Some(format!("{start} nicht im Buch: {why}"))
 }

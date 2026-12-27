@@ -22,6 +22,7 @@ pub mod write;
 pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
 };
+pub use checks::QUOTE_CHARS;
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;

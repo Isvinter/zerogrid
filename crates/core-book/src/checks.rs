@@ -9,12 +9,15 @@ use unicode_normalization::UnicodeNormalization;
 use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
-const CAPTION_WORDS: usize = 8;
+// Also in the orders to the models.
+pub(crate) const CAPTION_WORDS: usize = 8;
+pub(crate) const CAPTION_CHARS: usize = 80;
+pub(crate) const DAY_CHARS: usize = 420;
+pub(crate) const DAY_NUMBERS: usize = 3;
+pub(crate) const TITLE_CHARS: usize = 40;
+/// The most characters of a quote, also of a note that is printed as it is.
+pub const QUOTE_CHARS: usize = 160;
 const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;
-const DAY_CHARS: usize = 420;
-const DAY_NUMBERS: usize = 3;
-const QUOTE_CHARS: usize = 160;
-const TITLE_CHARS: usize = 40;
 /// What a model likes to put before a text, each with a colon.
 const LABELS: [&str; 8] = [
     "unterschrift",
@@ -31,6 +34,14 @@ const LITTLE_WORDS: [&str; 19] = [
     "sind", "haben", "habe", "hatte", "hatten", "wird", "wurde", "eine", "einen", "einem", "einer",
     "sehr", "machen", "noch", "hier", "dann", "auch", "über", "unter",
 ];
+/// Words between a negation and what it denies, and others that say too little
+/// to look for in a quote; those of two letters are left out anyway.
+const BETWEEN: &str = "\
+    aber allzu also auf aus bei besonders bin das dass dem den der des die doch eben \
+    echt eigentlich ein einmal für ganz gar gerade gewesen geworden glaub hab halt hat \
+    heute ich immer irgendwie ist jetzt leider mal man mehr mein mich mir mit nur oder \
+    richtig schon sein sie sogar sonderlich unbedingt und uns viel vom von war waren was \
+    weil wenn werden wie wieder wir wirklich worden zum zur ähm überhaupt";
 
 pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
     let text = without_dot(text)?;
@@ -43,10 +54,14 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
             "Die Unterschrift ist zu lang: höchstens {CAPTION_WORDS} Wörter."
         ));
     }
+    at_most(&text, CAPTION_CHARS)?;
     if text.contains(|c: char| c.is_ascii_digit()) {
         return Err("Ohne Zahlen in Ziffern.".into());
     }
     let lower = text.to_lowercase();
+    if of_the_picture(&lower) {
+        return Err("Beschreibe, was da ist, nicht das Bild.".into());
+    }
     // That a way is steep can be seen on a photo.
     let felt = words(&lower)
         .filter_map(claim)
@@ -60,6 +75,37 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
         return Err("Diese Unterschrift gibt es schon: Schreibe eine andere.".into());
     }
     Ok(text)
+}
+
+/// Whether a caption in lower case speaks of the picture, not of what is on it.
+fn of_the_picture(caption: &str) -> bool {
+    const PARTS: [&str; 7] = [
+        "vordergrund",
+        "hintergrund",
+        "bildrand",
+        "bildausschnitt",
+        "bildmitte",
+        "selbstauslöser",
+        "luftaufnahme",
+    ];
+    words(caption).any(|w| PARTS.iter().any(|part| w.contains(part)))
+        || ["im bild", "auf dem bild", "auf dem foto"]
+            .iter()
+            .any(|phrase| has_phrase(caption, phrase))
+}
+
+/// Whether the words of `phrase` stand in `text` one after the other. Both in
+/// lower case.
+fn has_phrase(text: &str, phrase: &str) -> bool {
+    let (text, phrase): (Vec<&str>, Vec<&str>) = (words(text).collect(), words(phrase).collect());
+    text.windows(phrase.len().max(1)).any(|part| part == phrase)
+}
+
+/// Whether `text` has a phrase that the note does not speak of.
+pub(crate) fn copies(text: &str, phrase: &str, note: &str) -> bool {
+    let [text, phrase, note] = [text, phrase, note].map(|t| joined(t).to_lowercase());
+    let noted = |word| words(&note).any(|other| alike(word, other));
+    has_phrase(&text, &phrase) && !words(&phrase).all(noted)
 }
 
 /// `known`: facts, notes, names and heading, everything the text may rest on.
@@ -106,7 +152,12 @@ pub(crate) fn day_text(
         "anstrengend" => facts.strenuous,
         _ => false,
     };
-    claims_rest_on(&lower, &nfc(notes).to_lowercase(), measured, "den Notizen")?;
+    claims_rest_on(
+        &lower,
+        &joined(notes).to_lowercase(),
+        measured,
+        "den Notizen",
+    )?;
     Ok(text)
 }
 
@@ -115,13 +166,19 @@ pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
     at_most(&text, QUOTE_CHARS)?;
     numbers_from(&text, note, "der Notiz")?;
 
-    let (lower, note) = (text.to_lowercase(), nfc(note).to_lowercase());
+    let (lower, note) = (text.to_lowercase(), joined(note).to_lowercase());
     claims_rest_on(&lower, &note, |_, _| false, "der Notiz")?;
-    let negates = |w: &str| {
-        ["nicht", "nichts", "nie", "nix", "nich", "net"].contains(&w) || w.starts_with("kein")
-    };
-    if words(&lower).any(negates) && !words(&note).any(negates) {
-        return Err("Verneine nichts, was die Notiz nicht verneint.".into());
+    if words(&lower).any(negates) {
+        if !words(&note).any(negates) {
+            return Err("Verneine nichts, was die Notiz nicht verneint.".into());
+        }
+    } else if let Some(denied) = denied(&note)
+        .into_iter()
+        .find(|denied| words(&lower).any(|w| says_much(w) && alike(w, denied)))
+    {
+        return Err(format!(
+            "Lass keine Verneinung weg: Die Notiz verneint „{denied}“."
+        ));
     }
     let long = |w: &&str| w.chars().count() >= 4;
     let said: Vec<&str> = words(&note).collect();
@@ -148,21 +205,62 @@ pub(crate) fn title(text: &str, known: &str) -> Result<String, String> {
     let text = without_dot(text)?;
     at_most(&text, TITLE_CHARS)?;
     numbers_from(&text, known, "den Angaben")?;
-    let known = nfc(known).to_lowercase();
+    let known = joined(known).to_lowercase();
     claims_rest_on(&text.to_lowercase(), &known, |_, _| false, "den Angaben")?;
     Ok(text)
 }
 
+fn negates(word: &str) -> bool {
+    const WORDS: [&str; 15] = [
+        "nicht", "nichts", "nie", "niemals", "niemand", "nirgends", "nix", "nich", "net", "nit",
+        "ned", "garnicht", "ohne", "kaum", "weder",
+    ];
+    WORDS.contains(&word) || word.starts_with("kein")
+}
+
+/// Whether a word is one that a negation can be about.
+fn says_much(word: &str) -> bool {
+    word.chars().count() > 2
+        && !negates(word)
+        && !BETWEEN.split(' ').any(|w| w == word)
+        && !LITTLE_WORDS.contains(&word)
+}
+
+/// What a note in lower case denies: for each negation the next word that says
+/// much. If its part of the sentence has none, the one before ("weit war es
+/// nicht"), else the next one of all.
+fn denied(note: &str) -> Vec<&str> {
+    let parts: Vec<Vec<&str>> = note
+        .split(['.', ',', ';', ':', '!', '?', '…', '–', '—', '\n'])
+        .map(|part| words(part).collect())
+        .collect();
+    let mut denied = Vec::new();
+    for (p, part) in parts.iter().enumerate() {
+        for (i, _) in part.iter().enumerate().filter(|(_, w)| negates(w)) {
+            let (before, after) = (&part[..i], &part[i + 1..]);
+            // "not only" denies nothing.
+            if after.first() == Some(&"nur") {
+                continue;
+            }
+            let much = |w: &&&str| says_much(w);
+            let next = after.iter().find(much);
+            let next = next.or_else(|| before.iter().rev().find(much));
+            denied.extend(next.or_else(|| parts[p + 1..].iter().flatten().find(much)));
+        }
+    }
+    denied
+}
+
 /// Whether two texts have the same words.
 pub(crate) fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (nfc(a).to_lowercase(), nfc(b).to_lowercase());
+    let (a, b) = (joined(a).to_lowercase(), joined(b).to_lowercase());
     words(&a).eq(words(&b))
 }
 
 /// The numbers a text names, in digits or words, written one way: without the
 /// mark between thousands, a time with two digits for the hour.
 pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
-    let text = nfc(text);
+    let text = joined(text);
     let mut found: BTreeSet<String> = words(&text.to_lowercase())
         .filter_map(number_word)
         .collect();
@@ -188,8 +286,7 @@ pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
         let thousands = inside && three(i + 1);
         match c {
             '.' if thousands => {}
-            ' ' | '\u{a0}' | '\u{202f}'
-                if thousands && run <= 3 && !number.contains([',', ':']) => {}
+            ' ' if thousands && run <= 3 && !number.contains([',', ':']) => {}
             ',' if inside => number.push(c),
             '.' | ':' if inside && (c == ':' || clock(i + 1)) => {
                 if number.len() == 1 {
@@ -210,19 +307,32 @@ pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
     found
 }
 
-/// The number a word stands for, also at the start of "dreißigminütig" or
-/// "vierfach". "ein" alone is an article and counts nothing.
+/// The number a word stands for, also at the start of "dreißigminütig",
+/// "vierfach", "dreimal" or "Zweitausender". "ein" alone is an article and counts nothing.
 fn number_word(word: &str) -> Option<String> {
-    let counted = ["minütig", "stündig", "tägig", "fach"]
+    let counted = ["minütig", "stündig", "tägig", "fach", "mal", "malig"]
         .iter()
         .find_map(|root| {
             ["", "e", "er", "es", "en", "em"]
                 .iter()
                 .find_map(|end| word.strip_suffix(end)?.strip_suffix(root))
         });
-    Some(match counted.unwrap_or(word) {
-        "anderthalb" | "eineinhalb" => "1,5".into(),
-        "zweieinhalb" => "2,5".into(),
+    // A mountain; "Tausender" alone tells no number.
+    let high = ["er", "ern", "ers"]
+        .iter()
+        .find_map(|end| word.strip_suffix(end))
+        .filter(|w| w.ends_with("tausend") && *w != "tausend");
+    let word = counted.or(high).unwrap_or(word);
+    if let Some(whole) = word.strip_suffix("einhalb") {
+        let whole = if whole == "ein" {
+            1
+        } else {
+            small_number(whole)?
+        };
+        return Some(format!("{whole},5"));
+    }
+    Some(match word {
+        "anderthalb" => "1,5".into(),
         "dutzend" => "12".into(),
         word => whole_number(word)?.to_string(),
     })
@@ -239,9 +349,10 @@ fn whole_number(word: &str) -> Option<u64> {
             "" | "ein" => 1,
             _ => whole_number(times)?,
         };
-        let rest = match rest {
+        let rest = match rest.strip_prefix("und").unwrap_or(rest) {
             "" => 0,
-            _ => whole_number(rest.strip_prefix("und").unwrap_or(rest))?,
+            "ein" | "eins" | "eine" => 1,
+            rest => whole_number(rest)?,
         };
         return times.checked_mul(value)?.checked_add(rest);
     }
@@ -338,7 +449,7 @@ fn claim(word: &str) -> Option<&'static str> {
         ("majestät", "majestätisch"),
         ("malerisch", "malerisch"),
     ];
-    // "froh" only as itself: not "Frohnau".
+    // "froh" only as itself: not in the name of a place.
     if let Some(end) = word
         .strip_prefix("heil")
         .unwrap_or(word)
@@ -418,7 +529,7 @@ fn sentences(text: &str) -> usize {
 /// The text without what a model puts around it, if it can be printed as one
 /// line of German.
 fn clean(text: &str) -> Result<String, String> {
-    let text = nfc(text).replace('*', "");
+    let text = joined(text).replace('*', "");
     let bare = |label: &str| {
         let around = |c: char| matches!(c, '_' | '`') || c.is_whitespace();
         label.trim_matches(around).to_lowercase()
@@ -472,9 +583,18 @@ fn clean(text: &str) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
-/// Letters and accents joined, as they are printed.
-fn nfc(text: &str) -> String {
-    text.nfc().collect()
+/// Letters and accents joined, as they are printed, without characters that
+/// nobody sees; a blank that keeps words together is one like any other.
+fn joined(text: &str) -> String {
+    let hidden = ['\u{ad}', '\u{2060}', '\u{feff}'];
+    text.chars()
+        .filter(|c| !hidden.contains(c) && !('\u{200b}'..='\u{200d}').contains(c))
+        .map(|c| match c {
+            '\u{a0}' | '\u{202f}' => ' ',
+            c => c,
+        })
+        .nfc()
+        .collect()
 }
 
 /// [`clean`] for a line that ends without a full stop.
@@ -693,7 +813,7 @@ mod tests {
                 "{feeling}"
             );
         }
-        assert!(easy("Am Stollen vorbei. Zum Glück nach Frohnau.", "").is_ok());
+        assert!(easy("Am Stollen vorbei. Zum Glück nach Frohtal.", "").is_ok());
     }
 
     #[test]
@@ -776,11 +896,24 @@ mod tests {
             ("eineinhalbstündige", "1,5"),
             ("zweieinhalb", "2,5"),
             ("ein Dutzend", "12"),
+            ("dreieinhalb", "3,5"),
+            ("viereinhalb Stunden", "4,5"),
+            ("dreieinhalbstündig", "3,5"),
+            ("zehneinhalb", "10,5"),
+            ("dreimal", "3"),
+            ("zweimaliges", "2"),
+            ("hundertmal", "100"),
+            ("ein Zweitausender", "2000"),
+            ("Dreitausendern", "3000"),
+            ("hunderteins", "101"),
+            ("hundertundeine", "101"),
+            ("tausendeins", "1001"),
         ] {
             assert_eq!(numbers(text), set([number]), "{text}");
         }
-        let unread = "Hunderte, Zweitausender, Jahrhundert, Dutzende, der dritte, beide, \
-                      zu dritt, ein paar, eine halbe Stunde, Viertelstunde, und, Grund";
+        let unread = "Hunderte, Tausender, Jahrhundert, Dutzende, der dritte, beide, \
+                      zu dritt, ein paar, eine halbe Stunde, Viertelstunde, und, Grund, \
+                      einmal, eins, manchmal, diesmal, nochmal, Denkmal, Merkmale, einhalb";
         assert_eq!(numbers(unread), set([]));
     }
 
@@ -955,6 +1088,176 @@ mod tests {
             "## „Hütte am Hang“",
         ] {
             assert_eq!(caption(text, &[]).as_deref(), Ok("Hütte am Hang"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_negation_of_the_note_stays() {
+        for (note, text) in [
+            ("war nicht weit", "war weit"),
+            ("der Weg war nicht mehr weit", "Der Weg war weit."),
+            ("das Essen war nicht so gut", "Das Essen war gut."),
+            ("es gab keinen Kuchen am See", "Es gab Kuchen am See."),
+            (
+                "wir haben nichts gesehen da oben",
+                "Da oben haben wir was gesehen.",
+            ),
+            ("alles ohne Regen geschafft", "Alles mit Regen geschafft."),
+            ("kaum Wind am Sattel", "Wind am Sattel."),
+            ("weit war es nicht, aber schön", "Weit war es, aber schön."),
+            ("Der Weg war nicht. Äh, weit", "Der Weg war weit."),
+            ("Weit war es heute nicht.", "Weit war es."),
+            ("war nicht besonders weit", "war weit"),
+        ] {
+            let refused = quote(text, note).unwrap_err();
+            assert!(refused.contains("Verneinung"), "{text}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_good_quote_of_a_note_with_a_negation_passes() {
+        for (note, text) in [
+            (
+                "ähm war nicht weit, aber schön",
+                "War nicht weit, aber schön.",
+            ),
+            (
+                "war nicht weit und dann gab es Tee am See",
+                "Dann gab es Tee am See.",
+            ),
+            (
+                "der Käse war echt nicht schlecht",
+                "Der Käse war echt nicht schlecht.",
+            ),
+            (
+                "reingegangen bin ich nicht, war viel zu kalt",
+                "War viel zu kalt.",
+            ),
+            (
+                "Weit war es nicht. Schön war es trotzdem.",
+                "Schön war es trotzdem.",
+            ),
+            (
+                "also keine Sonne heute, nur Nebel im Wald",
+                "Ohne Sonne, nur Nebel im Wald.",
+            ),
+            (
+                "nicht nur steil, sondern auch noch nass",
+                "Steil und auch noch nass.",
+            ),
+            (
+                "wir hatten nix zu essen dabei, dann kam der Bäcker",
+                "Dann kam der Bäcker.",
+            ),
+            (
+                "nie wieder ohne Handschuhe, die Finger sind eiskalt",
+                "Die Finger sind eiskalt.",
+            ),
+            (
+                "der Bus kam nicht, also sind wir gelaufen",
+                "Der Bus kam nicht, also sind wir gelaufen.",
+            ),
+            (
+                "ich hab nicht gedacht, dass der Hund so schnell ist",
+                "Der Hund ist so schnell.",
+            ),
+            (
+                "niemand unterwegs außer uns und den Kühen",
+                "Niemand unterwegs außer uns und den Kühen.",
+            ),
+        ] {
+            assert_eq!(quote(text, note).as_deref(), Ok(text), "{note}");
+        }
+    }
+
+    #[test]
+    fn a_caption_says_nothing_of_the_picture() {
+        for text in [
+            "Zwei Kühe im Vordergrund",
+            "Hütte, im Hintergrund ein Grat",
+            "Zaun im Bildvordergrund",
+            "Ast am Bildrand",
+            "Enger Bildausschnitt mit Hütte",
+            "Hütte in der Bildmitte",
+            "Ein Hund im Bild",
+            "Auf dem Bild ein Hund",
+            "Drei Leute auf dem Foto",
+            "Gruppe mit Selbstauslöser",
+            "Luftaufnahme vom See",
+            "Luftaufnahmen vom See",
+        ] {
+            let refused = Err("Beschreibe, was da ist, nicht das Bild.".into());
+            assert_eq!(caption(text, &[]), refused, "{text}");
+        }
+        for text in [
+            "Rast am Bildstock",
+            "Kinder malen ein Bild",
+            "Grund des Sees",
+            "Im Bildstock brennt eine Kerze",
+            "Hütte vor dem Grat",
+            "Nasse Schuhe auf dem Ofen",
+            "Weg am Rand der Wiese",
+            "Suppe in der Mitte des Tischs",
+            "Drachen in der Luft",
+            "Blick durch das Fenster auf den See",
+            "Hund auf dem Boot",
+            "Fotografin am Ufer",
+        ] {
+            assert_eq!(caption(text, &[]).as_deref(), Ok(text));
+        }
+    }
+
+    #[test]
+    fn a_caption_is_short_in_letters_too() {
+        assert!(caption(&"ü".repeat(80), &[]).is_ok());
+        assert_eq!(
+            caption(&"ü".repeat(81), &[]),
+            Err("Der Text ist zu lang: höchstens 80 Zeichen.".into())
+        );
+    }
+
+    #[test]
+    fn invisible_characters_go() {
+        for hidden in [
+            '\u{ad}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}',
+        ] {
+            let text = format!("{hidden}Hüt{hidden}te am Hang{hidden}");
+            assert_eq!(caption(&text, &[]).as_deref(), Ok("Hütte am Hang"));
+            let note = format!("Kuh am Gat{hidden}ter");
+            assert_eq!(
+                quote("Kuh am Gatter.", &note).as_deref(),
+                Ok("Kuh am Gatter.")
+            );
+        }
+        assert_eq!(
+            title("Tee\u{a0}am\u{202f}See", "").as_deref(),
+            Ok("Tee am See")
+        );
+        let text = easy("Früh\u{a0}los. Mü\u{ad}de heim.", "");
+        assert!(text.unwrap_err().contains("müde"));
+        assert_eq!(
+            quote("Tee\u{a0}am See.", "Tee am See").as_deref(),
+            Ok("Tee am See.")
+        );
+    }
+
+    #[test]
+    fn ordinary_sentences_tell_no_numbers() {
+        for text in [
+            "Einmal ging es noch hinab.",
+            "Manchmal kam die Sonne durch.",
+            "Am Denkmal war Rast.",
+            "Beim ersten Mal war der Weg zu.",
+            "Nach einem halben Tag war das Zelt trocken.",
+            "Hunderte Schafe standen am Weg.",
+            "Ein Stück weiter stand ein Brunnen.",
+            "Eins war klar: Es gibt Kuchen.",
+            "Der zweite Bus kam.",
+            "Zweifellos der beste Käse.",
+            "Die Hälfte des Wegs lag im Schatten.",
+            "Erst mal Tee, dann der Rest.",
+        ] {
+            assert_eq!(numbers(text), set([]), "{text}");
         }
     }
 }

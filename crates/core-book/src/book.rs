@@ -14,6 +14,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use time::Date;
 use uuid::Uuid;
 
+use crate::checks::QUOTE_CHARS;
 use crate::picture::Crop;
 use crate::select::{Amount, Picked, Rated, cover};
 use crate::source::{Day, Source, Tour, days};
@@ -22,8 +23,6 @@ use crate::when::LocalTime;
 use crate::write::{DayTexts, Texts};
 use crate::{layout, texts};
 
-/// The most characters of a note that is printed as a quote.
-const QUOTE_MOST: usize = 160;
 /// The most points of a height profile.
 const PROFILE_MOST: usize = 500;
 
@@ -288,7 +287,7 @@ fn book_day(
         .notes
         .iter()
         .map(|note| &note.text)
-        .find(|text| !text.trim().is_empty() && text.chars().count() <= QUOTE_MOST);
+        .find(|text| !text.trim().is_empty() && text.chars().count() <= QUOTE_CHARS);
     BookDay {
         date: day.date,
         heading: texts::heading(day.date),
