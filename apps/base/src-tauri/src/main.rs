@@ -51,7 +51,7 @@ fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     // Before anything else, as the data is opened and may be moved below.
-    if let Err(reason) = selftest::check() {
+    if let Err(reason) = selftest::check().and_then(|()| book_selftest::check_folder()) {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
     }

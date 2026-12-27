@@ -649,7 +649,9 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   vorher, was dabei verloren geht (etwa „2 Flüge“, „1 Gegenstand“ oder „3 Packlisten“). Ebenso
   warnt er, wenn die Körperdaten dieses Rechners nicht sicher lesbar am Server liegen: hier
   geändert, ohne Schlüssel auf diesem Rechner (etwa per Code angemeldet), oder der Eintrag am
-  Server ist mit einem anderen Passwort verschlüsselt.
+  Server ist mit einem anderen Passwort verschlüsselt. **Auch die Fotobücher des Kontos werden
+  gelöscht, und es gibt sie sonst nirgends**, auch nicht am Server; der Dialog nennt ihre Zahl (siehe
+  [Kreativ in BASE.md](BASE.md#kreativ)).
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.

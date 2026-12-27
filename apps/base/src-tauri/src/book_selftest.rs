@@ -93,6 +93,30 @@ fn is_on() -> bool {
     std::env::var_os(SELFTEST_BOOKS_ENV).is_some()
 }
 
+/// An error if the test must not run in its data folder. Once, before anything
+/// is opened: the test stores a stand-in for the speech model, and its own
+/// settings and region, where a used folder has the real ones.
+pub fn check_folder() -> Result<(), String> {
+    match std::env::var_os(DATA_DIR_ENV) {
+        Some(data) if is_on() => refuse_used(Path::new(&data)),
+        _ => Ok(()),
+    }
+}
+
+fn refuse_used(data: &Path) -> Result<(), String> {
+    // A link counts too, wherever it leads.
+    let used = |name: &&&str| data.join(name).symlink_metadata().is_ok();
+    match ["outdoor.sqlite", "books", "models", "regions"]
+        .iter()
+        .find(used)
+    {
+        Some(name) => Err(format!(
+            "{DATA_DIR_ENV} has {name} already: this self-test needs a fresh folder"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Before the core opens `data`: it reads the regions only then.
 pub fn selftest_books_region(data: &Path) -> Result<(), String> {
     if !is_on() {
@@ -246,6 +270,8 @@ pub enum BooksRequest {
     Hold { on: bool },
     /// Stops the played Ollama for good; answers how often its model was asked.
     Stop,
+    /// How often the model was asked for the mark of a photo.
+    Marks,
     /// What is stored of a finished book.
     Stored { book: Uuid },
     /// How many books there are on the disk, whosever they are.
@@ -272,6 +298,12 @@ pub async fn selftest_books_do(handle: AppHandle, request: BooksRequest) -> Comm
                 let server = lock(&played.server).take();
                 let asked = |server: Server| server.sent("/v1/chat/completions").len();
                 json!(server.map_or(0, asked))
+            }
+            BooksRequest::Marks => {
+                let sent = |server: &Server| server.sent("/v1/chat/completions");
+                let sent = lock(&played.server).as_ref().map(sent);
+                let sent = sent.unwrap_or_default();
+                json!(sent.iter().filter(|body| body["logprobs"] == true).count())
             }
             BooksRequest::Stored { book: id } => {
                 let book = books.book(handle.state::<Accounts>().scope(), id)?;
@@ -328,6 +360,29 @@ mod tests {
     fn pages_are_counted_without_their_tree() {
         let pdf = b"<</Type/Pages/Count 2>> <</Type/Page/A 1>> <</Type/Page\n>>";
         assert_eq!(pages_of(pdf), 2);
+    }
+
+    #[test]
+    fn a_used_folder_is_refused() {
+        let own = tempfile::tempdir().unwrap();
+        let data = own.path().join("data");
+        assert_eq!(refuse_used(&data), Ok(()));
+        std::fs::create_dir(&data).unwrap();
+        assert_eq!(refuse_used(&data), Ok(()));
+        for name in ["outdoor.sqlite", "books", "models", "regions"] {
+            let entry = data.join(name);
+            std::fs::create_dir(&entry).unwrap();
+            assert!(refuse_used(&data).unwrap_err().contains(name));
+            std::fs::remove_dir(&entry).unwrap();
+            // Its target may be away, such as a disk that is not there.
+            std::os::unix::fs::symlink("/nowhere/at/all", &entry).unwrap();
+            assert!(refuse_used(&data).unwrap_err().contains(name));
+            std::fs::remove_file(&entry).unwrap();
+        }
+        let link = own.path().join("link");
+        std::os::unix::fs::symlink(&data, &link).unwrap();
+        std::fs::write(data.join("outdoor.sqlite"), "").unwrap();
+        assert!(refuse_used(&link).is_err());
     }
 
     #[test]

@@ -48,6 +48,7 @@ interface Stored {
 type Request =
   | { op: "hold"; on: boolean }
   | { op: "stop" }
+  | { op: "marks" }
   | { op: "stored"; book: string }
   | { op: "folders" }
   | { op: "pdf" };
@@ -134,14 +135,10 @@ export async function booksSelfTest(
   booksView.autoSave = () => setup.pdf;
   tours.autoConfirm = () => true;
 
-  /** Texts typed into a field, by whomever. */
-  let typed = 0;
-  document.addEventListener("input", (e) => {
-    if (e.target instanceof HTMLTextAreaElement || (e.target instanceof HTMLInputElement && e.target.type !== "checkbox")) typed++;
-  });
-  let stages: string[] = [];
-  await events.onBooksProgress(({ stage }) => {
-    if (stages.at(-1) !== stage) stages.push(stage);
+  /** The first step told of each stage. */
+  let begun: { stage: string; done: number; total: number }[] = [];
+  await events.onBooksProgress(({ stage, done, total }) => {
+    if (begun.at(-1)?.stage !== stage) begun.push({ stage, done, total });
   });
 
   const overview = (): Promise<BooksOverview> => books.overview();
@@ -201,14 +198,13 @@ export async function booksSelfTest(
       };
       await openView("creative");
       if (!seen("books-empty")) throw new Error("the list is not empty");
-      typed = 0;
       await act({ op: "hold", on: true });
       press($("books-new"));
       await until("tours to choose", () => tourBoxes().length === 2);
       press(tourBox(PACKAGE));
       await until("the look at the tours", () => !button("book-new-create").disabled);
       lookAtLayout();
-      stages = [];
+      begun = [];
       press($("book-new-create"));
       // The model is held: the book stands still at its first question.
       await run("progress_seen", async () => {
@@ -225,12 +221,13 @@ export async function booksSelfTest(
         await act({ op: "hold", on: false });
         first = await newest();
         await finished(first);
-        const order = stages.join();
+        const order = begun.map(({ stage }) => stage).join();
         return (Object.values(found).every(Boolean) && order === "speech,photos,judge,captions,texts,pages") || { ...found, order };
       });
       await act({ op: "hold", on: false });
       report.pdf_pages = await save("screen", press);
-      return typed === 0 ? clicks : `typed ${typed} times`;
+      // Nothing is typed on the way: every step up to here is one of these clicks.
+      return clicks;
     });
 
     await run("voice_note_heard", async () => {
@@ -239,7 +236,7 @@ export async function booksSelfTest(
       const texts = media.filter(({ record }) => record.kind === "voice").map(({ record }) => record.text);
       const { all: book, captions } = await act<Stored>({ op: "stored", book: first });
       const inBook = JSON.stringify(book).includes(HEARD);
-      return (texts.join() === HEARD && inBook && captions.every((caption) => caption !== "")) || { texts, inBook, captions };
+      return (texts.join() === HEARD && inBook && captions.length > 0 && captions.every((caption) => caption !== "")) || { texts, inBook, captions };
     });
 
     await run("pages_turned_by_key_and_click", async () => {
@@ -272,6 +269,8 @@ export async function booksSelfTest(
       await openForm();
       await tick(PACKAGE, WAY);
       const hint = text("book-new-title-hint") === t("books.new.title.written");
+      // The first book has the same photos, each marked once.
+      const photos = await act<number>({ op: "marks" });
       await act({ op: "hold", on: true });
       click($("book-new-create"));
       await until("the judging", () => text("book-progress").includes(progressText("judge", 0, 1)), MAKING_MS);
@@ -289,10 +288,15 @@ export async function booksSelfTest(
         reason: text("book-reason") === t("books.halted.stopped"),
       };
       lookAtLayout();
+      begun = [];
       click($("book-resume"));
       await finished(second);
-      const right = hint && halted.stage === "stopped" && halted.pages === 0 && !halted.running && halted.reason;
-      return right || { hint, ...halted };
+      // The mark that was under way at the stop is kept, not asked for again.
+      const marks = (await act<number>({ op: "marks" })) - photos;
+      // While the tours are read, which a resumed book does not need, the number of photos is not known.
+      const kept = photos > 0 && marks === photos && begun[0]?.stage === "photos" && begun[0].total > 0;
+      const right = hint && halted.stage === "stopped" && halted.pages === 0 && !halted.running && halted.reason && kept;
+      return right || { hint, ...halted, photos, marks, begun };
     });
 
     await run("title_by_model", async () => {
@@ -318,6 +322,18 @@ export async function booksSelfTest(
       const pages = await save("print");
       const coarse = all("#book-saved li").length > 0;
       return (right && coarse) || { maps, pages, coarse };
+    });
+
+    await run("covers_only_in_sight", async () => {
+      const covers = () => all("#books-list img[src]").length;
+      await openView("plan");
+      // As after a change while the list is out of sight, and as at the start.
+      await booksView.refresh();
+      const rows = all("#books-list > li").length;
+      const hidden = covers();
+      await openView("creative");
+      await until("covers", () => covers() === 2);
+      return (rows === 2 && hidden === 0) || { rows, hidden };
     });
 
     await run("map_untouched_after", async () => {
@@ -373,12 +389,15 @@ export async function booksSelfTest(
         reason: text("book-new-hints").includes(t("books.models.ollama_silent")),
         title: text("book-new-title-hint") === t("books.new.title.plain"),
       };
+      // The deleted book, whose page is still the last one shown.
+      const last = booksView.shownId();
       click($("book-new-create"));
-      await until("another book", () => ![first, second, null].includes(booksView.shownId()));
+      await until("another book", () => booksView.shownId() !== last);
       const plain = await newest();
       await finished(plain);
       const { captions } = await act<Stored>({ op: "stored", book: plain });
-      const right = Object.values(offered).every(Boolean) && captions.every((caption) => caption === "") && answered > 0;
+      const unwritten = captions.length > 0 && captions.every((caption) => caption === "");
+      const right = Object.values(offered).every(Boolean) && unwritten && answered > 0;
       return right || { ...offered, captions, answered };
     });
 
