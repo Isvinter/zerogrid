@@ -181,7 +181,9 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 - **Unterschrift:** höchstens acht Wörter und 80 Zeichen, wie jemand ein Album beschriftet, der dabei
   war, ohne über das Bild selbst zu reden („im Vordergrund“); keine zweimal am selben Tag.
-  Sie nennt, was dieses Foto von ähnlichen unterscheidet: die Spur, nicht den „Schneebedeckten Gipfel“. Die Leute auf
+  Geschieht etwas, nennt sie das; eine
+  Landschaft beschreibt sie ruhig im Ganzen, ohne Besonderes zu suchen (Urteil des Nutzers vom 27.12.2026:
+  Lieber schlicht als hineingedeutet). Die Leute auf
   den Fotos kennt der Leser, das Modell nicht: „Person“, „Mann“ oder „Wanderer“ werden abgelehnt, dort
   steht, was geschieht („Mittagspause am Brunnen“). Das Modell erfährt die Uhrzeit, um das Licht
   richtig zu deuten. Namen erst, wenn Base Personen erkennt (eigenes Vorhaben).
@@ -225,7 +227,7 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 - Drei Rollen: Fotos bewerten, Unterschriften, Texte. Jede kann ihr eigenes Modell haben. Zum Bewerten gehen auch Entscheidungsmodelle wie `clef-flash`, die nur
   Wahrscheinlichkeiten für vorgegebene Antworten liefern (Schnittstelle `/v1/systemone`, ab Ollama
   0.35). Ein solches Modell ist nur daran zu erkennen, dass Ollama bei ihm die Fähigkeit `decision`
-  nennt. Vorgabe sind `qwen3.5:9b` zum Bewerten und
+  nennt. Vorgabe sind `gemma4:31b` zum Bewerten und
   `muse-glimmer-1.5` zum Schreiben, siehe „Vergleich“. Fehlt eins, schlägt Base ein
   Modell vor, das alles kann.
 - Unter **Einstellungen → Kreativ**: Adresse, Modell (nur solche, die Bilder verstehen), „Prüfen“.
@@ -252,8 +254,15 @@ stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte damals keinen Tag
   (an denselben Paaren gemessen). `clef-flash` erkennt Menschen seltener (7 statt 12 Fotos).
 - *Schreiben*, 13 Stimmen zu 12 Fragen (einmal schrieben zwei Modelle dasselbe): `muse-glimmer-1.5` 6-mal vorn, `qwen4:35b` 3-mal, `gemma4:31b` 2-mal, zweimal
   keins. Wenige Fragen, aber auch der Ton gefiel.
-- *Vorgabe:* Zum Bewerten genügt das kleinste, `qwen3.5:9b`; es passt neben `muse-glimmer-1.5` in 32 GB
-  Grafikspeicher. Zufälligkeit 0,5. Ein Buch aus 77 Fotos dauert damit knapp zwei Minuten.
+- *Weitere:* `gemma4:e4b` traf beim Bewerten 15-mal (Zufall wäre 18), `inkling-2-mini` brach ab.
+- *Mistral 5 Nano* (IQ3_S, über Strata): beim Bewerten 27 von 36, mit eigener Frage und Noten von 0 bis 100.
+  Beim Schreiben nicht besser als `muse-glimmer-1.5` (Texte 2 zu 2 zu 2 für muse und zwei Stufen des
+  Nachdenkens, Unterschriften öfter falsch). Dafür bräuchte es eine zweite Anbindung; das lohnt vorerst nicht.
+- *Unterschriften, die das Besondere suchen sollen*, deuten zu viel hinein: Bei 12 Gletscherfotos wollte der
+  Nutzer 6-mal gar keine. Deshalb die ruhige Anweisung und Zufälligkeit 0,2.
+- *Vorgabe:* `gemma4:31b` bewertet, `muse-glimmer-1.5` schreibt, Texte mit Zufälligkeit 0,5. Beide sind aus
+  westlicher Hand, wie der Nutzer es lieber hat. Zusammen passen sie nicht auf die Karte; gewechselt wird
+  nur einmal, weil erst alles bewertet und dann geschrieben wird.
 
 ### Karte
 

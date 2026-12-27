@@ -139,7 +139,7 @@ pub struct ModelArgs {
     /// Modell für Tagestexte, Zitate und den Titel; geht vor --model
     #[arg(long, value_name = "NAME")]
     pub text_model: Option<String>,
-    /// Wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.5; gilt nicht fürs Bewerten
+    /// Wie frei geschrieben wird, von 0 bis 2; ohne Angabe 0.5, bei Unterschriften 0.2; gilt nicht fürs Bewerten
     #[arg(long, value_name = "ZAHL", value_parser = temperature, allow_negative_numbers = true)]
     pub temperature: Option<f32>,
     /// Adresse von Ollama auf diesem Rechner; ohne Angabe http://127.0.0.1:11434

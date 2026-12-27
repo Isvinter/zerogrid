@@ -1024,14 +1024,18 @@ fn a_model_for_one_part_leaves_the_others_plain() {
 #[test]
 fn the_temperature_is_for_writing_only() {
     needs_ffmpeg();
-    for (more, expected) in [(&["--temperature", "0,7"][..], 0.7), (&[], 0.5)] {
+    for (more, captions, texts) in [(&["--temperature", "0,7"][..], 0.7, 0.7), (&[], 0.2, 0.5)] {
         let home = Home::new();
         let folder = photo_folder(&home);
         let server = ollama();
         let args = [&["--model", "a"], more].concat();
         succeeds(&home.with_model(&folder, &server, &args));
         for sent in server.sent(CHAT) {
-            let wanted = if judges(&sent) { 0.0 } else { expected };
+            let wanted = match sent.to_string().contains("image_url") {
+                _ if judges(&sent) => 0.0,
+                true => captions,
+                false => texts,
+            };
             let temperature = sent["temperature"].as_f64().unwrap();
             assert!((temperature - wanted).abs() < 1e-6, "{temperature}");
         }

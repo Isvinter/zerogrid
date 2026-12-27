@@ -8,6 +8,8 @@ use crate::german::{self, MODELS};
 
 /// Keeps a text close to its notes, without always saying the same.
 const TEMPERATURE: f32 = 0.5;
+/// Lower, else a caption sees things that are not on the photo.
+const CAPTION_TEMPERATURE: f32 = 0.2;
 
 /// What nobody does stays as it is without a model.
 #[derive(Default)]
@@ -48,19 +50,19 @@ impl Models {
         }
 
         let ollama = connect(args.ollama.as_deref())?;
-        let temperature = args.temperature.unwrap_or(TEMPERATURE);
         let judge = judge.map(|(name, own)| {
             let judge = ollama.judge(&name);
             judge.map_err(|e| refused(e, own.then_some("--judge-model")))
         });
         let judge = judge.transpose()?;
         let captions = captions.map(|(name, own)| {
-            let writer = ollama.writer(&name, true, temperature);
+            let writer =
+                ollama.writer(&name, true, args.temperature.unwrap_or(CAPTION_TEMPERATURE));
             writer.map_err(|e| refused(e, own.then_some("--caption-model")))
         });
         let captions = captions.transpose()?;
         let texts = texts.map(|(name, own)| {
-            let writer = ollama.writer(&name, false, temperature);
+            let writer = ollama.writer(&name, false, args.temperature.unwrap_or(TEMPERATURE));
             writer.map_err(|e| refused(e, own.then_some("--text-model")))
         });
         Ok(Models {
