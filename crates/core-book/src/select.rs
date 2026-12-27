@@ -16,6 +16,18 @@ const BURST_MS: i64 = 120_000;
 /// others of that kind, and how much that is at most.
 const SAME_KIND: f32 = 0.15;
 const SAME_KIND_MOST: f32 = 0.45;
+/// From this rank on a photo gets in for a kind the day would lack, if another
+/// kind has this many.
+const RARE_RANK: f32 = 0.2;
+const FREQUENT: usize = 3;
+/// All kinds; of equally frequent ones the first counts.
+const KINDS: [Kind; 5] = [
+    Kind::Landscape,
+    Kind::People,
+    Kind::Lodging,
+    Kind::Detail,
+    Kind::Other,
+];
 
 /// How many photos of a day a book takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -96,7 +108,7 @@ pub fn ranks(marks: &HashMap<Uuid, Judgement>) -> HashMap<Uuid, f32> {
 /// Chooses among the photos of one day, each ranked if a model judged it. Of
 /// photos that are nearly the same only the sharpest can be chosen. The rest
 /// is spread over the time from the first to the last photo; what has no time
-/// only gets the places left over.
+/// only gets the places left over. Last, kinds that are missing get a place.
 pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) -> Picked {
     photos.sort_by(|(a, ..), (b, ..)| in_order(a, b));
     let seen: Vec<(&Photo, &Measured)> = photos.iter().map(|(p, m, _)| (p, m)).collect();
@@ -109,6 +121,8 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
         .iter()
         .map(|(.., judged)| judged.filter(|_| by_mark).map(|(kind, _)| kind))
         .collect();
+    // Without a mark a photo is most likely what most others are.
+    let usual = most_frequent(standing.iter().filter_map(|&i| kinds[i])).map(|(kind, _)| kind);
     let rated: Vec<Rated> = photos
         .into_iter()
         .map(|(photo, measured, judged)| Rated {
@@ -124,12 +138,13 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
 
     let places = amount.per_day();
     let (timed, untimed): (Vec<usize>, Vec<usize>) = standing
-        .into_iter()
+        .iter()
+        .copied()
         .partition(|&i| rated[i].photo.taken.is_some());
     let candidate = |time: i64, i: usize| Candidate {
         time,
         score: rated[i].score,
-        kind: kinds[i],
+        kind: kinds[i].or(usual),
     };
     let times: Vec<Candidate> = timed
         .iter()
@@ -151,6 +166,7 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
     for k in spread(&order, left, &mut had) {
         chosen[untimed[k]] = true;
     }
+    add_rare_kinds(&standing, &rated, &kinds, &mut chosen);
 
     let mut picked = Picked::default();
     for (photo, chosen) in rated.into_iter().zip(chosen) {
@@ -245,10 +261,64 @@ fn score(measured: &Measured, others: &[f32]) -> f32 {
     0.7 * rank + 0.3 * measured.exposure.max(0.0)
 }
 
+/// The kind there is most of, and how many.
+fn most_frequent(kinds: impl Iterator<Item = Kind>) -> Option<(Kind, usize)> {
+    let mut counts = KINDS.map(|kind| (kind, 0));
+    for kind in kinds {
+        for (_, count) in counts.iter_mut().filter(|(k, _)| *k == kind) {
+            *count += 1;
+        }
+    }
+    // Of equal ones the last is found, so from behind.
+    let most = counts.into_iter().rev().max_by_key(|&(_, count)| count);
+    most.filter(|&(_, count)| count > 0)
+}
+
+/// Gives each kind that is among the `standing` photos but not among the
+/// `chosen` ones the place of the weakest photo of the most frequent kind.
+/// `Other` is no kind to miss. No place is free here: as long as there is one,
+/// all photos are chosen.
+fn add_rare_kinds(
+    standing: &[usize],
+    rated: &[Rated],
+    kinds: &[Option<Kind>],
+    chosen: &mut [bool],
+) {
+    let better = |a: usize, b: usize| rated[b].score.total_cmp(&rated[a].score).then(a.cmp(&b));
+    for kind in KINDS.into_iter().filter(|&kind| kind != Kind::Other) {
+        let of = |kind: Kind| {
+            standing
+                .iter()
+                .copied()
+                .filter(move |&i| kinds[i] == Some(kind))
+        };
+        if of(kind).any(|i| chosen[i]) {
+            continue;
+        }
+        let best = of(kind).min_by(|&a, &b| better(a, b));
+        let Some(best) = best.filter(|&i| rated[i].score >= RARE_RANK) else {
+            continue;
+        };
+        let taken = standing.iter().filter(|&&i| chosen[i]);
+        let most = most_frequent(taken.filter_map(|&i| kinds[i]));
+        let Some((most, _)) = most.filter(|&(_, count)| count >= FREQUENT) else {
+            break;
+        };
+        let weakest = of(most)
+            .filter(|&i| chosen[i])
+            .max_by(|&a, &b| better(a, b));
+        if let Some(weakest) = weakest {
+            chosen[weakest] = false;
+            chosen[best] = true;
+        }
+    }
+}
+
 /// A photo that can be chosen.
 struct Candidate {
     time: i64,
     score: f32,
+    /// What it counts as.
     kind: Option<Kind>,
 }
 
@@ -490,34 +560,156 @@ mod tests {
 
     const HUT: u64 = 100;
 
-    /// Thirty landscapes, from 1 in the morning down to 0.5, and a hut in the
-    /// middle of the day. Beside the best landscapes it would not get in.
-    fn panoramas_and_a_hut(rank: f32) -> Vec<Input> {
+    /// Landscapes of these ranks, a quarter of an hour apart, and a hut in the
+    /// middle of the day.
+    fn landscapes_and_a_hut(ranks: &[f32], hut: f32) -> Vec<Input> {
         let quarter = HOUR / 4;
-        let mut photos: Vec<Input> = (0..30)
-            .map(|i| {
-                let photo = shot(i, Some(i as i64 * quarter), 1.0);
-                marked(photo, 1.0 - 0.5 * i as f32 / 29.0)
-            })
+        let mut photos: Vec<Input> = (0..)
+            .zip(ranks)
+            .map(|(i, &rank)| marked(shot(i, Some(i as i64 * quarter), 1.0), rank))
             .collect();
-        let noon = 14 * quarter + quarter / 2;
-        photos.push(of_kind(shot(HUT, Some(noon), 1.0), Kind::Lodging, rank));
+        let middle = (ranks.len() as i64 - 1) * quarter / 2;
+        photos.push(of_kind(shot(HUT, Some(middle), 1.0), Kind::Lodging, hut));
         photos
+    }
+
+    /// Thirty ranks from 0.5 to 1.
+    fn thirty() -> Vec<f32> {
+        (0..30).map(|i| 0.5 + 0.5 * i as f32 / 29.0).collect()
+    }
+
+    /// Numbers that look like chance and are the same every time.
+    struct Dice(u64);
+
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005) + 1;
+            (self.0 >> 33) as usize % n
+        }
+
+        fn shuffled(&mut self, mut ranks: Vec<f32>) -> Vec<f32> {
+            for i in (1..ranks.len()).rev() {
+                ranks.swap(i, self.below(i + 1));
+            }
+            ranks
+        }
     }
 
     #[test]
     fn a_hut_among_panoramas_gets_in() {
-        let p = pick(panoramas_and_a_hut(0.35), Amount::Normal);
+        let p = pick(landscapes_and_a_hut(&thirty(), 0.35), Amount::Normal);
         assert!(ids(&p.chosen).contains(&HUT.into()));
         // The kind steers the choice, not what the photo is worth.
         assert_eq!(score_of(&p, HUT.into()), 0.35);
-        assert_eq!(score_of(&p, 0), 1.0);
+        assert_eq!(score_of(&p, 29), 1.0);
     }
 
     #[test]
     fn a_bad_photo_does_not_get_in_for_its_kind() {
-        let p = pick(panoramas_and_a_hut(0.0), Amount::Normal);
+        let p = pick(landscapes_and_a_hut(&thirty(), 0.0), Amount::Normal);
         assert!(!ids(&p.chosen).contains(&HUT.into()));
+    }
+
+    #[test]
+    fn a_hut_gets_in_however_the_ranks_lie_over_the_day() {
+        let mut dice = Dice(1);
+        for round in 0..200 {
+            let ranks = dice.shuffled(thirty());
+            for amount in [Amount::Short, Amount::Normal, Amount::Many] {
+                for (hut, gets_in) in [(0.35, true), (0.2, true), (0.0, false)] {
+                    let p = pick(landscapes_and_a_hut(&ranks, hut), amount);
+                    let found = ids(&p.chosen).contains(&HUT.into());
+                    assert_eq!(found, gets_in, "{round} {amount:?} {hut}");
+                    assert_eq!(p.chosen.len(), amount.per_day(), "{round} {amount:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rare_kinds_never_change_how_many_are_chosen() {
+        let mut dice = Dice(2);
+        for round in 0..200 {
+            let photos: Vec<Input> = (0..1 + dice.below(25) as u64)
+                .map(|i| {
+                    let time = (dice.below(6) > 0).then(|| dice.below(10) as i64 * HOUR);
+                    let photo = shot(i, time, 1.0);
+                    match dice.below(6) {
+                        5 => photo,
+                        kind => of_kind(photo, KINDS[kind], dice.below(11) as f32 / 10.0),
+                    }
+                })
+                .collect();
+            let n = photos.len();
+            let p = pick(photos, Amount::Normal);
+            assert_eq!(p.chosen.len(), n.min(8), "{round}");
+            assert_eq!(p.chosen.len() + p.spare.len(), n, "{round}");
+        }
+    }
+
+    #[test]
+    fn a_short_day_loses_nothing_for_a_rare_kind() {
+        let p = pick(landscapes_and_a_hut(&[0.9, 0.8], 0.3), Amount::Short);
+        assert_eq!(ids(&p.chosen), [0, HUT.into(), 1]);
+    }
+
+    /// Three landscapes and a photo without a mark, one for each of four
+    /// places, and right after the first a photo of a rare kind.
+    fn full_day_and(kind: Kind, rank: f32) -> Vec<Input> {
+        vec![
+            marked(shot(1, Some(0), 1.0), 0.9),
+            of_kind(shot(2, Some(SECOND), 1.0), kind, rank),
+            shot(3, Some(HOUR), 1.0),
+            marked(shot(4, Some(2 * HOUR), 1.0), 0.7),
+            marked(shot(5, Some(3 * HOUR), 1.0), 0.8),
+        ]
+    }
+
+    #[test]
+    fn a_rare_kind_takes_the_place_of_the_weakest_of_the_most_frequent_kind() {
+        let chosen = |kind, rank| ids(&pick(full_day_and(kind, rank), Amount::Short).chosen);
+        // Not of the one without a mark, though that stands at 0.5.
+        assert_eq!(chosen(Kind::Lodging, 0.2), [1, 2, 3, 5]);
+        assert_eq!(chosen(Kind::Lodging, 0.19), [1, 3, 4, 5]);
+        assert_eq!(chosen(Kind::Other, 0.6), [1, 3, 4, 5]);
+    }
+
+    #[test]
+    fn of_equally_weak_ones_the_last_makes_room() {
+        let mut photos = full_day_and(Kind::Detail, 0.3);
+        photos[3] = marked(photos[3].clone(), 0.8);
+        assert_eq!(ids(&pick(photos, Amount::Short).chosen), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn a_kind_with_two_photos_gives_none_away() {
+        let mut photos = full_day_and(Kind::Lodging, 0.3);
+        photos[2] = of_kind(photos[2].clone(), Kind::People, 0.5);
+        photos[3] = of_kind(photos[3].clone(), Kind::People, 0.7);
+        assert_eq!(ids(&pick(photos, Amount::Short).chosen), [1, 3, 4, 5]);
+    }
+
+    #[test]
+    fn without_a_mark_a_photo_counts_as_the_most_frequent_kind() {
+        let mut photos: Vec<Input> = (1..6).map(|i| marked(shot(i, Some(0), 1.0), 0.9)).collect();
+        photos.push(shot(6, Some(0), 1.0));
+        // The fourth landscape is worth 0.45, less than 0.5.
+        let p = pick(photos, Amount::Short);
+        assert_eq!(ids(&p.chosen), [1, 2, 3, 4]);
+        assert_eq!(score_of(&p, 6), 0.5);
+    }
+
+    #[test]
+    fn of_equally_frequent_kinds_it_counts_as_the_first() {
+        let photos = vec![
+            shot(0, Some(0), 1.0),
+            of_kind(shot(1, Some(0), 1.0), Kind::People, 0.9),
+            of_kind(shot(2, Some(0), 1.0), Kind::People, 0.9),
+            marked(shot(3, Some(0), 1.0), 0.5),
+            marked(shot(4, Some(0), 1.0), 0.5),
+        ];
+        // As one of the people it would be worth 0.2 in the end.
+        assert_eq!(ids(&pick(photos, Amount::Short).chosen), [0, 1, 2, 3]);
     }
 
     #[test]
@@ -532,7 +724,7 @@ mod tests {
     #[test]
     fn never_more_than_the_most_is_taken_off_for_a_kind() {
         let mut photos: Vec<Input> = (1..9).map(|i| marked(shot(i, Some(0), 1.0), 0.9)).collect();
-        photos.push(of_kind(shot(9, Some(0), 1.0), Kind::Detail, 0.44));
+        photos.push(of_kind(shot(9, Some(0), 1.0), Kind::Other, 0.44));
         let p = pick(photos, Amount::Normal);
         assert_eq!(ids(&p.chosen), [1, 2, 3, 4, 5, 6, 7, 8]);
     }

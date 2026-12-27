@@ -43,7 +43,8 @@ pub trait Writer {
 
 /// Judges the photos that can be chosen, one after the other, by their copies
 /// in `copies`, and tells `progress` after each how many of all are done. The
-/// second part says what went wrong, in words for the user.
+/// second part says what went wrong, in words for the user. Once the judge is
+/// gone it stops, so `progress` does not hear of the rest.
 pub fn judge_all(
     judge: &dyn Judge,
     days: &[Vec<(Photo, Measured)>],
