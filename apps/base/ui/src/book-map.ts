@@ -5,7 +5,7 @@
 import { LngLatBounds, Map as MapLibreMap, type StyleSpecification } from "maplibre-gl";
 import type { Bbox, Line, RegionsOverview } from "./api";
 import type { BookMap } from "./book-work";
-import { bestRegion, holds, shiftInto } from "./books-logic";
+import { belowNames, bestRegion, holds, shiftInto } from "./books-logic";
 import { drawIcon, freshContours, offlineStyle } from "./map";
 
 /** The width of the map in pixels of the page; its height follows from the place in the book. */
@@ -22,7 +22,7 @@ const QUALITY = 0.9;
 const WAY = "#1f4aa8";
 const WHITE = "#ffffff";
 
-/** The style with the way on top: the goal is a ring, and the start a dot that fits into it. */
+/** The style with the way below its names, which stay readable, and the ends on top: the goal is a ring, and the start a dot that fits into it. */
 function withWay(style: StyleSpecification, line: Line): StyleSpecification {
   const points = line.flat();
   const end = (at: [number, number] | undefined, start: boolean) => ({
@@ -55,9 +55,10 @@ function withWay(style: StyleSpecification, line: Line): StyleSpecification {
       },
     },
     layers: [
-      ...style.layers,
-      { id: "book-way-casing", type: "line", source, layout, paint: { "line-color": WHITE, "line-width": 7.5 } },
-      { id: "book-way", type: "line", source, layout, paint: { "line-color": WAY, "line-width": 4 } },
+      ...belowNames(style.layers, [
+        { id: "book-way-casing", type: "line", source, layout, paint: { "line-color": WHITE, "line-width": 7.5 } },
+        { id: "book-way", type: "line", source, layout, paint: { "line-color": WAY, "line-width": 4 } },
+      ]),
       {
         id: "book-way-goal",
         type: "circle",

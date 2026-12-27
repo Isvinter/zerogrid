@@ -228,6 +228,13 @@ export function bestRegion(regions: Bbox[], line: Line, frame: Bbox): Bbox | nul
 }
 
 /**
+/** The layers of a style with `added` above all but its names and signs. */
+export function belowNames<L extends { type: string }>(layers: L[], added: L[]): L[] {
+  const first = layers.findIndex(({ type }) => type === "symbol");
+  const at = first < 0 ? layers.length : first;
+  return [...layers.slice(0, at), ...added, ...layers.slice(at)];
+}
+
  * How far the frame of a map moves, along one axis, to show as little as it can of what lies outside
  * the region: there the map is empty. The way keeps a `margin`, a part of the length of the frame.
  */

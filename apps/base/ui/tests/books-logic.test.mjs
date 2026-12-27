@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-const { DEFAULT_ADDRESS, addressToStore, bestRegion, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pdfError, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
+const { DEFAULT_ADDRESS, addressToStore, belowNames, bestRegion, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pdfError, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
   await import("../src/books-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -229,4 +230,20 @@ test("coarse photos are told by day", () => {
     "Einband: 1 Foto (120 dpi)",
     "Montag, 3. Mai: 2 Fotos (ab 90 dpi)",
   ]);
+});
+
+test("the way in a book lies above roads and contours and below the names", () => {
+  const layers = ["fill", "hillshade", "line", "symbol", "line", "symbol"].map((type, id) => ({ id, type }));
+  const way = [{ id: "casing", type: "line" }, { id: "way", type: "line" }];
+  const ids = (list) => belowNames(list, way).map(({ id }) => id);
+  assert.deepEqual(ids(layers), [0, 1, 2, "casing", "way", 3, 4, 5]);
+  assert.deepEqual(ids(layers.slice(0, 3)), [0, 1, 2, "casing", "way"]);
+  assert.deepEqual(ids([]), ["casing", "way"]);
+});
+
+test("in the real style no road or contour lies above the way", () => {
+  const { layers } = JSON.parse(readFileSync(new URL("../../../../styles/topo-summer.json", import.meta.url), "utf8"));
+  const list = belowNames(layers, [{ id: "way", type: "line" }]);
+  const above = list.slice(list.findIndex(({ id }) => id === "way") + 1);
+  assert.ok(above.length > 0 && above.every(({ type }) => type === "symbol"));
 });
