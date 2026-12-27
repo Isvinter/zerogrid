@@ -1,4 +1,5 @@
 use core_app::{AppError, OwnedCounts, SyncError};
+use core_book::{BookError, StoreError};
 use core_storage::StorageError;
 use serde::Serialize;
 
@@ -148,7 +149,42 @@ impl From<region_builder::BuildError> for CommandError {
     }
 }
 
+impl From<StoreError> for CommandError {
+    fn from(e: StoreError) -> Self {
+        let code = match &e {
+            StoreError::Gone => "not_found",
+            StoreError::Damaged => "book_damaged",
+            StoreError::Newer => "book_newer",
+            StoreError::Finished => "book_finished",
+            StoreError::Book(_) => return Self::book(),
+            StoreError::Io(_) => "io",
+        };
+        Self::new(code, e.to_string())
+    }
+}
+
+impl From<BookError> for CommandError {
+    fn from(e: BookError) -> Self {
+        match e {
+            // Its text has names and places of the tours in it.
+            BookError::NoContent(_) => Self::new("book_empty", "there is nothing for a book"),
+            BookError::Flight(_) => Self::new("book_flight", "a flight cannot be in a book"),
+            BookError::Folder(_) | BookError::Tour(_) => {
+                Self::new("book_tour", "a tour cannot be read")
+            }
+            BookError::Picture(_) | BookError::Typeset(_) => Self::book(),
+            BookError::Io(_) => Self::new("io", e.to_string()),
+        }
+    }
+}
+
 impl CommandError {
+    /// The pages of a book cannot be made. The reason is left out: it can have
+    /// the heading of a day in it.
+    fn book() -> Self {
+        Self::new("book_pages", "the pages cannot be made")
+    }
+
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,

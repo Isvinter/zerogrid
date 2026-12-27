@@ -221,7 +221,7 @@ Beide Aufrufe kennen diese Angaben:
 | `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
 | `--force` | ersetzt ein PDF, das es schon gibt |
 | `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
-| `--keep ~/buch` | behält `book.json`, die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu oder leer sein |
+| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu oder leer sein |
 | `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
 
 Dazu kommen die Angaben unter „Mit einem Modell“.
@@ -329,7 +329,7 @@ ein Modell bewertet hat. Darin steht zu jedem Foto:
 
 | Eintrag | Bedeutung |
 |---|---|
-| `id` | Kennung; so heißt auch die Kopie im selben Ordner |
+| `id` | Kennung; so heißt auch die Kopie im Unterordner `photos` |
 | `file` | Name der Datei |
 | `mark` | Note von 1 (unbrauchbar) bis 9 (herausragend) |
 | `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other` |

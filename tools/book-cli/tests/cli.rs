@@ -540,7 +540,7 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
     ]);
     succeeds(&o);
     assert!(
-        stdout(&o).contains("1 Foto ist von einem anderen Tag"),
+        stdout(&o).contains("1 Foto ist von einem anderen Tag, mit --other-days kommt es mit"),
         "{}",
         stdout(&o)
     );
@@ -559,8 +559,9 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
     assert_eq!(book["title"]["edited"], "Mein Sommer");
     assert_eq!(book["title"]["suggested"], "Über den Grat");
     assert_eq!(book["amount"], "Short");
-    assert!(home.path(&format!("kept/{near}.jpg")).is_file());
-    assert_eq!(snapshot(&home.path("kept")).len(), 2);
+    assert!(home.path(&format!("kept/photos/{near}.jpg")).is_file());
+    // The folder, too.
+    assert_eq!(snapshot(&home.path("kept")).len(), 3);
 
     let pages: Vec<_> = snapshot(&home.path("pages")).into_iter().collect();
     assert_eq!(pages.len(), 6);
@@ -584,7 +585,7 @@ fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
         "bleed",
     ]);
     succeeds(&o);
-    assert!(home.path(&format!("all/{far}.jpg")).is_file());
+    assert!(home.path(&format!("all/photos/{far}.jpg")).is_file());
     // 3 mm more on each side.
     let (w, _) = size(&fs::read(home.path("bleed/seite-01.png")).unwrap());
     assert!(w.abs_diff(1193) <= 1, "{w}");
@@ -1465,6 +1466,23 @@ fn the_marks_are_kept_before_anything_is_written() {
     for (marks, book) in seen.iter() {
         assert_eq!((marks.as_ref(), *book), (Some(&last), false));
     }
+}
+
+#[test]
+fn marks_that_cannot_be_kept_stop_the_run_before_the_writing() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let (answer, in_the_way) = (answers([5; 5]), home.path("kept/judgements.json"));
+    let server = Server::ollama(sees(), move |request| {
+        let _ = fs::create_dir(&in_the_way);
+        answer(request)
+    });
+    let o = home.with_model(&folder, &server, &["--model", "a"]);
+    fails(&o, "judgements.json“ lässt sich nicht schreiben");
+    let sent = server.sent(CHAT);
+    assert_eq!((sent.len(), sent.iter().all(judges)), (10, true));
+    assert!(!home.path("buch.pdf").exists());
 }
 
 #[test]

@@ -10,6 +10,7 @@
       <button id="rail-plan" class="rail-button" data-view="plan" type="button"></button>
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-stats" class="rail-button" data-view="stats" type="button"></button>
+      <button id="rail-creative" class="rail-button" data-view="creative" type="button"></button>
       <button id="rail-gear" class="rail-button" data-view="gear" type="button"></button>
       <button id="rail-messages" class="rail-button" data-view="messages" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
@@ -376,6 +377,71 @@
         </div>
       </div>
 
+      <div class="view" id="view-creative" hidden>
+        <div class="gear-bar">
+          <button id="books-new" type="button" class="primary" data-i18n="books.new"></button>
+        </div>
+        <p id="books-empty" class="gear-empty" data-i18n="books.empty" hidden></p>
+        <ul id="books-list" class="zg-list" aria-labelledby="view-title"></ul>
+      </div>
+
+      <div class="view" id="view-creative-new" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <p id="book-new-none" class="gear-empty" data-i18n="books.new.no_tours" hidden></p>
+        <form id="book-new-form" class="gear-form" novalidate>
+          <div class="gear-field">
+            <span id="book-new-tours-label" class="gear-field-label" data-i18n="books.new.tours"></span>
+            <input id="book-new-search" type="text" role="searchbox" spellcheck="false" autocomplete="off" />
+            <ul id="book-new-tours" class="book-tours" aria-labelledby="book-new-tours-label"></ul>
+            <p id="book-new-found" class="gear-note" role="status"></p>
+            <label id="book-new-other" class="check" hidden>
+              <input id="book-new-other-days" type="checkbox" autocomplete="off" />
+              <span id="book-new-other-text"></span>
+            </label>
+          </div>
+          <div class="gear-field">
+            <span id="book-new-amount-label" class="gear-field-label" data-i18n="books.new.amount"></span>
+            <div id="book-new-amount" class="zg-seg" role="group" aria-labelledby="book-new-amount-label">
+              <button type="button" data-amount="short" data-i18n="books.new.amount.short"></button>
+              <button type="button" data-amount="normal" data-i18n="books.new.amount.normal"></button>
+              <button type="button" data-amount="many" data-i18n="books.new.amount.many"></button>
+            </div>
+          </div>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="books.new.title"></span>
+            <input id="book-new-title" type="text" autocomplete="off" aria-describedby="book-new-title-hint" />
+            <span id="book-new-title-hint" class="gear-field-label"></span>
+          </label>
+          <div id="book-new-hints" class="book-hints"></div>
+          <button id="book-new-create" type="submit" class="primary"></button>
+        </form>
+      </div>
+
+      <div class="view" id="view-creative-book" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div class="book-head">
+          <h2 id="book-title" class="book-title" tabindex="-1"></h2>
+          <button id="book-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+        </div>
+        <p id="book-facts" class="book-facts"></p>
+        <div id="book-finished" class="book-finished" hidden>
+          <button id="book-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
+          <div id="book-saved" role="status"></div>
+        </div>
+        <div id="book-progress"></div>
+        <div id="book-halted" class="book-halted" hidden>
+          <p id="book-reason"></p>
+          <div class="gear-actions">
+            <button id="book-resume" type="button" class="primary" data-i18n="books.resume"></button>
+            <button id="book-resume-plain" type="button" data-i18n="books.resume.plain"></button>
+          </div>
+        </div>
+        <details id="book-remarks" class="book-remarks" hidden>
+          <summary id="book-remarks-count"></summary>
+          <ul id="book-remarks-list"></ul>
+        </details>
+      </div>
+
       <div class="view" id="view-gear" hidden>
         <div id="gear-tabs" class="tabs" role="tablist">
           <button id="gear-tab-items" type="button" role="tab" data-tab="items" aria-selected="true" data-i18n="gear.tab.items"></button>
@@ -538,6 +604,13 @@
               <span class="zg-row-value" id="settings-speech-value"></span>
             </span>
           </button>
+          <button id="settings-creative-models" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-creative-models-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.creative"></span>
+              <span class="zg-row-value" id="settings-creative-models-value"></span>
+            </span>
+          </button>
           <button id="settings-advanced" class="zg-row" type="button">
             <span class="zg-row-icon" id="settings-advanced-icon"></span>
             <span class="zg-row-text">
@@ -557,6 +630,29 @@
       <div class="view" id="view-body" hidden>
         <button class="zg-back" data-back type="button"></button>
         <div id="body-page"></div>
+      </div>
+
+      <div class="view" id="view-creative-models" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <section id="book-models">
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="books.models.address"></span>
+            <span class="gear-field-line" id="book-models-line">
+              <input id="book-models-address" type="text" spellcheck="false" autocomplete="off" />
+              <button id="book-models-check" type="button" data-i18n="books.models.check"></button>
+            </span>
+          </label>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="books.models.role.judge"></span>
+            <select id="book-models-judge"></select>
+          </label>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="books.models.role.writer"></span>
+            <select id="book-models-writer"></select>
+          </label>
+          <p id="book-models-status" class="book-models-status" role="status"></p>
+          <p class="gear-note" data-i18n="books.models.about"></p>
+        </section>
       </div>
 
       <div class="view" id="view-speech" hidden>
@@ -744,6 +840,8 @@
       <div id="action-bar" hidden></div>
       <p id="message" role="status"></p>
     </aside>
+    <!-- The stages of a book being made, for screen readers. -->
+    <p id="books-live" class="unseen" role="status"></p>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
       <!-- Above the map while it stands in place of the conversation in "Nachrichten". -->
@@ -861,6 +959,13 @@
           </footer>
         </div>
       </section>
+      <!-- In place of the map while a finished book is open. -->
+      <section id="book-pane" hidden>
+        <button id="book-prev" class="icon" type="button"></button>
+        <div id="book-stage"></div>
+        <button id="book-next" class="icon" type="button"></button>
+        <p id="book-at" role="status"></p>
+      </section>
       <div id="flight-pane" role="region" hidden>
         <header>
           <span id="flight-pane-title" data-i18n="pane.title"></span>
@@ -972,6 +1077,7 @@
     </dialog>
     <dialog id="account-remove-dialog" aria-labelledby="account-remove-text">
       <p id="account-remove-unsynced" hidden></p>
+      <p id="account-remove-books" hidden></p>
       <p id="account-remove-text"></p>
       <label class="stacked">
         <span data-i18n="account.password"></span>

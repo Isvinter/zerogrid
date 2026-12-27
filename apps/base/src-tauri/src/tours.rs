@@ -166,6 +166,7 @@ pub async fn media_set_text(
     text: String,
 ) -> CommandResult<MediaDetail> {
     let _job = accounts.job();
+    let _alone = crate::whisper::writing_text();
     Ok(app.set_media_text(id, &text)?)
 }
 

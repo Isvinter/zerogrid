@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 
 use uuid::Uuid;
 
-use crate::book::{Book, BookDay, BookPhoto, Half, Spread};
+use crate::book::{Book, BookDay, BookPhoto, Half, Laid, Slot, Spread};
 use crate::picture::WIDE;
-use crate::templates::{Rect, Start, Template, full, half, is_printed};
+use crate::templates::{Rect, Start, Template, full, half, is_printed, named};
 
 /// The most photos of a spread.
 const FULL_MOST: usize = 6;
@@ -50,8 +50,13 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
         let mut next = day + 1;
         if short(Some(this)) && short(days.get(next)) {
             let left = half_of(day, this, photos, last_template(&spreads));
-            let right = half_of(next, &days[next], photos, Some(&left.template));
-            spreads.push(Spread::TwoDays { left, right });
+            let previous = Some(left.laid.template.shown().as_str());
+            let right = half_of(next, &days[next], photos, previous);
+            spreads.push(Spread::TwoDays {
+                left,
+                right,
+                left_out: false,
+            });
             next += 1;
         } else if is_shown(this) {
             let n = this.photos.len();
@@ -61,27 +66,28 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
                 // that leaves room for the quote.
                 let photos_here = &this.photos[part * n / parts..(part + 1) * n / parts];
                 let words = Words::on(this, part);
-                let (template, places) =
-                    lay(photos, photos_here, full, words, last_template(&spreads));
                 spreads.push(Spread::Day {
                     day,
-                    template,
-                    places,
-                    photos: photos_here.to_vec(),
+                    laid: laid(photos, photos_here, full, words, last_template(&spreads)),
+                    left_out: false,
                 });
             }
         }
         let ended = routes.iter().take(next).skip(day).flatten();
-        spreads.extend(ended.map(|&route| Spread::Route { route }));
+        spreads.extend(ended.map(|&route| Spread::Route {
+            route,
+            left_out: false,
+        }));
         day = next;
     }
     spreads
 }
 
-/// Lays out one spread anew after `left_out` or the text or a quote of its
-/// day changed: they need room. The first spread of a day also depends on
+/// Lays out one spread anew after a photo of it was replaced or left out, or the
+/// text or a quote of its day changed: they need room. The first spread of a day also depends on
 /// whether there is a second note, though that one stands on the next. No other
-/// spread is touched, and texts, captions and crops stay.
+/// spread is touched, and texts, captions and crops stay. So does a layout the
+/// user chose, as long as it has a fitting place for every photo.
 pub fn relayout(book: &mut Book, spread: usize) {
     let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
         return;
@@ -92,29 +98,62 @@ pub fn relayout(book: &mut Book, spread: usize) {
         None => Words::NONE,
     };
     match this {
-        Spread::Day {
-            day,
-            template,
-            places,
-            photos,
-        } => {
+        Spread::Day { day, laid, .. } => {
             let part = before
                 .iter()
                 .filter(|s| matches!(s, Spread::Day { day: other, .. } if other == day))
                 .count();
             let words = words(*day, part);
-            (*template, *places) = lay(&book.photos, photos, full, words, previous);
+            let new = lay(&book.photos, &laid.slots, full, words, previous);
+            suggest(laid, new, &book.photos);
         }
-        Spread::TwoDays { left, right } => {
-            let words = [words(left.day, 0), words(right.day, 0)];
-            (left.template, left.places) =
-                lay(&book.photos, &left.photos, half, words[0], previous);
-            let previous = Some(left.template.as_str());
-            (right.template, right.places) =
-                lay(&book.photos, &right.photos, half, words[1], previous);
+        Spread::TwoDays { left, right, .. } => {
+            let mut previous = previous;
+            for Half { day, laid } in [left, right] {
+                let new = lay(&book.photos, &laid.slots, half, words(*day, 0), previous);
+                suggest(laid, new, &book.photos);
+                previous = Some(laid.template.shown());
+            }
         }
         Spread::Route { .. } => {}
     }
+}
+
+/// Changes what is suggested. What the user chose stays as it looked, if it
+/// still fits.
+fn suggest(laid: &mut Laid, (template, places): (String, Vec<Uuid>), photos: &Photos) {
+    let chosen = laid.template.edited.is_some() || laid.places.edited.is_some();
+    if chosen && fits(laid, photos) {
+        // Where only one of the two was chosen, the other goes with it.
+        laid.template.edited = Some(laid.template.shown().clone());
+        laid.places.edited = Some(laid.places.shown().clone());
+    } else {
+        laid.template.reset();
+        laid.places.reset();
+    }
+    laid.template.suggested = template;
+    laid.places.suggested = places;
+}
+
+/// Whether the layout shown has one place for each photo that is not left out,
+/// and none is upright where its photo is not.
+fn fits(laid: &Laid, photos: &Photos) -> bool {
+    let shown = laid.shown(photos);
+    let in_places: Option<Vec<Uuid>> = laid.in_places(photos).into_iter().collect();
+    let Some((template, in_places)) = named(laid.template.shown()).zip(in_places) else {
+        return false;
+    };
+    let suits = |(id, place): (&Uuid, &Rect)| {
+        photos.get(id).is_some_and(|photo| {
+            let upright = photo.height.cmp(&photo.width);
+            // A square one suits either.
+            upright.is_eq() || upright == place.h.total_cmp(&place.w)
+        })
+    };
+    in_places.len() == template.places.len()
+        && in_places.len() == shown.len()
+        && shown.iter().all(|id| in_places.contains(id))
+        && in_places.iter().zip(&template.places).all(suits)
 }
 
 /// The words of a day that need room on a spread.
@@ -180,38 +219,56 @@ fn is_shown(day: &BookDay) -> bool {
 }
 
 fn half_of(day: usize, of: &BookDay, photos: &Photos, previous: Option<&str>) -> Half {
-    let (template, places) = lay(photos, &of.photos, half, Words::on(of, 0), previous);
-    Half {
-        day,
-        template,
-        places,
-        photos: of.photos.clone(),
-    }
+    let laid = laid(photos, &of.photos, half, Words::on(of, 0), previous);
+    Half { day, laid }
 }
 
-/// The template of the last page of a day.
+/// The template of the last page of a day that is printed.
 fn last_template(spreads: &[Spread]) -> Option<&str> {
-    spreads.iter().rev().find_map(|s| match s {
-        Spread::Day { template, .. } => Some(template.as_str()),
-        Spread::TwoDays { right, .. } => Some(right.template.as_str()),
-        Spread::Route { .. } => None,
-    })
+    let printed = spreads.iter().rev().filter(|s| !s.left_out());
+    printed
+        .filter_map(|s| s.days().pop())
+        .map(|(_, laid)| laid.template.shown().as_str())
+        .next()
 }
 
-/// The name of the best template for those of `ids` that are not left out,
-/// and them in the order of its places. `ids` are in the order of time.
-/// `templates` gives those for a number of photos and what the page begins
-/// with; there is one for every number a spread or half of one is given.
-fn lay(
+fn slots(ids: &[Uuid]) -> Vec<Slot> {
+    let slot = |&id: &Uuid| Slot { photo: id.into() };
+    ids.iter().map(slot).collect()
+}
+
+/// Photos laid out for the first time; the rest is as in [`lay`].
+fn laid(
     photos: &Photos,
     ids: &[Uuid],
     templates: impl Fn(usize, Start) -> Vec<Template>,
     words: Words,
     previous: Option<&str>,
+) -> Laid {
+    let slots = slots(ids);
+    let (template, places) = lay(photos, &slots, templates, words, previous);
+    Laid {
+        template: template.into(),
+        places: places.into(),
+        slots,
+    }
+}
+
+/// The name of the best template for those of `slots` whose photo is not left
+/// out, and them, as in [`Laid::places`], in the order of its places. `slots`
+/// are in the order of time.
+/// `templates` gives those for a number of photos and what the page begins
+/// with; there is one for every number a spread or half of one is given.
+fn lay(
+    photos: &Photos,
+    slots: &[Slot],
+    templates: impl Fn(usize, Start) -> Vec<Template>,
+    words: Words,
+    previous: Option<&str>,
 ) -> (String, Vec<Uuid>) {
-    let (ids, shown): (Vec<Uuid>, Vec<&BookPhoto>) = ids
+    let (ids, shown): (Vec<Uuid>, Vec<&BookPhoto>) = slots
         .iter()
-        .filter_map(|id| Some((*id, photos.get(id)?)))
+        .filter_map(|slot| Some((slot.photo.suggested, photos.get(slot.photo.shown())?)))
         .filter(|(_, photo)| !photo.left_out)
         .unzip();
     // The first of the least cost wins: templates come in their order, and
@@ -330,7 +387,7 @@ mod tests {
 
     use super::*;
     use crate::book::tests::{DAY, HOUR, L, P, days_of, note, source, tour};
-    use crate::book::{make, notes_left_out};
+    use crate::book::{Choice, make, notes_left_out};
     use crate::picture::Crop;
     use crate::select::Amount;
     use crate::source::Source;
@@ -354,18 +411,31 @@ mod tests {
     /// The templates of a spread, parted by "|".
     fn template(book: &Book, spread: usize) -> String {
         match &book.spreads[spread] {
-            Spread::Day { template, .. } => template.clone(),
-            Spread::TwoDays { left, right } => format!("{}|{}", left.template, right.template),
+            Spread::Day { laid, .. } => laid.template.shown().clone(),
+            Spread::TwoDays { left, right, .. } => {
+                let of = |half: &Half| half.laid.template.shown().clone();
+                format!("{}|{}", of(left), of(right))
+            }
             Spread::Route { .. } => String::new(),
         }
     }
 
     fn shown(book: &Book, spread: usize) -> Vec<Uuid> {
         match &book.spreads[spread] {
-            Spread::Day { places, .. } => places.clone(),
-            Spread::TwoDays { left, right } => [&left.places[..], &right.places].concat(),
+            Spread::Day { laid, .. } => laid.places.shown().clone(),
+            Spread::TwoDays { left, right, .. } => [&left.laid, &right.laid]
+                .map(|l| &l.places.shown()[..])
+                .concat(),
             Spread::Route { .. } => Vec::new(),
         }
+    }
+
+    /// The layout of a spread of one day.
+    fn day(book: &mut Book, spread: usize) -> &mut Laid {
+        let Spread::Day { laid, .. } = &mut book.spreads[spread] else {
+            unreachable!()
+        };
+        laid
     }
 
     fn places(book: &Book) -> Vec<usize> {
@@ -530,6 +600,7 @@ mod tests {
     fn with_second(source: &Source) -> Book {
         let day = DayTexts {
             second: Some("Der Bus war voll.".into()),
+            second_note: Some(1),
             ..DayTexts::default()
         };
         let texts = Texts {
@@ -654,11 +725,8 @@ mod tests {
         assert_eq!(notes_left_out(&source, &book), 1);
         // A spread without photos has no place for it.
         let mut book = with_second(&source);
-        let Spread::Day { photos, .. } = book.spreads[1].clone() else {
-            unreachable!()
-        };
-        for id in photos {
-            book.photos.get_mut(&id).unwrap().left_out = true;
+        for slot in day(&mut book, 1).slots.clone() {
+            book.photos.get_mut(slot.photo.shown()).unwrap().left_out = true;
         }
         relayout(&mut book, 1);
         assert!(!has_second(&book, 1));
@@ -710,14 +778,11 @@ mod tests {
 
     #[test]
     fn an_upright_first_photo_stays_whole() {
-        let book = book(&source(&[&[P, L, L]]));
+        let mut book = book(&source(&[&[P, L, L]]));
         assert!(cropped(&book, 0).is_empty());
         // The spread still knows the order of time.
-        let Spread::Day { places, photos, .. } = &book.spreads[0] else {
-            unreachable!()
-        };
-        assert_ne!(places, photos);
-        assert_eq!(*photos, ids(&[1, 2, 3]));
+        assert_ne!(shown(&book, 0), ids(&[1, 2, 3]));
+        assert_eq!(day(&mut book, 0).slots, slots(&ids(&[1, 2, 3])));
     }
 
     #[test]
@@ -757,7 +822,7 @@ mod tests {
             tours: vec![tour(1, &[HOUR, 2 * HOUR])],
             ..Source::default()
         });
-        assert!(matches!(book.spreads[..], [Spread::Route { route: 0 }]));
+        assert!(matches!(book.spreads[..], [Spread::Route { route: 0, .. }]));
     }
 
     #[test]
@@ -800,7 +865,10 @@ mod tests {
         assert_eq!(names, ["erste", "zweite"]);
         assert_eq!(
             book.spreads[1..],
-            [0, 1].map(|route| Spread::Route { route })
+            [0, 1].map(|route| Spread::Route {
+                route,
+                left_out: false
+            })
         );
     }
 
@@ -839,6 +907,129 @@ mod tests {
         assert_eq!(book.days[0].text.shown(), "Eigener Text");
         assert_eq!(book.days[0].quote.shown().as_deref(), Some("Eigenes Zitat"));
         assert_eq!(book.title.shown(), "Eigener Titel");
+    }
+
+    /// A book of one spread with these photos, for which the user chose the last
+    /// layout that is not the suggested one.
+    fn chosen(shapes: &[(u32, u32)]) -> (Book, Choice<String>, Choice<Vec<Uuid>>) {
+        let mut book = book(&source(&[shapes]));
+        let places = shown(&book, 0);
+        let suggested = template(&book, 0);
+        let others = full(shapes.len(), Start::Line).into_iter().rev();
+        let photos = book.photos.clone();
+        let laid = day(&mut book, 0);
+        for other in others.filter(|t| t.quote.is_none() && t.name != suggested) {
+            laid.template.edited = Some(other.name);
+            laid.places.edited = Some(places.clone());
+            if fits(laid, &photos) {
+                break;
+            }
+        }
+        let (template, places) = (laid.template.clone(), laid.places.clone());
+        assert!(template.edited.is_some());
+        (book, template, places)
+    }
+
+    #[test]
+    fn a_new_layout_keeps_the_choice_of_the_user_if_it_fits() {
+        let (mut book, template, places) = chosen(&[L; 4]);
+        let first = Uuid::from_u128(1);
+        // Of the same shape, but much worse, so another layout is suggested.
+        let spare = Uuid::from_u128(9);
+        let photo = BookPhoto {
+            score: 0.0,
+            ..book.photos[&first].clone()
+        };
+        book.photos.insert(spare, photo);
+        day(&mut book, 0).slots[0].photo.edited = Some(spare);
+        book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+        relayout(&mut book, 0);
+        let laid = day(&mut book, 0);
+        assert_ne!(laid.template.suggested, template.suggested);
+        assert_eq!(laid.template.edited, template.edited);
+        assert_eq!(laid.places.edited, places.edited);
+        assert_eq!(laid.slots[0].photo.edited, Some(spare));
+        assert!(
+            spots(&book, 0)
+                .iter()
+                .any(|(s, _)| *s == Spot::Photo(spare))
+        );
+    }
+
+    #[test]
+    fn a_choice_for_another_number_or_shape_of_photos_is_dropped() {
+        let first = Uuid::from_u128(1);
+        type Change = fn(&mut BookPhoto);
+        let changes: [Change; 2] = [
+            |photo| photo.left_out = true,
+            |photo| (photo.width, photo.height) = P,
+        ];
+        for change in changes {
+            let (mut book, ..) = chosen(&[L; 4]);
+            change(book.photos.get_mut(&first).unwrap());
+            relayout(&mut book, 0);
+            let laid = day(&mut book, 0);
+            assert_eq!((&laid.template.edited, &laid.places.edited), (&None, &None));
+            assert!(cropped(&book, 0).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_chosen_layout_keeps_the_photos_where_they_were() {
+        // Only the template was chosen, while another order was suggested.
+        let mut book = book(&source(&[&[L; 3]]));
+        let before = ids(&[1, 3, 2]);
+        day(&mut book, 0).places = before.clone().into();
+        day(&mut book, 0).template.edited = Some("line L | LLc".into());
+        relayout(&mut book, 0);
+        assert_ne!(day(&mut book, 0).places.suggested, before);
+        assert_eq!(template(&book, 0), "line L | LLc");
+        assert_eq!(shown(&book, 0), before);
+    }
+
+    #[test]
+    fn a_square_photo_fits_every_place() {
+        let (mut book, template, _) = chosen(&[L; 4]);
+        let photo = book.photos.get_mut(&Uuid::from_u128(1)).unwrap();
+        (photo.width, photo.height) = (3000, 3000);
+        relayout(&mut book, 0);
+        assert_eq!(day(&mut book, 0).template.edited, template.edited);
+    }
+
+    #[test]
+    fn half_a_spread_keeps_its_choice_too() {
+        let mut book = book(&source(&[&[L, L], &[P]]));
+        let halves = |book: &mut Book| {
+            let Spread::TwoDays { left, right, .. } = book.spreads[0].clone() else {
+                unreachable!()
+            };
+            [left.laid, right.laid].map(|laid| laid.template.edited)
+        };
+        let Spread::TwoDays { left, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        left.laid.template.edited = Some("text LL".into());
+        relayout(&mut book, 0);
+        assert_eq!(halves(&mut book), [Some("text LL".into()), None]);
+        book.photos.get_mut(&Uuid::from_u128(2)).unwrap().left_out = true;
+        relayout(&mut book, 0);
+        assert_eq!(halves(&mut book), [None, None]);
+    }
+
+    #[test]
+    fn a_spread_left_out_is_no_page_before() {
+        // Days alike take turns with their templates.
+        let mut book = book(&source(&[&[L; 5][..]; 3]));
+        let names = |book: &Book| [0, 1, 2].map(|spread| template(book, spread));
+        let before = names(&book);
+        assert_ne!(before[1], before[2]);
+        let Spread::Day { left_out, .. } = &mut book.spreads[1] else {
+            unreachable!()
+        };
+        *left_out = true;
+        relayout(&mut book, 2);
+        assert_ne!(template(&book, 2), before[0]);
+        assert_eq!(template(&book, 2), before[1]);
     }
 
     #[test]

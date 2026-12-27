@@ -4,8 +4,10 @@
 
 mod client;
 mod judge;
-#[cfg(test)]
-mod server;
+#[cfg(any(test, feature = "test-server"))]
+pub mod server;
+mod suggest;
 mod writer;
 
 pub use client::{DEFAULT_ADDRESS, Lack, Model, Ollama, OllamaError};
+pub use suggest::{Roles, suggest};

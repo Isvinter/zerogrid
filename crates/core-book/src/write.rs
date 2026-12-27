@@ -2,9 +2,11 @@
 //! [`crate::checks`] gets into a book; what fails twice stays plain.
 
 use std::cell::Cell;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::checks::{
@@ -13,10 +15,11 @@ use crate::checks::{
 use crate::facts::{Facts, STEEPEST, facts};
 use crate::model::{ModelError, Writer};
 use crate::picture::for_model;
-use crate::select::Picked;
+use crate::select::{Picked, Rated};
 use crate::source::{Day, Source, Tour, days};
 use crate::texts::{given_name, given_title, heading, period};
 use crate::when::LocalTime;
+use crate::work::{Done, Halt, Run, Stage};
 
 /// How often a text is asked for before it stays plain.
 const TRIES: usize = 2;
@@ -145,16 +148,19 @@ Titel: Endlich im Zelt am Mühlbach"
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Texts {
     pub captions: BTreeMap<Uuid, String>,
-    /// As the days of the source; empty if nobody writes them.
+    /// As the days of the source.
     pub days: Vec<DayTexts>,
     pub title: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct DayTexts {
     pub text: Option<String>,
     pub quote: Option<String>,
+    /// The note the quote is from, by its place in [`Day::notes`].
+    pub quote_note: Option<usize>,
     pub second: Option<String>,
+    pub second_note: Option<usize>,
 }
 
 /// Who writes what; `None` leaves these texts plain.
@@ -164,34 +170,34 @@ pub struct Writers<'a> {
     pub texts: Option<&'a dyn Writer>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    Captions,
-    Texts,
-}
-
 /// A writer, until it is gone.
 struct Desk<'a> {
     writer: &'a dyn Writer,
+    run: &'a Run<'a>,
     gone: Cell<bool>,
 }
 
 impl<'a> Desk<'a> {
-    fn of(writer: &'a dyn Writer) -> Self {
+    fn of(writer: &'a dyn Writer, run: &'a Run<'a>) -> Self {
         Desk {
             writer,
+            run,
             gone: Cell::new(false),
         }
     }
 
     /// The answer as it is; `None` if there is none that can be read.
-    fn ask(&self, order: &str, jpeg: Option<&[u8]>) -> Option<String> {
+    fn ask(&self, order: &str, jpeg: Option<&[u8]>) -> Result<Option<String>, Halt> {
         if self.gone.get() {
-            return None;
+            return Ok(None);
         }
+        self.run.go_on()?;
         let answer = self.writer.write(order, jpeg);
-        self.gone.set(matches!(answer, Err(ModelError::Gone(_))));
-        answer.ok()
+        if matches!(answer, Err(ModelError::Gone(_))) {
+            self.run.model_gone()?;
+            self.gone.set(true);
+        }
+        Ok(answer.ok())
     }
 
     /// A text that passes `check`. If the first does not, the second order
@@ -201,16 +207,16 @@ impl<'a> Desk<'a> {
         order: &str,
         jpeg: Option<&[u8]>,
         check: impl Fn(&str) -> Result<String, String>,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, Halt> {
         let mut full = order.to_owned();
         for _ in 0..TRIES {
-            let answer = self.ask(&full, jpeg);
+            let answer = self.ask(&full, jpeg)?;
             if self.gone.get() {
-                return None;
+                return Ok(None);
             }
             let refused = match answer.filter(|text| !text.trim().is_empty()) {
                 Some(text) => match check(&text) {
-                    Ok(text) => return Some(text),
+                    Ok(text) => return Ok(Some(text)),
                     Err(reason) => {
                         let text = cut(&one_line(&without_marks(&text)), REFUSED_CHARS);
                         format!("Dein erster Versuch: „{text}“ Er ging nicht: {reason}")
@@ -220,7 +226,7 @@ impl<'a> Desk<'a> {
             };
             full = format!("{order}\n\n{refused} Schreibe es neu.");
         }
-        None
+        Ok(None)
     }
 }
 
@@ -232,8 +238,8 @@ struct Missing {
 }
 
 impl Missing {
-    fn count(&mut self, desk: &Desk) {
-        if desk.gone.get() {
+    fn count(&mut self, gone: bool) {
+        if gone {
             self.unasked += 1;
         } else {
             self.useless += 1;
@@ -253,96 +259,128 @@ impl Missing {
 }
 
 /// Lets the writers write for the chosen photos, by their copies in `copies`,
-/// and for the days of `source`; `picked[i]` belongs to `days(source)[i]`. All
-/// captions come first, so that Ollama changes the model once at most.
-/// `progress` hears before the first and after each photo or day how many of all
-/// are done, but not of those a writer that is gone leaves. The second part says what stayed
-/// plain, in words for the user.
-pub fn write(
+/// and for the days of `source`, unless `done` has it; `picked[i]` belongs to
+/// `days(source)[i]`. All captions come first, so that Ollama changes the model
+/// once at most. `titled`: the user gave a title, so nobody writes one. The
+/// progress hears before the first and after each photo or day how many of all
+/// are done, but not of those a writer that is gone leaves. The second part
+/// says what stayed plain, in words for the user.
+pub(crate) fn write(
     source: &Source,
     picked: &[Picked],
     copies: &Path,
     writers: &Writers,
-    progress: &dyn Fn(Step, usize, usize),
-) -> (Texts, Vec<String>) {
-    let mut texts = Texts::default();
-    let mut problems = Vec::new();
-    if let Some(writer) = writers.captions {
-        let tell = |done, all| progress(Step::Captions, done, all);
-        texts.captions = captions(&Desk::of(writer), picked, copies, &tell, &mut problems);
-    }
-    if let Some(writer) = writers.texts {
-        let tell = |done, all| progress(Step::Texts, done, all);
-        write_days(
-            &Desk::of(writer),
-            source,
-            picked,
-            &mut texts,
-            &tell,
-            &mut problems,
-        );
-    }
-    (texts, problems)
+    titled: bool,
+    done: &mut Done,
+    run: &Run,
+) -> Result<(Texts, Vec<String>), Halt> {
+    let desk = writers.captions.map(|writer| Desk::of(writer, run));
+    let (captions, mut problems) = captions(desk.as_ref(), picked, copies, done, run)?;
+    let mut texts = Texts {
+        captions,
+        ..Texts::default()
+    };
+    let desk = writers.texts.map(|writer| Desk::of(writer, run));
+    let untitled = !titled && given_title(source).is_none();
+    let days = write_days(
+        desk.as_ref(),
+        source,
+        picked,
+        untitled,
+        &mut texts,
+        done,
+        run,
+    )?;
+    problems.extend(days);
+    Ok((texts, problems))
 }
 
 fn captions(
-    desk: &Desk,
+    desk: Option<&Desk>,
     picked: &[Picked],
     copies: &Path,
-    progress: &dyn Fn(usize, usize),
-    problems: &mut Vec<String>,
-) -> BTreeMap<Uuid, String> {
-    let all = picked.iter().map(|p| p.chosen.len()).sum();
-    if all > 0 {
-        progress(0, all);
-    }
-    let mut done = 0;
-    let rules = caption_rules();
+    done: &mut Done,
+    run: &Run,
+) -> Result<(BTreeMap<Uuid, String>, Vec<String>), Halt> {
+    let unreadable = match desk {
+        Some(desk) => ask_captions(desk, picked, copies, done, run)?,
+        None => 0,
+    };
     let mut captions = BTreeMap::new();
     let mut missing = Missing::default();
-    let mut unreadable = 0;
-    for day in picked {
-        let mut used: Vec<String> = Vec::new();
-        for photo in day.chosen.iter().map(|rated| &rated.photo) {
-            let id = photo.id;
-            if desk.gone.get() {
-                missing.count(desk);
-                continue;
+    let mut unwritten = 0;
+    for rated in picked.iter().flat_map(|day| &day.chosen) {
+        let id = rated.photo.id;
+        match done.captions.get(&id) {
+            Some(Some(caption)) => {
+                captions.insert(id, caption.clone());
             }
-            if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
-                let check = |text: &str| {
-                    let text = checks::caption(text, &used)?;
-                    no_example(text, &rules, "Unterschrift: ")
-                };
-                let order = caption_order(&rules, photo.taken, &used);
-                match desk.written(&order, Some(&jpeg), check) {
-                    Some(caption) => {
-                        used.push(caption.clone());
-                        captions.insert(id, caption);
-                    }
-                    None => missing.count(desk),
-                }
-            } else {
-                unreadable += 1;
-            }
-            if !desk.gone.get() {
-                done += 1;
-                progress(done, all);
-            }
+            Some(None) => missing.count(false),
+            None => unwritten += 1,
         }
+    }
+    if desk.is_some() {
+        missing.unasked = unwritten - unreadable;
     }
     let what = |n| match n {
         1 => "1 Foto ist ohne Unterschrift geblieben".to_owned(),
         n => format!("{n} Fotos sind ohne Unterschrift geblieben"),
     };
-    problems.extend(missing.tell(what));
+    let mut problems: Vec<String> = missing.tell(what).collect();
     if unreadable > 0 {
         problems.push(format!(
             "{}: Die Kopie ließ sich nicht lesen.",
             what(unreadable)
         ));
     }
-    captions
+    Ok((captions, problems))
+}
+
+/// Asks for the captions that `done` lacks. Returns how many copies could not
+/// be read.
+fn ask_captions(
+    desk: &Desk,
+    picked: &[Picked],
+    copies: &Path,
+    done: &mut Done,
+    run: &Run,
+) -> Result<usize, Halt> {
+    let all = picked.iter().map(|p| p.chosen.len()).sum();
+    if all > 0 {
+        (run.progress)(Stage::Captions, 0, all);
+    }
+    let rules = caption_rules();
+    let mut seen = 0;
+    let mut unreadable = 0;
+    for day in picked {
+        let given = day.chosen.iter();
+        let given = given.filter_map(|rated| done.captions.get(&rated.photo.id)?.clone());
+        let mut used: Vec<String> = given.collect();
+        for photo in day.chosen.iter().map(|rated| &rated.photo) {
+            let id = photo.id;
+            if let Entry::Vacant(new) = done.captions.entry(id) {
+                if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
+                    let check = |text: &str| {
+                        let text = checks::caption(text, &used)?;
+                        no_example(text, &rules, "Unterschrift: ")
+                    };
+                    let order = caption_order(&rules, photo.taken, &used);
+                    let caption = desk.written(&order, Some(&jpeg), check)?;
+                    if desk.gone.get() {
+                        return Ok(unreadable);
+                    }
+                    used.extend(caption.clone());
+                    new.insert(caption);
+                    (run.keep)(done)?;
+                } else {
+                    unreadable += 1;
+                }
+            }
+            seen += 1;
+            (run.progress)(Stage::Captions, seen, all);
+        }
+    }
+    Ok(unreadable)
 }
 
 fn caption_order(rules: &str, taken: Option<LocalTime>, used: &[String]) -> String {
@@ -367,94 +405,160 @@ fn caption_order(rules: &str, taken: Option<LocalTime>, used: &[String]) -> Stri
 
 /// Quotes and text of each day, then the title.
 fn write_days(
-    desk: &Desk,
+    desk: Option<&Desk>,
     source: &Source,
     picked: &[Picked],
+    untitled: bool,
     texts: &mut Texts,
-    progress: &dyn Fn(usize, usize),
-    problems: &mut Vec<String>,
-) {
+    done: &mut Done,
+    run: &Run,
+) -> Result<Vec<String>, Halt> {
     let source_days = days(source);
     // Captions alone would only be listed.
     let worth = |day: &Day| {
         !notes_of(day).is_empty()
             || tours_of(source, day).any(|t| t.track.segments.iter().any(|s| !s.points.is_empty()))
     };
-    let untitled = given_title(source).is_none();
     let all = source_days.iter().filter(|day| worth(day)).count() + usize::from(untitled);
-    if all > 0 {
-        progress(0, all);
+    if desk.is_some() && all > 0 {
+        (run.progress)(Stage::Texts, 0, all);
     }
-    let mut done = 0;
+    let mut seen = 0;
     let mut step = || {
-        if !desk.gone.get() {
-            done += 1;
-            progress(done, all);
+        if desk.is_some_and(|desk| !desk.gone.get()) {
+            seen += 1;
+            (run.progress)(Stage::Texts, seen, all);
         }
     };
-    let (mut no_text, mut no_quote) = (Missing::default(), Missing::default());
+    let mut missing = MissingTexts::default();
     for (i, day) in source_days.iter().enumerate() {
         let mut written = DayTexts::default();
         if worth(day) {
-            let notes = notes_of(day);
-            if !notes.is_empty() {
-                let mut quotes = quotes(desk, &notes).into_iter();
-                written.quote = quotes.next();
-                written.second = quotes.next();
-                if written.quote.is_none() {
-                    no_quote.count(desk);
+            if let Some(before) = done.days.get(&i) {
+                written = before.clone();
+                missing.count(&written, !notes_of(day).is_empty());
+            } else if let Some(desk) = desk {
+                let photos = picked.get(i).map_or(&[][..], |p| &p.chosen);
+                written = day_texts(desk, source, day, photos, &texts.captions, &mut missing)?;
+                // Else only a part of the day is written.
+                if !desk.gone.get() {
+                    done.days.insert(i, written.clone());
+                    (run.keep)(done)?;
                 }
-            }
-            let photos = picked.get(i).map_or(&[][..], |p| &p.chosen);
-            let captions = photos
-                .iter()
-                .filter_map(|rated| texts.captions.get(&rated.photo.id));
-            let facts = facts(source, day);
-            let names: Vec<String> = tours_of(source, day).filter_map(name_of).collect();
-            let material = Material::of(day, &facts, &names, captions, &notes);
-            written.text = desk.written(&material.order, None, |text| {
-                let text = checks::day_text(text, &material.known, &material.said, &facts)?;
-                let own = format!("{}\n{}", material.known, material.said);
-                if checks::copies(&text, FIRST_TIME, &own) {
-                    return Err(EXAMPLE.into());
-                }
-                no_example(text, &day_rules(), "Text: ")
-            });
-            if written.text.is_none() {
-                no_text.count(desk);
             }
             step();
         }
         texts.days.push(written);
     }
-    problems.extend(no_text.tell(|n| match n {
-        1 => "1 Tagestext ist schlicht geblieben".to_owned(),
-        n => format!("{n} Tagestexte sind schlicht geblieben"),
-    }));
-    problems.extend(no_quote.tell(|n| match n {
-        1 => "An einem Tag ist keine Notiz geglättet".to_owned(),
-        n => format!("An {n} Tagen ist keine Notiz geglättet"),
-    }));
+    let mut problems = missing.tell();
 
     if untitled {
         if let Some((known, written)) = title_material(source, &source_days, texts) {
-            let rules = title_rules();
-            let order = format!("{rules}\n\nMaterial:\n{known}\n{written}");
-            texts.title = desk.written(&order, None, |text| {
-                let text = checks::title(text, &known)?;
-                if checks::copies(&text, FIRST_TIME, &format!("{known}\n{written}")) {
-                    return Err(EXAMPLE.into());
+            if !done.titled
+                && let Some(desk) = desk
+            {
+                let title = ask_title(desk, &known, &written)?;
+                if !desk.gone.get() {
+                    done.title = title;
+                    done.titled = true;
+                    (run.keep)(done)?;
                 }
-                no_example(text, &rules, "Titel: ")
-            });
-            if texts.title.is_none() {
+            }
+            let gone = desk.is_some_and(|desk| desk.gone.get());
+            if done.title.is_none() && (done.titled || gone) {
                 let mut missing = Missing::default();
-                missing.count(desk);
+                missing.count(!done.titled);
                 problems.extend(missing.tell(|_| "Der Titel ist schlicht geblieben".to_owned()));
             }
         }
         step();
     }
+    texts.title = done.title.clone();
+    Ok(problems)
+}
+
+/// What the days lack.
+#[derive(Default)]
+struct MissingTexts {
+    texts: Missing,
+    quotes: Missing,
+}
+
+impl MissingTexts {
+    /// Counts for a day that was finished before.
+    fn count(&mut self, written: &DayTexts, has_notes: bool) {
+        if has_notes && written.quote.is_none() {
+            self.quotes.count(false);
+        }
+        if written.text.is_none() {
+            self.texts.count(false);
+        }
+    }
+
+    fn tell(&self) -> Vec<String> {
+        let texts = self.texts.tell(|n| match n {
+            1 => "1 Tagestext ist schlicht geblieben".to_owned(),
+            n => format!("{n} Tagestexte sind schlicht geblieben"),
+        });
+        let quotes = self.quotes.tell(|n| match n {
+            1 => "An einem Tag ist keine Notiz geglättet".to_owned(),
+            n => format!("An {n} Tagen ist keine Notiz geglättet"),
+        });
+        texts.chain(quotes).collect()
+    }
+}
+
+/// Asks for the quotes and the text of a day with these `photos`.
+fn day_texts(
+    desk: &Desk,
+    source: &Source,
+    day: &Day,
+    photos: &[Rated],
+    captions: &BTreeMap<Uuid, String>,
+    missing: &mut MissingTexts,
+) -> Result<DayTexts, Halt> {
+    let mut written = DayTexts::default();
+    let (places, notes): (Vec<usize>, Vec<String>) = notes_of(day).into_iter().unzip();
+    if !notes.is_empty() {
+        let quotes = quotes(desk, &notes)?.into_iter();
+        let mut quotes = quotes.map(|(note, quote)| (places[note], quote));
+        (written.quote_note, written.quote) = quotes.next().unzip();
+        (written.second_note, written.second) = quotes.next().unzip();
+        if written.quote.is_none() {
+            missing.quotes.count(desk.gone.get());
+        }
+    }
+    let captions = photos
+        .iter()
+        .filter_map(|rated| captions.get(&rated.photo.id));
+    let facts = facts(source, day);
+    let names: Vec<String> = tours_of(source, day).filter_map(name_of).collect();
+    let material = Material::of(day, &facts, &names, captions, &notes);
+    written.text = desk.written(&material.order, None, |text| {
+        let text = checks::day_text(text, &material.known, &material.said, &facts)?;
+        let own = format!("{}\n{}", material.known, material.said);
+        if checks::copies(&text, FIRST_TIME, &own) {
+            return Err(EXAMPLE.into());
+        }
+        no_example(text, &day_rules(), "Text: ")
+    })?;
+    if written.text.is_none() {
+        missing.texts.count(desk.gone.get());
+    }
+    Ok(written)
+}
+
+/// Asks for a title made from what [`title_material`] gives.
+fn ask_title(desk: &Desk, known: &str, written: &str) -> Result<Option<String>, Halt> {
+    let rules = title_rules();
+    let order = format!("{rules}\n\nMaterial:\n{known}\n{written}");
+    desk.written(&order, None, |text| {
+        let text = checks::title(text, known)?;
+        if checks::copies(&text, FIRST_TIME, &format!("{known}\n{written}")) {
+            return Err(EXAMPLE.into());
+        }
+        no_example(text, &rules, "Titel: ")
+    })
 }
 
 const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
@@ -478,8 +582,8 @@ fn tours_of<'a>(source: &'a Source, day: &'a Day) -> impl Iterator<Item = &'a To
 }
 
 /// The longest notes of a day that say something, in its order, each cut and
-/// without marks.
-fn notes_of(day: &Day) -> Vec<String> {
+/// without marks, after its place in [`Day::notes`].
+fn notes_of(day: &Day) -> Vec<(usize, String)> {
     let mut seen = BTreeSet::new();
     // What is left of a mark says nothing.
     let says = |text: &str| {
@@ -490,15 +594,15 @@ fn notes_of(day: &Day) -> Vec<String> {
         .notes
         .iter()
         .map(|note| without_marks(&note.text).trim().to_owned())
-        .filter(|text| says(text) && seen.insert(text.clone()))
         .enumerate()
+        .filter(|(_, text)| says(text) && seen.insert(text.clone()))
         .collect();
     notes.sort_by_key(|(_, text)| std::cmp::Reverse(text.chars().count()));
     notes.truncate(NOTES_MOST);
     notes.sort_by_key(|(i, _)| *i);
     notes
         .into_iter()
-        .map(|(_, text)| cut(&text, NOTE_CHARS))
+        .map(|(i, text)| (i, cut(&text, NOTE_CHARS)))
         .collect()
 }
 
@@ -527,12 +631,13 @@ fn marked(note: &str) -> String {
     format!("{open}\n{note}\n{close}")
 }
 
-/// Up to two quotes, the best first, each from one note.
-fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
+/// Up to two quotes, the best first, each after the place in `notes` of the one
+/// it is from.
+fn quotes(desk: &Desk, notes: &[String]) -> Result<Vec<(usize, String)>, Halt> {
     let named = match notes {
         [_] => vec![0],
         _ => desk
-            .ask(&choice_order(notes), None)
+            .ask(&choice_order(notes), None)?
             .map(|answer| named(&answer, notes.len()))
             .unwrap_or_default(),
     };
@@ -543,7 +648,7 @@ fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
     };
     let others = (0..notes.len()).filter(|i| !named.contains(i));
     let rules = quote_rules();
-    let mut quotes = Vec::new();
+    let mut quotes: Vec<(usize, String)> = Vec::new();
     for i in named.iter().copied().chain(others).take(NOTES_SMOOTHED) {
         if quotes.len() == wanted {
             break;
@@ -556,10 +661,11 @@ fn quotes(desk: &Desk, notes: &[String]) -> Vec<String> {
                 return Err(EXAMPLE.into());
             }
             no_example(text, &rules, "Zitat: ")
-        });
-        quotes.extend(quote.filter(|quote| !quotes.contains(quote)));
+        })?;
+        let quote = quote.filter(|quote| quotes.iter().all(|(_, other)| other != quote));
+        quotes.extend(quote.map(|quote| (i, quote)));
     }
-    quotes
+    Ok(quotes)
 }
 
 fn choice_order(notes: &[String]) -> String {
@@ -654,7 +760,7 @@ fn name_of(tour: &Tour) -> Option<String> {
 fn notes_of_all(days: &[Day]) -> Vec<String> {
     let mut notes: Vec<(usize, String)> = Vec::new();
     for day in days {
-        let mut of_day = notes_of(day);
+        let mut of_day: Vec<String> = notes_of(day).into_iter().map(|(_, note)| note).collect();
         of_day.sort_by_key(|note| std::cmp::Reverse(note.chars().count()));
         notes.extend(of_day.into_iter().enumerate());
     }
@@ -701,6 +807,7 @@ fn title_material(source: &Source, days: &[Day], texts: &Texts) -> Option<(Strin
 mod tests {
     use std::cell::RefCell;
     use std::collections::VecDeque;
+    use std::sync::Mutex;
 
     use core_track::TrackStats;
     use image::RgbImage;
@@ -791,16 +898,29 @@ mod tests {
         source: &Source,
         captions: Option<&Played>,
         texts: Option<&Played>,
-    ) -> (Texts, Vec<String>, Vec<(Step, usize, usize)>) {
+    ) -> (Texts, Vec<String>, Vec<(Stage, usize, usize)>) {
         let dir = copies(source);
         let writers = Writers {
             captions: captions.map(|w| w as &dyn Writer),
             texts: texts.map(|w| w as &dyn Writer),
         };
-        let seen = RefCell::new(Vec::new());
-        let progress = |step, done, all| seen.borrow_mut().push((step, done, all));
-        let (texts, problems) = write(source, &days_of(source), dir.path(), &writers, &progress);
-        (texts, problems, seen.into_inner())
+        let seen = Mutex::new(Vec::new());
+        let run = Run {
+            progress: &|stage, done, all| seen.lock().unwrap().push((stage, done, all)),
+            ..Run::to_the_end()
+        };
+        let (picked, mut done) = (days_of(source), Done::default());
+        let written = write(
+            source,
+            &picked,
+            dir.path(),
+            &writers,
+            false,
+            &mut done,
+            &run,
+        );
+        let (texts, problems) = written.unwrap();
+        (texts, problems, seen.into_inner().unwrap())
     }
 
     /// The captions of the photos of `source`.
@@ -899,13 +1019,20 @@ mod tests {
             texts: None,
         };
         let empty = tempfile::tempdir().unwrap();
-        let (_, problems) = write(
+        let (picked, run) = (days_of(&source), Run::to_the_end());
+        let mut done = Done::default();
+        let written = write(
             &source,
-            &days_of(&source),
+            &picked,
             empty.path(),
             &writers,
-            &|_, _, _| {},
+            false,
+            &mut done,
+            &run,
         );
+        let (_, problems) = written.unwrap();
+        // So it is tried again when there is one.
+        assert_eq!(done, Done::default());
         assert_eq!(
             problems,
             ["1 Foto ist ohne Unterschrift geblieben: Die Kopie ließ sich nicht lesen."]
@@ -927,6 +1054,7 @@ mod tests {
         let book = book(&source, &texts);
         let quote = book.days[0].quote.shown().as_deref();
         assert_eq!(quote, Some("Der Käse war echt nicht schlecht."));
+        assert_eq!(book.days[0].quote_note, Some(1));
         assert_eq!(*book.days[0].second.shown(), None);
         assert!(problems.is_empty());
     }
@@ -938,6 +1066,16 @@ mod tests {
         let day = tell(&source, &played).0.days.remove(0);
         assert_eq!(day.quote.as_deref(), Some("Der Käse war gut."));
         assert_eq!(day.second.as_deref(), Some("Der Bus war voll."));
+        assert_eq!((day.quote_note, day.second_note), (Some(2), Some(0)));
+    }
+
+    #[test]
+    fn a_quote_names_the_place_of_its_note_among_all_of_the_day() {
+        // The model never sees the first, nor the third, which is the second again.
+        let notes = ["…", "ähm der Bus war voll", "ähm der Bus war voll", "Käse"];
+        let played = Played::new(&["2, 1", "Käse.", "Der Bus war voll.", GOOD]);
+        let day = tell(&hike(&notes), &played).0.days.remove(0);
+        assert_eq!((day.quote_note, day.second_note), (Some(3), Some(1)));
     }
 
     #[test]
@@ -1034,7 +1172,7 @@ mod tests {
             problems,
             ["3 Fotos sind ohne Unterschrift geblieben: Das Modell antwortet nicht mehr."]
         );
-        assert_eq!(progress, [(Step::Captions, 0, 4), (Step::Captions, 1, 4)]);
+        assert_eq!(progress, [(Stage::Captions, 0, 4), (Stage::Captions, 1, 4)]);
     }
 
     #[test]
@@ -1056,7 +1194,7 @@ mod tests {
                 "Der Titel ist schlicht geblieben: Das Modell antwortet nicht mehr.",
             ]
         );
-        assert_eq!(progress, [(Step::Captions, 0, 3), (Step::Texts, 0, 2)]);
+        assert_eq!(progress, [(Stage::Captions, 0, 3), (Stage::Texts, 0, 2)]);
     }
 
     #[test]
@@ -1073,11 +1211,11 @@ mod tests {
         assert_eq!(
             progress,
             [
-                (Step::Captions, 0, 2),
-                (Step::Captions, 1, 2),
-                (Step::Captions, 2, 2),
-                (Step::Texts, 0, 1),
-                (Step::Texts, 1, 1)
+                (Stage::Captions, 0, 2),
+                (Stage::Captions, 1, 2),
+                (Stage::Captions, 2, 2),
+                (Stage::Texts, 0, 1),
+                (Stage::Texts, 1, 1)
             ]
         );
     }

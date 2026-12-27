@@ -1,6 +1,6 @@
 //! What a model does for a book. How one is asked is up to other crates.
 
-use std::collections::HashMap;
+use std::collections::btree_map::Entry;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::picture::{Measured, for_model};
 use crate::select::{Judgement, standing};
 use crate::source::Photo;
+use crate::work::{Done, Halt, Run, Stage};
 
 /// What a photo shows most of all.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -42,40 +43,49 @@ pub trait Writer {
 }
 
 /// Judges the photos that can be chosen, one after the other, by their copies
-/// in `copies`, and tells `progress` before the first and after each how many of
-/// all are done. The second part says what went wrong, in words for the user. Once the judge is
-/// gone it stops, so `progress` does not hear of the rest.
-pub fn judge_all(
-    judge: &dyn Judge,
+/// in `copies`, unless `done` has their marks. Tells the progress before the
+/// first and after each how many of all are done, but not of those a judge that
+/// is gone leaves. Returns what went wrong, in words for the user.
+pub(crate) fn judge_all(
+    judge: Option<&dyn Judge>,
     days: &[Vec<(Photo, Measured)>],
     copies: &Path,
-    progress: &dyn Fn(usize, usize),
-) -> (HashMap<Uuid, Judgement>, Vec<String>) {
+    done: &mut Done,
+    run: &Run,
+) -> Result<Vec<String>, Halt> {
     let photos: Vec<Uuid> = days.iter().flat_map(|day| standing(day)).collect();
-    let mut marks = HashMap::new();
-    let mut failed = 0;
+    let mut gone = false;
     let mut unreadable = 0;
-    let mut unasked = 0;
-    if !photos.is_empty() {
-        progress(0, photos.len());
-    }
-    for (done, &id) in photos.iter().enumerate() {
-        if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
-            match judge.judge(&jpeg) {
-                Ok(judgement) if (1.0..=9.0).contains(&judgement.mark) => {
-                    marks.insert(id, judgement);
-                }
-                Ok(_) | Err(ModelError::Answer(_)) => failed += 1,
-                Err(ModelError::Gone(_)) => {
-                    unasked = photos.len() - done;
-                    break;
+    if let Some(judge) = judge
+        && !photos.is_empty()
+    {
+        (run.progress)(Stage::Judge, 0, photos.len());
+        for (i, &id) in photos.iter().enumerate() {
+            if let Entry::Vacant(new) = done.marks.entry(id) {
+                run.go_on()?;
+                if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
+                    let mark = match judge.judge(&jpeg) {
+                        Ok(judgement) => Some(judgement).filter(|j| (1.0..=9.0).contains(&j.mark)),
+                        Err(ModelError::Answer(_)) => None,
+                        Err(ModelError::Gone(_)) => {
+                            run.model_gone()?;
+                            gone = true;
+                            break;
+                        }
+                    };
+                    new.insert(mark);
+                    (run.keep)(done)?;
+                } else {
+                    unreadable += 1;
                 }
             }
-        } else {
-            unreadable += 1;
+            (run.progress)(Stage::Judge, i + 1, photos.len());
         }
-        progress(done + 1, photos.len());
     }
+    let marks = || photos.iter().map(|id| done.marks.get(id));
+    let failed = marks().filter(|mark| matches!(mark, Some(None))).count();
+    let missing = marks().filter(Option::is_none).count();
+    let unasked = if gone { missing - unreadable } else { 0 };
     let mut problems = Vec::new();
     if failed > 0 {
         let photos = if failed == 1 { "Foto" } else { "Fotos" };
@@ -99,12 +109,14 @@ pub fn judge_all(
             left(unasked)
         ));
     }
-    (marks, problems)
+    Ok(problems)
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
+    use std::collections::HashMap;
+    use std::sync::Mutex;
 
     use image::RgbImage;
 
@@ -184,12 +196,32 @@ mod tests {
         dir
     }
 
+    /// Everything in one go: the marks and what went wrong.
+    fn judged(
+        judge: &Played,
+        days: &[Vec<(Photo, Measured)>],
+        copies: &Path,
+        progress: &(dyn Fn(Stage, usize, usize) + Sync),
+    ) -> (HashMap<Uuid, Judgement>, Vec<String>) {
+        let mut done = Done::default();
+        let run = Run {
+            progress,
+            ..Run::to_the_end()
+        };
+        let problems = judge_all(Some(judge), days, copies, &mut done, &run).unwrap();
+        let marks = done.marks.into_iter();
+        (
+            marks.filter_map(|(id, mark)| Some((id, mark?))).collect(),
+            problems,
+        )
+    }
+
     #[test]
     fn once_the_judge_is_gone_it_is_not_asked_again() {
         let days = [day(1, 2), day(11, 3)];
         let dir = copies(&days);
         let judge = Played::new(vec![good(7.0), good(6.0), gone()]);
-        let (marks, problems) = judge_all(&judge, &days, dir.path(), &|_, _| {});
+        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
         let calls = judge.calls.get();
         assert_eq!((calls, marks.len(), problems.len()), (3, 2, 1));
         assert_eq!(marks[&Uuid::from_u128(1)].mark, 7.0);
@@ -208,9 +240,9 @@ mod tests {
         let missing = dir.path().join(format!("{}.jpg", Uuid::from_u128(2)));
         std::fs::remove_file(missing).unwrap();
         let judge = Played::new(vec![good(7.0), bad(), good(6.0), bad()]);
-        let seen = RefCell::new(Vec::new());
-        let progress = |done, all| seen.borrow_mut().push((done, all));
-        let (marks, problems) = judge_all(&judge, &days, dir.path(), &progress);
+        let seen = Mutex::new(Vec::new());
+        let progress = |_, done, all| seen.lock().unwrap().push((done, all));
+        let (marks, problems) = judged(&judge, &days, dir.path(), &progress);
         assert_eq!((judge.calls.get(), marks.len()), (4, 2));
         assert_eq!(
             problems,
@@ -220,7 +252,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            *seen.borrow(),
+            *seen.lock().unwrap(),
             [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]
         );
     }
@@ -231,7 +263,7 @@ mod tests {
         let dir = copies(&days);
         let marks = [f32::NAN, 0.99, 1.0, 9.0, 9.01, f32::INFINITY, -5.0];
         let judge = Played::new(marks.map(good).into());
-        let (marks, problems) = judge_all(&judge, &days, dir.path(), &|_, _| {});
+        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
         let mut kept: Vec<Uuid> = marks.into_keys().collect();
         kept.sort_unstable();
         assert_eq!(kept, [Uuid::from_u128(3), Uuid::from_u128(4)]);
@@ -243,7 +275,7 @@ mod tests {
         let days = [day(1, 3)];
         let dir = copies(&days);
         let judge = Played::new(vec![bad(), good(5.0), gone()]);
-        let (marks, problems) = judge_all(&judge, &days, dir.path(), &|_, _| {});
+        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
         assert_eq!(marks.len(), 1);
         assert_eq!(
             problems,
@@ -264,20 +296,20 @@ mod tests {
         let days = [burst];
         let dir = copies(&days);
         let judge = Played::new(vec![good(7.0)]);
-        let seen = RefCell::new(Vec::new());
-        let progress = |done, all| seen.borrow_mut().push((done, all));
-        let (marks, problems) = judge_all(&judge, &days, dir.path(), &progress);
+        let seen = Mutex::new(Vec::new());
+        let progress = |_, done, all| seen.lock().unwrap().push((done, all));
+        let (marks, problems) = judged(&judge, &days, dir.path(), &progress);
         assert_eq!(marks.keys().collect::<Vec<_>>(), [&Uuid::from_u128(2)]);
         assert!(problems.is_empty());
-        assert_eq!(*seen.borrow(), [(0, 1), (1, 1)]);
+        assert_eq!(*seen.lock().unwrap(), [(0, 1), (1, 1)]);
     }
 
     #[test]
     fn without_photos_nobody_is_asked() {
         let judge = Played::new(Vec::new());
         let dir = tempfile::tempdir().unwrap();
-        let progress = |_, _| panic!("nothing to tell");
-        let (marks, problems) = judge_all(&judge, &[Vec::new()], dir.path(), &progress);
+        let progress = |_, _, _| panic!("nothing to tell");
+        let (marks, problems) = judged(&judge, &[Vec::new()], dir.path(), &progress);
         assert!(marks.is_empty() && problems.is_empty());
     }
 }

@@ -3,6 +3,11 @@
 mod account;
 mod airspace;
 mod body;
+mod book_job;
+mod book_models;
+mod book_pages;
+mod book_selftest;
+mod books;
 mod build;
 mod close;
 mod commands;
@@ -46,7 +51,7 @@ fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     // Before anything else, as the data is opened and may be moved below.
-    if let Err(reason) = selftest::check() {
+    if let Err(reason) = selftest::check().and_then(|()| book_selftest::check_folder()) {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
     }
@@ -80,6 +85,16 @@ fn main() -> ExitCode {
                 responder.respond(media::respond(&handle, &request));
             });
         })
+        .register_asynchronous_uri_scheme_protocol(
+            book_pages::SCHEME,
+            |context, request, responder| {
+                // Draws pages; keep that off the UI thread.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(book_pages::respond(&handle, &request));
+                });
+            },
+        )
         .on_window_event(close::on_window_event)
         .setup(|app| {
             let viewer = Arc::new(account::Viewer::new());
@@ -91,9 +106,14 @@ fn main() -> ExitCode {
             pictures::clear_work(&dir);
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
+            book_selftest::selftest_books_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             selftest::quick_sync_for_selftest(&core);
             viewer.refresh(&core);
+            let books = books::Books::new(&dir);
+            books.claim(viewer.scope());
+            app.manage(book_selftest::start(&core, &books)?);
+            app.manage(books);
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
             app.manage(build::Builds::new(&dir));
@@ -221,6 +241,18 @@ fn main() -> ExitCode {
             pack::pack_restore_item,
             pack::pack_add_item,
             pack::pack_delete_list,
+            books::books_overview,
+            books::book_check,
+            books::book_create,
+            books::book_cancel,
+            books::book_resume,
+            books::book_open,
+            books::book_set_map,
+            books::book_pdf,
+            books::book_delete,
+            books::books_of_account,
+            books::book_models,
+            books::book_set_models,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -316,6 +348,9 @@ fn main() -> ExitCode {
             selftest::selftest_hold_routes,
             selftest::selftest_pack_damage,
             selftest::selftest_messages,
+            selftest::selftest_books_server,
+            book_selftest::selftest_books,
+            book_selftest::selftest_books_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,
@@ -362,6 +397,10 @@ fn main() -> ExitCode {
                     }
                     if let Some(server) = handle.try_state::<selftest::TestServer>() {
                         server.shutdown();
+                    }
+                    // Not waited for: what is done of a book is kept already.
+                    if let Some(books) = handle.try_state::<books::Books>() {
+                        books.stop();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

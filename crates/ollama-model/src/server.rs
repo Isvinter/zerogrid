@@ -1,9 +1,10 @@
-//! A small HTTP server for tests, with fixed answers.
+//! A small HTTP server for tests and self-tests, with fixed answers. It only
+//! listens on this computer.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 use serde_json::{Value, json};
@@ -44,9 +45,15 @@ pub struct Server {
 }
 
 impl Server {
+    #[cfg(test)]
     pub fn start(answer: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = listener.local_addr().unwrap();
+        Server::try_start(answer).unwrap()
+    }
+
+    /// An error if it cannot listen.
+    pub fn try_start(answer: impl Fn(&Request) -> Reply + Send + 'static) -> io::Result<Server> {
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let at = listener.local_addr()?;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let over = Arc::new(AtomicBool::new(false));
         let (kept, end) = (seen.clone(), over.clone());
@@ -55,22 +62,27 @@ impl Server {
                 if end.load(Ordering::SeqCst) {
                     break;
                 }
-                let stream = stream.unwrap();
-                let request = read(&stream);
+                // One that asks for nothing proper gets no answer.
+                let Ok((stream, request)) = stream.and_then(|s| read(&s).map(|r| (s, r))) else {
+                    continue;
+                };
                 let reply = answer(&request);
-                kept.lock().unwrap().push(request);
+                let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                kept.push(request);
+                drop(kept);
                 send(stream, &reply);
             }
         });
-        Server {
+        Ok(Server {
             at,
             seen,
             over,
             thread: Some(thread),
-        }
+        })
     }
 
     /// An Ollama whose only model is shown as `show`; `answer` answers the rest.
+    #[cfg(test)]
     pub fn ollama(show: Value, answer: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
         Server::start(move |request| match request.path.as_str() {
             "/api/show" => show.clone().into(),
@@ -83,24 +95,30 @@ impl Server {
     }
 
     pub fn requests(&self) -> usize {
-        self.seen.lock().unwrap().len()
+        self.seen().len()
     }
 
     /// The bodies sent to `path`, in order.
     pub fn sent(&self, path: &str) -> Vec<Value> {
-        let seen = self.seen.lock().unwrap();
+        let seen = self.seen();
         let of_path = seen.iter().filter(|r| r.path == path);
         of_path.map(|r| r.body.clone()).collect()
+    }
+
+    fn seen(&self) -> MutexGuard<'_, Vec<Request>> {
+        self.seen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 /// An address nobody listens at. The port stays taken by a connection of its
 /// own, so that no other test gets it.
-pub struct Nobody {
+#[cfg(test)]
+pub(crate) struct Nobody {
     stream: TcpStream,
     _other_end: TcpListener,
 }
 
+#[cfg(test)]
 impl Nobody {
     pub fn new() -> Nobody {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -126,29 +144,29 @@ impl Drop for Server {
     }
 }
 
-fn read(stream: &TcpStream) -> Request {
+fn read(stream: &TcpStream) -> io::Result<Request> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
+    reader.read_line(&mut line)?;
     let path = line.split(' ').nth(1).unwrap_or_default().to_string();
     let mut length = 0;
     loop {
         line.clear();
-        reader.read_line(&mut line).unwrap();
+        reader.read_line(&mut line)?;
         let header = line.trim().to_ascii_lowercase();
         if header.is_empty() {
             break;
         }
         if let Some(value) = header.strip_prefix("content-length:") {
-            length = value.trim().parse().unwrap();
+            length = value.trim().parse().map_err(io::Error::other)?;
         }
     }
     let mut body = vec![0; length];
-    reader.read_exact(&mut body).unwrap();
-    Request {
+    reader.read_exact(&mut body)?;
+    Ok(Request {
         path,
         body: serde_json::from_slice(&body).unwrap_or_default(),
-    }
+    })
 }
 
 /// The client may have hung up, so errors do not matter.
@@ -174,6 +192,7 @@ pub fn sees() -> Value {
     })
 }
 
+#[cfg(test)]
 pub fn always_thinks() -> Value {
     json!({
         "capabilities": ["completion", "vision", "thinking"],

@@ -8,7 +8,7 @@ rust-version = "1.92"
 publish.workspace = true
 
 [features]
-# Stored tours as a source. The apps never have it: core-app knows nothing of books.
+# Stored tours as a source, for Base and the command line.
 tours = ["dep:core-app"]
 
 [dependencies]
@@ -36,6 +36,7 @@ uuid.workspace = true
 core-location.workspace = true
 kamadak-exif.workspace = true
 lopdf.workspace = true
+png.workspace = true
 tempfile.workspace = true
 
 [lints]

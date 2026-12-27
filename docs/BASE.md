@@ -8,8 +8,8 @@ Starten steht in [ENTWICKELN.md](ENTWICKELN.md), Konten und Abgleich mit dem Ser
 
 ## Überblick
 
-In der App wählt die Leiste links einen von sechs Bereichen (Planen, Touren, Statistik,
-Ausrüstung, Karten, Einstellungen), jeder mit Symbol und Namen
+In der App wählt die Leiste links einen von sieben Bereichen (Planen, Touren, Statistik,
+Kreativ, Ausrüstung, Karten, Einstellungen), jeder mit Symbol und Namen
 („Einstellungen“ heißt dort „Einstell.“ und „Ausrüstung“ „Packen“, wenn das ganze Wort unter dem
 Symbol keinen Platz hat).
 Base startet immer mit „Touren“. Unter „Einstellungen“ steht in der Leiste der Name der
@@ -82,6 +82,8 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     100×). Beispiele liegen in `fixtures/gpx/real/`.
 - **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
   lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
+- **Einstellungen → Kreativ** – die Adresse von Ollama und die Modelle für die Fotobücher (siehe
+  [Kreativ](#kreativ)).
 - **Einstellungen → Über ZeroGrid** – Attribution der installierten Regionen und der
   Software.
 
@@ -91,7 +93,7 @@ Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `out
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
 Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
-Sprachmodell in `models/`.
+Sprachmodell in `models/`, die Fotobücher in `books/`.
 
 **Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
 `flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base von den
@@ -108,6 +110,11 @@ mehr, also vor dem ersten Start dieser Version den Datenordner sichern. Vorsicht
 Flügen aus Sky: Das Schema bleibt dasselbe, aber eine ältere Version von Base kann gespeicherte
 Übertragungen von Flügen womöglich nicht lesen. Solange Flüge von Sky noch übertragen werden oder
 in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base zurückkehren.
+
+**Fotobücher gibt es nur in `books/` auf diesem Rechner.** Der Abgleich nimmt sie nicht mit, auch
+nicht mit einem Konto. Geht der Ordner verloren, sind sie weg; die Touren mit ihren Fotos und Notizen
+bleiben. Jedes Buch hat dort einen eigenen Ordner mit verkleinerten Kopien seiner Fotos. Wer ein Buch
+sicher behalten will, sichert den Datenordner und speichert es zusätzlich als PDF.
 
 ## Touren
 
@@ -352,6 +359,71 @@ zählt die längere. Es gibt keinen Startwert, keine von Hand eingetragenen Flü
 das vollständige Flugbuch steht in Base. Start und Landung erkennt Sky je Datei ohne Gelände, die
 Flugzeit kann daher leicht von der in Base abweichen. Die Werte je Datei merkt Sky nur im Speicher:
 Das erste Öffnen nach dem Start der App liest alle Dateien einmal.
+
+## Kreativ
+
+„Kreativ“ in der Leiste macht aus Touren ein **Fotobuch** im Format A4 quer. Base wählt die Fotos aus,
+verteilt sie auf die Seiten und setzt Notizen, Strecke und Höhenprofil dazu. Flüge kommen nicht hinein.
+Deine Fotos und Touren werden dabei nur gelesen.
+
+**Ein Buch machen:**
+
+1. „Neues Buch“ klicken. Oder in „Touren“ bei einer offenen Tour „⋯ → Buch erstellen“: Dann sind sie
+   und die auf der Karte angehakten Touren schon ausgewählt.
+2. Die Touren anhaken. Darunter steht, wie viele Fotos und Notizen sie haben. Gibt es Fotos von Tagen,
+   an denen die Tour nicht war, fragt Base, ob sie mitkommen.
+3. Wenn du willst: den Umfang wählen (je Tag höchstens 4, 8 oder 15 Fotos) und einen Titel eintippen.
+   Beides kann bleiben, wie es ist.
+4. „Buch erstellen“ klicken. Das Buch entsteht im Hintergrund, du kannst weiterarbeiten; ein Punkt am
+   Symbol zeigt, dass es noch läuft. Es entsteht immer nur ein Buch zur gleichen Zeit.
+
+Das fertige Buch liegt an Stelle der Karte. Blättern: mit den Pfeilen links und rechts, den
+Pfeiltasten, `Pos1` und `Ende`. „Nicht alles ist im Buch“ sagt, was fehlt und warum. Ändern lässt sich
+ein Buch noch nicht. „⋯ → Neu erstellen …“ macht aus denselben Touren ein weiteres; das alte bleibt.
+Auch wenn eine Tour später gelöscht wird, bleibt das Buch, wie es ist.
+
+**Was das Modell macht:** Ein Modell in [Ollama](https://ollama.com) bewertet die Fotos, damit die
+besseren ins Buch kommen, und schreibt Unterschriften, Tagestexte, Zitate aus deinen Notizen und bei
+mehreren Touren einen Titel. Sprachnotizen ohne Text wandelt Base vorher um, wenn die Spracherkennung
+eingerichtet ist (siehe [Touren](#touren)); der Text steht danach auch an der Notiz. **Nichts davon
+verlässt den Rechner:** Fotos und Notizen gehen nur an Ollama auf diesem Rechner, eine Adresse woanders
+lehnt Base ab. **Lies die Texte, bevor du das Buch drucken lässt:** Ein Modell kann etwas erfinden (was
+geprüft wird, steht unter [Fotobuch in KOMMANDOZEILE.md](KOMMANDOZEILE.md#mit-einem-modell)).
+
+**Welche Modelle:** Base nimmt von selbst `gemma4:31b` zum Bewerten und `muse-glimmer-1.5` zum
+Schreiben, sonst ein anderes passendes, das in Ollama da ist. Holen kann man sie im Terminal, einmalig
+und aus dem Netz:
+
+```sh
+ollama pull gemma4:31b
+ollama pull muse-glimmer-1.5
+```
+
+Andere wählt man unter **Einstellungen → Kreativ**; „Prüfen“ sagt, ob Ollama antwortet. Ohne Ollama
+heißt der Knopf „Ohne Texte erstellen“: Das Buch entsteht trotzdem, mit den Fotos nach Schärfe und
+Belichtung und mit schlichten Texten.
+
+**Angehalten:** „Abbrechen“ hält das Buch an, ebenso das Beenden von Base, ein Wechsel des Kontos oder
+ein Modell, das nicht mehr antwortet. Was fertig ist, bleibt, und „Fortsetzen“ macht dort weiter.
+Antwortet das Modell nicht mehr, gibt es auch „Ohne Modell fertigstellen“.
+
+**Karten:** Zu jeder Strecke zeichnet Base eine Karte, wenn eine installierte und eingeblendete Region
+die ganze Strecke enthält. Sonst steht nur die Linie da, und sie bleibt in diesem Buch auch dann, wenn die
+Region später dazukommt; dafür das Buch neu erstellen. Karten aus dem Netz benutzt Base dafür nie.
+
+**PDF:** „Als PDF speichern …“ bietet zwei Arten an:
+
+- **Zum Ansehen:** kleinere Datei für den Bildschirm.
+- **Zum Drucken:** Fotos mit bis zu 300 dpi und rundum 3 mm Beschnitt für die Druckerei. Danach nennt
+  Base je Tag die Fotos, die für einen guten Druck zu grob sind (unter 150 dpi). Im Buch sind sie
+  trotzdem; sie sehen gedruckt nur unscharf aus.
+
+In den Datenordner von Base lässt sich kein PDF speichern.
+
+**Konto und Löschen:** Ein Buch gehört zu dem Konto, in dem es gemacht wurde; Bücher von vorher
+übernimmt das erste Konto. „⋯ → Buch löschen …“ löscht nach einer Rückfrage nur das Buch. Wer unter
+**Konto** sein Konto von diesem Rechner entfernt, löscht seine Bücher mit; der Dialog sagt, wie viele es
+sind. Es gibt sie sonst nirgends (siehe [Daten und Backup](#daten-und-backup)).
 
 ## Ausrüstung
 

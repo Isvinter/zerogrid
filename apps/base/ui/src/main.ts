@@ -45,6 +45,8 @@ import { bodyWords } from "./format";
 import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
+import { BooksView } from "./books-view";
+import { BookSettings } from "./book-settings";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -113,12 +115,14 @@ const shell = new Shell(
     gear.setActive(area === "gear");
     arrangeMain();
     packPage.setActive(section === "plan-pack");
+    booksView.setActive(section);
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
     // in "Einstellungen" and with the marks of the server in "Meine Karten".
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
     if (section === "settings") void pictureSetting.refresh();
+    if (section === "settings" || section === "creative-models") void bookSettings.refresh();
     if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
@@ -131,16 +135,19 @@ const shell = new Shell(
 
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
- * message or a person is looked at on it or a place to send is chosen. What goes is
- * hidden first, so that the other never has only part of the height.
+ * message or a person is looked at on it or a place to send is chosen; in
+ * "Kreativ" an open book does. What goes is hidden first, so that the other
+ * never has only part of the height.
  */
 function arrangeMain(): void {
   const open = parentOf(shell.current()) === "messages";
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
-  if (open && !onMap) $("map-wrap").hidden = true;
+  const covered = (open && !onMap) || booksView.hasPages();
+  if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
-  if (!open || onMap) $("map-wrap").hidden = false;
+  booksView.arrange();
+  if (!covered) $("map-wrap").hidden = false;
 }
 
 /** Ends what shows the map in place of the conversation. */
@@ -241,6 +248,18 @@ const PLAIN_ERRORS = new Set([
   "not_a_takeover",
   "message_text",
   "no_such_contact",
+  "books_left",
+  "book_busy",
+  "book_finished",
+  "book_damaged",
+  "book_newer",
+  "book_empty",
+  "book_flight",
+  "book_tour",
+  "book_pages",
+  "book_pdf",
+  "exists",
+  "in_data_folder",
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -254,6 +273,18 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_a_takeover": true,
   "error.message_text": true,
   "error.no_such_contact": true,
+  "error.books_left": true,
+  "error.book_busy": true,
+  "error.book_finished": true,
+  "error.book_damaged": true,
+  "error.book_newer": true,
+  "error.book_empty": true,
+  "error.book_flight": true,
+  "error.book_tour": true,
+  "error.book_pages": true,
+  "error.book_pdf": true,
+  "error.exists": true,
+  "error.in_data_folder": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -636,6 +667,7 @@ const tours = new ToursPanel(view, {
   // Declared further down; asked only once the page runs.
   saveNotes: async () => (await notes.flush(NOTE_SAVE_WAIT_MS)) === "saved",
   send: (id) => sendTo.open({ kind: "tour", id }),
+  makeBook: (ids) => booksView.openNew(ids),
   countsChanged: () => void stats.refresh(),
   openBody: () => openBody(),
 });
@@ -708,6 +740,29 @@ const gear = new GearView({
   showError,
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
+});
+const booksView = new BooksView({
+  show: (section) => shell.show(section),
+  current: () => shell.current(),
+  choices: () => tourChoices((item) => tours.titleOfItem(item)),
+  showMessage: (text) => showMessage(text),
+  tell: (text, action) => {
+    if ($("message").querySelector("button") !== null) {
+      showNotice(text);
+      return () => undefined;
+    }
+    showMessage(text, "info", action);
+    const number = messageNumber;
+    return () => {
+      if (number === messageNumber) showMessage("");
+    };
+  },
+  showError,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  running: (on) => shell.setBadge("creative", on, t("books.badge")),
+  arrange: arrangeMain,
+  // Read by the page at the start, but maybe not yet.
+  regions: async () => overview ?? (await api.regionsOverview()),
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
@@ -875,6 +930,7 @@ const settings = new SettingsOverview({
     if (section === "account") void syncLine.refresh();
   },
 });
+const bookSettings = new BookSettings({ showError, stateChanged: (text) => settings.setCreative(text) });
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -952,7 +1008,22 @@ const accountPanel = new AccountPanel({
     () => undefined,
     (e) => api.log("error", `removing: ${String(e)}`),
   ),
+  removedWith: (e) => {
+    const text = describeError(e);
+    // `account-changed` clears the messages and may still be on its way.
+    if (signedIn) removalFailed = text;
+    else tellRemoval(text);
+  },
 });
+/** What went wrong at the removal of an account, until the page shows that it is gone. */
+let removalFailed: string | null = null;
+
+/** Where it is seen: the sign-in page covers the message line while other accounts are left. */
+function tellRemoval(text: string): void {
+  if (accountGate.shown()) accountGate.tell(text);
+  else showMessage(text, "error");
+}
+
 const syncLine = new SyncStatusLine($("account-sync"));
 
 /** The account whose synchronisation the page shows; `null` while none is open. */
@@ -980,12 +1051,15 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   syncedTours = Promise.resolve();
   // A message may name a tour of the last account, and its button would open it.
   showMessage("");
+  if (removalFailed !== null && !signedIn) tellRemoval(removalFailed);
+  removalFailed = null;
   airspacePopup.hide();
   dropSelection();
   // The statistics of the last account go at once; `refresh` below loads this one's.
   stats.reset();
   gear.reset();
   packPage.reset();
+  booksView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -999,7 +1073,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh()]);
+  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -1027,6 +1101,7 @@ async function loadAccounts(): Promise<void> {
       void messagesView.refresh();
       livePeople.reset(signedIn);
       void livePeople.refresh();
+      booksView.refresh().catch(showError);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -1188,6 +1263,8 @@ async function start(): Promise<void> {
   // repeated. Also out of sight: the counter on the rail and the notice of the system.
   await events.onSyncMessages(() => void messagesView.synced());
   await events.onLivePositions(() => void livePeople.refresh());
+  await events.onBooksProgress((running) => booksView.progress(running));
+  await events.onBooksChanged(() => void booksView.refresh().catch(showError));
   await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),
@@ -1365,7 +1442,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView);
 }
 
 start().catch(showError);

@@ -151,6 +151,14 @@
     mark(it.goal, 2.3, fill: white, stroke: 0.7mm + blue)
     mark(it.start, 1.4, fill: blue)
   },
+  // Its source is named on it, always in the same size, that is 6.5 pt.
+  map: it => box(width: it.w * 1mm, height: it.h * 1mm, {
+    place(image(it.file, width: 100%, height: 100%, fit: "stretch"))
+    if it.credit != "" {
+      let credit = text(size: 2.3mm, fill: grey, it.credit)
+      place(bottom + right, box(fill: white, inset: 0.8mm, credit))
+    }
+  }),
   profile: it => {
     let (first, last) = (it.points.first(), it.points.last())
     place(polygon(
@@ -190,9 +198,9 @@
   body
 })
 
-#cover(part(book.cover, 0))
+#if book.cover != none { cover(part(book.cover, 0)) }
 #for spread in book.spreads {
   page(part(spread, 0))
   page(part(spread, page-width))
 }
-#cover(none)
+#if book.back { cover(none) }

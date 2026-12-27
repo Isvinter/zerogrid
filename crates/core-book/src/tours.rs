@@ -11,13 +11,12 @@ use uuid::Uuid;
 use crate::BookError;
 use crate::exif::{Taken, place, taken};
 use crate::folder::offset_of;
-use crate::source::{Note, Photo, Source, Tour};
+use crate::source::{Note, Photo, Problem, Source, Tour};
 use crate::when::LocalTime;
 
 /// Reads the tours `ids` with their photos and notes; a flight among them is an
 /// error. A photo taken on a day its tour has no point on is left out, unless
 /// `other_days`. `zone` gives the computer's offset in minutes at a UTC time.
-/// The problems are German, for the user.
 pub fn from_tours(
     app: &App,
     ids: &[Uuid],
@@ -36,6 +35,9 @@ pub fn from_tours(
         return Err(BookError::NoContent(source.problems));
     }
     source.problems.extend(left_out.problems());
+    // A stored source has no files, but the days it is read back with are the
+    // same: photos of one time stay in this order.
+    source.photos.sort_by(|a, b| a.file.cmp(&b.file));
     Ok(source)
 }
 
@@ -48,29 +50,15 @@ struct LeftOut {
 }
 
 impl LeftOut {
-    fn problems(&self) -> impl Iterator<Item = String> {
-        let missing = match self.missing {
-            0 => None,
-            1 => Some("1 Foto fehlt, seine Datei ist nicht im Ordner „media“".to_owned()),
-            n => Some(format!(
-                "{n} Fotos fehlen, ihre Dateien sind nicht im Ordner „media“"
-            )),
-        };
-        let other_days = match self.other_days {
-            0 => None,
-            1 => Some("1 Foto ist von einem anderen Tag, mit --other-days kommt es mit".to_owned()),
-            n => Some(format!(
-                "{n} Fotos sind von anderen Tagen, mit --other-days kommen sie mit"
-            )),
-        };
-        let voice = match self.voice {
-            0 => None,
-            1 => Some("1 Sprachnotiz hat noch keinen Text und fehlt im Buch".to_owned()),
-            n => Some(format!(
-                "{n} Sprachnotizen haben noch keinen Text und fehlen im Buch"
-            )),
-        };
-        [missing, other_days, voice].into_iter().flatten()
+    fn problems(&self) -> impl Iterator<Item = Problem> {
+        [
+            Problem::MissingFiles(self.missing),
+            Problem::OtherDays(self.other_days),
+            Problem::NoTranscript(self.voice),
+        ]
+        .into_iter()
+        .zip([self.missing, self.other_days, self.voice])
+        .filter_map(|(problem, n)| (n > 0).then_some(problem))
     }
 }
 
@@ -91,9 +79,7 @@ fn read_tour(
     let track = app.track_points(id).map_err(failed)?;
     if !detail.points_here {
         let name = record.name.as_deref().unwrap_or("Tour ohne Namen");
-        source.problems.push(format!(
-            "„{name}“: Die Strecke ist noch nicht auf diesem Rechner"
-        ));
+        source.problems.push(Problem::NoTrack(name.to_owned()));
     }
 
     let mut photos = Vec::new();
@@ -477,10 +463,7 @@ mod tests {
         let count = |other_days| source(other_days).photos.len();
         assert_eq!(count(false), 1);
         assert_eq!(count(true), 3);
-        assert_eq!(
-            source(false).problems,
-            ["2 Fotos sind von anderen Tagen, mit --other-days kommen sie mit"]
-        );
+        assert_eq!(source(false).problems, [Problem::OtherDays(2)]);
         assert!(source(true).problems.is_empty());
         assert_eq!(days(&source(true)).len(), 3);
     }
@@ -513,6 +496,22 @@ mod tests {
         let source = from_tours(&app, &[tour], false, &zone).unwrap();
         assert_eq!(source.photos.len(), 2);
         assert!(source.problems.is_empty());
+    }
+
+    /// Without the files, which are not stored, the order must not change.
+    #[test]
+    fn a_source_read_back_has_the_same_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = open(dir.path());
+        let tour = morning(&app);
+        for name in ["c.jpg", "a.jpg", "b.jpg"] {
+            library(&app, tour, name, "2013:07:13 09:30:00");
+        }
+        let source = from_tours(&app, &[tour], false, &zone).unwrap();
+        let json = serde_json::to_string(&source).unwrap();
+        let again: Source = serde_json::from_str(&json).unwrap();
+        let ids = |source| -> Vec<Uuid> { days(source)[0].photos.iter().map(|p| p.id).collect() };
+        assert_eq!(ids(&again), ids(&source));
     }
 
     #[test]
@@ -552,11 +551,10 @@ mod tests {
         std::fs::remove_file(app.media_dir().join("a.jpg")).unwrap();
         let source = from_tours(&app, &[tour], false, &zone).unwrap();
         assert_eq!(source.photos.len(), 1);
-        assert_eq!(source.problems.len(), 1);
-        assert!(source.problems[0].contains("1 Foto"));
+        assert_eq!(source.problems, [Problem::MissingFiles(1)]);
         std::fs::remove_file(app.media_dir().join("b.jpg")).unwrap();
         let source = from_tours(&app, &[tour], false, &zone).unwrap();
-        assert!(source.problems[0].contains("2 Fotos"));
+        assert_eq!(source.problems, [Problem::MissingFiles(2)]);
     }
 
     #[test]
@@ -593,7 +591,6 @@ mod tests {
                 ("Windy on the ridge.", "10:00".to_owned(), Some(tour)),
             ]
         );
-        assert_eq!(source.problems.len(), 1);
-        assert!(source.problems[0].starts_with("1 Sprachnotiz "));
+        assert_eq!(source.problems, [Problem::NoTranscript(1)]);
     }
 }

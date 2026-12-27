@@ -21,6 +21,8 @@ pub const DEFAULT_ADDRESS: &str = "http://127.0.0.1:11434";
 const DEFAULT_PORT: u16 = 11434;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Enough to tell what models there are, while somebody waits at a window.
+const SHORT_TIMEOUT: Duration = Duration::from_secs(4);
 /// The first request waits until the model is loaded.
 const WHOLE_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_ANSWER: u64 = 4 << 20;
@@ -90,6 +92,12 @@ impl Ollama {
     /// without a port it is Ollama's own. Nothing is sent yet.
     pub fn at(address: &str) -> Result<Ollama, OllamaError> {
         Ollama::waiting(address, WHOLE_TIMEOUT)
+    }
+
+    /// Like `at`, but only to ask what models there are and what they can: it
+    /// waits a few seconds for an answer.
+    pub fn briefly(address: &str) -> Result<Ollama, OllamaError> {
+        Ollama::waiting(address, SHORT_TIMEOUT)
     }
 
     /// Like `at`, with the time a whole request may take.
@@ -607,6 +615,10 @@ mod tests {
         let limits = ollama.line.agent.config().timeouts();
         assert_eq!(limits.connect, Some(Duration::from_secs(5)));
         assert_eq!(limits.global, Some(Duration::from_secs(180)));
+        // Whoever waits at a window is not kept for minutes.
+        let brief = Ollama::briefly(DEFAULT_ADDRESS).unwrap();
+        let limits = brief.line.agent.config().timeouts();
+        assert_eq!(limits.global, Some(Duration::from_secs(4)));
     }
 
     #[test]

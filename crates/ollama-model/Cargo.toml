@@ -7,6 +7,10 @@ edition.workspace = true
 rust-version = "1.92"
 publish.workspace = true
 
+[features]
+# A server that answers like Ollama, for tests and self-tests.
+test-server = []
+
 [dependencies]
 base64.workspace = true
 core-book.workspace = true

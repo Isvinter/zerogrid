@@ -2,7 +2,8 @@
  * Icons drawn after Lucide (https://lucide.dev, ISC licence). The shared set
  * (rail, rows of the overviews, "⋯") comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
  * chevron-left, chevron-right, trash-2; sync state of a tour: check,
- * arrow-up, cloud-download, circle-alert; the row "Körperdaten": activity.
+ * arrow-up, cloud-download, circle-alert; the row "Körperdaten": activity;
+ * the area "Kreativ": book-image.
  */
 import { ZG_ICONS, type ZgIcon } from "./design/icons";
 import type { ViewName } from "./shell";
@@ -15,11 +16,15 @@ export function icon(name: ZgIcon, size = 22): string {
   return svg(ZG_ICONS[name], size);
 }
 
+const CREATIVE_BODY =
+  '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/><path d="m20 13.7-2.1-2.1a2 2 0 0 0-2.8 0L9.7 17"/><circle cx="10" cy="8" r="2"/>';
+
 /** The areas of the rail, 20 px above their names. */
 export const ICONS: Record<ViewName, string> = {
   plan: icon("route", 20),
   tours: icon("tour", 20),
   stats: icon("stats", 20),
+  creative: svg(CREATIVE_BODY, 20),
   gear: icon("gear", 20),
   messages: icon("messages", 20),
   maps: icon("map", 20),
@@ -34,6 +39,7 @@ export const SETTINGS_ICONS = {
   advanced: icon("advanced", 18),
   about: icon("about", 18),
   body: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 18),
+  "creative-models": svg(CREATIVE_BODY, 18),
 };
 
 /** The rows of "Karten". */

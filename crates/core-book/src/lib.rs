@@ -12,31 +12,38 @@ pub mod picture;
 pub mod render;
 pub mod select;
 pub mod source;
+pub mod store;
 pub mod templates;
 pub mod texts;
 #[cfg(feature = "tours")]
 pub mod tours;
 pub mod when;
+pub mod words;
+pub mod work;
 pub mod write;
 
 pub use book::{
-    Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
+    Book, BookDay, BookPhoto, Choice, Half, Laid, Route, Slot, Spread, Style, make, notes_left_out,
 };
 pub use checks::QUOTE_CHARS;
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;
 pub use layout::relayout;
-pub use model::{Judge, Kind, ModelError, Writer, judge_all};
-pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of, for_model};
-pub use render::{Purpose, Typeset, too_coarse, typeset};
+pub use model::{Judge, Kind, ModelError, Writer};
+pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
+pub use render::{
+    Purpose, Typeset, forget_photos, map_place, part_key, preview, too_coarse, typeset,
+};
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
-pub use source::{Day, Note, Photo, Source, Tour, days};
-pub use templates::{Rect, Spot, Template, spots};
+pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
+pub use store::{Entry, Order, PHOTOS, Progress, State, Store, StoreError, Unread, Why};
+pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;
-pub use write::{DayTexts, Step, Texts, Writers, write};
+pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, picked, produce};
+pub use write::{DayTexts, Texts, Writers};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]
@@ -45,7 +52,7 @@ pub enum BookError {
     Folder(String),
     /// With what could not be read, if that is why.
     #[error("there are no tracks, photos or notes for a book{}", reasons(.0))]
-    NoContent(Vec<String>),
+    NoContent(Vec<Problem>),
     /// With its name.
     #[error("a flight cannot be in a book: {0}")]
     Flight(String),
@@ -59,10 +66,11 @@ pub enum BookError {
     Io(String),
 }
 
-fn reasons(problems: &[String]) -> String {
+fn reasons(problems: &[Problem]) -> String {
     if problems.is_empty() {
         String::new()
     } else {
+        let problems: Vec<String> = problems.iter().map(Problem::german).collect();
         format!(": {}", problems.join("; "))
     }
 }

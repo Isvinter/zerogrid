@@ -4,22 +4,62 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use core_track::{Activity, Track, TrackStats};
+use serde::{Deserialize, Serialize};
 use time::Date;
 use uuid::Uuid;
 
 use crate::when::LocalTime;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Source {
     pub title: Option<String>,
     pub tours: Vec<Tour>,
     pub photos: Vec<Photo>,
     pub notes: Vec<Note>,
     /// What could not be read, to tell the user.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
 }
 
-#[derive(Debug, Clone)]
+/// Something of the source that is not in the book.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Problem {
+    /// So many photos whose files are gone.
+    MissingFiles(usize),
+    /// So many photos of days their tour was not on.
+    OtherDays(usize),
+    /// So many voice notes without a text.
+    NoTranscript(usize),
+    /// The points of the tour with this name are not on this computer.
+    NoTrack(String),
+    /// In German already.
+    Other(String),
+}
+
+impl Problem {
+    /// One German line, without advice for a command line.
+    pub fn german(&self) -> String {
+        match self {
+            Problem::MissingFiles(1) => "1 Foto fehlt auf diesem Rechner".to_owned(),
+            Problem::MissingFiles(n) => {
+                format!("{n} Fotos fehlen auf diesem Rechner")
+            }
+            Problem::OtherDays(1) => "1 Foto ist von einem anderen Tag".to_owned(),
+            Problem::OtherDays(n) => format!("{n} Fotos sind von anderen Tagen"),
+            Problem::NoTranscript(1) => {
+                "1 Sprachnotiz hat noch keinen Text und fehlt im Buch".to_owned()
+            }
+            Problem::NoTranscript(n) => {
+                format!("{n} Sprachnotizen haben noch keinen Text und fehlen im Buch")
+            }
+            Problem::NoTrack(name) => {
+                format!("„{name}“: Die Strecke ist noch nicht auf diesem Rechner")
+            }
+            Problem::Other(told) => told.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tour {
     pub id: Uuid,
     pub name: Option<String>,
@@ -42,9 +82,11 @@ impl Tour {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Photo {
     pub id: Uuid,
+    /// Not stored, so empty when read back: a book has its own copies.
+    #[serde(skip)]
     pub file: PathBuf,
     pub tour: Option<Uuid>,
     pub taken: Option<LocalTime>,
@@ -52,7 +94,7 @@ pub struct Photo {
     pub place: Option<[f64; 2]>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Note {
     pub taken: Option<LocalTime>,
     pub tour: Option<Uuid>,
@@ -244,6 +286,77 @@ mod tests {
             ..Source::default()
         };
         assert_eq!(days(&source)[0].date.unwrap().to_string(), "1970-01-02");
+    }
+
+    #[test]
+    fn a_source_is_read_back_as_it_was() {
+        let mut source = Source {
+            title: Some("Sommer".into()),
+            tours: vec![tour(1, &[HOUR, DAY])],
+            photos: vec![photo("/private/a.jpg", Some(1), Some(HOUR))],
+            notes: vec![note("kurz und gut", Some(1), Some(HOUR))],
+            problems: vec![
+                Problem::MissingFiles(1),
+                Problem::OtherDays(2),
+                Problem::NoTranscript(3),
+                Problem::NoTrack("Am See".into()),
+                Problem::Other("a.gpx: kaputt".into()),
+            ],
+        };
+        source.photos[0].place = Some([20.0 + 1.0 / 3.0, 0.1]);
+        let point = &mut source.tours[0].track.segments[0].points[0];
+        point.lat = 10.000_123_456_789_012;
+        point.speed_mps = Some(1.0 / 3.0);
+        source.tours[0].stats.distance_m = 5_200.0 / 7.0;
+        source.tours[0].offset_min = -90;
+
+        let json = serde_json::to_string(&source).unwrap();
+        assert!(!json.contains("private"), "{json}");
+        let again: Source = serde_json::from_str(&json).unwrap();
+        assert_eq!(again.title, source.title);
+        assert_eq!(again.tours.len(), 1);
+        let (tour, was) = (&again.tours[0], &source.tours[0]);
+        assert_eq!((tour.id, &tour.name), (was.id, &was.name));
+        assert_eq!(
+            (tour.activity, tour.offset_min),
+            (was.activity, was.offset_min)
+        );
+        assert_eq!(tour.track, was.track);
+        assert_eq!(tour.stats, was.stats);
+        // All but the file: where the photos are is nobody's business.
+        assert_eq!(again.photos[0].file, PathBuf::new());
+        source.photos[0].file = PathBuf::new();
+        assert_eq!(again.photos, source.photos);
+        assert_eq!(again.notes, source.notes);
+        assert_eq!(again.problems, source.problems);
+    }
+
+    #[test]
+    fn problems_give_no_advice_for_the_command_line() {
+        for (problem, told) in [
+            (Problem::MissingFiles(1), "1 Foto fehlt auf diesem Rechner"),
+            (
+                Problem::MissingFiles(2),
+                "2 Fotos fehlen auf diesem Rechner",
+            ),
+            (Problem::OtherDays(1), "1 Foto ist von einem anderen Tag"),
+            (Problem::OtherDays(12), "12 Fotos sind von anderen Tagen"),
+            (
+                Problem::NoTranscript(1),
+                "1 Sprachnotiz hat noch keinen Text und fehlt im Buch",
+            ),
+            (
+                Problem::NoTranscript(2),
+                "2 Sprachnotizen haben noch keinen Text und fehlen im Buch",
+            ),
+            (
+                Problem::NoTrack("Am See".into()),
+                "„Am See“: Die Strecke ist noch nicht auf diesem Rechner",
+            ),
+            (Problem::Other("Etwas fehlt".into()), "Etwas fehlt"),
+        ] {
+            assert_eq!(problem.german(), told);
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use uuid::Uuid;
 
-use crate::book::{Book, Choice, Spread};
+use crate::book::{Book, Choice, Laid};
 use crate::render::is_printable;
 
 /// How far the right page of a spread is from the left one, from margin to
@@ -85,6 +85,20 @@ pub enum Spot {
     Quote(usize),
     /// The second note of a day, by the same.
     Second(usize),
+    /// The title of the book on its cover.
+    Title,
+    /// The photo on the cover.
+    Cover(Uuid),
+}
+
+/// What of a book is seen at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The front of the cover.
+    Cover,
+    /// Two facing pages, by their place in [`Book::spreads`].
+    Spread(usize),
+    Back,
 }
 
 /// The template of one page, as the left one of its spread.
@@ -517,7 +531,7 @@ pub(crate) fn half(n: usize, start: Start) -> Vec<Template> {
 }
 
 /// The template a spread or half of one names.
-fn named(name: &str) -> Option<Template> {
+pub(crate) fn named(name: &str) -> Option<Template> {
     let find = |name: &str| {
         [Start::Line, Start::Text, Start::Photos]
             .into_iter()
@@ -532,21 +546,45 @@ fn named(name: &str) -> Option<Template> {
 
 /// What lies where on a spread, for the setting and later for clicks in Base.
 /// Nothing on the page of a route. The text and the quote of a day are on its
-/// first spread only, its second note on the second one.
+/// first spread only, its second note on the second one. A spread that is left
+/// out has its spots all the same, a photo that is left out has none.
 pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
-    match book.spreads.get(spread) {
-        Some(Spread::Day {
-            day,
-            template,
-            places,
-            ..
-        }) => spots_of(book, *day, template, places, 0.0),
-        Some(Spread::TwoDays { left, right }) => [(left, 0.0), (right, RIGHT)]
-            .into_iter()
-            .flat_map(|(half, moved)| spots_of(book, half.day, &half.template, &half.places, moved))
-            .collect(),
-        Some(Spread::Route { .. }) | None => Vec::new(),
+    let Some(spread) = book.spreads.get(spread) else {
+        return Vec::new();
+    };
+    let days = spread.days().into_iter().zip([0.0, RIGHT]);
+    days.flat_map(|((day, laid), moved)| spots_of(book, day, laid, moved))
+        .collect()
+}
+
+/// What lies where on a part, from its upper left corner; on a spread as in
+/// [`spots`], on the back nothing.
+pub fn spots_of_part(book: &Book, part: Part) -> Vec<(Spot, Rect)> {
+    match part {
+        Part::Cover => {
+            let (title, photo) = cover_places(book);
+            let photo = photo.map(|(id, place)| (Spot::Cover(id), place));
+            [(Spot::Title, title)].into_iter().chain(photo).collect()
+        }
+        Part::Spread(spread) => spots(book, spread),
+        Part::Back => Vec::new(),
     }
+}
+
+/// The room for title and period on the cover, and the photo if there is one.
+pub(crate) fn cover_places(book: &Book) -> (Rect, Option<(Uuid, Rect)>) {
+    let photo = book.cover.shown().map(|id| {
+        let upright = book.photos.get(&id).is_some_and(|p| p.height > p.width);
+        let place = if upright {
+            rect(102.5, 24.0, 92.0, 123.0)
+        } else {
+            rect(78.5, 38.0, 140.0, 105.0)
+        };
+        (id, place)
+    });
+    let top = if photo.is_some() { 156.0 } else { 90.0 };
+    // For two lines and the period, with 8 mm to the edge below.
+    (rect(20.0, top, 257.0, 46.0), photo)
 }
 
 /// Whether there is a quote of which something can be printed.
@@ -555,14 +593,8 @@ pub(crate) fn is_printed(quote: &Choice<Option<String>>) -> bool {
 }
 
 /// The spots of one day on a spread.
-fn spots_of(
-    book: &Book,
-    day: usize,
-    template: &str,
-    photos: &[Uuid],
-    right: f32,
-) -> Vec<(Spot, Rect)> {
-    let Some(template) = named(template) else {
+fn spots_of(book: &Book, day: usize, laid: &Laid, right: f32) -> Vec<(Spot, Rect)> {
+    let Some(template) = named(laid.template.shown()) else {
         return Vec::new();
     };
     let text = template.text.map(|place| (Spot::DayText(day), place));
@@ -579,7 +611,9 @@ fn spots_of(
             is_printed(quote).then_some((spot, place))
         });
     let mut spots: Vec<(Spot, Rect)> = text.into_iter().chain(quote).collect();
-    for (&photo, &place) in photos.iter().zip(&template.places) {
+    let photos = laid.in_places(&book.photos).into_iter();
+    for (photo, &place) in photos.zip(&template.places) {
+        let Some(photo) = photo else { continue };
         spots.push((Spot::Photo(photo), place));
         let below = Rect {
             y: place.y + place.h,
@@ -597,8 +631,8 @@ fn spots_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::book::make;
     use crate::book::tests::{L, P, days_of, note, source};
+    use crate::book::{Spread, make};
     use crate::select::Amount;
     use crate::write::{DayTexts, Texts};
 
@@ -754,10 +788,10 @@ mod tests {
         let mut book = make(&source, &days_of(&source), Amount::Normal, &texts);
         // On either page, with the room of the photo beside it.
         for (name, moved) in [("L quote | LLLb", 0.0), ("LLLa | L quote", RIGHT)] {
-            let Spread::Day { template, .. } = &mut book.spreads[1] else {
+            let Spread::Day { laid, .. } = &mut book.spreads[1] else {
                 unreachable!()
             };
-            *template = name.into();
+            laid.template = name.to_owned().into();
             let second = (Spot::Second(0), rect(225.0 + moved, 14.0, 58.0, 153.0));
             assert_eq!(spots(&book, 1)[0], second);
             for nothing in [None, Some("\u{1F44D}".to_owned())] {
@@ -826,8 +860,64 @@ mod tests {
     fn a_route_and_a_spread_that_is_not_there_have_no_spots() {
         let mut book = make(&source(&[]), &[], Amount::Normal, &Texts::default());
         book.title = Choice::from(String::new());
-        book.spreads = vec![Spread::Route { route: 0 }];
+        book.spreads = vec![Spread::Route {
+            route: 0,
+            left_out: false,
+        }];
         assert!(spots(&book, 0).is_empty());
         assert!(spots(&book, 7).is_empty());
+    }
+
+    #[test]
+    fn the_title_and_the_photo_of_the_cover_can_be_hit() {
+        let source = source(&[&[L, P]]);
+        let mut book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
+        for (photo, place) in [
+            (book.days[0].photos[0], rect(78.5, 38.0, 140.0, 105.0)),
+            (book.days[0].photos[1], rect(102.5, 24.0, 92.0, 123.0)),
+        ] {
+            book.cover.edited = Some(Some(photo));
+            let title = (Spot::Title, rect(20.0, 156.0, 257.0, 46.0));
+            assert_eq!(
+                spots_of_part(&book, Part::Cover),
+                [title, (Spot::Cover(photo), place)]
+            );
+        }
+        book.cover.edited = Some(None);
+        assert_eq!(
+            spots_of_part(&book, Part::Cover),
+            [(Spot::Title, rect(20.0, 90.0, 257.0, 46.0))]
+        );
+        assert!(spots_of_part(&book, Part::Back).is_empty());
+    }
+
+    #[test]
+    fn a_part_that_is_left_out_can_be_hit_all_the_same() {
+        let source = source(&[&[L, P]]);
+        let mut book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
+        let before = spots_of_part(&book, Part::Spread(0));
+        assert_eq!(before, spots(&book, 0));
+        assert_eq!(before.len(), 5);
+        let Spread::Day { left_out, .. } = &mut book.spreads[0] else {
+            unreachable!()
+        };
+        *left_out = true;
+        assert_eq!(spots_of_part(&book, Part::Spread(0)), before);
+        book.spreads = vec![Spread::Route {
+            route: 0,
+            left_out: false,
+        }];
+        assert!(spots_of_part(&book, Part::Spread(0)).is_empty());
+        assert!(spots_of_part(&book, Part::Spread(7)).is_empty());
     }
 }

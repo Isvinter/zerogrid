@@ -30,6 +30,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::book_selftest::SELFTEST_BOOKS_ENV;
+use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{CommandError, CommandResult};
 use crate::selftest::SELFTEST_SYNC_ENV;
@@ -91,6 +93,11 @@ impl Accounts {
             viewer,
             gate: RwLock::new(()),
         }
+    }
+
+    /// Whose entries the page shows.
+    pub fn scope(&self) -> Scope {
+        self.viewer.scope()
     }
 
     /// Held by a command that writes entries for as long as it runs: the
@@ -203,16 +210,40 @@ fn switch<T>(
     (result.map_err(account_error), changed)
 }
 
-/// Changes the account (see [`switch`]), then tells the page whose entries
-/// it shows now. An open pairing code ends with another account: the device
-/// would belong to whoever saw the code first.
+/// As [`switch`], with the books: one that is being made stops first, and is
+/// not waited for, as it writes to nothing but its own folder. With an account
+/// open afterwards, the books made without one become its.
+pub(crate) fn switch_with_books<T>(
+    accounts: &Accounts,
+    app: &App,
+    books: &Books,
+    wait: Duration,
+    change: impl FnOnce(&App) -> Result<T, AppError>,
+) -> (CommandResult<T>, bool) {
+    // Before the wait, or one voice note after the other would keep it waiting.
+    books.stop();
+    let (result, changed) = switch(accounts, app, wait, |app| {
+        // One may have been started since; from here on none can be.
+        books.stop();
+        change(app)
+    });
+    if changed {
+        books.claim(accounts.scope());
+    }
+    (result, changed)
+}
+
+/// Changes the account (see [`switch_with_books`]), then tells the page whose
+/// entries it shows now. An open pairing code ends with another account: the
+/// device would belong to whoever saw the code first.
 fn change_account<T>(
     handle: &AppHandle,
     change: impl FnOnce(&App) -> Result<T, AppError>,
 ) -> CommandResult<T> {
     let app = handle.state::<App>();
     let accounts = handle.state::<Accounts>();
-    let (result, changed) = switch(&accounts, &app, CHANGE_WAIT, change);
+    let books = handle.state::<Books>();
+    let (result, changed) = switch_with_books(&accounts, &app, &books, CHANGE_WAIT, change);
     if changed {
         handle.state::<Transfer>().close_code();
     }
@@ -231,12 +262,13 @@ fn change_account<T>(
 }
 
 /// The name Base has at the server: the computer's, else "Base". The
-/// accounts, sync and messages self-tests always say "Base": their pictures show no real names.
+/// accounts, sync, messages and books self-tests always say "Base": their pictures show no real names.
 fn device_name() -> String {
     let selftest = [
         SELFTEST_ACCOUNTS_ENV,
         SELFTEST_SYNC_ENV,
         SELFTEST_MESSAGES_ENV,
+        SELFTEST_BOOKS_ENV,
     ]
     .iter()
     .any(|name| std::env::var_os(name).is_some());
@@ -357,8 +389,9 @@ pub async fn account_remove_device(handle: AppHandle, device_id: Uuid) -> Comman
 
 /// Removes the open account with all it owns from this device, once the
 /// password is right: it is checked like at `account_unlock` (same codes, and
-/// wrong tries count the same), and only then is anything removed.
-fn remove_account(app: &App, password: &str) -> Result<(), AppError> {
+/// wrong tries count the same), and only then is anything removed. Returns
+/// whose it was: the books of the account are left for the caller.
+pub(crate) fn remove_account(app: &App, password: &str) -> Result<Uuid, AppError> {
     let user = app
         .accounts()?
         .current
@@ -367,16 +400,18 @@ fn remove_account(app: &App, password: &str) -> Result<(), AppError> {
     app.unlock(user, password)?;
     app.remove_account_from_device()?;
     crate::media::forget_messages(app);
-    Ok(())
+    Ok(user)
 }
 
 /// Removes the open account from this device, after `account-changed` goes
 /// out with the new overview. `busy` while a recording runs or entries are
-/// still being saved. The password is never logged nor part of an error.
+/// still being saved; `books_left` if the account is gone, but not all of its
+/// books. The password is never logged nor part of an error.
 #[tauri::command]
 pub async fn account_remove(handle: AppHandle, password: String) -> CommandResult<()> {
     blocking(handle, move |handle| {
-        change_account(handle, |app| remove_account(app, &password))
+        let user = change_account(handle, |app| remove_account(app, &password))?;
+        handle.state::<Books>().forget(user)
     })
     .await
 }

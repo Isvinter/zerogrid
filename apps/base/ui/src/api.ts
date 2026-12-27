@@ -1541,6 +1541,136 @@ export const packList = {
   deleteList: (route: string) => invoke<PackListView>("pack_delete_list", { route }),
 };
 
+/** `stopped`: by the user or the end of Base; `null`: not known, see `unread`. */
+export type BookStage = "finished" | "stopped" | "model_gone" | "failed" | null;
+
+export interface BookEntry {
+  id: string;
+  /** Empty while the book has none yet. */
+  title: string;
+  period: string;
+  pages: number;
+  /** The key of the picture of its cover, for `bookPartUrl`. */
+  cover: string | null;
+  stage: BookStage;
+  created_ms: number | null;
+  /** Why it cannot be read, if so; `newer`: it is healthy, a newer Base made it. */
+  unread: "damaged" | "newer" | null;
+}
+
+/** How far the book being made is; `total` 0: not known yet. */
+export interface RunningBook {
+  book: string;
+  stage: "speech" | "photos" | "judge" | "captions" | "texts" | "pages";
+  done: number;
+  total: number;
+}
+
+export interface BooksOverview {
+  books: BookEntry[];
+  running: RunningBook | null;
+}
+
+export type BookAmount = "short" | "normal" | "many";
+
+/** What a book is made of; `title` `null`: a model or Base finds one. */
+export interface BookOrder {
+  tours: string[];
+  other_days: boolean;
+  amount: BookAmount;
+  title: string | null;
+}
+
+interface ByRole<T> {
+  judge: T;
+  writer: T;
+}
+
+export interface BookModels {
+  address: string;
+  chosen: ByRole<string | null>;
+  /** Those Base takes where nothing is chosen. */
+  suggested: ByRole<string | null>;
+  /** Those a book would be made with. */
+  used: ByRole<string | null>;
+  choices: ByRole<{ name: string; size: number }[]>;
+  problem: "ollama_silent" | "ollama_old" | "ollama_error" | "not_here" | "model_missing" | "no_model" | null;
+}
+
+/** What a book of some tours would be made of. */
+export interface BookCheck {
+  /** Without those of other days. */
+  photos: number;
+  other_days: number;
+  notes: number;
+  /** Voice notes without a text. */
+  untranscribed: number;
+  speech_ready: boolean;
+  /** The one a book gets without a model. */
+  title: string;
+  models: BookModels;
+}
+
+/** What can be clicked on a part of a book; in millimetres from its upper left corner. */
+export type Spot = { x: number; y: number; w: number; h: number } & (
+  | { kind: "photo" | "caption" | "cover"; photo: string }
+  | { kind: "day_text" | "quote" | "second"; day: number }
+  | { kind: "title" }
+);
+
+/** The front, a spread or the back of a book; its place in the list is the one for `bookPartUrl`. */
+export interface BookPart {
+  /** Changes with what the part shows. */
+  key: string;
+  left_out: boolean;
+  spots: Spot[];
+}
+
+export interface OpenBook {
+  entry: BookEntry;
+  order: BookOrder;
+  /** Sentences of the core: what is not in the book, or why it is not finished. */
+  remarks: string[];
+  /** The place of a map in a book, in millimetres. */
+  map_place: { width: number; height: number };
+  /** In reading order; none while the book is not finished. */
+  parts: BookPart[];
+  /** The ways no map was drawn for yet. */
+  maps: { route: number; line: Line }[];
+}
+
+/** `coarse`: the photos too coarse for a good print, with the name of their day and the dpi. */
+export interface SavedPdf {
+  pages: number;
+  coarse: [string, number][];
+}
+
+/** Photo books of the open account, or of nobody. */
+export const books = {
+  overview: () => invoke<BooksOverview>("books_overview"),
+  check: (tours: string[]) => invoke<BookCheck>("book_check", { tours }),
+  /** Returns the id at once; `books:progress` and `books:changed` tell the rest. `plain`: no model is asked. */
+  create: (order: BookOrder, plain: boolean) => invoke<string>("book_create", { order, plain }),
+  cancel: () => invoke<void>("book_cancel"),
+  resume: (id: string, plain: boolean) => invoke<void>("book_resume", { id, plain }),
+  open: (id: string) => invoke<OpenBook>("book_open", { id }),
+  delete: (id: string) => invoke<void>("book_delete", { id }),
+  /** The map of a way; `null`: none can be drawn, the line stays for good. `books:changed` does not follow. */
+  setMap: (id: string, route: number, map: { jpeg: Uint8Array; credit: string } | null) =>
+    invoke<void>("book_set_map", map?.jpeg ?? new Uint8Array(), {
+      // A header holds ASCII only.
+      headers: { book: id, route: String(route), credit: encodeURIComponent(map?.credit ?? "") },
+    }),
+  /** `print`: with bleed and photos in full, for a printer. */
+  pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("book_pdf", { id, print, path }),
+  /** How many books go with the open account. */
+  ofAccount: () => invoke<number>("books_of_account"),
+  models: () => invoke<BookModels>("book_models"),
+  /** Replaces all three; `null` leaves it to Base. `not_here` for an address elsewhere. */
+  setModels: (address: string | null, judge: string | null, writer: string | null) =>
+    invoke<void>("book_set_models", { address, judge, writer }),
+};
+
 export const events = {
   onFix: (handler: (fix: Fix) => void): Promise<UnlistenFn> =>
     listen<Fix>("location:fix", (e) => handler(e.payload)),
@@ -1590,6 +1720,10 @@ export const events = {
     listen<{ chats: string[] }>("sync:messages", (e) => handler(e.payload.chats)),
   /** Somebody is seen or no longer, or their position changed. */
   onLivePositions: (handler: () => void): Promise<UnlistenFn> => listen("live:positions", () => handler()),
+  onBooksProgress: (handler: (running: RunningBook) => void): Promise<UnlistenFn> =>
+    listen<RunningBook>("books:progress", (e) => handler(e.payload)),
+  /** A book began, went on, ended or was deleted. */
+  onBooksChanged: (handler: () => void): Promise<UnlistenFn> => listen("books:changed", () => handler()),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };
@@ -1607,4 +1741,9 @@ export function mediaUrl(id: string, thumb = false): string {
 /** `mediaUrl` for the picture of a message, or a photo or voice note (`PreviewMedia.id`) of a tour in one. */
 export function messageMediaUrl(id: string, thumb = false): string {
   return mediaUrl(`message/${id}`, thumb);
+}
+
+/** URL of a page or spread of a book, `width` pixels wide; the key changes with what it shows. */
+export function bookPartUrl(id: string, part: number, key: string, width: number): string {
+  return `${convertFileSrc("", "book")}${id}/part/${part}?k=${encodeURIComponent(key)}&w=${width}`;
 }

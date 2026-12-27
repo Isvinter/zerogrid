@@ -53,6 +53,10 @@
  *    damaged list, the route deleted), report, exit, see
  *    pack-selftest.ts. With OUTDOOR_SNAPSHOT a picture of the sidebar in the
  *    state OUTDOOR_SELFTEST_PACK_SHOT names.
+ *  - OUTDOOR_SELFTEST_BOOKS=<zip> with OUTDOOR_SELFTEST_BOOKS_PDF=<file> and
+ *    OUTDOOR_WHISPER=<stand-in>: make photo books of a tour package with an
+ *    Ollama played in this process, leaf through them, save them as PDF,
+ *    remove them with their account, report, exit, see books-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -90,6 +94,8 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
+import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
+import type { BooksView } from "./books-view";
 import { bodySelfTest } from "./body-selftest";
 import type { BodyForm } from "./body-form";
 import type { GearView } from "./gear-view";
@@ -984,7 +990,12 @@ export async function openSection(section: Section): Promise<void> {
   const area = parentOf(section);
   await openView(area);
   if (section === area) return;
-  const row = area === "maps" ? `maps-row-${section.slice("maps-".length)}` : `settings-${section}`;
+  const row =
+    section === "creative-new"
+      ? "books-new"
+      : area === "maps"
+        ? `maps-row-${section.slice("maps-".length)}`
+        : `settings-${section}`;
   clickElement(document.getElementById(row) as HTMLElement);
   await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
 }
@@ -1121,6 +1132,9 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
     "account-change-password", "account-remove", "account-password-form", "account-panel-message", "account-lock",
   ],
   speech: ["speech-status", "speech-help", "whisper-download", "whisper-cancel", "whisper-progress", "whisper-language"],
+  "creative-models": [
+    "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
+  ],
   advanced: [
     "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
     "loc-gpsd", "loc-stop", "follow", "loc-status",
@@ -1130,7 +1144,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
 
 /**
  * "Einstellungen" is only rows: "Konto", "Verbindungen", "Körperdaten" (no
- * account is open), "Spracherkennung", "Erweitert" and "Über ZeroGrid", each
+ * account is open), "Spracherkennung", "Kreativ", "Erweitert" and "Über ZeroGrid", each
  * opening its own page; "Verbindungen"
  * holds the server and the share, each on a card, and "Gerät verbinden"
  * switches the share on by itself and says what its code is for. No address
@@ -1151,7 +1165,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
     const subpages: Record<string, unknown> = {};
-    for (const page of ["body", "speech", "advanced", "about"] as const) {
+    for (const page of ["body", "speech", "creative-models", "advanced", "about"] as const) {
       clickElement(el(`settings-${page}`));
       await until(`section ${page}`, () => !el(`view-${page}`).hidden);
       const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
@@ -1237,7 +1251,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     report.ok =
       JSON.stringify(report.rows) ===
-        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Erweitert", "Über ZeroGrid"]) &&
+        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Erweitert", "Über ZeroGrid"]) &&
       report.only_rows === true &&
       report.rows_first_in_view === true &&
       report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
@@ -3924,8 +3938,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "gear", "maps", "maps-regions", "maps-build", "maps-airspace", "settings",
-      "connections", "body", "speech", "advanced", "about",
+      "plan", "tours", "stats", "creative", "creative-new", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
+      "settings", "connections", "body", "speech", "creative-models", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -4051,8 +4065,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Ausrüstung", "Nachrichten", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Packen", "Nachr.", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Ausrüstung", "Nachrichten", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Packen", "Nachr.", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&
@@ -6208,6 +6222,7 @@ export async function runDiagnostics(
   messages: MessagesView,
   replay: ReplayBar,
   body: BodyForm,
+  booksView: BooksView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6228,6 +6243,8 @@ export async function runDiagnostics(
   if (bodyTour) return bodySelfTest(toursPanel, body, bodyTour);
   const packSetup = await invoke<PackSelftestSetup | null>("selftest_pack");
   if (packSetup) return packSelfTest(view, packPage, packSetup);
+  const bookTours = await invoke<BooksSelftestSetup | null>("selftest_books");
+  if (bookTours) return booksSelfTest(view, toursPanel, booksView, bookTours);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");
