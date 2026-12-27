@@ -28,6 +28,18 @@ Daraus folgt:
 - **Tagestexte aus bloßen Angaben lesen sich wie ein Protokoll** und zählen Fotos auf. Dagegen helfen Beispiele in der Anweisung und eine Grenze für Zahlen.
 - **Eine erfundene Notiz glätten beide großen Modelle gut**; eines überschritt 160 Zeichen, also muss Code die Länge prüfen.
 
+Drei Modelle an derselben erfundenen Notiz und erfundenen Angaben (Wunsch des Nutzers: `qwen4:35b` und `muse-glimmer-1.5` statt `qwen3.8:27b`, dessen deutscher Stil ihm nicht gefällt):
+
+| Modell | Tagestext | Zeit je Tagestext |
+|---|---|---|
+| `gemma4:31b` | richtig, aber trotz Beispiel ein Protokoll | 1,3 s |
+| `qwen4:35b` (die vorhandene, veränderte Fassung) | erzählt lebendig, erfindet aber: „auf schmalem Pfad“, „dreißigminütige Pause“ statt 35 Minuten; ein kaputtes Wort | 0,5 s |
+| `muse-glimmer-1.5` | erzählt, nichts Erfundenes | 3 bis 5 s |
+
+- `qwen4:35b` belegt trotz 36 GB Dateigröße nur 24 GB Grafikspeicher und bewertet Fotos in 0,24 s (5,5 bis 7,2 bei 20 Fotos).
+- **`muse-glimmer-1.5` kann nicht ohne Nachdenken** (Stufen `low` bis `xhigh`). Mit `none` und 400 Tokens blieb jede Antwort leer; mit `low` brauchte es bis zu 865. Die Stufe und die Länge richten sich deshalb nach dem Modell. Zum Bewerten scheidet es aus: Die Ziffer käme erst nach dem Nachdenken.
+- Zahlwörter stecken auch in Zusammensetzungen („dreißigminütig“); die Prüfung muss sie dort finden.
+
 Nicht gemessen: ob eine Rangfolge dem Geschmack des Nutzers entspricht, und `clef-flash` (noch nicht geladen). Beides klärt Aufgabe 8.
 
 ## Global Constraints
@@ -40,7 +52,7 @@ Nicht gemessen: ob eine Rangfolge dem Geschmack des Nutzers entspricht, und `cle
 - Kein Fehler eines Modells verhindert das Buch. Ein durchgefallener Text wird genau einmal neu geschrieben, danach gilt die schlichte Fassung.
 - Notizen werden nie geändert.
 - Unterschrift höchstens 8 Wörter; Tagestext 2 bis 4 Sätze, höchstens 420 Zeichen, höchstens 3 Zahlen; Zitat höchstens 160 Zeichen; Titel höchstens 40 Zeichen.
-- Fotos gehen als JPEG mit höchstens 896 Pixeln Kantenlänge ans Modell, ohne Metadaten. „Nachdenken“ ist aus (`reasoning_effort: "none"`), Temperatur 0 beim Bewerten, 0,2 beim Schreiben.
+- Fotos gehen als JPEG mit höchstens 896 Pixeln Kantenlänge ans Modell, ohne Metadaten. „Nachdenken“ ist aus (`reasoning_effort: "none"`), beim Schreiben mit Modellen, die das nicht können, auf der niedrigsten Stufe. Temperatur 0 beim Bewerten, 0,2 beim Schreiben.
 - `unsafe`, `unwrap`, `expect`, `panic` sind außerhalb von Tests verboten. `cargo fmt --all --check` und `cargo clippy -p <crate> --all-targets -- -D warnings` sind vor jedem Commit sauber.
 - Code und Kommentare Englisch, Doku und Anweisungen an das Modell Deutsch. Beispiele in Anweisungen und Tests sind erfunden: nichts aus echten Notizen, Fotos oder Orten kommt ins Repo.
 - `zerogrid-server` (Wurzel) und `spikes/` nie anfassen; Dateien beim `git add` einzeln nennen. Commits enden mit der `Co-Authored-By`-Zeile des schreibenden Modells.
@@ -124,7 +136,7 @@ pub(crate) fn numbers(text: &str) -> BTreeSet<String>;
 
 Regeln:
 - Alle: Ränder, umschließende Anführungszeichen und Markdown-Sterne weg; leer, mehrzeilig oder nicht druckbar (`is_printable`) fällt durch. Englisch fällt durch: zwei oder mehr der Wörter `the, and, with, of, is, on`.
-- `numbers`: Ziffernfolgen ohne Tausenderpunkt, Komma und Uhrzeit bleiben ganz („2.310“ → „2310“, „5,2“, „07:10“ und „7:10“ gleich). Dazu Zahlwörter von zwei bis zwölf, die Zehner und glatte Hunderter und Tausender („zweihundert“ → „200“). „ein“ zählt nie.
+- `numbers`: Ziffernfolgen ohne Tausenderpunkt, Komma und Uhrzeit bleiben ganz („2.310“ → „2310“, „5,2“, „07:10“ und „7:10“ gleich). Dazu Zahlwörter von zwei bis zwölf, die Zehner und glatte Hunderter und Tausender („zweihundert“ → „200“), auch als Anfang eines Worts auf -minütig, -stündig, -tägig, -fach („dreißigminütige“ → „30“). „ein“ zählt nie.
 - `caption`: höchstens 8 Wörter, kein Punkt am Ende (wird entfernt), nicht gleich einer aus `used` (ohne Groß/klein und Satzzeichen).
 - `day_text`: Längen aus den Global Constraints; jede Zahl steht in `known`; „steil“ nur bei `facts.steep`, „anstrengend“ nur bei `facts.strenuous` oder wenn der Wortstamm in `notes` steht; keines der Wörter Foto, Bild, Aufnahme; keines dieser Gefühlswörter, außer der Stamm steht in `notes`: glücklich, stolz, erschöpft, müde, froh, begeistert, atemberaubend, unvergesslich, wunderschön, traumhaft, beeindruckend, herrlich, idyllisch, majestätisch, malerisch.
 - `quote`: höchstens 160 Zeichen; jede Zahl steht in der Notiz; mindestens 70 % der Wörter ab 4 Buchstaben kommen aus der Notiz (gleich in den ersten 5 Buchstaben, kürzere als Anfang des anderen).
@@ -139,6 +151,7 @@ const NOTE: &str = "ähm ja also wir sind jetzt oben äh am Sattel, war schon zi
 #[test] fn an_invented_scene_fails() { assert!(quote("Am Abend saßen wir glücklich vor der Hütte und lachten.", NOTE).is_err()); }
 #[test] fn a_long_quote_fails() { assert!(quote(&NOTE[..NOTE.floor_char_boundary(200)], NOTE).is_err()); }
 #[test] fn numbers_are_read_in_words_and_digits() { assert_eq!(numbers("zweihundert Meter um 7:10, 2.310 m und 5,2 km"), set(["200", "07:10", "2310", "5,2"])); }
+#[test] fn a_number_inside_a_word_is_read() { assert_eq!(numbers("eine dreißigminütige Pause"), set(["30"])); }
 #[test] fn a_rounded_number_fails() { /* known: 940 m */ assert!(day_text("Es ging los. Knapp 1000 Meter führte der Weg hinauf.", known, "", &f).is_err()); }
 #[test] fn steep_needs_the_numbers_or_the_note() { /* ok with facts.steep, ok with "steil" in the notes, else an error */ }
 #[test] fn a_feeling_needs_a_note() { /* "Müde ging es hinab": error; ok with "bin müde" in the notes */ }
@@ -322,9 +335,10 @@ impl Ollama {
 Regeln:
 - Agent: `proxy(None)`, `max_redirects(0)`, Antwort höchstens 4 MB. Zeitgrenze: Verbinden 5 s, ganze Anfrage 180 s (das erste Mal lädt das Modell). Verbindungsfehler und Zeitüberschreitung sind `Gone`, HTTP 4xx/5xx mit Antwort ist `Answer`; drei `Answer` hintereinander mit HTTP 5xx sind `Gone`.
 - Fähigkeiten kommen aus `capabilities` in `/api/show`: `vision`, `completion`, Entscheidungsmodell bei `decision`. Wie Ollama 0.40 ein Entscheidungsmodell wirklich meldet, prüft Aufgabe 8 am geladenen `clef-flash`; bis dahin gilt auch `family`/Name mit `clef` als solches. Modelle mit `remote_host` oder `remote_model` und Namen auf `:cloud` oder `-cloud` sind `Elsewhere`.
+- Ein Modell, das immer nachdenkt, ist als `Judge` `Cannot`.
 - **Bewerten mit gewöhnlichem Modell**, zwei Anfragen an `/v1/chat/completions`: (1) „Wie gut eignet sich dieses Foto für ein gedrucktes Tourenbuch? 1 = unbrauchbar, 5 = durchschnittlich, 9 = herausragend. Antworte nur mit einer Ziffer von 1 bis 9.“, `temperature 0`, `max_tokens 3`, `logprobs true`, `top_logprobs 20`; Note = Summe Ziffer × Wahrscheinlichkeit über die Ziffern 1–9, geteilt durch deren Summe; ohne `logprobs` zählt die Ziffer selbst. (2) Art mit `response_format` `json_schema` und den fünf deutschen Namen.
 - **Bewerten mit Entscheidungsmodell**, eine Anfrage an `/v1/systemone`: `images` als reines Base64, `state` „Ein Foto von einer Tour, für ein gedrucktes Buch.“, Frage `mark` (`score` mit fünf beschriebenen Stufen von „unbrauchbar: verwackelt, verdeckt oder nichts zu erkennen“ bis „herausragend: klares Motiv, gutes Licht, stimmiger Aufbau“) und `kind` (`choice`). Note = 1 + 2 × `score`.
-- **Schreiben:** `/v1/chat/completions`, `temperature 0.2`, `max_tokens 400`, `reasoning_effort "none"`. `finish_reason` ungleich `stop` oder leerer Inhalt ist `Answer`.
+- **Schreiben:** `/v1/chat/completions`, `temperature 0.2`. Nennt `/api/show` für das Nachdenken Stufen ohne `false`/`off`/`none`, dann die niedrigste Stufe und `max_tokens 3000`, sonst `reasoning_effort "none"` und `max_tokens 400`. Nur `content` ist der Text, `reasoning` wird verworfen. `finish_reason` ungleich `stop` oder leerer Inhalt ist `Answer`.
 - Fehlertexte enthalten nie Inhalte von Fotos, Notizen oder Antworten.
 
 - [ ] **Step 1: Tests schreiben** (Server auf `127.0.0.1:0` in einem Thread, feste Antworten, merkt sich Anfragen):
@@ -337,6 +351,8 @@ Regeln:
 #[test] fn the_mark_is_what_the_model_expects() { /* 7: 0.5, 8: 0.5 */ assert!((j.mark - 7.5).abs() < 0.01); }
 #[test] fn a_mark_without_probabilities_is_the_digit() { assert_eq!(j.mark, 7.0); }
 #[test] fn a_decision_model_is_asked_once_for_both() { /* score 3.0, choice "Unterkunft" */ assert_eq!((j.mark, j.kind, requests), (7.0, Kind::Lodging, 1)); }
+#[test] fn a_model_that_always_thinks_gets_its_lowest_level_and_more_room() { assert_eq!((sent["reasoning_effort"].as_str(), sent["max_tokens"].as_u64()), (Some("low"), Some(3000))); }
+#[test] fn a_model_that_always_thinks_does_not_judge() { assert!(matches!(e, OllamaError::Cannot { .. })); }
 #[test] fn an_answer_cut_short_is_no_answer() { assert!(matches!(e, ModelError::Answer(_))); }
 #[test] fn nobody_there_is_gone() { assert!(matches!(e, ModelError::Gone(_))); }
 #[test] fn a_model_that_cannot_see_does_not_judge() { assert!(matches!(e, OllamaError::Cannot { .. })); }
@@ -387,11 +403,13 @@ Regeln: Ohne eine dieser Angaben fragt das Programm kein Modell. Rollen und Mode
 
 Nichts davon kommt ins Repo außer dem Ergebnis in Worten.
 
-Kandidaten: vorhanden `gemma4:31b`, `qwen3.8:27b`, `qwen3.5:9b`, `gemma4:e4b`. Zum Laden, nur mit Zustimmung des Nutzers: `clef-flash` (rund 12 GB, Entscheidungsmodell, Grundlage ist `qwen3.5:9b`, damit direkt vergleichbar) und `mistral-small3.2` (15 GB, für deutsche Texte). Nur wenn `clef-flash` klar vorn liegt, lohnt ein Blick auf das größere `clef`.
+Kandidaten zum Bewerten: `gemma4:31b`, `qwen4:35b`, `qwen3.5:9b`, `clef-flash`. Für Texte: `gemma4:31b`, `qwen4:35b`, `muse-glimmer-1.5`. Für Unterschriften dieselben drei. `qwen3.8:27b` ist auf Wunsch des Nutzers nicht dabei.
+
+Zu laden, nur mit Zustimmung des Nutzers: `clef-flash` (rund 12 GB, Entscheidungsmodell, Grundlage ist `qwen3.5:9b`, damit direkt vergleichbar). Von `qwen4:35b` ist nur eine nachträglich veränderte Fassung („abliterated“) da; erfindet sie im Vergleich viel oder schreibt kaputte Wörter, lohnt das Original (`qwen4:35b-a3b`, 37 GB), wieder nach Rückfrage. Das größere `clef` nur, wenn `clef-flash` klar vorn liegt.
 
 - [ ] **Step 1:** Mit Zustimmung laden. Prüfen, was `/api/show` zu `clef-flash` meldet, und die Erkennung in Aufgabe 6 daran festmachen.
 - [ ] **Step 2: Fotos.** Eine lokale Seite mit 40 Paaren aus beiden Probesätzen (keine Serien, je zur Hälfte Paare, bei denen die Modelle sich uneinig sind): Der Nutzer tippt je Paar an, welches er drucken würde. Dauer etwa 5 Minuten. Danach je Modell zählen, wie oft es zustimmt; zum Vergleich die Auswahl ohne Modell. Bei 40 Paaren zählen nur Abstände ab 6 Paaren.
-- [ ] **Step 3: Texte.** Tagestexte, geglättete Notizen und je 10 Unterschriften von `gemma4:31b`, `qwen3.8:27b` und `mistral-small3.2`, ohne Namen und gemischt auf derselben Seite; der Nutzer wählt je Zeile das beste und streicht Falsches an. Dazu zählt Code, wie oft die Prüfungen ablehnen.
+- [ ] **Step 3: Texte.** Tagestexte, geglättete Notizen und je 10 Unterschriften von `gemma4:31b`, `qwen4:35b` und `muse-glimmer-1.5`, ohne Namen und gemischt auf derselben Seite; der Nutzer wählt je Zeile das beste und streicht Falsches an. Dazu zählt Code, wie oft die Prüfungen ablehnen.
 - [ ] **Step 4: Vorgabe wählen.** Bei Gleichstand gewinnt ein einziges Modell für alles, weil es weniger Speicher und keinen Wechsel braucht. Ergebnis mit Zahlen in den Abschnitt „Modell“ der Spec.
 - [ ] **Step 5:** Beide Bücher mit der Vorgabe bauen, alle Seiten ansehen, jede Aussage gegen Track, Foto und Notiz prüfen, Zeit messen (Ziel: 80 Fotos unter 5 Minuten). Fehler beheben; Anweisungen dürfen sich ändern, die Prüfungen nicht weicher werden.
 - [ ] **Step 6:** PDFs auf den Schreibtisch des Nutzers, nach seinem Urteil fragen. **Halt.**
