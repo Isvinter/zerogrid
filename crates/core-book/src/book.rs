@@ -93,7 +93,7 @@ pub struct BookPhoto {
     pub taken: Option<LocalTime>,
     pub width: u32,
     pub height: u32,
-    /// The higher, the better; from 0 to 1.
+    /// The higher, the better; from 0 to 1, for people up to 1.4.
     pub score: f32,
     pub caption: Choice<String>,
     pub crop: Choice<Crop>,

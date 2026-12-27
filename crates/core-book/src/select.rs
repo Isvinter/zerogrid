@@ -131,9 +131,10 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
     let usual = most_frequent(standing.iter().filter_map(|&i| kinds[i])).map(|(kind, _)| kind);
     let rated: Vec<Rated> = photos
         .into_iter()
-        .map(|(photo, measured, judged)| {
+        .zip(&kinds)
+        .map(|((photo, measured, judged), kind)| {
             let rank = judged.map(|(_, rank)| rank).filter(|rank| !rank.is_nan());
-            let people = judged.is_some_and(|(kind, _)| kind == Kind::People);
+            let people = kind.or(usual) == Some(Kind::People);
             Rated {
                 score: if by_mark {
                     let more = if people { PEOPLE } else { 0.0 };
@@ -743,6 +744,28 @@ mod tests {
         let p = pick(photos, Amount::Short);
         assert_eq!(ids(&p.chosen), [1, 2, 3, 4]);
         assert_eq!(score_of(&p, 6), 0.5);
+    }
+
+    #[test]
+    fn among_people_a_photo_without_a_mark_is_not_left_behind() {
+        let mut photos: Vec<Input> = [0.9, 0.8, 0.7, 0.2, 0.1]
+            .into_iter()
+            .zip(1..)
+            .map(|(rank, i)| of_kind(shot(i, Some(0), 1.0), Kind::People, rank))
+            .collect();
+        photos.push(shot(6, Some(0), 1.0));
+        let p = pick(photos, Amount::Short);
+        assert_eq!(ids(&p.chosen), [1, 2, 3, 6]);
+    }
+
+    #[test]
+    fn people_come_first_on_the_cover_too() {
+        let photos = vec![
+            marked(shot(1, Some(0), 1.0), 0.8),
+            of_kind(shot(2, Some(HOUR), 1.0), Kind::People, 0.6),
+        ];
+        let day = pick(photos, Amount::Normal);
+        assert_eq!(cover(&[day]), Some(Uuid::from_u128(2)));
     }
 
     #[test]

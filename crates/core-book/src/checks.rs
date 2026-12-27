@@ -60,6 +60,9 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
         return Err("Ohne Zahlen in Ziffern.".into());
     }
     let lower = text.to_lowercase();
+    if words(&lower).any(|word| word == "uhr") {
+        return Err("Ohne die Uhrzeit.".into());
+    }
     if of_the_picture(&lower) {
         return Err("Beschreibe, was da ist, nicht das Bild.".into());
     }
@@ -84,31 +87,23 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
 /// Words for people nobody knows. Those in a private book are known, only not
 /// to the model.
 fn is_a_stranger(word: &str) -> bool {
-    const WORDS: [&str; 22] = [
-        "person",
-        "personen",
-        "mensch",
-        "menschen",
-        "mann",
-        "männer",
-        "frau",
-        "frauen",
-        "wanderer",
-        "wanderin",
-        "wanderern",
-        "bergsteiger",
-        "bergsteigerin",
-        "bergsteigern",
-        "kletterer",
-        "kletterin",
-        "kletterern",
-        "radfahrer",
-        "radfahrerin",
-        "radler",
-        "skifahrer",
-        "jemand",
+    const WORDS: &str = "person personen mensch menschen mann mannes männer männern frau frauen \
+                         leute leuten jemand jemanden jemandem";
+    const DOERS: [&str; 7] = [
+        "wander",
+        "bergsteig",
+        "bergwander",
+        "kletter",
+        "radfahr",
+        "radl",
+        "skifahr",
     ];
-    WORDS.contains(&word)
+    // „Wanderer“ and „Wanderinnen“, but not „wandern“ or „Klettern“.
+    let doer = |stem: &str| {
+        let end = word.strip_prefix(stem);
+        end.is_some_and(|end| ["er", "ers", "ern", "erin", "erinnen", "in", "innen"].contains(&end))
+    };
+    WORDS.split_whitespace().any(|w| w == word) || DOERS.into_iter().any(doer)
 }
 
 /// Whether a caption in lower case speaks of the picture, not of what is on it.
@@ -796,6 +791,10 @@ mod tests {
             "Person am Fels",
             "Ein Mann mit Mütze",
             "Zwei Bergsteiger am Seil",
+            "Mit anderen Wanderern am Tor",
+            "Radfahrerinnen am Brunnen",
+            "Radler vor dem Laden",
+            "Leute am Steg",
         ] {
             assert!(
                 caption(text, &[]).unwrap_err().contains("bekannt"),
@@ -803,12 +802,14 @@ mod tests {
             );
         }
         for text in [
-            "Trinkpause auf dem Gletscher",
-            "Selfie im Wald",
+            "Kuchen auf der Bank",
+            "Klettern am Turm",
+            "Beim Wandern am Kanal",
             "Schneemann am Zaun",
         ] {
             assert_eq!(caption(text, &[]).as_deref(), Ok(text));
         }
+        assert!(caption("Rast um acht Uhr", &[]).is_err());
     }
 
     #[test]

@@ -182,7 +182,7 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 - **Unterschrift:** höchstens acht Wörter und 80 Zeichen, wie jemand ein Album beschriftet, der dabei
   war, ohne über das Bild selbst zu reden („im Vordergrund“); keine zweimal am selben Tag. Die Leute auf
   den Fotos kennt der Leser, das Modell nicht: „Person“, „Mann“ oder „Wanderer“ werden abgelehnt, dort
-  steht, was geschieht („Trinkpause auf dem Gletscher“). Das Modell erfährt die Uhrzeit, um das Licht
+  steht, was geschieht („Mittagspause am Brunnen“). Das Modell erfährt die Uhrzeit, um das Licht
   richtig zu deuten. Namen erst, wenn Base Personen erkennt (eigenes Vorhaben).
 - **Tagestext:** zwei bis vier Sätze aus fertig berechneten Angaben (Strecke, Aufstieg, steilster
   Abschnitt mit Uhrzeit, Pausen, höchster Punkt), den Unterschriften der gewählten Fotos und den
@@ -240,8 +240,8 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 Versuch am 2026-12-26 auf dem Rechner des Nutzers: `gemma4:31b` und `qwen3.8:27b` brauchen etwa eine
 Sekunde je Foto, dazu bis zu einer Minute zum Laden, und halten das Schema ein. Unterschriften
-stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte keinen Tagestext (Antwort
-abgeschnitten).
+stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte damals keinen Tagestext
+(Antwort abgeschnitten); mit den Anweisungen und Einstellungen aus Schritt 2 schreibt es zuverlässig.
 
 **Vergleich vom 27.12.2026** (der Nutzer urteilte, ohne die Modelle zu kennen):
 
@@ -249,7 +249,7 @@ abgeschnitten).
   ihm überein, `qwen3.5:9b` 21-mal, also kein Unterschied. In allen 8 Paaren, in denen nur ein Foto
   Menschen als Motiv hatte, nahm er dieses. Mit dem Vorrang für Menschen werden es 23 bis 26 von 36
   (an denselben Paaren gemessen). `clef-flash` erkennt Menschen seltener (7 statt 12 Fotos).
-- *Schreiben*, 12 Fragen: `muse-glimmer-1.5` 6-mal vorn, `qwen4:35b` 3-mal, `gemma4:31b` 2-mal, zweimal
+- *Schreiben*, 13 Stimmen zu 12 Fragen (einmal schrieben zwei Modelle dasselbe): `muse-glimmer-1.5` 6-mal vorn, `qwen4:35b` 3-mal, `gemma4:31b` 2-mal, zweimal
   keins. Wenige Fragen, aber auch der Ton gefiel.
 - *Vorgabe:* Zum Bewerten genügt das kleinste, `qwen3.5:9b`; es passt neben `muse-glimmer-1.5` in 32 GB
   Grafikspeicher. Zufälligkeit 0,5. Ein Buch aus 77 Fotos dauert damit knapp zwei Minuten.

@@ -271,7 +271,8 @@ Jede Aufgabe kann auch ein eigenes Modell haben. Hier bewertet `clef-flash`, den
 cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --judge-model clef-flash --model gemma4:31b
 ```
 
-Am besten gefielen im Vergleich `qwen3.5:9b` zum Bewerten und `muse-glimmer-1.5` zum Schreiben:
+Empfohlen: `muse-glimmer-1.5` schrieb im Vergleich die besten Texte, und beim Bewerten war das kleine
+`qwen3.5:9b` so gut wie die großen:
 
 ```sh
 cargo run --release -p book-cli -- folder ~/Bilder/Sommer -o ~/Schreibtisch/sommer.pdf --judge-model qwen3.5:9b --model muse-glimmer-1.5
@@ -305,6 +306,7 @@ einer Seite. Die Notizen selbst ändert das Programm nie.
   Kilometern können 12 Kühe werden,
 - eine kleine Zahl von Gefühlen, etwa „müde“ oder „herrlich“, dazu „steil“ und „anstrengend“,
 - die Länge,
+- ob eine Unterschrift von „Person“, „Mann“, „Wanderer“ und Ähnlichem spricht,
 - wie nah ein Zitat an der Notiz bleibt.
 
 Es prüft **nicht**, ob Orte, Namen, Wetter und Gründe stimmen und ob ein Foto wirklich zeigt, was darunter
