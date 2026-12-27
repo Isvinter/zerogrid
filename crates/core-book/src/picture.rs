@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::BookError;
 use crate::source::Photo;
+use crate::store::part_of;
 use crate::work::{Done, Halt, Run, Stage};
 
 /// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.
@@ -93,7 +94,7 @@ impl Default for Crop {
 pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError> {
     let image = read_upright(source)?;
     let bytes = encode(&image, COPY_QUALITY)?;
-    let part = target.with_extension("part");
+    let part = part_of(target);
     std::fs::File::create(&part)
         .and_then(|mut file| {
             file.write_all(&bytes)?;
@@ -181,8 +182,8 @@ fn converted(
 fn tool_error(failed: Failed) -> BookError {
     match failed {
         // No fault of the picture.
-        Failed::Start(text) => BookError::Io(text),
-        Failed::Stopped(text) => BookError::Picture(text),
+        Failed::Start(text) | Failed::Stopped(text) => BookError::Io(text),
+        Failed::TooLong(text) => BookError::Picture(text),
         Failed::Picture(_) => picture_error(NOT_DECODED),
     }
 }
@@ -343,15 +344,14 @@ fn difference_hash(grey: &GrayImage) -> u64 {
 /// Makes the copy of each photo as `<id>.jpg` in `dir`, on up to 4 threads,
 /// unless it is there and known, or the photo is known as unreadable. Where the
 /// photo itself is gone, a copy from before does. Tells the progress after each
-/// how many of all are done.
+/// how many of all are done. `dir` is not made: that of a deleted book must not
+/// come back.
 pub(crate) fn copy_all(
     photos: &[Photo],
     dir: &Path,
     done: &mut Done,
     run: &Run,
 ) -> Result<(), Halt> {
-    // If it cannot be made, the first copy fails.
-    let _ = std::fs::create_dir_all(dir);
     let next = AtomicUsize::new(0);
     let copying = Mutex::new(Copying {
         done,
@@ -909,6 +909,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_photo_is_only_to_blame_if_ffmpeg_failed_at_it() {
+        let blamed = |failed| matches!(tool_error(failed), BookError::Picture(_));
+        assert!(!blamed(Failed::Stopped("killed".into())));
+        assert!(blamed(Failed::TooLong("60 s".into())));
+        assert!(blamed(Failed::Picture("no picture".into())));
+    }
+
+    #[test]
     fn a_turned_photo_is_upright() {
         needs_ffmpeg!();
         let dir = tempfile::tempdir().unwrap();
@@ -1203,6 +1211,7 @@ pub(crate) mod tests {
         dir: &Path,
         progress: &(dyn Fn(Stage, usize, usize) + Sync),
     ) -> (Done, Vec<String>) {
+        std::fs::create_dir_all(dir).unwrap();
         let mut done = Done::default();
         let run = Run {
             progress,

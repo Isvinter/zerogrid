@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -127,15 +127,21 @@ pub fn read_from(command: &mut Command, source: &Path, format: Format) {
 pub enum Failed {
     /// It cannot be started.
     Start(String),
-    /// It was stopped, after [`Tools::limit`] or by somebody else.
+    /// It was stopped by somebody else, as when memory runs out. That says
+    /// nothing of the picture.
     Stopped(String),
+    /// It was stopped after [`Tools::limit`].
+    TooLong(String),
     /// The picture is none, or not one that can be read.
     Picture(String),
 }
 
 impl std::fmt::Display for Failed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (Failed::Start(text) | Failed::Stopped(text) | Failed::Picture(text)) = self;
+        let (Failed::Start(text)
+        | Failed::Stopped(text)
+        | Failed::TooLong(text)
+        | Failed::Picture(text)) = self;
         f.write_str(text)
     }
 }
@@ -222,7 +228,7 @@ fn turn(source: &Path) -> &'static str {
 /// `limit` it is killed.
 pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
     let name = command.get_program().to_string_lossy().into_owned();
-    let stopped = |e: &dyn std::fmt::Display| Failed::Stopped(format!("{name} was stopped: {e}"));
+    let stopped = |e: &dyn std::fmt::Display| format!("{name} was stopped: {e}");
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -244,8 +250,11 @@ pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(match waited {
-                    Err(e) => stopped(&e),
-                    Ok(_) => stopped(&format!("it took longer than {} s", limit.as_secs())),
+                    Err(e) => Failed::Stopped(stopped(&e)),
+                    Ok(_) => {
+                        let why = format!("it took longer than {} s", limit.as_secs());
+                        Failed::TooLong(stopped(&why))
+                    }
                 });
             }
         }
@@ -258,9 +267,26 @@ pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
     let text = String::from_utf8_lossy(&errors);
     Err(match status.code() {
         Some(_) => Failed::Picture(format!("{name} failed: {}", text.trim())),
-        // Killed, as when memory runs out.
-        None => stopped(&status),
+        // It would crash at this picture again.
+        None if crashed(status) => Failed::Picture(format!("{name} crashed: {status}")),
+        None => Failed::Stopped(stopped(&status)),
     })
+}
+
+/// Whether a program ended by a fault of its own, not by somebody's will.
+#[cfg(unix)]
+fn crashed(status: ExitStatus) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+    // SIGILL, SIGABRT, SIGFPE, SIGSEGV, and SIGBUS of Linux and of macOS.
+    const FAULTS: [i32; 6] = [4, 6, 8, 11, 7, 10];
+    status
+        .signal()
+        .is_some_and(|signal| FAULTS.contains(&signal))
+}
+
+#[cfg(not(unix))]
+fn crashed(_: ExitStatus) -> bool {
+    false
 }
 
 /// How often [`run`] looks whether the program has ended.
@@ -287,5 +313,20 @@ mod tests {
     fn a_path_is_always_a_file() {
         assert_eq!(input(Path::new("-y.jpg")), "file:-y.jpg");
         assert_eq!(input(Path::new("http://x/y.jpg")), "file:http://x/y.jpg");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn it_is_told_who_ended_a_program() {
+        let end = |script: &str, limit| {
+            let mut shell = Command::new("sh");
+            run(shell.args(["-c", script]), Duration::from_millis(limit)).unwrap_err()
+        };
+        let of_picture = |end| matches!(end, Failed::Picture(_));
+        assert!(matches!(end("kill -9 $$", 9000), Failed::Stopped(_)));
+        assert!(matches!(end("kill $$", 9000), Failed::Stopped(_)));
+        assert!(matches!(end("exec sleep 9", 50), Failed::TooLong(_)));
+        assert!(of_picture(end("exit 1", 9000)));
+        assert!(of_picture(end("kill -SEGV $$", 9000)));
     }
 }

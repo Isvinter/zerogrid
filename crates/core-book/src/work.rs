@@ -135,7 +135,7 @@ impl Run<'static> {
     }
 }
 
-/// Copies the photos into `copies`, chooses among them, has the texts written
+/// Copies the photos into the folder `copies`, chooses among them, has the texts written
 /// and lays out the book. What `done` has already is not done again, and all
 /// that gets done is added to it, so that after a [`Halt`] the same call goes
 /// on. `title` is that of the user.
@@ -276,7 +276,9 @@ mod tests {
         }
 
         fn copies(&self, name: &str) -> PathBuf {
-            self.dir.path().join(name)
+            let copies = self.dir.path().join(name);
+            let _ = std::fs::create_dir_all(&copies);
+            copies
         }
 
         /// As Base has it: read back, without paths, and the files are gone.
@@ -766,12 +768,30 @@ mod tests {
     fn a_copy_that_cannot_be_written_stops_it() {
         needs_ffmpeg!();
         let files = Files::new();
-        std::fs::write(files.copies("copies"), "no folder").unwrap();
+        std::fs::write(files.dir.path().join("copies"), "no folder").unwrap();
         let mut done = Done::default();
         let made = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop);
         assert!(matches!(made, Err(Halt::Failed(BookError::Io(_)))));
         // The photo is not to blame, so it is tried again.
         assert_eq!(done, Done::default());
+    }
+
+    #[test]
+    fn the_folder_of_a_deleted_book_is_not_made_again() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let copies = files.dir.path().join("book/photos");
+        let made = produce(
+            &files.source,
+            Amount::Normal,
+            None,
+            &copies,
+            &NOBODY,
+            &mut Done::default(),
+            &Run::to_the_end(),
+        );
+        assert!(matches!(made, Err(Halt::Failed(BookError::Io(_)))));
+        assert!(!files.dir.path().join("book").exists());
     }
 
     #[test]

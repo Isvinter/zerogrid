@@ -59,7 +59,7 @@ pub fn clear_work(data: &Path) {
 fn tool_error(failed: Failed) -> AppError {
     match failed {
         Failed::Start(text) => AppError::PictureTool(text),
-        Failed::Stopped(text) => AppError::MediaFile(text),
+        Failed::Stopped(text) | Failed::TooLong(text) => AppError::MediaFile(text),
         Failed::Picture(text) => AppError::NotAPicture(text),
     }
 }

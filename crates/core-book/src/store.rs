@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,10 @@ const DONE: &str = "done.json";
 const BOOK: &str = "book.json";
 /// The folder of the copies in the folder of a book.
 pub const PHOTOS: &str = "photos";
+/// The ending of a file that is being written, and after what time it surely
+/// is none any more.
+const PART: &str = "part";
+const PART_AGE: Duration = Duration::from_secs(60 * 60);
 /// Before the id: a folder that is not a book yet, and one that is none any more.
 const NEW: &str = ".neu-";
 const AWAY: &str = ".weg-";
@@ -100,6 +104,8 @@ pub enum StoreError {
     Damaged,
     #[error("the book is from a newer version")]
     Newer,
+    #[error("the book is finished already")]
+    Finished,
     #[error(transparent)]
     Book(#[from] BookError),
     #[error("{0}")]
@@ -116,12 +122,15 @@ impl From<io::Error> for StoreError {
 }
 
 impl Store {
-    /// Also clears away what a crash left of making or deleting a book.
+    /// Also clears away what a crash left of writing, making or deleting a book.
     pub fn at(data_dir: &Path) -> Store {
         let store = Store {
             books: data_dir.join("books"),
         };
-        for name in store.folders() {
+        for name in store.folders().unwrap_or_default() {
+            if let Some(id) = id_of(&name) {
+                alone(id, || clear_parts(&store.folder(id)));
+            }
             let id = name.strip_prefix(NEW).or(name.strip_prefix(AWAY));
             if let Some(id) = id.and_then(id_of) {
                 // Another thread may be just making or deleting it. What
@@ -135,7 +144,7 @@ impl Store {
     /// Those of `owner`, the newest first, and all of which nobody knows whose
     /// they are.
     pub fn list(&self, owner: Option<Uuid>) -> Vec<Entry> {
-        let mut ids = self.ids();
+        let mut ids = self.ids().unwrap_or_default();
         // Ids of version 7 begin with the time.
         ids.sort_by(|a, b| b.cmp(a));
         ids.into_iter()
@@ -162,7 +171,8 @@ impl Store {
         };
         let new = self.books.join(format!("{NEW}{id}"));
         alone(id, || {
-            let made = fs::create_dir_all(&new)
+            // The folder of the copies too: a run never makes it.
+            let made = fs::create_dir_all(new.join(PHOTOS))
                 .map_err(StoreError::from)
                 .and_then(|()| write(&new, SOURCE, source))
                 .and_then(|()| write(&new, STATE, &state))
@@ -232,7 +242,7 @@ impl Store {
     /// a power cut may bring back an older, whole `Done`.
     pub fn keep(&self, id: Uuid, done: &Done) -> Result<(), StoreError> {
         alone(id, || {
-            // Not into the folder of a deleted book that copying made anew.
+            // Only into the folder of a book.
             self.state(id)?;
             write(&self.folder(id), DONE, done)
         })
@@ -246,7 +256,7 @@ impl Store {
             let state = self.state(id)?;
             let stored = match self.book(id) {
                 Ok(_) if state.stage == Progress::Finished => {
-                    return Err(StoreError::Io("the book is finished already".into()));
+                    return Err(StoreError::Finished);
                 }
                 Ok(stored) => Some(stored),
                 Err(StoreError::Gone) => None,
@@ -289,7 +299,8 @@ impl Store {
         alone(id, || self.remove(id))
     }
 
-    /// Those without an owner become `user`'s. Tries all, even if one fails.
+    /// Those without an owner become `user`'s. Tries all, even if one fails; an
+    /// error too if the books cannot be looked for.
     pub fn claim(&self, user: Uuid) -> Result<usize, StoreError> {
         self.for_all_of(None, |id, mut state| {
             state.owner = Some(user);
@@ -297,7 +308,7 @@ impl Store {
         })
     }
 
-    /// Deletes the books of `user`. Tries all, even if one fails.
+    /// Deletes the books of `user`. Fails as [`Store::claim`] does.
     pub fn delete_of(&self, user: Uuid) -> Result<usize, StoreError> {
         self.for_all_of(Some(user), |id, _| self.remove(id))
     }
@@ -311,7 +322,7 @@ impl Store {
     ) -> Result<usize, StoreError> {
         let mut count = 0;
         let mut failed = None;
-        for id in self.ids() {
+        for id in self.ids()? {
             let worked = alone(id, || match self.state(id) {
                 Ok(state) if state.owner == owner => work(id, state).map(|()| 1),
                 Err(StoreError::Io(why)) => Err(StoreError::Io(why)),
@@ -339,8 +350,7 @@ impl Store {
             Ok(state) if state.owner == owner => state,
             Ok(_) => return None,
             Err(StoreError::Gone) => {
-                // With none of them it is not a damaged book: a run that goes
-                // on while its book is deleted can leave a folder of photos.
+                // With none of them it is not a damaged book.
                 let folder = self.folder(id);
                 let some = [SOURCE, DONE, BOOK].iter().any(|f| folder.join(f).exists());
                 return some.then_some(nothing);
@@ -444,17 +454,24 @@ impl Store {
         }
     }
 
-    fn ids(&self) -> Vec<Uuid> {
-        self.folders().iter().filter_map(|n| id_of(n)).collect()
+    fn ids(&self) -> io::Result<Vec<Uuid>> {
+        Ok(self.folders()?.iter().filter_map(|n| id_of(n)).collect())
     }
 
     /// The names of the folders in `books`; none if there is no such folder.
-    fn folders(&self) -> Vec<String> {
-        let entries = fs::read_dir(&self.books).into_iter().flatten().flatten();
-        entries
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .collect()
+    fn folders(&self) -> io::Result<Vec<String>> {
+        let entries = match fs::read_dir(&self.books) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            entries => entries?,
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                names.extend(entry.file_name().into_string().ok());
+            }
+        }
+        Ok(names)
     }
 }
 
@@ -492,7 +509,7 @@ fn write<T: Serialize + DeserializeOwned>(
     // file than one that nobody can read.
     let json = json.filter(|json| parse::<T>(json).is_ok());
     let json = json.ok_or_else(|| StoreError::Io("it cannot be put into a file".into()))?;
-    let part = folder.join(name).with_extension("part");
+    let part = part_of(&folder.join(name));
     let written = File::create(&part)
         .and_then(|mut file| {
             file.write_all(&json)?;
@@ -503,6 +520,29 @@ fn write<T: Serialize + DeserializeOwned>(
         let _ = fs::remove_file(&part);
     }
     Ok(written?)
+}
+
+/// The temporary file `target` is written as. Base may run twice, and the two
+/// must not write into the same one.
+pub(crate) fn part_of(target: &Path) -> PathBuf {
+    target.with_extension(format!("{}.{PART}", std::process::id()))
+}
+
+/// Removes the temporary files a crash left in the folder of a book, but none
+/// that another program may be just writing.
+fn clear_parts(folder: &Path) {
+    let old = |path: &Path| {
+        let changed = fs::metadata(path).and_then(|about| about.modified());
+        changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > PART_AGE))
+    };
+    for folder in [folder, &folder.join(PHOTOS)] {
+        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|end| end == PART) && old(&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
 }
 
 /// Makes new names in a folder last through a power cut. Elsewhere than on
@@ -591,6 +631,10 @@ mod tests {
         let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(name).collect();
         names.sort();
         names
+    }
+
+    fn own_part() -> String {
+        format!(".{}.part", std::process::id())
     }
 
     fn cut(file: &Path) {
@@ -745,7 +789,8 @@ mod tests {
             let files = |place: &Place| {
                 let folder = place.store.folder(id);
                 let read = |name: String| (fs::read(folder.join(&name)).unwrap(), name);
-                names(&folder).into_iter().map(read).collect::<Vec<_>>()
+                let names = names(&folder).into_iter().filter(|name| name != PHOTOS);
+                names.map(read).collect::<Vec<_>>()
             };
             let before = files(&place);
             for owner in [None, Some(ANNA), Some(BEN)] {
@@ -789,7 +834,7 @@ mod tests {
         assert!(!folder.exists());
         assert!(gone(store.delete(id)));
         assert!(names(&place.dir.path().join("books")).is_empty());
-        // The copying of photos makes the folder it needs.
+        // As if somebody had made it again.
         fs::create_dir_all(folder.join(PHOTOS)).unwrap();
         assert!(all_gone());
         assert!(store.list(None).is_empty());
@@ -800,7 +845,7 @@ mod tests {
         let place = Place::new();
         let id = place.started(None);
         let photos = place.store.folder(id).join(PHOTOS);
-        fs::create_dir(&photos).unwrap();
+        assert!(photos.is_dir());
         let mut book = book();
         let left_out = Uuid::from_u128(2);
         book.photos.get_mut(&left_out).unwrap().left_out = true;
@@ -824,8 +869,17 @@ mod tests {
         let id = place.started(None);
         let book = book();
         place.store.finish(id, &book, Vec::new()).unwrap();
-        let part = place.file(id, "book.part");
-        fs::write(&part, b"{\"version\":").unwrap();
+        // One of a crash long ago, and one that another program writes now.
+        let left = place.file(id, "book.1.part");
+        let copy = place.file(id, "photos/a.1.part");
+        let fresh = place.file(id, "state.2.part");
+        for part in [&left, &copy, &fresh] {
+            fs::write(part, b"{\"version\":").unwrap();
+        }
+        for part in [&left, &copy] {
+            let file = File::options().write(true).open(part).unwrap();
+            file.set_modified(SystemTime::now() - 2 * PART_AGE).unwrap();
+        }
         assert_eq!(place.store.book(id).unwrap(), book);
         place
             .store
@@ -835,7 +889,13 @@ mod tests {
             })
             .unwrap();
         assert_ne!(place.store.book(id).unwrap(), book);
-        assert!(!part.exists());
+        assert!(
+            names(&place.store.folder(id))
+                .iter()
+                .all(|n| !n.contains(&own_part()))
+        );
+        Store::at(place.dir.path());
+        assert!(!left.exists() && !copy.exists() && fresh.exists());
     }
 
     #[test]
@@ -870,6 +930,19 @@ mod tests {
         assert_eq!(place.store.claim(ANNA).unwrap(), 0);
         assert_eq!(place.store.delete_of(ANNA).unwrap(), 0);
         assert!(names(place.dir.path()).is_empty());
+    }
+
+    #[test]
+    fn books_that_cannot_be_looked_for_are_not_none() {
+        let place = Place::new();
+        // As a folder without the right to read it, but also for root.
+        fs::write(place.dir.path().join("books"), b"x").unwrap();
+        assert!(matches!(place.store.claim(ANNA), Err(StoreError::Io(_))));
+        assert!(matches!(
+            place.store.delete_of(ANNA),
+            Err(StoreError::Io(_))
+        ));
+        assert!(place.store.list(None).is_empty());
     }
 
     #[test]
@@ -972,7 +1045,7 @@ mod tests {
         let changed = store.book(id).unwrap();
         assert!(matches!(
             store.finish(id, &book(), Vec::new()),
-            Err(StoreError::Io(_))
+            Err(StoreError::Finished)
         ));
         assert_eq!(store.book(id).unwrap(), changed);
         // The power went before the state was stored, and the run went on.
