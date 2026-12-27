@@ -10,7 +10,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-26-fotobuch-design.md`, Abschnitte „Fotos auswählen“, „Texte“, „Modell“, „Aussehen“ (Text neben einem Einzelfoto), „Reihenfolge“ Punkt 2.
 
-## Was vorab gemessen wurde (27.12.2026, 77 Fotos der Gletscherreise, RTX 5090)
+## Was vorab gemessen wurde (27.12.2026, Probesatz Fotoordner mit 77 Fotos, RTX 5090)
 
 | Modell | ganze Noten, 1–10 | erwartete Note, 1–9 | Zeit je Foto für diese Note |
 |---|---|---|---|
@@ -323,7 +323,8 @@ Regeln: `second` steht nur auf der zweiten Doppelseite eines Tages und nur auf e
 ```rust
 pub struct Ollama { /* agent, address */ }
 pub struct Model { pub name: String, pub sees: bool, pub writes: bool, pub decides: bool, pub size: u64 }
-pub enum OllamaError { NotHere(String) /* address is not this computer */, Silent, TooOld(String), Unknown(String) /* model */, Elsewhere(String) /* a cloud model */, Cannot { model: String, what: &'static str }, Other(String) }
+pub enum OllamaError { NotHere(String) /* address is not this computer */, Silent, TooOld(String), Unknown(String) /* model */, Elsewhere(String) /* a cloud model */, Cannot { model: String, what: Lack }, Other(String) }
+pub enum Lack { Anything, Seeing, Writing, AlwaysThinks }
 impl Ollama {
     pub fn at(address: &str) -> Result<Ollama, OllamaError>;     // default http://127.0.0.1:11434
     pub fn models(&self) -> Result<Vec<Model>, OllamaError>;      // without cloud models
@@ -334,7 +335,7 @@ impl Ollama {
 
 Regeln:
 - Agent: `proxy(None)`, `max_redirects(0)`, Antwort höchstens 4 MB. Zeitgrenze: Verbinden 5 s, ganze Anfrage 180 s (das erste Mal lädt das Modell). Verbindungsfehler und Zeitüberschreitung sind `Gone`, HTTP 4xx/5xx mit Antwort ist `Answer`; drei `Answer` hintereinander mit HTTP 5xx sind `Gone`.
-- Fähigkeiten kommen aus `capabilities` in `/api/show`: `vision`, `completion`, Entscheidungsmodell bei `decision`. Wie Ollama 0.40 ein Entscheidungsmodell wirklich meldet, prüft Aufgabe 8 am geladenen `clef-flash`; bis dahin gilt auch `family`/Name mit `clef` als solches. Modelle mit `remote_host` oder `remote_model` und Namen auf `:cloud` oder `-cloud` sind `Elsewhere`.
+- Fähigkeiten kommen aus `capabilities` in `/api/show`: `vision`, `completion`, Entscheidungsmodell nur bei `decision`; Name und `family` zählen nicht. Aufgabe 8 prüft das am geladenen `clef-flash`. Modelle mit `remote_host` oder `remote_model` und Namen auf `:cloud` oder `-cloud` sind `Elsewhere`.
 - Ein Modell, das immer nachdenkt, ist als `Judge` `Cannot`.
 - **Bewerten mit gewöhnlichem Modell**, zwei Anfragen an `/v1/chat/completions`: (1) „Wie gut eignet sich dieses Foto für ein gedrucktes Tourenbuch? 1 = unbrauchbar, 5 = durchschnittlich, 9 = herausragend. Antworte nur mit einer Ziffer von 1 bis 9.“, `temperature 0`, `max_tokens 3`, `logprobs true`, `top_logprobs 20`; Note = Summe Ziffer × Wahrscheinlichkeit über die Ziffern 1–9, geteilt durch deren Summe; ohne `logprobs` zählt die Ziffer selbst. (2) Art mit `response_format` `json_schema` und den fünf deutschen Namen.
 - **Bewerten mit Entscheidungsmodell**, eine Anfrage an `/v1/systemone`: `images` als reines Base64, `state` „Ein Foto von einer Tour, für ein gedrucktes Buch.“, Frage `mark` (`score` mit fünf beschriebenen Stufen von „unbrauchbar: verwackelt, verdeckt oder nichts zu erkennen“ bis „herausragend: klares Motiv, gutes Licht, stimmiger Aufbau“) und `kind` (`choice`). Note = 1 + 2 × `score`.

@@ -237,7 +237,8 @@ und Unterschriften, Tagestexte, Zitate aus den Notizen und einen Titel schreiben
 fragt das Programm kein Modell.
 
 **Alles bleibt auf diesem Rechner.** Fotos und Notizen gehen nur an Ollama auf demselben Rechner. Eine
-Adresse im Netz lehnt das Programm ab, ebenso Modelle, die Ollama ins Netz weiterreicht (`…-cloud`).
+Adresse im Netz lehnt das Programm ab, ebenso Modelle, die Ollama ins Netz weiterreicht (`…-cloud` und
+`…:cloud`).
 
 Zuerst nachsehen, welche Modelle da sind und was jedes kann:
 
@@ -249,7 +250,7 @@ Die Ausgabe sieht zum Beispiel so aus:
 
 ```text
 gemma4:31b   19,9 GB  bewerten, Unterschriften, Texte
-clef-flash    2,1 GB  bewerten
+clef-flash   10,0 GB  bewerten
 ```
 
 Fehlt ein Modell, holt es Ollama aus dem Netz:
@@ -286,12 +287,24 @@ aus, schreibt aber nichts. Ein Modell, das immer nachdenkt, kann nicht bewerten,
 wird nur geschrieben, wenn es keinen gibt: weder mit `--title` noch durch den Namen des Ordners oder der
 einzigen Tour.
 
-Aus den Notizen werden je Tag bis zu zwei geglättete Zitate, auch aus langen. Die Notizen selbst ändert
-das Programm nie.
+Aus den Notizen werden je Tag bis zu zwei geglättete Zitate, auch aus langen. Das zweite steht nur an
+einem Tag im Buch, der eine zweite Doppelseite hat und auf ihr ein Querformat im Verhältnis 4:3 allein auf
+einer Seite. Die Notizen selbst ändert das Programm nie.
 
-Jeden Text prüft das Programm, zum Beispiel ob seine Zahlen stimmen. Was auch beim zweiten Versuch nicht
-passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem. Am Ende steht, was schlicht geblieben
-ist und warum. Der Anfang kann etwas dauern, weil Ollama das Modell erst lädt; so lange steht „0 von …“ da.
+**Lies die Texte, bevor du das Buch drucken lässt.** Das Programm prüft nur weniges:
+
+- ob eine Zahl in den Angaben oder Notizen vorkommt, aber nicht, ob sie dort dasselbe bedeutet: Aus 12
+  Kilometern können 12 Kühe werden,
+- eine kleine Zahl von Gefühlen, etwa „müde“ oder „herrlich“, dazu „steil“ und „anstrengend“,
+- die Länge,
+- wie nah ein Zitat an der Notiz bleibt.
+
+Es prüft **nicht**, ob Orte, Namen, Wetter und Gründe stimmen und ob ein Foto wirklich zeigt, was darunter
+steht. Das kann ein Modell erfinden, und dann steht es so im Buch.
+
+Was auch beim zweiten Versuch nicht passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem.
+Am Ende steht, was schlicht geblieben ist und warum. Der Anfang kann etwas dauern, weil Ollama das Modell
+erst lädt; so lange steht „0 von …“ da.
 
 **Modelle vergleichen.** Dasselbe Buch zweimal machen, jedes Mal mit einem anderen Modell und einem
 eigenen Ordner für `--keep`. Die Ordner dürfen vorher nicht da sein:
