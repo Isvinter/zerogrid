@@ -162,8 +162,12 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
      Datei steht. In fremden Zeitzonen kann das ohne solche Fotos falsch sein, wie überall in Base.
 2. Fast gleiche Fotos (ähnliches Bild, höchstens zwei Minuten Abstand) bilden eine Gruppe; nur das
    beste kommt in Frage. Zuerst zählt die Schärfe, dann die Note des Modells.
-3. Das Modell bewertet jedes verbliebene Foto einzeln: Note 1–10, Art (Landschaft, Menschen,
-   Unterkunft, Detail, Sonstiges) und Unterschrift. Ohne Modell zählen Schärfe, Belichtung und
+3. Das Modell bewertet jedes verbliebene Foto einzeln: Note und Art (Landschaft, Menschen,
+   Unterkunft, Detail, Sonstiges). Ganze Noten unterscheiden kaum (Messung vom 27.12.2026: fast alles
+   7 oder 8). Deshalb zählt die erwartete Note aus den Wahrscheinlichkeiten der Ziffern, und daraus
+   nur der Rang im Buch. Fotos einer Art, die der Tag schon hat, zählen etwas weniger, damit neben
+   Panoramen auch Hütte und Menschen vorkommen. Unterschriften entstehen erst für die gewählten
+   Fotos. Ohne Modell zählen Schärfe, Belichtung und
    gleichmäßige Verteilung über den Tag.
 4. Je Tag kommen etwa 4 (kurz), 8 (normal) oder 15 (viel) Fotos ins Buch, über den Tag verteilt.
    Hat ein Tag weniger, werden es weniger. Zwei aufeinanderfolgende Tage mit höchstens zwei Fotos
@@ -173,7 +177,7 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 ### Texte
 
-- **Unterschrift:** höchstens acht Wörter, sachlich, was zu sehen ist.
+- **Unterschrift:** höchstens acht Wörter, sachlich, was zu sehen ist; keine zweimal am selben Tag.
 - **Tagestext:** zwei bis vier Sätze aus fertig berechneten Angaben (Strecke, Aufstieg, steilster
   Abschnitt mit Uhrzeit, Pausen, höchster Punkt), den Unterschriften der gewählten Fotos und den
   Notizen des Tages. „Steil und anstrengend“ ist erlaubt, wenn die Zahlen es hergeben.
@@ -182,7 +186,7 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
   Wiederholungen fallen weg, der Satzbau wird sauber, Lange werden auf höchstens 160 Zeichen gekürzt.
   Ich-Form, Ton und Aussage bleiben, nichts kommt dazu; Code prüft, dass jede Zahl in der Notiz
   vorkommt. Die Notiz selbst ändert sich nie. Ohne Modell bleibt es bei einer kurzen Notiz im Wortlaut.
-- **Titel:** aus Tournamen, Zeitraum und Tagestexten.
+- **Titel:** Name des Ordners oder der Tour; nur wo es keinen gibt, aus Zeitraum und Tagestexten.
 - **Prüfung nach dem Schreiben:** Jede Zahl im Tagestext muss in den Angaben vorkommen; Länge und
   Sprache müssen passen. Fällt ein Text durch, wird er einmal neu geschrieben, danach steht die
   schlichte Fassung aus Zahlen da („5,2 km, 940 m Aufstieg, 07:10 bis 16:40 Uhr“).
@@ -191,8 +195,11 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 ### Modell
 
-- Über die OpenAI-kompatible Schnittstelle von Ollama; Vorgabe `http://127.0.0.1:11434`. Antworten zu
-  Fotos kommen in einem festen Schema.
+- Über die OpenAI-kompatible Schnittstelle von Ollama; Vorgabe `http://127.0.0.1:11434`.
+- Drei Rollen: Fotos bewerten, Unterschriften, Texte. Jede kann ihr eigenes Modell haben, im Normalfall
+  macht eins alles. Zum Bewerten gehen auch Entscheidungsmodelle wie `clef-flash`, die nur
+  Wahrscheinlichkeiten für vorgegebene Antworten liefern (Schnittstelle `/v1/systemone`, ab Ollama
+  0.35). Welche Modelle die Vorgabe werden, entscheidet der Vergleich in Schritt 2.
 - Unter **Einstellungen → Kreativ**: Adresse, Modell (nur solche, die Bilder verstehen), „Prüfen“.
   Base schlägt ein Modell vor, wenn keins gewählt ist.
 - Eine Adresse außerhalb dieses Rechners verlangt eine Bestätigung, die sagt, dass Fotos und Notizen
