@@ -119,7 +119,7 @@ function replaceKeeping(target: HTMLElement, tiles: HTMLButtonElement[]): void {
 }
 
 /** Whether a key press belongs to a text field rather than to the photo view. */
-function typing(target: EventTarget | null): boolean {
+export function typing(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]") !== null;
 }
 

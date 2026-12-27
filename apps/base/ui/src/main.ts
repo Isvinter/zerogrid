@@ -135,16 +135,19 @@ const shell = new Shell(
 
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
- * message or a person is looked at on it or a place to send is chosen. What goes is
- * hidden first, so that the other never has only part of the height.
+ * message or a person is looked at on it or a place to send is chosen; in
+ * "Kreativ" an open book does. What goes is hidden first, so that the other
+ * never has only part of the height.
  */
 function arrangeMain(): void {
   const open = parentOf(shell.current()) === "messages";
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
-  if (open && !onMap) $("map-wrap").hidden = true;
+  const covered = (open && !onMap) || booksView.hasPages();
+  if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
-  if (!open || onMap) $("map-wrap").hidden = false;
+  booksView.arrange();
+  if (!covered) $("map-wrap").hidden = false;
 }
 
 /** Ends what shows the map in place of the conversation. */
@@ -254,6 +257,9 @@ const PLAIN_ERRORS = new Set([
   "book_flight",
   "book_tour",
   "book_pages",
+  "book_pdf",
+  "exists",
+  "in_data_folder",
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -276,6 +282,9 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.book_flight": true,
   "error.book_tour": true,
   "error.book_pages": true,
+  "error.book_pdf": true,
+  "error.exists": true,
+  "error.in_data_folder": true,
   "error.busy": true,
   "error.bad_address": true,
   "error.other_account_entry": true,
@@ -751,6 +760,9 @@ const booksView = new BooksView({
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),
   running: (on) => shell.setBadge("creative", on, t("books.badge")),
+  arrange: arrangeMain,
+  // Read by the page at the start, but maybe not yet.
+  regions: async () => overview ?? (await api.regionsOverview()),
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;

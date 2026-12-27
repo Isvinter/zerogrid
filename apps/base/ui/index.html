@@ -424,6 +424,10 @@
           <button id="book-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
         </div>
         <p id="book-facts" class="book-facts"></p>
+        <div id="book-finished" class="book-finished" hidden>
+          <button id="book-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
+          <div id="book-saved" role="status"></div>
+        </div>
         <div id="book-progress"></div>
         <div id="book-halted" class="book-halted" hidden>
           <p id="book-reason"></p>
@@ -954,6 +958,13 @@
             <p id="messages-hint" class="messages-compose-hint"></p>
           </footer>
         </div>
+      </section>
+      <!-- In place of the map while a finished book is open. -->
+      <section id="book-pane" hidden>
+        <button id="book-prev" class="icon" type="button"></button>
+        <div id="book-stage"></div>
+        <button id="book-next" class="icon" type="button"></button>
+        <p id="book-at" role="status"></p>
       </section>
       <div id="flight-pane" role="region" hidden>
         <header>

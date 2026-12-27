@@ -781,7 +781,7 @@ button.pack-missing { padding: 0; border: 0; background: none; color: var(--zg-m
 #book-progress { display: flex; flex-direction: column; gap: var(--zg-space-2); }
 #book-progress p { margin: 0; }
 .book-halted { display: flex; flex-direction: column; gap: var(--zg-space-3); }
-:is(#book-progress, .book-halted, .book-facts, .book-remarks)[hidden] { display: none; }
+:is(#book-progress, .book-halted, .book-facts, .book-finished, .book-remarks, #book-pane)[hidden] { display: none; }
 .book-head { display: flex; align-items: flex-start; gap: var(--zg-space-2); }
 h2.book-title {
   flex: 1; min-width: 0; margin: 0; color: var(--zg-text); font-size: var(--zg-font-title); font-weight: 700;
@@ -790,9 +790,28 @@ h2.book-title {
 /* It only takes the focus to be read out; nothing happens there. */
 h2.book-title:focus { outline: none; }
 .book-facts { margin: 0; color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+.book-finished { display: flex; flex-direction: column; align-items: flex-start; gap: var(--zg-space-2); }
+#book-saved { color: var(--zg-muted); font-size: var(--zg-font-label); overflow-wrap: anywhere; }
+#book-saved:empty { display: none; }
+#book-saved p, #book-saved ul { margin: 0; }
+#book-saved p + p { margin-top: var(--zg-space-1); }
+#book-saved ul { padding-left: var(--zg-space-4); }
 .book-remarks summary { cursor: pointer; color: var(--zg-muted); }
 .book-remarks ul { margin: var(--zg-space-2) 0 0; padding-left: var(--zg-space-4); }
 .book-remarks li { margin-bottom: var(--zg-space-1); overflow-wrap: anywhere; }
+/* An open book in place of the map: the page, an arrow on each side, below it where one is. */
+#book-pane {
+  flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--zg-space-2); padding: var(--zg-space-4) var(--zg-space-2) var(--zg-space-2);
+  border-radius: 0; background: var(--zg-ground);
+}
+#book-pane > button { display: grid; place-items: center; padding: var(--zg-space-1); }
+#book-stage { display: grid; place-items: center; align-self: stretch; min-width: 0; min-height: 0; }
+#book-stage img { display: block; box-shadow: var(--shadow); }
+#book-stage p { margin: 0; color: var(--zg-muted); }
+#book-at { grid-column: 1 / -1; min-height: 1.4em; margin: 0; color: var(--zg-muted); text-align: center; font-variant-numeric: tabular-nums; }
+/* Drawn far beside the page: a hidden map would not be drawn at all. */
+.book-map { position: fixed; top: 0; left: -10000px; pointer-events: none; }
 #book-new-form { gap: var(--zg-space-4); padding: 0; }
 #book-new-form[hidden], #book-new-other[hidden] { display: none; }
 #book-new-form p { margin: 0; }

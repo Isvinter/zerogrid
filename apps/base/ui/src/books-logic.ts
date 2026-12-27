@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { BookCheck, BookEntry, BookModels, BookStage, RunningBook } from "./api";
+import type { Bbox, BookCheck, BookEntry, BookModels, BookPart, BookStage, Line, RunningBook, Spot } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -156,4 +156,84 @@ export function kindOf(entry: BookEntry, running: RunningBook | null): BookKind 
 export function haltText(stage: BookStage, remarks: string[]): string {
   if (stage === "stopped") return say("books.halted.stopped");
   return remarks[0] ?? say(stage === "model_gone" ? "books.halted.model_gone" : "books.halted.failed");
+}
+
+// --- the pages ------------------------------------------------------------------
+
+/** Width and height of a page in millimetres. */
+const PAGE = { width: 297, height: 210 };
+/** How wide a picture of a part is at least, for its thin lines, and at most (`book_pages.rs`), and the steps between. */
+const LEAST_PIXELS = 800;
+const MOST_PIXELS = 3000;
+const PIXEL_STEP = 400;
+
+/** The part `step` parts further, without those left out; it stops at the ends. */
+export function turned(parts: BookPart[], at: number, step: number): number {
+  const shown = parts.flatMap((part, i) => (part.left_out ? [] : [i]));
+  const from = shown.findIndex((i) => i >= at);
+  const to = (from < 0 ? shown.length - 1 : from) + step;
+  return shown[Math.max(0, Math.min(to, shown.length - 1))] ?? 0;
+}
+
+/** Whether the part is a single page: the front and the back. */
+export const isCover = (parts: BookPart[], at: number): boolean => at === 0 || at === parts.length - 1;
+
+/** The name of a part. The pages are counted as in the PDF, whose first is the front. */
+export function partLabel(parts: BookPart[], at: number): string {
+  if (at === 0) return say("books.page.front");
+  if (at === parts.length - 1) return say("books.page.back");
+  const spreads = (list: BookPart[]) => list.filter((part) => !part.left_out).length;
+  const from = 2 * spreads(parts.slice(1, at)) + 2;
+  return say("books.page.spread", { from, to: from + 1, of: 2 * spreads(parts.slice(1, -1)) + 2 });
+}
+
+/** The largest size of a part in a room. */
+export function fitPart(single: boolean, width: number, height: number): { width: number; height: number } {
+  const shape = (PAGE.width * (single ? 1 : 2)) / PAGE.height;
+  const wide = Math.min(width, height * shape);
+  return { width: wide, height: wide / shape };
+}
+
+/** How wide a picture to ask for, to be sharp at `width` pixels of the page. */
+export function pixelsWide(width: number, density: number): number {
+  const steps = Math.ceil((width * density) / PIXEL_STEP);
+  return Math.max(LEAST_PIXELS, Math.min(steps * PIXEL_STEP, MOST_PIXELS));
+}
+
+/** The smallest spot at a place of a part, in millimetres. */
+export function spotAt(spots: Spot[], xMm: number, yMm: number): Spot | null {
+  const hit = spots.filter(({ x, y, w, h }) => xMm >= x && xMm <= x + w && yMm >= y && yMm <= y + h);
+  return hit.reduce<Spot | null>((best, spot) => (best === null || spot.w * spot.h < best.w * best.h ? spot : best), null);
+}
+
+/** Whether one of the regions holds all of the way. */
+export function holds(regions: Bbox[], line: Line): boolean {
+  const points = line.flat();
+  return (
+    points.length > 0 &&
+    regions.some(([west, south, east, north]) =>
+      points.every(([lon, lat]) => lon >= west && lon <= east && lat >= south && lat <= north),
+    )
+  );
+}
+
+/**
+ * How far the frame of a map moves, along one axis, to show as little as it can of what lies outside
+ * the region: there the map is empty. The way keeps a `margin`, a part of the length of the frame.
+ */
+export function shiftInto(way: [number, number], frame: [number, number], region: [number, number], margin: number): number {
+  const free = margin * (frame[1] - frame[0]);
+  const wanted = Math.max(0, region[0] - frame[0]) - Math.max(0, frame[1] - region[1]);
+  const least = Math.min(0, way[1] + free - frame[1]);
+  const most = Math.max(0, way[0] - free - frame[0]);
+  return Math.max(least, Math.min(wanted, most));
+}
+
+/** The photos too coarse for a good print, a line for each day. */
+export function coarseLines(coarse: [string, number][]): string[] {
+  return [...new Set(coarse.map(([day]) => day))].map((day) => {
+    const of = coarse.filter((photo) => photo[0] === day).map(([, dpi]) => dpi);
+    const dpi = Math.min(...of);
+    return of.length === 1 ? say("books.pdf.coarse.one", { day, dpi }) : say("books.pdf.coarse.many", { day, n: of.length, dpi });
+  });
 }

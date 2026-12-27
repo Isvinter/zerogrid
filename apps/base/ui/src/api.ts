@@ -1610,11 +1610,38 @@ export interface BookCheck {
   models: BookModels;
 }
 
+/** What can be clicked on a part of a book; in millimetres from its upper left corner. */
+export type Spot = { x: number; y: number; w: number; h: number } & (
+  | { kind: "photo" | "caption" | "cover"; photo: string }
+  | { kind: "day_text" | "quote" | "second"; day: number }
+  | { kind: "title" }
+);
+
+/** The front, a spread or the back of a book; its place in the list is the one for `bookPartUrl`. */
+export interface BookPart {
+  /** Changes with what the part shows. */
+  key: string;
+  left_out: boolean;
+  spots: Spot[];
+}
+
 export interface OpenBook {
   entry: BookEntry;
   order: BookOrder;
   /** Sentences of the core: what is not in the book, or why it is not finished. */
   remarks: string[];
+  /** The place of a map in a book, in millimetres. */
+  map_place: { width: number; height: number };
+  /** In reading order; none while the book is not finished. */
+  parts: BookPart[];
+  /** The ways no map was drawn for yet. */
+  maps: { route: number; line: Line }[];
+}
+
+/** `coarse`: the photos too coarse for a good print, with the name of their day and the dpi. */
+export interface SavedPdf {
+  pages: number;
+  coarse: [string, number][];
 }
 
 /** Photo books of the open account, or of nobody. */
@@ -1627,6 +1654,14 @@ export const books = {
   resume: (id: string, plain: boolean) => invoke<void>("book_resume", { id, plain }),
   open: (id: string) => invoke<OpenBook>("book_open", { id }),
   delete: (id: string) => invoke<void>("book_delete", { id }),
+  /** The map of a way; `null`: none can be drawn, the line stays for good. `books:changed` does not follow. */
+  setMap: (id: string, route: number, map: { jpeg: Uint8Array; credit: string } | null) =>
+    invoke<void>("book_set_map", map?.jpeg ?? new Uint8Array(), {
+      // A header holds ASCII only.
+      headers: { book: id, route: String(route), credit: encodeURIComponent(map?.credit ?? "") },
+    }),
+  /** `print`: with bleed and photos in full, for a printer. */
+  pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("book_pdf", { id, print, path }),
   /** How many books go with the open account. */
   ofAccount: () => invoke<number>("books_of_account"),
   models: () => invoke<BookModels>("book_models"),

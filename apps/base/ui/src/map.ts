@@ -455,7 +455,7 @@ function removeElevation(style: StyleSpecification): void {
 }
 
 /** Fills in the placeholders of a bundled style (see scripts/make-style.py). */
-async function offlineStyle(file: string, overview: RegionsOverview | null): Promise<StyleSpecification> {
+export async function offlineStyle(file: string, overview: RegionsOverview | null): Promise<StyleSpecification> {
   const response = await fetch(new URL(`map/styles/${file}`, document.baseURI));
   const style = (await response.json()) as StyleSpecification;
   const bounds = overview?.installed_bounds ?? null;

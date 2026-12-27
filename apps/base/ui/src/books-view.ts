@@ -1,12 +1,27 @@
 /**
  * The area "Kreativ": the list of photo books, one book with its progress or
  * the reason why it waits, and the way to a new one (`book-new.ts`). The core
- * makes the books, one at a time, whatever area is in sight.
+ * makes the books, one at a time, whatever area is in sight. A finished one
+ * lies open in place of the map (`book-pages.ts`).
  */
+import { save } from "@tauri-apps/plugin-dialog";
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
-import { bookPartUrl, books, type BookEntry, type BookOrder, type BooksOverview, type OpenBook, type RunningBook } from "./api";
+import {
+  bookPartUrl,
+  books,
+  isCommandError,
+  type BookEntry,
+  type BookOrder,
+  type BooksOverview,
+  type OpenBook,
+  type RegionsOverview,
+  type RunningBook,
+  type SavedPdf,
+} from "./api";
+import { BookMaps } from "./book-map";
 import { BookNew } from "./book-new";
-import { haltText, kindOf, newerRunning, progressText, speakWith } from "./books-logic";
+import { BookPages } from "./book-pages";
+import { coarseLines, defaultPath, haltText, kindOf, newerRunning, progressText, speakWith } from "./books-logic";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { icon, ICONS } from "./icons";
@@ -27,6 +42,9 @@ export interface BooksHost {
   confirm(text: string): Promise<boolean>;
   /** A book is being made, or no longer. */
   running(on: boolean): void;
+  /** The pages of a book come into sight, or go: `hasPages` tells. */
+  arrange(): void;
+  regions(): Promise<RegionsOverview>;
 }
 
 /** Pixels of a cover in the list: twice its size, for dense screens. */
@@ -80,14 +98,21 @@ export class BooksView {
   /** Counts the readings of the list and the openings of a book: only the newest answer counts. */
   private loads = 0;
   private opens = 0;
+  /** Counts the changes of the account. */
+  private accounts = 0;
   /** Counts the `books:progress`. */
   private steps = 0;
   private section: Section | null = null;
   private readonly inRow = new ProgressBox("books-cancel", () => void this.cancel());
   private readonly onPage = new ProgressBox("book-cancel", () => void this.cancel());
   private readonly form: BookNew;
+  private readonly pages = new BookPages();
+  private readonly maps: BookMaps;
+  /** A PDF is being saved: from the choice of its file on, or already written. */
+  private saving: "asks" | "writes" | null = null;
 
   constructor(private readonly host: BooksHost) {
+    this.maps = new BookMaps({ regions: () => host.regions(), drawn: (id) => void this.mapDrawn(id) });
     this.form = new BookNew({
       choices: () => host.choices(),
       showError: (e) => host.showError(e),
@@ -102,6 +127,9 @@ export class BooksView {
     more.title = t("action.more");
     more.setAttribute("aria-label", t("action.more"));
     more.addEventListener("click", () => this.openMore(more));
+    const pdf = $("book-pdf");
+    pdf.addEventListener("click", () => this.openPdf(pdf));
+    this.renderSaving();
   }
 
   /** "Neues Buch" with these tours ticked. */
@@ -124,9 +152,13 @@ export class BooksView {
     const opened = ++this.opens;
     const book = await books.open(id);
     if (opened !== this.opens) return;
-    if (this.shown?.entry.id !== id) $<HTMLDetailsElement>("book-remarks").open = false;
+    if (this.shown?.entry.id !== id) {
+      $<HTMLDetailsElement>("book-remarks").open = false;
+      $("book-saved").replaceChildren();
+    }
     this.shown = book;
     this.renderBook();
+    if (book.maps.length > 0) this.maps.draw(id);
     if (this.told?.id === id) this.told.takeBack();
     const comes = this.host.current() !== "creative-book";
     if (comes) this.host.show("creative-book");
@@ -135,6 +167,28 @@ export class BooksView {
     if (comes || focused === null || focused === document.body || focused.closest("[hidden]") !== null) {
       $("book-title").focus({ preventScroll: true });
     }
+  }
+
+  /** The pages of a finished book are in sight, in place of the map. */
+  hasPages(): boolean {
+    return this.host.current() === "creative-book" && this.shown !== null && kindOf(this.shown.entry, this.running) === "finished";
+  }
+
+  /** Shows or hides the pages, as `hasPages` says. */
+  arrange(): void {
+    if (this.hasPages() && this.shown) this.pages.show(this.shown);
+    else this.pages.close();
+  }
+
+  /** The page with the new map takes the place of the one before. */
+  private async mapDrawn(id: string): Promise<void> {
+    const opened = this.opens;
+    if (this.shown?.entry.id !== id) return;
+    const book = await books.open(id).catch(() => null);
+    // Without the book there is nothing to show anew.
+    if (book === null || opened !== this.opens || this.shown?.entry.id !== id) return;
+    this.shown = book;
+    this.arrange();
   }
 
   /** Reads the list again, and tells the end of a book that was being made. */
@@ -171,6 +225,8 @@ export class BooksView {
   reset(): void {
     this.loads++;
     this.opens++;
+    this.accounts++;
+    this.maps.stop();
     this.entries = [];
     this.reasons.clear();
     this.awaited = null;
@@ -247,6 +303,7 @@ export class BooksView {
       return;
     }
     const entry = this.entries.find((e) => e.id === id);
+    if (entry?.stage === "finished") this.maps.draw(id);
     // Stopped: the user knows.
     if (!entry || entry.stage === "stopped" || entry.stage === null) return;
     // In the list its row says why it waits.
@@ -402,10 +459,77 @@ export class BooksView {
     $("book-progress").hidden = kind !== "running";
     $("book-halted").hidden = kind !== "halted";
     if (kind === "halted") $("book-reason").textContent = haltText(entry.stage, remarks);
+    $("book-finished").hidden = kind !== "finished";
     $("book-resume-plain").hidden = entry.stage !== "model_gone";
     $("book-remarks").hidden = kind !== "finished" || remarks.length === 0;
     $("book-remarks-count").textContent = t("books.remarks", { n: remarks.length });
     $("book-remarks-list").replaceChildren(...remarks.map((remark) => make("li", "", remark)));
+    if (this.host.current() === "creative-book") this.host.arrange();
+  }
+
+  private openPdf(button: HTMLElement): void {
+    if (button.getAttribute("aria-expanded") === "true") {
+      closeMenu(button);
+      return;
+    }
+    const items: BarAction[] = [
+      { id: "screen", label: t("books.pdf.screen"), run: () => void this.savePdf(false) },
+      { id: "print", label: t("books.pdf.print"), run: () => void this.savePdf(true) },
+    ];
+    // Below: above it would cover the title.
+    openMenu(button, items, undefined, { around: [button] });
+  }
+
+  private async savePdf(print: boolean): Promise<void> {
+    if (!this.shown || this.saving !== null) return;
+    const { entry } = this.shown;
+    const { accounts } = this;
+    this.setSaving("asks");
+    try {
+      const path = await save({ defaultPath: defaultPath(entry.title), filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] });
+      if (!path) return;
+      this.setSaving("writes");
+      $("book-saved").replaceChildren();
+      // Else it would have the plain lines the maps are about to replace.
+      await this.maps.ready(entry.id);
+      const saved = await books.pdf(entry.id, print, path);
+      // The title is not for who came after.
+      if (accounts !== this.accounts) return;
+      if (this.shown?.entry.id === entry.id && this.host.current() === "creative-book") this.renderSaved(saved, print);
+      else this.host.showMessage(t("books.pdf.saved.named", { title: entry.title || t("books.untitled"), n: saved.pages }));
+    } catch (e) {
+      // "io" speaks of reading as well; the log needs the reason, but not where the user saves.
+      const unwritten = isCommandError(e) && e.code === "io";
+      this.host.showError(unwritten ? { code: "book_pdf", message: e.message.replace(/ at path .*/s, "") } : e);
+    } finally {
+      this.setSaving(null);
+    }
+  }
+
+  private setSaving(saving: "asks" | "writes" | null): void {
+    this.saving = saving;
+    const button = $<HTMLButtonElement>("book-pdf");
+    const focused = document.activeElement === button;
+    this.renderSaving();
+    // Greyed out it loses the focus, and gets it back afterwards.
+    if (focused) $("book-title").focus({ preventScroll: true });
+    if (saving === null && document.activeElement === $("book-title")) button.focus({ preventScroll: true });
+  }
+
+  private renderSaving(): void {
+    const button = $<HTMLButtonElement>("book-pdf");
+    button.disabled = this.saving !== null;
+    button.textContent = t(this.saving === "writes" ? "books.pdf.saving" : "books.pdf");
+  }
+
+  private renderSaved({ pages, coarse }: SavedPdf, print: boolean): void {
+    const said: HTMLElement[] = [make("p", "", t("books.pdf.saved", { n: pages }))];
+    if (print && coarse.length > 0) {
+      const list = make("ul");
+      list.append(...coarseLines(coarse).map((line) => make("li", "", line)));
+      said.push(make("p", "", t("books.pdf.coarse")), list);
+    }
+    $("book-saved").replaceChildren(...said);
   }
 
   private openMore(more: HTMLElement): void {

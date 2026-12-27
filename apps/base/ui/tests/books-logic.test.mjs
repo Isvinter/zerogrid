@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { DEFAULT_ADDRESS, addressToStore, defaultPath, haltText, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, progressText, speakWith, startState, titleHint } =
+const { DEFAULT_ADDRESS, addressToStore, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
   await import("../src/books-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -144,4 +144,71 @@ test("an overview read before does not turn the progress back", () => {
   assert.deepEqual(newerRunning(at(3, "b"), at(5), true), at(3, "b"));
   assert.equal(newerRunning(null, at(5), true), null);
   assert.deepEqual(newerRunning(at(3), null, true), at(3));
+});
+
+const spots = [
+  { kind: "photo", photo: "a", x: 20, y: 20, w: 200, h: 130 },
+  { kind: "caption", photo: "a", x: 20, y: 138, w: 90, h: 8 },
+  { kind: "day_text", day: 0, x: 320, y: 40, w: 100, h: 60 },
+];
+test("a click finds the caption under the photo", () => assert.equal(spotAt(spots, 60, 142)?.kind, "caption"));
+test("a click on the photo finds the photo", () => assert.equal(spotAt(spots, 60, 100)?.kind, "photo"));
+test("a click beside everything finds nothing", () => assert.equal(spotAt(spots, 1, 1), null));
+
+test("a way over the edge of the region has no map", () => assert.equal(holds([[11, 47, 12, 48]], [[[11.9, 47.5], [12.1, 47.5]]]), false));
+test("one region has to hold all of the way", () => {
+  const way = [[[11.9, 47.5], [11.95, 47.5]], [[12.1, 47.5]]];
+  assert.equal(holds([[11, 47, 12, 48], [12, 47, 13, 48]], way), false);
+  assert.equal(holds([[11, 47, 12, 48], [11, 47, 13, 48]], way), true);
+  assert.equal(holds([], way), false);
+  assert.equal(holds([[11, 47, 12, 48]], []), false);
+});
+
+const near = (is, want) => assert.ok(Math.abs(is - want) < 1e-9, `${is} is not ${want}`);
+test("the frame of a map moves into the region, but keeps the way with its margin", () => {
+  // The frame [0, 10] around the way [4, 6]; a margin of a tenth is 1.
+  near(shiftInto([4, 6], [0, 10], [-5, 20], 0.1), 0);
+  near(shiftInto([4, 6], [0, 10], [2, 20], 0.1), 2);
+  near(shiftInto([4, 6], [0, 10], [3.9, 20], 0.1), 3);
+  near(shiftInto([4, 6], [0, 10], [-5, 8], 0.1), -2);
+  near(shiftInto([4, 6], [0, 10], [-5, 6.1], 0.1), -3);
+});
+
+const parts = [false, false, true, false, false].map((left_out, i) => ({ key: String(i), left_out, spots: [] }));
+test("leafing passes over what is left out and stops at the ends", () => {
+  assert.equal(turned(parts, 0, 1), 1);
+  assert.equal(turned(parts, 1, 1), 3);
+  assert.equal(turned(parts, 3, -1), 1);
+  assert.equal(turned(parts, 0, -1), 0);
+  assert.equal(turned(parts, 4, 1), 4);
+  assert.equal(turned(parts, 4, -Infinity), 0);
+  assert.equal(turned(parts, 0, Infinity), 4);
+  // The one in sight was left out meanwhile.
+  assert.equal(turned(parts, 2, 0), 3);
+});
+test("a spread is named by its pages, as the PDF counts them", () => {
+  assert.equal(partLabel(parts, 0), "Einband");
+  assert.equal(partLabel(parts, 1), "Seiten 2 und 3 von 6");
+  assert.equal(partLabel(parts, 3), "Seiten 4 und 5 von 6");
+  assert.equal(partLabel(parts, 4), "Rückseite");
+});
+
+test("a page keeps its shape and takes the room there is", () => {
+  assert.deepEqual(fitPart(false, 1188, 900), { width: 1188, height: 420 });
+  assert.deepEqual(fitPart(true, 1188, 420), { width: 594, height: 420 });
+  assert.deepEqual(fitPart(true, 0, 420), { width: 0, height: 0 });
+});
+test("pictures are asked for in steps, never too small", () => {
+  assert.equal(pixelsWide(801, 1), 1200);
+  assert.equal(pixelsWide(800, 1), 800);
+  assert.equal(pixelsWide(800, 2), 1600);
+  assert.equal(pixelsWide(390, 1), 800);
+  assert.equal(pixelsWide(2000, 2), 3000);
+});
+
+test("coarse photos are told by day", () => {
+  assert.deepEqual(coarseLines([["Einband", 120], ["Montag, 3. Mai", 110], ["Montag, 3. Mai", 90]]), [
+    "Einband: 1 Foto (120 dpi)",
+    "Montag, 3. Mai: 2 Fotos (ab 90 dpi)",
+  ]);
 });
