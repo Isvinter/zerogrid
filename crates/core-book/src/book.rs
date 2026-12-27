@@ -2,6 +2,7 @@
 //! suggested, and belongs to the photo, the day or the book, not to a place on
 //! a page. So it outlives every new layout.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use core_track::geo::haversine_m;
@@ -160,12 +161,11 @@ pub struct Half {
 /// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`.
 pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
     let source_days = days(source);
-    // On how many days a tour is, and on which last.
-    let mut spans: BTreeMap<Uuid, (usize, usize)> = BTreeMap::new();
+    // On which day a tour is last.
+    let mut ends: BTreeMap<Uuid, usize> = BTreeMap::new();
     for (i, day) in source_days.iter().enumerate() {
         for tour in &day.tours {
-            let span = spans.entry(*tour).or_default();
-            *span = (span.0 + 1, i);
+            ends.insert(*tour, i);
         }
     }
 
@@ -178,19 +178,13 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
             .iter()
             .filter_map(|id| source.tours.iter().find(|t| t.id == *id))
             .collect();
-        let stats: Vec<TrackStats> = tours
-            .iter()
-            .map(|tour| match (spans.get(&tour.id), day.date) {
-                (Some((2.., _)), Some(date)) => stats_of_day(tour, date),
-                _ => tour.stats.clone(),
-            })
-            .collect();
+        let stats: Vec<TrackStats> = tours.iter().map(|tour| of_day(tour, day.date).1).collect();
         let chosen = picked.get(i).map_or(&[][..], |p| &p.chosen);
         book_days.push(book_day(day, &tours, &stats, chosen));
 
         let mut ending = Vec::new();
         for tour in tours {
-            if spans.get(&tour.id).is_some_and(|(_, last)| *last == i)
+            if ends.get(&tour.id) == Some(&i)
                 && let Some(route) = route(tour)
             {
                 ending.push(routes.len());
@@ -291,8 +285,12 @@ fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) 
     }
 }
 
-/// The numbers of the points of one day.
-fn stats_of_day(tour: &Tour, date: Date) -> TrackStats {
+/// What of a tour is on the day `date`, and its numbers there: all of it, with
+/// its own numbers, if it has no time on another day.
+pub(crate) fn of_day(tour: &Tour, date: Option<Date>) -> (Cow<'_, Track>, TrackStats) {
+    let Some(date) = date.filter(|&date| tour.times().any(|t| t.date() != date)) else {
+        return (Cow::Borrowed(&tour.track), tour.stats.clone());
+    };
     let on_day = |p: &&TrackPoint| {
         p.time_ms
             .is_some_and(|ms| LocalTime::from_utc(ms, tour.offset_min).date() == date)
@@ -312,7 +310,8 @@ fn stats_of_day(tour: &Tour, date: Date) -> TrackStats {
         activity: tour.track.activity,
         segments,
     };
-    compute_section_stats(&track, StatsParams::for_activity).0
+    let stats = compute_section_stats(&track, StatsParams::for_activity).0;
+    (Cow::Owned(track), stats)
 }
 
 /// The page of a tour; `None` if there is nothing to show on it.
@@ -339,10 +338,11 @@ fn route(tour: &Tour) -> Option<Route> {
     })
 }
 
-/// Metres along and metres high, thinned. The way is measured as in the
-/// statistics of the tour, so that both have the same length.
-fn profile(track: &Track) -> Vec<[f32; 2]> {
-    let mut profile: Vec<[f32; 2]> = Vec::new();
+/// The points of a track with the metres along the way to each, in stretches
+/// that go on without a break. The way is measured as in the statistics of the
+/// tour, so that both have the same length.
+pub(crate) fn way(track: &Track) -> Vec<Vec<(f64, TrackPoint)>> {
+    let mut stretches: Vec<Vec<(f64, TrackPoint)>> = Vec::new();
     let mut along = 0.0;
     // The last point that added to the way.
     let mut anchor: Option<TrackPoint> = None;
@@ -364,13 +364,27 @@ fn profile(track: &Track) -> Vec<[f32; 2]> {
                     along += step.unwrap_or(0.0);
                     anchor = Some(point);
                 }
-                if let Some(ele) = point.ele.filter(|e| e.is_finite()) {
-                    profile.push([along as f32, ele as f32]);
+                match stretches.last_mut() {
+                    Some(stretch) if step.is_some() => stretch.push((along, point)),
+                    _ => stretches.push(vec![(along, point)]),
                 }
             }
             anchor = None;
         }
     }
+    stretches
+}
+
+/// Metres along and metres high, thinned.
+fn profile(track: &Track) -> Vec<[f32; 2]> {
+    let profile: Vec<[f32; 2]> = way(track)
+        .into_iter()
+        .flatten()
+        .filter_map(|(along, point)| {
+            let ele = point.ele.filter(|e| e.is_finite())?;
+            Some([along as f32, ele as f32])
+        })
+        .collect();
     match profile[..] {
         [[start, _], .., [end, _]] if end > start => thinned(&profile),
         _ => Vec::new(),
@@ -476,7 +490,7 @@ pub(crate) mod tests {
         of_segments(id, vec![segment(points, SegmentReason::Start)])
     }
 
-    fn segment(points: Vec<TrackPoint>, reason: SegmentReason) -> Segment {
+    pub(crate) fn segment(points: Vec<TrackPoint>, reason: SegmentReason) -> Segment {
         Segment {
             points,
             activity: None,
@@ -484,7 +498,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn of_segments(id: u128, segments: Vec<Segment>) -> Tour {
+    pub(crate) fn of_segments(id: u128, segments: Vec<Segment>) -> Tour {
         let track = Track {
             segments,
             activity: Some(Activity::Hike),

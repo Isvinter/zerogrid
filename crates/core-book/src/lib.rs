@@ -3,6 +3,7 @@
 
 pub mod book;
 pub mod exif;
+pub mod facts;
 pub mod folder;
 pub mod layout;
 pub mod picture;
@@ -19,6 +20,7 @@ pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
 };
 pub use exif::{Taken, read_place, read_taken};
+pub use facts::{Facts, facts};
 pub use folder::from_folder;
 pub use layout::relayout;
 pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of};

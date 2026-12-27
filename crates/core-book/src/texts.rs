@@ -44,19 +44,22 @@ pub fn period(first: Date, last: Date) -> String {
 pub fn plain(tracks: &[&TrackStats], from: Option<LocalTime>, to: Option<LocalTime>) -> String {
     let way = distance(tracks.iter().map(|t| t.distance_m).sum());
     let up = ascent(tracks.iter().map(|t| t.ascent_m).sum());
-    let span = from.zip(to).map(|(from, to)| {
-        let (from, to) = (from.clock(), to.clock());
-        if from == to {
-            format!("{from} Uhr")
-        } else {
-            format!("{from} bis {to} Uhr")
-        }
-    });
+    let span = from.zip(to).map(|(from, to)| span(from, to));
     [way, up.map(|up| format!("{up} Aufstieg")), span]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// "07:10 bis 16:40 Uhr"
+pub(crate) fn span(from: LocalTime, to: LocalTime) -> String {
+    let (from, to) = (from.clock(), to.clock());
+    if from == to {
+        format!("{from} Uhr")
+    } else {
+        format!("{from} bis {to} Uhr")
+    }
 }
 
 /// The title of the source, else the name of its only tour.
@@ -126,7 +129,7 @@ fn date_of_recording(name: &str) -> Option<Date> {
         .map(LocalTime::date)
 }
 
-fn distance(m: f64) -> Option<String> {
+pub(crate) fn distance(m: f64) -> Option<String> {
     // Below 50 m it would read "0,0 km".
     (m >= 10.0).then(|| {
         if m < 50.0 {
@@ -137,11 +140,11 @@ fn distance(m: f64) -> Option<String> {
     })
 }
 
-fn ascent(m: f64) -> Option<String> {
+pub(crate) fn ascent(m: f64) -> Option<String> {
     (m >= 10.0).then(|| metres(m))
 }
 
-fn metres(m: f64) -> String {
+pub(crate) fn metres(m: f64) -> String {
     format!("{} m", m.round() as i64)
 }
 
