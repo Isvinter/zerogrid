@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command as Program, ExitCode};
 
 use core_book::{
-    Book, Picked, Purpose, Source, copy_all, days, from_folder, make, notes_left_out, pick,
+    Book, Picked, Purpose, Source, Texts, copy_all, days, from_folder, make, notes_left_out, pick,
     too_coarse, typeset,
 };
 use picture_tools::TOOLS;
@@ -305,7 +305,7 @@ fn arrange(source: &Source, args: &BookArgs, copies: &Path) -> (Book, Vec<String
             pick(photos.collect(), amount)
         })
         .collect();
-    let mut book = make(source, &picked, amount);
+    let mut book = make(source, &picked, amount, &Texts::default());
     let title = args.title.as_deref().map(str::trim);
     if let Some(title) = title.filter(|title| !title.is_empty()) {
         book.title.edited = Some(title.to_owned());

@@ -574,6 +574,7 @@ mod tests {
     use crate::book::tests::{L, P, days_of, note, source};
     use crate::book::{Choice, make};
     use crate::select::Amount;
+    use crate::write::Texts;
 
     const STARTS: [Start; 3] = [Start::Line, Start::Text, Start::Photos];
 
@@ -677,7 +678,12 @@ mod tests {
     fn spots_name_photo_caption_and_text() {
         let mut source = source(&[&[L, P, L]]);
         source.notes.push(note(0, "kurz und gut"));
-        let book = make(&source, &days_of(&source), Amount::Normal);
+        let book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
         let photos = book.days[0].photos.clone();
         let spots = spots(&book, 0);
         assert_eq!(spots.len(), 2 * photos.len() + 2);
@@ -696,7 +702,12 @@ mod tests {
     fn there_is_no_spot_for_a_quote_that_is_not_shown() {
         let mut source = source(&[&[L, P, L]]);
         source.notes.push(note(0, "kurz und gut"));
-        let mut book = make(&source, &days_of(&source), Amount::Normal);
+        let mut book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
         book.days[0].quote.edited = Some(None);
         assert!(!spots(&book, 0).iter().any(|(s, _)| *s == Spot::Quote(0)));
         book.days[0].quote.reset();
@@ -707,7 +718,12 @@ mod tests {
     fn only_the_first_spread_of_a_day_has_its_text_and_quote() {
         let mut source = source(&[&[L; 8]]);
         source.notes.push(note(0, "kurz und gut"));
-        let book = make(&source, &days_of(&source), Amount::Normal);
+        let book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
         let texts = |spread| {
             spots(&book, spread)
                 .iter()
@@ -721,7 +737,12 @@ mod tests {
     #[test]
     fn the_right_one_of_two_days_is_on_the_right() {
         let source = source(&[&[L], &[L]]);
-        let book = make(&source, &days_of(&source), Amount::Normal);
+        let book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
         let (left, right) = (book.days[0].photos[0], book.days[1].photos[0]);
         assert_eq!(
             spots(&book, 0),
@@ -738,7 +759,7 @@ mod tests {
 
     #[test]
     fn a_route_and_a_spread_that_is_not_there_have_no_spots() {
-        let mut book = make(&source(&[]), &[], Amount::Normal);
+        let mut book = make(&source(&[]), &[], Amount::Normal, &Texts::default());
         book.title = Choice::from(String::new());
         book.spreads = vec![Spread::Route { route: 0 }];
         assert!(spots(&book, 0).is_empty());

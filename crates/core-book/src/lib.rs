@@ -17,6 +17,7 @@ pub mod texts;
 #[cfg(feature = "tours")]
 pub mod tours;
 pub mod when;
+pub mod write;
 
 pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
@@ -34,6 +35,7 @@ pub use templates::{Rect, Spot, Template, spots};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;
+pub use write::{DayTexts, Step, Texts, Writers, write};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]

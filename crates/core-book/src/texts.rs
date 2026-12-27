@@ -64,7 +64,7 @@ pub(crate) fn span(from: LocalTime, to: LocalTime) -> String {
 
 /// The title of the source, else the name of its only tour.
 pub fn title(source: &Source) -> String {
-    if let Some(title) = given(source.title.as_deref()) {
+    if let Some(title) = given_title(source) {
         return title.to_owned();
     }
     match &source.tours[..] {
@@ -74,13 +74,29 @@ pub fn title(source: &Source) -> String {
     }
 }
 
+/// The title somebody gave: that of the source or of its only tour.
+pub(crate) fn given_title(source: &Source) -> Option<&str> {
+    given(source.title.as_deref()).or_else(|| match &source.tours[..] {
+        [tour] => given_name(tour),
+        _ => None,
+    })
+}
+
+/// The name the user gave a tour, not one it got by itself.
+pub(crate) fn given_name(tour: &Tour) -> Option<&str> {
+    given(tour.name.as_deref()).filter(|name| date_of_recording(name).is_none())
+}
+
 /// The name the user gave a tour, else "Wandern am 29. November 2026".
 pub(crate) fn tour_name(tour: &Tour) -> String {
-    let name = given(tour.name.as_deref());
-    let by_app = name.and_then(date_of_recording);
-    if let (Some(name), None) = (name, by_app) {
+    if let Some(name) = given_name(tour) {
         return name.to_owned();
     }
+    let by_app = tour
+        .name
+        .as_deref()
+        .map(str::trim)
+        .and_then(date_of_recording);
     let what = match tour.activity {
         Activity::Other => "Tour",
         activity => activity.german_name(),

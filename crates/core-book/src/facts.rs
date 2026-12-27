@@ -289,6 +289,7 @@ mod tests {
     use crate::book::tests::{HOUR, days_of, of_segments, segment};
     use crate::select::Amount;
     use crate::source::{Source, Tour, days};
+    use crate::write::Texts;
 
     /// From one step to the next: 400 s.
     const PACE: i64 = 400_000;
@@ -548,7 +549,12 @@ mod tests {
         let second = facts(&source, &days[1]);
         assert_eq!(value(&second, "Strecke"), Some("1,0 km"));
         // The book names the same numbers.
-        let book = make(&source, &days_of(&source), Amount::Normal);
+        let book = make(
+            &source,
+            &days_of(&source),
+            Amount::Normal,
+            &Texts::default(),
+        );
         assert!(book.days[0].text.shown().starts_with("2,0 km, "));
     }
 

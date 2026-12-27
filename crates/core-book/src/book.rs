@@ -20,6 +20,7 @@ use crate::select::{Amount, Picked, Rated, cover};
 use crate::source::{Day, Source, Tour, days};
 use crate::templates::{Spot, spots};
 use crate::when::LocalTime;
+use crate::write::{DayTexts, Texts};
 use crate::{layout, texts};
 
 /// The most characters of a note that is printed as a quote.
@@ -28,7 +29,7 @@ const QUOTE_MOST: usize = 160;
 const PROFILE_MOST: usize = 500;
 
 /// What was suggested, and what the user made of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Choice<T> {
     pub suggested: T,
@@ -107,6 +108,9 @@ pub struct BookDay {
     pub heading: String,
     pub text: Choice<String>,
     pub quote: Choice<Option<String>>,
+    /// One more quote; books of before have none.
+    #[serde(default)]
+    pub second: Choice<Option<String>>,
     /// The chosen photos in the order of time.
     pub photos: Vec<Uuid>,
     /// The first and the last moment known from a track or a photo.
@@ -158,8 +162,9 @@ pub struct Half {
     pub photos: Vec<Uuid>,
 }
 
-/// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`.
-pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
+/// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`,
+/// and so does `written.days[i]`. What is not written stays plain.
+pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts) -> Book {
     let source_days = days(source);
     // On which day a tour is last.
     let mut ends: BTreeMap<Uuid, usize> = BTreeMap::new();
@@ -180,7 +185,8 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
             .collect();
         let stats: Vec<TrackStats> = tours.iter().map(|tour| of_day(tour, day.date).1).collect();
         let chosen = picked.get(i).map_or(&[][..], |p| &p.chosen);
-        book_days.push(book_day(day, &tours, &stats, chosen));
+        let words = written.days.get(i).cloned().unwrap_or_default();
+        book_days.push(book_day(day, &tours, &stats, chosen, words));
 
         let mut ending = Vec::new();
         for tour in tours {
@@ -197,7 +203,11 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
     let photos = picked
         .iter()
         .flat_map(|p| &p.chosen)
-        .map(|rated| (rated.photo.id, book_photo(rated)))
+        .map(|rated| {
+            let id = rated.photo.id;
+            let caption = written.captions.get(&id).cloned().unwrap_or_default();
+            (id, book_photo(rated, caption))
+        })
         .collect();
     let mut dates = book_days.iter().filter_map(|d| d.date);
     let first = dates.next();
@@ -207,7 +217,11 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
         id: Uuid::now_v7(),
         style: Style::Tourenbuch,
         amount,
-        title: texts::title(source).into(),
+        title: written
+            .title
+            .clone()
+            .unwrap_or_else(|| texts::title(source))
+            .into(),
         period: first
             .zip(last)
             .map(|(first, last)| texts::period(first, last))
@@ -241,13 +255,13 @@ pub fn notes_left_out(source: &Source, book: &Book) -> usize {
     days(source).iter().enumerate().map(left_out).sum()
 }
 
-fn book_photo(rated: &Rated) -> BookPhoto {
+fn book_photo(rated: &Rated, caption: String) -> BookPhoto {
     BookPhoto {
         taken: rated.photo.taken,
         width: rated.measured.width,
         height: rated.measured.height,
         score: rated.score,
-        caption: String::new().into(),
+        caption: caption.into(),
         crop: Crop {
             x: 0.5,
             y: rated.measured.middle,
@@ -258,7 +272,13 @@ fn book_photo(rated: &Rated) -> BookPhoto {
 }
 
 /// `tours` are those of the day and `stats` their numbers on it.
-fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) -> BookDay {
+fn book_day(
+    day: &Day,
+    tours: &[&Tour],
+    stats: &[TrackStats],
+    chosen: &[Rated],
+    written: DayTexts,
+) -> BookDay {
     // Not from notes: one dated by its file name has no time of day.
     let moments = || {
         tours
@@ -268,7 +288,7 @@ fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) 
             .filter(|t| Some(t.date()) == day.date)
     };
     let (from, to) = (moments().min(), moments().max());
-    let quote = day
+    let short = day
         .notes
         .iter()
         .map(|note| &note.text)
@@ -276,8 +296,12 @@ fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) 
     BookDay {
         date: day.date,
         heading: texts::heading(day.date),
-        text: texts::plain(&stats.iter().collect::<Vec<_>>(), from, to).into(),
-        quote: quote.cloned().into(),
+        text: written
+            .text
+            .unwrap_or_else(|| texts::plain(&stats.iter().collect::<Vec<_>>(), from, to))
+            .into(),
+        quote: written.quote.or_else(|| short.cloned()).into(),
+        second: written.second.into(),
         photos: chosen.iter().map(|r| r.photo.id).collect(),
         from,
         to,
@@ -537,7 +561,7 @@ pub(crate) mod tests {
     }
 
     fn book(source: &Source) -> Book {
-        make(source, &days_of(source), Amount::Normal)
+        make(source, &days_of(source), Amount::Normal, &Texts::default())
     }
 
     fn with_tour(tour: Tour) -> Book {
@@ -609,7 +633,11 @@ pub(crate) mod tests {
         let mut picked = days_of(&source);
         let spare = picked[0].chosen.pop().unwrap();
         picked[0].spare.push(spare);
-        let book = make(&source, &picked, Amount::Many);
+        let texts = Texts {
+            captions: [(Uuid::from_u128(1), "Hütte am Hang".into())].into(),
+            ..Texts::default()
+        };
+        let book = make(&source, &picked, Amount::Many, &texts);
         assert_eq!((book.version, book.amount), (1, Amount::Many));
         assert_eq!(book.id.get_version_num(), 7);
         let id = Uuid::from_u128;
@@ -621,7 +649,8 @@ pub(crate) mod tests {
         let photo = &book.photos[&id(1)];
         assert_eq!((photo.width, photo.height, photo.score), (4000, 3000, 0.5));
         assert_eq!(photo.taken, Some(LocalTime(8 * HOUR)));
-        assert_eq!(photo.caption.shown(), "");
+        assert_eq!(photo.caption.shown(), "Hütte am Hang");
+        assert_eq!(book.photos[&id(101)].caption.shown(), "");
         assert_eq!(*photo.crop.shown(), Crop { x: 0.5, y: 0.5 });
         assert!(!photo.left_out);
         assert_eq!(*book.cover.shown(), Some(id(1)));
@@ -645,7 +674,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_empty_source_makes_an_empty_book() {
-        let book = make(&Source::default(), &[], Amount::Normal);
+        let book = make(&Source::default(), &[], Amount::Normal, &Texts::default());
         assert_eq!(book.version, 1);
         assert_eq!(*book.cover.shown(), None);
         assert!(book.days.is_empty() && book.spreads.is_empty());
@@ -863,5 +892,83 @@ pub(crate) mod tests {
         assert_eq!(*choice.shown(), "nachher");
         choice.reset();
         assert_eq!(*choice.shown(), "vorher");
+    }
+
+    /// Three days with all a book of step 1 was made of.
+    fn invented() -> (Source, Vec<Picked>) {
+        let mut source = source(&[&[L, P, L, L, P], &[L], &[P, L, L]]);
+        source.photos[8].taken = None;
+        let up: Vec<Option<f64>> = (0..60).map(|i| Some(500.0 + f64::from(i) * 4.0)).collect();
+        source.tours = vec![
+            of_segments(
+                1,
+                vec![
+                    segment(climb(8 * HOUR, 0, &up), SegmentReason::Start),
+                    segment(climb(9 * HOUR, 59, &[Some(736.0); 9]), SegmentReason::Rest),
+                    segment(climb(10 * HOUR, 60, &up), SegmentReason::RestEnd),
+                ],
+            ),
+            tour(2, &[DAY + 20 * HOUR, 2 * DAY + 2 * HOUR]),
+        ];
+        source.tours[0].name = Some("Rund um den See".into());
+        source.notes = vec![
+            note(0, &"weit ".repeat(40)),
+            note(0, "kurz und gut"),
+            note(1, "Regen, aber schön"),
+        ];
+        let picked = days(&source).into_iter().map(|day| {
+            let photos = day.photos.into_iter().enumerate().map(|(i, photo)| {
+                let size = photo.file.to_str().unwrap().split_once('x').unwrap();
+                let measured = Measured {
+                    width: size.0.parse().unwrap(),
+                    height: size.1.parse().unwrap(),
+                    sharpness: 1.0 + i as f32,
+                    exposure: 0.75,
+                    print: 0xFFFF << (8 * i),
+                    middle: 0.25,
+                };
+                (photo, measured, None)
+            });
+            crate::select::pick(photos.collect(), Amount::Short)
+        });
+        let picked = picked.collect();
+        (source, picked)
+    }
+
+    #[test]
+    fn without_texts_the_book_is_that_of_step_1() {
+        // Written by the code of step 1 (23a2989e) for the same source.
+        let stored = include_str!("../../../fixtures/books/step-1.json");
+        let stored: Book = serde_json::from_str(stored).unwrap();
+        let (source, picked) = invented();
+        let mut book = make(&source, &picked, Amount::Short, &Texts::default());
+        book.id = stored.id;
+        assert_eq!(book, stored);
+    }
+
+    #[test]
+    fn written_texts_come_before_the_plain_ones() {
+        let (source, picked) = invented();
+        let day = DayTexts {
+            text: Some("Früh los. Spät heim.".into()),
+            quote: Some("Kurz und gut!".into()),
+            second: Some("Es war weit.".into()),
+        };
+        let texts = Texts {
+            days: vec![day],
+            title: Some("Am See".into()),
+            ..Texts::default()
+        };
+        let book = make(&source, &picked, Amount::Short, &texts);
+        assert_eq!(book.title.shown(), "Am See");
+        assert_eq!(book.days[0].text.shown(), "Früh los. Spät heim.");
+        assert_eq!(book.days[0].quote.shown().as_deref(), Some("Kurz und gut!"));
+        assert_eq!(book.days[0].second.shown().as_deref(), Some("Es war weit."));
+        // Nothing was written for the next day.
+        assert_eq!(
+            book.days[1].quote.shown().as_deref(),
+            Some("Regen, aber schön")
+        );
+        assert_eq!(*book.days[1].second.shown(), None);
     }
 }

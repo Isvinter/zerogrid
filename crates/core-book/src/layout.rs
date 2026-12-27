@@ -266,9 +266,10 @@ mod tests {
     use crate::select::Amount;
     use crate::source::Source;
     use crate::templates::{Spot, spots};
+    use crate::write::Texts;
 
     fn book(source: &Source) -> Book {
-        make(source, &days_of(source), Amount::Normal)
+        make(source, &days_of(source), Amount::Normal, &Texts::default())
     }
 
     /// D: a day, T: two days, R: a route.
@@ -344,7 +345,10 @@ mod tests {
             let mut picked = picked.clone();
             picked[0].chosen[bad].score = 0.0;
             let weak = picked[0].chosen[bad].photo.id;
-            let spots = spots(&make(&source, &picked, Amount::Normal), 0);
+            let spots = spots(
+                &make(&source, &picked, Amount::Normal, &Texts::default()),
+                0,
+            );
             let areas = spots.iter().filter_map(|(spot, place)| match spot {
                 Spot::Photo(id) => Some((*id, place.w * place.h)),
                 _ => None,
@@ -406,7 +410,7 @@ mod tests {
                         photo.score = score;
                     }
                 }
-                let book = make(&source, &picked, Amount::Normal);
+                let book = make(&source, &picked, Amount::Normal, &Texts::default());
                 for photo in cropped(&book, 0) {
                     bad.push(format!("{scores:?} {days:?} {photo}"));
                 }
@@ -416,7 +420,7 @@ mod tests {
                     same.retain(|id| (book.photos[id].width, book.photos[id].height) == shape);
                     assert!(same.is_sorted() || scores[0] != scores[1], "{days:?}");
                 }
-                let again = make(&source, &picked, Amount::Normal);
+                let again = make(&source, &picked, Amount::Normal, &Texts::default());
                 assert_eq!(again.spreads, book.spreads);
             }
         }
@@ -438,7 +442,7 @@ mod tests {
                     let mut picked = days_of(&source);
                     let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
                     photos.for_each(|r| r.score = score);
-                    let mut book = make(&source, &picked, Amount::Normal);
+                    let mut book = make(&source, &picked, Amount::Normal, &Texts::default());
                     if long {
                         for day in &mut book.days {
                             day.text.edited = Some("Weit hinauf. ".repeat(20));
@@ -616,7 +620,7 @@ mod tests {
         let mut picked = days_of(&source);
         let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
         photos.for_each(|r| r.score = 1.0);
-        let mut book = make(&source, &picked, Amount::Normal);
+        let mut book = make(&source, &picked, Amount::Normal, &Texts::default());
         let before = book.spreads.clone();
         assert_ne!(template(&book, 0), template(&book, 1));
         relayout(&mut book, 1);

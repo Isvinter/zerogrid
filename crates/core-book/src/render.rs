@@ -765,6 +765,7 @@ mod tests {
     use crate::select::Amount;
     use crate::source::Source;
     use crate::when::LocalTime;
+    use crate::write::Texts;
 
     const PT_PER_MM: f64 = 72.0 / 25.4;
     /// A book of all photos of a source, and the folder of their copies.
@@ -779,7 +780,10 @@ mod tests {
                 .encode_image(&image)
                 .unwrap();
         }
-        (make(source, &days_of(source), Amount::Normal), dir)
+        (
+            make(source, &days_of(source), Amount::Normal, &Texts::default()),
+            dir,
+        )
     }
 
     fn set(sample: &(Book, TempDir)) -> Typeset {
@@ -1219,6 +1223,7 @@ mod tests {
             heading: String::new(),
             text: String::new().into(),
             quote: None.into(),
+            second: None.into(),
             photos: Vec::new(),
         };
         Axis::of(&day, x, w).unwrap()

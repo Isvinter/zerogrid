@@ -2,9 +2,6 @@
 //! nothing invented in it. A reason to refuse a text is in German and says
 //! what to do better: it goes into the next request to the model.
 
-// Nothing but the tests calls these yet.
-#![cfg_attr(not(test), expect(dead_code))]
-
 use std::collections::BTreeSet;
 
 use unicode_normalization::UnicodeNormalization;
@@ -104,8 +101,10 @@ pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
 
     let (lower, note) = (text.to_lowercase(), nfc(note).to_lowercase());
     claims_rest_on(&lower, &note, |_| false, "der Notiz")?;
-    let negates = |w: &str| ["nicht", "nichts", "nie", "nix"].contains(&w) || w.starts_with("kein");
-    if words(&lower).any(|w| w == "nicht" || w.starts_with("kein")) && !words(&note).any(negates) {
+    let negates = |w: &str| {
+        ["nicht", "nichts", "nie", "nix", "nich", "net"].contains(&w) || w.starts_with("kein")
+    };
+    if words(&lower).any(negates) && !words(&note).any(negates) {
         return Err("Verneine nichts, was die Notiz nicht verneint.".into());
     }
     let long = |w: &&str| w.chars().count() >= 4;
@@ -290,6 +289,9 @@ fn claims_rest_on(
 /// way was steep or hard.
 fn claim(word: &str) -> Option<&'static str> {
     const ENDINGS: [&str; 6] = ["", "e", "er", "es", "en", "em"];
+    const VERY: [&str; 8] = [
+        "sau", "bock", "mega", "super", "ultra", "extrem", "brutal", "kerzen",
+    ];
     const STARTS: [(&str, &str); 6] = [
         ("steil", "steil"),
         ("anstreng", "anstrengend"),
@@ -321,10 +323,11 @@ fn claim(word: &str) -> Option<&'static str> {
     {
         return Some("froh");
     }
-    // "sausteile" as well: what ends in "steil".
+    // "sausteile" as well, but not "Ortsteile".
     if ENDINGS
         .iter()
-        .any(|end| word.strip_suffix(end).is_some_and(|w| w.ends_with("steil")))
+        .filter_map(|end| word.strip_suffix(end)?.strip_suffix("steil"))
+        .any(|start| VERY.contains(&start))
     {
         return Some("steil");
     }
@@ -771,6 +774,17 @@ mod tests {
                 "{text}"
             );
         }
+        for word in ["nie", "nichts", "nix"] {
+            let text = format!("Am Sattel pfeift {word}.");
+            assert!(quote(&text, "der Wind pfeift am Sattel").is_err(), "{text}");
+        }
+        for word in ["nich", "net", "nix"] {
+            let note = format!("der Wind pfeift {word} am Sattel");
+            assert!(
+                quote("Der Wind pfeift nicht am Sattel.", &note).is_ok(),
+                "{note}"
+            );
+        }
     }
 
     #[test]
@@ -798,6 +812,18 @@ mod tests {
             "Los. Hundemüd heim.",
         ] {
             assert!(easy(text, "").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_something_is_not_steep() {
+        for word in ["Ortsteil", "Aussichtsteil", "Bestandsteile"] {
+            assert!(easy(&format!("Los. Ein {word}."), "").is_ok(), "{word}");
+        }
+        for start in [
+            "sau", "bock", "mega", "super", "ultra", "extrem", "brutal", "kerzen",
+        ] {
+            assert!(easy(&format!("Los. Es war {start}steil."), "").is_err());
         }
     }
 
