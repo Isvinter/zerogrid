@@ -1,11 +1,13 @@
 use std::collections::BTreeSet;
 
+use rayon::prelude::*;
+
 use super::*;
 use crate::book::tests::{HOUR, L, P, days_of, note, source, tour};
 use crate::book::{Slot, make};
 use crate::select::Amount;
 use crate::source::Source;
-use crate::templates::{Part, Rect, Spot, spots, spots_of_part};
+use crate::templates::{Part, spots_of_part};
 use crate::when::LocalTime;
 use crate::write::{DayTexts, Texts};
 use crate::{layouts, relayout};
@@ -170,7 +172,6 @@ fn edits(new: Uuid, upright: Uuid, out: Uuid) -> Vec<(Edit, Edit)> {
         swap(1, id(5), out),
         // On the same spread, and between the two of the day.
         swap(0, id(1), id(3)),
-        swap(0, id(1), id(2)),
         swap(0, id(1), id(5)),
         swap(0, id(1), id(7)),
         swap(1, id(7), id(1)),
@@ -271,15 +272,16 @@ fn take_all_back(book: &mut Book) {
             .next()
             .map(|(p, slot)| (p.spread, *slot.photo.shown()))
     };
-    while let Some((spread, photo)) = replaced(book) {
-        apply(book, replace(spread, photo, None)).unwrap();
-    }
+    // Those left out first, else a page could lose its last photo.
     for (photo, about) in book.photos.clone() {
         apply(book, caption(photo, None)).unwrap();
         apply(book, Edit::Crop { photo, crop: None }).unwrap();
         if about.left_out {
             apply(book, leave_out(0, photo, false)).unwrap();
         }
+    }
+    while let Some((spread, photo)) = replaced(book) {
+        apply(book, replace(spread, photo, None)).unwrap();
     }
     apply(book, day_text(None)).unwrap();
     apply(book, quote(false, None)).unwrap();
@@ -301,7 +303,7 @@ fn two_edits_can_be_taken_back_in_either_order() {
     apply(&mut start, caption(id(2), Some("Auch meine"))).unwrap();
     let mut edits = edits(new, upright, id(8));
     edits.push((leave_out(1, id(8), true), leave_out(1, id(8), false)));
-    for (one, back_one) in &edits {
+    edits.par_iter().for_each(|(one, back_one)| {
         for (two, back_two) in &edits {
             let mut both = after(&start, one.clone());
             if apply(&mut both, two.clone()).is_err() {
@@ -314,8 +316,10 @@ fn two_edits_can_be_taken_back_in_either_order() {
                 let mut book = both.clone();
                 for back in backs {
                     match apply(&mut book, back.clone()) {
-                        // Its photo went with the replacement taken back before.
-                        Err(EditError::NotHere) if matches!(back, Edit::Replace { .. }) => {}
+                        // Its photo went with the replacement taken back before,
+                        // or is back already.
+                        Err(EditError::NotHere | EditError::NoOther)
+                            if matches!(back, Edit::Replace { .. }) => {}
                         done => assert_eq!(done, Ok(()), "{what}"),
                     }
                     check(&book);
@@ -329,7 +333,7 @@ fn two_edits_can_be_taken_back_in_either_order() {
                 assert_eq!(book, new_book, "{what}");
             }
         }
-    }
+    });
 }
 
 fn others(book: &Book, spread: usize) -> Vec<Spread> {
@@ -778,4 +782,200 @@ fn a_changed_book_of_version_two_is_read_again() {
     let json = serde_json::to_string(&book).unwrap();
     assert_eq!(serde_json::from_str::<Book>(&json).unwrap(), book);
     assert_eq!(book.version, 2);
+}
+
+/// A book of one day with these photos, of which one is much better.
+fn with_best(shapes: &[(u32, u32)], best: usize) -> Book {
+    let mut book = self::book(&[shapes]);
+    for (i, photo) in book.photos.values_mut().enumerate() {
+        photo.score = if i == best { 1.0 } else { 0.2 };
+    }
+    relayout(&mut book, 0);
+    book
+}
+
+/// A later photo of another shape needs another layout, but in it the two that
+/// changed places still have.
+#[test]
+fn a_new_layout_does_not_undo_what_was_replaced() {
+    // As wide by its height as most phones and as most cameras take them.
+    let wider = (4500, 3000);
+    let mixes: [&[(u32, u32)]; 7] = [
+        &[L, L, P],
+        &[wider, L, P],
+        &[L, wider, L, P],
+        &[L, L, L, P],
+        &[L, P, L, L],
+        &[L, L, L, L, P],
+        &[L, P, L, L, P, L],
+    ];
+    for shapes in mixes {
+        let upright = shapes.iter().position(|s| *s == P).unwrap();
+        let wide = || (0..shapes.len()).filter(|i| shapes[*i] != P);
+        for best in 0..shapes.len() {
+            let mut before = with_best(shapes, best);
+            let new = known(&mut before, 20, L, 12);
+            let third = replace(0, id(upright as u128 + 1), new);
+            let never = after(&before, third.clone());
+            for (a, b) in wide().flat_map(|a| wide().map(move |b| (a, b))) {
+                if a >= b {
+                    continue;
+                }
+                let (a, b) = (id(a as u128 + 1), id(b as u128 + 1));
+                let swapped = after(&before, replace(0, a, b));
+                let book = after(&swapped, third.clone());
+                let what = format!("{shapes:?} {best} {a} {b}");
+                assert_eq!(where_is(&book, a), where_is(&never, b), "{what}");
+                assert_eq!(where_is(&book, b), where_is(&never, a), "{what}");
+                // The other way round it comes to the same.
+                assert_eq!(after(&never, replace(0, a, b)), book, "{what}");
+                assert_eq!(after(&book, replace(0, new, None)), swapped, "{what}");
+            }
+        }
+    }
+}
+
+/// Of two shapes on a spread each can only stand where it was. That is said,
+/// not done in silence.
+#[test]
+fn a_swap_that_would_move_nothing_is_refused() {
+    type Pairs = &'static [(u128, u128)];
+    let mixes: [(&[(u32, u32)], Pairs); 4] = [
+        (&[L, P], &[(1, 2)]),
+        (&[L, P, L], &[(1, 2), (2, 3)]),
+        (&[L, P, L, L], &[(1, 2)]),
+        (&[L, P, L, L, P, L], &[(1, 2), (2, 3), (4, 5), (5, 6)]),
+    ];
+    for (shapes, still) in mixes {
+        let before = self::book(&[shapes]);
+        let n = shapes.len() as u128;
+        for (a, b) in (1..=n).flat_map(|a| (a + 1..=n).map(move |b| (a, b))) {
+            for (a, b) in [(a, b), (b, a)] {
+                let mut book = before.clone();
+                let result = apply(&mut book, replace(0, id(a), id(b)));
+                if still.contains(&(a.min(b), a.max(b))) {
+                    assert_eq!(result, Err(EditError::NoOther), "{shapes:?} {a} {b}");
+                    assert_eq!(book, before);
+                } else {
+                    assert_eq!(result, Ok(()), "{shapes:?} {a} {b}");
+                    assert_ne!(photo_spots(&book, 0), photo_spots(&before, 0));
+                }
+            }
+        }
+        // Nothing to take back, and nothing to put there.
+        let mut book = before.clone();
+        for with in [None, Some(id(1))] {
+            let result = apply(&mut book, replace(0, id(1), with));
+            assert_eq!(result, Err(EditError::NoOther));
+            assert_eq!(book, before);
+        }
+    }
+}
+
+/// As in a book in which it was stored although it moves nothing.
+#[test]
+fn a_replacement_that_moved_nothing_can_be_taken_back() {
+    let before = self::book(&[&[L, P]]);
+    let mut book = before.clone();
+    for (_, laid) in book.spreads[0].days_mut() {
+        laid.slots[0].photo.edited = Some(id(2));
+        laid.slots[1].photo.edited = Some(id(1));
+    }
+    relayout(&mut book, 0);
+    assert_eq!(photo_spots(&book, 0), photo_spots(&before, 0));
+    assert_eq!(after(&book, replace(0, id(2), None)), before);
+}
+
+#[test]
+fn taking_a_photo_back_leaves_no_page_empty() {
+    let mut book = full_book();
+    for edit in [
+        replace(1, id(5), id(1)),
+        leave_out(1, id(6), true),
+        leave_out(1, id(7), true),
+        leave_out(1, id(8), true),
+        leave_out(0, id(5), true),
+    ] {
+        apply(&mut book, edit).unwrap();
+    }
+    let before = book.clone();
+    // Photo 5, which is left out, would be alone on the second spread.
+    let result = apply(&mut book, replace(0, id(5), None));
+    assert_eq!(result, Err(EditError::LastPhoto));
+    assert_eq!(book, before);
+    apply(&mut book, leave_out(0, id(5), false)).unwrap();
+    apply(&mut book, replace(0, id(5), None)).unwrap();
+    assert_eq!(photo_spots(&book, 1).len(), 1);
+}
+
+#[test]
+fn words_can_be_cleared_where_no_photo_is_left() {
+    let mut book = self::book(&[&[L]]);
+    apply(&mut book, leave_out(0, id(1), true)).unwrap();
+    apply(&mut book, day_text(Some(""))).unwrap();
+    assert_eq!(book.days[0].text.shown(), "");
+}
+
+/// How often a book is changed ten times by chance.
+const RUNS: usize = 100;
+
+/// The edits are by chance, but always the same ones.
+#[test]
+fn no_sequence_of_edits_harms_the_book() {
+    let mut seed = 12_345_u64;
+    let mut chance = move |below: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % below
+    };
+    let mut start = full_book();
+    known(&mut start, 20, L, 12);
+    known(&mut start, 21, P, 13);
+    known(&mut start, 22, (1100, 1000), 14);
+    let photos: Vec<Uuid> = start.days[0].photos.clone();
+    let long = "Lang genug. ".repeat(20);
+    let mut done = 0;
+    for run in 0..RUNS {
+        let mut book = start.clone();
+        let mut log = Vec::new();
+        for _ in 0..10 {
+            let (spread, photo) = (chance(2), photos[chance(photos.len())]);
+            let edit = match chance(9) {
+                0..=2 => replace(spread, photo, photos[chance(photos.len())]),
+                3 => replace(spread, photo, None),
+                4 => leave_out(spread, photo, true),
+                5 => leave_out(spread, photo, false),
+                6 => next(spread),
+                7 => quote(chance(2) == 0, [None, Some(""), Some("Hallo")][chance(3)]),
+                _ => day_text([None, Some(""), Some("Kurz"), Some(&long)][chance(4)]),
+            };
+            let before = book.clone();
+            log.push(edit.clone());
+            if apply(&mut book, edit.clone()).is_err() {
+                assert_eq!(book, before, "{run} {log:?}");
+                log.pop();
+                continue;
+            }
+            done += 1;
+            check(&book);
+            // The second spread has no words of the day.
+            assert!(!photo_spots(&book, 1).is_empty(), "{run} {log:?}");
+            if let Edit::Replace {
+                photo,
+                with: Some(with),
+                ..
+            } = edit
+            {
+                let shape = |id: Uuid| (book.photos[&id].width, book.photos[&id].height);
+                if shape(photo) == shape(with) {
+                    let was = where_is(&before, photo);
+                    assert_eq!(where_is(&book, with), was, "{run} {log:?}");
+                }
+            }
+        }
+        take_all_back(&mut book);
+        assert_eq!(book, start, "{run} {log:?}");
+    }
+    assert!(done > RUNS * 4, "{done}");
 }

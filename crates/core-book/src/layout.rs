@@ -108,11 +108,11 @@ pub(crate) fn spreads(
 }
 
 /// Lays out one spread anew after a photo of it was replaced or left out, or the
-/// text or a quote of its day changed: they need room. The first spread of a day also depends on
-/// whether there is a second note, though that one stands on the next. No other
-/// spread is touched, and texts, captions and crops stay. So does a layout the
-/// user chose, as long as it has a fitting place for every photo and room for the
-/// words.
+/// text or a quote of its day changed: they need room. The first spread of a day
+/// also depends on whether there is a second note, though that one stands on the
+/// next. No other spread is touched, and texts, captions and crops stay. So does
+/// a layout the user chose, as long as it has a fitting place for every photo and
+/// room for the words.
 pub fn relayout(book: &mut Book, spread: usize) {
     lay_out(book, spread, None);
 }
@@ -265,9 +265,31 @@ fn fits(laid: &Laid, photos: &Photos, words: Words, quoted: bool) -> bool {
 fn suit<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) -> bool {
     let suits = |(photo, place): (&BookPhoto, &Rect)| {
         let shape = shape(photo);
-        shape.max(1.0 / shape) <= NEARLY_SQUARE || (shape > 1.0) == (place.w > place.h)
+        is_nearly_square(shape) || (shape > 1.0) == (place.w > place.h)
     };
     photos.zip(&template.places).all(suits)
+}
+
+/// The photo suggested for a slot, in the shape of the one shown there if that
+/// one does not suit the same places. A small difference, as between 4:3 and
+/// 3:2, must not move it.
+fn shaped_as(suggested: &BookPhoto, shown: &BookPhoto) -> BookPhoto {
+    let (wanted, given) = (shape(suggested), shape(shown));
+    let same = !is_nearly_square(wanted) && (wanted > 1.0) == (given > 1.0);
+    let (width, height) = if same || is_nearly_square(given) {
+        (suggested.width, suggested.height)
+    } else {
+        (shown.width, shown.height)
+    };
+    BookPhoto {
+        width,
+        height,
+        ..suggested.clone()
+    }
+}
+
+fn is_nearly_square(shape: f32) -> bool {
+    shape.max(1.0 / shape) <= NEARLY_SQUARE
 }
 
 /// Whether a template has room for the text of a day, and for its quote if that
@@ -454,7 +476,8 @@ impl<'a> Visible<'a> {
 
     /// The best layout is that for the suggested photos, so that one the user put
     /// in the place of another really stands there and is not moved for its
-    /// score. Only if a photo does not suit its place, it is that for those shown.
+    /// score. Only if a photo does not suit its place, its own shape counts, but
+    /// never its score: another photo the user put there is not to move for it.
     fn best(
         &self,
         templates: &[Template],
@@ -462,13 +485,15 @@ impl<'a> Visible<'a> {
         previous: Option<&str>,
         allowed: Allowed,
     ) -> Option<Layout> {
-        let best = |photos| best(templates, photos, words, previous, allowed);
+        let best = |photos: &[&BookPhoto]| best(templates, photos, words, previous, allowed);
         let suits = |(template, order): &(&Template, Vec<usize>)| {
             suit(template, order.iter().map(|&i| self.shown[i]))
         };
-        let (template, order) = best(&self.suggested)
-            .filter(suits)
-            .or_else(|| best(&self.shown))?;
+        let (template, order) = best(&self.suggested).filter(suits).or_else(|| {
+            let shaped = self.suggested.iter().zip(&self.shown);
+            let shaped: Vec<BookPhoto> = shaped.map(|(a, b)| shaped_as(a, b)).collect();
+            best(&shaped.iter().collect::<Vec<_>>())
+        })?;
         let places = order.iter().map(|&i| self.slots[i]).collect();
         Some((template.name.clone(), places))
     }
@@ -524,7 +549,8 @@ fn orders(n: usize) -> Vec<(usize, Vec<usize>)> {
 }
 
 /// How badly photos suit the places of a template: by what is cut off, by weak
-/// photos in big places, and by the room that stays empty. `photos` are in the order of the places.
+/// photos in big places, and by the room that stays empty. `photos` are in the
+/// order of the places.
 fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>, quote: Quote) -> f32 {
     let area = |place: &Rect| place.w * place.h;
     let largest = template.places.iter().map(area).fold(0.0, f32::max);

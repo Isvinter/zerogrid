@@ -9,7 +9,7 @@ use crate::layout::{Layout, choices, relayout_since};
 use crate::picture::{Crop, Measured};
 use crate::render::is_printable;
 use crate::source::Photo;
-use crate::templates::is_printed;
+use crate::templates::{Rect, Spot, is_printed, spots};
 
 #[cfg(test)]
 mod tests;
@@ -48,7 +48,7 @@ pub enum Edit {
     /// Only by a photo of the same day. If that one is in the book already, the
     /// two change places; if it was left out, the other one is afterwards.
     /// Without `with`, `photo` is the one shown, or the one suggested for its
-    /// place.
+    /// place. [`EditError::NoOther`] if no photo would move.
     Replace {
         spread: usize,
         photo: Uuid,
@@ -78,7 +78,7 @@ pub enum EditError {
     LastPhoto,
     #[error("a book needs at least one spread")]
     LastSpread,
-    #[error("there is no other layout for this spread")]
+    #[error("this spread would look as before")]
     NoOther,
     /// With the most characters there may be.
     #[error("the text is longer than {0} characters")]
@@ -87,13 +87,40 @@ pub enum EditError {
 
 /// Changes a book; if that fails, nothing of it.
 pub fn apply(book: &mut Book, edit: Edit) -> Result<(), EditError> {
+    let of_photos = matches!(edit, Edit::Replace { .. } | Edit::LeaveOut { .. });
+    let puts_there = matches!(edit, Edit::Replace { with: Some(_), .. });
     let mut new = book.clone();
     let touched = change(&mut new, edit)?;
-    for spread in touched {
+    for &spread in &touched {
         relayout_since(book, &mut new, spread);
+    }
+    // Words may be cleared all the same, even if only the date is left then: the
+    // user sees that at once, and can leave out the spread.
+    if of_photos && touched.iter().any(|&spread| is_emptied(book, &new, spread)) {
+        return Err(EditError::LastPhoto);
+    }
+    // Two photos of different shapes may each fit only where they were. One that
+    // is taken back is never refused for that: it could not be got rid of.
+    if puts_there
+        && let [spread] = touched[..]
+        && photo_spots(book, spread) == photo_spots(&new, spread)
+    {
+        return Err(EditError::NoOther);
     }
     *book = new;
     Ok(())
+}
+
+/// The photos seen on a spread and their places, in a fixed order.
+fn photo_spots(book: &Book, spread: usize) -> Vec<(Uuid, Rect)> {
+    let spots = spots(book, spread).into_iter();
+    let photos = spots.filter_map(|(spot, place)| match spot {
+        Spot::Photo(id) => Some((id, place)),
+        _ => None,
+    });
+    let mut photos: Vec<_> = photos.collect();
+    photos.sort_by_key(|(id, _)| *id);
+    photos
 }
 
 /// Makes a photo known that was not chosen, before it can replace one. `day` is
@@ -177,10 +204,11 @@ fn change(book: &mut Book, edit: Edit) -> Result<Vec<usize>, EditError> {
             };
             let place = shown.or_else(|| Some(suggested()?.0)).ok_or(NotHere)?;
             let slot = slot_at(book, place).ok_or(NotHere)?;
-            if slot.photo.edited.is_some() {
-                let first = slot.photo.suggested;
-                return exchange(book, place, first);
+            if slot.photo.edited.is_none() {
+                return Err(EditError::NoOther);
             }
+            let first = slot.photo.suggested;
+            return exchange(book, place, first);
         }
         Edit::LeaveOut { spread, photo, out } => return leave_out(book, spread, photo, out),
         Edit::Layout { spread, next } => {
@@ -346,22 +374,28 @@ fn leave_out(
             .collect());
     }
     let place = place.filter(|place| place.spread == spread);
-    let place = place.ok_or(EditError::NotHere)?;
-    if is_bare(book, place) {
-        return Err(EditError::LastPhoto);
-    }
+    place.ok_or(EditError::NotHere)?;
     Ok(vec![spread])
 }
 
-/// Whether nothing is left of a day on a spread but its date, or not even that.
-fn is_bare(book: &Book, place: Place) -> bool {
-    let days = book.spreads.get(place.spread).map(Spread::days);
-    let laid = days.and_then(|days| days.get(place.half).map(|(_, laid)| *laid));
-    let has_photo = laid.is_some_and(|laid: &Laid| !laid.shown(&book.photos).is_empty());
-    let first = spreads_of(book, place.day).first() == Some(&place.spread);
-    let day = book.days.get(place.day).filter(|_| first);
-    let has_words = day.is_some_and(|d| is_printable(d.text.shown()) || is_printed(&d.quote));
-    !has_photo && !has_words
+/// Whether a day on a spread had something to show before, and has nothing now.
+fn is_emptied(before: &Book, now: &Book, spread: usize) -> bool {
+    let bare = bare_days(before, spread).into_iter();
+    let mut both = bare.zip(bare_days(now, spread));
+    both.any(|(before, now)| now && !before)
+}
+
+/// For each day on a spread whether nothing is there but its date, or not even
+/// that.
+fn bare_days(book: &Book, spread: usize) -> Vec<bool> {
+    let days = book.spreads.get(spread).map(Spread::days);
+    let is_bare = |(day, laid): (usize, &Laid)| {
+        let first = spreads_of(book, day).first() == Some(&spread);
+        let day = book.days.get(day).filter(|_| first);
+        let has_words = day.is_some_and(|d| is_printable(d.text.shown()) || is_printed(&d.quote));
+        laid.shown(&book.photos).is_empty() && !has_words
+    };
+    days.into_iter().flatten().map(is_bare).collect()
 }
 
 /// For each half of a spread that after the one shown; the first again after the
