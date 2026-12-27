@@ -1,0 +1,824 @@
+//! Makes a book from its source, so that it can be stopped at any time and go
+//! on later from what is finished.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::BookError;
+use crate::book::{Book, make};
+use crate::model::{Judge, judge_all};
+use crate::picture::{Measured, copy_all};
+use crate::select::{Amount, Judgement, Picked, pick, ranks};
+use crate::source::{Photo, Source, days};
+use crate::write::{DayTexts, Writers, write};
+
+/// What is finished of a book. `None` in a map: tried, and there is nothing to
+/// be had. What is in here is never asked for again.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Done {
+    pub measured: BTreeMap<Uuid, Measured>,
+    /// Photos that are not in the book, each with its file name and why.
+    pub unreadable: BTreeMap<Uuid, String>,
+    pub marks: BTreeMap<Uuid, Option<Judgement>>,
+    pub captions: BTreeMap<Uuid, Option<String>>,
+    /// By the place of the day in [`days`].
+    pub days: BTreeMap<usize, DayTexts>,
+    /// Whether a title was asked for.
+    pub titled: bool,
+    pub title: Option<String>,
+}
+
+impl Done {
+    /// The marks of the photos that can be in the book.
+    pub fn judgements(&self) -> HashMap<Uuid, Judgement> {
+        let marks = self.marks.iter();
+        marks
+            .filter(|(id, _)| self.measured.contains_key(id))
+            .filter_map(|(id, mark)| Some((*id, (*mark)?)))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Photos,
+    Judge,
+    Captions,
+    Texts,
+}
+
+/// What to do once a model is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnGone {
+    /// Finish the book; what is missing stays plain.
+    Plain,
+    /// Stop with [`Halt::Gone`], to go on later.
+    Stop,
+}
+
+/// The models; what nobody does stays plain, but what is done already counts.
+pub struct Helpers<'a> {
+    pub judge: Option<&'a dyn Judge>,
+    pub writers: Writers<'a>,
+}
+
+pub struct Run<'a> {
+    /// Hears how many of all are done, those from before included.
+    pub progress: &'a (dyn Fn(Stage, usize, usize) + Sync),
+    /// Called after each photo, mark and text, never twice at a time but from
+    /// several threads. If it fails, the work stops.
+    pub keep: &'a (dyn Fn(&Done) -> Result<(), BookError> + Sync),
+    /// Read before each photo and each request to a model.
+    pub stop: &'a AtomicBool,
+    pub on_gone: OnGone,
+}
+
+#[derive(Debug)]
+pub struct Produced {
+    pub book: Book,
+    /// The photos that could not be read.
+    pub unreadable: Vec<String>,
+    /// What a model should have done but did not, in words for the user.
+    pub plain: Vec<String>,
+    /// Whether a model wrote any quote.
+    pub quotes_written: bool,
+}
+
+/// Why there is no book yet.
+#[derive(Debug)]
+pub enum Halt {
+    Stopped,
+    /// A model does not answer any more.
+    Gone,
+    Failed(BookError),
+}
+
+impl From<BookError> for Halt {
+    fn from(error: BookError) -> Self {
+        Halt::Failed(error)
+    }
+}
+
+impl Run<'_> {
+    /// An error if the user wants to stop.
+    pub(crate) fn go_on(&self) -> Result<(), Halt> {
+        match self.stop.load(Ordering::Relaxed) {
+            true => Err(Halt::Stopped),
+            false => Ok(()),
+        }
+    }
+
+    /// An error if the work must not go on without the model.
+    pub(crate) fn model_gone(&self) -> Result<(), Halt> {
+        match self.on_gone {
+            OnGone::Plain => Ok(()),
+            OnGone::Stop => Err(Halt::Gone),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Run<'static> {
+    /// Tells and keeps nothing and never stops.
+    pub(crate) fn to_the_end() -> Self {
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        Run {
+            progress: &|_, _, _| {},
+            keep: &|_| Ok(()),
+            stop: &NEVER,
+            on_gone: OnGone::Plain,
+        }
+    }
+}
+
+/// Copies the photos into `copies`, chooses among them, has the texts written
+/// and lays out the book. What `done` has already is not done again, and all
+/// that gets done is added to it, so that after a [`Halt`] the same call goes
+/// on. `title` is that of the user.
+pub fn produce(
+    source: &Source,
+    amount: Amount,
+    title: Option<String>,
+    copies: &Path,
+    helpers: &Helpers,
+    done: &mut Done,
+    run: &Run,
+) -> Result<Produced, Halt> {
+    copy_all(&source.photos, copies, done, run)?;
+    let days = measured_days(source, done);
+    let mut plain = judge_all(helpers.judge, &days, copies, done, run)?;
+    let picked = picked(source, amount, done);
+    let title = title.map(|title| title.trim().to_owned());
+    let title = title.filter(|title| !title.is_empty());
+    let (texts, problems) = write(
+        source,
+        &picked,
+        copies,
+        &helpers.writers,
+        title.is_some(),
+        done,
+        run,
+    )?;
+    plain.extend(problems);
+    let mut book = make(source, &picked, amount, &texts);
+    book.title.edited = title;
+    let unreadable = source.photos.iter();
+    let unreadable = unreadable.filter_map(|photo| done.unreadable.get(&photo.id).cloned());
+    Ok(Produced {
+        book,
+        unreadable: unreadable.collect(),
+        plain,
+        quotes_written: texts.days.iter().any(|day| day.quote.is_some()),
+    })
+}
+
+/// The photos of each day of `source` that have a copy.
+fn measured_days(source: &Source, done: &Done) -> Vec<Vec<(Photo, Measured)>> {
+    let measured = |photo: Photo| {
+        let found = *done.measured.get(&photo.id)?;
+        Some((photo, found))
+    };
+    days(source)
+        .into_iter()
+        .map(|day| day.photos.into_iter().filter_map(measured).collect())
+        .collect()
+}
+
+/// The photos of each day of `source`, chosen by the marks there are.
+pub fn picked(source: &Source, amount: Amount, done: &Done) -> Vec<Picked> {
+    let marks = done.judgements();
+    let ranks = ranks(&marks);
+    let ranked = |(photo, measured): (Photo, Measured)| {
+        let ranked = marks.get(&photo.id).zip(ranks.get(&photo.id));
+        let ranked = ranked.map(|(judgement, rank)| (judgement.kind, *rank));
+        (photo, measured, ranked)
+    };
+    measured_days(source, done)
+        .into_iter()
+        .map(|day| pick(day.into_iter().map(ranked).collect(), amount))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    use image::RgbImage;
+
+    use super::*;
+    use crate::book::tests::{DAY, HOUR, note};
+    use crate::model::{Kind, ModelError, Writer};
+    use crate::picture::tests::needs_ffmpeg;
+    use crate::when::LocalTime;
+
+    const GOOD: &str = "Früh ging es los. Am Nachmittag war es geschafft.";
+    /// By the photo; the second is refused as often as it is written.
+    const CAPTIONS: [&str; 5] = [
+        "Hütte am Hang",
+        "Herrlich",
+        "Kuh am Zaun",
+        "Ein Brunnen",
+        "Tor zum Wald",
+    ];
+
+    /// A source whose files are there: three photos on the first day, two on the
+    /// second, and notes on both.
+    struct Files {
+        dir: tempfile::TempDir,
+        source: Source,
+    }
+
+    impl Files {
+        fn new() -> Files {
+            let dir = tempfile::tempdir().unwrap();
+            let photos = [(0, 8), (0, 9), (0, 10), (1, 8), (1, 9)];
+            let photos = photos.iter().zip(1_u8..).map(|(&(day, hour), i)| {
+                let file = dir.path().join(format!("{i}.png"));
+                // Grey tells the model below which photo it sees.
+                let grey = image::Rgb([i * 40; 3]);
+                RgbImage::from_pixel(64, 48, grey).save(&file).unwrap();
+                Photo {
+                    id: Uuid::from_u128(u128::from(i)),
+                    file,
+                    tour: None,
+                    taken: Some(LocalTime(day * DAY + hour * HOUR)),
+                    place: None,
+                }
+            });
+            let source = Source {
+                photos: photos.collect(),
+                notes: vec![
+                    note(0, "ähm der Bus war voll"),
+                    note(0, "Regen am Morgen"),
+                    note(1, "ähm der Käse war gut"),
+                ],
+                ..Source::default()
+            };
+            Files { dir, source }
+        }
+
+        fn with_a_broken_photo() -> Files {
+            let mut files = Files::new();
+            let file = files.dir.path().join("broken.jpg");
+            std::fs::write(&file, [0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]).unwrap();
+            files.source.photos.push(Photo {
+                id: Uuid::from_u128(9),
+                file,
+                ..files.source.photos[0].clone()
+            });
+            files
+        }
+
+        fn copies(&self, name: &str) -> PathBuf {
+            self.dir.path().join(name)
+        }
+
+        /// As Base has it: read back, without paths, and the files are gone.
+        fn lose_originals(&mut self) {
+            for photo in &mut self.source.photos {
+                std::fs::remove_file(&photo.file).unwrap();
+                photo.file = PathBuf::new();
+            }
+        }
+    }
+
+    /// Answers the same to the same, judges the second photo never and writes
+    /// no good text for the second day.
+    #[derive(Default)]
+    struct Model<'a> {
+        asked: RefCell<Vec<String>>,
+        /// Gone after so many answers.
+        answers: Cell<Option<usize>>,
+        /// Set while it is asked for something with these words.
+        stop: Option<(&'a str, &'a AtomicBool)>,
+    }
+
+    impl Model<'_> {
+        fn gone_after(answers: usize) -> Self {
+            Model {
+                answers: Cell::new(Some(answers)),
+                ..Model::default()
+            }
+        }
+
+        fn helpers(&self) -> Helpers<'_> {
+            Helpers {
+                judge: Some(self),
+                writers: Writers {
+                    captions: Some(self),
+                    texts: Some(self),
+                },
+            }
+        }
+
+        fn ask(&self, what: String) -> Result<(), ModelError> {
+            if let Some((words, stop)) = self.stop
+                && what.contains(words)
+            {
+                stop.store(true, Ordering::Relaxed);
+            }
+            self.asked.borrow_mut().push(what);
+            match self.answers.get() {
+                Some(0) => Err(ModelError::Gone("secret words".into())),
+                left => {
+                    self.answers.set(left.map(|n| n - 1));
+                    Ok(())
+                }
+            }
+        }
+
+        fn asked(self) -> Vec<String> {
+            self.asked.into_inner()
+        }
+    }
+
+    /// Which photo this is, from 0.
+    fn seen(jpeg: &[u8]) -> usize {
+        let grey = image::load_from_memory(jpeg).unwrap().into_luma8();
+        (usize::from(grey.get_pixel(30, 20).0[0]) + 20) / 40 - 1
+    }
+
+    impl Judge for Model<'_> {
+        fn judge(&self, jpeg: &[u8]) -> Result<Judgement, ModelError> {
+            let photo = seen(jpeg);
+            self.ask(format!("judge {photo}"))?;
+            if photo == 1 {
+                return Err(ModelError::Answer("secret words".into()));
+            }
+            Ok(Judgement {
+                mark: 3.3 + photo as f32,
+                kind: Kind::Landscape,
+            })
+        }
+    }
+
+    impl Writer for Model<'_> {
+        fn write(&self, order: &str, jpeg: Option<&[u8]>) -> Result<String, ModelError> {
+            let photo = jpeg.map(seen);
+            self.ask(format!("{photo:?} {order}"))?;
+            let material = order.rsplit_once("Material:\n").map_or("", |(_, m)| m);
+            let text = if let Some(photo) = photo {
+                CAPTIONS[photo]
+            } else if order.starts_with("Unten stehen Notizen") {
+                "2, 1"
+            } else if order.starts_with("Glätte") {
+                let (_, note) = order.rsplit_once("<notiz>\n").unwrap();
+                let quotes = ["Der Bus war voll.", "Regen am Morgen.", "Der Käse war gut."];
+                let words = ["Bus", "Regen", "Käse"];
+                let which = words.iter().position(|word| note.contains(word)).unwrap();
+                quotes[which]
+            } else if order.starts_with("Schreibe den Text zu einem Tag") {
+                if material.contains("Käse") {
+                    "Müde."
+                } else {
+                    GOOD
+                }
+            } else {
+                "Am See"
+            };
+            Ok(text.into())
+        }
+    }
+
+    const NOBODY: Helpers = Helpers {
+        judge: None,
+        writers: Writers {
+            captions: None,
+            texts: None,
+        },
+    };
+
+    /// Goes on from `done`, which afterwards is what was kept last, as Base
+    /// reads it back, and stops after so many units.
+    fn go_on(
+        files: &Files,
+        copies: &str,
+        helpers: &Helpers,
+        done: &mut Done,
+        units: usize,
+        on_gone: OnGone,
+    ) -> Result<Produced, Halt> {
+        let stop = AtomicBool::new(false);
+        let kept = Mutex::new((0, serde_json::to_string(done).unwrap()));
+        let keep = |done: &Done| {
+            let mut kept = kept.lock().unwrap();
+            *kept = (kept.0 + 1, serde_json::to_string(done).unwrap());
+            if kept.0 == units {
+                stop.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        };
+        let run = Run {
+            progress: &|_, _, _| {},
+            keep: &keep,
+            stop: &stop,
+            on_gone,
+        };
+        let copies = files.copies(copies);
+        let made = produce(
+            &files.source,
+            Amount::Normal,
+            None,
+            &copies,
+            helpers,
+            done,
+            &run,
+        );
+        let kept = kept.into_inner().unwrap().1;
+        let read_back = serde_json::from_str(&kept).unwrap();
+        // Nothing is finished that was not kept.
+        assert_eq!(*done, read_back);
+        *done = read_back;
+        made
+    }
+
+    fn in_one_go(files: &Files) -> (Produced, Vec<String>, Done) {
+        let (model, mut done) = (Model::default(), Done::default());
+        let helpers = model.helpers();
+        let made = go_on(files, "whole", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        (made, model.asked(), done)
+    }
+
+    fn without_id(mut book: Book) -> Book {
+        book.id = Uuid::nil();
+        book
+    }
+
+    fn same(a: Produced, b: Produced) {
+        assert_eq!(without_id(a.book), without_id(b.book));
+        assert_eq!(a.unreadable, b.unreadable);
+        assert_eq!(a.plain, b.plain);
+        assert_eq!(a.quotes_written, b.quotes_written);
+    }
+
+    #[test]
+    fn in_one_go_everything_is_tried_once() {
+        needs_ffmpeg!();
+        let files = Files::with_a_broken_photo();
+        let (made, asked, done) = in_one_go(&files);
+        // Five marks; captions, one of them twice; choice, two quotes and a
+        // text; a quote and a text twice; the title.
+        assert_eq!(asked.len(), 5 + 6 + 4 + 3 + 1, "{asked:#?}");
+        assert_eq!((done.measured.len(), done.unreadable.len()), (5, 1));
+        assert_eq!((done.marks.len(), done.captions.len()), (5, 5));
+        assert_eq!((done.days.len(), done.titled), (2, true));
+        let second = Uuid::from_u128(2);
+        assert_eq!(
+            (done.marks[&second], &done.captions[&second]),
+            (None, &None)
+        );
+        assert_eq!(made.book.title.shown(), "Am See");
+        assert_eq!(made.unreadable, ["broken.jpg: it cannot be decoded"]);
+        assert_eq!(
+            made.plain,
+            [
+                "1 Foto konnte das Modell nicht bewerten.",
+                "1 Foto ist ohne Unterschrift geblieben: Das Modell schrieb nichts Brauchbares.",
+                "1 Tagestext ist schlicht geblieben: Das Modell schrieb nichts Brauchbares.",
+            ]
+        );
+        assert!(made.quotes_written);
+    }
+
+    #[test]
+    fn stopped_and_resumed_gives_the_same_book() {
+        needs_ffmpeg!();
+        let files = Files::with_a_broken_photo();
+        let whole = without_id(in_one_go(&files).0.book);
+        for units in 1.. {
+            let copies = format!("copies{units}");
+            let (model, mut done) = (Model::default(), Done::default());
+            let helpers = model.helpers();
+            let first = go_on(&files, &copies, &helpers, &mut done, units, OnGone::Stop);
+            if first.is_ok() {
+                // Six photos, five marks, five captions, two days and a title.
+                assert_eq!(units, 19);
+                break;
+            }
+            assert!(matches!(first, Err(Halt::Stopped)), "{units}: {first:?}");
+            let resumed = go_on(&files, &copies, &helpers, &mut done, 0, OnGone::Stop).unwrap();
+            assert_eq!(without_id(resumed.book), whole, "{units}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_asked_twice() {
+        needs_ffmpeg!();
+        let files = Files::with_a_broken_photo();
+        let (whole, asked_in_one_go, _) = in_one_go(&files);
+        // Stopped after every single one.
+        let mut done = Done::default();
+        let mut asked = Vec::new();
+        let resumed = loop {
+            let model = Model::default();
+            let made = go_on(
+                &files,
+                "copies",
+                &model.helpers(),
+                &mut done,
+                1,
+                OnGone::Stop,
+            );
+            asked.extend(model.asked());
+            match made {
+                Ok(made) => break made,
+                Err(halt) => assert!(matches!(halt, Halt::Stopped), "{halt:?}"),
+            }
+        };
+        // Word for word, so the captions there were are known again, too.
+        assert_eq!(asked, asked_in_one_go);
+        same(resumed, whole);
+    }
+
+    #[test]
+    fn a_stop_is_heard_before_the_next_request() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let (whole, ..) = in_one_go(&files);
+        let stop = AtomicBool::new(false);
+        // In the middle of the first day.
+        let model = Model {
+            stop: Some(("Glätte", &stop)),
+            ..Model::default()
+        };
+        let run = Run {
+            progress: &|_, _, _| {},
+            keep: &|_| Ok(()),
+            stop: &stop,
+            on_gone: OnGone::Plain,
+        };
+        let copies = files.copies("copies");
+        let mut done = Done::default();
+        let mut go = |helpers: &Helpers| {
+            let source = &files.source;
+            let made = produce(
+                source,
+                Amount::Normal,
+                None,
+                &copies,
+                helpers,
+                &mut done,
+                &run,
+            );
+            (made, done.clone())
+        };
+        let (made, done) = go(&model.helpers());
+        assert!(matches!(made, Err(Halt::Stopped)));
+        assert!(model.asked().last().unwrap().contains("Glätte"));
+        assert_eq!((done.captions.len(), done.days.len()), (5, 0));
+        // Stopped before it began, it asks nobody.
+        let model = Model::default();
+        assert!(matches!(go(&model.helpers()).0, Err(Halt::Stopped)));
+        assert!(model.asked().is_empty());
+        stop.store(false, Ordering::Relaxed);
+        same(go(&Model::default().helpers()).0.unwrap(), whole);
+    }
+
+    #[test]
+    fn resuming_works_without_the_originals() {
+        needs_ffmpeg!();
+        let mut files = Files::new();
+        let (whole, ..) = in_one_go(&files);
+        let model = Model::default();
+        let mut done = Done::default();
+        let helpers = model.helpers();
+        // The photos and one mark.
+        let first = go_on(&files, "copies", &helpers, &mut done, 6, OnGone::Stop);
+        assert!(matches!(first, Err(Halt::Stopped)));
+        // Base ended between a copy and the note of it.
+        done.measured.remove(&Uuid::from_u128(4)).unwrap();
+        files.lose_originals();
+        let mut again = done.clone();
+        let made = go_on(&files, "copies", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        assert!(made.unreadable.is_empty());
+        assert_eq!(made.book.photos.len(), whole.book.photos.len());
+
+        let copy = files
+            .copies("copies")
+            .join(format!("{}.jpg", Uuid::from_u128(3)));
+        std::fs::remove_file(copy).unwrap();
+        let made = go_on(&files, "copies", &helpers, &mut again, 0, OnGone::Stop).unwrap();
+        assert_eq!(made.unreadable.len(), 1);
+        assert_eq!((made.book.photos.len(), again.measured.len()), (4, 4));
+    }
+
+    #[test]
+    fn a_lost_copy_is_made_again() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let (whole, _, mut done) = in_one_go(&files);
+        let copy = files
+            .copies("whole")
+            .join(format!("{}.jpg", Uuid::from_u128(3)));
+        std::fs::remove_file(&copy).unwrap();
+        let made = go_on(&files, "whole", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        assert!(copy.is_file());
+        same(made, whole);
+    }
+
+    #[test]
+    fn when_the_model_goes_base_can_resume() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let (whole, asked_in_one_go, _) = in_one_go(&files);
+        // Five marks, then three captions, one of them asked for twice.
+        let model = Model::gone_after(5 + 4);
+        let mut done = Done::default();
+        let made = go_on(
+            &files,
+            "copies",
+            &model.helpers(),
+            &mut done,
+            0,
+            OnGone::Stop,
+        );
+        let halt = made.unwrap_err();
+        assert!(matches!(halt, Halt::Gone));
+        assert_eq!(done.captions.len(), 3);
+        let mut asked = model.asked();
+        // Nobody answered this one.
+        asked.pop();
+        let model = Model::default();
+        let made = go_on(
+            &files,
+            "copies",
+            &model.helpers(),
+            &mut done,
+            0,
+            OnGone::Stop,
+        );
+        same(made.unwrap(), whole);
+        asked.extend(model.asked());
+        assert_eq!(asked, asked_in_one_go);
+
+        let model = Model::gone_after(2);
+        let mut done = Done::default();
+        let made = go_on(
+            &files,
+            "judged",
+            &model.helpers(),
+            &mut done,
+            0,
+            OnGone::Stop,
+        );
+        assert!(matches!(made, Err(Halt::Gone)));
+        assert_eq!((done.marks.len(), model.asked().len()), (2, 3));
+    }
+
+    #[test]
+    fn when_the_model_goes_the_command_line_goes_on() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        // In the middle of the first day, behind its choice and one quote.
+        let model = Model::gone_after(5 + 6 + 2);
+        let mut done = Done::default();
+        let made = go_on(
+            &files,
+            "copies",
+            &model.helpers(),
+            &mut done,
+            0,
+            OnGone::Plain,
+        );
+        let produced = made.unwrap();
+        assert_eq!(
+            produced.plain[2..],
+            [
+                "2 Tagestexte sind schlicht geblieben: Das Modell antwortet nicht mehr.",
+                "An einem Tag ist keine Notiz geglättet: Das Modell antwortet nicht mehr.",
+                "Der Titel ist schlicht geblieben: Das Modell antwortet nicht mehr.",
+            ]
+        );
+        // The quote is printed, but the day can still be finished.
+        let quote = produced.book.days[0].quote.shown().as_deref();
+        assert_eq!(quote, Some("Regen am Morgen."));
+        assert!(done.days.is_empty() && !done.titled);
+    }
+
+    #[test]
+    fn half_judged_it_can_be_finished_without_a_model() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let model = Model::gone_after(3);
+        let mut done = Done::default();
+        let made = go_on(
+            &files,
+            "copies",
+            &model.helpers(),
+            &mut done,
+            0,
+            OnGone::Stop,
+        );
+        assert!(matches!(made, Err(Halt::Gone)));
+        let made = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        assert!(!made.book.spreads.is_empty());
+        assert_eq!(made.plain, ["1 Foto konnte das Modell nicht bewerten."]);
+
+        // What was written stays.
+        let (whole, _, mut done) = in_one_go(&files);
+        let made = go_on(&files, "whole", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        same(made, whole);
+    }
+
+    #[test]
+    fn if_nothing_can_be_kept_it_stops() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        // At the first photo and at the first mark.
+        for good in [0, 5] {
+            let model = Model::default();
+            let calls = Mutex::new(0);
+            let run = Run {
+                progress: &|_, _, _| {},
+                keep: &|_| {
+                    let mut calls = calls.lock().unwrap();
+                    *calls += 1;
+                    let full = || BookError::Io("the disk is full".into());
+                    if *calls > good { Err(full()) } else { Ok(()) }
+                },
+                stop: &AtomicBool::new(false),
+                on_gone: OnGone::Plain,
+            };
+            let copies = files.copies(&format!("copies{good}"));
+            let made = produce(
+                &files.source,
+                Amount::Normal,
+                None,
+                &copies,
+                &model.helpers(),
+                &mut Done::default(),
+                &run,
+            );
+            let halt = made.unwrap_err();
+            assert!(matches!(halt, Halt::Failed(_)));
+            assert_eq!(*calls.lock().unwrap(), good + 1);
+            assert_eq!(model.asked().len(), usize::from(good > 0));
+        }
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_written_stops_it() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        std::fs::write(files.copies("copies"), "no folder").unwrap();
+        let mut done = Done::default();
+        let made = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop);
+        assert!(matches!(made, Err(Halt::Failed(BookError::Io(_)))));
+        // The photo is not to blame, so it is tried again.
+        assert_eq!(done, Done::default());
+    }
+
+    #[test]
+    fn progress_counts_what_was_done_before() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let model = Model::default();
+        let mut done = Done::default();
+        // All photos and two marks.
+        let first = go_on(
+            &files,
+            "copies",
+            &model.helpers(),
+            &mut done,
+            7,
+            OnGone::Stop,
+        );
+        assert!(matches!(first, Err(Halt::Stopped)));
+        let told = Mutex::new(Vec::new());
+        let run = Run {
+            progress: &|stage, n, all| told.lock().unwrap().push((stage, n, all)),
+            keep: &|_| Ok(()),
+            stop: &AtomicBool::new(false),
+            on_gone: OnGone::Stop,
+        };
+        let copies = files.copies("copies");
+        let title = Some(" Sommer ".to_owned());
+        let source = &files.source;
+        let helpers = model.helpers();
+        let made = produce(
+            source,
+            Amount::Normal,
+            title,
+            &copies,
+            &helpers,
+            &mut done,
+            &run,
+        );
+        let counted = |stage, from, all| (from..=all).map(move |n| (stage, n, all));
+        let expected: Vec<_> = counted(Stage::Photos, 1, 5)
+            .chain(counted(Stage::Judge, 0, 5))
+            .chain(counted(Stage::Captions, 0, 5))
+            // With a title of the user no model is asked for one.
+            .chain(counted(Stage::Texts, 0, 2))
+            .collect();
+        assert_eq!(told.into_inner().unwrap(), expected);
+        assert_eq!(made.unwrap().book.title.edited.as_deref(), Some("Sommer"));
+        assert!(!done.titled);
+    }
+}

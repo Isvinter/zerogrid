@@ -52,7 +52,7 @@ impl Amount {
 }
 
 /// What a model says about a photo.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Judgement {
     /// The expected mark, from 1 to 9.
     pub mark: f32,

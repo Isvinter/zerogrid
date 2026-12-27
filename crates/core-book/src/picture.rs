@@ -1,8 +1,7 @@
 //! Photos for the pages: upright sRGB copies of a fixed size, what the
 //! selection needs to know about them, and the part a place on a page shows.
 
-use std::collections::HashMap;
-use std::io::Cursor;
+use std::io::{Cursor, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -13,10 +12,10 @@ use image::{DynamicImage, GrayImage, ImageDecoder, ImageError, RgbImage};
 use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use picture_tools::{Failed, Format, TOOLS, Tools, color_profile, run, upright};
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::BookError;
 use crate::source::Photo;
+use crate::work::{Done, Halt, Run, Stage};
 
 /// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.
 /// JPEG has no word for the YUV matrix and is read as BT.601, so what comes
@@ -39,7 +38,7 @@ const NOT_READ: &str = "it cannot be read or is no picture of a known format";
 const NOT_DECODED: &str = "it cannot be decoded";
 
 /// What the selection needs to know about a book copy.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Measured {
     pub width: u32,
     pub height: u32,
@@ -95,7 +94,11 @@ pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError
     let image = read_upright(source)?;
     let bytes = encode(&image, COPY_QUALITY)?;
     let part = target.with_extension("part");
-    std::fs::write(&part, bytes)
+    std::fs::File::create(&part)
+        .and_then(|mut file| {
+            file.write_all(&bytes)?;
+            file.sync_all()
+        })
         .and_then(|()| std::fs::rename(&part, target))
         .map_err(|e| {
             let _ = std::fs::remove_file(&part);
@@ -177,7 +180,9 @@ fn converted(
 /// out.
 fn tool_error(failed: Failed) -> BookError {
     match failed {
-        Failed::Start(text) | Failed::Stopped(text) => BookError::Picture(text),
+        // No fault of the picture.
+        Failed::Start(text) => BookError::Io(text),
+        Failed::Stopped(text) => BookError::Picture(text),
         Failed::Picture(_) => picture_error(NOT_DECODED),
     }
 }
@@ -336,56 +341,112 @@ fn difference_hash(grey: &GrayImage) -> u64 {
 }
 
 /// Makes the copy of each photo as `<id>.jpg` in `dir`, on up to 4 threads,
-/// and tells `progress` after each how many of all are done. The second list
-/// names those that failed by file name, in the order of `photos`.
-pub fn copy_all(
+/// unless it is there and known, or the photo is known as unreadable. Where the
+/// photo itself is gone, a copy from before does. Tells the progress after each
+/// how many of all are done.
+pub(crate) fn copy_all(
     photos: &[Photo],
     dir: &Path,
-    progress: &(dyn Fn(usize, usize) + Sync),
-) -> (HashMap<Uuid, Measured>, Vec<String>) {
-    // If it cannot be made, each photo says so.
+    done: &mut Done,
+    run: &Run,
+) -> Result<(), Halt> {
+    // If it cannot be made, the first copy fails.
     let _ = std::fs::create_dir_all(dir);
     let next = AtomicUsize::new(0);
-    let results = Mutex::new(Vec::with_capacity(photos.len()));
+    let copying = Mutex::new(Copying {
+        done,
+        copied: 0,
+        halt: None,
+    });
+    let lock = || copying.lock().unwrap_or_else(PoisonError::into_inner);
     std::thread::scope(|scope| {
         for _ in 0..photos.len().min(MAX_THREADS) {
             scope.spawn(|| {
-                loop {
-                    let at = next.fetch_add(1, Ordering::Relaxed);
-                    let Some(photo) = photos.get(at) else {
+                while let Some(photo) = photos.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let copy = dir.join(format!("{}.jpg", photo.id));
+                    let Some(known) = lock().begin(photo, &copy, run) else {
                         break;
                     };
-                    let target = dir.join(format!("{}.jpg", photo.id));
-                    let made = copy_for_book(&photo.file, &target);
-                    // Held for `progress` too, so that it counts upwards.
-                    let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
-                    results.push((at, made));
-                    progress(results.len(), photos.len());
+                    let made = (!known).then(|| copy_or_old(&photo.file, &copy));
+                    // Held for `keep` and `progress` too: what is kept is whole
+                    // and the numbers go upwards.
+                    let mut copying = lock();
+                    if let Some(made) = made
+                        && !copying.finish(photo, made, run)
+                    {
+                        break;
+                    }
+                    copying.copied += 1;
+                    (run.progress)(Stage::Photos, copying.copied, photos.len());
                 }
             });
         }
     });
-    let mut results = results.into_inner().unwrap_or_else(PoisonError::into_inner);
-    results.sort_by_key(|(at, _)| *at);
-    let mut measured = HashMap::new();
-    let mut failed = Vec::new();
-    for (at, made) in results {
-        let photo = &photos[at];
-        match made {
-            Ok(found) => {
-                measured.insert(photo.id, found);
+    let copying = copying.into_inner().unwrap_or_else(PoisonError::into_inner);
+    copying.halt.map_or(Ok(()), Err)
+}
+
+/// What the threads that copy share.
+struct Copying<'a> {
+    done: &'a mut Done,
+    copied: usize,
+    halt: Option<Halt>,
+}
+
+impl Copying<'_> {
+    /// Whether nothing is left to do for this photo; `None` to stop.
+    fn begin(&mut self, photo: &Photo, copy: &Path, run: &Run) -> Option<bool> {
+        if self.halt.is_none() {
+            self.halt = run.go_on().err();
+        }
+        if self.halt.is_some() {
+            return None;
+        }
+        let measured = self.done.measured.contains_key(&photo.id) && copy.is_file();
+        Some(measured || self.done.unreadable.contains_key(&photo.id))
+    }
+
+    /// Notes and keeps what became of a photo; `false` to stop.
+    fn finish(&mut self, photo: &Photo, made: Result<Measured, BookError>, run: &Run) -> bool {
+        if matches!(self.halt, Some(Halt::Failed(_))) {
+            return false;
+        }
+        let noted = match made {
+            Ok(measured) => {
+                self.done.measured.insert(photo.id, measured);
+                Ok(())
             }
+            Err(BookError::Picture(reason)) => {
+                self.done.measured.remove(&photo.id);
+                let told = format!("{}: {reason}", name_of(photo));
+                self.done.unreadable.insert(photo.id, told);
+                Ok(())
+            }
+            // The photo is not to blame, and the next would fare no better.
+            Err(other) => Err(other),
+        };
+        match noted.and_then(|()| (run.keep)(self.done)) {
+            Ok(()) => true,
             Err(error) => {
-                let name = photo.file.file_name().unwrap_or_default();
-                let reason = match error {
-                    BookError::Picture(reason) => reason,
-                    other => other.to_string(),
-                };
-                failed.push(format!("{}: {reason}", name.to_string_lossy()));
+                self.halt = Some(Halt::Failed(error));
+                false
             }
         }
     }
-    (measured, failed)
+}
+
+/// The name of its file; a source that was read back does not know it.
+fn name_of(photo: &Photo) -> String {
+    let name = photo.file.file_name().map(|name| name.to_string_lossy());
+    name.map_or_else(|| "Foto".to_owned(), |name| name.into_owned())
+}
+
+/// Copies a photo, or measures the copy from before if that cannot be done.
+fn copy_or_old(source: &Path, copy: &Path) -> Result<Measured, BookError> {
+    copy_for_book(source, copy).or_else(|error| match error {
+        BookError::Picture(_) => read_copy(copy).map(|old| measure(&old)).map_err(|_| error),
+        other => Err(other),
+    })
 }
 
 /// The part of the book copy `copy` that a place of `w_mm` x `h_mm` shows,
@@ -447,7 +508,7 @@ pub fn dpi_of(measured: &Measured, w_mm: f32, h_mm: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::io::Cursor;
     use std::path::PathBuf;
     use std::process::Command;
@@ -458,18 +519,24 @@ mod tests {
     use image::codecs::jpeg::JpegDecoder;
     use image::{DynamicImage, ImageDecoder, RgbImage};
     use moxcms::{ColorProfile, Layout, TransformOptions};
+    use uuid::Uuid;
 
     use super::*;
 
     macro_rules! needs_ffmpeg {
         () => {
-            if Command::new("ffmpeg").arg("-version").output().is_err() {
+            if std::process::Command::new("ffmpeg")
+                .arg("-version")
+                .output()
+                .is_err()
+            {
                 assert!(std::env::var_os("CI").is_none(), "CI needs ffmpeg");
                 eprintln!("skipped: ffmpeg is not installed");
                 return;
             }
         };
     }
+    pub(crate) use needs_ffmpeg;
 
     /// A picture that ffmpeg draws with `filters`.
     fn made(dir: &Path, name: &str, filters: &str) -> PathBuf {
@@ -832,6 +899,16 @@ mod tests {
     }
 
     #[test]
+    fn without_ffmpeg_no_photo_is_to_blame() {
+        let tools = Tools {
+            ffmpeg: "no-such-program",
+            ..TOOLS
+        };
+        let made = converted(Path::new("a.jpg"), Format::Jpeg, FIT, true, tools);
+        assert!(matches!(made, Err(BookError::Io(_))));
+    }
+
+    #[test]
     fn a_turned_photo_is_upright() {
         needs_ffmpeg!();
         let dir = tempfile::tempdir().unwrap();
@@ -1119,6 +1196,24 @@ mod tests {
         assert_eq!(middle(&GrayImage::new(1, 1)), 0.5);
     }
 
+    /// Everything in one go: what is done, and what is said of the unreadable
+    /// in the order of `photos`.
+    fn copied_all(
+        photos: &[Photo],
+        dir: &Path,
+        progress: &(dyn Fn(Stage, usize, usize) + Sync),
+    ) -> (Done, Vec<String>) {
+        let mut done = Done::default();
+        let run = Run {
+            progress,
+            ..Run::to_the_end()
+        };
+        copy_all(photos, dir, &mut done, &run).unwrap();
+        let bad = photos.iter().filter_map(|p| done.unreadable.get(&p.id));
+        let bad = bad.cloned().collect();
+        (done, bad)
+    }
+
     #[test]
     fn a_broken_photo_is_reported_not_fatal() {
         needs_ffmpeg!();
@@ -1132,16 +1227,17 @@ mod tests {
         ];
         let seen = Mutex::new(Vec::new());
         let copies = dir.path().join("copies");
-        let (ok, bad) = copy_all(&photos, &copies, &|done, total| {
+        let (ok, bad) = copied_all(&photos, &copies, &|stage, done, total| {
+            assert_eq!(stage, Stage::Photos);
             seen.lock().unwrap().push((done, total));
         });
-        assert_eq!((ok.len(), bad.len()), (2, 1));
+        assert_eq!((ok.measured.len(), bad.len()), (2, 1));
         assert!(bad[0].starts_with("broken.jpg: "), "{}", bad[0]);
         let folder = dir.path().to_string_lossy();
         assert!(!bad[0].contains(folder.as_ref()), "{}", bad[0]);
         for good in [&photos[0], &photos[2]] {
             assert!(copies.join(format!("{}.jpg", good.id)).is_file());
-            assert!(ok.contains_key(&good.id));
+            assert!(ok.measured.contains_key(&good.id));
         }
         // Nothing else, no rest of a failed one.
         assert_eq!(std::fs::read_dir(&copies).unwrap().count(), 2);
@@ -1172,8 +1268,8 @@ mod tests {
             let half = halved(&whole);
             assert!(copy_for_book(&half, &target).is_err());
             assert!(!target.exists());
-            let (ok, bad) = copy_all(&[photo(half)], &dir.path().join("copies"), &|_, _| {});
-            assert!(ok.is_empty());
+            let (ok, bad) = copied_all(&[photo(half)], &dir.path().join("copies"), &|_, _, _| {});
+            assert!(ok.measured.is_empty());
             assert!(
                 bad[0].ends_with(".half.jpg: it cannot be decoded"),
                 "{bad:?}"
@@ -1218,8 +1314,8 @@ mod tests {
         let text = dir.path().join("notes.jpg");
         std::fs::write(&text, "no picture").unwrap();
         let missing = dir.path().join("gone.jpg");
-        let (ok, bad) = copy_all(&[photo(text), photo(missing)], dir.path(), &|_, _| {});
-        assert!(ok.is_empty());
+        let (ok, bad) = copied_all(&[photo(text), photo(missing)], dir.path(), &|_, _, _| {});
+        assert!(ok.measured.is_empty());
         let folder = dir.path().to_string_lossy();
         assert!(bad[0].starts_with("notes.jpg: "), "{}", bad[0]);
         assert!(bad[1].starts_with("gone.jpg: "), "{}", bad[1]);

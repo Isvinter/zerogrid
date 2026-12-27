@@ -17,6 +17,7 @@ pub mod texts;
 #[cfg(feature = "tours")]
 pub mod tours;
 pub mod when;
+pub mod work;
 pub mod write;
 
 pub use book::{
@@ -27,8 +28,8 @@ pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;
 pub use layout::relayout;
-pub use model::{Judge, Kind, ModelError, Writer, judge_all};
-pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of, for_model};
+pub use model::{Judge, Kind, ModelError, Writer};
+pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
 pub use render::{Purpose, Typeset, too_coarse, typeset};
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
 pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
@@ -36,7 +37,8 @@ pub use templates::{Rect, Spot, Template, spots};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;
-pub use write::{DayTexts, Step, Texts, Writers, write};
+pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, picked, produce};
+pub use write::{DayTexts, Texts, Writers};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]

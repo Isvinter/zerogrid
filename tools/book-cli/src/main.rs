@@ -14,10 +14,12 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Program, ExitCode};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Mutex, Once, PoisonError};
 
 use core_book::{
-    Book, Kind, Measured, Photo, Picked, Purpose, Source, Step, copy_all, days, from_folder,
-    judge_all, make, notes_left_out, pick, ranks, too_coarse, typeset, write,
+    Amount, Done, Halt, Helpers, Kind, OnGone, Produced, Purpose, Run, Source, Stage, days,
+    from_folder, notes_left_out, picked, produce, ranks, too_coarse, typeset,
 };
 use picture_tools::TOOLS;
 use serde::Serialize;
@@ -240,7 +242,7 @@ fn make_book(
             temporary.path()
         }
     };
-    let Arranged {
+    let Produced {
         book,
         unreadable,
         plain,
@@ -319,17 +321,6 @@ fn not_written(path: &Path, error: &std::io::Error) -> String {
     format!("„{}“ lässt sich nicht schreiben: {error}", path.display())
 }
 
-/// A book and what is to be told about it.
-struct Arranged {
-    book: Book,
-    /// The photos that could not be read.
-    unreadable: Vec<String>,
-    /// What a model should have done but did not.
-    plain: Vec<String>,
-    /// Whether a model wrote any quote.
-    quotes_written: bool,
-}
-
 /// What `judgements.json` says of a photo, to compare models by it.
 #[derive(Serialize)]
 struct Judged {
@@ -343,108 +334,100 @@ struct Judged {
     chosen: bool,
 }
 
-/// Copies the photos into `copies`, chooses among them, has the texts written
-/// and lays out the book. What a model judged is kept before the writing starts.
+/// Makes the book with its photos in `copies`. What a model judged is kept
+/// before the writing starts.
 fn arrange(
     source: &Source,
     args: &BookArgs,
     models: &Models,
     copies: &Path,
-) -> Result<Arranged, String> {
+) -> Result<Produced, String> {
     let progress = Progress::of_this_terminal();
-    let (measured, unreadable) = copy_all(&source.photos, copies, &|done, all| {
-        progress.show("Sehe die Fotos an", done, all);
-    });
-    let days: Vec<Vec<(Photo, Measured)>> = days(source)
-        .into_iter()
-        .map(|day| {
-            let photos = day.photos.into_iter();
-            photos
-                .filter_map(|photo| {
-                    let found = *measured.get(&photo.id)?;
-                    Some((photo, found))
-                })
-                .collect()
-        })
-        .collect();
-
-    if models.any() {
-        say("Ollama muss das Modell vielleicht erst laden, dann dauert der Anfang etwas.");
-    }
-    let mut plain = Vec::new();
-    let marks = models.judge.as_ref().map(|judge| {
-        let (marks, problems) = judge_all(judge.as_ref(), &days, copies, &|done, all| {
-            progress.show("Bewerte die Fotos", done, all);
+    let (judges, any) = (models.judge.is_some(), models.any());
+    let keep_judged = |done: &Done| match &args.keep {
+        Some(dir) if judges => {
+            let judged = judged(source, args.amount.into(), done);
+            keep_json(&dir.join("judgements.json"), &judged)
+        }
+        _ => Ok(()),
+    };
+    let loading = Once::new();
+    let tell_loading = || {
+        loading.call_once(|| {
+            if any {
+                say("Ollama muss das Modell vielleicht erst laden, dann dauert der Anfang etwas.");
+            }
         });
-        progress.end();
-        plain.extend(problems);
-        marks
-    });
-    let ranks = marks.as_ref().map(ranks).unwrap_or_default();
-    let mark = |id: &Uuid| marks.as_ref()?.get(id);
-    let amount = args.amount.into();
-    let picked: Vec<Picked> = days
-        .iter()
-        .map(|day| {
-            let photos = day.iter().map(|(photo, measured)| {
-                let ranked = mark(&photo.id).zip(ranks.get(&photo.id));
-                let ranked = ranked.map(|(judgement, rank)| (judgement.kind, *rank));
-                (photo.clone(), *measured, ranked)
-            });
-            pick(photos.collect(), amount)
-        })
-        .collect();
-    if let Some(dir) = args.keep.as_ref().filter(|_| marks.is_some()) {
-        let chosen: HashSet<Uuid> = picked
-            .iter()
-            .flat_map(|day| &day.chosen)
-            .map(|rated| rated.photo.id)
-            .collect();
-        let judged = |(photo, _): &(Photo, Measured)| Judged {
+    };
+    let so_far = Mutex::new(Done::default());
+    let lock = || so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut done = Done::default();
+    let made = produce(
+        source,
+        args.amount.into(),
+        args.title.clone(),
+        copies,
+        &Helpers {
+            judge: models.judge.as_deref(),
+            writers: models.writers(),
+        },
+        &mut done,
+        &Run {
+            progress: &|stage, n, all| {
+                if stage != Stage::Photos {
+                    tell_loading();
+                }
+                if n == 0 && matches!(stage, Stage::Captions | Stage::Texts) {
+                    // If this fails, it does at the end too and is told there.
+                    let _ = keep_judged(&lock());
+                }
+                let step = match stage {
+                    Stage::Photos => "Sehe die Fotos an",
+                    Stage::Judge => "Bewerte die Fotos",
+                    Stage::Captions => "Schreibe Unterschriften",
+                    Stage::Texts => "Schreibe Texte",
+                };
+                progress.show(step, n, all);
+            },
+            keep: &|done| {
+                *lock() = done.clone();
+                Ok(())
+            },
+            stop: &AtomicBool::new(false),
+            on_gone: OnGone::Plain,
+        },
+    );
+    progress.end();
+    let produced = made.map_err(|halt| match halt {
+        Halt::Failed(error) => german::error(error),
+        Halt::Stopped | Halt::Gone => "Das Buch ist nicht fertig geworden.".to_owned(),
+    })?;
+    tell_loading();
+    keep_judged(&done)?;
+    Ok(produced)
+}
+
+/// Every photo that has a copy, with what the judge said of it.
+fn judged(source: &Source, amount: Amount, done: &Done) -> Vec<Judged> {
+    let marks = done.judgements();
+    let ranks = ranks(&marks);
+    let picked = picked(source, amount, done);
+    let chosen = picked.iter().flat_map(|day| &day.chosen);
+    let chosen: HashSet<Uuid> = chosen.map(|rated| rated.photo.id).collect();
+    let photos = days(source).into_iter().flat_map(|day| day.photos);
+    photos
+        .filter(|photo| done.measured.contains_key(&photo.id))
+        .map(|photo| Judged {
             id: photo.id,
             file: photo
                 .file
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            mark: mark(&photo.id).map(|judgement| judgement.mark),
-            kind: mark(&photo.id).map(|judgement| judgement.kind),
+            mark: marks.get(&photo.id).map(|judgement| judgement.mark),
+            kind: marks.get(&photo.id).map(|judgement| judgement.kind),
             rank: ranks.get(&photo.id).copied(),
             chosen: chosen.contains(&photo.id),
-        };
-        let judgements: Vec<Judged> = days.iter().flatten().map(judged).collect();
-        keep_json(&dir.join("judgements.json"), &judgements)?;
-    }
-
-    let title = args.title.as_deref().map(str::trim);
-    let title = title.filter(|title| !title.is_empty()).map(str::to_owned);
-    // Then no model writes one for nothing.
-    let titled = title.clone().map(|title| Source {
-        title: Some(title),
-        ..source.clone()
-    });
-    let (texts, problems) = write(
-        titled.as_ref().unwrap_or(source),
-        &picked,
-        copies,
-        &models.writers(),
-        &|step, done, all| {
-            let step = match step {
-                Step::Captions => "Schreibe Unterschriften",
-                Step::Texts => "Schreibe Texte",
-            };
-            progress.show(step, done, all);
-        },
-    );
-    progress.end();
-    plain.extend(problems);
-    let quotes_written = texts.days.iter().any(|day| day.quote.is_some());
-    let mut book = make(source, &picked, amount, &texts);
-    book.title.edited = title;
-    Ok(Arranged {
-        book,
-        unreadable,
-        plain,
-        quotes_written,
-    })
+        })
+        .collect()
 }
