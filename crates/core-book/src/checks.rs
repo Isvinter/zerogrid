@@ -7,6 +7,8 @@
 
 use std::collections::BTreeSet;
 
+use unicode_normalization::UnicodeNormalization;
+
 use crate::facts::Facts;
 use crate::render::is_printable;
 
@@ -16,6 +18,11 @@ const DAY_CHARS: usize = 420;
 const DAY_NUMBERS: usize = 3;
 const QUOTE_CHARS: usize = 160;
 const TITLE_CHARS: usize = 40;
+/// Long words that carry nothing of what a quote says.
+const LITTLE_WORDS: [&str; 19] = [
+    "sind", "haben", "habe", "hatte", "hatten", "wird", "wurde", "eine", "einen", "einem", "einer",
+    "sehr", "machen", "noch", "hier", "dann", "auch", "über", "unter",
+];
 
 pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
     let text = without_dot(text)?;
@@ -28,7 +35,20 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
             "Die Unterschrift ist zu lang: höchstens {CAPTION_WORDS} Wörter."
         ));
     }
-    let same = |other: &String| words(&other.to_lowercase()).eq(words(&text.to_lowercase()));
+    if text.contains(|c: char| c.is_ascii_digit()) {
+        return Err("Ohne Zahlen in Ziffern.".into());
+    }
+    let lower = text.to_lowercase();
+    // That a way is steep can be seen on a photo.
+    let felt = words(&lower)
+        .filter_map(claim)
+        .find(|c| !["steil", "anstrengend"].contains(c));
+    if let Some(claim) = felt {
+        return Err(format!(
+            "Schreibe nicht „{claim}“: Eine Unterschrift sagt, was zu sehen ist."
+        ));
+    }
+    let same = |other: &String| words(&nfc(other).to_lowercase()).eq(words(&lower));
     if used.iter().any(same) {
         return Err("Diese Unterschrift gibt es schon: Schreibe eine andere.".into());
     }
@@ -52,9 +72,8 @@ pub(crate) fn day_text(
     }
     numbers_from(&text, known, "den Angaben")?;
 
-    let notes = notes.to_lowercase();
-    let noted: BTreeSet<&str> = words(&notes).filter_map(claim).collect();
-    for word in words(&text.to_lowercase()) {
+    let lower = text.to_lowercase();
+    for word in words(&lower) {
         if ["foto", "fotos"].iter().any(|end| word.ends_with(end))
             || word.starts_with("foto") && !word.starts_with("fotovoltaik")
             || [
@@ -71,14 +90,10 @@ pub(crate) fn day_text(
         {
             return Err("Schreibe über den Tag, nicht über Fotos oder Bilder.".into());
         }
-        let Some(claim) = claim(word) else { continue };
-        let measured = claim == "steil" && facts.steep || claim == "anstrengend" && facts.strenuous;
-        if !measured && !noted.contains(claim) {
-            return Err(format!(
-                "Schreibe nicht „{claim}“: Davon steht nichts in den Notizen."
-            ));
-        }
     }
+    let measured =
+        |claim: &str| claim == "steil" && facts.steep || claim == "anstrengend" && facts.strenuous;
+    claims_rest_on(&lower, &nfc(notes).to_lowercase(), measured, "den Notizen")?;
     Ok(text)
 }
 
@@ -87,10 +102,17 @@ pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
     at_most(&text, QUOTE_CHARS)?;
     numbers_from(&text, note, "der Notiz")?;
 
-    let (lower, note) = (text.to_lowercase(), note.to_lowercase());
+    let (lower, note) = (text.to_lowercase(), nfc(note).to_lowercase());
+    claims_rest_on(&lower, &note, |_| false, "der Notiz")?;
+    let negates = |w: &str| ["nicht", "nichts", "nie", "nix"].contains(&w) || w.starts_with("kein");
+    if words(&lower).any(|w| w == "nicht" || w.starts_with("kein")) && !words(&note).any(negates) {
+        return Err("Verneine nichts, was die Notiz nicht verneint.".into());
+    }
     let long = |w: &&str| w.chars().count() >= 4;
     let said: Vec<&str> = words(&note).collect();
-    let checked: Vec<&str> = words(&lower).filter(long).collect();
+    let checked: Vec<&str> = words(&lower)
+        .filter(|w| long(w) && !LITTLE_WORDS.contains(w))
+        .collect();
     let rests = if checked.is_empty() {
         // Nothing to take a share of: then every word has to be one of the note.
         words(&lower).all(|w| said.contains(&w))
@@ -115,36 +137,49 @@ pub(crate) fn title(text: &str, known: &str) -> Result<String, String> {
 }
 
 /// The numbers a text names, in digits or words, written one way: without the
-/// dot of thousands, a time with two digits for the hour.
+/// mark between thousands, a time with two digits for the hour.
 pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
+    let text = nfc(text);
     let mut found: BTreeSet<String> = words(&text.to_lowercase())
         .filter_map(number_word)
-        .map(|n| n.to_string())
         .collect();
 
     let chars: Vec<char> = text.chars().collect();
     let digit = |i: usize| chars.get(i).is_some_and(char::is_ascii_digit);
+    let three = |i: usize| digit(i) && digit(i + 1) && digit(i + 2) && !digit(i + 3);
+    // "7.30 Uhr" is a time, "29.11." is not.
+    let clock = |i: usize| {
+        let after = chars.iter().skip(i + 2).skip_while(|c| c.is_whitespace());
+        digit(i) && digit(i + 1) && !digit(i + 2) && after.take(3).eq(&['U', 'h', 'r'])
+    };
     let mut number = String::new();
+    // The digits since the last mark within the number.
+    let mut run = 0;
     for (i, &c) in chars.iter().enumerate() {
         if c.is_ascii_digit() {
             number.push(c);
+            run += 1;
             continue;
         }
         let inside = !number.is_empty() && digit(i + 1);
+        let thousands = inside && three(i + 1);
         match c {
-            '.' if inside && digit(i + 2) && digit(i + 3) && !digit(i + 4) => {}
+            '.' if thousands => {}
+            ' ' | '\u{a0}' | '\u{202f}'
+                if thousands && run <= 3 && !number.contains([',', ':']) => {}
             ',' if inside => number.push(c),
-            ':' if inside => {
+            '.' | ':' if inside && (c == ':' || clock(i + 1)) => {
                 if number.len() == 1 {
                     number.insert(0, '0');
                 }
-                number.push(c);
+                number.push(':');
             }
             _ if !number.is_empty() => {
                 found.insert(std::mem::take(&mut number));
             }
             _ => {}
         }
+        run = 0;
     }
     if !number.is_empty() {
         found.insert(number);
@@ -152,9 +187,9 @@ pub(crate) fn numbers(text: &str) -> BTreeSet<String> {
     found
 }
 
-/// The value of a word for a number, also at the start of "dreißigminütig" or
+/// The number a word stands for, also at the start of "dreißigminütig" or
 /// "vierfach". "ein" alone is an article and counts nothing.
-fn number_word(word: &str) -> Option<u64> {
+fn number_word(word: &str) -> Option<String> {
     let counted = ["minütig", "stündig", "tägig", "fach"]
         .iter()
         .find_map(|root| {
@@ -162,16 +197,41 @@ fn number_word(word: &str) -> Option<u64> {
                 .iter()
                 .find_map(|end| word.strip_suffix(end)?.strip_suffix(root))
         });
-    let word = counted.unwrap_or(word);
-    for (name, value) in [("hundert", 100), ("tausend", 1_000)] {
-        if let Some(times) = word.strip_suffix(name) {
-            return match times {
-                "" | "ein" => Some(value),
-                _ => Some(small_number(times)? * value),
-            };
-        }
+    Some(match counted.unwrap_or(word) {
+        "anderthalb" | "eineinhalb" => "1,5".into(),
+        "zweieinhalb" => "2,5".into(),
+        "dutzend" => "12".into(),
+        word => whole_number(word)?.to_string(),
+    })
+}
+
+/// "zweitausenddreihundert" and the like: what stands before "tausend" or
+/// "hundert" counts them, what stands behind is added.
+fn whole_number(word: &str) -> Option<u64> {
+    for (name, value) in [("tausend", 1_000), ("hundert", 100)] {
+        let Some((times, rest)) = word.split_once(name) else {
+            continue;
+        };
+        let times = match times {
+            "" | "ein" => 1,
+            _ => whole_number(times)?,
+        };
+        let rest = match rest {
+            "" => 0,
+            _ => whole_number(rest.strip_prefix("und").unwrap_or(rest))?,
+        };
+        return times.checked_mul(value)?.checked_add(rest);
     }
-    small_number(word)
+    if let Some(number) = small_number(word) {
+        return Some(number);
+    }
+    let (unit, tens) = word.split_once("und")?;
+    let unit = match unit {
+        "ein" => 1,
+        _ => small_number(unit).filter(|n| *n < 10)?,
+    };
+    let tens = small_number(tens).filter(|n| *n >= 20)?;
+    Some(tens + unit)
 }
 
 fn small_number(word: &str) -> Option<u64> {
@@ -187,6 +247,13 @@ fn small_number(word: &str) -> Option<u64> {
         "zehn" => 10,
         "elf" => 11,
         "zwölf" => 12,
+        "dreizehn" => 13,
+        "vierzehn" => 14,
+        "fünfzehn" => 15,
+        "sechzehn" => 16,
+        "siebzehn" => 17,
+        "achtzehn" => 18,
+        "neunzehn" => 19,
         "zwanzig" => 20,
         "dreißig" | "dreissig" => 30,
         "vierzig" => 40,
@@ -199,9 +266,30 @@ fn small_number(word: &str) -> Option<u64> {
     })
 }
 
+/// Every feeling and judgement of the way that `text` names must be in `notes`
+/// too, unless it is `measured`. Both in lower case.
+fn claims_rest_on(
+    text: &str,
+    notes: &str,
+    measured: impl Fn(&str) -> bool,
+    place: &str,
+) -> Result<(), String> {
+    let noted: BTreeSet<&str> = words(notes).filter_map(claim).collect();
+    let groundless = words(text)
+        .filter_map(claim)
+        .find(|claim| !measured(claim) && !noted.contains(claim));
+    match groundless {
+        Some(claim) => Err(format!(
+            "Schreibe nicht „{claim}“: Davon steht nichts in {place}."
+        )),
+        None => Ok(()),
+    }
+}
+
 /// What a word in lower case says that needs a ground: a feeling, or that the
 /// way was steep or hard.
 fn claim(word: &str) -> Option<&'static str> {
+    const ENDINGS: [&str; 6] = ["", "e", "er", "es", "en", "em"];
     const STARTS: [(&str, &str); 6] = [
         ("steil", "steil"),
         ("anstreng", "anstrengend"),
@@ -210,11 +298,10 @@ fn claim(word: &str) -> Option<&'static str> {
         ("fröhlich", "froh"),
         ("idyll", "idyllisch"),
     ];
-    const PARTS: [(&str, &str); 13] = [
+    const PARTS: [(&str, &str); 12] = [
         ("glücklich", "glücklich"),
         ("erschöpf", "erschöpft"),
-        ("müde", "müde"),
-        ("müdigkeit", "müde"),
+        ("müd", "müde"),
         ("begeister", "begeistert"),
         ("atemberaub", "atemberaubend"),
         ("unvergesslich", "unvergesslich"),
@@ -230,9 +317,16 @@ fn claim(word: &str) -> Option<&'static str> {
         .strip_prefix("heil")
         .unwrap_or(word)
         .strip_prefix("froh")
-        && ["", "e", "er", "es", "en", "em"].contains(&end)
+        && ENDINGS.contains(&end)
     {
         return Some("froh");
+    }
+    // "sausteile" as well: what ends in "steil".
+    if ENDINGS
+        .iter()
+        .any(|end| word.strip_suffix(end).is_some_and(|w| w.ends_with("steil")))
+    {
+        return Some("steil");
     }
     let start = STARTS.iter().find(|(stem, _)| word.starts_with(stem));
     start
@@ -268,12 +362,23 @@ fn sentences(text: &str) -> usize {
         if !open || !token.ends_with(['.', '!', '?', '…']) {
             continue;
         }
+        if (token.ends_with("...") || token.ends_with('…'))
+            && tokens.peek().is_some_and(|next| {
+                let first = next.chars().find(|c| c.is_alphanumeric());
+                !first.is_some_and(char::is_uppercase)
+            })
+        {
+            continue;
+        }
         let last = token.strip_suffix('.').unwrap_or_default();
         let last = last.rsplit(['.', '(']).next().unwrap_or_default();
         let day = (1..=2).contains(&last.len()) && last.chars().all(|c| c.is_ascii_digit());
         let letter =
             last.chars().count() == 1 && last != "m" && last.chars().all(char::is_alphabetic);
-        let short = ["ca", "bzw", "vgl", "evtl", "ggf", "inkl", "St", "Dr"].contains(&last);
+        let short = [
+            "ca", "bzw", "vgl", "evtl", "ggf", "inkl", "etc", "max", "Nr", "St", "Dr",
+        ]
+        .contains(&last);
         if tokens.peek().is_some() && (day || letter || short) {
             continue;
         }
@@ -286,9 +391,10 @@ fn sentences(text: &str) -> usize {
 /// The text without what a model puts around it, if it can be printed as one
 /// line of German.
 fn clean(text: &str) -> Result<String, String> {
-    let text = text.replace('*', "");
+    let text = nfc(text).replace('*', "");
     let mut text = text.trim();
     loop {
+        text = text.trim_matches(['#', '_', '`']).trim();
         let mut inner = text.chars();
         let around = (inner.next(), inner.next_back());
         let quoted = matches!(
@@ -318,6 +424,11 @@ fn clean(text: &str) -> Result<String, String> {
         return Err("Schreibe auf Deutsch.".into());
     }
     Ok(text.to_owned())
+}
+
+/// Letters and accents joined, as they are printed.
+fn nfc(text: &str) -> String {
+    text.nfc().collect()
 }
 
 /// [`clean`] for a line that ends without a full stop.
@@ -469,7 +580,7 @@ mod tests {
         assert!(easy("Es ging los.", "").is_err());
         assert!(easy("Los. Weiter. Hoch. Da.", "").is_ok());
         assert!(easy("Los. Weiter. Hoch. Da. Heim.", "").is_err());
-        let known = "29 940";
+        let known = "29, 940";
         let f = facts(false, false);
         let dated = "Am 29. November ging es z. B. am See entlang.";
         assert!(day_text(dated, known, "", &f).is_err());
@@ -600,5 +711,130 @@ mod tests {
         assert!(title("Vier Tage am Grat", "3 Tage").is_err());
         assert!(title(&"ü".repeat(40), "").is_ok());
         assert!(title(&"ü".repeat(41), "").is_err());
+    }
+
+    #[test]
+    fn longer_number_words_are_read() {
+        for (text, number) in [
+            ("dreizehn", "13"),
+            ("Neunzehn", "19"),
+            ("fünfundzwanzig", "25"),
+            ("einundneunzig", "91"),
+            ("zweihundertfünfzig", "250"),
+            ("zweitausenddreihundert", "2300"),
+            ("hundertzwanzig", "120"),
+            ("hundertunddrei", "103"),
+            ("zweihunderttausend", "200000"),
+            ("fünfundzwanzigminütig", "25"),
+            ("anderthalb", "1,5"),
+            ("eineinhalbstündige", "1,5"),
+            ("zweieinhalb", "2,5"),
+            ("ein Dutzend", "12"),
+        ] {
+            assert_eq!(numbers(text), set([number]), "{text}");
+        }
+        let unread = "Hunderte, Zweitausender, Jahrhundert, Dutzende, der dritte, beide, \
+                      zu dritt, ein paar, eine halbe Stunde, Viertelstunde, und, Grund";
+        assert_eq!(numbers(unread), set([]));
+    }
+
+    #[test]
+    fn thousands_with_a_blank_and_times_with_a_dot_are_read() {
+        for text in ["1 000 m", "1\u{a0}000 m", "1\u{202f}000 m"] {
+            assert_eq!(numbers(text), set(["1000"]), "{text:?}");
+        }
+        assert_eq!(numbers("2 310 000"), set(["2310000"]));
+        assert_eq!(numbers("um 7:10 100 m"), set(["07:10", "100"]));
+        assert_eq!(
+            numbers("2000 300 und 5 1000"),
+            set(["2000", "300", "5", "1000"])
+        );
+        assert_eq!(numbers("7.30 Uhr"), numbers("07:30"));
+        assert_eq!(numbers("7.30 km"), set(["7", "30"]));
+    }
+
+    #[test]
+    fn a_feeling_in_a_quote_needs_the_note() {
+        let text = "Müde und glücklich am Sattel, der Wind pfeift, die Aussicht ist klasse.";
+        assert!(quote(text, NOTE).is_err());
+        assert!(quote(text, &format!("{NOTE}, müde aber glücklich")).is_ok());
+        assert!(quote("Das Stück war anstrengend.", "das Stück war").is_err());
+        assert!(quote("Das Stück war steil.", "das Stück war").is_err());
+    }
+
+    #[test]
+    fn a_negation_in_a_quote_needs_one_in_the_note() {
+        for text in ["Der Wind pfeift nicht.", "Kein Wind pfeift am Sattel."] {
+            assert!(quote(text, "der Wind pfeift am Sattel").is_err(), "{text}");
+            assert!(
+                quote(text, "nicht der Wind pfeift am Sattel").is_ok(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn little_words_do_not_count_against_a_quote() {
+        assert!(quote("Wir machen Pause an der Hütte.", "pause hütte").is_ok());
+    }
+
+    #[test]
+    fn a_caption_names_no_digits_and_no_feelings() {
+        assert_eq!(
+            caption("Hütte auf 1900 m", &[]),
+            Err("Ohne Zahlen in Ziffern.".into())
+        );
+        assert!(caption("Müde Wanderer am Hang", &[]).is_err());
+        assert!(caption("Herrliche Sicht", &[]).is_err());
+        assert!(caption("Zwei Kühe am Zaun", &[]).is_ok());
+        assert!(caption("Steiler, anstrengender Hang", &[]).is_ok());
+    }
+
+    #[test]
+    fn compounds_of_tired_and_steep_are_caught() {
+        for text in [
+            "Los. Sausteil hier.",
+            "Los. Eine sausteile Rampe.",
+            "Los. Hundemüd heim.",
+        ] {
+            assert!(easy(text, "").is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn letters_and_accents_are_joined_before_the_checks() {
+        // "u" and a combining diaeresis, as some systems write "ü".
+        let apart = "mu\u{308}de";
+        assert!(easy("Los. Müde heim.", apart).is_ok());
+        assert!(easy(&format!("Los. {apart} heim."), "").is_err());
+        assert_eq!(numbers("fu\u{308}nf"), set(["5"]));
+        assert!(quote("Müde am Weg.", &format!("{apart} am Weg")).is_ok());
+    }
+
+    #[test]
+    fn abbreviations_and_ellipses_end_no_sentence() {
+        for text in [
+            "Kühe, Schafe etc. standen am Zaun.",
+            "Es waren max. drei.",
+            "Weg Nr. sieben führte hinab.",
+            "Es ging weiter ... und weiter.",
+            "Es ging weiter… und weiter.",
+        ] {
+            assert_eq!(sentences(text), 1, "{text}");
+        }
+        assert_eq!(sentences("Es ging weiter ... Dann heim."), 2);
+        assert_eq!(sentences("Es ging weiter… „Halt“, rief es..."), 2);
+    }
+
+    #[test]
+    fn marks_of_formatting_at_the_edges_go() {
+        for text in [
+            "# Hütte am Hang",
+            "__Hütte am Hang__",
+            "`Hütte am Hang`",
+            "## „Hütte am Hang“",
+        ] {
+            assert_eq!(caption(text, &[]).as_deref(), Ok("Hütte am Hang"), "{text}");
+        }
     }
 }
