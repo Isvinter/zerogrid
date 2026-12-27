@@ -23,6 +23,9 @@ use crate::when::LocalTime;
 use crate::write::{DayTexts, Texts};
 use crate::{layout, texts};
 
+/// Of the shape a [`Book`] is stored in; to be raised when it changes.
+pub(crate) const BOOK_VERSION: u32 = 2;
+
 /// The most points of a height profile.
 const PROFILE_MOST: usize = 500;
 
@@ -282,7 +285,7 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
     let first = dates.next();
     let last = dates.next_back().or(first);
     Book {
-        version: 2,
+        version: BOOK_VERSION,
         id: Uuid::now_v7(),
         style: Style::Tourenbuch,
         amount,

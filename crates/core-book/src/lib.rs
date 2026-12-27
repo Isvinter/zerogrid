@@ -12,6 +12,7 @@ pub mod picture;
 pub mod render;
 pub mod select;
 pub mod source;
+pub mod store;
 pub mod templates;
 pub mod texts;
 #[cfg(feature = "tours")]
@@ -33,6 +34,7 @@ pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
 pub use render::{Purpose, Typeset, too_coarse, typeset};
 pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
 pub use source::{Day, Note, Photo, Problem, Source, Tour, days};
+pub use store::{Entry, Order, Progress, State, Store, StoreError, Why};
 pub use templates::{Rect, Spot, Template, spots};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
