@@ -100,6 +100,11 @@ pub(crate) fn config(app: &App) -> Result<WhisperConfig, CommandError> {
     })
 }
 
+/// Whether another program than the one in `PATH` is asked for.
+pub(crate) fn is_replaced() -> bool {
+    std::env::var_os(PROGRAM_ENV).is_some()
+}
+
 /// A temporary file that is removed when dropped, whatever happened.
 struct Temp(PathBuf);
 

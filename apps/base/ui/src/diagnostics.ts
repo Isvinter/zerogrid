@@ -53,6 +53,10 @@
  *    damaged list, the route deleted), report, exit, see
  *    pack-selftest.ts. With OUTDOOR_SNAPSHOT a picture of the sidebar in the
  *    state OUTDOOR_SELFTEST_PACK_SHOT names.
+ *  - OUTDOOR_SELFTEST_BOOKS=<zip> with OUTDOOR_SELFTEST_BOOKS_PDF=<file> and
+ *    OUTDOOR_WHISPER=<stand-in>: make photo books of a tour package with an
+ *    Ollama played in this process, leaf through them, save them as PDF,
+ *    remove them with their account, report, exit, see books-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -90,6 +94,8 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
+import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
+import type { BooksView } from "./books-view";
 import { bodySelfTest } from "./body-selftest";
 import type { BodyForm } from "./body-form";
 import type { GearView } from "./gear-view";
@@ -6216,6 +6222,7 @@ export async function runDiagnostics(
   messages: MessagesView,
   replay: ReplayBar,
   body: BodyForm,
+  booksView: BooksView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6236,6 +6243,8 @@ export async function runDiagnostics(
   if (bodyTour) return bodySelfTest(toursPanel, body, bodyTour);
   const packSetup = await invoke<PackSelftestSetup | null>("selftest_pack");
   if (packSetup) return packSelfTest(view, packPage, packSetup);
+  const bookTours = await invoke<BooksSelftestSetup | null>("selftest_books");
+  if (bookTours) return booksSelfTest(view, toursPanel, booksView, bookTours);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

@@ -516,7 +516,7 @@ impl Books {
     }
 
     /// Stores nothing if the address is not one of this computer.
-    fn set_settings(&self, settings: &ModelSettings) -> CommandResult<()> {
+    pub fn set_settings(&self, settings: &ModelSettings) -> CommandResult<()> {
         Ollama::at(settings.address())
             .map_err(|_| CommandError::new("not_here", "not an address of this computer"))?;
         let failed = |e: io::Error| CommandError::io(SETTINGS, &e);

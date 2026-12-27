@@ -4,6 +4,7 @@
  * makes the books, one at a time, whatever area is in sight. A finished one
  * lies open in place of the map (`book-pages.ts`) and can be saved (`book-pdf.ts`).
  */
+import { save } from "@tauri-apps/plugin-dialog";
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import {
   api,
@@ -82,6 +83,11 @@ class ProgressBox {
 }
 
 export class BooksView {
+  /** For the self-test only: answers questions instead of the dialog. */
+  autoConfirm: ((question: string) => boolean) | null = null;
+  /** For the self-test only: where to save a file of this name, instead of the dialog. */
+  autoSave: ((name: string) => string | null) | null = null;
+
   private entries: BookEntry[] = [];
   private running: RunningBook | null = null;
   /** The running book was told to stop. */
@@ -121,6 +127,8 @@ export class BooksView {
     this.pdf = new BookPdf({
       book: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
       maps: this.maps,
+      choose: async (name) =>
+        this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
       showMessage: (text) => host.showMessage(text),
       showError: (e) => host.showError(e),
     });
@@ -175,6 +183,11 @@ export class BooksView {
     if (comes || focused === null || focused === document.body || focused.closest("[hidden]") !== null) {
       $("book-title").focus({ preventScroll: true });
     }
+  }
+
+  /** The book of the page "Fotobuch", also while another area is in sight. */
+  shownId(): string | null {
+    return this.shown?.entry.id ?? null;
   }
 
   /** The pages of a finished book are in sight, in place of the map. */
@@ -363,7 +376,7 @@ export class BooksView {
     const readable = kindOf(entry, null) !== "unreadable";
     const title = entry.title || t("books.untitled");
     const question = readable ? t("books.delete.confirm", { title }) : t("books.delete.confirm.unreadable");
-    if (!(await this.host.confirm(question))) return;
+    if (!(this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question))) return;
     await books.delete(entry.id);
     this.pdf.stop(entry.id);
     if (this.host.current() === "creative-book") this.host.show("creative");

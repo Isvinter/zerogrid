@@ -562,7 +562,7 @@ pub fn selftest_flightmap_region(data: &Path) -> Result<(), String> {
 }
 
 /// Copies `regions/mini` of the folder `fixtures` into the regions folder of `data`.
-fn copy_mini_region(fixtures: &Path, data: &Path) -> Result<(), String> {
+pub(crate) fn copy_mini_region(fixtures: &Path, data: &Path) -> Result<(), String> {
     let region = data.join("regions").join("mini");
     std::fs::create_dir_all(&region).map_err(|e| format!("regions: {e}"))?;
     let source = fixtures.join("regions").join("mini");

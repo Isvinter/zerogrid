@@ -11,7 +11,8 @@
 //! And the test server of the messages self-test (`OUTDOOR_SELFTEST_MESSAGES`):
 //! the `zerogrid-server` built next to Base, in the data folder on a free
 //! local port, with three accounts. The same second device then signs in to
-//! another account than Base and writes to it.
+//! another account than Base and writes to it. The books self-test signs in
+//! at the same server, see `book_selftest.rs`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path, PathBuf};
@@ -39,6 +40,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::DATA_DIR_ENV;
+use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::commands::{
     SELFTEST_ACCOUNTS_ENV, SELFTEST_BODY_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV,
     SELFTEST_FLIGHTS_ENV, SELFTEST_GEAR_ENV, SELFTEST_MESSAGES_ENV, SELFTEST_PACK_ENV,
@@ -57,7 +59,7 @@ const SELFTEST_SYNC_CODE_ENV: &str = "OUTDOOR_SELFTEST_SYNC_CODE";
 /// `account` or `tours`: which part the picture of `OUTDOOR_SNAPSHOT` shows.
 const SELFTEST_SYNC_SHOT_ENV: &str = "OUTDOOR_SELFTEST_SYNC_SHOT";
 /// The fixtures of the repository this program was compiled in.
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
+pub(crate) const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../fixtures");
 /// The login of the account of the sync self-test, see docs/ENTWICKELN.md.
 const PEER_LOGIN: &str = "alex";
 
@@ -97,6 +99,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_ACCOUNTS_ENV,
         SELFTEST_SYNC_ENV,
         SELFTEST_MESSAGES_ENV,
+        SELFTEST_BOOKS_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -1267,16 +1270,30 @@ pub async fn selftest_messages(handle: AppHandle) -> CommandResult<Option<Selfte
         return Ok(None);
     }
     messages_selftest_allowed()?;
+    test_server(handle).await.map(Some)
+}
+
+/// The same test server for the books self-test, which signs in to one of its accounts.
+#[tauri::command]
+pub async fn selftest_books_server(handle: AppHandle) -> CommandResult<SelftestMessages> {
+    if std::env::var_os(SELFTEST_BOOKS_ENV).is_none() {
+        return Err(task(format!("{SELFTEST_BOOKS_ENV} is not set")));
+    }
+    check().map_err(task)?;
+    test_server(handle).await
+}
+
+async fn test_server(handle: AppHandle) -> CommandResult<SelftestMessages> {
     blocking(handle, |handle| {
         let server = handle.state::<TestServer>();
         let mut running = server.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(running) = running.as_ref() {
-            return Ok(Some(running.setup.clone()));
+            return Ok(running.setup.clone());
         }
         let started = start_server()?;
         let setup = started.setup.clone();
         *running = Some(started);
-        Ok(Some(setup))
+        Ok(setup)
     })
     .await
 }
@@ -1480,6 +1497,12 @@ mod tests {
             s.check(Some("$S/home/share/app"), Some("$S/test/data"))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn books_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_BOOKS_ENV, "OUTDOOR_SELFTEST_BOOKS");
+        assert!(asks_for_folders(|name| name == SELFTEST_BOOKS_ENV));
     }
 
     #[test]

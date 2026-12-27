@@ -6,6 +6,7 @@ mod body;
 mod book_job;
 mod book_models;
 mod book_pages;
+mod book_selftest;
 mod books;
 mod build;
 mod close;
@@ -105,11 +106,13 @@ fn main() -> ExitCode {
             pictures::clear_work(&dir);
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
+            book_selftest::selftest_books_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             selftest::quick_sync_for_selftest(&core);
             viewer.refresh(&core);
             let books = books::Books::new(&dir);
             books.claim(viewer.scope());
+            app.manage(book_selftest::start(&core, &books)?);
             app.manage(books);
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
@@ -345,6 +348,9 @@ fn main() -> ExitCode {
             selftest::selftest_hold_routes,
             selftest::selftest_pack_damage,
             selftest::selftest_messages,
+            selftest::selftest_books_server,
+            book_selftest::selftest_books,
+            book_selftest::selftest_books_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

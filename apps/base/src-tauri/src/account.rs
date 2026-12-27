@@ -30,6 +30,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{CommandError, CommandResult};
@@ -261,12 +262,13 @@ fn change_account<T>(
 }
 
 /// The name Base has at the server: the computer's, else "Base". The
-/// accounts, sync and messages self-tests always say "Base": their pictures show no real names.
+/// accounts, sync, messages and books self-tests always say "Base": their pictures show no real names.
 fn device_name() -> String {
     let selftest = [
         SELFTEST_ACCOUNTS_ENV,
         SELFTEST_SYNC_ENV,
         SELFTEST_MESSAGES_ENV,
+        SELFTEST_BOOKS_ENV,
     ]
     .iter()
     .any(|name| std::env::var_os(name).is_some());

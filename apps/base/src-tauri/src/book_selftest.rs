@@ -1,0 +1,348 @@
+//! What stands behind the books self-test (`OUTDOOR_SELFTEST_BOOKS`, the page
+//! drives it, see docs/ENTWICKELN.md): an Ollama played in this process, a
+//! map region, a way in it and a stand-in for the speech model, all in the
+//! data folder of the test.
+//!
+//! The address of the played Ollama is stored before there is a window, and
+//! stays when it is stopped: at no time is the usual address asked, where the
+//! real one may listen.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use core_app::App;
+use ollama_model::server::{Reply, Request, Server, says, sees, status};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::{AppHandle, Manager};
+use uuid::Uuid;
+
+use crate::DATA_DIR_ENV;
+use crate::account::Accounts;
+use crate::book_models::ModelSettings;
+use crate::books::Books;
+use crate::commands::copy_mini_region;
+use crate::error::{CommandError, CommandResult};
+use crate::selftest::{FIXTURES, check};
+use crate::share::blocking;
+use crate::whisper;
+
+/// Set to a tour package (`fixtures/tours/zugspitze-mini.zip`) to go through
+/// "Kreativ" on start, report and exit (see docs/ENTWICKELN.md).
+pub(crate) const SELFTEST_BOOKS_ENV: &str = "OUTDOOR_SELFTEST_BOOKS";
+/// Where the test saves its PDFs, instead of asking for a file.
+const PDF_ENV: &str = "OUTDOOR_SELFTEST_BOOKS_PDF";
+/// The way in the data folder that lies in the region of the test.
+const WAY: &str = "selftest-way.gpx";
+const MODEL: &str = "gespielt:1b";
+/// The longest wait for a held answer, so that nothing hangs for good.
+const LONGEST_HOLD: Duration = Duration::from_secs(60);
+const CAPTIONS: [&str; 4] = [
+    "Hütte am Hang",
+    "Kuh am Zaun",
+    "Ein Brunnen",
+    "Zelt im Gras",
+];
+
+/// The played Ollama; `None` once it is stopped, and outside of this self-test.
+#[derive(Default)]
+pub struct PlayedOllama {
+    server: Mutex<Option<Server>>,
+    hold: Arc<Hold>,
+}
+
+/// While it is on, whoever asks the model waits.
+#[derive(Default)]
+struct Hold {
+    on: Mutex<bool>,
+    changed: Condvar,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Hold {
+    fn set(&self, on: bool) {
+        *lock(&self.on) = on;
+        self.changed.notify_all();
+    }
+
+    fn wait(&self) {
+        let on = lock(&self.on);
+        drop(
+            self.changed
+                .wait_timeout_while(on, LONGEST_HOLD, |on| *on)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
+/// What the page needs to know.
+#[derive(Serialize)]
+pub struct SelftestBooks {
+    /// The tour package, and the way in the region.
+    tours: [PathBuf; 2],
+    pdf: PathBuf,
+    /// Where the played Ollama is.
+    ollama: String,
+}
+
+fn is_on() -> bool {
+    std::env::var_os(SELFTEST_BOOKS_ENV).is_some()
+}
+
+/// Before the core opens `data`: it reads the regions only then.
+pub fn selftest_books_region(data: &Path) -> Result<(), String> {
+    if !is_on() {
+        return Ok(());
+    }
+    check()?;
+    copy_mini_region(Path::new(FIXTURES), data)?;
+    widen_region(&data.join("regions/mini/manifest.json"))?;
+    std::fs::write(data.join(WAY), way()).map_err(|e| format!("{WAY}: {e}"))
+}
+
+/// Starts the played Ollama and has `books` ask it. Base must not go on if
+/// this fails: it would ask the real one.
+pub fn start(app: &App, books: &Books) -> Result<PlayedOllama, String> {
+    let played = PlayedOllama::default();
+    if !is_on() {
+        return Ok(played);
+    }
+    check()?;
+    pdf_file()?;
+    let speech = whisper::config(app).map_err(|e| e.message)?;
+    if !whisper::is_replaced() || speech.program.is_none() {
+        return Err("OUTDOOR_WHISPER must name a stand-in for whisper-cli".to_owned());
+    }
+    if let Some(folder) = speech.model.parent() {
+        std::fs::create_dir_all(folder).map_err(|e| format!("models: {e}"))?;
+    }
+    std::fs::write(&speech.model, "stand-in").map_err(|e| format!("models: {e}"))?;
+
+    let hold = Arc::clone(&played.hold);
+    let server = Server::try_start(move |request| answer(request, &hold))
+        .map_err(|e| format!("the played Ollama: {e}"))?;
+    let settings = ModelSettings {
+        address: Some(server.address()),
+        ..ModelSettings::default()
+    };
+    books.set_settings(&settings).map_err(|e| e.message)?;
+    if books.settings() != settings {
+        return Err("the address of the played Ollama was not kept".to_owned());
+    }
+    *lock(&played.server) = Some(server);
+    Ok(played)
+}
+
+/// Has the copied region name all that its tiles hold (west, south, east, north).
+/// They end at zoom 13, those of regions that Base builds at 14: a way short
+/// enough for the named area would be drawn closer and on an empty map.
+fn widen_region(manifest: &Path) -> Result<(), String> {
+    let failed = |e: std::io::Error| format!("mini: {e}");
+    let json = std::fs::read(manifest).map_err(failed)?;
+    let mut region: Value = serde_json::from_slice(&json).map_err(|e| failed(e.into()))?;
+    region["bbox"] = json!([11.516, 47.549, 11.600, 47.604]);
+    std::fs::write(manifest, region.to_string()).map_err(failed)
+}
+
+fn pdf_file() -> Result<PathBuf, String> {
+    let file = std::env::var_os(PDF_ENV).map(PathBuf::from);
+    file.filter(|file| file.is_absolute() && file.extension().is_some_and(|end| end == "pdf"))
+        .ok_or_else(|| format!("{PDF_ENV} must be the full path of a .pdf"))
+}
+
+/// An invented way in the region `mini`, a day after the tour package.
+fn way() -> String {
+    let points: String = (0..12)
+        .map(|i| {
+            let part = f64::from(i) / 11.0;
+            let (lat, lon) = (47.565 + 0.020 * part, 11.530 + 0.050 * part * part);
+            format!(
+                r#"<trkpt lat="{lat:.5}" lon="{lon:.5}"><ele>{}</ele><time>2027-01-16T09:{:02}:00Z</time></trkpt>"#,
+                800 + 10 * i,
+                5 * i
+            )
+        })
+        .collect();
+    format!(
+        r#"<?xml version="1.0"?><gpx version="1.1" creator="t" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Probeweg</name><type>hike</type><trkseg>{points}</trkseg></trk></gpx>"#
+    )
+}
+
+/// As the model on Ollama would: a mark, a kind, or a text that passes the checks.
+fn answer(request: &Request, hold: &Hold) -> Reply {
+    match request.path.as_str() {
+        "/api/version" => return json!({"version": "99.0.0"}).into(),
+        "/api/tags" => {
+            let model = json!({"name": MODEL, "size": 1, "capabilities": sees()["capabilities"]});
+            return json!({"models": [model]}).into();
+        }
+        "/api/show" => return sees().into(),
+        "/v1/chat/completions" => {}
+        _ => return status(404),
+    }
+    hold.wait();
+    if request.body["logprobs"] == true {
+        return says("7").into();
+    }
+    if request.body["response_format"].is_object() {
+        return says(r#"{"art": "Landschaft"}"#).into();
+    }
+    let order = request.body["messages"].to_string();
+    let asked_for = |words: &str| order.contains(words);
+    says(if asked_for("Schreibe die Bildunterschrift") {
+        // Each only once in a book: those there are stand in the order.
+        let new = |caption: &&&str| !order.contains(&format!("- {caption}"));
+        CAPTIONS.iter().find(new).unwrap_or(&CAPTIONS[0])
+    } else if asked_for("Wähle die eine oder die zwei") {
+        "2, 1"
+    } else if asked_for("Glätte die gesprochene Notiz") {
+        // What the stand-in for whisper-cli hears, or the typed note.
+        match asked_for("Abzweig") {
+            true => "Abzweig zur Hütte ist zu.",
+            false => "Blick auf den Eibsee.",
+        }
+    } else if asked_for("Schreibe den Titel") {
+        "Wege am See"
+    } else {
+        "Früh ging es los. Am Nachmittag war es geschafft."
+    })
+    .into()
+}
+
+fn allowed() -> CommandResult<()> {
+    if !is_on() {
+        return Err(CommandError::task(&format!(
+            "{SELFTEST_BOOKS_ENV} is not set"
+        )));
+    }
+    check().map_err(|reason| CommandError::task(&reason))
+}
+
+/// `None` outside of this self-test.
+#[tauri::command]
+pub fn selftest_books(handle: AppHandle) -> CommandResult<Option<SelftestBooks>> {
+    let Some(package) = std::env::var_os(SELFTEST_BOOKS_ENV) else {
+        return Ok(None);
+    };
+    allowed()?;
+    let data = PathBuf::from(std::env::var_os(DATA_DIR_ENV).unwrap_or_default());
+    let played = handle.state::<PlayedOllama>();
+    let ollama = lock(&played.server).as_ref().map(Server::address);
+    Ok(Some(SelftestBooks {
+        tours: [PathBuf::from(package), data.join(WAY)],
+        pdf: pdf_file().map_err(|reason| CommandError::task(&reason))?,
+        ollama: ollama.unwrap_or_default(),
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum BooksRequest {
+    /// Lets who asks the model wait, or go on.
+    Hold { on: bool },
+    /// Stops the played Ollama for good; answers how often its model was asked.
+    Stop,
+    /// What is stored of a finished book.
+    Stored { book: Uuid },
+    /// How many books there are on the disk, whosever they are.
+    Folders,
+    /// The PDF saved last.
+    Pdf,
+}
+
+#[tauri::command]
+pub async fn selftest_books_do(handle: AppHandle, request: BooksRequest) -> CommandResult<Value> {
+    allowed()?;
+    blocking(handle, move |handle| {
+        let played = handle.state::<PlayedOllama>();
+        let books = handle.state::<Books>();
+        let io = |what: &str, e: std::io::Error| CommandError::io(what, &e);
+        Ok(match request {
+            BooksRequest::Hold { on } => {
+                played.hold.set(on);
+                Value::Null
+            }
+            BooksRequest::Stop => {
+                played.hold.set(false);
+                // Its end is waited for: nobody listens there any more.
+                let server = lock(&played.server).take();
+                let asked = |server: Server| server.sent("/v1/chat/completions").len();
+                json!(server.map_or(0, asked))
+            }
+            BooksRequest::Stored { book: id } => {
+                let book = books.book(handle.state::<Accounts>().scope(), id)?;
+                let folder = books.store().folder(id);
+                let size =
+                    |map: &String| std::fs::metadata(folder.join(map)).map_or(0, |m| m.len());
+                let maps: Vec<Value> = book
+                    .routes
+                    .iter()
+                    .map(|r| {
+                        json!({
+                            "name": r.name,
+                            "tried": r.map_tried,
+                            "bytes": r.map.as_ref().map_or(0, size),
+                            "credit": r.credit,
+                        })
+                    })
+                    .collect();
+                let captions: Vec<&String> =
+                    book.photos.values().map(|p| p.caption.shown()).collect();
+                json!({"maps": maps, "captions": captions, "all": book})
+            }
+            BooksRequest::Folders => {
+                let folder = books.store().folder(Uuid::nil());
+                let entries = folder.parent().map(std::fs::read_dir).transpose();
+                let entries = entries.map_err(|e| io("books", e))?.into_iter().flatten();
+                json!(entries.flatten().filter(|e| e.path().is_dir()).count())
+            }
+            BooksRequest::Pdf => {
+                let file = pdf_file().map_err(|reason| CommandError::task(&reason))?;
+                let bytes = std::fs::read(file).map_err(|e| io("the PDF", e))?;
+                json!({"pdf": bytes.starts_with(b"%PDF-"), "pages": pages_of(&bytes)})
+            }
+        })
+    })
+    .await
+}
+
+/// The pages of a PDF whose page objects are not packed, as Typst writes it.
+fn pages_of(pdf: &[u8]) -> usize {
+    let page = b"/Type/Page";
+    let after = |i: usize| pdf.get(i + page.len()).copied();
+    let found = pdf.windows(page.len()).enumerate();
+    found
+        .filter(|(i, window)| window == page && after(*i) != Some(b's'))
+        .count()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_are_counted_without_their_tree() {
+        let pdf = b"<</Type/Pages/Count 2>> <</Type/Page/A 1>> <</Type/Page\n>>";
+        assert_eq!(pages_of(pdf), 2);
+    }
+
+    #[test]
+    fn a_held_answer_comes_once_it_is_let_go() {
+        let hold = Arc::new(Hold::default());
+        hold.set(true);
+        let (told, heard) = std::sync::mpsc::channel();
+        let waits = Arc::clone(&hold);
+        let thread = std::thread::spawn(move || {
+            waits.wait();
+            told.send(()).unwrap();
+        });
+        assert!(heard.recv_timeout(Duration::from_millis(100)).is_err());
+        hold.set(false);
+        assert!(heard.recv_timeout(Duration::from_secs(5)).is_ok());
+        thread.join().unwrap();
+    }
+}

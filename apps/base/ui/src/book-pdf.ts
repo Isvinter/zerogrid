@@ -1,5 +1,4 @@
 /** "Als PDF speichern …" on the page of a book: the button, its menu and what became of it. */
-import { save } from "@tauri-apps/plugin-dialog";
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import { books, type SavedPdf } from "./api";
 import { PdfSaving, type BookMaps, type PdfBook, type PdfState } from "./book-work";
@@ -14,6 +13,8 @@ export interface BookPdfHost {
   /** The finished book whose page is in sight. */
   book(): PdfBook | null;
   maps: BookMaps;
+  /** Where to save a file of this name; `null`: nowhere. */
+  choose(name: string): Promise<string | null>;
   showMessage(text: string): void;
   showError(e: unknown): void;
 }
@@ -26,7 +27,7 @@ export class BookPdf {
 
   constructor(private readonly host: BookPdfHost) {
     this.saving = new PdfSaving({
-      ask: ({ title }) => save({ defaultPath: defaultPath(title), filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
+      ask: ({ title }) => host.choose(defaultPath(title)),
       drawing: ({ id }) => host.maps.busy(id),
       ready: ({ id }) => host.maps.ready(id, MAPS_MS),
       write: ({ id }, print, path) => books.pdf(id, print, path),
