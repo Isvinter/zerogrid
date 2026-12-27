@@ -29,4 +29,6 @@ pub use rest::{RestDetector, RestEvent, RestParams};
 pub use sections::{
     RulesVersion, SECTION_RULES_VERSION, SectionValues, TourSections, TourValues, tour_values,
 };
-pub use stats::{TrackStats, compute_section_stats, compute_stats, elevation_gain};
+pub use stats::{
+    TrackStats, compute_section_stats, compute_stats, elevation_gain, smooth_by_distance,
+};

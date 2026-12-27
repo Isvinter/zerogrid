@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use core_track::geo::haversine_m;
 use core_track::{
-    Segment, SegmentReason, StatsParams, Track, TrackPoint, TrackStats, compute_section_stats,
-    filter_segment,
+    Activity, Segment, SegmentReason, StatsParams, Track, TrackPoint, TrackStats,
+    compute_section_stats, filter_segment,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use time::Date;
@@ -338,16 +338,23 @@ fn route(tour: &Tour) -> Option<Route> {
     })
 }
 
-/// The points of a track with the metres along the way to each, in stretches
-/// that go on without a break. The way is measured as in the statistics of the
+/// A piece of a way that goes on without a break, in one activity.
+pub(crate) struct Stretch {
+    pub activity: Activity,
+    /// Each point with the metres along the way to it.
+    pub points: Vec<(f64, TrackPoint)>,
+}
+
+/// The points of a track with the metres along the way to each. The way is measured as in the statistics of the
 /// tour, so that both have the same length.
-pub(crate) fn way(track: &Track) -> Vec<Vec<(f64, TrackPoint)>> {
-    let mut stretches: Vec<Vec<(f64, TrackPoint)>> = Vec::new();
+pub(crate) fn way(track: &Track) -> Vec<Stretch> {
+    let mut stretches: Vec<Stretch> = Vec::new();
     let mut along = 0.0;
     // The last point that added to the way.
     let mut anchor: Option<TrackPoint> = None;
     for (i, segment) in track.segments.iter().enumerate() {
-        let params = StatsParams::for_activity(track.segment_activity(i));
+        let activity = track.segment_activity(i);
+        let params = StatsParams::for_activity(activity);
         let runs = filter_segment(&segment.points, &params);
         if segment.is_rest() {
             // The way goes on from here, not through what is measured at rest.
@@ -365,8 +372,13 @@ pub(crate) fn way(track: &Track) -> Vec<Vec<(f64, TrackPoint)>> {
                     anchor = Some(point);
                 }
                 match stretches.last_mut() {
-                    Some(stretch) if step.is_some() => stretch.push((along, point)),
-                    _ => stretches.push(vec![(along, point)]),
+                    Some(stretch) if step.is_some() && stretch.activity == activity => {
+                        stretch.points.push((along, point));
+                    }
+                    _ => stretches.push(Stretch {
+                        activity,
+                        points: vec![(along, point)],
+                    }),
                 }
             }
             anchor = None;
@@ -379,7 +391,7 @@ pub(crate) fn way(track: &Track) -> Vec<Vec<(f64, TrackPoint)>> {
 fn profile(track: &Track) -> Vec<[f32; 2]> {
     let profile: Vec<[f32; 2]> = way(track)
         .into_iter()
-        .flatten()
+        .flat_map(|stretch| stretch.points)
         .filter_map(|(along, point)| {
             let ele = point.ele.filter(|e| e.is_finite())?;
             Some([along as f32, ele as f32])

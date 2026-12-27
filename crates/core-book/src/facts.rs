@@ -3,15 +3,19 @@
 
 use std::borrow::Cow;
 
-use core_track::{Activity, Track, TrackPoint, TrackStats};
+use core_track::{
+    Activity, StatsParams, Track, TrackPoint, TrackStats, compute_section_stats, smooth_by_distance,
+};
 
-use crate::book::{of_day, way};
+use crate::book::{Stretch, of_day, way};
 use crate::source::{Day, Source, Tour};
 use crate::texts::{ascent, distance, metres, span};
 use crate::when::LocalTime;
 
 /// The length the steepest part is looked for over; a third of a short way.
 const WINDOW_M: f64 = 1_000.0;
+/// Over less than this the noise of the heights names a part.
+const WINDOW_LEAST_M: f64 = 300.0;
 /// The shortest rest that is named.
 const REST_LEAST_MS: i64 = 10 * 60_000;
 
@@ -39,11 +43,70 @@ impl Part<'_> {
         LocalTime::from_utc(ms, self.tour.offset_min)
     }
 
-    fn on_wheels(&self) -> bool {
-        matches!(
-            self.tour.activity,
-            Activity::Bike | Activity::Mtb | Activity::Longboard
-        )
+    /// `of` for what of the day was on wheels, or on foot: the numbers of the
+    /// tour if that is all of it, else those of these sections.
+    fn of_kind(&self, wheels: bool, of: fn(&TrackStats) -> f64) -> f64 {
+        let (_, sections) = compute_section_stats(&self.track, StatsParams::for_activity);
+        let segments = &self.track.segments;
+        let kind = |i| on_wheels(self.track.segment_activity(i)) == wheels;
+        let going = || (0..segments.len()).filter(|&i| !segments[i].is_rest());
+        if going().all(kind) {
+            of(&self.stats)
+        } else {
+            going()
+                .filter(|&i| kind(i))
+                .filter_map(|i| sections.get(i))
+                .map(of)
+                .sum()
+        }
+    }
+}
+
+fn on_wheels(activity: Activity) -> bool {
+    matches!(
+        activity,
+        Activity::Bike | Activity::Mtb | Activity::Longboard
+    )
+}
+
+/// The heights of a stretch without the noise of single points, smoothed over
+/// the distance as for the statistics: metres along, metres high and the time.
+fn heights(stretch: &Stretch) -> Vec<(f64, f64, Option<i64>)> {
+    let known: Vec<(f64, f64, Option<i64>)> = stretch
+        .points
+        .iter()
+        .filter_map(|(along, p)| Some((*along, p.ele.filter(|e| e.is_finite())?, p.time_ms)))
+        .collect();
+    let profile: Vec<(f64, f64)> = known.iter().map(|h| (h.0, h.1)).collect();
+    let smooth_m = StatsParams::for_activity(stretch.activity).ele_smooth_m;
+    let smoothed = smooth_by_distance(&profile, smooth_m);
+    known
+        .iter()
+        .zip(smoothed)
+        .map(|(&(along, _, time), ele)| (along, ele, time))
+        .collect()
+}
+
+/// Each height as the middle one of it and its neighbours, so that a single
+/// wild one is gone, also between points far apart. At an end the three last.
+fn medians(stretch: &Stretch) -> Stretch {
+    let mut points: Vec<(f64, TrackPoint)> = stretch
+        .points
+        .iter()
+        .filter(|(_, p)| p.ele.is_some_and(f64::is_finite))
+        .copied()
+        .collect();
+    let raw: Vec<f64> = points.iter().filter_map(|(_, p)| p.ele).collect();
+    let last = raw.len().saturating_sub(3);
+    for (i, (_, point)) in points.iter_mut().enumerate() {
+        let from = i.saturating_sub(1).min(last);
+        if let Some(&[a, b, c]) = raw.get(from..from + 3) {
+            point.ele = Some(a.max(b).min(a.min(b).max(c)));
+        }
+    }
+    Stretch {
+        activity: stretch.activity,
+        points,
     }
 }
 
@@ -81,9 +144,11 @@ pub fn facts(source: &Source, day: &Day) -> Facts {
         .iter()
         .filter_map(steepest)
         .max_by(|a, b| a.strength.total_cmp(&b.strength));
+    // From the whole tour: a rest into another day is not one of this day.
     let rest = parts
         .iter()
-        .flat_map(rests)
+        .flat_map(|p| rests(p.tour))
+        .filter(|(_, from, to)| [from, to].iter().all(|t| Some(t.date()) == day.date))
         .max_by_key(|(length, ..)| *length)
         .filter(|(length, ..)| *length >= REST_LEAST_MS);
 
@@ -105,8 +170,7 @@ pub fn facts(source: &Source, day: &Day) -> Facts {
 
     // Time in motion counts for those on foot, the way for those on wheels.
     let of_kind = |wheels: bool, of: fn(&TrackStats) -> f64| {
-        let kind = parts.iter().filter(|p| p.on_wheels() == wheels);
-        kind.map(|p| of(&p.stats)).sum::<f64>()
+        parts.iter().map(|p| p.of_kind(wheels, of)).sum::<f64>()
     };
     Facts {
         rows: rows
@@ -127,13 +191,13 @@ fn highest(parts: &[Part]) -> Option<String> {
         .iter()
         .filter_map(|p| Some((p, p.stats.max_ele_m.filter(|m| m.is_finite())?)))
         .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    // Smoothed as the height is, so that the time is that of this height.
     let time = way(&part.track)
-        .into_iter()
-        .flatten()
-        .filter_map(|(_, p)| Some((p.ele.filter(|e| e.is_finite())?, p.time_ms)))
+        .iter()
+        .flat_map(heights)
         // Of several as high the first: `max_by` would take the last.
-        .min_by(|a, b| b.0.total_cmp(&a.0))
-        .and_then(|(_, time)| time);
+        .min_by(|a, b| b.1.total_cmp(&a.1))
+        .and_then(|(.., time)| time);
     Some(match time {
         Some(ms) => format!("{} um {} Uhr", metres(height), part.time(ms).clock()),
         None => metres(height),
@@ -148,29 +212,31 @@ struct Steepest {
 }
 
 /// The part of a tour with the greatest gain of height over its length, if it
-/// is worth naming.
+/// is worth naming. A steep part across a break in the track (a pause, another
+/// activity) is not found: the heights on both sides are not compared.
 fn steepest(part: &Part) -> Option<Steepest> {
-    let (least, steep) = if part.on_wheels() {
-        (0.06, 0.10)
-    } else {
-        (0.15, 0.25)
-    };
     let stretches = way(&part.track);
-    let whole = stretches.last()?.last()?.0;
+    let whole = stretches.last()?.points.last()?.0;
     let window = if whole < 3.0 * WINDOW_M {
         whole / 3.0
     } else {
         WINDOW_M
     };
-    if window <= 0.0 {
+    if window < WINDOW_LEAST_M {
         return None;
     }
-    let mut best: Option<(f64, Option<i64>, Option<i64>)> = None;
+    let mut best: Option<Steepest> = None;
     for stretch in &stretches {
-        let heights: Vec<(f64, f64, Option<i64>)> = stretch
-            .iter()
-            .filter_map(|(along, p)| Some((*along, p.ele.filter(|e| e.is_finite())?, p.time_ms)))
-            .collect();
+        let (least, steep) = if on_wheels(stretch.activity) {
+            (0.06, 0.10)
+        } else {
+            (0.15, 0.25)
+        };
+        let heights = heights(&medians(stretch));
+        // Of two heights it cannot be told whether one is wild.
+        if heights.len() < 3 {
+            continue;
+        }
         let mut end = 0;
         for &(along, ele, time) in &heights {
             while heights.get(end).is_some_and(|h| h.0 - along < window) {
@@ -181,35 +247,36 @@ fn steepest(part: &Part) -> Option<Steepest> {
             };
             // Over more than the window if the points are far apart.
             let gradient = (top - ele) / (far - along);
-            if best.is_none_or(|(most, ..)| gradient > most) {
-                best = Some((gradient, time, until));
+            let strength = gradient / least;
+            if gradient >= least && best.as_ref().is_none_or(|b| strength > b.strength) {
+                best = Some(Steepest {
+                    strength,
+                    steep: gradient >= steep,
+                    times: time.zip(until).map(|(a, b)| (part.time(a), part.time(b))),
+                });
             }
         }
     }
-    let (gradient, from, to) = best.filter(|(gradient, ..)| *gradient >= least)?;
-    Some(Steepest {
-        strength: gradient / least,
-        steep: gradient >= steep,
-        times: from.zip(to).map(|(a, b)| (part.time(a), part.time(b))),
-    })
+    best
 }
 
 /// How long each rest of a tour was, and from when to when: until the way goes
 /// on, else until its last point.
-fn rests<'a>(part: &'a Part) -> impl Iterator<Item = (i64, LocalTime, LocalTime)> + 'a {
-    let segments = &part.track.segments;
+fn rests(tour: &Tour) -> impl Iterator<Item = (i64, LocalTime, LocalTime)> {
+    let time = |ms| LocalTime::from_utc(ms, tour.offset_min);
+    let segments = &tour.track.segments;
     segments
         .iter()
         .enumerate()
         .filter(|(_, segment)| segment.is_rest())
-        .filter_map(|(i, rest)| {
+        .filter_map(move |(i, rest)| {
             let from = rest.points.iter().find_map(|p| p.time_ms)?;
             let next = segments
                 .get(i + 1)
                 .filter(|next| next.reason.continues_previous())
                 .and_then(|next| next.points.iter().find_map(|p| p.time_ms));
             let to = next.or_else(|| rest.points.iter().rev().find_map(|p| p.time_ms))?;
-            Some((to - from, part.time(from), part.time(to)))
+            Some((to - from, time(from), time(to)))
         })
 }
 
@@ -518,5 +585,136 @@ mod tests {
         assert_eq!(value(&f, "Art"), Some("Wandern, Rad"));
         assert_eq!(value(&f, "Strecke"), Some("80,0 km"));
         assert_eq!(value(&f, "Aufstieg"), Some("1000 m"));
+    }
+
+    /// Points 11 m apart, `seconds` from one to the next.
+    fn dense(
+        steps: std::ops::RangeInclusive<u32>,
+        from: i64,
+        seconds: i64,
+        ele: impl Fn(u32) -> f64,
+    ) -> Vec<TrackPoint> {
+        let first = *steps.start();
+        steps
+            .map(|s| TrackPoint {
+                ele: Some(ele(s)),
+                time_ms: Some(from + i64::from(s - first) * seconds * 1_000),
+                ..TrackPoint::new(10.0 + f64::from(s) / 10_000.0, 20.0)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_wild_height_makes_no_way_steep() {
+        let spike = |at: u32| move |s: u32| if s == at { 350.0 } else { 100.0 };
+        for activity in [Activity::Hike, Activity::Bike] {
+            let of_points = |points| {
+                let f = of_tours(vec![of(activity, vec![(points, SegmentReason::Start)])]);
+                (value(&f, "Steilster Abschnitt").map(str::to_owned), f.steep)
+            };
+            for at in [0, 90, 180] {
+                let points = dense(0..=180, 8 * HOUR, 10, spike(at));
+                assert_eq!(of_points(points), (None, false), "dense, {at}");
+            }
+            for at in [0, 20, 36] {
+                let points = path(0..=36, 8 * HOUR, spike(at));
+                assert_eq!(of_points(points), (None, false), "sparse, {at}");
+            }
+        }
+        // Two points cannot show which of their heights is wild.
+        let pair = path(0..=1, 8 * HOUR, spike(1));
+        let flat = path(1..=36, 12 * HOUR, |_| 100.0);
+        let f = of_tours(vec![of(
+            Activity::Hike,
+            vec![(pair, SegmentReason::Start), (flat, SegmentReason::Resume)],
+        )]);
+        assert_eq!(value(&f, "Steilster Abschnitt"), None);
+    }
+
+    #[test]
+    fn a_way_under_900_metres_has_no_steepest_part() {
+        // 778 m, 90 m up within 334 m.
+        let f = of_tours(vec![hike(path(0..=7, 8 * HOUR, ramp(2, 5, 90.0)))]);
+        assert_eq!(value(&f, "Steilster Abschnitt"), None);
+        assert!(!f.steep);
+    }
+
+    #[test]
+    fn a_wild_height_is_not_the_time_of_the_highest_point() {
+        // A hill of 200 m early, one height of 350 m on the flat later.
+        let ele = |s| match s {
+            20..=60 => 200.0,
+            150 => 350.0,
+            _ => 100.0,
+        };
+        let f = of_tours(vec![hike(dense(0..=180, 8 * HOUR, 10, ele))]);
+        assert_eq!(value(&f, "Höchster Punkt"), Some("200 m um 08:03 Uhr"));
+    }
+
+    #[test]
+    fn a_walk_on_a_bike_tour_is_judged_as_one() {
+        let ridden = path(0..=18, 8 * HOUR, |_| 100.0);
+        let walked = path(18..=36, 10 * HOUR, ramp(18, 27, 120.0));
+        let mut tour = of(
+            Activity::Bike,
+            vec![
+                (ridden, SegmentReason::Start),
+                (walked, SegmentReason::ActivityChange),
+            ],
+        );
+        tour.track.segments[1].activity = Some(Activity::Hike);
+        let f = of_tours(vec![tour]);
+        assert_eq!(value(&f, "Steilster Abschnitt"), None);
+        assert!(!f.steep);
+    }
+
+    #[test]
+    fn hours_on_foot_count_also_on_a_bike_tour() {
+        let ridden = path(0..=9, 7 * HOUR, |_| 100.0);
+        // 7 hours and 12 minutes at 2 km/h.
+        let walked = dense(100..=1396, 9 * HOUR, 20, |_| 100.0);
+        let mut tour = of(
+            Activity::Bike,
+            vec![
+                (ridden, SegmentReason::Start),
+                (walked, SegmentReason::ActivityChange),
+            ],
+        );
+        tour.track.segments[1].activity = Some(Activity::Hike);
+        tour.stats = compute_section_stats(&tour.track, StatsParams::for_activity).0;
+        assert!(of_tours(vec![tour]).strenuous);
+    }
+
+    #[test]
+    fn a_rest_into_another_day_is_not_named() {
+        let rest = |step, from| (vec![point(step, None, from)], SegmentReason::Rest);
+        let on = |steps, from| (path(steps, from, |_| 100.0), SegmentReason::RestEnd);
+        // From 23:50 to 07:00, then from 09:00 to 09:15.
+        let source = Source {
+            tours: vec![of(
+                Activity::Hike,
+                vec![
+                    (path(0..=9, 22 * HOUR, |_| 100.0), SegmentReason::Start),
+                    // It goes on being measured after midnight.
+                    (
+                        vec![
+                            point(9, None, 24 * HOUR - 600_000),
+                            point(9, None, 24 * HOUR + 60_000),
+                        ],
+                        SegmentReason::Rest,
+                    ),
+                    on(10..=12, 31 * HOUR),
+                    rest(12, 33 * HOUR),
+                    on(13..=15, 33 * HOUR + 900_000),
+                ],
+            )],
+            ..Source::default()
+        };
+        let days = days(&source);
+        assert_eq!(value(&facts(&source, &days[0]), "Längste Pause"), None);
+        assert_eq!(
+            value(&facts(&source, &days[1]), "Längste Pause"),
+            Some("09:00 bis 09:15 Uhr")
+        );
     }
 }
