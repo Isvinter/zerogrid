@@ -52,7 +52,7 @@ Nicht gemessen: ob eine Rangfolge dem Geschmack des Nutzers entspricht, und `cle
 - Kein Fehler eines Modells verhindert das Buch. Ein durchgefallener Text wird genau einmal neu geschrieben, danach gilt die schlichte Fassung.
 - Notizen werden nie geändert.
 - Unterschrift höchstens 8 Wörter; Tagestext 2 bis 4 Sätze, höchstens 420 Zeichen, höchstens 3 Zahlen; Zitat höchstens 160 Zeichen; Titel höchstens 40 Zeichen.
-- Fotos gehen als JPEG mit höchstens 896 Pixeln Kantenlänge ans Modell, ohne Metadaten. „Nachdenken“ ist aus (`reasoning_effort: "none"`), beim Schreiben mit Modellen, die das nicht können, auf der niedrigsten Stufe. Temperatur 0 beim Bewerten, 0,2 beim Schreiben.
+- Fotos gehen als JPEG mit höchstens 896 Pixeln Kantenlänge ans Modell, ohne Metadaten. „Nachdenken“ ist aus (`reasoning_effort: "none"`), beim Schreiben mit Modellen, die das nicht können, auf der niedrigsten Stufe. Temperatur 0 beim Bewerten; beim Schreiben 0,2 als Vorgabe und einstellbar.
 - `unsafe`, `unwrap`, `expect`, `panic` sind außerhalb von Tests verboten. `cargo fmt --all --check` und `cargo clippy -p <crate> --all-targets -- -D warnings` sind vor jedem Commit sauber.
 - Code und Kommentare Englisch, Doku und Anweisungen an das Modell Deutsch. Beispiele in Anweisungen und Tests sind erfunden: nichts aus echten Notizen, Fotos oder Orten kommt ins Repo.
 - `zerogrid-server` (Wurzel) und `spikes/` nie anfassen; Dateien beim `git add` einzeln nennen. Commits enden mit der `Co-Authored-By`-Zeile des schreibenden Modells.
@@ -328,7 +328,7 @@ impl Ollama {
     pub fn at(address: &str) -> Result<Ollama, OllamaError>;     // default http://127.0.0.1:11434
     pub fn models(&self) -> Result<Vec<Model>, OllamaError>;      // without cloud models
     pub fn judge(&self, model: &str) -> Result<Box<dyn Judge>, OllamaError>;
-    pub fn writer(&self, model: &str, sees: bool) -> Result<Box<dyn Writer>, OllamaError>;
+    pub fn writer(&self, model: &str, sees: bool, temperature: f32) -> Result<Box<dyn Writer>, OllamaError>;
 }
 ```
 
@@ -338,7 +338,7 @@ Regeln:
 - Ein Modell, das immer nachdenkt, ist als `Judge` `Cannot`.
 - **Bewerten mit gewöhnlichem Modell**, zwei Anfragen an `/v1/chat/completions`: (1) „Wie gut eignet sich dieses Foto für ein gedrucktes Tourenbuch? 1 = unbrauchbar, 5 = durchschnittlich, 9 = herausragend. Antworte nur mit einer Ziffer von 1 bis 9.“, `temperature 0`, `max_tokens 3`, `logprobs true`, `top_logprobs 20`; Note = Summe Ziffer × Wahrscheinlichkeit über die Ziffern 1–9, geteilt durch deren Summe; ohne `logprobs` zählt die Ziffer selbst. (2) Art mit `response_format` `json_schema` und den fünf deutschen Namen.
 - **Bewerten mit Entscheidungsmodell**, eine Anfrage an `/v1/systemone`: `images` als reines Base64, `state` „Ein Foto von einer Tour, für ein gedrucktes Buch.“, Frage `mark` (`score` mit fünf beschriebenen Stufen von „unbrauchbar: verwackelt, verdeckt oder nichts zu erkennen“ bis „herausragend: klares Motiv, gutes Licht, stimmiger Aufbau“) und `kind` (`choice`). Note = 1 + 2 × `score`.
-- **Schreiben:** `/v1/chat/completions`, `temperature 0.2`. Nennt `/api/show` für das Nachdenken Stufen ohne `false`/`off`/`none`, dann die niedrigste Stufe und `max_tokens 3000`, sonst `reasoning_effort "none"` und `max_tokens 400`. Nur `content` ist der Text, `reasoning` wird verworfen. `finish_reason` ungleich `stop` oder leerer Inhalt ist `Answer`.
+- **Schreiben:** `/v1/chat/completions`, `temperature` wie übergeben. Nennt `/api/show` für das Nachdenken Stufen ohne `false`/`off`/`none`, dann die niedrigste Stufe und `max_tokens 3000`, sonst `reasoning_effort "none"` und `max_tokens 400`. Nur `content` ist der Text, `reasoning` wird verworfen. `finish_reason` ungleich `stop` oder leerer Inhalt ist `Answer`.
 - Fehlertexte enthalten nie Inhalte von Fotos, Notizen oder Antworten.
 
 - [ ] **Step 1: Tests schreiben** (Server auf `127.0.0.1:0` in einem Thread, feste Antworten, merkt sich Anfragen):
@@ -376,6 +376,7 @@ Regeln:
 book-cli models                              zeigt je Modell: Name, Größe, was es kann (bewerten, Unterschriften, Texte)
 book-cli folder|tours … [--model <name>]     ein Modell für alles
     [--judge-model <name>] [--caption-model <name>] [--text-model <name>]   einzelne Rolle, geht vor --model
+    [--temperature <0 bis 2>]                wie frei geschrieben wird; ohne Angabe 0.2, gilt nicht fürs Bewerten
     [--ollama <adresse>]                     nur dieser Rechner
 ```
 
@@ -387,6 +388,7 @@ Regeln: Ohne eine dieser Angaben fragt das Programm kein Modell. Rollen und Mode
 #[test] fn with_a_model_the_book_has_its_texts() { /* book.json */ assert_eq!(caption(&book), "Hütte am Hang"); }
 #[test] fn without_a_model_nobody_is_asked() { assert_eq!(server.requests(), 0); }
 #[test] fn each_part_can_have_its_own_model() { assert_eq!(server.models(), ["a", "b", "c"]); }
+#[test] fn the_temperature_is_for_writing_only() { /* --temperature 0.7 */ assert_eq!((judged["temperature"].as_f64(), written["temperature"].as_f64()), (Some(0.0), Some(0.7))); }
 #[test] fn an_unknown_model_is_named_before_any_work() { assert!(err.contains("gibt es in Ollama nicht")); assert!(!keep.exists()); }
 #[test] fn without_ollama_it_says_so() { assert!(err.contains("Ollama antwortet nicht")); }
 #[test] fn when_the_model_fails_on_the_way_there_is_a_book() { assert!(out.status.success()); assert!(text.contains("schlicht")); }
@@ -410,6 +412,7 @@ Zu laden, nur mit Zustimmung des Nutzers: `clef-flash` (rund 12 GB, Entscheidung
 - [ ] **Step 1:** Mit Zustimmung laden. Prüfen, was `/api/show` zu `clef-flash` meldet, und die Erkennung in Aufgabe 6 daran festmachen.
 - [ ] **Step 2: Fotos.** Eine lokale Seite mit 40 Paaren aus beiden Probesätzen (keine Serien, je zur Hälfte Paare, bei denen die Modelle sich uneinig sind): Der Nutzer tippt je Paar an, welches er drucken würde. Dauer etwa 5 Minuten. Danach je Modell zählen, wie oft es zustimmt; zum Vergleich die Auswahl ohne Modell. Bei 40 Paaren zählen nur Abstände ab 6 Paaren.
 - [ ] **Step 3: Texte.** Tagestexte, geglättete Notizen und je 10 Unterschriften von `gemma4:31b`, `qwen4:35b` und `muse-glimmer-1.5`, ohne Namen und gemischt auf derselben Seite; der Nutzer wählt je Zeile das beste und streicht Falsches an. Dazu zählt Code, wie oft die Prüfungen ablehnen.
+  Vorher je Modell die Temperaturen 0,2, 0,5 und 0,8 an denselben Tagen durchlaufen lassen; auf die Seite kommt je Modell die Einstellung mit den wenigsten Ablehnungen und Erfindungen, bei Gleichstand die lebendigere.
 - [ ] **Step 4: Vorgabe wählen.** Bei Gleichstand gewinnt ein einziges Modell für alles, weil es weniger Speicher und keinen Wechsel braucht. Ergebnis mit Zahlen in den Abschnitt „Modell“ der Spec.
 - [ ] **Step 5:** Beide Bücher mit der Vorgabe bauen, alle Seiten ansehen, jede Aussage gegen Track, Foto und Notiz prüfen, Zeit messen (Ziel: 80 Fotos unter 5 Minuten). Fehler beheben; Anweisungen dürfen sich ändern, die Prüfungen nicht weicher werden.
 - [ ] **Step 6:** PDFs auf den Schreibtisch des Nutzers, nach seinem Urteil fragen. **Halt.**
