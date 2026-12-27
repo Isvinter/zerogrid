@@ -116,6 +116,10 @@ Beschnitt. Die Musterseiten, die der Nutzer gesehen und gewählt hat, sind hier 
 - Ein Zitat aus einer Notiz steht kursiv in Blau an einem freien Platz.
 - Je Tour eine Doppelseite „Die Strecke“: links die Karte mit dem Track, rechts Strecke, Aufstieg,
   Dauer, höchster Punkt und das Höhenprofil.
+- In einem Buch über mehrere Touren bekommt eine Tour ohne Fotos und Notizen keine eigene Doppelseite,
+  sondern eine Zeile in einer Tabelle am Ende des Buchs (Wunsch des Nutzers vom 27.12.2026): links
+  Datum, Name, Strecke, Aufstieg und Dauer, rechts die Wege dieser Touren als kleine Linien. Zwölf
+  Touren passen auf eine Doppelseite. Ein Buch aus einer einzigen Tour behält „Die Strecke“ immer.
 
 **Bildband**
 - Einband: ein Foto randlos, Titel klein und hell darauf (dunkel, wo das Bild dort hell ist).
@@ -174,7 +178,8 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 4. Je Tag kommen etwa 4 (kurz), 8 (normal) oder 15 (viel) Fotos ins Buch, über den Tag verteilt.
    Hat ein Tag weniger, werden es weniger. Zwei aufeinanderfolgende Tage mit höchstens zwei Fotos
    teilen sich eine Doppelseite, jeder mit eigener Zeitleiste; ein einzelner solcher Tag füllt sie mit
-   größeren Fotos. So beginnt alles auf einer linken Seite, und es gibt keine Leerseiten. Eine Tour ganz ohne Fotos erscheint nur mit „Die Strecke“.
+   größeren Fotos. So beginnt alles auf einer linken Seite, und es gibt keine Leerseiten. Eine Tour
+   ohne Fotos, aber mit Notizen erscheint mit „Die Strecke“, eine ohne beides in der Tabelle am Ende.
 5. Titelbild: die beste Note unter den Querformaten, mit demselben Vorrang für Menschen.
 
 ### Texte

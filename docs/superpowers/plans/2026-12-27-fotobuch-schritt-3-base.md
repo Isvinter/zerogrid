@@ -13,9 +13,9 @@
 ## Zwei Meilensteine
 
 - **3a (Aufgaben 1–8): Erstellen, Blättern, PDF.** Danach Halt: Der Nutzer probiert es an echten Touren, dann nach Rückfrage Push, PR und Merge.
-- **3b (Aufgaben 9–12): Ändern.** Danach wieder Halt.
+- **3b (Aufgaben 13, dann 9–12): Ändern.** Danach wieder Halt. Aufgabe 13 kam am 27.12.2026 nach der Probe von 3a dazu und wird zuerst gebaut. Branch `feature/fotobuch-aendern`.
 
-Das Dateiformat bekommt schon in Aufgabe 1 seine endgültige Form. Bücher aus 3a bleiben in 3b lesbar, ohne Umwandlung.
+Das Dateiformat bekommt schon in Aufgabe 1 seine endgültige Form. Bücher aus 3a bleiben in 3b lesbar, ohne Umwandlung (Aufgabe 13 erhöht die Version auf 3 und liest 2 weiter).
 
 ## So sieht es aus
 
@@ -70,6 +70,7 @@ Die Seitenleiste zeigt nacheinander: Bücherliste mit „Neues Buch“ → Auswa
 | neu `apps/base/ui/src/{books-view,book-new,book-settings,books-logic}.ts`; `shell.ts`, `settings.ts`, `main.ts`, `tours.ts`, `account.ts`, `api.ts`, `icons.ts`, `i18n/de.ts`, `index.html`, `style.css` | Bereich „Kreativ“ (6) |
 | neu `apps/base/ui/src/{book-pages,book-map}.ts`; `map.ts` | Blättern, Karte, PDF (7) |
 | neu `apps/base/ui/src/books-selftest.ts`; `diagnostics.ts`, `selftest.rs`; `docs/{BASE,ENTWICKELN}.md` | Selbsttest, Doku, Probe (8) |
+| `crates/core-book/src/{render,book,layout,store,texts}.rs`, `src/typst/tourenbuch.typ` | Tabelle der übrigen Touren (13) |
 | neu `crates/core-book/src/edit.rs` | Änderungen (9) |
 | `crates/core-book/src/write.rs` | Einen Text neu schreiben (10) |
 | `books.rs`; neu `apps/base/ui/src/{book-edit,book-edit-logic}.ts` | Ändern in Base (11) |
@@ -450,6 +451,49 @@ test("a way over the edge of the region has no map", () => assert.equal(holds([[
 ---
 
 # Meilenstein 3b: Ändern
+
+### Task 13: Tabelle für Touren ohne Fotos und Notizen
+
+**Files:** Modify: `crates/core-book/src/{book,layout,render,store,texts}.rs`, `src/typst/tourenbuch.typ`; `apps/base/src-tauri/src/books.rs` (nur `wanted_maps`), `docs/BASE.md`, `docs/KOMMANDOZEILE.md` (nur falsch gewordene Sätze)
+
+**Interfaces:**
+- Produces:
+
+```rust
+/// In `Spread`: tours without photos and notes, by their places in `Book::routes`.
+Tours { routes: Vec<usize>, left_out: bool }
+/// In `Route`, `#[serde(default)]`: the day of the tour for the table, "12.07.2026"; empty if unknown.
+pub date: String,
+pub(crate) const BOOK_VERSION: u32 = 3;   // 2 is still read
+```
+
+Regeln:
+- In die Tabelle kommt eine Tour, zu der die Quelle weder ein Foto noch eine Notiz mit Text hat, wenn das Buch mehr als eine Tour hat. Alle anderen behalten „Die Strecke“ an ihrer Stelle.
+- Die Tabelle steht am Ende, nach der Zeit geordnet, höchstens 12 Touren je Doppelseite, bei mehr gleichmäßig verteilt.
+- Links: Überschrift „Weitere Touren“ („Die Touren“, wenn alle Touren in der Tabelle stehen), Spalten Datum, Tour, Strecke, Aufstieg, Dauer; was unbekannt ist, bleibt leer. Lange Namen werden kleiner oder gekürzt, nie zwei Zeilen übereinander. Rechts: je Tour ihr Weg als Linie mit dem Namen darunter, die Felder so groß, wie es die Anzahl erlaubt. Eine Tour ohne Punkte hat rechts kein Feld.
+- Für Touren der Tabelle wird kein Kartenbild bestellt.
+- Ein Buch der Version 2 öffnet sich, lässt sich drucken und speichern wie bisher; seine Seiten ändern sich nicht. Eines der Version 4 ist `Newer`.
+
+- [ ] **Step 1:** Eigener Commit vorab, nur verschoben: `render.rs` (2220 Zeilen) in sinnvolle Dateien teilen, die Tests bleiben unverändert grün. Commit `Split the drawing of a book into smaller files`.
+- [ ] **Step 2: Tests schreiben**
+
+```rust
+#[test] fn tours_without_photos_and_notes_share_a_table() { /* tour with photos, bare, with a note, bare */ assert_eq!(kinds(&book), "DRRO"); /* O: table with routes of both bare tours */ }
+#[test] fn a_single_tour_keeps_its_way() { assert_eq!(kinds(&book), "R"); }
+#[test] fn a_note_without_text_does_not_count() { assert_eq!(kinds(&book).chars().last(), Some('O')); }
+#[test] fn many_tours_are_spread_evenly() { /* 25 bare ones */ assert_eq!(rows_per_spread(&book), [8, 8, 9]); }
+#[test] fn a_book_of_version_two_looks_as_before() { /* json of a v2 book, without `date` */ assert_eq!(store.book(id).unwrap().spreads, before); }
+#[test] fn the_table_names_every_tour_once() { /* pdf text: heading, dates, names, numbers */ }
+#[test] fn long_names_stay_in_their_column() { /* 80 wide signs, twelve rows: no item overlaps another */ }
+#[test] fn no_map_is_asked_for_a_tour_of_the_table() { assert!(wanted_maps(&book).iter().all(|m| m.route != bare)); }
+```
+
+- [ ] **Step 3:** Run: `cargo test -p core-book` – Expected: FAIL.
+- [ ] **Step 4:** Umsetzen. Eine Doppelseite mit 1, 5 und 12 Touren als Bild ansehen.
+- [ ] **Step 5:** Run: `cargo test -p core-book -p book-cli` und `cargo test -p zerogrid-base books` – Expected: PASS.
+- [ ] **Step 6:** Commit `Put tours without photos and notes in a table`
+
+---
 
 ### Task 9: Änderungen
 
