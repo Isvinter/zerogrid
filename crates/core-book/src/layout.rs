@@ -6,8 +6,7 @@ use uuid::Uuid;
 
 use crate::book::{Book, BookDay, BookPhoto, Half, Spread};
 use crate::picture::WIDE;
-use crate::render::is_printable;
-use crate::templates::{Rect, Start, Template, full, half};
+use crate::templates::{Rect, Start, Template, full, half, is_printed};
 
 /// The most photos of a spread.
 const FULL_MOST: usize = 6;
@@ -28,6 +27,12 @@ const EMPTY: f32 = 3.0;
 /// What it costs that the quote of a day has no place: more than emptier
 /// pages, less than to cut off a good part of a photo.
 const NO_QUOTE: f32 = 5.0;
+/// What it costs that the second note of a day has no place: enough for it to
+/// stand wherever a landscape photo would be alone. That one gets smaller, so
+/// all others weigh up to 0.3 more.
+const NO_SECOND: f32 = 0.5;
+/// Places of one shape differ by less than this share.
+const SAME_SHAPE: f32 = 0.01;
 
 /// The room for photos on both pages of a spread, in mm².
 const SPREAD_AREA: f32 = 2.0 * 268.0 * 153.0;
@@ -55,7 +60,7 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
                 // Where they are not equal, the first ones have fewer photos:
                 // that leaves room for the quote.
                 let photos_here = &this.photos[part * n / parts..(part + 1) * n / parts];
-                let words = Words::on(this, part == 0);
+                let words = Words::on(this, part);
                 let (template, places) =
                     lay(photos, photos_here, full, words, last_template(&spreads));
                 spreads.push(Spread::Day {
@@ -73,16 +78,17 @@ pub(crate) fn spreads(days: &[BookDay], photos: &Photos, routes: &[Vec<usize>]) 
     spreads
 }
 
-/// Lays out one spread anew after `left_out` or the text or quote of its
-/// day changed: they need room. No other spread is
-/// touched, and texts, captions and crops stay.
+/// Lays out one spread anew after `left_out` or the text or a quote of its
+/// day changed: they need room. The first spread of a day also depends on
+/// whether there is a second note, though that one stands on the next. No other
+/// spread is touched, and texts, captions and crops stay.
 pub fn relayout(book: &mut Book, spread: usize) {
     let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
         return;
     };
     let previous = last_template(before);
-    let words = |day: usize, first| match book.days.get(day) {
-        Some(day) => Words::on(day, first),
+    let words = |day: usize, part| match book.days.get(day) {
+        Some(day) => Words::on(day, part),
         None => Words::NONE,
     };
     match this {
@@ -92,14 +98,15 @@ pub fn relayout(book: &mut Book, spread: usize) {
             places,
             photos,
         } => {
-            let first = !before
+            let part = before
                 .iter()
-                .any(|s| matches!(s, Spread::Day { day: other, .. } if other == day));
-            let words = words(*day, first);
+                .filter(|s| matches!(s, Spread::Day { day: other, .. } if other == day))
+                .count();
+            let words = words(*day, part);
             (*template, *places) = lay(&book.photos, photos, full, words, previous);
         }
         Spread::TwoDays { left, right } => {
-            let words = [words(left.day, true), words(right.day, true)];
+            let words = [words(left.day, 0), words(right.day, 0)];
             (left.template, left.places) =
                 lay(&book.photos, &left.photos, half, words[0], previous);
             let previous = Some(left.template.as_str());
@@ -114,38 +121,66 @@ pub fn relayout(book: &mut Book, spread: usize) {
 #[derive(Clone, Copy)]
 struct Words {
     start: Start,
-    quote: bool,
+    quote: Quote,
+}
+
+/// Which quote is on a spread, and where it may stand.
+#[derive(Clone, Copy)]
+enum Quote {
+    None,
+    /// That of the day, on the page of its text.
+    AtText,
+    /// The same beside a photo of the other page too. Only for a day with a
+    /// second note: books of before must not change.
+    OnEither,
+    /// The second note, if no photo loses more of its edges for it.
+    Second,
+}
+
+impl Quote {
+    /// What it costs that it has no place.
+    fn missing(self) -> f32 {
+        match self {
+            Quote::None => 0.0,
+            Quote::AtText | Quote::OnEither => NO_QUOTE,
+            Quote::Second => NO_SECOND,
+        }
+    }
 }
 
 impl Words {
     const NONE: Words = Words {
         start: Start::Photos,
-        quote: false,
+        quote: Quote::None,
     };
 
-    /// Those on the first or on a later spread of a day.
-    fn on(day: &BookDay, first: bool) -> Words {
-        if !first {
-            return Words::NONE;
-        }
-        Words {
-            start: Start::of(day.text.shown()),
-            quote: has_quote(day),
+    /// Those on a spread of a day, of which the first is 0.
+    fn on(day: &BookDay, part: usize) -> Words {
+        let (quote, second) = (is_printed(&day.quote), is_printed(&day.second));
+        match part {
+            0 => Words {
+                start: Start::of(day.text.shown()),
+                quote: match (quote, second) {
+                    (false, _) => Quote::None,
+                    (true, false) => Quote::AtText,
+                    (true, true) => Quote::OnEither,
+                },
+            },
+            1 if second => Words {
+                quote: Quote::Second,
+                ..Words::NONE
+            },
+            _ => Words::NONE,
         }
     }
 }
 
 fn is_shown(day: &BookDay) -> bool {
-    !day.photos.is_empty() || has_quote(day)
-}
-
-/// Whether a day has a quote of which something can be printed.
-fn has_quote(day: &BookDay) -> bool {
-    day.quote.shown().as_deref().is_some_and(is_printable)
+    !day.photos.is_empty() || is_printed(&day.quote)
 }
 
 fn half_of(day: usize, of: &BookDay, photos: &Photos, previous: Option<&str>) -> Half {
-    let (template, places) = lay(photos, &of.photos, half, Words::on(of, true), previous);
+    let (template, places) = lay(photos, &of.photos, half, Words::on(of, 0), previous);
     Half {
         day,
         template,
@@ -183,21 +218,39 @@ fn lay(
     // orders with fewer photos out of time first.
     let templates = templates(shown.len(), words.start);
     let orders = orders(shown.len());
-    let best = templates
-        .iter()
-        // Room for a quote that is not there would be a hole.
-        .filter(|template| words.quote || template.quote.is_none())
-        .flat_map(|template| orders.iter().map(move |order| (template, order)))
-        .min_by_key(|(template, (swapped, order))| {
-            let when = |costly: bool, cost: f32| if costly { cost } else { 0.0 };
-            let again = when(previous == Some(template.name.as_str()), SAME_AGAIN);
-            let unquoted = when(words.quote && template.quote.is_none(), NO_QUOTE);
-            let in_places = order.iter().map(|&i| shown[i]);
-            let cost =
-                cost(template, in_places) + again + unquoted + OUT_OF_ORDER * *swapped as f32;
-            // Rounded, as the same summands in another order may differ a bit.
-            (cost * 10_000.0).round() as i64
-        });
+    let best = |allowed: &dyn Fn(&Template, &[usize]) -> bool| {
+        templates
+            .iter()
+            .flat_map(|template| orders.iter().map(move |order| (template, order)))
+            .filter(|(template, (_, order))| allowed(template, order))
+            .min_by_key(|(template, (swapped, order))| {
+                let when = |costly: bool, cost: f32| if costly { cost } else { 0.0 };
+                let again = when(previous == Some(template.name.as_str()), SAME_AGAIN);
+                let missing = when(template.quote.is_none(), words.quote.missing());
+                let in_places = order.iter().map(|&i| shown[i]);
+                let cost = cost(template, in_places, words.quote)
+                    + again
+                    + missing
+                    + OUT_OF_ORDER * *swapped as f32;
+                // Rounded, as the same summands in another order may differ a bit.
+                (cost * 10_000.0).round() as i64
+            })
+    };
+    // Room for a quote that is not there would be a hole.
+    let plain = || best(&|template, _| template.quote.is_none());
+    let best = match words.quote {
+        Quote::None => plain(),
+        Quote::AtText => best(&|template, _| !template.quote_on_right()),
+        Quote::OnEither => best(&|_, _| true),
+        Quote::Second => plain().and_then(|(plain, (_, order))| {
+            let before = cut_offs(plain, order, &shown);
+            best(&|template, order| {
+                let lost = cut_offs(template, order, &shown);
+                let mut both = lost.iter().zip(&before);
+                template.quote.is_none() || both.all(|(lost, before)| *lost < before + SAME_SHAPE)
+            })
+        }),
+    };
     match best {
         Some((template, (_, order))) => (
             template.name.clone(),
@@ -228,10 +281,15 @@ fn orders(n: usize) -> Vec<(usize, Vec<usize>)> {
 
 /// How badly photos suit the places of a template: by what is cut off, by weak
 /// photos in big places, and by the room that stays empty. `photos` are in the order of the places.
-fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) -> f32 {
+fn cost<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>, quote: Quote) -> f32 {
     let area = |place: &Rect| place.w * place.h;
     let largest = template.places.iter().map(area).fold(0.0, f32::max);
-    let filled = template.places.iter().map(area).sum::<f32>() / SPREAD_AREA;
+    // A second note fills the room that its photo leaves.
+    let note = match quote {
+        Quote::Second => template.quote.as_ref().map_or(0.0, area),
+        _ => 0.0,
+    };
+    let filled = (template.places.iter().map(area).sum::<f32>() + note) / SPREAD_AREA;
     let suited: f32 = template
         .places
         .iter()
@@ -250,6 +308,15 @@ fn too_much_cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
     if wide && lost <= TRIMMED { 0.0 } else { lost }
 }
 
+/// What each of `photos` loses in a template, where they are in this order.
+fn cut_offs(template: &Template, order: &[usize], photos: &[&BookPhoto]) -> Vec<f32> {
+    let mut lost = vec![0.0; photos.len()];
+    for (&i, place) in order.iter().zip(&template.places) {
+        lost[i] = cut_off(photos[i], place);
+    }
+    lost
+}
+
 /// The share of a photo that is lost when it fills a place in its own shape.
 fn cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
     let shape = photo.width.max(1) as f32 / photo.height.max(1) as f32;
@@ -259,16 +326,19 @@ fn cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use rayon::prelude::*;
+
     use super::*;
-    use crate::book::make;
     use crate::book::tests::{DAY, HOUR, L, P, days_of, note, source, tour};
+    use crate::book::{make, notes_left_out};
     use crate::picture::Crop;
     use crate::select::Amount;
     use crate::source::Source;
     use crate::templates::{Spot, spots};
+    use crate::write::{DayTexts, Texts};
 
     fn book(source: &Source) -> Book {
-        make(source, &days_of(source), Amount::Normal)
+        make(source, &days_of(source), Amount::Normal, &Texts::default())
     }
 
     /// D: a day, T: two days, R: a route.
@@ -344,7 +414,10 @@ mod tests {
             let mut picked = picked.clone();
             picked[0].chosen[bad].score = 0.0;
             let weak = picked[0].chosen[bad].photo.id;
-            let spots = spots(&make(&source, &picked, Amount::Normal), 0);
+            let spots = spots(
+                &make(&source, &picked, Amount::Normal, &Texts::default()),
+                0,
+            );
             let areas = spots.iter().filter_map(|(spot, place)| match spot {
                 Spot::Photo(id) => Some((*id, place.w * place.h)),
                 _ => None,
@@ -406,7 +479,7 @@ mod tests {
                         photo.score = score;
                     }
                 }
-                let book = make(&source, &picked, Amount::Normal);
+                let book = make(&source, &picked, Amount::Normal, &Texts::default());
                 for photo in cropped(&book, 0) {
                     bad.push(format!("{scores:?} {days:?} {photo}"));
                 }
@@ -416,7 +489,7 @@ mod tests {
                     same.retain(|id| (book.photos[id].width, book.photos[id].height) == shape);
                     assert!(same.is_sorted() || scores[0] != scores[1], "{days:?}");
                 }
-                let again = make(&source, &picked, Amount::Normal);
+                let again = make(&source, &picked, Amount::Normal, &Texts::default());
                 assert_eq!(again.spreads, book.spreads);
             }
         }
@@ -438,7 +511,7 @@ mod tests {
                     let mut picked = days_of(&source);
                     let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
                     photos.for_each(|r| r.score = score);
-                    let mut book = make(&source, &picked, Amount::Normal);
+                    let mut book = make(&source, &picked, Amount::Normal, &Texts::default());
                     if long {
                         for day in &mut book.days {
                             day.text.edited = Some("Weit hinauf. ".repeat(20));
@@ -451,6 +524,165 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} {bad:#?}", bad.len());
+    }
+
+    /// A book of which each day has a second note.
+    fn with_second(source: &Source) -> Book {
+        let day = DayTexts {
+            second: Some("Der Bus war voll.".into()),
+            ..DayTexts::default()
+        };
+        let texts = Texts {
+            days: vec![day; 3],
+            ..Texts::default()
+        };
+        make(source, &days_of(source), Amount::Normal, &texts)
+    }
+
+    /// What each photo of a spread loses, also where it is trimmed on purpose.
+    fn lost(book: &Book, spread: usize) -> BTreeMap<Uuid, f32> {
+        spots(book, spread)
+            .into_iter()
+            .filter_map(|(spot, place)| match spot {
+                Spot::Photo(id) => Some((id, cut_off(&book.photos[&id], &place))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has_second(book: &Book, spread: usize) -> bool {
+        let spots = spots(book, spread);
+        spots.iter().any(|(s, _)| matches!(s, Spot::Second(_)))
+    }
+
+    #[test]
+    fn a_second_note_stands_beside_a_photo_that_is_whole() {
+        let book = with_second(&source(&[&[L; 8]]));
+        assert!(template(&book, 1).contains("L quote"));
+        assert!(lost(&book, 1).values().all(|lost| *lost < 0.01));
+        // Only there: neither on the first nor on a third spread.
+        let book = with_second(&source(&[&[L; 13]]));
+        let shown = [0, 1, 2].map(|spread| has_second(&book, spread));
+        assert_eq!(shown, [false, true, false]);
+    }
+
+    #[test]
+    fn without_a_second_note_the_photo_fills_its_page() {
+        let book = book(&source(&[&[L; 8]]));
+        assert!(!template(&book, 1).contains("quote"));
+        assert!(lost(&book, 1).values().any(|lost| *lost > 0.2));
+    }
+
+    /// On a second spread, whatever its photos are.
+    #[test]
+    fn a_second_note_stands_wherever_a_landscape_photo_is_alone() {
+        // Two full spreads, of which the second gets other photos.
+        let source = source(&[&[L; 12]]);
+        let books = [book(&source), with_second(&source)];
+        let scores = [
+            [0.5; 6],
+            [0.0; 6],
+            [1.0; 6],
+            [0.1, 0.9, 0.4, 1.0, 0.0, 0.7],
+            [0.4, 0.6, 0.5, 0.7, 0.3, 0.5],
+        ];
+        let all: Vec<_> = (1..=6)
+            .flat_map(|n| mixes(n, 6))
+            .flat_map(|mix| scores.map(|scores| (mix.clone(), scores)))
+            .collect();
+        let alone = all.par_iter().filter(|(mix, scores)| {
+            let [without, with] = books.clone().map(|mut book| {
+                for (i, photo) in book.photos.values_mut().skip(6).enumerate() {
+                    photo.score = scores[i];
+                    photo.left_out = i >= mix.len();
+                    (photo.width, photo.height) = *mix.get(i).unwrap_or(&L);
+                }
+                relayout(&mut book, 1);
+                book
+            });
+            assert!(!template(&without, 1).contains("quote"));
+            assert_eq!(template(&with, 1).contains("quote"), has_second(&with, 1));
+            // It never costs a photo more of its edges.
+            let before = lost(&without, 1);
+            for (id, now) in lost(&with, 1) {
+                assert!(now < before[&id] + 0.01, "{mix:?} {scores:?} {id}");
+            }
+            if !has_second(&with, 1) {
+                assert_eq!(with.spreads, without.spreads);
+            }
+            let alone = template(&without, 1).split(" | ").any(|page| page == "L");
+            assert!(!alone || has_second(&with, 1), "{mix:?} {scores:?}");
+            alone
+        });
+        assert!(alone.count() > 100);
+    }
+
+    #[test]
+    fn a_quote_stands_on_the_other_page_only_if_there_is_a_second_note() {
+        let mut source = source(&[&[L; 4]]);
+        source.notes = vec![note(0, "kurz und gut")];
+        assert_eq!(template(&book(&source), 0), "line L quote | LLLa");
+        assert_eq!(template(&with_second(&source), 0), "line LLL | L quote");
+        let quote = (Spot::Quote(0), 521.0);
+        let on_right = |(s, place): &(Spot, Rect)| (*s, place.x) == quote;
+        assert!(spots(&with_second(&source), 0).iter().any(on_right));
+        for (long, score) in [(false, 0.5), (false, 0.0), (true, 0.5), (true, 0.0)] {
+            for mix in (1..=6).flat_map(|n| mixes(n, 6)) {
+                let mut source = self::source(&[&mix]);
+                source.notes = vec![note(0, "kurz und gut")];
+                let mut book = with_second(&source);
+                let photos = book.photos.values_mut();
+                photos.for_each(|photo| photo.score = score);
+                if long {
+                    book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+                }
+                relayout(&mut book, 0);
+                let cropped = cropped(&book, 0);
+                assert!(cropped.is_empty(), "{long} {score} {mix:?} {cropped:?}");
+                assert!(!has_second(&book, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_printed_second_note_is_not_left_out() {
+        let mut source = source(&[&[L; 8]]);
+        source.notes = vec![note(0, "kurz und gut"), note(0, "Der Bus war voll.")];
+        let mut book = with_second(&source);
+        assert_eq!(notes_left_out(&source, &book), 0);
+        book.days[0].second.edited = Some(None);
+        assert_eq!(notes_left_out(&source, &book), 1);
+        // A spread without photos has no place for it.
+        let mut book = with_second(&source);
+        let Spread::Day { photos, .. } = book.spreads[1].clone() else {
+            unreachable!()
+        };
+        for id in photos {
+            book.photos.get_mut(&id).unwrap().left_out = true;
+        }
+        relayout(&mut book, 1);
+        assert!(!has_second(&book, 1));
+        assert_eq!(notes_left_out(&source, &book), 1);
+        // There is no second spread for it.
+        source.photos.truncate(4);
+        assert_eq!(notes_left_out(&source, &with_second(&source)), 1);
+    }
+
+    #[test]
+    fn a_cleared_second_note_gives_its_room_back() {
+        let source = source(&[&[L; 8]]);
+        let mut book = with_second(&source);
+        assert!(template(&book, 1).contains("quote"));
+        let before = book.spreads.clone();
+        for nothing in [None, Some("\u{1F44D}".to_owned())] {
+            book.days[0].second.edited = Some(nothing);
+            relayout(&mut book, 1);
+            assert!(!template(&book, 1).contains("quote"));
+            assert_eq!(book.spreads, self::book(&source).spreads);
+            book.days[0].second.edited = Some(Some("Es war weit.".into()));
+            relayout(&mut book, 1);
+            assert_eq!(book.spreads, before);
+        }
     }
 
     #[test]
@@ -616,7 +848,7 @@ mod tests {
         let mut picked = days_of(&source);
         let photos = picked.iter_mut().flat_map(|p| &mut p.chosen);
         photos.for_each(|r| r.score = 1.0);
-        let mut book = make(&source, &picked, Amount::Normal);
+        let mut book = make(&source, &picked, Amount::Normal, &Texts::default());
         let before = book.spreads.clone();
         assert_ne!(template(&book, 0), template(&book, 1));
         relayout(&mut book, 1);

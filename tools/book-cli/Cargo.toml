@@ -14,7 +14,9 @@ core-book = { workspace = true, features = ["tours"] }
 core-location.workspace = true
 core-track.workspace = true
 jiff.workspace = true
+ollama-model.workspace = true
 picture-tools.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 uuid.workspace = true

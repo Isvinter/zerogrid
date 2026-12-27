@@ -2,32 +2,32 @@
 //! suggested, and belongs to the photo, the day or the book, not to a place on
 //! a page. So it outlives every new layout.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use core_track::geo::haversine_m;
 use core_track::{
-    Segment, SegmentReason, StatsParams, Track, TrackPoint, TrackStats, compute_section_stats,
-    filter_segment,
+    Activity, Segment, SegmentReason, StatsParams, Track, TrackPoint, TrackStats,
+    compute_section_stats, filter_segment,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use time::Date;
 use uuid::Uuid;
 
+use crate::checks::QUOTE_CHARS;
 use crate::picture::Crop;
-use crate::render::is_printable;
 use crate::select::{Amount, Picked, Rated, cover};
 use crate::source::{Day, Source, Tour, days};
 use crate::templates::{Spot, spots};
 use crate::when::LocalTime;
+use crate::write::{DayTexts, Texts};
 use crate::{layout, texts};
 
-/// The most characters of a note that is printed as a quote.
-const QUOTE_MOST: usize = 160;
 /// The most points of a height profile.
 const PROFILE_MOST: usize = 500;
 
 /// What was suggested, and what the user made of it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Choice<T> {
     pub suggested: T,
@@ -93,7 +93,7 @@ pub struct BookPhoto {
     pub taken: Option<LocalTime>,
     pub width: u32,
     pub height: u32,
-    /// The higher, the better; from 0 to 1.
+    /// The higher, the better; from 0 to 1, for people up to 1.4.
     pub score: f32,
     pub caption: Choice<String>,
     pub crop: Choice<Crop>,
@@ -106,6 +106,9 @@ pub struct BookDay {
     pub heading: String,
     pub text: Choice<String>,
     pub quote: Choice<Option<String>>,
+    /// One more quote; books of before have none.
+    #[serde(default)]
+    pub second: Choice<Option<String>>,
     /// The chosen photos in the order of time.
     pub photos: Vec<Uuid>,
     /// The first and the last moment known from a track or a photo.
@@ -157,15 +160,15 @@ pub struct Half {
     pub photos: Vec<Uuid>,
 }
 
-/// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`.
-pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
+/// Makes a book of the chosen photos. `picked[i]` belongs to `days(source)[i]`,
+/// and so does `written.days[i]`. What is not written stays plain.
+pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts) -> Book {
     let source_days = days(source);
-    // On how many days a tour is, and on which last.
-    let mut spans: BTreeMap<Uuid, (usize, usize)> = BTreeMap::new();
+    // On which day a tour is last.
+    let mut ends: BTreeMap<Uuid, usize> = BTreeMap::new();
     for (i, day) in source_days.iter().enumerate() {
         for tour in &day.tours {
-            let span = spans.entry(*tour).or_default();
-            *span = (span.0 + 1, i);
+            ends.insert(*tour, i);
         }
     }
 
@@ -178,19 +181,14 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
             .iter()
             .filter_map(|id| source.tours.iter().find(|t| t.id == *id))
             .collect();
-        let stats: Vec<TrackStats> = tours
-            .iter()
-            .map(|tour| match (spans.get(&tour.id), day.date) {
-                (Some((2.., _)), Some(date)) => stats_of_day(tour, date),
-                _ => tour.stats.clone(),
-            })
-            .collect();
+        let stats: Vec<TrackStats> = tours.iter().map(|tour| of_day(tour, day.date).1).collect();
         let chosen = picked.get(i).map_or(&[][..], |p| &p.chosen);
-        book_days.push(book_day(day, &tours, &stats, chosen));
+        let words = written.days.get(i).cloned().unwrap_or_default();
+        book_days.push(book_day(day, &tours, &stats, chosen, words));
 
         let mut ending = Vec::new();
         for tour in tours {
-            if spans.get(&tour.id).is_some_and(|(_, last)| *last == i)
+            if ends.get(&tour.id) == Some(&i)
                 && let Some(route) = route(tour)
             {
                 ending.push(routes.len());
@@ -203,7 +201,11 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
     let photos = picked
         .iter()
         .flat_map(|p| &p.chosen)
-        .map(|rated| (rated.photo.id, book_photo(rated)))
+        .map(|rated| {
+            let id = rated.photo.id;
+            let caption = written.captions.get(&id).cloned().unwrap_or_default();
+            (id, book_photo(rated, caption))
+        })
         .collect();
     let mut dates = book_days.iter().filter_map(|d| d.date);
     let first = dates.next();
@@ -213,7 +215,11 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
         id: Uuid::now_v7(),
         style: Style::Tourenbuch,
         amount,
-        title: texts::title(source).into(),
+        title: written
+            .title
+            .clone()
+            .unwrap_or_else(|| texts::title(source))
+            .into(),
         period: first
             .zip(last)
             .map(|(first, last)| texts::period(first, last))
@@ -227,34 +233,30 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount) -> Book {
 }
 
 /// How many notes of `source` are not printed in `book`, which was made of it.
-/// One a day at most is, as the quote, however the user changed its words.
+/// Two a day at most are, as its quotes, however the user changed their words.
 pub fn notes_left_out(source: &Source, book: &Book) -> usize {
-    let quoted: BTreeSet<usize> = (0..book.spreads.len())
+    let quoted: Vec<usize> = (0..book.spreads.len())
         .flat_map(|spread| spots(book, spread))
         .filter_map(|(spot, _)| match spot {
-            Spot::Quote(day) => Some(day),
+            Spot::Quote(day) | Spot::Second(day) => Some(day),
             _ => None,
-        })
-        .filter(|&day| {
-            let quote = book.days.get(day).and_then(|d| d.quote.shown().as_ref());
-            quote.is_some_and(|text| is_printable(text))
         })
         .collect();
     let left_out = |(i, day): (usize, &Day)| {
         let notes = day.notes.iter().filter(|n| !n.text.trim().is_empty());
-        notes.count().saturating_sub(quoted.contains(&i).into())
+        let printed = quoted.iter().filter(|&&day| day == i);
+        notes.count().saturating_sub(printed.count())
     };
     days(source).iter().enumerate().map(left_out).sum()
 }
 
-fn book_photo(rated: &Rated) -> BookPhoto {
-    let caption = rated.judgement.as_ref().map(|j| j.caption.clone());
+fn book_photo(rated: &Rated, caption: String) -> BookPhoto {
     BookPhoto {
         taken: rated.photo.taken,
         width: rated.measured.width,
         height: rated.measured.height,
         score: rated.score,
-        caption: caption.unwrap_or_default().into(),
+        caption: caption.into(),
         crop: Crop {
             x: 0.5,
             y: rated.measured.middle,
@@ -265,7 +267,13 @@ fn book_photo(rated: &Rated) -> BookPhoto {
 }
 
 /// `tours` are those of the day and `stats` their numbers on it.
-fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) -> BookDay {
+fn book_day(
+    day: &Day,
+    tours: &[&Tour],
+    stats: &[TrackStats],
+    chosen: &[Rated],
+    written: DayTexts,
+) -> BookDay {
     // Not from notes: one dated by its file name has no time of day.
     let moments = || {
         tours
@@ -275,24 +283,32 @@ fn book_day(day: &Day, tours: &[&Tour], stats: &[TrackStats], chosen: &[Rated]) 
             .filter(|t| Some(t.date()) == day.date)
     };
     let (from, to) = (moments().min(), moments().max());
-    let quote = day
+    let short = day
         .notes
         .iter()
         .map(|note| &note.text)
-        .find(|text| !text.trim().is_empty() && text.chars().count() <= QUOTE_MOST);
+        .find(|text| !text.trim().is_empty() && text.chars().count() <= QUOTE_CHARS);
     BookDay {
         date: day.date,
         heading: texts::heading(day.date),
-        text: texts::plain(&stats.iter().collect::<Vec<_>>(), from, to).into(),
-        quote: quote.cloned().into(),
+        text: written
+            .text
+            .unwrap_or_else(|| texts::plain(&stats.iter().collect::<Vec<_>>(), from, to))
+            .into(),
+        quote: written.quote.or_else(|| short.cloned()).into(),
+        second: written.second.into(),
         photos: chosen.iter().map(|r| r.photo.id).collect(),
         from,
         to,
     }
 }
 
-/// The numbers of the points of one day.
-fn stats_of_day(tour: &Tour, date: Date) -> TrackStats {
+/// What of a tour is on the day `date`, and its numbers there: all of it, with
+/// its own numbers, if it has no time on another day.
+pub(crate) fn of_day(tour: &Tour, date: Option<Date>) -> (Cow<'_, Track>, TrackStats) {
+    let Some(date) = date.filter(|&date| tour.times().any(|t| t.date() != date)) else {
+        return (Cow::Borrowed(&tour.track), tour.stats.clone());
+    };
     let on_day = |p: &&TrackPoint| {
         p.time_ms
             .is_some_and(|ms| LocalTime::from_utc(ms, tour.offset_min).date() == date)
@@ -312,7 +328,8 @@ fn stats_of_day(tour: &Tour, date: Date) -> TrackStats {
         activity: tour.track.activity,
         segments,
     };
-    compute_section_stats(&track, StatsParams::for_activity).0
+    let stats = compute_section_stats(&track, StatsParams::for_activity).0;
+    (Cow::Owned(track), stats)
 }
 
 /// The page of a tour; `None` if there is nothing to show on it.
@@ -339,15 +356,23 @@ fn route(tour: &Tour) -> Option<Route> {
     })
 }
 
-/// Metres along and metres high, thinned. The way is measured as in the
-/// statistics of the tour, so that both have the same length.
-fn profile(track: &Track) -> Vec<[f32; 2]> {
-    let mut profile: Vec<[f32; 2]> = Vec::new();
+/// A piece of a way that goes on without a break, in one activity.
+pub(crate) struct Stretch {
+    pub activity: Activity,
+    /// Each point with the metres along the way to it.
+    pub points: Vec<(f64, TrackPoint)>,
+}
+
+/// The points of a track with the metres along the way to each. The way is measured as in the statistics of the
+/// tour, so that both have the same length.
+pub(crate) fn way(track: &Track) -> Vec<Stretch> {
+    let mut stretches: Vec<Stretch> = Vec::new();
     let mut along = 0.0;
     // The last point that added to the way.
     let mut anchor: Option<TrackPoint> = None;
     for (i, segment) in track.segments.iter().enumerate() {
-        let params = StatsParams::for_activity(track.segment_activity(i));
+        let activity = track.segment_activity(i);
+        let params = StatsParams::for_activity(activity);
         let runs = filter_segment(&segment.points, &params);
         if segment.is_rest() {
             // The way goes on from here, not through what is measured at rest.
@@ -364,13 +389,32 @@ fn profile(track: &Track) -> Vec<[f32; 2]> {
                     along += step.unwrap_or(0.0);
                     anchor = Some(point);
                 }
-                if let Some(ele) = point.ele.filter(|e| e.is_finite()) {
-                    profile.push([along as f32, ele as f32]);
+                match stretches.last_mut() {
+                    Some(stretch) if step.is_some() && stretch.activity == activity => {
+                        stretch.points.push((along, point));
+                    }
+                    _ => stretches.push(Stretch {
+                        activity,
+                        points: vec![(along, point)],
+                    }),
                 }
             }
             anchor = None;
         }
     }
+    stretches
+}
+
+/// Metres along and metres high, thinned.
+fn profile(track: &Track) -> Vec<[f32; 2]> {
+    let profile: Vec<[f32; 2]> = way(track)
+        .into_iter()
+        .flat_map(|stretch| stretch.points)
+        .filter_map(|(along, point)| {
+            let ele = point.ele.filter(|e| e.is_finite())?;
+            Some([along as f32, ele as f32])
+        })
+        .collect();
     match profile[..] {
         [[start, _], .., [end, _]] if end > start => thinned(&profile),
         _ => Vec::new(),
@@ -398,7 +442,6 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::picture::Measured;
-    use crate::select::Judgement;
     use crate::source::{Note, Photo};
 
     pub(crate) const HOUR: i64 = 3_600_000;
@@ -441,8 +484,8 @@ pub(crate) mod tests {
                     print: 0,
                     middle: 0.5,
                 },
-                judgement: None,
                 score: 0.5,
+                marked: false,
             }
         };
         days(source)
@@ -476,7 +519,7 @@ pub(crate) mod tests {
         of_segments(id, vec![segment(points, SegmentReason::Start)])
     }
 
-    fn segment(points: Vec<TrackPoint>, reason: SegmentReason) -> Segment {
+    pub(crate) fn segment(points: Vec<TrackPoint>, reason: SegmentReason) -> Segment {
         Segment {
             points,
             activity: None,
@@ -484,7 +527,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn of_segments(id: u128, segments: Vec<Segment>) -> Tour {
+    pub(crate) fn of_segments(id: u128, segments: Vec<Segment>) -> Tour {
         let track = Track {
             segments,
             activity: Some(Activity::Hike),
@@ -514,7 +557,7 @@ pub(crate) mod tests {
     }
 
     fn book(source: &Source) -> Book {
-        make(source, &days_of(source), Amount::Normal)
+        make(source, &days_of(source), Amount::Normal, &Texts::default())
     }
 
     fn with_tour(tour: Tour) -> Book {
@@ -586,11 +629,11 @@ pub(crate) mod tests {
         let mut picked = days_of(&source);
         let spare = picked[0].chosen.pop().unwrap();
         picked[0].spare.push(spare);
-        picked[1].chosen[0].judgement = Some(Judgement {
-            mark: 9,
-            caption: "Ein See".into(),
-        });
-        let book = make(&source, &picked, Amount::Many);
+        let texts = Texts {
+            captions: [(Uuid::from_u128(1), "Hütte am Hang".into())].into(),
+            ..Texts::default()
+        };
+        let book = make(&source, &picked, Amount::Many, &texts);
         assert_eq!((book.version, book.amount), (1, Amount::Many));
         assert_eq!(book.id.get_version_num(), 7);
         let id = Uuid::from_u128;
@@ -602,10 +645,10 @@ pub(crate) mod tests {
         let photo = &book.photos[&id(1)];
         assert_eq!((photo.width, photo.height, photo.score), (4000, 3000, 0.5));
         assert_eq!(photo.taken, Some(LocalTime(8 * HOUR)));
-        assert_eq!(photo.caption.shown(), "");
+        assert_eq!(photo.caption.shown(), "Hütte am Hang");
+        assert_eq!(book.photos[&id(101)].caption.shown(), "");
         assert_eq!(*photo.crop.shown(), Crop { x: 0.5, y: 0.5 });
         assert!(!photo.left_out);
-        assert_eq!(book.photos[&id(101)].caption.shown(), "Ein See");
         assert_eq!(*book.cover.shown(), Some(id(1)));
         assert_eq!(book.period, "1. bis 2. Januar 1970");
         assert_eq!(book.title.shown(), "Fotobuch");
@@ -627,7 +670,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_empty_source_makes_an_empty_book() {
-        let book = make(&Source::default(), &[], Amount::Normal);
+        let book = make(&Source::default(), &[], Amount::Normal, &Texts::default());
         assert_eq!(book.version, 1);
         assert_eq!(*book.cover.shown(), None);
         assert!(book.days.is_empty() && book.spreads.is_empty());
@@ -845,5 +888,83 @@ pub(crate) mod tests {
         assert_eq!(*choice.shown(), "nachher");
         choice.reset();
         assert_eq!(*choice.shown(), "vorher");
+    }
+
+    /// Three days with all a book of step 1 was made of.
+    fn invented() -> (Source, Vec<Picked>) {
+        let mut source = source(&[&[L, P, L, L, P], &[L], &[P, L, L]]);
+        source.photos[8].taken = None;
+        let up: Vec<Option<f64>> = (0..60).map(|i| Some(500.0 + f64::from(i) * 4.0)).collect();
+        source.tours = vec![
+            of_segments(
+                1,
+                vec![
+                    segment(climb(8 * HOUR, 0, &up), SegmentReason::Start),
+                    segment(climb(9 * HOUR, 59, &[Some(736.0); 9]), SegmentReason::Rest),
+                    segment(climb(10 * HOUR, 60, &up), SegmentReason::RestEnd),
+                ],
+            ),
+            tour(2, &[DAY + 20 * HOUR, 2 * DAY + 2 * HOUR]),
+        ];
+        source.tours[0].name = Some("Rund um den See".into());
+        source.notes = vec![
+            note(0, &"weit ".repeat(40)),
+            note(0, "kurz und gut"),
+            note(1, "Regen, aber schön"),
+        ];
+        let picked = days(&source).into_iter().map(|day| {
+            let photos = day.photos.into_iter().enumerate().map(|(i, photo)| {
+                let size = photo.file.to_str().unwrap().split_once('x').unwrap();
+                let measured = Measured {
+                    width: size.0.parse().unwrap(),
+                    height: size.1.parse().unwrap(),
+                    sharpness: 1.0 + i as f32,
+                    exposure: 0.75,
+                    print: 0xFFFF << (8 * i),
+                    middle: 0.25,
+                };
+                (photo, measured, None)
+            });
+            crate::select::pick(photos.collect(), Amount::Short)
+        });
+        let picked = picked.collect();
+        (source, picked)
+    }
+
+    #[test]
+    fn without_texts_the_book_is_that_of_step_1() {
+        // Written by the code of step 1 (23a2989e) for the same source.
+        let stored = include_str!("../../../fixtures/books/step-1.json");
+        let stored: Book = serde_json::from_str(stored).unwrap();
+        let (source, picked) = invented();
+        let mut book = make(&source, &picked, Amount::Short, &Texts::default());
+        book.id = stored.id;
+        assert_eq!(book, stored);
+    }
+
+    #[test]
+    fn written_texts_come_before_the_plain_ones() {
+        let (source, picked) = invented();
+        let day = DayTexts {
+            text: Some("Früh los. Spät heim.".into()),
+            quote: Some("Kurz und gut!".into()),
+            second: Some("Es war weit.".into()),
+        };
+        let texts = Texts {
+            days: vec![day],
+            title: Some("Am See".into()),
+            ..Texts::default()
+        };
+        let book = make(&source, &picked, Amount::Short, &texts);
+        assert_eq!(book.title.shown(), "Am See");
+        assert_eq!(book.days[0].text.shown(), "Früh los. Spät heim.");
+        assert_eq!(book.days[0].quote.shown().as_deref(), Some("Kurz und gut!"));
+        assert_eq!(book.days[0].second.shown().as_deref(), Some("Es war weit."));
+        // Nothing was written for the next day.
+        assert_eq!(
+            book.days[1].quote.shown().as_deref(),
+            Some("Regen, aber schön")
+        );
+        assert_eq!(*book.days[1].second.shown(), None);
     }
 }

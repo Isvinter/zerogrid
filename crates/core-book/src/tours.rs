@@ -328,7 +328,12 @@ mod tests {
 
         let source = from_tours(&app, &[id], false, &zone).unwrap();
         assert_eq!(source.tours[0].stats, recorded);
-        let book = crate::make(&source, &[], crate::Amount::Normal);
+        let book = crate::make(
+            &source,
+            &[],
+            crate::Amount::Normal,
+            &crate::Texts::default(),
+        );
         let texts: Vec<&str> = book.days.iter().map(|d| d.text.shown().as_str()).collect();
         assert_eq!(texts.len(), 2);
         assert!(texts[0].contains(" 400 m Aufstieg"), "{texts:?}");

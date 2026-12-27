@@ -455,7 +455,7 @@ pub fn elevation_gain(
 
 /// Moving average of elevation over a window of `window_m` metres of travelled
 /// distance, centred on each point. Independent of the recording interval.
-pub(crate) fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
+pub fn smooth_by_distance(profile: &[(f64, f64)], window_m: f64) -> Vec<f64> {
     let half = window_m / 2.0;
     let mut prefix = Vec::with_capacity(profile.len() + 1);
     prefix.push(0.0);

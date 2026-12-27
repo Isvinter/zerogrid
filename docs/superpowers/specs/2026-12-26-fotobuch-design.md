@@ -161,42 +161,81 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
      Fotos derselben Tour, sonst die des Rechners. Ein Fotoordner nimmt die Uhrzeit, wie sie in der
      Datei steht. In fremden Zeitzonen kann das ohne solche Fotos falsch sein, wie überall in Base.
 2. Fast gleiche Fotos (ähnliches Bild, höchstens zwei Minuten Abstand) bilden eine Gruppe; nur das
-   beste kommt in Frage. Zuerst zählt die Schärfe, dann die Note des Modells.
-3. Das Modell bewertet jedes verbliebene Foto einzeln: Note 1–10, Art (Landschaft, Menschen,
-   Unterkunft, Detail, Sonstiges) und Unterschrift. Ohne Modell zählen Schärfe, Belichtung und
+   schärfste kommt in Frage, bei gleicher Schärfe das frühere. Es steht für die anderen: Nur dieses
+   bewertet das Modell.
+3. Das Modell bewertet jedes verbliebene Foto einzeln: Note und Art (Landschaft, Menschen,
+   Unterkunft, Detail, Sonstiges). Ganze Noten unterscheiden kaum (Messung vom 27.12.2026: fast alles
+   7 oder 8). Deshalb zählt die erwartete Note aus den Wahrscheinlichkeiten der Ziffern, und daraus
+   nur der Rang im Buch. Fotos mit Menschen bekommen 0,4 auf den Rang (0 bis 1) dazu: An die Leute
+   erinnert man sich, Landschaften gibt es genug (Wunsch des Nutzers vom 27.12.2026; Modelle ziehen
+   Panoramen vor). Fotos einer Art, die der Tag schon hat, zählen etwas weniger, damit alles vorkommt. Unterschriften entstehen erst für die gewählten
+   Fotos. Ohne Modell zählen Schärfe, Belichtung und
    gleichmäßige Verteilung über den Tag.
 4. Je Tag kommen etwa 4 (kurz), 8 (normal) oder 15 (viel) Fotos ins Buch, über den Tag verteilt.
    Hat ein Tag weniger, werden es weniger. Zwei aufeinanderfolgende Tage mit höchstens zwei Fotos
    teilen sich eine Doppelseite, jeder mit eigener Zeitleiste; ein einzelner solcher Tag füllt sie mit
    größeren Fotos. So beginnt alles auf einer linken Seite, und es gibt keine Leerseiten. Eine Tour ganz ohne Fotos erscheint nur mit „Die Strecke“.
-5. Titelbild: die beste Note unter den Querformaten.
+5. Titelbild: die beste Note unter den Querformaten, mit demselben Vorrang für Menschen.
 
 ### Texte
 
-- **Unterschrift:** höchstens acht Wörter, sachlich, was zu sehen ist.
+- **Unterschrift:** höchstens acht Wörter und 80 Zeichen, wie jemand ein Album beschriftet, der dabei
+  war, ohne über das Bild selbst zu reden („im Vordergrund“); keine zweimal am selben Tag.
+  Geschieht etwas, nennt sie das; eine
+  Landschaft beschreibt sie ruhig im Ganzen, ohne Besonderes zu suchen (Urteil des Nutzers vom 27.12.2026:
+  Lieber schlicht als hineingedeutet). Die Leute auf
+  den Fotos kennt der Leser, das Modell nicht: „Person“, „Mann“ oder „Wanderer“ werden abgelehnt, dort
+  steht, was geschieht („Mittagspause am Brunnen“). Das Modell erfährt die Uhrzeit, um das Licht
+  richtig zu deuten. Namen erst, wenn Base Personen erkennt (eigenes Vorhaben).
 - **Tagestext:** zwei bis vier Sätze aus fertig berechneten Angaben (Strecke, Aufstieg, steilster
   Abschnitt mit Uhrzeit, Pausen, höchster Punkt), den Unterschriften der gewählten Fotos und den
   Notizen des Tages. „Steil und anstrengend“ ist erlaubt, wenn die Zahlen es hergeben.
-- **Zitat:** höchstens eins je Tag, aus einer Notiz und für das Buch geglättet (Wunsch des Nutzers vom
-  26.12.2026): Notizen sind oft gesprochen und nicht druckreif. Füllwörter, Versprecher und
-  Wiederholungen fallen weg, der Satzbau wird sauber, Lange werden auf höchstens 160 Zeichen gekürzt.
-  Ich-Form, Ton und Aussage bleiben, nichts kommt dazu; Code prüft, dass jede Zahl in der Notiz
-  vorkommt. Die Notiz selbst ändert sich nie. Ohne Modell bleibt es bei einer kurzen Notiz im Wortlaut.
-- **Titel:** aus Tournamen, Zeitraum und Tagestexten.
+- **Zitat:** bis zu zwei je Tag, jedes aus einer einzigen Notiz und für das Buch geglättet (Wunsch des
+  Nutzers vom 26.12.2026): Notizen sind oft gesprochen und nicht druckreif. Füllwörter, Versprecher
+  und Wiederholungen fallen weg, der Satzbau wird sauber, Lange werden auf höchstens 160 Zeichen
+  gekürzt. Ich-Form, Ton und Aussage bleiben, nichts kommt dazu; Code prüft, dass jede Zahl in der
+  Notiz vorkommt. Die Notiz selbst ändert sich nie. Das zweite steht nur an einem Tag mit einer
+  zweiten Doppelseite, auf der ein Querformat in 4:3 allein auf einer Seite ist. Ohne Modell bleibt es
+  bei einer kurzen Notiz im Wortlaut, höchstens einer je Tag.
+- **Titel:** Name des Ordners oder der Tour; nur wo es keinen gibt, aus Zeitraum, Tagestexten und Notizen. Er
+  greift auf, was die Tour besonders macht, etwa ein erstes Mal.
 - **Prüfung nach dem Schreiben:** Jede Zahl im Tagestext muss in den Angaben vorkommen; Länge und
   Sprache müssen passen. Fällt ein Text durch, wird er einmal neu geschrieben, danach steht die
   schlichte Fassung aus Zahlen da („5,2 km, 940 m Aufstieg, 07:10 bis 16:40 Uhr“).
-- Gefühle und Ortsnamen lassen sich nicht sicher von Code prüfen. Dagegen stehen die Anweisung, eine
-  niedrige Zufälligkeit und Schritt 3 im Ablauf. Das ist eine bekannte Grenze.
+- **Was die Prüfung nicht merkt.** Dagegen stehen nur die Anweisung, eine mäßige Zufälligkeit und
+  Schritt 3 im Ablauf: Der Nutzer liest die Texte vor dem Druck.
+  - *Zahlen:* Verglichen wird nur der Wert, ohne Einheit und Bedeutung: „12 Kühe“ besteht, wenn irgendwo
+    „12 km“ steht. Nicht gelesen werden „ein/eine“, Ordnungszahlen („der dritte“, „zu dritt“), Hälften
+    („eine halbe Stunde“), „Hunderte“ und Zahlwörter wie „dreieinhalbtausend“. „Ein halbes Dutzend“
+    gilt als 12.
+  - *Gefühle:* Gesucht werden nur 15: glücklich, stolz, erschöpft, müde, froh, begeistert,
+    atemberaubend, unvergesslich, wunderschön, traumhaft, beeindruckend, herrlich, idyllisch,
+    majestätisch, malerisch; dazu „steil“ und „anstrengend“. Jedes andere kommt durch.
+  - *Orte, Namen, Wetter, Gründe, Begegnungen:* gar nicht.
+  - *Unterschriften:* ob das Foto zeigt, was sie sagen; auch nicht ausgeschriebene Zahlen („Drei Kühe“)
+    und die Wörter „steil“ und „anstrengend“.
+  - *Zitate:* Bis zu 30 % der langen Wörter dürfen neu sein und jedes kurze (unter vier Buchstaben). Fehlt
+    eine Verneinung der Notiz, fällt es nur auf, wenn das Zitat gar keine enthält. Eine weggelassene
+    Einschränkung („im Winter“) fällt nicht auf.
+  - *Tagestexte:* ob eine Verneinung der Notiz erhalten blieb.
+  - *Anweisungen in einer Notiz:* Folgt ihnen das Modell, gelten ihre Zahlen und Gefühle als bekannt, denn
+    sie stehen in der Notiz. Ohne Beleg dort fallen Zahlen und Gefühle weiter durch.
 
 ### Modell
 
-- Über die OpenAI-kompatible Schnittstelle von Ollama; Vorgabe `http://127.0.0.1:11434`. Antworten zu
-  Fotos kommen in einem festen Schema.
+- Über die OpenAI-kompatible Schnittstelle von Ollama; Vorgabe `http://127.0.0.1:11434`.
+- Drei Rollen: Fotos bewerten, Unterschriften, Texte. Jede kann ihr eigenes Modell haben. Zum Bewerten gehen auch Entscheidungsmodelle wie `clef-flash`, die nur
+  Wahrscheinlichkeiten für vorgegebene Antworten liefern (Schnittstelle `/v1/systemone`, ab Ollama
+  0.35). Ein solches Modell ist nur daran zu erkennen, dass Ollama bei ihm die Fähigkeit `decision`
+  nennt. Vorgabe sind `gemma4:31b` zum Bewerten und
+  `muse-glimmer-1.5` zum Schreiben, siehe „Vergleich“. Fehlt eins, schlägt Base ein
+  Modell vor, das alles kann.
 - Unter **Einstellungen → Kreativ**: Adresse, Modell (nur solche, die Bilder verstehen), „Prüfen“.
   Base schlägt ein Modell vor, wenn keins gewählt ist.
-- Eine Adresse außerhalb dieses Rechners verlangt eine Bestätigung, die sagt, dass Fotos und Notizen
-  dorthin gehen. Modelle, die Ollama selbst nur ins Netz weiterreicht, bietet Base nicht an.
+- Eine Adresse außerhalb dieses Rechners wird abgelehnt, auch mit einer Bestätigung geht sie nicht.
+  Modelle, die Ollama selbst nur ins Netz weiterreicht, werden nicht angeboten und abgelehnt. Fotos und
+  Notizen gehen nur an den Namen mit `:local` dahinter, der nie ein Modell im Netz meint. Ollama muss das
+  kennen (ausprobiert mit 0.40.25); eine Version ohne das wird als zu alt abgelehnt.
 - Fotos gehen verkleinert ans Modell. „Nachdenken“ ist abgeschaltet; eine leere oder abgeschnittene
   Antwort gilt als Fehler dieses einen Textes.
 - Antwortet Ollama nicht, sagt Base das vor dem Start und bietet „Ohne Texte erstellen“ an. Fällt es
@@ -204,8 +243,26 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
 
 Versuch am 2026-12-26 auf dem Rechner des Nutzers: `gemma4:31b` und `qwen3.8:27b` brauchen etwa eine
 Sekunde je Foto, dazu bis zu einer Minute zum Laden, und halten das Schema ein. Unterschriften
-stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte keinen Tagestext (Antwort
-abgeschnitten).
+stimmen meist, sind aber schlicht. `muse-glimmer-1.5` lieferte damals keinen Tagestext
+(Antwort abgeschnitten); mit den Anweisungen und Einstellungen aus Schritt 2 schreibt es zuverlässig.
+
+**Vergleich vom 27.12.2026** (der Nutzer urteilte, ohne die Modelle zu kennen):
+
+- *Bewerten*, 36 entschiedene Fotopaare: `gemma4:31b`, `qwen4:35b` und `clef-flash` stimmten 22-mal mit
+  ihm überein, `qwen3.5:9b` 21-mal, also kein Unterschied. In allen 8 Paaren, in denen nur ein Foto
+  Menschen als Motiv hatte, nahm er dieses. Mit dem Vorrang für Menschen werden es 23 bis 26 von 36
+  (an denselben Paaren gemessen). `clef-flash` erkennt Menschen seltener (7 statt 12 Fotos).
+- *Schreiben*, 13 Stimmen zu 12 Fragen (einmal schrieben zwei Modelle dasselbe): `muse-glimmer-1.5` 6-mal vorn, `qwen4:35b` 3-mal, `gemma4:31b` 2-mal, zweimal
+  keins. Wenige Fragen, aber auch der Ton gefiel.
+- *Weitere:* `gemma4:e4b` traf beim Bewerten 15-mal (Zufall wäre 18), `inkling-2-mini` brach ab.
+- *Mistral 5 Nano* (IQ3_S, über Strata): beim Bewerten 27 von 36, mit eigener Frage und Noten von 0 bis 100.
+  Beim Schreiben nicht besser als `muse-glimmer-1.5` (Texte 2 zu 2 zu 2 für muse und zwei Stufen des
+  Nachdenkens, Unterschriften öfter falsch). Dafür bräuchte es eine zweite Anbindung; das lohnt vorerst nicht.
+- *Unterschriften, die das Besondere suchen sollen*, deuten zu viel hinein: Bei 12 Gletscherfotos wollte der
+  Nutzer 6-mal gar keine. Deshalb die ruhige Anweisung und Zufälligkeit 0,2.
+- *Vorgabe:* `gemma4:31b` bewertet, `muse-glimmer-1.5` schreibt, Texte mit Zufälligkeit 0,5. Beide sind aus
+  westlicher Hand, wie der Nutzer es lieber hat. Zusammen passen sie nicht auf die Karte; gewechselt wird
+  nur einmal, weil erst alles bewertet und dann geschrieben wird.
 
 ### Karte
 
@@ -236,9 +293,9 @@ Kommandozeile, steht dort nur die Linie des Tracks.
 ## Reihenfolge
 
 1. **Kern ohne Modell:** Quelle aus Touren und Ordner, Auswahl, Tourenbuch, PDF über die
-   Kommandozeile. Der Nutzer sieht zwei echte PDFs und urteilt über das Aussehen: seine Wanderung vom
-   29.11.2026 (Track, 15 Fotos, Sprachnotizen) und eine viertägige Reise als Fotoordner (77 Fotos,
-   kein Track). Die Tour mit 289 Fotos in seinem Base ist ein Test und kein Maßstab.
+   Kommandozeile. Der Nutzer sieht zwei echte PDFs und urteilt über das Aussehen: eine Wanderung
+   (Track, 15 Fotos, Sprachnotizen) und mehrere Tage als Fotoordner (77 Fotos, kein Track). Die Tour
+   mit 289 Fotos in seinem Base ist ein Test und kein Maßstab.
 2. **Modell:** Bewertung, Unterschriften, Tagestexte, Zitate. Vergleich mehrerer Modelle an echten
    Fotos; daraus kommt der Vorschlag für die Vorgabe.
 3. **Base:** Bereich „Kreativ“, Erstellen, Blättern, Ändern, PDF.

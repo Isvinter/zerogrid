@@ -44,14 +44,7 @@ pub fn period(first: Date, last: Date) -> String {
 pub fn plain(tracks: &[&TrackStats], from: Option<LocalTime>, to: Option<LocalTime>) -> String {
     let way = distance(tracks.iter().map(|t| t.distance_m).sum());
     let up = ascent(tracks.iter().map(|t| t.ascent_m).sum());
-    let span = from.zip(to).map(|(from, to)| {
-        let (from, to) = (from.clock(), to.clock());
-        if from == to {
-            format!("{from} Uhr")
-        } else {
-            format!("{from} bis {to} Uhr")
-        }
-    });
+    let span = from.zip(to).map(|(from, to)| span(from, to));
     [way, up.map(|up| format!("{up} Aufstieg")), span]
         .into_iter()
         .flatten()
@@ -59,9 +52,19 @@ pub fn plain(tracks: &[&TrackStats], from: Option<LocalTime>, to: Option<LocalTi
         .join(", ")
 }
 
+/// "07:10 bis 16:40 Uhr"
+pub(crate) fn span(from: LocalTime, to: LocalTime) -> String {
+    let (from, to) = (from.clock(), to.clock());
+    if from == to {
+        format!("{from} Uhr")
+    } else {
+        format!("{from} bis {to} Uhr")
+    }
+}
+
 /// The title of the source, else the name of its only tour.
 pub fn title(source: &Source) -> String {
-    if let Some(title) = given(source.title.as_deref()) {
+    if let Some(title) = given_title(source) {
         return title.to_owned();
     }
     match &source.tours[..] {
@@ -71,13 +74,29 @@ pub fn title(source: &Source) -> String {
     }
 }
 
+/// The title somebody gave: that of the source or of its only tour.
+pub(crate) fn given_title(source: &Source) -> Option<&str> {
+    given(source.title.as_deref()).or_else(|| match &source.tours[..] {
+        [tour] => given_name(tour),
+        _ => None,
+    })
+}
+
+/// The name the user gave a tour, not one it got by itself.
+pub(crate) fn given_name(tour: &Tour) -> Option<&str> {
+    given(tour.name.as_deref()).filter(|name| date_of_recording(name).is_none())
+}
+
 /// The name the user gave a tour, else "Wandern am 29. November 2026".
 pub(crate) fn tour_name(tour: &Tour) -> String {
-    let name = given(tour.name.as_deref());
-    let by_app = name.and_then(date_of_recording);
-    if let (Some(name), None) = (name, by_app) {
+    if let Some(name) = given_name(tour) {
         return name.to_owned();
     }
+    let by_app = tour
+        .name
+        .as_deref()
+        .map(str::trim)
+        .and_then(date_of_recording);
     let what = match tour.activity {
         Activity::Other => "Tour",
         activity => activity.german_name(),
@@ -126,7 +145,7 @@ fn date_of_recording(name: &str) -> Option<Date> {
         .map(LocalTime::date)
 }
 
-fn distance(m: f64) -> Option<String> {
+pub(crate) fn distance(m: f64) -> Option<String> {
     // Below 50 m it would read "0,0 km".
     (m >= 10.0).then(|| {
         if m < 50.0 {
@@ -137,11 +156,11 @@ fn distance(m: f64) -> Option<String> {
     })
 }
 
-fn ascent(m: f64) -> Option<String> {
+pub(crate) fn ascent(m: f64) -> Option<String> {
     (m >= 10.0).then(|| metres(m))
 }
 
-fn metres(m: f64) -> String {
+pub(crate) fn metres(m: f64) -> String {
     format!("{} m", m.round() as i64)
 }
 

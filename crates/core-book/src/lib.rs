@@ -2,9 +2,12 @@
 //! book data and typesetting.
 
 pub mod book;
+mod checks;
 pub mod exif;
+pub mod facts;
 pub mod folder;
 pub mod layout;
+pub mod model;
 pub mod picture;
 pub mod render;
 pub mod select;
@@ -14,21 +17,26 @@ pub mod texts;
 #[cfg(feature = "tours")]
 pub mod tours;
 pub mod when;
+pub mod write;
 
 pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Route, Spread, Style, make, notes_left_out,
 };
+pub use checks::QUOTE_CHARS;
 pub use exif::{Taken, read_place, read_taken};
+pub use facts::{Facts, facts};
 pub use folder::from_folder;
 pub use layout::relayout;
-pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of};
+pub use model::{Judge, Kind, ModelError, Writer, judge_all};
+pub use picture::{Crop, Measured, copy_all, copy_for_book, cut, dpi_of, for_model};
 pub use render::{Purpose, Typeset, too_coarse, typeset};
-pub use select::{Amount, Judgement, Picked, Rated, cover, pick};
+pub use select::{Amount, Judgement, Picked, Ranked, Rated, cover, pick, ranks, standing};
 pub use source::{Day, Note, Photo, Source, Tour, days};
 pub use templates::{Rect, Spot, Template, spots};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;
+pub use write::{DayTexts, Step, Texts, Writers, write};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]

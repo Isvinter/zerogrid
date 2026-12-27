@@ -661,7 +661,9 @@ dependencies = [
  "image",
  "jiff",
  "kamadak-exif",
+ "ollama-model",
  "picture-tools",
+ "serde",
  "serde_json",
  "tempfile",
  "uuid",
@@ -4614,6 +4616,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2e5a6c098c7a3b6547378093f5cc30bc54fd361ce711e05293a5cc589562739b"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "ollama-model"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "core-book",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]
