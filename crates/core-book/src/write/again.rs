@@ -126,7 +126,11 @@ fn quote(
     let text_of = |quote: &Choice<Option<String>>| quote.shown().clone().unwrap_or_default();
     let other = text_of(other);
     another(writer, quote_order(&note), &text_of(shown), |text| {
-        differs(check_quote(text, &note)?, &other)
+        let text = check_quote(text, &note)?;
+        if checks::same(&text, &other) {
+            return Err("So lautet schon das andere Zitat des Tages: Schreibe ein anderes.".into());
+        }
+        Ok(text)
     })
 }
 
@@ -143,7 +147,7 @@ fn title(source: &Source, book: &Book, writer: &dyn Writer) -> Result<Option<Str
     }
     let words = Words::of(book, |day| !is_out(day));
     // The name of a folder is from the user, too.
-    let given = [book.title.edited.as_ref(), source.title.as_ref()];
+    let given = [book.title.by_user(), source.title.as_ref()];
     let mut own: Vec<String> = given.into_iter().flatten().map(|text| line(text)).collect();
     own.retain(|text| !text.is_empty());
     own.extend(words.own);
@@ -180,14 +184,16 @@ impl Words {
             .flat_map(|(_, laid)| laid.shown(&book.photos))
             .collect();
         let mut words = Words::default();
+        // Last, for there can be more than a title is told.
+        let mut captions = Vec::new();
         let days = book.days.iter().enumerate();
         for (_, day) in days.filter(|(i, _)| wanted(*i)) {
             let quotes = [&day.quote, &day.second];
-            let quotes = quotes.map(|quote| quote.edited.as_ref()?.as_ref());
-            let own = [day.text.edited.as_ref()].into_iter().chain(quotes);
+            let quotes = quotes.map(|quote| quote.by_user()?.as_ref());
+            let own = [day.text.by_user()].into_iter().chain(quotes);
             words.own.extend(own.flatten().map(|text| line(text)));
-            if day.text.edited.is_none() {
-                let text = Some(line(&day.text.suggested)).filter(|text| !text.is_empty());
+            if day.text.by_user().is_none() {
+                let text = Some(line(day.text.shown())).filter(|text| !text.is_empty());
                 words.texts.push(DayTexts {
                     text,
                     ..DayTexts::default()
@@ -198,13 +204,14 @@ impl Words {
                     continue;
                 };
                 let caption = line(photo.caption.shown());
-                if photo.caption.edited.is_some() {
-                    words.own.push(caption);
+                if photo.caption.by_user().is_some() {
+                    captions.push(caption);
                 } else if !caption.is_empty() {
                     words.captions.insert(*id, caption);
                 }
             }
         }
+        words.own.extend(captions);
         words.own.retain(|text| !text.is_empty());
         words
     }
@@ -244,15 +251,14 @@ fn another(
              nichts dazu."
         );
     }
-    let check = |text: &str| differs(check(text)?, &shown);
+    let check = |text: &str| {
+        let text = check(text)?;
+        if checks::same(&text, &shown) {
+            return Err("Diesen Text gibt es schon: Schreibe einen anderen.".into());
+        }
+        Ok(text)
+    };
     tried(&order, |order| ask(writer, order, None), check)
-}
-
-fn differs(text: String, other: &str) -> Result<String, String> {
-    if checks::same(&text, other) {
-        return Err("Diesen Text gibt es schon: Schreibe einen anderen.".into());
-    }
-    Ok(text)
 }
 
 /// The answer; `None` if there is none that can be read.
@@ -434,6 +440,118 @@ mod tests {
         let (new, orders) = again(&source, &made, Which::DayText(0), &[day]);
         assert!(orders[0].contains(&format!("Eigene Worte: {mine}")));
         assert_eq!(new.as_deref(), Some(day));
+    }
+
+    fn take(which: Which, text: &str) -> Edit {
+        let text = text.to_owned();
+        Edit::Take { which, text }
+    }
+
+    #[test]
+    fn a_text_taken_over_proves_nothing() {
+        let source = photos(&[1]);
+        let mut made = book(&source, &[], vec![]);
+        let photo = source.photos[0].id;
+        let lie = "Siebzehn Kühe am steilen, anstrengenden Hang";
+        let day = "Früh ging es an 17 Kühen vorbei. Der Weg war steil und anstrengend.";
+        let title = "Steil zu 17 Kühen";
+        let refused = |made: &Book| {
+            for (which, text) in [(Which::DayText(0), day), (Which::Title, title)] {
+                let (new, orders) = again(&source, made, which, &[text, text]);
+                assert!(orders[0].contains(&format!("\nUnterschrift: {lie}")));
+                assert!(!orders[0].contains("Eigene Worte"));
+                assert_eq!(new, None);
+            }
+        };
+        let (new, _) = again(&source, &made, Which::Caption(photo), &[lie]);
+        apply(&mut made, take(Which::Caption(photo), &new.unwrap())).unwrap();
+        refused(&made);
+        let json = serde_json::to_string(&made).unwrap();
+        made = serde_json::from_str(&json).unwrap();
+        refused(&made);
+        // Left as it is, it is still not the user's.
+        let typed = |text: Option<&str>| Edit::Caption {
+            photo,
+            text: text.map(str::to_owned),
+        };
+        apply(&mut made, typed(Some(lie))).unwrap();
+        refused(&made);
+
+        // Cleared and typed, it is.
+        apply(&mut made, typed(None)).unwrap();
+        apply(&mut made, typed(Some(lie))).unwrap();
+        for (which, text) in [(Which::DayText(0), day), (Which::Title, title)] {
+            let (new, orders) = again(&source, &made, which, &[text]);
+            assert!(orders[0].contains(&format!("\nEigene Worte: {lie}")));
+            assert_eq!(new.as_deref(), Some(text));
+        }
+    }
+
+    #[test]
+    fn a_day_text_quote_or_title_taken_over_proves_nothing_either() {
+        let source = hike(&["ähm der Bus war voll", "Käse"]);
+        let made = quoted(&source, "Der Bus war voll.", "Käse.");
+        let day = "Früh ging es zu den 17 Kühen. Am Nachmittag war es geschafft.";
+        let title = "Bei den 17 Kühen";
+        let known = "Bei 17 Kühen vorbei. Dann heim.";
+        for which in [Which::Title, Which::DayText(0), quote(false)] {
+            let mut made = made.clone();
+            apply(&mut made, take(which, known)).unwrap();
+            for (next, lie) in [(Which::Title, title), (Which::DayText(0), day)] {
+                let (new, orders) = again(&source, &made, next, &[lie, lie]);
+                assert!(!orders[0].contains("Eigene Worte"), "{which:?}");
+                assert_eq!(new, None, "{which:?}");
+            }
+        }
+        // It is told as one that is suggested.
+        let mut made = made.clone();
+        apply(&mut made, take(Which::DayText(0), OTHER)).unwrap();
+        let (_, orders) = again(&source, &made, Which::Title, &["Käse am See"]);
+        assert!(orders[0].contains(&format!("\nText eines Tages: {OTHER}")));
+    }
+
+    /// As version 2 and the first books of version 3 are stored.
+    #[test]
+    fn a_text_nobody_is_named_for_is_that_of_the_user() {
+        let source = photos(&[1]);
+        let made = book(&source, &["Hütte am Hang"], vec![]);
+        let mut json = serde_json::to_value(&made).unwrap();
+        assert!(!json.to_string().contains("by_model"));
+        json["version"] = 2.into();
+        json["days"][0]["text"]["edited"] = "Wir sahen 17 Kühe.".into();
+        let old: Book = serde_json::from_value(json).unwrap();
+        let title = "Bei den 17 Kühen";
+        let (new, _) = again(&source, &old, Which::Title, &[title]);
+        assert_eq!(new.as_deref(), Some(title));
+    }
+
+    #[test]
+    fn many_captions_do_not_hide_what_the_user_wrote_of_a_later_day() {
+        let source = photos(&[14, 2]);
+        let mut made = book(&source, &[], vec![]);
+        for (i, photo) in source.photos.iter().enumerate() {
+            let caption = &mut made.photos.get_mut(&photo.id).unwrap().caption;
+            caption.edited = Some(format!("Meine Unterschrift {i}"));
+        }
+        made.days[1].text.edited = Some("Meine Worte".into());
+        made.days[1].quote.edited = Some(Some("Mein Zitat".into()));
+        let (_, orders) = again(&source, &made, Which::Title, &["Am See"]);
+        for own in ["Meine Worte", "Mein Zitat", "Meine Unterschrift 0"] {
+            assert!(orders[0].contains(&format!("\nEigene Worte: {own}\n")));
+        }
+        assert_eq!(orders[0].matches("\nEigene Worte: ").count(), TITLE_LINES);
+    }
+
+    #[test]
+    fn the_other_quote_of_the_day_is_refused_with_its_own_reason() {
+        let source = hike(&["ähm der Bus war voll", "also der Bus war so voll"]);
+        let made = quoted(&source, "Der Bus war voll.", "Der Bus war so voll.");
+        let new = "Der Bus, der war voll.";
+        let (new_one, orders) = again(&source, &made, quote(false), &["Der Bus war so voll", new]);
+        assert!(!orders[0].contains("so voll"));
+        assert!(orders[1].contains("Er ging nicht: So lautet schon das andere Zitat"));
+        assert!(!orders[1].contains("Er ging nicht: Diesen Text"));
+        assert_eq!(new_one.as_deref(), Some(new));
     }
 
     #[test]

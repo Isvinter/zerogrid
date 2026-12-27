@@ -108,6 +108,15 @@ fn caption(photo: Uuid, text: Option<&str>) -> Edit {
     }
 }
 
+fn take(which: Which, text: &str) -> Edit {
+    let text = text.to_owned();
+    Edit::Take { which, text }
+}
+
+fn which_quote(day: usize, second: bool) -> Which {
+    Which::Quote { day, second }
+}
+
 /// The spread and the place a photo is at.
 fn where_is(book: &Book, photo: Uuid) -> Option<(usize, Rect)> {
     let all = (0..book.spreads.len()).flat_map(|i| spots(book, i).into_iter().map(move |s| (i, s)));
@@ -155,6 +164,14 @@ fn edits(new: Uuid, upright: Uuid, out: Uuid) -> Vec<(Edit, Edit)> {
         (quote(false, Some("")), quote(false, None)),
         (quote(true, Some("Anders gesagt")), quote(true, None)),
         (quote(true, Some("")), quote(true, None)),
+        (take(Which::Title, "Am Fluss"), Edit::Title(None)),
+        (
+            take(Which::Caption(id(1)), "Kuh am Zaun"),
+            caption(id(1), None),
+        ),
+        (take(Which::DayText(0), &long), day_text(None)),
+        (take(which_quote(0, false), "Kurz."), quote(false, None)),
+        (take(which_quote(0, true), "Voller Bus."), quote(true, None)),
         (
             Edit::Crop {
                 photo: id(1),
@@ -484,6 +501,10 @@ fn what_is_not_there_is_refused() {
             second: true,
             text: Some("x".into()),
         },
+        take(Which::Caption(none), "x"),
+        take(Which::DayText(far), "x"),
+        take(which_quote(far, false), "x"),
+        take(which_quote(1, true), "x"),
         replace(0, none, new),
         replace(0, id(1), none),
         // It is on the next spread, or left out.
@@ -679,6 +700,11 @@ fn characters_are_counted_not_bytes() {
     of(|text| day_text(Some(&text)), 900);
     of(|text| quote(false, Some(&text)), 240);
     of(|text| quote(true, Some(&text)), 240);
+    of(|text| take(Which::Title, &text), 80);
+    of(|text| take(Which::Caption(id(1)), &text), 120);
+    of(|text| take(Which::DayText(0), &text), 900);
+    of(|text| take(which_quote(0, false), &text), 240);
+    of(|text| take(which_quote(0, true), &text), 240);
 }
 
 #[test]
@@ -758,6 +784,70 @@ fn an_edit_is_read_as_the_page_writes_it() {
     assert_eq!(read(&written), replace(1, id(1), id(2)));
     let written = r#"{"Layout":{"spread":2,"next":true}}"#;
     assert_eq!(read(written), next(2));
+    let written = r#"{"Take":{"which":{"DayText":0},"text":"Früh los"}}"#;
+    assert_eq!(read(written), take(Which::DayText(0), "Früh los"));
+}
+
+/// Of the texts of the first day: whether each is changed, and by the model.
+fn writers(book: &Book) -> [(bool, bool); 5] {
+    fn of<T>(choice: &Choice<T>) -> (bool, bool) {
+        (choice.edited.is_some(), choice.by_model)
+    }
+    let day = &book.days[0];
+    let caption = &book.photos[&id(1)].caption;
+    let (text, quote, second) = (of(&day.text), of(&day.quote), of(&day.second));
+    [of(&book.title), of(caption), text, quote, second]
+}
+
+#[test]
+fn a_text_taken_over_is_that_of_the_model_until_it_is_changed() {
+    let before = full_book();
+    let all = |text: &str| {
+        [
+            Edit::Title(Some(text.into())),
+            caption(id(1), Some(text)),
+            day_text(Some(text)),
+            quote(false, Some(text)),
+            quote(true, Some(text)),
+        ]
+    };
+    let places = [
+        Which::Title,
+        Which::Caption(id(1)),
+        Which::DayText(0),
+        which_quote(0, false),
+        which_quote(0, true),
+    ];
+    for (i, which) in places.into_iter().enumerate() {
+        let of = |book: &Book| writers(book)[i];
+        let typed = |text: &str| all(text)[i].clone();
+        let taken = after(&before, take(which, " Früh los "));
+        assert_eq!(of(&taken), (true, true), "{which:?}");
+        // The same layout as if it were typed.
+        let by_hand = after(&before, typed("Früh los"));
+        assert_eq!(of(&by_hand), (true, false));
+        assert_eq!(taken.spreads, by_hand.spreads);
+        let json = serde_json::to_string(&taken).unwrap();
+        assert_eq!(serde_json::from_str::<Book>(&json).unwrap(), taken);
+        assert!(
+            !serde_json::to_string(&by_hand)
+                .unwrap()
+                .contains("by_model")
+        );
+        // A field that is left as it was changes nothing.
+        assert_eq!(after(&taken, typed("Früh los")), taken);
+        assert_eq!(of(&after(&taken, typed("Früh los!"))), (true, false));
+        // What is suggested is no change, whoever wrote it.
+        let suggested = [
+            before.title.suggested.clone(),
+            String::new(),
+            before.days[0].text.suggested.clone(),
+            "Kurz und gut.".into(),
+            "Der Bus war voll.".into(),
+        ];
+        assert_eq!(after(&taken, take(which, &suggested[i])), before);
+        assert_eq!(after(&taken, typed(&suggested[i])), before);
+    }
 }
 
 #[test]
@@ -941,13 +1031,18 @@ fn no_sequence_of_edits_harms_the_book() {
         let mut log = Vec::new();
         for _ in 0..10 {
             let (spread, photo) = (chance(2), photos[chance(photos.len())]);
-            let edit = match chance(9) {
+            let edit = match chance(11) {
                 0..=2 => replace(spread, photo, photos[chance(photos.len())]),
                 3 => replace(spread, photo, None),
                 4 => leave_out(spread, photo, true),
                 5 => leave_out(spread, photo, false),
                 6 => next(spread),
                 7 => quote(chance(2) == 0, [None, Some(""), Some("Hallo")][chance(3)]),
+                8 => take(
+                    which_quote(0, chance(2) == 0),
+                    ["", "Hallo", "Na"][chance(3)],
+                ),
+                9 => take(Which::DayText(0), ["", "Kurz", &long][chance(3)]),
                 _ => day_text([None, Some(""), Some("Kurz"), Some(&long)][chance(4)]),
             };
             let before = book.clone();

@@ -44,6 +44,10 @@ pub struct Choice<T> {
         deserialize_with = "edited"
     )]
     pub edited: Option<T>,
+    /// Whether `edited` was written by a model and only taken over: then it is
+    /// no proof of anything. Only written if true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_model: bool,
 }
 
 fn edited<'de, T: Deserialize<'de>, D: Deserializer<'de>>(from: D) -> Result<Option<T>, D::Error> {
@@ -55,9 +59,15 @@ impl<T> Choice<T> {
         self.edited.as_ref().unwrap_or(&self.suggested)
     }
 
+    /// What the user made of it with words of their own.
+    pub(crate) fn by_user(&self) -> Option<&T> {
+        self.edited.as_ref().filter(|_| !self.by_model)
+    }
+
     /// Back to what was suggested.
     pub fn reset(&mut self) {
         self.edited = None;
+        self.by_model = false;
     }
 }
 
@@ -66,6 +76,7 @@ impl<T> From<T> for Choice<T> {
         Choice {
             suggested,
             edited: None,
+            by_model: false,
         }
     }
 }
@@ -1119,9 +1130,10 @@ pub(crate) mod tests {
     fn a_reset_shows_the_suggestion() {
         let mut choice = Choice::from("vorher");
         choice.edited = Some("nachher");
+        choice.by_model = true;
         assert_eq!(*choice.shown(), "nachher");
         choice.reset();
-        assert_eq!(*choice.shown(), "vorher");
+        assert_eq!(choice, Choice::from("vorher"));
     }
 
     /// Three days with all a book of step 1 was made of.

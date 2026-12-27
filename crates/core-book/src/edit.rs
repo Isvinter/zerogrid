@@ -10,6 +10,7 @@ use crate::picture::{Crop, Measured};
 use crate::render::is_printable;
 use crate::source::Photo;
 use crate::templates::{Rect, Spot, is_printed, spots};
+use crate::write::Which;
 
 #[cfg(test)]
 mod tests;
@@ -39,6 +40,12 @@ pub enum Edit {
         day: usize,
         second: bool,
         text: Option<String>,
+    },
+    /// Takes over what [`crate::rewrite`] gave: as if typed, but never counted
+    /// as words of the user.
+    Take {
+        which: Which,
+        text: String,
     },
     /// Holds for the photo wherever it is, also on the cover.
     Crop {
@@ -145,43 +152,22 @@ pub fn add_photo(book: &mut Book, day: usize, photo: &Photo, measured: &Measured
 fn change(book: &mut Book, edit: Edit) -> Result<Vec<usize>, EditError> {
     use EditError::NotHere;
     match edit {
-        Edit::Title(text) => choose(&mut book.title, words(text, TITLE_MOST)?),
+        Edit::Title(text) => return put(book, Which::Title, text, false),
+        Edit::Caption { photo, text } => return put(book, Which::Caption(photo), text, false),
+        Edit::DayText { day, text } => return put(book, Which::DayText(day), text, false),
+        Edit::Quote { day, second, text } => {
+            return put(book, Which::Quote { day, second }, text, false);
+        }
+        Edit::Take { which, text } => return put(book, which, Some(text), true),
         Edit::Cover(photo) => {
             if photo.is_some_and(|id| !book.photos.contains_key(&id)) {
                 return Err(NotHere);
             }
             choose(&mut book.cover, photo.map(Some));
         }
-        Edit::Caption { photo, text } => {
-            let photo = book.photos.get_mut(&photo).ok_or(NotHere)?;
-            choose(&mut photo.caption, words(text, CAPTION_MOST)?);
-        }
         Edit::Crop { photo, crop } => {
             let photo = book.photos.get_mut(&photo).ok_or(NotHere)?;
             choose(&mut photo.crop, crop.map(inside));
-        }
-        Edit::DayText { day, text } => {
-            let first = *spreads_of(book, day).first().ok_or(NotHere)?;
-            let day = book.days.get_mut(day).ok_or(NotHere)?;
-            choose(&mut day.text, words(text, DAY_TEXT_MOST)?);
-            return Ok(vec![first]);
-        }
-        Edit::Quote { day, second, text } => {
-            // The layout of the first spread also minds the second quote, which
-            // stands on the next one.
-            let wanted = if second { 2 } else { 1 };
-            let mut on = spreads_of(book, day);
-            on.truncate(wanted);
-            let day = book.days.get_mut(day).filter(|_| on.len() == wanted);
-            let day = day.ok_or(NotHere)?;
-            let quote = if second {
-                &mut day.second
-            } else {
-                &mut day.quote
-            };
-            let text = words(text, QUOTE_MOST)?;
-            choose(quote, text.map(|text| Some(text).filter(|t| !t.is_empty())));
-            return Ok(on);
         }
         Edit::Replace {
             spread,
@@ -238,6 +224,57 @@ fn change(book: &mut Book, edit: Edit) -> Result<Vec<usize>, EditError> {
         }
     }
     Ok(Vec::new())
+}
+
+/// Puts a text, of the user or `by_model`, in its place, and names the spreads
+/// that may need another layout.
+fn put(
+    book: &mut Book,
+    which: Which,
+    text: Option<String>,
+    by_model: bool,
+) -> Result<Vec<usize>, EditError> {
+    use EditError::NotHere;
+    match which {
+        Which::Title => write_in(&mut book.title, words(text, TITLE_MOST)?, by_model),
+        Which::Caption(photo) => {
+            let photo = book.photos.get_mut(&photo).ok_or(NotHere)?;
+            write_in(&mut photo.caption, words(text, CAPTION_MOST)?, by_model);
+        }
+        Which::DayText(day) => {
+            let first = *spreads_of(book, day).first().ok_or(NotHere)?;
+            let day = book.days.get_mut(day).ok_or(NotHere)?;
+            write_in(&mut day.text, words(text, DAY_TEXT_MOST)?, by_model);
+            return Ok(vec![first]);
+        }
+        Which::Quote { day, second } => {
+            // The layout of the first spread also minds the second quote, which
+            // stands on the next one.
+            let wanted = if second { 2 } else { 1 };
+            let mut on = spreads_of(book, day);
+            on.truncate(wanted);
+            let day = book.days.get_mut(day).filter(|_| on.len() == wanted);
+            let day = day.ok_or(NotHere)?;
+            let quote = if second {
+                &mut day.second
+            } else {
+                &mut day.quote
+            };
+            let text = words(text, QUOTE_MOST)?;
+            let text = text.map(|text| Some(text).filter(|t| !t.is_empty()));
+            write_in(quote, text, by_model);
+            return Ok(on);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// As [`choose`], and minds who wrote it. A text of the model that comes back
+/// as it is was only looked at: it stays that of the model.
+fn write_in<T: PartialEq>(choice: &mut Choice<T>, new: Option<T>, by_model: bool) {
+    let untouched = choice.by_model && choice.edited == new;
+    choose(choice, new);
+    choice.by_model = choice.edited.is_some() && (by_model || untouched);
 }
 
 /// What is the same as suggested is no change.
