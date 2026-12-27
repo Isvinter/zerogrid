@@ -1,5 +1,7 @@
 use std::cell::Cell;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use base64::Engine;
@@ -75,10 +77,12 @@ pub struct Model {
     pub size: u64,
 }
 
-/// The Ollama of this computer.
+/// The Ollama of this computer, for one run: once it left a judge or a writer
+/// without an answer, none of those made here waits for it again.
 #[derive(Debug, Clone)]
 pub struct Ollama {
     line: Line,
+    silent: Arc<AtomicBool>,
 }
 
 impl Ollama {
@@ -105,6 +109,7 @@ impl Ollama {
                 agent: Agent::new_with_config(config),
                 base: format!("http://{here}"),
             },
+            silent: Arc::default(),
         })
     }
 
@@ -175,6 +180,7 @@ impl Ollama {
     pub(crate) fn chat(&self, model: &str) -> Chat {
         Chat {
             line: self.line.clone(),
+            silent: self.silent.clone(),
             model: local(model),
             failures: Cell::new(0),
         }
@@ -189,17 +195,20 @@ impl Ollama {
             Fault::Status(400 | 404) => OllamaError::Unknown(model.to_string()),
             fault => other(fault),
         })?;
-        if about.elsewhere() {
-            return Err(OllamaError::Elsewhere(model.to_string()));
-        }
+        let here = |about: &About| match about.elsewhere() {
+            true => Err(OllamaError::Elsewhere(model.to_string())),
+            false => Ok(()),
+        };
+        here(&about)?;
         if about.capabilities.is_none() {
             return Err(self.too_old());
         }
         // Photos and notes are only sent to this name.
-        show(&local(model)).map_err(|fault| match fault {
+        let sent_to = show(&local(model)).map_err(|fault| match fault {
             Fault::Status(400 | 404) => self.too_old(),
             fault => other(fault),
         })?;
+        here(&sent_to)?;
         if !about.can("completion") && !(about.can("decision") && about.can("vision")) {
             return Err(cannot(model, Lack::Anything));
         }
@@ -395,6 +404,8 @@ fn fault(error: ureq::Error) -> Fault {
 /// Requests to one model.
 pub(crate) struct Chat {
     line: Line,
+    /// Whether Ollama did not answer one of the same run.
+    silent: Arc<AtomicBool>,
     /// Ends in `:local`: should the name have come to mean a model in the cloud
     /// since it was checked, Ollama refuses instead of passing photos on.
     pub model: String,
@@ -404,7 +415,14 @@ pub(crate) struct Chat {
 
 impl Chat {
     pub fn post<T: DeserializeOwned>(&self, path: &str, body: &Value) -> Result<T, Fault> {
-        self.line.post(path, body)
+        if self.silent.load(Ordering::Relaxed) {
+            return Err(Fault::Silent);
+        }
+        let answer = self.line.post(path, body);
+        if matches!(answer, Err(Fault::Silent)) {
+            self.silent.store(true, Ordering::Relaxed);
+        }
+        answer
     }
 
     /// The answer to `order`, perhaps about a photo. `more` is added to the request.
@@ -509,6 +527,7 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use std::process::Command;
+    use std::sync::atomic::AtomicUsize;
 
     use core_book::ModelError;
     use serde_json::json;
@@ -823,6 +842,58 @@ mod tests {
         });
         let e = Ollama::at(&server.address()).unwrap().judge("m").err();
         assert!(matches!(e, Some(OllamaError::Other(_))));
+    }
+
+    #[test]
+    fn a_model_whose_local_name_leads_elsewhere_is_refused() {
+        let server = Server::start(|request| {
+            let mut show = sees();
+            if request.body["model"] == "m:local" {
+                show["remote_host"] = json!("https://example.com");
+            }
+            show.into()
+        });
+        let ollama = Ollama::at(&server.address()).unwrap();
+        for e in [ollama.judge("m").err(), ollama.writer("m", true, 0.2).err()] {
+            assert_eq!(e, Some(OllamaError::Elsewhere("m".into())));
+        }
+    }
+
+    #[test]
+    fn a_silent_ollama_is_waited_for_once() {
+        let slow = Duration::from_millis(600);
+        let asked = AtomicUsize::new(0);
+        let server = Server::ollama(sees(), move |_| {
+            if asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                std::thread::sleep(slow);
+            }
+            says("Hallo").into()
+        });
+        let run = || Ollama::waiting(&server.address(), Duration::from_millis(200)).unwrap();
+        let ollama = run();
+        let judge = ollama.judge("m").unwrap();
+        let writer = ollama.writer("other", true, 0.2).unwrap();
+        assert!(matches!(judge.judge(b"x"), Err(ModelError::Gone(_))));
+        assert!(matches!(writer.write("x", None), Err(ModelError::Gone(_))));
+        // By then the server has noted whoever asked.
+        std::thread::sleep(2 * slow);
+        assert_eq!(server.sent("/v1/chat/completions").len(), 1);
+        // A new run asks again.
+        let writer = run().writer("m", true, 0.2).unwrap();
+        assert_eq!(writer.write("x", None).unwrap(), "Hallo");
+    }
+
+    #[test]
+    fn a_model_that_is_gone_does_not_stop_the_others() {
+        let server = Server::ollama(sees(), |request| match request.body["model"].as_str() {
+            Some("m:local") => status(404),
+            _ => says("Hallo").into(),
+        });
+        let ollama = Ollama::at(&server.address()).unwrap();
+        let judge = ollama.judge("m").unwrap();
+        let writer = ollama.writer("other", true, 0.2).unwrap();
+        assert!(matches!(judge.judge(b"x"), Err(ModelError::Gone(_))));
+        assert_eq!(writer.write("x", None).unwrap(), "Hallo");
     }
 
     #[test]

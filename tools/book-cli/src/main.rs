@@ -244,9 +244,8 @@ fn make_book(
         book,
         unreadable,
         plain,
-        judgements,
         quotes_written,
-    } = arrange(source, args, models, copies);
+    } = arrange(source, args, models, copies)?;
     let mut problems = source.problems.clone();
     problems.extend(unreadable);
     problems.extend(german::notes_left_out(
@@ -259,9 +258,6 @@ fn make_book(
     // Before anything else can fail: the models took long.
     if let Some(dir) = &args.keep {
         keep_json(&dir.join("book.json"), &book)?;
-        if let Some(judgements) = &judgements {
-            keep_json(&dir.join("judgements.json"), judgements)?;
-        }
     }
 
     say("Setze die Seiten …");
@@ -330,8 +326,6 @@ struct Arranged {
     unreadable: Vec<String>,
     /// What a model should have done but did not.
     plain: Vec<String>,
-    /// If a model judged.
-    judgements: Option<Vec<Judged>>,
     /// Whether a model wrote any quote.
     quotes_written: bool,
 }
@@ -350,8 +344,13 @@ struct Judged {
 }
 
 /// Copies the photos into `copies`, chooses among them, has the texts written
-/// and lays out the book.
-fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> Arranged {
+/// and lays out the book. What a model judged is kept before the writing starts.
+fn arrange(
+    source: &Source,
+    args: &BookArgs,
+    models: &Models,
+    copies: &Path,
+) -> Result<Arranged, String> {
     let progress = Progress::of_this_terminal();
     let (measured, unreadable) = copy_all(&source.photos, copies, &|done, all| {
         progress.show("Sehe die Fotos an", done, all);
@@ -395,7 +394,7 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
             pick(photos.collect(), amount)
         })
         .collect();
-    let judgements = marks.as_ref().map(|_| {
+    if let Some(dir) = args.keep.as_ref().filter(|_| marks.is_some()) {
         let chosen: HashSet<Uuid> = picked
             .iter()
             .flat_map(|day| &day.chosen)
@@ -413,8 +412,9 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
             rank: ranks.get(&photo.id).copied(),
             chosen: chosen.contains(&photo.id),
         };
-        days.iter().flatten().map(judged).collect()
-    });
+        let judgements: Vec<Judged> = days.iter().flatten().map(judged).collect();
+        keep_json(&dir.join("judgements.json"), &judgements)?;
+    }
 
     let title = args.title.as_deref().map(str::trim);
     let title = title.filter(|title| !title.is_empty()).map(str::to_owned);
@@ -441,11 +441,10 @@ fn arrange(source: &Source, args: &BookArgs, models: &Models, copies: &Path) -> 
     let quotes_written = texts.days.iter().any(|day| day.quote.is_some());
     let mut book = make(source, &picked, amount, &texts);
     book.title.edited = title;
-    Arranged {
+    Ok(Arranged {
         book,
         unreadable,
         plain,
-        judgements,
         quotes_written,
-    }
+    })
 }

@@ -12,8 +12,8 @@ use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use core_app::{App, AppListener, MediaInput, MediaKind, MediaSource, RecordingStatus};
@@ -95,17 +95,16 @@ fn succeeds(o: &Output) {
     assert!(o.status.success(), "{}{}", stdout(o), stderr(o));
 }
 
-/// Where it has to be there, a test without it fails.
-fn ffmpeg_available() -> bool {
-    let available = ["ffmpeg", "ffprobe"].iter().all(|tool| {
+/// Without them a test would show nothing.
+#[track_caller]
+fn needs_ffmpeg() {
+    for tool in ["ffmpeg", "ffprobe"] {
         let found = Command::new(tool).arg("-version").output();
-        found.is_ok_and(|o| o.status.success())
-    });
-    if !available {
-        assert!(std::env::var_os("CI").is_none(), "CI needs ffmpeg");
-        eprintln!("skipped: ffmpeg is not installed");
+        assert!(
+            found.is_ok_and(|o| o.status.success()),
+            "This test needs {tool}. To install it: sudo apt install ffmpeg"
+        );
     }
-    available
 }
 
 /// A photo of 1200 x 900 with a pattern of its own, taken at `time`.
@@ -219,9 +218,7 @@ fn live(folder: &Path) -> PathBuf {
 
 #[test]
 fn a_folder_becomes_a_pdf() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     fs::create_dir(home.path("out")).unwrap();
@@ -239,9 +236,7 @@ fn a_folder_becomes_a_pdf() {
 
 #[test]
 fn what_is_not_in_the_book_is_told() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = home.path("Fotos");
     fs::create_dir(&folder).unwrap();
@@ -443,9 +438,7 @@ fn a_folder_without_a_database_stays_as_it_is() {
 
 #[test]
 fn an_existing_pdf_is_not_replaced() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let pdf = home.path("buch.pdf");
@@ -477,9 +470,7 @@ fn only_a_pdf_in_a_folder_that_is_there_is_written() {
 
 #[test]
 fn the_photos_are_not_changed() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let before = snapshot(&folder);
@@ -489,9 +480,7 @@ fn the_photos_are_not_changed() {
 
 #[test]
 fn a_photo_that_cannot_be_read_does_not_stop_the_book() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     fs::write(folder.join("broken.jpg"), "not a picture").unwrap();
@@ -511,9 +500,7 @@ fn a_photo_that_cannot_be_read_does_not_stop_the_book() {
 
 #[test]
 fn a_folder_without_anything_readable_gives_no_book() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     fs::create_dir(home.path("photos")).unwrap();
     let run = || home.run(&["folder", "photos", "-o", "buch.pdf"]);
@@ -527,9 +514,7 @@ fn a_folder_without_anything_readable_gives_no_book() {
 
 #[test]
 fn a_tour_becomes_a_pdf_with_pictures_and_copies() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let app = open(&home.path("copy"));
     let id = tour(&app, "Über den Grat");
@@ -641,9 +626,7 @@ fn a_name_of_several_tours_is_an_error_that_lists_them() {
         let args = ["tours", "--data", "copy", "-o", "buch.pdf", "--tour", name];
         home.run(&args)
     };
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let o = run("UP");
     fails(&o, "13.07.2013");
     for id in ids {
@@ -657,9 +640,7 @@ fn a_name_of_several_tours_is_an_error_that_lists_them() {
 
 #[test]
 fn an_exact_name_wins_and_an_id_may_be_in_capitals() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let app = open(&home.path("copy"));
     let exact = tour(&app, "Up");
@@ -691,9 +672,7 @@ fn an_exact_name_wins_and_an_id_may_be_in_capitals() {
 
 #[test]
 fn a_flight_is_named_as_such() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let app = open(&home.path("copy"));
     let igc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/flights/gaggle.igc");
@@ -757,9 +736,7 @@ fn a_login_without_accounts_is_told_to_count_for_nothing() {
 
 #[test]
 fn the_server_of_the_account_is_never_called() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
@@ -807,9 +784,7 @@ fn without_ffmpeg_it_says_so_at_once() {
 
 #[test]
 fn an_unknown_zone_is_told_and_utc_counts() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let run = |zone: &str, pdf: &str, keep: &str| {
@@ -964,9 +939,7 @@ impl Home {
 
 #[test]
 fn with_a_model_the_book_has_its_texts() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let before = snapshot(&folder);
@@ -985,9 +958,7 @@ fn with_a_model_the_book_has_its_texts() {
 
 #[test]
 fn without_a_model_nobody_is_asked() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let server = ollama();
@@ -1004,9 +975,7 @@ fn without_a_model_nobody_is_asked() {
 
 #[test]
 fn each_part_can_have_its_own_model() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let server = ollama();
@@ -1023,9 +992,7 @@ fn each_part_can_have_its_own_model() {
 
 #[test]
 fn a_model_for_one_part_leaves_the_others_plain() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let made = |more: &[&str]| {
         let home = Home::new();
         let folder = photo_folder(&home);
@@ -1056,9 +1023,7 @@ fn a_model_for_one_part_leaves_the_others_plain() {
 
 #[test]
 fn the_temperature_is_for_writing_only() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     for (more, expected) in [(&["--temperature", "0,7"][..], 0.7), (&[], 0.2)] {
         let home = Home::new();
         let folder = photo_folder(&home);
@@ -1082,9 +1047,7 @@ fn the_temperature_is_for_writing_only() {
 
 #[test]
 fn the_marks_decide_and_are_kept() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     // Four of five get in: of the last two the better one.
     for (marks, out) in [([5, 6, 7, 9, 1], 4), ([5, 6, 7, 1, 9], 3)] {
         let home = Home::new();
@@ -1111,9 +1074,7 @@ fn the_marks_decide_and_are_kept() {
 
 #[test]
 fn a_photo_without_a_mark_is_kept_without_one() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let server = Server::ollama(sees(), answers([5, 0, 7, 8, 9]));
@@ -1134,9 +1095,7 @@ fn a_photo_without_a_mark_is_kept_without_one() {
 
 #[test]
 fn a_title_of_the_user_is_not_written_by_a_model() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let app = open(&home.path("copy"));
     let ids = [tour(&app, "Up"), tour(&app, "Down")].map(|id| id.to_string());
@@ -1171,9 +1130,7 @@ fn a_title_of_the_user_is_not_written_by_a_model() {
 
 #[test]
 fn an_unknown_model_is_named_before_any_work() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let server = Server::start(|_| status(404));
@@ -1184,9 +1141,7 @@ fn an_unknown_model_is_named_before_any_work() {
 
 #[test]
 fn a_model_that_cannot_do_its_part_is_refused_with_a_way_out() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let blind = || json!({"capabilities": ["completion"]});
@@ -1253,9 +1208,7 @@ fn a_model_that_cannot_do_its_part_is_refused_with_a_way_out() {
 
 #[test]
 fn a_model_for_everything_only_has_to_do_what_is_left_to_it() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let answer = answers([5; 5]);
@@ -1273,9 +1226,7 @@ fn a_model_for_everything_only_has_to_do_what_is_left_to_it() {
 
 #[test]
 fn without_ollama_it_says_so() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let nobody = Nobody::new().address();
@@ -1294,9 +1245,7 @@ fn without_ollama_it_says_so() {
 
 #[test]
 fn only_an_ollama_on_this_computer_is_asked() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let args = ["folder", text(&folder), "-o", "buch.pdf"];
@@ -1311,9 +1260,7 @@ fn only_an_ollama_on_this_computer_is_asked() {
 
 #[test]
 fn when_the_model_fails_on_the_way_there_is_a_book() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let (answer, asked) = (answers([5; 5]), AtomicUsize::new(0));
@@ -1405,9 +1352,7 @@ fn without_a_model_that_fits_the_list_says_so() {
 
 #[test]
 fn a_model_that_can_do_nothing_for_a_book_gets_no_advice_to_use_it() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     for can in [&["embedding"][..], &["embedding", "vision"], &["decision"]] {
@@ -1434,9 +1379,7 @@ const MODELS: &str = "cargo run --release -p book-cli -- models";
 
 #[test]
 fn an_ollama_that_is_too_old_is_told_as_such() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let server = Server::start(|request| match request.path.as_str() {
@@ -1467,9 +1410,7 @@ fn an_answer_that_is_no_good_is_told_in_german() {
 
 #[test]
 fn what_the_model_did_is_kept_when_the_pages_fail() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
     let (answer, kept) = (answers([5; 5]), home.path("kept"));
@@ -1480,8 +1421,9 @@ fn what_the_model_did_is_kept_when_the_pages_fail() {
             .to_string()
             .contains("Schreibe den Text zu einem Tag")
         {
-            for file in snapshot(&kept).into_keys() {
-                fs::remove_file(file).unwrap();
+            let files = snapshot(&kept).into_keys();
+            for photo in files.filter(|file| file.extension().is_some_and(|e| e == "jpg")) {
+                fs::remove_file(photo).unwrap();
             }
         }
         answer(request)
@@ -1494,10 +1436,36 @@ fn what_the_model_did_is_kept_when_the_pages_fail() {
 }
 
 #[test]
-fn only_quotes_that_were_written_change_what_is_said_of_notes() {
-    if !ffmpeg_available() {
-        return;
+fn the_marks_are_kept_before_anything_is_written() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let (answer, kept) = (answers([5, 6, 7, 1, 9]), home.path("kept"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let there = seen.clone();
+    let server = Server::ollama(sees(), move |request| {
+        if !judges(&request.body) {
+            let marks = fs::read_to_string(kept.join("judgements.json"));
+            let book = kept.join("book.json").exists();
+            there.lock().unwrap().push((marks.ok(), book));
+        }
+        answer(request)
+    });
+    let args = ["--model", "a", "--amount", "kurz"];
+    succeeds(&home.with_model(&folder, &server, &args));
+    let last = fs::read_to_string(home.path("kept/judgements.json")).unwrap();
+    // All of it, also which photos were chosen.
+    assert!(last.contains(r#""chosen": false"#));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 5);
+    for (marks, book) in seen.iter() {
+        assert_eq!((marks.as_ref(), *book), (Some(&last), false));
     }
+}
+
+#[test]
+fn only_quotes_that_were_written_change_what_is_said_of_notes() {
+    needs_ffmpeg();
     // The quote rests on the first notes only.
     for (notes, says) in [
         (
@@ -1522,9 +1490,7 @@ fn only_quotes_that_were_written_change_what_is_said_of_notes() {
 
 #[test]
 fn marks_are_ranked_over_all_days_and_stay_with_their_photos() {
-    if !ffmpeg_available() {
-        return;
-    }
+    needs_ffmpeg();
     let home = Home::new();
     let folder = home.path("Sommer");
     fs::create_dir(&folder).unwrap();

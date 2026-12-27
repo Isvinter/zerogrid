@@ -54,23 +54,25 @@ pub fn judge_all(
     let photos: Vec<Uuid> = days.iter().flat_map(|day| standing(day)).collect();
     let mut marks = HashMap::new();
     let mut failed = 0;
+    let mut unreadable = 0;
     let mut unasked = 0;
     if !photos.is_empty() {
         progress(0, photos.len());
     }
     for (done, &id) in photos.iter().enumerate() {
-        let judged = for_model(&copies.join(format!("{id}.jpg")))
-            .map_err(|e| ModelError::Answer(e.to_string()))
-            .and_then(|jpeg| judge.judge(&jpeg));
-        match judged {
-            Ok(judgement) if (1.0..=9.0).contains(&judgement.mark) => {
-                marks.insert(id, judgement);
+        if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
+            match judge.judge(&jpeg) {
+                Ok(judgement) if (1.0..=9.0).contains(&judgement.mark) => {
+                    marks.insert(id, judgement);
+                }
+                Ok(_) | Err(ModelError::Answer(_)) => failed += 1,
+                Err(ModelError::Gone(_)) => {
+                    unasked = photos.len() - done;
+                    break;
+                }
             }
-            Ok(_) | Err(ModelError::Answer(_)) => failed += 1,
-            Err(ModelError::Gone(_)) => {
-                unasked = photos.len() - done;
-                break;
-            }
+        } else {
+            unreadable += 1;
         }
         progress(done + 1, photos.len());
     }
@@ -81,14 +83,20 @@ pub fn judge_all(
             "{failed} {photos} konnte das Modell nicht bewerten."
         ));
     }
-    if unasked > 0 {
-        let photos = if unasked == 1 {
-            "Foto ist"
-        } else {
-            "Fotos sind"
-        };
+    let left = |n| match n {
+        1 => "1 Foto ist ohne Bewertung geblieben".to_owned(),
+        n => format!("{n} Fotos sind ohne Bewertung geblieben"),
+    };
+    if unreadable > 0 {
         problems.push(format!(
-            "Das Modell antwortet nicht mehr. {unasked} {photos} ohne Bewertung geblieben."
+            "{}: Die Kopie ließ sich nicht lesen.",
+            left(unreadable)
+        ));
+    }
+    if unasked > 0 {
+        problems.push(format!(
+            "Das Modell antwortet nicht mehr. {}.",
+            left(unasked)
         ));
     }
     (marks, problems)
@@ -193,10 +201,10 @@ mod tests {
     }
 
     #[test]
-    fn photos_that_cannot_be_judged_are_only_counted() {
+    fn photos_that_cannot_be_judged_are_only_counted_by_the_cause() {
         let days = [day(1, 5)];
         let dir = copies(&days);
-        // This one has no copy, so nobody is asked.
+        // This one has no copy: nobody is asked, and it is not the fault of the model.
         let missing = dir.path().join(format!("{}.jpg", Uuid::from_u128(2)));
         std::fs::remove_file(missing).unwrap();
         let judge = Played::new(vec![good(7.0), bad(), good(6.0), bad()]);
@@ -204,7 +212,13 @@ mod tests {
         let progress = |done, all| seen.borrow_mut().push((done, all));
         let (marks, problems) = judge_all(&judge, &days, dir.path(), &progress);
         assert_eq!((judge.calls.get(), marks.len()), (4, 2));
-        assert_eq!(problems, ["3 Fotos konnte das Modell nicht bewerten."]);
+        assert_eq!(
+            problems,
+            [
+                "2 Fotos konnte das Modell nicht bewerten.",
+                "1 Foto ist ohne Bewertung geblieben: Die Kopie ließ sich nicht lesen.",
+            ]
+        );
         assert_eq!(
             *seen.borrow(),
             [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]
