@@ -490,6 +490,7 @@ pub(crate) mod tests {
                     middle: 0.5,
                 },
                 score: 0.5,
+                marked: false,
             }
         };
         days(source)

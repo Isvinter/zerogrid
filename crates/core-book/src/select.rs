@@ -65,6 +65,9 @@ pub struct Rated {
     pub measured: Measured,
     /// The higher, the better; from 0 to 1.
     pub score: f32,
+    /// Whether the score is the rank of a mark. Only such scores can be
+    /// compared from day to day.
+    pub marked: bool,
 }
 
 /// The photos of a day, parted into those of the book and the rest; both in
@@ -125,14 +128,18 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
     let usual = most_frequent(standing.iter().filter_map(|&i| kinds[i])).map(|(kind, _)| kind);
     let rated: Vec<Rated> = photos
         .into_iter()
-        .map(|(photo, measured, judged)| Rated {
-            score: if by_mark {
-                judged.map_or(0.5, |(_, rank)| rank.clamp(0.0, 1.0))
-            } else {
-                score(&measured, &sharpnesses)
-            },
-            photo,
-            measured,
+        .map(|(photo, measured, judged)| {
+            let rank = judged.map(|(_, rank)| rank).filter(|rank| !rank.is_nan());
+            Rated {
+                score: if by_mark {
+                    rank.map_or(0.5, |rank| rank.clamp(0.0, 1.0))
+                } else {
+                    score(&measured, &sharpnesses)
+                },
+                marked: by_mark && rank.is_some(),
+                photo,
+                measured,
+            }
         })
         .collect();
 
@@ -180,7 +187,7 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
 }
 
 /// The photo for the title: the best chosen one that is not upright, else the
-/// best chosen one.
+/// best chosen one. One with a mark comes before one without.
 pub fn cover(days: &[Picked]) -> Option<Uuid> {
     days.iter()
         .flat_map(|day| &day.chosen)
@@ -189,6 +196,7 @@ pub fn cover(days: &[Picked]) -> Option<Uuid> {
             a.measured
                 .portrait()
                 .cmp(&b.measured.portrait())
+                .then_with(|| b.marked.cmp(&a.marked))
                 .then_with(|| b.score.total_cmp(&a.score))
                 .then_with(|| key(a).cmp(&key(b)))
                 .then_with(|| a.photo.file.cmp(&b.photo.file))
@@ -275,41 +283,39 @@ fn most_frequent(kinds: impl Iterator<Item = Kind>) -> Option<(Kind, usize)> {
 }
 
 /// Gives each kind that is among the `standing` photos but not among the
-/// `chosen` ones the place of the weakest photo of the most frequent kind.
-/// `Other` is no kind to miss. No place is free here: as long as there is one,
-/// all photos are chosen.
+/// `chosen` ones the place of the weakest photo of the most frequent kind, as
+/// long as that has enough; the best first. `Other` is no kind to miss. No
+/// place is free here: as long as there is one, all photos are chosen.
 fn add_rare_kinds(
     standing: &[usize],
     rated: &[Rated],
     kinds: &[Option<Kind>],
     chosen: &mut [bool],
 ) {
-    let better = |a: usize, b: usize| rated[b].score.total_cmp(&rated[a].score).then(a.cmp(&b));
-    for kind in KINDS.into_iter().filter(|&kind| kind != Kind::Other) {
-        let of = |kind: Kind| {
-            standing
-                .iter()
-                .copied()
-                .filter(move |&i| kinds[i] == Some(kind))
-        };
-        if of(kind).any(|i| chosen[i]) {
-            continue;
-        }
-        let best = of(kind).min_by(|&a, &b| better(a, b));
-        let Some(best) = best.filter(|&i| rated[i].score >= RARE_RANK) else {
-            continue;
-        };
+    let better = |a: &usize, b: &usize| {
+        let by_score = rated[*b].score.total_cmp(&rated[*a].score);
+        by_score.then(a.cmp(b))
+    };
+    let of = |kind: Kind| {
+        let photos = standing.iter().copied();
+        photos.filter(move |&i| kinds[i] == Some(kind))
+    };
+    let mut missing: Vec<usize> = KINDS
+        .into_iter()
+        .filter(|&kind| kind != Kind::Other && !of(kind).any(|i| chosen[i]))
+        .filter_map(|kind| of(kind).min_by(better))
+        .filter(|&i| rated[i].score >= RARE_RANK)
+        .collect();
+    missing.sort_by(better);
+    for rare in missing {
         let taken = standing.iter().filter(|&&i| chosen[i]);
         let most = most_frequent(taken.filter_map(|&i| kinds[i]));
         let Some((most, _)) = most.filter(|&(_, count)| count >= FREQUENT) else {
             break;
         };
-        let weakest = of(most)
-            .filter(|&i| chosen[i])
-            .max_by(|&a, &b| better(a, b));
-        if let Some(weakest) = weakest {
+        if let Some(weakest) = of(most).filter(|&i| chosen[i]).max_by(better) {
             chosen[weakest] = false;
-            chosen[best] = true;
+            chosen[rare] = true;
         }
     }
 }
@@ -675,6 +681,22 @@ mod tests {
     }
 
     #[test]
+    fn the_best_of_the_missing_kinds_gets_in_first() {
+        // The landscapes have room for two others only.
+        let photos = vec![
+            marked(shot(1, Some(0), 1.0), 1.0),
+            of_kind(shot(2, Some(SECOND), 1.0), Kind::Lodging, 0.2),
+            of_kind(shot(3, Some(2 * SECOND), 1.0), Kind::People, 0.2),
+            of_kind(shot(4, Some(3 * SECOND), 1.0), Kind::Detail, 0.9),
+            marked(shot(5, Some(HOUR), 1.0), 0.9),
+            marked(shot(6, Some(2 * HOUR), 1.0), 0.8),
+            marked(shot(7, Some(3 * HOUR), 1.0), 0.7),
+        ];
+        // Of the two equal ones the earlier.
+        assert_eq!(ids(&pick(photos, Amount::Short).chosen), [1, 2, 4, 5]);
+    }
+
+    #[test]
     fn of_equally_weak_ones_the_last_makes_room() {
         let mut photos = full_day_and(Kind::Detail, 0.3);
         photos[3] = marked(photos[3].clone(), 0.8);
@@ -752,6 +774,18 @@ mod tests {
         );
         assert_eq!(score_of(&p, 3), 0.5);
         assert_eq!(score_of(&p, 1), 0.2);
+    }
+
+    #[test]
+    fn a_rank_that_is_no_number_counts_as_the_middle() {
+        let photos = vec![
+            marked(shot(1, Some(0), 1.0), f32::NAN),
+            marked(shot(2, Some(HOUR), 1.0), 0.2),
+        ];
+        let p = pick(photos, Amount::Normal);
+        assert_eq!(score_of(&p, 1), 0.5);
+        // It is no mark, so the other one is the cover.
+        assert_eq!(cover(&[p]), Some(Uuid::from_u128(2)));
     }
 
     #[test]
@@ -971,6 +1005,45 @@ mod tests {
             Amount::Normal,
         );
         assert_eq!(cover(&[first, second]), Some(Uuid::from_u128(3)));
+    }
+
+    #[test]
+    fn a_marked_landscape_is_the_cover_before_one_without_a_mark() {
+        let next_day = Some(24 * HOUR);
+        let judged = pick(
+            vec![
+                marked(shot(1, Some(0), 1.0), 0.9),
+                marked(shot(2, Some(HOUR), 1.0), 0.1),
+                shot(3, Some(2 * HOUR), 1.0),
+            ],
+            Amount::Normal,
+        );
+        let unjudged = pick(vec![shot(4, next_day, 900.0)], Amount::Normal);
+        assert_eq!(unjudged.chosen[0].score, 1.0);
+        let days = [unjudged.clone(), judged.clone()];
+        assert_eq!(cover(&days), Some(Uuid::from_u128(1)));
+        // A weak mark is still one; the 0.5 of the third photo is none.
+        let mut weak = judged;
+        weak.chosen.remove(0);
+        assert_eq!(cover(&[unjudged.clone(), weak]), Some(Uuid::from_u128(2)));
+        // But any landscape comes before an upright photo.
+        let portrait = marked(upright(shot(5, Some(0), 1.0)), 1.0);
+        let portrait = pick(vec![portrait], Amount::Normal);
+        assert_eq!(cover(&[portrait, unjudged]), Some(Uuid::from_u128(4)));
+    }
+
+    #[test]
+    fn a_mark_that_did_not_count_does_not_help_to_the_cover() {
+        // One of three has a mark, so the day is taken as without a model.
+        let day = pick(
+            vec![
+                marked(shot(1, Some(0), 1.0), 1.0),
+                shot(2, Some(HOUR), 9.0),
+                shot(3, Some(2 * HOUR), 5.0),
+            ],
+            Amount::Normal,
+        );
+        assert_eq!(cover(&[day]), Some(Uuid::from_u128(2)));
     }
 
     #[test]

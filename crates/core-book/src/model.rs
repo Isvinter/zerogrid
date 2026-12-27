@@ -60,10 +60,10 @@ pub fn judge_all(
             .map_err(|e| ModelError::Answer(e.to_string()))
             .and_then(|jpeg| judge.judge(&jpeg));
         match judged {
-            Ok(judgement) => {
+            Ok(judgement) if (1.0..=9.0).contains(&judgement.mark) => {
                 marks.insert(id, judgement);
             }
-            Err(ModelError::Answer(_)) => failed += 1,
+            Ok(_) | Err(ModelError::Answer(_)) => failed += 1,
             Err(ModelError::Gone(_)) => {
                 unasked = photos.len() - done;
                 break;
@@ -203,6 +203,19 @@ mod tests {
         assert_eq!((judge.calls.get(), marks.len()), (4, 2));
         assert_eq!(problems, ["3 Fotos konnte das Modell nicht bewerten."]);
         assert_eq!(*seen.borrow(), [(1, 5), (2, 5), (3, 5), (4, 5), (5, 5)]);
+    }
+
+    #[test]
+    fn a_mark_off_the_scale_is_none() {
+        let days = [day(1, 7)];
+        let dir = copies(&days);
+        let marks = [f32::NAN, 0.99, 1.0, 9.0, 9.01, f32::INFINITY, -5.0];
+        let judge = Played::new(marks.map(good).into());
+        let (marks, problems) = judge_all(&judge, &days, dir.path(), &|_, _| {});
+        let mut kept: Vec<Uuid> = marks.into_keys().collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [Uuid::from_u128(3), Uuid::from_u128(4)]);
+        assert_eq!(problems, ["5 Fotos konnte das Modell nicht bewerten."]);
     }
 
     #[test]
