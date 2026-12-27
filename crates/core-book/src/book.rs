@@ -242,13 +242,12 @@ pub fn notes_left_out(source: &Source, book: &Book) -> usize {
 }
 
 fn book_photo(rated: &Rated) -> BookPhoto {
-    let caption = rated.judgement.as_ref().map(|j| j.caption.clone());
     BookPhoto {
         taken: rated.photo.taken,
         width: rated.measured.width,
         height: rated.measured.height,
         score: rated.score,
-        caption: caption.unwrap_or_default().into(),
+        caption: String::new().into(),
         crop: Crop {
             x: 0.5,
             y: rated.measured.middle,
@@ -424,7 +423,6 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::picture::Measured;
-    use crate::select::Judgement;
     use crate::source::{Note, Photo};
 
     pub(crate) const HOUR: i64 = 3_600_000;
@@ -467,7 +465,6 @@ pub(crate) mod tests {
                     print: 0,
                     middle: 0.5,
                 },
-                judgement: None,
                 score: 0.5,
             }
         };
@@ -612,10 +609,6 @@ pub(crate) mod tests {
         let mut picked = days_of(&source);
         let spare = picked[0].chosen.pop().unwrap();
         picked[0].spare.push(spare);
-        picked[1].chosen[0].judgement = Some(Judgement {
-            mark: 9,
-            caption: "Ein See".into(),
-        });
         let book = make(&source, &picked, Amount::Many);
         assert_eq!((book.version, book.amount), (1, Amount::Many));
         assert_eq!(book.id.get_version_num(), 7);
@@ -631,7 +624,6 @@ pub(crate) mod tests {
         assert_eq!(photo.caption.shown(), "");
         assert_eq!(*photo.crop.shown(), Crop { x: 0.5, y: 0.5 });
         assert!(!photo.left_out);
-        assert_eq!(book.photos[&id(101)].caption.shown(), "Ein See");
         assert_eq!(*book.cover.shown(), Some(id(1)));
         assert_eq!(book.period, "1. bis 2. Januar 1970");
         assert_eq!(book.title.shown(), "Fotobuch");

@@ -27,6 +27,9 @@ const FIT: &str = concat!(
 );
 const COPY_QUALITY: u8 = 92;
 const CUT_QUALITY: u8 = 90;
+/// The longer side of a picture for a model, at most.
+const MODEL_SIDE: u32 = 896;
+const MODEL_QUALITY: u8 = 85;
 /// The longer side of the picture the sharpness is measured on.
 const SHARPNESS_SIDE: u32 = 512;
 /// The most photos that are worked on at a time; each may take 30 MB.
@@ -207,11 +210,8 @@ fn measure(image: &RgbImage) -> Measured {
     let longer = width.max(height);
     let resized;
     let small = if longer > SHARPNESS_SIDE {
-        let side = |side: u32| {
-            let scaled = u64::from(side) * u64::from(SHARPNESS_SIDE) / u64::from(longer);
-            u32::try_from(scaled).unwrap_or(SHARPNESS_SIDE).max(1)
-        };
-        resized = imageops::resize(&grey, side(width), side(height), FilterType::Triangle);
+        let (width, height) = scaled(width, height, SHARPNESS_SIDE);
+        resized = imageops::resize(&grey, width, height, FilterType::Triangle);
         &resized
     } else {
         &grey
@@ -224,6 +224,15 @@ fn measure(image: &RgbImage) -> Measured {
         print: difference_hash(small),
         middle: middle(small),
     }
+}
+
+/// The size of the same shape with this `longer` side.
+fn scaled(width: u32, height: u32, longer: u32) -> (u32, u32) {
+    let side = |side: u32| {
+        let scaled = u64::from(side) * u64::from(longer) / u64::from(width.max(height).max(1));
+        u32::try_from(scaled).unwrap_or(longer).max(1)
+    };
+    (side(width), side(height))
 }
 
 /// Finds [`Measured::middle`]: what is cut off has as little detail as can be,
@@ -356,9 +365,7 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     if ![w_mm, h_mm, dpi].iter().all(|v| v.is_finite() && *v > 0.0) {
         return Err(picture_error("the place for it has no size"));
     }
-    let bytes = std::fs::read(copy)
-        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
-    let image = decode(&bytes)?.0;
+    let image = read_copy(copy)?;
     let (width, height) = image.dimensions();
     let scale = pixels_per_mm(width, height, w_mm, h_mm);
     let part = |side_mm: f32, whole: u32| ((side_mm * scale).round() as u32).clamp(1, whole);
@@ -376,6 +383,24 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
         shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
     }
     encode(&shown, CUT_QUALITY)
+}
+
+/// A small JPEG of a book copy for a model, its longer side at most 896 px,
+/// never enlarged and with nothing but the picture in it.
+pub fn for_model(copy: &Path) -> Result<Vec<u8>, BookError> {
+    let mut image = read_copy(copy)?;
+    let (width, height) = image.dimensions();
+    if width.max(height) > MODEL_SIDE {
+        let (width, height) = scaled(width, height, MODEL_SIDE);
+        image = imageops::resize(&image, width, height, FilterType::CatmullRom);
+    }
+    encode(&image, MODEL_QUALITY)
+}
+
+fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
+    let bytes = std::fs::read(copy)
+        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
+    Ok(decode(&bytes)?.0)
 }
 
 /// How many pixels of a photo come on a millimetre of a place it fills.
@@ -1000,6 +1025,40 @@ mod tests {
             taken: None,
             place: None,
         }
+    }
+
+    #[test]
+    fn the_picture_for_a_model_is_small_and_bare() {
+        let dir = tempfile::tempdir().unwrap();
+        let sized = |w: u32, h: u32| {
+            let path = dir.path().join(format!("{w}x{h}.jpg"));
+            let image = RgbImage::from_pixel(w, h, image::Rgb([200, 60, 60]));
+            std::fs::write(&path, encode(&image, 92).unwrap()).unwrap();
+            path
+        };
+        let copy = sized(1800, 1350);
+        let time = Value::Ascii(vec![b"2013:07:13 07:20:00".to_vec()]);
+        with_exif(&copy, &[field(Tag::DateTimeOriginal, time)]);
+        assert!(crate::exif::read_taken(&copy).is_some());
+        let jpeg = for_model(&copy).unwrap();
+        let small = dir.path().join("small.jpg");
+        std::fs::write(&small, &jpeg).unwrap();
+        assert!(exif_of(&small).is_none());
+        let (image, profile) = decoded(&jpeg);
+        assert_eq!(image.dimensions(), (896, 672));
+        assert!(profile.is_none());
+        assert!(close(image.get_pixel(400, 300).0, [200, 60, 60], 4));
+
+        for (w, h, expected) in [
+            (1350, 1800, (672, 896)),
+            (3600, 2, (896, 1)),
+            // Never enlarged.
+            (400, 300, (400, 300)),
+        ] {
+            let jpeg = for_model(&sized(w, h)).unwrap();
+            assert_eq!(decoded(&jpeg).0.dimensions(), expected);
+        }
+        assert!(for_model(&dir.path().join("missing.jpg")).is_err());
     }
 
     /// Grey, with fine stripes in the rows from `from` to `to`, in a column
