@@ -25,15 +25,17 @@
 #set par(leading: 0.35em, spacing: 0.35em, justify: false)
 
 // Size in mm, the look, and how the text is put together. Marks belong to the
-// first and the last word.
+// first and the last word. `least`: how small, in percent, words of the user may
+// get before they are cut short.
 #let plain(it, body) = body
 #let styles = (
-  title: (size: 13, look: text.with(fill: white), at: center, whole: plain),
+  title: (size: 13, look: text.with(fill: white), at: center, whole: plain, least: 45),
   period: (size: 5, look: text.with(fill: white), at: center, whole: plain),
   heading: (size: 8.5, look: text.with(fill: blue, weight: "bold"), at: left, whole: plain),
-  body: (size: 4.8, look: text.with(fill: black), at: left, whole: plain),
+  body: (size: 4.8, look: text.with(fill: black), at: left, whole: plain, least: 40),
   caption: (
     size: 3.8,
+    least: 35,
     look: text.with(fill: grey),
     at: left,
     whole: (it, body) => {
@@ -44,6 +46,7 @@
   ),
   quote: (
     size: 5.4,
+    least: 50,
     look: text.with(fill: blue, style: "italic"),
     at: left,
     whole: plain,
@@ -62,9 +65,13 @@
 // 100 % to 70 %.
 #let steps = range(100, 69, step: -5).map(n => n / 100)
 
+// Smaller ones, only where a text would be cut short otherwise.
+#let smaller(style) = range(65, style.at("least", default: 70) - 1, step: -5).map(n => n / 100)
+
 // A text in an area `height` mm high: with the first of the sizes at which it
-// fits, else with words broken that are wider than the area. If it does not fit
-// at all it is cut short, or `none` without `cut`. Needs a context.
+// fits, else with words broken that are wider than the area. Then the same with
+// the smaller sizes, and last without its own lines. If it does not fit at all
+// it is cut short, or `none` without `cut`. Needs a context.
 #let fit(it, height, sizes, cut: true) = {
   let style = styles.at(it.style)
   let (open, close) = style.at("marks", default: ("", ""))
@@ -93,11 +100,16 @@
   }
   let string = open + it.text + close
   let words = string.split(regex("[ \n]")).dedup()
+  let lined = if "\n" in string { (string, string.replace(regex("\n+"), " ")) } else { (string,) }
 
-  let scale = sizes.find(s => words.all(w => not wide(s, w)) and low(s, string))
-  if scale != none { return whole(scale, string) }
-  let scale = sizes.find(s => low(s, broken(s, string)))
-  if scale != none { return whole(scale, broken(scale, string)) }
+  for string in lined {
+    for sizes in if cut { (sizes, smaller(style)) } else { (sizes,) } {
+      let scale = sizes.find(s => words.all(w => not wide(s, w)) and low(s, string))
+      if scale != none { return whole(scale, string) }
+      let scale = sizes.find(s => low(s, broken(s, string)))
+      if scale != none { return whole(scale, broken(scale, string)) }
+    }
+  }
   if not cut { return none }
 
   let scale = sizes.last()

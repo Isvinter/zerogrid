@@ -33,6 +33,9 @@ const NO_QUOTE: f32 = 5.0;
 const NO_SECOND: f32 = 0.5;
 /// Places of one shape differ by less than this share.
 const SAME_SHAPE: f32 = 0.01;
+/// Up to this length of its longer side, measured by the other one, a photo is
+/// nearly square: it suits upright places and landscape ones.
+const NEARLY_SQUARE: f32 = 1.15;
 
 /// The room for photos on both pages of a spread, in mm².
 const SPREAD_AREA: f32 = 2.0 * 268.0 * 153.0;
@@ -41,6 +44,12 @@ const SPREAD_AREA: f32 = 2.0 * 268.0 * 153.0;
 const TABLE_MOST: usize = 12;
 
 type Photos = BTreeMap<Uuid, BookPhoto>;
+
+/// The name of a template, and which slot is in each of its places, as in
+/// [`Laid::places`].
+pub(crate) type Layout = (String, Vec<Uuid>);
+/// The templates for a number of photos and what the page begins with.
+type Templates = fn(usize, Start) -> Vec<Template>;
 
 /// The spreads of a book. `routes[i]` are the routes that end on day `i`. Those
 /// that are `in_table` have no spread of their own, but share the last ones.
@@ -102,43 +111,70 @@ pub(crate) fn spreads(
 /// text or a quote of its day changed: they need room. The first spread of a day also depends on
 /// whether there is a second note, though that one stands on the next. No other
 /// spread is touched, and texts, captions and crops stay. So does a layout the
-/// user chose, as long as it has a fitting place for every photo.
+/// user chose, as long as it has a fitting place for every photo and room for the
+/// words.
 pub fn relayout(book: &mut Book, spread: usize) {
-    let Some((before, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
+    lay_out(book, spread, None);
+}
+
+/// As [`relayout`], but where nothing that differs from `before` asks for
+/// another layout, the one there stays, even if by now the pages before it
+/// would make another one a little better.
+pub(crate) fn relayout_since(before: &Book, book: &mut Book, spread: usize) {
+    lay_out(book, spread, Some(before));
+}
+
+fn lay_out(book: &mut Book, spread: usize, before: Option<&Book>) {
+    let Some((earlier, [this, ..])) = book.spreads.split_at_mut_checked(spread) else {
         return;
     };
-    let previous = last_template(before);
-    let words = |day: usize, part| match book.days.get(day) {
-        Some(day) => Words::on(day, part),
-        None => Words::NONE,
-    };
-    match this {
-        Spread::Day { day, laid, .. } => {
-            let part = before
-                .iter()
-                .filter(|s| matches!(s, Spread::Day { day: other, .. } if other == day))
-                .count();
-            let words = words(*day, part);
-            let new = lay(&book.photos, &laid.slots, full, words, previous);
-            suggest(laid, new, &book.photos);
+    let (templates, part) = (templates_of(this), part_of(earlier, this));
+    let mut previous = last_template(earlier).map(str::to_owned);
+    for (half, (day, laid)) in this.days_mut().into_iter().enumerate() {
+        let lay_in = |days: &[BookDay], photos: &Photos, slots: &[Slot]| {
+            let words = Words::of(days, day, part);
+            lay(photos, slots, templates, words, previous.as_deref())
+        };
+        let new = lay_in(&book.days, &book.photos, &laid.slots);
+        let old = before.and_then(|before| {
+            let days = before.spreads.get(spread)?.days();
+            let (_, laid) = days.get(half)?;
+            Some(lay_in(&before.days, &before.photos, &laid.slots))
+        });
+        let words = Words::of(&book.days, day, part);
+        let fits = fits(laid, &book.photos, words, has_quote(&new.0));
+        if !fits || old.as_ref() != Some(&new) {
+            suggest(laid, new, fits);
         }
-        Spread::TwoDays { left, right, .. } => {
-            let mut previous = previous;
-            for Half { day, laid } in [left, right] {
-                let new = lay(&book.photos, &laid.slots, half, words(*day, 0), previous);
-                suggest(laid, new, &book.photos);
-                previous = Some(laid.template.shown());
-            }
-        }
-        Spread::Route { .. } | Spread::Tours { .. } => {}
+        previous = Some(laid.template.shown().clone());
     }
 }
 
+/// How many spreads of its day come before a spread; 0 for one that is shared.
+fn part_of(earlier: &[Spread], this: &Spread) -> usize {
+    let Spread::Day { day, .. } = this else {
+        return 0;
+    };
+    let same = |s: &&Spread| matches!(s, Spread::Day { day: other, .. } if other == day);
+    earlier.iter().filter(same).count()
+}
+
+fn templates_of(spread: &Spread) -> Templates {
+    match spread {
+        Spread::TwoDays { .. } => half,
+        _ => full,
+    }
+}
+
+fn has_quote(template: &str) -> bool {
+    named(template).is_some_and(|template| template.quote.is_some())
+}
+
 /// Changes what is suggested. What the user chose stays as it looked, if it
-/// still fits.
-fn suggest(laid: &mut Laid, (template, places): (String, Vec<Uuid>), photos: &Photos) {
+/// still `fits`.
+fn suggest(laid: &mut Laid, (template, places): Layout, fits: bool) {
     let chosen = laid.template.edited.is_some() || laid.places.edited.is_some();
-    if chosen && fits(laid, photos) {
+    if chosen && fits {
         // Where only one of the two was chosen, the other goes with it.
         laid.template.edited = Some(laid.template.shown().clone());
         laid.places.edited = Some(laid.places.shown().clone());
@@ -150,25 +186,102 @@ fn suggest(laid: &mut Laid, (template, places): (String, Vec<Uuid>), photos: &Ph
     laid.places.suggested = places;
 }
 
-/// Whether the layout shown has one place for each photo that is not left out,
-/// and none is upright where its photo is not.
-fn fits(laid: &Laid, photos: &Photos) -> bool {
+/// The layouts that fit the photos and words of a spread, in a fixed order: that
+/// of [`crate::Edit::Layout`], which goes from the last one to the first again.
+/// Each is named as its template. For two days on a spread, each layout of the
+/// left one is there with each of the right one, their names parted by " || ".
+/// None for a way and a table of tours.
+pub fn layouts(book: &Book, spread: usize) -> Vec<String> {
+    let name = |halves: Vec<Layout>| {
+        let names: Vec<String> = halves.into_iter().map(|(name, _)| name).collect();
+        names.join(" || ")
+    };
+    choices(book, spread).into_iter().map(name).collect()
+}
+
+/// The same as [`layouts`], each with a layout for each half of the spread.
+pub(crate) fn choices(book: &Book, spread: usize) -> Vec<Vec<Layout>> {
+    let Some((earlier, [this, ..])) = book.spreads.split_at_checked(spread) else {
+        return Vec::new();
+    };
+    let (templates, part) = (templates_of(this), part_of(earlier, this));
+    let of_halves = this.days().into_iter().map(|(day, laid)| {
+        let words = Words::of(&book.days, day, part);
+        layouts_of(laid, &book.photos, templates, words)
+    });
+    let with_each = |all: Vec<Vec<Layout>>, half: Vec<Layout>| {
+        let longer = |start: &Vec<Layout>| {
+            let start = start.clone();
+            let longer = |next: &Layout| [&start[..], std::slice::from_ref(next)].concat();
+            half.iter().map(longer).collect::<Vec<_>>()
+        };
+        all.iter().flat_map(longer).collect()
+    };
+    let all = of_halves.fold(vec![Vec::new()], with_each);
+    // Without a day there is one layout of nothing.
+    all.into_iter()
+        .filter(|halves| !halves.is_empty())
+        .collect()
+}
+
+/// The layouts of one day on a spread: the suggested one, and all that fit and
+/// have a place for a quote just as that one has.
+fn layouts_of(laid: &Laid, photos: &Photos, templates: Templates, words: Words) -> Vec<Layout> {
+    let visible = Visible::of(photos, &laid.slots);
+    let suggested = (&laid.template.suggested, &laid.places.suggested);
+    let quoted = has_quote(suggested.0);
+    let layout_in = |template: Template| {
+        if template.name == *suggested.0 {
+            return Some((template.name, suggested.1.clone()));
+        }
+        let fits = template.quote.is_some() == quoted && has_room(&template, words, quoted);
+        let suits = |template: &Template, order: &[usize], photos: &[&BookPhoto]| {
+            suit(template, order.iter().map(|&i| photos[i]))
+        };
+        fits.then(|| visible.best(&[template], words, None, &suits))?
+    };
+    let templates = templates(visible.slots.len(), words.start);
+    templates.into_iter().filter_map(layout_in).collect()
+}
+
+/// Whether the layout shown has a place for each photo that is not left out, of
+/// its shape, and room for the words. `quoted`: whether a quote can have a place.
+fn fits(laid: &Laid, photos: &Photos, words: Words, quoted: bool) -> bool {
     let shown = laid.shown(photos);
     let in_places: Option<Vec<Uuid>> = laid.in_places(photos).into_iter().collect();
     let Some((template, in_places)) = named(laid.template.shown()).zip(in_places) else {
         return false;
     };
-    let suits = |(id, place): (&Uuid, &Rect)| {
-        photos.get(id).is_some_and(|photo| {
-            let upright = photo.height.cmp(&photo.width);
-            // A square one suits either.
-            upright.is_eq() || upright == place.h.total_cmp(&place.w)
-        })
-    };
-    in_places.len() == template.places.len()
-        && in_places.len() == shown.len()
+    let of_places: Vec<&BookPhoto> = in_places.iter().filter_map(|id| photos.get(id)).collect();
+    of_places.len() == template.places.len()
+        && of_places.len() == shown.len()
         && shown.iter().all(|id| in_places.contains(id))
-        && in_places.iter().zip(&template.places).all(suits)
+        && suit(&template, of_places.into_iter())
+        && has_room(&template, words, quoted)
+}
+
+/// Whether none of the photos, in the order of the places, stands upright where
+/// it is not, or the other way round.
+fn suit<'a>(template: &Template, photos: impl Iterator<Item = &'a BookPhoto>) -> bool {
+    let suits = |(photo, place): (&BookPhoto, &Rect)| {
+        let shape = shape(photo);
+        shape.max(1.0 / shape) <= NEARLY_SQUARE || (shape > 1.0) == (place.w > place.h)
+    };
+    photos.zip(&template.places).all(suits)
+}
+
+/// Whether a template has room for the text of a day, and for its quote if that
+/// can have a place, and no hole for one that is not there.
+fn has_room(template: &Template, words: Words, quoted: bool) -> bool {
+    let start = template.start();
+    let for_text = start == words.start || (start, words.start) == (Start::Text, Start::Line);
+    let for_quote = match (&template.quote, words.quote) {
+        (None, _) => !quoted,
+        (Some(_), Quote::None) => false,
+        (Some(_), Quote::AtText) => !template.quote_on_right(),
+        (Some(_), Quote::OnEither | Quote::Second) => true,
+    };
+    for_text && for_quote
 }
 
 /// The words of a day that need room on a spread.
@@ -207,6 +320,11 @@ impl Words {
         start: Start::Photos,
         quote: Quote::None,
     };
+
+    fn of(days: &[BookDay], day: usize, part: usize) -> Words {
+        days.get(day)
+            .map_or(Words::NONE, |day| Words::on(day, part))
+    }
 
     /// Those on a spread of a day, of which the first is 0.
     fn on(day: &BookDay, part: usize) -> Words {
@@ -256,7 +374,7 @@ fn slots(ids: &[Uuid]) -> Vec<Slot> {
 fn laid(
     photos: &Photos,
     ids: &[Uuid],
-    templates: impl Fn(usize, Start) -> Vec<Template>,
+    templates: Templates,
     words: Words,
     previous: Option<&str>,
 ) -> Laid {
@@ -269,67 +387,121 @@ fn laid(
     }
 }
 
-/// The name of the best template for those of `slots` whose photo is not left
-/// out, and them, as in [`Laid::places`], in the order of its places. `slots`
-/// are in the order of time.
-/// `templates` gives those for a number of photos and what the page begins
-/// with; there is one for every number a spread or half of one is given.
+/// The best layout for those of `slots` whose photo is not left out. They are in
+/// the order of time. There is one for every number of photos a spread or half
+/// of one is given.
 fn lay(
     photos: &Photos,
     slots: &[Slot],
-    templates: impl Fn(usize, Start) -> Vec<Template>,
+    templates: Templates,
     words: Words,
     previous: Option<&str>,
-) -> (String, Vec<Uuid>) {
-    let (ids, shown): (Vec<Uuid>, Vec<&BookPhoto>) = slots
-        .iter()
-        .filter_map(|slot| Some((slot.photo.suggested, photos.get(slot.photo.shown())?)))
-        .filter(|(_, photo)| !photo.left_out)
-        .unzip();
-    // The first of the least cost wins: templates come in their order, and
-    // orders with fewer photos out of time first.
-    let templates = templates(shown.len(), words.start);
-    let orders = orders(shown.len());
-    let best = |allowed: &dyn Fn(&Template, &[usize]) -> bool| {
-        templates
-            .iter()
-            .flat_map(|template| orders.iter().map(move |order| (template, order)))
-            .filter(|(template, (_, order))| allowed(template, order))
-            .min_by_key(|(template, (swapped, order))| {
-                let when = |costly: bool, cost: f32| if costly { cost } else { 0.0 };
-                let again = when(previous == Some(template.name.as_str()), SAME_AGAIN);
-                let missing = when(template.quote.is_none(), words.quote.missing());
-                let in_places = order.iter().map(|&i| shown[i]);
-                let cost = cost(template, in_places, words.quote)
-                    + again
-                    + missing
-                    + OUT_OF_ORDER * *swapped as f32;
-                // Rounded, as the same summands in another order may differ a bit.
-                (cost * 10_000.0).round() as i64
-            })
-    };
+) -> Layout {
+    let visible = Visible::of(photos, slots);
+    let templates = templates(visible.slots.len(), words.start);
     // Room for a quote that is not there would be a hole.
-    let plain = || best(&|template, _| template.quote.is_none());
+    let plain = |template: &Template, _: &[usize], _: &[&BookPhoto]| template.quote.is_none();
+    let best = |allowed: Allowed| visible.best(&templates, words, previous, allowed);
     let best = match words.quote {
-        Quote::None => plain(),
-        Quote::AtText => best(&|template, _| !template.quote_on_right()),
-        Quote::OnEither => best(&|_, _| true),
-        Quote::Second => plain().and_then(|(plain, (_, order))| {
-            let before = cut_offs(plain, order, &shown);
-            best(&|template, order| {
-                let lost = cut_offs(template, order, &shown);
+        Quote::None => best(&plain),
+        Quote::AtText => best(&|template, _, _| !template.quote_on_right()),
+        Quote::OnEither => best(&|_, _, _| true),
+        Quote::Second => best(&plain).and_then(|(name, places)| {
+            let of_places = |id: &Uuid| visible.slots.iter().position(|slot| slot == id);
+            let plain: Vec<usize> = places.iter().filter_map(of_places).collect();
+            let without = templates.iter().find(|t| t.name == name)?;
+            best(&|template, order, photos| {
+                let lost = cut_offs(template, order, photos);
+                let before = cut_offs(without, &plain, photos);
                 let mut both = lost.iter().zip(&before);
                 template.quote.is_none() || both.all(|(lost, before)| *lost < before + SAME_SHAPE)
             })
         }),
     };
-    match best {
-        Some((template, (_, order))) => (
-            template.name.clone(),
-            order.iter().map(|&i| ids[i]).collect(),
-        ),
-        None => (String::new(), ids),
+    best.unwrap_or((String::new(), visible.slots))
+}
+
+/// Says whether photos, given in the order of time, may stand in this order in
+/// the places of a template.
+type Allowed<'a> = &'a dyn Fn(&Template, &[usize], &[&BookPhoto]) -> bool;
+
+/// The slots whose photo is not left out, in the order of time.
+struct Visible<'a> {
+    /// Named as in [`Laid::places`].
+    slots: Vec<Uuid>,
+    shown: Vec<&'a BookPhoto>,
+    /// The photos suggested for them.
+    suggested: Vec<&'a BookPhoto>,
+}
+
+impl<'a> Visible<'a> {
+    fn of(photos: &'a Photos, slots: &[Slot]) -> Self {
+        let mut visible = Visible {
+            slots: Vec::new(),
+            shown: Vec::new(),
+            suggested: Vec::new(),
+        };
+        for Slot { photo } in slots {
+            let shown = photos.get(photo.shown()).filter(|photo| !photo.left_out);
+            let Some(shown) = shown else { continue };
+            visible.slots.push(photo.suggested);
+            visible.shown.push(shown);
+            let suggested = photos.get(&photo.suggested);
+            visible.suggested.push(suggested.unwrap_or(shown));
+        }
+        visible
     }
+
+    /// The best layout is that for the suggested photos, so that one the user put
+    /// in the place of another really stands there and is not moved for its
+    /// score. Only if a photo does not suit its place, it is that for those shown.
+    fn best(
+        &self,
+        templates: &[Template],
+        words: Words,
+        previous: Option<&str>,
+        allowed: Allowed,
+    ) -> Option<Layout> {
+        let best = |photos| best(templates, photos, words, previous, allowed);
+        let suits = |(template, order): &(&Template, Vec<usize>)| {
+            suit(template, order.iter().map(|&i| self.shown[i]))
+        };
+        let (template, order) = best(&self.suggested)
+            .filter(suits)
+            .or_else(|| best(&self.shown))?;
+        let places = order.iter().map(|&i| self.slots[i]).collect();
+        Some((template.name.clone(), places))
+    }
+}
+
+/// The template that costs least, with the order of the photos in its places.
+fn best<'t>(
+    templates: &'t [Template],
+    photos: &[&BookPhoto],
+    words: Words,
+    previous: Option<&str>,
+    allowed: Allowed,
+) -> Option<(&'t Template, Vec<usize>)> {
+    // The first of the least cost wins: templates come in their order, and
+    // orders with fewer photos out of time first.
+    let orders = orders(photos.len());
+    let best = templates
+        .iter()
+        .flat_map(|template| orders.iter().map(move |order| (template, order)))
+        .filter(|(template, (_, order))| allowed(template, order, photos))
+        .min_by_key(|(template, (swapped, order))| {
+            let when = |costly: bool, cost: f32| if costly { cost } else { 0.0 };
+            let again = when(previous == Some(template.name.as_str()), SAME_AGAIN);
+            let missing = when(template.quote.is_none(), words.quote.missing());
+            let in_places = order.iter().map(|&i| photos[i]);
+            let cost = cost(template, in_places, words.quote)
+                + again
+                + missing
+                + OUT_OF_ORDER * *swapped as f32;
+            // Rounded, as the same summands in another order may differ a bit.
+            (cost * 10_000.0).round() as i64
+        });
+    best.map(|(template, (_, order))| (template, order.clone()))
 }
 
 /// All orders of `n` things, each with how many pairs are out of order; by
@@ -391,9 +563,13 @@ fn cut_offs(template: &Template, order: &[usize], photos: &[&BookPhoto]) -> Vec<
 
 /// The share of a photo that is lost when it fills a place in its own shape.
 fn cut_off(photo: &BookPhoto, place: &Rect) -> f32 {
-    let shape = photo.width.max(1) as f32 / photo.height.max(1) as f32;
-    let wanted = place.w / place.h;
+    let (shape, wanted) = (shape(photo), place.w / place.h);
     1.0 - (shape / wanted).min(wanted / shape)
+}
+
+/// The width of a photo by its height.
+fn shape(photo: &BookPhoto) -> f32 {
+    photo.width.max(1) as f32 / photo.height.max(1) as f32
 }
 
 #[cfg(test)]
@@ -1069,6 +1245,13 @@ mod tests {
         assert_eq!(book.title.shown(), "Eigener Titel");
     }
 
+    fn of_a_line() -> Words {
+        Words {
+            start: Start::Line,
+            ..Words::NONE
+        }
+    }
+
     /// A book of one spread with these photos, for which the user chose the last
     /// layout that is not the suggested one.
     fn chosen(shapes: &[(u32, u32)]) -> (Book, Choice<String>, Choice<Vec<Uuid>>) {
@@ -1081,7 +1264,7 @@ mod tests {
         for other in others.filter(|t| t.quote.is_none() && t.name != suggested) {
             laid.template.edited = Some(other.name);
             laid.places.edited = Some(places.clone());
-            if fits(laid, &photos) {
+            if fits(laid, &photos, of_a_line(), false) {
                 break;
             }
         }
@@ -1094,18 +1277,20 @@ mod tests {
     fn a_new_layout_keeps_the_choice_of_the_user_if_it_fits() {
         let (mut book, template, places) = chosen(&[L; 4]);
         let first = Uuid::from_u128(1);
-        // Of the same shape, but much worse, so another layout is suggested.
+        // Of the same shape.
         let spare = Uuid::from_u128(9);
-        let photo = BookPhoto {
-            score: 0.0,
-            ..book.photos[&first].clone()
-        };
+        let photo = book.photos[&first].clone();
         book.photos.insert(spare, photo);
         day(&mut book, 0).slots[0].photo.edited = Some(spare);
-        book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+        // Now the biggest place is for another one, so another layout is suggested.
+        book.photos.values_mut().for_each(|p| p.score = 0.0);
+        book.photos.get_mut(&Uuid::from_u128(2)).unwrap().score = 1.0;
         relayout(&mut book, 0);
         let laid = day(&mut book, 0);
-        assert_ne!(laid.template.suggested, template.suggested);
+        assert_ne!(
+            (&laid.template.suggested, &laid.places.suggested),
+            (&template.suggested, &places.suggested)
+        );
         assert_eq!(laid.template.edited, template.edited);
         assert_eq!(laid.places.edited, places.edited);
         assert_eq!(laid.slots[0].photo.edited, Some(spare));
@@ -1132,6 +1317,100 @@ mod tests {
             assert_eq!((&laid.template.edited, &laid.places.edited), (&None, &None));
             assert!(cropped(&book, 0).is_empty());
         }
+    }
+
+    #[test]
+    fn a_choice_without_room_for_the_words_is_dropped() {
+        let (mut long, ..) = chosen(&[L; 4]);
+        long.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+        let (mut quoted, ..) = chosen(&[L; 4]);
+        quoted.days[0].quote.edited = Some(Some("kurz und gut".into()));
+        for (book, has) in [(&mut long, "text"), (&mut quoted, "quote")] {
+            relayout(book, 0);
+            assert_eq!(day(book, 0).template.edited, None);
+            assert!(template(book, 0).contains(has), "{}", template(book, 0));
+        }
+    }
+
+    #[test]
+    fn a_choice_with_more_room_than_the_text_needs_stays() {
+        let mut book = book(&source(&[&[L; 4]]));
+        book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+        relayout(&mut book, 0);
+        let other = layouts(&book, 0)
+            .into_iter()
+            .rfind(|t| *t != template(&book, 0));
+        day(&mut book, 0).template.edited = other.clone();
+        book.days[0].text.edited = Some("Weit hinauf.".into());
+        relayout(&mut book, 0);
+        assert_eq!(day(&mut book, 0).template.edited, other);
+    }
+
+    /// Every layout offered is one that the next [`relayout`] leaves alone, and
+    /// the suggested one is among them.
+    #[test]
+    fn what_is_offered_is_not_thrown_away() {
+        let near = [(1120, 1000), (1000, 1120), (3000, 3000)];
+        let mut sizes: Vec<Vec<(u32, u32)>> = (1..=6).flat_map(|n| mixes(n, 6)).collect();
+        for n in 1..=5 {
+            for mix in mixes(n, 5) {
+                sizes.extend(near.map(|size| [&mix[..], &[size]].concat()));
+            }
+        }
+        let texts = ["", &"Weit hinauf. ".repeat(20)];
+        let quotes = [None, Some("kurz und gut".to_owned())];
+        let bad: Vec<String> = sizes
+            .par_iter()
+            .flat_map_iter(|sizes| {
+                // The second one is laid out as a later spread of a day.
+                let days: [&[(u32, u32)]; 2] = [sizes, &[L, P]];
+                let mut bad = Vec::new();
+                for (text, quote) in texts
+                    .iter()
+                    .flat_map(|t| quotes.iter().map(move |q| (t, q)))
+                {
+                    let mut book = book(&source(&days));
+                    book.days[0].text.edited = Some((*text).to_owned());
+                    book.days[0].quote.edited = Some(quote.clone());
+                    relayout(&mut book, 0);
+                    let quoted = has_quote_spot(&book);
+                    let all = choices(&book, 0);
+                    let suggested = book.spreads[0].days().into_iter();
+                    let suggested: Vec<Layout> = suggested
+                        .map(|(_, l)| (l.template.suggested.clone(), l.places.suggested.clone()))
+                        .collect();
+                    if !all.contains(&suggested) {
+                        bad.push(format!("{sizes:?}: not among {}", template(&book, 0)));
+                    }
+                    for halves in all {
+                        let mut book = book.clone();
+                        for ((_, laid), (name, places)) in
+                            book.spreads[0].days_mut().into_iter().zip(halves)
+                        {
+                            laid.template.edited = Some(name);
+                            laid.places.edited = Some(places);
+                        }
+                        let before = book.clone();
+                        relayout(&mut book, 0);
+                        if book != before || has_quote_spot(&book) != quoted {
+                            bad.push(format!("{sizes:?} {}", template(&before, 0)));
+                        }
+                    }
+                }
+                bad
+            })
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "{} {:#?}",
+            bad.len(),
+            &bad[..bad.len().min(40)]
+        );
+    }
+
+    fn has_quote_spot(book: &Book) -> bool {
+        let spots = spots(book, 0);
+        spots.iter().any(|(s, _)| matches!(s, Spot::Quote(_)))
     }
 
     #[test]

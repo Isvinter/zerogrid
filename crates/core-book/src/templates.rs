@@ -13,9 +13,9 @@ use crate::render::is_printable;
 /// margin.
 const RIGHT: f32 = 296.0;
 /// The room for the caption below a photo: two lines and a gap.
-const CAPTION: f32 = 11.0;
+pub(crate) const CAPTION: f32 = 11.0;
 /// The most characters of a text that is one line below the heading.
-const SHORT_TEXT: usize = 60;
+pub(crate) const SHORT_TEXT: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -51,6 +51,15 @@ pub struct Template {
 impl Template {
     pub(crate) fn quote_on_right(&self) -> bool {
         self.quote.is_some_and(|place| place.x > RIGHT)
+    }
+
+    /// What its first page begins with.
+    pub(crate) fn start(&self) -> Start {
+        match self.text {
+            None => Start::Photos,
+            Some(_) if self.name.starts_with("text") => Start::Text,
+            Some(_) => Start::Line,
+        }
     }
 }
 
@@ -629,7 +638,7 @@ fn spots_of(book: &Book, day: usize, laid: &Laid, right: f32) -> Vec<(Spot, Rect
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::book::tests::{L, P, days_of, note, source};
     use crate::book::{Spread, make};
@@ -639,7 +648,7 @@ mod tests {
     const STARTS: [Start; 3] = [Start::Line, Start::Text, Start::Photos];
 
     /// Every template where it can lie: a half also on the right.
-    fn all() -> Vec<Template> {
+    pub(crate) fn all() -> Vec<Template> {
         let mut all = Vec::new();
         for start in STARTS {
             all.extend((0..=6).flat_map(|n| full(n, start)));

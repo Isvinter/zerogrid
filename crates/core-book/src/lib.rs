@@ -3,6 +3,7 @@
 
 pub mod book;
 mod checks;
+pub mod edit;
 pub mod exif;
 pub mod facts;
 pub mod folder;
@@ -26,10 +27,11 @@ pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Laid, Route, Slot, Spread, Style, make, notes_left_out,
 };
 pub use checks::QUOTE_CHARS;
+pub use edit::{Edit, EditError, add_photo, apply};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;
-pub use layout::relayout;
+pub use layout::{layouts, relayout};
 pub use model::{Judge, Kind, ModelError, Writer};
 pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
 pub use render::{

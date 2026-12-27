@@ -15,9 +15,9 @@ use time::Date;
 use uuid::Uuid;
 
 use crate::checks::QUOTE_CHARS;
-use crate::picture::Crop;
+use crate::picture::{Crop, Measured};
 use crate::select::{Amount, Picked, Rated, cover};
-use crate::source::{Day, Source, Tour, days};
+use crate::source::{Day, Photo, Source, Tour, days};
 use crate::templates::{Spot, spots};
 use crate::when::LocalTime;
 use crate::write::{DayTexts, Texts};
@@ -116,7 +116,8 @@ pub struct BookDay {
     /// One more quote, and its note.
     pub second: Choice<Option<String>>,
     pub second_note: Option<usize>,
-    /// The chosen photos in the order of time.
+    /// In the order of time: the chosen photos, and those that became known
+    /// later to replace one.
     pub photos: Vec<Uuid>,
     /// The first and the last moment known from a track or a photo.
     pub from: Option<LocalTime>,
@@ -208,12 +209,31 @@ impl Spread {
         }
     }
 
+    pub(crate) fn leave_out(&mut self, out: bool) {
+        match self {
+            Spread::Day { left_out, .. }
+            | Spread::TwoDays { left_out, .. }
+            | Spread::Route { left_out, .. }
+            | Spread::Tours { left_out, .. } => *left_out = out,
+        }
+    }
+
     /// The days on it with their photos, from left to right.
     pub(crate) fn days(&self) -> Vec<(usize, &Laid)> {
         match self {
             Spread::Day { day, laid, .. } => vec![(*day, laid)],
             Spread::TwoDays { left, right, .. } => {
                 vec![(left.day, &left.laid), (right.day, &right.laid)]
+            }
+            Spread::Route { .. } | Spread::Tours { .. } => Vec::new(),
+        }
+    }
+
+    pub(crate) fn days_mut(&mut self) -> Vec<(usize, &mut Laid)> {
+        match self {
+            Spread::Day { day, laid, .. } => vec![(*day, laid)],
+            Spread::TwoDays { left, right, .. } => {
+                vec![(left.day, &mut left.laid), (right.day, &mut right.laid)]
             }
             Spread::Route { .. } | Spread::Tours { .. } => Vec::new(),
         }
@@ -291,7 +311,8 @@ pub fn make(source: &Source, picked: &[Picked], amount: Amount, written: &Texts)
         .map(|rated| {
             let id = rated.photo.id;
             let caption = written.captions.get(&id).cloned().unwrap_or_default();
-            (id, book_photo(rated, caption))
+            let photo = BookPhoto::new(&rated.photo, &rated.measured, rated.score, caption);
+            (id, photo)
         })
         .collect();
     let mut dates = book_days.iter().filter_map(|d| d.date);
@@ -371,19 +392,21 @@ pub fn notes_left_out(source: &Source, book: &Book) -> usize {
     days(source).iter().enumerate().map(left_out).sum()
 }
 
-fn book_photo(rated: &Rated, caption: String) -> BookPhoto {
-    BookPhoto {
-        taken: rated.photo.taken,
-        width: rated.measured.width,
-        height: rated.measured.height,
-        score: rated.score,
-        caption: caption.into(),
-        crop: Crop {
-            x: 0.5,
-            y: rated.measured.middle,
+impl BookPhoto {
+    pub(crate) fn new(photo: &Photo, measured: &Measured, score: f32, caption: String) -> Self {
+        BookPhoto {
+            taken: photo.taken,
+            width: measured.width,
+            height: measured.height,
+            score,
+            caption: caption.into(),
+            crop: Crop {
+                x: 0.5,
+                y: measured.middle,
+            }
+            .into(),
+            left_out: false,
         }
-        .into(),
-        left_out: false,
     }
 }
 
@@ -576,8 +599,7 @@ pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::picture::Measured;
-    use crate::source::{Note, Photo};
+    use crate::source::Note;
 
     pub(crate) const HOUR: i64 = 3_600_000;
     pub(crate) const DAY: i64 = 24 * HOUR;

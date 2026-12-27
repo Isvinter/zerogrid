@@ -257,12 +257,7 @@ pub(super) fn spread(
                     ..place
                 };
                 items.push(text("heading", heading, &day.heading));
-                let body = Rect {
-                    y: place.y + BELOW_HEADING,
-                    h: place.h - BELOW_HEADING,
-                    ..place
-                };
-                items.push(text("body", body, day.text.shown()));
+                items.push(text("body", below_heading(place), day.text.shown()));
             }
             Spot::Quote(day) => items.extend(quote(&day_of(day)?.quote, place)),
             Spot::Second(day) => items.extend(quote(&day_of(day)?.second, place)),
@@ -280,17 +275,25 @@ fn quote(quote: &Choice<Option<String>>, place: Rect) -> Option<Item> {
 
 fn caption(book: &Book, photo: Uuid, room: Rect) -> Option<Item> {
     let photo = book.photos.get(&photo)?;
+    let clock = photo.taken.map(LocalTime::clock);
+    Some(caption_text(room, clock, photo.caption.shown()))
+}
+
+pub(super) fn caption_text(room: Rect, clock: Option<String>, text: &str) -> Item {
     let place = Rect {
         y: room.y + CAPTION_GAP,
         h: room.h - CAPTION_GAP,
         ..room
     };
-    Some(item(
-        place,
-        What::Text {
-            style: "caption",
-            clock: photo.taken.map(LocalTime::clock),
-            text: clean(photo.caption.shown(), false),
-        },
-    ))
+    let (style, text) = ("caption", clean(text, false));
+    item(place, What::Text { style, clock, text })
+}
+
+/// The room for the text of a day in that for heading and text.
+pub(super) fn below_heading(place: Rect) -> Rect {
+    Rect {
+        y: place.y + BELOW_HEADING,
+        h: place.h - BELOW_HEADING,
+        ..place
+    }
 }

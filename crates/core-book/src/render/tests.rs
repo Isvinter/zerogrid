@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -13,17 +14,19 @@ use uuid::Uuid;
 
 use super::axis::{AXIS, Axis, LEFT_AXIS, RIGHT_AXIS};
 use super::fonts::FONTS;
-use super::pages::{BELOW_HEADING, FOLD, TEXT_MARGIN, rect};
+use super::pages::{BELOW_HEADING, FOLD, TEXT_MARGIN, below_heading, caption_text, item, rect};
 use super::route::{MARK, way};
 use super::world::{TEMPLATE, source_of};
 use super::*;
 use crate::book::tests::{HOUR, L, P, days_of, note, source, tour};
 use crate::book::{BookDay, Spread, make};
+use crate::edit::{CAPTION_MOST, DAY_TEXT_MOST, QUOTE_MOST, TITLE_MOST};
 use crate::layout::relayout;
 use crate::picture::Crop;
 use crate::select::Amount;
 use crate::source::Source;
 use crate::store::PHOTOS;
+use crate::templates::{CAPTION, Rect, SHORT_TEXT, Start};
 use crate::when::LocalTime;
 use crate::write::Texts;
 
@@ -728,7 +731,8 @@ fn the_cover_does_not_say_the_period_twice() {
 
 #[test]
 fn long_texts_stay_in_their_areas() {
-    let words = "Über Stock und Stein bis zum See. ".repeat(60);
+    // Far more than a user may write.
+    let words = "Über Stock und Stein bis zum See. ".repeat(300);
     let mut source = source(&[&[L, L, L, L, L, L], &[P], &[L]]);
     source.notes.push(note(1, &"Weit".repeat(40)));
     source.tours.push(tour(1, &[8 * HOUR, 9 * HOUR]));
@@ -758,7 +762,8 @@ fn stay_in_their_areas(sample: &(Book, TempDir)) {
     let (_, room) = room.iter().find(|(s, _)| *s == Spot::DayText(0)).unwrap();
     let (x, y) = (f64::from(room.x), f64::from(room.y + BELOW_HEADING));
     let (end, low) = (f64::from(room.x + room.w), f64::from(room.y + room.h));
-    // In its area, as small as allowed, and cut short.
+    // In its area and cut short, but not in the smallest size: more words would
+    // not help here.
     let is_body = |t: &TextItem| t.text.contains("Stock");
     let body: Vec<_> = texts(&t, 1)
         .into_iter()
@@ -771,6 +776,162 @@ fn stay_in_their_areas(sample: &(Book, TempDir)) {
     }
     assert!(text(&t, 1).contains('…'));
     nothing_overlaps(&t);
+}
+
+/// The user may take the title away; the period stays where it is.
+#[test]
+fn a_book_without_a_title_has_a_cover() {
+    let mut sample = sample(&source(&[&[L]]));
+    let period = |t: &Typeset| texts(t, 0).pop().unwrap().1;
+    let before = period(&set(&sample));
+    for title in ["", "\u{1F44D}"] {
+        sample.0.title.edited = Some(title.into());
+        let t = set(&sample);
+        assert_eq!(text(&t, 0), "1. Januar 1970");
+        assert_eq!(period(&t), before);
+        assert!(t.pdf().is_ok());
+        let cover = preview(&sample.0, sample.1.path(), Part::Cover, 50.0);
+        assert!(cover.is_ok());
+    }
+}
+
+/// Texts of `most` characters that need the most room, the first of them as a
+/// user would write it.
+fn longest(most: usize, lines: bool) -> Vec<String> {
+    let of = |words: &str| -> String {
+        let text: String = words.chars().cycle().take(most).collect();
+        // Not one less for the blank at the end.
+        text.trim_end().to_owned() + if text.ends_with(' ') { "n" } else { "" }
+    };
+    let mut texts = vec![
+        of("Früh am Morgen über den Bergrücken, später Mittagspause an der Hütte. "),
+        of("DONAUDAMPFSCHIFF MIT MÄNNERGESANGSVEREIN "),
+        of("n"),
+        of("W"),
+        // As wide as it is high.
+        of("—"),
+        of("W—\u{1F44D}\u{1F3D4}\u{FE0F}"),
+        of("Ж漢"),
+    ];
+    if lines {
+        texts.extend([of("W\n"), of("Rast am See.\n\n"), of("WWWWWWWWWWWWWWW\n")]);
+    }
+    texts
+}
+
+/// In every place such a text can have, as long as the user may write it.
+#[test]
+fn the_longest_texts_stay_whole_in_their_place() {
+    let clock = || Some("08:00".to_owned());
+    let mut items: Vec<(String, Item)> = Vec::new();
+    let mut seen = HashSet::new();
+    for t in crate::templates::tests::all() {
+        let mut add =
+            |style: &str, place: Rect, texts: Vec<String>, item: &dyn Fn(&str) -> Item| {
+                let size = [place.w, place.h].map(f32::to_bits);
+                if seen.insert((style.to_owned(), size, place.x > FOLD, texts.len())) {
+                    items.extend(texts.into_iter().map(|text| {
+                        let item = item(&text);
+                        (text, item)
+                    }));
+                }
+            };
+        if let Some(place) = t.text {
+            // A longer text is not in the templates for a line.
+            let texts = match t.start() {
+                Start::Line => longest(SHORT_TEXT, false),
+                _ => longest(DAY_TEXT_MOST, true),
+            };
+            let body = below_heading(place);
+            add("body", place, texts, &|text| {
+                pages::text("body", body, text)
+            });
+        }
+        if let Some(place) = t.quote {
+            let texts = longest(QUOTE_MOST, true);
+            add("quote", place, texts, &|text| {
+                pages::text("quote", place, text)
+            });
+        }
+        for photo in &t.places {
+            let room = Rect {
+                y: photo.y + photo.h,
+                h: CAPTION,
+                ..*photo
+            };
+            add("caption", room, longest(CAPTION_MOST, false), &|text| {
+                caption_text(room, clock(), text)
+            });
+        }
+    }
+    let title = rect(20.0, 156.0, 257.0, 46.0);
+    items.extend(longest(TITLE_MOST, false).into_iter().map(|text| {
+        let what = What::Title {
+            text: clean(&text, false),
+            period: "1. bis 2. Januar 1970".into(),
+            below: 18.0,
+        };
+        (text, item(title, what))
+    }));
+    assert!(items.len() > 200, "{}", items.len());
+
+    let about: Vec<(String, &str, [f64; 4])> = items
+        .iter()
+        .map(|(text, item)| {
+            let style = match &item.what {
+                What::Text { style, .. } => style,
+                _ => "title",
+            };
+            let from = if item.x > FOLD { FOLD } else { 0.0 };
+            let (x, y) = (item.x - from, item.y);
+            let place = [x, y, x + item.w, y + item.h].map(f64::from);
+            (text.clone(), style, place)
+        })
+        .collect();
+    let right: Vec<bool> = items.iter().map(|(_, item)| item.x > FOLD).collect();
+    let data = Data {
+        title: String::new(),
+        bleed: 0.0,
+        cover: None,
+        spreads: items.into_iter().map(|(_, item)| vec![item]).collect(),
+        back: false,
+    };
+    let data = serde_json::to_vec(&data).unwrap();
+    let t = compile(TEMPLATE, HashMap::from([(DATA_NAME.into(), data)])).unwrap();
+    let letters = |text: &str| -> String {
+        let seen = |c: &char| !c.is_whitespace() && *c != '\u{200b}';
+        text.chars().filter(seen).collect()
+    };
+    let mut bad = Vec::new();
+    for (i, (wanted, style, [left, top, right_end, low])) in about.iter().enumerate() {
+        let page = 2 * i + usize::from(right[i]);
+        let found = texts(&t, page);
+        let inside = found.iter().all(|(_, [x, y, end, bottom])| {
+            *x >= left - 0.01
+                && *y >= top - 0.01
+                && *end <= right_end + 0.01
+                && *bottom <= low + 0.01
+        });
+        let printed: String = found.iter().map(|(t, _)| letters(&t.text)).collect();
+        let whole = printed.contains(&letters(&clean(wanted, false)));
+        if !inside || !whole {
+            let start: String = wanted.chars().take(12).collect();
+            bad.push(format!(
+                "{style} {:.0}x{:.0} {start:?} {inside} {whole}",
+                right_end - left,
+                low - top
+            ));
+        }
+        // What one would write is not smaller than 6 pt.
+        let small = found.iter().any(|(t, _)| t.size.to_pt() < 6.0);
+        if small && wanted.starts_with("Früh") {
+            bad.push(format!(
+                "{style} {:.0} mm wide is too small",
+                right_end - left
+            ));
+        }
+    }
+    assert!(bad.is_empty(), "{} {bad:#?}", bad.len());
 }
 
 /// No text lies on another one.
