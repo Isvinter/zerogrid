@@ -115,9 +115,9 @@ fn main() -> ExitCode {
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             selftest::quick_sync_for_selftest(&core);
             viewer.refresh(&core);
-            let books = books::Books::new(&dir);
+            let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
-            app.manage(book_selftest::start(&core, &books)?);
+            app.manage(book_selftest::start(&core, &mut books)?);
             app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
             app.manage(photo_labels::PhotoLabels::default());

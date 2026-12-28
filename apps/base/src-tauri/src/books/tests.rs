@@ -83,8 +83,10 @@ impl Place {
         for name in ["a.jpg", "b.jpg"] {
             app.add_photo_file(tour, &fixture(name), 0).unwrap();
         }
+        let mut books = Books::new(&dir);
+        books.rest_after_text(Duration::ZERO);
         Place {
-            books: Books::new(&dir),
+            books,
             labels: PhotoLabels::default(),
             _temp: temp,
             dir,

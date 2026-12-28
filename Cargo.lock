@@ -9491,6 +9491,7 @@ dependencies = [
  "percent-encoding",
  "picture-tools",
  "region-builder",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

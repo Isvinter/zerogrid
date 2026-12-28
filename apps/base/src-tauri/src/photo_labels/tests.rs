@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use core_app::App;
 use core_book::{Describer, Description, ModelError, Shows};
@@ -359,11 +359,118 @@ fn it_tells_that_it_waits_and_can_be_stopped_then() {
         let next = || told.recv_timeout(WAIT).unwrap();
         assert_eq!((next(), next()), (progress(0, 2), waiting(0, 2)));
         assert_eq!(state(&place, MINE).running, Some(waiting(0, 2)));
-        // Were it to wait on, the test would never end.
-        place.labels.stop();
+        // Were it to wait on, the test would never end. Who stops it is not told
+        // of a run that waits.
+        assert_eq!(place.labels.stop(), Some(progress(0, 2)));
     });
     // Once is enough.
     assert_eq!(told.try_iter().count(), 0);
+}
+
+#[test]
+fn after_a_text_the_model_is_left_alone_for_a_while() {
+    needs_ffmpeg!();
+    let mut place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let started = begin(&place, MINE).unwrap();
+    let rest = Duration::from_millis(1500);
+    place.books.rest_after_text(rest);
+    drop(place.books.alone());
+    let written = Instant::now();
+    let (asked, is_asked) = mpsc::channel();
+    let told = go(&place, &accounts, &started, move |_, _| {
+        asked.send(Instant::now()).unwrap();
+        Ok(berg())
+    });
+    assert!(is_asked.recv().unwrap() - written >= rest - Duration::from_millis(50));
+    assert_eq!(told[..3], [progress(0, 2), waiting(0, 2), progress(0, 2)]);
+    assert_eq!((told.last(), labelled(&place)), (Some(&progress(2, 2)), 2));
+}
+
+#[test]
+fn a_text_written_during_a_request_keeps_the_next_photo_back() {
+    needs_ffmpeg!();
+    let mut place = Place::new();
+    let accounts = accounts_of(&place.app);
+    place.books.rest_after_text(Duration::from_secs(3600));
+    let started = begin(&place, MINE).unwrap();
+    let (asked, is_asked) = mpsc::channel();
+    let (go_on, may_go) = mpsc::channel::<()>();
+    let (tell, told) = mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            let tell = |progress| tell.send(progress).unwrap();
+            go_telling(&place, &accounts, &started, &tell, || {
+                played(move |_, _| {
+                    asked.send(()).unwrap();
+                    let _ = may_go.recv_timeout(WAIT);
+                    Ok(berg())
+                })
+            });
+        });
+        is_asked.recv_timeout(WAIT).unwrap();
+        drop(place.books.alone());
+        drop(go_on);
+        while told.recv_timeout(WAIT).unwrap() != waiting(1, 2) {}
+        let early = is_asked.recv_timeout(Duration::from_millis(600));
+        // Stopped at once, whatever is left of the hour.
+        assert_eq!(place.labels.stop(), Some(progress(1, 2)));
+        assert_eq!(early, Err(mpsc::RecvTimeoutError::Timeout));
+    });
+    assert_eq!(labelled(&place), 1);
+}
+
+#[test]
+fn a_run_with_nothing_left_does_not_wait_for_the_rest_after_a_text() {
+    needs_ffmpeg!();
+    let mut place = Place::new();
+    let accounts = accounts_of(&place.app);
+    place.books.rest_after_text(Duration::from_secs(3600));
+    let [first, last] = photos(&place)[..] else {
+        panic!("two photos")
+    };
+    let label = job::label_of(berg(), "gespielt:1b");
+    place.app.set_photo_label(first, &label).unwrap();
+    let more = during_a_request(&place, &accounts, MINE, || drop(place.books.alone()));
+    assert_eq!((more, labelled(&place)), (0, 2));
+    assert!(place.app.photo_label(last).unwrap().is_some());
+    assert_eq!(state(&place, MINE).running, None);
+}
+
+#[test]
+fn a_finished_book_is_followed_by_no_rest() {
+    let mut place = Place::new();
+    place.books.rest_after_text(Duration::from_secs(3600));
+    let making = place.begin(MINE);
+    assert!(place.books.is_busy());
+    place.run(&making, &PLAIN);
+    assert!(!place.books.is_busy());
+    drop(place.books.alone());
+    assert!(place.books.is_busy());
+}
+
+#[test]
+fn how_far_it_is_is_told_before_the_next_request() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let started = begin(&place, MINE).unwrap();
+    // Shared with the model, which looks at what was told when it is asked.
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let (seen, at_request) = (Arc::clone(&told), Arc::new(Mutex::new(Vec::new())));
+    let last = Arc::clone(&at_request);
+    let tell = |progress| told.lock().unwrap().push(progress);
+    go_telling(&place, &accounts, &started, &tell, || {
+        played(move |_, _| {
+            let progress: Option<Progress> = seen.lock().unwrap().last().copied();
+            last.lock().unwrap().extend(progress);
+            Ok(berg())
+        })
+    });
+    assert_eq!(
+        *at_request.lock().unwrap(),
+        [progress(0, 2), progress(1, 2)]
+    );
 }
 
 #[test]
@@ -382,8 +489,8 @@ fn a_book_started_while_a_photo_is_prepared_comes_first() {
         });
         // The folder of the photo is there from the first moment on.
         let work = place.dir.join("picture-work");
-        let until = std::time::Instant::now() + WAIT;
-        while !work.exists() && std::time::Instant::now() < until {
+        let until = Instant::now() + WAIT;
+        while !work.exists() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
         let writing = place.books.alone();
@@ -431,6 +538,68 @@ fn photos_that_failed_come_last() {
         order.push(photo);
     }
     assert_eq!(order, [all[3], all[4], all[0], all[1], all[2]]);
+}
+
+#[test]
+fn photos_without_a_usable_answer_come_last_too() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    for _ in 0..2 {
+        let photo = place.app.add_photo_file(place.tour, &fixture("a.jpg"), 0);
+        photo.unwrap();
+    }
+    let all = photos(&place);
+    // As with a server that fails three times in a row.
+    let failing = |asked: usize, _: &[u8]| match asked {
+        3 => Err(ModelError::Gone("status 500".into())),
+        _ => Err(ModelError::Answer("status 500".into())),
+    };
+    let started = begin(&place, MINE).unwrap();
+    go(&place, &accounts, &started, failing);
+    let started = begin(&place, MINE).unwrap();
+    let mut order = Vec::new();
+    while let Next::Photo(photo) = place.labels.next(&started, false, None) {
+        order.push(photo);
+    }
+    assert_eq!(order, [all[2], all[3], all[0], all[1]]);
+}
+
+#[test]
+fn labels_that_cannot_be_read_end_it_with_a_problem() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let started = begin(&place, MINE).unwrap();
+    let db = rusqlite::Connection::open(place.dir.join("outdoor.sqlite")).unwrap();
+    db.execute_batch("ALTER TABLE photo_labels RENAME TO away")
+        .unwrap();
+    let told = go(&place, &accounts, &started, |_, _| panic!("asked"));
+    db.execute_batch("ALTER TABLE away RENAME TO photo_labels")
+        .unwrap();
+    assert_eq!(told, [progress(0, 2), progress(0, 2)]);
+    let now = state(&place, MINE);
+    assert_eq!((now.running, now.problem), (None, Some("storage")));
+}
+
+#[test]
+fn a_run_nobody_asked_for_breaks_without_a_word() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let broken = |joined: bool| {
+        let begin = |by_user| place.labels.begin(&place.app, MINE, None, by_user);
+        let started = begin(false).unwrap().unwrap();
+        if joined {
+            assert!(begin(true).unwrap().is_none());
+        }
+        let gone = |_: usize, _: &[u8]| Err(ModelError::Gone("gone".into()));
+        go(&place, &accounts, &started, gone);
+        let now = state(&place, MINE);
+        assert_eq!(now.running, None);
+        now.problem
+    };
+    assert_eq!((broken(false), broken(true)), (None, Some("model_gone")));
 }
 
 #[test]

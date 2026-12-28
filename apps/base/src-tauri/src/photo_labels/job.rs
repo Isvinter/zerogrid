@@ -5,11 +5,11 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use core_app::App;
+use core_app::{App, AppError};
 use core_book::{
     BookError, DESCRIBE_VERSION, Describer, Description, ModelError, copy_for_book, for_model,
 };
-use core_storage::PhotoLabel;
+use core_storage::{PhotoLabel, StorageError};
 use uuid::Uuid;
 
 use super::{Next, PhotoLabels, Progress, Started};
@@ -18,8 +18,8 @@ use crate::books::{Books, owner_of};
 use crate::error::CommandError;
 use crate::pictures;
 
-/// At most so often it is told how far the run is, but for the end and for
-/// when it begins or stops to wait.
+/// At most so often it is told how far the run is, but for the end, for when it
+/// begins or stops to wait, and before a request: that can take long.
 const TELL_EVERY: Duration = Duration::from_millis(500);
 /// How often a run that waits for a book looks whether it may go on.
 const POLL: Duration = Duration::from_millis(200);
@@ -63,7 +63,7 @@ pub fn run(work: &Work, open: impl FnOnce() -> Opened, opened: impl FnOnce(Resul
     let describer = match open() {
         Ok(describer) => describer,
         Err(code) => {
-            work.tell_open(work.labels.refuse(work.started, code));
+            work.tell_open(work.labels.end(work.started, Some(code)));
             return opened(Err(code));
         }
     };
@@ -89,7 +89,7 @@ impl Work<'_> {
         }
     }
 
-    /// Until no book is made and no text written.
+    /// Until no book is made and no text written, nor one a short while ago.
     fn wait_for_books(&self) -> Result<(), Halt> {
         self.go_on()?;
         while self.books.is_busy() {
@@ -111,6 +111,8 @@ impl Work<'_> {
     fn label_all(&self, describer: &dyn Describer) -> Result<(), Halt> {
         self.tell_open(self.labels.progress(self.started));
         let mut told = Instant::now();
+        // Whether more was done since than was told.
+        let mut held = false;
         let mut failures = 0;
         // Of the last photo that could not be prepared, if none could since.
         let mut problem = None;
@@ -129,10 +131,14 @@ impl Work<'_> {
                 }
                 Next::Stopped => return Err(Halt::Stopped),
             };
-            match self.prepared(photo) {
+            let prepared = match self.wants_label(photo)? {
+                true => self.prepared(photo),
+                false => Ok(None),
+            };
+            match prepared {
                 Ok(Some(jpeg)) => {
                     (failures, problem) = (0, None);
-                    self.label(photo, &jpeg, describer)?;
+                    self.label(photo, &jpeg, describer, &mut held)?;
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -147,9 +153,22 @@ impl Work<'_> {
                 }
             }
             let progress = self.labels.done(self.started);
-            if told.elapsed() >= TELL_EVERY {
+            held = told.elapsed() < TELL_EVERY;
+            if !held {
                 self.tell_open(progress);
                 told = Instant::now();
+            }
+        }
+    }
+
+    /// `false`: the photo is gone, or has got its label meanwhile.
+    fn wants_label(&self, photo: Uuid) -> Result<bool, Halt> {
+        match self.app.photo_label(photo) {
+            Ok(label) => Ok(label.is_none()),
+            Err(AppError::Storage(StorageError::NotFound(_))) => Ok(false),
+            Err(e) => {
+                eprintln!("error: a label cannot be read: {e}");
+                Err(Halt::Problem(CommandError::from(e).code))
             }
         }
     }
@@ -167,18 +186,31 @@ impl Work<'_> {
         }
     }
 
-    /// Stores what the model says of a photo, if that is any good.
-    fn label(&self, photo: Uuid, jpeg: &[u8], describer: &dyn Describer) -> Result<(), Halt> {
+    /// Stores what the model says of a photo, if that is any good. `held`: how
+    /// far the run is has yet to be told.
+    fn label(
+        &self,
+        photo: Uuid,
+        jpeg: &[u8],
+        describer: &dyn Describer,
+        held: &mut bool,
+    ) -> Result<(), Halt> {
         // A book may have been started while the photo was prepared.
         self.wait_for_books()?;
         // Meanwhile it may have gone, or got its label from the run before.
-        if !matches!(self.app.photo_label(photo), Ok(None)) {
+        if !self.wants_label(photo)? {
             return Ok(());
+        }
+        if std::mem::take(held) {
+            self.tell_open(self.labels.progress(self.started));
         }
         let said = match describer.describe(jpeg) {
             Ok(description) => label_of(description, describer.model()),
-            // The next run tries again.
-            Err(ModelError::Answer(_)) => return Ok(()),
+            // The next run tries again, after the others.
+            Err(ModelError::Answer(_)) => {
+                self.labels.failed(photo);
+                return Ok(());
+            }
             Err(ModelError::Gone(_)) => return Err(Halt::Problem("model_gone")),
         };
         // Another account may have been opened meanwhile, or is just now.

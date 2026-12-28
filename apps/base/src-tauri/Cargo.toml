@@ -53,6 +53,7 @@ uuid.workspace = true
 [dev-dependencies]
 argon2.workspace = true
 kamadak-exif.workspace = true
+rusqlite.workspace = true
 
 [lints]
 workspace = true

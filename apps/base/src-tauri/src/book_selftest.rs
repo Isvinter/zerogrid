@@ -185,7 +185,7 @@ pub fn selftest_books_region(data: &Path) -> Result<(), String> {
 
 /// Starts the played Ollama and has `books` ask it. Base must not go on if
 /// this fails: it would ask the real one.
-pub fn start(app: &App, books: &Books) -> Result<PlayedOllama, String> {
+pub fn start(app: &App, books: &mut Books) -> Result<PlayedOllama, String> {
     let played = PlayedOllama::default();
     if !is_on() {
         return Ok(played);
@@ -213,6 +213,8 @@ pub fn start(app: &App, books: &Books) -> Result<PlayedOllama, String> {
     if books.settings() != settings {
         return Err("the address of the played Ollama was not kept".to_owned());
     }
+    // It writes many texts, and no graphics card has to change its models.
+    books.rest_after_text(Duration::from_millis(500));
     *lock(&played.server) = Some(server);
     Ok(played)
 }

@@ -2,9 +2,9 @@
 //! this computer describe them once, and searches then ask only the database.
 //!
 //! There is one run at most, of one account. It waits between two photos
-//! while a book is made or a text written (see [`Books::is_busy`]); nobody
-//! waits for it. A stopped run is over at once for everybody else: what the
-//! model still says about its last photo is not stored.
+//! while a book is made or a text written, and a while after a text (see
+//! [`Books::is_busy`]); nobody waits for it. A stopped run is over at once for
+//! everybody else: what the model still says about its last photo is not stored.
 //!
 //! [`Books::is_busy`]: crate::books::Books::is_busy
 
@@ -40,8 +40,8 @@ struct State {
     running: Option<Running>,
     problem: Option<&'static str>,
     /// Photos this computer could not prepare since Base was started, through
-    /// no fault that is known. They come last, or they would end each run
-    /// before the others have their turn.
+    /// no fault that is known, or the model gave no usable answer for. They come
+    /// last, or they would end each run before the others have their turn.
     failed: HashSet<Uuid>,
 }
 
@@ -62,7 +62,7 @@ struct Running {
 pub struct Progress {
     done: usize,
     total: usize,
-    /// Whether it waits until a book is made or a text written.
+    /// Whether it waits for a book or a text, see [`Next::Wait`].
     waiting: bool,
 }
 
@@ -76,7 +76,8 @@ struct Started {
 #[derive(Debug, PartialEq)]
 enum Next {
     Photo(Uuid),
-    /// There is one, but not while a book is made or a text written.
+    /// There is one, but not while a book is made or a text written, nor right
+    /// after a text.
     Wait,
     /// It was the last one; from now on there is no run.
     Over(Progress),
@@ -128,9 +129,15 @@ impl State {
         running.filter(|running| Arc::ptr_eq(&running.stop, &started.stop))
     }
 
+    /// Nobody hears of a problem who did not ask for the run.
     fn end(&mut self, problem: Option<&'static str>) -> Option<Progress> {
-        self.problem = problem;
-        self.running.take().map(|running| running.progress())
+        let running = self.running.take();
+        let by_user = running.as_ref().is_some_and(|running| running.by_user);
+        self.problem = problem.filter(|_| by_user);
+        running.map(|running| Progress {
+            waiting: false,
+            ..running.progress()
+        })
     }
 }
 
@@ -218,7 +225,7 @@ impl PhotoLabels {
         (was != waiting).then(|| running.progress())
     }
 
-    /// This computer could not prepare the photo.
+    /// The photo could not be prepared, or got no usable answer.
     fn failed(&self, photo: Uuid) {
         self.state().failed.insert(photo);
     }
@@ -240,13 +247,6 @@ impl PhotoLabels {
         let mut state = self.state();
         state.of(started)?;
         state.end(problem)
-    }
-
-    /// Ends a run that no model can do.
-    fn refuse(&self, started: &Started, problem: &'static str) -> Option<Progress> {
-        let mut state = self.state();
-        let by_user = state.of(started)?.by_user;
-        state.end(by_user.then_some(problem))
     }
 
     fn told(&self, app: &App, scope: Scope, tours: Option<&[Uuid]>) -> CommandResult<LabelState> {
