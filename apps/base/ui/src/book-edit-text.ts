@@ -1,6 +1,6 @@
 /** A chosen text of a book in the side bar: its field, "Leeren", what the user wants of a new one, and what the model proposes. */
 import type { BookEdit, BookModels, BookText, OpenBook } from "./api";
-import { counter, hasEmoji, isLine, lacksPlace, setText, shown, textOf, typedText, typedWish, WISH_CHARS, writeError, writeLock } from "./book-edit-logic";
+import { counter, hasEmoji, isLine, lacksPlace, setText, shown, textOf, typedText, typedWish, wishStays, WISH_CHARS, writeError, writeLock } from "./book-edit-logic";
 import type { BookEdits, Rewrites } from "./book-edits";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -36,6 +36,8 @@ export class BookTextPanel {
   private readonly proposal = make("div", "book-proposal");
   private readonly proposed = make("p");
   private filled: Filled | null = null;
+  /** The text the wish is for. Unlike `filled` it outlasts Escape and a click beside the page. */
+  private wishOf: { book: string; key: string } | null = null;
   private book: OpenBook | null = null;
 
   constructor(private readonly host: BookTextHost) {
@@ -100,11 +102,14 @@ export class BookTextPanel {
     if (filled === null || filled.book !== id || filled.key !== key) {
       field.value = text;
       field.rows = isLine(which) ? 2 : 8;
-      this.wish.value = "";
       this.filled = { book: id, key, which, base: field.value };
     } else if (field.value === filled.base && typedText(which, field.value) !== text) {
       field.value = text;
       filled.base = field.value;
+    }
+    if (!wishStays(this.wishOf, id, key)) {
+      this.wish.value = "";
+      this.wishOf = { book: id, key };
     }
     this.renderCount();
     this.noPlace.hidden = !lacksPlace(book, at, which);
@@ -145,6 +150,14 @@ export class BookTextPanel {
   forget(): void {
     this.filled = null;
     this.book = null;
+    this.forgetWish();
+  }
+
+  /** The wish for a text of `book`, which is deleted; without one, whatever it is for. */
+  forgetWish(book?: string): void {
+    if (book !== undefined && this.wishOf?.book !== book) return;
+    this.wish.value = "";
+    this.wishOf = null;
   }
 
   private renderCount(): void {

@@ -191,6 +191,10 @@ export const WISH_CHARS = 300;
 /** What the user wants of a new text; `null` if nothing. */
 export const typedWish = (typed: string): string | null => typed.replace(/\s+/g, " ").trim() || null;
 
+/** Whether a wish typed for the text `of` is still for the one at `key`; `of` `null`: for none. */
+export const wishStays = (of: { book: string; key: string } | null, book: string, key: string): boolean =>
+  of !== null && of.book === book && of.key === key;
+
 export const isLine = (which: BookText): boolean => which === "Title" || "Caption" in which;
 
 function most(book: OpenBook, which: BookText): number {

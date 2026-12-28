@@ -190,6 +190,8 @@ export class BookEditor {
     this.edits.forget(book);
     if (book === undefined) this.known.clear();
     else this.known.delete(book);
+    // It may be for a book that was open before this one.
+    this.text.forgetWish(book);
     if (book !== undefined && this.book?.entry.id !== book) return;
     this.text.forget();
     this.spots.drop();

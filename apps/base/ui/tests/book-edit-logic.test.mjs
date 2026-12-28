@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, typedWish, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -231,6 +231,14 @@ test("a wish is one line, and none if nothing is typed", () => {
   assert.equal(typedWish("  Wetter weg,\n\n dafür die  Hütte "), "Wetter weg, dafür die Hütte");
   assert.equal(typedWish(""), null);
   assert.equal(typedWish(" \n "), null);
+});
+test("a wish stays until another text is chosen", () => {
+  const of = { book: "a", key: "day:0" };
+  assert.equal(wishStays(of, "a", "day:0"), true);
+  assert.equal(wishStays(of, "a", "title"), false);
+  assert.equal(wishStays(of, "b", "day:0"), false);
+  // Forgotten, or none yet.
+  assert.equal(wishStays(null, "a", "day:0"), false);
 });
 test("writing anew is locked with a reason", () => {
   const models = (writer, problem = null) => ({ used: { judge: null, writer }, problem });
