@@ -1,0 +1,124 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const { countLine, KINDS, looksFor, openLine, problemLine, runLine, speakWith, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { de } = await import("../src/i18n/de.ts");
+
+speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
+
+test("the line below the photos counts what was found and what has no label", () => {
+  assert.equal(countLine(6, 24, 0), "6 von 24");
+  assert.equal(countLine(6, 24, 3), "6 von 24 · 3 noch nicht eingeordnet");
+  assert.equal(countLine(1, 1, 0), "1 von 1");
+  assert.equal(countLine(0, 24, 0), "Kein Foto passt.");
+  assert.equal(countLine(0, 24, 1), "Kein Foto passt. 1 noch nicht eingeordnet");
+});
+
+test("without a search only the photos without a label are counted", () => {
+  assert.equal(countLine(null, 24, 3), "3 noch nicht eingeordnet");
+  assert.equal(countLine(null, 24, 1), "1 noch nicht eingeordnet");
+  assert.equal(countLine(null, 24, 0), "");
+  assert.equal(openLine({ labelled: 312, unlabelled: 68 }), "Fotos einordnen: 312 von 380");
+});
+
+test("signs alone look for nothing", () => {
+  for (const text of ["", "  ", "…", "-?!", "\u{1f600}"]) assert.equal(looksFor({ text, shows: null }), false, text);
+  for (const text of ["Berg", " ö ", "3", "山"]) assert.equal(looksFor({ text, shows: null }), true, text);
+  assert.equal(looksFor({ text: "", shows: "people" }), true);
+});
+
+test("the kinds are those of the drawing, all of them first", () => {
+  assert.deepEqual(KINDS.map(({ shows }) => shows), [null, "landscape", "people", "lodging", "building", "detail"]);
+  assert.equal(KINDS.map(({ label }) => de[label]).join(" · "), "Alle · Landschaft · Menschen · Unterkunft · Bauwerk · Detail");
+});
+
+test("a run says how far it is, and what it waits for", () => {
+  assert.equal(runLine({ done: 3, total: 24 }), "Ordnet Fotos ein: 3 von 24");
+  assert.equal(runLine({ done: 3, total: 24, waiting: false }), "Ordnet Fotos ein: 3 von 24");
+  assert.equal(runLine({ done: 3, total: 24, waiting: true }), "Wartet, bis das Buch fertig ist: 3 von 24");
+  assert.equal(runLine(null), "Sucht das Modell …");
+});
+
+test("why no photo is labelled is told in the words of the models of the books", () => {
+  // Only what becomes of a book is another matter here.
+  for (const [code, key] of [
+    ["ollama_silent", "books.models.ollama_silent"],
+    ["ollama_old", "books.models.ollama_old"],
+    ["ollama_error", "books.models.ollama_error"],
+    ["not_here", "books.models.not_here"],
+    ["no_model", "books.models.none"],
+  ]) {
+    assert.equal(`${problemLine(code)} Das Buch entsteht ohne geschriebene Texte.`, de[key]);
+  }
+  assert.equal(problemLine("model_gone"), de["books.halted.model_gone"]);
+  for (const code of ["io", "storage", "unknown"]) assert.equal(problemLine(code), "Das Einordnen ist abgebrochen. Was fertig ist, bleibt erhalten.");
+});
+
+test("a search begins once nothing was typed for a while, and at once with a kind", async () => {
+  const seen = [];
+  const typed = new Typed(20, () => seen.push("x"));
+  typed.later();
+  typed.later();
+  assert.equal(seen.length, 0);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(seen.length, 1);
+  typed.later();
+  typed.now();
+  assert.equal(seen.length, 2);
+  typed.later();
+  typed.drop();
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(seen.length, 2);
+});
+
+/** The label below the large photo, whose answers come when the test says so. */
+function shownLabel() {
+  const seen = { asked: [], shown: [] };
+  const answers = [];
+  const label = new ShownLabel({
+    ask: (id) => (seen.asked.push(id), new Promise((resolve, reject) => answers.push({ resolve, reject }))),
+    wait: () => seen.shown.push("…"),
+    show: (told) => seen.shown.push(told?.sentence ?? null),
+  });
+  return { label, seen, answers };
+}
+
+test("a photo never has the label of another one, however fast the pages turn", async () => {
+  const { label, seen, answers } = shownLabel();
+  label.of("a");
+  label.of("b");
+  label.of("c");
+  assert.deepEqual(seen.asked, ["a", "b", "c"]);
+  answers[2].resolve({ sentence: "C" });
+  await settle();
+  answers[0].resolve({ sentence: "A" });
+  answers[1].reject(new Error("gone"));
+  await settle();
+  assert.deepEqual(seen.shown, ["…", "…", "…", "C"]);
+});
+
+test("the same photo keeps its label until the new one is there", async () => {
+  const { label, seen, answers } = shownLabel();
+  label.of("a");
+  answers[0].resolve(null);
+  await settle();
+  label.again();
+  assert.deepEqual(seen.shown, ["…", null]);
+  answers[1].resolve({ sentence: "A" });
+  await settle();
+  assert.deepEqual(seen.shown, ["…", null, "A"]);
+  label.of(null);
+  label.again();
+  assert.deepEqual(seen.shown, ["…", null, "A", null]);
+  assert.equal(seen.asked.length, 2);
+});
+
+test("a label that cannot be read is none", async () => {
+  const { label, seen, answers } = shownLabel();
+  label.of("a");
+  answers[0].reject({ code: "storage", message: "" });
+  await settle();
+  assert.deepEqual(seen.shown, ["…", null]);
+});

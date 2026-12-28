@@ -177,6 +177,19 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 4px; }
 #tab-photos button { aspect-ratio: 1; }
 #tab-photos #photo-add-tile { padding: 4px; border: 1px dashed var(--accent); color: var(--accent); font-size: 12px; }
+.photo-search { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.photo-search input { margin: 0; }
+.photo-kinds { display: flex; flex-wrap: wrap; gap: var(--zg-space-1); }
+.photo-kinds button { padding: 3px var(--zg-space-2); font-size: 12px; }
+.photo-kinds button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+.photo-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); }
+.photo-labels-said.silent { flex: 0 0 0; margin-right: calc(-1 * var(--zg-space-2)); }
+.photo-labels :is(p, .book-progress) { margin: 0; }
+.photo-labels .book-progress { flex: 1 0 100%; }
+/* With less room than this the button goes below. */
+.photo-labels-said { flex: 1 1 130px; min-width: 0; color: var(--zg-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+/* The search and the line belong to the tab "Fotos", but stand beside its grid. */
+#photo-search:has(+ #tab-photos[hidden]), #tab-photos[hidden] + .photo-labels, .photo-labels[hidden], .photo-labels [hidden] { display: none; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
   border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);
@@ -478,6 +491,11 @@ button.icon svg { display: block; margin: auto; }
 #photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
 #photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
 #photo-details { margin: 0; }
+/* The photo matters more: in a small view a long label scrolls. */
+#photo-label { flex: none; max-height: 5.6em; overflow-y: auto; overflow-wrap: anywhere; }
+#photo-label[hidden] { display: none; }
+#photo-label p { margin: 0; }
+#photo-label p:first-child { color: var(--text); }
 /* Handles to resize the view, half outside of it. */
 .photo-resize { position: absolute; }
 .photo-resize[data-edge="left"] { left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; }

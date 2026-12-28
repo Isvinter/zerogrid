@@ -141,6 +141,9 @@ export class PhotoStrip {
   private hoverTimer: number | undefined;
   private overHover = false;
   private readonly size: PhotoSize;
+  /** The photos a search found, or `null` for all: only the grid keeps to it. */
+  private only: ReadonlySet<string> | null = null;
+  private large: (id: string | null) => void = () => undefined;
 
   constructor(
     private readonly view: MapView,
@@ -238,6 +241,29 @@ export class PhotoStrip {
     return this.photos.length;
   }
 
+  /**
+   * Leaves only these photos in the grid, or all with `null`, and returns how
+   * many. Their tiles stay the same: no picture is loaded again.
+   */
+  showOnly(only: ReadonlySet<string> | null): number {
+    this.only = only;
+    let shown = 0;
+    for (const tile of $("tab-photos").querySelectorAll<HTMLElement>("button[data-id]")) {
+      tile.hidden = !this.inGrid(tile.dataset.id!);
+      if (!tile.hidden) shown++;
+    }
+    return shown;
+  }
+
+  private inGrid(id: string): boolean {
+    return this.only === null || this.only.has(id);
+  }
+
+  /** Calls `handler` with the photo shown large, again when its tour is read anew, and with `null` when it closes. */
+  onLarge(handler: (id: string | null) => void): void {
+    this.large = handler;
+  }
+
   /** Lets the user choose photos and adds them to the selected tour. */
   add(): void {
     this.action(() => this.addPhotos())();
@@ -249,6 +275,7 @@ export class PhotoStrip {
     this.detail = detail;
     this.photos = detail ? orderedPhotos(detail) : [];
     this.labels = detail ? photoLabels(detail) : new Map();
+    if (!sameTour) this.only = null;
     this.hideHover();
     // Also when its file went: the view shows only photos that are here.
     if (!sameTour || (this.current !== null && !this.openable(this.current))) this.close();
@@ -322,7 +349,12 @@ export class PhotoStrip {
     add.id = "photo-add-tile";
     add.textContent = t("photos.add_tile");
     add.addEventListener("click", () => this.add());
-    replaceKeeping(target, [...this.photos.map((media) => this.thumb(media)), add]);
+    const tiles = this.photos.map((media) => {
+      const tile = this.thumb(media);
+      tile.hidden = !this.inGrid(media.record.id);
+      return tile;
+    });
+    replaceKeeping(target, [...tiles, add]);
   }
 
   private renderStrip(): void {
@@ -390,6 +422,7 @@ export class PhotoStrip {
     const at = shown.indexOf(media);
     $<HTMLButtonElement>("photo-prev").disabled = at <= 0;
     $<HTMLButtonElement>("photo-next").disabled = at < 0 || at >= shown.length - 1;
+    this.large(record.id);
   }
 
   /** Pages to the previous (-1) or next (1) photo whose file is here. */
@@ -403,6 +436,7 @@ export class PhotoStrip {
   private close(): void {
     this.size.stop();
     this.current = null;
+    this.large(null);
     $("photo-viewer").hidden = true;
     for (const button of document.querySelectorAll<HTMLElement>(TILES)) button.classList.remove("selected");
   }

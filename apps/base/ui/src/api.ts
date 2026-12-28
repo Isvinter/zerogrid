@@ -1757,6 +1757,53 @@ export const books = {
     invoke<void>("book_set_models", { address, judge, writer }),
 };
 
+/** What a photo shows, as a model on this computer said once; words of the model, never to be shown as HTML. */
+export interface PhotoLabel {
+  /** `landscape`, `people`, `lodging`, `building`, `detail` or `other`. */
+  shows: string;
+  people: number;
+  words: string[];
+  sentence: string;
+}
+
+/** How many photos the run is done with, also those without a good answer. */
+export interface LabelProgress {
+  done: number;
+  total: number;
+  /** It waits until a book or a text is finished. */
+  waiting?: boolean;
+}
+
+export interface LabelState {
+  labelled: number;
+  /** Without those that have neither a label nor their file here. */
+  all: number;
+  missing_files: number;
+  running: LabelProgress | null;
+  /** A code: why the last run ended early. */
+  problem: string | null;
+}
+
+export interface FoundPhotos {
+  /** The newest tour first, and by time within it. */
+  found: { media: string; tour: string; tour_name: string | null; time_ms: number | null }[];
+  /** How many of those looked among have no label yet, but could get one. */
+  unlabelled: number;
+}
+
+/** What the photos show, and finding them by it. Only `start` ever asks a model. */
+export const photoSearch = {
+  /** Resolves once a model is found, else fails with the code of `BookModels.problem`; `photos:labels` tells the rest. */
+  start: (tours: string[] | null) => invoke<void>("photo_labels_start", { tours }),
+  stop: () => invoke<void>("photo_labels_stop"),
+  /** Reads all labels of these tours: not for each event. */
+  state: (tours: string[] | null) => invoke<LabelState>("photo_labels_state", { tours }),
+  label: (media: string) => invoke<PhotoLabel | null>("photo_label", { media }),
+  /** `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
+  find: (query: { text: string; shows: string | null }, within: "all" | { tours: string[] } | { photos: string[] }) =>
+    invoke<FoundPhotos>("photo_find", { ...query, within }),
+};
+
 export const events = {
   onFix: (handler: (fix: Fix) => void): Promise<UnlistenFn> =>
     listen<Fix>("location:fix", (e) => handler(e.payload)),
@@ -1810,6 +1857,9 @@ export const events = {
     listen<RunningBook>("books:progress", (e) => handler(e.payload)),
   /** A book began, went on, ended or was deleted. */
   onBooksChanged: (handler: () => void): Promise<UnlistenFn> => listen("books:changed", () => handler()),
+  /** At most twice a second, and once when the run is over or stopped, which only the state tells. */
+  onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
+    listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };
