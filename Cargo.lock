@@ -4930,6 +4930,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "photo-library"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
 name = "pic-scale"
 version = "0.7.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
