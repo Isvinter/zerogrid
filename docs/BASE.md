@@ -8,8 +8,8 @@ Starten steht in [ENTWICKELN.md](ENTWICKELN.md), Konten und Abgleich mit dem Ser
 
 ## Überblick
 
-In der App wählt die Leiste links einen von sieben Bereichen (Planen, Touren, Statistik,
-Kreativ, Ausrüstung, Karten, Einstellungen), jeder mit Symbol und Namen
+In der App wählt die Leiste links einen Bereich (Planen, Touren, Statistik,
+Kreativ, Fotos, Ausrüstung, Karten, Einstellungen), jeder mit Symbol und Namen
 („Einstellungen“ heißt dort „Einstell.“ und „Ausrüstung“ „Packen“, wenn das ganze Wort unter dem
 Symbol keinen Platz hat).
 Base startet immer mit „Touren“. Unter „Einstellungen“ steht in der Leiste der Name der
@@ -85,6 +85,8 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
 - **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für die Fotobücher (siehe
   [Kreativ](#kreativ)) und „Alle Fotos einordnen“ (siehe
   [Fotos einordnen und finden](#fotos-einordnen-und-finden)).
+- **Einstellungen → Fotoordner** – Ordner mit Fotos, die Base kennen soll (siehe
+  [Fotoordner](#fotoordner)).
 - **Einstellungen → Über ZeroGrid** – Attribution der installierten Regionen und der
   Software.
 
@@ -94,7 +96,8 @@ Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `out
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
 Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
-Sprachmodell in `models/`, die Fotobücher in `books/`.
+Sprachmodell in `models/`, die Fotobücher in `books/`, alles über die [Fotoordner](#fotoordner) in
+`photos.sqlite`, ihre kleinen Vorschauen in `photo-previews/`.
 
 **Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
 `flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base von den
@@ -121,6 +124,11 @@ sicher behalten will, sichert den Datenordner und speichert es zusätzlich als P
 
 **Was die Fotos zeigen, steht nur in der Datenbank auf diesem Rechner.** Der Abgleich nimmt auch das nicht
 mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
+
+**Die Fotos in deinen Fotoordnern gehören nicht zu diesem Backup.** Base kopiert sie nicht; sichere diese
+Ordner selbst. Im Datenordner liegt nur, was Base über sie weiß, in `photos.sqlite`. Sichere diese Datei mit:
+Ohne sie müssen alle Fotos der Ordner neu eingeordnet werden, bei Zehntausenden dauert das viele Stunden.
+Nur `photo-previews/` darf fehlen, diese Vorschauen macht Base beim nächsten Einlesen neu.
 
 ## Touren
 
@@ -254,6 +262,74 @@ Satz und Stichwörter stehen auch in der großen Fotoansicht. Ändern kannst du 
 
 Fotos von Flügen ordnet Base nicht ein. In Trail siehst du nichts davon, und der Abgleich bringt es auch
 nicht auf einen anderen Rechner: Dort ordnest du die Fotos noch einmal ein.
+
+### Fotos: alle auf einmal
+
+Der Bereich **Fotos** in der Leiste zeigt alle Fotos deiner Touren und deiner
+[Fotoordner](#fotoordner) zusammen, nach Monaten geordnet, die neuesten oben. Fotos ohne Datum stehen am
+Ende. Liegt dasselbe Foto mehrfach da, etwa in einer Tour und in einem Ordner, siehst du es einmal, als
+Foto der Tour.
+
+- **Suchen:** mit einem Wort, einer Art oder beidem, wie [in einer Tour](#fotos-einordnen-und-finden).
+  Finden lässt sich nur, was schon eingeordnet ist.
+- **Quelle:** alle, nur Touren oder ein bestimmter Fotoordner.
+- **Zeitraum:** „Jahr von“ und „Jahr bis“, dazu ein Monat. Ohne Jahr gilt der Monat für alle Jahre: „Juli“
+  zeigt die Fotos aus jedem Juli.
+- **Einordnen:** Der Knopf nimmt sich immer alle Fotos vor, die noch offen sind, auch wenn du gerade nur
+  einen Teil siehst. Zuerst kommen die Touren dran, dann die neuesten Fotos der Ordner. **Das dauert etwa
+  2 Sekunden je Foto**: 1.000 Fotos gut eine halbe Stunde, 30.000 Fotos rund 17 Stunden. Base zeigt
+  vorher, wie lange es ungefähr dauert. Du kannst jederzeit anhalten oder Base schließen; was fertig ist,
+  bleibt, und „Einordnen“ macht dort weiter. Jedes Foto kommt nur einmal dran.
+- **Große Ansicht:** Ein Klick oder `Enter` öffnet ein Foto, die Pfeile oder die Pfeiltasten blättern,
+  `Escape` schließt. Dort stehen Datum, Satz und Stichwörter, dazu der Name der Tour mit „Zur Tour“ oder
+  der Ort der Datei mit „Im Ordner zeigen“; das öffnet die Dateiverwaltung deines Rechners.
+
+### Fotoordner
+
+Unter **Einstellungen → Fotoordner** nennst du Base Ordner mit Fotos, auf diesem Rechner oder auf einer
+angeschlossenen Platte. **In diesen Ordnern ändert Base nichts:** Es liest nur. Es verschiebt, benennt und
+löscht dort keine Datei, auch nicht mit „Entfernen“ oder „Aufräumen“.
+
+**Hinzufügen:** „Ordner hinzufügen“ klicken und den Ordner wählen. Alle Unterordner gehören dazu, versteckte
+nicht. Base liest die Fotos gleich im Hintergrund ein; „Anhalten“ geht jederzeit. Nach neuen Fotos sieht
+es bei jedem Start und wenn du auf „Neu einlesen“ klickst.
+
+**Was Base liest:** JPEG, HEIC, PNG und WebP. Videos, RAW-Dateien und Verknüpfungen lässt es aus und sagt,
+wie viele es waren. Für die kleinen Vorschauen, für HEIC in groß (auch für AVIF-Bilder, die auf `.heic`
+enden) und zum Einordnen muss `ffmpeg` installiert sein. Dateien mit der Endung `.avif` liest Base nicht.
+
+**Datum:** Es kommt aus den Aufnahmedaten im Foto, sonst aus dem Dateinamen (etwa
+`IMG-20240512-WA0003.jpg`). Fehlt beides, steht das Foto unter „Ohne Datum“.
+
+**„… nicht lesbar“:** Ein Klick zeigt, welche Dateien es sind, etwa beschädigte oder solche, die Base nicht
+öffnen darf. Die anderen Fotos hält das nicht auf. Beim nächsten Einlesen versucht Base es wieder.
+
+**„Nicht angeschlossen“** heißt: Base findet den Ordner gerade nicht, oder er ist leer, zum Beispiel weil die
+Platte nicht eingesteckt ist. Nichts geht verloren. Du findest die Fotos weiter und siehst die kleinen
+Vorschauen. Steck die Platte wieder an und klicke auf „Neu einlesen“.
+
+**Umbenannt, verschoben, umgezogen:** Base erkennt ein Foto an seinem Inhalt. Benennst du eine Datei um oder
+verschiebst sie innerhalb des Ordners, bleibt sie nach dem nächsten Einlesen eingeordnet. Ist der ganze
+Ordner umgezogen, wähle „Ort ändern“, nicht „Entfernen“. Bearbeitest du ein Foto, ist es für Base ein neues.
+
+**„… Fotos fehlen“:** Diese Dateien sind nicht mehr im Ordner. Die Fotos erscheinen nicht mehr unter „Fotos“,
+aber Base merkt sich noch, was darauf war, falls sie wiederkommen. Kann Base eine Datei oder einen
+Unterordner nicht öffnen, zählt es keine fehlenden Fotos: Sie könnten ja dort liegen. Das ändert sich, sobald
+sich beim Einlesen wieder alles öffnen lässt.
+
+**Was beim Aufräumen und Entfernen geschieht:**
+
+| | Fotos auf der Platte | Was Base über sie weiß (Einordnung, Vorschau) |
+|---|---|---|
+| **Aufräumen** | bleiben | vergisst Base für die fehlenden Fotos in allen angeschlossenen Ordnern |
+| **Entfernen** | bleiben | vergisst Base für alle Fotos dieses Ordners |
+
+Beides fragt vorher. Liegt ein Foto noch in einem anderen Fotoordner oder in einer Tour, bleibt es dort
+eingeordnet. Fügst du einen entfernten Ordner wieder hinzu, müssen seine Fotos neu eingeordnet werden; bei
+vielen Fotos dauert das Stunden.
+
+Fotoordner gelten nur auf diesem Rechner: Der Abgleich nimmt sie nicht mit. Mit Konten sieht jedes Konto nur
+seine eigenen Ordner (siehe [Konten in Base](SERVER.md#konten-in-base)).
 
 ## Flugbuch
 

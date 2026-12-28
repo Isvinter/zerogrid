@@ -64,7 +64,7 @@ Die anderen Teile haben ihre eigene Anleitung: Trail für
 
 | Dokument | Inhalt |
 |---|---|
-| [docs/BASE.md](docs/BASE.md) | Base: Oberfläche, Daten und Backup, Touren, Flugbuch, Statistik, Ausrüstung, Packliste, Offline-Karten und Regionen, Freigabe im Heimnetz, Routenplanung |
+| [docs/BASE.md](docs/BASE.md) | Base: Oberfläche, Daten und Backup, Touren, Fotos und Fotoordner, Flugbuch, Statistik, Ausrüstung, Packliste, Offline-Karten und Regionen, Freigabe im Heimnetz, Routenplanung |
 | [docs/TRAIL-IOS.md](docs/TRAIL-IOS.md) | Trail auf dem iPhone: Bedienung, Bau und Installation |
 | [docs/TRAIL-ANDROID.md](docs/TRAIL-ANDROID.md) | Trail auf Android: Stand, Bau und Installation |
 | [docs/SKY.md](docs/SKY.md) | Sky: Instrumente, Karte, Lufträume, Thermikassistent, Thermikpunkte, was Netz braucht |
