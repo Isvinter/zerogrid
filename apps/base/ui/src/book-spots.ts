@@ -4,7 +4,7 @@
  * arrow keys, seen at once and told only at the release.
  */
 import { bookPhotoUrl, type Crop, type OpenBook, type Spot } from "./api";
-import { canMove, cropPosition, cropToStart, inOrder, moveCrop, placeOf, spotLabel, type Place, type Size } from "./book-edit-logic";
+import { canMove, cropPosition, cropToStart, cropWaits, inOrder, isSamePhoto, moveCrop, placeOf, spotLabel, type Place, type PlacedPhoto, type Size } from "./book-edit-logic";
 import { isCover, PAGE } from "./books-logic";
 import { make } from "./gear-form";
 
@@ -25,12 +25,10 @@ const ARROWS: Record<string, [number, number]> = {
 };
 
 /** A photo that can be moved, or was: then it stays until the page shows it so. */
-interface Moving {
+interface Moving extends PlacedPhoto {
   on: boolean;
-  key: string;
   button: HTMLButtonElement;
   image: HTMLImageElement;
-  photo: string;
   size: Size;
   place: Size;
   crop: Crop;
@@ -48,6 +46,10 @@ export class BookSpots {
   private book: OpenBook | null = null;
   private chosen: string | null = null;
   private moving: Moving | null = null;
+  /** The photo whose crop goes back to the suggested one. */
+  private undone: string | null = null;
+  /** The place whose photo is to be moved as soon as that is there. */
+  private wanted: string | null = null;
   /** Where the mouse was last while it holds the photo. */
   private held: { x: number; y: number } | null = null;
   private released = false;
@@ -58,6 +60,7 @@ export class BookSpots {
 
   /** The picture of this part is in sight. */
   show(book: OpenBook, at: number): void {
+    if (this.book?.entry.id !== book.entry.id) [this.undone, this.wanted] = [null, null];
     this.book = book;
     const part = book.parts[at];
     const spots = part && !part.left_out ? inOrder(part.spots) : [];
@@ -84,6 +87,8 @@ export class BookSpots {
     }
     this.mark(this.chosen);
     this.followPage();
+    if (this.undone !== null && !cropWaits(book, this.undone, this.undone)) this.endUndo();
+    this.keepFocus();
   }
 
   /** Outlines the chosen place. */
@@ -118,18 +123,24 @@ export class BookSpots {
   }
 
   startMoving(key: string): void {
+    const placed = this.photoAt(key);
+    if (this.book !== null && placed !== null && cropWaits(this.book, placed.photo, this.undone)) {
+      this.wanted = key;
+      return;
+    }
     const last = this.moving;
     this.drop();
     const found = this.photoAt(key);
     const button = this.buttons.get(key);
     if (found === null || button === undefined || this.book === null) return;
     const { photo, size, place } = found;
-    const crop = cropToStart(last, key, photo, found.crop);
+    const now = { book: this.book.entry.id, key, photo };
+    const crop = cropToStart(last, now, found.crop);
     const image = make("img");
     image.alt = "";
     image.draggable = false;
     image.src = bookPhotoUrl(this.book.entry.id, photo, true);
-    this.moving = { on: true, key, button, image, photo, size, place, crop, told: crop };
+    this.moving = { ...now, on: true, button, image, size, place, crop, told: crop };
     this.paint();
     button.replaceChildren(image);
     button.classList.add("moving");
@@ -145,6 +156,7 @@ export class BookSpots {
 
   /** Ends the moving; `back`: what was not let go yet does not count. */
   stopMoving(back = false): void {
+    this.wanted = null;
     const { moving } = this;
     if (moving === null || !moving.on) return;
     if (back) {
@@ -156,6 +168,31 @@ export class BookSpots {
     moving.on = false;
     moving.button.classList.remove("moving");
     this.followPage();
+  }
+
+  /**
+   * The page shows the photo as it is in the book, until the suggested crop is
+   * there. Moving it waits for that, else it would begin from the old one.
+   */
+  async undoCrop(photo: string, stored: Promise<boolean>): Promise<void> {
+    this.stopMoving();
+    this.drop();
+    this.undone = photo;
+    if (!(await stored) && this.undone === photo) this.endUndo();
+  }
+
+  private endUndo(): void {
+    const { wanted } = this;
+    this.undone = null;
+    this.wanted = null;
+    if (wanted !== null && wanted === this.chosen) this.startMoving(wanted);
+  }
+
+  /** The arrow keys go to the photo that moves, unless something else got the focus. */
+  private keepFocus(): void {
+    const now = document.activeElement;
+    const nobody = now === null || now === document.body || now.id === "book-stage";
+    if (nobody && this.isMoving()) this.moving?.button.focus({ preventScroll: true });
   }
 
   /** The page itself shows the photo again. */
@@ -188,7 +225,8 @@ export class BookSpots {
     const { moving } = this;
     if (moving === null) return;
     const now = this.buttons.get(moving.key) === moving.button ? this.photoAt(moving.key) : null;
-    if (now === null || now.photo !== moving.photo || (!moving.on && isSame(now.crop, moving.crop))) {
+    const same = now !== null && this.book !== null && isSamePhoto(moving, { book: this.book.entry.id, key: moving.key, photo: now.photo });
+    if (!same || (!moving.on && isSame(now.crop, moving.crop))) {
       this.drop();
       return;
     }
@@ -272,6 +310,7 @@ export class BookSpots {
   private readonly letItGo = (): void => {
     this.release();
     this.tell();
+    this.keepFocus();
     this.released = true;
     setTimeout(() => (this.released = false));
   };

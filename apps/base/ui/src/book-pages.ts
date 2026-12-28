@@ -170,6 +170,8 @@ export class BookPages {
   private put(url: string, book: OpenBook, at: number, picture: HTMLImageElement | null): void {
     this.seen = url;
     if (picture === null) {
+      // The places go with the picture; what had the focus among them gets it back with the next one.
+      if (this.page.contains(document.activeElement)) this.stage.focus({ preventScroll: true });
       this.stage.replaceChildren(make("p", "", t("books.page.broken")));
     } else {
       picture.draggable = false;

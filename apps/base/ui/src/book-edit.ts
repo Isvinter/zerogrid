@@ -4,7 +4,7 @@
  * itself is `book-pages.ts`, the places on it are `book-spots.ts`.
  */
 import { books, isCommandError, type BookEdit as Edit, type BookModels, type BookText, type OpenBook } from "./api";
-import { changes, editError, failureLine, hasText, isThere, partOf, photoPlace, placeName, quotesLost, textEdited, textPlace, type Change, type Place } from "./book-edit-logic";
+import { changes, editError, failureLine, hasText, isPrinted, isThere, leftOutPartOf, partOf, photoPlace, placeName, quotesLost, textEdited, textPlace, type Change, type Place } from "./book-edit-logic";
 import { BookPhotoPanel } from "./book-edit-photo";
 import { BookTextPanel } from "./book-edit-text";
 import { BookEdits, Rewrites } from "./book-edits";
@@ -47,6 +47,8 @@ export class BookEditor {
   private book: OpenBook | null = null;
   /** The books as they were last in sight, to name what failed after they were left. */
   private readonly known = new Map<string, OpenBook>();
+  /** The place whose text is said not to be stored. */
+  private saidOf: string | null = null;
   private at = 0;
   private chosen: Place | null = null;
   /** What is chosen as soon as the change that brings it is there. */
@@ -60,7 +62,15 @@ export class BookEditor {
     this.edits = new BookEdits({
       edit: books.edit,
       open: books.open,
-      changed: (book) => host.changed(book),
+      changed: (book) => {
+        this.known.set(book.entry.id, book);
+        host.changed(book);
+      },
+      done: (edit, book) => this.done(edit, book),
+      printed: (book, edit) => {
+        const known = this.known.get(book);
+        return known === undefined || isPrinted(known, edit);
+      },
       failed: (e, edit, book) => this.failed(e, edit, book),
       has: hasText,
       gone: isGone,
@@ -69,9 +79,10 @@ export class BookEditor {
     this.spots = new BookSpots({
       choose: (place, byKey) => this.choose(place, byKey),
       crop: (photo, crop) => {
+        const book = this.book?.entry.id;
         void this.send({ Crop: { photo, crop } }).then((stored) => {
           // The page still shows where it was.
-          if (!stored) this.spots.drop();
+          if (!stored && this.book?.entry.id === book) this.spots.drop();
           this.photo.renderCrop();
         });
       },
@@ -156,7 +167,7 @@ export class BookEditor {
     return this.edits.stored(book);
   }
 
-  /** The first text of the book that could not be stored: its name, and the way to it. */
+  /** The first text of the book that is to be printed and could not be stored: its name, and the way to it. */
   unstored(book: string): { what: string; show(): void } | null {
     const known = this.known.get(book);
     const which = this.edits.unstored(book).map(textEdited).find((text) => text !== null);
@@ -278,11 +289,19 @@ export class BookEditor {
     // The book may be left by now.
     const there = this.open && this.book?.entry.id === book;
     const text = failureLine(why, edit, this.known.get(book), there, this.chosen?.key ?? null);
-    if (there) this.tell(text);
+    const which = textEdited(edit);
+    if (there) this.tell(text, which && textPlace(which).key);
     else this.host.showFailure(text);
   }
 
-  private tell(text: string): void {
+  /** What was said of a text that is stored now is no longer true. */
+  private done(edit: Edit, book: string): void {
+    const which = textEdited(edit);
+    if (which !== null && this.book?.entry.id === book && this.saidOf === textPlace(which).key) this.tell("");
+  }
+
+  private tell(text: string, of: string | null = null): void {
+    this.saidOf = of;
     this.said.textContent = text;
     if (text !== "") this.said.scrollIntoView({ block: "nearest" });
   }
@@ -351,11 +370,16 @@ export class BookEditor {
   }
 
   private goTo(which: BookText): void {
-    // It may have moved to another spread meanwhile.
-    const at = this.book && partOf(this.book, textPlace(which));
-    if (at === null) return;
+    if (this.book === null) return;
+    const place = textPlace(which);
+    // It may have moved to another spread meanwhile, or gone with its photo.
+    const at = partOf(this.book, place) ?? leftOutPartOf(this.book, place);
+    if (at === null) {
+      this.tell(t("books.text.nowhere", { what: placeName(this.book, place) }));
+      return;
+    }
     this.host.goTo(at);
-    this.choose(textPlace(which));
+    this.choose(isThere(this.book, at, place) ? place : null);
   }
 
   /** What was changed at the chosen place, or on the whole spread. */
@@ -388,13 +412,11 @@ export class BookEditor {
   private undo({ undo }: Change): void {
     const which = textEdited(undo);
     if (which !== null) this.text.commitNew();
-    // The page shows the photo again, until it shows it as suggested.
-    if ("Crop" in undo) {
-      this.spots.stopMoving();
-      this.spots.drop();
-    }
     const first = "Replace" in undo ? this.suggestedFor(undo.Replace.photo) : null;
-    void this.send(undo, first !== null && this.chosen !== null ? photoPlace(first) : null);
+    // Before the undo is sent: what was moved is told first.
+    if ("Crop" in undo) this.spots.stopMoving();
+    const stored = this.send(undo, first !== null && this.chosen !== null ? photoPlace(first) : null);
+    if ("Crop" in undo) void this.spots.undoCrop(undo.Crop.photo, stored).then(() => this.photo.renderCrop());
   }
 
   private suggestedFor(photo: string): string | null {

@@ -28,6 +28,8 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 export class BookPdf {
   private readonly button = $<HTMLButtonElement>("book-pdf");
   private readonly saving: PdfSaving;
+  /** The text the last PDF was not saved for, as it is said. */
+  private missing: { book: string; what: string } | null = null;
 
   constructor(private readonly host: BookPdfHost) {
     this.saving = new PdfSaving({
@@ -52,7 +54,16 @@ export class BookPdf {
 
   /** What was said of a book goes with it. */
   clear(): void {
+    this.missing = null;
     $("book-saved").replaceChildren();
+  }
+
+  /** A book is another one: the text that held up its PDF may be stored now, or have no place any more. */
+  changed(book: string): void {
+    if (this.missing?.book !== book) return;
+    const text = this.host.unstored(book);
+    if (text === null) this.clear();
+    else if (text.what !== this.missing.what) this.toldUnstored(book);
   }
 
   /** `book` is deleted; without one, the account changes. */
@@ -114,6 +125,7 @@ export class BookPdf {
     const line = make("div", "book-news");
     line.append(make("p", "", said), show);
     $("book-saved").replaceChildren(line);
+    this.missing = { book: id, what: text.what };
   }
 
   private told({ id, title }: PdfBook, { pages, coarse }: SavedPdf, print: boolean): void {
@@ -121,6 +133,7 @@ export class BookPdf {
       this.host.showMessage(t("books.pdf.saved.named", { title: title || t("books.no_title"), n: pages }));
       return;
     }
+    this.missing = null;
     const said: HTMLElement[] = [make("p", "", t("books.pdf.saved", { n: pages }))];
     if (print && coarse.length > 0) {
       const list = make("ul");

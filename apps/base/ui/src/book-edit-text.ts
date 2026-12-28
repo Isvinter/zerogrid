@@ -1,6 +1,6 @@
 /** A chosen text of a book in the side bar: its field, "Leeren", and what the model proposes for it. */
 import type { BookEdit, BookModels, BookText, OpenBook } from "./api";
-import { counter, isLine, lacksPlace, setText, shown, textOf, typedText, writeError, writeLock } from "./book-edit-logic";
+import { counter, hasEmoji, isLine, lacksPlace, setText, shown, textOf, typedText, writeError, writeLock } from "./book-edit-logic";
 import type { BookEdits, Rewrites } from "./book-edits";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -28,6 +28,7 @@ export class BookTextPanel {
   private readonly field = make("textarea");
   private readonly count = make("p", "book-count");
   private readonly noPlace = make("p", "gear-note", t("books.text.no_place"));
+  private readonly emoji = make("p", "gear-note", t("books.text.emoji"));
   private readonly clear = button("book-text-clear", t("books.text.clear"));
   private readonly write = button("book-text-write", t("books.write"));
   private readonly status = make("p", "gear-note");
@@ -40,7 +41,8 @@ export class BookTextPanel {
     this.field.id = "book-text";
     this.field.setAttribute("aria-labelledby", "book-edit-title");
     this.count.id = "book-text-count";
-    this.field.setAttribute("aria-describedby", this.count.id);
+    this.emoji.id = "book-text-emoji";
+    this.field.setAttribute("aria-describedby", `${this.count.id} ${this.emoji.id}`);
     this.field.addEventListener("input", () => this.renderCount());
     // Like the name of a tour: stored with Enter and when the field is left.
     this.field.addEventListener("change", () => this.commit());
@@ -70,7 +72,7 @@ export class BookTextPanel {
     this.proposal.append(make("p", "gear-field-label", t("books.write.proposal")), this.proposed, answers);
     const actions = make("div", "gear-actions");
     actions.append(this.clear, this.write);
-    this.el.append(this.field, this.count, this.noPlace, actions, this.status, this.proposal);
+    this.el.append(this.field, this.count, this.emoji, this.noPlace, actions, this.status, this.proposal);
   }
 
   /** Shows a text of the book as it is now; what is being typed stays, with its cursor. */
@@ -135,6 +137,7 @@ export class BookTextPanel {
     this.count.textContent = text;
     this.count.classList.toggle("over", over);
     this.field.setAttribute("aria-invalid", String(over));
+    this.emoji.hidden = !hasEmoji(this.field.value);
     this.clear.disabled = this.field.value === "";
   }
 

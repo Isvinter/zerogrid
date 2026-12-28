@@ -108,6 +108,20 @@ export function partOf(book: OpenBook, place: Place): number | null {
   return at < 0 ? null : at;
 }
 
+/** The part left out of the book that has a place; `null`: none has it. Such a part may have no spots any more. */
+export function leftOutPartOf(book: OpenBook, place: Place): number | null {
+  const { photos } = book;
+  const has = (part: BookPart) => {
+    if (hasSpot(part, place.key)) return true;
+    if (place.what !== "text") return false;
+    const { which } = place;
+    if (which === "Title" || !("Caption" in which)) return part.texts.some((text) => textKey(text) === place.key);
+    return photos[which.Caption]?.left_out === false && part.photos.some(({ photo }) => photo === which.Caption);
+  };
+  const at = book.parts.findIndex((part) => part.left_out && has(part));
+  return at < 0 ? null : at;
+}
+
 /** The time a photo was taken, as a clock on the spot showed it. */
 export function photoTime(taken: number | null): string {
   return taken === null ? "" : new Date(taken).toISOString().slice(11, 16);
@@ -222,6 +236,20 @@ export function hasText(book: OpenBook, edit: BookEdit): boolean {
   return words === null ? form.edited === null : shown(form) === words;
 }
 
+/** Whether the text of an edit has a place on a page that is printed. */
+export function isPrinted(book: OpenBook, edit: BookEdit): boolean {
+  const which = textEdited(edit);
+  return which !== null && partOf(book, textPlace(which)) !== null;
+}
+
+/**
+ * Whether a text holds an emoji: none is printed. Not every sign the fonts of
+ * a book lack; ©, ® and ™ they have.
+ */
+export function hasEmoji(text: string): boolean {
+  return /(?![©®™])\p{Extended_Pictographic}\uFE0F|(?=[\u2600-\u27BF\u{1F000}-\u{1FAFF}])\p{Extended_Pictographic}|\p{Emoji_Presentation}|\u20E3/u.test(text);
+}
+
 /** The text has words but no place on the page: it is stored, not printed. */
 export function lacksPlace(book: OpenBook, at: number, which: BookText): boolean {
   const part = book.parts[at];
@@ -334,9 +362,23 @@ export function cropPosition(crop: Crop, photo: Size, place: Size): Crop {
   return { x: percent(crop.x, seen.width), y: percent(crop.y, seen.height) };
 }
 
+/** A photo at a place of a book. */
+export interface PlacedPhoto {
+  book: string;
+  key: string;
+  photo: string;
+}
+
+export const isSamePhoto = (a: PlacedPhoto, b: PlacedPhoto): boolean => a.book === b.book && a.key === b.key && a.photo === b.photo;
+
 /** Where moving a photo begins: as it was `told` last at that place, as the book may not have it yet. */
-export function cropToStart(last: { key: string; photo: string; told: Crop } | null, key: string, photo: string, crop: Crop): Crop {
-  return last !== null && last.key === key && last.photo === photo ? last.told : crop;
+export function cropToStart(last: (PlacedPhoto & { told: Crop }) | null, now: PlacedPhoto, crop: Crop): Crop {
+  return last !== null && isSamePhoto(last, now) ? last.told : crop;
+}
+
+/** The crop of the photo `undone` goes back to the suggested one, which is not known before the book has it. */
+export function cropWaits(book: OpenBook, photo: string, undone: string | null): boolean {
+  return photo === undone && book.photos[photo]?.crop_edited === true;
 }
 
 /** The line below "Ausschnitt schieben". `seen`: the page in sight is that of the book as it is now. */

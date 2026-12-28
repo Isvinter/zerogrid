@@ -248,6 +248,7 @@ export class BooksView {
     this.shown = book;
     this.renderHead();
     this.arrange();
+    this.pdf.changed(entry.id);
   }
 
   /** Stores what was typed into a book. */

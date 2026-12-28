@@ -13,19 +13,22 @@ const title = (text) => ({ Title: text });
 
 /** Edits whose answers come when the test says so. */
 function queue(open = async (id) => ({ entry: { id }, state: "read" })) {
-  const seen = { sent: [], shown: [], failed: [], books: [] };
+  const seen = { sent: [], shown: [], failed: [], books: [], done: [] };
+  const unprinted = new Set();
   const answers = [];
   const edits = new BookEdits({
     edit: (book, edit) => (seen.sent.push([book, edit]), answers.push(later()), answers.at(-1).promise),
     open,
     changed: (book) => seen.shown.push(book.state),
     failed: (e, edit, book) => (seen.failed.push([e.code, edit]), seen.books.push(book)),
+    done: (edit, book) => seen.done.push([book, edit]),
+    printed: (book, edit) => !unprinted.has(edit.Title),
     has: (book, edit) => "Title" in edit && book.title === edit.Title,
     gone: (e) => e.code === "not_found",
   });
   const answer = async (i, state) => (answers[i].resolve({ entry: { id: seen.sent[i][0] }, state }), await settle());
   const refuse = async (i, code) => (answers[i].reject({ code, message: "" }), await settle());
-  return { edits, seen, answer, refuse };
+  return { edits, seen, answer, refuse, unprinted };
 }
 
 test("one edit of a book goes after the other", async () => {
@@ -263,6 +266,56 @@ test("a failure names its book", async () => {
   await refuse(1, "book_too_long");
   await refuse(0, "book_too_long");
   assert.deepEqual(seen.books, ["b", "a"]);
+});
+
+test("a failed text whose place is gone does not hold up the PDF, but stays", async () => {
+  const { edits, seen, refuse, unprinted } = queue();
+  edits.write("a", "title", "long", title("long"));
+  await settle();
+  await refuse(0, "book_too_long");
+  unprinted.add("long");
+  assert.equal(await edits.stored("a"), true);
+  // Not even tried: nobody could do anything about it now.
+  assert.equal(seen.sent.length, 1);
+  assert.deepEqual(edits.unstored("a"), []);
+  assert.equal(edits.draft("a", "title"), "long");
+  // Closing the window still tells of it.
+  const closing = edits.flush(1000);
+  await settle();
+  await refuse(1, "book_too_long");
+  assert.equal(await closing, "failed");
+  // Its place is there again.
+  unprinted.clear();
+  const stored = edits.stored("a");
+  await settle();
+  await refuse(2, "book_too_long");
+  assert.equal(await stored, false);
+  assert.deepEqual(edits.unstored("a"), [title("long")]);
+});
+test("a text that is stored in the end is told", async () => {
+  let there = null;
+  const { edits, seen, answer, refuse } = queue(async (id) => ({ entry: { id }, state: "read", title: there }));
+  edits.write("a", "title", "1", title("1"));
+  await settle();
+  await refuse(0, "io");
+  assert.deepEqual(seen.done, []);
+  edits.retry("a", "title");
+  await settle();
+  await answer(1, "one");
+  assert.deepEqual(seen.done, [["a", title("1")]]);
+  // Also if only reading the book shows it.
+  edits.write("a", "title", "2", title("2"));
+  await settle();
+  await refuse(2, "io");
+  there = "2";
+  await edits.read("a");
+  assert.deepEqual(seen.done.at(-1), ["a", title("2")]);
+  edits.write("a", "title", "3", title("3"));
+  there = "3";
+  await settle();
+  await refuse(3, "io");
+  assert.deepEqual(seen.done.at(-1), ["a", title("3")]);
+  assert.equal(seen.done.length, 3);
 });
 
 /** A model that answers when the test says so. */

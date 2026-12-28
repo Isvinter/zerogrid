@@ -298,9 +298,23 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     click($("book-photo-crop"));
     await drawn(id, where);
     await until("the page alone", () => document.querySelector(".book-spot img") === null, SHOWN_MS);
-    const told = rows().includes(t("books.change.crop", { what: text("book-edit-title") }));
+    const line = t("books.change.crop", { what: text("book-edit-title") });
+    const told = rows().includes(line);
+    // Taken back, and moved again before the answer: from the suggested crop, not from the old one.
+    const row = all("#book-changes li").find((one) => one.querySelector("span")!.textContent === line);
+    click(row!.querySelector("button")!);
+    click($("book-photo-crop"));
+    await until("the photo to move again", () => found!.classList.contains("moving"), SHOWN_MS);
+    const from = found.querySelector("img")!.style.objectPosition;
+    const back = from === positions[0] && !differ(await now(), before) && document.activeElement === found;
+    pressKey(step[0] < 0 ? "ArrowRight" : "ArrowLeft");
+    pressKey(step[1] < 0 ? "ArrowDown" : "ArrowUp");
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+    click($("book-photo-crop"));
+    await untilCore("the crop after the undo", async () => differ(await now(), before), SHOWN_MS);
+    await drawn(id, where);
     pressKey("Escape");
-    return allTrue({ follows: new Set(positions).size >= 3, untold, kept, focused, told }, { positions, rows: rows() });
+    return allTrue({ follows: new Set(positions).size >= 3, untold, kept, focused, told, back }, { positions, from, rows: rows() });
   });
 
   await turnTo(part);
@@ -437,6 +451,49 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     if (!row) return { gone, rows: rows() };
     await change(part, () => click(row.querySelector("button")!));
     return allTrue({ gone, back: spot(photo) !== null, rows: rows().length === changed });
+  });
+
+  await run("text_without_a_place", async () => {
+    const photo = spotsOf("photo:").at(-1)!.dataset.place!;
+    const words = photo.replace("photo:", "caption:");
+    const which = { Caption: photo.slice("photo:".length) };
+    const { suggested } = textOf(await open(), which)!;
+    const changed = rows().length;
+    click(spot(words)!);
+    const no_emoji = !seen("book-text-emoji");
+    const long = `${"Sehr lang ".repeat(14)}🌧`;
+    typeText(long);
+    const emoji = seen("book-text-emoji");
+    pressKey("Escape");
+    await until("why it is not stored", () => said() !== "", SHOWN_MS);
+    click($("book-pdf"));
+    await until("menu of the PDF", () => menuItem("screen") !== null);
+    click(menuItem("screen")!);
+    await until("why there is no PDF", () => document.getElementById("book-unstored-show") !== null, SHOWN_MS);
+    // Without its photo it would not be printed: nothing leads to it, and nothing waits for it.
+    click(spot(photo)!);
+    await change(part, () => click($("book-photo-out")));
+    const quiet = document.getElementById("book-unstored-show") === null;
+    const { pages } = (await open()).entry;
+    const saved = (await tools.save("screen")) === pages;
+    const what = placeName(await open(), { key: "", what: "photo", photo: which.Caption });
+    const line = t("books.change.left_out", { what });
+    const row = all("#book-changes li").find((one) => one.querySelector("span")!.textContent === line);
+    await change(part, () => click(row!.querySelector("button")!));
+    click(spot(words)!);
+    const back = field().value === long;
+    pressKey("Escape");
+    await until("why it is not stored", () => said() !== "", SHOWN_MS);
+    click(spot(words)!);
+    typeText("Kurz");
+    pressEnter(field());
+    await untilCore("the short text", async () => shown(textOf(await open(), which)) === "Kurz", SHOWN_MS);
+    await until("no word of the long one", () => said() === "", SHOWN_MS);
+    await until("its change", () => rows().length === 1, SHOWN_MS);
+    await change(part, undoFirst);
+    pressKey("Escape");
+    const as_before = shown(textOf(await open(), which)) === suggested && rows().length === changed;
+    return allTrue({ no_emoji, emoji, quiet, saved, back, as_before }, { rows: rows() });
   });
 
   await run("photo_gone", async () => {

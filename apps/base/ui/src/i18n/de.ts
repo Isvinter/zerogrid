@@ -1355,6 +1355,8 @@ export const de = {
 
   "books.text.count": "{n} von {most} Zeichen",
   "books.text.clear": "Leeren",
+  "books.text.emoji": "Emojis werden nicht gedruckt.",
+  "books.text.nowhere": "{what} hat im Buch gerade keinen Platz.",
   "books.text.no_place": "Dieser Text hat auf der Seite gerade keinen Platz. Er bleibt gespeichert, vielleicht passt er, wenn du ein Foto weglässt.",
 
   "books.write": "Neu schreiben lassen",

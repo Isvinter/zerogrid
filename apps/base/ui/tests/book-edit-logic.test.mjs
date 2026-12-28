@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, editError, failureLine, goneLine, hasText, inOrder, isThere, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -240,12 +240,45 @@ test("writing anew is locked with a reason", () => {
 });
 
 test("moving a photo again goes on from where it was let go", () => {
-  const last = { key: "photo:a", photo: "a", told: { x: 0.5, y: 0.367 } };
-  assert.deepEqual(cropToStart(last, "photo:a", "a", middle), { x: 0.5, y: 0.367 });
-  // Another place, or another photo on it.
-  assert.deepEqual(cropToStart(last, "cover", "a", middle), middle);
-  assert.deepEqual(cropToStart({ ...last, key: "cover" }, "cover", "b", middle), middle);
-  assert.deepEqual(cropToStart(null, "photo:a", "a", middle), middle);
+  const here = { book: "b", key: "photo:a", photo: "a" };
+  const last = { ...here, told: { x: 0.5, y: 0.367 } };
+  assert.deepEqual(cropToStart(last, here, middle), { x: 0.5, y: 0.367 });
+  // Another place, another photo on it, or the same photo in another book.
+  assert.deepEqual(cropToStart(last, { ...here, key: "cover" }, middle), middle);
+  assert.deepEqual(cropToStart(last, { ...here, photo: "b" }, middle), middle);
+  assert.deepEqual(cropToStart(last, { ...here, book: "c" }, middle), middle);
+  assert.deepEqual(cropToStart(null, here, middle), middle);
+});
+test("moving a photo waits until the suggested crop is back", () => {
+  const book = bookWith();
+  book.photos.a = photoForm(12, { crop_edited: true });
+  assert.equal(cropWaits(book, "a", "a"), true);
+  assert.equal(cropWaits(book, "b", "a"), false);
+  assert.equal(cropWaits(book, "a", null), false);
+  assert.equal(cropWaits(bookWith(), "a", "a"), false);
+});
+test("a text is printed if its place is on a page that is", () => {
+  const book = bookWith();
+  const caption = setText({ Caption: "b" }, "x");
+  assert.equal(isPrinted(book, caption), true);
+  assert.equal(isPrinted(book, setText(quote(0, true), "x")), true);
+  // The photo was replaced: it is on no page.
+  assert.equal(isPrinted(book, setText({ Caption: "c" }, "x")), false);
+  assert.equal(leftOutPartOf(book, textPlace({ Caption: "c" })), null);
+  assert.equal(leftOutPartOf(book, textPlace({ Caption: "b" })), null);
+  // A left out part has no spots any more, but still its photos and texts.
+  book.parts[2] = { ...book.parts[2], left_out: true, spots: [] };
+  assert.equal(isPrinted(book, caption), false);
+  assert.equal(leftOutPartOf(book, textPlace({ Caption: "b" })), 2);
+  assert.equal(leftOutPartOf(book, textPlace(quote(0, true))), 2);
+  book.photos.b.left_out = true;
+  assert.equal(leftOutPartOf(book, textPlace({ Caption: "b" })), null);
+});
+test("emojis are found, letters and signs are not taken for some", () => {
+  for (const text of ["Am See 🏔", "👍🏽", "🇩🇪", "👨‍👩‍👧", "❤️", "❤", "☀", "1️⃣", "🏴󠁧󠁢󠁥󠁮󠁧󠁿", "🥾 los"]) assert.equal(hasEmoji(text), true, text);
+  for (const text of ["", "Früh über 1.200 m – „los“ … 5 €, 20 °C", "ä ö ü ß é", "#1 * 2", "© ® ™", "→ ½ ² ′", "山"]) {
+    assert.equal(hasEmoji(text), false, text);
+  }
 });
 test("why a photo cannot be moved is said only when its page is in sight", () => {
   assert.equal(cropNote(true, true, true), de["books.photo.crop.hint"]);

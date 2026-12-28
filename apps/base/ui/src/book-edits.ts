@@ -11,6 +11,10 @@ export interface BookEditsHost {
   /** The book as it is after an edit. */
   changed(book: OpenBook): void;
   failed(e: unknown, edit: BookEdit, book: string): void;
+  /** An edit is stored; told before `changed`. */
+  done(edit: BookEdit, book: string): void;
+  /** Whether the text of an edit has a place on a page that is printed. */
+  printed(book: string, edit: BookEdit): boolean;
   /** Whether the book has the text of an edit. */
   has(book: OpenBook, edit: BookEdit): boolean;
   /** The error says that the book is deleted, or its account closed. */
@@ -86,25 +90,26 @@ export class BookEdits {
     return this.drafts.get(draftKey(book, place))?.text;
   }
 
-  /** Sends what failed before once more: all of it, that of a book, or that at a place. */
-  retry(book?: string, place?: string): void {
-    for (const [key, draft] of [...this.drafts]) {
-      if (!draft.failed || draft.held > 0 || (book !== undefined && draft.book !== book)) continue;
-      if (book !== undefined && place !== undefined && key !== draftKey(book, place)) continue;
-      draft.failed = false;
-      this.storeDraft(key, draft);
-    }
+  /** Sends the text at a place once more if it failed before. */
+  retry(book: string, place: string): void {
+    this.retryAll((_, key) => key === draftKey(book, place));
   }
 
-  /** Stores what is typed in the book, also what failed before; resolves to whether all of it is stored. */
-  stored(book: string): Promise<boolean> {
-    this.retry(book);
-    return this.settled(book);
+  /**
+   * Stores what is typed in the book, also what failed before; resolves to
+   * whether all of it is stored that is printed. Another text only waits until
+   * its place is back.
+   */
+  async stored(book: string): Promise<boolean> {
+    this.retryAll((draft) => draft.book === book && this.host.printed(book, draft.edit));
+    await this.settled(book);
+    return this.unstored(book).length === 0;
   }
 
-  /** The edits of the texts of a book that are not stored. */
+  /** The edits of the texts of a book that are not stored but would be printed. */
   unstored(book: string): BookEdit[] {
-    return [...this.drafts.values()].filter((draft) => draft.book === book).map(({ edit }) => edit);
+    const edits = [...this.drafts.values()].filter((draft) => draft.book === book).map(({ edit }) => edit);
+    return edits.filter((edit) => this.host.printed(book, edit));
   }
 
   /** Resolves when the edits of the book are done: to whether every typed text is stored. */
@@ -115,7 +120,7 @@ export class BookEdits {
 
   /** Stores everything, also what failed before. Waits at most `timeoutMs`, as an answer may never come. */
   async flush(timeoutMs: number): Promise<FlushResult> {
-    this.retry();
+    this.retryAll(() => true);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<FlushResult>((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
     const done = Promise.all([...this.tails.keys()].map((book) => this.settled(book))).then(
@@ -140,6 +145,14 @@ export class BookEdits {
     for (const [key, draft] of this.drafts) if (draft.book === book) this.drafts.delete(key);
   }
 
+  private retryAll(wanted: (draft: Draft, key: string) => boolean): void {
+    for (const [key, draft] of [...this.drafts]) {
+      if (!draft.failed || draft.held > 0 || !wanted(draft, key)) continue;
+      draft.failed = false;
+      this.storeDraft(key, draft);
+    }
+  }
+
   private storeDraft(key: string, draft: Draft): void {
     const { account } = this;
     // Replaced by a newer text, or not wanted any more.
@@ -157,7 +170,9 @@ export class BookEdits {
     try {
       const changed = await this.host.edit(book, edit);
       done?.();
-      if (account === this.account) this.host.changed(changed);
+      if (account !== this.account) return true;
+      this.host.done(edit, book);
+      this.host.changed(changed);
       return true;
     } catch (e) {
       if (account !== this.account) return false;
@@ -169,8 +184,10 @@ export class BookEdits {
       const now = unsure ? await this.host.open(book).catch(() => null) : null;
       if (account !== this.account) return false;
       const there = now !== null && this.host.has(now, edit);
-      if (there) done?.();
-      else this.host.failed(e, edit, book);
+      if (there) {
+        done?.();
+        this.host.done(edit, book);
+      } else this.host.failed(e, edit, book);
       if (now !== null) this.host.changed(this.withoutStored(now));
       return there;
     }
@@ -179,7 +196,9 @@ export class BookEdits {
   /** Drops the texts that failed and are in the book all the same. */
   private withoutStored(book: OpenBook): OpenBook {
     for (const [key, draft] of [...this.drafts]) {
-      if (draft.failed && draft.book === book.entry.id && this.host.has(book, draft.edit)) this.drafts.delete(key);
+      if (!draft.failed || draft.book !== book.entry.id || !this.host.has(book, draft.edit)) continue;
+      this.drafts.delete(key);
+      this.host.done(draft.edit, draft.book);
     }
     return book;
   }
