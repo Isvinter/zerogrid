@@ -212,7 +212,7 @@ Seitenleiste: `PhotoSearch` (Feld und Arten), Quelle, Zeitraum (Jahr von–bis, 
 
 **Files:** Create `apps/base/ui/src/library-photo.ts`; Modify `library-view.ts`, `api.ts`, `i18n`, `style.css`.
 
-Klick oder Enter öffnet das Foto über der großen Fläche: Datum („12. Mai 2024“, mit Uhrzeit nur, wenn bekannt), Satz, Stichwörter, dann Tour mit „Zur Tour“ oder Pfad mit „Im Ordner zeigen“. Pfeile gehen durch die Treffer. Escape schließt, der Fokus kehrt auf die Kachel zurück. Ist die Datei nicht da, bleibt die Vorschau mit „Ordner nicht angeschlossen“. „Im Ordner zeigen“ öffnet den Dateimanager mit dem vorhandenen Weg von Base, sonst über den Ordner der Datei; der Pfad kommt aus der Datenbank, nie von der Seite.
+Klick oder Enter öffnet das Foto über der großen Fläche: Datum („12. Mai 2024“, mit Uhrzeit nur, wenn bekannt), Satz, Stichwörter, dann Tour mit „Zur Tour“ oder Pfad mit „Im Ordner zeigen“. Pfeile gehen durch die Treffer. Escape schließt, der Fokus kehrt auf die Kachel zurück. Ist die Datei nicht da, bleibt die Vorschau mit „Ordner nicht angeschlossen“. „Im Ordner zeigen“ öffnet den Dateimanager mit markierter Datei über `tauri-plugin-opener` (`reveal_item_in_dir`, nur aus Rust, ohne Rechte für die Seite); der Pfad kommt aus der Datenbank, nie von der Seite.
 
 - [ ] **Step 1:** Failing tests für Datumstext und Nachbarn (`neighbour(found, id, step)`), FAIL sehen, umsetzen.
 - [ ] **Step 2:** „Zur Tour“ öffnet Tour und Foto wie ein Treffer von „alle Touren“.
