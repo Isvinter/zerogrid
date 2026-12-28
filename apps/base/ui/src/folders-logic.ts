@@ -56,11 +56,20 @@ export function factsLine({ photos, read_at_ms, reading }: PhotoFolder, now: num
   return photos === 0 ? "" : photosText(photos);
 }
 
-/** What was left out at the last reading; empty: nothing. */
-export function leftOutLine(out: LeftOut): string {
-  const kinds = ["videos", "raw", "links", "unreadable"] as const;
+/** What was left out at the last reading; `unreadable` stands right after `text`, as a button. Empty: nothing. */
+export function leftOutLine(out: LeftOut): { text: string; unreadable: string } {
+  const kinds = ["videos", "raw", "links"] as const;
   const parts = kinds.filter((kind) => out[kind] > 0).map((kind) => counted(`folders.${kind}`, out[kind]));
-  return parts.length === 0 ? "" : say("folders.left_out", { what: parts.join(", ") });
+  const unreadable = out.unreadable === 0 ? "" : counted("folders.unreadable", out.unreadable);
+  if (parts.length === 0 && unreadable === "") return { text: "", unreadable };
+  const what = parts.join(", ") + (parts.length > 0 && unreadable !== "" ? ", " : "");
+  return { text: say("folders.left_out", { what }), unreadable };
+}
+
+/** Below `shown` of `all` files that cannot be read. */
+export function moreLine(all: number, shown: number): string {
+  if (shown === 0) return say("folders.unreadable.unknown");
+  return all > shown ? say("folders.unreadable.more", { n: whole(all - shown) }) : "";
 }
 
 /** `library_tidy` takes missing photos only from such a folder. */
@@ -236,6 +245,61 @@ export class FolderList {
     const known = folders.filter(({ id, reading }) => reading === null && id in this.problems);
     this.problems = Object.fromEntries(known.map(({ id }) => [id, this.problems[id]!]));
     this.changed();
+  }
+}
+
+/** The files of one folder that Base cannot read, while they are open. */
+export class UnreadableFiles {
+  open = false;
+  /** `null`: not known yet. */
+  files: string[] | null = null;
+  /** Drops answers to an older question. */
+  private asked = 0;
+  private readonly list: () => Promise<string[]>;
+  private readonly changed: () => void;
+  private readonly failed: (e: unknown) => void;
+
+  constructor(list: () => Promise<string[]>, changed: () => void, failed: (e: unknown) => void) {
+    this.list = list;
+    this.changed = changed;
+    this.failed = failed;
+  }
+
+  toggle(): void {
+    if (this.open) {
+      this.close();
+      return;
+    }
+    this.open = true;
+    this.changed();
+    this.again();
+  }
+
+  /** Also when the folder is gone. */
+  close(): void {
+    this.asked++;
+    this.open = false;
+    this.files = null;
+    this.changed();
+  }
+
+  /** The folder was read: there may be others now. */
+  again(): void {
+    if (this.open) void this.ask();
+  }
+
+  private async ask(): Promise<void> {
+    const asked = ++this.asked;
+    try {
+      const files = await this.list();
+      if (asked !== this.asked) return;
+      this.files = files;
+      this.changed();
+    } catch (e) {
+      if (asked !== this.asked) return;
+      this.close();
+      this.failed(e);
+    }
   }
 }
 

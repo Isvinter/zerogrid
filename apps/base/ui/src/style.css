@@ -927,5 +927,11 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 :is(#folders, #folders-list, .folder-card) [hidden], #folders-list[hidden] { display: none; }
 .folder-card { display: flex; flex-direction: column; gap: var(--zg-space-2); font-variant-numeric: tabular-nums; }
 .folder-card > * { margin: 0; overflow-wrap: anywhere; }
+.folder-files { display: flex; flex-direction: column; gap: var(--zg-space-1); }
+.folder-files > * { margin: 0; }
+.folder-files ul {
+  max-height: 180px; overflow-y: auto; padding: var(--zg-space-2) var(--zg-space-2) var(--zg-space-2) 22px;
+  border: 1px solid var(--zg-line); border-radius: var(--zg-radius-tile); font-size: var(--zg-font-label);
+}
 .folder-missing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-1) var(--zg-space-2); }
 .folder-missing span { flex: 1; min-width: 0; }

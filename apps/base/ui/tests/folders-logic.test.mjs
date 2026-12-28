@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  factsLine, FOLDER_CODES, FolderList, folderName, leftOutLine, missingLine, problemLine, readingLine, removeQuestion,
-  rowLine, shortPath, speakWith, spoken, tidied, tidyQuestion,
+  factsLine, FOLDER_CODES, FolderList, folderName, leftOutLine, missingLine, moreLine, problemLine, readingLine, removeQuestion,
+  rowLine, shortPath, speakWith, spoken, tidied, tidyQuestion, UnreadableFiles,
 } = await import("../src/folders-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -40,11 +40,27 @@ test("a folder that was not read to the end says so, but not while it is read", 
   assert.equal(factsLine(folder({ photos: 0, read_at_ms: null, reading }), NOW), "");
 });
 
-test("what was left out is named, zeros are not", () => {
-  assert.equal(leftOutLine(none), "");
-  assert.equal(leftOutLine({ videos: 210, raw: 35, links: 0, unreadable: 4 }), "Ausgelassen: 210 Videos, 35 RAW-Dateien, 4 nicht lesbar");
-  assert.equal(leftOutLine({ videos: 1, raw: 1, links: 1, unreadable: 1 }), "Ausgelassen: 1 Video, 1 RAW-Datei, 1 Verknüpfung, 1 nicht lesbar");
-  assert.equal(leftOutLine({ ...none, videos: 1200, links: 2 }), "Ausgelassen: 1.200 Videos, 2 Verknüpfungen");
+test("what was left out is named, zeros are not; what cannot be read is apart, for its button", () => {
+  assert.deepEqual(leftOutLine(none), { text: "", unreadable: "" });
+  assert.deepEqual(leftOutLine({ videos: 210, raw: 35, links: 0, unreadable: 4 }), {
+    text: "Ausgelassen: 210 Videos, 35 RAW-Dateien, ",
+    unreadable: "4 nicht lesbar",
+  });
+  assert.deepEqual(leftOutLine({ ...none, unreadable: 1200 }), { text: "Ausgelassen: ", unreadable: "1.200 nicht lesbar" });
+  assert.deepEqual(leftOutLine({ videos: 1, raw: 1, links: 1, unreadable: 0 }), {
+    text: "Ausgelassen: 1 Video, 1 RAW-Datei, 1 Verknüpfung",
+    unreadable: "",
+  });
+  assert.equal(leftOutLine({ ...none, videos: 1200, links: 2 }).text, "Ausgelassen: 1.200 Videos, 2 Verknüpfungen");
+});
+
+test("files that are not listed are counted", () => {
+  assert.equal(moreLine(4, 4), "");
+  assert.equal(moreLine(620, 500), "und 120 weitere");
+  assert.equal(moreLine(2500, 500), "und 2.000 weitere");
+  // The number on the card may be older than the list.
+  assert.equal(moreLine(3, 4), "");
+  assert.equal(moreLine(4, 0), "Welche es sind, weiß Base erst nach dem nächsten Einlesen.");
 });
 
 test("missing photos are counted only where tidying would take them", () => {
@@ -227,4 +243,55 @@ test("nothing of the last account comes after a reset", async () => {
   core.answers[1].resolve([folder()]);
   await late;
   assert.deepEqual(list.folders, []);
+});
+
+// --- the files that cannot be read ------------------------------------------
+
+function files() {
+  const { answers, list } = fakeCore();
+  const failed = [];
+  return { answers, failed, shown: new UnreadableFiles(list, () => undefined, (e) => failed.push(e)) };
+}
+
+test("the files are read when they are opened, and again after a reading", async () => {
+  const { answers, shown } = files();
+  shown.again();
+  assert.equal(answers.length, 0);
+  shown.toggle();
+  assert.deepEqual([shown.open, shown.files], [true, null]);
+  answers[0].resolve(["a.jpg"]);
+  await settle();
+  assert.deepEqual(shown.files, ["a.jpg"]);
+  shown.again();
+  // The old ones stay until the new ones are there.
+  assert.deepEqual(shown.files, ["a.jpg"]);
+  answers[1].resolve(["b.jpg"]);
+  await settle();
+  assert.deepEqual(shown.files, ["b.jpg"]);
+  shown.toggle();
+  assert.deepEqual([shown.open, shown.files], [false, null]);
+});
+
+test("an answer that is late, or for a folder that is gone, is dropped", async () => {
+  const { answers, failed, shown } = files();
+  shown.toggle();
+  shown.again();
+  answers[1].resolve(["new.jpg"]);
+  await settle();
+  answers[0].resolve(["old.jpg"]);
+  await settle();
+  assert.deepEqual(shown.files, ["new.jpg"]);
+  shown.again();
+  shown.close();
+  answers[2].reject({ code: "not_found", message: "" });
+  await settle();
+  assert.deepEqual([shown.open, shown.files, failed.length], [false, null, 0]);
+});
+
+test("files that cannot be asked for close again and say why", async () => {
+  const { answers, failed, shown } = files();
+  shown.toggle();
+  answers[0].reject({ code: "storage", message: "" });
+  await settle();
+  assert.deepEqual([shown.open, failed[0].code], [false, "storage"]);
 });

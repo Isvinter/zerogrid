@@ -5,8 +5,8 @@
  */
 import { photoFolders, type FolderTold, type PhotoFolder } from "./api";
 import {
-  factsLine, FolderList, leftOutLine, missingLine, problemLine, readingLine, removeQuestion, rowLine, shortPath, speakWith, spoken,
-  tidied, tidyQuestion, type FoldersSeen,
+  factsLine, FolderList, leftOutLine, missingLine, moreLine, problemLine, readingLine, removeQuestion, rowLine, shortPath, speakWith, spoken,
+  tidied, tidyQuestion, UnreadableFiles, type FoldersSeen,
 } from "./folders-logic";
 import { button, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
@@ -112,6 +112,10 @@ export class FoldersPage {
         await photoFolders.remove(folder.id);
         await this.list.refresh();
       }),
+    failed: (e) => {
+      this.host.showError(e);
+      showMessageLine();
+    },
     tidy: () =>
       void this.act(async () => {
         const question = tidyQuestion(this.list.folders ?? [], await photoFolders.tidyCount());
@@ -129,7 +133,7 @@ export class FoldersPage {
     this.failed.textContent = failed === null ? "" : problemLine(failed, "folders.problem.list");
     this.adder.hidden = failed !== null;
     this.host.stateChanged(folders === null || failed !== null ? "" : rowLine(folders));
-    this.drawCards(folders ?? [], problems);
+    this.drawCards(folders ?? [], problems, over);
     if (this.active !== "page" || folders === null || failed !== null) return;
     // Progress changes the folders in place.
     const now = { folders: structuredClone(folders), problems, over };
@@ -139,11 +143,11 @@ export class FoldersPage {
     if (said) this.live.textContent = said === this.live.textContent ? `${said}\u00a0` : said;
   }
 
-  private drawCards(folders: PhotoFolder[], problems: Record<string, string>): void {
+  private drawCards(folders: PhotoFolder[], problems: Record<string, string>, over: string[]): void {
     const focused = this.cards.contains(document.activeElement);
     for (const [id, card] of this.known) {
       if (folders.some((folder) => folder.id === id)) continue;
-      card.el.remove();
+      card.leave();
       this.known.delete(id);
     }
     const several = folders.filter(({ reading }) => reading !== null).length > 1;
@@ -157,6 +161,7 @@ export class FoldersPage {
         this.cards.append(card.el);
       }
       card.show(folder, problems[folder.id] ?? null, several, now);
+      if (over.includes(folder.id)) card.unreadable.again();
     }
     this.cards.hidden = folders.length === 0;
     // Its card went.
@@ -170,6 +175,7 @@ interface CardActions {
   move(folder: PhotoFolder): void;
   remove(folder: PhotoFolder): void;
   tidy(): void;
+  failed(e: unknown): void;
 }
 
 class FolderCard {
@@ -178,7 +184,13 @@ class FolderCard {
   private readonly facts = make("p", "zg-card-text");
   private readonly away = make("p", "zg-status", t("folders.away"));
   private readonly problem = make("p", "zg-status");
+  readonly unreadable: UnreadableFiles;
   private readonly leftOut = make("p", "zg-card-text");
+  private readonly leftOutText = make("span");
+  private readonly openFiles: HTMLButtonElement;
+  private readonly files = make("div", "folder-files");
+  private readonly fileList = make("ul");
+  private readonly more = make("p", "zg-card-text");
   private readonly missing = make("div", "folder-missing");
   private readonly missingText = make("span");
   private readonly tidy: HTMLButtonElement;
@@ -213,12 +225,58 @@ class FolderCard {
     const move = action("move", () => actions.move(this.folder));
     move.title = t("folders.move.hint");
     const remove = action("remove", () => actions.remove(this.folder), "danger");
+    this.unreadable = new UnreadableFiles(
+      () => photoFolders.unreadable(this.folder.id),
+      () => this.drawFiles(),
+      (e) => actions.failed(e),
+    );
+    this.openFiles = button(`${id}-unreadable`, "");
+    this.openFiles.className = "link";
+    this.openFiles.setAttribute("aria-describedby", this.path.id);
+    this.openFiles.addEventListener("click", () => this.unreadable.toggle());
+    this.leftOut.append(this.leftOutText, this.openFiles);
+    this.files.id = `${id}-files`;
+    this.openFiles.setAttribute("aria-controls", this.files.id);
+    // To scroll it with the keys.
+    this.fileList.tabIndex = 0;
+    this.fileList.setAttribute("aria-label", t("folders.unreadable.files"));
+    this.files.append(make("p", "zg-card-text", t("folders.unreadable.about")), this.fileList, this.more);
     this.missing.append(this.missingText, this.tidy);
     this.bar.setAttribute("aria-label", t("folders.progress"));
     this.progress.append(this.bar, this.far, this.stop);
     const buttons = make("div", "zg-card-actions");
     buttons.append(this.read, move, remove);
-    this.el.append(this.path, this.facts, this.away, this.problem, this.leftOut, this.missing, this.progress, buttons);
+    this.drawFiles();
+    this.el.append(this.path, this.facts, this.away, this.problem, this.leftOut, this.files, this.missing, this.progress, buttons);
+  }
+
+  /** The folder is gone. */
+  leave(): void {
+    this.unreadable.close();
+    this.el.remove();
+  }
+
+  private drawFiles(): void {
+    const { open, files } = this.unreadable;
+    this.openFiles.setAttribute("aria-expanded", String(open));
+    this.files.hidden = files === null;
+    if (files === null) {
+      this.fileList.replaceChildren();
+      return;
+    }
+    const before = [...this.fileList.children].map((line) => line.textContent);
+    // The same ones stay as they are, with what is marked and how far it is scrolled.
+    if (before.length !== files.length || before.some((file, i) => file !== files[i])) {
+      this.fileList.replaceChildren(
+        ...files.map((file) => {
+          const line = make("li", "", file);
+          line.title = file;
+          return line;
+        }),
+      );
+    }
+    this.fileList.hidden = files.length === 0;
+    say(this.more, moreLine(this.folder.left_out.unreadable, files.length));
   }
 
   /** `several`: more than one folder is being read. */
@@ -231,7 +289,12 @@ class FolderCard {
     say(this.facts, factsLine(folder, now));
     this.away.hidden = !folder.away || reading !== null;
     say(this.problem, problem === null ? "" : problemLine(problem));
-    say(this.leftOut, leftOutLine(folder.left_out));
+    const leftOut = leftOutLine(folder.left_out);
+    say(this.leftOutText, leftOut.text);
+    say(this.openFiles, leftOut.unreadable);
+    this.leftOut.hidden = leftOut.text === "";
+    if (leftOut.unreadable !== "") this.drawFiles();
+    else if (this.unreadable.open) this.unreadable.close();
     say(this.missingText, missingLine(folder));
     this.missing.hidden = this.missingText.textContent === "";
     this.progress.hidden = reading === null;
@@ -248,7 +311,12 @@ class FolderCard {
     }
     // A button that went gives the focus to the one that came for it.
     if (focused === this.read && this.read.hidden) this.stop.focus({ preventScroll: true });
-    else if ((focused === this.stop && this.progress.hidden) || (focused === this.tidy && this.missing.hidden)) {
+    else if (
+      (focused === this.stop && this.progress.hidden) ||
+      (focused === this.tidy && this.missing.hidden) ||
+      (focused === this.openFiles && this.openFiles.hidden) ||
+      (focused === this.fileList && this.files.hidden)
+    ) {
       (this.read.hidden ? this.stop : this.read).focus({ preventScroll: true });
     }
   }

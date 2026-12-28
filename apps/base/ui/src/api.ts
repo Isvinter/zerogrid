@@ -1811,6 +1811,8 @@ export const photoFolders = {
   read: (folder: string | null) => invoke<void>("library_read", { folder }),
   /** Stops the reading of all folders. */
   stop: () => invoke<void>("library_read_stop"),
+  /** The files that could not be read, relative to the folder; at most 500, `left_out.unreadable` counts all. */
+  unreadable: (folder: string) => invoke<string[]>("library_unreadable", { folder }),
   /** How many photos `tidy` would forget. */
   tidyCount: () => invoke<number>("library_tidy_count"),
   /** Forgets the missing photos of all folders that are there; returns how many. */
