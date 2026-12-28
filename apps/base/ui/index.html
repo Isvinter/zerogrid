@@ -427,6 +427,7 @@
         <div id="book-finished" class="book-finished" hidden>
           <button id="book-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
           <div id="book-saved" role="status"></div>
+          <div id="book-edit"></div>
         </div>
         <div id="book-progress"></div>
         <div id="book-halted" class="book-halted" hidden>
@@ -962,7 +963,7 @@
       <!-- In place of the map while a finished book is open. -->
       <section id="book-pane" hidden>
         <button id="book-prev" class="icon" type="button"></button>
-        <div id="book-stage"></div>
+        <div id="book-stage" tabindex="-1"></div>
         <button id="book-next" class="icon" type="button"></button>
         <p id="book-at" role="status"></p>
       </section>

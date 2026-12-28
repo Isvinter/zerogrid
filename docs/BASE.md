@@ -363,7 +363,10 @@ Das erste Öffnen nach dem Start der App liest alle Dateien einmal.
 ## Kreativ
 
 „Kreativ“ in der Leiste macht aus Touren ein **Fotobuch** im Format A4 quer. Base wählt die Fotos aus,
-verteilt sie auf die Seiten und setzt Notizen, Strecke und Höhenprofil dazu. Flüge kommen nicht hinein.
+verteilt sie auf die Seiten und setzt Notizen, Strecke und Höhenprofil dazu. In einem Buch aus mehreren
+Touren stehen die ohne Fotos und Notizen zusammen in einer Tabelle am Ende, mit ihren Wegen als kleine
+Linien daneben. Ältere Bücher ohne diese Tabelle bleiben, wie sie sind; „⋯ → Neu erstellen …“ macht aus
+denselben Touren ein weiteres Buch mit ihr. Flüge kommen nicht hinein.
 Deine Fotos und Touren werden dabei nur gelesen.
 
 **Ein Buch machen:**
@@ -378,9 +381,38 @@ Deine Fotos und Touren werden dabei nur gelesen.
    Symbol zeigt, dass es noch läuft. Es entsteht immer nur ein Buch zur gleichen Zeit.
 
 Das fertige Buch liegt an Stelle der Karte. Blättern: mit den Pfeilen links und rechts, den
-Pfeiltasten, `Pos1` und `Ende`. „Nicht alles ist im Buch“ sagt, was fehlt und warum. Ändern lässt sich
-ein Buch noch nicht. „⋯ → Neu erstellen …“ macht aus denselben Touren ein weiteres; das alte bleibt.
-Auch wenn eine Tour später gelöscht wird, bleibt das Buch, wie es ist.
+Pfeiltasten, `Pos1` und `Ende`. „Nicht alles ist im Buch“ sagt, was fehlt und warum. Das gilt für das
+Buch, wie es erstellt wurde; was du danach selbst änderst oder weglässt, steht dort nicht.
+
+**Ein Buch ändern:** Du kannst es lassen, wie es ist, oder auf der Seite anklicken, was dir nicht gefällt.
+Links steht dann, was damit geht. `Escape` oder ein Klick daneben nimmt die Auswahl zurück. Alles wird
+sofort gespeichert und ist beim nächsten Start noch da; deine Fotos, Notizen und Touren ändern sich nie.
+
+- **Ein Foto:** „Anderes Foto“ zeigt die übrigen Fotos dieses Tages, zuerst die, die noch nicht im Buch
+  sind. Ist das neue schon im Buch, tauschen die beiden ihre Plätze; geht das mit den Formaten nicht, sagt
+  Base es. „Weglassen“ verteilt die anderen neu, aber nur auf dieser Doppelseite. „Ausschnitt schieben“
+  geht, wenn vom Foto etwas abgeschnitten ist: mit der Maus ziehen oder die Pfeiltasten nehmen, dann
+  „Fertig“. Für das Titelfoto auf dem Einband stehen alle Fotos des Buchs zur Wahl.
+- **Einen Text:** im Feld ändern. Gespeichert wird, sobald du das Feld verlässt, bei Titel und
+  Unterschriften auch mit `Enter`. Unter dem Feld steht, wie lang er sein darf. „Leeren“ nimmt ihn aus dem
+  Buch. Emojis werden nicht gedruckt: Im Text bleiben sie stehen, auf der Seite und im PDF fehlen sie.
+- **Einen Text neu schreiben lassen:** „Neu schreiben lassen“ fragt das Modell noch einmal. Das kann ein paar
+  Minuten dauern, du kannst so lange weitermachen. Der neue Text ist erst ein Vorschlag: „Übernehmen“ setzt
+  ihn ein, mit „Behalten“ bleibt deiner. Es geht immer nur ein Text zur gleichen Zeit und nicht, solange ein
+  Buch entsteht. Lies auch diese Texte, bevor du druckst.
+- **Die ganze Doppelseite** (nichts angeklickt): „Andere Aufteilung“ zeigt die nächste, die zu den Fotos
+  passt. „Doppelseite weglassen“ nimmt sie aus dem Buch: Beim Blättern bleibt sie blass stehen, im PDF und in
+  den Seitenzahlen fehlt sie, und „Zurückholen“ bringt sie wieder. Das geht auch mit der Karte einer Tour
+  und mit der Tabelle.
+
+Was du geändert hast, steht links unter „Geändert“. **„Vorschlag zurückholen“** nimmt genau diese eine
+Änderung zurück, auch Tage später. Hat ein Zitat neben den Fotos keinen Platz, sagt Base das; oft hilft es,
+ein Foto wegzulassen.
+
+**Neue Fotos und Notizen** kommen nicht von selbst in ein fertiges Buch. Hast du einer Tour später welche
+hinzugefügt, nimm „⋯ → Neu erstellen …“: Das macht aus denselben Touren ein weiteres Buch, ohne deine
+Änderungen; das alte bleibt. Auch wenn eine Tour später gelöscht wird, bleibt das Buch, wie es ist. Nur
+andere Fotos aus dieser Tour gibt es dann nicht mehr zur Auswahl.
 
 **Was das Modell macht:** Ein Modell in [Ollama](https://ollama.com) bewertet die Fotos, damit die
 besseren ins Buch kommen, und schreibt Unterschriften, Tagestexte, Zitate aus deinen Notizen und bei
@@ -407,9 +439,10 @@ Belichtung und mit schlichten Texten.
 ein Modell, das nicht mehr antwortet. Was fertig ist, bleibt, und „Fortsetzen“ macht dort weiter.
 Antwortet das Modell nicht mehr, gibt es auch „Ohne Modell fertigstellen“.
 
-**Karten:** Zu jeder Strecke zeichnet Base eine Karte, wenn eine installierte und eingeblendete Region
-die ganze Strecke enthält. Sonst steht nur die Linie da, und sie bleibt in diesem Buch auch dann, wenn die
-Region später dazukommt; dafür das Buch neu erstellen. Karten aus dem Netz benutzt Base dafür nie.
+**Karten:** Zu jeder Strecke mit eigener Seite zeichnet Base eine Karte, wenn eine installierte und
+eingeblendete Region die ganze Strecke enthält. Sonst steht nur die Linie da, und sie bleibt in diesem
+Buch auch dann, wenn die Region später dazukommt; dafür das Buch neu erstellen. Karten aus dem Netz
+benutzt Base dafür nie.
 
 **PDF:** „Als PDF speichern …“ bietet zwei Arten an:
 

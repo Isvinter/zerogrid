@@ -3,10 +3,10 @@
 //! owner they may be the only memory of a journey, so nothing that cannot be
 //! read is ever written over.
 
-use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::BookError;
-use crate::book::{BOOK_VERSION, Book};
+use crate::book::{BOOK_VERSION, Book, OLDEST_BOOK_VERSION};
+use crate::edit::EditError;
 use crate::render::part_key;
 use crate::select::Amount;
 use crate::source::Source;
@@ -128,6 +129,9 @@ pub enum StoreError {
     Finished,
     #[error(transparent)]
     Book(#[from] BookError),
+    /// Refused by [`crate::apply`].
+    #[error(transparent)]
+    Edit(#[from] EditError),
     #[error("{0}")]
     Io(String),
 }
@@ -217,7 +221,7 @@ impl Store {
     }
 
     pub fn state(&self, id: Uuid) -> Result<State, StoreError> {
-        self.read_version(id, STATE, STATE_VERSION)
+        self.read_version(id, STATE, STATE_VERSION..=STATE_VERSION)
     }
 
     /// To be told when a run begins again or ends without a book.
@@ -298,7 +302,7 @@ impl Store {
 
     /// [`StoreError::Gone`] also if it is not finished.
     pub fn book(&self, id: Uuid) -> Result<Book, StoreError> {
-        self.read_version(id, BOOK, BOOK_VERSION)
+        self.read_version(id, BOOK, OLDEST_BOOK_VERSION..=BOOK_VERSION)
     }
 
     /// Reads, changes and stores in one go; changes of one book wait for each
@@ -317,6 +321,16 @@ impl Store {
             self.write_lasting(id, BOOK, &book)?;
             Ok(result)
         })
+    }
+
+    /// Removes the copies the book does not name. Whoever adds one must do it
+    /// within the [`Store::change`] that names it, else it may go here.
+    pub fn tidy(&self, id: Uuid) {
+        alone(id, || {
+            if let Ok(book) = self.book(id) {
+                self.remove_unused(id, &book);
+            }
+        });
     }
 
     /// Also deletes a damaged book.
@@ -480,7 +494,7 @@ impl Store {
         &self,
         id: Uuid,
         name: &str,
-        version: u32,
+        known: RangeInclusive<u32>,
     ) -> Result<T, StoreError> {
         #[derive(Deserialize)]
         struct Versioned {
@@ -488,10 +502,12 @@ impl Store {
         }
         let json = fs::read(self.folder(id).join(name))?;
         let found = parse::<Versioned>(&json)?.version;
-        match found.cmp(&version) {
-            Ordering::Greater => Err(StoreError::Newer),
-            Ordering::Less => Err(StoreError::Damaged),
-            Ordering::Equal => parse(&json),
+        if found > *known.end() {
+            Err(StoreError::Newer)
+        } else if found < *known.start() {
+            Err(StoreError::Damaged)
+        } else {
+            parse(&json)
         }
     }
 
@@ -594,7 +610,7 @@ fn sync_dir(folder: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use super::*;
@@ -774,7 +790,8 @@ mod tests {
                 match &mut book.spreads[0] {
                     crate::Spread::Day { left_out, .. }
                     | crate::Spread::TwoDays { left_out, .. }
-                    | crate::Spread::Route { left_out, .. } => *left_out = true,
+                    | crate::Spread::Route { left_out, .. }
+                    | crate::Spread::Tours { left_out, .. } => *left_out = true,
                 }
                 Ok(())
             })
@@ -815,6 +832,87 @@ mod tests {
             assert!(list[0].state.is_some() && list[1].unread.is_none());
             assert!(store.list(Some(ANNA)).is_empty());
         }
+    }
+
+    /// As the version before wrote it: each tour has its way, whatever it has.
+    pub(crate) fn of_version_two(id: Uuid) -> Value {
+        let day = |date: &str| {
+            json!({
+                "date": date, "heading": "Ein Tag", "text": {"suggested": "0,1 km"},
+                "quote": {"suggested": null}, "quote_note": null,
+                "second": {"suggested": null}, "second_note": null,
+                "photos": [], "from": null, "to": null
+            })
+        };
+        let route = |tour: u128, name: &str| {
+            json!({
+                "tour": Uuid::from_u128(tour), "name": name,
+                "line": [[[20.0, 10.0], [20.0, 10.001]]], "profile": [],
+                "rows": [["Strecke", "0,1 km"], ["Dauer", "1:00 Stunden"]],
+                "map": null, "map_tried": true, "credit": null
+            })
+        };
+        json!({
+            "version": 2, "id": id, "style": "Tourenbuch", "amount": "Normal",
+            "title": {"suggested": "Touren"}, "period": "1. bis 2. Januar 1970",
+            "cover": {"suggested": null}, "photos": {},
+            "days": [day("1970-01-01"), day("1970-01-02")],
+            "routes": [route(1, "Zum See"), route(2, "Um den Berg")],
+            "spreads": [
+                {"Route": {"route": 0, "left_out": false}},
+                {"Route": {"route": 1, "left_out": false}}
+            ]
+        })
+    }
+
+    #[test]
+    fn a_book_of_version_two_looks_as_before() {
+        let place = Place::new();
+        let id = place.finished(None);
+        let old = of_version_two(id);
+        fs::write(place.file(id, BOOK), old.to_string()).unwrap();
+        let before = [0, 1].map(|route| crate::Spread::Route {
+            route,
+            left_out: false,
+        });
+        let book = place.store.book(id).unwrap();
+        assert_eq!(book.spreads, before);
+        let entry = &place.store.list(None)[0];
+        assert_eq!((entry.unread, entry.pages), (None, 6));
+        let folder = place.store.folder(id);
+        let set = crate::typeset(&book, &folder, crate::Purpose::Print).unwrap();
+        assert_eq!(set.pages(), 6);
+
+        // Changed, it is still one that the version before can read.
+        let rename = |book: &mut Book| {
+            book.title.edited = Some("Zwei Touren".into());
+            Ok(())
+        };
+        place.store.change(id, rename).unwrap();
+        let mut stored: Value = place.store.read(id, BOOK).unwrap();
+        assert_eq!(stored["title"]["edited"], "Zwei Touren");
+        stored["title"] = old["title"].clone();
+        for route in stored["routes"].as_array_mut().unwrap() {
+            let date = route.as_object_mut().unwrap().remove("date");
+            assert_eq!(date, Some(json!("")));
+        }
+        assert_eq!(stored, old);
+    }
+
+    #[test]
+    fn only_books_of_known_versions_are_read() {
+        let place = Place::new();
+        let id = place.finished(None);
+        let read = |version: u32| {
+            let mut json = of_version_two(id);
+            json["version"] = json!(version);
+            fs::write(place.file(id, BOOK), json.to_string()).unwrap();
+            place.store.book(id).map(|book| book.version)
+        };
+        assert!(matches!(read(1), Err(StoreError::Damaged)));
+        assert!(matches!((read(2), read(3)), (Ok(2), Ok(3))));
+        assert!(matches!(read(4), Err(StoreError::Newer)));
+        assert_eq!(place.store.list(None)[0].unread, Some(Unread::Newer));
     }
 
     #[test]
@@ -912,6 +1010,27 @@ mod tests {
         used.sort();
         assert_eq!(names(&photos), used);
         assert!(place.file(id, "map-1.jpg").exists());
+    }
+
+    #[test]
+    fn a_copy_of_a_change_that_failed_goes() {
+        let place = Place::new();
+        let store = &place.store;
+        let id = place.finished(None);
+        let photos = place.file(id, PHOTOS);
+        let named = format!("{}.jpg", Uuid::from_u128(1));
+        let other = format!("{}.jpg", Uuid::from_u128(99));
+        for name in [&named, &other] {
+            fs::write(photos.join(name), "x").unwrap();
+        }
+        store.tidy(id);
+        assert_eq!(names(&photos), [named]);
+        // One that is still being made needs them all.
+        let id = place.started(None);
+        let copy = place.file(id, PHOTOS).join(other);
+        fs::write(&copy, "x").unwrap();
+        store.tidy(id);
+        assert!(copy.is_file());
     }
 
     #[test]

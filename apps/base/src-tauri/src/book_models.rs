@@ -193,10 +193,10 @@ impl Models {
                     .to_owned(),
             );
         }
-        let writes = |sees, temperature| {
+        let writes = |of_caption| {
             let writer = writer.as_ref();
             writer
-                .map(|name| ollama.writer(name, sees, temperature))
+                .map(|name| writer_of(&ollama, name, of_caption))
                 .transpose()
                 .map_err(|e| german(&e))
         };
@@ -205,8 +205,8 @@ impl Models {
                 .map(|name| ollama.judge(&name))
                 .transpose()
                 .map_err(|e| german(&e))?,
-            captions: writes(true, CAPTION_TEMPERATURE)?,
-            texts: writes(false, TEXT_TEMPERATURE)?,
+            captions: writes(true)?,
+            texts: writes(false)?,
             remarks,
         })
     }
@@ -217,6 +217,34 @@ impl Models {
             texts: self.texts.as_deref(),
         }
     }
+}
+
+/// The one that writes a single text, with the temperature of a caption or of the
+/// others; else a code, as in [`ModelState`].
+pub fn writer(settings: &ModelSettings, of_caption: bool) -> Result<Box<dyn Writer>, &'static str> {
+    // Somebody waits, so what is there is asked for briefly.
+    let state = ModelState::now(settings);
+    let Some(name) = state.used.writer else {
+        // Which one was chosen does not matter if no other can help either.
+        let other = state.problem.filter(|problem| *problem != "model_missing");
+        return Err(other.unwrap_or("no_model"));
+    };
+    Ollama::at(settings.address())
+        .and_then(|ollama| writer_of(&ollama, &name, of_caption))
+        .map_err(|e| problem_of(&e))
+}
+
+fn writer_of(
+    ollama: &Ollama,
+    name: &str,
+    of_caption: bool,
+) -> Result<Box<dyn Writer>, OllamaError> {
+    // Only a caption is written about a photo.
+    let temperature = match of_caption {
+        true => CAPTION_TEMPERATURE,
+        false => TEXT_TEMPERATURE,
+    };
+    ollama.writer(name, of_caption, temperature)
 }
 
 fn german(error: &OllamaError) -> String {

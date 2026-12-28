@@ -3,6 +3,7 @@
 //! ```text
 //! book://localhost/<book>/part/<n>?k=<key>&w=<px>   a part as JPEG, `w` px wide
 //! book://localhost/<book>/photo/<photo>             the copy of a photo
+//! book://localhost/<book>/photo/<photo>?thumb       the same with at most 240 px
 //! ```
 //!
 //! `<n>` counts the parts as `book_open` lists them: the front, each spread, the
@@ -13,7 +14,7 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
-use core_book::{Book, PHOTOS, Part, part_key, preview};
+use core_book::{Book, PHOTOS, Part, part_key, preview, thumb};
 use core_storage::Scope;
 use tauri::http::{Request, Response, StatusCode, Uri, header};
 use tauri::{AppHandle, Manager};
@@ -33,6 +34,8 @@ const MM_PER_INCH: f32 = 25.4;
 
 /// Each takes several processors and a lot of memory.
 static DRAWING: Slots = Slots::new(2);
+/// Many are asked for at once, and each is large before it is small.
+static SHRINKING: Slots = Slots::new(4);
 
 /// The parts in the order they are read.
 pub fn parts(book: &Book) -> Vec<Part> {
@@ -137,7 +140,11 @@ fn picture(books: &Books, scope: Scope, uri: &Uri) -> Option<Option<Vec<u8>>> {
             let photo: Uuid = which.parse().ok()?;
             book.photos.get(&photo)?;
             let copy = folder.join(PHOTOS).join(format!("{photo}.jpg"));
-            Some(Some(std::fs::read(copy).ok()?))
+            if uri.query() != Some("thumb") {
+                return Some(Some(std::fs::read(copy).ok()?));
+            }
+            let _slot = SHRINKING.take();
+            Some(thumb(&copy).ok())
         }
         _ => None,
     }
@@ -229,6 +236,38 @@ mod tests {
         }
         let last = format!("{id}/part/{}", parts - 1);
         assert_eq!(get(&place, MINE, &last).status(), 200);
+    }
+
+    #[test]
+    fn a_photo_to_choose_from_is_small() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let id = place.made(MINE);
+        let photo = *place
+            .books
+            .store()
+            .book(id)
+            .unwrap()
+            .photos
+            .keys()
+            .next()
+            .unwrap();
+        let copies = place.books.store().folder(id).join(PHOTOS);
+        // That of the fixture is smaller than what is wanted.
+        let copy = copies.join(format!("{photo}.jpg"));
+        let large = get(&place, MINE, &format!("{id}/part/0?w=900"));
+        std::fs::write(&copy, large.body()).unwrap();
+        let path = format!("{id}/photo/{photo}");
+        let whole = jpeg_size(get(&place, MINE, &path).body());
+        let small = jpeg_size(get(&place, MINE, &format!("{path}?thumb")).body());
+        assert!(whole.0.max(whole.1) > 240);
+        assert_eq!(small.0.max(small.1), 240);
+        let other = get(&place, KIM, &format!("{path}?thumb"));
+        assert_eq!(other.status(), 404);
+        std::fs::write(&copy, "no picture").unwrap();
+        assert_eq!(get(&place, MINE, &format!("{path}?thumb")).status(), 500);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 pub mod book;
 mod checks;
+pub mod edit;
 pub mod exif;
 pub mod facts;
 pub mod folder;
@@ -26,12 +27,13 @@ pub use book::{
     Book, BookDay, BookPhoto, Choice, Half, Laid, Route, Slot, Spread, Style, make, notes_left_out,
 };
 pub use checks::QUOTE_CHARS;
+pub use edit::{Edit, EditError, add_photo, apply, texts_on};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::from_folder;
-pub use layout::relayout;
+pub use layout::{layouts, relayout};
 pub use model::{Judge, Kind, ModelError, Writer};
-pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model};
+pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model, thumb};
 pub use render::{
     Purpose, Typeset, forget_photos, map_place, part_key, preview, too_coarse, typeset,
 };
@@ -43,7 +45,7 @@ pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 pub use tours::from_tours;
 pub use when::LocalTime;
 pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, picked, produce};
-pub use write::{DayTexts, Texts, Writers};
+pub use write::{DayTexts, Texts, Which, Writers, rewrite};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]

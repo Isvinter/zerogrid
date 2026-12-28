@@ -21,6 +21,10 @@ use crate::texts::{given_name, given_title, heading, period};
 use crate::when::LocalTime;
 use crate::work::{Done, Halt, Run, Stage};
 
+mod again;
+
+pub use again::{Which, rewrite};
+
 /// How often a text is asked for before it stays plain.
 const TRIES: usize = 2;
 /// The most quotes of a day, and the most notes smoothed to get them.
@@ -38,6 +42,9 @@ const REFUSED_CHARS: usize = 600;
 const TITLE_LINES: usize = 12;
 /// So much of a note the title gets to see.
 const TITLE_NOTE_CHARS: usize = 400;
+
+/// Before what the user wrote in a book.
+const OWN: &str = "Eigene Worte";
 
 /// The marks around a note in an order.
 const MARKS: [&str; 2] = ["<notiz>", "</notiz>"];
@@ -200,34 +207,40 @@ impl<'a> Desk<'a> {
         Ok(answer.ok())
     }
 
-    /// A text that passes `check`. If the first does not, the second order
-    /// says why.
+    /// As [`tried`]; a writer that is gone is not asked a second time.
     fn written(
         &self,
         order: &str,
         jpeg: Option<&[u8]>,
         check: impl Fn(&str) -> Result<String, String>,
     ) -> Result<Option<String>, Halt> {
-        let mut full = order.to_owned();
-        for _ in 0..TRIES {
-            let answer = self.ask(&full, jpeg)?;
-            if self.gone.get() {
-                return Ok(None);
-            }
-            let refused = match answer.filter(|text| !text.trim().is_empty()) {
-                Some(text) => match check(&text) {
-                    Ok(text) => return Ok(Some(text)),
-                    Err(reason) => {
-                        let text = cut(&one_line(&without_marks(&text)), REFUSED_CHARS);
-                        format!("Dein erster Versuch: „{text}“ Er ging nicht: {reason}")
-                    }
-                },
-                None => "Dein erster Versuch ging nicht: Die Antwort war nicht zu lesen.".into(),
-            };
-            full = format!("{order}\n\n{refused} Schreibe es neu.");
-        }
-        Ok(None)
+        tried(order, |order| self.ask(order, jpeg), check)
     }
+}
+
+/// A text that passes `check`, from what `ask` answers to the order. If the
+/// first does not, the second order says why.
+fn tried<E>(
+    order: &str,
+    ask: impl Fn(&str) -> Result<Option<String>, E>,
+    check: impl Fn(&str) -> Result<String, String>,
+) -> Result<Option<String>, E> {
+    let mut full = order.to_owned();
+    for _ in 0..TRIES {
+        let answer = ask(&full)?;
+        let refused = match answer.filter(|text| !text.trim().is_empty()) {
+            Some(text) => match check(&text) {
+                Ok(text) => return Ok(Some(text)),
+                Err(reason) => {
+                    let text = cut(&one_line(&without_marks(&text)), REFUSED_CHARS);
+                    format!("Dein erster Versuch: „{text}“ Er ging nicht: {reason}")
+                }
+            },
+            None => "Dein erster Versuch ging nicht: Die Antwort war nicht zu lesen.".into(),
+        };
+        full = format!("{order}\n\n{refused} Schreibe es neu.");
+    }
+    Ok(None)
 }
 
 /// How many texts of a sort were not written, by the cause.
@@ -360,12 +373,10 @@ fn ask_captions(
             let id = photo.id;
             if let Entry::Vacant(new) = done.captions.entry(id) {
                 if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
-                    let check = |text: &str| {
-                        let text = checks::caption(text, &used)?;
-                        no_example(text, &rules, "Unterschrift: ")
-                    };
                     let order = caption_order(&rules, photo.taken, &used);
-                    let caption = desk.written(&order, Some(&jpeg), check)?;
+                    let caption = desk.written(&order, Some(&jpeg), |text| {
+                        check_caption(text, &used, &rules)
+                    })?;
                     if desk.gone.get() {
                         return Ok(unreadable);
                     }
@@ -381,6 +392,11 @@ fn ask_captions(
         }
     }
     Ok(unreadable)
+}
+
+fn check_caption(text: &str, used: &[String], rules: &str) -> Result<String, String> {
+    let text = checks::caption(text, used)?;
+    no_example(text, rules, "Unterschrift: ")
 }
 
 fn caption_order(rules: &str, taken: Option<LocalTime>, used: &[String]) -> String {
@@ -453,7 +469,7 @@ fn write_days(
     let mut problems = missing.tell();
 
     if untitled {
-        if let Some((known, written)) = title_material(source, &source_days, texts) {
+        if let Some((known, written)) = title_material(source, &source_days, &[], texts) {
             if !done.titled
                 && let Some(desk) = desk
             {
@@ -534,14 +550,7 @@ fn day_texts(
     let facts = facts(source, day);
     let names: Vec<String> = tours_of(source, day).filter_map(name_of).collect();
     let material = Material::of(day, &facts, &names, captions, &notes);
-    written.text = desk.written(&material.order, None, |text| {
-        let text = checks::day_text(text, &material.known, &material.said, &facts)?;
-        let own = format!("{}\n{}", material.known, material.said);
-        if checks::copies(&text, FIRST_TIME, &own) {
-            return Err(EXAMPLE.into());
-        }
-        no_example(text, &day_rules(), "Text: ")
-    })?;
+    written.text = desk.written(&material.order, None, |text| material.check(text, &facts))?;
     if written.text.is_none() {
         missing.texts.count(desk.gone.get());
     }
@@ -550,15 +559,20 @@ fn day_texts(
 
 /// Asks for a title made from what [`title_material`] gives.
 fn ask_title(desk: &Desk, known: &str, written: &str) -> Result<Option<String>, Halt> {
-    let rules = title_rules();
-    let order = format!("{rules}\n\nMaterial:\n{known}\n{written}");
-    desk.written(&order, None, |text| {
-        let text = checks::title(text, known)?;
-        if checks::copies(&text, FIRST_TIME, &format!("{known}\n{written}")) {
-            return Err(EXAMPLE.into());
-        }
-        no_example(text, &rules, "Titel: ")
-    })
+    let order = title_order(known, written);
+    desk.written(&order, None, |text| check_title(text, known, written))
+}
+
+fn title_order(known: &str, written: &str) -> String {
+    format!("{}\n\nMaterial:\n{known}\n{written}", title_rules())
+}
+
+fn check_title(text: &str, known: &str, written: &str) -> Result<String, String> {
+    let text = checks::title(text, known)?;
+    if checks::copies(&text, FIRST_TIME, &format!("{known}\n{written}")) {
+        return Err(EXAMPLE.into());
+    }
+    no_example(text, &title_rules(), "Titel: ")
 }
 
 const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
@@ -647,25 +661,29 @@ fn quotes(desk: &Desk, notes: &[String]) -> Result<Vec<(usize, String)>, Halt> {
         named.len()
     };
     let others = (0..notes.len()).filter(|i| !named.contains(i));
-    let rules = quote_rules();
     let mut quotes: Vec<(usize, String)> = Vec::new();
     for i in named.iter().copied().chain(others).take(NOTES_SMOOTHED) {
         if quotes.len() == wanted {
             break;
         }
         let note = &notes[i];
-        let order = format!("{rules}\n\n{}", marked(note));
-        let quote = desk.written(&order, None, |text| {
-            let text = checks::quote(text, note)?;
-            if checks::copies(&text, FIRST_TIME, note) {
-                return Err(EXAMPLE.into());
-            }
-            no_example(text, &rules, "Zitat: ")
-        })?;
+        let quote = desk.written(&quote_order(note), None, |text| check_quote(text, note))?;
         let quote = quote.filter(|quote| quotes.iter().all(|(_, other)| other != quote));
         quotes.extend(quote.map(|quote| (i, quote)));
     }
     Ok(quotes)
+}
+
+fn quote_order(note: &str) -> String {
+    format!("{}\n\n{}", quote_rules(), marked(note))
+}
+
+fn check_quote(text: &str, note: &str) -> Result<String, String> {
+    let text = checks::quote(text, note)?;
+    if checks::copies(&text, FIRST_TIME, note) {
+        return Err(EXAMPLE.into());
+    }
+    no_example(text, &quote_rules(), "Zitat: ")
 }
 
 fn choice_order(notes: &[String]) -> String {
@@ -708,6 +726,18 @@ impl Material {
         captions: impl Iterator<Item = &'a String>,
         notes: &[String],
     ) -> Self {
+        Material::with_own(day, facts, names, &[], captions, notes)
+    }
+
+    /// `own`: what the user wrote in the book, on one line each.
+    fn with_own<'a>(
+        day: &Day,
+        facts: &Facts,
+        names: &[String],
+        own: &[String],
+        captions: impl Iterator<Item = &'a String>,
+        notes: &[String],
+    ) -> Self {
         let mut lines: Vec<String> = day
             .date
             .map(|date| heading(Some(date)))
@@ -716,6 +746,7 @@ impl Material {
         lines.extend(names.iter().map(|name| format!("Name der Tour: {name}")));
         let rows = facts.rows.iter();
         lines.extend(rows.map(|(label, value)| format!("{label}: {value}")));
+        lines.extend(own.iter().map(|text| format!("{OWN}: {text}")));
         let captions = captions.map(|text| format!("Unterschrift: {}", without_marks(text)));
         let notes: Vec<String> = notes.iter().map(|n| cut(n, NOTE_CHARS_DAY)).collect();
 
@@ -744,8 +775,17 @@ impl Material {
         Material {
             order,
             known: [&lines[..], &notes].concat().join("\n"),
-            said: [names, &notes].concat().join("\n"),
+            said: [names, own, &notes].concat().join("\n"),
         }
+    }
+
+    fn check(&self, text: &str, facts: &Facts) -> Result<String, String> {
+        let text = checks::day_text(text, &self.known, &self.said, facts)?;
+        let all = format!("{}\n{}", self.known, self.said);
+        if checks::copies(&text, FIRST_TIME, &all) {
+            return Err(EXAMPLE.into());
+        }
+        no_example(text, &day_rules(), "Text: ")
     }
 }
 
@@ -770,15 +810,22 @@ fn notes_of_all(days: &[Day]) -> Vec<String> {
 }
 
 /// What a title is made from: first what its numbers and feelings may rest on,
-/// then what a model wrote and the notes. `None` if there is no more than dates.
-fn title_material(source: &Source, days: &[Day], texts: &Texts) -> Option<(String, String)> {
+/// then what a model wrote and the notes. `own` as in [`Material::with_own`]. `None` if
+/// there is no more than dates.
+fn title_material(
+    source: &Source,
+    days: &[Day],
+    own: &[String],
+    texts: &Texts,
+) -> Option<(String, String)> {
     let names = source.tours.iter().filter_map(name_of);
     let names = names.map(|name| format!("Name einer Tour: {name}"));
     let written = texts.days.iter().filter_map(|day| day.text.as_ref());
     let written = written.map(|text| format!("Text eines Tages: {}", without_marks(text)));
     let captions = texts.captions.values();
     let captions = captions.map(|text| format!("Unterschrift: {}", without_marks(text)));
-    let names: Vec<String> = names.take(TITLE_LINES).collect();
+    let own = own.iter().map(|text| format!("{OWN}: {text}"));
+    let names: Vec<String> = names.take(TITLE_LINES).chain(own).collect();
     let written: Vec<String> = written
         .take(TITLE_LINES)
         .chain(captions.take(TITLE_LINES))
@@ -819,28 +866,28 @@ mod tests {
 
     const PLAIN: &str = "5,2 km, 940 m Aufstieg, 07:10 bis 16:40 Uhr";
     /// A day text that rests on nothing special.
-    const GOOD: &str = "Früh ging es los. Am Nachmittag war es geschafft.";
+    pub(super) const GOOD: &str = "Früh ging es los. Am Nachmittag war es geschafft.";
 
     /// Gives the answers of a list, one after the other, and keeps the orders.
     #[derive(Default)]
-    struct Played {
+    pub(super) struct Played {
         answers: RefCell<VecDeque<Result<String, ModelError>>>,
         asked: RefCell<Vec<(String, bool)>>,
     }
 
     impl Played {
-        fn new(answers: &[&str]) -> Self {
+        pub(super) fn new(answers: &[&str]) -> Self {
             Played::of(answers.iter().map(|a| Ok((*a).to_owned())).collect())
         }
 
-        fn of(answers: Vec<Result<String, ModelError>>) -> Self {
+        pub(super) fn of(answers: Vec<Result<String, ModelError>>) -> Self {
             Played {
                 answers: RefCell::new(answers.into()),
                 ..Played::default()
             }
         }
 
-        fn orders(&self) -> Vec<String> {
+        pub(super) fn orders(&self) -> Vec<String> {
             self.asked.borrow().iter().map(|(o, _)| o.clone()).collect()
         }
     }
@@ -855,22 +902,22 @@ mod tests {
         }
     }
 
-    fn gone() -> Result<String, ModelError> {
+    pub(super) fn gone() -> Result<String, ModelError> {
         Err(ModelError::Gone("secret words".into()))
     }
 
-    fn unreadable() -> Result<String, ModelError> {
+    pub(super) fn unreadable() -> Result<String, ModelError> {
         Err(ModelError::Answer("secret words".into()))
     }
 
     /// Days with so many photos each.
-    fn photos(days: &[usize]) -> Source {
+    pub(super) fn photos(days: &[usize]) -> Source {
         let shapes: Vec<Vec<(u32, u32)>> = days.iter().map(|n| vec![L; *n]).collect();
         source(&shapes.iter().map(|s| &s[..]).collect::<Vec<_>>())
     }
 
     /// A day with a tour that has a name and these notes.
-    fn hike(notes: &[&str]) -> Source {
+    pub(super) fn hike(notes: &[&str]) -> Source {
         let mut tour = tour(1, &[7 * HOUR + HOUR / 6, 16 * HOUR + HOUR / 3 * 2]);
         tour.name = Some("Rund um den See".into());
         tour.stats = TrackStats {

@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { Bbox, BookCheck, BookEntry, BookModels, BookPart, BookStage, Line, RunningBook, Spot } from "./api";
+import type { Bbox, BookCheck, BookEntry, BookModels, BookPart, BookStage, Line, RunningBook } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -153,6 +153,10 @@ export function kindOf(entry: BookEntry, running: RunningBook | null): BookKind 
   return entry.stage === "finished" ? "finished" : "halted";
 }
 
+/** The title of a book, or what stands for it. */
+export const bookTitle = ({ title, stage }: BookEntry): string =>
+  title || say(stage === "finished" ? "books.no_title" : "books.untitled");
+
 /** Why a book waits; `remarks` are those of the core, the reason first. */
 export function haltText(stage: BookStage, remarks: string[]): string {
   if (stage === "stopped") return say("books.halted.stopped");
@@ -162,18 +166,15 @@ export function haltText(stage: BookStage, remarks: string[]): string {
 // --- the pages ------------------------------------------------------------------
 
 /** Width and height of a page in millimetres. */
-const PAGE = { width: 297, height: 210 };
+export const PAGE = { width: 297, height: 210 };
 /** How wide a picture of a part is at least, for its thin lines, and at most (`book_pages.rs`), and the steps between. */
 const LEAST_PIXELS = 800;
 const MOST_PIXELS = 3000;
 const PIXEL_STEP = 400;
 
-/** The part `step` parts further, without those left out; it stops at the ends. */
+/** The part `step` parts further, also one left out; it stops at the ends. */
 export function turned(parts: BookPart[], at: number, step: number): number {
-  const shown = parts.flatMap((part, i) => (part.left_out ? [] : [i]));
-  const from = shown.findIndex((i) => i >= at);
-  const to = (from < 0 ? shown.length - 1 : from) + step;
-  return shown[Math.max(0, Math.min(to, shown.length - 1))] ?? 0;
+  return Math.max(0, Math.min(at + step, parts.length - 1));
 }
 
 /** Whether the part is a single page: the front and the back. */
@@ -183,6 +184,7 @@ export const isCover = (parts: BookPart[], at: number): boolean => at === 0 || a
 export function partLabel(parts: BookPart[], at: number): string {
   if (at === 0) return say("books.page.front");
   if (at === parts.length - 1) return say("books.page.back");
+  if (parts[at]?.left_out) return say("books.page.left_out");
   const spreads = (list: BookPart[]) => list.filter((part) => !part.left_out).length;
   const from = 2 * spreads(parts.slice(1, at)) + 2;
   return say("books.page.spread", { from, to: from + 1, of: 2 * spreads(parts.slice(1, -1)) + 2 });
@@ -199,12 +201,6 @@ export function fitPart(single: boolean, width: number, height: number): { width
 export function pixelsWide(width: number, density: number): number {
   const steps = Math.ceil((width * density) / PIXEL_STEP);
   return Math.max(LEAST_PIXELS, Math.min(steps * PIXEL_STEP, MOST_PIXELS));
-}
-
-/** The smallest spot at a place of a part, in millimetres. */
-export function spotAt(spots: Spot[], xMm: number, yMm: number): Spot | null {
-  const hit = spots.filter(({ x, y, w, h }) => xMm >= x && xMm <= x + w && yMm >= y && yMm <= y + h);
-  return hit.reduce<Spot | null>((best, spot) => (best === null || spot.w * spot.h < best.w * best.h ? spot : best), null);
 }
 
 /** Whether one of the regions holds all of the way. */

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const { DEFAULT_ADDRESS, addressToStore, belowNames, bestRegion, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pdfError, pixelsWide, progressText, shiftInto, speakWith, spotAt, startState, titleHint, turned } =
+const { DEFAULT_ADDRESS, addressToStore, belowNames, bestRegion, bookTitle, coarseLines, defaultPath, fitPart, haltText, holds, kindOf, modelOptions, modelsLine, modelsToStore, newerRunning, partLabel, pdfError, pixelsWide, progressText, shiftInto, speakWith, startState, titleHint, turned } =
   await import("../src/books-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -151,15 +151,6 @@ test("an overview read before does not turn the progress back", () => {
   assert.deepEqual(newerRunning(at(3), null, true), at(3));
 });
 
-const spots = [
-  { kind: "photo", photo: "a", x: 20, y: 20, w: 200, h: 130 },
-  { kind: "caption", photo: "a", x: 20, y: 138, w: 90, h: 8 },
-  { kind: "day_text", day: 0, x: 320, y: 40, w: 100, h: 60 },
-];
-test("a click finds the caption under the photo", () => assert.equal(spotAt(spots, 60, 142)?.kind, "caption"));
-test("a click on the photo finds the photo", () => assert.equal(spotAt(spots, 60, 100)?.kind, "photo"));
-test("a click beside everything finds nothing", () => assert.equal(spotAt(spots, 1, 1), null));
-
 test("a way over the edge of the region has no map", () => assert.equal(holds([[11, 47, 12, 48]], [[[11.9, 47.5], [12.1, 47.5]]]), false));
 test("one region has to hold all of the way", () => {
   const way = [[[11.9, 47.5], [11.95, 47.5]], [[12.1, 47.5]]];
@@ -198,20 +189,30 @@ test("the frame of a map moves into the region, but keeps the way with its margi
 });
 
 const parts = [false, false, true, false, false].map((left_out, i) => ({ key: String(i), left_out, spots: [] }));
-test("leafing passes over what is left out and stops at the ends", () => {
+test("leafing goes through what is left out too and stops at the ends", () => {
   assert.equal(turned(parts, 0, 1), 1);
-  assert.equal(turned(parts, 1, 1), 3);
-  assert.equal(turned(parts, 3, -1), 1);
+  assert.equal(turned(parts, 1, 1), 2);
+  assert.equal(turned(parts, 3, -1), 2);
   assert.equal(turned(parts, 0, -1), 0);
   assert.equal(turned(parts, 4, 1), 4);
   assert.equal(turned(parts, 4, -Infinity), 0);
   assert.equal(turned(parts, 0, Infinity), 4);
-  // The one in sight was left out meanwhile.
-  assert.equal(turned(parts, 2, 0), 3);
+  // The book has fewer parts now.
+  assert.equal(turned(parts, 9, 0), 4);
+  assert.equal(turned([], 0, 1), 0);
+});
+test("a book without a title has a stand-in", () => {
+  const entry = { id: "a", title: "", stage: "finished" };
+  assert.equal(bookTitle({ ...entry, title: "Am See" }), "Am See");
+  assert.equal(bookTitle(entry), "Fotobuch ohne Titel");
+  // It gets its title only at the end.
+  assert.equal(bookTitle({ ...entry, stage: "stopped" }), "Neues Fotobuch");
 });
 test("a spread is named by its pages, as the PDF counts them", () => {
   assert.equal(partLabel(parts, 0), "Einband");
   assert.equal(partLabel(parts, 1), "Seiten 2 und 3 von 6");
+  // Not in the PDF, so it has no numbers.
+  assert.equal(partLabel(parts, 2), "Weggelassene Doppelseite");
   assert.equal(partLabel(parts, 3), "Seiten 4 und 5 von 6");
   assert.equal(partLabel(parts, 4), "Rückseite");
 });

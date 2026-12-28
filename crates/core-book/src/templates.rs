@@ -13,9 +13,9 @@ use crate::render::is_printable;
 /// margin.
 const RIGHT: f32 = 296.0;
 /// The room for the caption below a photo: two lines and a gap.
-const CAPTION: f32 = 11.0;
+pub(crate) const CAPTION: f32 = 11.0;
 /// The most characters of a text that is one line below the heading.
-const SHORT_TEXT: usize = 60;
+pub(crate) const SHORT_TEXT: usize = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -51,6 +51,15 @@ pub struct Template {
 impl Template {
     pub(crate) fn quote_on_right(&self) -> bool {
         self.quote.is_some_and(|place| place.x > RIGHT)
+    }
+
+    /// What its first page begins with.
+    pub(crate) fn start(&self) -> Start {
+        match self.text {
+            None => Start::Photos,
+            Some(_) if self.name.starts_with("text") => Start::Text,
+            Some(_) => Start::Line,
+        }
     }
 }
 
@@ -545,7 +554,7 @@ pub(crate) fn named(name: &str) -> Option<Template> {
 }
 
 /// What lies where on a spread, for the setting and later for clicks in Base.
-/// Nothing on the page of a route. The text and the quote of a day are on its
+/// Nothing on the pages of routes. The text and the quote of a day are on its
 /// first spread only, its second note on the second one. A spread that is left
 /// out has its spots all the same, a photo that is left out has none.
 pub fn spots(book: &Book, spread: usize) -> Vec<(Spot, Rect)> {
@@ -629,7 +638,7 @@ fn spots_of(book: &Book, day: usize, laid: &Laid, right: f32) -> Vec<(Spot, Rect
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::book::tests::{L, P, days_of, note, source};
     use crate::book::{Spread, make};
@@ -639,7 +648,7 @@ mod tests {
     const STARTS: [Start; 3] = [Start::Line, Start::Text, Start::Photos];
 
     /// Every template where it can lie: a half also on the right.
-    fn all() -> Vec<Template> {
+    pub(crate) fn all() -> Vec<Template> {
         let mut all = Vec::new();
         for start in STARTS {
             all.extend((0..=6).flat_map(|n| full(n, start)));
@@ -857,14 +866,18 @@ mod tests {
     }
 
     #[test]
-    fn a_route_and_a_spread_that_is_not_there_have_no_spots() {
+    fn ways_and_a_spread_that_is_not_there_have_no_spots() {
         let mut book = make(&source(&[]), &[], Amount::Normal, &Texts::default());
         book.title = Choice::from(String::new());
         book.spreads = vec![Spread::Route {
             route: 0,
             left_out: false,
         }];
-        assert!(spots(&book, 0).is_empty());
+        book.spreads.push(Spread::Tours {
+            routes: vec![0],
+            left_out: false,
+        });
+        assert!(spots(&book, 0).is_empty() && spots(&book, 1).is_empty());
         assert!(spots(&book, 7).is_empty());
     }
 

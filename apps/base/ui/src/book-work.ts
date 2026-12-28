@@ -102,7 +102,8 @@ export interface PdfSavingHost {
   drawing(book: PdfBook): boolean;
   /** Resolves when its maps are drawn, or took too long. */
   ready(book: PdfBook): Promise<void>;
-  write(book: PdfBook, print: boolean, path: string): Promise<SavedPdf>;
+  /** `null`: it was not written, and why was told already. */
+  write(book: PdfBook, print: boolean, path: string): Promise<SavedPdf | null>;
   changed(state: PdfState): void;
   saved(book: PdfBook, saved: SavedPdf, print: boolean): void;
   failed(e: unknown): void;
@@ -134,7 +135,7 @@ export class PdfSaving {
       }
       this.host.changed("writes");
       const saved = await this.host.write(book, print, path);
-      if (this.run === run) this.host.saved(book, saved, print);
+      if (this.run === run && saved !== null) this.host.saved(book, saved, print);
     } catch (e) {
       if (this.run === run) this.host.failed(e);
     } finally {
