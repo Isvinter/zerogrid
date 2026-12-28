@@ -324,6 +324,143 @@ fn an_edit_that_fails_changes_no_file() {
 }
 
 #[test]
+fn an_error_of_the_disk_names_no_path() {
+    let Some(made) = Made::new() else { return };
+    let (photo, new) = (made.shown()[0], made.unused());
+    let allow = |folder: PathBuf, mode| {
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let dir = made.place.dir.to_str().unwrap().to_owned();
+    let is_plain = |error: CommandError| {
+        assert_eq!(error.code, "io");
+        assert!(!error.message.contains(&dir), "{}", error.message);
+        // Why it failed is still said.
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert!(
+            error.message.ends_with(&denied.to_string()),
+            "{}",
+            error.message
+        );
+    };
+    let photos = made.folder().join(PHOTOS);
+    allow(photos.clone(), 0o500);
+    let failed = made.edit(replace(photo, new));
+    allow(photos, 0o700);
+    is_plain(failed.unwrap_err());
+
+    let books = &made.place.books;
+    allow(made.folder(), 0o500);
+    let jpeg = std::fs::read(fixture("c.jpg")).unwrap();
+    let failed = books.set_map(MINE, made.id, 0, None, &jpeg);
+    allow(made.folder(), 0o700);
+    is_plain(failed.unwrap_err());
+
+    let all = made.place.dir.join("books");
+    allow(all.clone(), 0o500);
+    let failed = books.set_settings(&settings("http://127.0.0.1:1".into()));
+    allow(all, 0o700);
+    is_plain(failed.unwrap_err());
+
+    let out = tempfile::tempdir().unwrap();
+    allow(out.path().to_owned(), 0o500);
+    let failed = books.save_pdf(MINE, made.id, false, &out.path().join("buch.pdf"));
+    allow(out.path().to_owned(), 0o700);
+    let failed = failed.unwrap_err();
+    assert!(!failed.message.contains(out.path().to_str().unwrap()));
+    is_plain(failed);
+}
+
+#[test]
+fn a_new_photo_takes_the_copies_of_a_crash_away() {
+    let Some(made) = Made::new() else { return };
+    let orphan = made.copy(Uuid::from_u128(1));
+    std::fs::write(&orphan, "left by a crash").unwrap();
+    let new = made.unused();
+    made.edit(replace(made.shown()[0], new)).unwrap();
+    assert!(!orphan.exists());
+    let book = made.book();
+    assert!(book.photos.contains_key(&new));
+    assert!(book.photos.keys().all(|photo| made.copy(*photo).is_file()));
+}
+
+/// Two edits bring the same photo, and the place of one of them is gone by the
+/// time it is its turn. Whoever is first, the other one needs the copy.
+#[test]
+fn an_edit_that_is_refused_leaves_the_copy_to_another() {
+    let Some(made) = Made::new() else { return };
+    let Place { app, books, .. } = &made.place;
+    let [gone, photo, ..] = made.shown()[..] else {
+        panic!("too few")
+    };
+    let new = made.unused();
+    let (refused, accepted) = (replace(gone, new), replace(photo, new));
+    let bring = |edit: &Edit| books.new_photo(app, made.id, &made.book(), edit).unwrap();
+    let whole = made.book();
+    let leave_out = Edit::LeaveOut {
+        spread: 0,
+        photo: gone,
+        out: true,
+    };
+    for _ in 0..50 {
+        let (first, second) = (bring(&refused), bring(&accepted));
+        assert!(first.is_some() && second.is_some());
+        made.edit(leave_out.clone()).unwrap();
+        let start = std::sync::Barrier::new(2);
+        let store = |edit: &Edit, new| {
+            let edit = edit.clone();
+            start.wait();
+            books.store_edit(made.id, edit, new)
+        };
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| store(&refused, first));
+            store(&accepted, second).unwrap();
+            assert_eq!(code(one.join().unwrap()), "book_not_here");
+        });
+        assert!(made.shown().contains(&new));
+        assert!(made.copy(new).is_file());
+        // As before, for the next round.
+        let back = |book: &mut Book| {
+            *book = whole.clone();
+            Ok(())
+        };
+        books.store().change(made.id, back).unwrap();
+        books.store().tidy(made.id);
+        assert!(!made.copy(new).exists());
+    }
+}
+
+#[test]
+fn a_caption_can_be_rewritten_without_the_source() {
+    let Some(made) = Made::new() else { return };
+    let _server = made.use_model(helpful);
+    let source = made.folder().join("source.json");
+    let before = std::fs::read(&source).unwrap();
+    let spoil: [&dyn Fn(); 2] = [&|| std::fs::write(&source, "{").unwrap(), &|| {
+        std::fs::remove_file(&source).unwrap()
+    }];
+    for spoil in spoil {
+        std::fs::write(&source, &before).unwrap();
+        spoil();
+        let caption = Which::Caption(made.shown()[0]);
+        assert_eq!(
+            made.rewrite(caption).unwrap().as_deref(),
+            Some("Rast am Bach")
+        );
+        // The rest is written from it: there is nothing to write from.
+        for which in [
+            Which::Title,
+            Which::DayText(0),
+            Which::Quote {
+                day: 0,
+                second: false,
+            },
+        ] {
+            assert_eq!(made.rewrite(which).unwrap(), None);
+        }
+    }
+}
+
+#[test]
 fn a_photo_that_cannot_be_read_changes_nothing() {
     let Some(made) = Made::new() else { return };
     let (photo, new) = (made.shown()[0], made.unused());

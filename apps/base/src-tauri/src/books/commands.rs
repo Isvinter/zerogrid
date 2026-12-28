@@ -200,9 +200,10 @@ pub async fn book_open(handle: AppHandle, id: Uuid) -> CommandResult<OpenBook> {
     with_books(handle, move |books, scope| books.open(scope, id)).await
 }
 
-/// Changes a finished book and gives it back; if that fails, nothing changed.
-/// `book_busy` only for the one that is being made. `books:changed` does not
-/// follow.
+/// Changes a finished book and gives it back; if that fails, nothing changed,
+/// but for `io`: then the change may be stored all the same, so read the book
+/// again. `book_busy` only for the one that is being made. `books:changed` does
+/// not follow.
 #[tauri::command]
 pub async fn book_edit(handle: AppHandle, id: Uuid, edit: Edit) -> CommandResult<OpenBook> {
     blocking(handle, move |handle| {
@@ -231,8 +232,9 @@ pub async fn book_candidates(
 }
 
 /// Another text for a place of the book, only proposed: nothing is stored.
-/// `null` if the model had none that is good enough. `book_busy` while any book
-/// is being made, `book_rewriting` while another text is written.
+/// `null` if the model had none that is good enough, or there is nothing to
+/// write from. `book_busy` while any book is being made, `book_rewriting` while
+/// another text is written.
 #[tauri::command]
 pub async fn book_rewrite(
     handle: AppHandle,

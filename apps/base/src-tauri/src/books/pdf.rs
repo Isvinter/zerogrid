@@ -9,7 +9,7 @@ use core_storage::Scope;
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::Books;
+use super::{Books, without_path};
 use crate::error::{CommandError, CommandResult};
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -101,8 +101,8 @@ impl Target {
             // As for any new file: the umask takes away what it does not allow.
             .permissions(std::fs::Permissions::from_mode(0o666))
             .tempfile_in(&self.folder)
-            .map_err(failed)?;
-        file.write_all(bytes).map_err(failed)?;
+            .map_err(|e| failed(without_path(e)))?;
+        file.write_all(bytes).map_err(|e| failed(without_path(e)))?;
         file.as_file().sync_all().map_err(failed)?;
         let written = match self.replace {
             true => file.persist(&self.pdf),

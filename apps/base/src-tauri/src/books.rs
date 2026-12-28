@@ -376,8 +376,18 @@ fn write_whole(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = target.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::Builder::new()
         .suffix(".part")
-        .tempfile_in(folder)?;
-    file.write_all(bytes)?;
+        .tempfile_in(folder)
+        .map_err(without_path)?;
+    file.write_all(bytes).map_err(without_path)?;
     file.as_file().sync_all()?;
     file.persist(target).map(drop).map_err(|e| e.error)
+}
+
+/// The errors of `tempfile` name the whole path; what is left says why. Those of
+/// the system itself name none.
+fn without_path(e: io::Error) -> io::Error {
+    match e.raw_os_error() {
+        Some(_) => e,
+        None => e.kind().into(),
+    }
 }

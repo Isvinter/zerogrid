@@ -8,15 +8,15 @@ use std::sync::TryLockError;
 
 use core_app::App;
 use core_book::{
-    Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Spot, StoreError, Which, add_photo,
-    apply, copy_for_book, days, rewrite, spots, texts_on,
+    Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError, Which,
+    add_photo, apply, copy_for_book, days, rewrite, spots, texts_on,
 };
 use core_storage::Scope;
 use tempfile::TempPath;
 use uuid::Uuid;
 
 use super::forms::{Candidate, Candidates, OpenBook};
-use super::{Books, busy, not_found};
+use super::{Books, busy, not_found, without_path};
 use crate::book_models::writer;
 use crate::error::{CommandError, CommandResult};
 
@@ -50,8 +50,9 @@ impl NewPhoto {
 }
 
 impl Books {
-    /// Changes a book and gives it back; if that fails, nothing changed. The
-    /// one that is being made is `book_busy`, whatever else is being made.
+    /// Changes a book and gives it back; if that fails, nothing changed, but for
+    /// `io`: the disk may have failed after the change was stored. The one that is
+    /// being made is `book_busy`, whatever else is being made.
     pub(super) fn edit(
         &self,
         app: &App,
@@ -70,6 +71,12 @@ impl Books {
         }
         let book = self.store.book(id)?;
         let new = self.new_photo(app, id, &book, &edit)?;
+        self.store_edit(id, edit, new)?;
+        self.open(scope, id)
+    }
+
+    /// Changes the stored book, with the photo that comes into it for that.
+    fn store_edit(&self, id: Uuid, edit: Edit, new: Option<NewPhoto>) -> CommandResult<()> {
         let brings_one = new.is_some();
         let photos = self.store.folder(id).join(PHOTOS);
         let changed = self.store.change(id, |book| {
@@ -78,11 +85,12 @@ impl Books {
             }
             Ok(apply(book, edit)?)
         });
-        if changed.is_err() && brings_one {
+        // The copy of an edit that failed goes, and what a crash left. One that
+        // another edit brings has its name only once its book names it.
+        if brings_one {
             self.store.tidy(id);
         }
-        changed?;
-        self.open(scope, id)
+        Ok(changed?)
     }
 
     /// The photo an edit names that is not in the book, copied and measured;
@@ -116,7 +124,7 @@ impl Books {
             // Cleared away by the store, should Base end in between.
             .suffix(".part")
             .tempfile_in(self.store.folder(id).join(PHOTOS))
-            .map_err(StoreError::from)?
+            .map_err(|e| StoreError::from(without_path(e)))?
             .into_temp_path();
         let measured = copy_for_book(&photo.file, &copy).map_err(CommandError::photo)?;
         Ok(Some(NewPhoto {
@@ -127,13 +135,19 @@ impl Books {
         }))
     }
 
+    /// What a book was made of; `None` if that cannot be read. The book is healthy
+    /// all the same.
+    fn source(&self, id: Uuid) -> Option<Source> {
+        let source = self.store.source(id, &|_| None);
+        source
+            .map_err(|e| eprintln!("error: the source of a book cannot be read: {e}"))
+            .ok()
+    }
+
     /// The photos of a day of the tours, as they were when the book was made;
     /// none if that cannot be read: the book has its own copies.
     fn source_photos(&self, id: Uuid, day: usize) -> Vec<Photo> {
-        let source = self.store.source(id, &|_| None).unwrap_or_else(|e| {
-            eprintln!("error: the source of a book cannot be read: {e}");
-            Default::default()
-        });
+        let source = self.source(id).unwrap_or_default();
         let mut days = days(&source);
         match day < days.len() {
             true => days.swap_remove(day).photos,
@@ -204,8 +218,8 @@ impl Books {
 
     /// Another text from the model for a place of a book; stores nothing, and
     /// the book can be changed meanwhile. `None`: the model had none that is
-    /// good enough. One at a time, and not while a book is being made: the
-    /// model has one thing to do at a time.
+    /// good enough, or there is nothing to write from. One at a time, and not
+    /// while a book is being made: the model has one thing to do at a time.
     pub(super) fn rewrite(
         &self,
         scope: &dyn Fn() -> Scope,
@@ -235,11 +249,17 @@ impl Books {
         if !is_there {
             return Err(EditError::NotHere.into());
         }
-        let source = self.store.source(id, &|_| None)?;
         let of_caption = matches!(which, Which::Caption(_));
         let writer = writer(&self.settings(), of_caption)
             .map_err(|code| CommandError::new(code, "no model can write"))?;
-        let text = rewrite(&source, &book, &self.store.folder(id), which, &*writer);
+        // A caption needs nothing of the source: the photo is in the book.
+        let source = match of_caption {
+            true => Some(Source::default()),
+            false => self.source(id),
+        };
+        let text = source.map_or(Ok(None), |source| {
+            rewrite(&source, &book, &self.store.folder(id), which, &*writer)
+        });
         // Another account may have been opened meanwhile, or the book deleted.
         if scope() != asked_by {
             return Err(not_found());
