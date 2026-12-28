@@ -471,6 +471,36 @@ fn tidying_removes_only_what_is_missing() {
 }
 
 #[test]
+fn the_number_to_be_tidied_is_that_of_the_photos_that_go() {
+    let f = Fixture::new();
+    let other = Some(Uuid::from_u128(0xa1));
+    let [a, b, away, moved] = ["a", "b", "away", "moved"].map(|name| f.folder(None, name));
+    let theirs = f.folder(other, "theirs");
+    // 1 is missing in two folders, 2 only here, 3 still in b, 4 also in the one
+    // that is away, 5 also in the one that was moved, 7 has other content now.
+    let all = [("1", 1), ("2", 2), ("3", 3), ("4", 4), ("5", 5), ("7", 7)];
+    f.put(None, a, &all);
+    f.put(None, b, &[("1", 1), ("3", 3)]);
+    f.put(None, away, &[("4", 4), ("6", 6)]);
+    f.put(None, moved, &[("5", 5)]);
+    f.put(other, theirs, &[("1", 1)]);
+    f.put(None, a, &[("7", 8)]);
+    f.gone(None, a, &["1", "2", "3", "4", "5"]);
+    f.gone(None, b, &["1"]);
+    f.gone(None, away, &["4", "6"]);
+    f.gone(None, moved, &["5"]);
+    f.gone(other, theirs, &["1"]);
+    f.library.set_away(None, away, &f.root(None, away)).unwrap();
+    f.library.move_folder(None, moved, &f.path("new")).unwrap();
+    let count = |owner| f.library.tidy_count(owner).unwrap();
+    assert_eq!((count(None), count(other)), (3, 1));
+    let before = f.rows("photos");
+    assert_eq!(f.library.tidy(None).unwrap(), 3);
+    assert_eq!(f.rows("photos"), before - 3);
+    assert_eq!((count(None), count(other)), (0, 1));
+}
+
+#[test]
 fn a_moved_folder_keeps_its_photos() {
     let f = Fixture::new();
     let (a, _) = (f.folder(None, "a"), f.folder(None, "b"));

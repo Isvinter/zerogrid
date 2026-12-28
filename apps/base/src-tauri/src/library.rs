@@ -8,8 +8,10 @@
 //! If the database cannot be opened, Base starts all the same: whoever asks for
 //! the photos hears why.
 
+mod accounts;
 pub mod commands;
 mod job;
+mod notes;
 #[cfg(test)]
 mod tests;
 
@@ -17,21 +19,18 @@ use std::collections::VecDeque;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
-use core_app::App;
 use core_storage::Scope;
 use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadProgress};
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::books::{owner_of, write_whole};
+use self::notes::Notes;
+use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 
-/// Accounts that were removed from this device, but whose folders may still be
-/// there.
-const REMOVED: &str = "photos-removed.json";
 const NOTHING_YET: ReadProgress = ReadProgress { done: 0, total: 0 };
 
 type Code = &'static str;
@@ -40,7 +39,13 @@ type Code = &'static str;
 pub struct Photos {
     library: Result<Library, Code>,
     data_dir: PathBuf,
+    notes: Notes,
+    /// Never held for long: the window takes it when it closes.
     run: Mutex<Option<Run>>,
+    /// How many are tidying just now; changes only under `run`. No folder is read
+    /// meanwhile.
+    tidying: AtomicUsize,
+    tidied: Condvar,
     /// Held by a run that reads: a new one waits for the end of a stopped one.
     turn: Mutex<()>,
 }
@@ -59,6 +64,17 @@ struct Now {
     /// Its own: the run goes on when a folder is moved or removed.
     stop: Arc<AtomicBool>,
     progress: ReadProgress,
+}
+
+/// While it lives, no folder is read.
+struct Tidying<'a>(&'a Photos);
+
+impl Drop for Tidying<'_> {
+    fn drop(&mut self) {
+        let _run = self.0.run();
+        self.0.tidying.fetch_sub(1, Ordering::SeqCst);
+        self.0.tidied.notify_all();
+    }
 }
 
 /// A run that has the thread it needs.
@@ -173,20 +189,24 @@ impl Photos {
     pub fn open(data_dir: &Path) -> Photos {
         let library = Library::open(data_dir).map_err(|e| {
             eprintln!("error: the photo folders cannot be opened: {e}");
-            match e {
-                LibraryError::SchemaTooNew { .. } => "library_newer",
-                _ => "library_broken",
+            match CommandError::from(e).code {
+                code @ ("library_broken" | "library_newer") => code,
+                // The file may be all right: nobody should throw it away.
+                _ => "library_unavailable",
             }
         });
         Photos {
             library,
             data_dir: data_dir.to_owned(),
+            notes: Notes::at(data_dir),
             run: Mutex::default(),
+            tidying: AtomicUsize::default(),
+            tidied: Condvar::default(),
             turn: Mutex::default(),
         }
     }
 
-    fn library(&self) -> CommandResult<&Library> {
+    pub fn library(&self) -> CommandResult<&Library> {
         let library = self.library.as_ref();
         library.map_err(|code| CommandError::new(code, "the photo folders cannot be opened"))
     }
@@ -247,16 +267,25 @@ impl Photos {
     /// is read: what is missing may just turn up elsewhere.
     fn tidy(&self, scope: Scope) -> CommandResult<usize> {
         let (owner, library) = (owner_of(scope)?, self.library()?);
-        // Held until it is done, so that no reading begins.
-        let run = self.run();
-        let is_busy = |run: &Run| run.owner == owner && (run.now.is_some() || !run.open.is_empty());
-        if run.as_ref().is_some_and(is_busy) {
-            return Err(CommandError::new(
-                "library_reading",
-                "a folder is being read",
-            ));
-        }
+        let _tidying = {
+            let run = self.run();
+            let is_busy =
+                |run: &Run| run.owner == owner && (run.now.is_some() || !run.open.is_empty());
+            if run.as_ref().is_some_and(is_busy) {
+                return Err(CommandError::new(
+                    "library_reading",
+                    "a folder is being read",
+                ));
+            }
+            self.tidying.fetch_add(1, Ordering::SeqCst);
+            Tidying(self)
+        };
         Ok(library.tidy(owner)?)
+    }
+
+    /// How many photos [`Photos::tidy`] would forget now.
+    fn tidy_count(&self, scope: Scope) -> CommandResult<usize> {
+        Ok(self.library()?.tidy_count(owner_of(scope)?)?)
     }
 
     // --- the run ---
@@ -314,11 +343,15 @@ impl Photos {
         stop_run(self.run().take_if(is_it))
     }
 
-    /// The next folder with its flag to stop. `None`: the run is over, from now
-    /// on; looking for one and ending are one step, so that none is lost that is
-    /// added just then.
+    /// The next folder with its flag to stop, once nobody tidies. `None`: the run
+    /// is over, from now on; looking for one and ending are one step, so that none
+    /// is lost that is added just then.
     fn next(&self, started: &Started) -> Option<(Uuid, Arc<AtomicBool>)> {
         let mut guard = self.run();
+        while self.tidying.load(Ordering::SeqCst) > 0 {
+            let waited = self.tidied.wait(guard);
+            guard = waited.unwrap_or_else(PoisonError::into_inner);
+        }
         let run = guard
             .as_mut()
             .filter(|run| Arc::ptr_eq(&run.id, &started.id))?;
@@ -335,97 +368,24 @@ impl Photos {
         Some((folder, stop))
     }
 
-    /// `false`: this reading is over for everybody else.
-    fn note(&self, stop: &Arc<AtomicBool>, progress: ReadProgress) -> bool {
+    /// Notes how far a folder is, and has it told, unless this reading is over for
+    /// everybody else. One step: a stop comes before the event or after it.
+    fn note(&self, stop: &Arc<AtomicBool>, progress: ReadProgress, tell: impl FnOnce()) {
         let mut run = self.run();
         let now = run.as_mut().and_then(|run| run.now.as_mut());
-        let now = now.filter(|now| Arc::ptr_eq(&now.stop, stop));
-        now.map(|now| now.progress = progress).is_some()
+        if let Some(now) = now.filter(|now| Arc::ptr_eq(&now.stop, stop)) {
+            now.progress = progress;
+            tell();
+        }
     }
 
-    /// The folder was read; `false` as for [`Photos::note`].
-    fn over(&self, stop: &Arc<AtomicBool>) -> bool {
+    /// The folder was read; told as in [`Photos::note`].
+    fn over(&self, stop: &Arc<AtomicBool>, tell: impl FnOnce()) {
         let mut run = self.run();
         let now = run.as_mut().map(|run| &mut run.now);
-        now.and_then(|now| now.take_if(|now| Arc::ptr_eq(&now.stop, stop)))
-            .is_some()
-    }
-
-    // --- the accounts ---
-
-    /// The folders added without an account become those of the open one.
-    pub fn claim(&self, scope: Scope) {
-        if let (Scope::Owner(user), Ok(library)) = (scope, &self.library)
-            && let Err(e) = library.claim(user)
-        {
-            // Tried again at the next start.
-            eprintln!("error: photo folders without an account stay without one: {e}");
-        }
-    }
-
-    /// Forgets the folders of an account that was removed from this device.
-    pub fn forget(&self, user: Uuid) -> CommandResult<()> {
-        let left = |e: CommandError| CommandError::new("library_left", e.message);
-        let library = self.library().map_err(left)?;
-        library.delete_of(user).map_err(|e| left(e.into()))?;
-        self.note_removed(|users| users.retain(|other| *other != user));
-        Ok(())
-    }
-
-    /// Notes that an account is about to be removed: should it end before
-    /// [`Photos::forget`] is done, the next start does it.
-    pub fn will_forget(&self, user: Uuid) {
-        self.note_removed(|users| {
-            if !users.contains(&user) {
-                users.push(user);
-            }
-        });
-    }
-
-    /// Does what was left of a removal. An account that is still on this device
-    /// was not removed after all.
-    pub fn finish_removals(&self, app: &App) {
-        let removed = self.removed();
-        if removed.is_empty() {
-            return;
-        }
-        let here = match app.accounts() {
-            Ok(overview) => overview.accounts,
-            Err(e) => return eprintln!("error: cannot read the accounts: {e}"),
-        };
-        for user in removed {
-            if here.iter().any(|account| account.user_id == user) {
-                self.note_removed(|users| users.retain(|other| *other != user));
-            } else if let Err(e) = self.forget(user) {
-                eprintln!(
-                    "error: photo folders of a removed account are left: {}",
-                    e.message
-                );
-            }
-        }
-    }
-
-    fn removed(&self) -> Vec<Uuid> {
-        let json = fs::read(self.data_dir.join(REMOVED)).unwrap_or_default();
-        serde_json::from_slice(&json).unwrap_or_default()
-    }
-
-    fn note_removed(&self, change: impl FnOnce(&mut Vec<Uuid>)) {
-        let before = self.removed();
-        let mut users = before.clone();
-        change(&mut users);
-        if users == before {
-            return;
-        }
-        let file = self.data_dir.join(REMOVED);
-        let noted = match users.is_empty() {
-            true => fs::remove_file(&file),
-            false => serde_json::to_vec(&users)
-                .map_err(Into::into)
-                .and_then(|json| write_whole(&file, &json)),
-        };
-        if let Err(e) = noted {
-            eprintln!("error: the removal of an account cannot be noted: {e}");
+        let over = now.and_then(|now| now.take_if(|now| Arc::ptr_eq(&now.stop, stop)));
+        if over.is_some() {
+            tell();
         }
     }
 }

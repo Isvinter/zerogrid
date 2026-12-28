@@ -121,10 +121,7 @@ fn main() -> ExitCode {
             app.manage(book_selftest::start(&core, &mut books)?);
             app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
-            let photos = library::Photos::open(&dir);
-            photos.finish_removals(&core);
-            photos.claim(viewer.scope());
-            app.manage(photos);
+            app.manage(library::Photos::open(&dir));
             app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
@@ -175,6 +172,9 @@ fn main() -> ExitCode {
             });
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
+                let accounts = handle.state::<account::Accounts>();
+                let photos = handle.state::<library::Photos>();
+                photos.finish_pending(&handle.state::<App>(), &accounts);
                 library::commands::start_by_itself(&handle);
             });
             Ok(())
@@ -285,6 +285,7 @@ fn main() -> ExitCode {
             library::commands::library_read,
             library::commands::library_read_stop,
             library::commands::library_tidy,
+            library::commands::library_tidy_count,
             body::body_state,
             body::body_save,
             body::body_give_password,

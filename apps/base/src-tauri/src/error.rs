@@ -196,6 +196,10 @@ impl From<LibraryError> for CommandError {
             LibraryError::Moved => "folder_moved",
             LibraryError::Foreign => "library_broken",
             LibraryError::SchemaTooNew { .. } => "library_newer",
+            // SQLITE_CORRUPT and SQLITE_NOTADB; the extended codes say more above them.
+            LibraryError::Database { code: Some(code) } if matches!(code & 0xff, 11 | 26) => {
+                "library_broken"
+            }
             LibraryError::Database { .. } => "storage",
         };
         Self::new(code, e.to_string())

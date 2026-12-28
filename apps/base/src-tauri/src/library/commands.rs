@@ -58,9 +58,19 @@ fn read(
             accounts: &handle.state::<Accounts>(),
             started: &started,
             tell: &|told| tell(&handle, told),
+            #[cfg(test)]
+            hold: &|| {},
         });
     });
     Ok(())
+}
+
+/// Has a folder read whose change is stored already: that holds, also if the
+/// reading cannot begin.
+fn read_changed(handle: &AppHandle, photos: &Photos, scope: Scope, folder: Uuid) {
+    if let Err(e) = read(handle, photos, scope, Some(folder)) {
+        eprintln!("error: a photo folder is not read: {}", e.code);
+    }
 }
 
 /// Looks for new photos in all folders: when Base starts or an account opens.
@@ -104,7 +114,7 @@ pub async fn library_folder_count(handle: AppHandle) -> CommandResult<usize> {
 pub async fn library_folder_add(handle: AppHandle, path: String) -> CommandResult<Uuid> {
     with_photos(handle, move |handle, photos, scope| {
         let folder = photos.add(scope, Path::new(&path))?;
-        read(handle, photos, scope, Some(folder))?;
+        read_changed(handle, photos, scope, folder);
         Ok(folder)
     })
     .await
@@ -122,7 +132,8 @@ pub async fn library_folder_move(
         if photos.move_to(scope, folder, Path::new(&path))? {
             tell_over(handle, [folder]);
         }
-        read(handle, photos, scope, Some(folder))
+        read_changed(handle, photos, scope, folder);
+        Ok(())
     })
     .await
 }
@@ -164,4 +175,14 @@ pub async fn library_read_stop(handle: AppHandle) -> CommandResult<()> {
 #[tauri::command]
 pub async fn library_tidy(handle: AppHandle) -> CommandResult<usize> {
     with_photos(handle, |_, photos, scope| photos.tidy(scope)).await
+}
+
+/// How many photos `library_tidy` would forget now.
+#[tauri::command]
+pub async fn library_tidy_count(handle: AppHandle) -> CommandResult<usize> {
+    blocking(handle, |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        handle.state::<Photos>().tidy_count(scope)
+    })
+    .await
 }

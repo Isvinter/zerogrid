@@ -352,7 +352,8 @@ fn removing_the_account_removes_its_books() {
             wait,
             remove,
         )
-        .0?;
+        .0?
+        .user;
         place.books.forget(user)
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");

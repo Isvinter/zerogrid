@@ -83,6 +83,10 @@ const PHOTO: &str = "SELECT p.id, p.print, p.local_ms, p.day_only, p.lat, p.lon,
 /// SQL condition for photos no folder has any more, not even as missing.
 const WITHOUT_FILE: &str = "NOT EXISTS (SELECT 1 FROM files WHERE photo = photos.id)";
 
+/// SQL condition for the files of the owner `?1` that are tidied away.
+const TO_TIDY: &str = "missing = 1 AND folder IN
+     (SELECT id FROM folders WHERE owner = ?1 AND state = 'ready' AND read_at IS NOT NULL)";
+
 /// The photo folders of all accounts of this device.
 pub struct Library {
     conn: Mutex<Connection>,
@@ -454,14 +458,19 @@ impl Library {
     pub fn tidy(&self, owner: Owner) -> Result<usize, LibraryError> {
         let owner = owner_key(owner);
         self.write(|tx| {
-            tx.execute(
-                "DELETE FROM files WHERE missing = 1 AND folder IN
-                     (SELECT id FROM folders
-                      WHERE owner = ?1 AND state = 'ready' AND read_at IS NOT NULL)",
-                [&owner],
-            )?;
+            tx.execute(&format!("DELETE FROM files WHERE {TO_TIDY}"), [&owner])?;
             self.delete_photos(tx, &owner, WITHOUT_FILE)
         })
+    }
+
+    /// How many photos [`Library::tidy`] would forget now.
+    pub fn tidy_count(&self, owner: Owner) -> Result<usize, LibraryError> {
+        let sql = format!(
+            "SELECT count(*) FROM photos WHERE owner = ?1 AND NOT EXISTS
+                 (SELECT 1 FROM files WHERE photo = photos.id AND NOT ({TO_TIDY}))"
+        );
+        let conn = self.conn();
+        Ok(conn.query_row(&sql, [owner_key(owner)], |row| count(row, 0))?)
     }
 
     /// Forgets everything of this account.

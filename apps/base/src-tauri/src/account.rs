@@ -356,8 +356,11 @@ pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> Comman
     if claim || app.account_server()?.is_empty() {
         return Ok(());
     }
-    // None are taken over if they cannot be read.
-    let folders = photos.count(Scope::Unowned).unwrap_or_default();
+    let folders = match photos.library() {
+        Ok(_) => photos.count(Scope::Unowned)?,
+        // A sign-in need not wait for a database that cannot be opened.
+        Err(_) => 0,
+    };
     if folders == 0 {
         return Ok(());
     }
@@ -437,12 +440,25 @@ pub async fn account_remove_device(handle: AppHandle, device_id: Uuid) -> Comman
     .await
 }
 
+/// An account that is no longer on this device.
+#[derive(Debug)]
+pub(crate) struct Removed {
+    pub user: Uuid,
+    /// Whether its photo folders are gone too; else `library_left`.
+    pub folders: CommandResult<()>,
+}
+
 /// Removes the open account with all it owns from this device, once the
 /// password is right: it is checked like at `account_unlock` (same codes, and
 /// wrong tries count the same), and only then is anything removed. Returns
-/// whose it was: the books and photo folders of the account are left for the
-/// caller. `photos` notes it first, so that the next start can do the rest.
-pub(crate) fn remove_account(app: &App, photos: &Photos, password: &str) -> Result<Uuid, AppError> {
+/// whose it was: the books of the account are left for the caller. Its photo
+/// folders go at once, before any other account can open; that is noted first, so
+/// that the next start can do it if Base ends in between.
+pub(crate) fn remove_account(
+    app: &App,
+    photos: &Photos,
+    password: &str,
+) -> Result<Removed, AppError> {
     let user = app
         .accounts()?
         .current
@@ -450,9 +466,19 @@ pub(crate) fn remove_account(app: &App, photos: &Photos, password: &str) -> Resu
         .user_id;
     app.unlock(user, password)?;
     photos.will_forget(user);
-    app.remove_account_from_device()?;
+    if let Err(e) = app.remove_account_from_device() {
+        let accounts = app.accounts().map(|overview| overview.accounts);
+        if accounts.is_ok_and(|all| all.iter().any(|account| account.user_id == user)) {
+            photos.will_not_forget(user);
+        }
+        return Err(e);
+    }
     crate::media::forget_messages(app);
-    Ok(user)
+    photos.stop();
+    Ok(Removed {
+        user,
+        folders: photos.forget(user),
+    })
 }
 
 /// Removes the open account from this device, after `account-changed` goes
@@ -463,10 +489,9 @@ pub(crate) fn remove_account(app: &App, photos: &Photos, password: &str) -> Resu
 pub async fn account_remove(handle: AppHandle, password: String) -> CommandResult<()> {
     blocking(handle, move |handle| {
         let photos = handle.state::<Photos>();
-        let user = change_account(handle, |app| remove_account(app, &photos, &password))?;
-        // Both, also if one of them fails.
-        let folders = photos.forget(user);
-        handle.state::<Books>().forget(user).and(folders)
+        let removed = change_account(handle, |app| remove_account(app, &photos, &password))?;
+        let books = handle.state::<Books>().forget(removed.user);
+        books.and(removed.folders)
     })
     .await
 }

@@ -53,7 +53,11 @@ pub struct Work<'a> {
     pub photos: &'a Photos,
     pub accounts: &'a Accounts,
     pub started: &'a Started,
+    /// Must not wait for anything: a stop waits for it.
     pub tell: &'a (dyn Fn(Told) + Sync),
+    /// Holds the reading up before each step.
+    #[cfg(test)]
+    pub hold: &'a (dyn Fn() + Sync),
 }
 
 /// Ends a run that panics, or that another account ended.
@@ -87,6 +91,11 @@ impl Work<'_> {
         owner_of(self.accounts.scope()).is_ok_and(|owner| owner == self.started.owner)
     }
 
+    fn hold(&self) {
+        #[cfg(test)]
+        (self.hold)();
+    }
+
     /// Another account hears nothing of the run.
     fn tell_open(&self, told: Told) {
         if self.is_open() {
@@ -95,6 +104,7 @@ impl Work<'_> {
     }
 
     fn read(&self, library: &Library, folder: Uuid, skip: &[PathBuf], stop: &Arc<AtomicBool>) {
+        // Before the first event, so that the next is not due at once.
         let last = Mutex::new(Instant::now());
         let tell = |ReadProgress { done, total }| {
             self.tell_open(Told::Reading {
@@ -103,17 +113,18 @@ impl Work<'_> {
                 total,
             });
         };
-        tell(super::NOTHING_YET);
+        self.hold();
+        let (photos, nothing) = (self.photos, super::NOTHING_YET);
+        photos.note(stop, nothing, || tell(nothing));
         let progress = |progress| {
-            if !self.photos.note(stop, progress) {
-                return;
-            }
-            let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-            if last.elapsed() >= TELL_EVERY {
-                *last = Instant::now();
-                drop(last);
-                tell(progress);
-            }
+            self.hold();
+            photos.note(stop, progress, || {
+                let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
+                if last.elapsed() >= TELL_EVERY {
+                    *last = Instant::now();
+                    tell(progress);
+                }
+            });
         };
         let read = library.read_folder(self.started.owner, folder, skip, stop, &progress);
         let problem = match read {
@@ -124,8 +135,6 @@ impl Work<'_> {
                 Some(CommandError::from(e).code)
             }
         };
-        if self.photos.over(stop) {
-            self.tell_open(Told::over(folder, problem));
-        }
+        photos.over(stop, || self.tell_open(Told::over(folder, problem)));
     }
 }

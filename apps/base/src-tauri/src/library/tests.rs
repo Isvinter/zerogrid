@@ -1,3 +1,4 @@
+use core_app::App;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -55,11 +56,22 @@ fn go(place: &Place, accounts: &Accounts, started: &Started) -> Vec<Told> {
 }
 
 fn go_telling(place: &Place, accounts: &Accounts, started: &Started, tell: &(dyn Fn(Told) + Sync)) {
+    go_holding(place, accounts, started, tell, &|| {});
+}
+
+fn go_holding(
+    place: &Place,
+    accounts: &Accounts,
+    started: &Started,
+    tell: &(dyn Fn(Told) + Sync),
+    hold: &(dyn Fn() + Sync),
+) {
     run(&Work {
         photos: &place.photos,
         accounts,
         started,
         tell,
+        hold,
     });
 }
 
@@ -126,28 +138,24 @@ fn during_a_reading(
     started: &Started,
     during: impl FnOnce(),
 ) -> Vec<Told> {
-    let told = Mutex::new(Vec::new());
+    let (told, steps) = (Mutex::new(Vec::new()), AtomicUsize::new(0));
     let (reached, is_there) = mpsc::channel();
     let (go_on, may_go_on) = mpsc::channel::<()>();
-    let (reached, may_go_on) = (Mutex::new(Some(reached)), Mutex::new(may_go_on));
-    let began = AtomicBool::new(false);
+    let (reached, may_go_on) = (Mutex::new(reached), Mutex::new(may_go_on));
     std::thread::scope(|threads| {
         threads.spawn(|| {
-            go_telling(place, accounts, started, &|what| {
-                // The first is told before the library is asked. Late enough, the
-                // next comes from there, when it knows the place of the folder.
-                if !began.swap(true, Ordering::SeqCst) {
-                    return std::thread::sleep(BETWEEN);
-                }
-                if let Some(reached) = reached.lock().unwrap().take() {
-                    reached.send(()).unwrap();
+            let tell = |what| told.lock().unwrap().push(what);
+            // The first step is before the library is asked. The second comes
+            // from there, when it knows the place of the folder.
+            go_holding(place, accounts, started, &tell, &|| {
+                if steps.fetch_add(1, Ordering::SeqCst) == 1 {
+                    reached.lock().unwrap().send(()).unwrap();
                     let _ = may_go_on.lock().unwrap().recv_timeout(WAIT);
-                    return;
                 }
-                told.lock().unwrap().push(what);
             });
         });
         is_there.recv_timeout(WAIT).unwrap();
+        told.lock().unwrap().clear();
         during();
         drop(go_on);
     });
@@ -373,7 +381,7 @@ fn removing_the_account_removes_its_photos() {
 
     let remove = |password: &str| {
         let remove = |app: &App| remove_account(app, &place.photos, password);
-        place.photos.forget(switch(&place, &accounts, remove)?)
+        switch(&place, &accounts, remove)?.folders
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");
     assert_eq!(photos(&place, OF_ALEX), [2]);
@@ -387,7 +395,7 @@ fn removing_the_account_removes_its_photos() {
     if ffmpeg_available() {
         assert_eq!(previews(&place), 1);
     }
-    assert!(place.photos.removed().is_empty());
+    assert!(place.photos.notes.read() == notes::Pending::default());
     // The photos themselves stay.
     assert_eq!(fs::read_dir(&mine).unwrap().count(), 3);
     fs::remove_dir_all(&place.dir).unwrap();
@@ -400,15 +408,15 @@ fn a_removal_that_was_cut_off_is_finished_at_the_next_start() {
     add_and_read(&place, &accounts, &folders.with("a", &["a.jpg"]));
     // Base ended before anything was removed: the account is still there.
     place.photos.will_forget(ALEX);
-    place.photos.finish_removals(&place.app);
+    place.photos.finish_pending(&place.app, &accounts);
     assert_eq!(photos(&place, OF_ALEX), [1]);
-    assert!(place.photos.removed().is_empty());
+    assert!(place.photos.notes.read() == notes::Pending::default());
     // And after the account was.
-    remove_account(&place.app, &place.photos, PASSWORD).unwrap();
-    assert_eq!(photos(&place, OF_ALEX), [1]);
-    place.photos.finish_removals(&place.app);
+    place.photos.will_forget(ALEX);
+    place.app.remove_account_from_device().unwrap();
+    place.photos.finish_pending(&place.app, &accounts);
     assert!(views(&place, OF_ALEX).is_empty());
-    assert!(place.photos.removed().is_empty());
+    assert!(place.photos.notes.read() == notes::Pending::default());
     fs::remove_dir_all(&place.dir).unwrap();
 }
 
@@ -432,8 +440,7 @@ fn a_broken_database_does_not_keep_base_from_starting() {
         let photos = Photos::open(dir.path());
         // All that Base does by itself.
         photos.will_forget(Uuid::from_u128(0xc3));
-        photos.finish_removals(&place.app);
-        photos.claim(accounts.scope());
+        photos.finish_pending(&place.app, &accounts);
         assert!(photos.stop().is_empty());
         assert_eq!(code(photos.folders(OF_ALEX)), wanted);
         assert_eq!(code(photos.add(OF_ALEX, dir.path())), wanted);
@@ -442,7 +449,7 @@ fn a_broken_database_does_not_keep_base_from_starting() {
         assert_eq!(code(photos.forget(ALEX)), "library_left");
         ask_for_folders(&place.app, &photos, false).unwrap();
         // What could not be removed waits.
-        assert_eq!(photos.removed(), [Uuid::from_u128(0xc3)]);
+        assert_eq!(photos.notes.read().removed, [Uuid::from_u128(0xc3)]);
         drop(photos);
         assert!(fs::read(&file).unwrap() == bytes);
     }
@@ -479,17 +486,22 @@ fn a_stopped_reading_tells_nothing_of_the_photos_at_work() {
         fs::write(path.join(format!("{n}.jpg")), b"x").unwrap();
     }
     let (_, started) = add(&place, MINE, &path);
-    let told = Mutex::new(0);
-    go_telling(&place, &accounts, &started.unwrap(), &|_| {
-        let mut told = told.lock().unwrap();
-        *told += 1;
+    let (told, steps) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let tell = |_| {
+        told.fetch_add(1, Ordering::SeqCst);
+    };
+    go_holding(&place, &accounts, &started.unwrap(), &tell, &|| {
+        // Each of the first is late enough to be told.
+        if steps.load(Ordering::SeqCst) < 3 {
+            std::thread::sleep(BETWEEN);
+        }
         // The third is of a photo, with others at work behind it.
-        if *told == 3 {
+        if steps.fetch_add(1, Ordering::SeqCst) == 2 {
             place.photos.stop();
         }
-        std::thread::sleep(BETWEEN);
     });
-    assert_eq!(told.into_inner().unwrap(), 3);
+    assert_eq!(told.into_inner(), 2);
+    assert!(steps.into_inner() > 3);
 }
 
 #[test]
@@ -606,10 +618,172 @@ fn the_data_of_base_is_not_read() {
     assert_eq!(photos(&place, MINE), [1]);
 }
 
+/// A second connection to the photo database.
+fn database(place: &Place) -> rusqlite::Connection {
+    rusqlite::Connection::open(place.dir.join("photos.sqlite")).unwrap()
+}
+
+#[test]
+fn closing_does_not_wait_for_tidying() {
+    let place = Place::new();
+    let (began, has_begun) = mpsc::channel();
+    let db = database(&place);
+    std::thread::scope(|threads| {
+        // Tidying has to wait for this.
+        db.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let tidy = threads.spawn(|| {
+            began.send(()).unwrap();
+            place.photos.tidy(MINE)
+        });
+        has_begun.recv_timeout(WAIT).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let asked = Instant::now();
+        place.photos.stop();
+        let took = asked.elapsed();
+        db.execute_batch("COMMIT").unwrap();
+        assert_eq!(tidy.join().unwrap().unwrap(), 0);
+        assert!(took < Duration::from_millis(200), "{took:?}");
+    });
+}
+
+#[test]
+fn no_folder_is_read_while_somebody_tidies() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    place.photos.tidying.fetch_add(1, Ordering::SeqCst);
+    let tidying = Tidying(&place.photos);
+    let (folder, started) = add(&place, MINE, &folders.with("a", &["a.jpg"]));
+    let (tell, told) = mpsc::channel();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            go_telling(&place, &accounts, &started.unwrap(), &|what| {
+                tell.send(what).unwrap();
+            });
+        });
+        assert!(told.recv_timeout(Duration::from_millis(300)).is_err());
+        // It counts as begun, and nobody else has to wait.
+        assert!(views(&place, MINE)[0].reading.is_some());
+        drop(tidying);
+        told.recv_timeout(WAIT).unwrap();
+    });
+    assert_eq!(told.try_iter().last(), Some(Told::over(folder, None)));
+}
+
+#[test]
+fn an_event_and_a_stop_cannot_cross() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    let (_, started) = add(&place, MINE, &folders.with("a", &["a.jpg"]));
+    let free = AtomicBool::new(false);
+    go_telling(&place, &accounts, &started.unwrap(), &|_| {
+        // Whoever stops the reading has to wait for this.
+        free.fetch_or(place.photos.run.try_lock().is_ok(), Ordering::SeqCst);
+    });
+    assert!(!free.into_inner());
+}
+
+#[test]
+fn an_account_that_could_not_be_removed_is_not_noted() {
+    let (place, accounts) = Place::signed_in("library-stays");
+    let folders = Folders::new();
+    add_and_read(&place, &accounts, &folders.with("a", &["a.jpg"]));
+    let db = rusqlite::Connection::open(place.dir.join("outdoor.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER stays BEFORE DELETE ON accounts BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .unwrap();
+    let removed = switch(&place, &accounts, |app| {
+        remove_account(app, &place.photos, PASSWORD)
+    });
+    assert_eq!(code(removed.map(drop)), "storage");
+    let notes = fs::read_dir(&place.dir).unwrap();
+    let noted = notes.filter(|e| {
+        let name = e.as_ref().unwrap().file_name();
+        name.to_string_lossy().ends_with(".json")
+    });
+    assert_eq!(noted.count(), 0);
+    assert_eq!(photos(&place, OF_ALEX), [1]);
+    fs::remove_dir_all(&place.dir).unwrap();
+}
+
+#[test]
+fn a_removal_is_whole_before_another_account_can_open() {
+    let (place, accounts) = Place::signed_in("library-gate");
+    let folders = Folders::new();
+    add_and_read(&place, &accounts, &folders.with("a", &["a.jpg"]));
+    switch(&place, &accounts, |app| {
+        let removed = remove_account(app, &place.photos, PASSWORD);
+        // Still within the change.
+        assert!(views(&place, OF_ALEX).is_empty());
+        removed
+    })
+    .unwrap()
+    .folders
+    .unwrap();
+    fs::remove_dir_all(&place.dir).unwrap();
+}
+
+#[test]
+fn folders_go_to_whom_they_were_meant_for() {
+    let (place, _) = Place::signed_in("library-meant");
+    let folders = Folders::new();
+    place
+        .photos
+        .add(MINE, &folders.with("a", &["a.jpg"]))
+        .unwrap();
+    let db = database(&place);
+    db.execute_batch(
+        "CREATE TRIGGER no BEFORE UPDATE ON folders BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .unwrap();
+    place.photos.claim(OF_ALEX);
+    assert_eq!(views(&place, MINE).len(), 1);
+    db.execute_batch("DROP TRIGGER no").unwrap();
+    // The next time somebody else is the first.
+    place.photos.claim(KIM);
+    assert!(views(&place, KIM).is_empty() && views(&place, MINE).is_empty());
+    assert_eq!(views(&place, OF_ALEX).len(), 1);
+    // That was once.
+    place.photos.add(MINE, &folders.with("b", &[])).unwrap();
+    place.photos.claim(KIM);
+    assert_eq!(views(&place, KIM).len(), 1);
+    fs::remove_dir_all(&place.dir).unwrap();
+}
+
+#[test]
+fn a_sign_in_does_not_pass_over_folders_it_cannot_count() {
+    let place = Place::new();
+    place.app.set_account_server("http://base.invalid").unwrap();
+    let db = database(&place);
+    db.execute_batch("ALTER TABLE folders RENAME TO away")
+        .unwrap();
+    let asked = ask_for_folders(&place.app, &place.photos, false);
+    assert_eq!(code(asked), "storage");
+}
+
+#[test]
+fn a_healthy_file_is_not_called_broken() {
+    // Not even a file: it cannot be opened.
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("photos.sqlite")).unwrap();
+    let code_of = |dir: &Path| code(Photos::open(dir).folders(MINE));
+    assert_eq!(code_of(dir.path()), "library_unavailable");
+    // One of something else is.
+    let dir = tempfile::tempdir().unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("photos.sqlite")).unwrap();
+    db.execute_batch("CREATE TABLE other (id)").unwrap();
+    assert_eq!(code_of(dir.path()), "library_broken");
+}
+
 #[test]
 fn errors_of_the_library_have_codes() {
     let code = |e: LibraryError| CommandError::from(e).code;
     assert_eq!(code(LibraryError::Moved), "folder_moved");
     assert_eq!(code(LibraryError::Foreign), "library_broken");
     assert_eq!(code(LibraryError::Database { code: Some(13) }), "storage");
+    // Also with the extended codes, such as SQLITE_CORRUPT_INDEX.
+    for broken in [11, 26, 779] {
+        let e = LibraryError::Database { code: Some(broken) };
+        assert_eq!(code(e), "library_broken");
+    }
 }
