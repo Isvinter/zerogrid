@@ -117,13 +117,27 @@ export function photoName(taken: number | null): string {
   return taken === null ? say("books.place.photo") : say("books.place.photo.at", { time: photoTime(taken) });
 }
 
+/** The name of a photo of the book; those of the same minute are numbered from the second on. */
+function bookPhotoName({ photos }: OpenBook, photo: string): string {
+  const minute = (id: string) => {
+    const taken = photos[id]?.taken ?? null;
+    return taken === null ? null : Math.floor(taken / 60_000);
+  };
+  const name = photoName(photos[photo]?.taken ?? null);
+  const alike = Object.keys(photos).filter((id) => minute(id) === minute(photo));
+  // Not in the order of the pages: another layout must not change a name.
+  alike.sort((a, b) => (photos[a]?.taken ?? 0) - (photos[b]?.taken ?? 0) || (a < b ? -1 : 1));
+  const n = alike.indexOf(photo) + 1;
+  return n > 1 ? say("books.place.photo.more", { photo: name, n }) : name;
+}
+
 export function placeName(book: OpenBook, place: Place): string {
   if (place.what === "cover") return say("books.place.cover");
-  if (place.what === "photo") return photoName(book.photos[place.photo]?.taken ?? null);
+  if (place.what === "photo") return bookPhotoName(book, place.photo);
   const { which } = place;
   if (which === "Title") return say("books.place.title");
   if ("Caption" in which) {
-    return say("books.place.caption", { photo: photoName(book.photos[which.Caption]?.taken ?? null) });
+    return say("books.place.caption", { photo: bookPhotoName(book, which.Caption) });
   }
   if ("DayText" in which) return say("books.place.day_text", { day: book.days[which.DayText]?.heading ?? "" });
   const { day, second } = which.Quote;
@@ -190,10 +204,39 @@ export function textEdited(edit: BookEdit): BookText | null {
   return null;
 }
 
+/** The words an edit gives to a text; `null`: those suggested. */
+function wordsOf(edit: BookEdit): string | null | undefined {
+  if ("Title" in edit) return edit.Title;
+  if ("Take" in edit) return edit.Take.text;
+  if ("Caption" in edit) return edit.Caption.text;
+  if ("DayText" in edit) return edit.DayText.text;
+  return "Quote" in edit ? edit.Quote.text : undefined;
+}
+
+/** Whether the book has the text of an edit already. */
+export function hasText(book: OpenBook, edit: BookEdit): boolean {
+  const which = textEdited(edit);
+  const form = which && textOf(book, which);
+  if (form === null) return false;
+  const words = wordsOf(edit);
+  return words === null ? form.edited === null : shown(form) === words;
+}
+
 /** The text has words but no place on the page: it is stored, not printed. */
 export function lacksPlace(book: OpenBook, at: number, which: BookText): boolean {
   const part = book.parts[at];
   return part !== undefined && shown(textOf(book, which)) !== "" && !hasSpot(part, textKey(which));
+}
+
+/** What to say of the quotes without a place that are not among the changes; empty if there are none. */
+export function quotesLost(book: OpenBook, at: number): string {
+  const part = book.parts[at];
+  if (!part || part.left_out) return "";
+  const lost = part.texts.filter(
+    (which) => which !== "Title" && "Quote" in which && textOf(book, which)?.edited === null && lacksPlace(book, at, which),
+  );
+  if (lost.length === 0) return "";
+  return lost.length === 1 ? say("books.edit.quote_lost.one") : say("books.edit.quote_lost", { n: lost.length });
 }
 
 // --- what was changed -----------------------------------------------------------
@@ -291,6 +334,17 @@ export function cropPosition(crop: Crop, photo: Size, place: Size): Crop {
   return { x: percent(crop.x, seen.width), y: percent(crop.y, seen.height) };
 }
 
+/** Where moving a photo begins: as it was `told` last at that place, as the book may not have it yet. */
+export function cropToStart(last: { key: string; photo: string; told: Crop } | null, key: string, photo: string, crop: Crop): Crop {
+  return last !== null && last.key === key && last.photo === photo ? last.told : crop;
+}
+
+/** The line below "Ausschnitt schieben". `seen`: the page in sight is that of the book as it is now. */
+export function cropNote(moving: boolean, can: boolean, seen: boolean): string {
+  if (moving) return say("books.photo.crop.hint");
+  return can || !seen ? "" : say("books.photo.crop.lock");
+}
+
 /** The photos to choose from. The unused ones come first; for the cover those seen in the book. */
 export function tilesOf({ photos }: BookCandidates, cover: boolean): BookCandidate[] {
   return cover ? [...photos.filter(({ used }) => used), ...photos.filter(({ used }) => !used)] : photos;
@@ -318,6 +372,20 @@ export function editError(e: Failure, edit: BookEdit): string | null {
     default:
       return null;
   }
+}
+
+/**
+ * What to say of an edit that did not work, with what the user does not have
+ * in sight. `there`: the pages of its book are, with the place `chosen`.
+ */
+export function failureLine(why: string, edit: BookEdit, book: OpenBook | undefined, there: boolean, chosen: string | null): string {
+  if (book === undefined) return why;
+  const which = textEdited(edit);
+  const place = which && textPlace(which);
+  const text =
+    place === null || (there && place.key === chosen) ? why : say("books.edit.not_stored", { what: placeName(book, place), why });
+  if (there) return text;
+  return say("books.edit.elsewhere", { title: shown(book.title) || say("books.no_title"), text });
 }
 
 /** Why no text was written; `null`: the error has a text of its own. */

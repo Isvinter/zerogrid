@@ -4,7 +4,7 @@
  * arrow keys, seen at once and told only at the release.
  */
 import { bookPhotoUrl, type Crop, type OpenBook, type Spot } from "./api";
-import { canMove, cropPosition, inOrder, moveCrop, placeOf, spotLabel, type Place, type Size } from "./book-edit-logic";
+import { canMove, cropPosition, cropToStart, inOrder, moveCrop, placeOf, spotLabel, type Place, type Size } from "./book-edit-logic";
 import { isCover, PAGE } from "./books-logic";
 import { make } from "./gear-form";
 
@@ -27,6 +27,7 @@ const ARROWS: Record<string, [number, number]> = {
 /** A photo that can be moved, or was: then it stays until the page shows it so. */
 interface Moving {
   on: boolean;
+  key: string;
   button: HTMLButtonElement;
   image: HTMLImageElement;
   photo: string;
@@ -95,6 +96,11 @@ export class BookSpots {
     this.buttons.get(key)?.focus({ preventScroll: true });
   }
 
+  /** The page in sight is that of the book as it is there. */
+  shows(book: OpenBook): boolean {
+    return this.book === book;
+  }
+
   /** Whether the photo at a place is cut off there, so that it can be moved. */
   canMove(key: string): boolean {
     const found = this.photoAt(key);
@@ -112,16 +118,18 @@ export class BookSpots {
   }
 
   startMoving(key: string): void {
+    const last = this.moving;
     this.drop();
     const found = this.photoAt(key);
     const button = this.buttons.get(key);
     if (found === null || button === undefined || this.book === null) return;
-    const { photo, size, place, crop } = found;
+    const { photo, size, place } = found;
+    const crop = cropToStart(last, key, photo, found.crop);
     const image = make("img");
     image.alt = "";
     image.draggable = false;
     image.src = bookPhotoUrl(this.book.entry.id, photo, true);
-    this.moving = { on: true, button, image, photo, size, place, crop, told: crop };
+    this.moving = { on: true, key, button, image, photo, size, place, crop, told: crop };
     this.paint();
     button.replaceChildren(image);
     button.classList.add("moving");
@@ -179,8 +187,7 @@ export class BookSpots {
   private followPage(): void {
     const { moving } = this;
     if (moving === null) return;
-    const key = [...this.buttons].find(([, button]) => button === moving.button)?.[0];
-    const now = key === undefined ? null : this.photoAt(key);
+    const now = this.buttons.get(moving.key) === moving.button ? this.photoAt(moving.key) : null;
     if (now === null || now.photo !== moving.photo || (!moving.on && isSame(now.crop, moving.crop))) {
       this.drop();
       return;

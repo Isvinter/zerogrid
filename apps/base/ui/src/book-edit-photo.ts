@@ -1,6 +1,6 @@
 /** A chosen photo of a book in the side bar: another one, leaving it out, moving it within its place. */
 import { bookPhotoUrl, books, mediaUrl, type BookCandidate, type BookEdit, type OpenBook } from "./api";
-import { goneLine, photoName, photoPlace, photoTime, tilesOf, type Place } from "./book-edit-logic";
+import { cropNote, goneLine, photoName, photoPlace, photoTime, tilesOf, type Place } from "./book-edit-logic";
 import type { BookSpots } from "./book-spots";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -86,10 +86,12 @@ export class BookPhotoPanel {
     const { spots } = this.host;
     const moving = spots.isMoving();
     const can = moving || spots.canMove(this.shown.place.key);
+    // Until the new page is in sight the places are those of the last one.
+    const seen = spots.shows(this.shown.book);
     this.crop.disabled = !can;
     this.crop.textContent = t(moving ? "books.photo.crop.done" : "books.photo.crop");
     this.crop.setAttribute("aria-pressed", String(moving));
-    this.cropNote.textContent = moving ? t("books.photo.crop.hint") : can ? "" : t("books.photo.crop.lock");
+    this.cropNote.textContent = cropNote(moving, can, seen);
     this.cropNote.hidden = this.cropNote.textContent === "";
   }
 

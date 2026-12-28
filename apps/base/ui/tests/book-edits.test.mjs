@@ -13,13 +13,14 @@ const title = (text) => ({ Title: text });
 
 /** Edits whose answers come when the test says so. */
 function queue(open = async (id) => ({ entry: { id }, state: "read" })) {
-  const seen = { sent: [], shown: [], failed: [] };
+  const seen = { sent: [], shown: [], failed: [], books: [] };
   const answers = [];
   const edits = new BookEdits({
     edit: (book, edit) => (seen.sent.push([book, edit]), answers.push(later()), answers.at(-1).promise),
     open,
     changed: (book) => seen.shown.push(book.state),
-    failed: (e, edit) => seen.failed.push([e.code, edit]),
+    failed: (e, edit, book) => (seen.failed.push([e.code, edit]), seen.books.push(book)),
+    has: (book, edit) => "Title" in edit && book.title === edit.Title,
     gone: (e) => e.code === "not_found",
   });
   const answer = async (i, state) => (answers[i].resolve({ entry: { id: seen.sent[i][0] }, state }), await settle());
@@ -128,6 +129,142 @@ test("an answer for the last account is not shown", async () => {
   assert.equal(edits.draft("a", "title"), undefined);
 });
 
+const take = (text) => ({ Take: { which: "Title", text } });
+const titles = (seen) => seen.sent.map(([, edit]) => ("Take" in edit ? `take ${edit.Take.text}` : edit.Title));
+
+test("a typed text goes only when the edit in its place is stored", async () => {
+  const { edits, seen, answer, refuse } = queue();
+  edits.write("a", "title", "Mine", title("Mine"));
+  await settle();
+  await refuse(0, "book_too_long");
+  const taking = edits.send("a", take("New"), "title");
+  assert.equal(edits.draft("a", "title"), "Mine");
+  await settle();
+  await answer(1, "taken");
+  assert.equal(await taking, true);
+  assert.equal(edits.draft("a", "title"), undefined);
+  assert.equal(await edits.settled("a"), true);
+  assert.deepEqual(titles(seen), ["Mine", "take New"]);
+});
+for (const [name, edit] of [["a proposal", take("New")], ["an undo", title(null)]]) {
+  test(`a typed text outlives ${name} that fails`, async () => {
+    const { edits, seen, refuse } = queue();
+    edits.write("a", "title", "Mine", title("Mine"));
+    await settle();
+    await refuse(0, "book_too_long");
+    const sent = edits.send("a", edit, "title");
+    await settle();
+    await refuse(1, "book_not_here");
+    assert.equal(await sent, false);
+    assert.equal(edits.draft("a", "title"), "Mine");
+    assert.equal(await edits.settled("a"), false);
+    assert.equal(seen.sent.length, 2);
+    const closing = edits.flush(1000);
+    await settle();
+    await refuse(2, "io");
+    assert.equal(await closing, "failed");
+  });
+}
+test("a text that waits behind a slow edit is not sent if another one takes its place", async () => {
+  const { edits, seen, answer } = queue();
+  edits.send("a", title("slow"));
+  edits.write("a", "title", "Mine", title("Mine"));
+  edits.send("a", take("New"), "title");
+  const closing = edits.flush(1000);
+  await settle();
+  await answer(0, "one");
+  await answer(1, "two");
+  assert.equal(await closing, "saved");
+  assert.deepEqual(titles(seen), ["slow", "take New"]);
+});
+test("such a text is stored after all if the other one fails", async () => {
+  const { edits, seen, answer, refuse } = queue();
+  edits.send("a", title("slow"));
+  edits.write("a", "title", "Mine", title("Mine"));
+  edits.send("a", take("New"), "title");
+  const settled = edits.settled("a");
+  await settle();
+  await answer(0, "one");
+  await refuse(1, "book_not_here");
+  assert.deepEqual(titles(seen), ["slow", "take New", "Mine"]);
+  await answer(2, "three");
+  assert.equal(await settled, true);
+});
+test("a text typed after a proposal was taken stays and is stored", async () => {
+  const { edits, seen, answer } = queue();
+  edits.write("a", "title", "Mine", title("Mine"));
+  edits.send("a", take("New"), "title");
+  edits.write("a", "title", "Newer", title("Newer"));
+  await settle();
+  await answer(0, "one");
+  assert.equal(edits.draft("a", "title"), "Newer");
+  await answer(1, "two");
+  assert.deepEqual(titles(seen), ["take New", "Newer"]);
+  assert.equal(edits.draft("a", "title"), undefined);
+});
+
+test("a text that failed is tried again before the PDF, those of other books are not", async () => {
+  const { edits, seen, answer, refuse } = queue();
+  edits.write("a", "title", "1", title("1"));
+  edits.write("b", "title", "2", title("2"));
+  await settle();
+  await refuse(0, "io");
+  await refuse(1, "io");
+  const stored = edits.stored("a");
+  await settle();
+  assert.deepEqual(titles(seen), ["1", "2", "1"]);
+  await answer(2, "one");
+  assert.equal(await stored, true);
+  assert.deepEqual(edits.unstored("a"), []);
+  assert.deepEqual(edits.unstored("b"), [title("2")]);
+});
+test("a text is tried again once its field is left, but not while it is on its way", async () => {
+  const { edits, seen, answer, refuse } = queue();
+  edits.write("a", "title", "1", title("1"));
+  edits.retry("a", "title");
+  await settle();
+  assert.equal(seen.sent.length, 1);
+  await refuse(0, "io");
+  edits.retry("a", "caption:x");
+  edits.retry("a", "title");
+  edits.retry("a", "title");
+  await settle();
+  assert.equal(seen.sent.length, 2);
+  await answer(1, "one");
+  assert.equal(edits.draft("a", "title"), undefined);
+  assert.equal(edits.newEdits(), 1);
+});
+test("a fault that came after the text was stored is none", async () => {
+  const { edits, seen, refuse } = queue(async (id) => ({ entry: { id }, state: "read", title: "1" }));
+  edits.write("a", "title", "1", title("1"));
+  await settle();
+  await refuse(0, "io");
+  assert.equal(edits.draft("a", "title"), undefined);
+  assert.deepEqual(seen.failed, []);
+  assert.deepEqual(seen.shown, ["read"]);
+  assert.equal(await edits.settled("a"), true);
+});
+test("a book opened again that has the text is not told it once more", async () => {
+  let there = null;
+  const { edits, refuse } = queue(async (id) => ({ entry: { id }, state: "read", title: there }));
+  edits.write("a", "title", "1", title("1"));
+  await settle();
+  await refuse(0, "io");
+  assert.equal(edits.draft("a", "title"), "1");
+  there = "1";
+  await edits.read("a");
+  assert.equal(edits.draft("a", "title"), undefined);
+});
+test("a failure names its book", async () => {
+  const { edits, seen, refuse } = queue();
+  edits.write("a", "title", "1", title("1"));
+  edits.send("b", title("2"));
+  await settle();
+  await refuse(1, "book_too_long");
+  await refuse(0, "book_too_long");
+  assert.deepEqual(seen.books, ["b", "a"]);
+});
+
 /** A model that answers when the test says so. */
 function writing() {
   const answers = [];
@@ -144,7 +281,10 @@ test("a new text waits at its place", async () => {
   answers[0].resolve("Am See");
   await settle();
   assert.deepEqual(rewrites.at("title"), { state: "proposal", text: "Am See" });
-  assert.deepEqual(rewrites.waiting(null), ["Title"]);
+  assert.deepEqual(rewrites.waiting(null), [{ which: "Title", ready: true }]);
+  // It waits also after it was looked at.
+  rewrites.looked("title");
+  assert.equal(rewrites.waiting(null).length, 1);
   assert.deepEqual(rewrites.waiting("title"), []);
   rewrites.drop("title");
   assert.equal(rewrites.at("title"), undefined);
@@ -165,7 +305,22 @@ test("no good text and a fault are told at the place", async () => {
   answers[1].reject({ code: "model_gone" });
   await settle();
   assert.deepEqual(rewrites.at("title"), { state: "failed", error: { code: "model_gone" } });
-  assert.deepEqual(rewrites.waiting(null), []);
+});
+test("that no text came is told elsewhere until it was looked at", async () => {
+  for (const end of [(answer) => answer.resolve(null), (answer) => answer.reject({ code: "model_gone" })]) {
+    const { rewrites, answers } = writing();
+    rewrites.ask("title", "Title");
+    rewrites.looked("title");
+    assert.deepEqual(rewrites.waiting(null), []);
+    end(answers[0]);
+    await settle();
+    assert.deepEqual(rewrites.waiting(null), [{ which: "Title", ready: false }]);
+    assert.deepEqual(rewrites.waiting("title"), []);
+    rewrites.looked("title");
+    assert.deepEqual(rewrites.waiting(null), []);
+    // Why stays at its place.
+    assert.notEqual(rewrites.at("title"), undefined);
+  }
 });
 test("a book that was left drops its new text, but the model is still at work", async () => {
   const { rewrites, answers } = writing();

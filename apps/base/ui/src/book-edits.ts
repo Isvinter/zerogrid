@@ -10,7 +10,9 @@ export interface BookEditsHost {
   open(book: string): Promise<OpenBook>;
   /** The book as it is after an edit. */
   changed(book: OpenBook): void;
-  failed(e: unknown, edit: BookEdit): void;
+  failed(e: unknown, edit: BookEdit, book: string): void;
+  /** Whether the book has the text of an edit. */
+  has(book: OpenBook, edit: BookEdit): boolean;
   /** The error says that the book is deleted, or its account closed. */
   gone(e: unknown): boolean;
 }
@@ -24,6 +26,8 @@ interface Draft {
   text: string;
   edit: BookEdit;
   failed: boolean;
+  /** How many edits are on their way that would take its place: it waits for what becomes of them. */
+  held: number;
 }
 
 /**
@@ -45,20 +49,34 @@ export class BookEdits {
 
   /** The book after the edits asked for so far. */
   read(book: string): Promise<OpenBook> {
-    return this.after(book, () => this.host.open(book));
+    return this.after(book, async () => this.withoutStored(await this.host.open(book)));
   }
 
-  /** Resolves to whether it was stored. */
-  send(book: string, edit: BookEdit): Promise<boolean> {
+  /**
+   * Resolves to whether it was stored. With `place` it takes the place of the
+   * text typed there, which stays until then, and for good if it fails.
+   */
+  send(book: string, edit: BookEdit, place?: string): Promise<boolean> {
     const { account } = this;
-    return this.after(book, () => this.store(book, edit, account));
+    const key = place === undefined ? null : draftKey(book, place);
+    const draft = key === null ? undefined : this.drafts.get(key);
+    if (key === null || draft === undefined) return this.after(book, () => this.store(book, edit, account));
+    const wanted = () => this.drafts.get(key) === draft;
+    draft.held += 1;
+    return this.after(book, async () => {
+      const stored = await this.store(book, edit, account, () => wanted() && this.drafts.delete(key));
+      draft.held -= 1;
+      // Its own turn has passed meanwhile.
+      if (!stored && wanted() && !draft.failed) this.storeDraft(key, draft);
+      return stored;
+    });
   }
 
   /** Stores a typed text; `place` names where it stands. A newer one replaces one that still waits. */
   write(book: string, place: string, text: string, edit: BookEdit): void {
     const key = draftKey(book, place);
     if (this.drafts.get(key)?.text !== text) this.edited += 1;
-    const draft: Draft = { book, text, edit, failed: false };
+    const draft: Draft = { book, text, edit, failed: false, held: 0 };
     this.drafts.set(key, draft);
     this.storeDraft(key, draft);
   }
@@ -68,9 +86,25 @@ export class BookEdits {
     return this.drafts.get(draftKey(book, place))?.text;
   }
 
-  /** Something else takes the place of the text. */
-  dropDraft(book: string, place: string): void {
-    this.drafts.delete(draftKey(book, place));
+  /** Sends what failed before once more: all of it, that of a book, or that at a place. */
+  retry(book?: string, place?: string): void {
+    for (const [key, draft] of [...this.drafts]) {
+      if (!draft.failed || draft.held > 0 || (book !== undefined && draft.book !== book)) continue;
+      if (book !== undefined && place !== undefined && key !== draftKey(book, place)) continue;
+      draft.failed = false;
+      this.storeDraft(key, draft);
+    }
+  }
+
+  /** Stores what is typed in the book, also what failed before; resolves to whether all of it is stored. */
+  stored(book: string): Promise<boolean> {
+    this.retry(book);
+    return this.settled(book);
+  }
+
+  /** The edits of the texts of a book that are not stored. */
+  unstored(book: string): BookEdit[] {
+    return [...this.drafts.values()].filter((draft) => draft.book === book).map(({ edit }) => edit);
   }
 
   /** Resolves when the edits of the book are done: to whether every typed text is stored. */
@@ -81,11 +115,7 @@ export class BookEdits {
 
   /** Stores everything, also what failed before. Waits at most `timeoutMs`, as an answer may never come. */
   async flush(timeoutMs: number): Promise<FlushResult> {
-    for (const [key, draft] of [...this.drafts]) {
-      if (!draft.failed) continue;
-      draft.failed = false;
-      this.storeDraft(key, draft);
-    }
+    this.retry();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<FlushResult>((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
     const done = Promise.all([...this.tails.keys()].map((book) => this.settled(book))).then(
@@ -115,7 +145,7 @@ export class BookEdits {
     // Replaced by a newer text, or not wanted any more.
     const wanted = () => this.drafts.get(key) === draft;
     void this.after(draft.book, async () => {
-      if (!wanted()) return;
+      if (!wanted() || draft.held > 0) return;
       const stored = await this.store(draft.book, draft.edit, account, () => wanted() && this.drafts.delete(key));
       if (!stored && wanted()) draft.failed = true;
     });
@@ -135,12 +165,23 @@ export class BookEdits {
         this.forget(book);
         return false;
       }
-      this.host.failed(e, edit);
-      if (!UNSURE.includes((e as { code?: unknown } | null)?.code)) return false;
-      const now = await this.host.open(book).catch(() => null);
-      if (now !== null && account === this.account) this.host.changed(now);
-      return false;
+      const unsure = UNSURE.includes((e as { code?: unknown } | null)?.code);
+      const now = unsure ? await this.host.open(book).catch(() => null) : null;
+      if (account !== this.account) return false;
+      const there = now !== null && this.host.has(now, edit);
+      if (there) done?.();
+      else this.host.failed(e, edit, book);
+      if (now !== null) this.host.changed(this.withoutStored(now));
+      return there;
     }
+  }
+
+  /** Drops the texts that failed and are in the book all the same. */
+  private withoutStored(book: OpenBook): OpenBook {
+    for (const [key, draft] of [...this.drafts]) {
+      if (draft.failed && draft.book === book.entry.id && this.host.has(book, draft.edit)) this.drafts.delete(key);
+    }
+    return book;
   }
 
   private after<T>(book: string, job: () => Promise<T>): Promise<T> {
@@ -163,10 +204,17 @@ export type Rewrite =
   | { state: "nothing" }
   | { state: "failed"; error: unknown };
 
+interface Written {
+  which: BookText;
+  rewrite: Rewrite;
+  /** That nothing came of it is known. */
+  known?: boolean;
+}
+
 /** The texts the model writes anew, one at a time. Each waits at its place until its book is left. */
 export class Rewrites {
   private book: string | null = null;
-  private places = new Map<string, { which: BookText; rewrite: Rewrite }>();
+  private places = new Map<string, Written>();
   /** The model writes, maybe for a book that was left: it cannot be stopped. */
   private writing = false;
   private readonly write: (book: string, which: BookText) => Promise<string | null>;
@@ -210,10 +258,17 @@ export class Rewrites {
     return this.writing;
   }
 
-  /** The texts a proposal waits for, but for that at the place `chosen`. */
-  waiting(chosen: string | null): BookText[] {
-    const others = [...this.places].filter(([place, { rewrite }]) => rewrite.state === "proposal" && place !== chosen);
-    return others.map(([, { which }]) => which);
+  /** The texts to be looked at, but for that at the place `chosen`; `ready`: there is a proposal. */
+  waiting(chosen: string | null): { which: BookText; ready: boolean }[] {
+    return [...this.places]
+      .filter(([place, { rewrite, known }]) => place !== chosen && rewrite.state !== "writes" && !known)
+      .map(([, { which, rewrite }]) => ({ which, ready: rewrite.state === "proposal" }));
+  }
+
+  /** The place is in sight. A proposal goes on waiting for its answer. */
+  looked(place: string): void {
+    const written = this.places.get(place);
+    if (written && (written.rewrite.state === "nothing" || written.rewrite.state === "failed")) written.known = true;
   }
 
   drop(place: string): void {

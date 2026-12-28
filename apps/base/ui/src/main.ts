@@ -759,7 +759,7 @@ const booksView = new BooksView({
   show: (section) => shell.show(section),
   current: () => shell.current(),
   choices: () => tourChoices((item) => tours.titleOfItem(item)),
-  showMessage: (text) => showMessage(text),
+  showMessage: (text, kind) => showMessage(text, kind),
   tell: (text, action) => {
     if ($("message").querySelector("button") !== null) {
       showNotice(text);

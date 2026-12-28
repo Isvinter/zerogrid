@@ -9,7 +9,7 @@ export interface BookTextHost {
   edits: BookEdits;
   rewrites: Rewrites;
   describeError(e: unknown): string;
-  /** Resolves to whether it was stored. */
+  /** Resolves to whether it was stored. An edit of a text takes the place of what was typed for it. */
   send(edit: BookEdit): Promise<boolean>;
   /** Something about the chosen text is new. */
   changed(): void;
@@ -104,8 +104,14 @@ export class BookTextPanel {
     this.field.setSelectionRange(this.field.value.length, this.field.value.length);
   }
 
-  /** Stores what was typed. */
+  /** Stores what was typed, also what could not be stored before. */
   commit(): void {
+    this.commitNew();
+    if (this.filled !== null) this.host.edits.retry(this.filled.book, this.filled.key);
+  }
+
+  /** Stores what was typed since the last time. */
+  commitNew(): void {
     const { filled, book } = this;
     if (filled === null || book === null || this.field.value === filled.base) return;
     filled.base = this.field.value;
@@ -164,9 +170,7 @@ export class BookTextPanel {
     const { filled } = this;
     const rewrite = filled && this.host.rewrites.at(filled.key);
     if (!filled || rewrite?.state !== "proposal") return;
-    this.commit();
-    // It takes the place of what was typed, also of a text too long to be stored.
-    this.host.edits.dropDraft(filled.book, filled.key);
+    this.commitNew();
     const done = await this.host.send({ Take: { which: filled.which, text: rewrite.text } });
     if (!done || this.host.rewrites.at(filled.key) !== rewrite) return;
     this.answered(filled);

@@ -4,7 +4,7 @@
  * itself is `book-pages.ts`, the places on it are `book-spots.ts`.
  */
 import { books, isCommandError, type BookEdit as Edit, type BookModels, type BookText, type OpenBook } from "./api";
-import { changes, editError, isThere, partOf, photoPlace, placeName, textEdited, textPlace, type Change, type Place } from "./book-edit-logic";
+import { changes, editError, failureLine, hasText, isThere, partOf, photoPlace, placeName, quotesLost, textEdited, textPlace, type Change, type Place } from "./book-edit-logic";
 import { BookPhotoPanel } from "./book-edit-photo";
 import { BookTextPanel } from "./book-edit-text";
 import { BookEdits, Rewrites } from "./book-edits";
@@ -17,7 +17,8 @@ import type { FlushResult } from "./notes";
 
 export interface BookEditHost {
   describeError(e: unknown): string;
-  showError(e: unknown): void;
+  /** Says what did not work, to someone who is elsewhere. */
+  showFailure(text: string): void;
   /** Leafs to a part of the book. */
   goTo(at: number): void;
   /** The book as it is after a change. */
@@ -38,11 +39,14 @@ export class BookEditor {
   private readonly spread = make("div", "book-panel");
   private readonly hint = make("p", "gear-note");
   private readonly layout = button("book-layout-next", t("books.edit.layout"));
+  private readonly quoteNote = make("p", "gear-note");
   private readonly layoutNote = make("p", "gear-note", t("books.edit.layout.lock"));
   private readonly out = button("book-spread-out", "");
   private readonly changed = make("div", "book-changes");
   private readonly changeList = make("ul");
   private book: OpenBook | null = null;
+  /** The books as they were last in sight, to name what failed after they were left. */
+  private readonly known = new Map<string, OpenBook>();
   private at = 0;
   private chosen: Place | null = null;
   /** What is chosen as soon as the change that brings it is there. */
@@ -57,7 +61,8 @@ export class BookEditor {
       edit: books.edit,
       open: books.open,
       changed: (book) => host.changed(book),
-      failed: (e, edit) => this.failed(e, edit),
+      failed: (e, edit, book) => this.failed(e, edit, book),
+      has: hasText,
       gone: isGone,
     });
     this.rewrites = new Rewrites(books.rewrite, () => this.render());
@@ -108,6 +113,7 @@ export class BookEditor {
     this.rewrites.open(book.entry.id);
     this.open = true;
     this.book = book;
+    this.known.set(book.entry.id, book);
     this.at = at;
     if (this.follow !== null && isThere(book, at, this.follow)) {
       this.chosen = this.follow;
@@ -147,7 +153,15 @@ export class BookEditor {
   /** Stores what was typed and waits for it; whether every text of the book is stored. */
   stored(book: string): Promise<boolean> {
     this.commit();
-    return this.edits.settled(book);
+    return this.edits.stored(book);
+  }
+
+  /** The first text of the book that could not be stored: its name, and the way to it. */
+  unstored(book: string): { what: string; show(): void } | null {
+    const known = this.known.get(book);
+    const which = this.edits.unstored(book).map(textEdited).find((text) => text !== null);
+    if (!known || !which) return null;
+    return { what: placeName(known, textPlace(which)), show: () => this.goTo(which) };
   }
 
   /** Like `NotesTab.flush`, for the books. */
@@ -163,6 +177,8 @@ export class BookEditor {
   /** `book` is deleted; without one, the account changes. */
   forget(book?: string): void {
     this.edits.forget(book);
+    if (book === undefined) this.known.clear();
+    else this.known.delete(book);
     if (book !== undefined && this.book?.entry.id !== book) return;
     this.text.forget();
     this.spots.drop();
@@ -190,7 +206,7 @@ export class BookEditor {
     });
     const actions = make("div", "gear-actions");
     actions.append(this.layout, this.out);
-    this.spread.append(this.hint, actions, this.layoutNote);
+    this.spread.append(this.hint, actions, this.layoutNote, this.quoteNote);
     $("book-edit").append(
       this.title, this.said, this.news, this.spread, this.text.el, this.photo.el, this.changed, this.photo.choice,
     );
@@ -251,19 +267,19 @@ export class BookEditor {
     if (this.book === null) return false;
     this.tell("");
     this.follow = follow;
-    const stored = await this.edits.send(this.book.entry.id, edit);
+    const which = textEdited(edit);
+    const stored = await this.edits.send(this.book.entry.id, edit, which === null ? undefined : textPlace(which).key);
     if (this.follow === follow) this.follow = null;
     return stored;
   }
 
-  private failed(e: unknown, edit: Edit): void {
+  private failed(e: unknown, edit: Edit, book: string): void {
     const why = (isCommandError(e) ? editError(e, edit) : null) ?? this.host.describeError(e);
-    const which = textEdited(edit);
-    const place = which && textPlace(which);
     // The book may be left by now.
-    if (!this.open || this.book === null) this.host.showError(e);
-    else if (place === null || place.key === this.chosen?.key) this.tell(why);
-    else this.tell(t("books.edit.not_stored", { what: placeName(this.book, place), why }));
+    const there = this.open && this.book?.entry.id === book;
+    const text = failureLine(why, edit, this.known.get(book), there, this.chosen?.key ?? null);
+    if (there) this.tell(text);
+    else this.host.showFailure(text);
   }
 
   private tell(text: string): void {
@@ -279,6 +295,7 @@ export class BookEditor {
     if (book === null || !this.open) return;
     const focused = $("book-edit").contains(document.activeElement);
     this.spots.mark(chosen?.key ?? null);
+    if (chosen !== null) this.rewrites.looked(chosen.key);
     this.title.textContent = chosen === null ? this.partName(book) : placeName(book, chosen);
     this.renderNews(book);
     this.renderSpread(book, chosen !== null);
@@ -297,7 +314,8 @@ export class BookEditor {
     return t(this.at === book.parts.length - 1 ? "books.edit.back" : "books.edit.spread");
   }
 
-  private renderSpread({ parts }: OpenBook, hidden: boolean): void {
+  private renderSpread(book: OpenBook, hidden: boolean): void {
+    const { parts } = book;
     this.spread.hidden = hidden;
     const part = parts[this.at];
     const back = this.at === parts.length - 1;
@@ -310,15 +328,17 @@ export class BookEditor {
     this.layout.hidden = single || out;
     this.layout.disabled = (part?.layouts ?? 0) < 2;
     this.layoutNote.hidden = this.layout.hidden || !this.layout.disabled;
+    this.quoteNote.textContent = quotesLost(book, this.at);
+    this.quoteNote.hidden = this.quoteNote.textContent === "";
     this.out.hidden = single;
     this.out.textContent = t(out ? "books.edit.bring_back" : "books.edit.leave_out");
   }
 
-  /** A proposal of the model waits at a text that is not chosen. */
+  /** The model is done with a text that is not chosen. */
   private renderNews(book: OpenBook): void {
     const waiting = this.rewrites.waiting(this.chosen?.key ?? null);
-    const found = waiting.map((which) => ({ which, at: partOf(book, textPlace(which)) })).find((text) => text.at !== null);
-    const text = found ? t("books.write.ready", { what: placeName(book, textPlace(found.which)) }) : "";
+    const found = waiting.find(({ which }) => partOf(book, textPlace(which)) !== null);
+    const text = found ? t(found.ready ? "books.write.ready" : "books.write.none", { what: placeName(book, textPlace(found.which)) }) : "";
     if (this.news.dataset.text === text) return;
     this.news.dataset.text = text;
     if (!found) {
@@ -367,10 +387,7 @@ export class BookEditor {
 
   private undo({ undo }: Change): void {
     const which = textEdited(undo);
-    if (which !== null && this.book !== null) {
-      this.text.commit();
-      this.edits.dropDraft(this.book.entry.id, textPlace(which).key);
-    }
+    if (which !== null) this.text.commitNew();
     // The page shows the photo again, until it shows it as suggested.
     if ("Crop" in undo) {
       this.spots.stopMoving();

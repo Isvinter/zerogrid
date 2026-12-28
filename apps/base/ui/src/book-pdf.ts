@@ -3,7 +3,7 @@ import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import { books, type SavedPdf } from "./api";
 import { PdfSaving, type BookMaps, type PdfBook, type PdfState } from "./book-work";
 import { coarseLines, defaultPath, pdfError } from "./books-logic";
-import { make } from "./gear-form";
+import { button, make } from "./gear-form";
 import { t } from "./i18n";
 
 /** How long a PDF waits for the maps of its book, all together; then it has the plain lines. */
@@ -15,6 +15,8 @@ export interface BookPdfHost {
   maps: BookMaps;
   /** Stores what is typed in the book and waits for it; whether all of it is stored. */
   stored(book: string): Promise<boolean>;
+  /** The name of a text of the book that is not stored, and the way to it. */
+  unstored(book: string): { what: string; show(): void } | null;
   /** Where to save a file of this name; `null`: nowhere. */
   choose(name: string): Promise<string | null>;
   showMessage(text: string): void;
@@ -76,7 +78,7 @@ export class BookPdf {
     const id = this.host.book()?.id;
     if (id === undefined) return;
     if (!(await this.host.stored(id))) {
-      this.host.showMessage(t("books.pdf.unstored"));
+      this.toldUnstored(id);
       return;
     }
     // Its title may just have been stored.
@@ -94,6 +96,24 @@ export class BookPdf {
     // Greyed out it loses the focus, and gets it back afterwards.
     if (focused) title.focus({ preventScroll: true });
     if (state === null && document.activeElement === title) button.focus({ preventScroll: true });
+  }
+
+  private toldUnstored(id: string): void {
+    const text = this.host.unstored(id);
+    if (text === null) return;
+    const said = t("books.pdf.unstored", { what: text.what });
+    if (this.host.book()?.id !== id) {
+      this.host.showMessage(said);
+      return;
+    }
+    const show = button("book-unstored-show", t("books.write.show"));
+    show.addEventListener("click", () => {
+      this.clear();
+      text.show();
+    });
+    const line = make("div", "book-news");
+    line.append(make("p", "", said), show);
+    $("book-saved").replaceChildren(line);
   }
 
   private told({ id, title }: PdfBook, { pages, coarse }: SavedPdf, print: boolean): void {

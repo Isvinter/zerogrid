@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropPosition, editError, goneLine, inOrder, isThere, moveCrop, partOf, placeName, placeOf, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, editError, failureLine, goneLine, hasText, inOrder, isThere, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -237,4 +237,67 @@ test("writing anew is locked with a reason", () => {
   // It may have been started meanwhile: a click asks it.
   assert.equal(writeLock(false, models(null, "ollama_silent"), false), "");
   assert.equal(writeLock(false, models("pen:1"), true), de["books.write.other"]);
+});
+
+test("moving a photo again goes on from where it was let go", () => {
+  const last = { key: "photo:a", photo: "a", told: { x: 0.5, y: 0.367 } };
+  assert.deepEqual(cropToStart(last, "photo:a", "a", middle), { x: 0.5, y: 0.367 });
+  // Another place, or another photo on it.
+  assert.deepEqual(cropToStart(last, "cover", "a", middle), middle);
+  assert.deepEqual(cropToStart({ ...last, key: "cover" }, "cover", "b", middle), middle);
+  assert.deepEqual(cropToStart(null, "photo:a", "a", middle), middle);
+});
+test("why a photo cannot be moved is said only when its page is in sight", () => {
+  assert.equal(cropNote(true, true, true), de["books.photo.crop.hint"]);
+  assert.equal(cropNote(false, true, true), "");
+  assert.equal(cropNote(false, false, true), de["books.photo.crop.lock"]);
+  assert.equal(cropNote(false, false, false), "");
+});
+test("photos of the same minute are told apart, and only they", () => {
+  const book = bookWith();
+  book.photos.b = photoForm(12, { taken: at(12) + 30_000, caption: form("x", "y") });
+  const named = (id) => placeName(book, { key: `photo:${id}`, what: "photo", photo: id });
+  assert.deepEqual(["a", "b", "c"].map(named), ["Foto um 10:12", "Foto um 10:12 (2)", "Foto um 10:30"]);
+  assert.equal(changes(book, 2)[0].text, "Bildunterschrift zum Foto um 10:12 (2) geändert");
+  // The same time of another day is another photo to anyone.
+  book.photos.c = photoForm(12, { taken: at(12) + 86_400_000 });
+  assert.equal(named("c"), "Foto um 10:12");
+  book.photos.a = photoForm(0, { taken: null });
+  book.photos.c = photoForm(0, { taken: null });
+  assert.deepEqual(["a", "c"].map(named), ["Foto", "Foto (2)"]);
+});
+test("a quote without a place that nobody changed is told", () => {
+  const book = bookWith();
+  assert.equal(quotesLost(book, 1), "");
+  book.days[0].second = form("Und der See ist zu.");
+  assert.equal(quotesLost(book, 2), "Ein Zitat hat in dieser Aufteilung keinen Platz.");
+  book.parts[2].texts = [quote(0), quote(0, true)];
+  assert.equal(quotesLost(book, 2), "2 Zitate haben in dieser Aufteilung keinen Platz.");
+  book.parts[2].left_out = true;
+  assert.equal(quotesLost(book, 2), "");
+  // A changed one is in the list of changes.
+  book.parts[2] = { ...book.parts[2], left_out: false, texts: [quote(0, true)] };
+  book.days[0].second = form("Und der See ist zu.", "Zu.");
+  assert.equal(quotesLost(book, 2), "");
+});
+test("whether a book has the text of an edit", () => {
+  const book = bookWith({ title: form("Rund um den See", "Am See") });
+  assert.equal(hasText(book, { Title: "Am See" }), true);
+  assert.equal(hasText(book, { Title: "Am Berg" }), false);
+  assert.equal(hasText(book, { Title: null }), false);
+  assert.equal(hasText(book, { Take: { which: { DayText: 0 }, text: "Früh los." } }), true);
+  assert.equal(hasText(book, setText(quote(0), null)), true);
+  assert.equal(hasText(book, setText({ Caption: "nobody" }, null)), false);
+  assert.equal(hasText(book, { Cover: null }), false);
+});
+test("a failure names what is not in sight", () => {
+  const book = bookWith();
+  const edit = setText({ DayText: 0 }, "x");
+  const layout = { Layout: { spread: 0, next: true } };
+  assert.equal(failureLine("Zu lang.", edit, book, true, "day:0"), "Zu lang.");
+  assert.equal(failureLine("Zu lang.", edit, book, true, null), "Text zu Freitag, 15. Januar ist nicht gespeichert. Zu lang.");
+  assert.equal(failureLine("Zu lang.", edit, book, false, null), "„Rund um den See“: Text zu Freitag, 15. Januar ist nicht gespeichert. Zu lang.");
+  assert.equal(failureLine("Geht nicht.", layout, book, true, null), "Geht nicht.");
+  assert.equal(failureLine("Geht nicht.", layout, book, false, null), "„Rund um den See“: Geht nicht.");
+  assert.equal(failureLine("Geht nicht.", edit, undefined, false, null), "Geht nicht.");
 });

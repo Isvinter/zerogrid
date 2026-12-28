@@ -40,7 +40,7 @@ export interface BooksHost {
   current(): Section;
   /** The tours a book can have, newest first. */
   choices(): Promise<Choice[]>;
-  showMessage(text: string): void;
+  showMessage(text: string, kind?: "info" | "error"): void;
   /** Says what came by itself, without taking away a message with a button; what it returns takes the text back. */
   tell(text: string, action: MessageAction): () => void;
   showError(e: unknown): void;
@@ -127,7 +127,7 @@ export class BooksView {
   constructor(private readonly host: BooksHost) {
     const editor = new BookEditor({
       describeError: (e) => host.describeError(e),
-      showError: (e) => host.showError(e),
+      showFailure: (text) => host.showMessage(text, "error"),
       goTo: (at) => this.pages.goTo(at),
       changed: (book) => this.changed(book),
     });
@@ -151,6 +151,7 @@ export class BooksView {
       book: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
       maps: this.maps,
       stored: (id) => editor.stored(id),
+      unstored: (id) => editor.unstored(id),
       choose: async (name) =>
         this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
       showMessage: (text) => host.showMessage(text),
