@@ -1,6 +1,7 @@
 //! Which photos share a spread, and which template shows them best.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use uuid::Uuid;
 
@@ -509,7 +510,7 @@ fn best<'t>(
 ) -> Option<(&'t Template, Vec<usize>)> {
     // The first of the least cost wins: templates come in their order, and
     // orders with fewer photos out of time first.
-    let orders = orders(photos.len());
+    let orders = ORDERS.get(photos.len())?;
     let best = templates
         .iter()
         .flat_map(|template| orders.iter().map(move |order| (template, order)))
@@ -529,9 +530,15 @@ fn best<'t>(
     best.map(|(template, (_, order))| (template, order.clone()))
 }
 
-/// All orders of `n` things, each with how many pairs are out of order; by
-/// that number, then by the first things.
-fn orders(n: usize) -> Vec<(usize, Vec<usize>)> {
+/// The [`orders`] of 0 to [`FULL_MOST`] photos: no template has places for more.
+static ORDERS: LazyLock<Vec<Vec<Order>>> = LazyLock::new(|| (0..=FULL_MOST).map(orders).collect());
+
+/// An order of things, and before it how many pairs of them are out of order.
+type Order = (usize, Vec<usize>);
+
+/// All orders of `n` things, by the pairs out of order, then by the first
+/// things.
+fn orders(n: usize) -> Vec<Order> {
     let mut orders = vec![(0, Vec::new())];
     for _ in 0..n {
         orders = orders

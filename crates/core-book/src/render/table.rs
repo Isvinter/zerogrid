@@ -17,10 +17,12 @@ const VALUES: [(&str, f32); 3] = [
 ];
 const GAP: f32 = 4.0;
 
-/// The room for the ways, as low as a full table, and the name below each.
+/// The room for the ways, as low as a full table, and the name below each: a
+/// long one has a second line, in the gap to the next field.
 const WAYS: Rect = rect(317.0, 24.0, 257.0, 156.0);
 const FIELD_GAP: f32 = 7.0;
 const NAME_HEIGHT: f32 = 4.5;
+const TWO_LINES: f32 = 9.0;
 
 /// `others`: whether further tours have pages of their own.
 pub(super) fn table_items(tours: &[&Route], others: bool) -> Vec<Item> {
@@ -106,7 +108,7 @@ fn ways(tours: &[&Route]) -> Vec<Item> {
             h,
         );
         items.extend(track(&tour.line, field));
-        let below = rect(field.x, field.y + h + CAPTION_GAP, w, NAME_HEIGHT);
+        let below = rect(field.x, field.y + h + CAPTION_GAP, w, TWO_LINES);
         items.push(text("way", below, &tour.name));
     }
     items
@@ -239,10 +241,10 @@ mod tests {
             let t = typeset(&sample.0, sample.1.path(), Purpose::Print).unwrap();
             nothing_overlaps(&t);
             // Twelve rows; three rows of fields.
-            for (page, lines) in [(1, 12), (2, 3)] {
+            for (page, lines) in [(1, 12), (2, 6)] {
                 assert!(inside_page(&t, page));
                 assert_eq!(tests::text(&t, page).matches('…').count(), 12);
-                // One line each.
+                // One line each, and two below a way.
                 let names = texts(&t, page).into_iter();
                 let names = names.filter(|(t, _)| t.text.contains('W'));
                 let tops = names.map(|(_, area)| (100.0 * area[1]).round() as i64);
@@ -257,6 +259,28 @@ mod tests {
                 top + 0.75 * text.size.to_mm()
             };
             assert!((baseline("W") - baseline("km")).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_long_name_is_whole_below_its_way() {
+        let long = "Vom Bahnhof über den Höhenweg zur Alm und am Bach zurück";
+        for n in [2, 7, 12] {
+            let mut sample = bare(n);
+            sample.0.routes[1].name = long.into();
+            let t = set(&sample);
+            nothing_overlaps(&t);
+            assert!(inside_page(&t, 2));
+            let names = tests::text(&t, 2).replace(" |", "|").replace('|', " ");
+            assert!(names.contains(long), "{n}: {names}");
+            // Its first line stands on that of the names beside it.
+            let texts = texts(&t, 2);
+            let baseline = |words: &str| {
+                let mut texts = texts.iter();
+                let (text, area) = texts.find(|(t, _)| t.text.starts_with(words)).unwrap();
+                area[1] + 0.75 * text.size.to_mm()
+            };
+            assert!((baseline("Weg 1") - baseline("Vom")).abs() < 0.01, "{n}");
         }
     }
 

@@ -610,7 +610,7 @@ fn sync_dir(folder: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use super::*;
@@ -835,7 +835,7 @@ mod tests {
     }
 
     /// As the version before wrote it: each tour has its way, whatever it has.
-    fn of_version_two(id: Uuid) -> Value {
+    pub(crate) fn of_version_two(id: Uuid) -> Value {
         let day = |date: &str| {
             json!({
                 "date": date, "heading": "Ein Tag", "text": {"suggested": "0,1 km"},

@@ -54,8 +54,8 @@
   ),
   hour: (size: 3.6, look: text.with(fill: grey), at: center, whole: plain),
   name: (size: 5, look: text.with(fill: grey), at: left, whole: plain),
-  // The names of tours in a table and below their ways. Beside others in the
-  // same line, so also a smaller one keeps the baseline.
+  // The names of tours in a table and, in up to two lines, below their ways.
+  // Beside others in the same line, so also a smaller one keeps the baseline.
   entry: (size: 5, look: text.with(fill: black), at: left, whole: plain, baseline: true),
   way: (size: 3.8, look: text.with(fill: grey), at: center, whole: plain, baseline: true),
   column: (size: 5, look: text.with(fill: grey), at: right, whole: plain),
@@ -159,7 +159,10 @@
   text: it => context {
     let (style, body) = (styles.at(it.style), fit(it, it.h, steps))
     if style.at("baseline", default: false) {
-      move(dy: 0.75 * (style.size * 1mm - measure(body).height), body)
+      let high = measure(body).height
+      // Of two lines the first one keeps it.
+      let line = if high > style.size * 1mm + 0.01pt { high / 2.35 } else { high }
+      move(dy: 0.75 * (style.size * 1mm - line), body)
     } else { body }
   },
   title: it => titled((style: "title", ..it)),

@@ -172,6 +172,61 @@ fn a_book_has_covers_and_two_pages_per_spread() {
     assert_eq!(set(&self::sample(&Source::default())).pages(), 2);
 }
 
+/// The table shares measures with this page: books of before must not change
+/// with them.
+#[test]
+fn the_page_of_a_way_of_version_two_stays_as_it_was() {
+    let json = crate::store::tests::of_version_two(Uuid::nil());
+    let mut book: Book = serde_json::from_value(json).unwrap();
+    book.routes[0].profile = vec![[0.0, 700.0], [100.0, 800.0]];
+    let dir = tempfile::tempdir().unwrap();
+    let t = typeset(&book, dir.path(), Purpose::Screen).unwrap();
+    assert_eq!(texts(&t, 1).len(), 0);
+    let round = |mm: f64| (100.0 * mm).round() / 100.0;
+    let found: Vec<_> = texts(&t, 2)
+        .into_iter()
+        .map(|(text, area)| {
+            (
+                text.text.to_string(),
+                area.map(round),
+                round(text.size.to_mm()),
+            )
+        })
+        .collect();
+    let expected = [
+        ("Die Strecke", [20.0, 22.0, 71.02, 30.5], 8.5),
+        ("Zum See", [20.0, 34.0, 40.1, 39.0], 5.0),
+        ("Strecke", [20.0, 46.4, 37.28, 51.4], 5.0),
+        ("0,1 km", [154.43, 46.4, 170.0, 51.4], 5.0),
+        ("Dauer", [20.0, 57.7, 34.45, 62.7], 5.0),
+        ("1:00 Stunden", [139.28, 57.7, 170.0, 62.7], 5.0),
+        (
+            "Höhenprofil vom Start bis zum Ziel",
+            [20.0, 172.0, 81.73, 175.8],
+            3.8,
+        ),
+    ];
+    assert_eq!(
+        found,
+        expected.map(|(text, area, size)| (text.to_owned(), area, size))
+    );
+    let items = &content_of(&book, Part::Spread(0)).unwrap().0.spreads[0];
+    let others = items
+        .iter()
+        .filter(|i| !matches!(i.what, What::Text { .. }));
+    let others: Vec<_> = others
+        .map(|i| [i.x, i.y, i.w, i.h].map(|mm| round(mm.into())))
+        .collect();
+    // The way, two rules and the profile.
+    let expected = [
+        [24.0, 24.0, 250.0, 146.0],
+        [317.0, 55.3, 150.0, 0.2],
+        [317.0, 66.6, 150.0, 0.2],
+        [317.0, 120.0, 257.0, 50.0],
+    ];
+    assert_eq!(others, expected);
+}
+
 #[test]
 fn print_has_bleed_screen_has_none() {
     let (book, dir) = sample(&source(&[&[L]]));
