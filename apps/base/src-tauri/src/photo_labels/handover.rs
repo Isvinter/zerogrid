@@ -1,9 +1,9 @@
 //! The same photo may lie in a folder and in tours, whose photos are in another
 //! database. What is known of one holds for all: the model is asked once.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::PathBuf;
 
 use core_app::{App, AppError, PhotoRange};
 use core_storage::{PhotoLabel, StorageError};
@@ -13,12 +13,33 @@ use uuid::Uuid;
 use super::Target;
 use crate::account::Accounts;
 use crate::books::owner_of;
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 use crate::library::Photos;
 
-/// Gives a photo the label the same content has elsewhere; both ways. Returns
-/// how many. Reads the files of tours that are new or changed, which takes a
-/// while: no lock is held then, and `go_on` is asked between two of them.
+/// What is done about files of tours whose content is not known.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Files {
+    /// They are left alone.
+    Known,
+    /// They are read, which takes a while for all of them.
+    Read,
+}
+
+/// Reads the photos of tours that are new or changed, and hands labels over. Ends
+/// early when another account is opened.
+pub fn read_tours(app: &App, accounts: &Accounts, photos: &Photos) {
+    let Ok(owner) = owner_of(accounts.scope()) else {
+        return;
+    };
+    let go_on = || owner_of(accounts.scope()).is_ok_and(|open| open == owner);
+    let twins = Twins::of(app, accounts, photos, owner, &go_on);
+    if let Err(e) = twins.hand_over(Files::Read) {
+        twins.complain(&e);
+    }
+}
+
+/// Reads the photos of tours at once and hands labels over; returns how many.
+#[cfg(test)]
 pub fn hand_over(
     app: &App,
     accounts: &Accounts,
@@ -26,7 +47,7 @@ pub fn hand_over(
     owner: Owner,
     go_on: &dyn Fn() -> bool,
 ) -> CommandResult<usize> {
-    Twins::of(app, accounts, photos, owner, go_on).hand_over()
+    Twins::of(app, accounts, photos, owner, go_on).hand_over(Files::Read)
 }
 
 /// Photos with the same content. Its functions wait for a change of the account,
@@ -40,7 +61,7 @@ pub struct Twins<'a> {
     go_on: &'a dyn Fn() -> bool,
     /// Whether the owner has folders. Without them no file is read.
     on: Cell<bool>,
-    prints: RefCell<HashMap<Uuid, TourPrint>>,
+    complained: Cell<bool>,
 }
 
 impl<'a> Twins<'a> {
@@ -58,7 +79,7 @@ impl<'a> Twins<'a> {
             owner,
             go_on,
             on: Cell::new(false),
-            prints: RefCell::default(),
+            complained: Cell::new(false),
         }
     }
 
@@ -71,7 +92,6 @@ impl<'a> Twins<'a> {
             if library.counts(self.owner)?.0 == 0 {
                 return Ok(None);
             }
-            self.prints.replace(library.tour_prints(self.owner)?);
             self.on.set(true);
         }
         Ok(Some(library))
@@ -82,7 +102,20 @@ impl<'a> Twins<'a> {
         (self.go_on)() && owner_of(self.accounts.scope()).is_ok_and(|open| open == self.owner)
     }
 
-    pub fn hand_over(&self) -> CommandResult<usize> {
+    /// Says once what is wrong with the library: it may be asked for each photo.
+    /// Returns whether it was said.
+    pub fn complain(&self, error: &CommandError) -> bool {
+        let is_new = !self.complained.replace(true);
+        if is_new {
+            eprintln!("error: labels are not handed over: {}", error.code);
+        }
+        is_new
+    }
+
+    /// Gives a photo the label the same content has elsewhere; both ways. Returns
+    /// how many. No lock is held while a file is read, and `go_on` is asked between
+    /// two of them.
+    pub fn hand_over(&self, files: Files) -> CommandResult<usize> {
         let Some(library) = self.library()? else {
             return Ok(0);
         };
@@ -103,7 +136,7 @@ impl<'a> Twins<'a> {
             if !(self.go_on)() {
                 return Ok(given);
             }
-            let Some(print) = self.print(library, photo.media)? else {
+            let Some(print) = self.print(library, photo.media, files)? else {
                 continue;
             };
             let twin = library.content_with(self.owner, &print)?;
@@ -116,7 +149,7 @@ impl<'a> Twins<'a> {
             if !(self.go_on)() {
                 return Ok(given);
             }
-            let Some(print) = self.print(library, photo)? else {
+            let Some(print) = self.print(library, photo, files)? else {
                 continue;
             };
             let label = match of_tours.get(&print) {
@@ -160,6 +193,27 @@ impl<'a> Twins<'a> {
         Ok(())
     }
 
+    /// The photo of the folders with the content of this one.
+    pub fn in_folder(&self, photo: Target) -> CommandResult<Option<Uuid>> {
+        let Some((library, print)) = self.content(photo)? else {
+            return Ok(None);
+        };
+        Ok(library
+            .content_with(self.owner, &print)?
+            .map(|twin| twin.id))
+    }
+
+    /// The file of a photo, if it is there, and in a folder as it was read.
+    pub fn file(&self, photo: Target) -> Option<PathBuf> {
+        match photo {
+            Target::Tour(photo) => self.app.photo_file(photo),
+            Target::Folder(photo) => self.library?.file(self.owner, photo).unwrap_or_else(|e| {
+                self.complain(&e.into());
+                None
+            }),
+        }
+    }
+
     /// `false`: the photo is gone, or has a label.
     pub fn lacks_label(&self, photo: Target) -> CommandResult<bool> {
         match photo {
@@ -196,7 +250,7 @@ impl<'a> Twins<'a> {
             return Ok(None);
         };
         let print = match photo {
-            Target::Tour(photo) => self.print(library, photo)?,
+            Target::Tour(photo) => self.print(library, photo, Files::Read)?,
             Target::Folder(photo) => library.content(self.owner, photo)?.map(|c| c.print),
         };
         Ok(print.map(|print| (library, print)))
@@ -211,15 +265,25 @@ impl<'a> Twins<'a> {
         Ok(twin.and_then(|twin| twin.label).map(to_tour))
     }
 
-    /// The content of a tour photo; reads its file only if it is new or changed.
-    /// Without the file, what is known of it holds.
-    fn print(&self, library: &Library, photo: Uuid) -> CommandResult<Option<[u8; 32]>> {
-        let known = self.prints.borrow().get(&photo).copied();
-        let file = self.app.photo_file(photo);
-        let still = |file: &Path| known.is_some_and(|known| known.is_of(file));
-        let Some(file) = file.filter(|file| !still(file)) else {
+    /// The content of a tour photo, if it is known or the file may be read. Without
+    /// the file, what is known of it holds.
+    fn print(
+        &self,
+        library: &Library,
+        photo: Uuid,
+        files: Files,
+    ) -> CommandResult<Option<[u8; 32]>> {
+        // Asked each time: another thread may have read the file meanwhile.
+        let known = library.tour_print(self.owner, photo)?;
+        let Some(file) = self.app.photo_file(photo) else {
             return Ok(known.map(|known| known.print));
         };
+        if let Some(known) = known.filter(|known| known.is_of(&file)) {
+            return Ok(Some(known.print));
+        }
+        if files == Files::Known {
+            return Ok(None);
+        }
         let Some(read) = TourPrint::read(&file) else {
             return Ok(None);
         };
@@ -228,7 +292,6 @@ impl<'a> Twins<'a> {
             return Ok(None);
         }
         library.put_tour_print(self.owner, photo, &read)?;
-        self.prints.borrow_mut().insert(photo, read);
         Ok(Some(read.print))
     }
 }

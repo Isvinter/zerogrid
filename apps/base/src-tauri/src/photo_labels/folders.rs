@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use core_app::{App, PhotoRange};
 use core_storage::Scope;
-use photo_library::{FolderState, Library, Owner};
+use photo_library::{FolderState, Library, Owner, TourPrint};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{PhotoLabels, Progress, Target};
+use super::{PhotoLabels, Progress};
 use crate::books::owner_of;
 use crate::error::CommandResult;
 use crate::library::Photos;
@@ -55,17 +55,40 @@ fn connected(library: &Library, owner: Owner) -> CommandResult<HashSet<Uuid>> {
     Ok(ready.map(|folder| folder.id).collect())
 }
 
-/// Those a run can label: without a label, and connected. The newest first.
-pub fn open(library: &Library, owner: Owner) -> CommandResult<Vec<Target>> {
+/// A photo of the folders that a run can label.
+pub struct Open {
+    pub id: Uuid,
+    /// Photos of tours that are known to be the same.
+    pub tours: Vec<Uuid>,
+}
+
+/// Those without a label that are connected. The newest first.
+pub fn open(app: &App, library: &Library, owner: Owner) -> CommandResult<Vec<Open>> {
     let connected = connected(library, owner)?;
-    let photos = library.photos(owner)?.into_iter().filter(|photo| {
-        photo.label.is_none()
-            && photo
-                .folders
-                .iter()
-                .any(|folder| connected.contains(folder))
+    let mut of_tours: HashMap<[u8; 32], Vec<(Uuid, TourPrint)>> = HashMap::new();
+    for (photo, print) in library.tour_prints(owner)? {
+        of_tours
+            .entry(print.print)
+            .or_default()
+            .push((photo, print));
+    }
+    let is_same = |(photo, print): &&(Uuid, TourPrint)| {
+        app.photo_file(*photo)
+            .is_some_and(|file| print.is_of(&file))
+    };
+    let mut photos = library.photos(owner)?;
+    photos.retain(|photo| {
+        let mut folders = photo.folders.iter();
+        photo.label.is_none() && folders.any(|folder| connected.contains(folder))
     });
-    Ok(photos.map(|photo| Target::Folder(photo.id)).collect())
+    let open = photos.into_iter().map(|photo| {
+        let twins = of_tours.get(&photo.print).into_iter().flatten();
+        Open {
+            id: photo.id,
+            tours: twins.filter(is_same).map(|(photo, _)| *photo).collect(),
+        }
+    });
+    Ok(open.collect())
 }
 
 impl PhotoLabels {

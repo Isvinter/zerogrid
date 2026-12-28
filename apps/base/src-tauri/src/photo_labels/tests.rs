@@ -79,6 +79,17 @@ pub(super) fn go_telling(
     tell: &dyn Fn(Progress),
     open: impl FnOnce() -> Opened,
 ) {
+    go_preparing(place, accounts, started, tell, &|| {}, open);
+}
+
+pub(super) fn go_preparing(
+    place: &Place,
+    accounts: &Accounts,
+    started: &Started,
+    tell: &dyn Fn(Progress),
+    prepared: &dyn Fn(),
+    open: impl FnOnce() -> Opened,
+) {
     let work = Work {
         app: &place.app,
         accounts,
@@ -87,6 +98,7 @@ pub(super) fn go_telling(
         labels: &place.labels,
         started,
         tell,
+        prepared,
     };
     run(&work, open, |_| {});
 }

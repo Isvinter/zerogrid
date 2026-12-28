@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::find::{Found, LabelView, Within, find};
 use super::folders::LibraryLabelState;
 use super::job::{self, Work};
-use super::{LabelState, PhotoLabels, Progress, Wanted};
+use super::{LabelState, PhotoLabels, Progress, Wanted, read_tours};
 use crate::account::Accounts;
 use crate::book_models;
 use crate::books::Books;
@@ -62,6 +62,8 @@ fn start(
             labels: &handle.state::<PhotoLabels>(),
             started: &started,
             tell: &|progress| tell(&handle, progress),
+            #[cfg(test)]
+            prepared: &|| {},
         };
         let open = || book_models::describer(&books.settings());
         // Nobody listens if the run began by itself.
@@ -70,6 +72,32 @@ fn start(
         });
     });
     Ok(Some(heard))
+}
+
+/// Reads what is new in the tours and hands labels over, in a thread of its own.
+/// To be called when photos came into a tour or a folder; one that comes while
+/// that thread is at work is followed by one more look. Does nothing before Base
+/// is set up.
+pub fn read_tours_in_background(handle: &AppHandle) {
+    let Some(labels) = handle.try_state::<PhotoLabels>() else {
+        return;
+    };
+    if !labels.reading_tours.request() {
+        return;
+    }
+    let handle = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        loop {
+            read_tours(
+                &handle.state::<App>(),
+                &handle.state::<Accounts>(),
+                &handle.state::<Photos>(),
+            );
+            if !handle.state::<PhotoLabels>().reading_tours.finished() {
+                break;
+            }
+        }
+    });
 }
 
 /// Labels the photos of these tours without a word if that cannot be done.

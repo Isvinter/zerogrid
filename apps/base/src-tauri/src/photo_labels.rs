@@ -19,7 +19,7 @@ mod job;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -32,8 +32,11 @@ use uuid::Uuid;
 use crate::books::owner_of;
 use crate::error::CommandResult;
 use crate::library::Photos;
+use crate::stats::Refresher;
 
+#[cfg(test)]
 pub use self::handover::hand_over;
+pub use self::handover::read_tours;
 
 /// So many of the last photos tell how long one takes.
 const TIMED: usize = 20;
@@ -62,6 +65,8 @@ pub struct PhotoLabels {
     /// Held by a run that asks the model: a new one waits for the last answer
     /// to one that was stopped.
     turn: Mutex<()>,
+    /// At most one thread reads the photos of tours for their contents.
+    reading_tours: Refresher,
 }
 
 #[derive(Default)]
@@ -134,15 +139,24 @@ fn range_of(tours: Option<&[Uuid]>) -> PhotoRange<'_> {
 }
 
 impl Running {
+    /// `photos`: those of folders with the newest first.
     fn add(&mut self, photos: Vec<Target>, failed: &HashSet<Target>) {
+        let places: HashMap<Target, usize> = (photos.iter().copied().zip(0..)).collect();
         for photo in photos {
             if self.taken.insert(photo) {
                 self.open.push_back(photo);
             }
         }
-        // Stable: the others stay in their order.
+        // Stable: photos of tours stay in their order, and so do those of folders
+        // that `photos` does not name.
         let open = self.open.make_contiguous();
-        open.sort_by_key(|photo| (matches!(photo, Target::Folder(_)), failed.contains(photo)));
+        open.sort_by_cached_key(|photo| match photo {
+            Target::Tour(_) => (false, failed.contains(photo), 0),
+            Target::Folder(_) => {
+                let place = places.get(photo).copied().unwrap_or(usize::MAX);
+                (true, failed.contains(photo), place)
+            }
+        });
     }
 
     fn progress(&self) -> Progress {
@@ -201,12 +215,26 @@ impl PhotoLabels {
     ) -> CommandResult<Option<Started>> {
         let owner = owner_of(scope)?;
         let of_tours = app.photos_by_label(range_of(wanted.tours))?.unlabelled;
-        let mut photos: Vec<Target> = of_tours.into_iter().map(Target::Tour).collect();
-        if wanted.folders {
-            photos.extend(folders::open(library.library()?, owner)?);
-        }
+        let in_folders = match wanted.folders {
+            true => folders::open(app, library.library()?, owner)?,
+            false => Vec::new(),
+        };
         let mut guard = self.state();
         let state = &mut *guard;
+        let mut photos: Vec<Target> = of_tours.into_iter().map(Target::Tour).collect();
+        // A photo of a folder that is one of these gets its label from there.
+        let running = state.running.iter().filter(|r| r.owner == owner);
+        let of_tours: HashSet<Target> = running
+            .flat_map(|running| &running.open)
+            .chain(&photos)
+            .copied()
+            .collect();
+        let is_one = |photo: &Uuid| of_tours.contains(&Target::Tour(*photo));
+        for photo in in_folders {
+            if !photo.tours.iter().any(is_one) {
+                photos.push(Target::Folder(photo.id));
+            }
+        }
         if let Some(running) = state.running.as_mut().filter(|r| r.owner == owner) {
             running.add(photos, &state.failed);
             running.by_user |= by_user;
@@ -271,6 +299,18 @@ impl PhotoLabels {
     /// The photo could not be prepared, or got no usable answer.
     fn failed(&self, photo: Target) {
         self.state().failed.insert(photo);
+    }
+
+    /// Takes a photo out of the run that has not had its turn.
+    fn leave_out(&self, started: &Started, photo: Target) {
+        let mut state = self.state();
+        let Some(running) = state.of(started) else {
+            return;
+        };
+        if let Some(at) = running.open.iter().position(|open| *open == photo) {
+            running.open.remove(at);
+            running.taken.remove(&photo);
+        }
     }
 
     /// The model answered for a photo.

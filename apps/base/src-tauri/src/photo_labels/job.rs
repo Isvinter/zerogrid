@@ -1,7 +1,7 @@
 //! The work of a run. It knows nothing of the window: whoever runs it is told
 //! how far it is.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -11,9 +11,8 @@ use core_book::{
 };
 use core_storage::PhotoLabel;
 use photo_library::print_of;
-use uuid::Uuid;
 
-use super::handover::Twins;
+use super::handover::{Files, Twins};
 use super::{Next, PhotoLabels, Progress, Started, Target};
 use crate::account::Accounts;
 use crate::books::{Books, owner_of};
@@ -41,6 +40,9 @@ pub struct Work<'a> {
     pub labels: &'a PhotoLabels,
     pub started: &'a Started,
     pub tell: &'a dyn Fn(Progress),
+    /// Called when a photo was prepared, before that counts.
+    #[cfg(test)]
+    pub prepared: &'a dyn Fn(),
 }
 
 /// Why the run does not go on.
@@ -150,18 +152,21 @@ impl Work<'_> {
             if wanted {
                 match twins.take_over(photo) {
                     Ok(taken) => wanted = !taken,
-                    Err(e) => eprintln!("error: a label is not taken over: {}", e.code),
+                    Err(e) => {
+                        twins.complain(&e);
+                    }
                 }
             }
             let began = Instant::now();
             let prepared = match wanted {
-                true => self.prepared(photo),
+                true => self.prepared(twins, photo),
                 false => Ok(None),
             };
             let prepared_in = began.elapsed();
             match prepared {
                 Ok(Some(jpeg)) => {
                     (failures, problem) = (0, None);
+                    self.leave_out_twin(twins, photo);
                     self.label(twins, photo, &jpeg, prepared_in, describer, &mut held)?;
                 }
                 Ok(None) => {}
@@ -185,6 +190,21 @@ impl Work<'_> {
         }
     }
 
+    /// What the model says of a tour photo now holds for the same one in a folder,
+    /// which may not have been known when the run began.
+    fn leave_out_twin(&self, twins: &Twins, photo: Target) {
+        if matches!(photo, Target::Folder(_)) {
+            return;
+        }
+        match twins.in_folder(photo) {
+            Ok(Some(twin)) => self.labels.leave_out(self.started, Target::Folder(twin)),
+            Ok(None) => {}
+            Err(e) => {
+                twins.complain(&e);
+            }
+        }
+    }
+
     /// `false`: the photo is gone, or has got its label meanwhile.
     fn wants_label(&self, twins: &Twins, photo: Target) -> Result<bool, Halt> {
         twins.lacks_label(photo).map_err(|e| {
@@ -195,29 +215,21 @@ impl Work<'_> {
 
     /// The photo as the model gets it; `None` if it is gone or cannot be read,
     /// an error if the computer is to blame.
-    fn prepared(&self, photo: Target) -> Result<Option<Vec<u8>>, BookError> {
-        let file = match photo {
-            Target::Tour(photo) => self.app.photo_file(photo),
-            Target::Folder(photo) => self.file_in_folder(photo),
-        };
-        let Some(file) = file else {
+    fn prepared(&self, twins: &Twins, photo: Target) -> Result<Option<Vec<u8>>, BookError> {
+        let Some(file) = twins.file(photo) else {
             return Ok(None);
         };
-        match small(self.app, &file) {
-            Ok(jpeg) => Ok(Some(jpeg)),
+        let small = small(self.app, &file);
+        #[cfg(test)]
+        (self.prepared)();
+        match small {
+            // In a folder it may have become another photo meanwhile.
+            Ok(jpeg) => Ok((twins.file(photo) == Some(file)).then_some(jpeg)),
             Err(BookError::Picture(_)) => Ok(None),
             // The disk of a folder may go at any time.
             Err(_) if matches!(photo, Target::Folder(_)) && print_of(&file).is_err() => Ok(None),
             Err(error) => Err(error),
         }
-    }
-
-    fn file_in_folder(&self, photo: Uuid) -> Option<PathBuf> {
-        let library = self.photos.library().ok()?;
-        library.file(self.started.owner, photo).unwrap_or_else(|e| {
-            eprintln!("error: a photo of a folder is not found: {e}");
-            None
-        })
     }
 
     /// Stores what the model says of a photo, if that is any good. `held`: how
@@ -255,6 +267,10 @@ impl Work<'_> {
             // Another account may have been opened meanwhile, or is just now.
             let _job = self.accounts.job();
             self.go_on()?;
+            // Nor is a label replaced that came from elsewhere.
+            if !self.wants_label(twins, photo)? {
+                return Ok(());
+            }
             // If the photo is gone, nothing is stored, and that is all right.
             twins.store(photo, &said).map_err(|e| {
                 eprintln!("error: a label cannot be stored: {}", e.code);
@@ -263,7 +279,7 @@ impl Work<'_> {
         }
         // At once: the photo may be deleted before the run is over.
         if let Err(e) = twins.share(photo, &said) {
-            eprintln!("error: a label is not handed over: {}", e.code);
+            twins.complain(&e);
         }
         Ok(())
     }
@@ -271,8 +287,8 @@ impl Work<'_> {
 
 /// The run does its own work also if this fails.
 fn hand_over(twins: &Twins) {
-    if let Err(e) = twins.hand_over() {
-        eprintln!("error: labels are not handed over: {}", e.code);
+    if let Err(e) = twins.hand_over(Files::Known) {
+        twins.complain(&e);
     }
 }
 

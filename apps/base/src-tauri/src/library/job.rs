@@ -6,7 +6,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_app::App;
 use photo_library::{Library, LibraryError, ReadEnd, ReadProgress};
 use serde::Serialize;
 use uuid::Uuid;
@@ -15,7 +14,6 @@ use super::{Code, Photos, Started};
 use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::CommandError;
-use crate::photo_labels::hand_over;
 
 /// At most so often it is told how far a folder is, but for its begin and end.
 const TELL_EVERY: Duration = Duration::from_millis(500);
@@ -52,10 +50,11 @@ impl Told {
 }
 
 pub struct Work<'a> {
-    pub app: &'a App,
     pub photos: &'a Photos,
     pub accounts: &'a Accounts,
     pub started: &'a Started,
+    /// Has it looked, in a thread of its own, which photos are in tours as well.
+    pub read_tours: &'a (dyn Fn() + Sync),
     /// Must not wait for anything: a stop waits for it.
     pub tell: &'a (dyn Fn(Told) + Sync),
     /// Holds the reading up before each step.
@@ -82,10 +81,14 @@ pub fn run(work: &Work) {
     };
     let _turn = work.photos.turn();
     let skip = [work.photos.data_dir.clone()];
+    let mut any_read = false;
     while work.is_open()
         && let Some((folder, stop)) = work.photos.next(work.started)
     {
-        work.read(library, folder, &skip, &stop);
+        any_read |= work.read(library, folder, &skip, &stop);
+    }
+    if any_read {
+        (work.read_tours)();
     }
 }
 
@@ -106,7 +109,14 @@ impl Work<'_> {
         }
     }
 
-    fn read(&self, library: &Library, folder: Uuid, skip: &[PathBuf], stop: &Arc<AtomicBool>) {
+    /// Whether the folder was read to the end.
+    fn read(
+        &self,
+        library: &Library,
+        folder: Uuid,
+        skip: &[PathBuf],
+        stop: &Arc<AtomicBool>,
+    ) -> bool {
         // Before the first event, so that the next is not due at once.
         let last = Mutex::new(Instant::now());
         let tell = |ReadProgress { done, total }| {
@@ -140,17 +150,6 @@ impl Work<'_> {
             }
         };
         photos.over(stop, || self.tell_open(Told::over(folder, problem)));
-        if is_read {
-            self.hand_over();
-        }
-    }
-
-    /// What is new may be in a tour as well. The page need not wait for that.
-    fn hand_over(&self) {
-        let (photos, owner) = (self.photos, self.started.owner);
-        let go_on = || photos.goes_on(self.started);
-        if let Err(e) = hand_over(self.app, self.accounts, photos, owner, &go_on) {
-            eprintln!("error: labels are not handed over: {}", e.code);
-        }
+        is_read
     }
 }

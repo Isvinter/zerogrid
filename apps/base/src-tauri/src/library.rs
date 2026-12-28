@@ -376,13 +376,6 @@ impl Photos {
         Some((folder, stop))
     }
 
-    /// Whether nobody stopped the run.
-    fn goes_on(&self, started: &Started) -> bool {
-        let run = self.run();
-        run.as_ref()
-            .is_some_and(|run| Arc::ptr_eq(&run.id, &started.id))
-    }
-
     /// Notes how far a folder is, and has it told, unless this reading is over for
     /// everybody else. One step: a stop comes before the event or after it.
     fn note(&self, stop: &Arc<AtomicBool>, progress: ReadProgress, tell: impl FnOnce()) {

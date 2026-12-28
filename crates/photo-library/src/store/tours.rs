@@ -86,6 +86,23 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The content of one photo of a tour, as it was last read.
+    pub fn tour_print(&self, owner: Owner, media: Uuid) -> Result<Option<TourPrint>, LibraryError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT size, mtime_ns, print FROM tour_prints WHERE media = ?1 AND owner = ?2",
+        )?;
+        let print = stmt.query_row(params![media, owner_key(owner)], |row| {
+            let size: i64 = row.get(0)?;
+            Ok(TourPrint {
+                size: size as u64,
+                mtime_ns: row.get(1)?,
+                print: row.get(2)?,
+            })
+        });
+        Ok(print.optional()?)
+    }
+
     pub fn put_tour_print(
         &self,
         owner: Owner,

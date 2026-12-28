@@ -2,7 +2,6 @@
 
 use std::path::Path;
 
-use core_app::App;
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
@@ -12,6 +11,7 @@ use super::{FolderView, Photos};
 use crate::account::Accounts;
 use crate::build::blocking;
 use crate::error::CommandResult;
+use crate::photo_labels::commands::read_tours_in_background;
 
 /// Tells how far a folder is, at most twice a second, and once when that is over
 /// or stopped: see [`Told`].
@@ -55,7 +55,7 @@ fn read(
     let handle = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         job::run(&Work {
-            app: &handle.state::<App>(),
+            read_tours: &|| read_tours_in_background(&handle),
             photos: &handle.state::<Photos>(),
             accounts: &handle.state::<Accounts>(),
             started: &started,

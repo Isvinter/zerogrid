@@ -11,7 +11,10 @@ use core_book::{Description, ModelError};
 use photo_library::LibraryPhoto;
 
 use super::folders::LibraryLabelState;
-use super::tests::{accounts_of, berg, go, go_telling, labelled, photos, played, progress};
+use super::handover::Twins;
+use super::tests::{
+    accounts_of, berg, go, go_preparing, go_telling, labelled, photos, played, progress,
+};
 use super::*;
 use crate::account::Accounts;
 use crate::books::tests::{KIM, Place, code};
@@ -210,7 +213,10 @@ fn the_same_content_is_asked_about_once() {
     for wanted in [ALL, FOLDERS] {
         let setup = Setup::new();
         setup.folder("a", &["a.jpg", "b.jpg", "c.jpg"]);
-        assert_eq!(setup.label(wanted), 3);
+        let started = setup.begin(wanted).unwrap();
+        let (asked, told) = setup.run(&started, |_| Ok(berg()));
+        // As many as `all` says.
+        assert_eq!((asked, told.last()), (3, Some(&progress(3, 3))));
         assert_eq!(setup.labelled(), (2, 3));
     }
 }
@@ -479,8 +485,10 @@ fn nothing_is_handed_over_to_another_account() {
     let read = library.read_folder(kim, folder, &[], &stop, &|_| {});
     read.unwrap();
     // Not the account that is open.
-    let given = hand_over(&place.app, &setup.accounts, &place.photos, kim, &|| true);
-    assert_eq!(given.unwrap(), 0);
+    assert_eq!(
+        hand_over(&place.app, &setup.accounts, &place.photos, kim, &|| true).unwrap(),
+        0
+    );
     assert!(library.photos(kim).unwrap()[0].label.is_none());
     assert!(library.tour_prints(kim).unwrap().is_empty());
 }
@@ -499,4 +507,165 @@ fn a_broken_library_leaves_the_photos_of_tours_alone() {
     assert_eq!(code(begun.map(drop)), "library_broken");
     assert_eq!(setup.label(TOURS), 2);
     assert_eq!(labelled(&setup.place), 2);
+}
+
+#[test]
+fn a_run_does_not_wait_for_the_files_of_tours() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    setup.folder("a", &["a.jpg"]);
+    for name in ["c.jpg", "d.jpg"] {
+        setup.add_to_tour(name);
+    }
+    let library = setup.place.photos.library().unwrap();
+    let known = || library.tour_prints(None).unwrap().len();
+    assert_eq!(known(), 2);
+    let started = setup.begin(TOURS).unwrap();
+    let (first, most) = (Cell::new(None), Cell::new(0));
+    let tell = |now: Progress| {
+        // At most those it is done with, and the next.
+        most.set(most.get().max(known().saturating_sub(2 + now.done)));
+        if first.get().is_none() {
+            first.set(Some(known()));
+        }
+    };
+    go_telling(&setup.place, &setup.accounts, &started, &tell, || {
+        played(|_, _| Ok(berg()))
+    });
+    assert_eq!(first.get(), Some(2));
+    assert!(most.get() <= 1, "{}", most.get());
+    assert_eq!((setup.labelled().0, known()), (4, 4));
+}
+
+#[test]
+fn a_file_somebody_else_read_is_not_read_again() {
+    let setup = Setup::new();
+    setup.folder("a", &["c.jpg"]);
+    let place = &setup.place;
+    let library = place.photos.library().unwrap();
+    let last = *photos(place).last().unwrap();
+    let old = library.tour_prints(None).unwrap()[&last];
+    // Other content, of which the known print says nothing: its state is the same.
+    let file = place.app.photo_file(last).unwrap();
+    let was = fs::metadata(&file).unwrap().modified().unwrap();
+    let mut bytes = fs::read(&file).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&file, bytes).unwrap();
+    let to_time = fs::File::options().write(true).open(&file).unwrap();
+    to_time.set_modified(was).unwrap();
+    library.keep_tour_prints(None, &HashSet::new()).unwrap();
+    // It is done by another thread, while this one is at the photos before.
+    let asked = Cell::new(0);
+    let go_on = || {
+        asked.set(asked.get() + 1);
+        if asked.get() == 2 {
+            library.put_tour_print(None, last, &old).unwrap();
+        }
+        true
+    };
+    hand_over(&place.app, &setup.accounts, &place.photos, None, &go_on).unwrap();
+    assert!(library.tour_prints(None).unwrap()[&last].print == old.print);
+}
+
+#[test]
+fn reading_the_tours_ends_when_it_is_told_to() {
+    let setup = Setup::new();
+    setup.folder("a", &["c.jpg"]);
+    let place = &setup.place;
+    let library = place.photos.library().unwrap();
+    library.keep_tour_prints(None, &HashSet::new()).unwrap();
+    let go_on = || library.tour_prints(None).unwrap().is_empty();
+    hand_over(&place.app, &setup.accounts, &place.photos, None, &go_on).unwrap();
+    assert_eq!(library.tour_prints(None).unwrap().len(), 1);
+}
+
+#[test]
+fn a_content_learned_during_the_run_takes_its_twin_out() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    setup.folder("a", &["c.jpg", "d.jpg"]);
+    // Not read before the run is at it.
+    setup.add_to_tour("c.jpg");
+    let started = setup.begin(ALL).unwrap();
+    assert_eq!(setup.state().running, Some(progress(0, 5)));
+    let (asked, told) = setup.run(&started, |_| Ok(berg()));
+    assert_eq!((asked, told.last()), (4, Some(&progress(4, 4))));
+    assert_eq!(setup.labelled(), (3, 2));
+}
+
+#[test]
+fn a_file_that_changes_while_it_is_prepared_gets_no_label() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    let path = setup.folder("a", &["c.jpg"]);
+    let started = setup.begin(FOLDERS).unwrap();
+    let change = || fs::write(path.join("c.jpg"), b"something else").unwrap();
+    let place = &setup.place;
+    go_preparing(place, &setup.accounts, &started, &|_| {}, &change, || {
+        played(|_, _| panic!("asked"))
+    });
+    assert_eq!(setup.labelled(), (0, 0));
+    assert_eq!(setup.state().problem, None);
+}
+
+#[test]
+fn a_label_that_came_meanwhile_stays() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    let place = &setup.place;
+    let photo = photos(place)[0];
+    let other = core_storage::PhotoLabel {
+        sentence: "Schon da.".into(),
+        ..label()
+    };
+    // From another connection, as the model answers in the thread of the run.
+    let (asked, is_asked) = std::sync::mpsc::channel::<()>();
+    let (go_on, may_go) = std::sync::mpsc::channel::<()>();
+    let started = setup.begin(TOURS).unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| {
+            go(place, &setup.accounts, &started, move |n, _| {
+                if n == 1 {
+                    asked.send(()).unwrap();
+                    let _ = may_go.recv_timeout(Duration::from_secs(10));
+                }
+                Ok(berg())
+            })
+        });
+        is_asked.recv_timeout(Duration::from_secs(10)).unwrap();
+        for photo in photos(place) {
+            place.app.set_photo_label(photo, &other).unwrap();
+        }
+        drop(go_on);
+    });
+    let kept = place.app.photo_label(photo).unwrap().unwrap();
+    assert_eq!(kept.sentence, other.sentence);
+}
+
+#[test]
+fn newer_photos_of_folders_go_before_older_ones_also_later() {
+    let setup = Setup::new();
+    let one = |folder: &str, from: &str, day: &str| {
+        setup.renamed(folder, &[(from, &format!("IMG-{day}-WA0001.jpg"))]);
+    };
+    one("old", "a.jpg", "20230101");
+    one("middle", "b.jpg", "20240101");
+    let started = setup.begin(FOLDERS).unwrap();
+    one("new", "c.jpg", "20250101");
+    one("between", "d.jpg", "20230601");
+    assert!(setup.begin(FOLDERS).is_none());
+    let found = setup.in_folders().into_iter();
+    let newest_first: Vec<Target> = found.map(|photo| Target::Folder(photo.id)).collect();
+    assert_eq!(newest_first.len(), 4);
+    assert_eq!(setup.order(&started), newest_first);
+}
+
+#[test]
+fn what_is_wrong_with_the_library_is_said_once() {
+    let setup = Setup::new();
+    let place = &setup.place;
+    let twins = Twins::of(&place.app, &setup.accounts, &place.photos, None, &|| true);
+    let error = crate::error::CommandError::new("storage", "broken");
+    assert!(twins.complain(&error));
+    assert!(!twins.complain(&error));
 }

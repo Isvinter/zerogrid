@@ -78,7 +78,7 @@ impl Refresher {
 
     /// A trigger. Returns whether the caller is to start a run; otherwise
     /// the running one is followed by one more.
-    fn request(&self) -> bool {
+    pub fn request(&self) -> bool {
         let mut state = self.state();
         let (next, start) = match *state {
             RunState::Idle => (RunState::Running, true),
@@ -89,7 +89,7 @@ impl Refresher {
     }
 
     /// A run ended. Returns whether another one is to follow.
-    fn finished(&self) -> bool {
+    pub fn finished(&self) -> bool {
         let mut state = self.state();
         let (next, again) = match *state {
             RunState::RunningAgain => (RunState::Running, true),

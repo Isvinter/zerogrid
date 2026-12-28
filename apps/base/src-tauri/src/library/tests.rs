@@ -14,6 +14,7 @@ use crate::account::{Viewer, remove_account, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
+use crate::photo_labels::read_tours;
 
 const MINE: Scope = Scope::Unowned;
 const OF_ALEX: Scope = Scope::Owner(ALEX);
@@ -67,7 +68,7 @@ fn go_holding(
     hold: &(dyn Fn() + Sync),
 ) {
     run(&Work {
-        app: &place.app,
+        read_tours: &|| read_tours(&place.app, accounts, &place.photos),
         photos: &place.photos,
         accounts,
         started,
@@ -691,6 +692,45 @@ fn no_folder_is_read_while_somebody_tidies() {
         told.recv_timeout(WAIT).unwrap();
     });
     assert_eq!(told.try_iter().last(), Some(Told::over(folder, None)));
+}
+
+#[test]
+fn tours_are_looked_at_once_after_the_last_folder() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    add(&place, MINE, &folders.with("a", &["a.jpg"])).1.unwrap();
+    place.photos.stop();
+    add(&place, MINE, &folders.with("b", &["b.jpg"])).1.unwrap();
+    place.photos.stop();
+    let looked = Mutex::new(Vec::new());
+    let go = || {
+        run(&Work {
+            photos: &place.photos,
+            accounts: &accounts,
+            started: &place.photos.begin(MINE, None).unwrap().unwrap(),
+            read_tours: &|| {
+                let read = views(&place, MINE).into_iter();
+                looked
+                    .lock()
+                    .unwrap()
+                    .push(read.map(|v| v.photos).sum::<usize>());
+            },
+            tell: &|_| {},
+            hold: &|| {},
+        });
+    };
+    go();
+    assert_eq!(*looked.lock().unwrap(), [2]);
+    // Not for folders that are not connected.
+    for name in ["a", "b"] {
+        fs::rename(
+            folders.0.path().join(name),
+            folders.0.path().join(format!("{name}2")),
+        )
+        .unwrap();
+    }
+    go();
+    assert_eq!(looked.lock().unwrap().len(), 1);
 }
 
 #[test]
