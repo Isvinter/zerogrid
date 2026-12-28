@@ -76,7 +76,7 @@ export class BookPhotoPanel {
     const actions = make("div", "gear-actions");
     actions.append(this.other, this.crop, this.out);
     this.el.append(actions, this.cropNote);
-    this.finder = new PhotoFinder("book-labels", this.tiles, host.labels, {
+    this.finder = new PhotoFinder("book-labels", () => this.tiles, host.labels, {
       changed: () => void this.find(),
       tours: () => this.shown?.book.order.tours ?? [],
       openSettings: () => host.openSettings(),
@@ -212,7 +212,7 @@ export class BookPhotoPanel {
     const { labels, offer, hits, query } = this;
     if (offer === null) return;
     const found = hits && tilesOf(offer.candidates, offer.cover, hits).length;
-    this.finder.show(labels && { ...labels, found, query });
+    this.finder.show(labels && { ...labels, found, query, everywhere: false });
   }
 
   private render({ book, cover, candidates }: Offer): void {

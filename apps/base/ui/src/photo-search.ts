@@ -4,10 +4,10 @@
  * stand above the photos (`PhotoFinder`); the line alone also stands in
  * "Einstellungen → Kreativ".
  */
-import { button, make, textInput } from "./gear-form";
+import { button, check, make, textInput } from "./gear-form";
 import { t } from "./i18n";
 import type { LabelRun } from "./photo-run";
-import { countLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type LineShown, type Query } from "./photo-search-logic";
+import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
 
 speakWith(t);
 
@@ -23,9 +23,14 @@ export class PhotoSearch {
   private readonly kinds: HTMLButtonElement[];
   private shows: string | null = null;
   private readonly typed: Typed;
+  /** "alle Touren", if that is offered. */
+  private readonly all: HTMLInputElement | null = null;
 
-  /** `changed`: 200 ms after the last key press, or at once with a kind or Enter. */
-  constructor(host: { changed(query: Query): void }) {
+  /**
+   * `changed`: 200 ms after the last key press, or at once with a kind, Enter
+   * or "alle Touren", which is there only with `allId`, its id.
+   */
+  constructor(host: { changed(query: Query): void }, allId?: string) {
     this.typed = new Typed(TYPED_MS, () => host.changed(this.query()));
     this.text.placeholder = t("labels.search.example");
     this.text.setAttribute("aria-label", t("labels.search"));
@@ -55,7 +60,15 @@ export class PhotoSearch {
       return kind;
     });
     group.append(...this.kinds);
-    this.el.append(this.text, group);
+    const line = make("div", "photo-search-line");
+    line.append(this.text);
+    if (allId !== undefined) {
+      const { box, input } = check(allId, t("labels.everywhere"));
+      input.addEventListener("change", () => this.typed.now());
+      this.all = input;
+      line.append(box);
+    }
+    this.el.append(line, group);
     this.choose(null);
   }
 
@@ -64,9 +77,20 @@ export class PhotoSearch {
     return { text: this.text.value, shows: this.shows };
   }
 
+  /** Whether it goes over all tours. */
+  everywhere(): boolean {
+    return this.all?.checked === true;
+  }
+
+  /** Takes "alle Touren" back without a word to the host. */
+  stayHere(): void {
+    if (this.all) this.all.checked = false;
+  }
+
   /** Empties the search without a word to the host. */
   reset(): void {
     this.typed.drop();
+    this.stayHere();
     this.text.value = "";
     this.choose(null);
   }
@@ -201,23 +225,15 @@ export class LabelLine {
 }
 
 export interface PhotoFinderHost extends Omit<LabelLineHost, "focusLost"> {
-  /** What is looked for changed. */
+  /** What is looked for changed, or where. */
   changed(): void;
+  /** The id of "alle Touren", if that is offered. */
+  allId?: string;
 }
 
-export interface Findings {
-  /** How many photos fit; `null`: nothing is looked for. */
-  found: number | null;
+export interface Findings extends FinderCounts {
   /** What `found` was asked with. */
   query: Query;
-  /** All photos there are to choose from. */
-  all: number;
-  /** Without a label. */
-  unlabelled: number;
-  /** Some of those could get one. */
-  can: boolean;
-  /** There are labels to look among. */
-  searchable: boolean;
 }
 
 /** The search and its line, as they stand above photos. */
@@ -226,14 +242,14 @@ export class PhotoFinder {
   readonly search: PhotoSearch;
   private readonly line: LabelLine;
 
-  /** `id` begins the ids of its buttons; `tiles` stands below it. */
+  /** `id` begins the ids of its buttons; `tiles` tells what stands below it. */
   constructor(
     id: string,
-    private readonly tiles: HTMLElement,
+    private readonly tiles: () => HTMLElement,
     private readonly run: LabelRun,
     private readonly host: PhotoFinderHost,
   ) {
-    this.search = new PhotoSearch({ changed: () => host.changed() });
+    this.search = new PhotoSearch({ changed: () => host.changed() }, host.allId);
     this.line = new LabelLine(id, run, {
       tours: () => host.tours(),
       openSettings: host.openSettings && (() => host.openSettings?.()),
@@ -248,7 +264,7 @@ export class PhotoFinder {
 
   /** `null`: nothing is known of the photos, or there are none. */
   show(found: Findings | null): void {
-    keepPlace(this.tiles, () => this.render(found));
+    keepPlace(this.tiles(), () => this.render(found));
   }
 
   private render(found: Findings | null): void {
@@ -256,14 +272,10 @@ export class PhotoFinder {
     if (found === null) {
       this.line.show(null);
     } else {
-      const { searchable, can } = found;
       // Else the progress of the run says what is open.
       const told = this.run.busy() && this.run.covers(this.host.tours()) ? 0 : found.unlabelled;
-      this.line.show({
-        text: searchable ? countLine(found.found, found.all, told) : "",
-        start: can ? t(searchable ? "labels.start.rest" : "labels.start") : null,
-        query: found.found === null ? "" : JSON.stringify(found.query),
-      });
+      const looked = found.found === null ? "" : JSON.stringify(found.query);
+      this.line.show({ ...finderLine({ ...found, unlabelled: told }), query: (found.everywhere ? "*" : "") + looked });
     }
     this.el.hidden = this.search.el.hidden && this.line.el.hidden;
   }
@@ -274,7 +286,7 @@ function keepPlace(el: HTMLElement, change: () => void): void {
   const sidebar = el.closest("#sidebar");
   const before = el.getBoundingClientRect().top;
   change();
-  if (sidebar && sidebar.scrollTop > 0) sidebar.scrollTop += el.getBoundingClientRect().top - before;
+  if (sidebar && sidebar.scrollTop > 0 && el.getClientRects().length > 0) sidebar.scrollTop += el.getBoundingClientRect().top - before;
 }
 
 /** Sets a text only if it is another one: what somebody marked in it stays marked. */

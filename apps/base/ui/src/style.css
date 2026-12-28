@@ -178,7 +178,9 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 #tab-photos button { aspect-ratio: 1; }
 #tab-photos #photo-add-tile { padding: 4px; border: 1px dashed var(--accent); color: var(--accent); font-size: 12px; }
 .photo-search { display: flex; flex-direction: column; gap: var(--zg-space-2); }
-.photo-search input { margin: 0; }
+.photo-search-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); }
+.photo-search-line input[type="text"] { flex: 1 1 130px; width: 0; min-width: 0; margin: 0; }
+.photo-search-line .check { white-space: nowrap; cursor: pointer; }
 .photo-kinds { display: flex; flex-wrap: wrap; gap: var(--zg-space-1); }
 .photo-kinds button { padding: 3px var(--zg-space-2); font-size: 12px; }
 .photo-kinds button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
@@ -192,6 +194,16 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 /* It belongs to the tab "Fotos", but stands above its grid, not in it. */
 #photo-finder:has(+ #tab-photos[hidden]), .photo-finder[hidden], .photo-finder [hidden], .photo-labels[hidden], .photo-labels [hidden] { display: none; }
 #photo-labels-all { position: relative; }
+/* The hits of all tours take the place of the photos of the open one. */
+#photo-finder.everywhere + #tab-photos, #tab-photos[hidden] + #photo-hits, #photo-hits[hidden] { display: none; }
+#photo-hits { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+#photo-hits .photo-grid { gap: var(--zg-space-2) var(--zg-space-1); }
+#photo-hits-more { align-self: center; }
+.photo-hit { display: flex; flex-direction: column; min-width: 0; padding: 0 0 var(--zg-space-1); overflow: hidden; text-align: left; }
+.photo-hit :is(img, .photo-pending) { display: block; flex: none; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+.photo-hit .photo-pending { display: grid; }
+:is(.photo-hit-tour, .photo-hit-day) { width: 100%; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--zg-font-label); }
+.photo-hit-day { padding-top: 0; color: var(--zg-muted); font-variant-numeric: tabular-nums; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
   border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);

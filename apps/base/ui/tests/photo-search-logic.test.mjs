@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { countLine, KINDS, looksFor, openLine, problemLine, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -163,4 +163,32 @@ test("a problem is said when it comes, and nothing when the line comes into sigh
   assert.equal(spoken(shown({ runs: true }), silent), "Ollama antwortet nicht.");
   assert.equal(spoken(silent, silent), null);
   assert.equal(spoken(silent, shown({})), null);
+});
+
+test("a search is said before the end of a run that is no longer looked at", () => {
+  const now = shown({ query: "*", text: "Gib ein Suchwort ein oder wähle eine Art.", open: false });
+  assert.equal(spoken(shown({ runs: true }), now), now.text);
+});
+
+test("over all tours nothing is shown until something is looked for", () => {
+  const all = { all: 380, unlabelled: 68, can: true, searchable: true, everywhere: true };
+  assert.deepEqual(finderLine({ ...all, found: null }), { text: "Gib ein Suchwort ein oder wähle eine Art.", start: null });
+  assert.deepEqual(finderLine({ ...all, found: 31 }), { text: "31 von 380 · 68 noch nicht eingeordnet", start: "Alle Fotos einordnen" });
+  assert.deepEqual(finderLine({ ...all, found: 0, unlabelled: 0, can: false }), { text: "Kein Foto passt.", start: null });
+});
+
+test("one tour offers the rest, and without any label only the button", () => {
+  const tour = { all: 24, unlabelled: 3, can: true, searchable: true, everywhere: false };
+  assert.deepEqual(finderLine({ ...tour, found: null }), { text: "3 noch nicht eingeordnet", start: "Einordnen" });
+  assert.deepEqual(finderLine({ ...tour, found: null, unlabelled: 24, searchable: false }), { text: "", start: "Fotos einordnen" });
+  assert.deepEqual(finderLine({ ...tour, found: 2, can: false }), { text: "2 von 24 · 3 noch nicht eingeordnet", start: null });
+});
+
+test("of many hits the first ones are shown, and more on request", () => {
+  const found = Array.from({ length: 130 }, (_, i) => i);
+  assert.equal(HITS_STEP, 60);
+  assert.deepEqual(shownHits(found, 60), { hits: found.slice(0, 60), more: true });
+  assert.deepEqual(shownHits(found, 120).more, true);
+  assert.deepEqual(shownHits(found, 180), { hits: found, more: false });
+  assert.deepEqual(shownHits(found.slice(0, 60), 60).more, false);
 });

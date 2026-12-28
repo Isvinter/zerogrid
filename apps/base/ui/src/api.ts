@@ -1784,9 +1784,16 @@ export interface LabelState {
   problem: string | null;
 }
 
+export interface FoundPhoto {
+  media: string;
+  tour: string;
+  tour_name: string | null;
+  time_ms: number | null;
+}
+
 export interface FoundPhotos {
   /** The newest tour first, and by time within it. */
-  found: { media: string; tour: string; tour_name: string | null; time_ms: number | null }[];
+  found: FoundPhoto[];
   /** How many of those looked among have no label yet, but could get one. */
   unlabelled: number;
 }

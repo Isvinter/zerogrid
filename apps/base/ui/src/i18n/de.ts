@@ -344,6 +344,11 @@ export const de = {
 
   "labels.search": "Fotos suchen",
   "labels.search.example": "Suchen, z. B. Gipfelkreuz",
+  "labels.everywhere": "alle Touren",
+  "labels.everywhere.empty": "Gib ein Suchwort ein oder wähle eine Art.",
+  "labels.more": "Mehr zeigen",
+  "labels.gone.tour": "Diese Tour gibt es nicht mehr.",
+  "labels.gone.photo": "Dieses Foto gibt es nicht mehr, oder seine Datei fehlt.",
   "labels.shows": "Art des Fotos",
   "labels.shows.all": "Alle",
   "labels.shows.landscape": "Landschaft",

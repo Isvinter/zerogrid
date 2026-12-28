@@ -308,9 +308,16 @@ export class PhotoStrip {
       return;
     }
     this.action(async () => {
-      await this.tours.select(tour);
-      this.open(id);
+      await this.openOf(tour, id);
     })();
+  }
+
+  /** Opens a photo of any tour, which is selected first; `false`: that did not work. */
+  async openOf(tour: string, id: string): Promise<boolean> {
+    if (tour !== this.detail?.record.id) await this.tours.select(tour);
+    if (tour !== this.detail?.record.id) return false;
+    this.open(id);
+    return this.current === id;
   }
 
   /**

@@ -708,6 +708,7 @@ const labelRun = new LabelRun(photoSearch);
 // After the photos: it counts those they show.
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
   openSettings: () => shell.show("creative-models"),
+  showMessage: (text) => showMessage(text),
   showError,
 });
 const allLabels = new AllPhotoLabels(labelRun, showError);

@@ -3,18 +3,20 @@
  * "Fotos", the label in the large view, and "Fotos einordnen" for all
  * photos in "Einstellungen → Kreativ". Only what is in sight asks the core.
  */
-import { photoSearch, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
+import { photoSearch, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
+import { PhotoHits } from "./photo-hits";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoFinder } from "./photo-search";
 import { looksFor, openLine, ShownLabel, type Query } from "./photo-search-logic";
 import type { PhotoStrip } from "./photos";
-import { isFlight } from "./tour-filter";
-import type { ToursPanel } from "./tours";
+import { beginOf, isFlight, isUsable } from "./tour-filter";
+import { day, type ToursPanel } from "./tours";
 
 export interface PhotoLabelsHost {
   openSettings(): void;
+  showMessage(text: string): void;
   showError(e: unknown): void;
 }
 
@@ -23,7 +25,14 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 /** Photos of these tours, or of all, that have no label but could get one. */
 const unlabelled = ({ labelled, all }: LabelState): number => all - labelled;
 
-/** The photos of the open tour. */
+/** What is known of the labels: of the open tour, or of all tours. */
+interface Known extends LabelState {
+  everywhere: boolean;
+  /** There are labels to look among, if only those of other tours. */
+  searchable: boolean;
+}
+
+/** The photos of the open tour, and with "alle Touren" those of all. */
 export class TourPhotoLabels {
   private readonly finder: PhotoFinder;
   private readonly label: ShownLabel;
@@ -31,7 +40,12 @@ export class TourPhotoLabels {
   private tour: string | null = null;
   /** Its photos, and whether their files are on this computer. */
   private known = new Map<string, boolean>();
-  private state: LabelState | null = null;
+  private state: Known | null = null;
+  /** Other tours have labels; `null`: not asked since this one was opened. */
+  private elsewhere: boolean | null = null;
+  private readonly hits: PhotoHits;
+  /** The tour of the hit being opened: the search stays for it. */
+  private opening: string | null = null;
   /** How many photos fit; `null`: nothing is looked for. */
   private found: number | null = null;
   /** What `found` was asked with. */
@@ -42,19 +56,28 @@ export class TourPhotoLabels {
   private finds = 0;
 
   constructor(
-    tours: ToursPanel,
+    private readonly tours: ToursPanel,
     private readonly photos: PhotoStrip,
     private readonly run: LabelRun,
     private readonly host: PhotoLabelsHost,
   ) {
-    this.finder = new PhotoFinder("tour-labels", $("tab-photos"), run, {
-      changed: () => void this.find(),
-      tours: () => (this.tour === null ? [] : [this.tour]),
+    this.finder = new PhotoFinder("tour-labels", () => $(this.finder?.search.everywhere() ? "photo-hits" : "tab-photos"), run, {
+      allId: "photo-search-all",
+      changed: () => {
+        // Else what is known is of the photos shown until now.
+        const same = this.state?.everywhere === this.finder.search.everywhere();
+        void (same ? this.find() : this.look());
+      },
+      tours: () => (this.state?.everywhere ? null : this.tour === null ? [] : [this.tour]),
       openSettings: () => host.openSettings(),
       showError: (e) => host.showError(e),
     });
     this.finder.el.id = "photo-finder";
     $("photo-finder").replaceWith(this.finder.el);
+    this.hits = new PhotoHits($("photo-hits"), {
+      describe: (hit) => this.describe(hit),
+      open: (hit) => void this.open(hit),
+    });
     this.label = new ShownLabel({ ask: photoSearch.label, wait: hideLabel, show: showLabel });
     photos.onLarge((id) => this.label.of(id));
     run.follow({
@@ -88,12 +111,13 @@ export class TourPhotoLabels {
     if (tour !== this.tour) {
       this.tour = tour;
       this.state = null;
-      this.clear();
+      this.elsewhere = null;
+      if (this.opening === null || (tour !== null && tour !== this.opening)) this.clear();
       this.render();
     } else if (tour !== null) {
       // The run does not know those that came, nor those whose file came.
       if ([...photos].some(([id, here]) => here && !before.get(id))) this.run.photosChanged([tour]);
-      if ([...photos.keys()].some((id) => !before.has(id))) {
+      if (!this.finder.search.everywhere() && [...photos.keys()].some((id) => !before.has(id))) {
         // Else what was just added is nowhere to be seen.
         this.clear();
         this.render();
@@ -114,13 +138,21 @@ export class TourPhotoLabels {
     const { tour } = this;
     const look = ++this.looks;
     if (!this.active || tour === null) return;
+    const everywhere = this.finder.search.everywhere();
     try {
-      const state = await this.run.look([tour]);
+      const state = await this.run.look(everywhere ? null : [tour]);
       if (state === null || look !== this.looks) return;
-      this.state = state;
-      if (state.labelled === 0) this.clear();
+      // Asked once for each tour that is opened, as only that shows "alle Touren" there.
+      if (!everywhere && state.labelled === 0 && this.elsewhere === null) {
+        const all = await this.run.look(null);
+        if (all === null || look !== this.looks) return;
+        this.elsewhere = all.labelled > 0;
+      }
+      const searchable = everywhere || state.labelled > 0 || this.elsewhere === true;
+      this.state = { ...state, everywhere, searchable };
       // Before the line, so that both are of the same labels.
-      else await this.find();
+      if (searchable) await this.find();
+      else this.clear();
       if (look === this.looks) this.render();
     } catch (e) {
       if (look === this.looks) this.host.showError(e);
@@ -128,35 +160,78 @@ export class TourPhotoLabels {
   }
 
   private async find(): Promise<void> {
-    const { tour } = this;
+    const { tour, state } = this;
     const query = this.finder.search.query();
     const find = ++this.finds;
-    if (tour === null) return;
+    if (tour === null || state === null) return;
+    const { everywhere } = state;
+    const fresh = JSON.stringify(query) !== JSON.stringify(this.query);
     if (!looksFor(query)) {
       this.found = null;
-      this.photos.showOnly(null);
+      this.query = query;
+      if (everywhere) this.hits.show([], true);
+      else this.photos.showOnly(null);
       this.render();
       return;
     }
     try {
-      const { found } = await photoSearch.find(query, { tours: [tour] });
+      const { found } = await photoSearch.find(query, everywhere ? "all" : { tours: [tour] });
       if (find !== this.finds) return;
-      this.found = this.photos.showOnly(new Set(found.map(({ media }) => media)));
       this.query = query;
+      if (everywhere) {
+        this.hits.show(found, fresh);
+        this.found = found.length;
+      } else {
+        this.found = this.photos.showOnly(new Set(found.map(({ media }) => media)));
+      }
       this.render();
     } catch (e) {
       if (find === this.finds) this.host.showError(e);
     }
   }
 
+  private describe({ tour, tour_name, time_ms }: FoundPhoto): { name: string; day: string } {
+    const item = this.tours.item(tour);
+    const time = isUsable(time_ms) ? time_ms : item && beginOf(item);
+    return { name: tour_name ?? this.tours.titleOf(tour) ?? "", day: time === null ? "" : day(time) };
+  }
+
+  /** Opens a hit as a pin on the map does. The words stay, so that "alle Touren" leads back to the hits. */
+  private async open({ media, tour }: FoundPhoto): Promise<void> {
+    if (this.opening !== null) return;
+    if (!this.tours.knows(tour)) {
+      this.host.showMessage(t("labels.gone.tour"));
+      void this.look();
+      return;
+    }
+    this.host.showMessage("");
+    this.opening = tour;
+    this.finder.search.stayHere();
+    try {
+      const opened = await this.photos.openOf(tour, media);
+      if (!opened && !this.tours.knows(tour)) this.host.showMessage(t("labels.gone.tour"));
+      else if (!opened && this.tour === tour) this.host.showMessage(t("labels.gone.photo"));
+    } catch (e) {
+      this.host.showError(e);
+    } finally {
+      this.opening = null;
+      if (this.tour !== tour) this.clear();
+      void this.look();
+    }
+  }
+
   private render(): void {
     const { state, found, query } = this;
+    const everywhere = state?.everywhere === true;
+    this.finder.el.classList.toggle("everywhere", everywhere);
+    this.hits.el.hidden = !everywhere;
     if (state === null) {
       this.finder.show(null);
       return;
     }
     const open = unlabelled(state);
-    this.finder.show({ found, query, all: this.photos.count(), unlabelled: open, can: open > 0, searchable: state.labelled > 0 });
+    const all = everywhere ? state.all : this.photos.count();
+    this.finder.show({ found, query, all, unlabelled: open, can: open > 0, searchable: state.searchable, everywhere });
   }
 }
 

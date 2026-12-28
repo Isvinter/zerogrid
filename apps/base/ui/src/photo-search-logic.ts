@@ -39,6 +39,36 @@ export function countLine(found: number | null, all: number, unlabelled: number)
   return [say("labels.found", { found, all }), open].filter((part) => part).join(" · ");
 }
 
+export interface FinderCounts {
+  /** How many photos fit; `null`: nothing is looked for. */
+  found: number | null;
+  /** All photos there are to choose from. */
+  all: number;
+  /** Without a label. */
+  unlabelled: number;
+  /** Some of those could get one. */
+  can: boolean;
+  /** There are labels to look among. */
+  searchable: boolean;
+  /** The search goes over all tours. */
+  everywhere: boolean;
+}
+
+/** The line above photos, and the button that labels the rest, if there is any. */
+export function finderLine({ found, all, unlabelled, can, searchable, everywhere }: FinderCounts): { text: string; start: string | null } {
+  if (everywhere && found === null) return { text: say("labels.everywhere.empty"), start: null };
+  const start = everywhere ? "labels.start.all" : searchable ? "labels.start.rest" : "labels.start";
+  return { text: searchable ? countLine(found, all, unlabelled) : "", start: can ? say(start) : null };
+}
+
+/** So many hits of all tours are shown at first, and with each "Mehr zeigen". */
+export const HITS_STEP = 60;
+
+export const shownHits = <T>(found: T[], limit: number): { hits: T[]; more: boolean } => ({
+  hits: found.slice(0, limit),
+  more: found.length > limit,
+});
+
 /** The line of "Einstellungen → Kreativ". */
 export const openLine = ({ labelled, unlabelled }: { labelled: number; unlabelled: number }): string =>
   say("labels.all", { labelled, all: labelled + unlabelled });
@@ -89,10 +119,9 @@ export function spoken(before: LineShown | null, now: LineShown): string | null 
   // It comes into sight, and is read like everything else there.
   if (before === null) return null;
   if (now.problem !== null && now.problem !== before.problem) return problemLine(now.problem);
-  if (before.runs && !now.runs && now.problem === null) {
-    return now.open ? [say("labels.over"), now.text].filter((part) => part).join(" ") : say("labels.done");
-  }
-  return now.query !== before.query && now.text !== "" ? now.text : null;
+  if (now.query !== before.query && now.text !== "") return now.text;
+  if (!before.runs || now.runs || now.problem !== null) return null;
+  return now.open ? [say("labels.over"), now.text].filter((part) => part).join(" ") : say("labels.done");
 }
 
 /** Does something a while after the last key press. */
