@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use core_storage::{LabelledPhoto, PhotoLabel};
+use core_storage::{LabelledPhoto, PhotoLabel, TourHead};
 use uuid::Uuid;
 
 use crate::media::is_media_path;
@@ -28,14 +28,6 @@ pub struct PhotosByLabel {
     pub unlabelled: Vec<Uuid>,
     /// How many others have no label, as their files are not here.
     pub missing_files: usize,
-}
-
-/// What a list of photos says of their tour.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TourHead {
-    pub name: Option<String>,
-    pub started_at_ms: Option<i64>,
-    pub created_at_ms: i64,
 }
 
 impl App {
@@ -100,20 +92,10 @@ impl App {
         self.media_path(media).filter(|file| file.is_file())
     }
 
-    /// What a list of photos says of these tours; without those that are gone
-    /// or cannot be read. The beginning of a tour is looked for among all its
-    /// points, so name only tours that are shown.
-    pub fn tour_heads(&self, tours: &HashSet<Uuid>) -> HashMap<Uuid, TourHead> {
-        let inner = self.shared.inner();
-        let head = |id: &Uuid| {
-            let tour = inner.storage.track(*id).ok()?;
-            let head = TourHead {
-                name: tour.name,
-                started_at_ms: tour.started_at_ms,
-                created_at_ms: tour.created_at_ms,
-            };
-            Some((*id, head))
-        };
-        tours.iter().filter_map(head).collect()
+    /// Name and beginning of these tours; without those that are gone.
+    pub fn tour_heads(&self, tours: &HashSet<Uuid>) -> Result<HashMap<Uuid, TourHead>, AppError> {
+        let tours: Vec<Uuid> = tours.iter().copied().collect();
+        let heads = self.shared.inner().storage.tour_heads(&tours)?;
+        Ok(heads.into_iter().map(|head| (head.id, head)).collect())
     }
 }

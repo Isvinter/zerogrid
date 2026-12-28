@@ -71,7 +71,7 @@ pub use package::{
     Elevation, MediaInfo, PACKAGE_FORMAT, PACKAGE_VERSION, SectionInfo, TourInfo, TourManifest,
     notes_markdown, package_path, tour_manifest,
 };
-pub use photo_labels::{PhotoRange, PhotosByLabel, TourHead};
+pub use photo_labels::{PhotoRange, PhotosByLabel};
 pub use photos::picture_ext;
 pub use plan::{
     KnownPosition, Leg, LegError, LegSpec, MAX_POSITION_AGE_S, PlanRequest, RoutePlan, RoutePoint,

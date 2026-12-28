@@ -15,8 +15,9 @@ use crate::books::Books;
 use crate::build::blocking;
 use crate::error::{CommandError, CommandResult};
 
-/// Tells how far the run is, at most twice a second, and once when it is over
-/// or stopped: then the state says `running: null`.
+/// Tells how far the run is, at most twice a second, at once when it begins or
+/// stops to wait for a book or a text, and once when it is over or stopped:
+/// then the state says `running: null`.
 const LABELS_EVENT: &str = "photos:labels";
 
 fn tell(handle: &AppHandle, progress: Progress) {

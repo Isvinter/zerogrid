@@ -39,6 +39,10 @@ pub struct PhotoLabels {
 struct State {
     running: Option<Running>,
     problem: Option<&'static str>,
+    /// Photos this computer could not prepare since Base was started, through
+    /// no fault that is known. They come last, or they would end each run
+    /// before the others have their turn.
+    failed: HashSet<Uuid>,
 }
 
 struct Running {
@@ -50,6 +54,7 @@ struct Running {
     /// All that were ever in `open`: none is tried twice.
     taken: HashSet<Uuid>,
     done: usize,
+    waiting: bool,
 }
 
 /// How many photos the run is done with, also those without a good answer.
@@ -57,6 +62,8 @@ struct Running {
 pub struct Progress {
     done: usize,
     total: usize,
+    /// Whether it waits until a book is made or a text written.
+    waiting: bool,
 }
 
 /// A run that counts as running until it is over or stopped.
@@ -69,6 +76,8 @@ struct Started {
 #[derive(Debug, PartialEq)]
 enum Next {
     Photo(Uuid),
+    /// There is one, but not while a book is made or a text written.
+    Wait,
     /// It was the last one; from now on there is no run.
     Over(Progress),
     /// The run was stopped before.
@@ -92,18 +101,22 @@ fn range_of(tours: Option<&[Uuid]>) -> PhotoRange<'_> {
 }
 
 impl Running {
-    fn add(&mut self, photos: Vec<Uuid>) {
+    fn add(&mut self, photos: Vec<Uuid>, failed: &HashSet<Uuid>) {
         for photo in photos {
             if self.taken.insert(photo) {
                 self.open.push_back(photo);
             }
         }
+        // Stable: the others stay in their order.
+        let open = self.open.make_contiguous();
+        open.sort_by_key(|photo| failed.contains(photo));
     }
 
     fn progress(&self) -> Progress {
         Progress {
             done: self.done,
             total: self.taken.len(),
+            waiting: self.waiting,
         }
     }
 }
@@ -142,9 +155,10 @@ impl PhotoLabels {
     ) -> CommandResult<Option<Started>> {
         let owner = owner_of(scope)?;
         let photos = app.photos_by_label(range_of(tours))?.unlabelled;
-        let mut state = self.state();
+        let mut guard = self.state();
+        let state = &mut *guard;
         if let Some(running) = state.running.as_mut().filter(|r| r.owner == owner) {
-            running.add(photos);
+            running.add(photos, &state.failed);
             running.by_user |= by_user;
             return Ok(None);
         }
@@ -163,8 +177,9 @@ impl PhotoLabels {
             open: VecDeque::new(),
             taken: HashSet::new(),
             done: 0,
+            waiting: false,
         };
-        running.add(photos);
+        running.add(photos, &state.failed);
         state.running = Some(running);
         Ok(Some(Started { owner, stop }))
     }
@@ -178,17 +193,34 @@ impl PhotoLabels {
         state.end(None)
     }
 
-    /// The next photo of the run. Looking for one and ending are one step, so
-    /// that none is lost that is added just then.
-    fn next(&self, started: &Started, problem: Option<&'static str>) -> Next {
+    /// The next photo of the run, unless the model is `busy`. Looking for one and
+    /// ending are one step, so that none is lost that is added just then; and a
+    /// run that has none left ends whatever the model does.
+    fn next(&self, started: &Started, busy: bool, problem: Option<&'static str>) -> Next {
         let mut state = self.state();
         let Some(running) = state.of(started) else {
             return Next::Stopped;
         };
+        if busy && !running.open.is_empty() {
+            return Next::Wait;
+        }
         if let Some(photo) = running.open.pop_front() {
             return Next::Photo(photo);
         }
         state.end(problem).map_or(Next::Stopped, Next::Over)
+    }
+
+    /// Notes whether the run waits; returns what is to be told if that is new.
+    fn set_waiting(&self, started: &Started, waiting: bool) -> Option<Progress> {
+        let mut state = self.state();
+        let running = state.of(started)?;
+        let was = std::mem::replace(&mut running.waiting, waiting);
+        (was != waiting).then(|| running.progress())
+    }
+
+    /// This computer could not prepare the photo.
+    fn failed(&self, photo: Uuid) {
+        self.state().failed.insert(photo);
     }
 
     /// The run is done with a photo.

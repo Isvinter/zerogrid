@@ -94,7 +94,9 @@ fn photos_are_told_apart_by_label_and_file() {
     assert_eq!(app.photo_label(labelled).unwrap(), Some(label()));
     assert_eq!(app.photo_label(open).unwrap(), None);
     assert!(app.photo_label(Uuid::from_u128(7)).is_err());
-    let heads = app.tour_heads(&HashSet::from([a, Uuid::from_u128(7)]));
+    let heads = app
+        .tour_heads(&HashSet::from([a, Uuid::from_u128(7)]))
+        .unwrap();
     assert_eq!(heads.len(), 1);
     assert_eq!(heads[&a].name.as_deref(), Some("Seeweg"));
     assert_eq!(heads[&a].started_at_ms, Some(1_800_000_000_000));

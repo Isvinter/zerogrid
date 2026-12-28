@@ -14,6 +14,7 @@ use crate::account::{Accounts, Viewer, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, PLAIN, Place, code, json_of};
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
+use crate::pictures::tests::with_exif;
 
 const MINE: Scope = Scope::Unowned;
 const WAIT: Duration = Duration::from_secs(20);
@@ -56,9 +57,7 @@ fn go(
     started: &Started,
     answer: impl Fn(usize, &[u8]) -> Said + 'static,
 ) -> Vec<Progress> {
-    go_with(place, accounts, started, || {
-        Ok(Box::new(Played(answer, Cell::new(0))))
-    })
+    go_with(place, accounts, started, || played(answer))
 }
 
 fn go_with(
@@ -68,16 +67,31 @@ fn go_with(
     open: impl FnOnce() -> Opened,
 ) -> Vec<Progress> {
     let told = Mutex::new(Vec::new());
+    let tell = |progress| told.lock().unwrap().push(progress);
+    go_telling(place, accounts, started, &tell, open);
+    told.into_inner().unwrap()
+}
+
+fn go_telling(
+    place: &Place,
+    accounts: &Accounts,
+    started: &Started,
+    tell: &dyn Fn(Progress),
+    open: impl FnOnce() -> Opened,
+) {
     let work = Work {
         app: &place.app,
         accounts,
         books: &place.books,
         labels: &place.labels,
         started,
-        tell: &|progress| told.lock().unwrap().push(progress),
+        tell,
     };
     run(&work, open, |_| {});
-    told.into_inner().unwrap()
+}
+
+fn played(answer: impl Fn(usize, &[u8]) -> Said + 'static) -> Opened {
+    Ok(Box::new(Played(answer, Cell::new(0))))
 }
 
 fn begin(place: &Place, scope: Scope) -> Option<Started> {
@@ -89,7 +103,18 @@ fn state(place: &Place, scope: Scope) -> LabelState {
 }
 
 fn progress(done: usize, total: usize) -> Progress {
-    Progress { done, total }
+    Progress {
+        done,
+        total,
+        waiting: false,
+    }
+}
+
+fn waiting(done: usize, total: usize) -> Progress {
+    Progress {
+        waiting: true,
+        ..progress(done, total)
+    }
 }
 
 fn labelled(place: &Place) -> usize {
@@ -123,11 +148,17 @@ fn only_what_is_missing_is_labelled() {
     needs_ffmpeg!();
     let place = Place::new();
     let accounts = accounts_of(&place.app);
+    let has_exif = |jpeg: &[u8]| jpeg.windows(4).any(|part| part == b"Exif");
+    for photo in photos(&place) {
+        let file = place.app.photo_file(photo).unwrap();
+        with_exif(&file, 6);
+        assert!(has_exif(&std::fs::read(file).unwrap()));
+    }
     let started = begin(&place, MINE).unwrap();
-    let told = go(&place, &accounts, &started, |_, jpeg| {
+    let told = go(&place, &accounts, &started, move |_, jpeg| {
         assert!(jpeg.starts_with(&[0xFF, 0xD8]));
         // Nothing of what the camera wrote.
-        assert!(!jpeg.windows(4).any(|part| part == b"Exif"));
+        assert!(!has_exif(jpeg));
         Ok(berg())
     });
     assert_eq!(told.first(), Some(&progress(0, 2)));
@@ -166,7 +197,13 @@ fn only_what_is_missing_is_labelled() {
 }
 
 /// Lets a run ask for its first photo, does `then` and lets the answer come.
-fn during_a_request(place: &Place, accounts: &Accounts, scope: Scope, then: impl FnOnce()) {
+/// Returns how often more it asked.
+fn during_a_request(
+    place: &Place,
+    accounts: &Accounts,
+    scope: Scope,
+    then: impl FnOnce(),
+) -> usize {
     let started = begin(place, scope).unwrap();
     let (asked, is_asked) = mpsc::channel();
     let (go_on, may_go) = mpsc::channel::<()>();
@@ -182,9 +219,8 @@ fn during_a_request(place: &Place, accounts: &Accounts, scope: Scope, then: impl
         then();
         drop(go_on);
         run.join().unwrap();
-        // How often more it asked.
-        assert!(is_asked.try_iter().count() < 3);
-    });
+        is_asked.try_iter().count()
+    })
 }
 
 #[test]
@@ -193,11 +229,12 @@ fn a_stopped_run_is_over_at_once_and_stores_nothing_more() {
     let place = Place::new();
     let accounts = accounts_of(&place.app);
     // As when Base is closed: nobody waits for the model.
-    during_a_request(&place, &accounts, MINE, || {
+    let more = during_a_request(&place, &accounts, MINE, || {
         assert_eq!(state(&place, MINE).running, Some(progress(0, 2)));
         assert_eq!(place.labels.stop(), Some(progress(0, 2)));
         assert_eq!(state(&place, MINE).running, None);
     });
+    assert_eq!(more, 0);
     assert_eq!((labelled(&place), photos(&place).len()), (0, 2));
 
     // What was done before the stop stays.
@@ -219,7 +256,7 @@ fn a_new_run_after_a_stop_waits_for_the_last_answer() {
     let accounts = accounts_of(&place.app);
     std::thread::scope(|threads| {
         let (second, is_second) = mpsc::channel();
-        during_a_request(&place, &accounts, MINE, || {
+        let more = during_a_request(&place, &accounts, MINE, || {
             place.labels.stop();
             let started = begin(&place, MINE).unwrap();
             let (place, accounts) = (&place, &accounts);
@@ -232,6 +269,7 @@ fn a_new_run_after_a_stop_waits_for_the_last_answer() {
             let early = is_second.recv_timeout(Duration::from_millis(1500));
             assert!(early.is_err(), "two requests at the same time");
         });
+        assert_eq!(more, 0);
         is_second.recv_timeout(WAIT).unwrap();
     });
     assert_eq!(labelled(&place), 2);
@@ -268,18 +306,164 @@ fn it_waits_while_a_book_is_made_or_a_text_written() {
 }
 
 #[test]
-fn it_can_be_stopped_while_it_waits() {
+fn a_run_without_a_photo_left_does_not_wait_for_a_book() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let started = begin(&place, MINE).unwrap();
+    let (asked, is_asked) = mpsc::channel();
+    let (go_on, may_go) = mpsc::channel::<()>();
+    let (tell, told) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| {
+            let tell = |progress| tell.send(progress).unwrap();
+            go_telling(&place, &accounts, &started, &tell, || {
+                played(move |_, _| {
+                    asked.send(()).unwrap();
+                    let _ = may_go.recv_timeout(WAIT);
+                    Ok(berg())
+                })
+            })
+        });
+        is_asked.recv_timeout(WAIT).unwrap();
+        go_on.send(()).unwrap();
+        // The last photo is at the model when a text is asked for.
+        is_asked.recv_timeout(WAIT).unwrap();
+        let writing = place.books.alone();
+        drop(go_on);
+        let mut last = None;
+        while let Ok(progress) = told.recv_timeout(Duration::from_secs(3)) {
+            last = Some(progress);
+        }
+        let running = state(&place, MINE).running;
+        drop(writing);
+        run.join().unwrap();
+        assert_eq!((running, last), (None, Some(progress(2, 2))));
+    });
+}
+
+#[test]
+fn it_tells_that_it_waits_and_can_be_stopped_then() {
     let place = Place::new();
     let accounts = accounts_of(&place.app);
     let _writing = place.books.alone();
     let started = begin(&place, MINE).unwrap();
+    let (tell, told) = mpsc::channel();
     std::thread::scope(|threads| {
-        let run = threads.spawn(|| go(&place, &accounts, &started, |_, _| panic!("asked")));
-        std::thread::sleep(Duration::from_millis(100));
+        threads.spawn(|| {
+            let tell = |progress| tell.send(progress).unwrap();
+            go_telling(&place, &accounts, &started, &tell, || {
+                played(|_, _| panic!("asked"))
+            });
+        });
+        let next = || told.recv_timeout(WAIT).unwrap();
+        assert_eq!((next(), next()), (progress(0, 2), waiting(0, 2)));
+        assert_eq!(state(&place, MINE).running, Some(waiting(0, 2)));
+        // Were it to wait on, the test would never end.
         place.labels.stop();
-        // Were it still waiting, this would never end.
-        assert_eq!(run.join().unwrap(), [progress(0, 2)]);
     });
+    // Once is enough.
+    assert_eq!(told.try_iter().count(), 0);
+}
+
+#[test]
+fn a_book_started_while_a_photo_is_prepared_comes_first() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let started = begin(&place, MINE).unwrap();
+    let (asked, is_asked) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| {
+            go(&place, &accounts, &started, move |_, _| {
+                asked.send(()).unwrap();
+                Ok(berg())
+            })
+        });
+        // The folder of the photo is there from the first moment on.
+        let work = place.dir.join("picture-work");
+        let until = std::time::Instant::now() + WAIT;
+        while !work.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let writing = place.books.alone();
+        let early = is_asked.recv_timeout(Duration::from_millis(1500));
+        let running = state(&place, MINE).running;
+        drop(writing);
+        let told = run.join().unwrap();
+        assert!(early.is_err());
+        assert_eq!(running, Some(waiting(0, 2)));
+        assert!(told.contains(&waiting(0, 2)));
+        assert_eq!(told.last(), Some(&progress(2, 2)));
+    });
+}
+
+#[test]
+fn a_photo_that_got_its_label_meanwhile_is_not_asked_for() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let second = photos(&place)[1];
+    let more = during_a_request(&place, &accounts, MINE, || {
+        let label = job::label_of(berg(), "gespielt:1b");
+        assert!(place.app.set_photo_label(second, &label).unwrap());
+    });
+    assert_eq!((more, labelled(&place)), (0, 2));
+}
+
+#[test]
+fn photos_that_failed_come_last() {
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    for _ in 0..3 {
+        let photo = place.app.add_photo_file(place.tour, &fixture("a.jpg"), 0);
+        photo.unwrap();
+    }
+    let all = photos(&place);
+    let work = place.dir.join("picture-work");
+    std::fs::write(&work, b"").unwrap();
+    let started = begin(&place, MINE).unwrap();
+    go(&place, &accounts, &started, |_, _| panic!("asked"));
+    // The first three ended that run; the next one begins with the others.
+    let started = begin(&place, MINE).unwrap();
+    let mut order = Vec::new();
+    while let Next::Photo(photo) = place.labels.next(&started, false, None) {
+        order.push(photo);
+    }
+    assert_eq!(order, [all[3], all[4], all[0], all[1], all[2]]);
+}
+
+#[test]
+fn the_run_of_the_last_account_stops_before_another_can_begin() {
+    let (place, accounts) = Place::signed_in("labels-gate");
+    let started = begin(&place, Scope::Owner(ALEX)).unwrap();
+    let (locked, is_locked) = mpsc::channel();
+    let (began, has_begun) = mpsc::channel();
+    std::thread::scope(|threads| {
+        // Whoever stops the run has to wait for this.
+        let held = place.labels.state();
+        threads.spawn(|| {
+            let (books, labels) = (&place.books, &place.labels);
+            let lock = |app: &App| {
+                locked.send(()).unwrap();
+                app.lock()
+            };
+            switch_with_books(&accounts, &place.app, books, labels, WAIT, lock)
+                .0
+                .unwrap();
+        });
+        is_locked.recv_timeout(WAIT).unwrap();
+        threads.spawn(|| {
+            let _job = accounts.job();
+            began.send(()).unwrap();
+        });
+        let early = has_begun.recv_timeout(Duration::from_millis(500));
+        drop(held);
+        assert!(early.is_err());
+        has_begun.recv_timeout(WAIT).unwrap();
+    });
+    assert!(started.stop.load(Ordering::SeqCst));
+    std::fs::remove_dir_all(&place.dir).unwrap();
 }
 
 #[test]
@@ -378,9 +562,10 @@ fn a_photo_deleted_during_the_request_is_no_error() {
     let place = Place::new();
     let accounts = accounts_of(&place.app);
     let first = photos(&place)[0];
-    during_a_request(&place, &accounts, MINE, || {
+    let more = during_a_request(&place, &accounts, MINE, || {
         place.app.delete_media(first).unwrap();
     });
+    assert_eq!(more, 1);
     let now = state(&place, MINE);
     assert_eq!((now.labelled, now.all, now.problem), (1, 1, None));
 }
@@ -390,9 +575,10 @@ fn a_tour_deleted_during_the_request_is_no_error() {
     needs_ffmpeg!();
     let place = Place::new();
     let accounts = accounts_of(&place.app);
-    during_a_request(&place, &accounts, MINE, || {
+    let more = during_a_request(&place, &accounts, MINE, || {
         crate::media::delete_tour(&place.app, place.tour).unwrap();
     });
+    assert_eq!(more, 0);
     let now = state(&place, MINE);
     assert_eq!((now.all, now.running, now.problem), (0, None, None));
 }
@@ -410,16 +596,18 @@ fn after_a_change_of_the_account_nothing_is_stored() {
         assert!(done.is_ok() && changed);
     };
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD).map(drop);
-    during_a_request(&place, &accounts, mine, || switch(&|app| app.lock()));
+    let more = during_a_request(&place, &accounts, mine, || switch(&|app| app.lock()));
+    assert_eq!(more, 0);
     assert_eq!(state(&place, Scope::Nobody).running, None);
     switch(&unlock);
     assert_eq!((labelled(&place), photos(&place).len()), (0, 2));
 
     // Also if the account is open again when the answer comes.
-    during_a_request(&place, &accounts, mine, || {
+    let more = during_a_request(&place, &accounts, mine, || {
         switch(&|app| app.lock());
         switch(&unlock);
     });
+    assert_eq!(more, 0);
     assert_eq!(labelled(&place), 0);
     // And if nobody stopped the run.
     let started = begin(&place, mine).unwrap();
@@ -516,10 +704,16 @@ fn a_run_that_panics_is_over() {
     let place = Place::new();
     let accounts = accounts_of(&place.app);
     let started = begin(&place, MINE).unwrap();
+    let told = Mutex::new(Vec::new());
     let run = std::panic::AssertUnwindSafe(|| {
-        go(&place, &accounts, &started, |_, _| panic!("as wanted"));
+        let tell = |progress| told.lock().unwrap().push(progress);
+        go_telling(&place, &accounts, &started, &tell, || {
+            played(|_, _| panic!("as wanted"))
+        });
     });
     assert!(std::panic::catch_unwind(run).is_err());
+    // The beginning and the end.
+    assert_eq!(*told.lock().unwrap(), [progress(0, 2), progress(0, 2)]);
     let now = state(&place, MINE);
     assert_eq!((now.running, now.problem), (None, Some("unknown")));
     let started = begin(&place, MINE).unwrap();

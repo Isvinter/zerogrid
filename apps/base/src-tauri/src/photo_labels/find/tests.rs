@@ -66,7 +66,9 @@ fn photos_are_found_by_words_and_kind_newest_tour_first() {
     assert!(found(&place, "wald", &Within::All).found.is_empty());
     let people = find(app, "", Some("people"), &Within::All).unwrap();
     assert_eq!(ids(&people), [c]);
-    let odd = find(app, "geheim", Some("Berge"), &Within::All).unwrap_err();
+    let odd = find(app, "geheim", Some("Berge"), &Within::All)
+        .err()
+        .unwrap();
     assert_eq!(odd.code, "invalid");
     assert!(!odd.message.contains("geheim") && !odd.message.contains("Berge"));
 }

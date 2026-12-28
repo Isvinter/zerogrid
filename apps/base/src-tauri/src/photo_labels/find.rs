@@ -8,9 +8,9 @@ use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
-use core_app::{App, PhotoRange, TourHead};
+use core_app::{App, PhotoRange};
 use core_book::{Description, Search, Shows};
-use core_storage::PhotoLabel;
+use core_storage::{PhotoLabel, TourHead};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -39,7 +39,7 @@ impl Within {
     }
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Serialize)]
 pub struct Found {
     /// The newest tour first, as in the list of tours, and by time within it.
     pub found: Vec<FoundPhoto>,
@@ -47,7 +47,7 @@ pub struct Found {
     pub unlabelled: usize,
 }
 
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Serialize)]
 pub struct FoundPhoto {
     pub media: Uuid,
     pub tour: Uuid,
@@ -55,8 +55,8 @@ pub struct FoundPhoto {
     pub time_ms: Option<i64>,
 }
 
-/// What the page shows of a label.
-#[derive(Debug, PartialEq, Serialize)]
+/// What the page shows of a label. Without `Debug`: the words are private.
+#[derive(Serialize)]
 pub struct LabelView {
     shows: String,
     people: u32,
@@ -89,7 +89,7 @@ pub fn find(app: &App, text: &str, shows: Option<&str>, within: &Within) -> Comm
         }
     }
     let tours: HashSet<Uuid> = hits.iter().map(|&(_, tour, _)| tour).collect();
-    let heads = app.tour_heads(&tours);
+    let heads = app.tour_heads(&tours)?;
     // A tour that cannot be read could not be opened either.
     hits.retain(|(_, tour, _)| heads.contains_key(tour));
     // Stable: within a tour the photos are in order already.

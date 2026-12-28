@@ -18,7 +18,8 @@ use crate::books::{Books, owner_of};
 use crate::error::CommandError;
 use crate::pictures;
 
-/// At most so often it is told how far the run is, but for the end.
+/// At most so often it is told how far the run is, but for the end and for
+/// when it begins or stops to wait.
 const TELL_EVERY: Duration = Duration::from_millis(500);
 /// How often a run that waits for a book looks whether it may go on.
 const POLL: Duration = Duration::from_millis(200);
@@ -92,9 +93,11 @@ impl Work<'_> {
     fn wait_for_books(&self) -> Result<(), Halt> {
         self.go_on()?;
         while self.books.is_busy() {
+            self.tell_open(self.labels.set_waiting(self.started, true));
             std::thread::sleep(POLL);
             self.go_on()?;
         }
+        self.tell_open(self.labels.set_waiting(self.started, false));
         Ok(())
     }
 
@@ -112,9 +115,14 @@ impl Work<'_> {
         // Of the last photo that could not be prepared, if none could since.
         let mut problem = None;
         loop {
-            self.wait_for_books()?;
-            let photo = match self.labels.next(self.started, problem) {
+            self.go_on()?;
+            let busy = self.books.is_busy();
+            let photo = match self.labels.next(self.started, busy, problem) {
                 Next::Photo(photo) => photo,
+                Next::Wait => {
+                    self.wait_for_books()?;
+                    continue;
+                }
                 Next::Over(progress) => {
                     self.tell_open(Some(progress));
                     return Ok(());
@@ -129,6 +137,7 @@ impl Work<'_> {
                 Ok(None) => {}
                 Err(error) => {
                     failures += 1;
+                    self.labels.failed(photo);
                     eprintln!("error: a photo cannot be prepared for the model: {error}");
                     let code = CommandError::photo(error).code;
                     if failures == MOST_FAILURES {
@@ -160,7 +169,12 @@ impl Work<'_> {
 
     /// Stores what the model says of a photo, if that is any good.
     fn label(&self, photo: Uuid, jpeg: &[u8], describer: &dyn Describer) -> Result<(), Halt> {
-        self.go_on()?;
+        // A book may have been started while the photo was prepared.
+        self.wait_for_books()?;
+        // Meanwhile it may have gone, or got its label from the run before.
+        if !matches!(self.app.photo_label(photo), Ok(None)) {
+            return Ok(());
+        }
         let said = match describer.describe(jpeg) {
             Ok(description) => label_of(description, describer.model()),
             // The next run tries again.
@@ -190,7 +204,7 @@ fn small(app: &App, photo: &Path) -> Result<Vec<u8>, BookError> {
     for_model(&copy)
 }
 
-fn label_of(description: Description, model: &str) -> PhotoLabel {
+pub fn label_of(description: Description, model: &str) -> PhotoLabel {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     let now_ms = now.unwrap_or_default().as_millis();
     PhotoLabel {

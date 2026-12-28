@@ -228,10 +228,16 @@ pub(crate) fn switch_with_books<T>(
     let (result, changed) = switch(accounts, app, wait, |app| {
         // One may have been started since; from here on none can be.
         books.stop();
-        change(app)
+        let before = accounts.scope();
+        let result = change(app);
+        accounts.viewer.refresh(app);
+        // Here, as a run that waits to begin for the new account is not meant.
+        if accounts.scope() != before {
+            labels.stop();
+        }
+        result
     });
     if changed {
-        labels.stop();
         books.claim(accounts.scope());
     }
     (result, changed)
