@@ -11,6 +11,10 @@ const PLURAL_WITH_UMLAUT: &str = "er";
 /// With fewer letters before it, an end is one by chance: "Eiche" in "Teich".
 const FIRST_PART_CHARS: usize = 3;
 
+/// What a word that is looked for may have more than a word of a photo:
+/// "Hüte" finds "Hut", "Hütte" does not.
+const ENDINGS: [&str; 7] = ["e", "n", "en", "er", "s", "es", "se"];
+
 const HYPHENS: [char; 2] = ['-', '\u{2011}'];
 
 /// What somebody looks for, folded once for any number of descriptions.
@@ -132,9 +136,8 @@ impl Wanted {
             let text = form.text.as_str();
             term.starts_with(text)
                 || (source != Source::Kind && form.chars >= 3 && term.ends_with(text))
-                || (text.starts_with(term) && {
-                    let chars = term.chars().count();
-                    chars >= stem_chars && form.chars <= chars + 2
+                || text.strip_prefix(term).is_some_and(|rest| {
+                    term.chars().count() >= stem_chars && ENDINGS.contains(&rest)
                 })
                 || (source == Source::Keyword && form.singulars.iter().any(|s| ends_in(term, s)))
         })
@@ -208,6 +211,14 @@ mod tests {
     fn a_short_word_is_not_the_stem_of_a_longer_one() {
         assert!(!finds("Inn", "in"));
         assert!(finds("Seen", "See"));
+        // What is left must be the ending of a plural.
+        for text in ["Hütte", "huette", "hütt"] {
+            assert!(!finds(text, "Hut"), "{text}");
+            assert!(!finds_in(text, "Ein Kind mit Hut."), "{text}");
+        }
+        for (text, word) in [("Hüte", "Hut"), ("Kinder", "Kind"), ("Busse", "Bus")] {
+            assert!(finds(text, word), "{text} {word}");
+        }
         assert!(!finds_in("Inn", "Ein Boot liegt in einem Hafen."));
         assert!(!finds_in("dient", "Die Kapelle"));
         assert!(finds_in("Boote", "Ein Boot liegt in einem Hafen."));
