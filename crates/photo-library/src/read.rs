@@ -17,7 +17,7 @@ use std::sync::mpsc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use picture_tools::metadata::{PictureExif, read_exif};
-use picture_tools::{Failed, Format, TOOLS, Tools, run};
+use picture_tools::{Format, TOOLS, Tools, run};
 use sha2::{Digest, Sha256};
 use time::{PrimitiveDateTime, Time};
 use uuid::Uuid;
@@ -63,10 +63,50 @@ pub fn print_of(file: &Path) -> io::Result<[u8; 32]> {
     }
 }
 
+/// Why a photo was not read. It is tried again the next time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unread {
+    /// It can be read, but is no whole picture.
+    Broken,
+    /// It cannot be opened, or changed or went meanwhile: what it is now is not known.
+    Closed,
+    /// The disk does not answer.
+    Disk,
+}
+
+impl Unread {
+    /// Whether an error says something of the disk, not of one file or folder.
+    fn is_of_disk(error: &io::Error) -> bool {
+        use io::ErrorKind::{InvalidFilename, NotADirectory, NotFound, PermissionDenied};
+        // The last two: a path that is too long, and a folder that became a file.
+        let of_file = [NotFound, PermissionDenied, InvalidFilename, NotADirectory];
+        !of_file.contains(&error.kind())
+    }
+}
+
+impl From<io::Error> for Unread {
+    fn from(error: io::Error) -> Self {
+        match Unread::is_of_disk(&error) {
+            true => Unread::Disk,
+            false => Unread::Closed,
+        }
+    }
+}
+
+/// As [`Format::of`], which does not tell what cannot be read from what is no picture.
+fn format_of(file: &Path) -> io::Result<Option<Format>> {
+    let mut head = Vec::with_capacity(64);
+    fs::File::open(file)?.take(64).read_to_end(&mut head)?;
+    Ok(Format::from_head(&head))
+}
+
 /// Size and time of change of a file that is no link.
-fn state_of(file: &Path) -> Option<(u64, i64)> {
-    let meta = fs::symlink_metadata(file).ok()?;
-    Some((meta.len(), mtime_ns(&meta).filter(|_| meta.is_file())?))
+fn state_of(file: &Path) -> Result<(u64, i64), Unread> {
+    let meta = fs::symlink_metadata(file)?;
+    if !meta.is_file() {
+        return Err(Unread::Closed);
+    }
+    Ok((meta.len(), mtime_ns(&meta).ok_or(Unread::Broken)?))
 }
 
 fn taken(exif: &PictureExif, path: &Path) -> Option<Taken> {
@@ -85,31 +125,47 @@ fn taken(exif: &PictureExif, path: &Path) -> Option<Taken> {
     })
 }
 
-/// Reads one photo below `root`. `None` if it cannot be read, is only half there,
-/// or changed meanwhile: it is tried again the next time.
+/// Reads one photo below `root`.
 fn read_photo(
     root: &Path,
     found: &Found,
     previews: &Previews,
     tools: Tools<'_>,
-) -> Option<NewFile> {
+) -> Result<NewFile, Unread> {
     let file = root.join(&found.path);
     let before = state_of(&file)?;
-    let format = Format::of(&file)?;
-    if !whole::is_whole(&file, format).ok()? {
-        return None;
+    let read = read_content(&file, found, before, previews, tools);
+    // Where it changed meanwhile, nothing that was read counts, nor what failed.
+    match state_of(&file)? == before {
+        true => read,
+        false => Err(Unread::Closed),
+    }
+}
+
+fn read_content(
+    file: &Path,
+    found: &Found,
+    (size, mtime_ns): (u64, i64),
+    previews: &Previews,
+    tools: Tools<'_>,
+) -> Result<NewFile, Unread> {
+    let format = format_of(file)?.ok_or(Unread::Broken)?;
+    if !whole::is_whole(file, format)? {
+        return Err(Unread::Broken);
     }
     // Hashed anew also if it was known: it may have changed since it was listed.
-    let print = print_of(&file).ok()?;
-    let exif = read_exif(&file);
-    let preview = match previews.path(&print).exists() {
+    let print = print_of(file)?;
+    let exif = read_exif(file);
+    let preview = match previews.has(&print) {
         true => None,
-        false => previews.make(&file, format, tools).ok()?,
+        false => previews
+            .make(file, format, tools)
+            .map_err(|_| Unread::Broken)?,
     };
-    (state_of(&file)? == before).then(|| NewFile {
+    Ok(NewFile {
         path: found.path.clone(),
-        size: before.0,
-        mtime_ns: before.1,
+        size,
+        mtime_ns,
         print,
         taken: taken(&exif, &found.path),
         place: exif.place.map(|(lat, lon)| [lat, lon]),
@@ -146,6 +202,14 @@ impl Place {
 fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |now| now.as_millis() as i64)
+}
+
+/// Photos that could not be read.
+#[derive(Default)]
+struct Failed {
+    files: usize,
+    /// Whether one of them could not even be opened.
+    closed: bool,
 }
 
 /// What a reading is given.
@@ -198,7 +262,9 @@ impl Library {
             self.set_away(owner, folder, &path)?;
             Ok(ReadEnd::Away)
         };
-        let Ok(place) = Place::of(&path) else {
+        // Some disks are only mounted when their folder is entered.
+        let entered = fs::read_dir(&path).and_then(|_| Place::of(&path));
+        let Ok(place) = entered else {
             return away();
         };
         let skip = job.skip.iter().filter_map(|dir| fs::canonicalize(dir).ok());
@@ -216,7 +282,7 @@ impl Library {
         let mut bare = listing.unchanged;
         bare.retain(|found| {
             let print = found.print.as_ref();
-            print.is_some_and(|print| !self.preview(print).exists())
+            print.is_some_and(|print| !self.previews.has(print))
         });
         // Without ffmpeg none can be made; one try tells it for all.
         let try_it = || {
@@ -225,15 +291,18 @@ impl Library {
                 job.tools.limit,
             )
         };
-        if !bare.is_empty() && !matches!(try_it(), Err(Failed::Start(_))) {
+        if !bare.is_empty() && !matches!(try_it(), Err(picture_tools::Failed::Start(_))) {
             to_read.append(&mut bare);
         }
         to_read.sort_by_key(|found| Reverse(found.mtime_ns));
 
         let store = |files: &[NewFile]| self.put_files(owner, folder, &path, files);
-        let mut left_out = listing.left_out;
+        let (mut left_out, mut closed) = (listing.left_out, listing.closed);
         match self.read_photos(&place, &to_read, job, &store)? {
-            Ok(unreadable) => left_out.unreadable += unreadable,
+            Ok(failed) => {
+                left_out.unreadable += failed.files;
+                closed |= failed.closed;
+            }
             Err(ReadEnd::Away) => return away(),
             Err(end) => return Ok(end),
         }
@@ -251,6 +320,7 @@ impl Library {
         let ending = Ending {
             real: &place.real,
             gone: &gone,
+            complete: !closed,
             left_out,
             now_ms: now_ms(),
         };
@@ -258,7 +328,7 @@ impl Library {
         Ok(ReadEnd::Done)
     }
 
-    /// Reads these photos and stores them in batches; returns how many could not
+    /// Reads these photos and stores them in batches; returns what could not
     /// be read, or why it ended early.
     fn read_photos(
         &self,
@@ -266,7 +336,7 @@ impl Library {
         photos: &[Found],
         job: &Job<'_>,
         store: &dyn Fn(&[NewFile]) -> Result<(), LibraryError>,
-    ) -> Result<Result<usize, ReadEnd>, LibraryError> {
+    ) -> Result<Result<Failed, ReadEnd>, LibraryError> {
         let total = photos.len();
         let (stop, tools) = (job.stop, job.tools);
         (job.tell)(ReadProgress { done: 0, total });
@@ -289,14 +359,17 @@ impl Library {
                 });
             }
             drop(send);
-            let (mut read, mut done, mut unreadable) = (Vec::new(), 0, 0);
+            let (mut read, mut done, mut failed) = (Vec::new(), 0, Failed::default());
             // Moved into the loop: its end, also an early one, ends the threads.
             for photo in receive {
                 done += 1;
                 match photo {
-                    Some(photo) => read.push(photo),
-                    None if place.is_still_there() => unreadable += 1,
-                    None => {
+                    Ok(photo) => read.push(photo),
+                    Err(why) if why != Unread::Disk && place.is_still_there() => {
+                        failed.files += 1;
+                        failed.closed |= why == Unread::Closed;
+                    }
+                    Err(_) => {
                         store(&read)?;
                         return Ok(Err(ReadEnd::Away));
                     }
@@ -309,7 +382,7 @@ impl Library {
             }
             store(&read)?;
             Ok(match done == total {
-                true => Ok(unreadable),
+                true => Ok(failed),
                 false => Err(ReadEnd::Stopped),
             })
         })

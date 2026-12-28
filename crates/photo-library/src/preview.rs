@@ -1,7 +1,8 @@
 //! Small pictures of the photos, in the data folder: `photo-previews/ab/<print>.jpg`.
 //! They belong to a content, not to an account, and can always be made again.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use picture_tools::{Failed, Format, Tools, run, upright};
@@ -39,6 +40,12 @@ impl Previews {
         self.0.join(&name[..2]).join(name + ".jpg")
     }
 
+    /// Whether there is one. An empty one, as a full disk or a power cut may
+    /// leave it, is none.
+    pub fn has(&self, print: &[u8; 32]) -> bool {
+        fs::metadata(self.path(print)).is_ok_and(|meta| meta.len() > 0)
+    }
+
     /// Makes the preview of a photo. `None` if that failed for a reason that
     /// says nothing of the photo, such as no ffmpeg; [`Failed::Picture`] else.
     pub fn make(
@@ -60,7 +67,12 @@ impl Previews {
         };
         let dir = self.0.join(NEW);
         let made = Made(dir.join(Uuid::now_v7().to_string()));
-        let written = fs::create_dir_all(&dir).and_then(|()| fs::write(&made.0, picture));
+        let written = fs::create_dir_all(&dir).and_then(|()| {
+            let mut file = File::create(&made.0)?;
+            file.write_all(&picture)?;
+            // On the disk before it gets its name, so that none is ever cut off.
+            file.sync_all()
+        });
         Ok(written.is_ok().then_some(made))
     }
 

@@ -8,8 +8,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use picture_tools::{EXTENSIONS, Format};
+use picture_tools::EXTENSIONS;
 
+use super::{Unread, format_of};
 use crate::LeftOut;
 use crate::store::{Known, mtime_ns};
 
@@ -36,6 +37,9 @@ pub(super) struct Listing {
     pub seen: HashSet<PathBuf>,
     /// Folders that could not be read to the end.
     pub unread: Vec<PathBuf>,
+    /// Whether a folder or file could not be opened: what is gone elsewhere may
+    /// be in there.
+    pub closed: bool,
     pub left_out: LeftOut,
 }
 
@@ -46,7 +50,8 @@ pub(super) struct Found {
     pub print: Option<[u8; 32]>,
 }
 
-/// Fails if the folder itself cannot be read; `None` if it was stopped.
+/// Fails if the folder itself cannot be read or its disk does not answer;
+/// `None` if it was stopped.
 pub(super) fn list(
     root: &Path,
     known: &HashMap<PathBuf, Known>,
@@ -64,8 +69,8 @@ pub(super) fn list(
         let entries = match entries {
             Ok(entries) => entries,
             Err(e) if dir.as_os_str().is_empty() => return Err(e),
-            Err(_) => {
-                listing.left_out.unreadable += 1;
+            Err(e) => {
+                listing.leave_closed(e)?;
                 listing.unread.push(dir);
                 continue;
             }
@@ -86,11 +91,11 @@ pub(super) fn list(
                         open.push(path);
                     }
                 }
-                Ok(kind) if kind.is_file() => listing.add(&entry, path, known),
+                Ok(kind) if kind.is_file() => listing.add(&entry, path, known)?,
                 Ok(_) => {}
                 // It may be a folder too. What it is will show the next time.
-                Err(_) => {
-                    listing.left_out.unreadable += 1;
+                Err(e) => {
+                    listing.leave_closed(e)?;
                     listing.unread.push(path);
                 }
             }
@@ -100,19 +105,36 @@ pub(super) fn list(
 }
 
 impl Listing {
-    fn add(&mut self, entry: &DirEntry, path: PathBuf, known: &HashMap<PathBuf, Known>) {
+    /// Counts what could not be opened; fails if that is the disk's fault.
+    fn leave_closed(&mut self, error: io::Error) -> io::Result<()> {
+        if Unread::is_of_disk(&error) {
+            return Err(error);
+        }
+        self.left_out.unreadable += 1;
+        self.closed = true;
+        Ok(())
+    }
+
+    fn add(
+        &mut self,
+        entry: &DirEntry,
+        path: PathBuf,
+        known: &HashMap<PathBuf, Known>,
+    ) -> io::Result<()> {
         let extension = path.extension().map(OsStr::to_ascii_lowercase);
         let is_one_of = |names: &[&str]| {
             let extension = extension.as_deref();
             extension.is_some_and(|ext| names.iter().any(|name| ext == *name))
         };
-        let meta = entry.metadata().ok();
-        let state = meta.and_then(|meta| Some((meta.len(), mtime_ns(&meta)?)));
-        let Some((size, mtime_ns)) = state else {
-            self.left_out.unreadable += 1;
-            self.seen.insert(path);
-            return;
+        let meta = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(e) => {
+                self.seen.insert(path);
+                return self.leave_closed(e);
+            }
         };
+        // Without a time that can be stored it is read, and then left out.
+        let (size, mtime_ns) = (meta.len(), mtime_ns(&meta).unwrap_or(i64::MIN));
         let known = known.get(&path);
         if let Some(known) = known
             && known.is_there
@@ -124,7 +146,21 @@ impl Listing {
                 mtime_ns,
                 print: Some(known.print),
             });
-        } else if is_one_of(&EXTENSIONS) || Format::of(&entry.path()).is_some() {
+            return Ok(());
+        }
+        let is_photo = is_one_of(&EXTENSIONS)
+            || match format_of(&entry.path()) {
+                Ok(format) => format.is_some(),
+                // Its name says that it is none.
+                Err(e) if !Unread::is_of_disk(&e) && (is_one_of(&VIDEOS) || is_one_of(&RAW)) => {
+                    false
+                }
+                Err(e) => {
+                    self.seen.insert(path);
+                    return self.leave_closed(e);
+                }
+            };
+        if is_photo {
             self.seen.insert(path.clone());
             self.changed.push(Found {
                 path,
@@ -140,5 +176,6 @@ impl Listing {
             self.left_out.unreadable += 1;
             self.seen.insert(path);
         }
+        Ok(())
     }
 }

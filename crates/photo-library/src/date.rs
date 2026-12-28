@@ -27,8 +27,19 @@ fn digits_at(bytes: &[u8], at: usize) -> usize {
 /// The day that begins at `at`, where `digits` stand in a row.
 fn day_at(bytes: &[u8], at: usize, digits: usize) -> Option<Date> {
     let (month, day) = match digits {
+        8 => (at + 4, at + 6),
         // Up to seconds, or milliseconds.
-        8 | 14 | 17 => (at + 4, at + 6),
+        14 | 17 => {
+            // As text of the same length these compare as the numbers do.
+            let below = |from: usize, limit: &[u8]| {
+                let part = bytes.get(at + from..at + from + 2);
+                part.is_some_and(|part| part < limit)
+            };
+            if !(below(8, b"24") && below(10, b"60") && below(12, b"60")) {
+                return None;
+            }
+            (at + 4, at + 6)
+        }
         4 => {
             let parting = *bytes.get(at + 4)?;
             let same = bytes.get(at + 7) == Some(&parting);
@@ -68,6 +79,9 @@ mod tests {
             ("Übung 2024_05_12.webp", found),
             ("00012 IMG-20240512.jpg", found),
             ("IMG-20240231-WA1.jpg", None),
+            ("20240512240000.jpg", None),
+            ("20240512146000.jpg", None),
+            ("20240512143060123.jpg", None),
             ("DSC01234567.jpg", None),
             ("IMG_19891231.jpg", None),
             ("1715512345678.jpg", None),

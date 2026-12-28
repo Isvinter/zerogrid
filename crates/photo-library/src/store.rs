@@ -49,9 +49,9 @@ const SCHEMA: &str = "
     ) STRICT;
     -- To see whether any owner still has a content.
     CREATE INDEX photos_by_print ON photos (print);
-    -- `missing`: 0 is there, at most one of a path; 1 was not found by a reading to
-    -- the end; 2 its path has other content, and the reading that saw this has not
-    -- ended: the content may still turn up at another path. Only 1 is ever tidied.
+    -- `missing`: 0 is there, at most one of a path; 1 was not found by a reading of
+    -- everything; 2 is not at its path any more, but there was no such reading since:
+    -- the content may still turn up at another path. Only 1 is ever tidied.
     CREATE TABLE files (
         folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
         path BLOB NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,

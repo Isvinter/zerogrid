@@ -38,6 +38,9 @@ pub(crate) struct Ending<'a> {
     pub real: &'a Path,
     /// Known files that were not found, relative to the folder.
     pub gone: &'a [PathBuf],
+    /// Whether every folder and file could be opened, so that nothing that is gone
+    /// can be in one of them.
+    pub complete: bool,
     pub left_out: LeftOut,
     pub now_ms: i64,
 }
@@ -155,15 +158,16 @@ impl Library {
         let owner = owner_key(owner);
         self.write(|tx| {
             check_place(tx, &owner, folder, at)?;
-            let mut missing =
-                tx.prepare("UPDATE files SET missing = 1 WHERE folder = ?1 AND path = ?2")?;
+            let mut missing = tx.prepare(
+                "UPDATE files SET missing = 2 WHERE folder = ?1 AND path = ?2 AND missing = 0",
+            )?;
             for path in ending.gone {
                 missing.execute(params![folder, bytes(path)])?;
             }
             let left_out = ending.left_out;
-            // Everything was read: replaced content that did not turn up is gone.
-            // Else it may be in what could not be read, and waits on.
-            if left_out.unreadable == 0 {
+            // What is gone or was replaced, and did not turn up elsewhere, is missing.
+            // It waits on while it may be in what could not be opened.
+            if ending.complete {
                 tx.execute(
                     "UPDATE files SET missing = 1 WHERE folder = ?1 AND missing = 2",
                     [folder],

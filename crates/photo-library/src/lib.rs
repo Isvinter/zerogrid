@@ -64,7 +64,7 @@ pub struct Folder {
     /// Photos with a file here that is not missing.
     pub photos: usize,
     /// Photos whose file here is missing, or now has other content, and that
-    /// have no other file. Known after a reading to the end.
+    /// have no other file. Known after a reading that could open everything.
     pub missing: usize,
     pub left_out: LeftOut,
 }
