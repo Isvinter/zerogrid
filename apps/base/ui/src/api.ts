@@ -1736,8 +1736,11 @@ export const books = {
   /** What can take the place of `photo` on a spread; `spread` `null`: on the cover. */
   candidates: (id: string, spread: number | null, photo: string) =>
     invoke<BookCandidates>("book_candidates", { id, spread, photo }),
-  /** Another text from the model, only as a proposal; `null`: it had none that is good enough. Can take minutes. */
-  rewrite: (id: string, which: BookText) => invoke<string | null>("book_rewrite", { id, which }),
+  /**
+   * Another text from the model, only as a proposal; `null`: it had none that is good enough. Can take minutes.
+   * `wish`: what the user wants of it, at most 300 characters.
+   */
+  rewrite: (id: string, which: BookText, wish: string | null) => invoke<string | null>("book_rewrite", { id, which, wish }),
   /** The map of a way; `null`: none can be drawn, the line stays for good. `books:changed` does not follow. */
   setMap: (id: string, route: number, map: { jpeg: Uint8Array; credit: string } | null) =>
     invoke<void>("book_set_map", map?.jpeg ?? new Uint8Array(), {

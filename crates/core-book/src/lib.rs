@@ -45,7 +45,7 @@ pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 pub use tours::from_tours;
 pub use when::LocalTime;
 pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, picked, produce};
-pub use write::{DayTexts, Texts, Which, Writers, rewrite};
+pub use write::{DayTexts, Texts, WISH_CHARS, Which, Writers, rewrite};
 
 /// Why no book could be made.
 #[derive(Debug, thiserror::Error)]

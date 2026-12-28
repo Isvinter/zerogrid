@@ -1360,6 +1360,9 @@ export const de = {
   "books.text.no_place": "Dieser Text hat auf der Seite gerade keinen Platz. Er bleibt gespeichert, vielleicht passt er, wenn du ein Foto weglässt.",
 
   "books.write": "Neu schreiben lassen",
+  "books.write.wish": "Was soll anders werden?",
+  "books.write.wish.example": "z. B. Wetter weglassen, dafür die Hütte beschreiben",
+  "books.write.wish.long": "Dein Wunsch ist zu lang: höchstens {most} Zeichen.",
   "books.write.running": "Das Modell schreibt … Beim ersten Mal kann das ein paar Minuten dauern. Du kannst weitermachen.",
   "books.write.proposal": "Vorschlag",
   "books.write.take": "Übernehmen",

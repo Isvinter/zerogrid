@@ -807,7 +807,8 @@ h2.book-title:focus { outline: none; }
 .book-news { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
 .book-news button { flex: none; }
 .book-panel { display: flex; flex-direction: column; gap: var(--zg-space-2); }
-#book-text { width: 100%; min-width: 0; resize: vertical; }
+#book-text, #book-text-wish { width: 100%; min-width: 0; resize: vertical; }
+#book-text-wish:read-only { opacity: 0.6; }
 #book-text[aria-invalid="true"] { border-color: var(--zg-danger); outline-color: var(--zg-danger); }
 .book-count { color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; text-align: right; }
 .book-count.over { color: var(--zg-danger); }

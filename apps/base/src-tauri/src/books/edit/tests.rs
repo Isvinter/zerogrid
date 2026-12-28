@@ -103,7 +103,11 @@ impl Made {
     }
 
     fn rewrite(&self, which: Which) -> CommandResult<Option<String>> {
-        self.place.books.rewrite(&|| MINE, self.id, which)
+        self.wished(which, None)
+    }
+
+    fn wished(&self, which: Which, wish: Option<&str>) -> CommandResult<Option<String>> {
+        self.place.books.rewrite(&|| MINE, self.id, which, wish)
     }
 
     fn use_model(&self, answer: impl Fn(&Request) -> Reply + Send + 'static) -> Server {
@@ -537,7 +541,7 @@ fn a_book_of_another_account_is_not_changed() {
         let found = books.candidates(app, scope, made.id, Some(0), photo);
         assert_eq!(code(found), refused);
         assert_eq!(
-            code(books.rewrite(&|| scope, made.id, Which::Title)),
+            code(books.rewrite(&|| scope, made.id, Which::Title, None)),
             refused
         );
     }
@@ -780,7 +784,10 @@ fn a_text_for_another_account_is_thrown_away() {
         true => Scope::Nobody,
     };
     let books = &made.place.books;
-    assert_eq!(code(books.rewrite(&scope, made.id, caption)), "not_found");
+    assert_eq!(
+        code(books.rewrite(&scope, made.id, caption, None)),
+        "not_found"
+    );
     assert_eq!(made.files(), before);
     // The book was deleted meanwhile, and does not come back.
     let store = books.store().clone();
@@ -791,6 +798,24 @@ fn a_text_for_another_account_is_thrown_away() {
     });
     assert_eq!(code(made.rewrite(caption)), "not_found");
     assert!(!made.folder().exists());
+}
+
+#[test]
+fn a_wish_that_is_too_long_is_refused() {
+    let Some(made) = Made::new() else { return };
+    let server = made.use_model(helpful);
+    let caption = Which::Caption(made.shown()[0]);
+    let long = "ü".repeat(WISH_CHARS + 1);
+    let refused = made.wished(caption, Some(&long)).unwrap_err();
+    assert_eq!(refused.code, "wish_too_long");
+    assert!(!refused.message.contains('ü'));
+    assert!(server.sent("/v1/chat/completions").is_empty());
+    // What fits goes to the model.
+    let fits = "ü".repeat(WISH_CHARS);
+    let new = made.wished(caption, Some(&fits)).unwrap();
+    assert_eq!(new.as_deref(), Some("Rast am Bach"));
+    let sent = server.sent("/v1/chat/completions");
+    assert!(sent[0].to_string().contains(&format!("„{fits}“")));
 }
 
 #[test]

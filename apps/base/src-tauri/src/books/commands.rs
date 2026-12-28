@@ -234,18 +234,20 @@ pub async fn book_candidates(
 /// Another text for a place of the book, only proposed: nothing is stored.
 /// `null` if the model had none that is good enough, or there is nothing to
 /// write from. `book_busy` while any book is being made, `book_rewriting` while
-/// another text is written.
+/// another text is written. `wish`: what the user wants of the text;
+/// `wish_too_long` above [`core_book::WISH_CHARS`].
 #[tauri::command]
 pub async fn book_rewrite(
     handle: AppHandle,
     id: Uuid,
     which: Which,
+    wish: Option<String>,
 ) -> CommandResult<Option<String>> {
     // No job: a change of the account must not wait for the model.
     blocking(handle, move |handle| {
         let accounts = handle.state::<Accounts>();
         let books = handle.state::<Books>();
-        books.rewrite(&|| accounts.scope(), id, which)
+        books.rewrite(&|| accounts.scope(), id, which, wish.as_deref())
     })
     .await
 }

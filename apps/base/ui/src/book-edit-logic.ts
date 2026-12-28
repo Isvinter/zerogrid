@@ -185,6 +185,12 @@ export function typedText(which: BookText, typed: string): string {
   return (isLine(which) ? typed.replace(/\s+/g, " ") : typed).trim();
 }
 
+/** The most characters of a wish, as in the core. */
+export const WISH_CHARS = 300;
+
+/** What the user wants of a new text; `null` if nothing. */
+export const typedWish = (typed: string): string | null => typed.replace(/\s+/g, " ").trim() || null;
+
 export const isLine = (which: BookText): boolean => which === "Title" || "Caption" in which;
 
 function most(book: OpenBook, which: BookText): number {
@@ -437,6 +443,8 @@ export function writeError(code: string): string | null {
       return say("books.write.making");
     case "book_rewriting":
       return say("books.write.other");
+    case "wish_too_long":
+      return say("books.write.wish.long", { most: WISH_CHARS });
     case "no_model":
       return say("books.write.no_model");
     case "ollama_silent":

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, typedWish, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -222,10 +222,15 @@ test("why a change did not work depends on what was tried", () => {
   assert.equal(editError({ code: "io" }, swap), null);
 });
 test("why no text was written is said without technical words", () => {
-  for (const code of ["book_busy", "book_rewriting", "model_gone", "no_model", "ollama_silent", "ollama_old", "ollama_error", "not_here", "book_not_here"]) {
+  for (const code of ["book_busy", "book_rewriting", "model_gone", "no_model", "ollama_silent", "ollama_old", "ollama_error", "not_here", "book_not_here", "wish_too_long"]) {
     assert.ok(writeError(code), code);
   }
   assert.equal(writeError("io"), null);
+});
+test("a wish is one line, and none if nothing is typed", () => {
+  assert.equal(typedWish("  Wetter weg,\n\n dafür die  Hütte "), "Wetter weg, dafür die Hütte");
+  assert.equal(typedWish(""), null);
+  assert.equal(typedWish(" \n "), null);
 });
 test("writing anew is locked with a reason", () => {
   const models = (writer, problem = null) => ({ used: { judge: null, writer }, problem });

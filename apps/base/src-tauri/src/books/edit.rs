@@ -8,8 +8,8 @@ use std::sync::TryLockError;
 
 use core_app::App;
 use core_book::{
-    Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError, Which,
-    add_photo, apply, copy_for_book, days, rewrite, spots, texts_on,
+    Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError,
+    WISH_CHARS, Which, add_photo, apply, copy_for_book, days, rewrite, spots, texts_on,
 };
 use core_storage::Scope;
 use tempfile::TempPath;
@@ -218,16 +218,21 @@ impl Books {
 
     /// Another text from the model for a place of a book; stores nothing, and
     /// the book can be changed meanwhile. `None`: the model had none that is
-    /// good enough, or there is nothing to write from. One at a time, and not
-    /// while a book is being made: the model has one thing to do at a time.
+    /// good enough, or there is nothing to write from. `wish`: what the user wants
+    /// of it. One at a time, and not while a book is being made: the model has
+    /// one thing to do at a time.
     pub(super) fn rewrite(
         &self,
         scope: &dyn Fn() -> Scope,
         id: Uuid,
         which: Which,
+        wish: Option<&str>,
     ) -> CommandResult<Option<String>> {
         let asked_by = scope();
         let book = self.book(asked_by, id)?;
+        if wish.is_some_and(|wish| wish.chars().count() > WISH_CHARS) {
+            return Err(CommandError::new("wish_too_long", "the wish is too long"));
+        }
         if self.running().is_some() {
             return Err(busy());
         }
@@ -258,7 +263,8 @@ impl Books {
             false => self.source(id),
         };
         let text = source.map_or(Ok(None), |source| {
-            rewrite(&source, &book, &self.store.folder(id), which, &*writer)
+            let dir = self.store.folder(id);
+            rewrite(&source, &book, &dir, which, wish, &*writer)
         });
         // Another account may have been opened meanwhile, or the book deleted.
         if scope() != asked_by {
