@@ -8,6 +8,7 @@
 import { books, type BookPart, type OpenBook } from "./api";
 import { placeOf, placeName, shown, textOf, textPlace } from "./book-edit-logic";
 import { act, click, menuItem, seen, type Stored } from "./books-selftest";
+import { findSteps, labelSteps, wishSteps } from "./books-selftest-wish";
 import type { BooksView } from "./books-view";
 import { layoutProblems, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
@@ -39,26 +40,32 @@ export interface Kept {
   pdf: string;
 }
 
-const SHOWN_MS = 20_000;
+export const SHOWN_MS = 20_000;
 const CAPTION = "Am Steg, kurz vor dem Regen";
 const DAY_TEXT = "Von Hand geschrieben: Der Weg war kurz, der Blick weit.";
 const BOOK_TITLE = "Mein Seebuch";
 
-const spot = (key: string) => document.querySelector<HTMLButtonElement>(`.book-spot[data-place="${key}"]`);
-const spotsOf = (kind: string) => all(`.book-spot[data-place^="${kind}"]`);
-const button = (id: string) => $<HTMLButtonElement>(id);
+export const spot = (key: string) => document.querySelector<HTMLButtonElement>(`.book-spot[data-place="${key}"]`);
+export const spotsOf = (kind: string) => all(`.book-spot[data-place^="${kind}"]`);
+export const button = (id: string) => $<HTMLButtonElement>(id);
 const field = () => $<HTMLTextAreaElement>("book-text");
-const chosen = () => document.querySelector<HTMLElement>('.book-spot[aria-pressed="true"]')?.dataset.place ?? null;
+export const chosen = () => document.querySelector<HTMLElement>('.book-spot[aria-pressed="true"]')?.dataset.place ?? null;
 const image = () => document.querySelector<HTMLImageElement>(".book-page > img");
 const at = () => Number(image()?.dataset.part);
 const rows = () => all("#book-changes li").map((row) => row.querySelector("span")!.textContent ?? "");
 const undoFirst = () => click(document.querySelector<HTMLElement>("#book-changes li button")!);
-const tiles = () => all(".book-tiles button");
+export const tiles = () => all(".book-tiles button");
 const isUsed = (tile: HTMLElement) => !tile.querySelector<HTMLElement>(".book-tile-used")!.hidden;
 const said = () => text("book-edit-said");
 /** True, or what was found. */
-const allTrue = (found: Record<string, boolean>, more: object = {}) =>
+export const allTrue = (found: Record<string, boolean>, more: object = {}) =>
   Object.values(found).every(Boolean) || { ...found, ...more };
+
+/** Asks for the photos that can take the place of the chosen one. */
+export async function candidates(): Promise<void> {
+  click($("book-photo-other"));
+  await until("photos to choose", () => tiles().length > 0);
+}
 
 /** Presses, moves or releases the mouse there, on whatever lies on top. */
 function mouse(type: string, x: number, y: number, buttons = 1): void {
@@ -72,7 +79,7 @@ const typeText = (words: string) => typeInto(field(), words);
 const showsPart = (part: BookPart) => image()?.src.includes(encodeURIComponent(part.key)) ?? false;
 
 /** The page in sight is the one the core has, with its places. */
-async function drawn(id: string, part: number): Promise<void> {
+export async function drawn(id: string, part: number): Promise<void> {
   await untilCore(
     "the page as it is now",
     async () => {
@@ -94,7 +101,7 @@ async function turnTo(part: number): Promise<void> {
 }
 
 /** Presses something that changes the part in sight, and waits until it is seen. */
-async function changeOf(id: string, part: number, press: () => void): Promise<void> {
+export async function changeOf(id: string, part: number, press: () => void): Promise<void> {
   const before = (await books.open(id)).parts[part]!.key;
   press();
   await untilCore("the change", async () => (await books.open(id)).parts[part]!.key !== before, SHOWN_MS);
@@ -130,6 +137,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
   });
   watch.observe(document.body, { childList: true });
   const id = await tools.make();
+  await labelSteps(run, id);
   const open = (): Promise<OpenBook> => books.open(id);
   // The page is never empty while something is changed.
   let empty = 0;
@@ -139,10 +147,6 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
   pageWatch.observe($("book-stage"), { childList: true, subtree: true });
 
   const change = (part: number, press: () => void) => changeOf(id, part, press);
-  const candidates = async () => {
-    click($("book-photo-other"));
-    await until("photos to choose", () => tiles().length > 0);
-  };
   const book = await open();
   const last = book.parts.length - 1;
   const part = book.parts.findIndex((p) => p.photos.length >= 2 && p.layouts >= 2);
@@ -457,6 +461,8 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     return allTrue({ stays, again });
   });
 
+  await wishSteps(run, id, caption, `day:${day}`);
+
   await run("layout_changed", async () => {
     const before = (await open()).parts[part]!;
     await change(part, () => click($("book-layout-next")));
@@ -531,6 +537,8 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     const as_before = shown(textOf(await open(), which)) === suggested && rows().length === changed;
     return allTrue({ no_emoji, emoji, quiet, saved, back, as_before }, { rows: rows() });
   });
+
+  await findSteps(run, id, part);
 
   await run("photo_gone", async () => {
     const photo = spotsOf("photo:")[0]!;

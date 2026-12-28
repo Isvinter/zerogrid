@@ -779,11 +779,11 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
 - **Base:** der ganze Datenordner (siehe [Daten und Backup](BASE.md#daten-und-backup)),
   mit Datenbank, `media/` und `flights/`. Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
   Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16, mit
-  den Körperdaten und dem Zusatzgewicht auf Schema 17; auch danach öffnet eine ältere Base sie
-  nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
+  den Körperdaten und dem Zusatzgewicht auf Schema 17, mit dem Einordnen der Fotos auf Schema 18;
+  auch danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
   Für Trail gilt dasselbe: Mit den Anhängen geht seine Datenbank auf Schema 16, mit den
-  Körperdaten auf Schema 17 (sobald es mit dieser Version gebaut ist), ein älteres Trail öffnet
-  sie danach nicht mehr.
+  Körperdaten auf Schema 17 und mit dem nächsten Bau auf Schema 18, auch wenn Trail die Fotos nicht
+  einordnet. Ein älteres Trail öffnet sie danach nicht mehr.
 - **Sky:** Die Flüge bleiben IGC-Dateien im Ordner `flights` (Dokumente der App, in der App
   „Dateien“ sichtbar) und sind im Backup des iPhones. Der Ordner `sync` mit Konto und Stand des
   Abgleichs ist wie `transfer` absichtlich **nicht** im Backup, weil dort der Zugang des Geräts

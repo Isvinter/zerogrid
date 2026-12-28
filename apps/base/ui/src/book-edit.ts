@@ -14,6 +14,7 @@ import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { leaveOnEscape } from "./message-preview";
 import type { FlushResult } from "./notes";
+import type { LabelRun } from "./photo-run";
 
 export interface BookEditHost {
   describeError(e: unknown): string;
@@ -23,6 +24,9 @@ export interface BookEditHost {
   goTo(at: number): void;
   /** The book as it is after a change. */
   changed(book: OpenBook): void;
+  labels: LabelRun;
+  /** "Einstellungen → Kreativ". */
+  openSettings(): void;
 }
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -99,6 +103,8 @@ export class BookEditor {
       send: (edit, follow) => this.send(edit, follow),
       leave: () => this.choose(null),
       showError: (e) => this.tell(host.describeError(e)),
+      labels: host.labels,
+      openSettings: () => host.openSettings(),
     });
     this.build();
     leaveOnEscape(
@@ -147,6 +153,8 @@ export class BookEditor {
   close(): void {
     this.leave();
     this.open = false;
+    // Else it goes on asking for labels during a run.
+    this.photo.hide();
   }
 
   /** A book is being made, or no longer: meanwhile the model has no time for a single text. */
@@ -190,8 +198,11 @@ export class BookEditor {
     this.edits.forget(book);
     if (book === undefined) this.known.clear();
     else this.known.delete(book);
+    // It may be for a book that was open before this one.
+    this.text.forgetWish(book);
     if (book !== undefined && this.book?.entry.id !== book) return;
     this.text.forget();
+    this.photo.hide();
     this.spots.drop();
     this.rewrites.open(null);
     this.chosen = null;

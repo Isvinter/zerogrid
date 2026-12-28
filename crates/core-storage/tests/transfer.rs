@@ -86,6 +86,7 @@ fn migration_7_keeps_existing_data() {
          DROP TABLE messages;
          DROP TABLE chat_states;
          DROP TABLE body_profiles;
+         DROP TABLE photo_labels;
          ALTER TABLE tracks DROP COLUMN extra_load_g;",
     )
     .unwrap();
@@ -93,8 +94,8 @@ fn migration_7_keeps_existing_data() {
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 17);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 17);
+    assert_eq!(db.schema_version().unwrap(), 18);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 18);
     let loaded = db.load_track(track).unwrap();
     assert_eq!(loaded.name.as_deref(), Some("Ride"));
     assert_eq!(loaded.segments[0].points, [TrackPoint::new(47.0, 11.0)]);

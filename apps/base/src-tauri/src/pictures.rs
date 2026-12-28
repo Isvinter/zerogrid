@@ -230,7 +230,7 @@ pub(crate) mod tests {
     }
 
     /// The JPEG at `path` with EXIF data.
-    fn with_exif(path: &Path, orientation: u16) {
+    pub(crate) fn with_exif(path: &Path, orientation: u16) {
         let jpeg = std::fs::read(path).unwrap();
         let body = [b"Exif\0\0", exif(orientation).as_slice()].concat();
         let length = u16::try_from(body.len() + 2).unwrap().to_be_bytes();

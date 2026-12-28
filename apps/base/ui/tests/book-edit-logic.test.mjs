@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tileLabels, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -208,6 +208,27 @@ test("the cover offers the photos of the pages first, a spread the unused ones",
   assert.equal(ids(false), "abcd");
   assert.equal(ids(true), "cdab");
 });
+test("a search leaves out photos, but not their order", () => {
+  const candidate = (photo, used) => ({ photo, used, taken: null, in_book: true });
+  const found = { photos: [candidate("a", false), candidate("b", false), candidate("c", true), candidate("d", true)], gone: 0 };
+  const ids = (cover, hits) => tilesOf(found, cover, hits).map(({ photo }) => photo).join("");
+  // The search has its own order, and may know photos that are no choice here.
+  assert.equal(ids(false, new Set(["d", "x", "b", "a"])), "abd");
+  assert.equal(ids(true, new Set(["d", "x", "b", "a"])), "dab");
+  assert.equal(ids(false, new Set()), "");
+  assert.equal(ids(false, null), "abcd");
+});
+test("the labels of the photos to choose from are counted among themselves", () => {
+  const labels = (all, labelled, unlabelled) => tileLabels(all, { found: Array(labelled), unlabelled });
+  assert.deepEqual(labels(8, 5, 3), { all: 8, unlabelled: 3, can: true, searchable: true });
+  // Two whose tour is deleted: they have no label, and never get one.
+  assert.deepEqual(labels(8, 5, 1), { all: 8, unlabelled: 3, can: true, searchable: true });
+  assert.deepEqual(labels(8, 5, 0), { all: 8, unlabelled: 3, can: false, searchable: true });
+  assert.deepEqual(labels(8, 0, 8), { all: 8, unlabelled: 8, can: true, searchable: false });
+  // With one there is nothing to search for.
+  assert.equal(labels(1, 1, 0), null);
+  assert.equal(labels(0, 0, 0), null);
+});
 test("photos that are gone are told", () => {
   assert.equal(goneLine(0), "");
   assert.equal(goneLine(1), "1 Foto gibt es nicht mehr.");
@@ -222,10 +243,23 @@ test("why a change did not work depends on what was tried", () => {
   assert.equal(editError({ code: "io" }, swap), null);
 });
 test("why no text was written is said without technical words", () => {
-  for (const code of ["book_busy", "book_rewriting", "model_gone", "no_model", "ollama_silent", "ollama_old", "ollama_error", "not_here", "book_not_here"]) {
+  for (const code of ["book_busy", "book_rewriting", "model_gone", "no_model", "ollama_silent", "ollama_old", "ollama_error", "not_here", "book_not_here", "wish_too_long"]) {
     assert.ok(writeError(code), code);
   }
   assert.equal(writeError("io"), null);
+});
+test("a wish is one line, and none if nothing is typed", () => {
+  assert.equal(typedWish("  Wetter weg,\n\n dafür die  Hütte "), "Wetter weg, dafür die Hütte");
+  assert.equal(typedWish(""), null);
+  assert.equal(typedWish(" \n "), null);
+});
+test("a wish stays until another text is chosen", () => {
+  const of = { book: "a", key: "day:0" };
+  assert.equal(wishStays(of, "a", "day:0"), true);
+  assert.equal(wishStays(of, "a", "title"), false);
+  assert.equal(wishStays(of, "b", "day:0"), false);
+  // Forgotten, or none yet.
+  assert.equal(wishStays(null, "a", "day:0"), false);
 });
 test("writing anew is locked with a reason", () => {
   const models = (writer, problem = null) => ({ used: { judge: null, writer }, problem });

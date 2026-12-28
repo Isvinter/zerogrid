@@ -8,6 +8,7 @@ import {
   events,
   isCommandError,
   live,
+  photoSearch,
   type AccountOverview,
   type Activity,
   type LatLon,
@@ -36,6 +37,9 @@ import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { parentOf, Shell, START_VIEW } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
+import { AllPhotoLabels, TourPhotoLabels } from "./photo-labels";
+import { LabelRun } from "./photo-run";
+import { MODEL_PROBLEMS } from "./photo-search-logic";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
@@ -108,6 +112,8 @@ const shell = new Shell(
     airspacePopup.hide();
     applyAutoStyle();
     photos.setActive(area === "tours");
+    tourLabels.setActive(area === "tours");
+    allLabels.setActive(section === "creative-models");
     notes.setActive(area === "tours");
     flightLog.setActive(area === "tours");
     flightPane.setActive(area === "tours");
@@ -698,6 +704,14 @@ const photos = new PhotoStrip(view, tours, {
   showError,
   send: (id) => sendTo.open({ kind: "photo", id }),
 });
+const labelRun = new LabelRun(photoSearch);
+// After the photos: it counts those they show.
+const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
+  openSettings: () => shell.show("creative-models"),
+  showMessage: (text) => showMessage(text),
+  showError,
+});
+const allLabels = new AllPhotoLabels(labelRun, showError);
 // After the photos: their `Escape` and arrows come first.
 const replayBar = new ReplayBar(view);
 const flightPane = new FlightPane(view, tours, photos, {
@@ -778,6 +792,7 @@ const booksView = new BooksView({
   arrange: arrangeMain,
   // Read by the page at the start, but maybe not yet.
   regions: async () => overview ?? (await api.regionsOverview()),
+  labels: labelRun,
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
@@ -945,7 +960,11 @@ const settings = new SettingsOverview({
     if (section === "account") void syncLine.refresh();
   },
 });
-const bookSettings = new BookSettings({ showError, stateChanged: (text) => settings.setCreative(text) });
+const bookSettings = new BookSettings({
+  showError,
+  modelsThere: () => labelRun.solved(MODEL_PROBLEMS),
+  stateChanged: (text) => settings.setCreative(text),
+});
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -1075,6 +1094,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   gear.reset();
   packPage.reset();
   booksView.reset();
+  labelRun.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -1281,6 +1301,7 @@ async function start(): Promise<void> {
   await events.onLivePositions(() => void livePeople.refresh());
   await events.onBooksProgress((running) => booksView.progress(running));
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
+  await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();
   fillSelect(
     $<HTMLSelectElement>("activity"),

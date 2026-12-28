@@ -19,7 +19,7 @@ use crate::book_job::{self, Work};
 use crate::book_models::{ModelSettings, ModelState};
 use crate::build::blocking;
 use crate::error::{CommandError, CommandResult};
-use crate::whisper;
+use crate::{photo_labels, whisper};
 
 const CHANGED_EVENT: &str = "books:changed";
 const PROGRESS_EVENT: &str = "books:progress";
@@ -83,34 +83,45 @@ fn make_in_background(handle: &AppHandle, started: Started, plain: bool) {
     let handle = handle.clone();
     changed(&handle);
     tauri::async_runtime::spawn_blocking(move || {
-        let _end = End(handle.clone());
-        let books = handle.state::<Books>();
-        let app = handle.state::<App>();
-        let accounts = handle.state::<Accounts>();
-        let is_open = || owner_of(accounts.scope()).is_ok_and(|owner| owner == started.owner);
-        let settings = (!plain).then(|| books.settings());
-        book_job::run(&Work {
-            app: &app,
-            store: books.store(),
-            book: started.book,
-            stop: &started.stop,
-            transcribe: &|tour, note| {
-                let _job = accounts.job();
-                if !is_open() {
-                    return Err(not_found());
-                }
-                whisper::transcribe_if_empty(&app, tour, note, &whisper::config(&app)?)
-            },
-            models: settings.as_ref(),
-            tell: &|stage, done, total| {
-                let progress = books.progress(stage, done, total);
-                if let Some(progress) = progress.filter(|_| is_open())
-                    && let Err(e) = handle.emit(PROGRESS_EVENT, progress)
-                {
-                    eprintln!("error: cannot emit {PROGRESS_EVENT}: {e}");
-                }
-            },
-        });
+        let book = started.book;
+        make(&handle, &started, plain);
+        // Only now, as labelling waits for books. Nobody asked for it, so
+        // nobody hears if no model can do it.
+        let tours = handle.state::<Books>().tours_of_finished(book);
+        if !plain && !tours.is_empty() {
+            photo_labels::commands::start_by_itself(&handle, tours);
+        }
+    });
+}
+
+fn make(handle: &AppHandle, started: &Started, plain: bool) {
+    let _end = End(handle.clone());
+    let books = handle.state::<Books>();
+    let app = handle.state::<App>();
+    let accounts = handle.state::<Accounts>();
+    let is_open = || owner_of(accounts.scope()).is_ok_and(|owner| owner == started.owner);
+    let settings = (!plain).then(|| books.settings());
+    book_job::run(&Work {
+        app: &app,
+        store: books.store(),
+        book: started.book,
+        stop: &started.stop,
+        transcribe: &|tour, note| {
+            let _job = accounts.job();
+            if !is_open() {
+                return Err(not_found());
+            }
+            whisper::transcribe_if_empty(&app, tour, note, &whisper::config(&app)?)
+        },
+        models: settings.as_ref(),
+        tell: &|stage, done, total| {
+            let progress = books.progress(stage, done, total);
+            if let Some(progress) = progress.filter(|_| is_open())
+                && let Err(e) = handle.emit(PROGRESS_EVENT, progress)
+            {
+                eprintln!("error: cannot emit {PROGRESS_EVENT}: {e}");
+            }
+        },
     });
 }
 
@@ -234,18 +245,20 @@ pub async fn book_candidates(
 /// Another text for a place of the book, only proposed: nothing is stored.
 /// `null` if the model had none that is good enough, or there is nothing to
 /// write from. `book_busy` while any book is being made, `book_rewriting` while
-/// another text is written.
+/// another text is written. `wish`: what the user wants of the text;
+/// `wish_too_long` above [`core_book::WISH_CHARS`].
 #[tauri::command]
 pub async fn book_rewrite(
     handle: AppHandle,
     id: Uuid,
     which: Which,
+    wish: Option<String>,
 ) -> CommandResult<Option<String>> {
     // No job: a change of the account must not wait for the model.
     blocking(handle, move |handle| {
         let accounts = handle.state::<Accounts>();
         let books = handle.state::<Books>();
-        books.rewrite(&|| accounts.scope(), id, which)
+        books.rewrite(&|| accounts.scope(), id, which, wish.as_deref())
     })
     .await
 }

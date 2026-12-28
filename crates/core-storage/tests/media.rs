@@ -12,10 +12,10 @@ fn temp_db(name: &str) -> std::path::PathBuf {
     dir.join("test.sqlite")
 }
 
-/// What migrations 7 to 17 add, dropped when a test turns the database back.
+/// What migrations 7 to 18 add, dropped when a test turns the database back.
 /// The owner columns of the dropped tables go with them.
-const DROP_TRANSFER: &str =
-    "DROP TABLE sync_files; DROP TABLE sync_problems; DROP TABLE sync_awaited;
+const DROP_TRANSFER: &str = "DROP TABLE photo_labels;
+    DROP TABLE sync_files; DROP TABLE sync_problems; DROP TABLE sync_awaited;
     DROP TABLE transfer_devices; DROP TABLE transfer_uploads;
     DROP TABLE transfer_declined; DROP TABLE transfer_base; DROP TABLE transfer_sent;
     DROP TABLE flights; DROP TABLE flight_recordings; DROP TABLE flight_apart;
@@ -77,7 +77,7 @@ fn migration_5_opens_schema_4() {
         track_with_segment(&mut db).0
     };
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch(&format!("DROP TABLE track_media; {DROP_TRANSFER}"))
+    conn.execute_batch(&format!("{DROP_TRANSFER} DROP TABLE track_media;"))
         .unwrap();
     conn.pragma_update(None, "user_version", 4).unwrap();
     drop(conn);

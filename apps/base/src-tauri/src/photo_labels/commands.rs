@@ -1,0 +1,139 @@
+//! What the page can ask for, and the thread a run works in.
+
+use std::sync::mpsc::{Receiver, channel};
+
+use core_app::App;
+use tauri::{AppHandle, Emitter, Manager};
+use uuid::Uuid;
+
+use super::find::{Found, LabelView, Within, find};
+use super::job::{self, Work};
+use super::{LabelState, PhotoLabels, Progress};
+use crate::account::Accounts;
+use crate::book_models;
+use crate::books::Books;
+use crate::build::blocking;
+use crate::error::{CommandError, CommandResult};
+
+/// Tells how far the run is: at most twice a second and before each request to
+/// the model, at once when it begins or stops to wait for a book or a text, and
+/// once when it is over or stopped: then the state says `running: null`.
+const LABELS_EVENT: &str = "photos:labels";
+
+fn tell(handle: &AppHandle, progress: Progress) {
+    if let Err(e) = handle.emit(LABELS_EVENT, progress) {
+        eprintln!("error: cannot emit {LABELS_EVENT}: {e}");
+    }
+}
+
+/// Starts a run, or adds to the one there is. A new one tells through what is
+/// returned whether it has a model.
+fn start(
+    handle: &AppHandle,
+    tours: Option<&[Uuid]>,
+    by_user: bool,
+) -> CommandResult<Option<Receiver<Result<(), &'static str>>>> {
+    let started = {
+        let accounts = handle.state::<Accounts>();
+        let _job = accounts.job();
+        let labels = handle.state::<PhotoLabels>();
+        labels.begin(&handle.state::<App>(), accounts.scope(), tours, by_user)?
+    };
+    let Some(started) = started else {
+        return Ok(None);
+    };
+    let (told, heard) = channel();
+    let handle = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let books = handle.state::<Books>();
+        let work = Work {
+            app: &handle.state::<App>(),
+            accounts: &handle.state::<Accounts>(),
+            books: &books,
+            labels: &handle.state::<PhotoLabels>(),
+            started: &started,
+            tell: &|progress| tell(&handle, progress),
+        };
+        let open = || book_models::describer(&books.settings());
+        // Nobody listens if the run began by itself.
+        job::run(&work, open, |opened| {
+            let _ = told.send(opened);
+        });
+    });
+    Ok(Some(heard))
+}
+
+/// Labels the photos of these tours without a word if that cannot be done.
+pub fn start_by_itself(handle: &AppHandle, tours: Vec<Uuid>) {
+    // The code alone: the message could name a tour.
+    if let Err(e) = start(handle, Some(&tours), false) {
+        eprintln!("error: the photos of a book are not labelled: {}", e.code);
+    }
+}
+
+/// Labels the photos of these tours, or of all, in the background; returns once
+/// a model is found, or the code why none is, as `book_models` has it. While a
+/// run goes on, it takes them on as well; if it then finds no model, that is
+/// the `problem` of the state. Without a photo to label nothing starts, and no
+/// event follows.
+#[tauri::command]
+pub async fn photo_labels_start(handle: AppHandle, tours: Option<Vec<Uuid>>) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        let Some(heard) = start(handle, tours.as_deref(), true)? else {
+            return Ok(());
+        };
+        let opened = heard.recv().unwrap_or(Err("unknown"));
+        opened.map_err(|code| CommandError::new(code, "no model can label photos"))
+    })
+    .await
+}
+
+/// Over at once; what is done stays.
+#[tauri::command]
+pub async fn photo_labels_stop(handle: AppHandle) -> CommandResult<()> {
+    blocking(handle, |handle| {
+        if let Some(progress) = handle.state::<PhotoLabels>().stop() {
+            tell(handle, progress);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Reads all labels of these tours: not for each event of a run.
+#[tauri::command]
+pub async fn photo_labels_state(
+    handle: AppHandle,
+    tours: Option<Vec<Uuid>>,
+) -> CommandResult<LabelState> {
+    blocking(handle, move |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        let labels = handle.state::<PhotoLabels>();
+        labels.told(&handle.state::<App>(), scope, tours.as_deref())
+    })
+    .await
+}
+
+/// What a photo shows; `null` without a label.
+#[tauri::command]
+pub async fn photo_label(handle: AppHandle, media: Uuid) -> CommandResult<Option<LabelView>> {
+    blocking(handle, move |handle| {
+        let label = handle.state::<App>().photo_label(media)?;
+        Ok(label.map(LabelView::from))
+    })
+    .await
+}
+
+/// `shows`: the stored name of a kind; `people` finds all photos with people.
+#[tauri::command]
+pub async fn photo_find(
+    handle: AppHandle,
+    text: String,
+    shows: Option<String>,
+    within: Within,
+) -> CommandResult<Found> {
+    blocking(handle, move |handle| {
+        find(&handle.state::<App>(), &text, shows.as_deref(), &within)
+    })
+    .await
+}

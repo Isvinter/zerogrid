@@ -1736,8 +1736,11 @@ export const books = {
   /** What can take the place of `photo` on a spread; `spread` `null`: on the cover. */
   candidates: (id: string, spread: number | null, photo: string) =>
     invoke<BookCandidates>("book_candidates", { id, spread, photo }),
-  /** Another text from the model, only as a proposal; `null`: it had none that is good enough. Can take minutes. */
-  rewrite: (id: string, which: BookText) => invoke<string | null>("book_rewrite", { id, which }),
+  /**
+   * Another text from the model, only as a proposal; `null`: it had none that is good enough. Can take minutes.
+   * `wish`: what the user wants of it, at most 300 characters.
+   */
+  rewrite: (id: string, which: BookText, wish: string | null) => invoke<string | null>("book_rewrite", { id, which, wish }),
   /** The map of a way; `null`: none can be drawn, the line stays for good. `books:changed` does not follow. */
   setMap: (id: string, route: number, map: { jpeg: Uint8Array; credit: string } | null) =>
     invoke<void>("book_set_map", map?.jpeg ?? new Uint8Array(), {
@@ -1752,6 +1755,60 @@ export const books = {
   /** Replaces all three; `null` leaves it to Base. `not_here` for an address elsewhere. */
   setModels: (address: string | null, judge: string | null, writer: string | null) =>
     invoke<void>("book_set_models", { address, judge, writer }),
+};
+
+/** What a photo shows, as a model on this computer said once; words of the model, never to be shown as HTML. */
+export interface PhotoLabel {
+  /** `landscape`, `people`, `lodging`, `building`, `detail` or `other`. */
+  shows: string;
+  people: number;
+  words: string[];
+  sentence: string;
+}
+
+/** How many photos the run is done with, also those without a good answer. */
+export interface LabelProgress {
+  done: number;
+  total: number;
+  /** The model is busy with a book or a text. */
+  waiting: boolean;
+}
+
+export interface LabelState {
+  labelled: number;
+  /** Without those that have neither a label nor their file here. */
+  all: number;
+  missing_files: number;
+  running: LabelProgress | null;
+  /** A code: why the last run ended early. */
+  problem: string | null;
+}
+
+export interface FoundPhoto {
+  media: string;
+  tour: string;
+  tour_name: string | null;
+  time_ms: number | null;
+}
+
+export interface FoundPhotos {
+  /** The newest tour first, and by time within it. */
+  found: FoundPhoto[];
+  /** How many of those looked among have no label yet, but could get one. */
+  unlabelled: number;
+}
+
+/** What the photos show, and finding them by it. Only `start` ever asks a model. */
+export const photoSearch = {
+  /** Resolves once a model is found, else fails with the code of `BookModels.problem`; `photos:labels` tells the rest. */
+  start: (tours: string[] | null) => invoke<void>("photo_labels_start", { tours }),
+  stop: () => invoke<void>("photo_labels_stop"),
+  /** Reads all labels of these tours: not for each event. */
+  state: (tours: string[] | null) => invoke<LabelState>("photo_labels_state", { tours }),
+  label: (media: string) => invoke<PhotoLabel | null>("photo_label", { media }),
+  /** `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
+  find: (query: { text: string; shows: string | null }, within: "all" | { tours: string[] } | { photos: string[] }) =>
+    invoke<FoundPhotos>("photo_find", { ...query, within }),
 };
 
 export const events = {
@@ -1807,6 +1864,9 @@ export const events = {
     listen<RunningBook>("books:progress", (e) => handler(e.payload)),
   /** A book began, went on, ended or was deleted. */
   onBooksChanged: (handler: () => void): Promise<UnlistenFn> => listen("books:changed", () => handler()),
+  /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
+  onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
+    listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };

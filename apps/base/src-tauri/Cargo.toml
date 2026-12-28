@@ -33,6 +33,8 @@ core-track.workspace = true
 core-transfer.workspace = true
 dirs = "7"
 flight-core.workspace = true
+# Draws the photos of a self-test.
+image.workspace = true
 jiff.workspace = true
 # With its test server, as Base has those of its other self-tests.
 ollama-model = { workspace = true, features = ["test-server"] }
@@ -51,6 +53,7 @@ uuid.workspace = true
 [dev-dependencies]
 argon2.workspace = true
 kamadak-exif.workspace = true
+rusqlite.workspace = true
 
 [lints]
 workspace = true

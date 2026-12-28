@@ -82,8 +82,9 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     100×). Beispiele liegen in `fixtures/gpx/real/`.
 - **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
   lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
-- **Einstellungen → Kreativ** – die Adresse von Ollama und die Modelle für die Fotobücher (siehe
-  [Kreativ](#kreativ)).
+- **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für die Fotobücher (siehe
+  [Kreativ](#kreativ)) und „Alle Fotos einordnen“ (siehe
+  [Fotos einordnen und finden](#fotos-einordnen-und-finden)).
 - **Einstellungen → Über ZeroGrid** – Attribution der installierten Regionen und der
   Software.
 
@@ -106,7 +107,9 @@ vorher, ob es derselbe ist). Eine Ausnahme: Wird nur eine
 einen neuen Import wieder angelegt hat, entfernt Base beim Öffnen sein Original. Ab Schema 8 kann
 eine ältere Version von Base die Datenbank nicht mehr öffnen. Mit der Energie (Körperdaten und
 Zusatzgewicht) geht die Datenbank auf Schema 17; auch danach öffnet eine ältere Base sie nicht
-mehr, also vor dem ersten Start dieser Version den Datenordner sichern. Vorsicht nach dem Empfang von
+mehr. Mit dem Einordnen der Fotos geht sie auf Schema 18, und wieder gilt: Nach dem ersten Start
+dieser Version kann eine ältere Base den Datenordner nicht mehr öffnen, also vorher sichern.
+Vorsicht nach dem Empfang von
 Flügen aus Sky: Das Schema bleibt dasselbe, aber eine ältere Version von Base kann gespeicherte
 Übertragungen von Flügen womöglich nicht lesen. Solange Flüge von Sky noch übertragen werden oder
 in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base zurückkehren.
@@ -115,6 +118,9 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 nicht mit einem Konto. Geht der Ordner verloren, sind sie weg; die Touren mit ihren Fotos und Notizen
 bleiben. Jedes Buch hat dort einen eigenen Ordner mit verkleinerten Kopien seiner Fotos. Wer ein Buch
 sicher behalten will, sichert den Datenordner und speichert es zusätzlich als PDF.
+
+**Was die Fotos zeigen, steht nur in der Datenbank auf diesem Rechner.** Der Abgleich nimmt auch das nicht
+mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
 
 ## Touren
 
@@ -141,7 +147,8 @@ sicher behalten will, sichert den Datenordner und speichert es zusätzlich als P
   Die große Fotoansicht lässt sich am linken und unteren Rand oder an der Ecke dazwischen ziehen;
   Base merkt sich die Größe, ein Doppelklick auf die Ecke setzt sie zurück.
   Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
-  iPhone, getestet mit Version 8).
+  iPhone, getestet mit Version 8). Wie du Fotos nach dem findest, was darauf ist, steht unter
+  [Fotos einordnen und finden](#fotos-einordnen-und-finden).
 - **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
   eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
   Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
@@ -205,6 +212,48 @@ Danach `build/bin/whisper-cli` in den PATH legen (am besten als Link, damit das 
 Bibliotheken im Ordner `build` findet) oder `OUTDOOR_WHISPER` auf das Programm setzen. Das
 Sprachmodell (1,6 GB) lädt Base einmalig unter **Einstellungen → Spracherkennung**; danach geht
 alles offline. Dort steht auch die Sprache: Deutsch oder automatisch erkennen.
+
+### Fotos einordnen und finden
+
+Ein Modell in Ollama sieht sich jedes Foto einmal an und merkt sich, was darauf ist: die Art, wie viele
+Menschen deutlich zu sehen sind, ein paar Stichwörter und einen kurzen Satz. Danach findest du Fotos
+sofort, auch ohne Ollama. **Dabei verlässt nichts den Rechner:** Die Fotos gehen nur an Ollama auf diesem
+Rechner. An den Fotos und Touren ändert sich nichts. Welches Modell das macht und wie du es holst, steht
+unter [Kreativ](#kreativ); es ist das, das für Bücher die Fotos bewertet. Kann es nicht schreiben, ordnet das
+Modell für die Texte die Fotos ein. Zum Einordnen braucht Base außerdem `ffmpeg`, auch für JPEG-Fotos.
+
+**Einordnen:**
+
+- **Eine Tour:** im Reiter „Fotos“ auf „Fotos einordnen“ klicken. Später heißt der Knopf „Einordnen“ und
+  holt nach, was noch fehlt.
+- **Alle Touren:** **Einstellungen → Kreativ → „Alle Fotos einordnen“**.
+- **Nach einem Buch:** Ist ein Buch mit Modell fertig, ordnet Base die Fotos seiner Touren von selbst ein.
+
+Das läuft im Hintergrund, und du siehst, wie weit es ist. Entsteht gerade ein Buch oder ein neuer Text,
+wartet es so lange. Nach einem neuen Text geht es erst nach etwa zwei Minuten von selbst weiter, damit das
+Modell für den nächsten Text bereit bleibt. Mit „Anhalten“, beim Beenden von Base und beim Wechsel des
+Kontos hört es auf. Was fertig ist, bleibt; „Einordnen“ macht dort weiter. Gibt das Modell zu einem Foto
+keine brauchbare Antwort, bleibt es offen, und der nächste Lauf versucht es noch einmal, nach den anderen.
+
+**Suchen:** Sobald ein Foto eingeordnet ist, steht über den Fotos ein Suchfeld, darunter die Arten
+Landschaft, Menschen, Unterkunft, Bauwerk und Detail. Beides geht auch zusammen.
+
+- Groß oder klein ist egal. „berg“ findet auch „Bergbahn“ und „Eisberg“, „Hütten“ auch „Berghütte“. Bei
+  mehreren Wörtern müssen alle passen.
+- „Menschen“ findet jedes Foto, auf dem jemand deutlich zu sehen ist, als Art und als Suchwort.
+- Was in keine dieser Arten passt, ist „Sonstiges“. Dafür gibt es keinen Knopf, diese Fotos stehen nur unter
+  „Alle“.
+- Gesucht wird nach Wörtern, nicht nach dem Sinn: Findest du nichts, nimm ein anderes Wort.
+- Die Suche gilt für das Raster. Der Filmstreifen, die Pins und die Pfeile der großen Ansicht gehen
+  weiter durch alle Fotos der Tour.
+- **„alle Touren“** sucht überall und zeigt zu jedem Foto Tour und Tag, zuerst 60 Fotos, dann „Mehr zeigen“.
+  Ein Klick öffnet die Tour mit dem Foto. „alle Touren“ ist danach aus, das Suchwort bleibt: Einmal
+  anhaken, und du bist wieder bei den Treffern.
+
+Satz und Stichwörter stehen auch in der großen Fotoansicht. Ändern kannst du sie nicht.
+
+Fotos von Flügen ordnet Base nicht ein. In Trail siehst du nichts davon, und der Abgleich bringt es auch
+nicht auf einen anderen Rechner: Dort ordnest du die Fotos noch einmal ein.
 
 ## Flugbuch
 
@@ -392,11 +441,18 @@ sofort gespeichert und ist beim nächsten Start noch da; deine Fotos, Notizen un
   sind. Ist das neue schon im Buch, tauschen die beiden ihre Plätze; geht das mit den Formaten nicht, sagt
   Base es. „Weglassen“ verteilt die anderen neu, aber nur auf dieser Doppelseite. „Ausschnitt schieben“
   geht, wenn vom Foto etwas abgeschnitten ist: mit der Maus ziehen oder die Pfeiltasten nehmen, dann
-  „Fertig“. Für das Titelfoto auf dem Einband stehen alle Fotos des Buchs zur Wahl.
+  „Fertig“. Für das Titelfoto auf dem Einband stehen alle Fotos des Buchs zur Wahl. Über den Fotos kannst
+  du nach dem suchen, was darauf ist, wie bei
+  [einer Tour](#fotos-einordnen-und-finden). „Einordnen“ nimmt sich dort alle Fotos der Touren des Buchs vor,
+  nicht nur die gezeigten.
 - **Einen Text:** im Feld ändern. Gespeichert wird, sobald du das Feld verlässt, bei Titel und
   Unterschriften auch mit `Enter`. Unter dem Feld steht, wie lang er sein darf. „Leeren“ nimmt ihn aus dem
   Buch. Emojis werden nicht gedruckt: Im Text bleiben sie stehen, auf der Seite und im PDF fehlen sie.
-- **Einen Text neu schreiben lassen:** „Neu schreiben lassen“ fragt das Modell noch einmal. Das kann ein paar
+- **Einen Text neu schreiben lassen:** „Neu schreiben lassen“ fragt das Modell noch einmal. Wenn du magst, sag
+  ihm vorher unter „Was soll anders werden?“, was du willst, etwa „Wetter weglassen, dafür die Hütte
+  beschreiben“; `Enter` schickt es ab. Dein Wunsch bleibt stehen, bis du einen anderen Text wählst. Namen und
+  Zahlen daraus darf das Modell benutzen, nur in einem Zitat nicht: Dort steht nur, was in deiner Notiz
+  steht. Einen fertigen Satz schreibst du besser gleich selbst in das Textfeld. Das Neuschreiben kann ein paar
   Minuten dauern, du kannst so lange weitermachen. Der neue Text ist erst ein Vorschlag: „Übernehmen“ setzt
   ihn ein, mit „Behalten“ bleibt deiner. Es geht immer nur ein Text zur gleichen Zeit und nicht, solange ein
   Buch entsteht. Lies auch diese Texte, bevor du druckst.

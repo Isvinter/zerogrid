@@ -1,7 +1,7 @@
 //! Which models help with a book: what the user chose, what Ollama has, and
 //! what Base takes if nothing is chosen.
 
-use core_book::{Judge, Writer, Writers};
+use core_book::{Describer, Judge, Writer, Writers};
 use ollama_model::{DEFAULT_ADDRESS, Model, Ollama, OllamaError, suggest};
 use serde::{Deserialize, Serialize};
 
@@ -234,6 +234,22 @@ pub fn writer(settings: &ModelSettings, of_caption: bool) -> Result<Box<dyn Writ
         .map_err(|e| problem_of(&e))
 }
 
+/// The one that describes photos: the one that judges them, or the one that
+/// writes if that only decides; else a code, as in [`ModelState`].
+pub fn describer(settings: &ModelSettings) -> Result<Box<dyn Describer>, &'static str> {
+    let state = ModelState::now(settings);
+    let writes = |name: &String| state.choices.writer.iter().any(|m| m.name == *name);
+    let judge = state.used.judge.filter(writes);
+    let Some(name) = judge.or(state.used.writer) else {
+        // As for a writer.
+        let other = state.problem.filter(|problem| *problem != "model_missing");
+        return Err(other.unwrap_or("no_model"));
+    };
+    Ollama::at(settings.address())
+        .and_then(|ollama| ollama.describer(&name))
+        .map_err(|e| problem_of(&e))
+}
+
 fn writer_of(
     ollama: &Ollama,
     name: &str,
@@ -385,6 +401,40 @@ pub(crate) mod tests {
         let empty = ollama(Vec::new(), helpful);
         let told = Models::open(&settings(empty.address())).err().unwrap();
         assert!(told.contains("kein Modell"), "{told}");
+    }
+
+    #[test]
+    fn photos_are_described_by_the_judge_or_else_by_the_writer() {
+        let decides = || json!({"capabilities": ["decision", "vision"]});
+        let named = |server: &Server, judge: Option<&str>| {
+            let mut settings = settings(server.address());
+            settings.judge = judge.map(str::to_owned);
+            describer(&settings).map(|d| d.model().to_owned())
+        };
+        let models = vec![
+            ("clef-flash", decides()),
+            ("gemma4:31b", sees()),
+            ("muse-glimmer-1.5", thinks()),
+        ];
+        let server = ollama(models, helpful);
+        assert_eq!(named(&server, None).as_deref(), Ok("gemma4:31b"));
+        // It only decides.
+        let other = named(&server, Some("clef-flash"));
+        assert_eq!(other.as_deref(), Ok("muse-glimmer-1.5"));
+        // One that is gone does not matter if another can help.
+        assert_eq!(named(&server, Some("gone")).as_deref(), Ok("gemma4:31b"));
+
+        // It cannot judge, but it can describe.
+        let server = ollama(vec![("muse-glimmer-1.5", thinks())], helpful);
+        assert_eq!(named(&server, None).as_deref(), Ok("muse-glimmer-1.5"));
+
+        let server = ollama(vec![("clef-flash", decides())], helpful);
+        assert_eq!(named(&server, None), Err("no_model"));
+        assert_eq!(named(&server, Some("gone")), Err("no_model"));
+        let address = server.address();
+        drop(server);
+        let told = describer(&settings(address)).err();
+        assert_eq!(told, Some("ollama_silent"));
     }
 
     #[test]

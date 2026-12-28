@@ -322,13 +322,13 @@ test("a text that is stored in the end is told", async () => {
 function writing() {
   const answers = [];
   const seen = [];
-  const rewrites = new Rewrites((book, which) => (seen.push([book, which]), answers.push(later()), answers.at(-1).promise), () => undefined);
+  const rewrites = new Rewrites((book, which, wish) => (seen.push([book, which, wish]), answers.push(later()), answers.at(-1).promise), () => undefined);
   rewrites.open("a");
   return { rewrites, seen, answers };
 }
 test("a new text waits at its place", async () => {
   const { rewrites, answers } = writing();
-  rewrites.ask("title", "Title");
+  rewrites.ask("title", "Title", null);
   assert.equal(rewrites.at("title").state, "writes");
   assert.equal(rewrites.busy(), true);
   answers[0].resolve("Am See");
@@ -342,19 +342,28 @@ test("a new text waits at its place", async () => {
   rewrites.drop("title");
   assert.equal(rewrites.at("title"), undefined);
 });
+test("a wish goes with the text it is for", async () => {
+  const { rewrites, seen, answers } = writing();
+  rewrites.ask("title", "Title", "Kürzer");
+  assert.deepEqual(seen, [["a", "Title", "Kürzer"]]);
+  answers[0].resolve(null);
+  await settle();
+  rewrites.ask("day:0", { DayText: 0 }, null);
+  assert.deepEqual(seen[1], ["a", { DayText: 0 }, null]);
+});
 test("one text is written at a time", () => {
   const { rewrites, seen } = writing();
-  rewrites.ask("title", "Title");
-  rewrites.ask("day:0", { DayText: 0 });
+  rewrites.ask("title", "Title", null);
+  rewrites.ask("day:0", { DayText: 0 }, null);
   assert.equal(seen.length, 1);
 });
 test("no good text and a fault are told at the place", async () => {
   const { rewrites, answers } = writing();
-  rewrites.ask("title", "Title");
+  rewrites.ask("title", "Title", null);
   answers[0].resolve(null);
   await settle();
   assert.deepEqual(rewrites.at("title"), { state: "nothing" });
-  rewrites.ask("title", "Title");
+  rewrites.ask("title", "Title", null);
   answers[1].reject({ code: "model_gone" });
   await settle();
   assert.deepEqual(rewrites.at("title"), { state: "failed", error: { code: "model_gone" } });
@@ -362,7 +371,7 @@ test("no good text and a fault are told at the place", async () => {
 test("that no text came is told elsewhere until it was looked at", async () => {
   for (const end of [(answer) => answer.resolve(null), (answer) => answer.reject({ code: "model_gone" })]) {
     const { rewrites, answers } = writing();
-    rewrites.ask("title", "Title");
+    rewrites.ask("title", "Title", null);
     rewrites.looked("title");
     assert.deepEqual(rewrites.waiting(null), []);
     end(answers[0]);
@@ -377,7 +386,7 @@ test("that no text came is told elsewhere until it was looked at", async () => {
 });
 test("a book that was left drops its new text, but the model is still at work", async () => {
   const { rewrites, answers } = writing();
-  rewrites.ask("title", "Title");
+  rewrites.ask("title", "Title", null);
   rewrites.open("b");
   assert.equal(rewrites.at("title"), undefined);
   assert.equal(rewrites.busy(), true);
@@ -388,7 +397,7 @@ test("a book that was left drops its new text, but the model is still at work", 
 });
 test("the same book opened again keeps its new text", async () => {
   const { rewrites, answers } = writing();
-  rewrites.ask("title", "Title");
+  rewrites.ask("title", "Title", null);
   answers[0].resolve("Am See");
   await settle();
   rewrites.open("a");

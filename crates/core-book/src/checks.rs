@@ -44,7 +44,9 @@ const BETWEEN: &str = "\
     weil wenn werden wie wieder wir wirklich worden zum zur ähm überhaupt \
     gab gibt kam sieht";
 
-pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
+/// `said`: what the user said about this caption. A photo proves no number, no
+/// time and no feeling, but the user does.
+pub(crate) fn caption(text: &str, used: &[String], said: &str) -> Result<String, String> {
     let text = without_dot(text)?;
     let count = text
         .split_whitespace()
@@ -56,12 +58,17 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
         ));
     }
     at_most(&text, CAPTION_CHARS)?;
-    if text.contains(|c: char| c.is_ascii_digit()) {
+    let (lower, said_lower) = (text.to_lowercase(), joined(said).to_lowercase());
+    let of_a_time = |text: &str| words(text).any(|word| word == "uhr");
+    let digits = text.contains(|c: char| c.is_ascii_digit());
+    if digits && numbers(said).is_empty() {
         return Err("Ohne Zahlen in Ziffern.".into());
     }
-    let lower = text.to_lowercase();
-    if words(&lower).any(|word| word == "uhr") {
+    if of_a_time(&lower) && !of_a_time(&said_lower) {
         return Err("Ohne die Uhrzeit.".into());
+    }
+    if digits || of_a_time(&lower) {
+        numbers_from(&text, said, "dem Wunsch")?;
     }
     if of_the_picture(&lower) {
         return Err("Beschreibe, was da ist, nicht das Bild.".into());
@@ -69,10 +76,11 @@ pub(crate) fn caption(text: &str, used: &[String]) -> Result<String, String> {
     if words(&lower).any(is_a_stranger) {
         return Err("Die Leute sind bekannt: Sag, was geschieht, nicht, wer es tut.".into());
     }
+    let told: BTreeSet<&str> = words(&said_lower).filter_map(claim).collect();
     // That a way is steep can be seen on a photo.
     let felt = words(&lower)
         .filter_map(claim)
-        .find(|c| !["steil", "anstrengend"].contains(c));
+        .find(|c| !["steil", "anstrengend"].contains(c) && !told.contains(c));
     if let Some(claim) = felt {
         return Err(format!(
             "Schreibe nicht „{claim}“: Eine Unterschrift sagt, was zu sehen ist."
@@ -689,6 +697,11 @@ fn numbers_from(text: &str, known: &str, place: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One the user said nothing about.
+    fn caption(text: &str, used: &[String]) -> Result<String, String> {
+        super::caption(text, used, "")
+    }
 
     const NOTE: &str = "ähm ja also wir sind jetzt oben äh am Sattel, war schon ziemlich steil das letzte Stück, also so 200 Höhenmeter waren das glaub ich, und ähm der Wind pfeift hier ganz schön, aber die Aussicht die Aussicht ist echt klasse, gleich gibts erstmal Tee";
 
@@ -1380,6 +1393,30 @@ mod tests {
             "Erst mal Tee, dann der Rest.",
         ] {
             assert_eq!(numbers(text), set([]), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_caption_may_say_what_the_user_said() {
+        let said = |text, said| super::caption(text, &[], said);
+        for (text, wish) in [
+            ("Alle 7 am Zaun", "wir waren sieben"),
+            ("Um 14:30 Uhr am Gipfel", "Schreib 14.30 Uhr dazu"),
+            ("Rast um acht Uhr", "das war um 8 Uhr"),
+            ("Stolz am Gipfel", "Sag, dass wir stolz waren"),
+        ] {
+            assert_eq!(said(text, wish).as_deref(), Ok(text));
+            assert!(said(text, "Kürzer bitte").is_err(), "{text}");
+        }
+        for (text, wish) in [
+            ("Alle 8 am Zaun", "wir waren 7"),
+            ("Rast um neun Uhr", "das war um 8 Uhr"),
+            ("Rast um acht Uhr", "wir waren 8"),
+            ("Müde am Gipfel", "Sag, dass wir stolz waren"),
+            ("Mann am Zaun", "Schreib: Mann am Zaun"),
+            ("Kuh im Vordergrund", "Schreib: Kuh im Vordergrund"),
+        ] {
+            assert!(said(text, wish).is_err(), "{text}");
         }
     }
 }

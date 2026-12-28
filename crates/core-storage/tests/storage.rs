@@ -427,6 +427,7 @@ fn migration_4_keeps_old_segments() {
          ALTER TABLE tracks DROP COLUMN counts;
          ALTER TABLE routes DROP COLUMN taken_from;
          DROP TABLE body_profiles;
+         DROP TABLE photo_labels;
          ALTER TABLE tracks DROP COLUMN extra_load_g;",
     )
     .unwrap();
@@ -672,6 +673,7 @@ fn migration_13_adds_the_columns_and_keeps_tours() {
          ALTER TABLE tracks DROP COLUMN counts;
          ALTER TABLE routes DROP COLUMN taken_from;
          DROP TABLE body_profiles;
+         DROP TABLE photo_labels;
          ALTER TABLE tracks DROP COLUMN extra_load_g;
          ALTER TABLE accounts DROP COLUMN profile_key;
          ALTER TABLE accounts DROP COLUMN profile_key_fresh;",
@@ -681,7 +683,7 @@ fn migration_13_adds_the_columns_and_keeps_tours() {
     drop(conn);
 
     let db = Storage::open(&path).unwrap();
-    assert_eq!(db.schema_version().unwrap(), 17);
+    assert_eq!(db.schema_version().unwrap(), 18);
     let rec = db.track(id).unwrap();
     assert_eq!(rec.stats, Some(stats));
     assert_eq!(rec.sections, None);

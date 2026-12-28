@@ -38,10 +38,10 @@ fn not_found<T: std::fmt::Debug>(result: Result<T, StorageError>, id: Uuid) {
 }
 
 #[test]
-fn schema_version_is_17() {
+fn schema_version_is_18() {
     let db = Storage::open_in_memory().unwrap();
-    assert_eq!(db.schema_version().unwrap(), 17);
-    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 17);
+    assert_eq!(db.schema_version().unwrap(), 18);
+    assert_eq!(Storage::CURRENT_SCHEMA_VERSION, 18);
 }
 
 #[test]

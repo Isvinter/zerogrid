@@ -19,6 +19,8 @@ mod live;
 mod media;
 mod messages;
 mod pack;
+mod photo_labels;
+mod photo_selftest;
 mod pictures;
 mod publish;
 mod selftest;
@@ -51,7 +53,10 @@ fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     // Before anything else, as the data is opened and may be moved below.
-    if let Err(reason) = selftest::check().and_then(|()| book_selftest::check_folder()) {
+    if let Err(reason) = selftest::check()
+        .and_then(|()| book_selftest::check_folder())
+        .and_then(|()| photo_selftest::check_folder())
+    {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
     }
@@ -110,10 +115,12 @@ fn main() -> ExitCode {
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             selftest::quick_sync_for_selftest(&core);
             viewer.refresh(&core);
-            let books = books::Books::new(&dir);
+            let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
-            app.manage(book_selftest::start(&core, &books)?);
+            app.manage(book_selftest::start(&core, &mut books)?);
+            app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
+            app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
             app.manage(build::Builds::new(&dir));
@@ -256,6 +263,11 @@ fn main() -> ExitCode {
             books::commands::books_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
+            photo_labels::commands::photo_labels_start,
+            photo_labels::commands::photo_labels_stop,
+            photo_labels::commands::photo_labels_state,
+            photo_labels::commands::photo_label,
+            photo_labels::commands::photo_find,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -354,6 +366,8 @@ fn main() -> ExitCode {
             selftest::selftest_books_server,
             book_selftest::selftest_books,
             book_selftest::selftest_books_do,
+            photo_selftest::selftest_photos,
+            photo_selftest::selftest_photos_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,
@@ -404,6 +418,10 @@ fn main() -> ExitCode {
                     // Not waited for: what is done of a book is kept already.
                     if let Some(books) = handle.try_state::<books::Books>() {
                         books.stop();
+                    }
+                    // Nor is the model: it may still look at a photo.
+                    if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {
+                        labels.stop();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

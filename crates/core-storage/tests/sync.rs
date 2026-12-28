@@ -9,8 +9,9 @@ use std::path::PathBuf;
 
 use core_storage::{
     AccountRow, DeviceRow, FlightFields, FlightRow, MediaKind, MediaRecord, MediaSource, NewMedia,
-    PutSynced, RecordingRow, Scope, SentRow, Storage, StorageError, SyncBacklog, SyncFile,
-    SyncKind, SyncMedia, SyncState, SyncTrack, SyncedRoute, TrackState, Unsynced, UploadRow,
+    PhotoLabel, PutSynced, RecordingRow, Scope, SentRow, Storage, StorageError, SyncBacklog,
+    SyncFile, SyncKind, SyncMedia, SyncState, SyncTrack, SyncedRoute, TrackState, Unsynced,
+    UploadRow,
 };
 use core_track::{
     Activity, SECTION_RULES_VERSION, SectionValues, Segment, SegmentReason, TourSections,
@@ -1278,6 +1279,16 @@ fn fill(db: &mut Storage, scope: Scope, file_name: &'static str) -> (Vec<Uuid>, 
         let media = db
             .add_media(&photo(track, Some(section), file_name), 11)
             .unwrap();
+        let label = PhotoLabel {
+            kind: "landscape".into(),
+            people: 0,
+            words: vec!["Berg".into()],
+            sentence: "Ein Berg.".into(),
+            model: "seer:1b".into(),
+            version: 1,
+            made_at_ms: 20,
+        };
+        assert!(db.set_photo_label(media, &label).unwrap());
         let route = db.save_route("Route", "hike", 1.0, None, "{}", 12).unwrap();
         let flight = db
             .create_track(None, Activity::Flight, TrackState::Finished, 13)
@@ -1419,6 +1430,7 @@ fn purge_owner_removes_one_owner() {
             "flight_apart",
             "flight_recordings",
             "flights",
+            "photo_labels",
             "routes",
             "sync_files",
             "sync_problems",

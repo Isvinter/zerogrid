@@ -17,6 +17,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use core_book::{Book, Order, Progress, Source, Store, StoreError, map_place};
 use core_storage::Scope;
@@ -36,14 +37,21 @@ use crate::error::{CommandError, CommandResult};
 
 const SETTINGS: &str = "settings.json";
 const MOST_MAP_BYTES: usize = 20_000_000;
+/// So long after a text written anew the photos leave the model alone. Often
+/// another text follows, and it would wait for the graphics card to change the
+/// models: 13 to 41 s instead of 2 to 4.
+const REST_AFTER_TEXT: Duration = Duration::from_secs(120);
 
 /// Managed state: the stored books and the one that is being made.
 pub struct Books {
     store: Store,
     data_dir: PathBuf,
     running: Mutex<Option<Running>>,
-    /// Held while a model writes a single text anew.
-    rewriting: Mutex<()>,
+    /// Whether a model writes a single text anew, see [`Books::alone`].
+    rewriting: AtomicBool,
+    /// When the last of them was written or given up.
+    written: Mutex<Option<Instant>>,
+    rest: Duration,
     pages: Pages,
 }
 
@@ -71,6 +79,17 @@ pub struct Started {
     pub stop: Arc<AtomicBool>,
 }
 
+/// While it lives, no other text is written anew.
+pub(crate) struct Alone<'a>(&'a Books);
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        // The rest begins first, so that nobody finds the model free in between.
+        *self.0.written() = Some(Instant::now());
+        self.0.rewriting.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Whose books the page may see. An error while nobody is signed in.
 pub fn owner_of(scope: Scope) -> CommandResult<Option<Uuid>> {
     match scope {
@@ -94,9 +113,16 @@ impl Books {
             store: Store::at(data_dir),
             data_dir: data_dir.to_owned(),
             running: Mutex::default(),
-            rewriting: Mutex::default(),
+            rewriting: AtomicBool::default(),
+            written: Mutex::default(),
+            rest: REST_AFTER_TEXT,
             pages: Pages::default(),
         }
+    }
+
+    /// Another rest after a text, for tests and self-tests.
+    pub(crate) fn rest_after_text(&mut self, rest: Duration) {
+        self.rest = rest;
     }
 
     pub fn store(&self) -> &Store {
@@ -109,6 +135,34 @@ impl Books {
 
     fn running(&self) -> MutexGuard<'_, Option<Running>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn written(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.written.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The right to have a text written anew; `None` while another one is.
+    pub(crate) fn alone(&self) -> Option<Alone<'_>> {
+        let was = self.rewriting.swap(true, Ordering::SeqCst);
+        // Not `then_some`: an `Alone` made for nothing would end the other one.
+        (!was).then(|| Alone(self))
+    }
+
+    /// Whether the photos have to leave the model alone: a book is being made or
+    /// a text written, whosever it is, or one was written a short while ago.
+    pub fn is_busy(&self) -> bool {
+        self.running().is_some() || self.rewriting.load(Ordering::SeqCst) || self.rests()
+    }
+
+    fn rests(&self) -> bool {
+        self.written().is_some_and(|at| at.elapsed() < self.rest)
+    }
+
+    /// The tours of a book that is finished; none of any other.
+    fn tours_of_finished(&self, book: Uuid) -> Vec<Uuid> {
+        let state = self.store.state(book).ok();
+        let finished = state.filter(|state| state.stage == Progress::Finished);
+        finished.map_or_else(Vec::new, |state| state.order.tours)
     }
 
     /// Stops the book that is being made, whosever it is; does not wait.

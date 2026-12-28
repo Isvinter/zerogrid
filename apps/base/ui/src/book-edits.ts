@@ -236,10 +236,10 @@ export class Rewrites {
   private places = new Map<string, Written>();
   /** The model writes, maybe for a book that was left: it cannot be stopped. */
   private writing = false;
-  private readonly write: (book: string, which: BookText) => Promise<string | null>;
+  private readonly write: (book: string, which: BookText, wish: string | null) => Promise<string | null>;
   private readonly changed: () => void;
 
-  constructor(write: (book: string, which: BookText) => Promise<string | null>, changed: () => void) {
+  constructor(write: (book: string, which: BookText, wish: string | null) => Promise<string | null>, changed: () => void) {
     this.write = write;
     this.changed = changed;
   }
@@ -251,12 +251,13 @@ export class Rewrites {
     this.places = new Map();
   }
 
-  ask(place: string, which: BookText): void {
+  /** `wish`: what the user wants of the text. */
+  ask(place: string, which: BookText, wish: string | null): void {
     const { book, places } = this;
     if (book === null || this.writing) return;
     this.writing = true;
     places.set(place, { which, rewrite: { state: "writes" } });
-    this.write(book, which)
+    this.write(book, which, wish)
       .then(
         (text): Rewrite => (text === null ? { state: "nothing" } : { state: "proposal", text }),
         (error: unknown): Rewrite => ({ state: "failed", error }),

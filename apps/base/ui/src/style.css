@@ -177,6 +177,33 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); gap: 4px; }
 #tab-photos button { aspect-ratio: 1; }
 #tab-photos #photo-add-tile { padding: 4px; border: 1px dashed var(--accent); color: var(--accent); font-size: 12px; }
+.photo-search { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.photo-search-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); }
+.photo-search-line input[type="text"] { flex: 1 1 130px; width: 0; min-width: 0; margin: 0; }
+.photo-search-line .check { white-space: nowrap; cursor: pointer; }
+.photo-kinds { display: flex; flex-wrap: wrap; gap: var(--zg-space-1); }
+.photo-kinds button { padding: 3px var(--zg-space-2); font-size: 12px; }
+.photo-kinds button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+.photo-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); }
+.photo-labels :is(p, .book-progress) { margin: 0; }
+.photo-labels .book-progress { flex: 1 0 100%; }
+/* With less room than this the button goes below. */
+.photo-labels-said { flex: 1 1 130px; min-width: 0; color: var(--zg-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.photo-labels-said:focus { outline: none; }
+.photo-finder { position: relative; display: flex; flex-direction: column; gap: var(--zg-space-2); }
+/* It belongs to the tab "Fotos", but stands above its grid, not in it. */
+#photo-finder:has(+ #tab-photos[hidden]), .photo-finder[hidden], .photo-finder [hidden], .photo-labels[hidden], .photo-labels [hidden] { display: none; }
+#photo-labels-all { position: relative; }
+/* The hits of all tours take the place of the photos of the open one. */
+#photo-finder.everywhere + #tab-photos, #tab-photos[hidden] + #photo-hits, #photo-hits[hidden] { display: none; }
+#photo-hits { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+#photo-hits .photo-grid { gap: var(--zg-space-2) var(--zg-space-1); }
+#photo-hits-more { align-self: center; }
+.photo-hit { display: flex; flex-direction: column; min-width: 0; padding: 0 0 var(--zg-space-1); overflow: hidden; text-align: left; }
+.photo-hit :is(img, .photo-pending) { display: block; flex: none; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+.photo-hit .photo-pending { display: grid; }
+:is(.photo-hit-tour, .photo-hit-day) { width: 100%; padding: 2px 6px 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--zg-font-label); }
+.photo-hit-day { padding-top: 0; color: var(--zg-muted); font-variant-numeric: tabular-nums; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
   border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);
@@ -478,6 +505,11 @@ button.icon svg { display: block; margin: auto; }
 #photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
 #photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
 #photo-details { margin: 0; }
+/* The photo matters more: in a small view a long label scrolls. */
+#photo-label { flex: none; max-height: 5.6em; overflow-y: auto; overflow-wrap: anywhere; }
+#photo-label[hidden] { display: none; }
+#photo-label p { margin: 0; }
+#photo-label p:first-child { color: var(--text); }
 /* Handles to resize the view, half outside of it. */
 .photo-resize { position: absolute; }
 .photo-resize[data-edge="left"] { left: -5px; top: 0; bottom: 0; width: 10px; cursor: ew-resize; }
@@ -807,7 +839,8 @@ h2.book-title:focus { outline: none; }
 .book-news { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
 .book-news button { flex: none; }
 .book-panel { display: flex; flex-direction: column; gap: var(--zg-space-2); }
-#book-text { width: 100%; min-width: 0; resize: vertical; }
+#book-text, #book-text-wish { width: 100%; min-width: 0; resize: vertical; }
+#book-text-wish:read-only { opacity: 0.6; }
 #book-text[aria-invalid="true"] { border-color: var(--zg-danger); outline-color: var(--zg-danger); }
 .book-count { color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; text-align: right; }
 .book-count.over { color: var(--zg-danger); }

@@ -34,6 +34,7 @@ use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{CommandError, CommandResult};
+use crate::photo_labels::PhotoLabels;
 use crate::selftest::SELFTEST_SYNC_ENV;
 use crate::share::blocking;
 use crate::transfer::Transfer;
@@ -212,11 +213,13 @@ fn switch<T>(
 
 /// As [`switch`], with the books: one that is being made stops first, and is
 /// not waited for, as it writes to nothing but its own folder. With an account
-/// open afterwards, the books made without one become its.
+/// open afterwards, the books made without one become its. Labelling the photos
+/// of the last account stops too; what a model says after that is not stored.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,
     books: &Books,
+    labels: &PhotoLabels,
     wait: Duration,
     change: impl FnOnce(&App) -> Result<T, AppError>,
 ) -> (CommandResult<T>, bool) {
@@ -225,7 +228,14 @@ pub(crate) fn switch_with_books<T>(
     let (result, changed) = switch(accounts, app, wait, |app| {
         // One may have been started since; from here on none can be.
         books.stop();
-        change(app)
+        let before = accounts.scope();
+        let result = change(app);
+        accounts.viewer.refresh(app);
+        // Here, as a run that waits to begin for the new account is not meant.
+        if accounts.scope() != before {
+            labels.stop();
+        }
+        result
     });
     if changed {
         books.claim(accounts.scope());
@@ -243,7 +253,9 @@ fn change_account<T>(
     let app = handle.state::<App>();
     let accounts = handle.state::<Accounts>();
     let books = handle.state::<Books>();
-    let (result, changed) = switch_with_books(&accounts, &app, &books, CHANGE_WAIT, change);
+    let labels = handle.state::<PhotoLabels>();
+    let (result, changed) =
+        switch_with_books(&accounts, &app, &books, &labels, CHANGE_WAIT, change);
     if changed {
         handle.state::<Transfer>().close_code();
     }

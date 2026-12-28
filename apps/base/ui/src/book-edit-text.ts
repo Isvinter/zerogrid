@@ -1,6 +1,6 @@
-/** A chosen text of a book in the side bar: its field, "Leeren", and what the model proposes for it. */
+/** A chosen text of a book in the side bar: its field, "Leeren", what the user wants of a new one, and what the model proposes. */
 import type { BookEdit, BookModels, BookText, OpenBook } from "./api";
-import { counter, hasEmoji, isLine, lacksPlace, setText, shown, textOf, typedText, writeError, writeLock } from "./book-edit-logic";
+import { counter, hasEmoji, isLine, lacksPlace, setText, shown, textOf, typedText, typedWish, wishStays, WISH_CHARS, writeError, writeLock } from "./book-edit-logic";
 import type { BookEdits, Rewrites } from "./book-edits";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -30,11 +30,14 @@ export class BookTextPanel {
   private readonly noPlace = make("p", "gear-note", t("books.text.no_place"));
   private readonly emoji = make("p", "gear-note", t("books.text.emoji"));
   private readonly clear = button("book-text-clear", t("books.text.clear"));
+  private readonly wish = make("textarea");
   private readonly write = button("book-text-write", t("books.write"));
   private readonly status = make("p", "gear-note");
   private readonly proposal = make("div", "book-proposal");
   private readonly proposed = make("p");
   private filled: Filled | null = null;
+  /** The text the wish is for. Unlike `filled` it outlasts Escape and a click beside the page. */
+  private wishOf: { book: string; key: string } | null = null;
   private book: OpenBook | null = null;
 
   constructor(private readonly host: BookTextHost) {
@@ -56,6 +59,15 @@ export class BookTextPanel {
       this.renderCount();
       this.focus();
     });
+    this.wish.id = "book-text-wish";
+    this.wish.rows = 2;
+    this.wish.maxLength = WISH_CHARS;
+    this.wish.placeholder = t("books.write.wish.example");
+    this.wish.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter" || e.isComposing) return;
+      e.preventDefault();
+      if (!this.write.disabled) this.ask();
+    });
     this.status.id = "book-text-status";
     this.status.setAttribute("role", "status");
     this.write.setAttribute("aria-describedby", this.status.id);
@@ -69,9 +81,15 @@ export class BookTextPanel {
     const answers = make("div", "gear-actions");
     answers.append(take, keep);
     this.proposal.append(make("p", "gear-field-label", t("books.write.proposal")), this.proposed, answers);
-    const actions = make("div", "gear-actions");
-    actions.append(this.clear, this.write);
-    this.el.append(this.field, this.count, this.emoji, this.noPlace, actions, this.status, this.proposal);
+    const wishLabel = make("label", "gear-field-label", t("books.write.wish"));
+    wishLabel.htmlFor = this.wish.id;
+    const wish = make("div", "gear-field");
+    wish.append(wishLabel, this.wish);
+    // Each below its own field: "Leeren" is not for the wish.
+    const [clear, write] = [make("div", "gear-actions"), make("div", "gear-actions")];
+    clear.append(this.clear);
+    write.append(this.write);
+    this.el.append(this.field, this.count, this.emoji, this.noPlace, clear, wish, write, this.status, this.proposal);
   }
 
   /** Shows a text of the book as it is now; what is being typed stays, with its cursor. */
@@ -88,6 +106,10 @@ export class BookTextPanel {
     } else if (field.value === filled.base && typedText(which, field.value) !== text) {
       field.value = text;
       filled.base = field.value;
+    }
+    if (!wishStays(this.wishOf, id, key)) {
+      this.wish.value = "";
+      this.wishOf = { book: id, key };
     }
     this.renderCount();
     this.noPlace.hidden = !lacksPlace(book, at, which);
@@ -128,6 +150,14 @@ export class BookTextPanel {
   forget(): void {
     this.filled = null;
     this.book = null;
+    this.forgetWish();
+  }
+
+  /** The wish for a text of `book`, which is deleted; without one, whatever it is for. */
+  forgetWish(book?: string): void {
+    if (book !== undefined && this.wishOf?.book !== book) return;
+    this.wish.value = "";
+    this.wishOf = null;
   }
 
   private renderCount(): void {
@@ -150,6 +180,8 @@ export class BookTextPanel {
     const lock = writeLock(making, models, rewrites.busy() && !writes);
     this.write.disabled = writes || lock !== "";
     this.write.classList.toggle("book-writes", writes);
+    // Not `disabled`: that would take the cursor away after Enter.
+    this.wish.readOnly = writes;
     let status = lock;
     if (writes) status = t("books.write.running");
     else if (lock === "" && rewrite?.state === "nothing") status = t("books.write.nothing");
@@ -168,7 +200,7 @@ export class BookTextPanel {
   private ask(): void {
     if (this.filled === null) return;
     this.commit();
-    this.host.rewrites.ask(this.filled.key, this.filled.which);
+    this.host.rewrites.ask(this.filled.key, this.filled.which, typedWish(this.wish.value));
   }
 
   private async take(): Promise<void> {

@@ -23,7 +23,7 @@ use crate::work::{Done, Halt, Run, Stage};
 
 mod again;
 
-pub use again::{Which, rewrite};
+pub use again::{WISH_CHARS, Which, rewrite};
 
 /// How often a text is asked for before it stays plain.
 const TRIES: usize = 2;
@@ -375,7 +375,7 @@ fn ask_captions(
                 if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
                     let order = caption_order(&rules, photo.taken, &used);
                     let caption = desk.written(&order, Some(&jpeg), |text| {
-                        check_caption(text, &used, &rules)
+                        check_caption(text, &used, "", &rules)
                     })?;
                     if desk.gone.get() {
                         return Ok(unreadable);
@@ -394,8 +394,8 @@ fn ask_captions(
     Ok(unreadable)
 }
 
-fn check_caption(text: &str, used: &[String], rules: &str) -> Result<String, String> {
-    let text = checks::caption(text, used)?;
+fn check_caption(text: &str, used: &[String], said: &str, rules: &str) -> Result<String, String> {
+    let text = checks::caption(text, used, said)?;
     no_example(text, rules, "Unterschrift: ")
 }
 
@@ -1514,7 +1514,7 @@ mod tests {
     #[test]
     fn the_examples_of_the_orders_pass_the_checks() {
         for text in shown(&caption_rules(), "Unterschrift: ") {
-            assert_eq!(checks::caption(&text, &[]), Ok(text));
+            assert_eq!(checks::caption(&text, &[], ""), Ok(text));
         }
         for text in shown(CHOICE_ORDER, "Antwort: ") {
             assert!(!named(&text, 5).is_empty());

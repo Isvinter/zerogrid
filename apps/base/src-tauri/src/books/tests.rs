@@ -15,12 +15,13 @@ use crate::account::{Accounts, Viewer, remove_account, switch_with_books};
 use crate::book_job::Work;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
+use crate::photo_labels::PhotoLabels;
 use crate::whisper::{self, WhisperConfig};
 
 pub(crate) const KIM: Scope = Scope::Owner(Uuid::from_u128(0xb2));
-const PASSWORD: &str = "correct horse battery";
+pub(crate) const PASSWORD: &str = "correct horse battery";
 const NAME: &str = "Rund um den See";
-const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk>
+pub(crate) const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk>
     <name>Rund um den See</name><type>hiking</type><trkseg>
     <trkpt lat="10.0" lon="20.0"><ele>500</ele><time>2027-01-15T08:00:00Z</time></trkpt>
     <trkpt lat="10.02" lon="20.0"><ele>600</ele><time>2027-01-15T09:00:00Z</time></trkpt>
@@ -42,6 +43,7 @@ pub(crate) struct Place {
     pub dir: PathBuf,
     pub app: App,
     pub books: Books,
+    pub labels: PhotoLabels,
     pub tour: Uuid,
 }
 
@@ -68,7 +70,7 @@ impl Place {
     }
 
     /// With the account of ALEX open; whoever makes it removes its folder.
-    fn signed_in(name: &str) -> (Place, Accounts) {
+    pub fn signed_in(name: &str) -> (Place, Accounts) {
         let (app, dir) = with_account(name, PASSWORD);
         app.unlock(ALEX, PASSWORD).unwrap();
         let viewer = Arc::new(Viewer::new());
@@ -81,8 +83,11 @@ impl Place {
         for name in ["a.jpg", "b.jpg"] {
             app.add_photo_file(tour, &fixture(name), 0).unwrap();
         }
+        let mut books = Books::new(&dir);
+        books.rest_after_text(Duration::ZERO);
         Place {
-            books: Books::new(&dir),
+            books,
+            labels: PhotoLabels::default(),
             _temp: temp,
             dir,
             app,
@@ -250,8 +255,14 @@ fn a_change_of_the_account_stops_the_book() {
         // Just before the tours are read, which are not there any more then.
         if (stage, done) == ("photos", 0) {
             let wait = Duration::from_secs(1);
-            let (locked, changed) =
-                switch_with_books(&accounts, &place.app, &place.books, wait, App::lock);
+            let (locked, changed) = switch_with_books(
+                &accounts,
+                &place.app,
+                &place.books,
+                &place.labels,
+                wait,
+                App::lock,
+            );
             assert!(locked.is_ok() && changed);
         }
     };
@@ -272,9 +283,16 @@ fn a_change_of_the_account_stops_the_book() {
     // Back again, it goes on.
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD);
     let wait = Duration::from_secs(1);
-    switch_with_books(&accounts, &place.app, &place.books, wait, unlock)
-        .0
-        .unwrap();
+    switch_with_books(
+        &accounts,
+        &place.app,
+        &place.books,
+        &place.labels,
+        wait,
+        unlock,
+    )
+    .0
+    .unwrap();
     let again = place.books.begin_again(mine, started.book).unwrap();
     place.run(&again, &PLAIN);
     assert_eq!(place.stage(started.book), Progress::Finished);
@@ -292,9 +310,16 @@ fn signing_in_takes_the_books_without_an_account_over() {
     let accounts = Accounts::new(viewer);
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD);
     let wait = Duration::from_secs(1);
-    switch_with_books(&accounts, &place.app, &place.books, wait, unlock)
-        .0
-        .unwrap();
+    switch_with_books(
+        &accounts,
+        &place.app,
+        &place.books,
+        &place.labels,
+        wait,
+        unlock,
+    )
+    .0
+    .unwrap();
     assert_eq!(place.listed(Scope::Owner(ALEX)), [book]);
     assert!(place.listed(Scope::Unowned).is_empty());
     std::fs::remove_dir_all(&place.dir).unwrap();
@@ -312,7 +337,15 @@ fn removing_the_account_removes_its_books() {
     let remove = |password: &str| {
         let wait = Duration::from_secs(1);
         let remove = |app: &App| remove_account(app, password);
-        let user = switch_with_books(&accounts, &place.app, &place.books, wait, remove).0?;
+        let user = switch_with_books(
+            &accounts,
+            &place.app,
+            &place.books,
+            &place.labels,
+            wait,
+            remove,
+        )
+        .0?;
         place.books.forget(user)
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");
@@ -623,4 +656,21 @@ fn an_address_elsewhere_is_not_stored() {
     assert_eq!(books.settings().judge.as_deref(), Some("gemma4:31b"));
     // They are no book.
     assert!(books.overview(Scope::Unowned).books.is_empty());
+}
+
+#[test]
+fn only_a_finished_book_names_tours_to_label() {
+    if !ffmpeg_available() {
+        return;
+    }
+    let place = Place::new();
+    let started = place.begin(Scope::Unowned);
+    assert!(place.books.tours_of_finished(started.book).is_empty());
+    started.stop.store(true, Ordering::SeqCst);
+    place.run(&started, &PLAIN);
+    assert!(place.books.tours_of_finished(started.book).is_empty());
+    let again = place.books.begin_again(Scope::Unowned, started.book);
+    place.run(&again.unwrap(), &PLAIN);
+    assert_eq!(place.books.tours_of_finished(started.book), [place.tour]);
+    assert!(place.books.tours_of_finished(Uuid::nil()).is_empty());
 }

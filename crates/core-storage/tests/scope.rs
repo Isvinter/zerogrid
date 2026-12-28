@@ -7,8 +7,8 @@ use std::fmt::Debug;
 
 use core_storage::{
     AccountRow, DeviceRow, FlightFields, FlightRow, GearFields, MediaKind, MediaSource, NewMedia,
-    OwnedCounts, RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind, SyncMedia,
-    SyncRoute, SyncTrack, SyncedRoute, TrackState, UploadRow,
+    OwnedCounts, PhotoLabel, RecordingRow, Scope, Storage, StorageError, SyncFile, SyncKind,
+    SyncMedia, SyncRoute, SyncTrack, SyncedRoute, TrackState, UploadRow,
 };
 use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
@@ -191,6 +191,7 @@ fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
             .unwrap();
         db.append_points(segment, &[point(0), point(1)]).unwrap();
         let media = db.add_media(&photo(track, Some(segment)), 11).unwrap();
+        assert!(db.set_photo_label(media, &photo_label()).unwrap());
         let flight = db
             .create_track(None, Activity::Flight, TrackState::Finished, 12)
             .unwrap();
@@ -239,6 +240,18 @@ fn fill(db: &mut Storage, scope: Scope, edited_at: i64) -> Ids {
     })
 }
 
+fn photo_label() -> PhotoLabel {
+    PhotoLabel {
+        kind: "landscape".into(),
+        people: 0,
+        words: vec!["Berg".into()],
+        sentence: "Ein Berg.".into(),
+        model: "seer:1b".into(),
+        version: 1,
+        made_at_ms: 20,
+    }
+}
+
 /// Everyone's entries: (scope, ids).
 fn world() -> (Storage, Vec<(Scope, Ids)>) {
     let mut db = Storage::open_in_memory().unwrap();
@@ -279,6 +292,7 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.load_track(ids.flight)),
             out(db.track_marks(ids.track)),
             out(db.list_media(ids.track)),
+            out(db.photo_labels(None)),
             out(db.flights()),
             out(db.recordings()),
             out(db.list_routes()),
@@ -416,6 +430,22 @@ const CASES: &[Case] = &[
     ("segment_ids", |db, t, _| out(db.segment_ids(t.track))),
     ("list_media", |db, t, _| out(db.list_media(t.track))),
     ("media", |db, t, _| out(db.media(t.media))),
+    ("photo_labels", |db, t, _| {
+        out(db.photo_labels(Some(&[t.track])))
+    }),
+    ("photos_without_label", |db, t, _| {
+        out(db.photos_without_label(Some(&[t.track])))
+    }),
+    ("label_count", |db, t, _| {
+        out(db.label_count(Some(&[t.track])))
+    }),
+    ("set_photo_label", |db, t, _| {
+        let other = PhotoLabel {
+            people: 9,
+            ..photo_label()
+        };
+        out(db.set_photo_label(t.media, &other))
+    }),
     ("media_known", |db, t, _| out(db.media_known(t.media))),
     ("flight", |db, t, _| out(db.flight(t.flight))),
     ("route_plan", |db, t, _| out(db.route_plan(t.route))),
