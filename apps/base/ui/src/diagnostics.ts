@@ -1149,7 +1149,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
 
 /**
  * "Einstellungen" is only rows: "Konto", "Verbindungen", "Körperdaten" (no
- * account is open), "Spracherkennung", "Kreativ", "Erweitert" and "Über ZeroGrid", each
+ * account is open), "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert" and "Über ZeroGrid", each
  * opening its own page; "Verbindungen"
  * holds the server and the share, each on a card, and "Gerät verbinden"
  * switches the share on by itself and says what its code is for. No address
@@ -1256,7 +1256,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     report.ok =
       JSON.stringify(report.rows) ===
-        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Erweitert", "Über ZeroGrid"]) &&
+        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert", "Über ZeroGrid"]) &&
       report.only_rows === true &&
       report.rows_first_in_view === true &&
       report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&

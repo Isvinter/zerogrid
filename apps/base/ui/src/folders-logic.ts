@@ -37,6 +37,12 @@ export function shortPath(path: string, most: number): string {
   return `…${cut < 0 ? end : end.slice(cut)}`;
 }
 
+/** About two lines of a card in the narrowest sidebar. */
+const PATH_CHARS = 48;
+
+/** A folder as it is named on its card and in questions: two may both be called "Fotos". */
+export const folderPath = ({ path }: PhotoFolder): string => shortPath(path, PATH_CHARS);
+
 /** "heute 14:05", "gestern 09:12" or "am 03.12.2026". */
 function when(ms: number, now: number): string {
   const [at, today] = [new Date(ms), new Date(now)];
@@ -79,32 +85,65 @@ const canTidy = ({ missing, away, read_at_ms }: PhotoFolder): boolean => missing
 export const missingLine = (folder: PhotoFolder): string => (canTidy(folder) ? counted("folders.missing", folder.missing) : "");
 
 /**
- * What is asked before tidying, which always goes over all folders; `null`:
- * there is nothing to tidy. `n` is what the core says will go: a photo can be
+ * What is asked before tidying, which always goes over all folders. `n` is what the core says will go: a photo can be
  * missing in two folders, or also in one that is away and keeps it.
  */
-export function tidyQuestion(folders: PhotoFolder[], n: number): string | null {
-  if (n === 0) return null;
+export function tidyQuestion(folders: PhotoFolder[], n: number): string {
   const open = folders.filter(canTidy);
   const question =
     open.length === 1
-      ? counted("folders.tidy.question", n, { name: folderName(open[0]!.path) })
+      ? counted("folders.tidy.question", n, { name: folderPath(open[0]!) })
       : counted("folders.tidy.question.all", n);
   return `${question} ${say("account.photos_stay")} ${say("folders.tidy.disk")}`;
 }
 
-/** How many photos were forgotten. */
-export const tidied = (n: number): string => (n === 0 ? say("folders.tidied.none") : counted("folders.tidied", n));
+/** Why `library_tidy` would forget nothing. */
+export const nothingToTidy = (folders: PhotoFolder[]): string =>
+  say(folders.some(canTidy) ? "folders.tidy.kept" : "folders.tidied.none");
 
-export function removeQuestion({ path, photos }: PhotoFolder): string {
-  const name = folderName(path);
-  const question = photos === 0 ? say("folders.remove.question.none", { name }) : counted("folders.remove.question", photos, { name });
+/** How many photos were forgotten. */
+export const tidied = (n: number): string => counted("folders.tidied", n);
+
+export interface TidyCore {
+  /** How many photos would go. */
+  count(): Promise<number>;
+  /** Whether so many may go. */
+  confirm(n: number): Promise<boolean>;
+  /** The account is still the one it began with. */
+  here(): boolean;
+}
+
+/** Asks whether to tidy, and once more if the number is another one by then. */
+export async function askTidy({ count, confirm, here }: TidyCore): Promise<"yes" | "no" | "nothing"> {
+  let n = await count();
+  for (;;) {
+    if (!here()) return "no";
+    if (n === 0) return "nothing";
+    if (!(await confirm(n)) || !here()) return "no";
+    const now = await count();
+    if (now === n) return here() ? "yes" : "no";
+    n = now;
+  }
+}
+
+/** Missing photos go too. How many exactly is not known: some may be in another folder. */
+export function removeQuestion(folder: PhotoFolder): string {
+  const name = folderPath(folder);
+  const n = folder.photos + folder.missing;
+  const question = n === 0 ? say("folders.remove.question.none", { name }) : counted("folders.remove.question", n, { name });
   return `${question} ${say("account.photos_stay")}`;
 }
 
 /** How far a reading is; at 0 of 0 it looks, or waits for its turn. */
 export const readingLine = ({ done, total }: FolderReading): string =>
   total === 0 ? say("folders.looking") : say("folders.reading", { done: whole(done), total: whole(total) });
+
+/** Whether a folder waits for its turn, as far as that is known: another one is at its photos. */
+export const isWaiting = ({ id, reading }: PhotoFolder, folders: PhotoFolder[]): boolean =>
+  reading?.total === 0 && folders.some((other) => other.id !== id && other.reading !== null && other.reading.total > 0);
+
+/** The value of the row "Fotoordner" if the list cannot be read. */
+export const rowProblem = (code: string): string => (code === "not_signed_in" ? "" : say("folders.row.failed"));
 
 /** The value of the row "Fotoordner". */
 export function rowLine(folders: PhotoFolder[]): string {
@@ -176,8 +215,8 @@ export class FolderList {
   private asking: Promise<void> | null = null;
   /** Something happened that the answer on its way may not know. */
   private stale = false;
-  /** Counts the accounts. */
-  private accounts = 0;
+  /** Another number: another account is open. */
+  account = 0;
   private readonly list: () => Promise<PhotoFolder[]>;
   private readonly changed: () => void;
 
@@ -189,7 +228,7 @@ export class FolderList {
   /** Reads the list; one at a time, and once more if it was asked for meanwhile. */
   refresh(): Promise<void> {
     this.stale = true;
-    this.asking ??= this.ask(this.accounts);
+    this.asking ??= this.ask(this.account);
     return this.asking;
   }
 
@@ -214,7 +253,7 @@ export class FolderList {
 
   /** Another account is open, or none. */
   reset(): void {
-    this.accounts++;
+    this.account++;
     this.asking = null;
     this.folders = this.failed = null;
     this.problems = {};
@@ -235,7 +274,7 @@ export class FolderList {
         folders = [];
         failed = codeOf(e);
       }
-      if (account !== this.accounts) return;
+      if (account !== this.account) return;
     } while (this.stale);
     this.asking = null;
     this.folders = folders;

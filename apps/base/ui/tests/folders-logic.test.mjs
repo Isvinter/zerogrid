@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  factsLine, FOLDER_CODES, FolderList, folderName, leftOutLine, missingLine, moreLine, problemLine, readingLine, removeQuestion,
-  rowLine, shortPath, speakWith, spoken, tidied, tidyQuestion, UnreadableFiles,
+  askTidy, factsLine, FOLDER_CODES, FolderList, folderName, isWaiting, leftOutLine, missingLine, moreLine, nothingToTidy, problemLine,
+  readingLine, removeQuestion, rowLine, rowProblem, shortPath, speakWith, spoken, tidied, tidyQuestion, UnreadableFiles,
 } = await import("../src/folders-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -74,33 +74,90 @@ test("missing photos are counted only where tidying would take them", () => {
 test("the question before tidying names the number and warns of a disk that is not connected", () => {
   const end =
     "Die Fotos selbst bleiben, wo sie sind. Liegen sie auf einer Platte, die gerade nicht angeschlossen ist, schließ sie zuerst an.";
+  const many = (n) => `Base vergisst, was es über ${n} fehlende Fotos weiß, auch wie sie eingeordnet sind. ${end}`;
+  const one = `Base vergisst, was es über 1 fehlendes Foto weiß, auch wie es eingeordnet ist. ${end}`;
   const others = [folder({ id: "b", missing: 5, away: true }), folder({ id: "c" })];
   // The number is that of the core: the sum of `missing` can be more.
-  assert.equal(
-    tidyQuestion([folder({ missing: 1700 }), ...others], 1695),
-    `„Urlaub“ aufräumen? Base vergisst, was es über 1.695 fehlende Fotos weiß. ${end}`,
-  );
-  assert.equal(tidyQuestion([folder({ missing: 1 })], 1), `„Urlaub“ aufräumen? Base vergisst, was es über 1 fehlendes Foto weiß. ${end}`);
+  assert.equal(tidyQuestion([folder({ missing: 1700 }), ...others], 1695), `„/media/platte/Urlaub“ aufräumen? ${many("1.695")}`);
+  assert.equal(tidyQuestion([folder({ missing: 1 })], 1), `„/media/platte/Urlaub“ aufräumen? ${one}`);
   // The command tidies all folders.
   const two = [folder({ missing: 12 }), folder({ id: "b", missing: 5 })];
-  assert.equal(tidyQuestion(two, 14), `Alle Ordner aufräumen? Base vergisst, was es über 14 fehlende Fotos weiß. ${end}`);
-  assert.equal(tidyQuestion(two, 1), `Alle Ordner aufräumen? Base vergisst, was es über 1 fehlendes Foto weiß. ${end}`);
-  assert.equal(tidyQuestion(two, 0), null);
-  assert.equal(tidied(0), "Es gibt nichts aufzuräumen.");
+  assert.equal(tidyQuestion(two, 14), `Alle Ordner aufräumen? ${many(14)}`);
+  assert.equal(tidyQuestion(two, 1), `Alle Ordner aufräumen? ${one}`);
   assert.equal(tidied(1), "Base hat 1 Foto vergessen.");
   assert.equal(tidied(1205), "Base hat 1.205 Fotos vergessen.");
 });
 
-test("the question before removing says what goes and what stays", () => {
+test("without anything to tidy it says why, if photos are missing all the same", () => {
+  assert.equal(nothingToTidy([folder()]), "Es gibt nichts aufzuräumen.");
+  assert.equal(
+    nothingToTidy([folder({ missing: 1 }), folder({ id: "b", away: true })]),
+    "Base behält, was fehlt: Es gehört auch zu einem Ordner, der nicht angeschlossen oder noch nicht neu eingelesen ist.",
+  );
+});
+
+test("the question before removing says what goes and what stays, with the missing photos", () => {
+  const begin = "„/media/platte/Urlaub“ entfernen? Base vergisst den Ordner";
   const end = "Die Fotos selbst bleiben, wo sie sind.";
-  assert.equal(removeQuestion(folder()), `„Urlaub“ entfernen? Base vergisst den Ordner und alles, was es über seine 12.340 Fotos weiß. ${end}`);
-  assert.equal(removeQuestion(folder({ photos: 1 })), `„Urlaub“ entfernen? Base vergisst den Ordner und alles, was es über sein Foto weiß. ${end}`);
-  assert.equal(removeQuestion(folder({ photos: 0 })), `„Urlaub“ entfernen? Base vergisst den Ordner. ${end}`);
+  const many = (n) => `${begin} und was es über seine ${n} Fotos weiß, auch wie sie eingeordnet sind, außer sie liegen noch in einem anderen Ordner. ${end}`;
+  assert.equal(removeQuestion(folder()), many("12.340"));
+  assert.equal(removeQuestion(folder({ photos: 0, missing: 300 })), many(300));
+  assert.equal(removeQuestion(folder({ photos: 5, missing: 2, away: true })), many(7));
+  assert.equal(
+    removeQuestion(folder({ photos: 1 })),
+    `${begin} und was es über sein Foto weiß, auch wie es eingeordnet ist, außer es liegt noch in einem anderen Ordner. ${end}`,
+  );
+  assert.equal(removeQuestion(folder({ photos: 0 })), `${begin}. ${end}`);
+});
+
+test("two folders of the same name are told apart in the questions", () => {
+  assert.match(removeQuestion(folder({ path: "/a/Fotos" })), /„\/a\/Fotos“/);
+  assert.match(removeQuestion(folder({ path: `/a/${"lang/".repeat(20)}b/Fotos` })), /„…\/.*\/b\/Fotos“/);
+});
+
+/** Answers `count` and `confirm` in turn, and notes what was asked. */
+function tidying(counts, answers, stays = () => true) {
+  const asked = [];
+  const core = {
+    count: async () => counts.shift(),
+    confirm: async (n) => (asked.push(n), answers.shift()),
+    here: stays,
+  };
+  return { asked, wanted: askTidy(core) };
+}
+
+test("tidying is asked for again if the number is another one after the yes", async () => {
+  const same = tidying([5, 5], [true]);
+  assert.deepEqual([await same.wanted, same.asked], ["yes", [5]]);
+  const other = tidying([5, 9, 9], [true, true]);
+  assert.deepEqual([await other.wanted, other.asked], ["yes", [5, 9]]);
+  const no = tidying([5, 9], [true, false]);
+  assert.deepEqual([await no.wanted, no.asked], ["no", [5, 9]]);
+  const gone = tidying([5, 0], [true]);
+  assert.deepEqual([await gone.wanted, gone.asked], ["nothing", [5]]);
+  const none = tidying([0], []);
+  assert.deepEqual([await none.wanted, none.asked], ["nothing", []]);
+});
+
+test("tidying is given up when another account is open", async () => {
+  let open = true;
+  const core = { count: async () => 5, confirm: async () => ((open = false), true), here: () => open };
+  assert.equal(await askTidy(core), "no");
 });
 
 test("a reading says how far it is", () => {
   assert.equal(readingLine({ done: 0, total: 0 }), "Sucht nach neuen Fotos …");
   assert.equal(readingLine({ done: 1200, total: 30000 }), "Liest ein: 1.200 von 30.000");
+});
+
+test("a folder waits while another one is read", () => {
+  const at = (id, done, total) => folder({ id, reading: { done, total } });
+  const [first, next] = [at("a", 3, 9), at("b", 0, 0)];
+  assert.deepEqual([isWaiting(first, [first, next]), isWaiting(next, [first, next])], [false, true]);
+  // Which of them is looked through is not known.
+  const other = at("a", 0, 0);
+  assert.equal(isWaiting(next, [other, next]), false);
+  assert.equal(isWaiting(folder(), [first, folder()]), false);
 });
 
 test("a path keeps its end", () => {
@@ -114,10 +171,16 @@ test("a path keeps its end", () => {
 });
 
 test("the row of the settings", () => {
-  assert.equal(rowLine([]), "Noch keiner");
+  assert.equal(rowLine([]), "Noch keine Fotoordner");
   assert.equal(rowLine([folder()]), "1 Ordner");
   assert.equal(rowLine([folder(), folder({ id: "b", away: true })]), "2 Ordner, 1 nicht angeschlossen");
   assert.equal(rowLine([folder(), folder({ id: "b", reading: { done: 0, total: 0 } })]), "Wird eingelesen …");
+});
+
+test("the row says so if the list cannot be read, but nothing without an account", () => {
+  assert.equal(rowProblem("library_broken"), "Nicht lesbar");
+  assert.equal(rowProblem("storage"), "Nicht lesbar");
+  assert.equal(rowProblem("not_signed_in"), "");
 });
 
 test("every code has a German text", () => {
@@ -235,7 +298,9 @@ test("why the list cannot be read is kept, until it can", async () => {
 test("nothing of the last account comes after a reset", async () => {
   const { core, list } = await filled([folder()]);
   const late = list.refresh();
+  const before = list.account;
   list.reset();
+  assert.notEqual(list.account, before);
   assert.equal(list.folders, null);
   const now = list.refresh();
   core.answers[2].resolve([]);
