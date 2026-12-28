@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
-use std::sync::TryLockError;
 
 use core_app::App;
 use core_book::{
@@ -236,16 +235,9 @@ impl Books {
         if self.running().is_some() {
             return Err(busy());
         }
-        let _alone = match self.rewriting.try_lock() {
-            Ok(alone) => alone,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err(CommandError::new(
-                    "book_rewriting",
-                    "a text is being written already",
-                ));
-            }
-        };
+        let _alone = self.alone().ok_or_else(|| {
+            CommandError::new("book_rewriting", "a text is being written already")
+        })?;
         let is_there = match which {
             Which::Title => true,
             Which::Caption(photo) => book.photos.contains_key(&photo),

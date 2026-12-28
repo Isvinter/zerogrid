@@ -42,8 +42,8 @@ pub struct Books {
     store: Store,
     data_dir: PathBuf,
     running: Mutex<Option<Running>>,
-    /// Held while a model writes a single text anew.
-    rewriting: Mutex<()>,
+    /// Whether a model writes a single text anew, see [`Books::alone`].
+    rewriting: AtomicBool,
     pages: Pages,
 }
 
@@ -71,6 +71,15 @@ pub struct Started {
     pub stop: Arc<AtomicBool>,
 }
 
+/// While it lives, no other text is written anew.
+pub(crate) struct Alone<'a>(&'a AtomicBool);
+
+impl Drop for Alone<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Whose books the page may see. An error while nobody is signed in.
 pub fn owner_of(scope: Scope) -> CommandResult<Option<Uuid>> {
     match scope {
@@ -94,7 +103,7 @@ impl Books {
             store: Store::at(data_dir),
             data_dir: data_dir.to_owned(),
             running: Mutex::default(),
-            rewriting: Mutex::default(),
+            rewriting: AtomicBool::default(),
             pages: Pages::default(),
         }
     }
@@ -109,6 +118,26 @@ impl Books {
 
     fn running(&self) -> MutexGuard<'_, Option<Running>> {
         self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The right to have a text written anew; `None` while another one is.
+    pub(crate) fn alone(&self) -> Option<Alone<'_>> {
+        let was = self.rewriting.swap(true, Ordering::SeqCst);
+        // Not `then_some`: an `Alone` made for nothing would end the other one.
+        (!was).then(|| Alone(&self.rewriting))
+    }
+
+    /// Whether a book is being made or a text written, whosever it is: the
+    /// model has that to do then.
+    pub fn is_busy(&self) -> bool {
+        self.running().is_some() || self.rewriting.load(Ordering::SeqCst)
+    }
+
+    /// The tours of a book that is finished; none of any other.
+    fn tours_of_finished(&self, book: Uuid) -> Vec<Uuid> {
+        let state = self.store.state(book).ok();
+        let finished = state.filter(|state| state.stage == Progress::Finished);
+        finished.map_or_else(Vec::new, |state| state.order.tours)
     }
 
     /// Stops the book that is being made, whosever it is; does not wait.

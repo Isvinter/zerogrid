@@ -236,8 +236,6 @@ pub fn writer(settings: &ModelSettings, of_caption: bool) -> Result<Box<dyn Writ
 
 /// The one that describes photos: the one that judges them, or the one that
 /// writes if that only decides; else a code, as in [`ModelState`].
-// Goes once the labelling of photos calls it.
-#[cfg_attr(not(test), expect(dead_code))]
 pub fn describer(settings: &ModelSettings) -> Result<Box<dyn Describer>, &'static str> {
     let state = ModelState::now(settings);
     let writes = |name: &String| state.choices.writer.iter().any(|m| m.name == *name);

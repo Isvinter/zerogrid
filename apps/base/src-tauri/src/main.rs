@@ -19,6 +19,7 @@ mod live;
 mod media;
 mod messages;
 mod pack;
+mod photo_labels;
 mod pictures;
 mod publish;
 mod selftest;
@@ -114,6 +115,7 @@ fn main() -> ExitCode {
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &books)?);
             app.manage(books);
+            app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
             app.manage(build::Builds::new(&dir));
@@ -256,6 +258,11 @@ fn main() -> ExitCode {
             books::commands::books_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
+            photo_labels::commands::photo_labels_start,
+            photo_labels::commands::photo_labels_stop,
+            photo_labels::commands::photo_labels_state,
+            photo_labels::commands::photo_label,
+            photo_labels::commands::photo_find,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -404,6 +411,10 @@ fn main() -> ExitCode {
                     // Not waited for: what is done of a book is kept already.
                     if let Some(books) = handle.try_state::<books::Books>() {
                         books.stop();
+                    }
+                    // Nor is the model: it may still look at a photo.
+                    if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {
+                        labels.stop();
                     }
                     share::stop(handle);
                     build::shutdown(handle);
