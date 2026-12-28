@@ -1763,12 +1763,58 @@ export const books = {
     invoke<void>("book_set_models", { address, judge, writer }),
 };
 
-/** The photo folders of the open account, or of nobody. */
+/** What a photo folder holds that Base does not read. */
+export interface LeftOut {
+  videos: number;
+  raw: number;
+  links: number;
+  unreadable: number;
+}
+
+/** How far the reading of a folder is. `total` 0: not known yet, or nothing is new. */
+export interface FolderReading {
+  done: number;
+  total: number;
+}
+
+export interface PhotoFolder {
+  id: string;
+  path: string;
+  photos: number;
+  /** Photos whose file is gone from here and that are nowhere else. */
+  missing: number;
+  left_out: LeftOut;
+  /** When it was last read to the end; `null` also after it was moved. */
+  read_at_ms: number | null;
+  /** Not connected when it was last read. */
+  away: boolean;
+  /** Also while it waits for its turn. */
+  reading: FolderReading | null;
+}
+
+/** A folder is being read, or that is over; `problem`: a code, if a fault ended it early. */
+export type FolderTold = ({ folder: string } & FolderReading) | { folder: string; over: true; problem?: string };
+
+/** The photo folders of the open account, or of nobody. Nothing in them is ever changed. */
 export const photoFolders = {
+  /** In the order they were added. */
+  list: () => invoke<PhotoFolder[]>("library_folders"),
   /** How many go with the open account. */
   count: () => invoke<number>("library_folder_count"),
   /** Returns the id of the folder, which is then read in the background. */
   add: (path: string) => invoke<string>("library_folder_add", { path }),
+  /** The same folder at another place, where it is read next. */
+  move: (folder: string, path: string) => invoke<void>("library_folder_move", { folder, path }),
+  /** Forgets the folder and what is known of its photos. */
+  remove: (folder: string) => invoke<void>("library_folder_remove", { folder }),
+  /** Looks for new photos in the background; `null`: in all folders. */
+  read: (folder: string | null) => invoke<void>("library_read", { folder }),
+  /** Stops the reading of all folders. */
+  stop: () => invoke<void>("library_read_stop"),
+  /** How many photos `tidy` would forget. */
+  tidyCount: () => invoke<number>("library_tidy_count"),
+  /** Forgets the missing photos of all folders that are there; returns how many. */
+  tidy: () => invoke<number>("library_tidy"),
 };
 
 /** What a photo shows, as a model on this computer said once; words of the model, never to be shown as HTML. */
@@ -1881,6 +1927,9 @@ export const events = {
   /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
+  /** At most twice a second for the folder that is being read, and once when that is over. */
+  onFolderReading: (handler: (told: FolderTold) => void): Promise<UnlistenFn> =>
+    listen<FolderTold>("library:reading", (e) => handler(e.payload)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };

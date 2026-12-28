@@ -614,6 +614,13 @@
               <span class="zg-row-value" id="settings-creative-models-value"></span>
             </span>
           </button>
+          <button id="settings-folders" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-folders-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.folders"></span>
+              <span class="zg-row-value" id="settings-folders-value"></span>
+            </span>
+          </button>
           <button id="settings-advanced" class="zg-row" type="button">
             <span class="zg-row-icon" id="settings-advanced-icon"></span>
             <span class="zg-row-text">
@@ -657,6 +664,17 @@
           <p class="gear-note" data-i18n="books.models.about"></p>
         </section>
         <section id="photo-labels-all" hidden></section>
+      </div>
+
+      <div class="view" id="view-folders" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div id="folders">
+          <p class="gear-note" data-i18n="folders.about"></p>
+          <p id="folders-failed" class="zg-status" data-state="error" role="status" hidden></p>
+          <button id="folders-add" class="primary" type="button" data-i18n="folders.add"></button>
+          <ul id="folders-list" hidden></ul>
+          <p id="folders-live" class="unseen" role="status"></p>
+        </div>
       </div>
 
       <div class="view" id="view-speech" hidden>

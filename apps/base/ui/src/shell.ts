@@ -28,6 +28,7 @@ const PARENTS = {
   about: "settings",
   body: "settings",
   "creative-models": "settings",
+  folders: "settings",
   "maps-regions": "maps",
   "maps-build": "maps",
   "maps-airspace": "maps",

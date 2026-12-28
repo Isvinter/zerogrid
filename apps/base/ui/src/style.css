@@ -919,3 +919,13 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 #book-models select { width: 100%; min-width: 0; }
 #book-models p { margin: 0; overflow-wrap: anywhere; }
 .book-models-status { min-height: 1.4em; }
+/* "Einstellungen → Fotoordner": a card for each folder. */
+#folders { position: relative; display: flex; flex-direction: column; gap: var(--zg-space-3); }
+#folders > p { margin: 0; overflow-wrap: anywhere; }
+#folders-add { align-self: flex-start; }
+#folders-list { margin: 0; padding: 0; list-style: none; }
+:is(#folders, #folders-list, .folder-card) [hidden], #folders-list[hidden] { display: none; }
+.folder-card { display: flex; flex-direction: column; gap: var(--zg-space-2); font-variant-numeric: tabular-nums; }
+.folder-card > * { margin: 0; overflow-wrap: anywhere; }
+.folder-missing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-1) var(--zg-space-2); }
+.folder-missing span { flex: 1; min-width: 0; }

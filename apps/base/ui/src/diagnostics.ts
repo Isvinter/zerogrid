@@ -1139,6 +1139,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
   "creative-models": [
     "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
   ],
+  folders: ["folders-failed", "folders-add", "folders-list", "folders-live"],
   advanced: [
     "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
     "loc-gpsd", "loc-stop", "follow", "loc-status",
@@ -1169,7 +1170,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
     const subpages: Record<string, unknown> = {};
-    for (const page of ["body", "speech", "creative-models", "advanced", "about"] as const) {
+    for (const page of ["body", "speech", "creative-models", "folders", "advanced", "about"] as const) {
       clickElement(el(`settings-${page}`));
       await until(`section ${page}`, () => !el(`view-${page}`).hidden);
       const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
@@ -3943,7 +3944,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
       "plan", "tours", "stats", "creative", "creative-new", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
-      "settings", "connections", "body", "speech", "creative-models", "advanced", "about",
+      "settings", "connections", "body", "speech", "creative-models", "folders", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {

@@ -1,0 +1,230 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const {
+  factsLine, FOLDER_CODES, FolderList, folderName, leftOutLine, missingLine, problemLine, readingLine, removeQuestion,
+  rowLine, shortPath, speakWith, spoken, tidied, tidyQuestion,
+} = await import("../src/folders-logic.ts");
+const { de } = await import("../src/i18n/de.ts");
+
+speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")), () => "de");
+
+const NOW = new Date(2026, 11, 28, 18, 0).getTime();
+const TODAY = new Date(2026, 11, 28, 14, 5).getTime();
+const none = { videos: 0, raw: 0, links: 0, unreadable: 0 };
+const folder = (more = {}) => ({
+  id: "a", path: "/media/platte/Urlaub", photos: 12340, missing: 0, left_out: none, read_at_ms: TODAY, away: false, reading: null, ...more,
+});
+
+test("a folder says how many photos it has and when it was read", () => {
+  assert.equal(factsLine(folder(), NOW), "12.340 Fotos · zuletzt eingelesen heute 14:05");
+  assert.equal(factsLine(folder({ photos: 1 }), NOW), "1 Foto · zuletzt eingelesen heute 14:05");
+  assert.equal(factsLine(folder({ photos: 0 }), NOW), "Keine Fotos · zuletzt eingelesen heute 14:05");
+  const yesterday = new Date(2026, 11, 27, 9, 12).getTime();
+  assert.equal(factsLine(folder({ read_at_ms: yesterday }), NOW), "12.340 Fotos · zuletzt eingelesen gestern 09:12");
+  const before = new Date(2026, 11, 3, 9, 12).getTime();
+  assert.equal(factsLine(folder({ read_at_ms: before }), NOW), "12.340 Fotos · zuletzt eingelesen am 03.12.2026");
+});
+
+test("yesterday is the day before, also when the clock changes and in a new year", () => {
+  const at = (...parts) => new Date(...parts).getTime();
+  const line = (read, now) => factsLine(folder({ read_at_ms: read }), now);
+  assert.match(line(at(2026, 9, 24, 23, 30), at(2026, 9, 25, 23, 45)), /gestern 23:30$/);
+  assert.match(line(at(2026, 11, 31, 23, 59), at(2027, 0, 1, 0, 1)), /gestern 23:59$/);
+});
+
+test("a folder that was not read to the end says so, but not while it is read", () => {
+  assert.equal(factsLine(folder({ photos: 300, read_at_ms: null }), NOW), "300 Fotos · noch nicht zu Ende eingelesen");
+  const reading = { done: 1, total: 2 };
+  assert.equal(factsLine(folder({ photos: 300, read_at_ms: null, reading }), NOW), "300 Fotos");
+  assert.equal(factsLine(folder({ photos: 0, read_at_ms: null, reading }), NOW), "");
+});
+
+test("what was left out is named, zeros are not", () => {
+  assert.equal(leftOutLine(none), "");
+  assert.equal(leftOutLine({ videos: 210, raw: 35, links: 0, unreadable: 4 }), "Ausgelassen: 210 Videos, 35 RAW-Dateien, 4 nicht lesbar");
+  assert.equal(leftOutLine({ videos: 1, raw: 1, links: 1, unreadable: 1 }), "Ausgelassen: 1 Video, 1 RAW-Datei, 1 Verknüpfung, 1 nicht lesbar");
+  assert.equal(leftOutLine({ ...none, videos: 1200, links: 2 }), "Ausgelassen: 1.200 Videos, 2 Verknüpfungen");
+});
+
+test("missing photos are counted only where tidying would take them", () => {
+  assert.equal(missingLine(folder()), "");
+  assert.equal(missingLine(folder({ missing: 1 })), "1 Foto fehlt");
+  assert.equal(missingLine(folder({ missing: 1700 })), "1.700 Fotos fehlen");
+  assert.equal(missingLine(folder({ missing: 17, away: true })), "");
+  assert.equal(missingLine(folder({ missing: 17, read_at_ms: null })), "");
+});
+
+test("the question before tidying names the number and warns of a disk that is not connected", () => {
+  const end =
+    "Die Fotos selbst bleiben, wo sie sind. Liegen sie auf einer Platte, die gerade nicht angeschlossen ist, schließ sie zuerst an.";
+  const others = [folder({ id: "b", missing: 5, away: true }), folder({ id: "c" })];
+  // The number is that of the core: the sum of `missing` can be more.
+  assert.equal(
+    tidyQuestion([folder({ missing: 1700 }), ...others], 1695),
+    `„Urlaub“ aufräumen? Base vergisst, was es über 1.695 fehlende Fotos weiß. ${end}`,
+  );
+  assert.equal(tidyQuestion([folder({ missing: 1 })], 1), `„Urlaub“ aufräumen? Base vergisst, was es über 1 fehlendes Foto weiß. ${end}`);
+  // The command tidies all folders.
+  const two = [folder({ missing: 12 }), folder({ id: "b", missing: 5 })];
+  assert.equal(tidyQuestion(two, 14), `Alle Ordner aufräumen? Base vergisst, was es über 14 fehlende Fotos weiß. ${end}`);
+  assert.equal(tidyQuestion(two, 1), `Alle Ordner aufräumen? Base vergisst, was es über 1 fehlendes Foto weiß. ${end}`);
+  assert.equal(tidyQuestion(two, 0), null);
+  assert.equal(tidied(0), "Es gibt nichts aufzuräumen.");
+  assert.equal(tidied(1), "Base hat 1 Foto vergessen.");
+  assert.equal(tidied(1205), "Base hat 1.205 Fotos vergessen.");
+});
+
+test("the question before removing says what goes and what stays", () => {
+  const end = "Die Fotos selbst bleiben, wo sie sind.";
+  assert.equal(removeQuestion(folder()), `„Urlaub“ entfernen? Base vergisst den Ordner und alles, was es über seine 12.340 Fotos weiß. ${end}`);
+  assert.equal(removeQuestion(folder({ photos: 1 })), `„Urlaub“ entfernen? Base vergisst den Ordner und alles, was es über sein Foto weiß. ${end}`);
+  assert.equal(removeQuestion(folder({ photos: 0 })), `„Urlaub“ entfernen? Base vergisst den Ordner. ${end}`);
+});
+
+test("a reading says how far it is", () => {
+  assert.equal(readingLine({ done: 0, total: 0 }), "Sucht nach neuen Fotos …");
+  assert.equal(readingLine({ done: 1200, total: 30000 }), "Liest ein: 1.200 von 30.000");
+});
+
+test("a path keeps its end", () => {
+  assert.equal(folderName("/media/platte/Urlaub/"), "Urlaub");
+  assert.equal(folderName("/"), "/");
+  assert.equal(shortPath("/media/platte/Urlaub", 40), "/media/platte/Urlaub");
+  assert.equal(shortPath("/media/jemand/Große Platte/Bilder/Familie/Urlaub", 30), "…/Bilder/Familie/Urlaub");
+  // A single long name is cut itself, not in the middle of a character.
+  assert.equal(shortPath(`/a/${"x".repeat(50)}`, 10), `…${"x".repeat(9)}`);
+  assert.equal(shortPath(`/a/${"😀".repeat(50)}`, 10), `…${"😀".repeat(9)}`);
+});
+
+test("the row of the settings", () => {
+  assert.equal(rowLine([]), "Noch keiner");
+  assert.equal(rowLine([folder()]), "1 Ordner");
+  assert.equal(rowLine([folder(), folder({ id: "b", away: true })]), "2 Ordner, 1 nicht angeschlossen");
+  assert.equal(rowLine([folder(), folder({ id: "b", reading: { done: 0, total: 0 } })]), "Wird eingelesen …");
+});
+
+test("every code has a German text", () => {
+  for (const code of ["library_newer", "library_broken", "library_unavailable", "library_left", "library_reading", "folder_moved", "folder_nested", "folder_missing", "folder_unreadable", "in_data_folder"]) {
+    assert.ok(FOLDER_CODES.includes(code), code);
+    assert.equal(problemLine(code), de[`error.${code}`]);
+    assert.ok(de[`error.${code}`]?.length > 20, code);
+  }
+  for (const code of ["storage", "unknown", "whatever"]) assert.equal(problemLine(code), de["folders.problem.other"]);
+});
+
+test("only begin and end of a reading are said", () => {
+  const seen = (folders, problems = {}, over = []) => ({ folders, problems, over });
+  const reading = (done) => folder({ reading: { done, total: 9 }, read_at_ms: null });
+  assert.equal(spoken(null, seen([reading(0)])), "");
+  assert.equal(spoken(seen([folder()]), seen([reading(0)])), "Base liest „Urlaub“ ein.");
+  assert.equal(spoken(seen([]), seen([reading(0)])), "Base liest „Urlaub“ ein.");
+  assert.equal(spoken(seen([reading(1)]), seen([reading(5)])), "");
+  assert.equal(spoken(seen([reading(5)]), seen([folder()])), "„Urlaub“ ist eingelesen: 12.340 Fotos.");
+  assert.equal(spoken(seen([reading(5)]), seen([folder({ read_at_ms: null })])), "Einlesen von „Urlaub“ angehalten.");
+  assert.equal(spoken(seen([reading(5)]), seen([folder({ away: true })])), "„Urlaub“ ist nicht angeschlossen.");
+  assert.equal(spoken(seen([reading(5)]), seen([folder()], { a: "storage" })), `„Urlaub“: ${de["folders.problem.other"]}`);
+  assert.equal(spoken(seen([reading(5)]), seen([])), "");
+  // So short that no list had it as being read; without a word a click would seem to do nothing.
+  const away = folder({ away: true });
+  assert.equal(spoken(seen([away]), seen([away], {}, ["a"])), "„Urlaub“ ist nicht angeschlossen.");
+  assert.equal(spoken(seen([folder()]), seen([folder({ read_at_ms: NOW })], {}, ["a"])), "„Urlaub“ ist eingelesen: 12.340 Fotos.");
+  assert.equal(spoken(seen([folder()]), seen([folder()])), "");
+});
+
+// --- the list and the events -------------------------------------------------
+
+function fakeCore() {
+  const answers = [];
+  return { answers, list: () => new Promise((resolve, reject) => answers.push({ resolve, reject })) };
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 1));
+
+async function filled(folders) {
+  const core = fakeCore();
+  let draws = 0;
+  const list = new FolderList(core.list, () => draws++);
+  const read = list.refresh();
+  core.answers[0].resolve(folders);
+  await read;
+  return { core, list, draws: () => draws };
+}
+
+test("progress moves a folder that is being read without asking again", async () => {
+  const { core, list } = await filled([folder({ reading: { done: 0, total: 0 } })]);
+  list.told({ folder: "a", done: 3, total: 9 });
+  assert.deepEqual(list.folders[0].reading, { done: 3, total: 9 });
+  assert.equal(core.answers.length, 1);
+});
+
+test("progress of a folder nobody reads is not believed: the list decides", async () => {
+  const { core, list } = await filled([folder()]);
+  list.told({ folder: "a", done: 3, total: 9 });
+  assert.equal(list.folders[0].reading, null);
+  assert.equal(core.answers.length, 2);
+  core.answers[1].resolve([folder()]);
+  await settle();
+  // Nor of one that is gone.
+  list.told({ folder: "gone", done: 3, total: 9 });
+  core.answers[2].resolve([folder()]);
+  await settle();
+  assert.deepEqual(list.folders, [folder()]);
+});
+
+test("an end while the list is read has it read once more", async () => {
+  const { core, list } = await filled([folder({ reading: { done: 0, total: 9 } })]);
+  const read = list.refresh();
+  list.told({ folder: "a", over: true });
+  list.told({ folder: "a", over: true });
+  assert.equal(core.answers.length, 2);
+  core.answers[1].resolve([folder({ reading: { done: 8, total: 9 } })]);
+  await settle();
+  assert.equal(core.answers.length, 3);
+  core.answers[2].resolve([folder()]);
+  await read;
+  assert.equal(list.folders[0].reading, null);
+  assert.equal(core.answers.length, 3);
+  assert.deepEqual(list.over, ["a"]);
+  const next = list.refresh();
+  core.answers[3].resolve([folder()]);
+  await next;
+  assert.deepEqual(list.over, []);
+});
+
+test("the problem of a reading stays until the next one, and goes with its folder", async () => {
+  const { core, list } = await filled([folder({ reading: { done: 0, total: 9 } })]);
+  list.told({ folder: "a", over: true, problem: "storage" });
+  core.answers[1].resolve([folder()]);
+  await settle();
+  assert.deepEqual(list.problems, { a: "storage" });
+  const again = list.refresh();
+  core.answers[2].resolve([folder({ reading: { done: 0, total: 0 } })]);
+  await again;
+  assert.deepEqual(list.problems, {});
+});
+
+test("why the list cannot be read is kept, until it can", async () => {
+  const { core, list } = await filled([folder()]);
+  const read = list.refresh();
+  core.answers[1].reject({ code: "library_broken", message: "" });
+  await read;
+  assert.equal(list.failed, "library_broken");
+  assert.deepEqual(list.folders, []);
+  const again = list.refresh();
+  core.answers[2].resolve([folder()]);
+  await again;
+  assert.equal(list.failed, null);
+});
+
+test("nothing of the last account comes after a reset", async () => {
+  const { core, list } = await filled([folder()]);
+  const late = list.refresh();
+  list.reset();
+  assert.equal(list.folders, null);
+  const now = list.refresh();
+  core.answers[2].resolve([]);
+  await now;
+  core.answers[1].resolve([folder()]);
+  await late;
+  assert.deepEqual(list.folders, []);
+});

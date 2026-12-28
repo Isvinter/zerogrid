@@ -51,6 +51,8 @@ import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { BooksView } from "./books-view";
 import { BookSettings } from "./book-settings";
+import { FOLDER_CODES } from "./folders-logic";
+import { FoldersPage } from "./folders-view";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -129,6 +131,7 @@ const shell = new Shell(
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
     if (section === "settings") void pictureSetting.refresh();
     if (section === "settings" || section === "creative-models") void bookSettings.refresh();
+    foldersPage.setActive(section === "folders" ? "page" : section === "settings" ? "row" : null);
     if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
@@ -243,7 +246,7 @@ function describeError(e: unknown): string {
 }
 
 /** Errors whose text is shown without the core's message. */
-const PLAIN_ERRORS = new Set([
+const PLAIN_ERRORS = new Set<string>([
   "not_fetched_yet",
   "not_a_picture",
   "picture_tool",
@@ -255,7 +258,6 @@ const PLAIN_ERRORS = new Set([
   "message_text",
   "no_such_contact",
   "books_left",
-  "library_left",
   "book_busy",
   "book_finished",
   "book_damaged",
@@ -273,7 +275,7 @@ const PLAIN_ERRORS = new Set([
   "book_photo",
   "book_photo_gone",
   "exists",
-  "in_data_folder",
+  ...FOLDER_CODES,
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -967,6 +969,14 @@ const bookSettings = new BookSettings({
   modelsThere: () => labelRun.solved(MODEL_PROBLEMS),
   stateChanged: (text) => settings.setCreative(text),
 });
+const foldersPage = new FoldersPage({
+  showError,
+  showMessage: (text) => showMessage(text),
+  clearMessage,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  chooseFolder: () => open({ directory: true, multiple: false }),
+  stateChanged: (text) => settings.setFolders(text),
+});
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -1097,6 +1107,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   packPage.reset();
   booksView.reset();
   labelRun.reset();
+  foldersPage.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -1303,6 +1314,7 @@ async function start(): Promise<void> {
   await events.onLivePositions(() => void livePeople.refresh());
   await events.onBooksProgress((running) => booksView.progress(running));
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
+  await events.onFolderReading((told) => foldersPage.told(told));
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();
   fillSelect(
