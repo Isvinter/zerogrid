@@ -1,0 +1,240 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const { canMove, changes, counter, cropPosition, editError, goneLine, inOrder, isThere, moveCrop, partOf, placeName, placeOf, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, writeError, writeLock } =
+  await import("../src/book-edit-logic.ts");
+const { de } = await import("../src/i18n/de.ts");
+
+const say = (key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
+speakWith(say);
+
+const near = (is, want) => assert.ok(Math.abs(is - want) < 1e-9, `${is} is not ${want}`);
+const form = (suggested, edited = null, by_model = false) => ({ suggested, edited, by_model });
+const quote = (day, second = false) => ({ Quote: { day, second } });
+
+// 15 January, 10:12 and on, as a clock on the spot showed it.
+const at = (minute) => Date.UTC(2027, 0, 15, 10, minute);
+const photoForm = (minute, more = {}) => ({
+  width: 4000, height: 3000, taken: at(minute), caption: form("Am Steg"), crop: { x: 0.5, y: 0.5 }, crop_edited: false, left_out: false, ...more,
+});
+const spot = (kind, x, y, w, h, more) => ({ kind, x, y, w, h, ...more });
+const part = (more = {}) => ({
+  key: "k", left_out: false, spots: [], layouts: 3, layout_edited: false, photos: [], texts: [], ...more,
+});
+
+/** A book of one day on two spreads; `more` replaces parts of it. */
+function bookWith(more = {}) {
+  return {
+    entry: { id: "b" },
+    title: form("Rund um den See"),
+    cover: { photo: "a", suggested: "a" },
+    photos: { a: photoForm(12), b: photoForm(20), c: photoForm(30) },
+    days: [{ heading: "Freitag, 15. Januar", text: form("Früh los."), quote: form("Der Weg ist zu."), second: form("") }],
+    most: { title: 80, caption: 120, day_text: 900, quote: 240 },
+    parts: [
+      part({ texts: ["Title"], layouts: 0, spots: [spot("title", 20, 156, 257, 46), spot("cover", 78.5, 38, 140, 105, { photo: "a" })] }),
+      part({
+        photos: [{ photo: "a", suggested: "a" }],
+        texts: [{ DayText: 0 }, quote(0)],
+        spots: [
+          spot("day_text", 20, 20, 100, 60, { day: 0 }),
+          spot("quote", 20, 100, 100, 40, { day: 0 }),
+          spot("photo", 320, 20, 200, 150, { photo: "a" }),
+          spot("caption", 320, 170, 200, 8, { photo: "a" }),
+        ],
+      }),
+      part({
+        photos: [{ photo: "b", suggested: "b" }],
+        texts: [quote(0, true)],
+        spots: [spot("photo", 20, 20, 200, 150, { photo: "b" }), spot("caption", 20, 170, 200, 8, { photo: "b" })],
+      }),
+      part({ layouts: 0 }),
+    ],
+    ...more,
+  };
+}
+
+const [photo, middle] = [{ width: 4000, height: 3000 }, { x: 0.5, y: 0.5 }];
+const place = { width: 200, height: 100 };
+const same = { width: 200, height: 150 };
+
+test("the crop stops at the edge of the photo", () => {
+  // The place shows two thirds of the height: the centre stays a third away from the edges.
+  const lowest = moveCrop(middle, 0, 9999, photo, place);
+  assert.equal(lowest.x, 0.5);
+  near(lowest.y, 1 / 3);
+  near(moveCrop(middle, 0, -9999, photo, place).y, 2 / 3);
+});
+test("the photo follows the mouse", () => {
+  // It is 150 high there: 15 down shows a tenth more of what lies above.
+  near(moveCrop(middle, 0, 15, photo, place).y, 0.4);
+  // Upright places cut off the sides.
+  near(moveCrop(middle, 30, 0, photo, { width: 100, height: 150 }).x, 0.35);
+});
+test("a photo that fits cannot be moved", () => {
+  assert.deepEqual(moveCrop(middle, 20, 20, photo, same), middle);
+  assert.equal(canMove(photo, same), false);
+  assert.equal(canMove(photo, { width: 200, height: 149.9 }), false);
+  assert.equal(canMove(photo, place), true);
+});
+test("a crop nearer to the edge than can be shown moves at once", () => {
+  near(moveCrop({ x: 0.5, y: 0 }, 0, -15, photo, place).y, 1 / 3 + 0.1);
+});
+test("the preview shows what the page will show", () => {
+  assert.deepEqual(cropPosition(middle, photo, place), { x: 50, y: 50 });
+  near(cropPosition({ x: 0.5, y: 0.1 }, photo, place).y, 0);
+  near(cropPosition({ x: 0.5, y: 2 / 3 }, photo, place).y, 100);
+  near(cropPosition({ x: 0.5, y: 0.4 }, photo, place).y, 20);
+});
+
+test("a cleared quote can be brought back", () => {
+  const book = bookWith();
+  book.days[0].second = form("Und der See ist zu.", "");
+  const found = changes(book, 2);
+  assert.deepEqual(found[0].undo, { Quote: { day: 0, second: true, text: null } });
+  assert.equal(found[0].text, "Zweites Zitat zu Freitag, 15. Januar geleert");
+});
+test("nothing changed, nothing to bring back", () => {
+  for (const i of [0, 1, 2, 3]) assert.deepEqual(changes(bookWith(), i), []);
+});
+test("every change of a spread can be brought back", () => {
+  const book = bookWith();
+  book.parts[1] = { ...book.parts[1], layout_edited: true, photos: [{ photo: "a", suggested: "c" }, { photo: "b", suggested: "b" }] };
+  book.photos.a = photoForm(12, { crop_edited: true, caption: form("Am Steg", "Am Ufer", true) });
+  book.photos.b = photoForm(20, { left_out: true, crop_edited: true, caption: form("x", "y") });
+  book.days[0].text = form("Früh los.", "Spät los.");
+  assert.deepEqual(changes(book, 1).map(({ text, undo }) => [text, undo]), [
+    ["Andere Aufteilung gewählt", { Layout: { spread: 0, next: false } }],
+    ["Text zu Freitag, 15. Januar geändert", { DayText: { day: 0, text: null } }],
+    ["Foto um 10:12 ausgetauscht", { Replace: { spread: 0, photo: "a", with: null } }],
+    ["Ausschnitt verschoben: Foto um 10:12", { Crop: { photo: "a", crop: null } }],
+    ["Bildunterschrift zum Foto um 10:12 neu geschrieben", { Caption: { photo: "a", text: null } }],
+    // Of what is not seen, only that it is left out.
+    ["Foto um 10:20 weggelassen", { LeaveOut: { spread: 0, photo: "b", out: false } }],
+  ]);
+});
+test("the cover has its own changes", () => {
+  const book = bookWith({ title: form("Rund um den See", ""), cover: { photo: "b", suggested: "a" } });
+  book.photos.b = photoForm(20, { crop_edited: true });
+  assert.deepEqual(changes(book, 0).map(({ text, undo }) => [text, undo]), [
+    ["Titel geleert", { Title: null }],
+    ["Titelfoto ausgetauscht", { Cover: null }],
+    ["Ausschnitt verschoben: Titelfoto", { Crop: { photo: "b", crop: null } }],
+  ]);
+});
+test("a changed quote without a place says so", () => {
+  const book = bookWith();
+  book.days[0].second = form("", "Oben war es kalt.");
+  assert.equal(changes(book, 2)[0].text, "Zweites Zitat zu Freitag, 15. Januar geändert, hat auf dieser Seite aber keinen Platz");
+});
+test("a change belongs to the place that is chosen", () => {
+  const book = bookWith();
+  book.photos.a = photoForm(12, { crop_edited: true, caption: form("Am Steg", "") });
+  const [crop, caption] = changes(book, 1);
+  assert.equal(crop.place, "photo:a");
+  assert.equal(caption.place, "caption:a");
+});
+
+test("Tab goes along the left page, then the right one, each photo before its caption", () => {
+  const spots = [
+    spot("photo", 460, 21, 100, 75, { photo: "d" }), spot("caption", 460, 96, 100, 8, { photo: "d" }),
+    spot("photo", 320, 20, 100, 75, { photo: "c" }), spot("caption", 320, 95, 100, 8, { photo: "c" }),
+    spot("photo", 20, 90, 200, 90, { photo: "a" }), spot("caption", 20, 180, 200, 8, { photo: "a" }),
+    spot("day_text", 20, 20, 100, 60, { day: 0 }),
+  ];
+  assert.deepEqual(inOrder(spots).map((s) => placeOf(s).key), [
+    "day:0", "photo:a", "caption:a", "photo:c", "caption:c", "photo:d", "caption:d",
+  ]);
+});
+test("a place says what it is", () => {
+  const book = bookWith();
+  const names = book.parts[1].spots.map((s) => spotLabel(book, placeOf(s)));
+  assert.deepEqual(names, [
+    "Text zu Freitag, 15. Januar: Früh los.",
+    "Zitat zu Freitag, 15. Januar: Der Weg ist zu.",
+    "Foto um 10:12",
+    "Bildunterschrift zum Foto um 10:12: Am Steg",
+  ]);
+  book.photos.a = photoForm(12, { taken: null, caption: form("Am Steg", "") });
+  assert.equal(placeName(book, placeOf(book.parts[1].spots[2])), "Foto");
+  assert.equal(spotLabel(book, placeOf(book.parts[1].spots[3])), "Bildunterschrift zum Foto: leer");
+});
+test("a text stays chosen without a place, a photo does not", () => {
+  const book = bookWith();
+  assert.equal(isThere(book, 2, textPlace(quote(0, true))), true);
+  assert.equal(isThere(book, 1, textPlace({ Caption: "a" })), true);
+  assert.equal(isThere(book, 1, { key: "photo:b", what: "photo", photo: "b" }), false);
+  assert.equal(isThere(book, 0, { key: "cover", what: "cover", photo: "gone before" }), true);
+  assert.equal(isThere(book, 9, textPlace("Title")), false);
+  book.parts[1].left_out = true;
+  assert.equal(isThere(book, 1, textPlace({ Caption: "a" })), false);
+});
+test("the part of a text is found again", () => {
+  const book = bookWith();
+  assert.equal(partOf(book, textPlace("Title")), 0);
+  assert.equal(partOf(book, textPlace({ Caption: "b" })), 2);
+  assert.equal(partOf(book, textPlace({ Caption: "c" })), null);
+});
+
+test("the counter counts as the core does", () => {
+  assert.deepEqual(counter(bookWith(), "Title", "  Am See 🏔  "), { text: "8 von 80 Zeichen", over: false });
+  assert.equal(counter(bookWith(), "Title", "x".repeat(81)).over, true);
+  assert.equal(counter(bookWith(), quote(0), "🏔".repeat(240)).over, false);
+});
+test("a title and a caption are one line, other texts keep theirs", () => {
+  assert.equal(typedText("Title", " Am\nSee "), "Am See");
+  assert.equal(typedText({ DayText: 0 }, " Früh.\nSpät. "), "Früh.\nSpät.");
+});
+test("texts are read and set by their name", () => {
+  const book = bookWith();
+  assert.equal(textOf(book, { Caption: "a" }).suggested, "Am Steg");
+  assert.equal(textOf(book, quote(0)).suggested, "Der Weg ist zu.");
+  assert.equal(textOf(book, { Caption: "nobody" }), null);
+  assert.deepEqual(setText("Title", ""), { Title: "" });
+  assert.deepEqual(setText({ Caption: "a" }, "x"), { Caption: { photo: "a", text: "x" } });
+  assert.deepEqual(setText({ DayText: 1 }, null), { DayText: { day: 1, text: null } });
+  assert.deepEqual(setText(quote(0, true), "x"), { Quote: { day: 0, second: true, text: "x" } });
+  for (const which of ["Title", { Caption: "a" }, { DayText: 1 }, quote(0, true)]) {
+    assert.deepEqual(textEdited(setText(which, "x")), which);
+    assert.deepEqual(textEdited({ Take: { which, text: "x" } }), which);
+  }
+  assert.equal(textEdited({ Cover: null }), null);
+});
+
+test("the cover offers the photos of the pages first, a spread the unused ones", () => {
+  const candidate = (photo, used) => ({ photo, used, taken: null, in_book: true });
+  const found = { photos: [candidate("a", false), candidate("b", false), candidate("c", true), candidate("d", true)], gone: 0 };
+  const ids = (cover) => tilesOf(found, cover).map(({ photo }) => photo).join("");
+  assert.equal(ids(false), "abcd");
+  assert.equal(ids(true), "cdab");
+});
+test("photos that are gone are told", () => {
+  assert.equal(goneLine(0), "");
+  assert.equal(goneLine(1), "1 Foto gibt es nicht mehr.");
+  assert.equal(goneLine(3), "3 Fotos gibt es nicht mehr.");
+});
+
+test("why a change did not work depends on what was tried", () => {
+  const swap = { Replace: { spread: 0, photo: "a", with: "b" } };
+  assert.equal(editError({ code: "book_no_other" }, swap), de["books.edit.error.no_swap"]);
+  assert.equal(editError({ code: "book_no_other" }, { Layout: { spread: 0, next: true } }), de["books.edit.error.no_layout"]);
+  assert.equal(editError({ code: "book_too_long", most: 120 }, { Caption: { photo: "a", text: "x" } }), "Der Text ist zu lang: höchstens 120 Zeichen.");
+  assert.equal(editError({ code: "io" }, swap), null);
+});
+test("why no text was written is said without technical words", () => {
+  for (const code of ["book_busy", "book_rewriting", "model_gone", "no_model", "ollama_silent", "ollama_old", "ollama_error", "not_here", "book_not_here"]) {
+    assert.ok(writeError(code), code);
+  }
+  assert.equal(writeError("io"), null);
+});
+test("writing anew is locked with a reason", () => {
+  const models = (writer, problem = null) => ({ used: { judge: null, writer }, problem });
+  assert.equal(writeLock(false, models("pen:1"), false), "");
+  // Not known yet: the core knows.
+  assert.equal(writeLock(false, null, false), "");
+  assert.equal(writeLock(true, models("pen:1"), false), de["books.write.making"]);
+  assert.equal(writeLock(false, models(null, "no_model"), false), de["books.write.no_model"]);
+  // It may have been started meanwhile: a click asks it.
+  assert.equal(writeLock(false, models(null, "ollama_silent"), false), "");
+  assert.equal(writeLock(false, models("pen:1"), true), de["books.write.other"]);
+});

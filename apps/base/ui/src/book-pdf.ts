@@ -13,6 +13,8 @@ export interface BookPdfHost {
   /** The finished book whose page is in sight. */
   book(): PdfBook | null;
   maps: BookMaps;
+  /** Stores what is typed in the book and waits for it; whether all of it is stored. */
+  stored(book: string): Promise<boolean>;
   /** Where to save a file of this name; `null`: nowhere. */
   choose(name: string): Promise<string | null>;
   showMessage(text: string): void;
@@ -30,7 +32,11 @@ export class BookPdf {
       ask: ({ title }) => host.choose(defaultPath(title)),
       drawing: ({ id }) => host.maps.busy(id),
       ready: ({ id }) => host.maps.ready(id, MAPS_MS),
-      write: ({ id }, print, path) => books.pdf(id, print, path),
+      write: async ({ id }, print, path) => {
+        // Changed while the file was chosen or the maps were drawn. What cannot be stored was told.
+        await host.stored(id);
+        return books.pdf(id, print, path);
+      },
       changed: (state) => this.show(state),
       saved: (book, saved, print) => this.told(book, saved, print),
       failed: (e) => {
@@ -57,16 +63,25 @@ export class BookPdf {
       closeMenu(this.button);
       return;
     }
-    const begin = (print: boolean) => () => {
-      const book = this.host.book();
-      if (book) void this.saving.save(book, print);
-    };
+    const begin = (print: boolean) => () => void this.begin(print);
     const items: BarAction[] = [
       { id: "screen", label: t("books.pdf.screen"), run: begin(false) },
       { id: "print", label: t("books.pdf.print"), run: begin(true) },
     ];
     // Below: above it would cover the title.
     openMenu(this.button, items, undefined, { around: [this.button] });
+  }
+
+  private async begin(print: boolean): Promise<void> {
+    const id = this.host.book()?.id;
+    if (id === undefined) return;
+    if (!(await this.host.stored(id))) {
+      this.host.showMessage(t("books.pdf.unstored"));
+      return;
+    }
+    // Its title may just have been stored.
+    const book = this.host.book();
+    if (book?.id === id) void this.saving.save(book, print);
   }
 
   private show(state: PdfState): void {
@@ -83,7 +98,7 @@ export class BookPdf {
 
   private told({ id, title }: PdfBook, { pages, coarse }: SavedPdf, print: boolean): void {
     if (this.host.book()?.id !== id) {
-      this.host.showMessage(t("books.pdf.saved.named", { title: title || t("books.untitled"), n: pages }));
+      this.host.showMessage(t("books.pdf.saved.named", { title: title || t("books.no_title"), n: pages }));
       return;
     }
     const said: HTMLElement[] = [make("p", "", t("books.pdf.saved", { n: pages }))];

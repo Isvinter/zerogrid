@@ -258,6 +258,13 @@ const PLAIN_ERRORS = new Set([
   "book_tour",
   "book_pages",
   "book_pdf",
+  "book_not_here",
+  "book_last_photo",
+  "book_last_spread",
+  "book_no_other",
+  "book_too_long",
+  "book_photo",
+  "book_photo_gone",
   "exists",
   "in_data_folder",
 ]);
@@ -283,6 +290,13 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.book_tour": true,
   "error.book_pages": true,
   "error.book_pdf": true,
+  "error.book_not_here": true,
+  "error.book_last_photo": true,
+  "error.book_last_spread": true,
+  "error.book_no_other": true,
+  "error.book_too_long": true,
+  "error.book_photo": true,
+  "error.book_photo_gone": true,
   "error.exists": true,
   "error.in_data_folder": true,
   "error.busy": true,
@@ -758,6 +772,7 @@ const booksView = new BooksView({
     };
   },
   showError,
+  describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
   running: (on) => shell.setBadge("creative", on, t("books.badge")),
   arrange: arrangeMain,
@@ -1155,8 +1170,8 @@ const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
-/** All edits of notes, flights and names. */
-const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits();
+/** All edits of notes, flights, names and texts of books. */
+const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits();
 
 /** What failed counts most: it will not save itself. */
 function worst(results: FlushResult[]): FlushResult {
@@ -1174,7 +1189,7 @@ function flushNames(timeoutMs: number): Promise<FlushResult> {
 }
 
 /**
- * Saves notes, flights and names, all at the same time, before the window
+ * Saves notes, flights, names and texts of books, all at the same time, before the window
  * closes. If that fails, the window stays open once; the next try closes it,
  * unless there was a new edit, which may fail as well, or everything was saved
  * in between. Times typed for a flight but not set count like a failed save,
@@ -1187,7 +1202,7 @@ async function watchClose(): Promise<void> {
 }
 
 /**
- * Saves notes, flights and names, all at the same time, each waiting at most
+ * Saves notes, flights, names and texts of books, all at the same time, each waiting at most
  * `timeoutMs`; also tells the flights whose typed times are not set. `result`
  * counts those times as a failed save, `unsaved` does not.
  */
@@ -1196,6 +1211,7 @@ async function flushAll(timeoutMs: number): Promise<{ result: FlushResult; unsav
     () => notes.flush(timeoutMs),
     () => flightLog.flush(timeoutMs),
     () => flushNames(timeoutMs),
+    () => booksView.flush(timeoutMs),
   ];
   // At the same time as the saves: all have the same limit.
   const checked = flightLog.unappliedTimes(timeoutMs).catch((e) => {

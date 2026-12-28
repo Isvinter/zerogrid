@@ -796,6 +796,33 @@ h2.book-title:focus { outline: none; }
 #book-saved p, #book-saved ul { margin: 0; }
 #book-saved p + p { margin-top: var(--zg-space-1); }
 #book-saved ul { padding-left: var(--zg-space-4); }
+/* Below the button for the PDF: what is chosen on the page and what can be done with it. */
+#book-edit { align-self: stretch; display: flex; flex-direction: column; gap: var(--zg-space-3); margin-top: var(--zg-space-2); padding-top: var(--zg-space-3); border-top: 1px solid var(--zg-line); }
+#book-edit p { margin: 0; overflow-wrap: anywhere; }
+#book-edit [hidden], .book-said:empty, .book-news:empty { display: none; }
+.book-edit-title { margin: 0; color: var(--zg-text); font-size: var(--zg-font-body); font-weight: 600; overflow-wrap: anywhere; }
+.book-edit-title:focus { outline: none; }
+.book-said { padding: var(--zg-space-2); border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); }
+.book-news { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
+.book-news button { flex: none; }
+.book-panel { display: flex; flex-direction: column; gap: var(--zg-space-2); }
+#book-text { width: 100%; min-width: 0; resize: vertical; }
+#book-text[aria-invalid="true"] { border-color: var(--zg-danger); outline-color: var(--zg-danger); }
+.book-count { color: var(--zg-muted); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; text-align: right; }
+.book-count.over { color: var(--zg-danger); }
+.book-proposal { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: var(--zg-space-3); border: 1px solid var(--zg-accent); border-radius: var(--zg-radius-tile); }
+#book-text-proposed { white-space: pre-line; }
+.book-changes .zg-group-title { margin: 0 0 var(--zg-space-1); }
+.book-changes ul { margin: 0; padding: 0; list-style: none; }
+.book-changes li { display: flex; flex-direction: column; align-items: flex-start; gap: var(--zg-space-1); padding: var(--zg-space-2) 0; border-bottom: 1px solid var(--zg-line); overflow-wrap: anywhere; }
+.book-changes li:last-child { border-bottom: 0; }
+.book-tiles[aria-busy="true"] { opacity: 0.45; }
+.book-tiles button { position: relative; aspect-ratio: 1; padding: 0; overflow: hidden; }
+.book-tiles img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.book-tiles span { position: absolute; padding: 0 var(--zg-space-1); background: var(--zg-ground); color: var(--zg-text); font-size: var(--zg-font-label); font-variant-numeric: tabular-nums; }
+.book-tile-time { left: 0; bottom: 0; border-top-right-radius: var(--zg-space-1); }
+.book-tile-used { top: 0; right: 0; border-bottom-left-radius: var(--zg-space-1); }
+.book-tile-time:empty { display: none; }
 .book-remarks summary { cursor: pointer; color: var(--zg-muted); }
 .book-remarks ul { margin: var(--zg-space-2) 0 0; padding-left: var(--zg-space-4); }
 .book-remarks li { margin-bottom: var(--zg-space-1); overflow-wrap: anywhere; }
@@ -807,7 +834,23 @@ h2.book-title:focus { outline: none; }
 }
 #book-pane > button { display: grid; place-items: center; padding: var(--zg-space-1); }
 #book-stage { display: grid; place-items: center; align-self: stretch; min-width: 0; min-height: 0; }
-#book-stage img { display: block; box-shadow: var(--shadow); }
+/* It only takes the focus when a place that had it is gone. */
+#book-stage:focus { outline: none; }
+.book-page { position: relative; }
+.book-page > img { display: block; width: 100%; height: 100%; box-shadow: var(--shadow); }
+.book-page.left-out > img { opacity: 0.3; }
+/* The places that can be chosen, over the picture of the page. Two rings, a bright and a dark one: they are
+   seen on white paper and on any photo. */
+.book-spot {
+  position: absolute; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+}
+.book-spot:is(:hover, :focus-visible, [aria-pressed="true"]) { z-index: 1; outline: 2px solid var(--zg-accent); box-shadow: 0 0 0 var(--zg-space-1) var(--zg-ground); }
+.book-spot[aria-pressed="true"] { z-index: 2; outline-width: 3px; box-shadow: 0 0 0 5px var(--zg-ground); }
+.book-spot:hover:not([aria-pressed="true"], :focus-visible) { outline-style: dashed; box-shadow: none; }
+.book-spot.moving { cursor: grab; }
+.book-spot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 #book-stage p { margin: 0; color: var(--zg-muted); }
 #book-at { grid-column: 1 / -1; min-height: 1.4em; margin: 0; color: var(--zg-muted); text-align: center; font-variant-numeric: tabular-nums; }
 /* Drawn far beside the page: a hidden map would not be drawn at all. */

@@ -1,0 +1,355 @@
+// What can be changed in a finished book, how it is named and how it is taken
+// back. Pure and without the DOM.
+
+// No run-time imports, so `node --test` can load it. The page hands over its
+// `t` once (`speakWith`), so the texts stay in `de.ts`.
+
+import type { BookCandidate, BookCandidates, BookEdit, BookModels, BookPart, BookText, Crop, OpenBook, Spot, TextForm } from "./api";
+import type { MessageKey } from "./i18n";
+
+type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
+let say: Say = (key) => key;
+
+export function speakWith(texts: Say): void {
+  say = texts;
+}
+
+export interface Size {
+  width: number;
+  height: number;
+}
+
+/** What can be chosen; `key` names it as long as the book is open. */
+export type Place = { key: string } & (
+  | { what: "photo"; photo: string }
+  | { what: "cover"; photo: string }
+  | { what: "text"; which: BookText }
+);
+
+export interface Change {
+  /** The key of the place it was made at; `null`: of the whole spread. */
+  place: string | null;
+  text: string;
+  undo: BookEdit;
+}
+
+/** Width of a page in millimetres. */
+const PAGE_WIDTH = 297;
+/** Places whose upper edges are this near, in millimetres, stand side by side. */
+const ROW = 10;
+/** A photo of which less than this part is cut off counts as shown in full. */
+const LEAST_CUT = 0.005;
+/** How much of a text is read out with its place. */
+const EXCERPT = 80;
+
+// --- the places -----------------------------------------------------------------
+
+export function textPlace(which: BookText): Place {
+  return { key: textKey(which), what: "text", which };
+}
+
+function textKey(which: BookText): string {
+  if (which === "Title") return "title";
+  if ("Caption" in which) return `caption:${which.Caption}`;
+  if ("DayText" in which) return `day:${which.DayText}`;
+  return `${which.Quote.second ? "second" : "quote"}:${which.Quote.day}`;
+}
+
+export function photoPlace(photo: string): Place {
+  return { key: `photo:${photo}`, what: "photo", photo };
+}
+
+export function placeOf(spot: Spot): Place {
+  switch (spot.kind) {
+    case "photo":
+      return photoPlace(spot.photo);
+    // The same place whatever photo is on it.
+    case "cover":
+      return { key: "cover", what: "cover", photo: spot.photo };
+    case "caption":
+      return textPlace({ Caption: spot.photo });
+    case "day_text":
+      return textPlace({ DayText: spot.day });
+    case "quote":
+    case "second":
+      return textPlace({ Quote: { day: spot.day, second: spot.kind === "second" } });
+    case "title":
+      return textPlace("Title");
+  }
+}
+
+/** The spots as one reads them: the left page first, in rows, each photo before its caption. */
+export function inOrder(spots: Spot[]): Spot[] {
+  const page = ({ x, w }: Spot) => (x + w / 2 < PAGE_WIDTH ? 0 : 1);
+  const heads = spots.filter(({ kind }) => kind !== "caption").sort((a, b) => page(a) - page(b) || a.y - b.y);
+  const rows: Spot[][] = [];
+  for (const spot of heads) {
+    const first = rows.at(-1)?.[0];
+    if (first && page(first) === page(spot) && spot.y - first.y < ROW) rows.at(-1)!.push(spot);
+    else rows.push([spot]);
+  }
+  const captionOf = (spot: Spot) =>
+    spots.filter((other) => other.kind === "caption" && spot.kind === "photo" && other.photo === spot.photo);
+  return rows.flatMap((row) => row.sort((a, b) => a.x - b.x)).flatMap((spot) => [spot, ...captionOf(spot)]);
+}
+
+const hasSpot = (part: BookPart, key: string) => part.spots.some((spot) => placeOf(spot).key === key);
+
+/** Whether a place can be chosen on a part. A text may have lost its spot, by being cleared or by another layout. */
+export function isThere(book: OpenBook, at: number, place: Place): boolean {
+  const part = book.parts[at];
+  if (!part || part.left_out) return false;
+  return hasSpot(part, place.key) || (place.what === "text" && part.texts.some((which) => textKey(which) === place.key));
+}
+
+/** The part a place is on; `null`: on none that is seen. */
+export function partOf(book: OpenBook, place: Place): number | null {
+  const at = book.parts.findIndex((_, i) => isThere(book, i, place));
+  return at < 0 ? null : at;
+}
+
+/** The time a photo was taken, as a clock on the spot showed it. */
+export function photoTime(taken: number | null): string {
+  return taken === null ? "" : new Date(taken).toISOString().slice(11, 16);
+}
+
+export function photoName(taken: number | null): string {
+  return taken === null ? say("books.place.photo") : say("books.place.photo.at", { time: photoTime(taken) });
+}
+
+export function placeName(book: OpenBook, place: Place): string {
+  if (place.what === "cover") return say("books.place.cover");
+  if (place.what === "photo") return photoName(book.photos[place.photo]?.taken ?? null);
+  const { which } = place;
+  if (which === "Title") return say("books.place.title");
+  if ("Caption" in which) {
+    return say("books.place.caption", { photo: photoName(book.photos[which.Caption]?.taken ?? null) });
+  }
+  if ("DayText" in which) return say("books.place.day_text", { day: book.days[which.DayText]?.heading ?? "" });
+  const { day, second } = which.Quote;
+  return say(second ? "books.place.second" : "books.place.quote", { day: book.days[day]?.heading ?? "" });
+}
+
+/** The name of a place with the beginning of its text, to be read out. */
+export function spotLabel(book: OpenBook, place: Place): string {
+  const name = placeName(book, place);
+  if (place.what !== "text") return name;
+  const words = Array.from(shown(textOf(book, place.which)));
+  const text = words.length > EXCERPT ? `${words.slice(0, EXCERPT).join("")} …` : words.join("");
+  return `${name}: ${text || say("books.place.empty")}`;
+}
+
+// --- the texts ------------------------------------------------------------------
+
+/** `null`: there is no such text. */
+export function textOf(book: OpenBook, which: BookText): TextForm | null {
+  if (which === "Title") return book.title;
+  if ("Caption" in which) return book.photos[which.Caption]?.caption ?? null;
+  if ("DayText" in which) return book.days[which.DayText]?.text ?? null;
+  const day = book.days[which.Quote.day];
+  return (which.Quote.second ? day?.second : day?.quote) ?? null;
+}
+
+export const shown = (form: TextForm | null): string => (form === null ? "" : (form.edited ?? form.suggested));
+
+/** The words typed for a text, as they are stored: a title and a caption are one line. */
+export function typedText(which: BookText, typed: string): string {
+  return (isLine(which) ? typed.replace(/\s+/g, " ") : typed).trim();
+}
+
+export const isLine = (which: BookText): boolean => which === "Title" || "Caption" in which;
+
+function most(book: OpenBook, which: BookText): number {
+  if (which === "Title") return book.most.title;
+  if ("Caption" in which) return book.most.caption;
+  return "DayText" in which ? book.most.day_text : book.most.quote;
+}
+
+/** Counted as the core does: code points, without blanks around. */
+export function counter(book: OpenBook, which: BookText, typed: string): { text: string; over: boolean } {
+  const n = Array.from(typedText(which, typed)).length;
+  const of = most(book, which);
+  return { text: say("books.text.count", { n, most: of }), over: n > of };
+}
+
+/** The edit that gives a text these words; `null`: those suggested. */
+export function setText(which: BookText, text: string | null): BookEdit {
+  if (which === "Title") return { Title: text };
+  if ("Caption" in which) return { Caption: { photo: which.Caption, text } };
+  if ("DayText" in which) return { DayText: { day: which.DayText, text } };
+  return { Quote: { ...which.Quote, text } };
+}
+
+/** The text an edit gives words to; `null`: it is about something else. */
+export function textEdited(edit: BookEdit): BookText | null {
+  if ("Title" in edit) return "Title";
+  if ("Take" in edit) return edit.Take.which;
+  if ("Caption" in edit) return { Caption: edit.Caption.photo };
+  if ("DayText" in edit) return { DayText: edit.DayText.day };
+  if ("Quote" in edit) return { Quote: { day: edit.Quote.day, second: edit.Quote.second } };
+  return null;
+}
+
+/** The text has words but no place on the page: it is stored, not printed. */
+export function lacksPlace(book: OpenBook, at: number, which: BookText): boolean {
+  const part = book.parts[at];
+  return part !== undefined && shown(textOf(book, which)) !== "" && !hasSpot(part, textKey(which));
+}
+
+// --- what was changed -----------------------------------------------------------
+
+/** What was changed on a part of the book, with the edit that takes each back. */
+export function changes(book: OpenBook, at: number): Change[] {
+  const part = book.parts[at];
+  if (!part) return [];
+  const spread = at - 1;
+  const found: Change[] = [];
+  const ofText = (which: BookText) => {
+    const form = textOf(book, which);
+    if (form === null || form.edited === null) return;
+    const what = placeName(book, textPlace(which));
+    const key = form.edited === "" ? "cleared" : form.by_model ? "rewritten" : "edited";
+    const text = say(`books.change.${key}`, { what });
+    const lost = lacksPlace(book, at, which);
+    found.push({ place: textKey(which), text: lost ? say("books.change.no_place", { change: text }) : text, undo: setText(which, null) });
+  };
+  const ofCrop = (photo: string, place: Place) => {
+    if (!book.photos[photo]?.crop_edited) return;
+    const text = say("books.change.crop", { what: placeName(book, place) });
+    found.push({ place: place.key, text, undo: { Crop: { photo, crop: null } } });
+  };
+
+  if (part.layout_edited) {
+    found.push({ place: null, text: say("books.change.layout"), undo: { Layout: { spread, next: false } } });
+  }
+  part.texts.forEach(ofText);
+  for (const { photo, suggested } of part.photos) {
+    const place = photoPlace(photo);
+    const what = placeName(book, place);
+    const out = book.photos[photo]?.left_out === true;
+    if (out) {
+      found.push({ place: null, text: say("books.change.left_out", { what }), undo: { LeaveOut: { spread, photo, out: false } } });
+    }
+    if (photo !== suggested) {
+      const undo = { Replace: { spread, photo, with: null } };
+      found.push({ place: place.key, text: say("books.change.replaced", { what }), undo });
+    }
+    // Nobody sees how the rest of it was changed.
+    if (out) continue;
+    ofCrop(photo, place);
+    ofText({ Caption: photo });
+  }
+  const { cover } = book;
+  if (at === 0 && cover.photo !== null) {
+    const place: Place = { key: "cover", what: "cover", photo: cover.photo };
+    if (cover.photo !== cover.suggested) {
+      found.push({ place: place.key, text: say("books.change.replaced", { what: placeName(book, place) }), undo: { Cover: null } });
+    }
+    ofCrop(cover.photo, place);
+  }
+  return found;
+}
+
+// --- the photos -----------------------------------------------------------------
+
+/** The part of the width and of the height of a photo that a place shows. */
+function seenPart(photo: Size, place: Size): Size {
+  const scale = Math.max(place.width / photo.width, place.height / photo.height);
+  const part = (side: number, whole: number) => {
+    const seen = side / (whole * scale);
+    return seen > 1 - LEAST_CUT ? 1 : seen;
+  };
+  return { width: part(place.width, photo.width), height: part(place.height, photo.height) };
+}
+
+/** Whether something of the photo is cut off there. */
+export function canMove(photo: Size, place: Size): boolean {
+  const { width, height } = seenPart(photo, place);
+  return width < 1 || height < 1;
+}
+
+/** The crop after the photo was moved by `dx` and `dy`, in the unit of `place`; it stays within the photo. */
+export function moveCrop(crop: Crop, dx: number, dy: number, photo: Size, place: Size): Crop {
+  const scale = Math.max(place.width / photo.width, place.height / photo.height);
+  const seen = seenPart(photo, place);
+  const moved = (centre: number, by: number, part: number, whole: number) => {
+    // In that direction nothing is cut off here; another place may cut there.
+    if (part === 1) return centre;
+    return clampTo(clampTo(centre, part) - by / (whole * scale), part);
+  };
+  return { x: moved(crop.x, dx, seen.width, photo.width), y: moved(crop.y, dy, seen.height, photo.height) };
+}
+
+/** The centre of a part of the photo, so that the part stays within it. */
+const clampTo = (centre: number, part: number) => Math.max(part / 2, Math.min(centre, 1 - part / 2));
+
+/** The crop as `object-position`, in percent. */
+export function cropPosition(crop: Crop, photo: Size, place: Size): Crop {
+  const seen = seenPart(photo, place);
+  const percent = (centre: number, part: number) =>
+    part === 1 ? 50 : ((clampTo(centre, part) - part / 2) / (1 - part)) * 100;
+  return { x: percent(crop.x, seen.width), y: percent(crop.y, seen.height) };
+}
+
+/** The photos to choose from. The unused ones come first; for the cover those seen in the book. */
+export function tilesOf({ photos }: BookCandidates, cover: boolean): BookCandidate[] {
+  return cover ? [...photos.filter(({ used }) => used), ...photos.filter(({ used }) => !used)] : photos;
+}
+
+export function goneLine(gone: number): string {
+  if (gone === 0) return "";
+  return gone === 1 ? say("books.photo.gone.one") : say("books.photo.gone", { n: gone });
+}
+
+// --- what did not work ----------------------------------------------------------
+
+interface Failure {
+  code: string;
+  most?: number;
+}
+
+/** What to say of an edit that did not work; `null`: the error has a text of its own. */
+export function editError(e: Failure, edit: BookEdit): string | null {
+  switch (e.code) {
+    case "book_no_other":
+      return say("Layout" in edit ? "books.edit.error.no_layout" : "books.edit.error.no_swap");
+    case "book_too_long":
+      return e.most === undefined ? null : say("books.edit.error.too_long", { most: e.most });
+    default:
+      return null;
+  }
+}
+
+/** Why no text was written; `null`: the error has a text of its own. */
+export function writeError(code: string): string | null {
+  switch (code) {
+    case "book_busy":
+      return say("books.write.making");
+    case "book_rewriting":
+      return say("books.write.other");
+    case "no_model":
+      return say("books.write.no_model");
+    case "ollama_silent":
+    case "model_gone":
+      return say("books.write.silent");
+    case "ollama_old":
+      return say("books.write.old");
+    case "ollama_error":
+      return say("books.write.failed");
+    case "not_here":
+      return say("books.write.not_here");
+    case "book_not_here":
+      return say("error.book_not_here");
+    default:
+      return null;
+  }
+}
+
+/** Why no text can be written now; empty if one can. `models` `null`: not known yet. */
+export function writeLock(making: boolean, models: BookModels | null, elsewhere: boolean): string {
+  if (making) return say("books.write.making");
+  if (elsewhere) return say("books.write.other");
+  // If Ollama does not answer, it may by the next click: then the core says why.
+  const missing = models !== null && models.used.writer === null && ["no_model", "model_missing", null].includes(models.problem);
+  return missing ? say("books.write.no_model") : "";
+}

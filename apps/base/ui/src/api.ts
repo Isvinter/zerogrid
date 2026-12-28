@@ -1137,6 +1137,8 @@ export interface CommandError {
   claim?: OwnedCounts;
   /** With `too_many_attempts`: seconds until the next try. */
   retryAfterS?: number;
+  /** With `book_too_long`: the most characters there may be. */
+  most?: number;
 }
 
 /** Entries on this computer that belong to no account. */
@@ -1624,6 +1626,73 @@ export interface BookPart {
   key: string;
   left_out: boolean;
   spots: Spot[];
+  /** How many layouts there are to choose from; 0 where there is no day. */
+  layouts: number;
+  layout_edited: boolean;
+  /** The photo of each place, also one left out; not that of the cover. */
+  photos: { photo: string; suggested: string }[];
+  /** The texts that belong here but for the captions, also without words or without a place on the page. */
+  texts: BookText[];
+}
+
+/** Names a text of a book; days as in `OpenBook.days`. */
+export type BookText = "Title" | { Caption: string } | { DayText: number } | { Quote: { day: number; second: boolean } };
+
+/** The centre of what is shown of a photo, 0 to 1. */
+export interface Crop {
+  x: number;
+  y: number;
+}
+
+/** One change of a finished book; `null`: back to what was suggested, an empty text: none. Spread `i` is `parts[i + 1]`. */
+export type BookEdit =
+  | { Title: string | null }
+  | { Cover: string | null }
+  | { Caption: { photo: string; text: string | null } }
+  | { DayText: { day: number; text: string | null } }
+  | { Quote: { day: number; second: boolean; text: string | null } }
+  /** What the model wrote is taken over, so that it does not count as words of the user. */
+  | { Take: { which: BookText; text: string } }
+  | { Crop: { photo: string; crop: Crop | null } }
+  | { Replace: { spread: number; photo: string; with: string | null } }
+  | { LeaveOut: { spread: number; photo: string; out: boolean } }
+  /** `next` false: back to the suggested one. */
+  | { Layout: { spread: number; next: boolean } }
+  | { LeaveOutSpread: { spread: number; out: boolean } };
+
+/** Shown is `edited ?? suggested`; `by_model`: `edited` was taken over from the model. */
+export interface TextForm {
+  suggested: string;
+  edited: string | null;
+  by_model: boolean;
+}
+
+export interface BookPhoto {
+  /** In pixels. */
+  width: number;
+  height: number;
+  /** Milliseconds, as a clock on the spot showed them. */
+  taken: number | null;
+  caption: TextForm;
+  crop: Crop;
+  crop_edited: boolean;
+  left_out: boolean;
+}
+
+/** What can take the place of a photo. */
+export interface BookCandidates {
+  photos: BookCandidate[];
+  /** How many more there were that day which are not in Base any more. */
+  gone: number;
+}
+
+export interface BookCandidate {
+  photo: string;
+  /** Seen on a page that is not left out. */
+  used: boolean;
+  taken: number | null;
+  /** The book has a copy; else the tour has it. */
+  in_book: boolean;
 }
 
 export interface OpenBook {
@@ -1637,6 +1706,13 @@ export interface OpenBook {
   parts: BookPart[];
   /** The ways no map was drawn for yet. */
   maps: { route: number; line: Line }[];
+  title: TextForm;
+  cover: { photo: string | null; suggested: string | null };
+  /** All the book knows, also those replaced or left out. */
+  photos: Record<string, BookPhoto>;
+  days: { heading: string; text: TextForm; quote: TextForm; second: TextForm }[];
+  /** The most characters of the texts. */
+  most: { title: number; caption: number; day_text: number; quote: number };
 }
 
 /** `coarse`: the photos too coarse for a good print, with the name of their day and the dpi. */
@@ -1655,6 +1731,13 @@ export const books = {
   resume: (id: string, plain: boolean) => invoke<void>("book_resume", { id, plain }),
   open: (id: string) => invoke<OpenBook>("book_open", { id }),
   delete: (id: string) => invoke<void>("book_delete", { id }),
+  /** Answers the changed book; `books:changed` does not follow. */
+  edit: (id: string, edit: BookEdit) => invoke<OpenBook>("book_edit", { id, edit }),
+  /** What can take the place of `photo` on a spread; `spread` `null`: on the cover. */
+  candidates: (id: string, spread: number | null, photo: string) =>
+    invoke<BookCandidates>("book_candidates", { id, spread, photo }),
+  /** Another text from the model, only as a proposal; `null`: it had none that is good enough. Can take minutes. */
+  rewrite: (id: string, which: BookText) => invoke<string | null>("book_rewrite", { id, which }),
   /** The map of a way; `null`: none can be drawn, the line stays for good. `books:changed` does not follow. */
   setMap: (id: string, route: number, map: { jpeg: Uint8Array; credit: string } | null) =>
     invoke<void>("book_set_map", map?.jpeg ?? new Uint8Array(), {
@@ -1746,4 +1829,9 @@ export function messageMediaUrl(id: string, thumb = false): string {
 /** URL of a page or spread of a book, `width` pixels wide; the key changes with what it shows. */
 export function bookPartUrl(id: string, part: number, key: string, width: number): string {
   return `${convertFileSrc("", "book")}${id}/part/${part}?k=${encodeURIComponent(key)}&w=${width}`;
+}
+
+/** URL of the copy of a photo in a book (`thumb`: a small JPEG). */
+export function bookPhotoUrl(id: string, photo: string, thumb = false): string {
+  return `${convertFileSrc("", "book")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
 }

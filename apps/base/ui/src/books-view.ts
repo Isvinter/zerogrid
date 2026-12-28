@@ -19,16 +19,19 @@ import {
   type RunningBook,
 } from "./api";
 import { drawBookMap } from "./book-map";
+import { BookEditor } from "./book-edit";
+import { speakWith as speakOfEdits } from "./book-edit-logic";
 import { BookNew } from "./book-new";
 import { BookPages } from "./book-pages";
 import { BookPdf } from "./book-pdf";
 import { BookMaps } from "./book-work";
-import { haltText, isGone, kindOf, newerRunning, progressText, speakWith } from "./books-logic";
+import { bookTitle, haltText, isGone, kindOf, newerRunning, progressText, speakWith } from "./books-logic";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { icon, ICONS } from "./icons";
 import type { MessageAction } from "./incoming";
 import type { Choice } from "./message-choose";
+import type { FlushResult } from "./notes";
 import { parentOf, type Section } from "./shell";
 import { day } from "./tours";
 
@@ -41,6 +44,8 @@ export interface BooksHost {
   /** Says what came by itself, without taking away a message with a button; what it returns takes the text back. */
   tell(text: string, action: MessageAction): () => void;
   showError(e: unknown): void;
+  /** Its text for the user, to be shown elsewhere. */
+  describeError(e: unknown): string;
   confirm(text: string): Promise<boolean>;
   /** A book is being made, or no longer. */
   running(on: boolean): void;
@@ -55,6 +60,7 @@ const COVER_PX = 160;
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 speakWith(t);
+speakOfEdits(t);
 
 /** Bar, words and "Abbrechen"; updated in place, so that the button keeps the focus. */
 class ProgressBox {
@@ -107,15 +113,32 @@ export class BooksView {
   private opens = 0;
   /** Counts the `books:progress`. */
   private steps = 0;
+  /** Counts the changes of books. */
+  private changes = 0;
   private section: Section | null = null;
   private readonly inRow = new ProgressBox("books-cancel", () => void this.cancel());
   private readonly onPage = new ProgressBox("book-cancel", () => void this.cancel());
   private readonly form: BookNew;
-  private readonly pages = new BookPages();
+  private readonly editor: BookEditor;
+  private readonly pages: BookPages;
   private readonly maps: BookMaps;
   private readonly pdf: BookPdf;
 
   constructor(private readonly host: BooksHost) {
+    const editor = new BookEditor({
+      describeError: (e) => host.describeError(e),
+      showError: (e) => host.showError(e),
+      goTo: (at) => this.pages.goTo(at),
+      changed: (book) => this.changed(book),
+    });
+    this.editor = editor;
+    this.pages = new BookPages({
+      overlay: editor.spots.el,
+      turned: (book, at) => editor.show(book, at),
+      seen: (book, at) => editor.seen(book, at),
+      mayTurn: () => editor.mayTurn(),
+      closed: () => editor.close(),
+    });
     this.maps = new BookMaps({
       open: books.open,
       draw: async (line, place, signal) => drawBookMap(line, await host.regions(), place, signal),
@@ -127,6 +150,7 @@ export class BooksView {
     this.pdf = new BookPdf({
       book: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
       maps: this.maps,
+      stored: (id) => editor.stored(id),
       choose: async (name) =>
         this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
       showMessage: (text) => host.showMessage(text),
@@ -167,7 +191,7 @@ export class BooksView {
   /** Shows the book; its progress if it is the one being made. */
   async open(id: string): Promise<void> {
     const opened = ++this.opens;
-    const book = await books.open(id);
+    const book = await this.editor.read(id);
     if (opened !== this.opens) return;
     if (this.shown?.entry.id !== id) {
       $<HTMLDetailsElement>("book-remarks").open = false;
@@ -206,17 +230,39 @@ export class BooksView {
   private async mapDrawn(id: string): Promise<void> {
     const opened = this.opens;
     if (this.shown?.entry.id !== id) return;
-    const book = await books.open(id).catch(() => null);
+    const book = await this.editor.read(id).catch(() => null);
     // Without the book there is nothing to show anew.
     if (book === null || opened !== this.opens || this.shown?.entry.id !== id) return;
     this.shown = book;
     this.arrange();
   }
 
+  /** A change of a book is stored. */
+  private changed(book: OpenBook): void {
+    const { entry } = book;
+    this.changes++;
+    this.entries = this.entries.map((other) => (other.id === entry.id ? entry : other));
+    if (this.host.current() === "creative") this.renderList();
+    if (this.shown?.entry.id !== entry.id) return;
+    this.shown = book;
+    this.renderHead();
+    this.arrange();
+  }
+
+  /** Stores what was typed into a book. */
+  flush(timeoutMs: number): Promise<FlushResult> {
+    return this.editor.flush(timeoutMs);
+  }
+
+  /** Counts the texts typed into books, but not further tries to store one. */
+  newEdits(): number {
+    return this.editor.newEdits();
+  }
+
   /** Reads the list again, and tells the end of a book that was being made. */
   async refresh(): Promise<void> {
     const load = ++this.loads;
-    const { steps } = this;
+    const { steps, changes } = this;
     const overview: BooksOverview = await books.overview();
     const reasons = new Map<string, string[]>();
     await Promise.all(
@@ -229,6 +275,8 @@ export class BooksView {
         }),
     );
     if (load !== this.loads) return;
+    // Read before a change that is shown already.
+    if (changes !== this.changes) return this.refresh();
     this.entries = overview.books;
     this.reasons = reasons;
     this.setRunning(newerRunning(overview.running, this.running, steps !== this.steps));
@@ -249,6 +297,7 @@ export class BooksView {
     this.opens++;
     this.maps.stop();
     this.pdf.stop();
+    this.editor.forget();
     this.entries = [];
     this.reasons.clear();
     this.awaited = null;
@@ -291,6 +340,7 @@ export class BooksView {
     $<HTMLButtonElement>("books-new").disabled = running !== null;
     $("books-new").title = running === null ? "" : t("books.busy");
     if ((before === null) !== (running === null)) this.host.running(running !== null);
+    this.editor.setMaking(running !== null);
     if (running !== null) {
       this.inRow.update(running, this.stopping);
       this.onPage.update(running, this.stopping);
@@ -332,7 +382,7 @@ export class BooksView {
     if (entry.stage !== "finished" && this.host.current() === "creative") return;
     const text =
       entry.stage === "finished"
-        ? t("books.finished", { title: entry.title })
+        ? t("books.finished", { title: bookTitle(entry) })
         : t("books.waits", { reason: haltText(entry.stage, this.reasons.get(id) ?? []) });
     this.told = { id, takeBack: this.host.tell(text, { label: t("books.open"), run: () => this.open(id) }) };
   }
@@ -375,13 +425,14 @@ export class BooksView {
 
   private async remove(entry: BookEntry): Promise<void> {
     const kind = kindOf(entry, null);
-    const title = entry.title || t("books.untitled");
+    const title = bookTitle(entry);
     // Of a newer one the title may not be known.
     const known = kind === "newer" ? entry.title !== "" : kind !== "unreadable";
     const question = known ? t("books.delete.confirm", { title }) : t("books.delete.confirm.unreadable");
     if (!(this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question))) return;
     await books.delete(entry.id);
     this.pdf.stop(entry.id);
+    this.editor.forget(entry.id);
     if (this.host.current() === "creative-book") this.host.show("creative");
     await this.refresh();
     $("books-new").focus({ preventScroll: true });
@@ -432,7 +483,7 @@ export class BooksView {
       cover.innerHTML = ICONS.creative;
     }
     const text = make("span", "zg-list-text");
-    text.append(make("span", "zg-list-title", entry.title || t("books.untitled")));
+    text.append(make("span", "zg-list-title", bookTitle(entry)));
     const facts = this.facts(entry);
     if (facts !== "") text.append(make("span", "zg-list-facts", facts));
     head.append(cover, text);
@@ -486,13 +537,10 @@ export class BooksView {
 
   private renderBook(): void {
     if (!this.shown) return;
-    const { entry, order, remarks } = this.shown;
+    const { entry, remarks } = this.shown;
     const kind = kindOf(entry, this.running);
     closeMenu($("book-more"));
-    $("book-title").textContent = entry.title || order.title || t("books.untitled");
-    const facts = this.facts(entry);
-    $("book-facts").textContent = facts;
-    $("book-facts").hidden = facts === "";
+    this.renderHead();
     // The one being made can neither be deleted nor made again.
     $("book-more").hidden = kind === "running";
     $("book-progress").hidden = kind !== "running";
@@ -504,6 +552,16 @@ export class BooksView {
     $("book-remarks-count").textContent = t("books.remarks", { n: remarks.length });
     $("book-remarks-list").replaceChildren(...remarks.map((remark) => make("li", "", remark)));
     if (this.host.current() === "creative-book") this.host.arrange();
+  }
+
+  private renderHead(): void {
+    if (!this.shown) return;
+    const { entry, order } = this.shown;
+    // Until it is finished, the one that was ordered.
+    $("book-title").textContent = (entry.stage !== "finished" && (entry.title || order.title)) || bookTitle(entry);
+    const facts = this.facts(entry);
+    $("book-facts").textContent = facts;
+    $("book-facts").hidden = facts === "";
   }
 
   /** Makes `more` a "⋯" button; no `items`: it does nothing. */
