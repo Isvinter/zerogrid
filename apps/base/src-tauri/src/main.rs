@@ -97,7 +97,9 @@ fn main() -> ExitCode {
                 // As for the media.
                 let handle = context.app_handle().clone();
                 tauri::async_runtime::spawn_blocking(move || {
-                    responder.respond(library::media::respond(&handle, &request));
+                    library::media::respond(&handle, &request, |response| {
+                        responder.respond(response);
+                    });
                 });
             },
         )
@@ -132,9 +134,10 @@ fn main() -> ExitCode {
             app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
             app.manage(library::Photos::open(&dir));
-            app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
+            // After what its thread needs: tours may be read as soon as it is there.
+            app.manage(photo_labels::PhotoLabels::default());
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));

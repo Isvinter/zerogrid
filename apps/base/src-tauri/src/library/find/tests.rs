@@ -389,6 +389,40 @@ fn an_account_finds_only_its_own() {
 }
 
 #[test]
+fn an_account_that_goes_during_a_search_finds_nothing() {
+    let (place, accounts) = Place::signed_in("library-find-late");
+    let s = Setup {
+        accounts,
+        ..Setup::of(place)
+    };
+    s.of_tour("tour", None);
+    let query = || Query {
+        text: String::new(),
+        shows: None,
+        source: Source::All,
+        years: None,
+        month: None,
+    };
+    let (app, photos) = (&s.place.app, &s.place.photos);
+    let found = photos.find_while(app, &query(), &west(), || {});
+    assert_eq!(found.unwrap().total, 1);
+    let found = photos.find_while(app, &query(), &west(), || s.switch(|app| app.lock()));
+    assert_eq!(code(found), "busy");
+    assert!(photos.memory().is_none());
+    fs::remove_dir_all(&s.place.dir).unwrap();
+}
+
+#[test]
+fn another_time_zone_moves_the_photos_of_tours() {
+    let s = Setup::new();
+    s.of_tour("night", Some("2026-03-01T01:00:00Z"));
+    assert_eq!(s.months(json!({}))[0].0, named("2026-02"));
+    let query = serde_json::from_value(json!({ "text": "", "source": "all" })).unwrap();
+    let found = s.place.photos.find(&s.place.app, &query, &TimeZone::UTC);
+    assert_eq!(found.unwrap().months[0].month, named("2026-03"));
+}
+
+#[test]
 fn a_broken_library_says_so() {
     let mut s = Setup::new();
     let dir = tempfile::tempdir().unwrap();

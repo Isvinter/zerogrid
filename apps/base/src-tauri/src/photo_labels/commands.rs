@@ -87,16 +87,13 @@ pub fn read_tours_in_background(handle: &AppHandle) {
     }
     let handle = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        loop {
+        handle.state::<PhotoLabels>().reading_tours.run(|| {
             read_tours(
                 &handle.state::<App>(),
                 &handle.state::<Accounts>(),
                 &handle.state::<Photos>(),
             );
-            if !handle.state::<PhotoLabels>().reading_tours.finished() {
-                break;
-            }
-        }
+        });
     });
 }
 

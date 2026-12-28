@@ -83,11 +83,13 @@ pub(super) struct All {
 }
 
 /// What the photos were read from.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 struct State {
     scope: Scope,
     /// Changes of the databases of the tours and of the folders.
     changes: (u64, u64),
+    /// The months of the photos of tours follow it.
+    zone: TimeZone,
 }
 
 struct Photo {
@@ -228,6 +230,7 @@ impl All {
             state: State {
                 scope,
                 changes: (changes, folders),
+                zone: zone.clone(),
             },
             photos,
         })
@@ -274,6 +277,7 @@ impl Photos {
         let state = State {
             scope,
             changes: (changes, library.changes()),
+            zone: zone.clone(),
         };
         let kept = self.memory().clone();
         if let Some(all) = kept.filter(|all| all.state == state) {
@@ -287,10 +291,22 @@ impl Photos {
 
     /// `busy` if the account changed meanwhile.
     pub fn find(&self, app: &App, query: &Query, zone: &TimeZone) -> CommandResult<Found> {
+        self.find_while(app, query, zone, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    fn find_while(
+        &self,
+        app: &App,
+        query: &Query,
+        zone: &TimeZone,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<Found> {
         let shows = query.shows.as_deref().map(str::parse::<Shows>).transpose();
         let shows = shows.map_err(|_| CommandError::new("invalid", "there is no such kind"))?;
         let all = self.all(app, zone)?;
         let found = all.find(query, &Search::new(&query.text, shows));
+        meanwhile();
         if app.photo_changes().0 != all.state.scope {
             // It may have come into memory after the change.
             self.forget_found();

@@ -815,6 +815,40 @@ fn folders_go_to_whom_they_were_meant_for() {
 }
 
 #[test]
+fn folders_meant_for_an_account_are_not_promised_to_another() {
+    let (place, folders) = (Place::new(), Folders::new());
+    place.app.set_account_server("http://base.invalid").unwrap();
+    place.photos.add(MINE, &folders.with("a", &[])).unwrap();
+    let ask = || ask_for_folders(&place.app, &place.photos, false);
+    assert_eq!(code(ask()), "claim_needed");
+    let meant = |pending: &mut notes::Pending| pending.claim_for = Some(ALEX);
+    place.photos.notes.change(meant);
+    ask().unwrap();
+}
+
+#[test]
+fn a_removed_account_gets_no_folders_that_come_later() {
+    let (place, _) = Place::signed_in("library-later");
+    let folders = Folders::new();
+    let meant = |pending: &mut notes::Pending| pending.claim_for = Some(ALEX);
+    // What was meant for it before goes with it.
+    place.photos.add(MINE, &folders.with("a", &[])).unwrap();
+    place.photos.notes.change(meant);
+    place.photos.will_forget(ALEX);
+    assert_eq!(place.photos.notes.read().claim_for, None);
+    assert!(views(&place, MINE).is_empty());
+    assert_eq!(views(&place, OF_ALEX).len(), 1);
+    place.app.remove_account_from_device().unwrap();
+    // Base ended here; what comes now is of nobody.
+    place.photos.add(MINE, &folders.with("b", &[])).unwrap();
+    let accounts = accounts_of(&place.app);
+    place.photos.finish_pending(&place.app, &accounts);
+    assert!(views(&place, OF_ALEX).is_empty());
+    assert_eq!(views(&place, MINE).len(), 1);
+    fs::remove_dir_all(&place.dir).unwrap();
+}
+
+#[test]
 fn a_sign_in_does_not_pass_over_folders_it_cannot_count() {
     let place = Place::new();
     place.app.set_account_server("http://base.invalid").unwrap();

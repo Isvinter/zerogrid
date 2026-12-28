@@ -56,7 +56,7 @@ pub struct FoundPhoto {
 }
 
 /// What the page shows of a label. Without `Debug`: the words are private.
-#[derive(PartialEq, Serialize)]
+#[derive(Serialize)]
 pub struct LabelView {
     shows: String,
     people: u32,

@@ -47,11 +47,25 @@ fn told(local_ms: Option<i64>, day_only: bool) -> (Option<String>, Option<String
     (Some(time.date().to_string()), clock)
 }
 
-fn of_tour(app: &App, id: Uuid, zone: &TimeZone) -> CommandResult<PhotoInfo> {
+fn of_tour(
+    app: &App,
+    library: Option<&Library>,
+    owner: Owner,
+    id: Uuid,
+    zone: &TimeZone,
+) -> CommandResult<PhotoInfo> {
     let (photo, here) = app.tour_photo(id)?;
     let (day, clock) = told(photo.time_ms.and_then(|ms| local_of(ms, zone)), false);
     let head = app.tour_heads(&HashSet::from([photo.track]))?;
     let name = head.into_values().next().and_then(|head| head.name);
+    // As a search has it: a label of the same content in a folder holds too.
+    let label = match (photo.label, library) {
+        (None, Some(library)) => {
+            let twin = library.twin_of(owner, id)?;
+            twin.and_then(|twin| twin.label).map(to_tour)
+        }
+        (label, _) => label,
+    };
     Ok(PhotoInfo {
         day,
         clock,
@@ -59,7 +73,7 @@ fn of_tour(app: &App, id: Uuid, zone: &TimeZone) -> CommandResult<PhotoInfo> {
         path: None,
         here,
         folder_here: true,
-        label: photo.label.map(LabelView::from),
+        label: label.map(LabelView::from),
     })
 }
 
@@ -92,12 +106,26 @@ impl Photos {
         tour: bool,
         zone: &TimeZone,
     ) -> CommandResult<PhotoInfo> {
+        self.info_while(app, id, tour, zone, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    fn info_while(
+        &self,
+        app: &App,
+        id: Uuid,
+        tour: bool,
+        zone: &TimeZone,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<PhotoInfo> {
         let (scope, _) = app.photo_changes();
         let owner = owner_of(scope)?;
         let info = match tour {
-            true => of_tour(app, id, zone)?,
+            // Without the library there is still the tour.
+            true => of_tour(app, self.library().ok(), owner, id, zone)?,
             false => of_folder(self.library()?, owner, id)?,
         };
+        meanwhile();
         // Neither for the last account nor of the next one.
         match app.photo_changes().0 == scope {
             true => Ok(info),
@@ -113,11 +141,28 @@ impl Photos {
         id: Uuid,
         reveal: impl FnOnce(&Path) -> Result<(), E>,
     ) -> CommandResult<()> {
-        let owner = owner_of(app.photo_changes().0)?;
+        self.show_file_while(app, id, reveal, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    fn show_file_while<E>(
+        &self,
+        app: &App,
+        id: Uuid,
+        reveal: impl FnOnce(&Path) -> Result<(), E>,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<()> {
+        let (scope, _) = app.photo_changes();
+        let owner = owner_of(scope)?;
         let place = self.library()?.place(owner, id)?;
         let (path, here) = place.ok_or(LibraryError::NotFound)?;
         if !here {
             return Err(CommandError::new("file_away", "the file is not there now"));
+        }
+        meanwhile();
+        // Looking at the disk may have taken long.
+        if app.photo_changes().0 != scope {
+            return Err(LibraryError::NotFound.into());
         }
         // Why it failed could name the file.
         reveal(&path).map_err(|_| CommandError::new("file_manager", "no file manager answered"))

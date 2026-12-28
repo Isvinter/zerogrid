@@ -1,11 +1,12 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
 
 use serde_json::json;
 
 use super::*;
-use crate::books::tests::{code, json_of};
+use crate::account::tests::ALEX;
+use crate::books::tests::{PASSWORD, Place, code, json_of};
 use crate::library::find::tests::{Setup, label, west};
 
 #[test]
@@ -45,6 +46,49 @@ fn a_photo_of_a_tour_tells_its_time_and_tour() {
     assert_eq!(told["folder_here"], json!(true));
     app.delete_media(photo).unwrap();
     assert_eq!(code(info(photo)), "not_found");
+}
+
+#[test]
+fn a_label_of_the_same_content_in_a_folder_holds_for_the_tour() {
+    let s = Setup::new();
+    let photo = s.of_tour("same.jpg", None);
+    let (_, path) = s.folder("a", &["same.jpg"]);
+    s.hand_over();
+    s.label(s.id(&path.join("same.jpg")), &["Berg"]);
+    let info = s.place.photos.info(&s.place.app, photo, true, &west());
+    assert_eq!(json_of(info.unwrap())["label"]["words"], json!(["Berg"]));
+}
+
+#[test]
+fn an_account_that_goes_meanwhile_takes_its_photos_along() {
+    let (place, accounts) = Place::signed_in("library-photo-late");
+    let s = Setup {
+        accounts,
+        ..Setup::of(place)
+    };
+    let tour = s.of_tour("tour", None);
+    let (_, path) = s.folder("a", &["1.jpg"]);
+    let id = s.id(&path.join("1.jpg"));
+    let (app, photos) = (&s.place.app, &s.place.photos);
+    let lock = || s.switch(|app| app.lock());
+    let unlock = || s.switch(|app| app.unlock(ALEX, PASSWORD));
+    for (id, tour) in [(tour, true), (id, false)] {
+        assert!(photos.info_while(app, id, tour, &west(), || {}).is_ok());
+        let late = photos.info_while(app, id, tour, &west(), lock);
+        assert_eq!(code(late.map(drop)), "not_found");
+        unlock();
+    }
+    let shown = Cell::new(false);
+    let reveal = |_: &Path| {
+        shown.set(true);
+        Ok::<_, String>(())
+    };
+    assert_eq!(
+        code(photos.show_file_while(app, id, reveal, lock)),
+        "not_found"
+    );
+    assert!(!shown.get());
+    fs::remove_dir_all(&s.place.dir).unwrap();
 }
 
 #[test]

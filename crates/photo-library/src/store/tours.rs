@@ -171,6 +171,16 @@ impl Library {
         )
     }
 
+    /// The photo of the folders with the content of this photo of a tour, as far as
+    /// that is known.
+    pub fn twin_of(&self, owner: Owner, media: Uuid) -> Result<Option<Content>, LibraryError> {
+        self.one_content(
+            "p.print = (SELECT print FROM tour_prints WHERE media = ?1 AND owner = ?2)
+             AND p.owner = ?2",
+            params![media, owner_key(owner)],
+        )
+    }
+
     fn one_content(
         &self,
         which: &str,

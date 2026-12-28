@@ -38,12 +38,23 @@ static WHOLE: Slots = Slots::new(2);
 /// `None`: there is nothing to show.
 type Made = CommandResult<Option<Response<Vec<u8>>>>;
 
-/// Answers one request to the scheme. Blocking: reads from disk and may run ffmpeg.
-pub fn respond(handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+/// Answers one request to the scheme through `reply`. Blocking: reads from disk and
+/// may run ffmpeg.
+pub fn respond(
+    handle: &AppHandle,
+    request: &Request<Vec<u8>>,
+    reply: impl FnOnce(Response<Vec<u8>>),
+) {
+    // Until the photo is handed over; how long the page keeps it is not known here.
+    let _slot = (!is_thumb(request.uri())).then(|| WHOLE.take());
     let range = request.headers().get(header::RANGE);
     let range = range.and_then(|value| value.to_str().ok());
     let (app, photos) = (handle.state::<App>(), handle.state::<Photos>());
-    answer(&app, &photos, request.uri(), range, TOOLS)
+    reply(answer(&app, &photos, request.uri(), range, TOOLS));
+}
+
+fn is_thumb(uri: &Uri) -> bool {
+    uri.query() == Some("thumb")
 }
 
 /// What `make` makes of a photo of the open account, if that is still the open
@@ -92,16 +103,18 @@ fn answer(
         return failure(StatusCode::NOT_FOUND, "not found");
     };
     serve_own(app, photos, id, |library, owner, content| {
-        if uri.query() == Some("thumb") {
+        if is_thumb(uri) {
             return Ok(small(&library.preview(&content.print), range));
         }
-        let _slot = WHOLE.take();
         let Some((path, file)) = library.open_file(owner, id)? else {
             return Ok(None);
         };
-        let Some(view) = whole(&path, file, range, tools) else {
+        let Some(mut view) = whole(&path, file, range, tools) else {
             return Ok(None);
         };
+        // The page would keep up to 100 MB of each, also for the next account.
+        let keep_none = header::HeaderValue::from_static("no-store");
+        view.headers_mut().insert(header::CACHE_CONTROL, keep_none);
         // The tool opened it by its path: it must still be the same.
         Ok(library.open_file(owner, id)?.map(|_| view))
     })

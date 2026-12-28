@@ -426,7 +426,10 @@ impl Library {
             let (mut read, mut done, mut failed) = (Vec::new(), 0, Failed::default());
             let (mut faults, mut read_well) = (Faults::default(), Vec::new());
             // Where nothing was read yet, a good one may still come.
-            let all = || -> Vec<PathBuf> { photos.iter().map(|f| f.path.clone()).collect() };
+            let open = |done| -> Vec<PathBuf> {
+                let open = photos.iter().skip(done);
+                open.map(|found| found.path.clone()).collect()
+            };
             // Moved into the loop: its end, also an early one, ends the threads.
             for (found, photo) in receive {
                 done += 1;
@@ -434,7 +437,7 @@ impl Library {
                     Err(Unread::Disk) if faults.one_more() => {
                         faults.none();
                         let good = match (good, read_well.as_slice()) {
-                            ([], []) => &all(),
+                            ([], []) => &open(done),
                             ([], read_well) => read_well,
                             (good, _) => good,
                         };

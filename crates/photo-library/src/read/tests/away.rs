@@ -192,6 +192,19 @@ fn a_folder_where_nothing_can_be_read_is_away() {
 }
 
 #[test]
+fn good_photos_behind_ten_bad_ones_are_read() {
+    let f = Fixture::new();
+    for name in ["a.jpg", "b.jpg"] {
+        f.draw(name, name);
+        age(&f.at(name), 1_000_000_000);
+    }
+    // Newer, so they come first.
+    add_bad(&f, 10, ".jpg");
+    assert_eq!(f.read().0, ReadEnd::Done);
+    assert_eq!(f.photos().len(), 2);
+}
+
+#[test]
 fn a_disk_that_fails_while_it_is_read_is_away() {
     for known in [0, 20] {
         let f = Fixture::new();

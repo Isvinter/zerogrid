@@ -42,6 +42,10 @@ fn a_photo_is_served_as_it_is() {
     );
     assert_eq!(whole.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
     assert_eq!(*whole.body(), bytes);
+    assert_eq!(
+        whole.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
     let part = get_part(&s, &id.to_string(), Some("bytes=2-5"));
     assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.body(), &bytes[2..=5]);
@@ -71,6 +75,7 @@ fn a_file_that_changed_is_not_served_but_its_small_picture_is() {
         (StatusCode::OK, "image/jpeg")
     );
     assert!(jpeg_size(small.body()).0 > 0);
+    assert!(small.headers().get(header::CACHE_CONTROL).is_none());
     // Without one there is none.
     let print = s.place.photos.library().unwrap().photos(None).unwrap()[0].print;
     let preview = s.place.photos.library().unwrap().preview(&print);
@@ -151,6 +156,10 @@ fn heic_becomes_jpeg_and_nothing_is_kept_of_it() {
     let view = get(&s, &id.to_string());
     assert_eq!((view.status(), mime(&view)), (StatusCode::OK, "image/jpeg"));
     assert_eq!(jpeg_size(view.body()), (100, 144));
+    assert_eq!(
+        view.headers().get(header::CACHE_CONTROL).unwrap(),
+        "no-store"
+    );
     assert!(!s.place.dir.join("media-cache").exists());
     // Without the tool there is no picture, and no path in the answer.
     let uri = format!("library://localhost/{id}").parse().unwrap();

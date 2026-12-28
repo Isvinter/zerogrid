@@ -357,6 +357,10 @@ pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> Comman
     if claim || app.account_server()?.is_empty() {
         return Ok(());
     }
+    // They go to somebody else, whoever signs in now; see `Photos::claim`.
+    if photos.are_meant_for_somebody() {
+        return Ok(());
+    }
     let folders = match photos.library() {
         Ok(_) => photos.count(Scope::Unowned)?,
         // A sign-in need not wait for a database that cannot be opened.

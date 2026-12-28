@@ -36,34 +36,41 @@ impl Photos {
         }
     }
 
+    /// Whether an account is still to get the folders without one, which failed.
+    pub fn are_meant_for_somebody(&self) -> bool {
+        self.notes.read().claim_for.is_some()
+    }
+
     /// Forgets the folders of an account that was removed from this device.
     pub fn forget(&self, user: Uuid) -> CommandResult<()> {
-        let forgotten = self.library().and_then(|library| {
-            // What was meant for it goes too, not to the next account.
-            if self.notes.read().claim_for == Some(user) {
-                library.claim(user)?;
-            }
-            Ok(library.delete_of(user)?)
-        });
+        let forgotten = self
+            .library()
+            .and_then(|library| Ok(library.delete_of(user)?));
         forgotten.map_err(|e| CommandError::new("library_left", e.message))?;
-        self.notes.change(|pending| {
-            pending.removed.retain(|other| *other != user);
-            pending.claim_for.take_if(|other| *other == user);
-        });
+        self.will_not_forget(user);
         Ok(())
     }
 
     /// Notes that an account is about to be removed: should Base end before
     /// [`Photos::forget`] is done, the next start does it.
     pub fn will_forget(&self, user: Uuid) {
+        if self.notes.read().claim_for == Some(user) {
+            // What was meant for it goes with it. If that fails again it is of nobody,
+            // and the next sign-in asks: what is added later must not go too.
+            let claimed = self.library().and_then(|library| Ok(library.claim(user)?));
+            if let Err(e) = claimed {
+                eprintln!("error: photo folders stay without an account: {}", e.code);
+            }
+        }
         self.notes.change(|pending| {
+            pending.claim_for.take_if(|meant| *meant == user);
             if !pending.removed.contains(&user) {
                 pending.removed.push(user);
             }
         });
     }
 
-    /// The account was not removed after all.
+    /// The account is removed with all, or was not removed after all.
     pub fn will_not_forget(&self, user: Uuid) {
         let others = |pending: &mut notes::Pending| pending.removed.retain(|other| *other != user);
         self.notes.change(others);
