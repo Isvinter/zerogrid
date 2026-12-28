@@ -183,13 +183,15 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--da
 .photo-kinds button { padding: 3px var(--zg-space-2); font-size: 12px; }
 .photo-kinds button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
 .photo-labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--zg-space-2); }
-.photo-labels-said.silent { flex: 0 0 0; margin-right: calc(-1 * var(--zg-space-2)); }
 .photo-labels :is(p, .book-progress) { margin: 0; }
 .photo-labels .book-progress { flex: 1 0 100%; }
 /* With less room than this the button goes below. */
 .photo-labels-said { flex: 1 1 130px; min-width: 0; color: var(--zg-muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-/* The search and the line belong to the tab "Fotos", but stand beside its grid. */
-#photo-search:has(+ #tab-photos[hidden]), #tab-photos[hidden] + .photo-labels, .photo-labels[hidden], .photo-labels [hidden] { display: none; }
+.photo-labels-said:focus { outline: none; }
+.photo-finder { position: relative; display: flex; flex-direction: column; gap: var(--zg-space-2); }
+/* It belongs to the tab "Fotos", but stands above its grid, not in it. */
+#photo-finder:has(+ #tab-photos[hidden]), .photo-finder[hidden], .photo-finder [hidden], .photo-labels[hidden], .photo-labels [hidden] { display: none; }
+#photo-labels-all { position: relative; }
 #flight-unconfirmed {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 8px;
   border: 1px solid var(--warn-line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; background: var(--warn-bg);

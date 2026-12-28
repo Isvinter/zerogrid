@@ -74,8 +74,8 @@ Touren › Reiter „Fotos (24)“
 ┌────────────────────────────────────────────┐
 │ [ Suchen: gipfelkreuz          ]  ☐ alle Touren
 │ Alle · Landschaft · Menschen · Unterkunft · Bauwerk · Detail
-│ ▢ ▢ ▢ ▢ ▢ ▢                                │
 │ 6 von 24 · 3 noch nicht eingeordnet  [Einordnen]
+│ ▢ ▢ ▢ ▢ ▢ ▢                                │
 └────────────────────────────────────────────┘
 ```
 

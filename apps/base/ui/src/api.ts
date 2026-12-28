@@ -1770,8 +1770,8 @@ export interface PhotoLabel {
 export interface LabelProgress {
   done: number;
   total: number;
-  /** It waits until a book or a text is finished. */
-  waiting?: boolean;
+  /** The model is busy with a book or a text. */
+  waiting: boolean;
 }
 
 export interface LabelState {
@@ -1857,7 +1857,7 @@ export const events = {
     listen<RunningBook>("books:progress", (e) => handler(e.payload)),
   /** A book began, went on, ended or was deleted. */
   onBooksChanged: (handler: () => void): Promise<UnlistenFn> => listen("books:changed", () => handler()),
-  /** At most twice a second, and once when the run is over or stopped, which only the state tells. */
+  /** At most twice a second, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */

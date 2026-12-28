@@ -30,8 +30,12 @@ export class LabelRun {
   private starting = false;
   /** Stopped here: events that come after that are older. */
   private stopped = false;
-  /** The tours the run was asked for on this page. */
-  private covered: Set<string> | "all" = new Set();
+  /** Problems that are solved: the state keeps the last one until the next run. */
+  private gone: readonly string[] = [];
+  /** The tours the run was asked for on this page; with `all`, all but `missed`. */
+  private covered = new Set<string>();
+  private all = false;
+  private missed = new Set<string>();
   private readonly views: RunView[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Counts the events. */
@@ -59,34 +63,65 @@ export class LabelRun {
 
   /** A code: why the last run ended early or did not begin. */
   get problem(): string | null {
-    return this.busy() ? null : (this.ended ?? this.refused);
+    const problem = this.busy() ? null : (this.ended ?? this.refused);
+    return problem !== null && this.gone.includes(problem) ? null : problem;
   }
 
   /** Whether the run is known to do all photos of these tours; one that began by itself is not. */
   covers(tours: string[] | null): boolean {
-    const { covered } = this;
-    return covered === "all" || (tours !== null && tours.every((tour) => covered.has(tour)));
+    if (tours === null) return this.all && this.missed.size === 0;
+    return tours.every((tour) => this.covered.has(tour) || (this.all && !this.missed.has(tour)));
   }
 
-  /** `photos:labels`. The last one comes when the run is over, which only the state tells. */
+  /** These tours, or any, have other photos now: the run does not know them. */
+  photosChanged(tours: string[] | null): void {
+    if (tours === null) {
+      this.uncover();
+      return;
+    }
+    for (const tour of tours) {
+      this.covered.delete(tour);
+      if (this.all) this.missed.add(tour);
+    }
+  }
+
+  /** These problems are no more, though no run has shown it yet. */
+  solved(problems: readonly string[]): void {
+    this.gone = problems;
+    this.draw();
+  }
+
+  private uncover(): void {
+    this.all = false;
+    this.covered.clear();
+    this.missed.clear();
+  }
+
+  /** `photos:labels`. That the run is over only the state tells: the same photo can be told twice, and after the last one others can join. */
   told(progress: LabelProgress): void {
     this.steps++;
-    if (!this.stopped) this.running = progress;
-    this.draw();
+    this.gone = [];
+    if (!this.stopped) {
+      this.running = progress;
+      this.draw();
+    }
     if (progress.done >= progress.total) this.lookNow();
     else this.timer ??= setTimeout(() => this.lookNow(), this.lookMs);
   }
 
   /** Labels the photos of these tours, or adds them to the run there is. Why that fails is the `problem`. */
   async start(tours: string[] | null): Promise<void> {
-    if (this.starting) return;
+    if (this.starting && this.covers(tours)) return;
     const { accounts } = this;
     const turn = ++this.turns;
     this.starting = true;
     this.stopped = false;
     this.ended = this.refused = null;
-    if (tours === null) this.covered = "all";
-    else if (this.covered !== "all") for (const tour of tours) this.covered.add(tour);
+    this.gone = [];
+    if (tours === null) {
+      this.all = true;
+      this.missed.clear();
+    } else for (const tour of tours) this.covered.add(tour);
     this.draw();
     let refused: string | null = null;
     try {
@@ -113,7 +148,7 @@ export class LabelRun {
     this.starting = false;
     this.stopped = true;
     this.running = null;
-    this.covered = new Set();
+    this.uncover();
     this.lookNow();
   }
 
@@ -135,7 +170,8 @@ export class LabelRun {
     this.timer = undefined;
     this.starting = this.stopped = false;
     this.running = this.ended = this.refused = null;
-    this.covered = new Set();
+    this.gone = [];
+    this.uncover();
     this.draw();
     this.lookNow();
   }
@@ -143,8 +179,10 @@ export class LabelRun {
   private take({ running, problem }: LabelState): void {
     this.running = running;
     this.ended = problem;
-    if (running !== null) this.stopped = false;
-    else if (!this.starting) this.covered = new Set();
+    if (running !== null) {
+      this.stopped = false;
+      this.gone = [];
+    } else if (!this.starting) this.uncover();
   }
 
   private draw(): void {

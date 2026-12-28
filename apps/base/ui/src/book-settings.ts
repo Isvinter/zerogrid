@@ -9,6 +9,8 @@ import { t } from "./i18n";
 
 export interface BookSettingsHost {
   showError(e: unknown): void;
+  /** Ollama answered, and has a model that writes. */
+  modelsThere(): void;
   /** The state in a few words, for the row "Kreativ". */
   stateChanged(text: string): void;
 }
@@ -104,6 +106,8 @@ export class BookSettings {
 
   private render(models: BookModels): void {
     this.known = models;
+    // The one that writes can also label photos.
+    if (models.used.writer !== null) this.host.modelsThere();
     this.lock(false);
     this.check.disabled = false;
     // What is being typed, or was refused, stays to be corrected.

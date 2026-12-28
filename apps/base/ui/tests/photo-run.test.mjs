@@ -143,3 +143,87 @@ test("two clicks are one start", () => {
   void run.start(["t"]);
   assert.equal(core.starts.length, 1);
 });
+
+test("a run that waits goes on, though it tells the same photo again", async () => {
+  const { run, core, seen } = runWith({ running: { done: 3, total: 24, waiting: true } });
+  run.told({ done: 3, total: 24, waiting: false });
+  run.told({ done: 3, total: 24, waiting: true });
+  assert.equal(run.busy(), true);
+  assert.equal(run.running.waiting, true);
+  assert.equal(seen.looks, 0);
+  await pause(LOOK_MS * 2);
+  assert.equal(core.reads, 1);
+  assert.equal(run.busy(), true);
+  // Not even the last photo is the end: another tour may have joined.
+  core.state = { ...core.state, running: { done: 24, total: 30, waiting: false } };
+  run.told({ done: 24, total: 24, waiting: false });
+  await settle();
+  assert.equal(run.running.total, 30);
+});
+
+test("a second tour joins while the first start still looks for the model", async () => {
+  const { run, core } = runWith({ running: { done: 0, total: 30 } });
+  const first = run.start(["t"]);
+  const second = run.start(["u"]);
+  assert.deepEqual(core.starts.map(({ tours }) => tours), [["t"], ["u"]]);
+  assert.equal(run.covers(["t", "u"]), true);
+  core.starts[1].resolve();
+  await second;
+  core.starts[0].resolve();
+  await first;
+  await settle();
+  assert.equal(run.running.total, 30);
+});
+
+test("photos that come during a run are not covered", async () => {
+  const { run, core } = runWith({ running: { done: 0, total: 24 } });
+  const start = async (tours) => {
+    const started = run.start(tours);
+    core.starts.at(-1).resolve();
+    await started;
+    await settle();
+  };
+  await start(["t", "u"]);
+  run.photosChanged(["t"]);
+  assert.equal(run.covers(["t"]), false);
+  assert.equal(run.covers(["u"]), true);
+  await start(null);
+  assert.equal(run.covers(null), true);
+  run.photosChanged(["t"]);
+  assert.equal(run.covers(["t"]), false);
+  assert.equal(run.covers(["u"]), true);
+  assert.equal(run.covers(null), false);
+  await start(["t"]);
+  assert.equal(run.covers(["t"]), true);
+  run.photosChanged(null);
+  assert.equal(run.covers(["u"]), false);
+});
+
+test("a problem that is solved is not told again, but a new one is", async () => {
+  const { run, core, seen } = runWith({ problem: "ollama_silent" });
+  await run.look(["t"]);
+  assert.equal(run.problem, "ollama_silent");
+  run.solved(["model_gone", "ollama_silent"]);
+  assert.equal(run.problem, null);
+  assert.equal(seen.drawn, 1);
+  await run.look(["t"]);
+  assert.equal(run.problem, null);
+  // What has nothing to do with the models stays.
+  core.state = { ...core.state, problem: "io" };
+  await run.look(["t"]);
+  assert.equal(run.problem, "io");
+  core.state = { ...core.state, problem: "ollama_silent" };
+  run.told({ done: 1, total: 24 });
+  await pause(LOOK_MS * 2);
+  assert.equal(run.problem, "ollama_silent");
+});
+
+test("an event after a stop draws nothing", async () => {
+  const { run, core, seen } = runWith({ running: { done: 3, total: 24 } });
+  run.told({ done: 3, total: 24 });
+  core.state = { ...core.state, running: null };
+  await run.stop();
+  const { drawn } = seen;
+  run.told({ done: 3, total: 24 });
+  assert.equal(seen.drawn, drawn);
+});

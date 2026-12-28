@@ -39,6 +39,7 @@ import { parentOf, Shell, START_VIEW } from "./shell";
 import { NotesTab, type FlushResult } from "./notes";
 import { AllPhotoLabels, TourPhotoLabels } from "./photo-labels";
 import { LabelRun } from "./photo-run";
+import { MODEL_PROBLEMS } from "./photo-search-logic";
 import { PhotoStrip } from "./photos";
 import { SpeechSettings } from "./speech";
 import { AccountGate, AccountPanel, askAccount } from "./account";
@@ -957,7 +958,11 @@ const settings = new SettingsOverview({
     if (section === "account") void syncLine.refresh();
   },
 });
-const bookSettings = new BookSettings({ showError, stateChanged: (text) => settings.setCreative(text) });
+const bookSettings = new BookSettings({
+  showError,
+  modelsThere: () => labelRun.solved(MODEL_PROBLEMS),
+  stateChanged: (text) => settings.setCreative(text),
+});
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;

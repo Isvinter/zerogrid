@@ -1,12 +1,13 @@
 /**
  * Looking for photos by what they show: the field with the kinds below it, and
- * the line that says what was found and lets a model label the rest. Used with
- * the photos of a tour; the line alone also in "Einstellungen → Kreativ".
+ * the line that says what was found and lets a model label the rest. Both
+ * stand above the photos (`PhotoFinder`); the line alone also stands in
+ * "Einstellungen → Kreativ".
  */
 import { button, make, textInput } from "./gear-form";
 import { t } from "./i18n";
 import type { LabelRun } from "./photo-run";
-import { isOfModels, KINDS, problemLine, runLine, speakWith, Typed, type Query } from "./photo-search-logic";
+import { countLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type LineShown, type Query } from "./photo-search-logic";
 
 speakWith(t);
 
@@ -96,11 +97,15 @@ export interface LabelLineShown {
   text: string;
   /** The button that labels the rest, or `null` if there is nothing to label. */
   start: string | null;
+  /** Tells one search from another; empty: nothing is looked for. */
+  query?: string;
 }
 
 /** One line: what was found, "Einordnen", and during a run how far it is and "Anhalten". */
 export class LabelLine {
   readonly el = make("div", "photo-labels");
+  /** For screen readers, beside `el`: always there, or what is said right after `el` comes could be missed. */
+  readonly live = make("p", "unseen");
   private readonly problem = make("p");
   private readonly why = make("span");
   private readonly said = make("div", "photo-labels-said");
@@ -112,6 +117,8 @@ export class LabelLine {
   private readonly far = make("span");
   private readonly stop: HTMLButtonElement;
   private shown: LabelLineShown | null = null;
+  /** What was in sight last. */
+  private before: LineShown | null = null;
 
   /** `id` begins the ids of its parts. */
   constructor(
@@ -120,7 +127,9 @@ export class LabelLine {
     private readonly host: LabelLineHost,
   ) {
     const { said } = this;
-    said.setAttribute("role", "status");
+    // The focus goes there if its button goes and nothing else can have it.
+    said.tabIndex = -1;
+    this.live.setAttribute("role", "status");
     this.settings.id = `${id}-settings`;
     this.settings.className = "link";
     this.settings.addEventListener("click", () => host.openSettings?.());
@@ -155,20 +164,28 @@ export class LabelLine {
     const runs = start !== null && run.busy();
     const problem = start !== null && !runs ? run.problem : null;
     say(this.text, shown?.text ?? "");
-    // Not hidden: a screen reader could miss what is said right after.
-    this.said.classList.toggle("silent", problem === null && this.text.textContent === "");
+    this.said.hidden = problem === null && this.text.textContent === "";
     this.problem.hidden = problem === null;
     say(this.why, problem === null ? "" : problemLine(problem));
-    this.settings.hidden = problem === null || !isOfModels(problem) || this.host.openSettings === undefined;
+    this.settings.hidden = problem === null || !MODEL_PROBLEMS.includes(problem) || this.host.openSettings === undefined;
     this.start.hidden = start === null || (runs && run.covers(this.host.tours()));
     say(this.start, start ?? "");
     this.progress.hidden = !runs;
     if (runs) this.drawRun();
     this.el.hidden = !runs && start === null && this.text.textContent === "";
+    this.speak(shown && { query: shown.query ?? "", text: shown.text, problem, runs, open: start !== null });
     if (!focused || (document.activeElement as HTMLElement | null)?.getClientRects().length) return;
     const next = [this.stop, this.start].find((b) => b.getClientRects().length > 0);
     if (next) next.focus({ preventScroll: true });
-    else this.host.focusLost?.();
+    else if (this.host.focusLost) this.host.focusLost();
+    else this.said.focus({ preventScroll: true });
+  }
+
+  private speak(now: LineShown | null): void {
+    const text = now && spoken(this.before, now);
+    this.before = now;
+    // The same words again are said only if something is new.
+    if (text) this.live.textContent = text === this.live.textContent ? `${text}\u00a0` : text;
   }
 
   private drawRun(): void {
@@ -183,7 +200,84 @@ export class LabelLine {
   }
 }
 
-/** A screen reader repeats a text that is set again. */
+export interface PhotoFinderHost extends Omit<LabelLineHost, "focusLost"> {
+  /** What is looked for changed. */
+  changed(): void;
+}
+
+export interface Findings {
+  /** How many photos fit; `null`: nothing is looked for. */
+  found: number | null;
+  /** What `found` was asked with. */
+  query: Query;
+  /** All photos there are to choose from. */
+  all: number;
+  /** Without a label. */
+  unlabelled: number;
+  /** Some of those could get one. */
+  can: boolean;
+  /** There are labels to look among. */
+  searchable: boolean;
+}
+
+/** The search and its line, as they stand above photos. */
+export class PhotoFinder {
+  readonly el = make("div", "photo-finder");
+  readonly search: PhotoSearch;
+  private readonly line: LabelLine;
+
+  /** `id` begins the ids of its buttons; `tiles` stands below it. */
+  constructor(
+    id: string,
+    private readonly tiles: HTMLElement,
+    private readonly run: LabelRun,
+    private readonly host: PhotoFinderHost,
+  ) {
+    this.search = new PhotoSearch({ changed: () => host.changed() });
+    this.line = new LabelLine(id, run, {
+      tours: () => host.tours(),
+      openSettings: host.openSettings && (() => host.openSettings?.()),
+      showError: (e) => host.showError(e),
+      focusLost: () => {
+        if (!this.search.el.hidden) this.search.focus();
+      },
+    });
+    this.el.append(this.search.el, this.line.el, this.line.live);
+    this.show(null);
+  }
+
+  /** `null`: nothing is known of the photos, or there are none. */
+  show(found: Findings | null): void {
+    keepPlace(this.tiles, () => this.render(found));
+  }
+
+  private render(found: Findings | null): void {
+    this.search.el.hidden = !found?.searchable;
+    if (found === null) {
+      this.line.show(null);
+    } else {
+      const { searchable, can } = found;
+      // Else the progress of the run says what is open.
+      const told = this.run.busy() && this.run.covers(this.host.tours()) ? 0 : found.unlabelled;
+      this.line.show({
+        text: searchable ? countLine(found.found, found.all, told) : "",
+        start: can ? t(searchable ? "labels.start.rest" : "labels.start") : null,
+        query: found.found === null ? "" : JSON.stringify(found.query),
+      });
+    }
+    this.el.hidden = this.search.el.hidden && this.line.el.hidden;
+  }
+}
+
+/** What comes or goes above `el` does not move it, if the sidebar is scrolled; else it is to be seen. */
+function keepPlace(el: HTMLElement, change: () => void): void {
+  const sidebar = el.closest("#sidebar");
+  const before = el.getBoundingClientRect().top;
+  change();
+  if (sidebar && sidebar.scrollTop > 0) sidebar.scrollTop += el.getBoundingClientRect().top - before;
+}
+
+/** Sets a text only if it is another one: what somebody marked in it stays marked. */
 function say(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text;
 }

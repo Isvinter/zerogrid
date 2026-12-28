@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { countLine, KINDS, looksFor, openLine, problemLine, runLine, speakWith, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { countLine, KINDS, looksFor, openLine, problemLine, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -35,9 +35,8 @@ test("the kinds are those of the drawing, all of them first", () => {
 });
 
 test("a run says how far it is, and what it waits for", () => {
-  assert.equal(runLine({ done: 3, total: 24 }), "Ordnet Fotos ein: 3 von 24");
   assert.equal(runLine({ done: 3, total: 24, waiting: false }), "Ordnet Fotos ein: 3 von 24");
-  assert.equal(runLine({ done: 3, total: 24, waiting: true }), "Wartet, bis das Buch fertig ist: 3 von 24");
+  assert.equal(runLine({ done: 3, total: 24, waiting: true }), "Wartet, bis das Modell frei ist: 3 von 24");
   assert.equal(runLine(null), "Sucht das Modell …");
 });
 
@@ -75,12 +74,12 @@ test("a search begins once nothing was typed for a while, and at once with a kin
 
 /** The label below the large photo, whose answers come when the test says so. */
 function shownLabel() {
-  const seen = { asked: [], shown: [] };
+  const seen = { asked: [], shown: [], others: [] };
   const answers = [];
   const label = new ShownLabel({
     ask: (id) => (seen.asked.push(id), new Promise((resolve, reject) => answers.push({ resolve, reject }))),
     wait: () => seen.shown.push("…"),
-    show: (told) => seen.shown.push(told?.sentence ?? null),
+    show: (told, other) => (seen.shown.push(told?.sentence ?? null), seen.others.push(other)),
   });
   return { label, seen, answers };
 }
@@ -121,4 +120,47 @@ test("a label that cannot be read is none", async () => {
   answers[0].reject({ code: "storage", message: "" });
   await settle();
   assert.deepEqual(seen.shown, ["…", null]);
+});
+
+test("the same label is not shown again, and only another photo begins at its top", async () => {
+  const { label, seen, answers } = shownLabel();
+  const answer = async (sentence) => (answers.at(-1).resolve({ shows: "detail", people: 0, words: ["Moos"], sentence }), await settle());
+  label.of("a");
+  await answer("A");
+  label.again();
+  await answer("A");
+  assert.deepEqual(seen.shown, ["…", "A"]);
+  label.again();
+  await answer("B");
+  label.of("b");
+  await answer("B");
+  assert.deepEqual(seen.shown, ["…", "A", "B", "…", "B"]);
+  assert.deepEqual(seen.others, [true, false, true]);
+});
+
+const shown = (more) => ({ query: "", text: "", problem: null, runs: false, open: true, ...more });
+
+test("a run is silent until it ends, however much it finds", () => {
+  const runs = shown({ query: "berg", text: "1 von 24", runs: true });
+  assert.equal(spoken(shown({ query: "berg", text: "1 von 24" }), runs), null);
+  assert.equal(spoken(runs, { ...runs, text: "5 von 24" }), null);
+  assert.equal(spoken(runs, shown({ query: "berg", text: "6 von 24 · 3 noch nicht eingeordnet" })), "Einordnen beendet. 6 von 24 · 3 noch nicht eingeordnet");
+  assert.equal(spoken(runs, shown({ query: "berg", text: "6 von 24", open: false })), "Alle Fotos sind eingeordnet.");
+});
+
+test("what was found is said once for each search, also during a run", () => {
+  const before = shown({ runs: true });
+  const now = shown({ query: "berg", text: "6 von 24", runs: true });
+  assert.equal(spoken(before, now), "6 von 24");
+  assert.equal(spoken(now, now), null);
+  assert.equal(spoken(now, before), null);
+});
+
+test("a problem is said when it comes, and nothing when the line comes into sight", () => {
+  const silent = shown({ problem: "ollama_silent" });
+  assert.equal(spoken(null, silent), null);
+  assert.equal(spoken(null, shown({ text: "3 noch nicht eingeordnet" })), null);
+  assert.equal(spoken(shown({ runs: true }), silent), "Ollama antwortet nicht.");
+  assert.equal(spoken(silent, silent), null);
+  assert.equal(spoken(silent, shown({})), null);
 });

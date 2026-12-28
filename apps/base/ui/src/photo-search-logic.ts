@@ -66,8 +66,34 @@ export function problemLine(code: string): string {
   }
 }
 
-/** Whether what to do about the problem is found in "Einstellungen → Kreativ". */
-export const isOfModels = (code: string): boolean => problemLine(code) !== say("labels.problem.other");
+/** Problems of Ollama or a model: what to do about them is found in "Einstellungen → Kreativ". */
+export const MODEL_PROBLEMS: readonly string[] = ["ollama_silent", "ollama_old", "ollama_error", "not_here", "no_model", "model_gone"];
+
+/** What a line about labels shows. */
+export interface LineShown {
+  /** Tells one search from another; empty: nothing is looked for. */
+  query: string;
+  text: string;
+  problem: string | null;
+  runs: boolean;
+  /** There are photos left to label. */
+  open: boolean;
+}
+
+/**
+ * What a screen reader says once the line shows `now`; `null`: nothing. A run
+ * changes the line every few seconds, so only what the user waits for is said:
+ * what a search found, a problem, and the end of the run.
+ */
+export function spoken(before: LineShown | null, now: LineShown): string | null {
+  // It comes into sight, and is read like everything else there.
+  if (before === null) return null;
+  if (now.problem !== null && now.problem !== before.problem) return problemLine(now.problem);
+  if (before.runs && !now.runs && now.problem === null) {
+    return now.open ? [say("labels.over"), now.text].filter((part) => part).join(" ") : say("labels.done");
+  }
+  return now.query !== before.query && now.text !== "" ? now.text : null;
+}
 
 /** Does something a while after the last key press. */
 export class Typed {
@@ -100,13 +126,16 @@ export interface ShownLabelHost {
   ask(photo: string): Promise<PhotoLabel | null>;
   /** Another photo is in sight: what is shown is not its label. */
   wait(): void;
-  show(label: PhotoLabel | null): void;
+  /** `other`: of another photo than the last one. */
+  show(label: PhotoLabel | null, other: boolean): void;
 }
 
 /** The label of the one photo in sight: answers about others are dropped. */
 export class ShownLabel {
   private photo: string | null = null;
   private asked = 0;
+  /** What is shown, to compare; `null`: nothing of this photo yet. */
+  private shown: string | null = null;
   private readonly host: ShownLabelHost;
 
   constructor(host: ShownLabelHost) {
@@ -120,9 +149,10 @@ export class ShownLabel {
       return;
     }
     this.photo = photo;
+    this.shown = null;
     if (photo === null) {
       this.asked++;
-      this.host.show(null);
+      this.host.show(null, true);
       return;
     }
     this.host.wait();
@@ -134,7 +164,11 @@ export class ShownLabel {
     if (this.photo === null) return;
     const asked = ++this.asked;
     const told = (label: PhotoLabel | null) => {
-      if (asked === this.asked) this.host.show(label);
+      const now = JSON.stringify(label);
+      if (asked !== this.asked || now === this.shown) return;
+      const other = this.shown === null;
+      this.shown = now;
+      this.host.show(label, other);
     };
     // The photo is what matters: without its label nothing is said.
     this.host.ask(this.photo).then(told, () => told(null));
