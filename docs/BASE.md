@@ -219,7 +219,8 @@ Ein Modell in Ollama sieht sich jedes Foto einmal an und merkt sich, was darauf 
 Menschen deutlich zu sehen sind, ein paar Stichwörter und einen kurzen Satz. Danach findest du Fotos
 sofort, auch ohne Ollama. **Dabei verlässt nichts den Rechner:** Die Fotos gehen nur an Ollama auf diesem
 Rechner. An den Fotos und Touren ändert sich nichts. Welches Modell das macht und wie du es holst, steht
-unter [Kreativ](#kreativ); es ist das, das für Bücher die Fotos bewertet.
+unter [Kreativ](#kreativ); es ist das, das für Bücher die Fotos bewertet. Kann es nicht schreiben, ordnet das
+Modell für die Texte die Fotos ein. Zum Einordnen braucht Base außerdem `ffmpeg`, auch für JPEG-Fotos.
 
 **Einordnen:**
 
@@ -229,9 +230,10 @@ unter [Kreativ](#kreativ); es ist das, das für Bücher die Fotos bewertet.
 - **Nach einem Buch:** Ist ein Buch mit Modell fertig, ordnet Base die Fotos seiner Touren von selbst ein.
 
 Das läuft im Hintergrund, und du siehst, wie weit es ist. Entsteht gerade ein Buch oder ein neuer Text,
-wartet es so lange. Mit „Anhalten“, beim Beenden von Base und beim Wechsel des Kontos hört es auf. Was
-fertig ist, bleibt; „Einordnen“ macht dort weiter. Gibt das Modell zu einem Foto keine brauchbare Antwort,
-bleibt es offen, und der nächste Lauf versucht es noch einmal.
+wartet es so lange. Nach einem neuen Text geht es erst nach etwa zwei Minuten von selbst weiter, damit das
+Modell für den nächsten Text bereit bleibt. Mit „Anhalten“, beim Beenden von Base und beim Wechsel des
+Kontos hört es auf. Was fertig ist, bleibt; „Einordnen“ macht dort weiter. Gibt das Modell zu einem Foto
+keine brauchbare Antwort, bleibt es offen, und der nächste Lauf versucht es noch einmal, nach den anderen.
 
 **Suchen:** Sobald ein Foto eingeordnet ist, steht über den Fotos ein Suchfeld, darunter die Arten
 Landschaft, Menschen, Unterkunft, Bauwerk und Detail. Beides geht auch zusammen.
@@ -239,6 +241,8 @@ Landschaft, Menschen, Unterkunft, Bauwerk und Detail. Beides geht auch zusammen.
 - Groß oder klein ist egal. „berg“ findet auch „Bergbahn“ und „Eisberg“, „Hütten“ auch „Berghütte“. Bei
   mehreren Wörtern müssen alle passen.
 - „Menschen“ findet jedes Foto, auf dem jemand deutlich zu sehen ist, als Art und als Suchwort.
+- Was in keine dieser Arten passt, ist „Sonstiges“. Dafür gibt es keinen Knopf, diese Fotos stehen nur unter
+  „Alle“.
 - Gesucht wird nach Wörtern, nicht nach dem Sinn: Findest du nichts, nimm ein anderes Wort.
 - Die Suche gilt für das Raster. Der Filmstreifen, die Pins und die Pfeile der großen Ansicht gehen
   weiter durch alle Fotos der Tour.
