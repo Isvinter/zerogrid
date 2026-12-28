@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use core_app::App;
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
@@ -54,6 +55,7 @@ fn read(
     let handle = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
         job::run(&Work {
+            app: &handle.state::<App>(),
             photos: &handle.state::<Photos>(),
             accounts: &handle.state::<Accounts>(),
             started: &started,

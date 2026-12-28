@@ -275,6 +275,7 @@ fn main() -> ExitCode {
             photo_labels::commands::photo_labels_start,
             photo_labels::commands::photo_labels_stop,
             photo_labels::commands::photo_labels_state,
+            photo_labels::commands::library_label_state,
             photo_labels::commands::photo_label,
             photo_labels::commands::photo_find,
             library::commands::library_folders,

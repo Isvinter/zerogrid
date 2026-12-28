@@ -6,7 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use photo_library::{Library, LibraryError, ReadProgress};
+use core_app::App;
+use photo_library::{Library, LibraryError, ReadEnd, ReadProgress};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -14,6 +15,7 @@ use super::{Code, Photos, Started};
 use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::CommandError;
+use crate::photo_labels::hand_over;
 
 /// At most so often it is told how far a folder is, but for its begin and end.
 const TELL_EVERY: Duration = Duration::from_millis(500);
@@ -50,6 +52,7 @@ impl Told {
 }
 
 pub struct Work<'a> {
+    pub app: &'a App,
     pub photos: &'a Photos,
     pub accounts: &'a Accounts,
     pub started: &'a Started,
@@ -127,6 +130,7 @@ impl Work<'_> {
             });
         };
         let read = library.read_folder(self.started.owner, folder, skip, stop, &progress);
+        let is_read = matches!(read, Ok(ReadEnd::Done));
         let problem = match read {
             // Moved or removed meanwhile: whoever did that knows.
             Ok(_) | Err(LibraryError::Moved | LibraryError::NotFound) => None,
@@ -136,5 +140,17 @@ impl Work<'_> {
             }
         };
         photos.over(stop, || self.tell_open(Told::over(folder, problem)));
+        if is_read {
+            self.hand_over();
+        }
+    }
+
+    /// What is new may be in a tour as well. The page need not wait for that.
+    fn hand_over(&self) {
+        let (photos, owner) = (self.photos, self.started.owner);
+        let go_on = || photos.goes_on(self.started);
+        if let Err(e) = hand_over(self.app, self.accounts, photos, owner, &go_on) {
+            eprintln!("error: labels are not handed over: {}", e.code);
+        }
     }
 }

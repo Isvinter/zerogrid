@@ -28,15 +28,15 @@ fn accounts_of(app: &App) -> Accounts {
 }
 
 /// Photo folders outside of the data of Base.
-struct Folders(TempDir);
+pub(crate) struct Folders(TempDir);
 
 impl Folders {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Folders(tempfile::tempdir().unwrap())
     }
 
     /// A folder with these drawn photos of the fixtures.
-    fn with(&self, name: &str, photos: &[&str]) -> PathBuf {
+    pub fn with(&self, name: &str, photos: &[&str]) -> PathBuf {
         let folder = self.0.path().join(name);
         fs::create_dir_all(&folder).unwrap();
         for photo in photos {
@@ -67,6 +67,7 @@ fn go_holding(
     hold: &(dyn Fn() + Sync),
 ) {
     run(&Work {
+        app: &place.app,
         photos: &place.photos,
         accounts,
         started,
@@ -81,7 +82,7 @@ fn add(place: &Place, scope: Scope, path: &Path) -> (Uuid, Option<Started>) {
     (folder, place.photos.begin(scope, Some(folder)).unwrap())
 }
 
-fn add_and_read(place: &Place, accounts: &Accounts, path: &Path) -> Uuid {
+pub(crate) fn add_and_read(place: &Place, accounts: &Accounts, path: &Path) -> Uuid {
     let (folder, started) = add(place, accounts.scope(), path);
     go(place, accounts, &started.unwrap());
     folder
@@ -113,6 +114,12 @@ fn switch<T>(
     // It is not kept waiting by a reading.
     let wait = Duration::ZERO;
     switch_with_books(accounts, &place.app, books, labels, photos, wait, change).0
+}
+
+/// Looks for new photos in all folders.
+pub(crate) fn read_all(place: &Place, accounts: &Accounts) {
+    let started = place.photos.begin(accounts.scope(), None).unwrap();
+    go(place, accounts, &started.unwrap());
 }
 
 /// All files below the folder of the previews.

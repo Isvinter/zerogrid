@@ -1,21 +1,24 @@
 //! The work of a run. It knows nothing of the window: whoever runs it is told
 //! how far it is.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use core_app::{App, AppError};
+use core_app::App;
 use core_book::{
     BookError, DESCRIBE_VERSION, Describer, Description, ModelError, copy_for_book, for_model,
 };
-use core_storage::{PhotoLabel, StorageError};
+use core_storage::PhotoLabel;
+use photo_library::print_of;
 use uuid::Uuid;
 
-use super::{Next, PhotoLabels, Progress, Started};
+use super::handover::Twins;
+use super::{Next, PhotoLabels, Progress, Started, Target};
 use crate::account::Accounts;
 use crate::books::{Books, owner_of};
 use crate::error::CommandError;
+use crate::library::Photos;
 use crate::pictures;
 
 /// At most so often it is told how far the run is, but for the end, for when it
@@ -34,6 +37,7 @@ pub struct Work<'a> {
     pub app: &'a App,
     pub accounts: &'a Accounts,
     pub books: &'a Books,
+    pub photos: &'a Photos,
     pub labels: &'a PhotoLabels,
     pub started: &'a Started,
     pub tell: &'a dyn Fn(Progress),
@@ -68,13 +72,24 @@ pub fn run(work: &Work, open: impl FnOnce() -> Opened, opened: impl FnOnce(Resul
         }
     };
     opened(Ok(()));
-    let _turn = work.labels.turn();
-    let halted = work.label_all(&*describer);
+    let go_on = || work.go_on().is_ok();
+    let twins = Twins::of(
+        work.app,
+        work.accounts,
+        work.photos,
+        work.started.owner,
+        &go_on,
+    );
+    hand_over(&twins);
+    let turn = work.labels.turn();
+    let halted = work.label_all(&twins, &*describer);
     let problem = match halted {
         Ok(()) | Err(Halt::Stopped) => None,
         Err(Halt::Problem(code)) => Some(code),
     };
     work.tell_open(work.labels.end(work.started, problem));
+    drop(turn);
+    hand_over(&twins);
 }
 
 impl Work<'_> {
@@ -108,7 +123,7 @@ impl Work<'_> {
         }
     }
 
-    fn label_all(&self, describer: &dyn Describer) -> Result<(), Halt> {
+    fn label_all(&self, twins: &Twins, describer: &dyn Describer) -> Result<(), Halt> {
         self.tell_open(self.labels.progress(self.started));
         let mut told = Instant::now();
         // Whether more was done since than was told.
@@ -131,14 +146,23 @@ impl Work<'_> {
                 }
                 Next::Stopped => return Err(Halt::Stopped),
             };
-            let prepared = match self.wants_label(photo)? {
+            let mut wanted = self.wants_label(twins, photo)?;
+            if wanted {
+                match twins.take_over(photo) {
+                    Ok(taken) => wanted = !taken,
+                    Err(e) => eprintln!("error: a label is not taken over: {}", e.code),
+                }
+            }
+            let began = Instant::now();
+            let prepared = match wanted {
                 true => self.prepared(photo),
                 false => Ok(None),
             };
+            let prepared_in = began.elapsed();
             match prepared {
                 Ok(Some(jpeg)) => {
                     (failures, problem) = (0, None);
-                    self.label(photo, &jpeg, describer, &mut held)?;
+                    self.label(twins, photo, &jpeg, prepared_in, describer, &mut held)?;
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -162,48 +186,61 @@ impl Work<'_> {
     }
 
     /// `false`: the photo is gone, or has got its label meanwhile.
-    fn wants_label(&self, photo: Uuid) -> Result<bool, Halt> {
-        match self.app.photo_label(photo) {
-            Ok(label) => Ok(label.is_none()),
-            Err(AppError::Storage(StorageError::NotFound(_))) => Ok(false),
-            Err(e) => {
-                eprintln!("error: a label cannot be read: {e}");
-                Err(Halt::Problem(CommandError::from(e).code))
-            }
-        }
+    fn wants_label(&self, twins: &Twins, photo: Target) -> Result<bool, Halt> {
+        twins.lacks_label(photo).map_err(|e| {
+            eprintln!("error: a label cannot be read: {}", e.code);
+            Halt::Problem(e.code)
+        })
     }
 
     /// The photo as the model gets it; `None` if it is gone or cannot be read,
     /// an error if the computer is to blame.
-    fn prepared(&self, photo: Uuid) -> Result<Option<Vec<u8>>, BookError> {
-        let Some(file) = self.app.photo_file(photo) else {
+    fn prepared(&self, photo: Target) -> Result<Option<Vec<u8>>, BookError> {
+        let file = match photo {
+            Target::Tour(photo) => self.app.photo_file(photo),
+            Target::Folder(photo) => self.file_in_folder(photo),
+        };
+        let Some(file) = file else {
             return Ok(None);
         };
         match small(self.app, &file) {
             Ok(jpeg) => Ok(Some(jpeg)),
             Err(BookError::Picture(_)) => Ok(None),
+            // The disk of a folder may go at any time.
+            Err(_) if matches!(photo, Target::Folder(_)) && print_of(&file).is_err() => Ok(None),
             Err(error) => Err(error),
         }
     }
 
+    fn file_in_folder(&self, photo: Uuid) -> Option<PathBuf> {
+        let library = self.photos.library().ok()?;
+        library.file(self.started.owner, photo).unwrap_or_else(|e| {
+            eprintln!("error: a photo of a folder is not found: {e}");
+            None
+        })
+    }
+
     /// Stores what the model says of a photo, if that is any good. `held`: how
-    /// far the run is has yet to be told.
+    /// far the run is has yet to be told. `prepared_in`: how long that took.
     fn label(
         &self,
-        photo: Uuid,
+        twins: &Twins,
+        photo: Target,
         jpeg: &[u8],
+        prepared_in: Duration,
         describer: &dyn Describer,
         held: &mut bool,
     ) -> Result<(), Halt> {
         // A book may have been started while the photo was prepared.
         self.wait_for_books()?;
         // Meanwhile it may have gone, or got its label from the run before.
-        if !self.wants_label(photo)? {
+        if !self.wants_label(twins, photo)? {
             return Ok(());
         }
         if std::mem::take(held) {
             self.tell_open(self.labels.progress(self.started));
         }
+        let asked = Instant::now();
         let said = match describer.describe(jpeg) {
             Ok(description) => label_of(description, describer.model()),
             // The next run tries again, after the others.
@@ -213,16 +250,29 @@ impl Work<'_> {
             }
             Err(ModelError::Gone(_)) => return Err(Halt::Problem("model_gone")),
         };
-        // Another account may have been opened meanwhile, or is just now.
-        let _job = self.accounts.job();
-        self.go_on()?;
-        // If the photo is gone, nothing is stored, and that is all right.
-        let stored = self.app.set_photo_label(photo, &said);
-        stored.map_err(|e| {
-            eprintln!("error: a label cannot be stored: {e}");
-            Halt::Problem(CommandError::from(e).code)
-        })?;
+        self.labels.took(prepared_in + asked.elapsed());
+        {
+            // Another account may have been opened meanwhile, or is just now.
+            let _job = self.accounts.job();
+            self.go_on()?;
+            // If the photo is gone, nothing is stored, and that is all right.
+            twins.store(photo, &said).map_err(|e| {
+                eprintln!("error: a label cannot be stored: {}", e.code);
+                Halt::Problem(e.code)
+            })?;
+        }
+        // At once: the photo may be deleted before the run is over.
+        if let Err(e) = twins.share(photo, &said) {
+            eprintln!("error: a label is not handed over: {}", e.code);
+        }
         Ok(())
+    }
+}
+
+/// The run does its own work also if this fails.
+fn hand_over(twins: &Twins) {
+    if let Err(e) = twins.hand_over() {
+        eprintln!("error: labels are not handed over: {}", e.code);
     }
 }
 

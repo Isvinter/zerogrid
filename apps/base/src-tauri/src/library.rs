@@ -13,7 +13,7 @@ pub mod commands;
 mod job;
 mod notes;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -366,6 +366,13 @@ impl Photos {
             progress: NOTHING_YET,
         });
         Some((folder, stop))
+    }
+
+    /// Whether nobody stopped the run.
+    fn goes_on(&self, started: &Started) -> bool {
+        let run = self.run();
+        run.as_ref()
+            .is_some_and(|run| Arc::ptr_eq(&run.id, &started.id))
     }
 
     /// Notes how far a folder is, and has it told, unless this reading is over for
