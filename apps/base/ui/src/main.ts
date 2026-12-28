@@ -791,6 +791,7 @@ const booksView = new BooksView({
   arrange: arrangeMain,
   // Read by the page at the start, but maybe not yet.
   regions: async () => overview ?? (await api.regionsOverview()),
+  labels: labelRun,
 });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;

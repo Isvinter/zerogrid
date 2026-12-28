@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tileLabels, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -207,6 +207,27 @@ test("the cover offers the photos of the pages first, a spread the unused ones",
   const ids = (cover) => tilesOf(found, cover).map(({ photo }) => photo).join("");
   assert.equal(ids(false), "abcd");
   assert.equal(ids(true), "cdab");
+});
+test("a search leaves out photos, but not their order", () => {
+  const candidate = (photo, used) => ({ photo, used, taken: null, in_book: true });
+  const found = { photos: [candidate("a", false), candidate("b", false), candidate("c", true), candidate("d", true)], gone: 0 };
+  const ids = (cover, hits) => tilesOf(found, cover, hits).map(({ photo }) => photo).join("");
+  // The search has its own order, and may know photos that are no choice here.
+  assert.equal(ids(false, new Set(["d", "x", "b", "a"])), "abd");
+  assert.equal(ids(true, new Set(["d", "x", "b", "a"])), "dab");
+  assert.equal(ids(false, new Set()), "");
+  assert.equal(ids(false, null), "abcd");
+});
+test("the labels of the photos to choose from are counted among themselves", () => {
+  const labels = (all, labelled, unlabelled) => tileLabels(all, { found: Array(labelled), unlabelled });
+  assert.deepEqual(labels(8, 5, 3), { all: 8, unlabelled: 3, can: true, searchable: true });
+  // Two whose tour is deleted: they have no label, and never get one.
+  assert.deepEqual(labels(8, 5, 1), { all: 8, unlabelled: 3, can: true, searchable: true });
+  assert.deepEqual(labels(8, 5, 0), { all: 8, unlabelled: 3, can: false, searchable: true });
+  assert.deepEqual(labels(8, 0, 8), { all: 8, unlabelled: 8, can: true, searchable: false });
+  // With one there is nothing to search for.
+  assert.equal(labels(1, 1, 0), null);
+  assert.equal(labels(0, 0, 0), null);
 });
 test("photos that are gone are told", () => {
   assert.equal(goneLine(0), "");

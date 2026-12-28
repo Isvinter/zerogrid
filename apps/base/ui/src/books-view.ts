@@ -32,6 +32,7 @@ import { icon, ICONS } from "./icons";
 import type { MessageAction } from "./incoming";
 import type { Choice } from "./message-choose";
 import type { FlushResult } from "./notes";
+import type { LabelRun } from "./photo-run";
 import { parentOf, type Section } from "./shell";
 import { day } from "./tours";
 
@@ -52,6 +53,8 @@ export interface BooksHost {
   /** The pages of a book come into sight, or go: `hasPages` tells. */
   arrange(): void;
   regions(): Promise<RegionsOverview>;
+  /** The run that labels photos. */
+  labels: LabelRun;
 }
 
 /** Pixels of a cover in the list: twice its size, for dense screens. */
@@ -130,6 +133,8 @@ export class BooksView {
       showFailure: (text) => host.showMessage(text, "error"),
       goTo: (at) => this.pages.goTo(at),
       changed: (book) => this.changed(book),
+      labels: host.labels,
+      openSettings: () => host.show("creative-models"),
     });
     this.editor = editor;
     this.pages = new BookPages({

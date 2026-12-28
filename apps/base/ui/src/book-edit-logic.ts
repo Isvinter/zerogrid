@@ -4,7 +4,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { BookCandidate, BookCandidates, BookEdit, BookModels, BookPart, BookText, Crop, OpenBook, Spot, TextForm } from "./api";
+import type { BookCandidate, BookCandidates, BookEdit, BookModels, BookPart, BookText, Crop, FoundPhotos, OpenBook, Spot, TextForm } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -397,9 +397,21 @@ export function cropNote(moving: boolean, can: boolean, seen: boolean): string {
   return can || !seen ? "" : say("books.photo.crop.lock");
 }
 
-/** The photos to choose from. The unused ones come first; for the cover those seen in the book. */
-export function tilesOf({ photos }: BookCandidates, cover: boolean): BookCandidate[] {
-  return cover ? [...photos.filter(({ used }) => used), ...photos.filter(({ used }) => !used)] : photos;
+/** The photos to choose from, or of those only `hits`. The unused ones come first; for the cover those seen in the book. */
+export function tilesOf({ photos }: BookCandidates, cover: boolean, hits: ReadonlySet<string> | null = null): BookCandidate[] {
+  const ordered = cover ? [...photos.filter(({ used }) => used), ...photos.filter(({ used }) => !used)] : photos;
+  return hits === null ? ordered : ordered.filter(({ photo }) => hits.has(photo));
+}
+
+/**
+ * What the search says of `all` photos to choose from; `labelled` is what it
+ * finds without words. The book also has photos whose tour is deleted: they
+ * have no label and cannot get one. `null`: too few to search.
+ */
+export function tileLabels(all: number, labelled: Pick<FoundPhotos, "found" | "unlabelled">) {
+  if (all < 2) return null;
+  const n = labelled.found.length;
+  return { all, unlabelled: all - n, can: labelled.unlabelled > 0, searchable: n > 0 };
 }
 
 export function goneLine(gone: number): string {
