@@ -57,6 +57,7 @@ export type Request =
   | { op: "stop" }
   | { op: "marks" }
   | { op: "stored"; book: string }
+  | { op: "asked"; words: string }
   | { op: "folders" }
   | { op: "pdf" }
   | { op: "pdf_text" }

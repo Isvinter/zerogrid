@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
 pub struct Request {
@@ -182,6 +184,14 @@ fn send(mut stream: TcpStream, reply: &Reply) {
     );
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(reply.body.as_bytes());
+}
+
+/// The JPEG sent along with a question, if there is one.
+pub fn picture_in(body: &Value) -> Option<Vec<u8>> {
+    let parts = body["messages"][0]["content"].as_array()?;
+    let mut urls = parts.iter().filter_map(|p| p["image_url"]["url"].as_str());
+    let encoded = urls.next()?.strip_prefix("data:image/jpeg;base64,")?;
+    STANDARD.decode(encoded).ok()
 }
 
 /// What `/api/show` says of an ordinary model that sees.

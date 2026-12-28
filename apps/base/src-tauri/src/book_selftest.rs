@@ -10,6 +10,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -42,15 +43,17 @@ const PART_ENV: &str = "OUTDOOR_SELFTEST_BOOKS_PART";
 const KEPT: &str = "selftest-books.json";
 /// The way in the data folder that lies in the region of the test.
 const WAY: &str = "selftest-way.gpx";
-const MODEL: &str = "gespielt:1b";
+pub(crate) const MODEL: &str = "gespielt:1b";
 /// The longest wait for a held answer, so that nothing hangs for good.
-const LONGEST_HOLD: Duration = Duration::from_secs(60);
+pub(crate) const LONGEST_HOLD: Duration = Duration::from_secs(60);
 const CAPTIONS: [&str; 4] = [
     "Hütte am Hang",
     "Kuh am Zaun",
     "Ein Brunnen",
     "Zelt im Gras",
 ];
+/// What the photos show, in turn: words that a search finds some photos by.
+const SHOWN: [&str; 4] = ["Hütte", "Kuh", "Brunnen", "Zelt"];
 
 /// The played Ollama; `None` once it is stopped, and outside of this self-test.
 #[derive(Default)]
@@ -93,7 +96,7 @@ struct Hold {
     changed: Condvar,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -136,14 +139,16 @@ fn is_on() -> bool {
 pub fn check_folder() -> Result<(), String> {
     match std::env::var_os(DATA_DIR_ENV) {
         Some(data) if is_on() => match part()? {
-            TestPart::Restart => refuse_strange(Path::new(&data)),
+            TestPart::Restart => {
+                refuse_strange(Path::new(&data), KEPT, &format!("{PART_ENV}=change"))
+            }
             TestPart::Make | TestPart::Change => refuse_used(Path::new(&data)),
         },
         _ => Ok(()),
     }
 }
 
-fn refuse_used(data: &Path) -> Result<(), String> {
+pub(crate) fn refuse_used(data: &Path) -> Result<(), String> {
     // A link counts too, wherever it leads.
     let used = |name: &&&str| data.join(name).symlink_metadata().is_ok();
     match ["outdoor.sqlite", "books", "models", "regions"]
@@ -157,12 +162,12 @@ fn refuse_used(data: &Path) -> Result<(), String> {
     }
 }
 
-/// Only a folder that `change` was done with has this file.
-fn refuse_strange(data: &Path) -> Result<(), String> {
-    match data.join(KEPT).is_file() {
+/// Only a folder that the part `before` was done with has the file `kept`.
+pub(crate) fn refuse_strange(data: &Path, kept: &str, before: &str) -> Result<(), String> {
+    match data.join(kept).is_file() {
         true => Ok(()),
         false => Err(format!(
-            "{DATA_DIR_ENV} has no {KEPT}: first run this self-test with {PART_ENV}=change"
+            "{DATA_DIR_ENV} has no {kept}: first run this self-test with {before}"
         )),
     }
 }
@@ -197,7 +202,8 @@ pub fn start(app: &App, books: &Books) -> Result<PlayedOllama, String> {
     std::fs::write(&speech.model, "stand-in").map_err(|e| format!("models: {e}"))?;
 
     let (hold, own) = (Arc::clone(&played.hold), Arc::clone(&played.says));
-    let server = Server::try_start(move |request| answer(request, &hold, &own))
+    let labelled = AtomicUsize::new(0);
+    let server = Server::try_start(move |request| answer(request, &hold, &own, &labelled))
         .map_err(|e| format!("the played Ollama: {e}"))?;
     let settings = ModelSettings {
         address: Some(server.address()),
@@ -246,29 +252,61 @@ fn way() -> String {
     )
 }
 
-/// As the model on Ollama would: a mark, a kind, or a text that passes the checks.
-fn answer(request: &Request, hold: &Hold, own: &Says) -> Reply {
-    match request.path.as_str() {
-        "/api/version" => return json!({"version": "99.0.0"}).into(),
-        "/api/tags" => {
-            let model = json!({"name": MODEL, "size": 1, "capabilities": sees()["capabilities"]});
-            return json!({"models": [model]}).into();
-        }
-        "/api/show" => return sees().into(),
-        "/v1/chat/completions" => {}
-        _ => return status(404),
+/// As the model on Ollama would.
+fn answer(request: &Request, hold: &Hold, own: &Says, labelled: &AtomicUsize) -> Reply {
+    if let Some(reply) = about_the_model(request) {
+        return reply;
     }
     hold.wait();
-    if request.body["logprobs"] == true {
+    if asks_for_label(&request.body) {
+        let shown = SHOWN[labelled.fetch_add(1, Ordering::SeqCst) % SHOWN.len()];
+        let label = json!({
+            "art": "Landschaft",
+            "personen": 0,
+            "stichworte": [shown, "Hügel"],
+            "satz": format!("{shown} vor grünen Hügeln."),
+        });
+        return says(&label.to_string()).into();
+    }
+    match lock(own).as_deref() {
+        Some(words) if !judges(&request.body) => says(words).into(),
+        _ => for_a_book(&request.body),
+    }
+}
+
+/// The reply if nothing is asked of the model itself.
+pub(crate) fn about_the_model(request: &Request) -> Option<Reply> {
+    Some(match request.path.as_str() {
+        "/v1/chat/completions" => return None,
+        "/api/version" => json!({"version": "99.0.0"}).into(),
+        "/api/tags" => {
+            let model = json!({"name": MODEL, "size": 1, "capabilities": sees()["capabilities"]});
+            json!({"models": [model]}).into()
+        }
+        "/api/show" => sees().into(),
+        _ => status(404),
+    })
+}
+
+/// Whether the model is to say what a photo shows, to find it by.
+pub(crate) fn asks_for_label(body: &Value) -> bool {
+    body["response_format"]["json_schema"]["schema"]["properties"]["stichworte"].is_object()
+}
+
+/// Whether it is to say if a photo is good enough for a book.
+fn judges(body: &Value) -> bool {
+    body["logprobs"] == true || body["response_format"].is_object()
+}
+
+/// A mark, a kind, or a text that passes the checks.
+pub(crate) fn for_a_book(body: &Value) -> Reply {
+    if body["logprobs"] == true {
         return says("7").into();
     }
-    if request.body["response_format"].is_object() {
+    if body["response_format"].is_object() {
         return says(r#"{"art": "Landschaft"}"#).into();
     }
-    if let Some(words) = lock(own).as_deref() {
-        return says(words).into();
-    }
-    let order = request.body["messages"].to_string();
+    let order = body["messages"].to_string();
     let asked_for = |words: &str| order.contains(words);
     says(if asked_for("Schreibe die Bildunterschrift") {
         // Each only once in a book: those there are stand in the order.
@@ -335,6 +373,8 @@ pub enum BooksRequest {
     Stop,
     /// How often the model was asked for the mark of a photo.
     Marks,
+    /// Whether these words are in what the model was asked last for a text.
+    Asked { words: String },
     /// What is stored of a finished book.
     Stored { book: Uuid },
     /// How many books there are on the disk, whosever they are.
@@ -377,6 +417,14 @@ pub async fn selftest_books_do(handle: AppHandle, request: BooksRequest) -> Comm
                 let sent = lock(&played.server).as_ref().map(sent);
                 let sent = sent.unwrap_or_default();
                 json!(sent.iter().filter(|body| body["logprobs"] == true).count())
+            }
+            BooksRequest::Asked { words } => {
+                let sent = |server: &Server| server.sent("/v1/chat/completions");
+                let sent = lock(&played.server).as_ref().map(sent);
+                let mut sent = sent.unwrap_or_default();
+                sent.retain(|body| !judges(body));
+                let last = sent.last().map(|body| body["messages"].to_string());
+                json!(last.is_some_and(|order| order.contains(&words)))
             }
             BooksRequest::Stored { book: id } => {
                 let book = books.book(handle.state::<Accounts>().scope(), id)?;
@@ -513,9 +561,10 @@ mod tests {
         // As a real one looks.
         std::fs::write(data.path().join("outdoor.sqlite"), "").unwrap();
         std::fs::create_dir(data.path().join("books")).unwrap();
-        assert!(refuse_strange(data.path()).unwrap_err().contains(KEPT));
+        let refuse = || refuse_strange(data.path(), KEPT, "the part before");
+        assert!(refuse().unwrap_err().contains(KEPT));
         std::fs::write(data.path().join(KEPT), "null").unwrap();
-        assert_eq!(refuse_strange(data.path()), Ok(()));
+        assert_eq!(refuse(), Ok(()));
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod media;
 mod messages;
 mod pack;
 mod photo_labels;
+mod photo_selftest;
 mod pictures;
 mod publish;
 mod selftest;
@@ -52,7 +53,10 @@ fn data_dir(app: &tauri::App) -> Result<PathBuf, Box<dyn std::error::Error>> {
 
 fn main() -> ExitCode {
     // Before anything else, as the data is opened and may be moved below.
-    if let Err(reason) = selftest::check().and_then(|()| book_selftest::check_folder()) {
+    if let Err(reason) = selftest::check()
+        .and_then(|()| book_selftest::check_folder())
+        .and_then(|()| photo_selftest::check_folder())
+    {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
     }
@@ -114,6 +118,7 @@ fn main() -> ExitCode {
             let books = books::Books::new(&dir);
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &books)?);
+            app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
             app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
@@ -361,6 +366,8 @@ fn main() -> ExitCode {
             selftest::selftest_books_server,
             book_selftest::selftest_books,
             book_selftest::selftest_books_do,
+            photo_selftest::selftest_photos,
+            photo_selftest::selftest_photos_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

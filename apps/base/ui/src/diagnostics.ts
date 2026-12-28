@@ -97,6 +97,8 @@ import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
 import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
+import { photoSelfTest } from "./photo-selftest";
+import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import type { BooksView } from "./books-view";
 import { bodySelfTest } from "./body-selftest";
 import type { BodyForm } from "./body-form";
@@ -6247,6 +6249,8 @@ export async function runDiagnostics(
   if (packSetup) return packSelfTest(view, packPage, packSetup);
   const bookTours = await invoke<BooksSelftestSetup | null>("selftest_books");
   if (bookTours) return booksSelfTest(view, toursPanel, booksView, bookTours);
+  const madePhotos = await invoke<PhotosSelftestSetup | null>("selftest_photos");
+  if (madePhotos) return photoSelfTest(toursPanel, madePhotos);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

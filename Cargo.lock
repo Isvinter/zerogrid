@@ -9483,6 +9483,7 @@ dependencies = [
  "core-transfer",
  "dirs",
  "flight-core",
+ "image",
  "jiff",
  "kamadak-exif",
  "ollama-model",
