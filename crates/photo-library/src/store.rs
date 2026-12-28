@@ -1,7 +1,8 @@
 //! `photos.sqlite`: folders, their files, the photos these are, and labels.
 //!
-//! A photo without any file stays until [`Library::tidy`] or the removal of a
-//! folder: a file whose content changed may leave one, and it may come back.
+//! Every photo has a row in `files`, also when its path now holds other content:
+//! so it is known in which folder it was, and it goes only with that row, by
+//! [`Library::tidy`] or with the folder.
 
 mod claim;
 mod reading;
@@ -43,11 +44,14 @@ const SCHEMA: &str = "
         local_ms INTEGER, day_only INTEGER NOT NULL, lat REAL, lon REAL,
         UNIQUE (owner, print)
     ) STRICT;
+    -- `missing`: 0 is there, at most one of a path; 1 was not found by a reading to
+    -- the end; 2 its path has other content, and the reading that saw this has not
+    -- ended: the content may still turn up at another path. Only 1 is ever tidied.
     CREATE TABLE files (
         folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
         path BLOB NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
         photo BLOB NOT NULL REFERENCES photos (id), missing INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (folder, path)
+        PRIMARY KEY (folder, path, photo)
     ) STRICT;
     CREATE INDEX files_by_photo ON files (photo, missing);
     CREATE TABLE labels (
@@ -200,6 +204,12 @@ fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
             supported: SCHEMA_VERSION,
         });
     }
+    if found == 0 {
+        let used = "SELECT EXISTS (SELECT 1 FROM sqlite_schema)";
+        if conn.query_row(used, [], |row| row.get(0))? {
+            return Err(LibraryError::Foreign);
+        }
+    }
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
@@ -213,8 +223,8 @@ fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
 }
 
 impl Library {
-    /// Opens or creates `photos.sqlite` in this folder. A file that is newer or
-    /// broken is left as it is.
+    /// Opens or creates `photos.sqlite` in this folder. A file that is newer,
+    /// broken or of something else is left as it is.
     pub fn open(data_dir: &Path) -> Result<Library, LibraryError> {
         let mut conn = Connection::open(data_dir.join(FILE))?;
         // Closing would otherwise write what a crash left in the log into a

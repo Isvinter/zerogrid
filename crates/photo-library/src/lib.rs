@@ -35,6 +35,11 @@ pub enum LibraryError {
     NoFolder,
     #[error("no such folder in the library")]
     NotFound,
+    /// Its path was changed while it was read; nothing was stored.
+    #[error("the folder was moved meanwhile")]
+    Moved,
+    #[error("the file is a database of something else")]
+    Foreign,
 }
 
 impl From<rusqlite::Error> for LibraryError {
@@ -53,7 +58,8 @@ pub struct Folder {
     pub state: FolderState,
     /// Photos with a file here that is not missing.
     pub photos: usize,
-    /// Photos whose file here is missing and that have no other file.
+    /// Photos whose file here is missing, or now has other content, and that
+    /// have no other file. Known after a reading to the end.
     pub missing: usize,
     pub left_out: LeftOut,
 }
