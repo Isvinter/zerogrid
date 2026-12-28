@@ -5,7 +5,7 @@
  */
 import { photoFolders, type FolderTold, type PhotoFolder } from "./api";
 import {
-  askTidy, factsLine, FolderList, folderPath, isWaiting, leftOutLine, missingLine, moreLine, nothingToTidy, problemLine, readingLine,
+  askTidy, factsLine, FolderList, folderPath, isWaiting, leftOutLine, missingLine, moreLine, nothingToTidy, othersRead, problemLine, readingLine,
   removeQuestion, rowLine, rowProblem, speakWith, spoken, tidied, tidyQuestion, UnreadableFiles, type FoldersSeen,
 } from "./folders-logic";
 import { button, make } from "./gear-form";
@@ -212,7 +212,7 @@ export class FoldersPage {
         // New ones are the last.
         this.cards.append(card.el);
       }
-      card.show(folder, problems[folder.id] ?? null, { busy, waits: isWaiting(folder, folders, this.list.now) }, now);
+      card.show(folder, problems[folder.id] ?? null, { busy, others: othersRead(folder, folders), waits: isWaiting(folder, folders, this.list.now) }, now);
       if (over.includes(folder.id)) card.unreadable.again();
     }
     this.cards.hidden = folders.length === 0;
@@ -233,6 +233,8 @@ interface CardActions {
 interface Turn {
   /** How many folders are being read or wait. */
   busy: number;
+  /** One of them is another one than this. */
+  others: boolean;
   /** This one waits. */
   waits: boolean;
 }
@@ -260,6 +262,8 @@ class FolderCard {
   private readonly missingText = make("span");
   private readonly later = make("p", "zg-card-text", t("folders.tidy.later"));
   private readonly tidy: HTMLButtonElement;
+  private readonly remove: HTMLButtonElement;
+  private readonly removeLater = make("p", "zg-card-text", t("folders.remove.later"));
   private readonly progress = make("div", "book-progress");
   private readonly bar = make("progress");
   private readonly far = make("span");
@@ -301,7 +305,11 @@ class FolderCard {
     this.stop = action("stop", () => actions.stop());
     this.read = action("read", () => actions.read(this.folder));
     const move = action("move", () => actions.move(this.folder));
-    const remove = action("remove", () => actions.remove(this.folder), "danger");
+    this.removeLater.id = `${id}-remove-later`;
+    this.remove = action("remove", () => {
+      if (this.remove.getAttribute("aria-disabled") !== "true") actions.remove(this.folder);
+    }, "danger");
+    this.remove.setAttribute("aria-describedby", `${this.fullPath.id} ${this.removeLater.id}`);
     this.unreadable = new UnreadableFiles(
       () => photoFolders.unreadable(this.folder.id),
       () => this.drawFiles(),
@@ -322,9 +330,9 @@ class FolderCard {
     this.bar.setAttribute("aria-label", t("folders.progress"));
     this.progress.append(this.bar, this.far, this.stop);
     const buttons = make("div", "zg-card-actions");
-    buttons.append(this.read, move, remove);
+    buttons.append(this.read, move, this.remove);
     this.drawFiles();
-    this.el.append(this.title, this.fullPath, this.facts, this.away, this.problem, this.leftOut, this.files, this.missing, this.progress, buttons);
+    this.el.append(this.title, this.fullPath, this.facts, this.away, this.problem, this.leftOut, this.files, this.missing, this.progress, buttons, this.removeLater);
   }
 
   /** The folder is gone. */
@@ -366,7 +374,7 @@ class FolderCard {
     this.longPath.title = this.pathOpen ? "" : path;
   }
 
-  show(folder: PhotoFolder, problem: string | null, { busy, waits }: Turn, now: number): void {
+  show(folder: PhotoFolder, problem: string | null, { busy, others, waits }: Turn, now: number): void {
     this.folder = folder;
     const { reading } = folder;
     const focused = document.activeElement;
@@ -386,6 +394,8 @@ class FolderCard {
     this.read.hidden = reading !== null;
     this.tidy.setAttribute("aria-disabled", String(busy > 0));
     this.later.hidden = busy === 0;
+    this.remove.setAttribute("aria-disabled", String(others));
+    this.removeLater.hidden = !others;
     say(this.stop, t(busy > 1 ? "folders.stop.all" : "folders.stop"));
     this.bar.hidden = waits;
     if (reading !== null) {

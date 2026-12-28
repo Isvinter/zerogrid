@@ -559,9 +559,9 @@ fn a_folder_that_is_removed_while_it_is_read_ends_quietly() {
         .add(MINE, &folders.with("b", &["b.jpg"]))
         .unwrap();
     let more = during_a_reading(&place, &accounts, &started.unwrap(), || {
-        place.photos.begin(MINE, None).unwrap();
         assert!(place.photos.remove(MINE, folder).unwrap());
         assert_eq!(code(place.photos.remove(MINE, folder)), "not_found");
+        assert!(place.photos.begin(MINE, None).unwrap().is_none());
     });
     // The others are read all the same.
     assert_eq!(overs(&more), [other]);
@@ -570,6 +570,48 @@ fn a_folder_that_is_removed_while_it_is_read_ends_quietly() {
         code(place.photos.begin(MINE, Some(folder)).map(drop)),
         "not_found"
     );
+}
+
+#[test]
+fn a_photo_moved_to_a_new_folder_keeps_its_label() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    let (from, to) = (folders.with("a", &["a.jpg"]), folders.with("b", &["b.jpg"]));
+    let old = add_and_read(&place, &accounts, &from);
+    let library = place.photos.library().unwrap();
+    let label = photo_library::Label {
+        kind: "landscape".into(),
+        people: 0,
+        words: Vec::new(),
+        sentence: "Ein Berg.".into(),
+        model: "gespielt:1b".into(),
+        version: 1,
+        made_at_ms: 1,
+    };
+    let photo = library.photos(None).unwrap()[0].id;
+    library.set_label(None, photo, &label).unwrap();
+    fs::rename(from.join("a.jpg"), to.join("a.jpg")).unwrap();
+
+    // The new folder waits, and is then read: what is in it is not known yet.
+    let (new, started) = add(&place, MINE, &to);
+    assert_eq!(code(place.photos.remove(MINE, old)), "library_reading");
+    during_a_reading(&place, &accounts, &started.unwrap(), || {
+        assert_eq!(code(place.photos.remove(MINE, old)), "library_reading");
+        assert_eq!(views(&place, MINE).len(), 2);
+    });
+    assert!(!place.photos.remove(MINE, old).unwrap());
+    let labels = library.photos(None).unwrap().into_iter();
+    assert_eq!(labels.filter_map(|photo| photo.label).count(), 1);
+
+    // The one that is read itself may go, if no other waits.
+    let (_, started) = add(&place, MINE, &folders.with("c", &["c.jpg"]));
+    during_a_reading(&place, &accounts, &started.unwrap(), || {
+        let read = views(&place, MINE).pop().unwrap().id;
+        assert!(place.photos.begin(MINE, Some(new)).unwrap().is_none());
+        assert_eq!(code(place.photos.remove(MINE, read)), "library_reading");
+        assert!(place.photos.drop_folder(new));
+        assert!(place.photos.remove(MINE, read).unwrap());
+    });
 }
 
 #[test]

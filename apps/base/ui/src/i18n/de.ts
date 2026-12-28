@@ -400,6 +400,8 @@ export const de = {
   "folders.remove.question.none": "„{name}“ entfernen? Base vergisst den Ordner.",
   "folders.remove.question.one": "„{name}“ entfernen? Base vergisst den Ordner und was es über sein Foto weiß, auch wie es eingeordnet ist, außer es liegt noch in einem anderen Ordner.",
   "folders.remove.question.many": "„{name}“ entfernen? Base vergisst den Ordner und was es über seine {n} Fotos weiß, auch wie sie eingeordnet sind, außer sie liegen noch in einem anderen Ordner.",
+  "folders.remove.moved": "Hast du Fotos von hier in einen anderen Ordner verschoben, lies den zuerst neu ein.",
+  "folders.remove.later": "Entfernen geht, sobald kein anderer Ordner mehr eingelesen wird.",
   "folders.row": "{n} Ordner",
   "folders.row.none": "Noch keine Fotoordner",
   "folders.row.reading": "Wird eingelesen …",
@@ -1189,7 +1191,7 @@ export const de = {
   "error.library_newer": "Deine Fotoordner wurden mit einer neueren Version von Base angelegt. Bitte aktualisiere Base.",
   "error.library_unavailable":
     "Die Liste deiner Fotos lässt sich gerade nicht öffnen. Prüfe, ob auf dem Rechner noch Platz ist, und starte Base neu.",
-  "error.library_reading": "Base liest gerade einen Fotoordner ein. Räum danach auf, oder halte das Einlesen an.",
+  "error.library_reading": "Base liest gerade einen Fotoordner ein. Warte, bis das fertig ist, oder halte das Einlesen an.",
   "error.folder_missing": "Diesen Ordner gibt es nicht. Ist seine Platte angeschlossen?",
   "error.folder_unreadable": "Base darf diesen Ordner nicht lesen. Prüfe seine Rechte, oder wähle einen anderen.",
   "error.folder_nested":

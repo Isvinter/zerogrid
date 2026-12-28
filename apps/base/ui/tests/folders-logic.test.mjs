@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  askTidy, factsLine, FOLDER_CODES, FolderList, folderName, isWaiting, leftOutLine, missingLine, moreLine, nothingToTidy, problemLine,
+  askTidy, factsLine, FOLDER_CODES, FolderList, folderName, isWaiting, leftOutLine, missingLine, moreLine, nothingToTidy, othersRead, problemLine,
   readingLine, removeQuestion, rowLine, rowProblem, shortPath, speakWith, spoken, tidied, tidyQuestion, UnreadableFiles,
 } = await import("../src/folders-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
@@ -98,7 +98,7 @@ test("without anything to tidy it says why, if photos are missing all the same",
 
 test("the question before removing says what goes and what stays, with the missing photos", () => {
   const begin = "„/media/platte/Urlaub“ entfernen? Base vergisst den Ordner";
-  const end = "Die Fotos selbst bleiben, wo sie sind.";
+  const end = "Hast du Fotos von hier in einen anderen Ordner verschoben, lies den zuerst neu ein. Die Fotos selbst bleiben, wo sie sind.";
   const many = (n) => `${begin} und was es über seine ${n} Fotos weiß, auch wie sie eingeordnet sind, außer sie liegen noch in einem anderen Ordner. ${end}`;
   assert.equal(removeQuestion(folder()), many("12.340"));
   assert.equal(removeQuestion(folder({ photos: 0, missing: 300 })), many(300));
@@ -107,7 +107,17 @@ test("the question before removing says what goes and what stays, with the missi
     removeQuestion(folder({ photos: 1 })),
     `${begin} und was es über sein Foto weiß, auch wie es eingeordnet ist, außer es liegt noch in einem anderen Ordner. ${end}`,
   );
-  assert.equal(removeQuestion(folder({ photos: 0 })), `${begin}. ${end}`);
+  // Of none nothing can be lost.
+  assert.equal(removeQuestion(folder({ photos: 0 })), `${begin}. Die Fotos selbst bleiben, wo sie sind.`);
+});
+
+test("a folder cannot be removed while another one is read or waits", () => {
+  const reads = folder({ id: "b", reading: { done: 0, total: 0 } });
+  assert.equal(othersRead(folder(), [folder(), folder({ id: "c" })]), false);
+  assert.equal(othersRead(folder(), [folder(), reads]), true);
+  assert.equal(othersRead(reads, [folder(), reads]), false);
+  // The code says what is so, not what was wanted.
+  assert.doesNotMatch(problemLine("library_reading"), /[Rr]äum/);
 });
 
 test("two folders of the same name are told apart in the questions", () => {

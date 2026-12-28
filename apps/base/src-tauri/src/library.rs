@@ -45,8 +45,8 @@ pub struct Photos {
     notes: Notes,
     /// Never held for long: the window takes it when it closes.
     run: Mutex<Option<Run>>,
-    /// How many are tidying just now; changes only under `run`. No folder is read
-    /// meanwhile.
+    /// How many are tidying or remove a folder just now; changes only under `run`.
+    /// The reading of no folder begins meanwhile.
     tidying: AtomicUsize,
     tidied: Condvar,
     /// Held by a run that reads: a new one waits for the end of a stopped one.
@@ -71,7 +71,7 @@ struct Now {
     progress: ReadProgress,
 }
 
-/// While it lives, no folder is read.
+/// While it lives, the reading of no folder begins.
 struct Tidying<'a>(&'a Photos);
 
 impl Drop for Tidying<'_> {
@@ -258,9 +258,12 @@ impl Photos {
         Ok(self.drop_folder(folder))
     }
 
-    /// As [`Photos::move_to`].
+    /// As [`Photos::move_to`]. Not while another folder is read or waits: photos
+    /// that were moved there are not known there yet, and would lose their labels.
     fn remove(&self, scope: Scope, folder: Uuid) -> CommandResult<bool> {
-        self.library()?.remove_folder(owner_of(scope)?, folder)?;
+        let (owner, library) = (owner_of(scope)?, self.library()?);
+        let _tidying = self.tidying(owner, Some(folder))?;
+        library.remove_folder(owner, folder)?;
         Ok(self.drop_folder(folder))
     }
 
@@ -273,20 +276,27 @@ impl Photos {
     /// is read: what is missing may just turn up elsewhere.
     fn tidy(&self, scope: Scope) -> CommandResult<usize> {
         let (owner, library) = (owner_of(scope)?, self.library()?);
-        let _tidying = {
-            let run = self.run();
-            let is_busy =
-                |run: &Run| run.owner == owner && (run.now.is_some() || !run.open.is_empty());
-            if run.as_ref().is_some_and(is_busy) {
-                return Err(CommandError::new(
-                    "library_reading",
-                    "a folder is being read",
-                ));
-            }
-            self.tidying.fetch_add(1, Ordering::SeqCst);
-            Tidying(self)
-        };
+        let _tidying = self.tidying(owner, None)?;
         Ok(library.tidy(owner)?)
+    }
+
+    /// Fails with `library_reading` if a folder of the owner is read or waits,
+    /// other than `but`.
+    fn tidying(&self, owner: Option<Uuid>, but: Option<Uuid>) -> CommandResult<Tidying<'_>> {
+        let run = self.run();
+        let run = run.iter().filter(|run| run.owner == owner);
+        let mut busy = run.flat_map(|run| {
+            let now = run.now.as_ref().map(|now| &now.folder);
+            now.into_iter().chain(&run.open)
+        });
+        if busy.any(|folder| Some(*folder) != but) {
+            return Err(CommandError::new(
+                "library_reading",
+                "a folder is being read",
+            ));
+        }
+        self.tidying.fetch_add(1, Ordering::SeqCst);
+        Ok(Tidying(self))
     }
 
     /// What could not be read in a folder, for display only: names that are no text

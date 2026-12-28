@@ -144,6 +144,7 @@ pub async fn library_folder_move(
 }
 
 /// Forgets a folder and what is known of its photos, not the photos themselves.
+/// `library_reading` while another folder is read or waits for it.
 #[tauri::command]
 pub async fn library_folder_remove(handle: AppHandle, folder: Uuid) -> CommandResult<()> {
     with_photos(handle, move |handle, photos, scope| {

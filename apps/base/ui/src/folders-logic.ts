@@ -130,9 +130,13 @@ export async function askTidy({ count, confirm, here }: TidyCore): Promise<"yes"
 export function removeQuestion(folder: PhotoFolder): string {
   const name = folderPath(folder);
   const n = folder.photos + folder.missing;
-  const question = n === 0 ? say("folders.remove.question.none", { name }) : counted("folders.remove.question", n, { name });
-  return `${question} ${say("account.photos_stay")}`;
+  if (n === 0) return `${say("folders.remove.question.none", { name })} ${say("account.photos_stay")}`;
+  return `${counted("folders.remove.question", n, { name })} ${say("folders.remove.moved")} ${say("account.photos_stay")}`;
 }
+
+/** Another folder is read or waits: `library_folder_remove` refuses this one, as photos may just turn up there. */
+export const othersRead = ({ id }: PhotoFolder, folders: PhotoFolder[]): boolean =>
+  folders.some((other) => other.id !== id && other.reading !== null);
 
 /** How far a reading is; at 0 of 0 it looks, or waits for its turn. */
 export const readingLine = ({ done, total }: FolderReading): string =>
