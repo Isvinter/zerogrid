@@ -374,7 +374,7 @@ export const de = {
   "folders.links.many": "{n} Verknüpfungen",
   "folders.unreadable.one": "{n} nicht lesbar",
   "folders.unreadable.many": "{n} nicht lesbar",
-  "folders.unreadable.about": "Diese Dateien konnte Base nicht lesen. Beim nächsten Einlesen versucht es Base erneut.",
+  "folders.unreadable.about": "Diese Dateien konnte Base nicht lesen. Hat sich eine geändert oder wählst du „Neu einlesen“, versucht es Base erneut.",
   "folders.unreadable.files": "Nicht lesbare Dateien",
   "folders.unreadable.more": "und {n} weitere",
   "folders.unreadable.unknown": "Welche es sind, weiß Base erst nach dem nächsten Einlesen.",
