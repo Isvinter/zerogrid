@@ -198,6 +198,14 @@ test("the row says so if the list cannot be read, but nothing without an account
   assert.equal(rowProblem("not_signed_in"), "");
 });
 
+test("what to do is said where a folder is away or lies in another one", () => {
+  assert.equal(de["folders.away"], "Nicht angeschlossen – Base hat sich alles gemerkt. Schließ die Platte an und wähle „Neu einlesen“.");
+  assert.match(problemLine("folder_nested"), /„Ort ändern“.*bleibt alles erhalten/);
+  // The names of the buttons.
+  assert.equal(de["folders.read"], "Neu einlesen");
+  assert.equal(de["folders.move"], "Ort ändern");
+});
+
 test("every code has a German text", () => {
   for (const code of ["library_newer", "library_broken", "library_unavailable", "library_left", "library_reading", "folder_moved", "folder_nested", "folder_missing", "folder_unreadable", "in_data_folder"]) {
     assert.ok(FOLDER_CODES.includes(code), code);

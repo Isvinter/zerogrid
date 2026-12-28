@@ -6,7 +6,7 @@ use time::{Date, Month, OffsetDateTime};
 /// `Screenshot_20240512143000.png` or `2024-05-12 14.30.jpg`: eight digits in a
 /// row, alone or with a time right behind, or parted as in the last one. `None`
 /// for days before 1990 and after tomorrow: such digits are another number.
-pub fn day_of_name(name: &str) -> Option<Date> {
+pub(crate) fn day_of_name(name: &str) -> Option<Date> {
     let bytes = name.as_bytes();
     let mut at = 0;
     while at < bytes.len() {

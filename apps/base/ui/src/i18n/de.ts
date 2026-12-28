@@ -380,7 +380,7 @@ export const de = {
   "folders.unreadable.unknown": "Welche es sind, weiß Base erst nach dem nächsten Einlesen.",
   "folders.missing.one": "{n} Foto fehlt",
   "folders.missing.many": "{n} Fotos fehlen",
-  "folders.away": "Nicht angeschlossen – Base hat sich alles gemerkt",
+  "folders.away": "Nicht angeschlossen – Base hat sich alles gemerkt. Schließ die Platte an und wähle „Neu einlesen“.",
   "folders.waiting": "Wartet …",
   "folders.looking": "Sucht nach neuen Fotos …",
   "folders.reading": "Liest ein: {done} von {total}",
@@ -1196,7 +1196,7 @@ export const de = {
   "error.folder_missing": "Diesen Ordner gibt es nicht. Ist seine Platte angeschlossen?",
   "error.folder_unreadable": "Base darf diesen Ordner nicht lesen. Prüfe seine Rechte, oder wähle einen anderen.",
   "error.folder_nested":
-    "Base kennt diesen Ordner schon, oder er überschneidet sich mit einem deiner Fotoordner. Unterordner gehören immer dazu.",
+    "Base kennt diesen Ordner schon, oder er überschneidet sich mit einem deiner Fotoordner. Unterordner gehören immer dazu. Soll statt eines deiner Ordner der darüber gelten, wähle bei deinem „Ort ändern“: Dann bleibt alles erhalten. Beim Entfernen und Hinzufügen geht verloren, wie die Fotos eingeordnet sind.",
   "error.folder_moved": "Der Ort des Ordners hat sich beim Einlesen geändert. Lies den Ordner neu ein.",
   "error.book_busy": "Es entsteht gerade ein Buch.",
   "error.book_finished": "Das Buch ist schon fertig.",

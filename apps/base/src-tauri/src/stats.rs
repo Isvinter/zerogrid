@@ -109,7 +109,7 @@ impl Refresher {
     }
 
     /// A run ended. Returns whether another one is to follow.
-    pub fn finished(&self) -> bool {
+    fn finished(&self) -> bool {
         let mut state = self.state();
         let (next, again) = match *state {
             RunState::RunningAgain => (RunState::Running, true),

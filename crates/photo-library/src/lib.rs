@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use thiserror::Error;
 use uuid::Uuid;
 
-pub use date::day_of_name;
 pub use read::{ReadEnd, ReadProgress, Seen, print_of};
 pub use store::{Content, Library, TourPrint};
 

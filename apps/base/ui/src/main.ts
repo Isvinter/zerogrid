@@ -1401,6 +1401,10 @@ async function start(): Promise<void> {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
     libraryView.toursChanged();
   });
+  // A tour from the phone brings its photos along.
+  await events.onTransfer((event) => {
+    if (event.kind === "received") libraryView.toursChanged();
+  });
   await events.onSyncRoutes((routes) => {
     // The panel handles them one after the other, and "Speichern" waits for them.
     void route.synced(routes);
