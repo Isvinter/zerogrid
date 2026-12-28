@@ -32,6 +32,8 @@ use list::{Found, list};
 const THREADS: usize = 4;
 /// How many files are stored at once.
 const BATCH: usize = 50;
+/// After how many I/O errors in a row a disk counts as gone.
+const FAULTS: usize = 10;
 
 /// Of the files that have to be read; those that are as they were do not count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +72,7 @@ enum Unread {
     Broken,
     /// It cannot be opened, or changed or went meanwhile: what it is now is not known.
     Closed,
-    /// The disk does not answer.
+    /// An I/O error: a bad place on the disk, or the disk went.
     Disk,
 }
 
@@ -202,6 +204,22 @@ impl Place {
 fn now_ms() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |now| now.as_millis() as i64)
+}
+
+/// I/O errors with nothing read in between. One alone is a bad place on the disk.
+#[derive(Default)]
+struct Faults(usize);
+
+impl Faults {
+    /// Whether the disk must have gone.
+    fn one_more(&mut self) -> bool {
+        self.0 += 1;
+        self.0 >= FAULTS
+    }
+
+    fn none(&mut self) {
+        self.0 = 0;
+    }
 }
 
 /// Photos that could not be read.
@@ -360,14 +378,24 @@ impl Library {
             }
             drop(send);
             let (mut read, mut done, mut failed) = (Vec::new(), 0, Failed::default());
+            let mut faults = Faults::default();
             // Moved into the loop: its end, also an early one, ends the threads.
             for photo in receive {
                 done += 1;
+                let is_away = match photo {
+                    Err(Unread::Disk) => faults.one_more(),
+                    // Says nothing of the disk.
+                    Err(Unread::Closed) => false,
+                    Ok(_) | Err(Unread::Broken) => {
+                        faults.none();
+                        false
+                    }
+                };
                 match photo {
                     Ok(photo) => read.push(photo),
-                    Err(why) if why != Unread::Disk && place.is_still_there() => {
+                    Err(why) if !is_away && place.is_still_there() => {
                         failed.files += 1;
-                        failed.closed |= why == Unread::Closed;
+                        failed.closed |= why != Unread::Broken;
                     }
                     Err(_) => {
                         store(&read)?;

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use picture_tools::EXTENSIONS;
 
-use super::{Unread, format_of};
+use super::{Faults, Unread, format_of};
 use crate::LeftOut;
 use crate::store::{Known, mtime_ns};
 
@@ -40,6 +40,7 @@ pub(super) struct Listing {
     /// Whether a folder or file could not be opened: what is gone elsewhere may
     /// be in there.
     pub closed: bool,
+    faults: Faults,
     pub left_out: LeftOut,
 }
 
@@ -50,7 +51,7 @@ pub(super) struct Found {
     pub print: Option<[u8; 32]>,
 }
 
-/// Fails if the folder itself cannot be read or its disk does not answer;
+/// Fails if the folder itself cannot be read or its disk went;
 /// `None` if it was stopped.
 pub(super) fn list(
     root: &Path,
@@ -75,6 +76,7 @@ pub(super) fn list(
                 continue;
             }
         };
+        listing.faults.none();
         for entry in entries {
             if stop.load(Ordering::Relaxed) {
                 return Ok(None);
@@ -105,9 +107,9 @@ pub(super) fn list(
 }
 
 impl Listing {
-    /// Counts what could not be opened; fails if that is the disk's fault.
-    fn leave_closed(&mut self, error: io::Error) -> io::Result<()> {
-        if Unread::is_of_disk(&error) {
+    /// Counts what could not be opened; fails if the disk went.
+    pub fn leave_closed(&mut self, error: io::Error) -> io::Result<()> {
+        if Unread::is_of_disk(&error) && self.faults.one_more() {
             return Err(error);
         }
         self.left_out.unreadable += 1;
@@ -150,7 +152,10 @@ impl Listing {
         }
         let is_photo = is_one_of(&EXTENSIONS)
             || match format_of(&entry.path()) {
-                Ok(format) => format.is_some(),
+                Ok(format) => {
+                    self.faults.none();
+                    format.is_some()
+                }
                 // Its name says that it is none.
                 Err(e) if !Unread::is_of_disk(&e) && (is_one_of(&VIDEOS) || is_one_of(&RAW)) => {
                     false
