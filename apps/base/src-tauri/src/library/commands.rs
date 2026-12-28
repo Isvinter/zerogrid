@@ -1,0 +1,167 @@
+//! What the page can ask for, and the thread a run works in.
+
+use std::path::Path;
+
+use core_storage::Scope;
+use tauri::{AppHandle, Emitter, Manager};
+use uuid::Uuid;
+
+use super::job::{self, Told, Work};
+use super::{FolderView, Photos};
+use crate::account::Accounts;
+use crate::build::blocking;
+use crate::error::CommandResult;
+
+/// Tells how far a folder is, at most twice a second, and once when that is over
+/// or stopped: see [`Told`].
+const READING_EVENT: &str = "library:reading";
+
+fn tell(handle: &AppHandle, told: Told) {
+    if let Err(e) = handle.emit(READING_EVENT, told) {
+        eprintln!("error: cannot emit {READING_EVENT}: {e}");
+    }
+}
+
+fn tell_over(handle: &AppHandle, folders: impl IntoIterator<Item = Uuid>) {
+    for folder in folders {
+        tell(handle, Told::over(folder, None));
+    }
+}
+
+/// Runs `operation` for the open account, which stays until it is done.
+async fn with_photos<T: Send + 'static>(
+    handle: AppHandle,
+    operation: impl FnOnce(&AppHandle, &Photos, Scope) -> CommandResult<T> + Send + 'static,
+) -> CommandResult<T> {
+    blocking(handle, move |handle| {
+        let accounts = handle.state::<Accounts>();
+        let _job = accounts.job();
+        operation(handle, &handle.state::<Photos>(), accounts.scope())
+    })
+    .await
+}
+
+/// Has this folder read, or all. The account must not change meanwhile.
+fn read(
+    handle: &AppHandle,
+    photos: &Photos,
+    scope: Scope,
+    folder: Option<Uuid>,
+) -> CommandResult<()> {
+    let Some(started) = photos.begin(scope, folder)? else {
+        return Ok(());
+    };
+    let handle = handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        job::run(&Work {
+            photos: &handle.state::<Photos>(),
+            accounts: &handle.state::<Accounts>(),
+            started: &started,
+            tell: &|told| tell(&handle, told),
+        });
+    });
+    Ok(())
+}
+
+/// Looks for new photos in all folders: when Base starts or an account opens.
+pub fn start_by_itself(handle: &AppHandle) {
+    let accounts = handle.state::<Accounts>();
+    let _job = accounts.job();
+    let (photos, scope) = (handle.state::<Photos>(), accounts.scope());
+    // Whoever opens the photos hears that they are broken.
+    if scope == Scope::Nobody || photos.library.is_err() {
+        return;
+    }
+    if let Err(e) = read(handle, &photos, scope, None) {
+        eprintln!("error: the photo folders are not read: {}", e.code);
+    }
+}
+
+/// In the order they were added.
+#[tauri::command]
+pub async fn library_folders(handle: AppHandle) -> CommandResult<Vec<FolderView>> {
+    // A read: it never waits for a change of the account.
+    blocking(handle, |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        handle.state::<Photos>().folders(scope)
+    })
+    .await
+}
+
+/// How many folders go with the open account.
+#[tauri::command]
+pub async fn library_folder_count(handle: AppHandle) -> CommandResult<usize> {
+    blocking(handle, |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        handle.state::<Photos>().count(scope)
+    })
+    .await
+}
+
+/// Adds a folder, which is then read next; returns its id. Codes:
+/// `folder_missing`, `folder_unreadable`, `folder_nested`, `in_data_folder`.
+#[tauri::command]
+pub async fn library_folder_add(handle: AppHandle, path: String) -> CommandResult<Uuid> {
+    with_photos(handle, move |handle, photos, scope| {
+        let folder = photos.add(scope, Path::new(&path))?;
+        read(handle, photos, scope, Some(folder))?;
+        Ok(folder)
+    })
+    .await
+}
+
+/// The same folder at another place, where it is read next. Codes as for
+/// `library_folder_add`.
+#[tauri::command]
+pub async fn library_folder_move(
+    handle: AppHandle,
+    folder: Uuid,
+    path: String,
+) -> CommandResult<()> {
+    with_photos(handle, move |handle, photos, scope| {
+        if photos.move_to(scope, folder, Path::new(&path))? {
+            tell_over(handle, [folder]);
+        }
+        read(handle, photos, scope, Some(folder))
+    })
+    .await
+}
+
+/// Forgets a folder and what is known of its photos, not the photos themselves.
+#[tauri::command]
+pub async fn library_folder_remove(handle: AppHandle, folder: Uuid) -> CommandResult<()> {
+    with_photos(handle, move |handle, photos, scope| {
+        if photos.remove(scope, folder)? {
+            tell_over(handle, [folder]);
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Reads what is new in this folder, which is next then, or in all. Returns at
+/// once; `library:reading` tells the rest.
+#[tauri::command]
+pub async fn library_read(handle: AppHandle, folder: Option<Uuid>) -> CommandResult<()> {
+    with_photos(handle, move |handle, photos, scope| {
+        read(handle, photos, scope, folder)
+    })
+    .await
+}
+
+/// Over at once, for all folders; what was read stays.
+#[tauri::command]
+pub async fn library_read_stop(handle: AppHandle) -> CommandResult<()> {
+    with_photos(handle, |handle, photos, _| {
+        tell_over(handle, photos.stop());
+        Ok(())
+    })
+    .await
+}
+
+/// Forgets the photos whose files are missing; returns how many.
+/// `library_reading` while a folder is read or waits for it.
+#[tauri::command]
+pub async fn library_tidy(handle: AppHandle) -> CommandResult<usize> {
+    with_photos(handle, |_, photos, scope| photos.tidy(scope)).await
+}

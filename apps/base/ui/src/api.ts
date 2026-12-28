@@ -1134,7 +1134,7 @@ export interface CommandError {
   code: string;
   message: string;
   /** With `claim_needed`: what a first sign-in would take over. */
-  claim?: OwnedCounts;
+  claim?: Claim;
   /** With `too_many_attempts`: seconds until the next try. */
   retryAfterS?: number;
   /** With `book_too_long`: the most characters there may be. */
@@ -1148,6 +1148,12 @@ export interface OwnedCounts {
   flights: number;
   gear: number;
   modules: number;
+}
+
+/** What a first sign-in would take over. */
+export interface Claim extends OwnedCounts {
+  /** Photo folders. */
+  folders: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -1755,6 +1761,14 @@ export const books = {
   /** Replaces all three; `null` leaves it to Base. `not_here` for an address elsewhere. */
   setModels: (address: string | null, judge: string | null, writer: string | null) =>
     invoke<void>("book_set_models", { address, judge, writer }),
+};
+
+/** The photo folders of the open account, or of nobody. */
+export const photoFolders = {
+  /** How many go with the open account. */
+  count: () => invoke<number>("library_folder_count"),
+  /** Returns the id of the folder, which is then read in the background. */
+  add: (path: string) => invoke<string>("library_folder_add", { path }),
 };
 
 /** What a photo shows, as a model on this computer said once; words of the model, never to be shown as HTML. */

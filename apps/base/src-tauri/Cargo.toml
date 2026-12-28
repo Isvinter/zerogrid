@@ -39,6 +39,7 @@ jiff.workspace = true
 # With its test server, as Base has those of its other self-tests.
 ollama-model = { workspace = true, features = ["test-server"] }
 percent-encoding = "2"
+photo-library.workspace = true
 picture-tools.workspace = true
 region-builder.workspace = true
 serde.workspace = true

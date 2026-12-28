@@ -33,7 +33,8 @@ use uuid::Uuid;
 use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
-use crate::error::{CommandError, CommandResult};
+use crate::error::{Claim, CommandError, CommandResult};
+use crate::library::{self, Photos};
 use crate::photo_labels::PhotoLabels;
 use crate::selftest::SELFTEST_SYNC_ENV;
 use crate::share::blocking;
@@ -215,11 +216,14 @@ fn switch<T>(
 /// not waited for, as it writes to nothing but its own folder. With an account
 /// open afterwards, the books made without one become its. Labelling the photos
 /// of the last account stops too; what a model says after that is not stored.
+/// So does the reading of its photo folders, once the account has changed: a
+/// wrong password does not end it. The folders of no account follow the books.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,
     books: &Books,
     labels: &PhotoLabels,
+    photos: &Photos,
     wait: Duration,
     change: impl FnOnce(&App) -> Result<T, AppError>,
 ) -> (CommandResult<T>, bool) {
@@ -234,6 +238,9 @@ pub(crate) fn switch_with_books<T>(
         // Here, as a run that waits to begin for the new account is not meant.
         if accounts.scope() != before {
             labels.stop();
+            photos.stop();
+            // Before anybody can read or change them for the new account.
+            photos.claim(accounts.scope());
         }
         result
     });
@@ -254,8 +261,16 @@ fn change_account<T>(
     let accounts = handle.state::<Accounts>();
     let books = handle.state::<Books>();
     let labels = handle.state::<PhotoLabels>();
-    let (result, changed) =
-        switch_with_books(&accounts, &app, &books, &labels, CHANGE_WAIT, change);
+    let photos = handle.state::<Photos>();
+    let (result, changed) = switch_with_books(
+        &accounts,
+        &app,
+        &books,
+        &labels,
+        &photos,
+        CHANGE_WAIT,
+        change,
+    );
     if changed {
         handle.state::<Transfer>().close_code();
     }
@@ -269,6 +284,9 @@ fn change_account<T>(
             }
             Err(e) => eprintln!("error: cannot read the accounts: {e}"),
         }
+    }
+    if changed {
+        library::commands::start_by_itself(handle);
     }
     result
 }
@@ -331,6 +349,24 @@ pub async fn account_set_server(handle: AppHandle, address: String) -> CommandRe
     .await
 }
 
+/// Fails with `claim_needed` if a sign-in would take over photo folders and the
+/// user has not agreed. Without any, the core asks for the rest by itself.
+pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> CommandResult<()> {
+    // Without a server there is no sign-in, which the core says.
+    if claim || app.account_server()?.is_empty() {
+        return Ok(());
+    }
+    // None are taken over if they cannot be read.
+    let folders = photos.count(Scope::Unowned).unwrap_or_default();
+    if folders == 0 {
+        return Ok(());
+    }
+    let entries = app.accounts()?.unowned.unwrap_or_default();
+    let mut error = CommandError::new("claim_needed", "photo folders would be taken over");
+    error.claim = Some(Box::new(Claim { entries, folders }));
+    Err(error)
+}
+
 #[tauri::command]
 pub async fn account_sign_in(
     handle: AppHandle,
@@ -339,6 +375,7 @@ pub async fn account_sign_in(
     claim: bool,
 ) -> CommandResult<AccountInfo> {
     blocking(handle, move |handle| {
+        ask_for_folders(&handle.state::<App>(), &handle.state::<Photos>(), claim)?;
         change_account(handle, |app| {
             app.sign_in(SignIn::Password { login, password }, &device_name(), claim)
         })
@@ -354,6 +391,7 @@ pub async fn account_redeem_invite(
     claim: bool,
 ) -> CommandResult<AccountInfo> {
     blocking(handle, move |handle| {
+        ask_for_folders(&handle.state::<App>(), &handle.state::<Photos>(), claim)?;
         change_account(handle, |app| {
             app.sign_in(SignIn::Invite { code, password }, &device_name(), claim)
         })
@@ -402,14 +440,16 @@ pub async fn account_remove_device(handle: AppHandle, device_id: Uuid) -> Comman
 /// Removes the open account with all it owns from this device, once the
 /// password is right: it is checked like at `account_unlock` (same codes, and
 /// wrong tries count the same), and only then is anything removed. Returns
-/// whose it was: the books of the account are left for the caller.
-pub(crate) fn remove_account(app: &App, password: &str) -> Result<Uuid, AppError> {
+/// whose it was: the books and photo folders of the account are left for the
+/// caller. `photos` notes it first, so that the next start can do the rest.
+pub(crate) fn remove_account(app: &App, photos: &Photos, password: &str) -> Result<Uuid, AppError> {
     let user = app
         .accounts()?
         .current
         .ok_or(AppError::NotSignedIn)?
         .user_id;
     app.unlock(user, password)?;
+    photos.will_forget(user);
     app.remove_account_from_device()?;
     crate::media::forget_messages(app);
     Ok(user)
@@ -417,13 +457,16 @@ pub(crate) fn remove_account(app: &App, password: &str) -> Result<Uuid, AppError
 
 /// Removes the open account from this device, after `account-changed` goes
 /// out with the new overview. `busy` while a recording runs or entries are
-/// still being saved; `books_left` if the account is gone, but not all of its
-/// books. The password is never logged nor part of an error.
+/// still being saved; `books_left` or `library_left` if the account is gone, but
+/// not all of its books or photo folders. The password is never logged nor part of an error.
 #[tauri::command]
 pub async fn account_remove(handle: AppHandle, password: String) -> CommandResult<()> {
     blocking(handle, move |handle| {
-        let user = change_account(handle, |app| remove_account(app, &password))?;
-        handle.state::<Books>().forget(user)
+        let photos = handle.state::<Photos>();
+        let user = change_account(handle, |app| remove_account(app, &photos, &password))?;
+        // Both, also if one of them fails.
+        let folders = photos.forget(user);
+        handle.state::<Books>().forget(user).and(folders)
     })
     .await
 }
@@ -740,8 +783,10 @@ pub(crate) mod tests {
     #[test]
     fn remove_needs_the_password() {
         let (app, dir) = with_account("remove", "correct horse battery");
+        let photos = Photos::open(&dir);
         // Nobody is signed in yet: nothing to remove.
-        let fails = |password: &str| account_error(remove_account(&app, password).unwrap_err());
+        let fails =
+            |password: &str| account_error(remove_account(&app, &photos, password).unwrap_err());
         assert_eq!(fails("correct horse battery").code, "not_signed_in");
         app.unlock(ALEX, "correct horse battery").unwrap();
         let wrong = fails("wrong horse battery");
@@ -750,7 +795,7 @@ pub(crate) mod tests {
         let overview = app.accounts().unwrap();
         assert_eq!(overview.accounts.len(), 1, "the account stays");
         assert!(overview.current.is_some());
-        remove_account(&app, "correct horse battery").unwrap();
+        remove_account(&app, &photos, "correct horse battery").unwrap();
         let overview = app.accounts().unwrap();
         assert!(overview.accounts.is_empty());
         assert!(overview.current.is_none());

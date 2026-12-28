@@ -15,6 +15,7 @@ mod data_adoption;
 mod error;
 mod events;
 mod flights;
+mod library;
 mod live;
 mod media;
 mod messages;
@@ -120,6 +121,10 @@ fn main() -> ExitCode {
             app.manage(book_selftest::start(&core, &mut books)?);
             app.manage(photo_selftest::start(&core, &books)?);
             app.manage(books);
+            let photos = library::Photos::open(&dir);
+            photos.finish_removals(&core);
+            photos.claim(viewer.scope());
+            app.manage(photos);
             app.manage(photo_labels::PhotoLabels::default());
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
@@ -167,6 +172,10 @@ fn main() -> ExitCode {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 media::forget_messages(&handle.state::<App>());
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                library::commands::start_by_itself(&handle);
             });
             Ok(())
         })
@@ -268,6 +277,14 @@ fn main() -> ExitCode {
             photo_labels::commands::photo_labels_state,
             photo_labels::commands::photo_label,
             photo_labels::commands::photo_find,
+            library::commands::library_folders,
+            library::commands::library_folder_add,
+            library::commands::library_folder_move,
+            library::commands::library_folder_remove,
+            library::commands::library_folder_count,
+            library::commands::library_read,
+            library::commands::library_read_stop,
+            library::commands::library_tidy,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -422,6 +439,10 @@ fn main() -> ExitCode {
                     // Nor is the model: it may still look at a photo.
                     if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {
                         labels.stop();
+                    }
+                    // Nor are the photos being read: the next start goes on.
+                    if let Some(photos) = handle.try_state::<library::Photos>() {
+                        photos.stop();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

@@ -9504,6 +9504,7 @@ dependencies = [
  "kamadak-exif",
  "ollama-model",
  "percent-encoding",
+ "photo-library",
  "picture-tools",
  "region-builder",
  "rusqlite",
