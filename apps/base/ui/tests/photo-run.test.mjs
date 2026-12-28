@@ -227,3 +227,35 @@ test("an event after a stop draws nothing", async () => {
   run.told({ done: 3, total: 24 });
   assert.equal(seen.drawn, drawn);
 });
+
+test("a run for the whole library covers tours and folders, one for the tours not the folders", async () => {
+  const starts = [];
+  const state = { labelled: 0, all: 9, running: { done: 0, total: 9 }, problem: null };
+  const core = { start: async (scope) => void starts.push(scope), stop: async () => {}, state: async () => state, library: async () => ({ ...state, away: 2, seconds_each: 3 }) };
+  const run = new LabelRun(core, LOOK_MS);
+  await run.start(null);
+  assert.equal(run.covers(null), true);
+  assert.equal(run.covers("library"), false);
+  await run.start("library");
+  assert.deepEqual(starts, [null, "library"]);
+  assert.ok(run.covers("library") && run.covers(null) && run.covers(["t"]));
+  assert.equal((await run.lookLibrary()).away, 2);
+  run.photosChanged(["t"]);
+  assert.equal(run.covers("library"), false);
+  await run.start("library");
+  run.photosChanged(null);
+  assert.equal(run.covers("library"), false);
+  await run.start("library");
+  await run.stop();
+  assert.equal(run.covers("library"), false);
+});
+
+test("what another account knows of the library is dropped", async () => {
+  const answer = later();
+  const run = new LabelRun({ start: async () => {}, stop: async () => {}, state: async () => ({}), library: () => answer.promise }, LOOK_MS);
+  const look = run.lookLibrary();
+  run.reset();
+  answer.resolve({ labelled: 1, all: 2, away: 0, seconds_each: 2, running: { done: 1, total: 2 }, problem: null });
+  assert.equal(await look, null);
+  assert.equal(run.running, null);
+});

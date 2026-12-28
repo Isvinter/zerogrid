@@ -2,8 +2,8 @@
 import { ICONS, icon } from "./icons";
 import { t } from "./i18n";
 
-export type ViewName = "plan" | "tours" | "stats" | "creative" | "gear" | "messages" | "maps" | "settings";
-export const VIEWS: ViewName[] = ["plan", "tours", "stats", "creative", "gear", "messages", "maps", "settings"];
+export type ViewName = "plan" | "tours" | "stats" | "creative" | "photos" | "gear" | "messages" | "maps" | "settings";
+export const VIEWS: ViewName[] = ["plan", "tours", "stats", "creative", "photos", "gear", "messages", "maps", "settings"];
 /** Base always opens with the tours (user's choice), whatever was open last. */
 export const START_VIEW: ViewName = "tours";
 
@@ -17,6 +17,7 @@ const PARENTS = {
   tours: "tours",
   stats: "stats",
   creative: "creative",
+  photos: "photos",
   gear: "gear",
   messages: "messages",
   maps: "maps",

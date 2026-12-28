@@ -1860,17 +1860,74 @@ export interface FoundPhotos {
   unlabelled: number;
 }
 
+/** Whose photos are labelled: those of these tours, of all tours (`null`), or of all tours and photo folders. */
+export type LabelScope = string[] | null | "library";
+
+/** The labels of all photos, of tours and folders; each content counts once. */
+export interface LibraryLabelState {
+  labelled: number;
+  /** Without those that have no label and whose files are not here. */
+  all: number;
+  /** How many more have no label, as their folders are not connected. */
+  away: number;
+  running: LabelProgress | null;
+  /** A code: why the last run ended early. */
+  problem: string | null;
+  /** How long a photo takes, about. */
+  seconds_each: number;
+}
+
 /** What the photos show, and finding them by it. Only `start` ever asks a model. */
 export const photoSearch = {
   /** Resolves once a model is found, else fails with the code of `BookModels.problem`; `photos:labels` tells the rest. */
-  start: (tours: string[] | null) => invoke<void>("photo_labels_start", { tours }),
+  start: (scope: LabelScope) =>
+    scope === "library"
+      ? invoke<void>("photo_labels_start", { tours: null, folders: true })
+      : invoke<void>("photo_labels_start", { tours: scope }),
   stop: () => invoke<void>("photo_labels_stop"),
   /** Reads all labels of these tours: not for each event. */
   state: (tours: string[] | null) => invoke<LabelState>("photo_labels_state", { tours }),
+  /** Reads all labels too. */
+  library: () => invoke<LibraryLabelState>("library_label_state"),
   label: (media: string) => invoke<PhotoLabel | null>("photo_label", { media }),
   /** `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
   find: (query: { text: string; shows: string | null }, within: "all" | { tours: string[] } | { photos: string[] }) =>
     invoke<FoundPhotos>("photo_find", { ...query, within }),
+};
+
+export type LibrarySource = "all" | "tours" | { folder: string };
+
+export interface LibraryQuery {
+  text: string;
+  /** The stored name of a kind, `null` for all. */
+  shows: string | null;
+  source: LibrarySource;
+  /** The first and the last year. */
+  years: [number, number] | null;
+  /** 1 to 12, of any year. */
+  month: number | null;
+}
+
+/** A photo of a tour, or of a photo folder. */
+export interface LibraryHit {
+  id: string;
+  tour: boolean;
+}
+
+export interface LibraryFound {
+  /** The newest first, those without a date (`null`) at the end; "2026-02". */
+  months: { month: string | null; photos: LibraryHit[] }[];
+  /** All photos of the source and the period. */
+  total: number;
+  /** How many of those have no label. */
+  unlabelled: number;
+  /** The first and the last year there are photos of. */
+  years: [number, number] | null;
+}
+
+/** The photos of all tours and photo folders. */
+export const library = {
+  find: (query: LibraryQuery) => invoke<LibraryFound>("library_find", { query }),
 };
 
 export const events = {
@@ -1944,6 +2001,11 @@ export function isCommandError(e: unknown): e is CommandError {
 export function mediaUrl(id: string, thumb = false): string {
   // Not `convertFileSrc(id + "?thumb")`: that would escape the "?".
   return `${convertFileSrc("", "media")}${id}${thumb ? "?thumb" : ""}`;
+}
+
+/** URL of a photo of the library (`thumb`: a small JPEG); those of tours come from `media` as everywhere. */
+export function libraryUrl({ id, tour }: LibraryHit, thumb = false): string {
+  return tour ? mediaUrl(id, thumb) : `${convertFileSrc("", "library")}${id}${thumb ? "?thumb" : ""}`;
 }
 
 /** `mediaUrl` for the picture of a message, or a photo or voice note (`PreviewMedia.id`) of a tour in one. */

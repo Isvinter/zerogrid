@@ -33,6 +33,7 @@ import { ReplayBar } from "./replay-bar";
 import { SharePanel } from "./share";
 import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
+import { LibraryView } from "./library-view";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { parentOf, Shell, START_VIEW } from "./shell";
@@ -145,17 +146,19 @@ const shell = new Shell(
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
  * message or a person is looked at on it or a place to send is chosen; in
- * "Kreativ" an open book does. What goes is hidden first, so that the other
- * never has only part of the height.
+ * "Kreativ" an open book does, in "Fotos" the photos. What goes is hidden
+ * first, so that the other never has only part of the height.
  */
 function arrangeMain(): void {
   const open = parentOf(shell.current()) === "messages";
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
-  const covered = (open && !onMap) || booksView.hasPages();
+  const photosOpen = shell.current() === "photos";
+  const covered = (open && !onMap) || booksView.hasPages() || photosOpen;
   if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
   booksView.arrange();
+  libraryView.setActive(photosOpen);
   if (!covered) $("map-wrap").hidden = false;
 }
 
@@ -977,6 +980,11 @@ const foldersPage = new FoldersPage({
   chooseFolder: () => open({ directory: true, multiple: false }),
   stateChanged: (text) => settings.setFolders(text),
 });
+const libraryView = new LibraryView(labelRun, {
+  addFolder: () => foldersPage.add(),
+  openSettings: () => shell.show("creative-models"),
+  showError,
+});
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -1108,6 +1116,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   booksView.reset();
   labelRun.reset();
   foldersPage.reset();
+  libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -1314,7 +1323,10 @@ async function start(): Promise<void> {
   await events.onLivePositions(() => void livePeople.refresh());
   await events.onBooksProgress((running) => booksView.progress(running));
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
-  await events.onFolderReading((told) => foldersPage.told(told));
+  await events.onFolderReading((told) => {
+    foldersPage.told(told);
+    libraryView.told(told);
+  });
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();
   fillSelect(
@@ -1377,6 +1389,7 @@ async function start(): Promise<void> {
   });
   await events.onSyncTours((tracks) => {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
+    libraryView.toursChanged();
   });
   await events.onSyncRoutes((routes) => {
     // The panel handles them one after the other, and "Speichern" waits for them.

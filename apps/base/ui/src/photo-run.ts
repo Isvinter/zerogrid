@@ -1,13 +1,15 @@
 // The one run that labels photos in the background, as the page knows it.
 // Without the DOM and without run-time imports, so `node --test` can load it.
 
-import type { LabelProgress, LabelState } from "./api";
+import type { LabelProgress, LabelScope, LabelState, LibraryLabelState } from "./api";
 
 export interface RunCore {
-  /** `null`: the photos of all tours. */
-  start(tours: string[] | null): Promise<void>;
+  start(scope: LabelScope): Promise<void>;
   stop(): Promise<void>;
+  /** `null`: the photos of all tours. */
   state(tours: string[] | null): Promise<LabelState>;
+  /** Of all photos, in tours and folders. */
+  library(): Promise<LibraryLabelState>;
 }
 
 /** Somebody who shows the run. */
@@ -17,6 +19,9 @@ export interface RunView {
   /** There may be new labels, or the run may be over: read the state again (`LabelRun.look`). */
   look(): void;
 }
+
+/** What any state tells of the run. */
+type RunState = Pick<LabelState, "running" | "problem">;
 
 /** How long after an event the state is read again: it reads all labels, so not for each event. */
 const LOOK_MS = 2000;
@@ -35,6 +40,8 @@ export class LabelRun {
   /** The tours the run was asked for on this page; with `all`, all but `missed`. */
   private covered = new Set<string>();
   private all = false;
+  /** With `all`, also the photo folders. */
+  private folders = false;
   private missed = new Set<string>();
   private readonly views: RunView[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -68,7 +75,8 @@ export class LabelRun {
   }
 
   /** Whether the run is known to do all photos of these tours; one that began by itself is not. */
-  covers(tours: string[] | null): boolean {
+  covers(tours: LabelScope): boolean {
+    if (tours === "library") return this.folders && this.covers(null);
     if (tours === null) return this.all && this.missed.size === 0;
     return tours.every((tour) => this.covered.has(tour) || (this.all && !this.missed.has(tour)));
   }
@@ -92,7 +100,7 @@ export class LabelRun {
   }
 
   private uncover(): void {
-    this.all = false;
+    this.all = this.folders = false;
     this.covered.clear();
     this.missed.clear();
   }
@@ -110,7 +118,7 @@ export class LabelRun {
   }
 
   /** Labels the photos of these tours, or adds them to the run there is. Why that fails is the `problem`. */
-  async start(tours: string[] | null): Promise<void> {
+  async start(tours: LabelScope): Promise<void> {
     if (this.starting && this.covers(tours)) return;
     const { accounts } = this;
     const turn = ++this.turns;
@@ -118,8 +126,9 @@ export class LabelRun {
     this.stopped = false;
     this.ended = this.refused = null;
     this.gone = [];
-    if (tours === null) {
+    if (tours === null || tours === "library") {
       this.all = true;
+      if (tours === "library") this.folders = true;
       this.missed.clear();
     } else for (const tour of tours) this.covered.add(tour);
     this.draw();
@@ -132,7 +141,8 @@ export class LabelRun {
     if (accounts !== this.accounts || turn !== this.turns) return;
     this.refused = refused;
     // Until the state is read it counts as starting, so that nothing flickers.
-    await this.core.state(tours).then((state) => {
+    const read: Promise<RunState> = tours === "library" ? this.core.library() : this.core.state(tours);
+    await read.then((state) => {
       if (accounts === this.accounts && turn === this.turns) this.take(state);
     }, () => undefined);
     if (accounts !== this.accounts || turn !== this.turns) return;
@@ -153,9 +163,18 @@ export class LabelRun {
   }
 
   /** The state of the labels of these tours, or of all; `null`: another account is open by now. */
-  async look(tours: string[] | null): Promise<LabelState | null> {
+  look(tours: string[] | null): Promise<LabelState | null> {
+    return this.read(() => this.core.state(tours));
+  }
+
+  /** The state of the labels of all photos, in tours and folders; `null` as for `look`. */
+  lookLibrary(): Promise<LibraryLabelState | null> {
+    return this.read(() => this.core.library());
+  }
+
+  private async read<S extends RunState>(ask: () => Promise<S>): Promise<S | null> {
     const { accounts, steps, turns } = this;
-    const state = await this.core.state(tours);
+    const state = await ask();
     if (accounts !== this.accounts) return null;
     // Else what was told meanwhile is newer, and a later look follows.
     if (steps === this.steps && turns === this.turns) this.take(state);
@@ -176,7 +195,7 @@ export class LabelRun {
     this.lookNow();
   }
 
-  private take({ running, problem }: LabelState): void {
+  private take({ running, problem }: RunState): void {
     this.running = running;
     this.ended = problem;
     if (running !== null) {

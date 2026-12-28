@@ -3943,7 +3943,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "creative", "creative-new", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
+      "plan", "tours", "stats", "creative", "creative-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
       "settings", "connections", "body", "speech", "creative-models", "folders", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
@@ -4070,8 +4070,8 @@ async function shellSelfTest(view: MapView): Promise<void> {
     report.ok =
       report.start_view === "tours" &&
       report.start_view_after_old_key === "tours" &&
-      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Ausrüstung", "Nachrichten", "Karten", "Einstellungen"]) ||
-        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Packen", "Nachr.", "Karten", "Einstell."])) &&
+      (labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Fotos", "Ausrüstung", "Nachrichten", "Karten", "Einstellungen"]) ||
+        labels === JSON.stringify(["Planen", "Touren", "Statistik", "Kreativ", "Fotos", "Packen", "Nachr.", "Karten", "Einstell."])) &&
       report.rail_labels_fit === true &&
       report.rail_width === 64 &&
       report.rail_account_hidden === true &&

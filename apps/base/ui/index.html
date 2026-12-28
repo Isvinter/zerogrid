@@ -11,6 +11,7 @@
       <button id="rail-tours" class="rail-button" data-view="tours" type="button"></button>
       <button id="rail-stats" class="rail-button" data-view="stats" type="button"></button>
       <button id="rail-creative" class="rail-button" data-view="creative" type="button"></button>
+      <button id="rail-photos" class="rail-button" data-view="photos" type="button"></button>
       <button id="rail-gear" class="rail-button" data-view="gear" type="button"></button>
       <button id="rail-messages" class="rail-button" data-view="messages" type="button"></button>
       <button id="rail-maps" class="rail-button" data-view="maps" type="button"></button>
@@ -385,6 +386,10 @@
         </div>
         <p id="books-empty" class="gear-empty" data-i18n="books.empty" hidden></p>
         <ul id="books-list" class="zg-list" aria-labelledby="view-title"></ul>
+      </div>
+
+      <div class="view" id="view-photos" hidden>
+        <div id="library"></div>
       </div>
 
       <div class="view" id="view-creative-new" hidden>
@@ -990,6 +995,10 @@
         <div id="book-stage" tabindex="-1"></div>
         <button id="book-next" class="icon" type="button"></button>
         <p id="book-at" role="status"></p>
+      </section>
+      <!-- In place of the map while "Fotos" is open. -->
+      <section id="library-pane" hidden>
+        <div id="library-scroll"></div>
       </section>
       <div id="flight-pane" role="region" hidden>
         <header>

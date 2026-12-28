@@ -1,0 +1,281 @@
+/**
+ * The area "Fotos": all photos of tours and photo folders. The sidebar holds
+ * the search, the source, the period and the line that labels the rest; the
+ * grid takes the place of the map. Only in sight it asks the core.
+ */
+import { library, photoFolders, type FolderTold, type LibraryHit, type LibraryLabelState, type LibraryQuery } from "./api";
+import { FolderList, folderPath, problemLine } from "./folders-logic";
+import { button, field, make } from "./gear-form";
+import { currentLocale, t } from "./i18n";
+import { LibraryGrid } from "./library-grid";
+import {
+  durationLine, foundLine, isNarrowed, LibraryFinds, monthNames, Soon, sourceOptions, speakWith, startOf, yearOptions, yearsOf,
+} from "./library-logic";
+import type { LabelRun } from "./photo-run";
+import { LabelLine, PhotoSearch } from "./photo-search";
+import { looksFor } from "./photo-search-logic";
+
+speakWith(t, currentLocale);
+
+/** While folders are read or photos are labelled, the photos are asked for again so often at most. */
+const AGAIN_MS = 4000;
+
+export interface LibraryHost {
+  /** Asks for a photo folder and adds it. */
+  addFolder(): Promise<void>;
+  /** Opens "Einstellungen → Kreativ". */
+  openSettings(): void;
+  showError(e: unknown): void;
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+export class LibraryView {
+  private readonly search = new PhotoSearch({ changed: () => void this.find() });
+  private readonly source = select("library-source");
+  private readonly from = select("library-from");
+  private readonly to = select("library-to");
+  private readonly month = select("library-month");
+  private readonly filters = make("div", "library-filters");
+  private readonly failed = make("p", "zg-status");
+  private readonly empty = make("div", "library-empty");
+  private readonly emptyText = make("p", "gear-empty");
+  private readonly adder = button("library-add", t("folders.add"), "primary");
+  private readonly line: LabelLine;
+  private readonly pane = $("library-pane");
+  private readonly none = make("p", "library-none");
+  private readonly grid: LibraryGrid;
+  private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
+  private readonly finds = new LibraryFinds(library.find);
+  private readonly again = new Soon(AGAIN_MS, () => this.look(true));
+  private state: LibraryLabelState | null = null;
+  private active = false;
+  /** Only the newest answer counts. */
+  private looks = 0;
+  /** A look has to ask for the photos too, also if a newer look takes its place. */
+  private due = false;
+
+  constructor(
+    private readonly run: LabelRun,
+    private readonly host: LibraryHost,
+  ) {
+    this.line = new LabelLine("library-labels", run, {
+      tours: () => "library",
+      openSettings: () => host.openSettings(),
+      showError: (e) => host.showError(e),
+      focusLost: () => this.search.focus(),
+    });
+    this.grid = new LibraryGrid($("library-scroll"), {
+      open: (hit) => this.openPhoto(hit),
+      focusLost: () => this.focusTop(),
+    });
+    this.failed.dataset.state = "error";
+    this.failed.setAttribute("role", "status");
+    this.none.hidden = true;
+    this.pane.append(this.none);
+    this.empty.append(this.emptyText, this.adder);
+    this.adder.addEventListener("click", () => void this.addFolder());
+    const period = make("div", "library-period");
+    period.append(field(t("library.from"), this.from), field(t("library.to"), this.to), field(t("library.month"), this.month));
+    this.filters.append(field(t("library.source"), this.source), period);
+    fill(this.month, [["", t("library.month.any")], ...monthNames().map((name, i): [string, string] => [String(i + 1), name])]);
+    this.source.addEventListener("change", () => void this.find());
+    this.month.addEventListener("change", () => void this.find());
+    // The two ends never cross: the other one comes along.
+    for (const [changed, other] of [[this.from, this.to], [this.to, this.from]] as const) {
+      changed.addEventListener("change", () => {
+        if (this.from.value !== "" && this.to.value !== "" && Number(this.from.value) > Number(this.to.value)) other.value = changed.value;
+        void this.find();
+      });
+    }
+    $("library").append(this.search.el, this.filters, this.failed, this.line.el, this.line.live, this.empty);
+    this.reset();
+    run.follow({ draw: () => this.line.draw(), look: () => void this.look(false) });
+  }
+
+  /** The area came into sight, or went. What is looked for, and how far it was scrolled, stays. */
+  setActive(active: boolean): void {
+    this.pane.hidden = !active;
+    if (active === this.active) return;
+    this.active = active;
+    this.again.drop();
+    // What went on out of sight is not said.
+    this.line.show(null);
+    this.line.live.textContent = "";
+    if (!active) return;
+    this.state = null;
+    // At once, before anything is drawn: hidden, it was not scrolled.
+    this.grid.layout();
+    void this.folders.refresh();
+    void this.look(true);
+  }
+
+  /** `library:reading`. */
+  told(told: FolderTold): void {
+    if (!this.active) return;
+    this.folders.told(told);
+    this.again.soon();
+  }
+
+  /** Photos of tours may have come or gone. */
+  toursChanged(): void {
+    if (this.active) this.again.soon();
+  }
+
+  /** Another account is open, or none: nothing of the last one stays. */
+  reset(): void {
+    this.looks++;
+    this.again.drop();
+    this.finds.reset();
+    this.state = null;
+    this.search.reset();
+    this.source.value = "all";
+    this.month.value = "";
+    this.from.value = this.to.value = "";
+    this.grid.reset();
+    this.folders.reset();
+    this.drawYears(null);
+    this.render();
+    this.line.live.textContent = "";
+    if (!this.active) return;
+    void this.folders.refresh();
+    void this.look(true);
+  }
+
+  /** A click or Enter on a photo. */
+  private openPhoto(_hit: LibraryHit): void {
+    // The large view comes with the next step.
+  }
+
+  private async addFolder(): Promise<void> {
+    await this.host.addFolder();
+    if (!this.active) return;
+    await this.folders.refresh();
+    this.again.soon();
+  }
+
+  private query(): LibraryQuery {
+    const source = this.source.value;
+    return {
+      ...this.search.query(),
+      source: source === "all" || source === "tours" ? source : { folder: source },
+      years: yearsOf(this.from.value, this.to.value),
+      month: this.month.value === "" ? null : Number(this.month.value),
+    };
+  }
+
+  /** The state of the labels, and the photos if `find` or if the labels may matter for them. */
+  private async look(find: boolean): Promise<void> {
+    const look = ++this.looks;
+    this.due ||= find;
+    if (!this.active) return;
+    let state: LibraryLabelState | null = null;
+    try {
+      state = await this.run.lookLibrary();
+    } catch {
+      // What is wrong with the library the photos tell, below.
+      this.due = true;
+    }
+    if (look !== this.looks || !this.active) return;
+    // The run took on those there were.
+    if (state !== null && this.state !== null && this.run.busy() && state.all > this.state.all) this.run.photosChanged(null);
+    this.state = state;
+    if (this.due || !this.run.busy()) await this.find();
+    else {
+      this.render();
+      // New labels, new hits.
+      if (looksFor(this.query())) this.again.soon();
+    }
+  }
+
+  private async find(): Promise<void> {
+    if (!this.active) return;
+    this.due = false;
+    const answer = await this.finds.ask(this.query());
+    if (answer === null) return;
+    const { found } = this.finds;
+    if (found !== null) this.drawYears(found.years);
+    this.grid.show(found?.months ?? [], answer.fresh);
+    this.render();
+  }
+
+  private foldersChanged(): void {
+    const { folders } = this.folders;
+    const chosen = this.source.value;
+    fill(this.source, sourceOptions(folders && folders.map((folder) => ({ id: folder.id, path: folderPath(folder) }))));
+    // The chosen one is gone.
+    if (this.source.value !== chosen) {
+      this.source.value = "all";
+      void this.find();
+    }
+    this.render();
+  }
+
+  private drawYears(years: [number, number] | null): void {
+    for (const choice of [this.from, this.to]) {
+      const all = yearOptions(years, choice.value).map((year): [string, string] => [String(year), String(year)]);
+      fill(choice, [["", t("library.year.any")], ...all]);
+    }
+  }
+
+  private render(): void {
+    const { state, run } = this;
+    const { found, query, failed } = this.finds;
+    const looks = query !== null && looksFor(query);
+    const narrowed = query !== null && isNarrowed(query);
+    const nothing = found !== null && failed === null && !looks && !narrowed && found.total === 0;
+    const focused = document.activeElement;
+    this.failed.hidden = failed === null || failed === "not_signed_in";
+    this.failed.textContent = this.failed.hidden ? "" : problemLine(failed!, "library.problem");
+    this.empty.hidden = !nothing;
+    const reading = this.folders.folders?.some((folder) => folder.reading !== null) === true;
+    this.emptyText.textContent = t(reading ? "library.reading" : "library.empty");
+    this.adder.hidden = reading;
+    this.search.el.hidden = this.filters.hidden = nothing;
+    const count = found?.months.reduce((sum, { photos }) => sum + photos.length, 0) ?? 0;
+    this.none.hidden = found === null || nothing || count > 0;
+    this.none.textContent = this.none.hidden ? "" : t("labels.found.none");
+    if (focused instanceof HTMLElement && focused.closest("#view-photos") && focused.getClientRects().length === 0) this.focusTop();
+    if (found === null || query === null || nothing) {
+      this.line.show(null);
+      return;
+    }
+    const open = state === null ? 0 : state.all - state.labelled;
+    // Else the progress of the run says what is open.
+    const unlabelled = run.busy() && run.covers("library") ? 0 : found.unlabelled;
+    this.line.show({
+      text: foundLine({ looks, found: count, total: found.total, unlabelled, away: narrowed ? 0 : (state?.away ?? 0) }),
+      start: startOf(open, query),
+      before: durationLine(open, state?.seconds_each ?? 0),
+      query: looks || narrowed ? JSON.stringify(query) : "",
+    });
+  }
+
+  /** Something that is there: the search, or without any photo the button for a folder. */
+  private focusTop(): void {
+    if (!this.search.el.hidden) this.search.focus();
+    else if (!this.empty.hidden && !this.adder.hidden) this.adder.focus({ preventScroll: true });
+    else $("rail-photos").focus({ preventScroll: true });
+  }
+}
+
+function select(id: string): HTMLSelectElement {
+  const made = make("select");
+  made.id = id;
+  return made;
+}
+
+/** Other options only if they are others, so that an open list stays open; the chosen one stays, if it is still there. */
+function fill(choice: HTMLSelectElement, options: [string, string][]): void {
+  const now = [...choice.options];
+  if (now.length === options.length && options.every(([value, text], i) => now[i]!.value === value && now[i]!.text === text)) return;
+  const chosen = choice.value;
+  choice.replaceChildren(
+    ...options.map(([value, text]) => {
+      const option = make("option", "", text);
+      option.value = value;
+      return option;
+    }),
+  );
+  choice.value = options.some(([value]) => value === chosen) ? chosen : options[0]![0];
+}
