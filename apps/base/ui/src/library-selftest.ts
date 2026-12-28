@@ -19,7 +19,7 @@ import type { FoldersPage } from "./folders-view";
 import { t } from "./i18n";
 import { dateLine, durationLine, foundLine, monthName } from "./library-logic";
 import { $, all, typeInto } from "./messages-selftest-tools";
-import { act as model, allTrue, farIn, large, lineIn, same, told, type Run } from "./photo-selftest-tools";
+import { act as model, allTrue, farIn, large, lineIn, problemIn, same, told, type Run } from "./photo-selftest-tools";
 
 interface MadeTour {
   id: string;
@@ -355,9 +355,30 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     return allTrue({ all: count === EVERY, during, core: labelled === 3 && running === null });
   });
 
-  await run("went_on_and_asked_once_for_each", async () => {
-    await model({ op: "labels", left: null, pace_ms: 0 });
+  await run("folder_gone_while_labelling", async () => {
+    // The answer nobody wants any more, then none until the folder is gone.
+    await model({ op: "labels", left: 1, pace_ms: 0 });
     await untilCore("the answer nobody wants", async () => (await told()).answered === 4);
+    click($("library-labels-start"));
+    await untilCore("a photo at the model", async () => (await told()).asked === 5);
+    await inFolder({ op: "away", empty: false });
+    await model({ op: "labels", left: null, pace_ms: 0 });
+    await untilCore("the end of the run", async () => (await photoSearch.library()).running === null, LONG_MS);
+    await until("why it is over", () => problemIn(AREA) === t("labels.problem.folder_away"));
+    const { labelled, problem } = await photoSearch.library();
+    // The one at the model, and the two that the other folder has.
+    const core = labelled === 3 + 1 + 2 && problem === "folder_away" && (await told()).asked === 5 + 2;
+    await inFolder({ op: "back" });
+    await openSection("folders");
+    await readAgain(family);
+    await openView("photos");
+    await until("the button for the rest", () => seen("library-labels-start"));
+    return allTrue({ core }, { labelled, asked: (await told()).asked });
+  });
+
+  await run("went_on_and_asked_once_for_each", async () => {
+    const { labelled: done } = await photoSearch.library();
+    const { asked: before } = await told();
     click($("library-labels-start"));
     await untilCore("all labels", async () => {
       const { labelled, running } = await photoSearch.library();
@@ -365,8 +386,8 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     }, LONG_MS);
     await until("the end of the run", () => lineIn(AREA) === t("folders.photos.many", { n: EVERY }) && !seen("library-labels-start") && farIn(AREA) === "");
     const { asked } = await told();
-    // The one that was stopped is asked for again; what lies twice only once.
-    return asked === EVERY + 1 || { asked };
+    // What lies twice only once.
+    return asked === before + EVERY - done || { asked, before, done };
   });
 
   await run("found_by_word_and_kind", async () => {
@@ -497,12 +518,20 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     const stop = part(family, "stop");
     let reading = false;
     let again = false;
+    let locked = false;
     try {
       click(part(family, "read"));
       // The broken file and the endless one. Base tells the page of the number only after half a second.
       await untilCore("the photos to read", async () => (await folderAt(familyPath)).reading?.total === 2);
       await until("the button to stop", () => stop.getClientRects().length > 0);
       reading = cardOf(family).querySelector(".book-progress span")!.textContent !== "";
+      // Photos that were moved may just turn up there.
+      await until("no way to remove the other folder", () => part(other, "remove").getAttribute("aria-disabled") === "true");
+      asked.length = 0;
+      click(part(other, "remove"));
+      await sleep(NO_MS);
+      const code = await photoFolders.remove(other).then(() => "removed", errorCode);
+      locked = asked.length === 0 && code === "library_reading" && cardOf(other).textContent!.includes(t("folders.remove.later")) && (await photoFolders.list()).length === 2;
       click(stop);
       await until("the button to read", () => part(family, "read").getClientRects().length > 0 && stop.getClientRects().length === 0);
       const after = await folderAt(familyPath);
@@ -511,7 +540,8 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
       await inFolder({ op: "endless", on: false });
     }
     await readAgain(family);
-    return allTrue({ reading, again, photos: (await folderAt(familyPath)).photos === IN_FAMILY });
+    const free = part(other, "remove").getAttribute("aria-disabled") === "false";
+    return allTrue({ reading, again, locked, free, photos: (await folderAt(familyPath)).photos === IN_FAMILY });
   });
 
   await run("folder_at_another_place", async () => {

@@ -305,7 +305,9 @@ enden) und zum Einordnen muss `ffmpeg` installiert sein. Dateien mit der Endung 
 `IMG-20240512-WA0003.jpg`). Fehlt beides, steht das Foto unter „Ohne Datum“.
 
 **„… nicht lesbar“:** Ein Klick zeigt, welche Dateien es sind, etwa beschädigte oder solche, die Base nicht
-öffnen darf. Die anderen Fotos hält das nicht auf. Beim nächsten Einlesen versucht Base es wieder.
+öffnen darf. Die anderen Fotos hält das nicht auf. Dateien, die sich nicht öffnen ließen,
+versucht Base bei jedem Einlesen wieder. Beschädigte oder halb kopierte versucht es erst wieder, wenn sie sich
+geändert haben oder du auf „Neu einlesen“ klickst.
 
 **„Nicht angeschlossen“** heißt: Base findet den Ordner gerade nicht, oder er ist leer, zum Beispiel weil die
 Platte nicht eingesteckt ist. Auch ein Ordner, aus dem du alle Fotos herausgenommen hast, heißt so; seine
