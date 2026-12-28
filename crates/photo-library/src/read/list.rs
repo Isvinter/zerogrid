@@ -130,7 +130,8 @@ impl Listing {
         Ok(())
     }
 
-    fn is_disk_there(&self, place: &Place) -> bool {
+    /// Whether one of the photos can be read; without any there is no telling.
+    pub(super) fn is_disk_there(&self, place: &Place) -> bool {
         let files = match self.unchanged.as_slice() {
             [] => &self.changed,
             unchanged => unchanged,

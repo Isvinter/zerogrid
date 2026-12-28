@@ -273,3 +273,41 @@ fn a_folder_that_is_moved_or_removed_ends_its_reading() {
         assert_eq!(files_below(&f.dir.path().join("data/photo-previews")), 0);
     }
 }
+
+#[test]
+fn a_folder_is_entered_to_see_whether_it_is_there() {
+    let f = Fixture::new();
+    for name in ["1.jpg", "2.jpg"] {
+        f.draw(name, name);
+    }
+    f.read();
+    let id = f.photos()[0].id;
+    let is_there = |owner| f.library.is_folder_there(owner, id).unwrap();
+    assert!(is_there(None));
+    assert!(!is_there(Some(Uuid::from_u128(1))));
+    // Pulled, though the last reading found it.
+    let (path, aside) = (f.at(""), f.dir.path().join("aside"));
+    fs::rename(&path, &aside).unwrap();
+    assert!(!is_there(None));
+    // An empty mount point, also with something else in it.
+    fs::create_dir(&path).unwrap();
+    assert!(!is_there(None));
+    fs::write(path.join("note.txt"), "x").unwrap();
+    assert!(!is_there(None));
+    fs::remove_dir_all(&path).unwrap();
+    // Back, though the last reading did not find it.
+    assert_eq!(f.read().0, ReadEnd::Away);
+    fs::rename(&aside, &path).unwrap();
+    assert!(is_there(None));
+    // The disk answers, but nothing on it can be read.
+    fs::write(f.at(FAILED_DISK), "").unwrap();
+    assert!(!is_there(None));
+    fs::remove_file(f.at(FAILED_DISK)).unwrap();
+    // Only the files are gone: others are there, known or not.
+    fs::remove_file(f.at("1.jpg")).unwrap();
+    assert!(is_there(None));
+    fs::rename(f.at("2.jpg"), f.at("3.jpg")).unwrap();
+    assert!(is_there(None));
+    f.read();
+    assert!(is_there(None), "its file counts as missing by now");
+}

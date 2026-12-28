@@ -26,6 +26,7 @@ fn a_photo_of_a_tour_tells_its_time_and_tour() {
         json!({
             "day": "2026-02-28", "clock": "23:05",
             "tour": [s.place.tour, "Rund um den See"], "path": null, "here": true,
+            "folder_here": true,
             "label": {
                 "shows": "landscape", "people": 0, "words": ["Berg"], "sentence": "Ein Bild."
             },
@@ -41,6 +42,7 @@ fn a_photo_of_a_tour_tells_its_time_and_tour() {
         (&told["here"], &told["label"]),
         (&json!(false), &json!(null))
     );
+    assert_eq!(told["folder_here"], json!(true));
     app.delete_media(photo).unwrap();
     assert_eq!(code(info(photo)), "not_found");
 }
@@ -67,6 +69,7 @@ fn a_photo_of_a_folder_tells_its_day_and_path() {
         (&told["tour"], &told["label"]["words"]),
         (&json!(null), &json!(["See"]))
     );
+    assert_eq!(told["folder_here"], json!(true));
     // Each is looked for where it is said to be.
     assert_eq!(code(info(id, true)), "not_found");
     assert_eq!(code(info(Uuid::from_u128(4), false)), "not_found");
@@ -78,6 +81,15 @@ fn a_photo_of_a_folder_tells_its_day_and_path() {
         (&json!(file), &json!(false))
     );
     assert_eq!(told["label"]["words"], json!(["See"]));
+    assert_eq!(told["folder_here"], json!(false));
+    // Connected again, but without the file.
+    fs::rename(path.with_file_name("aside"), &path).unwrap();
+    fs::rename(&file, path.join("other.jpg")).unwrap();
+    let told = info(id, false).unwrap();
+    assert_eq!(
+        (&told["here"], &told["folder_here"]),
+        (&json!(false), &json!(true))
+    );
 }
 
 #[test]

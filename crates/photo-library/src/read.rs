@@ -1,6 +1,7 @@
 //! Reads a folder: lists its files, reads the photos that are new or changed,
 //! and notes what is missing. In the folder nothing is ever written.
 
+mod enter;
 mod list;
 #[cfg(test)]
 mod tests;

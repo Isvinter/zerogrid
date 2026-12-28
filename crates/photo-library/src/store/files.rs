@@ -70,6 +70,17 @@ impl Library {
         Ok(place.map(|kept| (kept.path, here.is_some())))
     }
 
+    /// The folders that have the photo, also those where its file is missing.
+    pub(crate) fn folders_of(&self, owner: Owner, photo: Uuid) -> Result<Vec<Uuid>, LibraryError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT f.folder FROM files f JOIN folders o ON o.id = f.folder
+             WHERE f.photo = ?1 AND o.owner = ?2",
+        )?;
+        let rows = stmt.query_map(params![photo, owner_key(owner)], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The files that are not missing.
     fn files_of(&self, owner: Owner, photo: Uuid) -> Result<Vec<Kept>, LibraryError> {
         let conn = self.conn();

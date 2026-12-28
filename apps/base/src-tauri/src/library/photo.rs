@@ -32,6 +32,9 @@ pub struct PhotoInfo {
     pub path: Option<String>,
     /// Whether the file is there now.
     pub here: bool,
+    /// If it is not: whether a folder that has it is connected now, so that only
+    /// the file is gone. Always `true` for photos of tours and those that are here.
+    pub folder_here: bool,
     pub label: Option<LabelView>,
 }
 
@@ -55,6 +58,7 @@ fn of_tour(app: &App, id: Uuid, zone: &TimeZone) -> CommandResult<PhotoInfo> {
         tour: Some((photo.track, name)),
         path: None,
         here,
+        folder_here: true,
         label: photo.label.map(LabelView::from),
     })
 }
@@ -62,6 +66,7 @@ fn of_tour(app: &App, id: Uuid, zone: &TimeZone) -> CommandResult<PhotoInfo> {
 fn of_folder(library: &Library, owner: Owner, id: Uuid) -> CommandResult<PhotoInfo> {
     let photo = library.content(owner, id)?.ok_or(LibraryError::NotFound)?;
     let place = library.place(owner, id)?;
+    let here = place.as_ref().is_some_and(|(_, here)| *here);
     let taken = photo.taken;
     let (day, clock) = told(
         taken.map(|taken| taken.local_ms),
@@ -71,7 +76,8 @@ fn of_folder(library: &Library, owner: Owner, id: Uuid) -> CommandResult<PhotoIn
         day,
         clock,
         tour: None,
-        here: place.as_ref().is_some_and(|(_, here)| *here),
+        here,
+        folder_here: here || library.is_folder_there(owner, id)?,
         path: place.map(|(path, _)| path.to_string_lossy().into_owned()),
         label: photo.label.map(to_tour).map(LabelView::from),
     })
