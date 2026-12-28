@@ -273,6 +273,7 @@ export class LibraryView {
     this.line.show({
       text: foundLine({ looks, found: count, total: found.total, unlabelled, away: narrowed ? 0 : (state?.away ?? 0) }),
       start: startOf(open, query),
+      away: (state?.away ?? 0) > 0,
       before: durationLine(open, state?.seconds_each ?? 0),
       query: looks || narrowed ? JSON.stringify(query) : "",
     });

@@ -368,7 +368,7 @@ fn files_of_tours_are_read_again_only_if_they_changed() {
 }
 
 #[test]
-fn a_folder_that_goes_away_does_not_end_the_run_as_a_failure() {
+fn a_folder_that_goes_away_leaves_the_run_and_is_told() {
     needs_ffmpeg!();
     let setup = Setup::new();
     // With a day, so that they come first.
@@ -384,10 +384,56 @@ fn a_folder_that_goes_away_does_not_end_the_run_as_a_failure() {
     let started = setup.begin(FOLDERS).unwrap();
     fs::remove_dir_all(&gone).unwrap();
     let (asked, told) = setup.run(&started, |_| Ok(berg()));
-    assert_eq!((asked, told.last()), (1, Some(&progress(4, 4))));
+    // None of its photos counts as done.
+    assert_eq!((asked, told.last()), (1, Some(&progress(1, 1))));
     let now = setup.state();
-    assert_eq!((now.running, now.problem), (None, None));
+    assert_eq!((now.running, now.problem), (None, Some("folder_away")));
     assert_eq!(setup.labelled(), (0, 1));
+    // The two of the tour are the same as two of them.
+    assert_eq!(setup.counts(), (1, 3, 1));
+    // The next run does not try them again; the reason stays to be seen.
+    assert!(setup.begin(FOLDERS).is_none());
+}
+
+#[test]
+fn a_disk_that_goes_after_the_first_photos_is_told() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    let path = setup.folder("a", &["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    let started = setup.begin(FOLDERS).unwrap();
+    let off = path.with_extension("off");
+    let told = std::cell::RefCell::new(Vec::new());
+    go_telling(
+        &setup.place,
+        &setup.accounts,
+        &started,
+        &|now| told.borrow_mut().push(now),
+        || {
+            played(move |n, _| {
+                assert!(n < 3);
+                if n == 2 {
+                    fs::rename(&path, &off).unwrap();
+                }
+                Ok(berg())
+            })
+        },
+    );
+    // The second was at the model already.
+    assert_eq!(told.borrow().last(), Some(&progress(2, 2)));
+    assert_eq!(setup.state().problem, Some("folder_away"));
+    assert_eq!(setup.labelled().1, 2);
+}
+
+#[test]
+fn a_deleted_file_is_no_folder_that_went() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    let path = setup.folder("a", &["c.jpg", "d.jpg"]);
+    let started = setup.begin(FOLDERS).unwrap();
+    fs::remove_file(path.join("c.jpg")).unwrap();
+    let (asked, told) = setup.run(&started, |_| Ok(berg()));
+    assert_eq!((asked, told.last()), (1, Some(&progress(2, 2))));
+    assert_eq!(setup.state().problem, None);
 }
 
 #[test]

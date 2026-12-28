@@ -475,6 +475,7 @@ export const de = {
   "labels.problem.ollama_old": "Ollama ist zu alt.",
   "labels.problem.ollama_error": "Ollama gibt keine brauchbare Antwort.",
   "labels.problem.not_here": "Die Adresse von Ollama ist nicht auf diesem Rechner.",
+  "labels.problem.folder_away": "Ein Fotoordner ist nicht mehr angeschlossen. Schließ ihn an, lies ihn neu ein und starte noch einmal.",
   "labels.problem.other": "Das Einordnen ist abgebrochen. Was fertig ist, bleibt erhalten.",
   "notes.none": "Noch keine Notizen",
   "notes.untranscribed": "(noch nicht transkribiert)",

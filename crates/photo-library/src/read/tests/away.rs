@@ -324,3 +324,54 @@ fn a_folder_is_entered_to_see_whether_it_is_there() {
     f.read();
     assert!(is_there(None), "its file counts as missing by now");
 }
+
+#[test]
+fn a_photo_without_its_file_tells_whether_its_folder_went() {
+    let f = Fixture::new();
+    for name in ["a", "b", "c"] {
+        f.draw(format!("{name}.jpg"), name);
+    }
+    f.read();
+    let [a, b] = ["a", "b"].map(|name| f.photo(name).unwrap().id);
+    let mut seen = Seen::default();
+    let mut gone = |photo| f.library.folders_gone(None, photo, &mut seen).unwrap();
+    // Its file is there, or only that is gone.
+    assert!(gone(a).is_empty());
+    fs::remove_file(f.at("a.jpg")).unwrap();
+    assert!(gone(a).is_empty());
+    assert_eq!(f.state().state, FolderState::Ready);
+    // The disk fails: the files still seem to be there.
+    write(&f.at(FAILED_DISK), b"");
+    assert_eq!(gone(b), [f.folder]);
+    assert_eq!(f.state().state, FolderState::Away);
+    // That is known now.
+    assert!(gone(b).is_empty());
+    fs::remove_file(f.at(FAILED_DISK)).unwrap();
+    f.read();
+    assert_eq!(f.state().state, FolderState::Ready);
+    // It is gone altogether, though it was found there before.
+    assert!(gone(b).is_empty());
+    fs::rename(f.at(""), f.dir.path().join("off")).unwrap();
+    let theirs = f
+        .library
+        .folders_gone(Some(Uuid::from_u128(1)), b, &mut Seen::default());
+    assert!(theirs.unwrap().is_empty());
+    assert_eq!(gone(b), [f.folder]);
+    // Only the deleted one is missing.
+    assert_eq!((f.state().state, f.state().missing), (FolderState::Away, 1));
+}
+
+#[test]
+fn one_file_that_cannot_be_read_is_no_folder_that_went() {
+    let f = Fixture::new();
+    f.draw("good.jpg", "good");
+    f.draw("bad.jpg", "bad");
+    f.read();
+    let photo = f.photo("bad").unwrap().id;
+    if !close(&f.at("bad.jpg")) {
+        return;
+    }
+    let gone = f.library.folders_gone(None, photo, &mut Seen::default());
+    assert!(gone.unwrap().is_empty());
+    assert_eq!(f.state().state, FolderState::Ready);
+}

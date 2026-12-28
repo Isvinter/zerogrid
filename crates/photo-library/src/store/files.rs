@@ -10,8 +10,11 @@ use super::{Library, mtime_ns, owner_key, path_of};
 use crate::{LibraryError, Owner};
 
 /// A file as it was when it was read.
-struct Kept {
-    path: PathBuf,
+pub(crate) struct Kept {
+    pub folder: Uuid,
+    /// Whether the folder was connected when it was last looked at.
+    pub is_ready: bool,
+    pub path: PathBuf,
     size: i64,
     mtime_ns: i64,
 }
@@ -22,7 +25,7 @@ impl Kept {
     }
 
     /// No link is followed.
-    fn is_there(&self) -> bool {
+    pub fn is_there(&self) -> bool {
         fs::symlink_metadata(&self.path).is_ok_and(|meta| self.is(&meta))
     }
 }
@@ -82,10 +85,10 @@ impl Library {
     }
 
     /// The files that are not missing.
-    fn files_of(&self, owner: Owner, photo: Uuid) -> Result<Vec<Kept>, LibraryError> {
+    pub(crate) fn files_of(&self, owner: Owner, photo: Uuid) -> Result<Vec<Kept>, LibraryError> {
         let conn = self.conn();
         let mut stmt = conn.prepare(
-            "SELECT o.path, f.path, f.size, f.mtime_ns
+            "SELECT o.path, f.path, f.size, f.mtime_ns, o.id, o.state = 'ready'
              FROM files f JOIN folders o ON o.id = f.folder
              WHERE f.photo = ?1 AND o.owner = ?2 AND f.missing = 0
              ORDER BY f.folder, f.path",
@@ -97,6 +100,8 @@ impl Library {
                 path: folder.join(file),
                 size: row.get(2)?,
                 mtime_ns: row.get(3)?,
+                folder: row.get(4)?,
+                is_ready: row.get(5)?,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)

@@ -8,7 +8,7 @@ import { button, check, make, textInput } from "./gear-form";
 import type { LabelScope } from "./api";
 import { currentLocale, t } from "./i18n";
 import type { LabelRun } from "./photo-run";
-import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
+import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, shownProblem, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
 
 speakWith(t, currentLocale);
 
@@ -124,6 +124,8 @@ export interface LabelLineShown {
   start: string | null;
   /** What stands before that button; empty or left out: nothing. */
   before?: string;
+  /** Photos without a label are in folders that are not connected. */
+  away?: boolean;
   /** Tells one search from another; empty: nothing is looked for. */
   query?: string;
 }
@@ -191,7 +193,7 @@ export class LabelLine {
     const focused = this.el.contains(document.activeElement);
     // A run elsewhere says nothing where all is done.
     const runs = start !== null && run.busy();
-    const problem = start !== null && !runs ? run.problem : null;
+    const problem = shownProblem({ problem: run.problem, runs, start, away: shown?.away === true, library: this.host.tours() === "library" });
     say(this.text, shown?.text ?? "");
     this.said.hidden = problem === null && this.text.textContent === "";
     this.problem.hidden = problem === null;
@@ -206,7 +208,7 @@ export class LabelLine {
     else this.start.setAttribute("aria-describedby", this.before.id);
     this.progress.hidden = !runs;
     if (runs) this.drawRun();
-    this.el.hidden = !runs && start === null && this.text.textContent === "";
+    this.el.hidden = !runs && start === null && problem === null && this.text.textContent === "";
     this.speak(shown && { query: shown.query ?? "", text: shown.text, problem, runs, open: start !== null });
     if (!focused || (document.activeElement as HTMLElement | null)?.getClientRects().length) return;
     const next = [this.stop, this.start].find((b) => b.getClientRects().length > 0);

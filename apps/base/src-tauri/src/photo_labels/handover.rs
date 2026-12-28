@@ -1,13 +1,13 @@
 //! The same photo may lie in a folder and in tours, whose photos are in another
 //! database. What is known of one holds for all: the model is asked once.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use core_app::{App, AppError, PhotoRange};
 use core_storage::{PhotoLabel, StorageError};
-use photo_library::{Label, Library, Owner, TourPrint};
+use photo_library::{Label, Library, Owner, Seen, TourPrint};
 use uuid::Uuid;
 
 use super::Target;
@@ -62,6 +62,7 @@ pub struct Twins<'a> {
     /// Whether the owner has folders. Without them no file is read.
     on: Cell<bool>,
     complained: Cell<bool>,
+    seen: RefCell<Seen>,
 }
 
 impl<'a> Twins<'a> {
@@ -80,6 +81,7 @@ impl<'a> Twins<'a> {
             go_on,
             on: Cell::new(false),
             complained: Cell::new(false),
+            seen: RefCell::default(),
         }
     }
 
@@ -212,6 +214,16 @@ impl<'a> Twins<'a> {
                 None
             }),
         }
+    }
+
+    /// Whether a folder with this photo, which could not be prepared, went. The
+    /// disk is looked at, so no lock is held.
+    pub fn is_folder_gone(&self, photo: Uuid) -> CommandResult<bool> {
+        let Some(library) = self.library else {
+            return Ok(false);
+        };
+        let gone = library.folders_gone(self.owner, photo, &mut self.seen.borrow_mut())?;
+        Ok(!gone.is_empty())
     }
 
     /// `false`: the photo is gone, or has a label.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, readKnown, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, shownProblem, readKnown, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -56,6 +56,25 @@ test("why no photo is labelled is told in the words of the models of the books",
   }
   assert.equal(problemLine("model_gone"), de["books.halted.model_gone"]);
   for (const code of ["io", "storage", "unknown"]) assert.equal(problemLine(code), "Das Einordnen ist abgebrochen. Was fertig ist, bleibt erhalten.");
+});
+
+test("a photo folder that went is told, also when only its photos are left", () => {
+  assert.equal(
+    problemLine("folder_away"),
+    "Ein Fotoordner ist nicht mehr angeschlossen. Schließ ihn an, lies ihn neu ein und starte noch einmal.",
+  );
+  const all = { problem: "folder_away", runs: false, start: "Einordnen", away: true, library: true };
+  assert.equal(shownProblem(all), "folder_away");
+  assert.equal(shownProblem({ ...all, start: null }), "folder_away");
+  assert.equal(shownProblem({ ...all, runs: true }), null);
+  // Nothing is left that is not labelled.
+  assert.equal(shownProblem({ ...all, start: null, away: false }), null);
+  // A tour has nothing to do with folders.
+  assert.equal(shownProblem({ ...all, library: false }), null);
+  // Other problems only where there is something to start.
+  assert.equal(shownProblem({ ...all, problem: "model_gone", library: false }), "model_gone");
+  assert.equal(shownProblem({ ...all, problem: "model_gone", start: null }), null);
+  assert.equal(shownProblem({ ...all, problem: null }), null);
 });
 
 test("a search begins once nothing was typed for a while, and at once with a kind", async () => {

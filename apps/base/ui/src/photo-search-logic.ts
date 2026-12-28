@@ -94,6 +94,7 @@ export function problemLine(code: string): string {
     case "ollama_error":
     case "not_here":
     case "no_model":
+    case "folder_away":
       return say(`labels.problem.${code}`);
     case "model_gone":
       return say("books.halted.model_gone");
@@ -104,6 +105,22 @@ export function problemLine(code: string): string {
 
 /** Problems of Ollama or a model: what to do about them is found in "Einstellungen → Kreativ". */
 export const MODEL_PROBLEMS: readonly string[] = ["ollama_silent", "ollama_old", "ollama_error", "not_here", "no_model", "model_gone"];
+
+/** Which problem of the run a line tells, if any. */
+export function shownProblem({ problem, runs, start, away, library }: {
+  problem: string | null;
+  runs: boolean;
+  /** The button of the line; `null`: nothing is left to label. */
+  start: string | null;
+  /** There are photos without a label whose folders are not connected. */
+  away: boolean;
+  /** The line stands for the photos of folders too. */
+  library: boolean;
+}): string | null {
+  if (problem === null || runs) return null;
+  if (problem === "folder_away") return library && (start !== null || away) ? problem : null;
+  return start === null ? null : problem;
+}
 
 /** What a line about labels shows. */
 export interface LineShown {

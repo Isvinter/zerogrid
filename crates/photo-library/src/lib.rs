@@ -17,7 +17,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub use date::day_of_name;
-pub use read::{ReadEnd, ReadProgress, print_of};
+pub use read::{ReadEnd, ReadProgress, Seen, print_of};
 pub use store::{Content, Library, TourPrint};
 
 /// Whose folders and photos; `None`: of this device, without an account.

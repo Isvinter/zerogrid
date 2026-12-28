@@ -1,6 +1,7 @@
 //! The work of a run. It knows nothing of the window: whoever runs it is told
 //! how far it is.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -11,12 +12,13 @@ use core_book::{
 };
 use core_storage::PhotoLabel;
 use photo_library::print_of;
+use uuid::Uuid;
 
 use super::handover::{Files, Twins};
-use super::{Next, PhotoLabels, Progress, Started, Target};
+use super::{Next, PhotoLabels, Progress, Started, Target, folders};
 use crate::account::Accounts;
 use crate::books::{Books, owner_of};
-use crate::error::CommandError;
+use crate::error::{CommandError, CommandResult};
 use crate::library::Photos;
 use crate::pictures;
 
@@ -133,10 +135,12 @@ impl Work<'_> {
         let mut failures = 0;
         // Of the last photo that could not be prepared, if none could since.
         let mut problem = None;
+        // Why photos were left out, if a folder went.
+        let mut away = None;
         loop {
             self.go_on()?;
             let busy = self.books.is_busy();
-            let photo = match self.labels.next(self.started, busy, problem) {
+            let photo = match self.labels.next(self.started, busy, problem.or(away)) {
                 Next::Photo(photo) => photo,
                 Next::Wait => {
                     self.wait_for_books()?;
@@ -169,7 +173,12 @@ impl Work<'_> {
                     self.leave_out_twin(twins, photo);
                     self.label(twins, photo, &jpeg, prepared_in, describer, &mut held)?;
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if wanted && self.leave_out_gone(twins, photo) {
+                        away = Some("folder_away");
+                        continue;
+                    }
+                }
                 Err(error) => {
                     failures += 1;
                     self.labels.failed(photo);
@@ -201,6 +210,33 @@ impl Work<'_> {
             Ok(None) => {}
             Err(e) => {
                 twins.complain(&e);
+            }
+        }
+    }
+
+    /// Whether the photo was not prepared because its folder went. Then all are
+    /// taken out of the run that are in no other folder, this one too.
+    fn leave_out_gone(&self, twins: &Twins, photo: Target) -> bool {
+        let Target::Folder(id) = photo else {
+            return false;
+        };
+        let left = || -> CommandResult<Option<HashSet<Uuid>>> {
+            if !twins.is_folder_gone(id)? {
+                return Ok(None);
+            }
+            let library = self.photos.library()?;
+            let left = folders::open(self.app, library, self.started.owner)?;
+            Ok(Some(left.into_iter().map(|photo| photo.id).collect()))
+        };
+        match left() {
+            Ok(Some(left)) => {
+                self.labels.keep_in_folders(self.started, photo, &left);
+                true
+            }
+            Ok(None) => false,
+            Err(e) => {
+                twins.complain(&e);
+                false
             }
         }
     }

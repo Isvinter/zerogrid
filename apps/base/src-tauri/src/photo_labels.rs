@@ -314,6 +314,25 @@ impl PhotoLabels {
         }
     }
 
+    /// Takes photos of folders out of the run, but for those `left`: also `now`,
+    /// which has its turn.
+    fn keep_in_folders(&self, started: &Started, now: Target, left: &HashSet<Uuid>) {
+        let mut state = self.state();
+        let Some(running) = state.of(started) else {
+            return;
+        };
+        let Running { open, taken, .. } = running;
+        open.retain(|photo| {
+            let stays = matches!(photo, Target::Folder(id) if left.contains(id))
+                || matches!(photo, Target::Tour(_));
+            if !stays {
+                taken.remove(photo);
+            }
+            stays
+        });
+        taken.remove(&now);
+    }
+
     /// The model answered for a photo.
     fn took(&self, time: Duration) {
         let took = &mut self.state().took;

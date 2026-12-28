@@ -27,6 +27,7 @@ use crate::date::day_of_name;
 use crate::preview::Previews;
 use crate::store::{Ending, NewFile, mtime_ns};
 use crate::{Library, LibraryError, Owner, Taken};
+pub use enter::Seen;
 use list::{Found, list};
 
 /// How many files are read at the same time.
