@@ -36,6 +36,10 @@ export class FoldersPage {
   private active: "page" | "row" | null = null;
   /** What was last in sight. */
   private seen: FoldersSeen | null = null;
+  /** For the self-test only: answers questions instead of the dialog. */
+  autoConfirm: ((question: string) => boolean) | null = null;
+  /** For the self-test only: the folder that is chosen, instead of the dialog. */
+  autoFolder: (() => string | null) | null = null;
   /** One thing at a time: a second click while a dialog opens does nothing. */
   private acting = false;
 
@@ -68,12 +72,20 @@ export class FoldersPage {
   /** Asks for a folder and adds it. */
   add(): Promise<void> {
     return this.act(async (here) => {
-      const path = await this.host.chooseFolder();
+      const path = await this.chooseFolder();
       if (path === null || !here()) return;
       const id = await photoFolders.add(path);
       await this.list.refresh();
       if (this.active === "page") this.known.get(id)?.el.scrollIntoView({ block: "nearest" });
     });
+  }
+
+  private async chooseFolder(): Promise<string | null> {
+    return this.autoFolder ? this.autoFolder() : this.host.chooseFolder();
+  }
+
+  private async confirm(question: string): Promise<boolean> {
+    return this.autoConfirm ? this.autoConfirm(question) : this.host.confirm(question);
   }
 
   private forgetSeen(): void {
@@ -130,14 +142,14 @@ export class FoldersPage {
     },
     move: ({ id }) =>
       void this.act(async (here) => {
-        const path = await this.host.chooseFolder();
+        const path = await this.chooseFolder();
         if (path === null || !here()) return;
         await photoFolders.move(id, path);
         await this.list.refresh();
       }),
     remove: (folder) =>
       void this.act(async (here) => {
-        if (!(await this.host.confirm(removeQuestion(folder))) || !here()) return;
+        if (!(await this.confirm(removeQuestion(folder))) || !here()) return;
         await photoFolders.remove(folder.id);
         await this.list.refresh();
       }),
@@ -146,7 +158,7 @@ export class FoldersPage {
       void this.act(async (here) => {
         const answer = await askTidy({
           count: photoFolders.tidyCount,
-          confirm: (n) => this.host.confirm(tidyQuestion(this.list.folders ?? [], n)),
+          confirm: (n) => this.confirm(tidyQuestion(this.list.folders ?? [], n)),
           here,
         });
         if (answer === "no") return;

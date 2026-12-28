@@ -16,6 +16,7 @@ mod error;
 mod events;
 mod flights;
 mod library;
+mod library_selftest;
 mod live;
 mod media;
 mod messages;
@@ -57,6 +58,7 @@ fn main() -> ExitCode {
     if let Err(reason) = selftest::check()
         .and_then(|()| book_selftest::check_folder())
         .and_then(|()| photo_selftest::check_folder())
+        .and_then(|()| library_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -131,7 +133,12 @@ fn main() -> ExitCode {
             let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &mut books)?);
-            app.manage(photo_selftest::start(&core, &books)?);
+            let (played, made) = library_selftest::start(&core, &books)?;
+            app.manage(match library_selftest::is_on() {
+                true => played,
+                false => photo_selftest::start(&core, &books)?,
+            });
+            app.manage(made);
             app.manage(books);
             app.manage(library::Photos::open(&dir));
             app.manage(core);
@@ -404,6 +411,8 @@ fn main() -> ExitCode {
             book_selftest::selftest_books_do,
             photo_selftest::selftest_photos,
             photo_selftest::selftest_photos_do,
+            library_selftest::selftest_library,
+            library_selftest::selftest_library_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

@@ -59,6 +59,9 @@
  *    remove them with their account, report, exit, see books-selftest.ts.
  *    With OUTDOOR_SELFTEST_BOOKS_PART=change, then =restart: change a book, and
  *    look at it after a new start, see books-selftest-change.ts.
+ *  - OUTDOOR_SELFTEST_LIBRARY=1: photo folders and the area "Fotos" with invented
+ *    folders and a played Ollama, report, exit, see library-selftest.ts. Then with
+ *    OUTDOOR_SELFTEST_LIBRARY_PART=restart: look at them after a new start.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -99,6 +102,8 @@ import { gearSelfTest } from "./gear-selftest";
 import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
 import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
+import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
+import type { FoldersPage } from "./folders-view";
 import type { BooksView } from "./books-view";
 import { bodySelfTest } from "./body-selftest";
 import type { BodyForm } from "./body-form";
@@ -6228,6 +6233,7 @@ export async function runDiagnostics(
   replay: ReplayBar,
   body: BodyForm,
   booksView: BooksView,
+  folders: FoldersPage,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6252,6 +6258,8 @@ export async function runDiagnostics(
   if (bookTours) return booksSelfTest(view, toursPanel, booksView, bookTours);
   const madePhotos = await invoke<PhotosSelftestSetup | null>("selftest_photos");
   if (madePhotos) return photoSelfTest(toursPanel, madePhotos);
+  const madeFolders = await invoke<LibrarySelftestSetup | null>("selftest_library");
+  if (madeFolders) return librarySelfTest(folders, madeFolders);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

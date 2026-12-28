@@ -1,7 +1,8 @@
 //! What stands behind the photos self-test (`OUTDOOR_SELFTEST_PHOTOS`, the page
 //! drives it, see docs/ENTWICKELN.md): invented tours with drawn photos, and an
 //! Ollama played in this process that knows each photo by the number drawn on
-//! it. As in `book_selftest.rs`, the real one is never asked.
+//! it. As in `book_selftest.rs`, the real one is never asked. The self-test of
+//! the photo folders uses the same, see `library_selftest.rs`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,7 @@ use crate::book_selftest::{
 };
 use crate::books::Books;
 use crate::error::{CommandError, CommandResult};
+use crate::library_selftest;
 use crate::selftest::check;
 use crate::share::blocking;
 
@@ -38,9 +40,11 @@ const KEPT: &str = "selftest-photos.json";
 const EXTRA: &str = "selftest-photo.jpg";
 const EXTRA_NUMBER: u8 = 90;
 
-/// The tours: name, day in August 2026, numbers of the photos. More photos than
-/// the hits of all tours show at once.
-const TOURS: [(&str, u8, std::ops::RangeInclusive<u8>); 3] = [
+/// A tour to make: name, day in August 2026, numbers of the photos.
+pub(crate) type TourPlan = (&'static str, u8, std::ops::RangeInclusive<u8>);
+
+/// More photos than the hits of all tours show at once.
+const TOURS: [TourPlan; 3] = [
     ("Seeweg", 15, 1..=6),
     ("Hüttenweg", 16, 11..=14),
     ("Waldweg", 17, 21..=84),
@@ -84,11 +88,11 @@ struct Now {
 }
 
 #[derive(Clone, Serialize)]
-struct MadeTour {
+pub(crate) struct MadeTour {
     id: Uuid,
     name: &'static str,
     /// The photos with their numbers, in order.
-    photos: Vec<(u8, Uuid)>,
+    pub(crate) photos: Vec<(u8, Uuid)>,
 }
 
 /// What the page needs to know.
@@ -178,14 +182,24 @@ pub fn check_folder() -> Result<(), String> {
     }
 }
 
-/// Starts the played Ollama, has `books` ask it, and makes the tours. Base must
-/// not go on if this fails: it would ask the real one.
+/// Starts the played Ollama and makes the tours. Base must not go on if this
+/// fails: it would ask the real one.
 pub fn start(app: &App, books: &Books) -> Result<PlayedPhotos, String> {
-    let played = PlayedPhotos::default();
     if !is_on() {
-        return Ok(played);
+        return Ok(PlayedPhotos::default());
     }
+    let played = play(books)?;
+    if !is_restart()? {
+        *lock(&played.tours) = make_tours(app, &TOURS)?;
+        draw(EXTRA_NUMBER, &data_file(EXTRA)).map_err(|e| format!("{EXTRA}: {e}"))?;
+    }
+    Ok(played)
+}
+
+/// Starts the played Ollama and has `books` ask it.
+pub(crate) fn play(books: &Books) -> Result<PlayedPhotos, String> {
     check()?;
+    let played = PlayedPhotos::default();
     let play = Arc::clone(&played.play);
     let server = Server::try_start(move |request| answer(request, &play))
         .map_err(|e| format!("the played Ollama: {e}"))?;
@@ -198,22 +212,26 @@ pub fn start(app: &App, books: &Books) -> Result<PlayedPhotos, String> {
         return Err("the address of the played Ollama was not kept".to_owned());
     }
     *lock(&played.server) = Some(server);
-    if !is_restart()? {
-        *lock(&played.tours) = make_tours(app)?;
-        draw(EXTRA_NUMBER, &data_file(EXTRA)).map_err(|e| format!("{EXTRA}: {e}"))?;
-    }
     Ok(played)
+}
+
+impl PlayedPhotos {
+    /// Where the played Ollama is; empty once it is stopped.
+    pub(crate) fn address(&self) -> String {
+        let server = lock(&self.server);
+        server.as_ref().map(Server::address).unwrap_or_default()
+    }
 }
 
 fn data_file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(DATA_DIR_ENV).unwrap_or_default()).join(name)
 }
 
-fn make_tours(app: &App) -> Result<Vec<MadeTour>, String> {
+pub(crate) fn make_tours(app: &App, plans: &[TourPlan]) -> Result<Vec<MadeTour>, String> {
     let failed = |e: core_app::AppError| format!("the tours: {e}");
     std::fs::create_dir_all(app.media_dir()).map_err(|e| format!("media: {e}"))?;
     let mut made = Vec::new();
-    for (name, day, numbers) in TOURS {
+    for (name, day, numbers) in plans.iter().cloned() {
         let tours = app.import_gpx(&gpx(name, day), None).map_err(failed)?;
         let tour = tours.first().ok_or("the tours: none was imported")?.id;
         let mut photos = Vec::new();
@@ -257,7 +275,7 @@ fn gpx(name: &str, day: u8) -> String {
     )
 }
 
-fn draw(number: u8, file: &Path) -> image::ImageResult<()> {
+pub(crate) fn draw(number: u8, file: &Path) -> image::ImageResult<()> {
     let (width, height) = SIZE;
     let stripe = |x: u32| x * STRIPES / width;
     let picture = GrayImage::from_fn(width, height, |x, _| {
@@ -352,7 +370,7 @@ fn answer(request: &Request, play: &Play) -> Reply {
 }
 
 fn allowed() -> CommandResult<()> {
-    if !is_on() {
+    if !is_on() && !library_selftest::is_on() {
         return Err(CommandError::task(&format!(
             "{SELFTEST_PHOTOS_ENV} is not set"
         )));
@@ -375,11 +393,10 @@ pub fn selftest_photos(handle: AppHandle) -> CommandResult<Option<SelftestPhotos
         false => Value::Null,
     };
     let played = handle.state::<PlayedPhotos>();
-    let ollama = lock(&played.server).as_ref().map(Server::address);
     Ok(Some(SelftestPhotos {
         tours: lock(&played.tours).clone(),
         extra: data_file(EXTRA),
-        ollama: ollama.unwrap_or_default(),
+        ollama: played.address(),
         kept,
     }))
 }
