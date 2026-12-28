@@ -261,9 +261,17 @@ test("a text is printed if its place is on a page that is", () => {
   const book = bookWith();
   const caption = setText({ Caption: "b" }, "x");
   assert.equal(isPrinted(book, caption), true);
-  assert.equal(isPrinted(book, setText(quote(0, true), "x")), true);
+  assert.equal(isPrinted(book, setText(quote(0), "x")), true);
+  assert.equal(isPrinted(book, setText({ DayText: 0 }, "x")), true);
   // The photo was replaced: it is on no page.
   assert.equal(isPrinted(book, setText({ Caption: "c" }, "x")), false);
+  // Another layout has no place for the quote and the text of the day: they can be chosen, but are not printed.
+  const { spots } = book.parts[1];
+  book.parts[1].spots = spots.filter(({ kind }) => kind !== "quote" && kind !== "day_text");
+  for (const which of [quote(0), { DayText: 0 }, quote(0, true)]) {
+    assert.equal(partOf(book, textPlace(which)) !== null, true);
+    assert.equal(isPrinted(book, setText(which, "x")), false);
+  }
   assert.equal(leftOutPartOf(book, textPlace({ Caption: "c" })), null);
   assert.equal(leftOutPartOf(book, textPlace({ Caption: "b" })), null);
   // A left out part has no spots any more, but still its photos and texts.

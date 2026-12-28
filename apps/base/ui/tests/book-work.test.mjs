@@ -152,6 +152,16 @@ test("without a file nothing is written", async () => {
   assert.deepEqual([seen.states, seen.written], [["asks", null], 0]);
 });
 
+test("a text that failed meanwhile stops the PDF without an error", async () => {
+  const { pdf, waits, seen } = saving();
+  const done = pdf.save(book, false);
+  waits.ask.resolve("/x.pdf");
+  waits.ready.resolve();
+  waits.write.resolve(null);
+  await done;
+  assert.deepEqual([seen.states, seen.saved, seen.failed], [["asks", "draws", "writes", null], [], []]);
+});
+
 test("an error is told, and the next try is free", async () => {
   const { pdf, waits, seen } = saving();
   const done = pdf.save(book, false);

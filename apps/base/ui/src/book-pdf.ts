@@ -30,6 +30,11 @@ export class BookPdf {
   private readonly saving: PdfSaving;
   /** The text the last PDF was not saved for, as it is said. */
   private missing: { book: string; what: string } | null = null;
+  /** The book of which it is said that a PDF was saved. */
+  private savedOf: string | null = null;
+  /** It was changed since, but another PDF is being saved. */
+  private outdated = false;
+  private state: PdfState = null;
 
   constructor(private readonly host: BookPdfHost) {
     this.saving = new PdfSaving({
@@ -37,9 +42,10 @@ export class BookPdf {
       drawing: ({ id }) => host.maps.busy(id),
       ready: ({ id }) => host.maps.ready(id, MAPS_MS),
       write: async ({ id }, print, path) => {
-        // Changed while the file was chosen or the maps were drawn. What cannot be stored was told.
-        await host.stored(id);
-        return books.pdf(id, print, path);
+        // Something may have been typed while the file was chosen or the maps were drawn.
+        if (await host.stored(id)) return books.pdf(id, print, path);
+        this.toldUnstored(id);
+        return null;
       },
       changed: (state) => this.show(state),
       saved: (book, saved, print) => this.told(book, saved, print),
@@ -55,11 +61,20 @@ export class BookPdf {
   /** What was said of a book goes with it. */
   clear(): void {
     this.missing = null;
+    this.savedOf = null;
+    this.outdated = false;
     $("book-saved").replaceChildren();
   }
 
-  /** A book is another one: the text that held up its PDF may be stored now, or have no place any more. */
+  /**
+   * A book is another one: a PDF saved of it is not that of the book any more,
+   * and the text that held one up may be stored now, or have no place any more.
+   */
   changed(book: string): void {
+    if (this.savedOf === book) {
+      if (this.state === null) this.clear();
+      else this.outdated = true;
+    }
     if (this.missing?.book !== book) return;
     const text = this.host.unstored(book);
     if (text === null) this.clear();
@@ -98,12 +113,13 @@ export class BookPdf {
   }
 
   private show(state: PdfState): void {
+    this.state = state;
     const { button } = this;
     const title = $("book-title");
     const focused = document.activeElement === button;
     button.disabled = state !== null;
     button.textContent = t(state === "draws" ? "books.pdf.drawing" : state === "writes" ? "books.pdf.saving" : "books.pdf");
-    if (state === "draws" || state === "writes") this.clear();
+    if (state === "draws" || state === "writes" || (state === null && this.outdated)) this.clear();
     // Greyed out it loses the focus, and gets it back afterwards.
     if (focused) title.focus({ preventScroll: true });
     if (state === null && document.activeElement === title) button.focus({ preventScroll: true });
@@ -122,6 +138,7 @@ export class BookPdf {
       this.clear();
       text.show();
     });
+    this.clear();
     const line = make("div", "book-news");
     line.append(make("p", "", said), show);
     $("book-saved").replaceChildren(line);
@@ -133,7 +150,8 @@ export class BookPdf {
       this.host.showMessage(t("books.pdf.saved.named", { title: title || t("books.no_title"), n: pages }));
       return;
     }
-    this.missing = null;
+    this.clear();
+    this.savedOf = id;
     const said: HTMLElement[] = [make("p", "", t("books.pdf.saved", { n: pages }))];
     if (print && coarse.length > 0) {
       const list = make("ul");

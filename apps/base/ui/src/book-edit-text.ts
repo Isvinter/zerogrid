@@ -42,7 +42,6 @@ export class BookTextPanel {
     this.field.setAttribute("aria-labelledby", "book-edit-title");
     this.count.id = "book-text-count";
     this.emoji.id = "book-text-emoji";
-    this.field.setAttribute("aria-describedby", `${this.count.id} ${this.emoji.id}`);
     this.field.addEventListener("input", () => this.renderCount());
     // Like the name of a tour: stored with Enter and when the field is left.
     this.field.addEventListener("change", () => this.commit());
@@ -137,7 +136,10 @@ export class BookTextPanel {
     this.count.textContent = text;
     this.count.classList.toggle("over", over);
     this.field.setAttribute("aria-invalid", String(over));
-    this.emoji.hidden = !hasEmoji(this.field.value);
+    const emoji = hasEmoji(this.field.value);
+    this.emoji.hidden = !emoji;
+    // A hidden note would be read out all the same.
+    this.field.setAttribute("aria-describedby", emoji ? `${this.count.id} ${this.emoji.id}` : this.count.id);
     this.clear.disabled = this.field.value === "";
   }
 

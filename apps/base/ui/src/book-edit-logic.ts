@@ -236,10 +236,10 @@ export function hasText(book: OpenBook, edit: BookEdit): boolean {
   return words === null ? form.edited === null : shown(form) === words;
 }
 
-/** Whether the text of an edit has a place on a page that is printed. */
+/** Whether the text of an edit has a place on a page that is printed. That it can be chosen is not enough. */
 export function isPrinted(book: OpenBook, edit: BookEdit): boolean {
   const which = textEdited(edit);
-  return which !== null && partOf(book, textPlace(which)) !== null;
+  return which !== null && book.parts.some((part) => !part.left_out && hasSpot(part, textKey(which)));
 }
 
 /**

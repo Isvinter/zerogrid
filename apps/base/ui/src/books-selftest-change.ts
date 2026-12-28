@@ -93,6 +93,19 @@ async function turnTo(part: number): Promise<void> {
   }
 }
 
+/** Presses something that changes the part in sight, and waits until it is seen. */
+async function changeOf(id: string, part: number, press: () => void): Promise<void> {
+  const before = (await books.open(id)).parts[part]!.key;
+  press();
+  await untilCore("the change", async () => (await books.open(id)).parts[part]!.key !== before, SHOWN_MS);
+  await drawn(id, part);
+}
+
+const placesOf = ({ spots }: BookPart) => JSON.stringify(spots.map(({ kind, x, y, w, h }) => [kind, x, y, w, h]));
+
+/** Longer than a caption may be. */
+const TOO_LONG = "Sehr lang ".repeat(14).trim();
+
 async function pdfWords(tools: BookTools): Promise<{ pages: number; words: string }> {
   const pages = await tools.save("screen");
   const words = await act<string>({ op: "pdf_text" });
@@ -125,12 +138,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
   });
   pageWatch.observe($("book-stage"), { childList: true, subtree: true });
 
-  const change = async (part: number, press: () => void) => {
-    const before = (await open()).parts[part]!.key;
-    press();
-    await untilCore("the change", async () => (await open()).parts[part]!.key !== before, SHOWN_MS);
-    await drawn(id, part);
-  };
+  const change = (part: number, press: () => void) => changeOf(id, part, press);
   const candidates = async () => {
     click($("book-photo-other"));
     await until("photos to choose", () => tiles().length > 0);
@@ -333,8 +341,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     await untilCore("the text stored", async () => (await captionNow()) === "Am Steg", SHOWN_MS);
     await drawn(id, part);
     // Too long: it stays in the field, the PDF waits for it and leads to it.
-    const long = "Sehr lang ".repeat(14).trim();
-    typeText(long);
+    typeText(TOO_LONG);
     click(spotsOf("photo:")[0]!);
     await until("why it is not stored", () => said() !== "", SHOWN_MS);
     const why = said().includes(t("books.edit.error.too_long", { most: book.most.caption }));
@@ -345,7 +352,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     click(menuItem("screen")!);
     await until("why there is no PDF", () => document.getElementById("book-unstored-show") !== null, SHOWN_MS);
     click($("book-unstored-show"));
-    const led = chosen() === caption && field().value === long;
+    const led = chosen() === caption && field().value === TOO_LONG;
     // Turning the page stores it.
     typeText(CAPTION);
     click($("book-next"));
@@ -354,6 +361,34 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     await turnTo(part);
     await drawn(id, part);
     return allTrue({ focused, why, closing, led });
+  });
+
+  await run("text_typed_while_the_file_is_chosen", async () => {
+    const file = view.autoSave!;
+    click(spot(caption)!);
+    view.autoSave = (name) => {
+      typeText(TOO_LONG);
+      return file(name);
+    };
+    try {
+      click($("book-pdf"));
+      await until("menu of the PDF", () => menuItem("screen") !== null);
+      click(menuItem("screen")!);
+      await until("an end", () => $("book-saved").childElementCount > 0 && !button("book-pdf").disabled, SHOWN_MS);
+    } finally {
+      view.autoSave = file;
+    }
+    const why = document.getElementById("book-unstored-show") !== null;
+    const no_file = await act({ op: "pdf" }).then(
+      () => false,
+      () => true,
+    );
+    typeText(CAPTION);
+    pressEnter(field());
+    await until("no word of it", () => $("book-saved").childElementCount === 0, SHOWN_MS);
+    const stored = (await captionNow()) === CAPTION;
+    pressKey("Escape");
+    return allTrue({ why, no_file, stored });
   });
 
   await run("rewrite_kept_what_was_typed", async () => {
@@ -426,12 +461,11 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     const before = (await open()).parts[part]!;
     await change(part, () => click($("book-layout-next")));
     const now = (await open()).parts[part]!;
-    const places = (one: BookPart) => JSON.stringify(one.spots.map(({ kind, x, y, w, h }) => [kind, x, y, w, h]));
     const listed = rows().includes(t("books.change.layout"));
     const row = all("#book-changes li").find((one) => one.querySelector("span")!.textContent === t("books.change.layout"))!;
-    const moved = places(now) !== places(before);
+    const moved = placesOf(now) !== placesOf(before);
     await change(part, () => click(row.querySelector("button")!));
-    const back = places((await open()).parts[part]!) === places(before) && !rows().includes(t("books.change.layout"));
+    const back = placesOf((await open()).parts[part]!) === placesOf(before) && !rows().includes(t("books.change.layout"));
     const texts = (await captionNow()) === CAPTION && (await dayTextNow()) === DAY_TEXT;
     return allTrue({ listed, moved, back, texts });
   });
@@ -442,6 +476,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
   await run("photo_left_out_and_back", async () => {
     const photo = spotsOf("photo:").at(-1)!.dataset.place!;
     const changed = rows().length;
+    const { spots } = (await open()).parts[part]!;
     click(spot(photo)!);
     await change(part, () => click($("book-photo-out")));
     const gone = spot(photo) === null && chosen() === null;
@@ -450,7 +485,7 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     const row = all("#book-changes li").find((one) => one.querySelector("span")!.textContent === line);
     if (!row) return { gone, rows: rows() };
     await change(part, () => click(row.querySelector("button")!));
-    return allTrue({ gone, back: spot(photo) !== null, rows: rows().length === changed });
+    return allTrue({ gone, back: JSON.stringify((await open()).parts[part]!.spots) === JSON.stringify(spots), rows: rows().length === changed });
   });
 
   await run("text_without_a_place", async () => {
@@ -460,10 +495,11 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     const { suggested } = textOf(await open(), which)!;
     const changed = rows().length;
     click(spot(words)!);
-    const no_emoji = !seen("book-text-emoji");
+    const told = () => field().getAttribute("aria-describedby")!.split(" ").includes("book-text-emoji");
+    const no_emoji = !seen("book-text-emoji") && !told();
     const long = `${"Sehr lang ".repeat(14)}🌧`;
     typeText(long);
-    const emoji = seen("book-text-emoji");
+    const emoji = seen("book-text-emoji") && told();
     pressKey("Escape");
     await until("why it is not stored", () => said() !== "", SHOWN_MS);
     click($("book-pdf"));
@@ -551,10 +587,13 @@ export async function changeSteps(tools: ChangeTools, way: string): Promise<void
     const fewer = (await open()).entry.pages === pages - 2;
     const without = await pdfWords(tools);
     const printed = without.pages === whole.pages - 2 && !without.words.includes(CAPTION) && !without.words.includes(DAY_TEXT);
+    const said = $("book-saved").childElementCount > 0;
     click($("book-spread-out"));
     await until("the page again", () => document.querySelector(".book-page.left-out") === null && all(".book-spot").length > 0, SHOWN_MS);
+    // That PDF is not the one of this book any more.
+    const outdated = said && $("book-saved").childElementCount === 0;
     const back = (await open()).entry.pages === pages && (await captionNow()) === CAPTION;
-    return allTrue({ label, fewer, printed, back });
+    return allTrue({ label, fewer, printed, outdated, back });
   });
 
   await run("pdf_has_the_changes", async () => {
@@ -666,6 +705,66 @@ export async function restartSteps(tools: BookTools, kept: Kept): Promise<void> 
     undoFirst();
     await untilCore("the suggested text", async () => textOf(await books.open(id), which)?.edited === null, SHOWN_MS);
     await until("the field", () => field().value === before.photos[which.Caption]!.caption.suggested, SHOWN_MS);
+    pressKey("Escape");
     return true;
+  });
+
+  const undo = async (at: number, line: string) => {
+    const row = all("#book-changes li").find((one) => one.querySelector("span")!.textContent === line)!;
+    await changeOf(id, at, () => click(row.querySelector("button")!));
+  };
+
+  await run("crop_back", async () => {
+    const photo = Object.keys(before.photos).find((one) => before.photos[one]!.crop_edited)!;
+    const place = { key: "", what: "photo", photo } as const;
+    const { cover } = before;
+    const on = before.parts.findIndex(({ spots }) => spots.some((one) => one.kind === "photo" && one.photo === photo));
+    const where = on < 0 ? 0 : on;
+    if (on < 0 && cover.photo !== photo) return "the photo that was moved is not seen";
+    const key = on < 0 ? "cover" : `photo:${photo}`;
+    await turnTo(where);
+    await drawn(id, where);
+    const line = t("books.change.crop", { what: placeName(before, on < 0 ? { ...place, what: "cover" } : place) });
+    click(spot(key)!);
+    const found = spot(key)!;
+    // To be moved again as soon as it is back; meanwhile the user goes on to something else.
+    await changeOf(id, where, () => {
+      click(all("#book-changes li").find((one) => one.querySelector("span")!.textContent === line)!.querySelector("button")!);
+      click($("book-photo-crop"));
+      $("book-pdf").focus();
+    });
+    await until("the photo to move", () => found.classList.contains("moving"), SHOWN_MS);
+    const stays = document.activeElement?.id === "book-pdf";
+    click($("book-photo-crop"));
+    pressKey("Escape");
+    const now = (await books.open(id)).photos[photo]!;
+    return allTrue({ stays, back: !now.crop_edited, differs: JSON.stringify(now.crop) !== JSON.stringify(before.photos[photo]!.crop), told: !rows().includes(line) });
+  });
+
+  await run("photos_back", async () => {
+    const replaced = (book: OpenBook, at: number) => book.parts[at]!.photos.filter(({ photo, suggested }) => photo !== suggested);
+    let count = 0;
+    for (let i = 1; i < before.parts.length; i++) {
+      await turnTo(i);
+      for (let book = await books.open(id); replaced(book, i).length > 0; book = await books.open(id)) {
+        await drawn(id, i);
+        const { photo } = replaced(book, i)[0]!;
+        await undo(i, t("books.change.replaced", { what: placeName(book, { key: "", what: "photo", photo }) }));
+        // A swap has two of them, and one may take back both.
+        if (++count > 10) return "it does not end";
+      }
+    }
+    const now = await books.open(id);
+    const all_back = now.parts.every((_, i) => replaced(now, i).length === 0);
+    return allTrue({ some: count > 0, all_back }, { count });
+  });
+
+  await run("cover_back", async () => {
+    const { photo, suggested } = before.cover;
+    await turnTo(0);
+    await drawn(id, 0);
+    await undo(0, t("books.change.replaced", { what: t("books.place.cover") }));
+    const { cover } = await books.open(id);
+    return allTrue({ was_another: photo !== suggested, back: cover.photo === suggested && cover.suggested === suggested });
   });
 }
