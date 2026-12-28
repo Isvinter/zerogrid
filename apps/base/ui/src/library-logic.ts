@@ -4,7 +4,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` and its locale once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { LibraryFound, LibraryHit, LibraryPhotoInfo, LibraryQuery, PhotoFolder } from "./api";
+import type { LibraryFound, LibraryHit, LibraryPhotoInfo, LibraryQuery } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -221,14 +221,12 @@ export type FullPicture = "asked" | "there" | "failed";
 export function noteOf(
   told: LibraryPhotoInfo | "unknown" | null,
   full: FullPicture,
-  folders: readonly Pick<PhotoFolder, "path" | "away">[],
 ): { key: MessageKey; state: "error" | "partial" } | null {
   if (told === null) return { key: "labels.gone.photo", state: "error" };
   if (told === "unknown") return { key: "library.large.unknown", state: "error" };
   if (told.here) return full === "failed" ? { key: "library.large.failed", state: "error" } : null;
   if (told.tour !== null) return { key: "photos.file.missing", state: "partial" };
-  const folder = folders.find(({ path }) => told.path?.startsWith(path.endsWith("/") ? path : `${path}/`));
-  return { key: folder?.away === false ? "library.large.moved" : "library.large.away", state: "partial" };
+  return { key: told.folder_here ? "library.large.moved" : "library.large.away", state: "partial" };
 }
 
 /** The names of the months, January first. */

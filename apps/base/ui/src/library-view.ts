@@ -82,7 +82,6 @@ export class LibraryView {
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
       nameOf: (hit) => this.grid.nameOf(hit),
-      folders: () => this.folders.folders ?? [],
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
     });
@@ -224,7 +223,6 @@ export class LibraryView {
 
   private foldersChanged(): void {
     const { folders, failed } = this.folders;
-    this.photo.foldersChanged();
     if (failed !== null) {
       // They are still there, only not known now.
       this.render();

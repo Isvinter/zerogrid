@@ -206,9 +206,8 @@ test("leafing goes to the photo before or after, and nowhere beyond the ends", (
 
 test("the large view says why something is missing", () => {
   const info = (more) => ({ day: null, clock: null, tour: null, path: "/media/platte/Bilder/a/b.jpg", here: true, label: null, ...more });
-  const folder = (path, away) => ({ id: path, path, away });
-  const note = (told, full = "there", folders = []) => {
-    const found = noteOf(told, full, folders);
+  const note = (told, full = "there") => {
+    const found = noteOf(told, full);
     return found && [de[found.key], found.state];
   };
   assert.equal(note(info()), null);
@@ -216,14 +215,9 @@ test("the large view says why something is missing", () => {
   assert.deepEqual(note(info(), "failed"), ["Dieses Foto lässt sich gerade nicht laden.", "error"]);
   assert.deepEqual(note(null), ["Dieses Foto gibt es nicht mehr, oder seine Datei fehlt.", "error"]);
   for (const full of ["there", "failed"]) assert.deepEqual(note("unknown", full), ["Zu diesem Foto lässt sich gerade nichts lesen.", "error"]);
-  const gone = info({ here: false });
-  const away = ["Ordner nicht angeschlossen", "partial"];
-  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bilder", true)]), away);
-  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bilder", false)]), ["Die Datei liegt nicht mehr dort.", "partial"]);
-  assert.deepEqual(note(gone, "failed", [folder("/", false)]), ["Die Datei liegt nicht mehr dort.", "partial"]);
-  // Another folder that is there says nothing of this one, nor does a list that is not known.
-  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bild", false)]), away);
-  assert.deepEqual(note(gone, "failed", []), away);
+  assert.deepEqual(note(info({ here: false, folder_here: true }), "failed"), ["Die Datei liegt nicht mehr dort.", "partial"]);
+  assert.deepEqual(note(info({ here: false, folder_here: false }), "failed"), ["Ordner nicht angeschlossen", "partial"]);
+  assert.deepEqual(note(info({ here: false }), "failed"), ["Ordner nicht angeschlossen", "partial"]);
   assert.deepEqual(note(info({ here: false, path: null, tour: ["t", null] })), ["Datei fehlt auf diesem Rechner", "partial"]);
 });
 

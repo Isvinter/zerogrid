@@ -2,7 +2,7 @@
  * A photo of the area "Fotos" in large, over the grid: when it was taken, what
  * it shows, and its tour or its file. The arrows leaf through what was found.
  */
-import { isCommandError, library, libraryUrl, type LibraryHit, type LibraryPhotoInfo, type PhotoFolder } from "./api";
+import { isCommandError, library, libraryUrl, type LibraryHit, type LibraryPhotoInfo } from "./api";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { PHOTO_ICONS, PHOTO_MISSING } from "./icons";
@@ -26,8 +26,6 @@ export interface LibraryPhotoHost {
   tourName(tour: string): string | null;
   /** What a photo is called in the grid. */
   nameOf(hit: LibraryHit): string;
-  /** Those that are known. */
-  folders(): PhotoFolder[];
   clearMessage(): void;
   showError(e: unknown): void;
 }
@@ -144,11 +142,6 @@ export class LibraryPhoto {
     this.asked.again();
   }
 
-  /** Another list of the folders is there. */
-  foldersChanged(): void {
-    if (this.hit !== null) this.drawNote();
-  }
-
   /** `null`: the photo is not known any more. After another fault what is there stays. */
   private async ask(hit: LibraryHit): Promise<LibraryPhotoInfo | "unknown" | null> {
     const { turn } = this;
@@ -253,7 +246,7 @@ export class LibraryPhoto {
 
   private drawNote(): void {
     if (this.told === undefined) return;
-    const note = noteOf(this.told, this.full, this.host.folders());
+    const note = noteOf(this.told, this.full);
     if (note !== null) this.note.dataset.state = note.state;
     say(this.note, note === null ? "" : t(note.key));
   }

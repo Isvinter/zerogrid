@@ -1937,6 +1937,8 @@ export interface LibraryPhotoInfo {
   path: string | null;
   /** The file can be read now. */
   here: boolean;
+  /** Whether its folder is connected now. */
+  folder_here?: boolean;
   label: PhotoLabel | null;
 }
 
