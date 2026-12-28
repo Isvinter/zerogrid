@@ -1284,6 +1284,7 @@ dependencies = [
  "core-app",
  "core-gpx",
  "core-location",
+ "core-search",
  "core-track",
  "image",
  "kamadak-exif",

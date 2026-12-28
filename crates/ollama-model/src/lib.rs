@@ -3,6 +3,7 @@
 //! through a proxy, and models that Ollama passes on to the net are refused.
 
 mod client;
+mod describer;
 mod judge;
 #[cfg(any(test, feature = "test-server"))]
 pub mod server;

@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use core_book::{Judge, ModelError, Writer};
+use core_book::{Describer, Judge, ModelError, Writer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::http::{Response, Uri};
 use ureq::{Agent, Body};
 
+use crate::describer::Labeller;
 use crate::judge::{Decider, Ordinary};
 use crate::writer::Author;
 
@@ -180,6 +181,23 @@ impl Ollama {
             chat: self.chat(model),
             sees,
             temperature,
+            level: about.level(),
+        }))
+    }
+
+    /// For one that sees and writes, also if it always thinks.
+    pub fn describer(&self, model: &str) -> Result<Box<dyn Describer>, OllamaError> {
+        let model = plain(model)?;
+        let about = self.about(model)?;
+        if !about.can("completion") {
+            return Err(cannot(model, Lack::Writing));
+        }
+        if !about.can("vision") {
+            return Err(cannot(model, Lack::Seeing));
+        }
+        Ok(Box::new(Labeller {
+            chat: self.chat(model),
+            model: model.to_string(),
             level: about.level(),
         }))
     }
