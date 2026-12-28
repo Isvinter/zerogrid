@@ -7,7 +7,9 @@
 //! stays when it is stopped: at no time is the usual address asked, where the
 //! real one may listen.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -33,6 +35,11 @@ use crate::whisper;
 pub(crate) const SELFTEST_BOOKS_ENV: &str = "OUTDOOR_SELFTEST_BOOKS";
 /// Where the test saves its PDFs, instead of asking for a file.
 const PDF_ENV: &str = "OUTDOOR_SELFTEST_BOOKS_PDF";
+/// Which part of the test runs: `change` changes a book, `restart` looks at it
+/// after a new start with the folder of `change`. Without it, the making.
+const PART_ENV: &str = "OUTDOOR_SELFTEST_BOOKS_PART";
+/// What `change` leaves in the data folder for `restart`.
+const KEPT: &str = "selftest-books.json";
 /// The way in the data folder that lies in the region of the test.
 const WAY: &str = "selftest-way.gpx";
 const MODEL: &str = "gespielt:1b";
@@ -50,6 +57,33 @@ const CAPTIONS: [&str; 4] = [
 pub struct PlayedOllama {
     server: Mutex<Option<Server>>,
     hold: Arc<Hold>,
+    says: Says,
+}
+
+/// What the model writes, whatever is asked for; `None`: something fitting.
+type Says = Arc<Mutex<Option<String>>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TestPart {
+    Make,
+    Change,
+    Restart,
+}
+
+impl TestPart {
+    fn read(name: Option<&OsStr>) -> Result<TestPart, String> {
+        match name.map(OsStr::to_str) {
+            None => Ok(TestPart::Make),
+            Some(Some("change")) => Ok(TestPart::Change),
+            Some(Some("restart")) => Ok(TestPart::Restart),
+            Some(_) => Err(format!("{PART_ENV} must be change or restart")),
+        }
+    }
+}
+
+fn part() -> Result<TestPart, String> {
+    TestPart::read(std::env::var_os(PART_ENV).as_deref())
 }
 
 /// While it is on, whoever asks the model waits.
@@ -87,6 +121,9 @@ pub struct SelftestBooks {
     pdf: PathBuf,
     /// Where the played Ollama is.
     ollama: String,
+    part: TestPart,
+    /// What the part before left for this one.
+    kept: Value,
 }
 
 fn is_on() -> bool {
@@ -98,7 +135,10 @@ fn is_on() -> bool {
 /// settings and region, where a used folder has the real ones.
 pub fn check_folder() -> Result<(), String> {
     match std::env::var_os(DATA_DIR_ENV) {
-        Some(data) if is_on() => refuse_used(Path::new(&data)),
+        Some(data) if is_on() => match part()? {
+            TestPart::Restart => refuse_strange(Path::new(&data)),
+            TestPart::Make | TestPart::Change => refuse_used(Path::new(&data)),
+        },
         _ => Ok(()),
     }
 }
@@ -114,6 +154,16 @@ fn refuse_used(data: &Path) -> Result<(), String> {
             "{DATA_DIR_ENV} has {name} already: this self-test needs a fresh folder"
         )),
         None => Ok(()),
+    }
+}
+
+/// Only a folder that `change` was done with has this file.
+fn refuse_strange(data: &Path) -> Result<(), String> {
+    match data.join(KEPT).is_file() {
+        true => Ok(()),
+        false => Err(format!(
+            "{DATA_DIR_ENV} has no {KEPT}: first run this self-test with {PART_ENV}=change"
+        )),
     }
 }
 
@@ -146,8 +196,8 @@ pub fn start(app: &App, books: &Books) -> Result<PlayedOllama, String> {
     }
     std::fs::write(&speech.model, "stand-in").map_err(|e| format!("models: {e}"))?;
 
-    let hold = Arc::clone(&played.hold);
-    let server = Server::try_start(move |request| answer(request, &hold))
+    let (hold, own) = (Arc::clone(&played.hold), Arc::clone(&played.says));
+    let server = Server::try_start(move |request| answer(request, &hold, &own))
         .map_err(|e| format!("the played Ollama: {e}"))?;
     let settings = ModelSettings {
         address: Some(server.address()),
@@ -197,7 +247,7 @@ fn way() -> String {
 }
 
 /// As the model on Ollama would: a mark, a kind, or a text that passes the checks.
-fn answer(request: &Request, hold: &Hold) -> Reply {
+fn answer(request: &Request, hold: &Hold, own: &Says) -> Reply {
     match request.path.as_str() {
         "/api/version" => return json!({"version": "99.0.0"}).into(),
         "/api/tags" => {
@@ -214,6 +264,9 @@ fn answer(request: &Request, hold: &Hold) -> Reply {
     }
     if request.body["response_format"].is_object() {
         return says(r#"{"art": "Landschaft"}"#).into();
+    }
+    if let Some(words) = lock(own).as_deref() {
+        return says(words).into();
     }
     let order = request.body["messages"].to_string();
     let asked_for = |words: &str| order.contains(words);
@@ -254,12 +307,22 @@ pub fn selftest_books(handle: AppHandle) -> CommandResult<Option<SelftestBooks>>
     };
     allowed()?;
     let data = PathBuf::from(std::env::var_os(DATA_DIR_ENV).unwrap_or_default());
+    let part = part().map_err(|reason| CommandError::task(&reason))?;
+    let kept = match part {
+        TestPart::Restart => {
+            let json = std::fs::read(data.join(KEPT)).map_err(|e| CommandError::io(KEPT, &e))?;
+            serde_json::from_slice(&json).map_err(|e| CommandError::task(&e))?
+        }
+        TestPart::Make | TestPart::Change => Value::Null,
+    };
     let played = handle.state::<PlayedOllama>();
     let ollama = lock(&played.server).as_ref().map(Server::address);
     Ok(Some(SelftestBooks {
         tours: [PathBuf::from(package), data.join(WAY)],
         pdf: pdf_file().map_err(|reason| CommandError::task(&reason))?,
         ollama: ollama.unwrap_or_default(),
+        part,
+        kept,
     }))
 }
 
@@ -278,6 +341,16 @@ pub enum BooksRequest {
     Folders,
     /// The PDF saved last.
     Pdf,
+    /// The words in the PDF saved last, as `pdftotext` (poppler-utils) reads them.
+    PdfText,
+    /// What the model writes from now on; without words, something fitting again.
+    Say { words: Option<String> },
+    /// Takes the right to write into the folder of a book, or gives it back.
+    Refuse { book: Uuid, on: bool },
+    /// Deletes the file of a photo of a tour, as if its disk had lost it.
+    LosePhoto { photo: Uuid },
+    /// Leaves something for the part `restart`.
+    Keep { what: Value },
 }
 
 #[tauri::command]
@@ -337,9 +410,49 @@ pub async fn selftest_books_do(handle: AppHandle, request: BooksRequest) -> Comm
                 let bytes = std::fs::read(file).map_err(|e| io("the PDF", e))?;
                 json!({"pdf": bytes.starts_with(b"%PDF-"), "pages": pages_of(&bytes)})
             }
+            BooksRequest::PdfText => {
+                let file = pdf_file().map_err(|reason| CommandError::task(&reason))?;
+                let read = Command::new("pdftotext").arg(file).arg("-").output();
+                let read = read.map_err(|e| io("pdftotext", e))?;
+                if !read.status.success() {
+                    return Err(CommandError::task(&"pdftotext cannot read the PDF"));
+                }
+                json!(String::from_utf8_lossy(&read.stdout))
+            }
+            BooksRequest::Say { words } => {
+                *lock(&played.says) = words;
+                Value::Null
+            }
+            BooksRequest::Refuse { book, on } => {
+                refuse_writing(&books.store().folder(book), on).map_err(|e| io("book", e))?;
+                Value::Null
+            }
+            BooksRequest::LosePhoto { photo } => {
+                let file = handle.state::<App>().media_path(photo);
+                let file = file.ok_or_else(|| CommandError::task(&"no such photo"))?;
+                std::fs::remove_file(file).map_err(|e| io("photo", e))?;
+                Value::Null
+            }
+            BooksRequest::Keep { what } => {
+                let data = PathBuf::from(std::env::var_os(DATA_DIR_ENV).unwrap_or_default());
+                std::fs::write(data.join(KEPT), what.to_string()).map_err(|e| io(KEPT, e))?;
+                Value::Null
+            }
         })
     })
     .await
+}
+
+#[cfg(unix)]
+fn refuse_writing(folder: &Path, on: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = if on { 0o500 } else { 0o700 };
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))
+}
+
+#[cfg(not(unix))]
+fn refuse_writing(_: &Path, _: bool) -> std::io::Result<()> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// The pages of a PDF whose page objects are not packed, as Typst writes it.
@@ -383,6 +496,26 @@ mod tests {
         std::os::unix::fs::symlink(&data, &link).unwrap();
         std::fs::write(data.join("outdoor.sqlite"), "").unwrap();
         assert!(refuse_used(&link).is_err());
+    }
+
+    #[test]
+    fn only_the_known_parts_are_taken() {
+        let read = |name: &str| TestPart::read(Some(name.as_ref()));
+        assert_eq!(TestPart::read(None), Ok(TestPart::Make));
+        assert_eq!(read("change"), Ok(TestPart::Change));
+        assert_eq!(read("restart"), Ok(TestPart::Restart));
+        assert!(read("").is_err() && read("Restart").is_err());
+    }
+
+    #[test]
+    fn a_restart_needs_the_folder_of_a_change() {
+        let data = tempfile::tempdir().unwrap();
+        // As a real one looks.
+        std::fs::write(data.path().join("outdoor.sqlite"), "").unwrap();
+        std::fs::create_dir(data.path().join("books")).unwrap();
+        assert!(refuse_strange(data.path()).unwrap_err().contains(KEPT));
+        std::fs::write(data.path().join(KEPT), "null").unwrap();
+        assert_eq!(refuse_strange(data.path()), Ok(()));
     }
 
     #[test]

@@ -57,6 +57,8 @@
  *    OUTDOOR_WHISPER=<stand-in>: make photo books of a tour package with an
  *    Ollama played in this process, leaf through them, save them as PDF,
  *    remove them with their account, report, exit, see books-selftest.ts.
+ *    With OUTDOOR_SELFTEST_BOOKS_PART=change, then =restart: change a book, and
+ *    look at it after a new start, see books-selftest-change.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events

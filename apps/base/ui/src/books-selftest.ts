@@ -5,10 +5,14 @@
  * whisper-cli. Every click lands on whatever lies on top at that place, as one
  * of a mouse does. The dialogs of the system are replaced: the question before
  * something is deleted, and the choice of the file for the PDF.
+ *
+ * With `OUTDOOR_SELFTEST_BOOKS_PART=change` and then `restart` it changes a
+ * book instead, see `books-selftest-change.ts`.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { api, books, events, type BooksOverview } from "./api";
 import { progressText } from "./books-logic";
+import { changeSteps, restartSteps, type BookTools, type Kept } from "./books-selftest-change";
 import type { BooksView } from "./books-view";
 import {
   clickElement,
@@ -36,24 +40,32 @@ export interface BooksSelftestSetup {
   pdf: string;
   /** The address of the played Ollama. */
   ollama: string;
+  part: "make" | "change" | "restart";
+  /** What the part `change` left; `null` in the others. */
+  kept: Kept | null;
 }
 
-interface Stored {
+export interface Stored {
   maps: { name: string; tried: boolean; bytes: number; credit: string | null }[];
   captions: string[];
   /** The whole book. */
   all: unknown;
 }
 
-type Request =
+export type Request =
   | { op: "hold"; on: boolean }
   | { op: "stop" }
   | { op: "marks" }
   | { op: "stored"; book: string }
   | { op: "folders" }
-  | { op: "pdf" };
+  | { op: "pdf" }
+  | { op: "pdf_text" }
+  | { op: "say"; words: string | null }
+  | { op: "refuse"; book: string; on: boolean }
+  | { op: "lose_photo"; photo: string }
+  | { op: "keep"; what: Kept };
 
-const act = <T = null>(request: Request) => invoke<T>("selftest_books_do", { request });
+export const act = <T = null>(request: Request) => invoke<T>("selftest_books_do", { request });
 
 /** What the stand-in for whisper-cli hears (`fake-whisper.sh`). */
 const HEARD = "Abzweig zur Hütte ist zu.";
@@ -61,15 +73,18 @@ const HEARD = "Abzweig zur Hütte ist zu.";
 const TITLE = "Wege am See";
 /** The names of the two tours. */
 const [PACKAGE, WAY] = ["Zugspitze mini", "Probeweg"];
+/** The tour of the part `change`. */
+const MANY = "Viele Fotos";
 /** A map without any content is smaller as JPEG. */
 const LEAST_MAP_BYTES = 200_000;
 const MAKING_MS = 60_000;
 
 const button = (id: string) => $<HTMLButtonElement>(id);
-const seen = (id: string) => $(id).getClientRects().length > 0;
+export const seen = (id: string) => $(id).getClientRects().length > 0;
 const part = () => document.querySelector<HTMLImageElement>("#book-stage img")?.dataset.part ?? null;
-const menuItem = (action: string) =>
+export const menuItem = (action: string) =>
   document.querySelector<HTMLElement>(`.zg-menu [role="menuitem"][data-action="${action}"]`);
+const signedIn = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
 const rowOf = (id: string) => document.querySelector<HTMLElement>(`#books-list > li[data-book="${id}"]`);
 const tourBoxes = () =>
   all("#book-new-tours li").map((row) => ({
@@ -82,7 +97,7 @@ const tourBox = (title: string) => tourBoxes().find((one) => one.title === title
 const why = (e: unknown): string => (e instanceof Error ? e.message : errorCode(e));
 
 /** Clicks what lies on top at the centre of `el`; an error if that is something else. */
-function click(el: HTMLElement): void {
+export function click(el: HTMLElement): void {
   el.scrollIntoView({ block: "nearest" });
   const { left, top, width, height } = el.getBoundingClientRect();
   const hit = document.elementFromPoint(left + width / 2, top + height / 2);
@@ -168,23 +183,80 @@ export async function booksSelfTest(
   };
   /** Saves the book in sight; `click` counts or not. */
   const save = async (kind: "screen" | "print", press: (el: HTMLElement) => void = click) => {
+    // Of the last time.
+    const old = $("book-saved").firstElementChild;
     press($("book-pdf"));
     await until("menu of the PDF", () => menuItem(kind) !== null);
     press(menuItem(kind)!);
-    await until("the PDF", () => /\d/.test(text("book-saved")) && !button("book-pdf").disabled, MAKING_MS);
+    const isNew = () => $("book-saved").firstElementChild !== old && /\d/.test(text("book-saved"));
+    await until("the PDF", () => isNew() && !button("book-pdf").disabled, MAKING_MS);
     const { pdf, pages } = await act<{ pdf: boolean; pages: number }>({ op: "pdf" });
     const told = document.querySelector("#book-saved p")?.textContent;
     if (!pdf || told !== t("books.pdf.saved", { n: pages })) throw new Error(`told "${told}", the file has ${pages} pages`);
     return pages;
   };
 
+  /** Signs in to the test server, which takes over what there is; answers the password. */
+  const signUp = async () => {
+    const { address: server, accounts } = await invoke<{ address: string; accounts: { name: string; code: string }[] }>(
+      "selftest_books_server",
+    );
+    const { name, code } = accounts[0]!;
+    const password = newPassword();
+    await openConnections();
+    await until("server overview", () => !button("publish-check").disabled);
+    typeInto($<HTMLInputElement>("publish-address"), server);
+    click($("publish-check"));
+    await until("links to sign in", () => !$("account-first").hidden, 20_000);
+    click($("account-first-invite"));
+    await until("invitation form", () => !$("account-gate").hidden && !$("account-invite-form").hidden);
+    typeInto($<HTMLInputElement>("account-invite-code"), code);
+    typeInto($<HTMLInputElement>("account-invite-password"), password);
+    typeInto($<HTMLInputElement>("account-invite-repeat"), password);
+    click($("account-invite-submit"));
+    // The tour made without an account comes along.
+    await until("question to take over", () => $<HTMLDialogElement>("account-confirm").open, 20_000);
+    click($("account-confirm-yes"));
+    await until("signed in", () => $("account-gate").hidden && signedIn() === name, 20_000);
+    return password;
+  };
+
+  /** The report of a part in which every step is true. */
+  const tell = async () => {
+    report.layout = layout.size === 0 || [...layout];
+    report.ok = Object.values(report).every((value) => value === true);
+    await api.probeReport(report);
+  };
+
   try {
     // Before anything is asked: only the played one is known.
     const { address, problem } = await books.models();
     if (address !== setup.ollama || problem !== null) throw new Error("the played Ollama does not answer");
+    const tools: BookTools = { run, layout, view: booksView, openBook, save, signUp };
+    if (setup.kept !== null) {
+      await restartSteps(tools, setup.kept);
+      return await tell();
+    }
     await openView("tours");
     await tours.importPaths([...setup.tours]);
     await until("two tours", () => document.querySelectorAll("#track-list li[data-id]").length === 2);
+    if (setup.part === "change") {
+      const order = async (...titles: string[]) => {
+        const last = booksView.shownId();
+        await openForm();
+        await tick(...titles);
+        click($("book-new-create"));
+        await until("another book", () => booksView.shownId() !== last, MAKING_MS);
+        return newest();
+      };
+      const make = async () => {
+        const id = await order(MANY, WAY);
+        await finished(id);
+        return id;
+      };
+      await changeSteps({ ...tools, make, order: () => order(MANY) }, WAY);
+      return await tell();
+    }
     // Without a note it would only be a line in the table, and have no map.
     const way = (await api.tracksList()).find(({ name }) => name === WAY)!;
     await api.noteAdd(way.id, null, "Blick auf den Eibsee.");
@@ -405,27 +477,7 @@ export async function booksSelfTest(
     });
 
     await run("removed_with_account", async () => {
-      const { address: server, accounts } = await invoke<{ address: string; accounts: { name: string; code: string }[] }>(
-        "selftest_books_server",
-      );
-      const { name, code } = accounts[0]!;
-      const password = newPassword();
-      const signedIn = () => ($("rail-account").hidden ? "" : ($("rail-account").querySelector(".rail-label")?.textContent ?? ""));
-      await openConnections();
-      await until("server overview", () => !button("publish-check").disabled);
-      typeInto($<HTMLInputElement>("publish-address"), server);
-      click($("publish-check"));
-      await until("links to sign in", () => !$("account-first").hidden, 20_000);
-      click($("account-first-invite"));
-      await until("invitation form", () => !$("account-gate").hidden && !$("account-invite-form").hidden);
-      typeInto($<HTMLInputElement>("account-invite-code"), code);
-      typeInto($<HTMLInputElement>("account-invite-password"), password);
-      typeInto($<HTMLInputElement>("account-invite-repeat"), password);
-      click($("account-invite-submit"));
-      // The tour made without an account comes along.
-      await until("question to take over", () => $<HTMLDialogElement>("account-confirm").open, 20_000);
-      click($("account-confirm-yes"));
-      await until("signed in", () => $("account-gate").hidden && signedIn() === name, 20_000);
+      const password = await signUp();
       await openView("creative");
       await until("books of the account", () => all("#books-list > li").length === 3);
 

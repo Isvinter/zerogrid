@@ -81,12 +81,16 @@ die gespeicherten Bücher (Titelbild, Titel, Zeitraum, Seitenzahl) und den Knopf
 3. **Ansehen und ändern** (freiwillig): Das Buch erscheint in Doppelseiten an der Stelle der Karte,
    geblättert wird mit Pfeilen und Tasten.
    - *Foto anklicken:* anderes Foto (aus allen Fotos dieses Tages, die ungenutzten zuerst),
-     weglassen, Ausschnitt schieben.
-   - *Text anklicken:* selbst ändern, leeren, neu schreiben lassen.
+     weglassen, Ausschnitt schieben. Für das Titelfoto stehen alle Fotos des Buchs zur Wahl.
+   - *Text anklicken:* selbst ändern, leeren, neu schreiben lassen. Der neue Text ist erst ein Vorschlag,
+     den der Nutzer übernimmt oder nicht.
    - *Doppelseite:* andere Aufteilung (die nächste passende), weglassen.
    - An jeder geänderten Stelle: „Vorschlag zurückholen“.
    - Wird ein Foto weggelassen, teilt sich nur diese Doppelseite neu auf. Ist das gewählte Ersatzfoto
-     schon im Buch, tauschen die beiden ihre Plätze.
+     schon im Buch, tauschen die beiden ihre Plätze. Geht das mit ihren Formaten in dieser Aufteilung
+     nicht, bleibt alles, wie es ist, und Base sagt es (beim Bauen entschieden, 28.12.2026).
+   - Hat eine gewählte Aufteilung keinen Platz für einen neuen Text, fällt sie weg: Was der Nutzer
+     schreibt, geht vor.
    - Stil und Umfang eines Buchs ändern sich nicht nachträglich, auch neue Fotos kommen nicht von
      selbst dazu. „Neu erstellen …“ macht ein zweites Buch, das erste bleibt.
 4. **Als PDF speichern:** „Zum Ansehen“ oder „Zum Drucken“.
@@ -204,6 +208,9 @@ falls vorhanden) oder aus einer **Kopie** des Datenordners ein PDF macht.
   bei einer kurzen Notiz im Wortlaut, höchstens einer je Tag.
 - **Titel:** Name des Ordners oder der Tour; nur wo es keinen gibt, aus Zeitraum, Tagestexten und Notizen. Er
   greift auf, was die Tour besonders macht, etwa ein erstes Mal.
+- **Einzeln neu geschrieben:** Texte des Nutzers sind Stoff und Beleg für andere Texte. Ein übernommener
+  Vorschlag des Modells ist nur Stoff: Er kann keine Zahl und kein Gefühl belegen. Ändert der Nutzer ihn,
+  gilt er als seiner.
 - **Prüfung nach dem Schreiben:** Jede Zahl im Tagestext muss in den Angaben vorkommen; Länge und
   Sprache müssen passen. Fällt ein Text durch, wird er einmal neu geschrieben, danach steht die
   schlichte Fassung aus Zahlen da („5,2 km, 940 m Aufstieg, 07:10 bis 16:40 Uhr“).
