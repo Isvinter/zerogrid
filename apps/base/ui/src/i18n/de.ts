@@ -424,6 +424,8 @@ export const de = {
   "library.photo.undated": "ohne Datum",
   "library.large": "Foto in groß",
   "library.large.failed": "Dieses Foto lässt sich gerade nicht laden.",
+  "library.large.unknown": "Zu diesem Foto lässt sich gerade nichts lesen.",
+  "library.large.moved": "Die Datei liegt nicht mehr dort.",
   "library.large.away": "Ordner nicht angeschlossen",
   "library.to_tour": "Zur Tour",
   "library.show_file": "Im Ordner zeigen",

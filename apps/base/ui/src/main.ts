@@ -989,9 +989,10 @@ const libraryView = new LibraryView(labelRun, {
   openSettings: () => shell.show("creative-models"),
   openTour: (tour, media) => {
     shell.show("tours");
-    void tourLabels.open({ media, tour });
+    tourLabels.openFresh({ media, tour });
   },
   tourName: (tour) => tours.titleOf(tour),
+  clearMessage,
   showError,
 });
 const pictureSetting = new PictureSetting(showError);

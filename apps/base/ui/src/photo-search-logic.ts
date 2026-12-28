@@ -36,11 +36,11 @@ export const looksFor = ({ text, shows }: Query): boolean => shows !== null || /
 
 /** The line below the photos; `found` `null`: nothing is looked for. */
 export function countLine(found: number | null, all: number, unlabelled: number): string {
-  const open = unlabelled === 0 ? "" : say("labels.open", { n: unlabelled });
+  const open = unlabelled === 0 ? "" : say("labels.open", { n: whole(unlabelled) });
   if (found === null) return open;
   // A sentence of its own, so no dot between.
   if (found === 0) return [say("labels.found.none"), open].filter((part) => part).join(" ");
-  return [say("labels.found", { found, all }), open].filter((part) => part).join(" · ");
+  return [say("labels.found", { found: whole(found), all: whole(all) }), open].filter((part) => part).join(" · ");
 }
 
 export interface FinderCounts {
@@ -77,7 +77,7 @@ export const shownHits = <T>(found: T[], limit: number): { hits: T[]; more: bool
 
 /** The line of "Einstellungen → Kreativ". */
 export const openLine = ({ labelled, unlabelled }: { labelled: number; unlabelled: number }): string =>
-  say("labels.all", { labelled, all: labelled + unlabelled });
+  say("labels.all", { labelled: whole(labelled), all: whole(labelled + unlabelled) });
 
 /** How far a run is; `null`: it is not known yet, the model is being looked for. */
 export function runLine(running: LabelProgress | null): string {

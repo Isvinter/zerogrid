@@ -2,11 +2,11 @@
  * A photo of the area "Fotos" in large, over the grid: when it was taken, what
  * it shows, and its tour or its file. The arrows leaf through what was found.
  */
-import { isCommandError, library, libraryUrl, type LibraryHit, type LibraryPhotoInfo } from "./api";
+import { isCommandError, library, libraryUrl, type LibraryHit, type LibraryPhotoInfo, type PhotoFolder } from "./api";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { PHOTO_ICONS, PHOTO_MISSING } from "./icons";
-import { dateLine, keyOf } from "./library-logic";
+import { dateLine, keyOf, Latest, noteOf, type FullPicture } from "./library-logic";
 import { leaveOnEscape } from "./message-preview";
 import { ShownLabel } from "./photo-search-logic";
 import { typing } from "./photos";
@@ -24,6 +24,11 @@ export interface LibraryPhotoHost {
   gone(): void;
   openTour(tour: string, photo: string): void;
   tourName(tour: string): string | null;
+  /** What a photo is called in the grid. */
+  nameOf(hit: LibraryHit): string;
+  /** Those that are known. */
+  folders(): PhotoFolder[];
+  clearMessage(): void;
   showError(e: unknown): void;
 }
 
@@ -40,13 +45,14 @@ export class LibraryPhoto {
   private readonly showFile = button("library-show-file", t("library.show_file"));
   private readonly before: HTMLButtonElement;
   private readonly after: HTMLButtonElement;
-  private readonly asked: ShownLabel<LibraryPhotoInfo>;
+  private readonly asked: ShownLabel<LibraryPhotoInfo | "unknown">;
   private hit: LibraryHit | null = null;
   private info: LibraryPhotoInfo | null = null;
-  /** The picture in full: on its way, there, or not to be had. */
-  private full: "asked" | "there" | "failed" = "asked";
-  /** What is loading in full, or waits for it. */
-  private loading: HTMLImageElement | null = null;
+  /** The last answer as `noteOf` takes it; `undefined`: there is none yet. */
+  private told: LibraryPhotoInfo | "unknown" | null | undefined;
+  private full: FullPicture = "asked";
+  /** Base goes on making a picture nobody waits for any more, so the next one waits for its end. */
+  private readonly loading = new Latest();
   private wait: ReturnType<typeof setTimeout> | undefined;
   /** Counts the photos: what comes late for another one is dropped. */
   private turn = 0;
@@ -57,10 +63,10 @@ export class LibraryPhoto {
     private readonly below: HTMLElement,
     private readonly host: LibraryPhotoHost,
   ) {
-    this.asked = new ShownLabel<LibraryPhotoInfo>({
+    this.asked = new ShownLabel<LibraryPhotoInfo | "unknown">({
       ask: () => this.ask(this.hit!),
       wait: () => this.clearText(),
-      show: (info) => this.show(info),
+      show: (told) => this.show(told),
     });
     const { el } = this;
     el.hidden = true;
@@ -109,7 +115,8 @@ export class LibraryPhoto {
   /** `focus`: if it is in the view, it goes back to the photo in the grid. */
   close(focus: boolean): void {
     if (this.hit === null) return;
-    const inside = this.el.contains(document.activeElement);
+    // Nobody has the focus after a click on something that takes none.
+    const inside = document.activeElement === document.body || this.el.contains(document.activeElement);
     this.hit = null;
     this.turn++;
     this.stopLoading();
@@ -137,13 +144,18 @@ export class LibraryPhoto {
     this.asked.again();
   }
 
-  /** Only a photo that is not known any more has nothing to say; after another fault what is there stays. */
-  private async ask(hit: LibraryHit): Promise<LibraryPhotoInfo | null> {
+  /** Another list of the folders is there. */
+  foldersChanged(): void {
+    if (this.hit !== null) this.drawNote();
+  }
+
+  /** `null`: the photo is not known any more. After another fault what is there stays. */
+  private async ask(hit: LibraryHit): Promise<LibraryPhotoInfo | "unknown" | null> {
     const { turn } = this;
     try {
       return await library.photo(hit);
     } catch (e) {
-      return turn === this.turn && !(isCommandError(e) && e.code === "not_found") ? this.info : null;
+      return turn === this.turn && !(isCommandError(e) && e.code === "not_found") ? (this.info ?? "unknown") : null;
     }
   }
 
@@ -183,7 +195,7 @@ export class LibraryPhoto {
   private drawPicture(hit: LibraryHit): void {
     const { turn } = this;
     const small = make("img");
-    small.alt = "";
+    small.alt = this.host.nameOf(hit);
     small.addEventListener("error", () => {
       if (turn === this.turn && small.isConnected) this.picture.innerHTML = PHOTO_MISSING;
     });
@@ -191,44 +203,44 @@ export class LibraryPhoto {
     this.picture.replaceChildren(small);
     this.stopLoading();
     this.full = "asked";
-    this.wait = setTimeout(() => this.loadFull(hit), FULL_MS);
+    this.wait = setTimeout(() => this.loading.want(() => this.loadFull(hit)), FULL_MS);
   }
 
   private stopLoading(): void {
     clearTimeout(this.wait);
-    this.loading?.removeAttribute("src");
-    this.loading = null;
+    this.loading.drop();
   }
 
-  private loadFull(hit: LibraryHit): void {
+  private async loadFull(hit: LibraryHit): Promise<void> {
     const { turn } = this;
     this.full = "asked";
     const full = make("img");
-    this.loading = full;
-    full.alt = "";
-    const done = (state: "there" | "failed") => {
-      if (turn !== this.turn) return;
-      this.loading = null;
-      this.full = state;
-      if (state === "there") this.picture.replaceChildren(full);
-      this.drawNote();
-    };
-    full.addEventListener("load", () => done("there"));
-    full.addEventListener("error", () => done("failed"));
-    full.src = libraryUrl(hit);
+    full.alt = this.host.nameOf(hit);
+    const state = await new Promise<FullPicture>((resolve) => {
+      full.addEventListener("load", () => resolve("there"));
+      full.addEventListener("error", () => resolve("failed"));
+      full.src = libraryUrl(hit);
+    });
+    if (turn !== this.turn) return;
+    this.full = state;
+    if (state === "there") this.picture.replaceChildren(full);
+    this.drawNote();
   }
 
-  private show(info: LibraryPhotoInfo | null): void {
-    if (this.hit === null) return;
-    // Its folder may be connected again.
-    if (info?.here && this.info?.here === false && this.full === "failed") this.loadFull(this.hit);
-    this.info = info;
-    if (info === null) {
+  private show(told: LibraryPhotoInfo | "unknown" | null): void {
+    const { hit } = this;
+    if (hit === null) return;
+    if (told === null || told === "unknown") {
       this.clearText();
-      say(this.note, t("labels.gone.photo"));
-      this.host.gone();
+      this.told = told;
+      this.drawNote();
+      if (told === null) this.host.gone();
       return;
     }
+    const info = told;
+    // Its folder may be connected again.
+    if (info.here && this.info?.here === false && this.full === "failed") this.loading.want(() => this.loadFull(hit));
+    this.info = this.told = info;
     say(this.date, dateLine(info));
     say(this.sentence, info.label?.sentence ?? "");
     say(this.words, info.label?.words.join(" · ") ?? "");
@@ -240,16 +252,16 @@ export class LibraryPhoto {
   }
 
   private drawNote(): void {
-    const { info } = this;
-    if (info === null) return;
-    if (info.here) say(this.note, this.full === "failed" ? t("library.large.failed") : "");
-    else say(this.note, t(info.tour ? "photos.file.missing" : "library.large.away"));
-    this.note.dataset.state = info.here ? "error" : "partial";
+    if (this.told === undefined) return;
+    const note = noteOf(this.told, this.full, this.host.folders());
+    if (note !== null) this.note.dataset.state = note.state;
+    say(this.note, note === null ? "" : t(note.key));
   }
 
   /** Nothing of the photo before stays. */
   private clearText(): void {
     this.info = null;
+    this.told = undefined;
     for (const el of [this.date, this.note, this.sentence, this.words, this.where]) say(el, "");
     this.toTour.hidden = this.showFile.hidden = true;
     this.keepFocus();
@@ -264,6 +276,8 @@ export class LibraryPhoto {
   private async reveal(): Promise<void> {
     const { hit, turn } = this;
     if (hit === null) return;
+    // What went wrong the last time.
+    this.host.clearMessage();
     try {
       await library.showFile(hit.id);
     } catch (e) {

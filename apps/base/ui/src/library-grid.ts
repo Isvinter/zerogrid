@@ -142,6 +142,15 @@ export class LibraryGrid {
     else this.go(this.current);
   }
 
+  /** What its tile is called. */
+  nameOf(hit: LibraryHit): string {
+    for (const { month, photos } of this.months) {
+      const at = photos.findIndex((other) => keyOf(other) === keyOf(hit));
+      if (at >= 0) return photoName(month, at, photos.length);
+    }
+    return "";
+  }
+
   /** The photo before or after this one. */
   neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null {
     return neighbour(this.hits, hit, by);

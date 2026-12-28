@@ -158,6 +158,11 @@ test("a folder waits while another one is read", () => {
   const other = at("a", 0, 0);
   assert.equal(isWaiting(next, [other, next]), false);
   assert.equal(isWaiting(folder(), [first, folder()]), false);
+  // Told of, it is.
+  assert.deepEqual([isWaiting(next, [other, next], "a"), isWaiting(other, [other, next], "a")], [true, false]);
+  // What was told is over by now.
+  assert.equal(isWaiting(next, [folder({ id: "a" }), next], "a"), false);
+  assert.equal(isWaiting(next, [next], "a"), false);
 });
 
 test("a path keeps its end", () => {
@@ -359,4 +364,20 @@ test("files that cannot be asked for close again and say why", async () => {
   answers[0].reject({ code: "storage", message: "" });
   await settle();
   assert.deepEqual([shown.open, failed[0].code], [false, "storage"]);
+});
+
+test("the folder that is read is the one told of last, until it is over or another account is open", () => {
+  const list = new FolderList(() => new Promise(() => undefined), () => undefined);
+  assert.equal(list.now, null);
+  list.told({ folder: "a", done: 0, total: 0 });
+  assert.equal(list.now, "a");
+  list.told({ folder: "b", over: true });
+  assert.equal(list.now, "a");
+  list.told({ folder: "a", over: true });
+  assert.equal(list.now, null);
+  // Also out of sight, without asking for the list.
+  list.hear({ folder: "b", done: 0, total: 0 });
+  assert.equal(list.now, "b");
+  list.reset();
+  assert.equal(list.now, null);
 });

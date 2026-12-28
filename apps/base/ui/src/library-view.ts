@@ -30,6 +30,7 @@ export interface LibraryHost {
   openTour(tour: string, photo: string): void;
   /** The name of a tour as "Touren" shows it. */
   tourName(tour: string): string | null;
+  clearMessage(): void;
   showError(e: unknown): void;
 }
 
@@ -80,6 +81,9 @@ export class LibraryView {
       gone: () => this.again.soon(),
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
+      nameOf: (hit) => this.grid.nameOf(hit),
+      folders: () => this.folders.folders ?? [],
+      clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
     });
     this.failed.dataset.state = "error";
@@ -220,6 +224,7 @@ export class LibraryView {
 
   private foldersChanged(): void {
     const { folders, failed } = this.folders;
+    this.photo.foldersChanged();
     if (failed !== null) {
       // They are still there, only not known now.
       this.render();

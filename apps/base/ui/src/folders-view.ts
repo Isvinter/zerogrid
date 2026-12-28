@@ -55,6 +55,7 @@ export class FoldersPage {
   told(told: FolderTold): void {
     // How far it is matters only in sight; that it is over always, for its problem.
     if (this.active !== null || "over" in told) this.list.told(told);
+    else this.list.hear(told);
   }
 
   /** Another account is open, or none: nothing of the last one stays. */
@@ -199,7 +200,7 @@ export class FoldersPage {
         // New ones are the last.
         this.cards.append(card.el);
       }
-      card.show(folder, problems[folder.id] ?? null, { busy, waits: isWaiting(folder, folders) }, now);
+      card.show(folder, problems[folder.id] ?? null, { busy, waits: isWaiting(folder, folders, this.list.now) }, now);
       if (over.includes(folder.id)) card.unreadable.again();
     }
     this.cards.hidden = folders.length === 0;
@@ -322,6 +323,7 @@ class FolderCard {
 
   private drawFiles(): void {
     const { open, files } = this.unreadable;
+    const focused = document.activeElement === this.fileList;
     this.openFiles.setAttribute("aria-expanded", String(open));
     this.files.hidden = files === null;
     if (files === null) {
@@ -336,6 +338,7 @@ class FolderCard {
       );
     }
     this.fileList.hidden = files.length === 0;
+    if (focused && this.fileList.hidden) this.openFiles.focus({ preventScroll: true });
     say(this.more, moreLine(this.folder.left_out.unreadable, files.length));
   }
 

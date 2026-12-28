@@ -4,7 +4,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` and its locale once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { LibraryFound, LibraryHit, LibraryQuery } from "./api";
+import type { LibraryFound, LibraryHit, LibraryPhotoInfo, LibraryQuery, PhotoFolder } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -211,6 +211,26 @@ export function neighbour(hits: readonly LibraryHit[], { id, tour }: LibraryHit,
   return at < 0 ? null : (hits[at + by] ?? null);
 }
 
+/** The picture in full: on its way, there, or not to be had. */
+export type FullPicture = "asked" | "there" | "failed";
+
+/**
+ * What the large view says of a photo that is not all there. `told`: what is
+ * known of it; `null`: it is not known any more, `"unknown"`: that could not be read.
+ */
+export function noteOf(
+  told: LibraryPhotoInfo | "unknown" | null,
+  full: FullPicture,
+  folders: readonly Pick<PhotoFolder, "path" | "away">[],
+): { key: MessageKey; state: "error" | "partial" } | null {
+  if (told === null) return { key: "labels.gone.photo", state: "error" };
+  if (told === "unknown") return { key: "library.large.unknown", state: "error" };
+  if (told.here) return full === "failed" ? { key: "library.large.failed", state: "error" } : null;
+  if (told.tour !== null) return { key: "photos.file.missing", state: "partial" };
+  const folder = folders.find(({ path }) => told.path?.startsWith(path.endsWith("/") ? path : `${path}/`));
+  return { key: folder?.away === false ? "library.large.moved" : "library.large.away", state: "partial" };
+}
+
 /** The names of the months, January first. */
 export const monthNames = (): string[] =>
   Array.from({ length: 12 }, (_, i) => new Date(2026, i, 1).toLocaleDateString(locale(), { month: "long" }));
@@ -324,6 +344,33 @@ export class LibraryFinds {
   reset(): void {
     this.asked++;
     this.found = this.query = this.failed = null;
+  }
+}
+
+/** Does one thing at a time; of those that wait only the newest. */
+export class Latest {
+  private busy = false;
+  private next: (() => Promise<void>) | null = null;
+
+  want(run: () => Promise<void>): void {
+    this.next = run;
+    void this.go();
+  }
+
+  /** What waits is not wanted any more. */
+  drop(): void {
+    this.next = null;
+  }
+
+  private async go(): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    while (this.next !== null) {
+      const run = this.next;
+      this.next = null;
+      await run().catch(() => undefined);
+    }
+    this.busy = false;
   }
 }
 

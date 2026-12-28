@@ -194,8 +194,14 @@ export class TourPhotoLabels {
     return { name: tour_name ?? this.tours.titleOf(tour) ?? "", day: time === null ? "" : day(time) };
   }
 
+  /** Opens a photo found elsewhere: what was looked for here has nothing to do with it. */
+  openFresh(photo: Pick<FoundPhoto, "media" | "tour">): void {
+    if (this.opening === null) this.clear();
+    void this.open(photo);
+  }
+
   /** Opens a hit as a pin on the map does. The words stay, so that "alle Touren" leads back to the hits. */
-  async open({ media, tour }: Pick<FoundPhoto, "media" | "tour">): Promise<void> {
+  private async open({ media, tour }: Pick<FoundPhoto, "media" | "tour">): Promise<void> {
     if (this.opening !== null) return;
     if (!this.tours.knows(tour)) {
       this.host.showMessage(t("labels.gone.tour"));

@@ -11,6 +11,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
 test("the line below the photos counts what was found and what has no label", () => {
   assert.equal(countLine(6, 24, 0), "6 von 24");
   assert.equal(countLine(6, 24, 3), "6 von 24 · 3 noch nicht eingeordnet");
+  assert.equal(countLine(1200, 24000, 3400), "1.200 von 24.000 · 3.400 noch nicht eingeordnet");
   assert.equal(countLine(1, 1, 0), "1 von 1");
   assert.equal(countLine(0, 24, 0), "Kein Foto passt.");
   assert.equal(countLine(0, 24, 1), "Kein Foto passt. 1 noch nicht eingeordnet");
@@ -20,6 +21,7 @@ test("without a search only the photos without a label are counted", () => {
   assert.equal(countLine(null, 24, 3), "3 noch nicht eingeordnet");
   assert.equal(countLine(null, 24, 1), "1 noch nicht eingeordnet");
   assert.equal(countLine(null, 24, 0), "");
+  assert.equal(openLine({ labelled: 1312, unlabelled: 0 }), "Fotos einordnen: 1.312 von 1.312");
   assert.equal(openLine({ labelled: 312, unlabelled: 68 }), "Fotos einordnen: 312 von 380");
 });
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  anchorAt, columnsIn, dateLine, durationLine, foundLine, isNarrowed, LibraryFinds, monthName, neighbour, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
+  anchorAt, columnsIn, dateLine, durationLine, foundLine, isNarrowed, Latest, LibraryFinds, monthName, neighbour, noteOf, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
   sourceOptions, speakWith, startOf, step, topOf, visible, yearsOf, yearOptions,
 } = await import("../src/library-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
@@ -202,6 +202,51 @@ test("leafing goes to the photo before or after, and nowhere beyond the ends", (
   assert.equal(neighbour(all, all[2], 1), null);
   assert.equal(neighbour(all, { id: "c", tour: false }, 1), null);
   assert.equal(neighbour([], all[0], 1), null);
+});
+
+test("the large view says why something is missing", () => {
+  const info = (more) => ({ day: null, clock: null, tour: null, path: "/media/platte/Bilder/a/b.jpg", here: true, label: null, ...more });
+  const folder = (path, away) => ({ id: path, path, away });
+  const note = (told, full = "there", folders = []) => {
+    const found = noteOf(told, full, folders);
+    return found && [de[found.key], found.state];
+  };
+  assert.equal(note(info()), null);
+  assert.equal(note(info(), "asked"), null);
+  assert.deepEqual(note(info(), "failed"), ["Dieses Foto lässt sich gerade nicht laden.", "error"]);
+  assert.deepEqual(note(null), ["Dieses Foto gibt es nicht mehr, oder seine Datei fehlt.", "error"]);
+  for (const full of ["there", "failed"]) assert.deepEqual(note("unknown", full), ["Zu diesem Foto lässt sich gerade nichts lesen.", "error"]);
+  const gone = info({ here: false });
+  const away = ["Ordner nicht angeschlossen", "partial"];
+  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bilder", true)]), away);
+  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bilder", false)]), ["Die Datei liegt nicht mehr dort.", "partial"]);
+  assert.deepEqual(note(gone, "failed", [folder("/", false)]), ["Die Datei liegt nicht mehr dort.", "partial"]);
+  // Another folder that is there says nothing of this one, nor does a list that is not known.
+  assert.deepEqual(note(gone, "failed", [folder("/media/platte/Bild", false)]), away);
+  assert.deepEqual(note(gone, "failed", []), away);
+  assert.deepEqual(note(info({ here: false, path: null, tour: ["t", null] })), ["Datei fehlt auf diesem Rechner", "partial"]);
+});
+
+test("one picture is loaded at a time, and of those that wait only the newest", async () => {
+  const [begun, ends] = [[], []];
+  const load = (name) => () => (begun.push(name), new Promise((resolve, reject) => ends.push({ resolve, reject })));
+  const latest = new Latest();
+  for (const name of ["a", "b", "c"]) latest.want(load(name));
+  assert.deepEqual(begun, ["a"]);
+  ends[0].resolve();
+  await pause(1);
+  assert.deepEqual(begun, ["a", "c"]);
+  latest.want(load("d"));
+  ends[1].reject(new Error("no"));
+  await pause(1);
+  assert.deepEqual(begun, ["a", "c", "d"]);
+  latest.want(load("e"));
+  latest.drop();
+  ends[2].resolve();
+  await pause(1);
+  assert.deepEqual(begun, ["a", "c", "d"]);
+  latest.want(load("f"));
+  assert.equal(begun.at(-1), "f");
 });
 
 function finds() {

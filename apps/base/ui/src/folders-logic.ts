@@ -138,9 +138,10 @@ export function removeQuestion(folder: PhotoFolder): string {
 export const readingLine = ({ done, total }: FolderReading): string =>
   total === 0 ? say("folders.looking") : say("folders.reading", { done: whole(done), total: whole(total) });
 
-/** Whether a folder waits for its turn, as far as that is known: another one is at its photos. */
-export const isWaiting = ({ id, reading }: PhotoFolder, folders: PhotoFolder[]): boolean =>
-  reading?.total === 0 && folders.some((other) => other.id !== id && other.reading !== null && other.reading.total > 0);
+/** Whether a folder waits for its turn, as far as that is known: another one is at its photos, or is the one read `now`. */
+export const isWaiting = ({ id, reading }: PhotoFolder, folders: PhotoFolder[], now: string | null = null): boolean =>
+  reading?.total === 0 &&
+  folders.some((other) => other.id !== id && other.reading !== null && (other.reading.total > 0 || other.id === now));
 
 /** The value of the row "Fotoordner" if the list cannot be read. */
 export const rowProblem = (code: string): string => (code === "not_signed_in" ? "" : say("folders.row.failed"));
@@ -211,6 +212,8 @@ export class FolderList {
   over: string[] = [];
   /** A code: why the list cannot be read. */
   failed: string | null = null;
+  /** The folder that is being read, as far as it was told of: the list does not tell it from those that wait. */
+  now: string | null = null;
   private readonly ended = new Set<string>();
   private asking: Promise<void> | null = null;
   /** Something happened that the answer on its way may not know. */
@@ -232,8 +235,15 @@ export class FolderList {
     return this.asking;
   }
 
+  /** As `told`, while nobody looks: only which folder is read. */
+  hear(told: FolderTold): void {
+    if (!("over" in told)) this.now = told.folder;
+    else if (told.folder === this.now) this.now = null;
+  }
+
   /** `library:reading`. */
   told(told: FolderTold): void {
+    this.hear(told);
     if ("over" in told) {
       this.ended.add(told.folder);
       if (told.problem !== undefined) this.problems[told.folder] = told.problem;
@@ -255,7 +265,7 @@ export class FolderList {
   reset(): void {
     this.account++;
     this.asking = null;
-    this.folders = this.failed = null;
+    this.folders = this.failed = this.now = null;
     this.problems = {};
     this.over = [];
     this.ended.clear();
