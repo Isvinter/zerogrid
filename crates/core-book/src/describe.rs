@@ -1,11 +1,16 @@
 //! What a model says of a photo once, so that words find it later.
 
+use std::fmt;
 use std::str::FromStr;
 
-use core_search::{index_terms, normalize};
+use core_search::normalize;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::model::ModelError;
+
+mod search;
+
+pub use search::Search;
 
 /// Goes up when descriptions of before are no longer good enough.
 pub const DESCRIBE_VERSION: u32 = 1;
@@ -79,7 +84,7 @@ impl FromStr for Shows {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Description {
     pub shows: Shows,
     /// How many can be seen clearly.
@@ -87,6 +92,18 @@ pub struct Description {
     /// The most important first.
     pub words: Vec<String>,
     pub sentence: String,
+}
+
+/// Without what it says of a photo, which is private.
+impl fmt::Debug for Description {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Description")
+            .field("shows", &self.shows)
+            .field("people", &self.people)
+            .field("words", &self.words.len())
+            .field("sentence_chars", &self.sentence.chars().count())
+            .finish()
+    }
 }
 
 /// Says what a photo shows, in words to find it by.
@@ -103,7 +120,8 @@ pub fn tidy_description(raw: Description) -> Option<Description> {
     let mut known: Vec<String> = Vec::new();
     // Some models put the whole list into one word.
     for word in raw.words.iter().flat_map(|w| w.split([',', ';'])) {
-        let word = clean(word);
+        // One bracket alone at an end would look odd, so none stays.
+        let word = clean(&word.replace(['(', ')', '[', ']', '{', '}'], " "));
         let word = bare(&word);
         let folded = normalize(word);
         if folded.is_empty() || word.chars().count() > WORD_CHARS || known.contains(&folded) {
@@ -159,86 +177,6 @@ fn shortened(sentence: String) -> String {
     }
 }
 
-/// What somebody looks for, folded once for any number of descriptions.
-#[derive(Debug, Clone)]
-pub struct Search {
-    shows: Option<Shows>,
-    words: Vec<Wanted>,
-}
-
-/// The forms of one word that is looked for.
-#[derive(Debug, Clone)]
-struct Wanted(Vec<Form>);
-
-#[derive(Debug, Clone)]
-struct Form {
-    text: String,
-    chars: usize,
-}
-
-impl Search {
-    /// A `text` without letters and digits fits all.
-    pub fn new(text: &str, shows: Option<Shows>) -> Search {
-        let form = |text: String| Form {
-            chars: text.chars().count(),
-            text,
-        };
-        let text: String = text.nfc().collect();
-        let words = text
-            .split(|c: char| !c.is_alphanumeric())
-            .map(|word| Wanted(index_terms(word).into_iter().map(form).collect()))
-            .filter(|word| !word.0.is_empty())
-            .collect();
-        Search { shows, words }
-    }
-
-    /// Whether the description has all the words and shows what is asked for;
-    /// people count wherever they can be seen clearly.
-    pub fn fits(&self, description: &Description) -> bool {
-        let shown = match self.shows {
-            None => true,
-            Some(Shows::People) if description.people > 0 => true,
-            Some(shows) => shows == description.shows,
-        };
-        shown && (self.words.is_empty() || self.finds(description))
-    }
-
-    fn finds(&self, description: &Description) -> bool {
-        // "Sonstiges" says nothing of a photo.
-        let kind = (description.shows != Shows::Other).then(|| description.shows.german());
-        let words = description.words.iter().map(String::as_str);
-        // A sentence has many short words that begin longer ones by chance.
-        let sentence = [(description.sentence.as_str(), 4)];
-        let sources = words.chain(kind).map(|word| (word, 3)).chain(sentence);
-
-        let mut open: Vec<&Wanted> = self.words.iter().collect();
-        for (source, stem_chars) in sources {
-            let terms = index_terms(source);
-            open.retain(|wanted| !terms.iter().any(|term| wanted.fits(term, stem_chars)));
-            if open.is_empty() {
-                return true;
-            }
-        }
-        false
-    }
-}
-
-impl Wanted {
-    /// `stem_chars`: from how many characters `term` may be the word that is
-    /// looked for without its ending.
-    fn fits(&self, term: &str, stem_chars: usize) -> bool {
-        self.0.iter().any(|form| {
-            let text = form.text.as_str();
-            term.starts_with(text)
-                || (form.chars >= 3 && term.ends_with(text))
-                || (text.starts_with(term) && {
-                    let chars = term.chars().count();
-                    chars >= stem_chars && form.chars <= chars + 2
-                })
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,105 +188,6 @@ mod tests {
             words: words.iter().map(|w| w.to_string()).collect(),
             sentence: sentence.into(),
         }
-    }
-
-    /// Whether `text` finds a photo with this one word.
-    fn finds(text: &str, word: &str) -> bool {
-        Search::new(text, None).fits(&described(Shows::Other, &[word], ""))
-    }
-
-    /// Whether `text` finds a photo by its sentence.
-    fn finds_in(text: &str, sentence: &str) -> bool {
-        Search::new(text, None).fits(&described(Shows::Other, &[], sentence))
-    }
-
-    #[test]
-    fn a_word_is_found_by_its_start_and_its_end_but_not_by_its_middle() {
-        for word in ["Berg", "Bergbahn", "Eisberg"] {
-            assert!(finds("berg", word), "{word}");
-            assert!(finds("BERG", word), "{word}");
-        }
-        assert!(finds("see", "Bergsee"));
-        assert!(!finds("see", "Schnee"));
-        assert!(!finds("see", "Museen"));
-        assert!(finds("be", "Berg"));
-        // Two letters end too many words.
-        assert!(!finds("rg", "Berg"));
-    }
-
-    #[test]
-    fn umlauts_and_simple_plurals_do_not_matter() {
-        for (text, word) in [
-            ("Kühe", "Kuh"),
-            ("Kuh", "Kühe"),
-            ("Blumen", "Blume"),
-            ("Blume", "Blumen"),
-            ("huette", "Hütte"),
-            ("Hütten", "Hütte"),
-            ("hutte", "Hütte"),
-            ("Hu\u{308}tte", "Huette"),
-            ("Häuser", "Haus"),
-            ("strasse", "Straße"),
-        ] {
-            assert!(finds(text, word), "{text} {word}");
-        }
-        assert!(!finds("Blumenwiese", "Blume"));
-    }
-
-    #[test]
-    fn a_short_word_is_not_the_stem_of_a_longer_one() {
-        assert!(!finds("Inn", "in"));
-        assert!(finds("Seen", "See"));
-        assert!(!finds_in("Inn", "Ein Boot liegt in einem Hafen."));
-        assert!(!finds_in("dient", "Die Kapelle"));
-        assert!(finds_in("Boote", "Ein Boot liegt in einem Hafen."));
-        assert!(finds_in("hafen", "Ein Boot liegt in einem Hafen."));
-    }
-
-    #[test]
-    fn all_words_must_be_found_wherever_they_are() {
-        let photo = described(Shows::Landscape, &["Berg"], "Ein Gipfel liegt im Schnee.");
-        let fits = |text| Search::new(text, None).fits(&photo);
-        assert!(fits("berg schnee"));
-        assert!(fits("schnee, berg"));
-        assert!(fits("Berg-Schnee"));
-        assert!(!fits("berg wald"));
-        // One word may answer for two.
-        assert!(finds("berg bahn", "Bergbahn"));
-    }
-
-    #[test]
-    fn the_kind_is_found_by_its_name() {
-        let fits = |text, shows| Search::new(text, None).fits(&described(shows, &["Holz"], "x"));
-        for shows in Shows::ALL {
-            let found = fits(shows.german(), shows);
-            assert_eq!(found, shows != Shows::Other, "{shows:?}");
-        }
-        assert!(fits("bauwerke holz", Shows::Building));
-        assert!(!fits("bauwerk", Shows::Lodging));
-    }
-
-    #[test]
-    fn without_words_everything_fits() {
-        let photo = described(Shows::Detail, &["Schild"], "Ein Schild.");
-        for text in ["", "  ", "…", "?! –"] {
-            assert!(Search::new(text, None).fits(&photo), "{text}");
-            assert!(Search::new(text, Some(Shows::Detail)).fits(&photo));
-            assert!(!Search::new(text, Some(Shows::Other)).fits(&photo));
-        }
-    }
-
-    #[test]
-    fn people_are_found_on_any_photo_that_shows_some() {
-        let mut photo = described(Shows::Landscape, &["Berg"], "Ein Berg.");
-        let people = Search::new("berg", Some(Shows::People));
-        assert!(!people.fits(&photo));
-        photo.people = 1;
-        assert!(people.fits(&photo));
-        assert!(!Search::new("wald", Some(Shows::People)).fits(&photo));
-        assert!(!Search::new("", Some(Shows::Detail)).fits(&photo));
-        photo = described(Shows::People, &["Rücken"], "Jemand.");
-        assert!(Search::new("", Some(Shows::People)).fits(&photo));
     }
 
     fn tidied(words: &[&str]) -> Vec<String> {
@@ -374,6 +213,10 @@ mod tests {
         assert_eq!(
             tidied(&["Dermatologe", "E-Bike"]),
             ["Dermatologe", "E-Bike"]
+        );
+        assert_eq!(
+            tidied(&["(Berg)", "[Hütte]", "Café (innen)", "( )"]),
+            ["Berg", "Hütte", "Café innen"]
         );
         let long = "a".repeat(41);
         assert_eq!(tidied(&[&long, "Fels"]), ["Fels"]);
@@ -407,6 +250,13 @@ mod tests {
         assert!(tidy_description(described(Shows::Other, &[], "Ein Satz.")).is_none());
         assert!(tidy_description(described(Shows::Other, &["–"], "Ein Satz.")).is_none());
         assert!(tidy_description(described(Shows::Other, &["Berg"], " … ")).is_none());
+    }
+
+    #[test]
+    fn what_is_printed_has_no_words() {
+        let told = format!("{:?}", described(Shows::Other, &["Fels"], "Ein Baum."));
+        assert!(!told.contains("Fels") && !told.contains("Baum"), "{told}");
+        assert!(told.contains("Other"), "{told}");
     }
 
     #[test]
