@@ -278,11 +278,15 @@ const PLAIN_ERRORS = new Set<string>([
   "book_photo",
   "book_photo_gone",
   "exists",
+  "file_away",
+  "file_manager",
   ...FOLDER_CODES,
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_fetched_yet": true,
+  "error.file_away": true,
+  "error.file_manager": true,
   "error.not_a_picture": true,
   "error.picture_tool": true,
   "error.media_file": true,
@@ -983,6 +987,11 @@ const foldersPage = new FoldersPage({
 const libraryView = new LibraryView(labelRun, {
   addFolder: () => foldersPage.add(),
   openSettings: () => shell.show("creative-models"),
+  openTour: (tour, media) => {
+    shell.show("tours");
+    void tourLabels.open({ media, tour });
+  },
+  tourName: (tour) => tours.titleOf(tour),
   showError,
 });
 const pictureSetting = new PictureSetting(showError);

@@ -194,6 +194,23 @@ export function monthName(month: string | null): string {
   return new Date(year, number - 1, 1).toLocaleDateString(locale(), { month: "long", year: "numeric" });
 }
 
+/** "12. Mai 2024, 14:05"; the time only if it is known. */
+export function dateLine({ day, clock }: { day: string | null; clock: string | null }): string {
+  if (day === null) return say("library.undated");
+  const [year, month, date] = day.split("-").map(Number) as [number, number, number];
+  const at = new Date(2000, 0, 1);
+  // Not by the constructor: it takes the years before 100 for others.
+  at.setFullYear(year, month - 1, date);
+  const text = at.toLocaleDateString(locale(), { day: "numeric", month: "long", year: "numeric" });
+  return clock === null ? text : `${text}, ${clock}`;
+}
+
+/** The photo `by` places after this one, or before it; `null` beyond the ends, or if this one is gone. */
+export function neighbour(hits: readonly LibraryHit[], { id, tour }: LibraryHit, by: 1 | -1): LibraryHit | null {
+  const at = hits.findIndex((hit) => hit.id === id && hit.tour === tour);
+  return at < 0 ? null : (hits[at + by] ?? null);
+}
+
 /** The names of the months, January first. */
 export const monthNames = (): string[] =>
   Array.from({ length: 12 }, (_, i) => new Date(2026, i, 1).toLocaleDateString(locale(), { month: "long" }));

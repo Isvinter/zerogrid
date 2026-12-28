@@ -3,11 +3,12 @@
  * the search, the source, the period and the line that labels the rest; the
  * grid takes the place of the map. Only in sight it asks the core.
  */
-import { library, photoFolders, type FolderTold, type LibraryHit, type LibraryLabelState, type LibraryQuery } from "./api";
+import { library, photoFolders, type FolderTold, type LibraryLabelState, type LibraryQuery } from "./api";
 import { FolderList, folderPath, problemLine } from "./folders-logic";
 import { button, field, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
 import { LibraryGrid } from "./library-grid";
+import { LibraryPhoto } from "./library-photo";
 import {
   durationLine, foundLine, isNarrowed, LibraryFinds, monthNames, Soon, sourceOptions, speakWith, startOf, yearOptions, yearsOf,
 } from "./library-logic";
@@ -25,6 +26,10 @@ export interface LibraryHost {
   addFolder(): Promise<void>;
   /** Opens "Einstellungen → Kreativ". */
   openSettings(): void;
+  /** Opens the tour of a photo and the photo in it. */
+  openTour(tour: string, photo: string): void;
+  /** The name of a tour as "Touren" shows it. */
+  tourName(tour: string): string | null;
   showError(e: unknown): void;
 }
 
@@ -45,6 +50,7 @@ export class LibraryView {
   private readonly pane = $("library-pane");
   private readonly none = make("p", "library-none");
   private readonly grid: LibraryGrid;
+  private readonly photo: LibraryPhoto;
   private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
   private readonly finds = new LibraryFinds(library.find);
   private readonly again = new Soon(AGAIN_MS, () => this.look(true));
@@ -64,8 +70,17 @@ export class LibraryView {
       focusLost: () => this.search.focus(),
     });
     this.grid = new LibraryGrid($("library-scroll"), {
-      open: (hit) => this.openPhoto(hit),
+      open: (hit) => this.photo.open(hit),
       focusLost: () => this.focusTop(),
+    });
+    this.photo = new LibraryPhoto(this.pane, $("library-scroll"), {
+      neighbour: (hit, by) => this.grid.neighbour(hit, by),
+      shown: (hit) => void this.grid.reach(hit),
+      closed: () => this.grid.focusCurrent(),
+      gone: () => this.again.soon(),
+      openTour: (tour, photo) => host.openTour(tour, photo),
+      tourName: (tour) => host.tourName(tour),
+      showError: (e) => host.showError(e),
     });
     this.failed.dataset.state = "error";
     this.failed.setAttribute("role", "status");
@@ -88,7 +103,13 @@ export class LibraryView {
     }
     $("library").append(this.search.el, this.filters, this.failed, this.line.el, this.line.live, this.empty);
     this.reset();
-    run.follow({ draw: () => this.line.draw(), look: () => void this.look(false) });
+    run.follow({
+      draw: () => this.line.draw(),
+      look: () => {
+        this.photo.again();
+        void this.look(false);
+      },
+    });
   }
 
   /** The area came into sight, or went. What is looked for, and how far it was scrolled, stays. */
@@ -100,7 +121,10 @@ export class LibraryView {
     // What went on out of sight is not said.
     this.line.show(null);
     this.line.live.textContent = "";
-    if (!active) return;
+    if (!active) {
+      this.photo.close(false);
+      return;
+    }
     this.state = null;
     // At once, before anything is drawn: hidden, it was not scrolled.
     this.grid.layout();
@@ -128,6 +152,8 @@ export class LibraryView {
     this.state = null;
     this.search.reset();
     this.source.value = "all";
+    // With the focus in it that goes to something that is always there.
+    this.photo.close(true);
     this.month.value = "";
     this.from.value = this.to.value = "";
     this.grid.reset();
@@ -138,11 +164,6 @@ export class LibraryView {
     if (!this.active) return;
     void this.folders.refresh();
     void this.look(true);
-  }
-
-  /** A click or Enter on a photo. */
-  private openPhoto(_hit: LibraryHit): void {
-    // The large view comes with the next step.
   }
 
   private async addFolder(): Promise<void> {
@@ -192,6 +213,8 @@ export class LibraryView {
     const { found } = this.finds;
     if (found !== null) this.drawYears(found.years);
     this.grid.show(found?.months ?? [], answer.fresh);
+    // After the grid, which takes the focus back.
+    this.photo.follow(answer.fresh, (hit) => this.grid.has(hit));
     this.render();
   }
 

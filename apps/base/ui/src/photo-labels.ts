@@ -195,7 +195,7 @@ export class TourPhotoLabels {
   }
 
   /** Opens a hit as a pin on the map does. The words stay, so that "alle Touren" leads back to the hits. */
-  private async open({ media, tour }: FoundPhoto): Promise<void> {
+  async open({ media, tour }: Pick<FoundPhoto, "media" | "tour">): Promise<void> {
     if (this.opening !== null) return;
     if (!this.tours.knows(tour)) {
       this.host.showMessage(t("labels.gone.tour"));

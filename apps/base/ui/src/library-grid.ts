@@ -9,7 +9,8 @@ import { make } from "./gear-form";
 import { PHOTO_MISSING } from "./icons";
 import { t } from "./i18n";
 import {
-  anchorAt, columnsIn, keyOf, monthName, photoName, placeOf, revealed, rowAt, rowsOf, step, topOf, visible, type Anchor, type GridRow,
+  anchorAt, columnsIn, keyOf, monthName, neighbour, photoName, placeOf, revealed, rowAt, rowsOf, step, topOf, visible, type Anchor,
+  type GridRow,
 } from "./library-logic";
 
 /** Pixels: the least width of a tile, the gap between two, and a heading with the room around it. */
@@ -124,8 +125,30 @@ export class LibraryGrid {
 
   /** Brings a photo into sight and gives it the focus, if it is still there. */
   focus(hit: LibraryHit): void {
+    if (this.reach(hit)) this.focusCurrent();
+  }
+
+  /** Brings a photo into sight and makes it the current one, if it is still there. */
+  reach(hit: LibraryHit): boolean {
     const at = this.hits.findIndex((other) => keyOf(other) === keyOf(hit));
-    if (at >= 0 && this.rows.length > 0) this.go(at);
+    if (at < 0 || this.rows.length === 0) return false;
+    this.to(at);
+    return true;
+  }
+
+  /** The focus goes to the current photo; if that one went, to the one that took its place. */
+  focusCurrent(): void {
+    if (this.rows.length === 0) this.host.focusLost();
+    else this.go(this.current);
+  }
+
+  /** The photo before or after this one. */
+  neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null {
+    return neighbour(this.hits, hit, by);
+  }
+
+  has(hit: LibraryHit): boolean {
+    return this.hits.some((other) => keyOf(other) === keyOf(hit));
   }
 
   /** Another account is open, or none. */
@@ -134,11 +157,15 @@ export class LibraryGrid {
   }
 
   private go(at: number): void {
+    this.to(at);
+    this.tile(at)?.focus({ preventScroll: true });
+  }
+
+  private to(at: number): void {
     this.current = at;
     this.scrollTo(revealed(this.rows, rowAt(this.rows, at), this.el.scrollTop, this.el.clientHeight));
     this.keepAnchor();
     this.draw(true);
-    this.tile(at)?.focus({ preventScroll: true });
   }
 
   private key(e: KeyboardEvent): void {

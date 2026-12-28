@@ -1925,9 +1925,27 @@ export interface LibraryFound {
   years: [number, number] | null;
 }
 
+/** What is known of one photo of the library. */
+export interface LibraryPhotoInfo {
+  /** "2024-05-12"; `null` without a date. */
+  day: string | null;
+  /** "14:05", only with a day. */
+  clock: string | null;
+  /** Its tour and the name of that, for a photo of a tour. */
+  tour: [string, string | null] | null;
+  /** Where the file is, for a photo of a folder. */
+  path: string | null;
+  /** The file can be read now. */
+  here: boolean;
+  label: PhotoLabel | null;
+}
+
 /** The photos of all tours and photo folders. */
 export const library = {
   find: (query: LibraryQuery) => invoke<LibraryFound>("library_find", { query }),
+  photo: ({ id, tour }: LibraryHit) => invoke<LibraryPhotoInfo>("library_photo", { id, tour }),
+  /** Opens the file manager with the file of a photo of a folder marked. */
+  showFile: (id: string) => invoke<void>("library_show_file", { id }),
 };
 
 export const events = {

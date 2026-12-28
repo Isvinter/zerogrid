@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  anchorAt, columnsIn, durationLine, foundLine, isNarrowed, LibraryFinds, monthName, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
+  anchorAt, columnsIn, dateLine, durationLine, foundLine, isNarrowed, LibraryFinds, monthName, neighbour, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
   sourceOptions, speakWith, startOf, step, topOf, visible, yearsOf, yearOptions,
 } = await import("../src/library-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
@@ -185,6 +185,23 @@ test("the sources are all, tours and each folder by its path", () => {
   const folders = [{ id: "a", path: "/media/platte/Urlaub" }];
   assert.deepEqual(sourceOptions(folders), [["all", "Alle"], ["tours", "Touren"], ["a", "/media/platte/Urlaub"]]);
   assert.deepEqual(sourceOptions(null).length, 2);
+});
+
+test("the date of a photo has a time only if one is known", () => {
+  assert.equal(dateLine({ day: "2024-05-12", clock: "14:05" }), "12. Mai 2024, 14:05");
+  assert.equal(dateLine({ day: "2024-05-12", clock: null }), "12. Mai 2024");
+  assert.equal(dateLine({ day: null, clock: null }), "Ohne Datum");
+  assert.equal(dateLine({ day: "0099-01-02", clock: null }), "2. Januar 99");
+});
+
+test("leafing goes to the photo before or after, and nowhere beyond the ends", () => {
+  const all = [{ id: "a", tour: true }, { id: "a", tour: false }, { id: "b", tour: false }];
+  assert.equal(neighbour(all, all[1], 1), all[2]);
+  assert.equal(neighbour(all, { id: "a", tour: false }, -1), all[0]);
+  assert.equal(neighbour(all, all[0], -1), null);
+  assert.equal(neighbour(all, all[2], 1), null);
+  assert.equal(neighbour(all, { id: "c", tour: false }, 1), null);
+  assert.equal(neighbour([], all[0], 1), null);
 });
 
 function finds() {

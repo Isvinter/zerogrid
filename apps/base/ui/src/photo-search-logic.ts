@@ -157,23 +157,24 @@ export class Typed {
   }
 }
 
-export interface ShownLabelHost {
-  ask(photo: string): Promise<PhotoLabel | null>;
+/** `T`: what is asked about a photo, as a rule its label. */
+export interface ShownLabelHost<T = PhotoLabel> {
+  ask(photo: string): Promise<T | null>;
   /** Another photo is in sight: what is shown is not its label. */
   wait(): void;
   /** `other`: of another photo than the last one. */
-  show(label: PhotoLabel | null, other: boolean): void;
+  show(label: T | null, other: boolean): void;
 }
 
 /** The label of the one photo in sight: answers about others are dropped. */
-export class ShownLabel {
+export class ShownLabel<T = PhotoLabel> {
   private photo: string | null = null;
   private asked = 0;
   /** What is shown, to compare; `null`: nothing of this photo yet. */
   private shown: string | null = null;
-  private readonly host: ShownLabelHost;
+  private readonly host: ShownLabelHost<T>;
 
-  constructor(host: ShownLabelHost) {
+  constructor(host: ShownLabelHost<T>) {
     this.host = host;
   }
 
@@ -198,7 +199,7 @@ export class ShownLabel {
   again(): void {
     if (this.photo === null) return;
     const asked = ++this.asked;
-    const told = (label: PhotoLabel | null) => {
+    const told = (label: T | null) => {
       const now = JSON.stringify(label);
       if (asked !== this.asked || now === this.shown) return;
       const other = this.shown === null;
