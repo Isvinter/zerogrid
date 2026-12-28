@@ -39,7 +39,7 @@ export class TourPhotoLabels {
   private readonly hits: PhotoHits;
   /** The tour of the hit being opened: the search stays for it. */
   private opening: string | null = null;
-  /** How many photos fit; `null`: nothing is looked for. */
+  /** How many photos fit; `null`: nothing is looked for, or there is no answer yet. */
   private found: number | null = null;
   /** What `found` was asked with. */
   private query: Query = { text: "", shows: null };
@@ -81,6 +81,10 @@ export class TourPhotoLabels {
       },
     });
     tours.onSelect((detail) => this.selected(detail));
+    tours.onRename(() => {
+      // The hits of all tours name them.
+      if (this.active && this.state?.everywhere) void this.find();
+    });
   }
 
   /** "Touren" came into sight, or went. */
@@ -141,6 +145,8 @@ export class TourPhotoLabels {
         others: this.others,
       });
       if (known === null) return;
+      // Else it counts the photos of the other place until the answer.
+      if (known.everywhere !== this.state?.everywhere) this.found = null;
       this.state = known;
       // Before the line, so that both are of the same labels.
       if (known.searchable) await this.find();
@@ -223,7 +229,8 @@ export class TourPhotoLabels {
     }
     const open = unlabelled(state);
     const all = everywhere ? state.all : this.photos.count();
-    this.finder.show({ found, query, all, unlabelled: open, can: open > 0, searchable: state.searchable, everywhere });
+    const asked = looksFor(this.finder.search.query());
+    this.finder.show({ found, asked, query, all, unlabelled: open, can: open > 0, searchable: state.searchable, everywhere });
   }
 }
 

@@ -40,8 +40,10 @@ export function countLine(found: number | null, all: number, unlabelled: number)
 }
 
 export interface FinderCounts {
-  /** How many photos fit; `null`: nothing is looked for. */
+  /** How many photos fit; `null`: nothing is looked for, or there is no answer yet. */
   found: number | null;
+  /** Something is looked for in all tours, also before the answer. */
+  asked?: boolean;
   /** All photos there are to choose from. */
   all: number;
   /** Without a label. */
@@ -55,8 +57,8 @@ export interface FinderCounts {
 }
 
 /** The line above photos, and the button that labels the rest, if there is any. */
-export function finderLine({ found, all, unlabelled, can, searchable, everywhere }: FinderCounts): { text: string; start: string | null } {
-  if (everywhere && found === null) return { text: say("labels.everywhere.empty"), start: null };
+export function finderLine({ found, asked, all, unlabelled, can, searchable, everywhere }: FinderCounts): { text: string; start: string | null } {
+  if (everywhere && found === null) return { text: asked ? "" : say("labels.everywhere.empty"), start: null };
   const start = everywhere ? "labels.start.all" : searchable ? "labels.start.rest" : "labels.start";
   return { text: searchable ? countLine(found, all, unlabelled) : "", start: can ? say(start) : null };
 }

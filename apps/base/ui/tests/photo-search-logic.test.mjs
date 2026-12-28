@@ -184,6 +184,12 @@ test("one tour offers the rest, and without any label only the button", () => {
   assert.deepEqual(finderLine({ ...tour, found: 2, can: false }), { text: "2 von 24 · 3 noch nicht eingeordnet", start: null });
 });
 
+test("while all tours are searched it does not ask for a word that is there", () => {
+  const all = { all: 380, unlabelled: 68, can: true, searchable: true, everywhere: true, found: null };
+  assert.deepEqual(finderLine({ ...all, asked: true }), { text: "", start: null });
+  assert.equal(finderLine({ ...all, asked: false }).text, "Gib ein Suchwort ein oder wähle eine Art.");
+});
+
 test("of many hits the first ones are shown, and more on request", () => {
   const found = Array.from({ length: 130 }, (_, i) => i);
   assert.equal(HITS_STEP, 60);

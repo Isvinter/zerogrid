@@ -350,6 +350,7 @@ export class ToursPanel {
   private readonly overviewListeners: ((overview: ToursOverview) => void)[] = [];
   private readonly listeners: ((detail: TrackDetail | null) => void)[] = [];
   private countPhotos: () => number = () => 0;
+  private readonly renameHandlers: (() => void)[] = [];
   private readonly deleteHandlers: DeleteHandler[] = [];
   private readonly shownListeners: ((details: TrackDetail[]) => void)[] = [];
 
@@ -553,6 +554,11 @@ export class ToursPanel {
   /** Calls `handler` with every overview that is taken over; `item` has its tours by then. */
   onOverview(handler: (overview: ToursOverview) => void): void {
     this.overviewListeners.push(handler);
+  }
+
+  /** Calls `handler` when a tour got another name here, once that is stored. */
+  onRename(handler: () => void): void {
+    this.renameHandlers.push(handler);
   }
 
   /** Calls `handler` when the user deletes a tour. */
@@ -987,6 +993,7 @@ export class ToursPanel {
       if (record) record.name = name;
     }
     this.renderList();
+    for (const handler of this.renameHandlers) handler();
     this.refresh().catch((e) => this.host.showError(e));
   }
 

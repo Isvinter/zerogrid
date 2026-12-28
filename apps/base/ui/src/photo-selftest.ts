@@ -180,10 +180,7 @@ async function firstSteps(run: Run, panel: ToursPanel, { tours, extra }: PhotosS
     pressEnter(title);
     title.blur();
     await untilCore("the new name", async () => (await api.trackDetail(sea.id)).record.name === sea.name);
-    // Looked for again, the same tile has it.
-    click(everywhere());
-    await until("the photos of the tour", () => same(shownNow(), [1]));
-    click(everywhere());
+    // The same tile has it, without another search.
     await until("the new name", () => name() === sea.name && hits()[0] === hit);
     const { found } = await photoSearch.find({ text: "gipfelkreuz", shows: null }, "all");
     return allTrue({ before, core: found[0]?.tour_name === sea.name });
