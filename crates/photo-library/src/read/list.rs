@@ -5,12 +5,12 @@ use std::ffi::OsStr;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use picture_tools::EXTENSIONS;
 
-use super::{Faults, Unread, format_of};
+use super::{Faults, Place, Unread, format_of, one_can_be_read};
 use crate::LeftOut;
 use crate::store::{Known, mtime_ns};
 
@@ -41,6 +41,8 @@ pub(super) struct Listing {
     /// be in there.
     pub closed: bool,
     faults: Faults,
+    /// Whether there were many faults, but no known file yet to try the disk with.
+    in_doubt: bool,
     pub left_out: LeftOut,
 }
 
@@ -54,7 +56,7 @@ pub(super) struct Found {
 /// Fails if the folder itself cannot be read or its disk went;
 /// `None` if it was stopped.
 pub(super) fn list(
-    root: &Path,
+    place: &Place,
     known: &HashMap<PathBuf, Known>,
     skip: &[PathBuf],
     stop: &AtomicBool,
@@ -62,7 +64,7 @@ pub(super) fn list(
     let mut listing = Listing::default();
     let mut open = vec![PathBuf::new()];
     while let Some(dir) = open.pop() {
-        let full = root.join(&dir);
+        let full = place.real.join(&dir);
         if skip.iter().any(|skip| full.starts_with(skip)) {
             continue;
         }
@@ -71,7 +73,7 @@ pub(super) fn list(
             Ok(entries) => entries,
             Err(e) if dir.as_os_str().is_empty() => return Err(e),
             Err(e) => {
-                listing.leave_closed(e)?;
+                listing.leave_closed(e, place)?;
                 listing.unread.push(dir);
                 continue;
             }
@@ -93,32 +95,50 @@ pub(super) fn list(
                         open.push(path);
                     }
                 }
-                Ok(kind) if kind.is_file() => listing.add(&entry, path, known)?,
+                Ok(kind) if kind.is_file() => listing.add(place, &entry, path, known)?,
                 Ok(_) => {}
                 // It may be a folder too. What it is will show the next time.
                 Err(e) => {
-                    listing.leave_closed(e)?;
+                    listing.leave_closed(e, place)?;
                     listing.unread.push(path);
                 }
             }
         }
+    }
+    if listing.in_doubt && !listing.is_disk_there(place) {
+        return Err(io::ErrorKind::Other.into());
     }
     Ok(Some(listing))
 }
 
 impl Listing {
     /// Counts what could not be opened; fails if the disk went.
-    pub fn leave_closed(&mut self, error: io::Error) -> io::Result<()> {
+    fn leave_closed(&mut self, error: io::Error, place: &Place) -> io::Result<()> {
         if Unread::is_of_disk(&error) && self.faults.one_more() {
-            return Err(error);
+            self.faults.none();
+            if self.unchanged.is_empty() {
+                self.in_doubt = true;
+            } else if !self.is_disk_there(place) {
+                return Err(error);
+            }
         }
         self.left_out.unreadable += 1;
         self.closed = true;
         Ok(())
     }
 
+    fn is_disk_there(&self, place: &Place) -> bool {
+        let files = match self.unchanged.as_slice() {
+            [] => &self.changed,
+            unchanged => unchanged,
+        };
+        let files: Vec<PathBuf> = files.iter().map(|found| found.path.clone()).collect();
+        place.is_still_there() && one_can_be_read(&place.real, &files)
+    }
+
     fn add(
         &mut self,
+        place: &Place,
         entry: &DirEntry,
         path: PathBuf,
         known: &HashMap<PathBuf, Known>,
@@ -132,7 +152,7 @@ impl Listing {
             Ok(meta) => meta,
             Err(e) => {
                 self.seen.insert(path);
-                return self.leave_closed(e);
+                return self.leave_closed(e, place);
             }
         };
         // Without a time that can be stored it is read, and then left out.
@@ -162,7 +182,7 @@ impl Listing {
                 }
                 Err(e) => {
                     self.seen.insert(path);
-                    return self.leave_closed(e);
+                    return self.leave_closed(e, place);
                 }
             };
         if is_photo {

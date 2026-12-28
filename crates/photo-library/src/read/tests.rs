@@ -29,6 +29,18 @@ const NONE: Tools<'static> = Tools {
 };
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
 
+/// How the names of files begin whose reading fails as on a bad sector.
+const BAD: &str = "bad sector ";
+/// Beside this file every reading fails so.
+const FAILED_DISK: &str = ".failed-disk";
+
+/// Whether opening the file is to fail with an I/O error.
+pub(super) fn is_faulty(file: &Path) -> bool {
+    file.file_name()
+        .is_some_and(|name| name.as_bytes().starts_with(BAD.as_bytes()))
+        || file.with_file_name(FAILED_DISK).exists()
+}
+
 /// A folder `fotos` in the library, beside the data.
 struct Fixture {
     dir: TempDir,

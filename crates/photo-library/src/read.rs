@@ -8,7 +8,7 @@ mod whole;
 
 use std::cmp::Reverse;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,8 +32,10 @@ use list::{Found, list};
 const THREADS: usize = 4;
 /// How many files are stored at once.
 const BATCH: usize = 50;
-/// After how many I/O errors in a row a disk counts as gone.
+/// After how many I/O errors in a row it is looked whether the disk is still there.
 const FAULTS: usize = 10;
+/// How many files are tried for that.
+const PROBES: usize = 5;
 
 /// Of the files that have to be read; those that are as they were do not count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,10 +97,19 @@ impl From<io::Error> for Unread {
     }
 }
 
+fn open(file: &Path) -> io::Result<fs::File> {
+    #[cfg(test)]
+    if tests::is_faulty(file) {
+        // EIO, which no file on a sound disk gives.
+        return Err(io::Error::from_raw_os_error(5));
+    }
+    fs::File::open(file)
+}
+
 /// As [`Format::of`], which does not tell what cannot be read from what is no picture.
 fn format_of(file: &Path) -> io::Result<Option<Format>> {
     let mut head = Vec::with_capacity(64);
-    fs::File::open(file)?.take(64).read_to_end(&mut head)?;
+    open(file)?.take(64).read_to_end(&mut head)?;
     Ok(Format::from_head(&head))
 }
 
@@ -206,12 +217,34 @@ fn now_ms() -> i64 {
     now.map_or(0, |now| now.as_millis() as i64)
 }
 
-/// I/O errors with nothing read in between. One alone is a bad place on the disk.
+/// Whether one of some files, spread over all, can be read: then the disk is there,
+/// and what cannot be read lies at bad places on it.
+///
+/// The memory of the system may answer for a disk that is gone. Then the reading
+/// goes on and ends with files that could not be opened, so nothing is marked as
+/// missing.
+fn one_can_be_read(root: &Path, files: &[PathBuf]) -> bool {
+    spread(files).any(|path| read_a_piece(&root.join(path)).is_ok_and(|read| read > 0))
+}
+
+fn spread<T>(all: &[T]) -> impl Iterator<Item = &T> {
+    all.iter().step_by(all.len().div_ceil(PROBES).max(1))
+}
+
+/// Reads from the middle: the beginning is more often still in memory.
+fn read_a_piece(file: &Path) -> io::Result<usize> {
+    let mut file = open(file)?;
+    let middle = file.metadata()?.len() / 2;
+    file.seek(SeekFrom::Start(middle))?;
+    file.read(&mut [0; 4096])
+}
+
+/// I/O errors with nothing read in between.
 #[derive(Default)]
 struct Faults(usize);
 
 impl Faults {
-    /// Whether the disk must have gone.
+    /// Whether they are so many that the disk may have gone.
     fn one_more(&mut self) -> bool {
         self.0 += 1;
         self.0 >= FAULTS
@@ -287,7 +320,7 @@ impl Library {
         };
         let skip = job.skip.iter().filter_map(|dir| fs::canonicalize(dir).ok());
         let skip: Vec<PathBuf> = skip.collect();
-        let listing = match list(&place.real, &known, &skip, job.stop) {
+        let listing = match list(&place, &known, &skip, job.stop) {
             Ok(Some(listing)) => listing,
             Ok(None) => return Ok(ReadEnd::Stopped),
             Err(_) => return away(),
@@ -296,6 +329,8 @@ impl Library {
             return away();
         }
 
+        let good = spread(&listing.unchanged).map(|found| found.path.clone());
+        let good: Vec<PathBuf> = good.collect();
         let mut to_read = listing.changed;
         let mut bare = listing.unchanged;
         bare.retain(|found| {
@@ -316,7 +351,7 @@ impl Library {
 
         let store = |files: &[NewFile]| self.put_files(owner, folder, &path, files);
         let (mut left_out, mut closed) = (listing.left_out, listing.closed);
-        match self.read_photos(&place, &to_read, job, &store)? {
+        match self.read_photos(&place, &to_read, &good, job, &store)? {
             Ok(failed) => {
                 left_out.unreadable += failed.files;
                 closed |= failed.closed;
@@ -347,11 +382,12 @@ impl Library {
     }
 
     /// Reads these photos and stores them in batches; returns what could not
-    /// be read, or why it ended early.
+    /// be read, or why it ended early. `good`: files that could be read before.
     fn read_photos(
         &self,
         place: &Place,
         photos: &[Found],
+        good: &[PathBuf],
         job: &Job<'_>,
         store: &dyn Fn(&[NewFile]) -> Result<(), LibraryError>,
     ) -> Result<Result<Failed, ReadEnd>, LibraryError> {
@@ -378,12 +414,23 @@ impl Library {
             }
             drop(send);
             let (mut read, mut done, mut failed) = (Vec::new(), 0, Failed::default());
-            let mut faults = Faults::default();
+            let (mut faults, mut read_well) = (Faults::default(), Vec::new());
+            // Where nothing was read yet, a good one may still come.
+            let all = || -> Vec<PathBuf> { photos.iter().map(|f| f.path.clone()).collect() };
             // Moved into the loop: its end, also an early one, ends the threads.
             for photo in receive {
                 done += 1;
                 let is_away = match photo {
-                    Err(Unread::Disk) => faults.one_more(),
+                    Err(Unread::Disk) if faults.one_more() => {
+                        faults.none();
+                        let good = match (good, read_well.as_slice()) {
+                            ([], []) => &all(),
+                            ([], read_well) => read_well,
+                            (good, _) => good,
+                        };
+                        !one_can_be_read(&place.real, good)
+                    }
+                    Err(Unread::Disk) => false,
                     // Says nothing of the disk.
                     Err(Unread::Closed) => false,
                     Ok(_) | Err(Unread::Broken) => {
@@ -392,7 +439,10 @@ impl Library {
                     }
                 };
                 match photo {
-                    Ok(photo) => read.push(photo),
+                    Ok(photo) => {
+                        read_well.push(photo.path.clone());
+                        read.push(photo);
+                    }
                     Err(why) if !is_away && place.is_still_there() => {
                         failed.files += 1;
                         failed.closed |= why != Unread::Broken;

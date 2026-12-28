@@ -144,63 +144,75 @@ fn a_known_file_that_is_closed_is_not_missing() {
     assert_eq!(folder.left_out.unreadable, 1);
 }
 
-/// Reads some photos, and a file as often as given whose reading fails as on a
-/// disk with a fault; the unreadable ones and whether something may be hidden there.
-#[cfg(target_os = "linux")]
-fn read_with_faults(f: &Fixture, good: usize, faults: usize) -> Result<(usize, bool), ReadEnd> {
-    let found = |path: PathBuf| Found {
-        path,
-        mtime_ns: 0,
-        print: None,
-    };
-    let mut photos: Vec<Found> = (0..faults)
-        .map(|_| found("/proc/self/mem".into()))
-        .collect();
-    for n in 0..good {
-        let name = format!("{n}.jpg");
+/// Files with an I/O error, newer than all others, so that they come first.
+fn add_bad(f: &Fixture, count: u64, extension: &str) {
+    for n in 0..count {
+        let name = format!("{BAD}{n}{extension}");
         f.draw(&name, &name);
-        photos.push(found(name.into()));
+        age(&f.at(&name), 5_000_000_000 + n);
     }
-    let stop = AtomicBool::new(false);
-    let job = Job {
-        skip: &[],
-        stop: &stop,
-        tell: &|_| {},
-        tools: NONE,
-    };
-    let at = f.at("");
-    let store = |files: &[NewFile]| f.library.put_files(None, f.folder, &at, files);
-    let place = Place::of(&at).unwrap();
-    let end = f.library.read_photos(&place, &photos, &job, &store);
-    end.unwrap().map(|failed| (failed.files, failed.closed))
 }
 
-#[cfg(target_os = "linux")]
 #[test]
-fn one_bad_file_does_not_end_the_reading() {
-    for faults in [1, 9] {
+fn some_bad_files_do_not_end_the_reading() {
+    // With the name of a photo, and with none: then it is looked at for the list.
+    for extension in [".jpg", ""] {
+        for bad in [1, 9, 25] {
+            let f = Fixture::new();
+            f.draw("gone.jpg", "gone");
+            f.read();
+            fs::remove_file(f.at("gone.jpg")).unwrap();
+            for n in 0..60 {
+                f.draw(format!("{n}.jpg"), &n.to_string());
+            }
+            add_bad(&f, bad, extension);
+            assert_eq!(f.read().0, ReadEnd::Done);
+            assert_eq!(f.photos().len(), 60);
+            // Now the good ones between them are known, and not read again.
+            f.draw("new.jpg", "new");
+            assert_eq!(f.read().0, ReadEnd::Done, "{bad}{extension}");
+            assert!(f.photo("new").is_some());
+            let folder = f.state();
+            assert_eq!(folder.left_out.unreadable, bad as usize);
+            // It may be one of the bad ones.
+            assert_eq!((folder.state, folder.missing), (FolderState::Ready, 0));
+        }
+    }
+}
+
+#[test]
+fn a_folder_where_nothing_can_be_read_is_away() {
+    for (bad, end) in [(9, ReadEnd::Done), (10, ReadEnd::Away)] {
+        for extension in [".jpg", ""] {
+            let f = Fixture::new();
+            add_bad(&f, bad, extension);
+            assert_eq!(f.read().0, end, "{bad}{extension}");
+        }
+    }
+}
+
+#[test]
+fn a_disk_that_fails_while_it_is_read_is_away() {
+    for known in [0, 20] {
         let f = Fixture::new();
-        assert_eq!(read_with_faults(&f, 60, faults), Ok((faults, true)));
-        assert_eq!(f.photos().len(), 60);
+        for n in 0..known {
+            f.draw(format!("old {n}.jpg"), &format!("old {n}"));
+        }
+        f.read();
+        for n in 0..200 {
+            f.draw(format!("{n}.jpg"), &n.to_string());
+        }
+        // The folder can still be listed, as from memory.
+        let (end, done) = f.read_with(NONE, &|progress| {
+            if progress.done == 1 {
+                write(&f.at(FAILED_DISK), b"");
+            }
+        });
+        assert_eq!(end, ReadEnd::Away);
+        assert!(done < 40, "{done}");
+        assert_eq!(f.state().missing, 0);
+        assert!(f.photos().len() > known);
     }
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn a_disk_that_fails_ten_times_in_a_row_is_away() {
-    let f = Fixture::new();
-    assert_eq!(read_with_faults(&f, 0, 10), Err(ReadEnd::Away));
-}
-
-#[test]
-fn listing_ends_after_ten_faults_in_a_row() {
-    let mut listing = list::Listing::default();
-    // EIO.
-    let mut fault = || listing.leave_closed(io::Error::from_raw_os_error(5));
-    assert!((0..9).all(|_| fault().is_ok()));
-    assert!(fault().is_err());
-    assert!(listing.closed);
-    assert_eq!(listing.left_out.unreadable, 9);
 }
 
 #[test]
