@@ -43,6 +43,8 @@ export class LabelRun {
   /** With `all`, also the photo folders. */
   private folders = false;
   private missed = new Set<string>();
+  /** How many photos there were in tours and folders when that was read last. */
+  private inLibrary = 0;
   private readonly views: RunView[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** Counts the events. */
@@ -141,8 +143,13 @@ export class LabelRun {
     if (accounts !== this.accounts || turn !== this.turns) return;
     this.refused = refused;
     // Until the state is read it counts as starting, so that nothing flickers.
-    const read: Promise<RunState> = tours === "library" ? this.core.library() : this.core.state(tours);
-    await read.then((state) => {
+    const read = async (): Promise<RunState> => {
+      if (tours !== "library") return this.core.state(tours);
+      const state = await this.core.library();
+      if (accounts === this.accounts) this.inLibrary = state.all;
+      return state;
+    };
+    await read().then((state) => {
       if (accounts === this.accounts && turn === this.turns) this.take(state);
     }, () => undefined);
     if (accounts !== this.accounts || turn !== this.turns) return;
@@ -168,8 +175,15 @@ export class LabelRun {
   }
 
   /** The state of the labels of all photos, in tours and folders; `null` as for `look`. */
-  lookLibrary(): Promise<LibraryLabelState | null> {
-    return this.read(() => this.core.library());
+  async lookLibrary(): Promise<LibraryLabelState | null> {
+    const { turns } = this;
+    const state = await this.read(() => this.core.library());
+    // A start or stop meanwhile knows more.
+    if (state === null || turns !== this.turns) return state;
+    // The run took on those there were.
+    if (this.busy() && this.inLibrary > 0 && state.all > this.inLibrary) this.photosChanged(null);
+    this.inLibrary = state.all;
+    return state;
   }
 
   private async read<S extends RunState>(ask: () => Promise<S>): Promise<S | null> {
@@ -187,6 +201,7 @@ export class LabelRun {
     this.turns++;
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.inLibrary = 0;
     this.starting = this.stopped = false;
     this.running = this.ended = this.refused = null;
     this.gone = [];

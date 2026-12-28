@@ -76,6 +76,8 @@ export class LibraryGrid {
   /** `fresh`: something else is looked for, so it begins at the top. */
   show(months: Months, fresh: boolean): void {
     const before = this.hits;
+    // Scrolled since, and the event is still on its way.
+    if (this.moved()) this.keepAnchor();
     const inside = this.sheet.contains(document.activeElement);
     const atTop = this.anchor.at === 0 && this.anchor.below >= HEAD;
     this.months = months;
@@ -123,7 +125,7 @@ export class LibraryGrid {
   /** Brings a photo into sight and gives it the focus, if it is still there. */
   focus(hit: LibraryHit): void {
     const at = this.hits.findIndex((other) => keyOf(other) === keyOf(hit));
-    if (at >= 0) this.go(at);
+    if (at >= 0 && this.rows.length > 0) this.go(at);
   }
 
   /** Another account is open, or none. */
@@ -165,9 +167,14 @@ export class LibraryGrid {
 
   private scrolled(): void {
     if (this.el.clientHeight === 0) return;
-    // Else the user did it, and what is at the top now is to stay there.
-    if (Math.abs(this.el.scrollTop - this.scrolledTo) > 1) this.keepAnchor();
+    // What is at the top now is to stay there.
+    if (this.moved()) this.keepAnchor();
     this.draw();
+  }
+
+  /** The user scrolled since the grid was drawn or did so itself. */
+  private moved(): boolean {
+    return this.el.clientHeight > 0 && this.rows.length > 0 && Math.abs(this.el.scrollTop - this.scrolledTo) > 1;
   }
 
   private scrollTo(top: number): void {

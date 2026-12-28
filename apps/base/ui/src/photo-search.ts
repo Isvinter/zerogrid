@@ -6,11 +6,11 @@
  */
 import { button, check, make, textInput } from "./gear-form";
 import type { LabelScope } from "./api";
-import { t } from "./i18n";
+import { currentLocale, t } from "./i18n";
 import type { LabelRun } from "./photo-run";
 import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
 
-speakWith(t);
+speakWith(t, currentLocale);
 
 /** How long after the last key press a search begins. */
 const TYPED_MS = 200;

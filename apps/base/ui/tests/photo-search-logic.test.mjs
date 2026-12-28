@@ -37,6 +37,7 @@ test("the kinds are those of the drawing, all of them first", () => {
 test("a run says how far it is, and what it waits for", () => {
   assert.equal(runLine({ done: 3, total: 24, waiting: false }), "Ordnet Fotos ein: 3 von 24");
   assert.equal(runLine({ done: 3, total: 24, waiting: true }), "Wartet, bis das Modell frei ist: 3 von 24");
+  assert.equal(runLine({ done: 1200, total: 31000, waiting: false }), "Ordnet Fotos ein: 1.200 von 31.000");
   assert.equal(runLine(null), "Sucht das Modell …");
 });
 

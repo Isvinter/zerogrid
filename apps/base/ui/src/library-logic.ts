@@ -117,14 +117,16 @@ export function step(
       return inRow(now - 1, -1);
     case "ArrowDown":
       return inRow(now + 1, 1);
-    // One row of the page before stays in sight.
+    // One row of the page before stays in sight. A heading leads back towards `now`, but not to it.
     case "PageUp": {
       const target = countWhile(rows, ({ top }) => top < row.top - (height - row.height));
-      return target >= now ? inRow(now - 1, -1) : inRow(target, 1);
+      const photos = rows[target]?.count === 0 ? target + 1 : target;
+      return photos >= now ? inRow(now - 1, -1) : inRow(photos, 1);
     }
     case "PageDown": {
       const target = countWhile(rows, ({ top }) => top <= row.top + (height - row.height)) - 1;
-      return target <= now ? inRow(now + 1, 1) : inRow(target, -1);
+      const photos = rows[target]?.count === 0 ? target - 1 : target;
+      return photos <= now ? inRow(now + 1, 1) : inRow(photos, -1);
     }
     default:
       return null;

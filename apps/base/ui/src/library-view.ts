@@ -52,8 +52,6 @@ export class LibraryView {
   private active = false;
   /** Only the newest answer counts. */
   private looks = 0;
-  /** A look has to ask for the photos too, also if a newer look takes its place. */
-  private due = false;
 
   constructor(
     private readonly run: LabelRun,
@@ -164,33 +162,31 @@ export class LibraryView {
     };
   }
 
-  /** The state of the labels, and the photos if `find` or if the labels may matter for them. */
+  /** The state of the labels, and with `find` the photos beside it: whatever comes first is shown first. */
   private async look(find: boolean): Promise<void> {
-    const look = ++this.looks;
-    this.due ||= find;
     if (!this.active) return;
-    let state: LibraryLabelState | null = null;
-    try {
-      state = await this.run.lookLibrary();
-    } catch {
-      // What is wrong with the library the photos tell, below.
-      this.due = true;
-    }
+    await Promise.all([this.lookAtLabels(find), find ? this.find() : null]);
+  }
+
+  /** `finds`: the photos are asked for already. */
+  private async lookAtLabels(finds: boolean): Promise<void> {
+    const look = ++this.looks;
+    // What is wrong with the library the photos tell.
+    const state = await this.run.lookLibrary().catch(() => null);
     if (look !== this.looks || !this.active) return;
-    // The run took on those there were.
-    if (state !== null && this.state !== null && this.run.busy() && state.all > this.state.all) this.run.photosChanged(null);
     this.state = state;
-    if (this.due || !this.run.busy()) await this.find();
-    else {
-      this.render();
-      // New labels, new hits.
-      if (looksFor(this.query())) this.again.soon();
+    // The run is over: before the line, so that both are of the same labels.
+    if (!finds && !this.run.busy()) {
+      await this.find();
+      return;
     }
+    this.render();
+    // New labels, new hits.
+    if (!finds && looksFor(this.query())) this.again.soon();
   }
 
   private async find(): Promise<void> {
     if (!this.active) return;
-    this.due = false;
     const answer = await this.finds.ask(this.query());
     if (answer === null) return;
     const { found } = this.finds;
@@ -200,7 +196,12 @@ export class LibraryView {
   }
 
   private foldersChanged(): void {
-    const { folders } = this.folders;
+    const { folders, failed } = this.folders;
+    if (failed !== null) {
+      // They are still there, only not known now.
+      this.render();
+      return;
+    }
     const chosen = this.source.value;
     fill(this.source, sourceOptions(folders && folders.map((folder) => ({ id: folder.id, path: folderPath(folder) }))));
     // The chosen one is gone.

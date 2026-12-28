@@ -259,3 +259,25 @@ test("what another account knows of the library is dropped", async () => {
   assert.equal(await look, null);
   assert.equal(run.running, null);
 });
+
+test("photos that came to the library while nobody looked are unknown to its run", async () => {
+  const state = { labelled: 0, all: 9, away: 0, seconds_each: 2, running: { done: 0, total: 9 }, problem: null };
+  const run = new LabelRun({ start: async () => {}, stop: async () => {}, state: async () => state, library: async () => ({ ...state }) }, LOOK_MS);
+  await run.lookLibrary();
+  // Others that came before the start are part of it.
+  state.all = 12;
+  await run.start("library");
+  await run.lookLibrary();
+  assert.equal(run.covers("library"), true);
+  state.all = 15;
+  await run.lookLibrary();
+  assert.equal(run.covers("library"), false);
+  await run.start("library");
+  assert.equal(run.covers("library"), true);
+  // Nothing of the last account counts.
+  run.reset();
+  state.all = 40;
+  await run.start("library");
+  await run.lookLibrary();
+  assert.equal(run.covers("library"), true);
+});

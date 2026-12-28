@@ -2,17 +2,21 @@
 // and without the DOM.
 
 // No run-time imports, so `node --test` can load it. The page hands over its
-// `t` once (`speakWith`), so the texts stay in `de.ts`.
+// `t` and its locale once (`speakWith`), so the texts stay in `de.ts`.
 
 import type { LabelProgress, LabelState, PhotoLabel } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
 let say: Say = (key) => key;
+let locale: () => string = () => "de";
 
-export function speakWith(texts: Say): void {
+export function speakWith(texts: Say, inLocale: () => string = locale): void {
   say = texts;
+  locale = inLocale;
 }
+
+const whole = (n: number): string => n.toLocaleString(locale(), { maximumFractionDigits: 0 });
 
 /** What somebody looks for; `shows`: the stored name of a kind, `null` for all. */
 export type Query = { text: string; shows: string | null };
@@ -79,7 +83,7 @@ export const openLine = ({ labelled, unlabelled }: { labelled: number; unlabelle
 export function runLine(running: LabelProgress | null): string {
   if (running === null) return say("labels.starting");
   const { done, total, waiting } = running;
-  return say(waiting ? "labels.waiting" : "labels.running", { done, total });
+  return say(waiting ? "labels.waiting" : "labels.running", { done: whole(done), total: whole(total) });
 }
 
 /** Why the last run ended early or could not begin. */

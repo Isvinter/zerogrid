@@ -87,6 +87,15 @@ test("a page is what fits, and at least one row", () => {
   assert.equal(step(rows, 1, "PageUp", 330).at, 1);
 });
 
+test("a page in a low window leaves a heading behind instead of standing still", () => {
+  const rows = rowsOf(months(3, 3, 3), 3, SIZES); // heads 0 150 300, rows 40 190 340
+  // From the row at 190 a page of 150 or 180 px ends at the heading beside it.
+  for (const height of [100, 140, 150, 180]) {
+    assert.equal(step(rows, 4, "PageUp", height).at, 1, `up ${height}`);
+    assert.equal(step(rows, 4, "PageDown", height).at, 7, `down ${height}`);
+  }
+});
+
 test("a row comes into sight with its heading, and one in sight stays", () => {
   const rows = rowsOf(months(9, 9), 3, SIZES);
   assert.equal(revealed(rows, 1, 45, 300), 0);
