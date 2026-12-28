@@ -19,6 +19,7 @@ mod messages;
 mod migrations;
 mod pack;
 mod pack_sync;
+mod photo_labels;
 mod route_sync;
 mod scope;
 mod storage;
@@ -37,6 +38,7 @@ pub use message_sync::{SyncChatState, SyncMessage, SyncMessagePart};
 pub use messages::{ChatRow, ContactRow, MessageRow, NewMessage, NewPart, PartRow};
 pub use pack::{GearFields, GearRow, ModuleRow, PACK_LIST_NAMESPACE, PackListRow, pack_list_id};
 pub use pack_sync::{SyncGear, SyncPackList, SyncPackModule};
+pub use photo_labels::{LabelCount, LabelledPhoto, PhotoLabel};
 pub use route_sync::SyncRoute;
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{

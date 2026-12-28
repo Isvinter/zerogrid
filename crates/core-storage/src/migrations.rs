@@ -370,6 +370,17 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     ALTER TABLE accounts ADD COLUMN profile_key BLOB;
     ALTER TABLE accounts ADD COLUMN profile_key_fresh INTEGER NOT NULL DEFAULT 0;
     ",
+    // 18: what a photo shows, as a model on this computer described it
+    "
+    -- A table of its own, so that a label is no change of its photo for the synchronisation.
+    -- `version`: of the request to the model, to find those to be made anew.
+    CREATE TABLE photo_labels (
+        media_id BLOB PRIMARY KEY NOT NULL REFERENCES track_media (id) ON DELETE CASCADE,
+        kind TEXT NOT NULL, people INTEGER NOT NULL, words_json TEXT NOT NULL,
+        sentence TEXT NOT NULL, model TEXT NOT NULL, version INTEGER NOT NULL,
+        made_at INTEGER NOT NULL
+    ) STRICT;
+    ",
 ];
 
 pub(crate) fn schema_version(conn: &Connection) -> Result<u32, StorageError> {
@@ -947,6 +958,31 @@ mod tests {
                 .iter()
                 .any(|r| r.starts_with("index|body_profiles_owner|"))
         );
+    }
+
+    #[test]
+    fn migration_18_only_adds() {
+        let mut conn = schema_11_with_flights();
+        migrate_to(&mut conn, 17).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tracks (id, name, activity, state, created_at, updated_at)
+                 VALUES (x'11', 'Tour', 'hike', 'finished', 5, 6);
+             INSERT INTO track_media (id, track_id, kind, source, file, created_at, updated_at)
+                 VALUES (x'13', x'11', 'photo', 'camera', 'media/a.jpg', 5, 6);",
+        )
+        .unwrap();
+        let before = snapshot(&conn);
+
+        migrate_to(&mut conn, 18).unwrap();
+        assert_eq!(schema_version(&conn).unwrap(), 18);
+        let after = snapshot(&conn);
+        for row in &before {
+            assert!(after.contains(row), "changed or lost: {row}");
+        }
+        let added: Vec<&String> = after.iter().filter(|r| !before.contains(r)).collect();
+        assert_eq!(added.len(), 1, "{added:?}");
+        assert!(added[0].starts_with("table|photo_labels|"));
+        assert!(added[0].ends_with("STRICT"));
     }
 
     #[test]
