@@ -118,7 +118,7 @@ export function shownProblem({ problem, runs, start, away, library }: {
   library: boolean;
 }): string | null {
   if (problem === null || runs) return null;
-  if (problem === "folder_away") return library && (start !== null || away) ? problem : null;
+  if (problem === "folder_away") return library && away ? problem : null;
   return start === null ? null : problem;
 }
 

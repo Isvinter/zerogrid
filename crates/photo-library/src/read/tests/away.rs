@@ -344,8 +344,8 @@ fn a_photo_without_its_file_tells_whether_its_folder_went() {
     write(&f.at(FAILED_DISK), b"");
     assert_eq!(gone(b), [f.folder]);
     assert_eq!(f.state().state, FolderState::Away);
-    // That is known now.
-    assert!(gone(b).is_empty());
+    // Also if that is known already, as from a reading.
+    assert_eq!(gone(b), [f.folder]);
     fs::remove_file(f.at(FAILED_DISK)).unwrap();
     f.read();
     assert_eq!(f.state().state, FolderState::Ready);

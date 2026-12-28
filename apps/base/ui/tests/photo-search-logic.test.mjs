@@ -67,7 +67,8 @@ test("a photo folder that went is told, also when only its photos are left", () 
   assert.equal(shownProblem(all), "folder_away");
   assert.equal(shownProblem({ ...all, start: null }), "folder_away");
   assert.equal(shownProblem({ ...all, runs: true }), null);
-  // Nothing is left that is not labelled.
+  // It is connected again and read, whether its photos are labelled or not.
+  assert.equal(shownProblem({ ...all, away: false }), null);
   assert.equal(shownProblem({ ...all, start: null, away: false }), null);
   // A tour has nothing to do with folders.
   assert.equal(shownProblem({ ...all, library: false }), null);

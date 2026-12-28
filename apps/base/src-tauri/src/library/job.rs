@@ -14,7 +14,8 @@ use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::CommandError;
 
-/// At most so often it is told how far a folder is, but for its begin and end.
+/// At most so often it is told how far a folder is, but for its begin and end, and
+/// the first time it is known how many photos there are.
 const TELL_EVERY: Duration = Duration::from_millis(500);
 
 /// What the page hears of a folder.
@@ -111,8 +112,9 @@ impl Work<'_> {
     /// Whether the folder was read to the end.
     fn read(&self, library: &Library, next: &Next, skip: &[PathBuf]) -> bool {
         let (folder, stop) = (next.folder, &next.stop);
-        // Before the first event, so that the next is not due at once.
-        let last = Mutex::new(Instant::now());
+        // Before the first event, so that the next is not due at once, but for the
+        // one that tells how many photos there are.
+        let last = Mutex::new((Instant::now(), 0));
         let tell = |ReadProgress { done, total }| {
             self.tell_open(Told::Reading {
                 folder,
@@ -127,8 +129,9 @@ impl Work<'_> {
             self.hold();
             photos.note(stop, progress, || {
                 let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
-                if last.elapsed() >= TELL_EVERY {
-                    *last = Instant::now();
+                let is_first = last.1 == 0 && progress.total > 0;
+                if is_first || last.0.elapsed() >= TELL_EVERY {
+                    *last = (Instant::now(), progress.total);
                     tell(progress);
                 }
             });

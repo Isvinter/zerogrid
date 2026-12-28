@@ -393,6 +393,20 @@ fn a_folder_that_goes_away_leaves_the_run_and_is_told() {
     assert_eq!(setup.counts(), (1, 3, 1));
     // The next run does not try them again; the reason stays to be seen.
     assert!(setup.begin(FOLDERS).is_none());
+    assert_eq!(setup.state().problem, Some("folder_away"));
+}
+
+#[test]
+fn a_folder_that_a_reading_finds_away_first_is_told_too() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    let path = setup.folder("a", &["c.jpg", "d.jpg"]);
+    let started = setup.begin(FOLDERS).unwrap();
+    fs::remove_dir_all(&path).unwrap();
+    read_all(&setup.place, &setup.accounts);
+    let (asked, _) = setup.run(&started, |_| Ok(berg()));
+    assert_eq!(asked, 0);
+    assert_eq!(setup.state().problem, Some("folder_away"));
 }
 
 #[test]

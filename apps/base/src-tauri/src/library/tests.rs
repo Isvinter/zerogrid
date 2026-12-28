@@ -279,8 +279,21 @@ fn progress_is_told_at_most_twice_a_second() {
     let (_, started) = add(&place, MINE, &path);
     let began = Instant::now();
     let told = go(&place, &accounts, &started.unwrap());
-    let most = 2 + began.elapsed().as_millis() / 500;
+    let most = 3 + began.elapsed().as_millis() / 500;
     assert!(told.len() as u128 <= most, "{} of {most}", told.len());
+    // How many there are is told as soon as it is known.
+    assert!(
+        matches!(
+            told[1],
+            Told::Reading {
+                done: 0,
+                total: 200,
+                ..
+            }
+        ),
+        "{:?}",
+        told[1]
+    );
     assert_eq!(views(&place, MINE)[0].left_out.unreadable, 200);
 }
 

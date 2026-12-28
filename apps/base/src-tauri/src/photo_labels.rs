@@ -244,10 +244,12 @@ impl PhotoLabels {
         if let Some(other) = state.running.take() {
             other.stop.store(true, Ordering::SeqCst);
         }
-        state.problem = None;
         if photos.is_empty() {
+            // That there is nothing to do may be due to just that.
+            state.problem = state.problem.filter(|code| *code == "folder_away");
             return Ok(None);
         }
+        state.problem = None;
         let stop = Arc::new(AtomicBool::new(false));
         let mut running = Running {
             owner,

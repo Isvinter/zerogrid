@@ -36,8 +36,8 @@ pub struct Seen(HashMap<Uuid, Place>);
 
 impl Library {
     /// For a photo whose file is not there or could not be read: which of the
-    /// folders that have it went, though they were connected before. They are noted
-    /// as away.
+    /// folders that have it went. They are noted as away, if a reading did not do
+    /// that before.
     pub fn folders_gone(
         &self,
         owner: Owner,
@@ -47,7 +47,11 @@ impl Library {
         let mut gone = Vec::new();
         for file in self.files_of(owner, photo)? {
             let folder = file.folder;
-            if !file.is_ready || gone.contains(&folder) {
+            if gone.contains(&folder) {
+                continue;
+            }
+            if !file.is_ready {
+                gone.push(folder);
                 continue;
             }
             if file.is_there() {
