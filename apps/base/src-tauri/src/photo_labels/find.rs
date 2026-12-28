@@ -18,7 +18,7 @@ use crate::error::{CommandError, CommandResult};
 
 /// The times the page can show, as `isUsable` in `tour-filter.ts`: the years 1
 /// to 9999, a day less at both ends.
-const USABLE_MS: RangeInclusive<i64> = -62_135_510_400_000..=253_402_128_000_000;
+pub const USABLE_MS: RangeInclusive<i64> = -62_135_510_400_000..=253_402_128_000_000;
 
 /// Where to look: `"all"`, `{"tours": […]}` or `{"photos": […]}`.
 #[derive(Deserialize)]
@@ -56,7 +56,7 @@ pub struct FoundPhoto {
 }
 
 /// What the page shows of a label. Without `Debug`: the words are private.
-#[derive(Serialize)]
+#[derive(PartialEq, Serialize)]
 pub struct LabelView {
     shows: String,
     people: u32,
@@ -106,7 +106,7 @@ pub fn find(app: &App, text: &str, shows: Option<&str>, within: &Within) -> Comm
     })
 }
 
-fn described(label: PhotoLabel) -> Description {
+pub fn described(label: PhotoLabel) -> Description {
     Description {
         // A kind of a newer version of Base.
         shows: label.kind.parse().unwrap_or(Shows::Other),

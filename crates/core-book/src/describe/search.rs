@@ -61,6 +61,11 @@ impl Search {
         Search { shows, words }
     }
 
+    /// Whether nothing is asked for, so that every description fits.
+    pub fn takes_all(&self) -> bool {
+        self.shows.is_none() && self.words.is_empty()
+    }
+
     /// Whether the description has all the words and shows what is asked for;
     /// people count wherever they can be seen clearly.
     pub fn fits(&self, description: &Description) -> bool {
@@ -253,9 +258,12 @@ mod tests {
         let photo = described(Shows::Detail, &["Schild"], "Ein Schild.");
         for text in ["", "  ", "…", "?! –"] {
             assert!(Search::new(text, None).fits(&photo), "{text}");
+            assert!(Search::new(text, None).takes_all(), "{text}");
+            assert!(!Search::new(text, Some(Shows::Other)).takes_all());
             assert!(Search::new(text, Some(Shows::Detail)).fits(&photo));
             assert!(!Search::new(text, Some(Shows::Other)).fits(&photo));
         }
+        assert!(!Search::new("berg", None).takes_all());
     }
 
     #[test]

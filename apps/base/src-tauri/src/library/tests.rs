@@ -22,7 +22,7 @@ const OF_ALEX: Scope = Scope::Owner(ALEX);
 const BETWEEN: Duration = Duration::from_millis(600);
 const WAIT: Duration = Duration::from_secs(20);
 
-fn accounts_of(app: &App) -> Accounts {
+pub(crate) fn accounts_of(app: &App) -> Accounts {
     let viewer = Arc::new(Viewer::new());
     viewer.refresh(app);
     Accounts::new(viewer)

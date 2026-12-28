@@ -1,0 +1,93 @@
+//! Where the photos are, and whether anything changed since they were read.
+
+use std::fs::{self, File, Metadata};
+use std::path::PathBuf;
+
+use rusqlite::params;
+use uuid::Uuid;
+
+use super::{Library, mtime_ns, owner_key, path_of};
+use crate::{LibraryError, Owner};
+
+/// A file as it was when it was read.
+struct Kept {
+    path: PathBuf,
+    size: i64,
+    mtime_ns: i64,
+}
+
+impl Kept {
+    fn is(&self, meta: &Metadata) -> bool {
+        meta.is_file() && meta.len() as i64 == self.size && mtime_ns(meta) == Some(self.mtime_ns)
+    }
+
+    /// No link is followed.
+    fn is_there(&self) -> bool {
+        fs::symlink_metadata(&self.path).is_ok_and(|meta| self.is(&meta))
+    }
+}
+
+impl Library {
+    /// Counts on with every row that is written, whatever it is of: what was read
+    /// before still holds while this number is the same.
+    pub fn changes(&self) -> u64 {
+        self.conn().total_changes()
+    }
+
+    /// A file with this content that is there now. One that changed since it
+    /// was read does not count.
+    pub fn file(&self, owner: Owner, photo: Uuid) -> Result<Option<PathBuf>, LibraryError> {
+        // The disk may be slow or hang, so it is not asked under the lock.
+        let known = self.files_of(owner, photo)?;
+        Ok(known.into_iter().find(Kept::is_there).map(|kept| kept.path))
+    }
+
+    /// As [`Library::file`], opened: what is read from it is what was looked at.
+    pub fn open_file(
+        &self,
+        owner: Owner,
+        photo: Uuid,
+    ) -> Result<Option<(PathBuf, File)>, LibraryError> {
+        let open = |kept: Kept| {
+            // Looked at first: opening a pipe would wait.
+            let file = kept.is_there().then(|| File::open(&kept.path).ok())??;
+            let same = file.metadata().is_ok_and(|meta| kept.is(&meta));
+            same.then_some((kept.path, file))
+        };
+        Ok(self.files_of(owner, photo)?.into_iter().find_map(open))
+    }
+
+    /// Where the photo is, and whether it is there now; if not, where it was.
+    /// `None` if no folder has it any more.
+    pub fn place(
+        &self,
+        owner: Owner,
+        photo: Uuid,
+    ) -> Result<Option<(PathBuf, bool)>, LibraryError> {
+        let mut known = self.files_of(owner, photo)?;
+        let here = known.iter().position(Kept::is_there);
+        let place = (!known.is_empty()).then(|| known.swap_remove(here.unwrap_or(0)));
+        Ok(place.map(|kept| (kept.path, here.is_some())))
+    }
+
+    /// The files that are not missing.
+    fn files_of(&self, owner: Owner, photo: Uuid) -> Result<Vec<Kept>, LibraryError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare(
+            "SELECT o.path, f.path, f.size, f.mtime_ns
+             FROM files f JOIN folders o ON o.id = f.folder
+             WHERE f.photo = ?1 AND o.owner = ?2 AND f.missing = 0
+             ORDER BY f.folder, f.path",
+        )?;
+        let rows = stmt.query_map(params![photo, owner_key(owner)], |row| {
+            let folder = path_of(&row.get::<_, Vec<u8>>(0)?);
+            let file = path_of(&row.get::<_, Vec<u8>>(1)?);
+            Ok(Kept {
+                path: folder.join(file),
+                size: row.get(2)?,
+                mtime_ns: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}

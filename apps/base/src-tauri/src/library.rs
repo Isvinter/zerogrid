@@ -10,8 +10,11 @@
 
 mod accounts;
 pub mod commands;
+mod find;
 mod job;
+pub mod media;
 mod notes;
+mod photo;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -48,6 +51,8 @@ pub struct Photos {
     tidied: Condvar,
     /// Held by a run that reads: a new one waits for the end of a stopped one.
     turn: Mutex<()>,
+    /// What the last search read. Held only to take it out or put it in.
+    found: Mutex<Option<Arc<find::All>>>,
 }
 
 struct Run {
@@ -203,6 +208,7 @@ impl Photos {
             tidying: AtomicUsize::default(),
             tidied: Condvar::default(),
             turn: Mutex::default(),
+            found: Mutex::default(),
         }
     }
 

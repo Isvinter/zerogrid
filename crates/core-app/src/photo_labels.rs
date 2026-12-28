@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use core_storage::{LabelledPhoto, PhotoLabel, TourHead};
+use core_storage::{LabelledPhoto, PhotoLabel, Scope, StorageError, TourHead, TourPhoto};
 use uuid::Uuid;
 
 use crate::media::is_media_path;
@@ -30,7 +30,62 @@ pub struct PhotosByLabel {
     pub missing_files: usize,
 }
 
+/// All photos of the tours, and whose they are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TourPhotos {
+    pub scope: Scope,
+    /// As [`App::photo_changes`] had it when they were read.
+    pub changes: u64,
+    /// With whether the file is here.
+    pub photos: Vec<(TourPhoto, bool)>,
+}
+
 impl App {
+    /// Whose tours are seen now, and a number that is another one after every
+    /// change of the database: what [`App::tour_photos`] gave holds until then.
+    pub fn photo_changes(&self) -> (Scope, u64) {
+        let inner = self.shared.inner();
+        (inner.storage.scope(), inner.storage.changes())
+    }
+
+    /// The photos of all tours, with a label and without. Reads all labels.
+    pub fn tour_photos(&self) -> Result<TourPhotos, AppError> {
+        let (scope, changes, photos) = {
+            let inner = self.shared.inner();
+            let storage = &inner.storage;
+            (
+                storage.scope(),
+                storage.changes(),
+                storage.tour_photos(None)?,
+            )
+        };
+        // The disk is asked without the lock.
+        let photos = photos.into_iter().map(|photo| self.with_file(photo));
+        Ok(TourPhotos {
+            scope,
+            changes,
+            photos: photos.collect(),
+        })
+    }
+
+    /// One of [`App::tour_photos`].
+    pub fn tour_photo(&self, media: Uuid) -> Result<(TourPhoto, bool), AppError> {
+        let photos = {
+            let inner = self.shared.inner();
+            let tour = inner.storage.media(media)?.track_id;
+            inner.storage.tour_photos(Some(&[tour]))?
+        };
+        let photo = photos.into_iter().find(|photo| photo.media == media);
+        let photo = photo.ok_or(StorageError::NotFound(media))?;
+        Ok(self.with_file(photo))
+    }
+
+    fn with_file(&self, photo: TourPhoto) -> (TourPhoto, bool) {
+        let file = photo.file.as_deref().filter(|file| is_media_path(file));
+        let here = file.is_some_and(|file| self.shared.data_dir.join(file).is_file());
+        (photo, here)
+    }
+
     /// Reads all labels in the range: not for each step of something long.
     pub fn photos_by_label(&self, range: PhotoRange) -> Result<PhotosByLabel, AppError> {
         let tours = match range {

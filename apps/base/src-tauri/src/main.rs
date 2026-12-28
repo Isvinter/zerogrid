@@ -92,6 +92,16 @@ fn main() -> ExitCode {
             });
         })
         .register_asynchronous_uri_scheme_protocol(
+            library::media::SCHEME,
+            |context, request, responder| {
+                // As for the media.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(library::media::respond(&handle, &request));
+                });
+            },
+        )
+        .register_asynchronous_uri_scheme_protocol(
             book_pages::SCHEME,
             |context, request, responder| {
                 // Draws pages; keep that off the UI thread.
@@ -288,6 +298,9 @@ fn main() -> ExitCode {
             library::commands::library_tidy,
             library::commands::library_tidy_count,
             library::commands::library_unreadable,
+            library::commands::library_find,
+            library::commands::library_photo,
+            library::commands::library_show_file,
             body::body_state,
             body::body_save,
             body::body_give_password,

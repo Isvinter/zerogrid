@@ -2,11 +2,14 @@
 
 use std::path::Path;
 
+use core_app::App;
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use super::find::{Found, Query, zone};
 use super::job::{self, Told, Work};
+use super::photo::PhotoInfo;
 use super::{FolderView, Photos};
 use crate::account::Accounts;
 use crate::build::blocking;
@@ -196,6 +199,39 @@ pub async fn library_unreadable(handle: AppHandle, folder: Uuid) -> CommandResul
     blocking(handle, move |handle| {
         let scope = handle.state::<Accounts>().scope();
         handle.state::<Photos>().unreadable(scope, folder)
+    })
+    .await
+}
+
+/// The photos of tours and folders that fit, by month.
+#[tauri::command]
+pub async fn library_find(handle: AppHandle, query: Query) -> CommandResult<Found> {
+    blocking(handle, move |handle| {
+        let photos = handle.state::<Photos>();
+        photos.find(&handle.state::<App>(), &query, &zone())
+    })
+    .await
+}
+
+/// What there is to say of a photo that was found; `tour` as in the hit.
+#[tauri::command]
+pub async fn library_photo(handle: AppHandle, id: Uuid, tour: bool) -> CommandResult<PhotoInfo> {
+    blocking(handle, move |handle| {
+        let photos = handle.state::<Photos>();
+        photos.info(&handle.state::<App>(), id, tour, &zone())
+    })
+    .await
+}
+
+/// Shows the file of a photo of a folder in the file manager. Codes: `not_found`,
+/// `file_away`, `file_manager`.
+#[tauri::command]
+pub async fn library_show_file(handle: AppHandle, id: Uuid) -> CommandResult<()> {
+    blocking(handle, move |handle| {
+        let photos = handle.state::<Photos>();
+        photos.show_file(&handle.state::<App>(), id, |path| {
+            tauri_plugin_opener::reveal_item_in_dir(path)
+        })
     })
     .await
 }

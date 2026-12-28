@@ -34,9 +34,10 @@ use crate::error::CommandResult;
 use crate::library::Photos;
 use crate::stats::Refresher;
 
+pub use self::find::{LabelView, USABLE_MS, described};
 #[cfg(test)]
 pub use self::handover::hand_over;
-pub use self::handover::read_tours;
+pub use self::handover::{read_tours, to_tour};
 
 /// So many of the last photos tell how long one takes.
 const TIMED: usize = 20;

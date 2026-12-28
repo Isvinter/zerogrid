@@ -239,6 +239,7 @@ pub(crate) fn switch_with_books<T>(
         if accounts.scope() != before {
             labels.stop();
             photos.stop();
+            photos.forget_found();
             // Before anybody can read or change them for the new account.
             photos.claim(accounts.scope());
         }

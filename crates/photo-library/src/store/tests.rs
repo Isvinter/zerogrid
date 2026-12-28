@@ -839,3 +839,76 @@ fn a_folder_moved_while_it_is_read_takes_nothing_from_the_old_place() {
         (FolderState::Ready, None)
     );
 }
+
+#[test]
+fn a_photo_tells_where_it_is_or_was() {
+    let f = Fixture::new();
+    let a = f.folder(USER, "a");
+    f.put(USER, a, &[("1.jpg", 1), ("2.jpg", 1)]);
+    let photo = f.photo(USER, 1).unwrap().id;
+    let (first, second) = (f.path("a").join("1.jpg"), f.path("a").join("2.jpg"));
+    let place = |owner| f.library.place(owner, photo).unwrap();
+    let opened = |owner| f.library.open_file(owner, photo).unwrap();
+    assert_eq!(place(USER), Some((first.clone(), true)));
+    assert_eq!((place(OTHER), place(None)), (None, None));
+    assert!(opened(OTHER).is_none() && opened(None).is_none());
+
+    // The one that is there, though it comes later.
+    fs::remove_file(&first).unwrap();
+    assert_eq!(place(USER), Some((second.clone(), true)));
+    let (path, mut file) = opened(USER).unwrap();
+    let mut content = Vec::new();
+    std::io::Read::read_to_end(&mut file, &mut content).unwrap();
+    assert_eq!((path, content), (second.clone(), vec![1; 4]));
+    // Not what a link leads to.
+    fs::rename(&second, f.dir.path().join("away.jpg")).unwrap();
+    std::os::unix::fs::symlink(f.dir.path().join("away.jpg"), &second).unwrap();
+    assert!(opened(USER).is_none());
+    assert_eq!(place(USER), Some((first, false)));
+    f.gone(USER, a, &["1.jpg", "2.jpg"]);
+    assert_eq!(place(USER), None);
+}
+
+#[test]
+fn every_change_is_noticed_and_looking_is_none() {
+    let f = Fixture::new();
+    let a = f.folder(USER, "a");
+    let mut last = f.library.changes();
+    let mut changed = |what: &str| {
+        let now = f.library.changes();
+        assert_ne!(now, last, "{what}");
+        last = now;
+        f.photos(USER);
+        f.library.folders(USER).unwrap();
+        f.library.tour_prints(USER).unwrap();
+        assert_eq!(f.library.changes(), now, "{what}");
+    };
+    f.put(USER, a, &[("1.jpg", 1), ("2.jpg", 2)]);
+    changed("reading");
+    f.label(USER, 1, "Ein See.");
+    changed("label");
+    let root = f.root(USER, a);
+    f.library.set_away(USER, a, &root).unwrap();
+    changed("away");
+    f.gone(USER, a, &["2.jpg"]);
+    changed("gone");
+    f.library.tidy(USER).unwrap();
+    changed("tidy");
+    let print = TourPrint {
+        size: 4,
+        mtime_ns: 1,
+        print: [1; 32],
+    };
+    let tour = Uuid::from_u128(9);
+    f.library.put_tour_print(USER, tour, &print).unwrap();
+    changed("print of a tour");
+    f.library.remove_folder(USER, a).unwrap();
+    changed("removal");
+    let b = f.folder(None, "b");
+    f.put(None, b, &[("1.jpg", 1)]);
+    changed("another owner");
+    f.library.claim(USER.unwrap()).unwrap();
+    changed("claim");
+    f.library.delete_of(USER.unwrap()).unwrap();
+    changed("account");
+}

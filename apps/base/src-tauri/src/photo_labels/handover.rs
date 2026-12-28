@@ -317,7 +317,7 @@ fn to_folder(label: &PhotoLabel) -> Label {
     }
 }
 
-fn to_tour(label: Label) -> PhotoLabel {
+pub fn to_tour(label: Label) -> PhotoLabel {
     PhotoLabel {
         kind: label.kind,
         people: label.people,

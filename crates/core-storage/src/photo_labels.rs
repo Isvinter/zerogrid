@@ -78,11 +78,16 @@ fn json_of(tracks: &[Uuid]) -> String {
 }
 
 /// A photo of a tour; `label` is `None` without one that can be read.
-struct TourPhoto {
-    media: Uuid,
-    track: Uuid,
-    time_ms: Option<i64>,
-    label: Option<PhotoLabel>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TourPhoto {
+    pub media: Uuid,
+    pub track: Uuid,
+    pub time_ms: Option<i64>,
+    /// As in [`MediaRecord::file`]; whether it is there is not looked at.
+    ///
+    /// [`MediaRecord::file`]: crate::MediaRecord::file
+    pub file: Option<String>,
+    pub label: Option<PhotoLabel>,
 }
 
 /// SQL condition that the medium `m` is a photo of the tour `t` of this scope,
@@ -218,7 +223,15 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    fn tour_photos(&self, tracks: Option<&[Uuid]>) -> Result<Vec<TourPhoto>, StorageError> {
+    /// Counts on with every row that is written, whatever it is of: what was read
+    /// before still holds while this number is the same.
+    pub fn changes(&self) -> u64 {
+        self.conn.total_changes()
+    }
+
+    /// The photos of these tours with a label and without, in the order of
+    /// [`Storage::photo_labels`].
+    pub fn tour_photos(&self, tracks: Option<&[Uuid]>) -> Result<Vec<TourPhoto>, StorageError> {
         let named = tracks.map(json_of);
         let of_named = match named {
             Some(_) => "t.id IN (SELECT unhex(value) FROM json_each(?1))",
@@ -226,7 +239,7 @@ impl Storage {
         };
         let mut stmt = self.conn.prepare(&format!(
             "SELECT m.id, m.track_id, m.time_ms, l.kind, l.people, l.words_json, l.sentence,
-                 l.model, l.version, l.made_at
+                 l.model, l.version, l.made_at, m.file
              FROM tracks t JOIN track_media m ON m.track_id = t.id
                  LEFT JOIN photo_labels l ON l.media_id = m.id
              WHERE {of_named} AND {}
@@ -239,6 +252,7 @@ impl Storage {
                 media: row.get(0)?,
                 track: row.get(1)?,
                 time_ms: row.get(2)?,
+                file: row.get(10)?,
                 label: read_label(row),
             })
         })?;

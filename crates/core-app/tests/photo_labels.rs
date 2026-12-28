@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use core_app::{App, AppListener, MediaInput, PhotoRange, RecordingStatus};
 use core_location::{Fix, SourceStatus};
-use core_storage::{MediaKind, MediaSource, PhotoLabel};
+use core_storage::{MediaKind, MediaSource, PhotoLabel, Scope};
 use uuid::Uuid;
 
 const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator="t"><trk>
@@ -100,6 +100,33 @@ fn photos_are_told_apart_by_label_and_file() {
     assert_eq!(heads.len(), 1);
     assert_eq!(heads[&a].name.as_deref(), Some("Seeweg"));
     assert_eq!(heads[&a].started_at_ms, Some(1_800_000_000_000));
+
+    let all = app.tour_photos().unwrap();
+    assert_eq!((all.scope, all.changes), app.photo_changes());
+    assert_eq!(all.scope, Scope::Unowned);
+    let told = all.photos.iter();
+    let told = told.map(|(p, here)| (p.media, p.track, p.label.is_some(), *here));
+    assert_eq!(
+        told.collect::<HashSet<_>>(),
+        HashSet::from([
+            (labelled, a, true, true),
+            (open, a, false, true),
+            (lost, a, false, false),
+            (other, b, false, true),
+        ])
+    );
+    for photo in &all.photos {
+        assert_eq!(&app.tour_photo(photo.0.media).unwrap(), photo);
+    }
+    assert!(app.tour_photo(Uuid::from_u128(7)).is_err());
+    // Looking changes nothing; a label, and a photo that goes, do.
+    assert_eq!((all.scope, all.changes), app.photo_changes());
+    app.set_photo_label(open, &label()).unwrap();
+    let labelled = app.photo_changes();
+    assert_ne!(labelled.1, all.changes);
+    app.delete_media(open).unwrap();
+    assert_ne!(app.photo_changes(), labelled);
+    assert!(app.tour_photo(open).is_err());
     drop(app);
     std::fs::remove_dir_all(dir).unwrap();
 }

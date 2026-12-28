@@ -10,13 +10,14 @@ use rusqlite::{OptionalExtension, Params, params};
 use uuid::Uuid;
 
 use super::{Library, PHOTO, mtime_ns, owner_key, read_photo};
-use crate::{Label, LibraryError, Owner, print_of};
+use crate::{Label, LibraryError, Owner, Taken, print_of};
 
 /// A photo of the folders by its content, whether its files are there or not.
 #[derive(Clone, PartialEq)]
 pub struct Content {
     pub id: Uuid,
     pub print: [u8; 32],
+    pub taken: Option<Taken>,
     pub label: Option<Label>,
 }
 
@@ -181,6 +182,7 @@ impl Library {
         Ok(photo.map(|photo| Content {
             id: photo.id,
             print: photo.print,
+            taken: photo.taken,
             label: photo.label,
         }))
     }

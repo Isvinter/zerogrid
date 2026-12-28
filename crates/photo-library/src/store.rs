@@ -5,11 +5,13 @@
 //! [`Library::tidy`] or with the folder.
 
 mod claim;
+mod files;
 mod reading;
 #[cfg(test)]
 mod tests;
 mod tours;
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
@@ -391,9 +393,10 @@ impl Library {
         while let Some(row) = rows.next()? {
             folders.entry(row.get(0)?).or_default().push(row.get(1)?);
         }
-        let mut stmt = tx.prepare(&format!(
-            "{PHOTO} WHERE p.owner = ?1 ORDER BY p.local_ms IS NULL, p.local_ms DESC, p.id"
-        ))?;
+        // The `+`: without the index, by which the photos would come in the order of
+        // their contents, from all over the file. That takes twice as long, and
+        // sorting here is faster too.
+        let mut stmt = tx.prepare(&format!("{PHOTO} WHERE +p.owner = ?1"))?;
         let mut photos = Vec::new();
         for photo in stmt.query_map([&owner], read_photo)? {
             let mut photo = photo?;
@@ -402,41 +405,11 @@ impl Library {
                 photos.push(photo);
             }
         }
+        // `None` is the least.
+        photos.sort_unstable_by_key(|photo| {
+            (Reverse(photo.taken.map(|taken| taken.local_ms)), photo.id)
+        });
         Ok(photos)
-    }
-
-    /// A file with this content that is there now. One that changed since it
-    /// was read does not count.
-    pub fn file(&self, owner: Owner, photo: Uuid) -> Result<Option<PathBuf>, LibraryError> {
-        // The disk may be slow or hang, so it is not asked under the lock.
-        let known = self.files_of(owner, photo)?;
-        let same = |(path, size, changed): &(PathBuf, i64, i64)| {
-            fs::symlink_metadata(path).is_ok_and(|meta| {
-                meta.is_file() && meta.len() as i64 == *size && mtime_ns(&meta) == Some(*changed)
-            })
-        };
-        Ok(known.into_iter().find(same).map(|(path, ..)| path))
-    }
-
-    /// Path, size and time of change of the files that are not missing.
-    fn files_of(
-        &self,
-        owner: Owner,
-        photo: Uuid,
-    ) -> Result<Vec<(PathBuf, i64, i64)>, LibraryError> {
-        let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT o.path, f.path, f.size, f.mtime_ns
-             FROM files f JOIN folders o ON o.id = f.folder
-             WHERE f.photo = ?1 AND o.owner = ?2 AND f.missing = 0
-             ORDER BY f.folder, f.path",
-        )?;
-        let rows = stmt.query_map(params![photo, owner_key(owner)], |row| {
-            let folder = path_of(&row.get::<_, Vec<u8>>(0)?);
-            let file = path_of(&row.get::<_, Vec<u8>>(1)?);
-            Ok((folder.join(file), row.get(2)?, row.get(3)?))
-        })?;
-        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     /// Stores what a photo shows, in place of what was stored before.

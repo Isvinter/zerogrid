@@ -16,6 +16,7 @@
 //! put together first (see [`picture_tools`]); one that cannot be is an error,
 //! never a tile.
 
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 #[cfg(test)]
@@ -51,7 +52,7 @@ impl Kind {
 
 /// How many pictures are converted at the same time: each takes a program of
 /// its own, and a page may ask for many at once.
-static CONVERSIONS: Slots = Slots::new(4);
+pub(crate) static CONVERSIONS: Slots = Slots::new(4);
 
 /// Lets a limited number of threads work at the same time; the others wait.
 pub(crate) struct Slots {
@@ -353,44 +354,50 @@ fn parse_range(header: Option<&str>, len: u64) -> Wanted {
 /// Sends `path`, or the part of it `range` asks for: 206, or 416 past the end.
 /// Only the requested bytes are read.
 fn serve(path: &Path, mime: &str, range: Option<&str>) -> Response<Vec<u8>> {
-    let read = || -> std::io::Result<Response<Vec<u8>>> {
-        let mut file = std::fs::File::open(path)?;
-        let len = file.metadata()?.len();
-        let (status, start, end) = match parse_range(range, len) {
-            Wanted::All => (StatusCode::OK, 0, len.saturating_sub(1)),
-            Wanted::Part(a, b) => (StatusCode::PARTIAL_CONTENT, a, b),
-            Wanted::Unsatisfiable => {
-                let mut r = failure(StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable");
-                r.headers_mut().insert(
-                    header::CONTENT_RANGE,
-                    header::HeaderValue::from_str(&format!("bytes */{len}"))
-                        .map_err(std::io::Error::other)?,
-                );
-                return Ok(r);
-            }
-        };
-        let size = if len == 0 { 0 } else { end - start + 1 };
-        let mut body = vec![0; usize::try_from(size).map_err(std::io::Error::other)?];
-        file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut body)?;
-        let mut r = response(status, mime, body);
-        let headers = r.headers_mut();
-        headers.insert(
-            header::ACCEPT_RANGES,
-            header::HeaderValue::from_static("bytes"),
-        );
-        headers.insert(header::CONTENT_LENGTH, header::HeaderValue::from(size));
-        if status == StatusCode::PARTIAL_CONTENT {
-            let value = header::HeaderValue::from_str(&format!("bytes {start}-{end}/{len}"))
-                .map_err(std::io::Error::other)?;
-            headers.insert(header::CONTENT_RANGE, value);
-        }
-        Ok(r)
-    };
-    read().unwrap_or_else(|e| {
+    let sent = File::open(path).and_then(|file| send(file, mime, range));
+    sent.unwrap_or_else(|e| {
         eprintln!("error: {}: {e}", path.display());
         failure(StatusCode::NOT_FOUND, "file is gone")
     })
+}
+
+/// As [`serve`], of an open file.
+pub(crate) fn send(
+    mut file: File,
+    mime: &str,
+    range: Option<&str>,
+) -> std::io::Result<Response<Vec<u8>>> {
+    let len = file.metadata()?.len();
+    let (status, start, end) = match parse_range(range, len) {
+        Wanted::All => (StatusCode::OK, 0, len.saturating_sub(1)),
+        Wanted::Part(a, b) => (StatusCode::PARTIAL_CONTENT, a, b),
+        Wanted::Unsatisfiable => {
+            let mut r = failure(StatusCode::RANGE_NOT_SATISFIABLE, "range not satisfiable");
+            r.headers_mut().insert(
+                header::CONTENT_RANGE,
+                header::HeaderValue::from_str(&format!("bytes */{len}"))
+                    .map_err(std::io::Error::other)?,
+            );
+            return Ok(r);
+        }
+    };
+    let size = if len == 0 { 0 } else { end - start + 1 };
+    let mut body = vec![0; usize::try_from(size).map_err(std::io::Error::other)?];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut body)?;
+    let mut r = response(status, mime, body);
+    let headers = r.headers_mut();
+    headers.insert(
+        header::ACCEPT_RANGES,
+        header::HeaderValue::from_static("bytes"),
+    );
+    headers.insert(header::CONTENT_LENGTH, header::HeaderValue::from(size));
+    if status == StatusCode::PARTIAL_CONTENT {
+        let value = header::HeaderValue::from_str(&format!("bytes {start}-{end}/{len}"))
+            .map_err(std::io::Error::other)?;
+        headers.insert(header::CONTENT_RANGE, value);
+    }
+    Ok(r)
 }
 
 /// Converts `source` into `target`. Written under another name first, so that a
