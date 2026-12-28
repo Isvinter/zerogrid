@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::find::{Found, Query, zone};
 use super::job::{self, Told, Work};
 use super::photo::PhotoInfo;
-use super::{FolderView, Photos};
+use super::{FolderView, Photos, Started};
 use crate::account::Accounts;
 use crate::build::blocking;
 use crate::error::CommandResult;
@@ -46,13 +46,8 @@ async fn with_photos<T: Send + 'static>(
 }
 
 /// Has this folder read, or all. The account must not change meanwhile.
-fn read(
-    handle: &AppHandle,
-    photos: &Photos,
-    scope: Scope,
-    folder: Option<Uuid>,
-) -> CommandResult<()> {
-    let Some(started) = photos.begin(scope, folder)? else {
+fn read(handle: &AppHandle, begun: CommandResult<Option<Started>>) -> CommandResult<()> {
+    let Some(started) = begun? else {
         return Ok(());
     };
     let handle = handle.clone();
@@ -73,7 +68,7 @@ fn read(
 /// Has a folder read whose change is stored already: that holds, also if the
 /// reading cannot begin.
 fn read_changed(handle: &AppHandle, photos: &Photos, scope: Scope, folder: Uuid) {
-    if let Err(e) = read(handle, photos, scope, Some(folder)) {
+    if let Err(e) = read(handle, photos.begin(scope, Some(folder))) {
         eprintln!("error: a photo folder is not read: {}", e.code);
     }
 }
@@ -87,7 +82,7 @@ pub fn start_by_itself(handle: &AppHandle) {
     if scope == Scope::Nobody || photos.library.is_err() {
         return;
     }
-    if let Err(e) = read(handle, &photos, scope, None) {
+    if let Err(e) = read(handle, photos.begin_by_itself(scope)) {
         eprintln!("error: the photo folders are not read: {}", e.code);
     }
 }
@@ -161,7 +156,7 @@ pub async fn library_folder_remove(handle: AppHandle, folder: Uuid) -> CommandRe
 #[tauri::command]
 pub async fn library_read(handle: AppHandle, folder: Option<Uuid>) -> CommandResult<()> {
     with_photos(handle, move |handle, photos, scope| {
-        read(handle, photos, scope, folder)
+        read(handle, photos.begin(scope, folder))
     })
     .await
 }

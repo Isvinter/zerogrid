@@ -109,6 +109,7 @@ fn a_stopped_reading_goes_on_where_it_was() {
             }
         },
         tools: NONE,
+        anew: false,
     };
     let end = f.library.read_with(None, f.folder, &job).unwrap();
     assert_eq!(end, ReadEnd::Stopped);
@@ -141,6 +142,7 @@ fn the_newest_files_come_first() {
         stop: &stop,
         tell: &|progress| stop.store(progress.done >= 20, Ordering::Relaxed),
         tools: NONE,
+        anew: false,
     };
     f.library.read_with(None, f.folder, &job).unwrap();
     assert!(f.photo("99").is_some() && f.photo("90").is_some());
@@ -172,7 +174,8 @@ fn a_half_file_is_tried_again() {
     for (name, bytes) in files {
         write(&f.at(name), bytes);
     }
-    assert_eq!(f.read(), (ReadEnd::Done, 6));
+    // The other two are as they were.
+    assert_eq!(f.read(), (ReadEnd::Done, 4));
     assert_eq!((f.photos().len(), f.state().left_out.unreadable), (4, 2));
 }
 

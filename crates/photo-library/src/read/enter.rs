@@ -87,7 +87,7 @@ fn connected(path: &Path, known: &HashMap<PathBuf, Known>) -> Option<Place> {
     if one_can_be_read(&place.real, &there) {
         return place.is_still_there().then_some(place);
     }
-    let listing = list(&place, known, &[], &AtomicBool::new(false));
+    let listing = list(&place, known, &HashMap::new(), &[], &AtomicBool::new(false));
     let is_there = matches!(listing, Ok(Some(listing)) if listing.is_disk_there(&place));
     is_there.then_some(place)
 }

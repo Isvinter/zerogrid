@@ -615,6 +615,48 @@ fn a_photo_moved_to_a_new_folder_keeps_its_label() {
 }
 
 #[test]
+fn only_by_hand_broken_files_are_tried_again() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    let path = folders.with("a", &["a.jpg"]);
+    fs::write(path.join("b.jpg"), b"no picture").unwrap();
+    let folder = add_and_read(&place, &accounts, &path);
+    let other = add_and_read(&place, &accounts, &folders.with("b", &["c.jpg"]));
+    let begin = || place.photos.begin_by_itself(MINE).unwrap();
+    let next = |started: &Started| {
+        let next = place.photos.next(started);
+        next.map(|next| (next.folder, next.by_hand))
+    };
+    let started = begin().unwrap();
+    assert_eq!(next(&started), Some((folder, false)));
+    // One that waits already is read by hand after all.
+    assert!(place.photos.begin(MINE, Some(other)).unwrap().is_none());
+    assert_eq!(next(&started), Some((other, true)));
+    assert_eq!(next(&started), None);
+    let started = place.photos.begin(MINE, None).unwrap().unwrap();
+    assert!(begin().is_none());
+    assert_eq!(next(&started), Some((folder, true)));
+    assert_eq!(next(&started), Some((other, true)));
+    assert_eq!(next(&started), None);
+
+    // The reading does as it is told: `total` is what it had to read.
+    let totals = |started: Option<Started>| {
+        let totals = Mutex::new(Vec::new());
+        let hold = || {
+            let read = views(&place, MINE).remove(0).reading;
+            totals.lock().unwrap().extend(read.map(|read| read.total));
+        };
+        go_holding(&place, &accounts, &started.unwrap(), &|_| {}, &hold);
+        totals.into_inner().unwrap().into_iter().max()
+    };
+    assert_eq!(totals(begin()), Some(0));
+    assert_eq!(
+        totals(place.photos.begin(MINE, Some(folder)).unwrap()),
+        Some(1)
+    );
+}
+
+#[test]
 fn nothing_is_tidied_while_a_folder_is_read() {
     let (place, folders) = (Place::new(), Folders::new());
     let accounts = accounts_of(&place.app);

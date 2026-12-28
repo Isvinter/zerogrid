@@ -27,10 +27,12 @@ use uuid::Uuid;
 use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
-pub(crate) use reading::{Ending, Known, NewFile};
+pub(crate) use reading::{Ending, Known, NewFile, Unreadable};
 pub use tours::{Content, TourPrint};
 
 const FILE: &str = "photos.sqlite";
+/// How many of the files that cannot be read are named.
+const NAMED: usize = 500;
 
 const SCHEMA_VERSION: u32 = 1;
 
@@ -63,11 +65,12 @@ const SCHEMA: &str = "
         PRIMARY KEY (folder, path, photo)
     ) STRICT;
     CREATE INDEX files_by_photo ON files (photo, missing);
-    -- The first of what the last reading to the end could not read; `folders` has
-    -- the number of all.
+    -- What the last reading to the end could not read. With size and time if it is
+    -- no whole picture: then it is not read again until these change.
     CREATE TABLE unreadable (
         folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
-        path BLOB NOT NULL, PRIMARY KEY (folder, path)
+        path BLOB NOT NULL, size INTEGER, mtime_ns INTEGER,
+        PRIMARY KEY (folder, path)
     ) STRICT;
     CREATE TABLE labels (
         photo BLOB PRIMARY KEY NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
@@ -372,8 +375,11 @@ impl Library {
         let mut conn = self.conn();
         let tx = conn.transaction()?;
         check_folder(&tx, &owner_key(owner), folder)?;
-        let mut stmt = tx.prepare("SELECT path FROM unreadable WHERE folder = ?1 ORDER BY path")?;
-        let paths = stmt.query_map([folder], |row| Ok(path_of(&row.get::<_, Vec<u8>>(0)?)))?;
+        let mut stmt =
+            tx.prepare("SELECT path FROM unreadable WHERE folder = ?1 ORDER BY path LIMIT ?2")?;
+        let paths = stmt.query_map(params![folder, NAMED as i64], |row| {
+            Ok(path_of(&row.get::<_, Vec<u8>>(0)?))
+        })?;
         Ok(paths.collect::<Result<_, _>>()?)
     }
 

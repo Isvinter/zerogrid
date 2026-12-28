@@ -18,7 +18,7 @@ mod photo;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -60,6 +60,8 @@ struct Run {
     /// Tells it from other runs.
     id: Arc<()>,
     open: VecDeque<Uuid>,
+    /// Those that the user asked for; the others are looked at by themselves.
+    by_hand: HashSet<Uuid>,
     now: Option<Now>,
 }
 
@@ -69,6 +71,14 @@ struct Now {
     /// Its own: the run goes on when a folder is moved or removed.
     stop: Arc<AtomicBool>,
     progress: ReadProgress,
+}
+
+/// What the run does next.
+struct Next {
+    folder: Uuid,
+    stop: Arc<AtomicBool>,
+    /// Asked for by the user: also what was broken is tried again.
+    by_hand: bool,
 }
 
 /// While it lives, the reading of no folder begins.
@@ -317,6 +327,15 @@ impl Photos {
     /// Notes that this folder, or all, are to be read. A single one is next.
     /// `None` if there is nothing to do, or a run that does it as well.
     fn begin(&self, scope: Scope, folder: Option<Uuid>) -> CommandResult<Option<Started>> {
+        self.begin_so(scope, folder, true)
+    }
+
+    fn begin_so(
+        &self,
+        scope: Scope,
+        folder: Option<Uuid>,
+        by_hand: bool,
+    ) -> CommandResult<Option<Started>> {
         let owner = owner_of(scope)?;
         let known = self.library()?.folders(owner)?;
         let mut wanted: Vec<Uuid> = known.into_iter().map(|folder| folder.id).collect();
@@ -329,6 +348,9 @@ impl Photos {
         let mut guard = self.run();
         if let Some(run) = guard.as_mut().filter(|run| run.owner == owner) {
             wanted.retain(|id| !run.is_now(*id));
+            if by_hand {
+                run.by_hand.extend(&wanted);
+            }
             match folder {
                 Some(_) => {
                     run.open.retain(|id| !wanted.contains(id));
@@ -349,6 +371,7 @@ impl Photos {
         *guard = Some(Run {
             owner,
             id: Arc::clone(&id),
+            by_hand: wanted.iter().copied().filter(|_| by_hand).collect(),
             open: wanted.into(),
             now: None,
         });
@@ -367,10 +390,15 @@ impl Photos {
         stop_run(self.run().take_if(is_it))
     }
 
+    /// As [`Photos::begin`] for all, when Base starts or an account opens.
+    fn begin_by_itself(&self, scope: Scope) -> CommandResult<Option<Started>> {
+        self.begin_so(scope, None, false)
+    }
+
     /// The next folder with its flag to stop, once nobody tidies. `None`: the run
     /// is over, from now on; looking for one and ending are one step, so that none
     /// is lost that is added just then.
-    fn next(&self, started: &Started) -> Option<(Uuid, Arc<AtomicBool>)> {
+    fn next(&self, started: &Started) -> Option<Next> {
         let mut guard = self.run();
         while self.tidying.load(Ordering::SeqCst) > 0 {
             let waited = self.tidied.wait(guard);
@@ -383,13 +411,18 @@ impl Photos {
             *guard = None;
             return None;
         };
+        let by_hand = run.by_hand.remove(&folder);
         let stop = Arc::new(AtomicBool::new(false));
         run.now = Some(Now {
             folder,
             stop: Arc::clone(&stop),
             progress: NOTHING_YET,
         });
-        Some((folder, stop))
+        Some(Next {
+            folder,
+            stop,
+            by_hand,
+        })
     }
 
     /// Notes how far a folder is, and has it told, unless this reading is over for

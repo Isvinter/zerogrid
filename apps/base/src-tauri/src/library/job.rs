@@ -2,15 +2,14 @@
 //! how far it is.
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use photo_library::{Library, LibraryError, ReadEnd, ReadProgress};
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Code, Photos, Started};
+use super::{Code, Next, Photos, Started};
 use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::CommandError;
@@ -83,9 +82,9 @@ pub fn run(work: &Work) {
     let skip = [work.photos.data_dir.clone()];
     let mut any_read = false;
     while work.is_open()
-        && let Some((folder, stop)) = work.photos.next(work.started)
+        && let Some(next) = work.photos.next(work.started)
     {
-        any_read |= work.read(library, folder, &skip, &stop);
+        any_read |= work.read(library, &next, &skip);
     }
     if any_read {
         (work.read_tours)();
@@ -110,13 +109,8 @@ impl Work<'_> {
     }
 
     /// Whether the folder was read to the end.
-    fn read(
-        &self,
-        library: &Library,
-        folder: Uuid,
-        skip: &[PathBuf],
-        stop: &Arc<AtomicBool>,
-    ) -> bool {
+    fn read(&self, library: &Library, next: &Next, skip: &[PathBuf]) -> bool {
+        let (folder, stop) = (next.folder, &next.stop);
         // Before the first event, so that the next is not due at once.
         let last = Mutex::new(Instant::now());
         let tell = |ReadProgress { done, total }| {
@@ -139,7 +133,11 @@ impl Work<'_> {
                 }
             });
         };
-        let read = library.read_folder(self.started.owner, folder, skip, stop, &progress);
+        let owner = self.started.owner;
+        let read = match next.by_hand {
+            true => library.read_folder(owner, folder, skip, stop, &progress),
+            false => library.read_new(owner, folder, skip, stop, &progress),
+        };
         let is_read = matches!(read, Ok(ReadEnd::Done));
         let problem = match read {
             // Moved or removed meanwhile: whoever did that knows.

@@ -84,6 +84,7 @@ fn a_reading_that_does_not_end_leaves_the_list() {
         stop: &stop,
         tell: &|progress| stop.store(progress.done >= 5, Ordering::Relaxed),
         tools: NONE,
+        anew: false,
     };
     let end = f.library.read_with(None, f.folder, &job).unwrap();
     assert_eq!(end, ReadEnd::Stopped);
@@ -107,4 +108,74 @@ fn the_list_is_of_the_owner_and_goes_with_the_folder() {
     let db = rusqlite::Connection::open(f.dir.path().join("data/photos.sqlite")).unwrap();
     let left = db.query_row("SELECT count(*) FROM unreadable", [], |row| row.get(0));
     assert_eq!(left, Ok(0));
+}
+
+#[test]
+fn a_broken_file_is_not_read_again_until_it_changes() {
+    let f = Fixture::new();
+    f.draw("good.jpg", "good");
+    let whole = drawn("half");
+    let half = &whole[..whole.len() / 2];
+    // One with the name of a photo, and one that only its content tells.
+    for name in ["a.jpg", "b"] {
+        write(&f.at(name), half);
+        age(&f.at(name), 1_000_000);
+    }
+    let as_before = || {
+        assert_eq!(paths(&f), [PathBuf::from("a.jpg"), "b".into()]);
+        assert_eq!(f.state().left_out.unreadable, 2);
+    };
+    assert_eq!(f.read(), (ReadEnd::Done, 3));
+    as_before();
+    for _ in 0..2 {
+        assert_eq!(f.read(), (ReadEnd::Done, 0));
+        as_before();
+    }
+    assert_eq!(f.read_anew(), (ReadEnd::Done, 2));
+    as_before();
+    assert_eq!(f.read(), (ReadEnd::Done, 0));
+    // Another time, or another size.
+    age(&f.at("a.jpg"), 1_000_001);
+    write(&f.at("b"), &whole);
+    age(&f.at("b"), 1_000_000);
+    assert_eq!(f.read(), (ReadEnd::Done, 2));
+    assert!(f.photo("half").is_some());
+    assert_eq!(paths(&f), [PathBuf::from("a.jpg")]);
+}
+
+#[test]
+fn a_file_that_could_not_be_opened_is_tried_every_time() {
+    let f = Fixture::new();
+    f.draw("good.jpg", "good");
+    f.draw(format!("{BAD}.jpg"), "bad");
+    for _ in 0..2 {
+        f.read();
+        assert_eq!(f.state().left_out.unreadable, 1);
+    }
+    assert_eq!(f.read(), (ReadEnd::Done, 1));
+}
+
+#[test]
+fn a_folder_with_nothing_but_broken_files_is_there() {
+    let f = Fixture::new();
+    f.draw("a.jpg", "a");
+    f.read();
+    write(&f.at("a.jpg"), b"\xFF\xD8\xFF no whole one");
+    for read in [1, 0] {
+        assert_eq!(f.read(), (ReadEnd::Done, read));
+        assert_eq!(f.state().state, FolderState::Ready);
+        // What it was is not missing, as it may only be half copied.
+        assert_eq!((f.state().missing, paths(&f).len()), (0, 1));
+    }
+}
+
+#[test]
+fn also_beyond_the_named_ones_none_is_read_again() {
+    let f = Fixture::new();
+    for n in 0..520 {
+        write(&f.at(format!("{n:03}.jpg")), b"no picture");
+    }
+    assert_eq!(f.read(), (ReadEnd::Done, 520));
+    assert_eq!(f.read(), (ReadEnd::Done, 0));
+    assert_eq!((paths(&f).len(), f.state().left_out.unreadable), (500, 520));
 }

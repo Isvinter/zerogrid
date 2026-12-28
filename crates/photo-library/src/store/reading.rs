@@ -32,6 +32,14 @@ pub(crate) struct Known {
     pub is_there: bool,
 }
 
+/// What could not be read.
+pub(crate) struct Unreadable {
+    /// Relative to the folder.
+    pub path: PathBuf,
+    /// Size and time of change, if it was read and is no whole picture.
+    pub broken: Option<(u64, i64)>,
+}
+
 /// What a reading to the end found.
 pub(crate) struct Ending<'a> {
     /// The path of the folder without links.
@@ -42,8 +50,7 @@ pub(crate) struct Ending<'a> {
     /// can be in one of them.
     pub complete: bool,
     pub left_out: LeftOut,
-    /// What could not be read, relative to the folder, as far as it is kept.
-    pub unreadable: &'a [PathBuf],
+    pub unreadable: &'a [Unreadable],
     pub now_ms: i64,
 }
 
@@ -91,6 +98,26 @@ impl Library {
             Ok((path_of(&row.get::<_, Vec<u8>>(0)?), known))
         })?;
         Ok((path_of(&path), files.collect::<Result<_, _>>()?))
+    }
+
+    /// Files of the folder that were no whole pictures, with size and time of change.
+    pub(crate) fn broken_files(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+    ) -> Result<HashMap<PathBuf, (u64, i64)>, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        check_folder(&tx, &owner_key(owner), folder)?;
+        let mut stmt = tx.prepare(
+            "SELECT path, size, mtime_ns FROM unreadable
+             WHERE folder = ?1 AND size IS NOT NULL",
+        )?;
+        let files = stmt.query_map([folder], |row| {
+            let state = (row.get::<_, i64>(1)? as u64, row.get(2)?);
+            Ok((path_of(&row.get::<_, Vec<u8>>(0)?), state))
+        })?;
+        Ok(files.collect::<Result<_, _>>()?)
     }
 
     /// Stores files that are new, changed or back again, and puts their previews
@@ -176,10 +203,14 @@ impl Library {
                 )?;
             }
             tx.execute("DELETE FROM unreadable WHERE folder = ?1", [folder])?;
-            let mut unreadable =
-                tx.prepare("INSERT OR IGNORE INTO unreadable (folder, path) VALUES (?1, ?2)")?;
-            for path in ending.unreadable {
-                unreadable.execute(params![folder, bytes(path)])?;
+            let mut unreadable = tx.prepare(
+                "INSERT OR IGNORE INTO unreadable (folder, path, size, mtime_ns)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for Unreadable { path, broken } in ending.unreadable {
+                let (size, mtime_ns) = broken.unzip();
+                let size = size.map(|size| size as i64);
+                unreadable.execute(params![folder, bytes(path), size, mtime_ns])?;
             }
             tx.execute(
                 "UPDATE folders SET state = 'ready', read_at = ?2, videos = ?3, raw = ?4,

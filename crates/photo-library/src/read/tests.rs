@@ -87,6 +87,20 @@ impl Fixture {
         tools: Tools<'_>,
         tell: &(dyn Fn(ReadProgress) + Sync),
     ) -> (ReadEnd, usize) {
+        self.read_so(tools, false, tell)
+    }
+
+    /// As "Neu einlesen" by hand.
+    fn read_anew(&self) -> (ReadEnd, usize) {
+        self.read_so(NONE, true, &|_| {})
+    }
+
+    fn read_so(
+        &self,
+        tools: Tools<'_>,
+        anew: bool,
+        tell: &(dyn Fn(ReadProgress) + Sync),
+    ) -> (ReadEnd, usize) {
         let last = Mutex::new(0);
         let stop = AtomicBool::new(false);
         let job = Job {
@@ -97,6 +111,7 @@ impl Fixture {
                 tell(progress);
             },
             tools,
+            anew,
         };
         let end = self.library.read_with(None, self.folder, &job).unwrap();
         (end, last.into_inner().unwrap())

@@ -8,6 +8,7 @@ mod tests;
 mod whole;
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
@@ -25,7 +26,7 @@ use uuid::Uuid;
 
 use crate::date::day_of_name;
 use crate::preview::Previews;
-use crate::store::{Ending, NewFile, mtime_ns};
+use crate::store::{Ending, NewFile, Unreadable, mtime_ns};
 use crate::{Library, LibraryError, Owner, Taken};
 pub use enter::Seen;
 use list::{Found, list};
@@ -38,8 +39,6 @@ const BATCH: usize = 50;
 const FAULTS: usize = 10;
 /// How many files are tried for that.
 const PROBES: usize = 5;
-/// How many of the files that cannot be read are kept by their paths.
-const NAMED: usize = 500;
 
 /// Of the files that have to be read; those that are as they were do not count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +70,8 @@ pub fn print_of(file: &Path) -> io::Result<[u8; 32]> {
     }
 }
 
-/// Why a photo was not read. It is tried again the next time.
+/// Why a photo was not read. It is tried again the next time, a broken one only if
+/// it changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Unread {
     /// It can be read, but is no whole picture.
@@ -262,8 +262,7 @@ impl Faults {
 /// Photos that could not be read.
 #[derive(Default)]
 struct Failed {
-    /// Relative to the folder.
-    files: Vec<PathBuf>,
+    files: Vec<Unreadable>,
     /// Whether one of them could not even be opened.
     closed: bool,
 }
@@ -274,6 +273,9 @@ struct Job<'a> {
     stop: &'a AtomicBool,
     tell: &'a (dyn Fn(ReadProgress) + Sync),
     tools: Tools<'a>,
+    /// Whether files that are as they were when they were no whole picture are
+    /// tried again.
+    anew: bool,
 }
 
 impl Library {
@@ -294,6 +296,31 @@ impl Library {
         stop: &AtomicBool,
         tell: &(dyn Fn(ReadProgress) + Sync),
     ) -> Result<ReadEnd, LibraryError> {
+        self.read_so(owner, folder, skip, stop, tell, true)
+    }
+
+    /// As [`Library::read_folder`], but without files that are as they were when
+    /// they were no whole pictures.
+    pub fn read_new(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+        skip: &[PathBuf],
+        stop: &AtomicBool,
+        tell: &(dyn Fn(ReadProgress) + Sync),
+    ) -> Result<ReadEnd, LibraryError> {
+        self.read_so(owner, folder, skip, stop, tell, false)
+    }
+
+    fn read_so(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+        skip: &[PathBuf],
+        stop: &AtomicBool,
+        tell: &(dyn Fn(ReadProgress) + Sync),
+        anew: bool,
+    ) -> Result<ReadEnd, LibraryError> {
         let tools = TOOLS;
         self.read_with(
             owner,
@@ -303,6 +330,7 @@ impl Library {
                 stop,
                 tell,
                 tools,
+                anew,
             },
         )
     }
@@ -314,6 +342,10 @@ impl Library {
         job: &Job<'_>,
     ) -> Result<ReadEnd, LibraryError> {
         let (path, known) = self.known_files(owner, folder)?;
+        let broken = match job.anew {
+            true => HashMap::new(),
+            false => self.broken_files(owner, folder)?,
+        };
         let away = || {
             self.set_away(owner, folder, &path)?;
             Ok(ReadEnd::Away)
@@ -325,12 +357,12 @@ impl Library {
         };
         let skip = job.skip.iter().filter_map(|dir| fs::canonicalize(dir).ok());
         let skip: Vec<PathBuf> = skip.collect();
-        let listing = match list(&place, &known, &skip, job.stop) {
+        let listing = match list(&place, &known, &broken, &skip, job.stop) {
             Ok(Some(listing)) => listing,
             Ok(None) => return Ok(ReadEnd::Stopped),
             Err(_) => return away(),
         };
-        if listing.changed.is_empty() && listing.unchanged.is_empty() && !known.is_empty() {
+        if listing.is_bare() && !known.is_empty() {
             return away();
         }
 
@@ -341,6 +373,15 @@ impl Library {
         bare.retain(|found| {
             let print = found.print.as_ref();
             print.is_some_and(|print| !self.previews.has(print))
+        });
+        let (mut unreadable, mut closed) = (listing.unreadable, listing.closed);
+        // Known photos of which no preview can be made.
+        bare.retain(|found| {
+            let is_broken = broken.get(&found.path) == Some(&(found.size, found.mtime_ns));
+            if is_broken {
+                unreadable.push(found.broken());
+            }
+            !is_broken
         });
         // Without ffmpeg none can be made; one try tells it for all.
         let try_it = || {
@@ -355,7 +396,6 @@ impl Library {
         to_read.sort_by_key(|found| Reverse(found.mtime_ns));
 
         let store = |files: &[NewFile]| self.put_files(owner, folder, &path, files);
-        let (mut unreadable, mut closed) = (listing.unreadable, listing.closed);
         match self.read_photos(&place, &to_read, &good, job, &store)? {
             Ok(failed) => {
                 unreadable.extend(failed.files);
@@ -377,9 +417,6 @@ impl Library {
             .collect();
         let mut left_out = listing.left_out;
         left_out.unreadable = unreadable.len();
-        // By their bytes, as the database sorts them.
-        unreadable.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
-        unreadable.truncate(NAMED);
         let ending = Ending {
             real: &place.real,
             gone: &gone,
@@ -458,7 +495,14 @@ impl Library {
                         read.push(photo);
                     }
                     Err(why) if !is_away && place.is_still_there() => {
-                        failed.files.push(found.path.clone());
+                        // As it was listed: if it changed since, it is tried again.
+                        failed.files.push(match why {
+                            Unread::Broken => found.broken(),
+                            Unread::Closed | Unread::Disk => Unreadable {
+                                path: found.path.clone(),
+                                broken: None,
+                            },
+                        });
                         failed.closed |= why != Unread::Broken;
                     }
                     Err(_) => {

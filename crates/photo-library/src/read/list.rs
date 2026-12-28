@@ -12,7 +12,7 @@ use picture_tools::EXTENSIONS;
 
 use super::{Faults, Place, Unread, format_of, one_can_be_read};
 use crate::LeftOut;
-use crate::store::{Known, mtime_ns};
+use crate::store::{Known, Unreadable, mtime_ns};
 
 const VIDEOS: [&str; 13] = [
     "3gp", "avi", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "vob", "webm", "wmv",
@@ -41,7 +41,7 @@ pub(super) struct Listing {
     /// be in there.
     pub closed: bool,
     /// What could not be opened or is not whole, without photos that were to be read.
-    pub unreadable: Vec<PathBuf>,
+    pub unreadable: Vec<Unreadable>,
     faults: Faults,
     /// Whether there were many faults, but no known file yet to try the disk with.
     in_doubt: bool,
@@ -51,16 +51,29 @@ pub(super) struct Listing {
 
 pub(super) struct Found {
     pub path: PathBuf,
+    pub size: u64,
     pub mtime_ns: i64,
     /// Of an unchanged one.
     pub print: Option<[u8; 32]>,
 }
 
+impl Found {
+    /// That it is no whole picture.
+    pub(super) fn broken(&self) -> Unreadable {
+        Unreadable {
+            path: self.path.clone(),
+            broken: Some((self.size, self.mtime_ns)),
+        }
+    }
+}
+
+/// `broken`: files that are not read again if they are as they were.
 /// Fails if the folder itself cannot be read or its disk went;
 /// `None` if it was stopped.
 pub(super) fn list(
     place: &Place,
     known: &HashMap<PathBuf, Known>,
+    broken: &HashMap<PathBuf, (u64, i64)>,
     skip: &[PathBuf],
     stop: &AtomicBool,
 ) -> io::Result<Option<Listing>> {
@@ -98,7 +111,7 @@ pub(super) fn list(
                         open.push(path);
                     }
                 }
-                Ok(kind) if kind.is_file() => listing.add(place, &entry, path, known)?,
+                Ok(kind) if kind.is_file() => listing.add(place, &entry, path, known, broken)?,
                 Ok(_) => {}
                 // It may be a folder too. What it is will show the next time.
                 Err(e) => {
@@ -125,18 +138,33 @@ impl Listing {
                 return Err(error);
             }
         }
-        self.unreadable.push(path.to_owned());
+        self.unreadable.push(Unreadable {
+            path: path.to_owned(),
+            broken: None,
+        });
         self.closed = true;
         Ok(())
     }
 
+    /// The files that are still broken as they were.
+    fn broken(&self) -> impl Iterator<Item = &PathBuf> {
+        let broken = self.unreadable.iter().filter(|file| file.broken.is_some());
+        broken.map(|file| &file.path)
+    }
+
+    /// Whether there is no photo, not even a broken one.
+    pub(super) fn is_bare(&self) -> bool {
+        self.changed.is_empty() && self.unchanged.is_empty() && self.broken().next().is_none()
+    }
+
     /// Whether one of the photos can be read; without any there is no telling.
     pub(super) fn is_disk_there(&self, place: &Place) -> bool {
-        let files = match self.unchanged.as_slice() {
-            [] => &self.changed,
-            unchanged => unchanged,
+        let of = |files: &[Found]| files.iter().map(|found| found.path.clone()).collect();
+        let files: Vec<PathBuf> = match (self.unchanged.as_slice(), self.changed.as_slice()) {
+            ([], []) => self.broken().cloned().collect(),
+            ([], changed) => of(changed),
+            (unchanged, _) => of(unchanged),
         };
-        let files: Vec<PathBuf> = files.iter().map(|found| found.path.clone()).collect();
         place.is_still_there() && one_can_be_read(&place.real, &files)
     }
 
@@ -146,6 +174,7 @@ impl Listing {
         entry: &DirEntry,
         path: PathBuf,
         known: &HashMap<PathBuf, Known>,
+        broken: &HashMap<PathBuf, (u64, i64)>,
     ) -> io::Result<()> {
         let extension = path.extension().map(OsStr::to_ascii_lowercase);
         let is_one_of = |names: &[&str]| {
@@ -169,8 +198,18 @@ impl Listing {
             self.seen.insert(path.clone());
             self.unchanged.push(Found {
                 path,
+                size,
                 mtime_ns,
                 print: Some(known.print),
+            });
+            return Ok(());
+        }
+        let state = Some((size, mtime_ns));
+        if broken.get(&path).copied() == state {
+            self.seen.insert(path.clone());
+            self.unreadable.push(Unreadable {
+                path,
+                broken: state,
             });
             return Ok(());
         }
@@ -193,6 +232,7 @@ impl Listing {
             self.seen.insert(path.clone());
             self.changed.push(Found {
                 path,
+                size,
                 mtime_ns,
                 print: None,
             });
@@ -202,8 +242,8 @@ impl Listing {
             self.left_out.raw += 1;
         } else if known.is_some() && size == 0 {
             // Only begun to be copied, perhaps.
-            self.unreadable.push(path.clone());
-            self.seen.insert(path);
+            self.seen.insert(path.clone());
+            self.unreadable.push(Unreadable { path, broken: None });
         }
         Ok(())
     }
