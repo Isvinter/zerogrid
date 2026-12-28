@@ -122,7 +122,10 @@ impl Library {
         self.write(|tx| {
             claim_photos(tx, &owner)?;
             fold_nested(tx, &owner)?;
-            tx.execute("UPDATE folders SET owner = ?1 WHERE owner = x''", [&owner])?;
+            for table in ["folders", "tour_prints"] {
+                let sql = format!("UPDATE {table} SET owner = ?1 WHERE owner = x''");
+                tx.execute(&sql, [&owner])?;
+            }
             Ok(())
         })
     }

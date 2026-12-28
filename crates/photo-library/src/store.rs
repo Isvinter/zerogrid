@@ -8,6 +8,7 @@ mod claim;
 mod reading;
 #[cfg(test)]
 mod tests;
+mod tours;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -25,6 +26,7 @@ use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
 pub(crate) use reading::{Ending, Known, NewFile};
+pub use tours::{Content, TourPrint};
 
 const FILE: &str = "photos.sqlite";
 
@@ -65,7 +67,18 @@ const SCHEMA: &str = "
         sentence TEXT NOT NULL, model TEXT NOT NULL, version INTEGER NOT NULL,
         made_at INTEGER NOT NULL
     ) STRICT;
+    -- The contents of the photos of tours, which are kept elsewhere.
+    CREATE TABLE tour_prints (
+        media BLOB PRIMARY KEY NOT NULL, owner BLOB NOT NULL,
+        size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, print BLOB NOT NULL
+    ) STRICT;
+    CREATE INDEX tour_prints_by_print ON tour_prints (print);
 ";
+
+/// The photos with their labels, for [`read_photo`].
+const PHOTO: &str = "SELECT p.id, p.print, p.local_ms, p.day_only, p.lat, p.lon, l.kind, l.people,
+         l.words_json, l.sentence, l.model, l.version, l.made_at
+     FROM photos p LEFT JOIN labels l ON l.photo = p.id";
 
 /// SQL condition for photos no folder has any more, not even as missing.
 const WITHOUT_FILE: &str = "NOT EXISTS (SELECT 1 FROM files WHERE photo = photos.id)";
@@ -357,13 +370,9 @@ impl Library {
         while let Some(row) = rows.next()? {
             folders.entry(row.get(0)?).or_default().push(row.get(1)?);
         }
-        let mut stmt = tx.prepare(
-            "SELECT p.id, p.print, p.local_ms, p.day_only, p.lat, p.lon, l.kind, l.people,
-                 l.words_json, l.sentence, l.model, l.version, l.made_at
-             FROM photos p LEFT JOIN labels l ON l.photo = p.id
-             WHERE p.owner = ?1
-             ORDER BY p.local_ms IS NULL, p.local_ms DESC, p.id",
-        )?;
+        let mut stmt = tx.prepare(&format!(
+            "{PHOTO} WHERE p.owner = ?1 ORDER BY p.local_ms IS NULL, p.local_ms DESC, p.id"
+        ))?;
         let mut photos = Vec::new();
         for photo in stmt.query_map([&owner], read_photo)? {
             let mut photo = photo?;
@@ -461,6 +470,7 @@ impl Library {
         self.write(|tx| {
             tx.execute("DELETE FROM folders WHERE owner = ?1", [&owner])?;
             self.delete_photos(tx, &owner, "1")?;
+            tx.execute("DELETE FROM tour_prints WHERE owner = ?1", [&owner])?;
             Ok(())
         })
     }

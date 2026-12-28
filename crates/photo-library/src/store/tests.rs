@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::{Ending, FILE, Library, NewFile, SCHEMA_VERSION};
+use super::{Ending, FILE, Library, NewFile, SCHEMA_VERSION, TourPrint};
 use crate::{FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
 /// A library and a place for folders next to it.
@@ -713,6 +713,77 @@ fn a_database_of_something_else_is_left_as_it_is() {
     let before = fs::read(&file).unwrap();
     assert_eq!(Library::open(dir.path()).err(), Some(LibraryError::Foreign));
     assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+fn tour_print(content: u8) -> TourPrint {
+    TourPrint {
+        size: 1,
+        mtime_ns: 2,
+        print: [content; 32],
+    }
+}
+
+#[test]
+fn prints_of_tour_photos_belong_to_their_owner() {
+    let f = Fixture::new();
+    let [a, b, c] = [1, 2, 3].map(Uuid::from_u128);
+    let (alex, kim) = (Uuid::from_u128(0xa1), Uuid::from_u128(0xb2));
+    let put = |owner, media, content| {
+        let print = tour_print(content);
+        f.library.put_tour_print(owner, media, &print).unwrap();
+    };
+    put(None, a, 7);
+    put(None, a, 8);
+    put(None, b, 8);
+    put(Some(kim), c, 8);
+    assert_eq!(f.library.tour_prints(None).unwrap()[&a], tour_print(8));
+    assert_eq!(f.library.tours_with(None, &[8; 32]).unwrap(), [a, b]);
+    assert!(f.library.tours_with(None, &[7; 32]).unwrap().is_empty());
+
+    f.library.claim(alex).unwrap();
+    assert!(f.library.tour_prints(None).unwrap().is_empty());
+    assert_eq!(f.library.tours_with(Some(alex), &[8; 32]).unwrap(), [a, b]);
+    f.library.keep_tour_prints(Some(alex), &[b].into()).unwrap();
+    assert_eq!(f.library.tours_with(Some(alex), &[8; 32]).unwrap(), [b]);
+    f.library.delete_of(alex).unwrap();
+    assert_eq!(f.rows("tour_prints"), 1);
+    assert_eq!(f.library.tours_with(Some(kim), &[8; 32]).unwrap(), [c]);
+}
+
+#[test]
+fn a_photo_is_found_by_its_content_also_if_its_file_is_missing() {
+    let f = Fixture::new();
+    let folder = f.folder(None, "a");
+    f.put(None, folder, &[("1.jpg", 1), ("2.jpg", 2)]);
+    f.label(None, 1, "Ein Berg.");
+    let (first, second) = (f.photo(None, 1).unwrap().id, f.photo(None, 2).unwrap().id);
+    f.gone(None, folder, &["1.jpg"]);
+    let with = |owner, content| f.library.content_with(owner, &[content; 32]).unwrap();
+    let found = with(None, 1).unwrap();
+    assert_eq!((found.id, found.print), (first, [1; 32]));
+    assert_eq!(found.label.unwrap().sentence, "Ein Berg.");
+    let found = f.library.content(None, second).unwrap().unwrap();
+    assert_eq!(
+        (found.id, found.print, found.label),
+        (second, [2; 32], None)
+    );
+    assert!(with(None, 3).is_none());
+    let other = Some(Uuid::from_u128(0xa1));
+    assert!(with(other, 1).is_none());
+    assert!(f.library.content(other, first).unwrap().is_none());
+}
+
+#[test]
+fn a_tour_photo_is_read_with_its_state() {
+    let f = Fixture::new();
+    let file = f.path("a").join("1.jpg");
+    fs::write(&file, b"photo").unwrap();
+    let read = TourPrint::read(&file).unwrap();
+    assert_eq!(read.print, crate::print_of(&file).unwrap());
+    assert!(read.is_of(&file));
+    fs::write(&file, b"another").unwrap();
+    assert!(!read.is_of(&file));
+    assert!(TourPrint::read(&f.path("a")).is_none());
 }
 
 #[test]

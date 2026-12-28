@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 pub use date::day_of_name;
 pub use read::{ReadEnd, ReadProgress, print_of};
-pub use store::Library;
+pub use store::{Content, Library, TourPrint};
 
 /// Whose folders and photos; `None`: of this device, without an account.
 pub type Owner = Option<Uuid>;
