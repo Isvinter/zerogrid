@@ -39,6 +39,7 @@ const PLACE: &str = "selftest-library";
 const TOUR: [TourPlan; 1] = [("Seeweg", 15, 6..=6)];
 const FAMILY: &str = "Familie Süd";
 const GRANDPARENTS: &str = "Großeltern";
+const ELSEWHERE: &str = "Umzug";
 /// The photos of the first folder by their numbers, see `shown_on` there. The day
 /// is in the name. `Blu\u{308}te`: as a Mac writes it.
 const PHOTOS: [(u8, &str); 7] = [
@@ -63,6 +64,8 @@ const OTHERS: [(u8, &str); 2] = [
     (11, "2021-12-24 Zelt.jpg"),
 ];
 /// Comes while Base is closed.
+/// So long that nobody ever comes to its end; it takes no room on the disk.
+const ENDLESS: (&str, u64) = ("Endlos.jpg", 1 << 40);
 const LATE: (u8, &str) = (84, "Neu/IMG-20260110-WA0084.jpg");
 
 /// Managed state; empty outside of this self-test.
@@ -95,6 +98,9 @@ pub struct SelftestLibrary {
     data: PathBuf,
     /// Numbers and full paths of the photos.
     photos: Vec<(u8, PathBuf)>,
+    /// The folder with both in it, and where the first one is after `relocate`.
+    parent: PathBuf,
+    relocated: PathBuf,
     /// Relative to the first folder.
     broken: &'static str,
     /// Where number 5 is after `rename`.
@@ -123,6 +129,15 @@ pub enum LibraryRequest {
     Rename,
     TakeOut,
     PutBack,
+    /// Moves the first folder to another place, or home again.
+    Relocate {
+        away: bool,
+    },
+    /// Puts a photo into the first folder that is read until it is taken out
+    /// again, however fast the computer is.
+    Endless {
+        on: bool,
+    },
     /// Leaves something for the part `restart`, and a photo Base does not know.
     Keep {
         what: Value,
@@ -266,7 +281,7 @@ fn entries(place: &Path) -> io::Result<Vec<Entry>> {
                 time(meta.mtime(), meta.mtime_nsec()),
                 time(meta.ctime(), meta.ctime_nsec()),
             ],
-            print: match meta.is_file() {
+            print: match meta.is_file() && meta.len() < ENDLESS.1 {
                 true => print_of(&path).ok(),
                 false => None,
             },
@@ -304,6 +319,7 @@ fn act(made: &MadeFolders, request: LibraryRequest) -> Result<(), String> {
     let family = place.join(FAMILY);
     // Beside the folders, so also compared.
     let [pulled, taken] = ["abgezogen", "herausgenommen.png"].map(|name| place.join(name));
+    let endless = family.join(ENDLESS.0);
     made.change(&place, || match request {
         LibraryRequest::Unchanged => Ok(()),
         LibraryRequest::Away { empty } => {
@@ -327,6 +343,27 @@ fn act(made: &MadeFolders, request: LibraryRequest) -> Result<(), String> {
         LibraryRequest::Rename => fs::rename(family.join(MOVED.0), family.join(MOVED.1)),
         LibraryRequest::TakeOut => fs::rename(family.join(TAKEN_OUT), &taken),
         LibraryRequest::PutBack => fs::rename(&taken, family.join(TAKEN_OUT)),
+        LibraryRequest::Relocate { away: true } => {
+            fs::create_dir(place.join(ELSEWHERE))?;
+            fs::rename(&family, place.join(ELSEWHERE).join(FAMILY))
+        }
+        LibraryRequest::Relocate { away: false } => {
+            fs::rename(place.join(ELSEWHERE).join(FAMILY), &family)?;
+            fs::remove_dir(place.join(ELSEWHERE))
+        }
+        LibraryRequest::Endless { on: true } => {
+            let photo = fs::read(family.join(PHOTOS[0].1))?;
+            fs::write(&endless, &photo[..photo.len() / 2])?;
+            fs::File::options()
+                .write(true)
+                .open(&endless)?
+                .set_len(ENDLESS.1)
+        }
+        LibraryRequest::Endless { on: false } => {
+            // Whoever is reading it is at its end now.
+            fs::File::options().write(true).open(&endless)?.set_len(0)?;
+            fs::remove_file(&endless)
+        }
         LibraryRequest::Keep { .. } => drawn(LATE.0, &family.join(LATE.1)),
     })
 }
@@ -372,6 +409,8 @@ pub fn selftest_library(handle: AppHandle) -> CommandResult<Option<SelftestLibra
         inside: family.join("Ausflüge"),
         data: variable(DATA_DIR_ENV),
         broken: BROKEN,
+        parent: place(),
+        relocated: place().join(ELSEWHERE).join(FAMILY),
         moved: family.join(MOVED.1),
         tour: lock(&handle.state::<MadeFolders>().tour).clone(),
         ollama: handle.state::<PlayedPhotos>().address(),

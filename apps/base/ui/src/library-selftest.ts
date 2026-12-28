@@ -35,6 +35,9 @@ export interface LibrarySelftestSetup {
   data: string;
   /** Numbers and paths of the photos; some numbers have several. */
   photos: [number, string][];
+  /** The folder with both in it, and where the first one is after `relocate`. */
+  parent: string;
+  relocated: string;
   /** Relative to the first folder. */
   broken: string;
   /** Where number 5 is after `rename`. */
@@ -48,7 +51,8 @@ export interface LibrarySelftestSetup {
 type Request =
   | { op: "unchanged" | "back" | "rename" | "take_out" | "put_back" }
   | { op: "away"; empty: boolean }
-  | { op: "lock"; on: boolean }
+  | { op: "lock" | "endless"; on: boolean }
+  | { op: "relocate"; away: boolean }
   | { op: "keep"; what: { tour: MadeTour } };
 
 const inFolder = (request: Request) => invoke<void>("selftest_library_do", { request });
@@ -57,6 +61,8 @@ const AREA = "#library";
 const EVERYTHING: LibraryQuery = { text: "", shows: null, source: "all", years: null, month: null };
 const LONG_MS = 60_000;
 const PACE_MS = 600;
+/** After "Nein". */
+const NO_MS = 700;
 const UNCHANGED = "folders_unchanged";
 /** The photo of the tour, the one without a date, the late one, and one only in the second folder. */
 const [OF_TOUR, UNDATED, LATE, TENT] = [6, 90, 84, 11];
@@ -393,7 +399,7 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
       return src.includes(hit(number).id) && !src.includes("thumb") && inView<HTMLImageElement>(".library-photo-picture img").naturalWidth > 0;
     });
     const said = view().textContent!;
-    const path = info.path === null || said.includes(info.path);
+    const path = hit(number).tour ? info.path === null : info.path !== null && said.includes(info.path);
     return path && said.includes(info.label!.sentence) && said.includes(info.label!.words.join(" · ")) && note() === "";
   };
 
@@ -430,7 +436,10 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     await until("the photo in its tour", () => seen("view-tours") && large(hit(OF_TOUR).id));
     const there = $<HTMLInputElement>("track-name").value === tour.name;
     pressKey("Escape");
-    return allTrue({ shows, there, closed: !viewOpen() });
+    // Back there, the grid is shown and not the photo.
+    await openView("photos");
+    await until("all photos", () => shown()[0] === OF_TOUR && shown().length > 7);
+    return allTrue({ shows, there, closed: !viewOpen() && !$("library-scroll").inert });
   });
 
   /** A photo of the first folder while that is away: the search finds it, the large view says what is wrong. */
@@ -458,7 +467,9 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
       await inFolder({ op: "away", empty });
       await readAgain(family);
       await until("not connected", () => isAway(family));
-      found[`${name}_card`] = factsOf(family).startsWith(t("folders.photos.many", { n: IN_FAMILY })) && missing() === "";
+      const { photos, missing: gone } = await folderAt(familyPath);
+      found[`${name}_card`] = factsOf(family).startsWith(t("folders.photos.many", { n: IN_FAMILY }));
+      found[`${name}_core`] = photos === IN_FAMILY && gone === 0 && (await core()).flatMap(([, of]) => of).length === EVERY;
       found[`${name}_photo`] = await looksAway();
       await openView("settings");
       await until("the row", () => text("settings-folders-value").includes(t("folders.row.away", { n: 1 })));
@@ -476,6 +487,56 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     choose("library-month", "");
     const { labelled } = await photoSearch.library();
     return allTrue({ ...found, labels: labelled === EVERY, no_model: (await told()).asked === before });
+  });
+
+  await run("reading_stopped", async () => {
+    await openSection("folders");
+    // The reading comes to no end by itself.
+    await inFolder({ op: "endless", on: true });
+    const read_at = (await folderAt(familyPath)).read_at_ms;
+    const stop = part(family, "stop");
+    let reading = false;
+    let again = false;
+    try {
+      click(part(family, "read"));
+      // The broken file and the endless one. Base tells the page of the number only after half a second.
+      await untilCore("the photos to read", async () => (await folderAt(familyPath)).reading?.total === 2);
+      await until("the button to stop", () => stop.getClientRects().length > 0);
+      reading = cardOf(family).querySelector(".book-progress span")!.textContent !== "";
+      click(stop);
+      await until("the button to read", () => part(family, "read").getClientRects().length > 0 && stop.getClientRects().length === 0);
+      const after = await folderAt(familyPath);
+      again = after.reading === null && after.read_at_ms === read_at && after.photos === IN_FAMILY && after.missing === 0;
+    } finally {
+      await inFolder({ op: "endless", on: false });
+    }
+    await readAgain(family);
+    return allTrue({ reading, again, photos: (await folderAt(familyPath)).photos === IN_FAMILY });
+  });
+
+  await run("folder_at_another_place", async () => {
+    const { asked: before } = await told();
+    // Both folders are in it.
+    page.autoFolder = () => setup.parent;
+    click(part(family, "move"));
+    await until("why it does not go", () => text("message").includes(t("error.folder_nested")));
+    const refused = (await folderAt(familyPath)).id === family;
+    const found: Record<string, boolean> = {};
+    for (const [name, away, path] of [["there", true, setup.relocated], ["home", false, familyPath]] as const) {
+      await inFolder({ op: "relocate", away });
+      page.autoFolder = () => path;
+      click(part(family, "move"));
+      await untilCore("the folder read at its new place", async () => {
+        const now = (await photoFolders.list()).find((folder) => folder.path === path);
+        return now !== undefined && now.reading === null && now.read_at_ms !== null;
+      }, LONG_MS);
+      const { id, photos, missing: gone } = await folderAt(path);
+      const { labelled, all: count } = await photoSearch.library();
+      const { path: file } = await library.photo(hit(4));
+      found[name] = id === family && photos === IN_FAMILY && gone === 0 && labelled === EVERY && count === EVERY && file?.startsWith(`${path}/`) === true;
+    }
+    await until("the card at rest", () => part(family, "read").getClientRects().length > 0);
+    return allTrue({ refused, ...found, no_model: (await told()).asked === before });
   });
 
   await run("renamed_and_missing", async () => {
@@ -507,7 +568,9 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     say(false);
     click(part(family, "tidy"));
     await until("the question", () => asked.length === 1);
-    const kept = (await photoFolders.tidyCount()) === 1;
+    // Time enough for what must not happen.
+    await sleep(NO_MS);
+    const kept = (await photoFolders.tidyCount()) === 1 && (await folderAt(familyPath)).missing === 1 && asked.length === 1;
     say(true);
     click(part(family, "tidy"));
     await until("the message", () => text("message").includes(t("folders.tidied.one", { n: 1 })));
@@ -531,7 +594,9 @@ async function firstSteps(run: Run, page: FoldersPage, setup: LibrarySelftestSet
     say(false);
     click(part(other, "remove"));
     await until("the question", () => asked.length === 1);
-    const kept = (await photoFolders.list()).length === 2;
+    await sleep(NO_MS);
+    const still = await core({ source: { folder: other } });
+    const kept = (await photoFolders.list()).length === 2 && same(still, [["2024-02", [3]], ["2021-12", [TENT]]]) && asked.length === 1;
     say(true);
     click(part(other, "remove"));
     await until("one card", () => cards().length === 1);
@@ -573,9 +638,24 @@ async function restartSteps(run: Run, page: FoldersPage, setup: LibrarySelftestS
     return allTrue({ late, labels: labelled === IN_FAMILY, no_model: (await told()).asked === 0 });
   });
 
+  await run("moved_to_the_folder_above", async () => {
+    await openSection("folders");
+    const { id } = await folderAt(familyPath);
+    page.autoFolder = () => setup.parent;
+    click(part(id, "move"));
+    await untilCore("the folder read there", async () => {
+      const now = (await photoFolders.list()).find((folder) => folder.id === id);
+      return now?.path === setup.parent && now.reading === null && now.read_at_ms !== null;
+    }, LONG_MS);
+    // The other folder is in it too, with one photo more.
+    const { photos, missing: gone } = await folderAt(setup.parent);
+    const { labelled } = await photoSearch.library();
+    return allTrue({ photos: photos === IN_FAMILY + 2, nothing_missing: gone === 0, labels: labelled === IN_FAMILY });
+  });
+
   await run("last_folder_removed", async () => {
     await openSection("folders");
-    const folder = await folderAt(familyPath);
+    const folder = await folderAt(setup.parent);
     const question = removeQuestion(folder);
     click(part(folder.id, "remove"));
     await until("no folder", () => cards().length === 0 && seen("folders-none"));
