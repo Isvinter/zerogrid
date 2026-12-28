@@ -8,9 +8,9 @@ use std::path::PathBuf;
 
 use core_storage::{
     LabelCount, MediaKind, MediaSource, NewMedia, PhotoLabel, PutSynced, Scope, Storage, SyncKind,
-    TrackState,
+    TourHead, TrackState,
 };
-use core_track::Activity;
+use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
 
 fn alex() -> Uuid {
@@ -387,4 +387,66 @@ fn photos_of_schema_17_have_no_label_yet() {
     assert_eq!(labelled(&db), [one]);
     drop(db);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn what_is_printed_has_no_words() {
+    let told = format!("{:?}", label("Gipfel"));
+    for private in ["Gipfel", "Himmel", "Berg"] {
+        assert!(!told.contains(private), "{told}");
+    }
+    assert!(told.contains("landscape"), "{told}");
+}
+
+#[test]
+fn the_heads_of_tours_name_and_begin_them() {
+    let mut db = db();
+    let point = |time_ms| TrackPoint {
+        lat: 47.0,
+        lon: 11.0,
+        ele: None,
+        time_ms,
+        h_accuracy_m: None,
+        speed_mps: None,
+    };
+    let segment = |times: &[Option<i64>]| Segment {
+        points: times.iter().copied().map(point).collect(),
+        activity: None,
+        reason: SegmentReason::default(),
+    };
+    let mut add = |name: &str, activity, segments| {
+        let track = Track {
+            name: Some(name.into()),
+            activity: Some(activity),
+            segments,
+        };
+        db.import_track(&track, activity, &TourValues::empty(), 99)
+            .unwrap()
+    };
+    let late = [segment(&[None, None]), segment(&[None, Some(70), Some(80)])];
+    let one = add("Seeweg", Activity::Hike, late.to_vec());
+    let untimed = add("Ohne Zeit", Activity::Hike, vec![segment(&[None])]);
+    let flight = add("Flug", Activity::Flight, vec![segment(&[Some(5)])]);
+    let gone = add("Weg", Activity::Hike, vec![segment(&[Some(6)])]);
+    let other = add("Andere", Activity::Hike, vec![segment(&[Some(7)])]);
+    db.delete_track(gone, 100).unwrap();
+
+    let mut heads = db.tour_heads(&[one, one, untimed, flight, gone]).unwrap();
+    heads.sort_by_key(|head| head.id != one);
+    let head = |id, name: &str, started_at_ms| TourHead {
+        id,
+        name: Some(name.into()),
+        started_at_ms,
+        created_at_ms: 99,
+    };
+    assert_eq!(
+        heads,
+        [
+            head(one, "Seeweg", Some(70)),
+            head(untimed, "Ohne Zeit", None)
+        ]
+    );
+    assert!(db.tour_heads(&[]).unwrap().is_empty());
+    db.set_scope(Scope::Owner(kim()));
+    assert!(db.tour_heads(&[one, other]).unwrap().is_empty());
 }

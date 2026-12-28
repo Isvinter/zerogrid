@@ -5,13 +5,15 @@
 //! The rows of `track_media` are only ever updated in place, never replaced
 //! (`INSERT OR REPLACE` would delete the row first, and the label with it).
 
+use std::fmt;
+
 use rusqlite::{Row, params};
 use uuid::Uuid;
 
 use crate::{Scope, Storage, StorageError};
 
 /// What a photo shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PhotoLabel {
     /// Name of the kind, such as `landscape`; the storage takes any.
     pub kind: String,
@@ -24,6 +26,21 @@ pub struct PhotoLabel {
     /// Version of the request to the model.
     pub version: u32,
     pub made_at_ms: i64,
+}
+
+/// Without what it says of a photo, which is private.
+impl fmt::Debug for PhotoLabel {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("PhotoLabel")
+            .field("kind", &self.kind)
+            .field("people", &self.people)
+            .field("words", &self.words.len())
+            .field("sentence_chars", &self.sentence.chars().count())
+            .field("model", &self.model)
+            .field("version", &self.version)
+            .field("made_at_ms", &self.made_at_ms)
+            .finish()
+    }
 }
 
 /// A photo with its label.
@@ -40,6 +57,24 @@ pub struct LabelledPhoto {
 pub struct LabelCount {
     pub labelled: usize,
     pub all: usize,
+}
+
+/// What a list of photos says of their tour.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TourHead {
+    pub id: Uuid,
+    /// `None` also if it cannot be read.
+    pub name: Option<String>,
+    /// Of the first point with a time.
+    pub started_at_ms: Option<i64>,
+    pub created_at_ms: i64,
+}
+
+/// The tours as one JSON text, for `unhex(value)` of `json_each`: SQLite limits
+/// the number of parameters.
+fn json_of(tracks: &[Uuid]) -> String {
+    let ids: Vec<String> = tracks.iter().map(|id| id.simple().to_string()).collect();
+    serde_json::Value::from(ids).to_string()
 }
 
 /// A photo of a tour; `label` is `None` without one that can be read.
@@ -154,12 +189,37 @@ impl Storage {
         })
     }
 
+    /// Name and beginning of these tours, in no order; without flights and those
+    /// that are deleted. Reads no more points than it needs, so where a track goes
+    /// back in time the beginning is not that of [`Storage::track`], the earliest.
+    pub fn tour_heads(&self, tracks: &[Uuid]) -> Result<Vec<TourHead>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT t.id, t.name, t.created_at,
+                 (SELECT (SELECT p.time_ms FROM track_points p
+                          WHERE p.segment_id = s.id AND p.time_ms IS NOT NULL
+                          ORDER BY p.seq LIMIT 1) AS first
+                  FROM track_segments s
+                  WHERE s.track_id = t.id AND first IS NOT NULL
+                  ORDER BY s.seq LIMIT 1)
+             FROM tracks t
+             WHERE t.id IN (SELECT unhex(value) FROM json_each(?1))
+                 AND t.deleted_at IS NULL AND t.state = 'finished' AND t.activity <> 'flight'
+                 AND {}",
+            self.scope.owns("t.owner")
+        ))?;
+        let rows = stmt.query_map([json_of(tracks)], |row| {
+            Ok(TourHead {
+                id: row.get(0)?,
+                name: row.get(1).ok().flatten(),
+                created_at_ms: row.get(2)?,
+                started_at_ms: row.get(3)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     fn tour_photos(&self, tracks: Option<&[Uuid]>) -> Result<Vec<TourPhoto>, StorageError> {
-        // The tours as one JSON text: SQLite limits the number of parameters.
-        let named = tracks.map(|tracks| {
-            let ids: Vec<String> = tracks.iter().map(|id| id.simple().to_string()).collect();
-            serde_json::Value::from(ids).to_string()
-        });
+        let named = tracks.map(json_of);
         let of_named = match named {
             Some(_) => "t.id IN (SELECT unhex(value) FROM json_each(?1))",
             None => "?1 IS NULL",
