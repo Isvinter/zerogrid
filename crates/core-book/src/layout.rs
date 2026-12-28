@@ -1439,6 +1439,31 @@ mod tests {
         spots.iter().any(|(s, _)| matches!(s, Spot::Quote(_)))
     }
 
+    /// The page advises to leave out a photo, as another layout does not help.
+    #[test]
+    fn only_fewer_photos_bring_a_quote_its_place() {
+        let mut lost = 0;
+        for mix in (3..=5).flat_map(|n| mixes(n, 6)) {
+            let mut source = source(&[&mix]);
+            source.notes = vec![note(0, "kurz und gut")];
+            let mut book = with_second(&source);
+            book.days[0].text.edited = Some("Weit hinauf. ".repeat(20));
+            relayout(&mut book, 0);
+            if has_quote_spot(&book) {
+                continue;
+            }
+            lost += 1;
+            let others = layouts(&book, 0);
+            assert!(others.iter().all(|name| !has_quote(name)), "{mix:?}");
+            for photo in book.photos.values_mut().skip(1) {
+                photo.left_out = true;
+            }
+            relayout(&mut book, 0);
+            assert!(has_quote_spot(&book), "{mix:?}");
+        }
+        assert!(lost > 0);
+    }
+
     #[test]
     fn a_chosen_layout_keeps_the_photos_where_they_were() {
         // Only the template was chosen, while another order was suggested.

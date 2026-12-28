@@ -270,9 +270,9 @@ test("a quote without a place that nobody changed is told", () => {
   const book = bookWith();
   assert.equal(quotesLost(book, 1), "");
   book.days[0].second = form("Und der See ist zu.");
-  assert.equal(quotesLost(book, 2), "Ein Zitat hat in dieser Aufteilung keinen Platz.");
+  assert.equal(quotesLost(book, 2), "Ein Zitat hat neben diesen Fotos keinen Platz. Vielleicht passt es, wenn du ein Foto weglässt.");
   book.parts[2].texts = [quote(0), quote(0, true)];
-  assert.equal(quotesLost(book, 2), "2 Zitate haben in dieser Aufteilung keinen Platz.");
+  assert.equal(quotesLost(book, 2), "2 Zitate haben neben diesen Fotos keinen Platz. Vielleicht passt eins, wenn du ein Foto weglässt.");
   book.parts[2].left_out = true;
   assert.equal(quotesLost(book, 2), "");
   // A changed one is in the list of changes.

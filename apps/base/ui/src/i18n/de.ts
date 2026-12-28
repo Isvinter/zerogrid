@@ -1324,8 +1324,8 @@ export const de = {
   "books.edit.undo.named": "Vorschlag zurückholen: {change}",
   "books.edit.not_stored": "{what} ist nicht gespeichert. {why}",
   "books.edit.elsewhere": "„{title}“: {text}",
-  "books.edit.quote_lost": "{n} Zitate haben in dieser Aufteilung keinen Platz.",
-  "books.edit.quote_lost.one": "Ein Zitat hat in dieser Aufteilung keinen Platz.",
+  "books.edit.quote_lost": "{n} Zitate haben neben diesen Fotos keinen Platz. Vielleicht passt eins, wenn du ein Foto weglässt.",
+  "books.edit.quote_lost.one": "Ein Zitat hat neben diesen Fotos keinen Platz. Vielleicht passt es, wenn du ein Foto weglässt.",
   "books.edit.error.no_layout": "Für diese Doppelseite gibt es keine andere Aufteilung.",
   "books.edit.error.no_swap": "Mit dieser Aufteilung geht das nicht. Versuch zuerst „Andere Aufteilung“.",
   "books.edit.error.too_long": "Der Text ist zu lang: höchstens {most} Zeichen.",
@@ -1355,7 +1355,7 @@ export const de = {
 
   "books.text.count": "{n} von {most} Zeichen",
   "books.text.clear": "Leeren",
-  "books.text.no_place": "Dieser Text hat auf der Seite gerade keinen Platz. Er bleibt gespeichert, vielleicht passt er mit „Andere Aufteilung“.",
+  "books.text.no_place": "Dieser Text hat auf der Seite gerade keinen Platz. Er bleibt gespeichert, vielleicht passt er, wenn du ein Foto weglässt.",
 
   "books.write": "Neu schreiben lassen",
   "books.write.running": "Das Modell schreibt … Beim ersten Mal kann das ein paar Minuten dauern. Du kannst weitermachen.",
