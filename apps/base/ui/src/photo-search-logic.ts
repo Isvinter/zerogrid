@@ -4,7 +4,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { LabelProgress, PhotoLabel } from "./api";
+import type { LabelProgress, LabelState, PhotoLabel } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -201,5 +201,45 @@ export class ShownLabel {
     };
     // The photo is what matters: without its label nothing is said.
     this.host.ask(this.photo).then(told, () => told(null));
+  }
+}
+
+/** What is known of the labels: of the open tour, or of all tours. */
+export interface Known extends LabelState {
+  everywhere: boolean;
+  /** There are labels to look among, if only those of other tours. */
+  searchable: boolean;
+}
+
+export interface KnownHost {
+  /** The switch "alle Touren", as it is now. */
+  everywhere(): boolean;
+  /** The labels of all tours, or of the open one; `null`: another account is open by now. */
+  read(all: boolean): Promise<LabelState | null>;
+  /** No other look began since. */
+  newest(): boolean;
+  /** Whether other tours have labels; `null`: not asked since this tour was opened. */
+  others: { elsewhere: boolean | null };
+}
+
+/**
+ * Reads the labels for where the search goes; `null`: the answer does not
+ * count any more. If the switch changed meanwhile it reads again, instead of
+ * leaving that to another look: this one may be what tells the end of a run.
+ */
+export async function readKnown(host: KnownHost): Promise<Known | null> {
+  const { others } = host;
+  for (;;) {
+    const everywhere = host.everywhere();
+    const state = await host.read(everywhere);
+    if (state === null || !host.newest()) return null;
+    if (host.everywhere() !== everywhere) continue;
+    if (!everywhere && state.labelled === 0 && others.elsewhere === null) {
+      const all = await host.read(true);
+      if (all === null || !host.newest()) return null;
+      others.elsewhere = all.labelled > 0;
+      if (host.everywhere() !== everywhere) continue;
+    }
+    return { ...state, everywhere, searchable: everywhere || state.labelled > 0 || others.elsewhere === true };
   }
 }

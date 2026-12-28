@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, readKnown, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -191,4 +191,64 @@ test("of many hits the first ones are shown, and more on request", () => {
   assert.deepEqual(shownHits(found, 120).more, true);
   assert.deepEqual(shownHits(found, 180), { hits: found, more: false });
   assert.deepEqual(shownHits(found.slice(0, 60), 60).more, false);
+});
+
+/** Reads of the labels that are answered by hand; `on` is the switch "alle Touren". */
+function labelReads() {
+  const reads = [];
+  const at = { on: false, newest: true, elsewhere: null };
+  const host = {
+    everywhere: () => at.on,
+    newest: () => at.newest,
+    read: (all) => new Promise((resolve) => reads.push({ all, resolve: (labelled) => resolve({ labelled, all: 24, missing_files: 0, running: null, problem: null }) })),
+    others: at,
+  };
+  return { host, at, reads };
+}
+
+test("a late answer for all tours does not count once the switch is off", async () => {
+  const { host, at, reads } = labelReads();
+  at.on = true;
+  const known = readKnown(host);
+  at.on = false;
+  reads[0].resolve(300);
+  await settle();
+  assert.deepEqual(reads.map(({ all }) => all), [true, false]);
+  reads[1].resolve(5);
+  const { everywhere, labelled, searchable } = await known;
+  assert.deepEqual({ everywhere, labelled, searchable }, { everywhere: false, labelled: 5, searchable: true });
+});
+
+test("nor does one for the open tour once the switch is on, not even the second", async () => {
+  const { host, at, reads } = labelReads();
+  const known = readKnown(host);
+  reads[0].resolve(0);
+  await settle();
+  at.on = true;
+  reads[1].resolve(300);
+  await settle();
+  assert.deepEqual(reads.map(({ all }) => all), [false, true, true]);
+  assert.equal(at.elsewhere, true);
+  reads[2].resolve(301);
+  const { everywhere, labelled } = await known;
+  assert.deepEqual({ everywhere, labelled }, { everywhere: true, labelled: 301 });
+});
+
+test("labels elsewhere are asked for once, and an older look ends without an answer", async () => {
+  const { host, at, reads } = labelReads();
+  const first = readKnown(host);
+  reads[0].resolve(0);
+  await settle();
+  reads[1].resolve(0);
+  assert.equal((await first).searchable, false);
+  const second = readKnown(host);
+  reads[2].resolve(0);
+  assert.equal((await second).searchable, false);
+  assert.equal(reads.length, 3);
+  const old = readKnown(host);
+  at.newest = false;
+  at.on = true;
+  reads[3].resolve(4);
+  assert.equal(await old, null);
+  assert.equal(reads.length, 4);
 });

@@ -9,7 +9,7 @@ import { t } from "./i18n";
 import { PhotoHits } from "./photo-hits";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoFinder } from "./photo-search";
-import { looksFor, openLine, ShownLabel, type Query } from "./photo-search-logic";
+import { looksFor, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
 import type { PhotoStrip } from "./photos";
 import { beginOf, isFlight, isUsable } from "./tour-filter";
 import { day, type ToursPanel } from "./tours";
@@ -25,13 +25,6 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 /** Photos of these tours, or of all, that have no label but could get one. */
 const unlabelled = ({ labelled, all }: LabelState): number => all - labelled;
 
-/** What is known of the labels: of the open tour, or of all tours. */
-interface Known extends LabelState {
-  everywhere: boolean;
-  /** There are labels to look among, if only those of other tours. */
-  searchable: boolean;
-}
-
 /** The photos of the open tour, and with "alle Touren" those of all. */
 export class TourPhotoLabels {
   private readonly finder: PhotoFinder;
@@ -42,7 +35,7 @@ export class TourPhotoLabels {
   private known = new Map<string, boolean>();
   private state: Known | null = null;
   /** Other tours have labels; `null`: not asked since this one was opened. */
-  private elsewhere: boolean | null = null;
+  private others: { elsewhere: boolean | null } = { elsewhere: null };
   private readonly hits: PhotoHits;
   /** The tour of the hit being opened: the search stays for it. */
   private opening: string | null = null;
@@ -93,6 +86,8 @@ export class TourPhotoLabels {
   /** "Touren" came into sight, or went. */
   setActive(active: boolean): void {
     if (active === this.active) return;
+    // What went on out of sight is not said.
+    if (active) this.finder.show(null);
     this.active = active;
     void this.look();
   }
@@ -111,7 +106,7 @@ export class TourPhotoLabels {
     if (tour !== this.tour) {
       this.tour = tour;
       this.state = null;
-      this.elsewhere = null;
+      this.others = { elsewhere: null };
       if (this.opening === null || (tour !== null && tour !== this.opening)) this.clear();
       this.render();
     } else if (tour !== null) {
@@ -138,20 +133,17 @@ export class TourPhotoLabels {
     const { tour } = this;
     const look = ++this.looks;
     if (!this.active || tour === null) return;
-    const everywhere = this.finder.search.everywhere();
     try {
-      const state = await this.run.look(everywhere ? null : [tour]);
-      if (state === null || look !== this.looks) return;
-      // Asked once for each tour that is opened, as only that shows "alle Touren" there.
-      if (!everywhere && state.labelled === 0 && this.elsewhere === null) {
-        const all = await this.run.look(null);
-        if (all === null || look !== this.looks) return;
-        this.elsewhere = all.labelled > 0;
-      }
-      const searchable = everywhere || state.labelled > 0 || this.elsewhere === true;
-      this.state = { ...state, everywhere, searchable };
+      const known = await readKnown({
+        everywhere: () => this.finder.search.everywhere(),
+        read: (all) => this.run.look(all ? null : [tour]),
+        newest: () => look === this.looks,
+        others: this.others,
+      });
+      if (known === null) return;
+      this.state = known;
       // Before the line, so that both are of the same labels.
-      if (searchable) await this.find();
+      if (known.searchable) await this.find();
       else this.clear();
       if (look === this.looks) this.render();
     } catch (e) {

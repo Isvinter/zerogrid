@@ -153,6 +153,8 @@ export class BookEditor {
   close(): void {
     this.leave();
     this.open = false;
+    // Else it goes on asking for labels during a run.
+    this.photo.hide();
   }
 
   /** A book is being made, or no longer: meanwhile the model has no time for a single text. */
@@ -200,6 +202,7 @@ export class BookEditor {
     this.text.forgetWish(book);
     if (book !== undefined && this.book?.entry.id !== book) return;
     this.text.forget();
+    this.photo.hide();
     this.spots.drop();
     this.rewrites.open(null);
     this.chosen = null;

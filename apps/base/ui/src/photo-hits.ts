@@ -41,6 +41,7 @@ export class PhotoHits {
   private render(): void {
     const { hits, more } = shownHits(this.found, this.limit);
     const tiles = new Map(hits.map((hit) => [hit.media, this.tiles.get(hit.media) ?? this.tile(hit)]));
+    for (const hit of hits) this.fill(tiles.get(hit.media)!, hit);
     this.tiles = tiles;
     this.more.hidden = !more;
     const now = [...tiles.values()];
@@ -52,19 +53,33 @@ export class PhotoHits {
   }
 
   private tile(hit: FoundPhoto): HTMLButtonElement {
-    const { name, day } = this.host.describe(hit);
     const tile = make("button", "photo-hit");
     tile.type = "button";
     tile.dataset.photo = hit.media;
-    tile.title = name;
     const picture = make("img");
     picture.loading = "lazy";
     picture.decoding = "async";
     picture.alt = "";
     picture.addEventListener("error", () => picture.replaceWith(make("span", "photo-pending", t("photos.file.missing"))));
     picture.src = mediaUrl(hit.media, true);
-    tile.append(picture, make("span", "photo-hit-tour", name), make("span", "photo-hit-day", day));
+    tile.append(picture, make("span", "photo-hit-tour"), make("span", "photo-hit-day"));
     tile.addEventListener("click", () => this.host.open(hit));
     return tile;
+  }
+
+  /** What can change while the tile is shown: the name of the tour, and a file that arrives. */
+  private fill(tile: HTMLButtonElement, hit: FoundPhoto): void {
+    const { name, day } = this.host.describe(hit);
+    const [picture, tour, date] = tile.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
+    if (tour.textContent !== name) tour.textContent = tile.title = name;
+    if (date.textContent !== day) date.textContent = day;
+    if (picture instanceof HTMLImageElement || picture.dataset.again) return;
+    // Loaded out of sight, so that a file still missing does not flicker.
+    picture.dataset.again = "1";
+    const again = make("img");
+    again.alt = "";
+    again.addEventListener("load", () => picture.replaceWith(again));
+    again.addEventListener("error", () => delete picture.dataset.again);
+    again.src = mediaUrl(hit.media, true);
   }
 }
