@@ -1,15 +1,16 @@
 //! What reading a folder writes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Transaction, params};
 use uuid::Uuid;
 
-use super::{Library, bytes, check_folder, owner_key};
+use super::{Library, bytes, check_folder, owner_key, path_of};
+use crate::preview::Made;
 use crate::{LeftOut, LibraryError, Owner, Taken};
 
 /// A photo file as it was read.
-#[cfg_attr(not(test), expect(dead_code, reason = "reading folders comes next"))]
 pub(crate) struct NewFile {
     /// Relative to the folder.
     pub path: PathBuf,
@@ -18,6 +19,27 @@ pub(crate) struct NewFile {
     pub print: [u8; 32],
     pub taken: Option<Taken>,
     pub place: Option<[f64; 2]>,
+    /// If there is none yet and one could be made.
+    pub preview: Option<Made>,
+}
+
+/// A file as it was stored.
+pub(crate) struct Known {
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub print: [u8; 32],
+    /// `false` if it was missing, or is known only with content that was replaced.
+    pub is_there: bool,
+}
+
+/// What a reading to the end found.
+pub(crate) struct Ending<'a> {
+    /// The path of the folder without links.
+    pub real: &'a Path,
+    /// Known files that were not found, relative to the folder.
+    pub gone: &'a [PathBuf],
+    pub left_out: LeftOut,
+    pub now_ms: i64,
 }
 
 fn check_place(
@@ -36,9 +58,38 @@ fn check_place(
 
 /// `at` is the path of the folder that was read. If the folder has another one by
 /// now, all of these fail with `Moved` and store nothing.
-#[cfg_attr(not(test), expect(dead_code, reason = "reading folders comes next"))]
 impl Library {
-    /// Stores files that are new, changed or back again.
+    /// The path of the folder and its files by their path in it.
+    pub(crate) fn known_files(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+    ) -> Result<(PathBuf, HashMap<PathBuf, Known>), LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        check_folder(&tx, &owner_key(owner), folder)?;
+        let sql = "SELECT path FROM folders WHERE id = ?1";
+        let path: Vec<u8> = tx.query_row(sql, [folder], |row| row.get(0))?;
+        // Of several with one path, the one that is there comes last and stays.
+        let mut stmt = tx.prepare(
+            "SELECT f.path, f.size, f.mtime_ns, p.print, f.missing = 0
+             FROM files f JOIN photos p ON p.id = f.photo
+             WHERE f.folder = ?1 ORDER BY f.missing = 0",
+        )?;
+        let files = stmt.query_map([folder], |row| {
+            let known = Known {
+                size: row.get::<_, i64>(1)? as u64,
+                mtime_ns: row.get(2)?,
+                print: row.get(3)?,
+                is_there: row.get(4)?,
+            };
+            Ok((path_of(&row.get::<_, Vec<u8>>(0)?), known))
+        })?;
+        Ok((path_of(&path), files.collect::<Result<_, _>>()?))
+    }
+
+    /// Stores files that are new, changed or back again, and puts their previews
+    /// in place: only with the photo in the database, so that none is left behind.
     pub(crate) fn put_files(
         &self,
         owner: Owner,
@@ -85,46 +136,51 @@ impl Library {
                 replaced.execute(params![folder, bytes(&file.path), id])?;
                 let size = file.size as i64;
                 stored.execute(params![folder, bytes(&file.path), size, file.mtime_ns, id])?;
+                if let Some(made) = &file.preview {
+                    self.previews.put(&file.print, made);
+                }
             }
             Ok(())
         })
     }
 
-    /// The folder was read to the end; `gone`: known files that were not found,
-    /// relative to it.
+    /// The folder was read to the end.
     pub(crate) fn end_reading(
         &self,
         owner: Owner,
         folder: Uuid,
         at: &Path,
-        gone: &[PathBuf],
-        left_out: &LeftOut,
-        now_ms: i64,
+        ending: &Ending<'_>,
     ) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
         self.write(|tx| {
             check_place(tx, &owner, folder, at)?;
             let mut missing =
                 tx.prepare("UPDATE files SET missing = 1 WHERE folder = ?1 AND path = ?2")?;
-            for path in gone {
+            for path in ending.gone {
                 missing.execute(params![folder, bytes(path)])?;
             }
-            // All paths were seen: replaced content that did not turn up is gone.
-            tx.execute(
-                "UPDATE files SET missing = 1 WHERE folder = ?1 AND missing = 2",
-                [folder],
-            )?;
+            let left_out = ending.left_out;
+            // Everything was read: replaced content that did not turn up is gone.
+            // Else it may be in what could not be read, and waits on.
+            if left_out.unreadable == 0 {
+                tx.execute(
+                    "UPDATE files SET missing = 1 WHERE folder = ?1 AND missing = 2",
+                    [folder],
+                )?;
+            }
             tx.execute(
                 "UPDATE folders SET state = 'ready', read_at = ?2, videos = ?3, raw = ?4,
-                     links = ?5, unreadable = ?6
+                     links = ?5, unreadable = ?6, real_path = ?7
                  WHERE id = ?1",
                 params![
                     folder,
-                    now_ms,
+                    ending.now_ms,
                     left_out.videos as i64,
                     left_out.raw as i64,
                     left_out.links as i64,
-                    left_out.unreadable as i64
+                    left_out.unreadable as i64,
+                    bytes(ending.real)
                 ],
             )?;
             Ok(())

@@ -21,7 +21,10 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
+use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
+
+pub(crate) use reading::{Ending, Known, NewFile};
 
 const FILE: &str = "photos.sqlite";
 
@@ -44,6 +47,8 @@ const SCHEMA: &str = "
         local_ms INTEGER, day_only INTEGER NOT NULL, lat REAL, lon REAL,
         UNIQUE (owner, print)
     ) STRICT;
+    -- To see whether any owner still has a content.
+    CREATE INDEX photos_by_print ON photos (print);
     -- `missing`: 0 is there, at most one of a path; 1 was not found by a reading to
     -- the end; 2 its path has other content, and the reading that saw this has not
     -- ended: the content may still turn up at another path. Only 1 is ever tidied.
@@ -62,9 +67,13 @@ const SCHEMA: &str = "
     ) STRICT;
 ";
 
+/// SQL condition for photos no folder has any more, not even as missing.
+const WITHOUT_FILE: &str = "NOT EXISTS (SELECT 1 FROM files WHERE photo = photos.id)";
+
 /// The photo folders of all accounts of this device.
 pub struct Library {
     conn: Mutex<Connection>,
+    pub(crate) previews: Previews,
 }
 
 fn owner_key(owner: Owner) -> Vec<u8> {
@@ -84,7 +93,7 @@ fn count(row: &Row<'_>, column: usize) -> rusqlite::Result<usize> {
 }
 
 /// Nanoseconds since 1970, also before it.
-fn mtime_ns(meta: &fs::Metadata) -> Option<i64> {
+pub(crate) fn mtime_ns(meta: &fs::Metadata) -> Option<i64> {
     let changed = meta.modified().ok()?;
     match changed.duration_since(UNIX_EPOCH) {
         Ok(after) => i64::try_from(after.as_nanos()).ok(),
@@ -134,15 +143,6 @@ fn check_folder(tx: &Transaction, owner: &[u8], folder: Uuid) -> Result<(), Libr
     )
     .optional()?
     .ok_or(LibraryError::NotFound)
-}
-
-/// Returns how many there were.
-fn delete_photos_without_file(tx: &Transaction, owner: &[u8]) -> Result<usize, LibraryError> {
-    Ok(tx.execute(
-        "DELETE FROM photos WHERE owner = ?1
-             AND NOT EXISTS (SELECT 1 FROM files WHERE photo = photos.id)",
-        [owner],
-    )?)
 }
 
 fn read_folder(row: &Row<'_>) -> rusqlite::Result<Folder> {
@@ -234,6 +234,7 @@ impl Library {
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         Ok(Library {
             conn: Mutex::new(conn),
+            previews: Previews::open(data_dir),
         })
     }
 
@@ -253,6 +254,29 @@ impl Library {
         let done = change(&tx)?;
         tx.commit()?;
         Ok(done)
+    }
+
+    /// Deletes photos of the owner, with their previews unless another owner has
+    /// the same content; returns how many. The previews go before the change is
+    /// stored: if that fails the next reading makes them again, while one left
+    /// behind would stay for ever.
+    fn delete_photos(
+        &self,
+        tx: &Transaction,
+        owner: &[u8],
+        which: &str,
+    ) -> Result<usize, LibraryError> {
+        let sql = format!("DELETE FROM photos WHERE owner = ?1 AND {which} RETURNING print");
+        let mut stmt = tx.prepare(&sql)?;
+        let prints = stmt.query_map([owner], |row| row.get(0))?;
+        let prints: Vec<[u8; 32]> = prints.collect::<Result<_, _>>()?;
+        let mut used = tx.prepare("SELECT 1 FROM photos WHERE print = ?1")?;
+        for print in &prints {
+            if !used.exists([print])? {
+                self.previews.remove(print);
+            }
+        }
+        Ok(prints.len())
     }
 
     /// In the order they were added.
@@ -312,7 +336,7 @@ impl Library {
         self.write(|tx| {
             check_folder(tx, &owner, folder)?;
             tx.execute("DELETE FROM folders WHERE id = ?1", [folder])?;
-            delete_photos_without_file(tx, &owner)?;
+            self.delete_photos(tx, &owner, WITHOUT_FILE)?;
             Ok(())
         })
     }
@@ -427,7 +451,7 @@ impl Library {
                       WHERE owner = ?1 AND state = 'ready' AND read_at IS NOT NULL)",
                 [&owner],
             )?;
-            delete_photos_without_file(tx, &owner)
+            self.delete_photos(tx, &owner, WITHOUT_FILE)
         })
     }
 
@@ -436,7 +460,7 @@ impl Library {
         let owner = owner_key(Some(user));
         self.write(|tx| {
             tx.execute("DELETE FROM folders WHERE owner = ?1", [&owner])?;
-            tx.execute("DELETE FROM photos WHERE owner = ?1", [&owner])?;
+            self.delete_photos(tx, &owner, "1")?;
             Ok(())
         })
     }

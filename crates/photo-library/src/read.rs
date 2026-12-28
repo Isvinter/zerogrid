@@ -1,0 +1,317 @@
+//! Reads a folder: lists its files, reads the photos that are new or changed,
+//! and notes what is missing. In the folder nothing is ever written.
+
+mod list;
+#[cfg(test)]
+mod tests;
+mod whole;
+
+use std::cmp::Reverse;
+use std::fs;
+use std::io::{self, Read};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use picture_tools::metadata::{PictureExif, read_exif};
+use picture_tools::{Failed, Format, TOOLS, Tools, run};
+use sha2::{Digest, Sha256};
+use time::{PrimitiveDateTime, Time};
+use uuid::Uuid;
+
+use crate::date::day_of_name;
+use crate::preview::Previews;
+use crate::store::{Ending, NewFile, mtime_ns};
+use crate::{Library, LibraryError, Owner, Taken};
+use list::{Found, list};
+
+/// How many files are read at the same time.
+const THREADS: usize = 4;
+/// How many files are stored at once.
+const BATCH: usize = 50;
+
+/// Of the files that have to be read; those that are as they were do not count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadProgress {
+    pub done: usize,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadEnd {
+    Done,
+    /// What was read is kept; the next reading goes on from there.
+    Stopped,
+    /// The folder is not connected, or went away meanwhile. Nothing is missing.
+    Away,
+}
+
+/// SHA-256 of the content.
+pub fn print_of(file: &Path) -> io::Result<[u8; 32]> {
+    let mut file = fs::File::open(file)?;
+    let (mut hash, mut buffer) = (Sha256::new(), vec![0; 1 << 17]);
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hash.finalize().into()),
+            Ok(read) => hash.update(&buffer[..read]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Size and time of change of a file that is no link.
+fn state_of(file: &Path) -> Option<(u64, i64)> {
+    let meta = fs::symlink_metadata(file).ok()?;
+    Some((meta.len(), mtime_ns(&meta).filter(|_| meta.is_file())?))
+}
+
+fn taken(exif: &PictureExif, path: &Path) -> Option<Taken> {
+    let ms = |clock: PrimitiveDateTime| clock.assume_utc().unix_timestamp() * 1000;
+    // As the clock of the camera showed it.
+    if let Some(clock) = exif.taken {
+        return Some(Taken {
+            local_ms: ms(clock),
+            day_only: false,
+        });
+    }
+    let day = day_of_name(&path.file_name()?.to_string_lossy())?;
+    Some(Taken {
+        local_ms: ms(PrimitiveDateTime::new(day, Time::MIDNIGHT)),
+        day_only: true,
+    })
+}
+
+/// Reads one photo below `root`. `None` if it cannot be read, is only half there,
+/// or changed meanwhile: it is tried again the next time.
+fn read_photo(
+    root: &Path,
+    found: &Found,
+    previews: &Previews,
+    tools: Tools<'_>,
+) -> Option<NewFile> {
+    let file = root.join(&found.path);
+    let before = state_of(&file)?;
+    let format = Format::of(&file)?;
+    if !whole::is_whole(&file, format).ok()? {
+        return None;
+    }
+    // Hashed anew also if it was known: it may have changed since it was listed.
+    let print = print_of(&file).ok()?;
+    let exif = read_exif(&file);
+    let preview = match previews.path(&print).exists() {
+        true => None,
+        false => previews.make(&file, format, tools).ok()?,
+    };
+    (state_of(&file)? == before).then(|| NewFile {
+        path: found.path.clone(),
+        size: before.0,
+        mtime_ns: before.1,
+        print,
+        taken: taken(&exif, &found.path),
+        place: exif.place.map(|(lat, lon)| [lat, lon]),
+        preview,
+    })
+}
+
+/// Where a folder really is.
+struct Place {
+    path: PathBuf,
+    real: PathBuf,
+    device: u64,
+}
+
+impl Place {
+    fn of(path: &Path) -> io::Result<Place> {
+        let real = fs::canonicalize(path)?;
+        let device = fs::metadata(&real)?.dev();
+        Ok(Place {
+            path: path.to_owned(),
+            real,
+            device,
+        })
+    }
+
+    /// An empty mount point is on another device than the disk that was there.
+    fn is_still_there(&self) -> bool {
+        Place::of(&self.path).is_ok_and(|now| now.real == self.real && now.device == self.device)
+            && fs::read_dir(&self.real)
+                .is_ok_and(|mut entries| !matches!(entries.next(), Some(Err(_))))
+    }
+}
+
+fn now_ms() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_millis() as i64)
+}
+
+/// What a reading is given.
+struct Job<'a> {
+    skip: &'a [PathBuf],
+    stop: &'a AtomicBool,
+    tell: &'a (dyn Fn(ReadProgress) + Sync),
+    tools: Tools<'a>,
+}
+
+impl Library {
+    /// The preview of a content, whether it is there or not.
+    pub fn preview(&self, print: &[u8; 32]) -> PathBuf {
+        self.previews.path(print)
+    }
+
+    /// Reads what is new or changed in the folder and notes what is missing.
+    /// `skip`: folders never entered (Base's own data). Newest files first.
+    /// Fails with `Moved` or `NotFound` if the folder was moved or removed
+    /// meanwhile; what was stored before that stays with it.
+    pub fn read_folder(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+        skip: &[PathBuf],
+        stop: &AtomicBool,
+        tell: &(dyn Fn(ReadProgress) + Sync),
+    ) -> Result<ReadEnd, LibraryError> {
+        let tools = TOOLS;
+        self.read_with(
+            owner,
+            folder,
+            &Job {
+                skip,
+                stop,
+                tell,
+                tools,
+            },
+        )
+    }
+
+    fn read_with(
+        &self,
+        owner: Owner,
+        folder: Uuid,
+        job: &Job<'_>,
+    ) -> Result<ReadEnd, LibraryError> {
+        let (path, known) = self.known_files(owner, folder)?;
+        let away = || {
+            self.set_away(owner, folder, &path)?;
+            Ok(ReadEnd::Away)
+        };
+        let Ok(place) = Place::of(&path) else {
+            return away();
+        };
+        let skip = job.skip.iter().filter_map(|dir| fs::canonicalize(dir).ok());
+        let skip: Vec<PathBuf> = skip.collect();
+        let listing = match list(&place.real, &known, &skip, job.stop) {
+            Ok(Some(listing)) => listing,
+            Ok(None) => return Ok(ReadEnd::Stopped),
+            Err(_) => return away(),
+        };
+        if listing.changed.is_empty() && listing.unchanged.is_empty() && !known.is_empty() {
+            return away();
+        }
+
+        let mut to_read = listing.changed;
+        let mut bare = listing.unchanged;
+        bare.retain(|found| {
+            let print = found.print.as_ref();
+            print.is_some_and(|print| !self.preview(print).exists())
+        });
+        // Without ffmpeg none can be made; one try tells it for all.
+        let try_it = || {
+            run(
+                Command::new(job.tools.ffmpeg).arg("-version"),
+                job.tools.limit,
+            )
+        };
+        if !bare.is_empty() && !matches!(try_it(), Err(Failed::Start(_))) {
+            to_read.append(&mut bare);
+        }
+        to_read.sort_by_key(|found| Reverse(found.mtime_ns));
+
+        let store = |files: &[NewFile]| self.put_files(owner, folder, &path, files);
+        let mut left_out = listing.left_out;
+        match self.read_photos(&place, &to_read, job, &store)? {
+            Ok(unreadable) => left_out.unreadable += unreadable,
+            Err(ReadEnd::Away) => return away(),
+            Err(end) => return Ok(end),
+        }
+        if !place.is_still_there() {
+            return away();
+        }
+        let is_unread = |path: &Path| listing.unread.iter().any(|dir| path.starts_with(dir));
+        let gone: Vec<PathBuf> = known
+            .into_iter()
+            .filter(|(path, known)| {
+                known.is_there && !listing.seen.contains(path) && !is_unread(path)
+            })
+            .map(|(path, _)| path)
+            .collect();
+        let ending = Ending {
+            real: &place.real,
+            gone: &gone,
+            left_out,
+            now_ms: now_ms(),
+        };
+        self.end_reading(owner, folder, &path, &ending)?;
+        Ok(ReadEnd::Done)
+    }
+
+    /// Reads these photos and stores them in batches; returns how many could not
+    /// be read, or why it ended early.
+    fn read_photos(
+        &self,
+        place: &Place,
+        photos: &[Found],
+        job: &Job<'_>,
+        store: &dyn Fn(&[NewFile]) -> Result<(), LibraryError>,
+    ) -> Result<Result<usize, ReadEnd>, LibraryError> {
+        let total = photos.len();
+        let (stop, tools) = (job.stop, job.tools);
+        (job.tell)(ReadProgress { done: 0, total });
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            // Short, so that the threads do not run ahead of what is stored.
+            let (send, receive) = mpsc::sync_channel(THREADS);
+            for _ in 0..THREADS.min(total) {
+                let (send, next) = (send.clone(), &next);
+                scope.spawn(move || {
+                    while !stop.load(Ordering::Relaxed)
+                        && let Some(found) = photos.get(next.fetch_add(1, Ordering::Relaxed))
+                    {
+                        let read = read_photo(&place.real, found, &self.previews, tools);
+                        // Nobody waits for it any more after an early end.
+                        if send.send(read).is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+            drop(send);
+            let (mut read, mut done, mut unreadable) = (Vec::new(), 0, 0);
+            // Moved into the loop: its end, also an early one, ends the threads.
+            for photo in receive {
+                done += 1;
+                match photo {
+                    Some(photo) => read.push(photo),
+                    None if place.is_still_there() => unreadable += 1,
+                    None => {
+                        store(&read)?;
+                        return Ok(Err(ReadEnd::Away));
+                    }
+                }
+                if read.len() == BATCH {
+                    store(&read)?;
+                    read.clear();
+                }
+                (job.tell)(ReadProgress { done, total });
+            }
+            store(&read)?;
+            Ok(match done == total {
+                true => Ok(unreadable),
+                false => Err(ReadEnd::Stopped),
+            })
+        })
+    }
+}

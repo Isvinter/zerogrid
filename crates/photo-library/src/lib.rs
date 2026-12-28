@@ -5,6 +5,9 @@
 //! photo, also across the folders of an account. Every entry has an owner, and
 //! every query names it.
 
+mod date;
+mod preview;
+mod read;
 mod store;
 
 use std::fmt;
@@ -13,6 +16,8 @@ use std::path::PathBuf;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub use date::day_of_name;
+pub use read::{ReadEnd, ReadProgress, print_of};
 pub use store::Library;
 
 /// Whose folders and photos; `None`: of this device, without an account.

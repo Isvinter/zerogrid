@@ -10,8 +10,7 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::reading::NewFile;
-use super::{FILE, Library, SCHEMA_VERSION};
+use super::{Ending, FILE, Library, NewFile, SCHEMA_VERSION};
 use crate::{FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
 /// A library and a place for folders next to it.
@@ -55,16 +54,10 @@ impl Fixture {
 
     /// Ends a reading of the folder that did not find these files.
     fn gone(&self, owner: Owner, folder: Uuid, names: &[&str]) {
+        let root = self.root(owner, folder);
         let names: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
         self.library
-            .end_reading(
-                owner,
-                folder,
-                &self.root(owner, folder),
-                &names,
-                &LeftOut::default(),
-                1_000,
-            )
+            .end_reading(owner, folder, &root, &ending(&root, &names))
             .unwrap();
     }
 
@@ -110,6 +103,16 @@ fn write(root: &Path, name: &str, content: u8) -> NewFile {
         print: [content; 32],
         taken: None,
         place: None,
+        preview: None,
+    }
+}
+
+fn ending<'a>(real: &'a Path, gone: &'a [PathBuf]) -> Ending<'a> {
+    Ending {
+        real,
+        gone,
+        left_out: LeftOut::default(),
+        now_ms: 1_000,
     }
 }
 
@@ -250,14 +253,13 @@ fn names_need_no_utf_8() {
     let outer = f.folder(USER, ".");
     f.library.claim(USER.unwrap()).unwrap();
     assert_eq!(f.photos(USER).len(), 1);
+    let root = f.root(USER, outer);
     f.library
         .end_reading(
             USER,
             outer,
-            &f.root(USER, outer),
-            &[Path::new("a").join(name)],
-            &LeftOut::default(),
-            1,
+            &root,
+            &ending(&root, &[Path::new("a").join(name)]),
         )
         .unwrap();
     assert_eq!(f.photos(USER).len(), 0);
@@ -337,7 +339,7 @@ fn an_account_sees_nothing_of_another() {
         assert_eq!(lib.put_files(owner, a, &f.path("a"), &[]), not_found);
         assert_eq!(lib.set_away(owner, a, &f.path("a")), not_found);
         assert_eq!(
-            lib.end_reading(owner, a, &f.path("a"), &[], &LeftOut::default(), 1),
+            lib.end_reading(owner, a, &f.path("a"), &ending(&f.path("a"), &[])),
             not_found
         );
     }
@@ -515,9 +517,13 @@ fn a_reading_leaves_its_numbers() {
         unreadable: 4,
     };
     f.library.set_away(None, a, &f.root(None, a)).unwrap();
-    f.library
-        .end_reading(None, a, &f.path("a"), &[], &left_out, 77)
-        .unwrap();
+    let root = f.path("a");
+    let read = Ending {
+        left_out,
+        now_ms: 77,
+        ..ending(&root, &[])
+    };
+    f.library.end_reading(None, a, &root, &read).unwrap();
     // They are still there after Base was closed.
     let Fixture { dir, library } = f;
     drop(library);
@@ -720,7 +726,7 @@ fn a_folder_moved_while_it_is_read_takes_nothing_from_the_old_place() {
     let file = write(&old, "2.jpg", 2);
     assert_eq!(lib.put_files(None, a, &old, &[file]), moved);
     let gone = [PathBuf::from("1.jpg")];
-    let ended = lib.end_reading(None, a, &old, &gone, &LeftOut::default(), 9);
+    let ended = lib.end_reading(None, a, &old, &ending(&old, &gone));
     assert_eq!(ended, moved);
     assert_eq!(lib.set_away(None, a, &old), moved);
     let folder = lib.folders(None).unwrap().remove(0);
