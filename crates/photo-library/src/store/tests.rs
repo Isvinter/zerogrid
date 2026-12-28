@@ -114,6 +114,7 @@ fn ending<'a>(real: &'a Path, gone: &'a [PathBuf]) -> Ending<'a> {
         complete: true,
         left_out: LeftOut::default(),
         now_ms: 1_000,
+        unreadable: &[],
     }
 }
 

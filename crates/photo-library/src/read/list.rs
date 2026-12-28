@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use picture_tools::EXTENSIONS;
@@ -40,9 +40,12 @@ pub(super) struct Listing {
     /// Whether a folder or file could not be opened: what is gone elsewhere may
     /// be in there.
     pub closed: bool,
+    /// What could not be opened or is not whole, without photos that were to be read.
+    pub unreadable: Vec<PathBuf>,
     faults: Faults,
     /// Whether there were many faults, but no known file yet to try the disk with.
     in_doubt: bool,
+    /// Without the number of `unreadable`.
     pub left_out: LeftOut,
 }
 
@@ -73,7 +76,7 @@ pub(super) fn list(
             Ok(entries) => entries,
             Err(e) if dir.as_os_str().is_empty() => return Err(e),
             Err(e) => {
-                listing.leave_closed(e, place)?;
+                listing.leave_closed(e, &dir, place)?;
                 listing.unread.push(dir);
                 continue;
             }
@@ -99,7 +102,7 @@ pub(super) fn list(
                 Ok(_) => {}
                 // It may be a folder too. What it is will show the next time.
                 Err(e) => {
-                    listing.leave_closed(e, place)?;
+                    listing.leave_closed(e, &path, place)?;
                     listing.unread.push(path);
                 }
             }
@@ -112,8 +115,8 @@ pub(super) fn list(
 }
 
 impl Listing {
-    /// Counts what could not be opened; fails if the disk went.
-    fn leave_closed(&mut self, error: io::Error, place: &Place) -> io::Result<()> {
+    /// Notes what could not be opened; fails if the disk went.
+    fn leave_closed(&mut self, error: io::Error, path: &Path, place: &Place) -> io::Result<()> {
         if Unread::is_of_disk(&error) && self.faults.one_more() {
             self.faults.none();
             if self.unchanged.is_empty() {
@@ -122,7 +125,7 @@ impl Listing {
                 return Err(error);
             }
         }
-        self.left_out.unreadable += 1;
+        self.unreadable.push(path.to_owned());
         self.closed = true;
         Ok(())
     }
@@ -151,8 +154,8 @@ impl Listing {
         let meta = match entry.metadata() {
             Ok(meta) => meta,
             Err(e) => {
-                self.seen.insert(path);
-                return self.leave_closed(e, place);
+                self.seen.insert(path.clone());
+                return self.leave_closed(e, &path, place);
             }
         };
         // Without a time that can be stored it is read, and then left out.
@@ -181,8 +184,8 @@ impl Listing {
                     false
                 }
                 Err(e) => {
-                    self.seen.insert(path);
-                    return self.leave_closed(e, place);
+                    self.seen.insert(path.clone());
+                    return self.leave_closed(e, &path, place);
                 }
             };
         if is_photo {
@@ -198,7 +201,7 @@ impl Listing {
             self.left_out.raw += 1;
         } else if known.is_some() && size == 0 {
             // Only begun to be copied, perhaps.
-            self.left_out.unreadable += 1;
+            self.unreadable.push(path.clone());
             self.seen.insert(path);
         }
         Ok(())

@@ -188,3 +188,14 @@ pub async fn library_tidy_count(handle: AppHandle) -> CommandResult<usize> {
     })
     .await
 }
+
+/// The first 500 files and subfolders that the last reading could not read,
+/// relative to the folder; `left_out.unreadable` counts all. For display only.
+#[tauri::command]
+pub async fn library_unreadable(handle: AppHandle, folder: Uuid) -> CommandResult<Vec<String>> {
+    blocking(handle, move |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        handle.state::<Photos>().unreadable(scope, folder)
+    })
+    .await
+}

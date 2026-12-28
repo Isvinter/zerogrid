@@ -284,6 +284,23 @@ fn progress_is_told_at_most_twice_a_second() {
 }
 
 #[test]
+fn the_page_hears_which_files_cannot_be_read() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    let path = folders.with("a", &["a.jpg"]);
+    fs::create_dir(path.join("b")).unwrap();
+    fs::write(path.join("b/half.jpg"), b"x").unwrap();
+    // No text in any encoding Base knows.
+    fs::write(path.join(OsStr::from_bytes(b"c\xff.jpg")), b"x").unwrap();
+    let folder = add_and_read(&place, &accounts, &path);
+    let files = |scope| place.photos.unreadable(scope, folder);
+    assert_eq!(files(MINE).unwrap(), ["b/half.jpg", "c\u{fffd}.jpg"]);
+    assert_eq!(code(files(KIM)), "not_found");
+}
+
+#[test]
 fn another_account_stops_the_reading() {
     let (place, accounts) = Place::signed_in("library-switch");
     let folders = Folders::new();

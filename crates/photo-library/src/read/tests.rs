@@ -4,6 +4,7 @@ mod again;
 mod away;
 mod files;
 mod previews;
+mod unreadable;
 
 use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};

@@ -36,6 +36,8 @@ const BATCH: usize = 50;
 const FAULTS: usize = 10;
 /// How many files are tried for that.
 const PROBES: usize = 5;
+/// How many of the files that cannot be read are kept by their paths.
+const NAMED: usize = 500;
 
 /// Of the files that have to be read; those that are as they were do not count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,7 +260,8 @@ impl Faults {
 /// Photos that could not be read.
 #[derive(Default)]
 struct Failed {
-    files: usize,
+    /// Relative to the folder.
+    files: Vec<PathBuf>,
     /// Whether one of them could not even be opened.
     closed: bool,
 }
@@ -350,10 +353,10 @@ impl Library {
         to_read.sort_by_key(|found| Reverse(found.mtime_ns));
 
         let store = |files: &[NewFile]| self.put_files(owner, folder, &path, files);
-        let (mut left_out, mut closed) = (listing.left_out, listing.closed);
+        let (mut unreadable, mut closed) = (listing.unreadable, listing.closed);
         match self.read_photos(&place, &to_read, &good, job, &store)? {
             Ok(failed) => {
-                left_out.unreadable += failed.files;
+                unreadable.extend(failed.files);
                 closed |= failed.closed;
             }
             Err(ReadEnd::Away) => return away(),
@@ -370,11 +373,17 @@ impl Library {
             })
             .map(|(path, _)| path)
             .collect();
+        let mut left_out = listing.left_out;
+        left_out.unreadable = unreadable.len();
+        // By their bytes, as the database sorts them.
+        unreadable.sort_unstable_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+        unreadable.truncate(NAMED);
         let ending = Ending {
             real: &place.real,
             gone: &gone,
             complete: !closed,
             left_out,
+            unreadable: &unreadable,
             now_ms: now_ms(),
         };
         self.end_reading(owner, folder, &path, &ending)?;
@@ -406,7 +415,7 @@ impl Library {
                     {
                         let read = read_photo(&place.real, found, &self.previews, tools);
                         // Nobody waits for it any more after an early end.
-                        if send.send(read).is_err() {
+                        if send.send((found, read)).is_err() {
                             break;
                         }
                     }
@@ -418,7 +427,7 @@ impl Library {
             // Where nothing was read yet, a good one may still come.
             let all = || -> Vec<PathBuf> { photos.iter().map(|f| f.path.clone()).collect() };
             // Moved into the loop: its end, also an early one, ends the threads.
-            for photo in receive {
+            for (found, photo) in receive {
                 done += 1;
                 let is_away = match photo {
                     Err(Unread::Disk) if faults.one_more() => {
@@ -444,7 +453,7 @@ impl Library {
                         read.push(photo);
                     }
                     Err(why) if !is_away && place.is_still_there() => {
-                        failed.files += 1;
+                        failed.files.push(found.path.clone());
                         failed.closed |= why != Unread::Broken;
                     }
                     Err(_) => {

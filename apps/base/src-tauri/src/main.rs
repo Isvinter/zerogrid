@@ -287,6 +287,7 @@ fn main() -> ExitCode {
             library::commands::library_read_stop,
             library::commands::library_tidy,
             library::commands::library_tidy_count,
+            library::commands::library_unreadable,
             body::body_state,
             body::body_save,
             body::body_give_password,

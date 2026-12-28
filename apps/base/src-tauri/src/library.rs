@@ -283,6 +283,14 @@ impl Photos {
         Ok(library.tidy(owner)?)
     }
 
+    /// What could not be read in a folder, for display only: names that are no text
+    /// are not whole.
+    fn unreadable(&self, scope: Scope, folder: Uuid) -> CommandResult<Vec<String>> {
+        let files = self.library()?.unreadable(owner_of(scope)?, folder)?;
+        let text = |file: PathBuf| file.to_string_lossy().into_owned();
+        Ok(files.into_iter().map(text).collect())
+    }
+
     /// How many photos [`Photos::tidy`] would forget now.
     fn tidy_count(&self, scope: Scope) -> CommandResult<usize> {
         Ok(self.library()?.tidy_count(owner_of(scope)?)?)

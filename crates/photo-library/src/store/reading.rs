@@ -42,6 +42,8 @@ pub(crate) struct Ending<'a> {
     /// can be in one of them.
     pub complete: bool,
     pub left_out: LeftOut,
+    /// What could not be read, relative to the folder, as far as it is kept.
+    pub unreadable: &'a [PathBuf],
     pub now_ms: i64,
 }
 
@@ -172,6 +174,12 @@ impl Library {
                     "UPDATE files SET missing = 1 WHERE folder = ?1 AND missing = 2",
                     [folder],
                 )?;
+            }
+            tx.execute("DELETE FROM unreadable WHERE folder = ?1", [folder])?;
+            let mut unreadable =
+                tx.prepare("INSERT OR IGNORE INTO unreadable (folder, path) VALUES (?1, ?2)")?;
+            for path in ending.unreadable {
+                unreadable.execute(params![folder, bytes(path)])?;
             }
             tx.execute(
                 "UPDATE folders SET state = 'ready', read_at = ?2, videos = ?3, raw = ?4,

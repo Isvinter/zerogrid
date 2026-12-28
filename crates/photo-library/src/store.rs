@@ -61,6 +61,12 @@ const SCHEMA: &str = "
         PRIMARY KEY (folder, path, photo)
     ) STRICT;
     CREATE INDEX files_by_photo ON files (photo, missing);
+    -- The first of what the last reading to the end could not read; `folders` has
+    -- the number of all.
+    CREATE TABLE unreadable (
+        folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
+        path BLOB NOT NULL, PRIMARY KEY (folder, path)
+    ) STRICT;
     CREATE TABLE labels (
         photo BLOB PRIMARY KEY NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
         kind TEXT NOT NULL, people INTEGER NOT NULL, words_json TEXT NOT NULL,
@@ -356,6 +362,17 @@ impl Library {
             self.delete_photos(tx, &owner, WITHOUT_FILE)?;
             Ok(())
         })
+    }
+
+    /// Files and subfolders that could not be read, relative to the folder, as its
+    /// last reading to the end found them: sorted, and at most 500.
+    pub fn unreadable(&self, owner: Owner, folder: Uuid) -> Result<Vec<PathBuf>, LibraryError> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        check_folder(&tx, &owner_key(owner), folder)?;
+        let mut stmt = tx.prepare("SELECT path FROM unreadable WHERE folder = ?1 ORDER BY path")?;
+        let paths = stmt.query_map([folder], |row| Ok(path_of(&row.get::<_, Vec<u8>>(0)?)))?;
+        Ok(paths.collect::<Result<_, _>>()?)
     }
 
     /// One entry per content; without files that are missing. The newest first,
