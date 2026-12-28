@@ -426,13 +426,16 @@ fn the_heads_of_tours_name_and_begin_them() {
     let late = [segment(&[None, None]), segment(&[None, Some(70), Some(80)])];
     let one = add("Seeweg", Activity::Hike, late.to_vec());
     let untimed = add("Ohne Zeit", Activity::Hike, vec![segment(&[None])]);
+    let no_points = add("Ohne Punkte", Activity::Hike, vec![segment(&[])]);
+    let no_segments = add("Ohne Abschnitte", Activity::Hike, vec![]);
     let flight = add("Flug", Activity::Flight, vec![segment(&[Some(5)])]);
     let gone = add("Weg", Activity::Hike, vec![segment(&[Some(6)])]);
     let other = add("Andere", Activity::Hike, vec![segment(&[Some(7)])]);
     db.delete_track(gone, 100).unwrap();
 
-    let mut heads = db.tour_heads(&[one, one, untimed, flight, gone]).unwrap();
-    heads.sort_by_key(|head| head.id != one);
+    let asked = [one, one, untimed, no_points, no_segments, flight, gone];
+    let mut heads = db.tour_heads(&asked).unwrap();
+    heads.sort_by_key(|head| asked.iter().position(|id| *id == head.id));
     let head = |id, name: &str, started_at_ms| TourHead {
         id,
         name: Some(name.into()),
@@ -443,7 +446,9 @@ fn the_heads_of_tours_name_and_begin_them() {
         heads,
         [
             head(one, "Seeweg", Some(70)),
-            head(untimed, "Ohne Zeit", None)
+            head(untimed, "Ohne Zeit", None),
+            head(no_points, "Ohne Punkte", None),
+            head(no_segments, "Ohne Abschnitte", None),
         ]
     );
     assert!(db.tour_heads(&[]).unwrap().is_empty());

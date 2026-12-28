@@ -419,9 +419,14 @@ mod tests {
     use core_book::{copy_for_book, for_model};
 
     use super::*;
+    use crate::media::ffmpeg_available;
 
     #[test]
     fn a_photo_is_known_by_its_number_as_the_model_gets_it() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
         let folder = tempfile::tempdir().unwrap();
         let [photo, copy] = ["photo.jpg", "copy.jpg"].map(|name| folder.path().join(name));
         let numbers = TOURS.into_iter().flat_map(|(_, _, numbers)| numbers);
