@@ -1,0 +1,113 @@
+//! Spreads the photos over the sheets of a year.
+
+mod improve;
+mod score;
+mod supply;
+
+use std::fmt;
+
+use uuid::Uuid;
+
+use self::improve::best_year;
+use self::supply::Supply;
+use super::{Cut, Offer, Shot, Wanted, arrange};
+use crate::picture::Measured;
+use crate::select::Judgement;
+
+/// A photo of the shortlist, after its copy was measured.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Known {
+    pub offer: Offer,
+    pub measured: Measured,
+    /// `None`: no model judged it.
+    pub mark: Option<Judgement>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PlannedPhoto {
+    pub id: Uuid,
+    /// The month the photo is of, if it is another one than that of the sheet.
+    pub from: Option<(i32, u8)>,
+}
+
+/// Without when it was taken, which is private.
+impl fmt::Debug for PlannedPhoto {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("PlannedPhoto")
+            .field("id", &self.id)
+            .field("borrowed", &self.from.is_some())
+            .finish()
+    }
+}
+
+/// A month of the calendar. Without photos it has one empty field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedSheet {
+    pub cut: Cut,
+    /// In the order of the fields of the cut.
+    pub photos: Vec<PlannedPhoto>,
+    /// The best photos for the sheet that stand nowhere, the best first.
+    pub spare: Vec<Uuid>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub cover: Option<Uuid>,
+    pub sheets: [PlannedSheet; 12],
+}
+
+/// The most photos kept beside a sheet.
+const SPARE: usize = 8;
+
+/// Chooses among the `lists` of the shortlist what stands on each sheet and on
+/// the cover: a first proposal, made better by exchanges as long as its score
+/// rises.
+///
+/// The same input gives the same plan, in whatever order it comes.
+pub fn plan(known: &[Known], lists: &[Vec<Uuid>; 12], wanted: &Wanted) -> Plan {
+    let supply = Supply::new(known, lists, wanted);
+    let (year, cuts) = best_year(&supply);
+
+    let sheets = std::array::from_fn(|sheet| {
+        let photos = year.sheets[sheet].photos();
+        // Every other one with a large field on one side is turned around.
+        let same = cuts[..sheet].iter().filter(|&&cut| cut == cuts[sheet]);
+        let cut = match same.count() % 2 {
+            0 => cuts[sheet],
+            _ => mirrored(cuts[sheet]),
+        };
+        let shots: Vec<Shot> = photos
+            .iter()
+            .map(|&photo| supply.photos[photo].shot.clone())
+            .collect();
+        let month = supply.months[sheet];
+        let planned = |at: usize| {
+            let photo = &supply.photos[photos[at]];
+            PlannedPhoto {
+                id: photo.shot.id,
+                from: (photo.month != month).then_some((photo.year, photo.month as u8 + 1)),
+            }
+        };
+        let spare = supply.lists[sheet].iter();
+        let spare = spare.filter(|&&photo| !year.has(photo)).take(SPARE);
+        PlannedSheet {
+            cut,
+            photos: arrange(&shots, cut).0.into_iter().map(planned).collect(),
+            spare: spare.map(|&photo| supply.photos[photo].shot.id).collect(),
+        }
+    });
+    Plan {
+        cover: year.cover.map(|photo| supply.photos[photo].shot.id),
+        sheets,
+    }
+}
+
+/// `cut` as in a mirror, if it has a large field on one side.
+fn mirrored(cut: Cut) -> Cut {
+    let others = Cut::of(cut.count()).iter().copied();
+    let mut others = others.filter(|&other| other != cut && other.alike(cut));
+    others.next().unwrap_or(cut)
+}
+
+#[cfg(test)]
+mod tests;

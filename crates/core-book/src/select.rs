@@ -255,7 +255,7 @@ fn representatives(photos: &[(&Photo, &Measured)]) -> Vec<usize> {
 }
 
 /// The sharpness, with no number as the least of all.
-fn sharpness(measured: &Measured) -> f32 {
+pub(crate) fn sharpness(measured: &Measured) -> f32 {
     if measured.sharpness.is_nan() {
         f32::NEG_INFINITY
     } else {
@@ -265,7 +265,7 @@ fn sharpness(measured: &Measured) -> f32 {
 
 /// Without a model: mostly how sharp the photo is among the `others` of its
 /// day, and its exposure.
-fn score(measured: &Measured, others: &[f32]) -> f32 {
+pub(crate) fn score(measured: &Measured, others: &[f32]) -> f32 {
     let less = others.iter().filter(|&&s| s < sharpness(measured)).count();
     let rank = match others.len() {
         0 | 1 => 1.0,
