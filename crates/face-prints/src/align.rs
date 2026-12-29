@@ -172,6 +172,20 @@ mod tests {
         }
     }
 
+    /// The usual ones of ArcFace, as in `alignCrop` of OpenCV: with others the
+    /// prints would still look right and tell people apart badly.
+    #[test]
+    fn the_places_are_those_auraface_learned() {
+        let known = [
+            [38.2946, 51.6963],
+            [73.5318, 51.5014],
+            [56.0252, 71.7366],
+            [41.5493, 92.3655],
+            [70.7299, 92.2041],
+        ];
+        assert_eq!((SIDE, PLACES), (112, known));
+    }
+
     #[test]
     fn points_that_do_not_fit_are_brought_as_near_as_possible() {
         let mut to = PLACES;

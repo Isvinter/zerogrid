@@ -4,30 +4,38 @@
 //! loads when the user wants it.
 //!
 //! Faces and prints are as private as the photos: no error and no `Debug` here
-//! shows anything of them.
+//! shows anything of them. The crate has no logger; if one is ever added, `tract`
+//! must stay below the level trace, where it writes out the numbers it works on.
 
 mod align;
 mod find;
 mod print;
+mod trim;
 
+use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read};
 use std::path::Path;
 
 use image::RgbImage;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
+use tract_onnx::pb::ModelProto;
+use tract_onnx::prelude::Framework;
 
 pub use print::{DIM, Print};
 
 use find::{Finder, Found};
 use print::Printer;
+use trim::TrimOnDrop;
 
 /// `glintr100.onnx` of `fal/AuraFace-v1` at af6d057c9b0ec4071d4c49c80e3539258798b609.
 const AURAFACE_SHA256: [u8; 32] = [
     0xa7, 0x93, 0x3e, 0xa5, 0x33, 0x01, 0x13, 0xb0, 0x1c, 0x9b, 0x60, 0x35, 0x1d, 0x8f, 0x4c, 0x33,
     0x00, 0x3f, 0x14, 0x5d, 0x84, 0x70, 0xac, 0x5f, 0x0e, 0x52, 0xee, 0x2e, 0xff, 0xe2, 0x5c, 0x60,
 ];
+
+const AURAFACE_BYTES: u64 = 260_694_151;
 
 /// Smaller faces say too little about who it is.
 const LEAST_WIDTH: f32 = 40.0;
@@ -52,7 +60,8 @@ impl From<io::Error> for ModelError {
 }
 
 /// Where a face is: fractions 0..=1 of the upright photo, cut off at its edges.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// By rounding, `x + w` and `y + h` may exceed 1 by a trace.
+#[derive(Clone, Copy, PartialEq)]
 pub struct Area {
     pub x: f32,
     pub y: f32,
@@ -60,7 +69,14 @@ pub struct Area {
     pub h: f32,
 }
 
-#[derive(Debug, Clone)]
+/// Without the numbers, which are private.
+impl fmt::Debug for Area {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Area(..)")
+    }
+}
+
+#[derive(Clone)]
 pub struct Face {
     pub area: Area,
     /// In pixels of the photo given, what lies outside of it included; at least 40.
@@ -68,6 +84,13 @@ pub struct Face {
     /// How sure it is that this is a face, 0.6..=1.
     pub score: f32,
     pub print: Print,
+}
+
+/// Without place, size and print, which are private.
+impl fmt::Debug for Face {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Face(..)")
+    }
 }
 
 /// Something that finds faces; tests of others play it.
@@ -79,28 +102,28 @@ pub trait FaceFinder: Send + Sync {
 pub struct Model {
     finder: Finder,
     printer: Printer,
+    /// Must stay the last field: they are dropped in this order.
+    _trim: TrimOnDrop,
 }
 
 impl Model {
     /// Takes seconds. `Broken` unless the file is exactly the known one.
     pub fn open(auraface: &Path) -> Result<Model, ModelError> {
-        let mut file = File::open(auraface)?;
-        // First through the whole file without keeping it: it is large.
-        let mut sum = Sha256::new();
-        let mut part = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut part)? {
-                0 => break,
-                read => sum.update(&part[..read]),
-            }
-        }
-        if sum.finalize()[..] != AURAFACE_SHA256 {
+        // Before anything else, so that it goes last also if this fails.
+        let trim = TrimOnDrop;
+        let file = File::open(auraface)?;
+        // Another file is not even read: it may be of any size.
+        if file.metadata()?.len() != AURAFACE_BYTES {
             return Err(ModelError::Broken);
         }
-        file.rewind()?;
-        let printer = Printer::read(&mut file).map_err(|_| ModelError::Failed)?;
+        let network = read_network(&mut file.take(AURAFACE_BYTES), &AURAFACE_SHA256)?;
+        let printer = Printer::new(network).map_err(|_| ModelError::Failed)?;
         let finder = Finder::new().map_err(|_| ModelError::Failed)?;
-        Ok(Model { finder, printer })
+        Ok(Model {
+            finder,
+            printer,
+            _trim: trim,
+        })
     }
 
     /// `photo`: upright, longer side at most 2400. The surest face comes first.
@@ -129,6 +152,51 @@ impl FaceFinder for Model {
     fn faces(&self, photo: &RgbImage) -> Result<Vec<Face>, ModelError> {
         Model::faces(self, photo)
     }
+}
+
+/// Reads a file and computes its SHA-256 on the way.
+struct Hashing<'a> {
+    file: &'a mut dyn Read,
+    sum: Sha256,
+    failed: Option<io::ErrorKind>,
+}
+
+impl Read for Hashing<'_> {
+    fn read(&mut self, part: &mut [u8]) -> io::Result<usize> {
+        match self.file.read(part) {
+            Ok(read) => {
+                self.sum.update(&part[..read]);
+                Ok(read)
+            }
+            Err(error) => {
+                // One that only asks to try again is not the end.
+                if error.kind() != io::ErrorKind::Interrupted {
+                    self.failed = Some(error.kind());
+                }
+                Err(error)
+            }
+        }
+    }
+}
+
+/// The network in a file; `Broken` unless exactly the bytes read have this
+/// SHA-256.
+fn read_network(file: &mut dyn Read, sha256: &[u8; 32]) -> Result<ModelProto, ModelError> {
+    let sum = Sha256::new();
+    let mut file = Hashing {
+        file,
+        sum,
+        failed: None,
+    };
+    // Reads to the end before it looks at anything.
+    let network = tract_onnx::onnx().proto_model_for_read(&mut file);
+    if let Some(kind) = file.failed {
+        return Err(ModelError::Unreadable(kind));
+    }
+    if file.sum.finalize()[..] != sha256[..] {
+        return Err(ModelError::Broken);
+    }
+    network.map_err(|_| ModelError::Failed)
 }
 
 /// The area and width of a face, `None` if it is too small or not on the photo.
@@ -168,6 +236,50 @@ mod tests {
             std::fs::write(&path, content).unwrap();
             assert_eq!(Model::open(&path).err(), Some(ModelError::Broken));
         }
+    }
+
+    #[test]
+    fn a_network_with_one_other_byte_is_broken() {
+        let known: [u8; 32] = Sha256::digest(find::YUNET).into();
+        let read = |bytes: &[u8]| read_network(&mut &bytes[..], &known).map(|_| ());
+        assert_eq!(read(find::YUNET), Ok(()));
+        let mut other = find::YUNET.to_vec();
+        // A weight, so that it is still a network that can be read.
+        other[150_000] ^= 1;
+        assert_eq!(read(&other), Err(ModelError::Broken));
+        assert_eq!(read(&find::YUNET[..200_000]), Err(ModelError::Broken));
+    }
+
+    #[test]
+    fn a_disk_that_fails_is_told_from_a_broken_file() {
+        struct Failing;
+        impl Read for Failing {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }
+        let known: [u8; 32] = Sha256::digest(find::YUNET).into();
+        let mut half = find::YUNET[..1000].chain(Failing);
+        let error = read_network(&mut half, &known).map(|_| ());
+        assert_eq!(
+            error,
+            Err(ModelError::Unreadable(io::ErrorKind::PermissionDenied))
+        );
+    }
+
+    #[test]
+    fn debug_shows_nothing_of_a_face() {
+        let (area, width_px) = place(&found(100.0, 50.0, 80.0, 100.0), (400, 200)).unwrap();
+        let mut values = [0.0; DIM];
+        values[0] = 1.0;
+        let print = Print::of(&values).unwrap();
+        let face = Face {
+            area,
+            width_px,
+            score: 0.9,
+            print,
+        };
+        assert_eq!(format!("{area:?} {face:?}"), "Area(..) Face(..)");
     }
 
     #[test]

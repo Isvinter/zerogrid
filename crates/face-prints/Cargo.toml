@@ -12,8 +12,20 @@ sha2.workspace = true
 thiserror.workspace = true
 tract-onnx.workspace = true
 
+# Only to give memory back to the system.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile.workspace = true
 
-[lints]
-workspace = true
+# As in the workspace, but `deny`: `src/trim.rs` opts out for its one call.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"

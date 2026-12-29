@@ -1,9 +1,9 @@
 //! The print of a face, and AuraFace, which makes it.
 
 use std::fmt;
-use std::io::Read;
 
 use image::RgbImage;
+use tract_onnx::pb::ModelProto;
 use tract_onnx::prelude::*;
 
 use crate::ModelError;
@@ -88,11 +88,13 @@ impl fmt::Debug for Print {
 pub(crate) struct Printer(Arc<TypedRunnableModel>);
 
 impl Printer {
-    pub(crate) fn read(file: &mut dyn Read) -> TractResult<Printer> {
-        let mut network = tract_onnx::onnx().model_for_read(file)?;
+    pub(crate) fn new(network: ModelProto) -> TractResult<Printer> {
+        let mut layers = tract_onnx::onnx().model_for_proto_model(&network)?;
+        // It is as large as the file.
+        drop(network);
         let side = SIDE as usize;
-        network.set_input_fact(0, f32::fact([1, 3, side, side]).into())?;
-        Ok(Printer(network.into_optimized()?.into_runnable()?))
+        layers.set_input_fact(0, f32::fact([1, 3, side, side]).into())?;
+        Ok(Printer(layers.into_optimized()?.into_runnable()?))
     }
 
     /// `face`: as `align::cut` gives it.

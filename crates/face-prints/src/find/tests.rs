@@ -141,6 +141,25 @@ fn a_smaller_picture_has_the_means() {
 }
 
 #[test]
+fn a_photo_is_searched_with_1600_pixels_at_most() {
+    let searched = |width, height| {
+        let (input, scale) = searched(&RgbImage::new(width, height));
+        (input.shape().to_vec(), scale)
+    };
+    // 1600 × 1200, filled up to 1216.
+    assert_eq!(
+        searched(2400, 1800),
+        (vec![1, 3, 1216, 1600], 1600.0 / 2400.0)
+    );
+    assert_eq!(
+        searched(1800, 2400),
+        (vec![1, 3, 1600, 1216], 1600.0 / 2400.0)
+    );
+    assert_eq!(searched(1600, 900), (vec![1, 3, 928, 1600], 1.0));
+    assert_eq!(searched(600, 400), (vec![1, 3, 416, 608], 1.0));
+}
+
+#[test]
 fn yunet_gets_blue_first_and_full_sides() {
     let mut picture = RgbImage::from_pixel(33, 5, Rgb([1, 2, 3]));
     picture.put_pixel(32, 4, Rgb([250, 251, 252]));

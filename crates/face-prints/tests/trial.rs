@@ -193,6 +193,7 @@ fn faces_and_prints_are_those_of_the_trial() {
     println!("the least {:?}", &likenesses[..likenesses.len().min(8)]);
     println!("in the middle {}", likenesses[likenesses.len() / 2]);
     assert!(found * 100 >= large * 98);
+    assert!(more * 100 <= large * 2);
     assert!(alike * 100 >= likenesses.len() * 98);
     assert!(likenesses[0] >= 0.95);
 }

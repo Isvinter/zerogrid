@@ -85,7 +85,8 @@ unicode-normalization = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The version `image` uses.
 moxcms = "0.8"
-# Runs the networks that find faces and make prints of them; pure Rust.
+# Runs the networks that find faces and make prints of them, without a library
+# outside of Rust; its inner loops are assembler, built with the C compiler.
 tract-onnx = "0.23.12"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }

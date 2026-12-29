@@ -73,16 +73,10 @@ impl Finder {
 
     /// The faces on a photo, the surest first.
     pub(crate) fn find(&self, photo: &RgbImage) -> Result<Vec<Found>, ModelError> {
-        let longer = photo.width().max(photo.height());
         if photo.width().min(photo.height()) == 0 {
             return Ok(Vec::new());
         }
-        let scale = (f64::from(SEARCHED) / f64::from(longer)).min(1.0);
-        let input = if scale < 1.0 {
-            input_of(&shrink(photo, scale))
-        } else {
-            input_of(photo)
-        };
+        let (input, scale) = searched(photo);
         let mut found = self.search(input).map_err(|_| ModelError::Failed)?;
         for value in found.iter_mut().flat_map(|f| {
             [&mut f.x, &mut f.y, &mut f.w, &mut f.h]
@@ -154,6 +148,16 @@ impl Finder {
         plans[at..].rotate_left(1);
         plans.last().map(|(_, plan)| plan.clone())
     }
+}
+
+/// What the network gets of a photo, and how much smaller that is.
+fn searched(photo: &RgbImage) -> (Tensor, f64) {
+    let longer = photo.width().max(photo.height());
+    if longer <= SEARCHED {
+        return (input_of(photo), 1.0);
+    }
+    let scale = f64::from(SEARCHED) / f64::from(longer);
+    (input_of(&shrink(photo, scale)), scale)
 }
 
 /// The finds in the cells, in pixels of the searched picture.
