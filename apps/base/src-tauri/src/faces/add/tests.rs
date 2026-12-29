@@ -1,5 +1,6 @@
 //! Adding a person with drawn photos, and a played finder.
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
@@ -63,7 +64,8 @@ impl Setup {
         path: &Path,
         open: &dyn Fn(&Path) -> Opened,
     ) -> CommandResult<Vec<FaceView>> {
-        self.place.photos.look(&self.accounts, path, open)
+        let photos = &self.place.photos;
+        photos.look(&self.accounts, path, open, &|| {})
     }
 
     fn look(&self, path: &Path) -> CommandResult<Vec<FaceView>> {
@@ -184,11 +186,19 @@ fn without_the_model_or_the_search_nothing_is_looked_at() {
     let setup = Setup::new();
     let there = tempfile::tempdir().unwrap();
     let photo = draw(there.path(), 3);
-    let look = |open: &dyn Fn(&Path) -> Opened| code(setup.look_with(&photo, open).map(drop));
+    let told = Cell::new(0);
+    let tell = || told.set(told.get() + 1);
+    let look = |open: &dyn Fn(&Path) -> Opened| {
+        let photos = &setup.place.photos;
+        code(photos.look(&setup.accounts, &photo, open, &tell).map(drop))
+    };
     assert_eq!(look(&|_| Err(ModelError::Failed)), "faces_failed");
     let failing = |_: &Path| played(|_| Err(ModelError::Failed));
     assert_eq!(look(&failing), "faces_failed");
+    assert_eq!(told.get(), 0);
     assert_eq!(look(&|_| Err(ModelError::Broken)), "faces_model_broken");
+    // The page has to offer that.
+    assert_eq!(told.get(), 1);
     // It can be loaded anew.
     let never = |_: &Path| panic!("opened");
     assert_eq!(look(&never), "faces_model_broken");

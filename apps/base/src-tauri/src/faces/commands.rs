@@ -33,7 +33,7 @@ fn emit(handle: &AppHandle) {
 }
 
 /// Tells the state at once.
-fn tell(handle: &AppHandle) {
+pub(super) fn tell(handle: &AppHandle) {
     let photos = handle.state::<Photos>();
     photos.faces.tell(true, || emit(handle));
 }

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+use super::commands::tell;
 use super::job::Opened;
 use super::model::{Status, code_of};
 use super::people::tell_changed;
@@ -218,11 +219,14 @@ impl Adding {
 }
 
 impl Photos {
+    /// `tell` is run if the model turned out to be broken: the page then has it loaded
+    /// anew.
     fn look(
         &self,
         accounts: &Accounts,
         path: &Path,
         open: &dyn Fn(&Path) -> Opened,
+        tell: &dyn Fn(),
     ) -> CommandResult<Vec<FaceView>> {
         let (faces, adding) = (&self.faces, &self.faces.adding);
         let (owner, round) = {
@@ -249,6 +253,9 @@ impl Photos {
                 .ok_or("busy")
                 .and_then(|found| found)
         };
+        if faces.model.status() == Status::Broken {
+            tell();
+        }
         let _job = accounts.job();
         // Whatever came of it: nobody waits for it any more.
         if !goes_on() {
@@ -299,7 +306,8 @@ impl Photos {
 pub async fn people_add_look(handle: AppHandle, path: PathBuf) -> CommandResult<Vec<FaceView>> {
     blocking(handle, move |handle| {
         let (photos, accounts) = (handle.state::<Photos>(), handle.state::<Accounts>());
-        photos.look(&accounts, &path, &|file| photos.faces.model.open(file))
+        let open = |file: &Path| photos.faces.model.open(file);
+        photos.look(&accounts, &path, &open, &|| tell(handle))
     })
     .await
 }
