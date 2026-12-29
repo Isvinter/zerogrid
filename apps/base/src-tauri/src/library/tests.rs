@@ -984,3 +984,26 @@ fn errors_of_the_library_have_codes() {
         assert_eq!(code(e), "library_broken");
     }
 }
+
+#[test]
+fn persons_without_a_folder_go_to_whom_they_were_meant_for() {
+    let (place, _) = Place::signed_in("library-persons");
+    let library = place.photos.library().unwrap();
+    library.person_named(None, "Emma").unwrap();
+    let db = database(&place);
+    // It is noted before it is tried, should Base end in the middle.
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| place.photos.claim(OF_ALEX));
+        let until = Instant::now() + Duration::from_secs(2);
+        while !place.photos.are_meant_for_somebody() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let is_noted = place.photos.are_meant_for_somebody();
+        db.execute_batch("ROLLBACK").unwrap();
+        assert!(is_noted);
+    });
+    assert!(!place.photos.are_meant_for_somebody());
+    assert_eq!(library.persons(Some(ALEX)).unwrap().len(), 1);
+    fs::remove_dir_all(&place.dir).unwrap();
+}
