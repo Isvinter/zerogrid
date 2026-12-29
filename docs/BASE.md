@@ -135,9 +135,11 @@ Nur `photo-previews/` darf fehlen: Die kleinen Vorschauen brauchen bei 30.000 Fo
 macht sie beim nächsten Einlesen neu.
 
 **Die Namen der Personen sind deine Arbeit und stehen nur hier:** in `photos.sqlite`, die Bilder der Gesichter
-dazu in `photo-faces/`. Anders als die Vorschauen macht Base sie für schon gefundene Gesichter nicht neu. Sichere
-also `photos.sqlite`, eine danebenliegende `photos.sqlite-wal` und `photo-faces/` immer zusammen, und spiele sie
-auch zusammen zurück, **bevor du Base das erste Mal startest**.
+dazu in `photo-faces/`. Fehlt so ein Bild, macht Base es bei der Suche neu, aber nur, wenn es das Foto noch
+erreicht; bei „Person hinzufügen“ etwa bleibt es weg. Sichere also `photos.sqlite`, eine danebenliegende
+`photos.sqlite-wal` und `photo-faces/` immer zusammen, und spiele sie auch zusammen zurück, **bevor du Base das
+erste Mal startest**. Spiele auch `outdoor.sqlite` vom selben Tag zurück: Steht in einer älteren eine Tour noch als
+gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ihren Fotos.
 
 **Vor dem ersten Start der Version mit den Personen sichern:** Sie stellt `photos.sqlite` um. Eine ältere Base
 öffnet die Datei danach nicht mehr.
@@ -372,9 +374,10 @@ Abgleich. An den Fotos ändert sich nichts.
 
 1. **Fotos → Personen → „Gesichtsmodell laden (261 MB)“** anklicken. Das ist nur einmal nötig und das Einzige,
    wofür Base hier ins Internet geht. Dazu muss `ffmpeg` installiert sein.
-2. Base sucht dann von selbst nach Gesichtern, später auch auf neuen Fotos. Mit 8 Threads schafft es etwa 13 Fotos
-   je Sekunde, 30.000 Fotos also in rund 40 Minuten; mit weniger dauert es länger. Du kannst dabei weiterarbeiten. „Anhalten“ gilt bis
-   zum nächsten Start von Base, „Weiter suchen“ macht dort weiter, wo es war.
+2. Base sucht dann von selbst nach Gesichtern, später auch auf neuen Fotos. Auf einem Prozessor mit 32 Threads
+   schafft es etwa 12 Fotos je Sekunde, 30.000 Fotos also in rund 45 Minuten; auf einem kleineren dauert es mehrere
+   Stunden. Du kannst dabei weiterarbeiten. „Anhalten“ gilt bis zum nächsten Start von Base, „Weiter suchen“ macht
+   dort weiter, wo es war.
 3. Sobald Base drei ähnliche Gesichter gefunden hat, fragt es unter „Wer ist das?“.
 
 Der Haken **„Nach Gesichtern suchen“** schaltet die Suche ganz aus. Die Namen, die es schon gibt, bleiben und sind
@@ -382,13 +385,14 @@ weiter zu sehen.
 
 Die Suche nutzt ein Viertel der Threads des Prozessors, höchstens 8. Ordnet Base zugleich neu zu, wer wer ist, braucht es
 für kurze Zeit doppelt so viel, bei 32 Threads also 16. Bei Zehntausenden Gesichtern kann dieses Zuordnen einige
-Sekunden bis etwa eine Minute dauern; so lange stehen noch die alten Namen da.
+Sekunden bis etwa eine Minute dauern; so lange stehen noch die alten Namen da. Nach dem Start von Base sind es
+zuerst nur die Namen, die du bestätigt hast, und die Zahlen bei den Personen sind so lange kleiner.
 
 **„Wer ist das?“** zeigt bis zu zwölf Beispiele einer Person, „Alle zeigen“ den Rest. Gehört ein Gesicht nicht dazu,
 klicke es an, dann ist es abgewählt. Tippe den Namen ein und drücke `Enter`; bekannte Namen schlägt Base vor.
 Bestätigt sind damit nur die Gesichter, die du gesehen hast. Die übrigen ordnet Base selbst zu. Dieselbe Person
 kann in mehreren Gruppen stehen: Gib ihr einfach wieder denselben Namen. „Nicht wichtig“ blendet Fremde aus, auch
-sehr ähnliche Gesichter, die später dazukommen; „Wieder zeigen“ holt sie zurück.
+sehr ähnliche Gesichter, die später dazukommen; „Wieder zeigen“ holt nach einer Rückfrage alle zurück.
 
 **„Ist das Emma?“** fragt Base, wenn es nicht sicher ist: „Ja“, „Nein“ oder „Jemand anders“. Ein Klick auf das
 Gesicht zeigt das ganze Foto. Unten steht nach jeder Antwort „Rückgängig“; es nimmt die letzte zurück.
@@ -401,7 +405,8 @@ Was du selbst sagst, gilt dauerhaft; Base rechnet danach neu, wer auf den andere
 **„Person hinzufügen“** hilft bei Personen, die selten auf Fotos sind: Name eintippen, ein Foto oder mehrere wählen
 und, wenn mehrere Leute darauf sind, das richtige Gesicht anklicken. Die Fotos müssen in keinem Fotoordner liegen
 und bleiben, wo sie sind; Base behält davon nur das Gesicht. War es das falsche: „⋯“ bei der Person →
-**„Hinzugefügte Fotos …“ → „Entfernen“**.
+**„Hinzugefügte Fotos …“ → „Entfernen“**. Dort stehen alle bestätigten Gesichter, deren Foto Base nicht zeigt, auch
+die, deren Foto in keinem Fotoordner mehr liegt.
 
 **Umbenennen, zusammenführen, löschen:** unter „⋯“ bei der Person. Gibst du ihr den Namen einer anderen, werden beide
 nach einer Rückfrage eine Person; das lässt sich nicht zurücknehmen. „Person löschen“ vergisst den Namen und auf
