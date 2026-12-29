@@ -18,6 +18,7 @@ import { t } from "./i18n";
 import type { LibraryView } from "./library-view";
 import { $, all, typeInto } from "./messages-selftest-tools";
 import type { PeopleSettings } from "./people-settings";
+import type { ToursPanel } from "./tours";
 import { allTrue, field as wordsInTour, isSeen, large, same, type Run } from "./photo-selftest-tools";
 
 interface MadePhoto {
@@ -52,6 +53,7 @@ type SaidOf = [name: string | null, standing: string | null, ignored: boolean];
 type Request =
   | { op: "search"; left: number | null }
   | { op: "searched" | "unchanged" }
+  | { op: "away" | "back"; number: number }
   | { op: "forgotten"; names: string[] }
   | { op: "keep"; what: Kept };
 
@@ -60,6 +62,7 @@ export interface PeoplePages {
   folders: FoldersPage;
   library: LibraryView;
   settings: PeopleSettings;
+  tours: ToursPanel;
 }
 
 const act = <T = null>(request: Request) => invoke<T>("selftest_people_do", { request });
@@ -70,8 +73,8 @@ const LONG_MS = 60_000;
 const QUIET_MS = 350;
 /** Time enough for what must not happen. */
 const NO_MS = 700;
-/** So often a key that is held down is told again. */
-const REPEATS = 30;
+/** So often a key that is held down is told again, for a second: longer than the next card takes no answer. */
+const [REPEATS, REPEAT_MS] = [30, 33];
 /** Who is drawn, as in `people_selftest.rs`. */
 const [EMMA, OMA, STRANGER, OPA] = [0, 1, 2, 3];
 /** Photos: one that only looks like Emma, one turned by its EXIF data with somebody unknown and Emma, and the one of the tour with her. */
@@ -99,9 +102,10 @@ const field = () => $("photo-face-field");
 const large_ = () => document.querySelector<HTMLElement>(".library-photo")!;
 
 /** Presses a key and holds it down: whatever has the focus meanwhile hears of it again and again. */
-function hold(key: string): void {
+async function hold(key: string): Promise<void> {
   pressKey(key);
   for (let i = 0; i < REPEATS; i++) {
+    await sleep(REPEAT_MS);
     const target = (document.activeElement as HTMLElement | null) ?? document.body;
     const taken = !target.dispatchEvent(new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true }));
     if (!taken && target instanceof HTMLButtonElement) target.click();
@@ -163,6 +167,11 @@ class Photos {
     return this.hits.get(number)!;
   }
 
+  /** It was deleted. */
+  forget(number: number): void {
+    this.hits.delete(number);
+  }
+
   numberOf(id: string): number {
     return [...this.hits].find(([, hit]) => hit.id === id)?.[0] ?? -1;
   }
@@ -216,6 +225,9 @@ async function toAll(): Promise<void> {
   await until("all photos", () => seen("library-scroll"));
 }
 
+/** Whether nobody said anything of the face on this photo that Base has to ask about. */
+const isOpen = ({ photos }: Kept, number: number) => photos.some(([one, faces]) => one === number && faces.some(([, standing]) => standing === "unsure"));
+
 /** Waits until the core and the page both have so many questions. */
 async function questionsAre(n: number): Promise<HTMLElement[]> {
   await untilCore(`${n} questions`, async () => (await people.overview()).questions.length === n);
@@ -268,11 +280,12 @@ async function openField(layer: string, face: FaceOnPhoto): Promise<HTMLElement>
   return field();
 }
 
-async function firstSteps(run: Run, { folders, library: view, settings }: PeoplePages, setup: PeopleSelftestSetup, tour: NonNullable<PeopleSelftestSetup["tour"]>): Promise<void> {
+async function firstSteps(run: Run, { folders, library: view, settings, tours }: PeoplePages, setup: PeopleSelftestSetup, tour: NonNullable<PeopleSelftestSetup["tour"]>): Promise<void> {
   const photos = new Photos(setup);
   const count = setup.photos.length;
   const asked: string[] = [];
-  view.people.autoConfirm = settings.autoConfirm = (question) => (asked.push(question), true);
+  let yes = true;
+  view.people.autoConfirm = settings.autoConfirm = tours.autoConfirm = (question) => (asked.push(question), yes);
 
   await run("nothing_before_it_is_on", async () => {
     await openSection("folders");
@@ -360,7 +373,7 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     const [card, next] = cards("group") as [HTMLElement, HTMLElement];
     await until("all faces to be seen", () => lineOf(card) === t("people.chosen.many", { n: 4 }));
     typeInto(nameIn(card), "Oma");
-    hold("Enter");
+    await hold("Enter");
     await until("what was stored", () => told() === t("people.said.named.many", { name: "Oma", n: 4 }));
     await sleep(NO_MS);
     const { persons, groups, ignored } = await people.overview();
@@ -377,11 +390,18 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     };
     await ignore();
     const once = told() === t("people.said.ignored.many", { n: 3 });
+    // It cannot be taken back, so it is asked for.
+    yes = false;
+    click($("people-unignore"));
+    await sleep(NO_MS);
+    const still = (await people.overview()).ignored === 3;
+    yes = true;
     click($("people-unignore"));
     await until("nobody that does not matter", () => !seen("people-ignored"));
     await ignore();
     const { ignored, groups } = await people.overview();
-    return allTrue({ once, core: ignored === 3 && groups.length === 0, face: (await photos.face(13, STRANGER)).ignored });
+    const question = t("people.unignore.question.many", { n: 3 });
+    return allTrue({ once, still, asked: same(asked, [question, question]), core: ignored === 3 && groups.length === 0, face: (await photos.face(13, STRANGER)).ignored });
   });
 
   await run("no_and_undo", async () => {
@@ -400,12 +420,11 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     const [card] = await questionsAre(4);
     const { face } = within(card!, ".face-photo").dataset;
     within(card!, '[data-act="yes"]').focus();
-    hold("Enter");
+    await hold("Enter");
     await until("what was stored", () => told() === t("people.said.named.one", { name: "Emma", n: 1 }));
     await sleep(NO_MS);
     await questionsAre(3);
     const said = (await Promise.all(UNSURE.map((number) => photos.face(number, EMMA)))).filter((one) => one.said);
-    // One second of the key is longer than the next card waits.
     const on_next = cards("question")[0]!.contains(document.activeElement);
     return allTrue({ one: said.length === 1 && said[0]!.face === face && said[0]!.standing === "confirmed", on_next, photos: (await personNow("Emma"))?.photos === 8 });
   });
@@ -475,7 +494,7 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     pressKey("Enter");
     await until("the field again", () => shown(field()));
     typeInto(nameIn(field()), "Tante");
-    hold("Enter");
+    await hold("Enter");
     await until("her name", () => frameOf(LIBRARY_FACES, unknown!).dataset.state === "named" && !shown(field()));
     await until("both names", () => same(all("#library-people .photo-people-name").map((name) => name.textContent), ["Tante", "Emma"]));
     pressKey("Escape");
@@ -569,7 +588,7 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
       click(menuItem("rename")!);
       await until("the dialog", () => seen("people-rename"));
       typeInto($<HTMLInputElement>("people-rename-name"), to);
-      hold("Enter");
+      await hold("Enter");
       await until("another name", () => !seen("people-rename"));
     };
     asked.length = 0;
@@ -649,6 +668,29 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     return true;
   });
 
+  await run("deleted_photo_of_the_tour_takes_its_faces", async () => {
+    const seventh = photos.hit(7);
+    const tile = () => document.querySelector<HTMLElement>(`#tab-photos button[data-id="${seventh.id}"]`);
+    await until("the photo of the tour", () => shown(tile()));
+    click(tile()!);
+    await until("the photo in large", () => large(seventh.id));
+    const face = await photos.face(7, OPA);
+    await until("his frame", () => shown(frameOf(TOUR_FACES, face)));
+    // Confirmed: only this keeps a face whose photo is not there any more.
+    typeInto(nameIn(await openField(TOUR_FACES, face)), "Opa");
+    await hold("Enter");
+    await untilCore("that it is confirmed", async () => (await photos.face(7, OPA)).standing === "confirmed");
+    const { id } = (await personNow("Opa"))!;
+    const before = (await people.added(id)).length;
+    click($("photo-delete"));
+    await until("the photo gone", () => tile() === null);
+    photos.forget(7);
+    await toPeople();
+    await untilCore("his face gone", async () => (await people.added(id)).length === 1 && (await personNow("Opa"))?.photos === 1);
+    await until("one photo of him", () => rowOf(id).textContent!.includes(t("folders.photos.one", { n: 1 })));
+    return before === 1;
+  });
+
   await run(UNCHANGED, async () => {
     // What still followed from the last answer.
     await sleep(NO_MS);
@@ -693,6 +735,36 @@ async function restartSteps(run: Run, { library: view, settings }: PeoplePages, 
       photos: now.length > 0 && same(now, kept.photos.filter(([number]) => photos.numbers().includes(number))),
       searched_nothing: (await act<number>({ op: "searched" })) === 0,
     });
+  });
+
+  await run("question_about_a_photo_that_is_gone", async () => {
+    const [face] = kept.questions;
+    const number = kept.photos.map(([one]) => one).find((one) => UNSURE.includes(one) && photos.numbers().includes(one) && isOpen(kept, one))!;
+    const right = (await photos.face(number, EMMA)).face === face;
+    const read = async () => {
+      await openSection("folders");
+      const [before] = await photoFolders.list();
+      const button = () => document.getElementById(`folder-${before!.id}-read`);
+      await until("the button to read", () => shown(button()));
+      click(button()!);
+      await untilCore("the end of the reading", async () => {
+        const [now] = await photoFolders.list();
+        return now!.reading === null && now!.read_at_ms !== before!.read_at_ms;
+      }, LONG_MS);
+      await toPeople();
+    };
+    const photo = () => within<HTMLButtonElement>(cards("question")[0]!, ".face-photo");
+    await act({ op: "away", number });
+    await read();
+    await until("that there is nothing to open", () => cards("question").length === 1 && photo().disabled);
+    const [card] = await questionsAre(1);
+    // The small picture is still there, so it can be answered.
+    const gone = photo().title === "" && photo().getAttribute("aria-label") === t("people.question", { name: "Emma" });
+    const answerable = within(card!, '[data-act="yes"]').getAttribute("aria-disabled") === "false";
+    await act({ op: "back", number });
+    await read();
+    await until("the photo again", () => cards("question").length === 1 && !photo().disabled && photo().title === t("people.photo"));
+    return allTrue({ right, gone, answerable });
   });
 
   await run("forgotten_after_question", async () => {

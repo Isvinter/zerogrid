@@ -160,6 +160,10 @@ pub enum PeopleRequest {
     Unchanged,
     /// Fails if a picture of a face or one of these names is left in the data folder.
     Forgotten { names: Vec<String> },
+    /// The photo of this number is taken out of the folder.
+    Away { number: u8 },
+    /// It is there again.
+    Back { number: u8 },
     /// Leaves something for the part `restart`.
     Keep { what: Value },
 }
@@ -411,6 +415,26 @@ fn print_of((who, which): Drawn) -> Option<Print> {
 
 // --- the page ---
 
+/// Moves a photo of the folder out of it or back. What was there before has to be as it
+/// was: else a change by Base would not be seen any more.
+fn move_photo(made: &MadePeople, number: u8, away: bool) -> io::Result<()> {
+    let name = in_folder().find(|(own, _)| *own == number);
+    let (_, name) = name.ok_or(io::ErrorKind::NotFound)?;
+    let place = place();
+    let inside = place.join(FOLDER).join(name);
+    let outside = place.with_file_name(format!("{PLACE}-away.jpg"));
+    let (from, to) = if away {
+        (inside, outside)
+    } else {
+        (outside, inside)
+    };
+    let mut expected = lock(&made.expected);
+    compare(&expected, &entries(&place)?).map_err(io::Error::other)?;
+    fs::rename(from, to)?;
+    *expected = entries(&place)?;
+    Ok(())
+}
+
 /// Whether anything is left of the persons in the data folder of Base.
 fn left_of(data: &Path, names: &[String]) -> io::Result<Result<(), String>> {
     let pictures = match fs::read_dir(data.join("photo-faces")) {
@@ -451,6 +475,8 @@ fn act(made: &MadePeople, request: PeopleRequest) -> Result<Value, String> {
         PeopleRequest::Searched => return Ok(json!(lock(&made.play.now).searched)),
         PeopleRequest::Unchanged => unchanged()?,
         PeopleRequest::Forgotten { names } => left_of(&data, &names).map_err(failed)??,
+        PeopleRequest::Away { number } => move_photo(made, number, true).map_err(failed)?,
+        PeopleRequest::Back { number } => move_photo(made, number, false).map_err(failed)?,
         PeopleRequest::Keep { what } => {
             unchanged()?;
             let entries = lock(&made.expected).clone();

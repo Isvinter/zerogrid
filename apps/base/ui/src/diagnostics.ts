@@ -6271,7 +6271,7 @@ export async function runDiagnostics(
   const madeFolders = await invoke<LibrarySelftestSetup | null>("selftest_library");
   if (madeFolders) return librarySelfTest(folders, madeFolders);
   const madePeople = await invoke<PeopleSelftestSetup | null>("selftest_people");
-  if (madePeople) return peopleSelfTest({ folders, library, settings: people }, madePeople);
+  if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");
