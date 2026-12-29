@@ -35,6 +35,49 @@ fn a_month_keeps_its_only_photo() {
 }
 
 #[test]
+fn an_only_photo_is_not_lent_for_the_sake_of_the_cuts() {
+    // August has one, July none; June and September have one as well, so that
+    // on its own sheet it looks like its neighbours.
+    let only = |month: u8| of(&[EMMA], usize::from(month), at(2027, month, 5, 600));
+    for months in [
+        &[8_u8, 9][..],
+        &[8, 9, 10],
+        &[6, 8, 9, 10],
+        &[1, 2, 3, 8, 9, 10, 11],
+    ] {
+        let known: Vec<Known> = months.iter().map(|&month| only(month)).collect();
+        let plan = planned(&known, &wanted(&[EMMA]));
+        for &month in months {
+            let sheet = &plan.sheets[usize::from(month) - 1];
+            assert_eq!(sheet.photos.len(), 1, "{months:?}, {month}");
+            assert_eq!(sheet.photos[0].from, None);
+        }
+    }
+}
+
+#[test]
+fn an_empty_sheet_takes_a_photo_its_neighbour_can_replace() {
+    // For the sheet of April only photo 1 is listed, which stands on that of
+    // March at first; there photo 2 can take its place, although nobody would
+    // add it for itself: its faces are cut in each field. The others are for
+    // the cover and December.
+    let mut poor = marked(1.0, of(&[EMMA], 2, at(2027, 3, 9, 600)));
+    poor.offer.faces = vec![[0.0, 0.0, 0.1, 0.12], [0.9, 0.88, 0.1, 0.12]];
+    let known = [
+        marked(9.0, of(&[EMMA], 1, at(2027, 3, 5, 600))),
+        poor,
+        marked(5.0, of(&[EMMA, OMA], 3, at(2027, 12, 9, 600))),
+        marked(5.0, of(&[EMMA, OMA], 4, at(2027, 12, 19, 600))),
+    ];
+    let mut lists: [Vec<Uuid>; 12] = Default::default();
+    (lists[2], lists[3]) = (vec![id(1), id(2)], vec![id(1)]);
+    lists[11] = vec![id(3), id(4)];
+    let plan = plan(&known, &lists, &wanted(&[EMMA, OMA]));
+    assert_eq!(plan.sheets[2].photos[0].id, id(2));
+    assert_eq!(plan.sheets[3].photos[0].id, id(1));
+}
+
+#[test]
 fn the_best_photo_stays_in_its_own_month() {
     let june = |number, mark| {
         let taken = at(2027, 6, number as u8, 600);

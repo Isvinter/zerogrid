@@ -303,6 +303,35 @@ fn two_or_three_sheets_may_be_views_if_those_are_very_good() {
 }
 
 #[test]
+fn without_a_model_a_view_must_be_clearly_sharper_than_the_people() {
+    // Every fifth photo is a view; in the last two months the people are blurred.
+    let year = |blurred: std::ops::Range<usize>| -> Vec<Known> {
+        let photo = |i: usize| {
+            let taken = at(2027, 1 + (i / 20) as u8, 1 + (i % 20) as u8, 600);
+            let mut photo = known(offer(i, taken));
+            if i.is_multiple_of(5) {
+                photo.offer.shows = Some(Shows::Landscape);
+                photo.measured.sharpness = 300.0 + (i / 20) as f32;
+            } else {
+                photo.offer.people = 1;
+                let blurred = blurred.contains(&(i / 20));
+                photo.measured.sharpness = if blurred { 1.0 } else { 299.0 } + (i % 7) as f32;
+            }
+            photo
+        };
+        (0..240).map(photo).collect()
+    };
+    let views = |blurred| {
+        let plan = planned(&year(blurred), &wanted(&[]));
+        let view = |photo: &PlannedPhoto| photo.id.as_u128().is_multiple_of(5);
+        let sheets = (0..12).filter(|&i| plan.sheets[i].photos.iter().all(view));
+        sheets.collect::<Vec<_>>()
+    };
+    assert!(views(0..0).is_empty());
+    assert_eq!(views(10..12), [10, 11]);
+}
+
+#[test]
 fn of_a_series_only_the_best_is_used() {
     // Each month has a single series of ten, a few seconds apart.
     let known: Vec<Known> = (0..120)

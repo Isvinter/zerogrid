@@ -43,18 +43,14 @@ impl Search<'_> {
     /// The best photos of each sheet. Those that borrow come last, so that the
     /// other months have theirs.
     fn propose(&mut self) {
-        let supply = self.supply;
-        let borrows = |sheet: usize| {
-            let own = |&photo: &usize| supply.photos[photo].month == supply.months[sheet];
-            !supply.lists[sheet].iter().any(own)
-        };
-        let (last, first): (Vec<usize>, Vec<usize>) = (0..12).partition(|&sheet| borrows(sheet));
+        let (first, last): (Vec<usize>, Vec<usize>) =
+            (0..12).partition(|&sheet| self.supply.has_own(sheet));
         for sheet in first {
-            let groups = self.groups(sheet);
+            let groups = self.groups(sheet, false);
             self.year.sheets[sheet] = groups[FIRST[sheet % 3].min(groups.len() - 1)];
         }
         for sheet in last {
-            let groups = self.groups(sheet);
+            let groups = self.groups(sheet, false);
             self.year.sheets[sheet] = groups[1.min(groups.len() - 1)];
         }
         self.year.cover = self.free_cover(&self.year);
@@ -66,9 +62,11 @@ impl Search<'_> {
     fn improve(&mut self) {
         for sheet in 0..12 {
             self.take_best(self.changes_of(sheet));
-            let groups = self.groups(sheet);
+            // Photo by photo there is no way from people to views only.
+            let groups = [self.groups(sheet, false), self.groups(sheet, true)];
             let changes = groups
                 .into_iter()
+                .flatten()
                 .map(|group| self.year.with_sheet(sheet, group));
             self.take_best(changes.collect());
         }
@@ -115,7 +113,8 @@ impl Search<'_> {
         changes
     }
 
-    /// `photo` on `sheet`, instead of `out` if that is given.
+    /// `photo` on `sheet`, instead of `out` if that is given. If that leaves
+    /// another sheet empty, it may get a new photo at once.
     fn moved(&self, photo: usize, sheet: usize, out: Option<usize>) -> Vec<Year> {
         let mut year = self.year;
         let group = year.sheets[sheet];
@@ -132,8 +131,24 @@ impl Search<'_> {
         if let Some(out) = out.filter(|out| self.supply.lists[left].contains(out)) {
             year.sheets[left] = year.sheets[left].with(out);
             changes.push(year);
+        } else if year.sheets[left].photos().is_empty() {
+            changes.extend(self.refilled(year, left));
         }
         changes
+    }
+
+    /// `year` with each of the photos on `sheet` that stand nowhere, or on the
+    /// cover only.
+    fn refilled(&self, year: Year, sheet: usize) -> impl Iterator<Item = Year> {
+        let list = self.supply.lists[sheet].iter();
+        let list = list.filter(move |&&photo| year.on_sheet(photo).is_none());
+        list.map(move |&photo| {
+            let mut year = year.with_sheet(sheet, year.sheets[sheet].with(photo));
+            if year.cover == Some(photo) {
+                year.cover = self.free_cover(&year);
+            }
+            year
+        })
     }
 
     /// Another photo on the cover. If it stands on a sheet, any free photo takes
@@ -151,11 +166,8 @@ impl Search<'_> {
             };
             year.sheets[sheet] = year.sheets[sheet].without(photo);
             changes.push(year);
-            for &other in &self.supply.lists[sheet] {
-                if !year.has(other) {
-                    changes.push(year.with_sheet(sheet, year.sheets[sheet].with(other)));
-                }
-            }
+            let refilled = self.refilled(year, sheet);
+            changes.extend(refilled.filter(|year| year.cover == Some(photo)));
         }
         changes
     }
@@ -163,7 +175,7 @@ impl Search<'_> {
     /// Two sheets that exchange how many photos they have: one alone would upset
     /// the mix.
     fn exchanged_counts(&mut self) -> Vec<Year> {
-        let groups: Vec<Vec<Group>> = (0..12).map(|sheet| self.groups(sheet)).collect();
+        let groups: Vec<Vec<Group>> = (0..12).map(|sheet| self.groups(sheet, false)).collect();
         let count = |sheet: usize| self.year.sheets[sheet].photos().len();
         let mut changes = Vec::new();
         for a in 0..12 {
@@ -183,12 +195,15 @@ impl Search<'_> {
     }
 
     /// Good groups of none, one, two photos and so on for `sheet`, of what stands
-    /// nowhere else: each is the one before and what goes best with it.
-    fn groups(&mut self, sheet: usize) -> Vec<Group> {
+    /// nowhere else, or of the especially good `views` among it: each is the one
+    /// before and what goes best with it.
+    fn groups(&mut self, sheet: usize, views: bool) -> Vec<Group> {
         let mut elsewhere = self.year;
         elsewhere.sheets[sheet] = Group::default();
         let list = self.supply.lists[sheet].iter().copied();
-        let free: Vec<usize> = list.filter(|&photo| !elsewhere.has(photo)).collect();
+        let fits = |photo: usize| !views || self.supply.photos[photo].fine_view > 0.0;
+        let free = list.filter(|&photo| !elsewhere.has(photo) && fits(photo));
+        let free: Vec<usize> = free.collect();
         let mut groups = vec![Group::default()];
         let mut group = Group::default();
         for _ in 0..Group::MOST.min(free.len()) {

@@ -17,6 +17,9 @@ const OF_BURST: usize = 5;
 /// The most of one day while there are others, so that an outing does not take
 /// the whole list.
 const OF_DAY: usize = 8;
+/// The places kept for photos without people, if there are any. Else a month
+/// full of people would leave none for the sheets that show a view only.
+const WITHOUT_PEOPLE: usize = 4;
 /// The most years a list is begun with. A sheet is to show one year, so a few
 /// years need several photos each rather than each year one.
 const YEARS: usize = 5;
@@ -126,7 +129,7 @@ enum Class {
     Rest,
 }
 
-const CLASSES: [Class; 4] = [Class::Wanted, Class::Known, Class::People, Class::Rest];
+const WITH_PEOPLE: [Class; 3] = [Class::Wanted, Class::Known, Class::People];
 
 /// What may still come into a list.
 struct Limits {
@@ -190,25 +193,26 @@ impl Year {
 
     /// For the sheet of `month`.
     fn list(&self, month: usize) -> Vec<Uuid> {
+        let mut list = List::default();
         let own: Vec<&Candidate> = self.months[month].iter().collect();
         if !own.is_empty() {
-            return choose(&own, LISTED);
+            list.fill(&own);
+            return list.chosen;
         }
-        let mut list = Vec::new();
         for away in [1, 2] {
             let beside = [(month + 12 - away) % 12, (month + away) % 12];
             let photos: Vec<&Candidate> = beside
                 .iter()
                 .flat_map(|&month| &self.months[month])
                 .collect();
-            list.extend(choose(&photos, LISTED - list.len()));
+            list.fill(&photos);
             // The months keep at least one each; a burst is as good as one.
             let to_spare = beside.map(|month| bursts(&self.months[month]).saturating_sub(1));
             if to_spare.iter().sum::<usize>() >= ENOUGH {
                 break;
             }
         }
-        list
+        list.chosen
     }
 }
 
@@ -240,32 +244,6 @@ pub(super) fn shows_people(offer: &Offer) -> bool {
         || offer.shows == Some(Shows::People)
 }
 
-/// At most `most` of `photos`, the best first: class by class, and in a class
-/// at first of a few years only. The limit for a day falls last, so that other
-/// days come before more of the same one, whatever they show.
-fn choose(photos: &[&Candidate], most: usize) -> Vec<Uuid> {
-    let limits = |class, years, of_day| Limits {
-        class,
-        years,
-        of_day,
-    };
-    let by_day = CLASSES.into_iter().flat_map(|class| {
-        let first = limits(class, YEARS, OF_DAY);
-        [first, limits(class, usize::MAX, OF_DAY)]
-    });
-    let rest = CLASSES.map(|class| limits(class, usize::MAX, usize::MAX));
-
-    let mut list = List::default();
-    for limits in by_day.chain(rest) {
-        while list.chosen.len() < most
-            && let Some(next) = list.next(photos, &limits)
-        {
-            list.add(next);
-        }
-    }
-    list.chosen
-}
-
 /// What was chosen, and how often it has each person, day and burst.
 #[derive(Default)]
 struct List {
@@ -274,6 +252,7 @@ struct List {
     days: Counts,
     bursts: Counts,
     years: Vec<i32>,
+    without_people: usize,
 }
 
 /// By number. No map: it is asked for each photo each time one is chosen.
@@ -294,6 +273,40 @@ impl Counts {
 }
 
 impl List {
+    /// Goes on with the best of `photos` until the list is full: class by class,
+    /// but for the places kept for the last one. The limit for a day falls last,
+    /// so that other days come before more of the same one, whatever they show.
+    fn fill(&mut self, photos: &[&Candidate]) {
+        let kept = WITHOUT_PEOPLE.saturating_sub(self.without_people);
+        self.take(photos, &WITH_PEOPLE, OF_DAY, LISTED - kept);
+        let most = LISTED.min(self.chosen.len() + kept);
+        self.take(photos, &[Class::Rest], OF_DAY, most);
+        self.take(photos, &[Class::Rest], usize::MAX, most);
+        for of_day in [OF_DAY, usize::MAX] {
+            self.take(photos, &WITH_PEOPLE, of_day, LISTED);
+            self.take(photos, &[Class::Rest], of_day, LISTED);
+        }
+    }
+
+    /// Takes from one class after the other, at first of a few years only, until
+    /// the list has `most`.
+    fn take(&mut self, photos: &[&Candidate], classes: &[Class], of_day: usize, most: usize) {
+        for &class in classes {
+            for years in [YEARS, usize::MAX] {
+                let limits = Limits {
+                    class,
+                    years,
+                    of_day,
+                };
+                while self.chosen.len() < most
+                    && let Some(next) = self.next(photos, &limits)
+                {
+                    self.add(next);
+                }
+            }
+        }
+    }
+
     /// The photo that adds most, of equal ones that with the lowest id.
     fn next<'a>(&self, photos: &[&'a Candidate], limits: &Limits) -> Option<&'a Candidate> {
         let mut best: Option<(&Candidate, f32)> = None;
@@ -341,6 +354,7 @@ impl List {
         }
         self.days.add(photo.day);
         self.bursts.add(photo.burst);
+        self.without_people += usize::from(photo.class == Class::Rest);
         if !self.years.contains(&photo.year) {
             self.years.push(photo.year);
         }

@@ -160,10 +160,66 @@ fn who_is_wanted_comes_first_then_others_then_people_then_the_rest() {
     let rest = &shortlist(&offers, &wanted(&[EMMA]))[4][7..];
     assert_eq!(rest.iter().map(number).collect::<Vec<_>>(), [42, 40, 41]);
 
-    // The rest gets no place while there are people.
+    // Among many people there are places for a few others, after them.
     offers.extend((0..40).map(|i| of(OMA, 200 + i, at(2027, 5, 1 + (i % 20) as u8, 700))));
     let list = &shortlist(&offers, &wanted(&[EMMA]))[4];
-    assert_eq!(count(list, 30..50), 0);
+    assert_eq!(
+        (list.len(), count(list, 30..40), count(list, 40..50)),
+        (25, 0, 3)
+    );
+    assert!(number(&list[0]) < 20);
+}
+
+#[test]
+fn a_month_full_of_people_lists_four_photos_without() {
+    let people = (0..200).map(|i| of(EMMA, i, at(2027, 5, 1 + (i % 28) as u8, 1 + i as i64)));
+    let views = |many: usize| {
+        (0..many).map(|i| Offer {
+            shows: Some(Shows::Landscape),
+            // On the day of an outing, which has its share of people already.
+            ..offer(1000 + i, at(2027, 5, 3, 600 + 10 * i as i64))
+        })
+    };
+    for (many, listed) in [(0, 0), (2, 2), (30, 4)] {
+        let mut offers: Vec<Offer> = people.clone().chain(views(many)).collect();
+        offers.extend((0..60).map(|i| of(OMA, 300 + i, at(2027, 5, 3, 700 + 9 * i as i64))));
+        let list = &shortlist(&offers, &wanted(&[EMMA]))[4];
+        assert_eq!((list.len(), count(list, 1000..1100)), (25, listed));
+        // The same for a month that borrows them, once for the whole list.
+        let list = &shortlist(&offers, &wanted(&[EMMA]))[5];
+        assert_eq!((list.len(), count(list, 1000..1100)), (25, listed));
+    }
+}
+
+#[test]
+fn an_outing_with_many_people_lists_views_too() {
+    let offers: Vec<Offer> = (0..200)
+        .map(|i| match i % 5 {
+            0 => offer(1000 + i, at(2027, 5, 3, 400 + 5 * i as i64)),
+            _ => of(EMMA, i, at(2027, 5, 3, 400 + 5 * i as i64)),
+        })
+        .collect();
+    let list = &shortlist(&offers, &wanted(&[EMMA]))[4];
+    assert_eq!((list.len(), count(list, 1000..1200)), (25, 4));
+}
+
+#[test]
+fn a_month_that_borrows_twice_keeps_places_once() {
+    // June lends all of its two, so July asks May and September, too.
+    let of_month = |id: usize, month| {
+        let people =
+            (0..60).map(move |i| of(EMMA, id + i, at(2027, month, 1 + (i % 28) as u8, 600)));
+        let views = (0..20).map(move |i| offer(id + 100 + i, at(2027, month, 1 + i as u8, 900)));
+        people.chain(views)
+    };
+    let june = (0..2).map(|i| offer(i, at(2027, 6, 1 + i as u8, 600)));
+    let offers: Vec<Offer> = june
+        .chain(of_month(1000, 5))
+        .chain(of_month(2000, 9))
+        .collect();
+    let list = &shortlist(&offers, &wanted(&[]))[6];
+    let views = count(list, 0..2) + count(list, 1100..1200) + count(list, 2100..2200);
+    assert_eq!((list.len(), views), (25, 4));
 }
 
 #[test]

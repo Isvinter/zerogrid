@@ -1,7 +1,8 @@
 //! How good a whole plan is.
 //!
-//! All numbers are in the unit of what [`arrange`] lets a sheet cost, so that a
-//! cut face there outweighs everything here but an empty sheet.
+//! All numbers are in the unit of what [`arrange`] lets a sheet cost. A cut face
+//! there costs 70: more than each number here but those for an empty sheet and
+//! for no cover, though several together can outweigh it.
 
 use std::collections::HashMap;
 
@@ -9,8 +10,11 @@ use super::supply::{Photo, Supply};
 use crate::calendar::{Cut, Shot, arrange, cover_field, fields, frame};
 use crate::picture::{MM_PER_INCH, pixels_per_mm};
 
-// Rules: broken only if there is no other way.
+// Rules rather than weights.
 const EMPTY: f32 = 1000.0;
+/// More for a sheet that has photos of its own month: they are not lent, neither
+/// for the cuts of two neighbours nor for all else a photo is worth elsewhere.
+const EMPTY_AT_HOME: f32 = 200.0;
 /// For two sheets in a row with the same cut, or a mirrored one.
 const ALIKE: f32 = 30.0;
 /// For each sheet with four photos beyond two, and for one in a month without
@@ -48,8 +52,11 @@ const MANY: usize = 8;
 /// seldom.
 const MIX: f32 = 4.0;
 /// For each sheet that a chosen person lacks to `SHEETS`.
-const PERSON: f32 = 5.0;
+const PERSON: f32 = 8.0;
 const SHEETS: u32 = 3;
+/// If one sheet is lacking and the cover has the photo for it. Less than
+/// `PERSON`, or a second sheet would be given up for the cover, too.
+const ON_COVER: f32 = 7.0;
 /// If all sheets of a person are side by side.
 const SIDE_BY_SIDE: f32 = 3.0;
 /// For each sheet in a row without a person beyond `PAUSE`.
@@ -57,23 +64,27 @@ const LONG_PAUSE: f32 = 0.5;
 const PAUSE: u32 = 3;
 /// The share of these for persons nobody chose: a wish rather than a rule.
 const NOT_CHOSEN: f32 = 0.25;
-/// What a sheet with nothing but especially good views gets, and how many do.
+/// What a sheet with nothing but especially good views gets, or its share of
+/// that if only measured, and how many do.
 const VIEWS: f32 = 1.5;
 const VIEW_SHEETS: usize = 3;
 
 // Of the cover.
-const NO_COVER: f32 = 20.0;
-/// For all of the persons on one photo.
-const TOGETHER: f32 = 12.0;
-/// For each cut face.
-const HARMED: f32 = 20.0;
+const NO_COVER: f32 = 200.0;
+/// For each of the persons on the photo, however many were chosen: less than
+/// what a person loses with the third sheet.
+const TOGETHER: f32 = 4.0;
+/// For each cut face, as in [`arrange`].
+const HARMED: f32 = 70.0;
 const TIGHT: f32 = 0.5;
 /// For the share of the photo that is cut away.
 const LOST: f32 = 2.0;
 
 // What the comments above promise, however the numbers are tuned.
 const _: () = assert!(MIX < BORROWED_MORE && BORROWED_MORE < ALIKE);
-const _: () = assert!(TOGETHER < HARMED);
+const _: () = assert!(3.0 * TOGETHER < PERSON + ON_COVER && ON_COVER < PERSON);
+const _: () = assert!(EMPTY_AT_HOME > 3.0 * ALIKE);
+const _: () = assert!(HARMED > 2.0 * ALIKE && HARMED < NO_COVER && NO_COVER < EMPTY);
 
 /// The photos of a sheet, as places in the supply, in rising order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
@@ -150,13 +161,16 @@ struct Rated {
     /// What each of its `cuts` costs.
     fits: [f32; 2],
     persons: u64,
-    fine_views: bool,
+    /// See [`Photo::fine_view`]; the least of its photos.
+    fine_view: f32,
 }
 
 pub(super) struct Score<'a> {
     supply: &'a Supply,
     /// Whether each sheet has enough good photos for four.
     many: [bool; 12],
+    /// Whether each sheet has photos of its own month.
+    at_home: [bool; 12],
     /// What each photo is worth on the cover.
     covers: Vec<f32>,
     /// The same groups come again and again.
@@ -167,17 +181,13 @@ impl<'a> Score<'a> {
     pub fn new(supply: &'a Supply) -> Score<'a> {
         let good = |&&photo: &&usize| supply.photos[photo].quality >= GOOD;
         let photos = supply.photos.iter();
-        let most = photos.clone().map(|photo| photo.persons.count_ones()).max();
-        let all = match supply.chosen {
-            true => supply.persons as u32,
-            false => most.unwrap_or(0),
-        };
         Score {
             supply,
             many: std::array::from_fn(|sheet| {
                 supply.lists[sheet].iter().filter(good).count() >= MANY
             }),
-            covers: photos.map(|photo| cover_worth(photo, all)).collect(),
+            at_home: std::array::from_fn(|sheet| supply.has_own(sheet)),
+            covers: photos.map(cover_worth).collect(),
             rated: Default::default(),
         }
     }
@@ -187,12 +197,13 @@ impl<'a> Score<'a> {
         let sheets: [Rated; 12] = std::array::from_fn(|at| self.rated(at, year.sheets[at]));
         let worth: f32 = sheets.iter().map(|sheet| sheet.worth).sum();
         let cover = year.cover.map_or(-NO_COVER, |photo| self.covers[photo]);
-        let views = sheets.iter().filter(|sheet| sheet.fine_views).count();
-        let views = views.min(VIEW_SHEETS) as f32 * VIEWS;
-        worth + cover + views
+        let mut views = sheets.map(|sheet| sheet.fine_view);
+        views.sort_by(|a, b| b.total_cmp(a));
+        let views: f32 = views[..VIEW_SHEETS].iter().sum();
+        worth + cover + views * VIEWS
             - best_cuts(year, &sheets).1
             - mix_cost(year)
-            - self.persons_cost(&sheets)
+            - self.persons_cost(year.cover, &sheets)
     }
 
     /// Of one sheet, as if there were no others.
@@ -224,11 +235,16 @@ impl<'a> Score<'a> {
 
     fn rate(&self, sheet: usize, group: Group) -> Rated {
         if group.count == 0 {
+            let at_home = if self.at_home[sheet] {
+                EMPTY_AT_HOME
+            } else {
+                0.0
+            };
             return Rated {
-                worth: -EMPTY,
+                worth: -EMPTY - at_home,
                 fits: [0.0; 2],
                 persons: 0,
-                fine_views: false,
+                fine_view: 0.0,
             };
         }
         let photos = || {
@@ -276,12 +292,13 @@ impl<'a> Score<'a> {
             worth,
             fits,
             persons: photos().fold(0, |all, photo| all | photo.persons),
-            fine_views: photos().all(|photo| photo.fine_view),
+            fine_view: photos().map(|photo| photo.fine_view).fold(1.0, f32::min),
         }
     }
 
     /// For persons on few sheets, or on sheets close together.
-    fn persons_cost(&self, sheets: &[Rated; 12]) -> f32 {
+    fn persons_cost(&self, cover: Option<usize>, sheets: &[Rated; 12]) -> f32 {
+        let on_cover = cover.map_or(0, |photo| self.supply.photos[photo].persons);
         let cost = |person: usize| {
             let (mut on, mut pause, mut longest, mut runs) = (0_u32, 0_u32, 0_u32, 0_u32);
             for sheet in sheets {
@@ -297,6 +314,9 @@ impl<'a> Score<'a> {
             let too_long = longest.saturating_sub(PAUSE);
             let mut cost = PERSON * SHEETS.saturating_sub(on) as f32;
             cost += LONG_PAUSE * too_long as f32;
+            if on + 1 == SHEETS && on_cover >> person & 1 == 1 {
+                cost += ON_COVER;
+            }
             if on > 1 && runs == 1 && too_long > 0 {
                 cost += SIDE_BY_SIDE;
             }
@@ -311,14 +331,13 @@ impl<'a> Score<'a> {
     }
 }
 
-/// With `all` persons there could be on it.
-fn cover_worth(photo: &Photo, all: u32) -> f32 {
+fn cover_worth(photo: &Photo) -> f32 {
     let framed = frame(
         &photo.shot,
         cover_field(photo.shot.height > photo.shot.width),
     );
     let mut worth = WORTH * photo.shot.weight;
-    worth += TOGETHER * photo.persons.count_ones() as f32 / all.max(1) as f32;
+    worth += TOGETHER * photo.persons.count_ones() as f32;
     worth -= HARMED * framed.harmed as f32 + TIGHT * framed.tight as f32;
     worth -= LOST * framed.lost;
     if framed.dpi < FINE {

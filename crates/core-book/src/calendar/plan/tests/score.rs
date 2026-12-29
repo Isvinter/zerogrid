@@ -68,6 +68,134 @@ fn of_a_series_the_photo_that_shows_more_persons_stands() {
     assert_eq!(by_weight(&known, &[EMMA, OMA]), [2]);
 }
 
+/// Two photos much the same, the second changed by `change`.
+fn twins(change: impl Fn(&mut Known)) -> Vec<Known> {
+    let photo = |number| {
+        let mut photo = of(&[EMMA], number, at(2027, 5, 1, 600));
+        photo.measured.print = 77;
+        photo
+    };
+    let mut second = photo(2);
+    change(&mut second);
+    vec![photo(1), second]
+}
+
+#[test]
+fn an_original_goes_before_its_smaller_copy() {
+    for (sharpness, clock) in [(100.0, 0), (101.0, 0), (101.0, 600)] {
+        // With an id before that of the original, and after it.
+        for copy in [0, 3] {
+            for (width, height) in [(1280, 960), (1600, 1200), (3000, 2250)] {
+                let known = twins(|photo| {
+                    photo.offer.id = id(copy);
+                    photo.offer.taken = at(2027, 5, 1, clock);
+                    (photo.measured.width, photo.measured.height) = (width, height);
+                    photo.measured.sharpness = sharpness;
+                });
+                assert_eq!(by_weight(&known, &[]), [1], "{sharpness}, {copy}, {width}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_copy_does_not_stand_for_an_original_that_gave_way() {
+    // The last is a copy of the first, which is much the same as the second.
+    // The copy itself is a little less so.
+    let mut known = twins(|photo| {
+        photo.measured.sharpness = 200.0;
+        photo.measured.print = 77 ^ 0x3ff;
+    });
+    let mut copy = known[0].clone();
+    copy.offer.id = id(3);
+    copy.offer.taken = at(2027, 5, 1, 0);
+    (copy.measured.width, copy.measured.height) = (1280, 960);
+    copy.measured.print = 77 ^ 0xc000;
+    known.push(copy);
+    assert_eq!(by_weight(&known, &[]), [2]);
+}
+
+#[test]
+fn of_a_series_a_photo_stands_that_can_be_printed_well() {
+    // Too small for half a sheet, although sharper.
+    let small = twins(|photo| {
+        (photo.measured.width, photo.measured.height) = (1200, 900);
+        photo.offer.taken = at(2027, 5, 1, 601);
+        photo.measured.sharpness = 200.0;
+    });
+    assert_eq!(by_weight(&small, &[]), [1]);
+    // Faces at both edges are in no field whole.
+    let apart = twins(|photo| {
+        photo.offer.faces = vec![[0.0, 0.0, 0.1, 0.12], [0.9, 0.88, 0.1, 0.12]];
+        photo.measured.sharpness = 200.0;
+    });
+    assert_eq!(by_weight(&apart, &[]), [1]);
+}
+
+#[test]
+fn a_smaller_photo_that_is_no_copy_can_stand() {
+    // From another phone, seconds later.
+    let other = twins(|photo| {
+        photo.offer.taken.0 += 5000;
+        (photo.measured.width, photo.measured.height) = (1600, 1200);
+        photo.measured.sharpness = 200.0;
+    });
+    assert_eq!(by_weight(&other, &[]), [2]);
+    // Of another shape, so with something else on it.
+    let part = twins(|photo| {
+        (photo.measured.width, photo.measured.height) = (2000, 1125);
+        photo.measured.sharpness = 200.0;
+    });
+    assert_eq!(by_weight(&part, &[]), [2]);
+}
+
+#[test]
+fn a_view_is_only_measured_fine_if_it_beats_people_and_other_views() {
+    let fine = |views: f32, people: f32| {
+        let known: Vec<Known> = (0..20)
+            .map(|i| {
+                let mut photo = known(offer(i, at(2027, 5, 1 + i as u8, 600)));
+                photo.offer.people = u32::from(i >= 10);
+                photo.measured.sharpness = i as f32 + if i < 10 { views } else { people };
+                photo
+            })
+            .collect();
+        let photos = supply(&known, &wanted(&[])).photos;
+        photos.iter().filter(|photo| photo.fine_view > 0.0).count()
+    };
+    assert_eq!(fine(100.0, 0.0), 2);
+    assert_eq!(fine(0.0, 100.0), 0);
+}
+
+#[test]
+fn of_a_series_the_photo_with_a_rare_person_stands() {
+    let mut known = twins(|photo| photo.offer.persons = vec![OMA]);
+    known[0] = marked(9.0, known[0].clone());
+    known[1] = marked(1.0, known[1].clone());
+    // Emma is there all year, Oma only here.
+    let year = (1..=12).map(|month| {
+        let photo = of(&[EMMA], 100 + usize::from(month), at(2027, month, 9, 600));
+        marked(5.0, photo)
+    });
+    known.extend(year);
+    let stand = by_weight(&known, &[EMMA, OMA]);
+    assert!(stand.contains(&2) && !stand.contains(&1), "{stand:?}");
+    // Were she there all year, too, the better one would.
+    let more = (1..=12).map(|month| {
+        let photo = of(&[OMA], 200 + usize::from(month), at(2027, month, 19, 600));
+        marked(5.0, photo)
+    });
+    known.extend(more);
+    let stand = by_weight(&known, &[EMMA, OMA]);
+    assert!(stand.contains(&1) && !stand.contains(&2), "{stand:?}");
+}
+
+#[test]
+fn the_same_view_hours_later_is_no_series() {
+    let later = twins(|photo| photo.offer.taken = at(2027, 5, 1, 900));
+    assert_eq!(by_weight(&later, &[]).len(), 2);
+}
+
 #[test]
 fn photos_of_one_moment_do_not_share_a_sheet_gladly() {
     let minutes = [600, 604, 900, 0, 0];
@@ -144,6 +272,71 @@ fn a_person_is_better_spread_than_side_by_side() {
     let anyone = |sheets: &[usize]| with_emma_on(sheets, &[]);
     let gain = anyone(&[1, 5, 10]) - anyone(&[0, 1, 2]);
     assert!(gain > 0.5 && gain < chosen(&[1, 5, 10]) - chosen(&[0, 1, 2]));
+}
+
+#[test]
+fn the_cover_leaves_a_person_the_third_sheet() {
+    // Oma is on three photos only, one of them with everybody.
+    let mut known = rich(3);
+    for photo in &mut known {
+        photo.offer.persons.retain(|&person| person != OMA);
+        photo.offer.persons.truncate(2);
+        photo.offer.faces.truncate(photo.offer.persons.len());
+    }
+    for (month, number) in [(2, 1001), (6, 1002)] {
+        known.push(marked(5.0, of(&[OMA], number, at(2027, month, 5, 1300))));
+    }
+    let mut together = of(&[EMMA, OMA, PAUL], 1003, at(2027, 10, 5, 1300));
+    together.offer.faces = vec![FACE];
+    known.push(marked(9.0, together));
+    let plan = planned(&known, &wanted(&[EMMA, OMA, OPA, PAUL]));
+    assert_eq!(sheets_with(&plan, &known, OMA), [1, 5, 9]);
+    assert_ne!(plan.cover, Some(id(1003)));
+}
+
+#[test]
+fn a_third_sheet_goes_before_the_cover() {
+    // Oma in January, May and September, one photo of the last on the cover.
+    let known: Vec<Known> = (0..13)
+        .map(|i| {
+            let oma = [0, 4, 8, 12].contains(&i);
+            let persons: &[Uuid] = if oma { &[EMMA, OMA] } else { &[EMMA] };
+            let month = if i == 12 { 9 } else { 1 + i as u8 };
+            let mut photo = of(persons, i, at(2027, month, 5 + i as u8, 600));
+            photo.offer.faces = vec![FACE];
+            photo
+        })
+        .collect();
+    let supply = supply(&known, &wanted(&[EMMA, OMA]));
+    let mut score = Score::new(&supply);
+    let mut of = |september: usize, cover: usize| {
+        let mut sheets = std::array::from_fn(|sheet| group(&[sheet]));
+        sheets[8] = group(&[september]);
+        let cover = Some(cover);
+        score.of(&Year { sheets, cover })
+    };
+    // 7 stands twice here, which the score does not mind: it is not Oma.
+    let without = of(7, 7) - of(7, 12);
+    let third = of(8, 12) - of(8, 7);
+    assert!(third > 3.0, "on the cover she counts: {third}");
+    assert!(without > 2.0, "but not instead of a third sheet: {without}");
+}
+
+#[test]
+fn one_person_more_on_the_cover_counts_however_many_are_chosen() {
+    let many: Vec<Uuid> = (1..=8).map(|n| Uuid::from_u128(n << 100)).collect();
+    let mut known = [
+        marked(9.0, of(&many[..2], 1, at(2027, 5, 5, 600))),
+        marked(1.0, of(&many[..3], 2, at(2027, 5, 6, 600))),
+    ];
+    for photo in &mut known {
+        photo.offer.faces = vec![FACE];
+    }
+    for chosen in 3..=8 {
+        let supply = supply(&known, &wanted(&many[..chosen]));
+        let score = Score::new(&supply);
+        assert!(score.of_cover(1) > score.of_cover(0) + 1.0, "{chosen}");
+    }
 }
 
 #[test]
