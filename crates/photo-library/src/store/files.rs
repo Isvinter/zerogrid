@@ -1,5 +1,6 @@
 //! Where the photos are, and whether anything changed since they were read.
 
+use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
 use std::path::PathBuf;
 
@@ -35,6 +36,19 @@ impl Library {
     /// before still holds while this number is the same.
     pub fn changes(&self) -> u64 {
         self.conn().total_changes()
+    }
+
+    /// The photos that [`Library::photos`] finds, by their contents, and nothing else of
+    /// them.
+    pub fn photo_ids(&self, owner: Owner) -> Result<HashMap<[u8; 32], Uuid>, LibraryError> {
+        let conn = self.conn();
+        // The `+`: as in `Library::photos`.
+        let mut stmt = conn.prepare(
+            "SELECT print, id FROM photos p WHERE +owner = ?1 AND EXISTS
+                 (SELECT 1 FROM files WHERE photo = p.id AND missing = 0)",
+        )?;
+        let ids = stmt.query_map([owner_key(owner)], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(ids.collect::<Result<_, _>>()?)
     }
 
     /// A file with this content that is there now. One that changed since it

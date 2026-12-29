@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
-use super::{Library, faces, owner_key};
+use super::{Library, count, faces, owner_key};
 use crate::{LibraryError, Owner};
 
 const MAX_NAME_CHARS: usize = 60;
@@ -36,8 +36,24 @@ pub enum Verdict {
     IsNot(Uuid),
 }
 
+impl Verdict {
+    pub(super) fn person(self) -> Uuid {
+        let (Verdict::Is(person) | Verdict::IsNot(person)) = self;
+        person
+    }
+}
+
+/// From the person and `is_them`.
+pub(super) fn read_verdict(row: &Row<'_>) -> rusqlite::Result<Verdict> {
+    let person = row.get("person")?;
+    Ok(match row.get("is_them")? {
+        true => Verdict::Is(person),
+        false => Verdict::IsNot(person),
+    })
+}
+
 /// A name as it is shown, and as it is compared.
-struct Name {
+pub(super) struct Name {
     shown: String,
     /// Never empty: that is the person without a name.
     folded: String,
@@ -56,7 +72,7 @@ fn is_invisible(c: char) -> bool {
 }
 
 impl Name {
-    fn of(typed: &str) -> Result<Name, LibraryError> {
+    pub fn of(typed: &str) -> Result<Name, LibraryError> {
         let nfc: String = typed.chars().filter(|c| !is_turning(*c)).nfc().collect();
         let shown = nfc.split_whitespace().collect::<Vec<_>>().join(" ");
         let lower = shown.chars().filter(|c| !is_invisible(*c));
@@ -70,6 +86,15 @@ impl Name {
             .then_some(Name { shown, folded })
             .ok_or(LibraryError::BadName)
     }
+
+    /// The person of this name, and whether there was none and they were made.
+    pub fn found_or_made(
+        &self,
+        tx: &Transaction,
+        owner: &[u8],
+    ) -> Result<(Uuid, bool), LibraryError> {
+        found_or_made(tx, owner, &self.folded, Some(&self.shown))
+    }
 }
 
 fn found(tx: &Transaction, owner: &[u8], folded: &str) -> Result<Option<Uuid>, LibraryError> {
@@ -78,28 +103,44 @@ fn found(tx: &Transaction, owner: &[u8], folded: &str) -> Result<Option<Uuid>, L
     Ok(id.optional()?)
 }
 
-/// The person that is compared as `folded`, made with this name if there is none.
+/// The person that is compared as `folded`, made with this name if there is none,
+/// and whether that was so.
 fn found_or_made(
     tx: &Transaction,
     owner: &[u8],
     folded: &str,
     name: Option<&str>,
-) -> Result<Uuid, LibraryError> {
+) -> Result<(Uuid, bool), LibraryError> {
     if let Some(id) = found(tx, owner, folded)? {
-        return Ok(id);
+        return Ok((id, false));
     }
     let id = Uuid::now_v7();
     tx.execute(
         "INSERT INTO persons (id, owner, name, folded) VALUES (?1, ?2, ?3, ?4)",
         params![id, owner, name, folded],
     )?;
-    Ok(id)
+    Ok((id, true))
 }
 
-/// Fails with `NotFound` unless the owner has it. `table`: `persons` or `faces`.
-fn check(tx: &Transaction, owner: &[u8], table: &str, id: Uuid) -> Result<(), LibraryError> {
+/// As [`Name::found_or_made`], for those who do not matter.
+pub(super) fn ignored(tx: &Transaction, owner: &[u8]) -> Result<(Uuid, bool), LibraryError> {
+    found_or_made(tx, owner, "", None)
+}
+
+/// Whether the owner has it. `table`: `persons` or `faces`.
+pub(super) fn is_theirs(
+    tx: &Transaction,
+    owner: &[u8],
+    table: &str,
+    id: Uuid,
+) -> Result<bool, LibraryError> {
     let sql = format!("SELECT 1 FROM {table} WHERE id = ?1 AND owner = ?2");
-    let is_theirs = tx.prepare_cached(&sql)?.exists(params![id, owner])?;
+    Ok(tx.prepare_cached(&sql)?.exists(params![id, owner])?)
+}
+
+/// Fails with `NotFound` unless the owner has it.
+fn check(tx: &Transaction, owner: &[u8], table: &str, id: Uuid) -> Result<(), LibraryError> {
+    let is_theirs = is_theirs(tx, owner, table, id)?;
     is_theirs.then_some(()).ok_or(LibraryError::NotFound)
 }
 
@@ -120,7 +161,7 @@ pub(super) fn merge(tx: &Transaction, from: Uuid, into: Uuid) -> Result<(), Libr
     Ok(())
 }
 
-fn decide(
+pub(super) fn decide(
     tx: &Transaction,
     owner: &[u8],
     face: Uuid,
@@ -158,18 +199,25 @@ impl Library {
         Ok(persons.collect::<Result<_, _>>()?)
     }
 
+    /// How many have a name.
+    pub fn person_count(&self, owner: Owner) -> Result<usize, LibraryError> {
+        let sql = "SELECT count(*) FROM persons WHERE owner = ?1 AND name IS NOT NULL";
+        let conn = self.conn();
+        Ok(conn.query_row(sql, [owner_key(owner)], |row| count(row, 0))?)
+    }
+
     /// The person of this name, made if there is none. Upper and lower case and
     /// spaces make no difference. `BadName` unless it has 1 to 60 characters.
     pub fn person_named(&self, owner: Owner, name: &str) -> Result<Uuid, LibraryError> {
         let name = Name::of(name)?;
         let owner = owner_key(owner);
-        self.write(|tx| found_or_made(tx, &owner, &name.folded, Some(&name.shown)))
+        self.write(|tx| Ok(name.found_or_made(tx, &owner)?.0))
     }
 
     /// The person that all are who do not matter, made if there is none.
     pub fn person_ignored(&self, owner: Owner) -> Result<Uuid, LibraryError> {
         let owner = owner_key(owner);
-        self.write(|tx| found_or_made(tx, &owner, "", None))
+        self.write(|tx| Ok(ignored(tx, &owner)?.0))
     }
 
     /// Gives a person this name as it is typed. If another one has it, both become
@@ -228,12 +276,8 @@ impl Library {
         let mut verdicts: HashMap<Uuid, Vec<Verdict>> = HashMap::new();
         let mut rows = stmt.query([owner_key(owner)])?;
         while let Some(row) = rows.next()? {
-            let person = row.get(1)?;
-            let verdict = match row.get(2)? {
-                true => Verdict::Is(person),
-                false => Verdict::IsNot(person),
-            };
-            verdicts.entry(row.get(0)?).or_default().push(verdict);
+            let said = verdicts.entry(row.get(0)?).or_default();
+            said.push(read_verdict(row)?);
         }
         Ok(verdicts)
     }

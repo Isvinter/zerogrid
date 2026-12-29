@@ -115,6 +115,21 @@ fn read_face(row: &Row<'_>) -> rusqlite::Result<Option<FaceRow>> {
     }))
 }
 
+/// Where faces are, for [`read_place`].
+const PLACE: &str = "SELECT f.id, f.photo, f.x, f.y, f.w, f.h, f.width_px,
+         coalesce(p.local_ms, f.taken_ms)
+     FROM faces f LEFT JOIN photos p ON p.owner = f.owner AND p.print = f.photo";
+
+fn read_place(row: &Row<'_>) -> rusqlite::Result<FacePlace> {
+    Ok(FacePlace {
+        id: row.get(0)?,
+        photo: row.get(1)?,
+        area: [row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?],
+        width_px: row.get(6)?,
+        taken_ms: row.get(7)?,
+    })
+}
+
 impl Library {
     /// Whether faces are searched for this owner; not until they turned it on.
     pub fn faces_on(&self, owner: Owner) -> Result<bool, LibraryError> {
@@ -215,23 +230,42 @@ impl Library {
         photo: &[u8; 32],
         face: &NewFace,
     ) -> Result<Uuid, LibraryError> {
-        let faces = std::slice::from_ref(face);
-        let pictures = self.make_pictures(faces)?;
+        let picture = self.face_pictures.make(&face.picture)?;
         let owner = owner_key(owner);
-        self.write(|tx| {
-            if !is_on(tx, &owner)? {
-                return Err(LibraryError::FacesOff);
-            }
-            let old = kept_faces(tx, &owner, photo)?;
-            let ids = self.store(tx, &owner, photo, &old, faces, &pictures)?;
-            ids.first().copied().ok_or(LibraryError::NotFound)
-        })
+        self.write(|tx| self.keep_face(tx, &owner, photo, face, &picture))
+    }
+
+    /// As [`Library::add_face`].
+    pub(super) fn keep_face(
+        &self,
+        tx: &Transaction,
+        owner: &[u8],
+        photo: &[u8; 32],
+        face: &NewFace,
+        picture: &Option<Made>,
+    ) -> Result<Uuid, LibraryError> {
+        if !is_on(tx, owner)? {
+            return Err(LibraryError::FacesOff);
+        }
+        let old = kept_faces(tx, owner, photo)?;
+        let ids = self.store(
+            tx,
+            owner,
+            photo,
+            &old,
+            std::slice::from_ref(face),
+            std::slice::from_ref(picture),
+        )?;
+        ids.first().copied().ok_or(LibraryError::NotFound)
     }
 
     /// Before a lock is held: the disk may be slow.
-    fn make_pictures(&self, faces: &[NewFace]) -> Result<Vec<Option<Made>>, LibraryError> {
-        let pictures = faces.iter();
-        pictures
+    pub(super) fn make_pictures<'a>(
+        &self,
+        faces: impl IntoIterator<Item = &'a NewFace>,
+    ) -> Result<Vec<Option<Made>>, LibraryError> {
+        let faces = faces.into_iter();
+        faces
             .map(|face| self.face_pictures.make(&face.picture))
             .collect()
     }
@@ -300,21 +334,21 @@ impl Library {
     pub fn face_places(&self, owner: Owner) -> Result<Vec<FacePlace>, LibraryError> {
         let conn = self.conn();
         // The `+`: as in `Library::photos`.
-        let mut stmt = conn.prepare(
-            "SELECT f.id, f.photo, f.x, f.y, f.w, f.h, f.width_px,
-                 coalesce(p.local_ms, f.taken_ms)
-             FROM faces f LEFT JOIN photos p ON p.owner = f.owner AND p.print = f.photo
-             WHERE +f.owner = ?1",
-        )?;
-        let faces = stmt.query_map([owner_key(owner)], |row| {
-            Ok(FacePlace {
-                id: row.get(0)?,
-                photo: row.get(1)?,
-                area: [row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?],
-                width_px: row.get(6)?,
-                taken_ms: row.get(7)?,
-            })
-        })?;
+        let mut stmt = conn.prepare(&format!("{PLACE} WHERE +f.owner = ?1"))?;
+        let faces = stmt.query_map([owner_key(owner)], read_place)?;
+        Ok(faces.collect::<Result<_, _>>()?)
+    }
+
+    /// Those of [`Library::face_places`] on one content.
+    pub fn faces_with(
+        &self,
+        owner: Owner,
+        photo: &[u8; 32],
+    ) -> Result<Vec<FacePlace>, LibraryError> {
+        let conn = self.conn();
+        let which = "f.owner = ?1 AND f.photo = ?2";
+        let mut stmt = conn.prepare_cached(&format!("{PLACE} WHERE {which}"))?;
+        let faces = stmt.query_map(params![owner_key(owner), photo], read_place)?;
         Ok(faces.collect::<Result<_, _>>()?)
     }
 

@@ -4,6 +4,7 @@
 //! so it is known in which folder it was, and it goes only with that row, by
 //! [`Library::tidy`] or with the folder.
 
+mod answers;
 mod claim;
 mod faces;
 mod files;
@@ -31,6 +32,7 @@ use crate::face_pictures::FacePictures;
 use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
+pub use answers::{Answer, Before, Whom};
 use faces::Going;
 pub use faces::{FacePlace, FaceRow, NewFace};
 pub use persons::{Person, Verdict};
