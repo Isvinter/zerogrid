@@ -23,6 +23,7 @@ mod media;
 mod messages;
 mod model_download;
 mod pack;
+mod people_selftest;
 mod photo_labels;
 mod photo_selftest;
 mod pictures;
@@ -61,6 +62,7 @@ fn main() -> ExitCode {
         .and_then(|()| book_selftest::check_folder())
         .and_then(|()| photo_selftest::check_folder())
         .and_then(|()| library_selftest::check_folder())
+        .and_then(|()| people_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -135,14 +137,19 @@ fn main() -> ExitCode {
             let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &mut books)?);
-            let (played, made) = library_selftest::start(&core, &books)?;
-            app.manage(match library_selftest::is_on() {
-                true => played,
-                false => photo_selftest::start(&core, &books)?,
-            });
-            app.manage(made);
+            let (of_folders, folders) = library_selftest::start(&core, &books)?;
+            let (of_people, people) = people_selftest::start(&core, &books)?;
+            app.manage(
+                match (library_selftest::is_on(), people_selftest::is_on()) {
+                    (true, _) => of_folders,
+                    (_, true) => of_people,
+                    _ => photo_selftest::start(&core, &books)?,
+                },
+            );
+            app.manage(folders);
             app.manage(books);
-            app.manage(library::Photos::open(&dir));
+            app.manage(people_selftest::open_photos(&dir, &people));
+            app.manage(people);
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
             // After what its thread needs: tours may be read as soon as it is there.
@@ -438,6 +445,8 @@ fn main() -> ExitCode {
             photo_selftest::selftest_photos_do,
             library_selftest::selftest_library,
             library_selftest::selftest_library_do,
+            people_selftest::selftest_people,
+            people_selftest::selftest_people_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

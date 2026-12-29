@@ -206,6 +206,11 @@ fn check_folder(path: &Path, data_dir: &Path) -> CommandResult<()> {
 
 impl Photos {
     pub fn open(data_dir: &Path) -> Photos {
+        Photos::open_with(data_dir, Faces::at(data_dir))
+    }
+
+    /// The self-test has faces of its own.
+    pub fn open_with(data_dir: &Path, faces: Faces) -> Photos {
         let library = Library::open(data_dir).map_err(|e| {
             eprintln!("error: the photo folders cannot be opened: {e}");
             match CommandError::from(e).code {
@@ -216,7 +221,7 @@ impl Photos {
         });
         Photos {
             library,
-            faces: Faces::at(data_dir),
+            faces,
             data_dir: data_dir.to_owned(),
             notes: Notes::at(data_dir),
             run: Mutex::default(),

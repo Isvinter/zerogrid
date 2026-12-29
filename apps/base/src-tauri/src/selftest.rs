@@ -49,6 +49,7 @@ use crate::commands::{
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::error::{CommandError, CommandResult};
 use crate::library_selftest::SELFTEST_LIBRARY_ENV;
+use crate::people_selftest::SELFTEST_PEOPLE_ENV;
 use crate::photo_selftest::SELFTEST_PHOTOS_ENV;
 use crate::share::blocking;
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
@@ -104,6 +105,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_BOOKS_ENV,
         SELFTEST_PHOTOS_ENV,
         SELFTEST_LIBRARY_ENV,
+        SELFTEST_PEOPLE_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -1519,6 +1521,12 @@ mod tests {
     fn library_self_test_is_refused_without_folders_of_its_own() {
         assert_eq!(SELFTEST_LIBRARY_ENV, "OUTDOOR_SELFTEST_LIBRARY");
         assert!(asks_for_folders(|name| name == SELFTEST_LIBRARY_ENV));
+    }
+
+    #[test]
+    fn people_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_PEOPLE_ENV, "OUTDOOR_SELFTEST_PEOPLE");
+        assert!(asks_for_folders(|name| name == SELFTEST_PEOPLE_ENV));
     }
 
     #[test]

@@ -14,7 +14,7 @@ pub mod commands;
 mod job;
 mod model;
 pub mod people;
-mod picture;
+pub(crate) mod picture;
 #[cfg(test)]
 pub(crate) mod tests;
 mod who;
@@ -32,7 +32,7 @@ use photo_library::{Library, Owner};
 use serde::Serialize;
 
 use self::add::Adding;
-use self::model::{ModelFile, Status};
+use self::model::{ModelFile, Play, Status};
 use self::people::Last;
 use self::who::Memory;
 use crate::books::owner_of;
@@ -150,6 +150,11 @@ impl State {
 impl Faces {
     pub fn at(data_dir: &Path) -> Faces {
         Faces::with(ModelFile::at(data_dir))
+    }
+
+    /// For the self-test, with a finder in place of the model.
+    pub fn played(data_dir: &Path, play: Play) -> Faces {
+        Faces::with(ModelFile::played(data_dir, play))
     }
 
     fn with(model: ModelFile) -> Faces {

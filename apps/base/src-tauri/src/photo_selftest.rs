@@ -2,7 +2,8 @@
 //! drives it, see docs/ENTWICKELN.md): invented tours with drawn photos, and an
 //! Ollama played in this process that knows each photo by the number drawn on
 //! it. As in `book_selftest.rs`, the real one is never asked. The self-test of
-//! the photo folders uses the same, see `library_selftest.rs`.
+//! the photo folders uses the same, see `library_selftest.rs`, and that of the
+//! persons, see `people_selftest.rs`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ use crate::book_selftest::{
 use crate::books::Books;
 use crate::error::{CommandError, CommandResult};
 use crate::library_selftest;
+use crate::people_selftest;
 use crate::selftest::check;
 use crate::share::blocking;
 
@@ -52,7 +54,7 @@ const TOURS: [TourPlan; 3] = [
 const START_MS: i64 = 1_786_780_800_000; // 2026-08-15, 08:00 UTC
 const DAY_MS: i64 = 86_400_000;
 /// The number of a photo is drawn as black and white stripes, one for each bit.
-const STRIPES: u32 = 8;
+pub(crate) const STRIPES: u32 = 8;
 const SIZE: (u32, u32) = (160, 120);
 
 /// The played Ollama; `None` once it is stopped, and outside of this self-test.
@@ -190,7 +192,7 @@ pub fn start(app: &App, books: &Books) -> Result<PlayedPhotos, String> {
     }
     let played = play(books)?;
     if !is_restart()? {
-        *lock(&played.tours) = make_tours(app, &TOURS)?;
+        *lock(&played.tours) = make_tours(app, &TOURS, draw)?;
         draw(EXTRA_NUMBER, &data_file(EXTRA)).map_err(|e| format!("{EXTRA}: {e}"))?;
     }
     Ok(played)
@@ -227,7 +229,11 @@ fn data_file(name: &str) -> PathBuf {
     PathBuf::from(std::env::var_os(DATA_DIR_ENV).unwrap_or_default()).join(name)
 }
 
-pub(crate) fn make_tours(app: &App, plans: &[TourPlan]) -> Result<Vec<MadeTour>, String> {
+pub(crate) fn make_tours(
+    app: &App,
+    plans: &[TourPlan],
+    draw: impl Fn(u8, &Path) -> image::ImageResult<()>,
+) -> Result<Vec<MadeTour>, String> {
     let failed = |e: core_app::AppError| format!("the tours: {e}");
     std::fs::create_dir_all(app.media_dir()).map_err(|e| format!("media: {e}"))?;
     let mut made = Vec::new();
@@ -285,7 +291,7 @@ pub(crate) fn draw(number: u8, file: &Path) -> image::ImageResult<()> {
 }
 
 /// The number drawn on a photo, whatever size it has by now.
-fn number_on(jpeg: &[u8]) -> Option<u8> {
+pub(crate) fn number_on(jpeg: &[u8]) -> Option<u8> {
     let picture = image::load_from_memory(jpeg).ok()?.to_luma8();
     let (width, height) = picture.dimensions();
     let bit = |i: u32| {
@@ -370,7 +376,7 @@ fn answer(request: &Request, play: &Play) -> Reply {
 }
 
 fn allowed() -> CommandResult<()> {
-    if !is_on() && !library_selftest::is_on() {
+    if !is_on() && !library_selftest::is_on() && !people_selftest::is_on() {
         return Err(CommandError::task(&format!(
             "{SELFTEST_PHOTOS_ENV} is not set"
         )));

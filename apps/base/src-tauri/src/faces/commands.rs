@@ -2,12 +2,10 @@
 
 use core_app::App;
 use core_storage::Scope;
-use face_prints::Model;
 use photo_library::Library;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::job::{self, RENEW_EVERY, Work};
-use super::model::url;
 use super::{Faces, FacesState, Started, threads};
 use crate::account::Accounts;
 use crate::build::blocking;
@@ -69,7 +67,7 @@ fn run(handle: &AppHandle, started: Option<Started>) {
             photos: &handle.state::<Photos>(),
             started: &started,
             threads: threads(),
-            open: &|file| Ok(Box::new(Model::open(file)?)),
+            open: &|file| handle.state::<Photos>().faces.model.open(file),
             tell: &|| emit(&handle),
             renew: &|| renew_in_background(&handle),
             renew_every: RENEW_EVERY,
@@ -174,8 +172,9 @@ pub async fn faces_state(handle: AppHandle) -> CommandResult<FacesState> {
 #[tauri::command]
 pub async fn faces_model_load(handle: AppHandle) -> CommandResult<()> {
     blocking(handle, |handle| {
-        let place = url().map_err(|code| CommandError::new(code, "no place for the model"))?;
         let photos = handle.state::<Photos>();
+        let place = photos.faces.model.url();
+        let place = place.map_err(|code| CommandError::new(code, "no place for the model"))?;
         let Some(loading) = photos.faces.model.begin() else {
             return Ok(());
         };

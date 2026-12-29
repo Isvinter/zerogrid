@@ -16,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use face_prints::{FaceFinder, Model, ModelError};
+use face_prints::{FaceFinder, ModelError};
 use photo_library::{LibraryError, NewFace, Owner, TourPrint};
 use picture_tools::{Failed, Format};
 use serde::{Deserialize, Serialize};
@@ -299,7 +299,7 @@ impl Photos {
 pub async fn people_add_look(handle: AppHandle, path: PathBuf) -> CommandResult<Vec<FaceView>> {
     blocking(handle, move |handle| {
         let (photos, accounts) = (handle.state::<Photos>(), handle.state::<Accounts>());
-        photos.look(&accounts, &path, &|file| Ok(Box::new(Model::open(file)?)))
+        photos.look(&accounts, &path, &|file| photos.faces.model.open(file))
     })
     .await
 }

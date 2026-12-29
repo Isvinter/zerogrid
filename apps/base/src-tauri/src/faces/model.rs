@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use face_prints::{AURAFACE_BYTES, AURAFACE_SHA256, ModelError};
+use face_prints::{AURAFACE_BYTES, AURAFACE_SHA256, FaceFinder, Model, ModelError};
 
 use super::Code;
+use super::job::Opened;
 use crate::model_download::{
     Download, DownloadError, Known, MODELS_DIR, STALL_LIMIT, download, is_loopback_url, part_path,
 };
@@ -33,7 +34,13 @@ pub enum Status {
     Broken,
 }
 
+/// Gives a finder without any file.
+pub type Play = Box<dyn Fn() -> Box<dyn FaceFinder> + Send + Sync>;
+
 pub struct ModelFile {
+    /// Only in the self-test: this one is always there, no file is looked at and
+    /// nothing is loaded.
+    played: Option<Play>,
     path: PathBuf,
     known: Known,
     stall: Duration,
@@ -79,12 +86,6 @@ fn place(replaced: Option<String>) -> Option<String> {
     }
 }
 
-/// Where the user has the model loaded from. Codes: `faces_model_download`.
-pub fn url() -> Result<String, Code> {
-    let replaced = std::env::var_os(URL_ENV).map(|url| url.to_string_lossy().into_owned());
-    place(replaced).ok_or("faces_model_download")
-}
-
 /// What the page knows an error of the model by.
 pub fn code_of(error: ModelError) -> Code {
     match error {
@@ -105,10 +106,19 @@ impl ModelFile {
         ModelFile::with(data_dir, known, STALL_LIMIT)
     }
 
+    /// For the self-test: `play` takes the place of the model.
+    pub fn played(data_dir: &Path, play: Play) -> ModelFile {
+        ModelFile {
+            played: Some(play),
+            ..ModelFile::at(data_dir)
+        }
+    }
+
     pub(super) fn with(data_dir: &Path, known: Known, stall: Duration) -> ModelFile {
         let path = data_dir.join(MODELS_DIR).join(FILE);
         let _ = fs::remove_file(part_path(&path));
         ModelFile {
+            played: None,
             path,
             known,
             stall,
@@ -124,8 +134,26 @@ impl ModelFile {
         &self.path
     }
 
+    /// Opens the model in `file`, which takes seconds.
+    pub fn open(&self, file: &Path) -> Opened {
+        match &self.played {
+            Some(play) => Ok(play()),
+            None => Ok(Box::new(Model::open(file)?)),
+        }
+    }
+
+    /// Where the user has the model loaded from. Codes: `faces_model_download`.
+    pub fn url(&self) -> Result<String, Code> {
+        let replaced = std::env::var_os(URL_ENV).map(|url| url.to_string_lossy().into_owned());
+        let place = self.played.is_none().then(|| place(replaced));
+        place.flatten().ok_or("faces_model_download")
+    }
+
     /// Asks the disk, but does not read the file.
     pub fn status(&self) -> Status {
+        if self.played.is_some() {
+            return Status::Ready;
+        }
         let state = self.state();
         if let Some(loading) = &state.loading {
             return Status::Loading(f64::from_bits(loading.fraction.load(Ordering::Relaxed)));
@@ -368,6 +396,23 @@ mod tests {
         for elsewhere in ["http://example.com/m", "http://127.0.0.1.example.com/m", ""] {
             assert_eq!(place(Some(elsewhere.into())), None);
         }
+    }
+
+    #[test]
+    fn a_played_model_looks_at_no_file_and_loads_nothing() {
+        struct Nobody;
+        impl FaceFinder for Nobody {
+            fn faces(&self, _: &image::RgbImage) -> Result<Vec<face_prints::Face>, ModelError> {
+                Ok(Vec::new())
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let model = ModelFile::played(dir.path(), Box::new(|| Box::new(Nobody)));
+        assert_eq!(model.status(), Status::Ready);
+        assert!(model.begin().is_none());
+        assert_eq!(model.url(), Err("faces_model_download"));
+        assert!(model.open(model.path()).is_ok());
+        assert!(!dir.path().join("models").exists());
     }
 
     #[test]
