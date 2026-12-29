@@ -21,6 +21,7 @@ mod who;
 #[cfg(test)]
 mod who_tests;
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -74,6 +75,9 @@ struct State {
     problem: Option<(Owner, Code)>,
     /// The user stopped the search: it does not begin by itself until Base starts.
     paused: bool,
+    /// Contents this computer failed at since Base started: they come last, so that
+    /// they do not keep the others from being searched.
+    failed: HashSet<[u8; 32]>,
 }
 
 struct Running {
@@ -286,7 +290,10 @@ impl Faces {
     /// Stops the run and forgets all that memory has of persons: another account
     /// opens, or this one loses all that is known of them.
     pub fn close(&self) {
-        self.stop();
+        let mut state = self.state();
+        state.stop();
+        state.failed.clear();
+        drop(state);
         self.who.forget();
         *self.last() = None;
         self.adding.forget();
@@ -304,6 +311,18 @@ impl Faces {
         if let Some(running) = self.state().of(started) {
             change(running);
         }
+    }
+
+    /// Notes whether this computer failed at a content, if the run still runs.
+    fn note_failed(&self, started: &Started, photo: [u8; 32], has_failed: bool) {
+        let mut state = self.state();
+        if state.of(started).is_none() {
+            return;
+        }
+        match has_failed {
+            true => state.failed.insert(photo),
+            false => state.failed.remove(&photo),
+        };
     }
 
     /// Whether the run is to look once more; once.

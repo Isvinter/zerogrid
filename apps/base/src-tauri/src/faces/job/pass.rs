@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use face_prints::{Face, FaceFinder};
@@ -19,6 +19,7 @@ use crate::faces::{Code, Faces, VERSION, picture};
 /// So many photos in a row that this computer cannot search, through no fault of
 /// theirs, end the run.
 const MOST_FAILURES: usize = 3;
+
 /// How the search of a photo ended.
 enum End {
     /// Its faces are stored; whether there are any.
@@ -38,7 +39,8 @@ pub struct Shared<'a> {
     pub work: &'a Work<'a>,
     pub library: &'a Library,
     pub faces: &'a Faces,
-    pub finder: &'a dyn FaceFinder,
+    /// Opened by the first thread that needs it, while the others wait.
+    pub finder: &'a OnceLock<Result<Box<dyn FaceFinder>, Code>>,
     pub queue: Mutex<std::vec::IntoIter<Print>>,
     pub noted: &'a Noted,
     /// No thread takes another photo.
@@ -99,7 +101,7 @@ impl Shared<'_> {
             };
             let ended = self.search_one(&photo).and_then(|end| {
                 lock(&self.noted.tried).insert(photo);
-                self.note(end)
+                self.note(photo, end)
             });
             if let Err(halt) = ended {
                 return self.halt(halt);
@@ -107,8 +109,10 @@ impl Shared<'_> {
         }
     }
 
-    fn note(&self, end: End) -> Result<(), Halt> {
+    fn note(&self, photo: Print, end: End) -> Result<(), Halt> {
         self.work.go_on()?;
+        let has_failed = matches!(end, End::Failed(_));
+        self.faces.note_failed(self.work.started, photo, has_failed);
         let is_here = !matches!(end, End::Gone | End::Away);
         self.faces.change(self.work.started, |running| {
             running.left = running.left.saturating_sub(1);
@@ -172,7 +176,10 @@ impl Shared<'_> {
             }
         };
         self.work.go_on()?;
-        let found = match self.finder.faces(&picture) {
+        let finder = self.finder.get_or_init(|| self.work.opened(self.faces));
+        let finder = finder.as_ref().map_err(|code| Halt::Problem(code))?;
+        self.work.go_on()?;
+        let found = match finder.faces(&picture) {
             Ok(found) => found,
             Err(error) => return Ok(End::Failed(code_of(error))),
         };

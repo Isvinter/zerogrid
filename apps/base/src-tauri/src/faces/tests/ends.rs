@@ -16,12 +16,34 @@ fn a_computer_that_fails_ends_the_run_but_not_at_once() {
     assert_eq!(failing(&[]), [6, 5, 4]);
     assert_eq!(setup.problem(), Some("faces_failed"));
     assert_eq!(setup.unsearched(), 6);
-    // Not in a row, and the last one worked.
-    assert_eq!(failing(&[1, 4]), [6, 5, 4, 3, 2, 1]);
+    // Those that failed come last now. Not in a row, and the last one worked.
+    assert_eq!(failing(&[1, 4]), [3, 2, 1, 6, 5, 4]);
     assert_eq!(setup.problem(), None);
     // Fewer than end a run are told too.
     assert_eq!(failing(&[6, 5]), [6, 5, 3, 2]);
     assert_eq!(setup.problem(), Some("faces_failed"));
+}
+
+#[test]
+fn photos_that_always_fail_do_not_block_the_others() {
+    needs_ffmpeg!();
+    let setup = Setup::new();
+    setup.folder("a", &[1, 2, 7, 8, 9]);
+    let search = || {
+        setup.search_with(|photo| match photo > 6 {
+            true => Err(ModelError::Failed),
+            false => Ok(Vec::new()),
+        })
+    };
+    assert_eq!(search(), [9, 8, 7]);
+    assert_eq!(search(), [2, 1, 9, 8, 7]);
+    assert_eq!(
+        (setup.unsearched(), setup.problem()),
+        (3, Some("faces_failed"))
+    );
+    // One that works again is nothing special.
+    assert_eq!(setup.search(), [9, 8, 7]);
+    assert!(setup.faces().state().failed.is_empty());
 }
 
 #[test]

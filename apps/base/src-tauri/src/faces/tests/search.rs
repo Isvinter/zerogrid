@@ -137,6 +137,9 @@ fn what_cannot_be_read_is_skipped_once_in_a_run() {
     let more = setup.during(|| assert!(setup.begin().is_none()));
     assert_eq!(more, [1]);
     assert_eq!((setup.unsearched(), setup.problem()), (1, None));
+    // Nor is the model opened for it.
+    setup.go(&setup.begin().unwrap(), &|_| panic!("opened"));
+    assert_eq!(setup.problem(), None);
 }
 
 #[test]

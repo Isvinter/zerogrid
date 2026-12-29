@@ -10,7 +10,7 @@ mod pass;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use core_app::App;
@@ -38,7 +38,7 @@ pub struct Work<'a> {
     pub started: &'a Started,
     /// How many photos are searched side by side.
     pub threads: usize,
-    /// Opens the model in this file, once there is something to search.
+    /// Opens the model in this file, once a photo could be read.
     pub open: &'a (dyn Fn(&Path) -> Opened + Sync),
     /// The state is to be told. Must not wait for a run.
     pub tell: &'a (dyn Fn() + Sync),
@@ -70,7 +70,7 @@ impl From<photo_library::LibraryError> for Halt {
 
 /// What is to be searched.
 struct Plan {
-    /// The newest first, as the library has it.
+    /// In the order of the library, the newest first; then those that failed before.
     open: Vec<Print>,
     /// Whether there is more in folders that are not connected.
     away: bool,
@@ -130,7 +130,7 @@ impl Work<'_> {
 
     fn search_all(&self, faces: &Faces) -> Result<(), Halt> {
         let library = self.photos.library()?;
-        let mut finder = None;
+        let finder = OnceLock::new();
         let noted = Noted {
             tried: Mutex::default(),
             problem: Mutex::default(),
@@ -153,15 +153,11 @@ impl Work<'_> {
                 }
             }
             self.tell_open(true);
-            let finder = match &finder {
-                Some(finder) => finder,
-                None => finder.insert(self.opened(faces)?),
-            };
             Shared {
                 work: self,
                 library,
                 faces,
-                finder: &**finder,
+                finder: &finder,
                 queue: Mutex::new(open.into_iter()),
                 noted: &noted,
                 over: AtomicBool::default(),
@@ -171,7 +167,7 @@ impl Work<'_> {
         }
     }
 
-    fn opened(&self, faces: &Faces) -> Result<Box<dyn FaceFinder>, Halt> {
+    fn opened(&self, faces: &Faces) -> Result<Box<dyn FaceFinder>, Code> {
         (self.open)(faces.model.path()).map_err(|error| {
             // So that it can be loaded anew.
             if matches!(error, ModelError::Broken | ModelError::Unreadable(_)) {
@@ -179,7 +175,7 @@ impl Work<'_> {
             }
             let code = code_of(error);
             eprintln!("error: the model for faces cannot be opened: {code}");
-            Halt::Problem(code)
+            code
         })
     }
 
@@ -209,6 +205,9 @@ impl Work<'_> {
         let is_away = |photo: &Print| !here.contains(photo) && away.contains(photo);
         let is_more_away = open.iter().any(is_away);
         open.retain(|photo| here.contains(photo));
+        let state = self.photos.faces.state();
+        // The others keep their order.
+        open.sort_by_key(|photo| state.failed.contains(photo));
         Ok(Plan {
             open,
             away: is_more_away,
