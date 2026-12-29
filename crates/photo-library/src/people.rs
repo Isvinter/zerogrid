@@ -162,6 +162,6 @@ impl Nearest {
     /// `None` without any.
     fn mean(&self) -> Option<f32> {
         let sum: f32 = self.found.iter().map(|(likeness, _)| likeness).sum();
-        (!self.found.is_empty()).then(|| sum / self.found.len() as f32)
+        (!self.found.is_empty()).then_some(sum / self.found.len() as f32)
     }
 }
