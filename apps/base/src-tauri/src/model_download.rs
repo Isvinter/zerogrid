@@ -90,14 +90,20 @@ pub fn download(
     result
 }
 
-/// Asks the server and passes on what it says, until nobody listens.
-fn ask(url: &str, tell: &SyncSender<Result<Heard, String>>) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+/// What asks for `url`. No server may send it on to an address without encryption, but
+/// for those on this computer.
+fn agent_for(url: &str) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .https_only(!is_loopback_url(url))
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(30)))
         .build()
-        .into();
-    let response = agent.get(url).call().map_err(|e| e.to_string())?;
+        .into()
+}
+
+/// Asks the server and passes on what it says, until nobody listens.
+fn ask(url: &str, tell: &SyncSender<Result<Heard, String>>) -> Result<(), String> {
+    let response = agent_for(url).get(url).call().map_err(|e| e.to_string())?;
     let total = response
         .headers()
         .get("content-length")
@@ -329,6 +335,17 @@ pub(crate) mod tests {
         assert!(asked.starts_with("get /model.bin"), "{asked}");
         let names = ["zerogrid", "outdoor", "zeibig", "referer", "cookie"];
         assert!(names.iter().all(|name| !asked.contains(name)), "{asked}");
+    }
+
+    #[test]
+    fn a_download_from_elsewhere_is_never_passed_on_without_encryption() {
+        // Where another server could send the one who asks.
+        let (url, asked) = serve(b"model", 5, None);
+        let refused = agent_for("https://example.org/m").get(&url).call();
+        assert!(matches!(refused, Err(ureq::Error::RequireHttpsOnly(_))));
+        assert!(asked.try_recv().is_err());
+        // Tests have a server on this computer.
+        assert!(agent_for(&url).get(&url).call().is_ok());
     }
 
     #[test]
