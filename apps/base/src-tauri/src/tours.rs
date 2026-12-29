@@ -176,12 +176,18 @@ pub async fn media_set_text(
 
 #[tauri::command]
 pub async fn media_delete(
+    handle: AppHandle,
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     id: Uuid,
 ) -> CommandResult<()> {
-    let _job = accounts.job();
-    Ok(media::delete_photo(&app, id)?)
+    {
+        let _job = accounts.job();
+        media::delete_photo(&app, id)?;
+    }
+    // The faces on it go too.
+    read_tours_in_background(&handle);
+    Ok(())
 }
 
 #[tauri::command]

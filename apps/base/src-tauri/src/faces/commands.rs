@@ -2,7 +2,7 @@
 
 use core_app::App;
 use core_storage::Scope;
-use photo_library::Library;
+use photo_library::{Library, Owner};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::job::{self, RENEW_EVERY, Work};
@@ -137,6 +137,12 @@ pub fn search_by_itself(handle: &AppHandle) {
     }
 }
 
+/// Whether the photos of tours are to be read when Base starts: also if no faces are
+/// searched any more, as one with faces may have been deleted since.
+pub(crate) fn reads_tours(library: &Library, owner: Owner) -> CommandResult<bool> {
+    Ok(library.has_people(owner)?)
+}
+
 /// As [`search_by_itself`], but reads the tours first, which nobody may have done
 /// without a photo folder: when Base starts, an account opens or the search is turned
 /// on.
@@ -146,8 +152,8 @@ pub fn start_by_itself(handle: &AppHandle) {
         return;
     };
     let owner = crate::books::owner_of(handle.state::<Accounts>().scope());
-    match owner.and_then(|owner| Ok(library.faces_on(owner)?)) {
-        // The search begins at its end.
+    match owner.and_then(|owner| reads_tours(library, owner)) {
+        // The search begins at its end, if it is on.
         Ok(true) => {
             renew_in_background(handle);
             read_tours_in_background(handle);

@@ -12,6 +12,7 @@ use super::*;
 use crate::account::Accounts;
 use crate::account::tests::ALEX;
 use crate::books::tests::{GPX, Place, Quiet};
+use crate::faces::commands::reads_tours;
 use crate::faces::tests::print;
 use crate::library::tests::{Folders, accounts_of, add_and_read, add_to_wait, read_all};
 
@@ -106,6 +107,40 @@ fn a_deleted_photo_takes_its_faces_with_it() {
         assert!(!known(&place, MINE).contains(&photo));
         assert_eq!(known(&place, MINE).len(), 1);
     }
+}
+
+#[test]
+fn a_start_forgets_what_was_deleted_also_if_no_faces_are_searched_any_more() {
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    let library = library(&place);
+    assert!(!reads_tours(library, MINE).unwrap());
+    library.set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    let photo = photos_of(&place)[0];
+    let content = library.tour_print(MINE, photo).unwrap().unwrap().print;
+    let face = NewFace {
+        area: [0.1; 4],
+        width_px: 80,
+        score: 0.9,
+        print: print(1),
+        picture: b"a face".to_vec(),
+    };
+    let ids = library.put_faces(MINE, &content, 1, &[face]).unwrap();
+    let emma = library.person_named(MINE, "Emma").unwrap();
+    let is_her = [(ids[0], Verdict::Is(emma))];
+    library.decide(MINE, &is_her).unwrap();
+    let picture = library.face_picture(MINE, ids[0]).unwrap().unwrap();
+    library.set_faces_on(MINE, false).unwrap();
+    // Base ended before it had looked.
+    crate::media::delete_photo(&place.app, photo).unwrap();
+    assert!(picture.exists());
+    if reads_tours(library, MINE).unwrap() {
+        look(&place, &accounts);
+    }
+    assert!(faces(&place, MINE).is_empty());
+    assert!(!known(&place, MINE).contains(&photo));
+    assert!(!picture.exists());
 }
 
 #[test]

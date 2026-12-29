@@ -77,7 +77,8 @@ fn start(
 
 /// Reads what is new in the tours and hands labels over, in a thread of its own;
 /// then faces are searched, if the user wants that.
-/// To be called when photos came into a tour or a folder; one that comes while
+/// To be called when photos came into a tour or a folder, or the user deleted some of
+/// a tour, whose faces go then; not while a job is held. One that comes while
 /// that thread is at work is followed by one more look. Does nothing before Base
 /// is set up.
 pub fn read_tours_in_background(handle: &AppHandle) {
