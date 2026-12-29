@@ -94,7 +94,7 @@ export function tidyQuestion(folders: PhotoFolder[], n: number): string {
     open.length === 1
       ? counted("folders.tidy.question", n, { name: folderPath(open[0]!) })
       : counted("folders.tidy.question.all", n);
-  return `${question} ${say("account.photos_stay")} ${say("folders.tidy.disk")}`;
+  return `${question} ${say("folders.persons_stay")} ${say("account.photos_stay")} ${say("folders.tidy.disk")}`;
 }
 
 /** Why `library_tidy` would forget nothing. */
@@ -131,7 +131,7 @@ export function removeQuestion(folder: PhotoFolder): string {
   const name = folderPath(folder);
   const n = folder.photos + folder.missing;
   if (n === 0) return `${say("folders.remove.question.none", { name })} ${say("account.photos_stay")}`;
-  return `${counted("folders.remove.question", n, { name })} ${say("folders.remove.moved")} ${say("account.photos_stay")}`;
+  return `${counted("folders.remove.question", n, { name })} ${say("folders.remove.moved")} ${say("folders.persons_stay")} ${say("account.photos_stay")}`;
 }
 
 /** Another folder is read or waits: `library_folder_remove` refuses this one, as photos may just turn up there. */

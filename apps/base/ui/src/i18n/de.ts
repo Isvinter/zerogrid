@@ -402,6 +402,7 @@ export const de = {
   "folders.remove.question.none": "„{name}“ entfernen? Base vergisst den Ordner.",
   "folders.remove.question.one": "„{name}“ entfernen? Base vergisst den Ordner und was es über sein Foto weiß, auch wie es eingeordnet ist, außer es liegt noch in einem anderen Ordner.",
   "folders.remove.question.many": "„{name}“ entfernen? Base vergisst den Ordner und was es über seine {n} Fotos weiß, auch wie sie eingeordnet sind, außer sie liegen noch in einem anderen Ordner.",
+  "folders.persons_stay": "Benannte Personen und bestätigte Gesichter bleiben erhalten.",
   "folders.remove.moved": "Hast du Fotos von hier in einen anderen Ordner verschoben, lies den zuerst neu ein.",
   "folders.remove.later": "Entfernen geht, sobald kein anderer Ordner mehr eingelesen wird.",
   "folders.row": "{n} Ordner",
