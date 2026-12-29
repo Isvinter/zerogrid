@@ -2,6 +2,7 @@
 //! book data and typesetting.
 
 pub mod book;
+pub mod calendar;
 mod checks;
 pub mod describe;
 pub mod edit;
