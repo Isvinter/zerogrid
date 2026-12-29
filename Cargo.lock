@@ -5131,6 +5131,7 @@ dependencies = [
 name = "photo-library"
 version = "0.1.0"
 dependencies = [
+ "face-prints",
  "kamadak-exif",
  "picture-tools",
  "rusqlite",
@@ -5139,6 +5140,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "time",
+ "unicode-normalization",
  "uuid",
 ]
 

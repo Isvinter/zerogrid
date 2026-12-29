@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Transaction, params};
 use uuid::Uuid;
 
-use super::{Library, bytes, owner_key, path_of};
+use super::faces::{delete_face, kept_faces, same_faces};
+use super::{Library, bytes, owner_key, path_of, persons};
 use crate::LibraryError;
 
 /// Pairs of photos with the same content: `p` of no account, `u` of the account.
@@ -38,6 +39,61 @@ fn claim_photos(tx: &Transaction, owner: &[u8]) -> Result<(), LibraryError> {
     ];
     for sql in steps {
         tx.execute(&sql, [owner])?;
+    }
+    Ok(())
+}
+
+/// Makes the persons of no account those of the account; two of the same name become
+/// one, that of the account.
+fn claim_persons(tx: &Transaction, owner: &[u8]) -> Result<(), LibraryError> {
+    let mut stmt = tx.prepare(
+        "SELECT p.id, u.id FROM persons p JOIN persons u ON u.folded = p.folded AND u.owner = ?1
+         WHERE p.owner = x''",
+    )?;
+    let same = stmt.query_map([owner], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let same: Vec<(Uuid, Uuid)> = same.collect::<Result<_, _>>()?;
+    for (new, own) in same {
+        persons::merge(tx, new, own)?;
+    }
+    tx.execute("UPDATE persons SET owner = ?1 WHERE owner = x''", [owner])?;
+    Ok(())
+}
+
+/// Makes the faces of no account those of the account. Of the same face on the same
+/// content, that of the account stays with what was said of it; only if nothing was,
+/// what was said without an account counts. What the account did not find stays if
+/// something was said of it, or if the account never searched the content.
+fn claim_faces(tx: &Transaction, owner: &[u8], gone: &mut Vec<Uuid>) -> Result<(), LibraryError> {
+    let mut stmt = tx.prepare(
+        "SELECT DISTINCT photo, EXISTS
+             (SELECT 1 FROM face_reads WHERE owner = ?1 AND photo = faces.photo)
+         FROM faces WHERE owner = x''",
+    )?;
+    let photos = stmt.query_map([owner], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let photos: Vec<([u8; 32], bool)> = photos.collect::<Result<_, _>>()?;
+    let mut hand_over = tx.prepare("UPDATE verdicts SET face = ?2 WHERE face = ?1")?;
+    for (photo, is_searched) in photos {
+        let own = kept_faces(tx, owner, &photo)?;
+        let new = kept_faces(tx, b"", &photo)?;
+        let areas: Vec<[f32; 4]> = own.iter().map(|face| face.area).collect();
+        let same = same_faces(&new, &areas);
+        for (own, same) in own.iter().zip(&same) {
+            if let (false, Some(same)) = (own.is_decided, same) {
+                hand_over.execute([*same, own.id])?;
+            }
+        }
+        for new in new {
+            if same.contains(&Some(new.id)) || (is_searched && !new.is_decided) {
+                delete_face(tx, new.id, gone)?;
+            }
+        }
+    }
+    tx.execute("UPDATE faces SET owner = ?1 WHERE owner = x''", [owner])?;
+    for table in ["face_reads", "faces_on"] {
+        // Where the account has the same, that stays.
+        let sql = format!("UPDATE OR IGNORE {table} SET owner = ?1 WHERE owner = x''");
+        tx.execute(&sql, [owner])?;
+        tx.execute(&format!("DELETE FROM {table} WHERE owner = x''"), [])?;
     }
     Ok(())
 }
@@ -116,10 +172,13 @@ fn fold_nested(tx: &Transaction, owner: &[u8]) -> Result<(), LibraryError> {
 impl Library {
     /// Gives the account all that belongs to no account. Doing it again changes
     /// nothing. A folder that lies in one of the other side becomes a part of it,
-    /// unless it is hidden there.
+    /// unless it is hidden there. Persons of the same name become one, and faces are
+    /// searched if they were on either side.
     pub fn claim(&self, user: Uuid) -> Result<(), LibraryError> {
         let owner = owner_key(Some(user));
-        self.write(|tx| {
+        self.write_faces(|tx, faces| {
+            claim_persons(tx, &owner)?;
+            claim_faces(tx, &owner, faces)?;
             claim_photos(tx, &owner)?;
             fold_nested(tx, &owner)?;
             for table in ["folders", "tour_prints"] {

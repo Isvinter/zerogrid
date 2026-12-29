@@ -1,5 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod claim;
+mod faces;
+mod gone;
+mod migrate;
+mod people;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -10,7 +16,8 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 use uuid::Uuid;
 
-use super::{Ending, FILE, Library, NewFile, SCHEMA_VERSION, TourPrint};
+use super::migrate::SCHEMA_VERSION;
+use super::{Ending, FILE, Library, NewFile, TourPrint};
 use crate::{FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
 /// A library and a place for folders next to it.

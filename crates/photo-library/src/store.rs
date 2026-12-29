@@ -1,11 +1,14 @@
-//! `photos.sqlite`: folders, their files, the photos these are, and labels.
+//! `photos.sqlite`: folders, their files, the photos these are, labels, faces and persons.
 //!
 //! Every photo has a row in `files`, also when its path now holds other content:
 //! so it is known in which folder it was, and it goes only with that row, by
 //! [`Library::tidy`] or with the folder.
 
 mod claim;
+mod faces;
 mod files;
+mod migrate;
+mod persons;
 mod reading;
 #[cfg(test)]
 mod tests;
@@ -24,67 +27,19 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use uuid::Uuid;
 
+use crate::face_pictures::FacePictures;
 use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
+use faces::Going;
+pub use faces::{FaceRow, NewFace};
+pub use persons::{Person, Verdict};
 pub(crate) use reading::{Ending, Known, NewFile, Unreadable};
 pub use tours::{Content, TourPrint};
 
 const FILE: &str = "photos.sqlite";
 /// How many of the files that cannot be read are named.
 const NAMED: usize = 500;
-
-const SCHEMA_VERSION: u32 = 1;
-
-/// `owner` is empty without an account, not NULL: two NULLs are never the same
-/// for UNIQUE. Paths are bytes, those of files relative to their folder.
-const SCHEMA: &str = "
-    -- `real_path`: without links, to find folders inside each other.
-    -- `read_at`: of the last reading to the end at this path.
-    CREATE TABLE folders (
-        id BLOB PRIMARY KEY NOT NULL, owner BLOB NOT NULL,
-        path BLOB NOT NULL, real_path BLOB NOT NULL,
-        state TEXT NOT NULL, read_at INTEGER,
-        videos INTEGER NOT NULL DEFAULT 0, raw INTEGER NOT NULL DEFAULT 0,
-        links INTEGER NOT NULL DEFAULT 0, unreadable INTEGER NOT NULL DEFAULT 0
-    ) STRICT;
-    CREATE TABLE photos (
-        id BLOB PRIMARY KEY NOT NULL, owner BLOB NOT NULL, print BLOB NOT NULL,
-        local_ms INTEGER, day_only INTEGER NOT NULL, lat REAL, lon REAL,
-        UNIQUE (owner, print)
-    ) STRICT;
-    -- To see whether any owner still has a content.
-    CREATE INDEX photos_by_print ON photos (print);
-    -- `missing`: 0 is there, at most one of a path; 1 was not found by a reading of
-    -- everything; 2 is not at its path any more, but there was no such reading since:
-    -- the content may still turn up at another path. Only 1 is ever tidied.
-    CREATE TABLE files (
-        folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
-        path BLOB NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
-        photo BLOB NOT NULL REFERENCES photos (id), missing INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (folder, path, photo)
-    ) STRICT;
-    CREATE INDEX files_by_photo ON files (photo, missing);
-    -- What the last reading to the end could not read. With size and time if it is
-    -- no whole picture: then it is not read again until these change.
-    CREATE TABLE unreadable (
-        folder BLOB NOT NULL REFERENCES folders (id) ON DELETE CASCADE,
-        path BLOB NOT NULL, size INTEGER, mtime_ns INTEGER,
-        PRIMARY KEY (folder, path)
-    ) STRICT;
-    CREATE TABLE labels (
-        photo BLOB PRIMARY KEY NOT NULL REFERENCES photos (id) ON DELETE CASCADE,
-        kind TEXT NOT NULL, people INTEGER NOT NULL, words_json TEXT NOT NULL,
-        sentence TEXT NOT NULL, model TEXT NOT NULL, version INTEGER NOT NULL,
-        made_at INTEGER NOT NULL
-    ) STRICT;
-    -- The contents of the photos of tours, which are kept elsewhere.
-    CREATE TABLE tour_prints (
-        media BLOB PRIMARY KEY NOT NULL, owner BLOB NOT NULL,
-        size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL, print BLOB NOT NULL
-    ) STRICT;
-    CREATE INDEX tour_prints_by_print ON tour_prints (print);
-";
 
 /// The photos with their labels, for [`read_photo`].
 const PHOTO: &str = "SELECT p.id, p.print, p.local_ms, p.day_only, p.lat, p.lon, l.kind, l.people,
@@ -102,6 +57,7 @@ const TO_TIDY: &str = "missing = 1 AND folder IN
 pub struct Library {
     conn: Mutex<Connection>,
     pub(crate) previews: Previews,
+    face_pictures: FacePictures,
 }
 
 fn owner_key(owner: Owner) -> Vec<u8> {
@@ -223,33 +179,6 @@ fn read_label(row: &Row<'_>) -> Option<Label> {
     })
 }
 
-fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
-    // First of all, as switching to WAL would already change the file.
-    let found: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if found > SCHEMA_VERSION {
-        return Err(LibraryError::SchemaTooNew {
-            found,
-            supported: SCHEMA_VERSION,
-        });
-    }
-    if found == 0 {
-        let used = "SELECT EXISTS (SELECT 1 FROM sqlite_schema)";
-        if conn.query_row(used, [], |row| row.get(0))? {
-            return Err(LibraryError::Foreign);
-        }
-    }
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
-    conn.pragma_update(None, "foreign_keys", true)?;
-    if found == 0 {
-        let tx = conn.transaction()?;
-        tx.execute_batch(SCHEMA)?;
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
-    }
-    Ok(())
-}
-
 impl Library {
     /// Opens or creates `photos.sqlite` in this folder. A file that is newer,
     /// broken or of something else is left as it is.
@@ -258,12 +187,16 @@ impl Library {
         // Closing would otherwise write what a crash left in the log into a
         // file that is refused.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
-        prepare(&mut conn)?;
+        migrate::prepare(&mut conn)?;
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
-        Ok(Library {
+        let library = Library {
             conn: Mutex::new(conn),
             previews: Previews::open(data_dir),
-        })
+            face_pictures: FacePictures::open(data_dir),
+        };
+        // If it fails, the next start does it.
+        let _ = library.sweep_faces();
+        Ok(library)
     }
 
     /// After a panic elsewhere the connection is still good: its transaction
@@ -284,27 +217,46 @@ impl Library {
         Ok(done)
     }
 
+    /// As [`Library::write`]. The pictures of the faces that `change` collects go once
+    /// it is stored: they cannot be made again, so none may go with a change that
+    /// fails. What a crash leaves in between goes at the next start.
+    fn write_faces<T>(
+        &self,
+        change: impl FnOnce(&Transaction, &mut Vec<Uuid>) -> Result<T, LibraryError>,
+    ) -> Result<T, LibraryError> {
+        let mut gone = Vec::new();
+        let done = self.write(|tx| change(tx, &mut gone))?;
+        gone.iter()
+            .for_each(|face| self.face_pictures.remove(*face));
+        Ok(done)
+    }
+
     /// Deletes photos of the owner, with their previews unless another owner has
     /// the same content; returns how many. The previews go before the change is
     /// stored: if that fails the next reading makes them again, while one left
-    /// behind would stay for ever.
+    /// behind would stay for ever. Faces go with them unless a tour has the content
+    /// or the user said something of them; `faces` collects those that go.
     fn delete_photos(
         &self,
         tx: &Transaction,
         owner: &[u8],
         which: &str,
+        faces: &mut Vec<Uuid>,
     ) -> Result<usize, LibraryError> {
-        let sql = format!("DELETE FROM photos WHERE owner = ?1 AND {which} RETURNING print");
+        let sql =
+            format!("DELETE FROM photos WHERE owner = ?1 AND {which} RETURNING print, local_ms");
         let mut stmt = tx.prepare(&sql)?;
-        let prints = stmt.query_map([owner], |row| row.get(0))?;
-        let prints: Vec<[u8; 32]> = prints.collect::<Result<_, _>>()?;
+        let photos = stmt.query_map([owner], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        let photos: Vec<([u8; 32], Option<i64>)> = photos.collect::<Result<_, _>>()?;
         let mut used = tx.prepare("SELECT 1 FROM photos WHERE print = ?1")?;
-        for print in &prints {
+        for (print, taken_ms) in &photos {
             if !used.exists([print])? {
                 self.previews.remove(print);
             }
+            faces::keep_time(tx, owner, print, *taken_ms)?;
+            faces::content_went(tx, owner, print, Going::Undecided, faces)?;
         }
-        Ok(prints.len())
+        Ok(photos.len())
     }
 
     /// In the order they were added.
@@ -358,13 +310,13 @@ impl Library {
     }
 
     /// Forgets the folder and its photos, except those that another folder of
-    /// this owner has too.
+    /// this owner has too. Persons stay, and the faces the user said something of.
     pub fn remove_folder(&self, owner: Owner, folder: Uuid) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write(|tx| {
+        self.write_faces(|tx, faces| {
             check_folder(tx, &owner, folder)?;
             tx.execute("DELETE FROM folders WHERE id = ?1", [folder])?;
-            self.delete_photos(tx, &owner, WITHOUT_FILE)?;
+            self.delete_photos(tx, &owner, WITHOUT_FILE, faces)?;
             Ok(())
         })
     }
@@ -451,11 +403,12 @@ impl Library {
 
     /// Forgets missing files, and photos that have no other; returns how many
     /// photos. Never in a folder that is away or was not read since it was moved.
+    /// Faces the user said something of stay.
     pub fn tidy(&self, owner: Owner) -> Result<usize, LibraryError> {
         let owner = owner_key(owner);
-        self.write(|tx| {
+        self.write_faces(|tx, faces| {
             tx.execute(&format!("DELETE FROM files WHERE {TO_TIDY}"), [&owner])?;
-            self.delete_photos(tx, &owner, WITHOUT_FILE)
+            self.delete_photos(tx, &owner, WITHOUT_FILE, faces)
         })
     }
 
@@ -472,9 +425,10 @@ impl Library {
     /// Forgets everything of this account.
     pub fn delete_of(&self, user: Uuid) -> Result<(), LibraryError> {
         let owner = owner_key(Some(user));
-        self.write(|tx| {
+        self.write_faces(|tx, faces| {
+            faces::forget_all(tx, &owner, faces)?;
             tx.execute("DELETE FROM folders WHERE owner = ?1", [&owner])?;
-            self.delete_photos(tx, &owner, "1")?;
+            self.delete_photos(tx, &owner, "1", faces)?;
             tx.execute("DELETE FROM tour_prints WHERE owner = ?1", [&owner])?;
             Ok(())
         })

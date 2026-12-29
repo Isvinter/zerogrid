@@ -975,6 +975,8 @@ fn errors_of_the_library_have_codes() {
     let code = |e: LibraryError| CommandError::from(e).code;
     assert_eq!(code(LibraryError::Moved), "folder_moved");
     assert_eq!(code(LibraryError::Foreign), "library_broken");
+    assert_eq!(code(LibraryError::BadName), "person_name");
+    assert_eq!(code(LibraryError::FacesOff), "faces_off");
     assert_eq!(code(LibraryError::Database { code: Some(13) }), "storage");
     // Also with the extended codes, such as SQLITE_CORRUPT_INDEX.
     for broken in [11, 26, 779] {
