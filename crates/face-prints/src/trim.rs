@@ -7,15 +7,17 @@ pub(crate) struct TrimOnDrop;
 
 impl Drop for TrimOnDrop {
     fn drop(&mut self) {
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         trim();
     }
 }
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// Does it now; nothing where the allocator is another one.
 #[allow(unsafe_code)]
-fn trim() {
+pub(crate) fn trim() {
     // SAFETY: `malloc_trim` takes no pointer, may be called at any time from any
     // thread, and only returns pages without anything allocated in them.
-    unsafe { libc::malloc_trim(0) };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0)
+    };
 }

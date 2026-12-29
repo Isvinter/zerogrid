@@ -27,7 +27,7 @@ pub use print::{DIM, Print};
 
 use find::{Finder, Found};
 use print::Printer;
-use trim::TrimOnDrop;
+use trim::{TrimOnDrop, trim};
 
 /// `glintr100.onnx` of `fal/AuraFace-v1` at af6d057c9b0ec4071d4c49c80e3539258798b609.
 const AURAFACE_SHA256: [u8; 32] = [
@@ -110,7 +110,7 @@ impl Model {
     /// Takes seconds. `Broken` unless the file is exactly the known one.
     pub fn open(auraface: &Path) -> Result<Model, ModelError> {
         // Before anything else, so that it goes last also if this fails.
-        let trim = TrimOnDrop;
+        let trim_on_drop = TrimOnDrop;
         let file = File::open(auraface)?;
         // Another file is not even read: it may be of any size.
         if file.metadata()?.len() != AURAFACE_BYTES {
@@ -119,10 +119,12 @@ impl Model {
         let network = read_network(&mut file.take(AURAFACE_BYTES), &AURAFACE_SHA256)?;
         let printer = Printer::new(network).map_err(|_| ModelError::Failed)?;
         let finder = Finder::new().map_err(|_| ModelError::Failed)?;
+        // What was needed only for preparing would stay as long as the model.
+        trim();
         Ok(Model {
             finder,
             printer,
-            _trim: trim,
+            _trim: trim_on_drop,
         })
     }
 
