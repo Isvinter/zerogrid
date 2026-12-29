@@ -1,0 +1,270 @@
+//! Sets the pages of a calendar, in the way of the book: all is reckoned here,
+//! the template only draws it.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use serde::Serialize;
+use typst::syntax::Source;
+use typst::utils::hash128;
+
+use super::bleed::{Shown, shown};
+use super::colour::{Inks, hex, inks};
+use super::fields::WIDTH;
+use super::lettering::{Fitted, LATO, Line, Part, clean, fitted};
+use super::strip::strip;
+use super::{Calendar, Page, page_fields};
+use crate::BookError;
+use crate::picture::{cut_part, encode};
+use crate::render::{
+    PREVIEW_QUALITY, Purpose, Typeset, check_dpi, compile_with, forget_photos, named_source,
+    on_threads,
+};
+use crate::store::PHOTOS;
+use crate::templates::Rect;
+
+const TEMPLATE: &str = include_str!("../typst/kalender.typ");
+const DATA_NAME: &str = "calendar.json";
+
+/// Read once, not for every page.
+static SOURCE: LazyLock<Option<Source>> =
+    LazyLock::new(|| named_source("kalender.typ", TEMPLATE).ok());
+
+/// Of the title on the cover: from the size of a year to that of a line that is
+/// much too long.
+const TITLE_SIZES: [f32; 14] = [
+    26.0, 24.0, 22.0, 20.0, 18.0, 16.0, 14.0, 12.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0,
+];
+const BELOW_SIZES: [f32; 6] = [7.0, 6.0, 5.5, 5.0, 4.5, 4.0];
+/// The most room for each of them, in mm.
+const TITLE_HEIGHT: f32 = 84.0;
+const BELOW_HEIGHT: f32 = 24.0;
+/// From line to line, times the size.
+const TITLE_PITCH: f32 = 1.1;
+const BELOW_PITCH: f32 = 1.35;
+/// Between the title and the line below it.
+const BELOW_TITLE: f32 = 7.0;
+/// The middle of both: a little above that of the page.
+const MIDDLE: f32 = 94.0;
+/// Free beside them.
+const MARGIN: f32 = 10.0;
+/// The height of a capital letter, times the size.
+const CAPITAL: f32 = 0.72;
+
+/// What the template gets.
+#[derive(Serialize)]
+struct Data {
+    title: String,
+    bleed: f32,
+    pages: Vec<Leaf>,
+}
+
+/// A page, in millimetres from its upper left corner.
+#[derive(Serialize)]
+struct Leaf {
+    /// Of all that is no photo.
+    colour: String,
+    photos: Vec<Picture>,
+    lines: Vec<Line>,
+    /// The middles of the dots below days.
+    dots: Vec<[f32; 2]>,
+    warm: String,
+}
+
+/// A photo on a page, cut to its place.
+#[derive(Serialize)]
+struct Picture {
+    /// Its name for the template.
+    file: String,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    /// What it is cut from, in the folder of the calendar.
+    from: String,
+    /// Which pixels of that.
+    part: [i64; 4],
+}
+
+/// The calendar as a PDF: the cover and a page for each month. `dir` is its
+/// folder, with the copies in `photos` (`<id>.jpg`). The same calendar always
+/// gives the same bytes.
+pub fn calendar_pdf(
+    calendar: &Calendar,
+    dir: &Path,
+    purpose: Purpose,
+) -> Result<Vec<u8>, BookError> {
+    let pages: Vec<Page> = calendar.pages().collect();
+    let (dpi, bleed) = purpose.dpi_and_bleed();
+    // The pages go with the closure, else their photos would stay.
+    let made = set(calendar, &pages, dir, dpi, bleed).and_then(|set| set.pdf());
+    // Also after a failure.
+    forget_photos();
+    made
+}
+
+/// A page as JPEG, as it is in the PDF for the screen. `dir` is as in
+/// [`calendar_pdf`].
+pub fn calendar_page(
+    calendar: &Calendar,
+    dir: &Path,
+    page: Page,
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
+    check_dpi(dpi)?;
+    let set = set(calendar, &[page], dir, dpi, 0.0)?;
+    encode(&set.picture(0, dpi)?, PREVIEW_QUALITY)
+}
+
+/// Changes whenever the picture of the page would, if the copies stay as they
+/// are. It says nothing of the resolution, and may change with a version of the
+/// program.
+pub fn page_key(calendar: &Calendar, page: Page) -> String {
+    let content = leaf(calendar, page, 0.0)
+        .map_err(|e| e.to_string())
+        .and_then(|leaf| serde_json::to_string(&leaf).map_err(|e| e.to_string()));
+    format!("{:032x}", hash128(&content))
+}
+
+fn set(
+    calendar: &Calendar,
+    pages: &[Page],
+    dir: &Path,
+    dpi: f32,
+    bleed: f32,
+) -> Result<Typeset, BookError> {
+    let mut leaves = Vec::new();
+    let mut cuts = Vec::new();
+    for page in pages {
+        let mut leaf = leaf(calendar, *page, bleed)?;
+        for photo in &mut leaf.photos {
+            photo.file = format!("{}.jpg", cuts.len());
+            let place = [photo.w, photo.h];
+            cuts.push((
+                *page,
+                photo.file.clone(),
+                dir.join(&photo.from),
+                photo.part,
+                place,
+            ));
+        }
+        leaves.push(leaf);
+    }
+    let files = on_threads(&cuts, |(page, file, copy, part, [w, h])| {
+        let jpeg = cut_part(copy, *part, *w, *h, dpi).map_err(|error| match error {
+            BookError::Picture(why) | BookError::Io(why) => on(calendar, *page, &why),
+            other => other,
+        })?;
+        Ok((file.clone(), jpeg))
+    })?;
+    let data = Data {
+        title: clean(&calendar.title),
+        bleed,
+        pages: leaves,
+    };
+    compose(&data, files.into_iter().collect())
+}
+
+fn compose(data: &Data, mut files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
+    let data = serde_json::to_vec(data).map_err(|e| BookError::Typeset(e.to_string()))?;
+    files.insert(DATA_NAME.to_owned(), data);
+    let source = SOURCE.clone();
+    let source = source.ok_or_else(|| BookError::Typeset("there is no template".to_owned()))?;
+    compile_with(&LATO, source, files)
+}
+
+/// An error with the page it is on, as the user knows it.
+fn on(calendar: &Calendar, page: Page, why: &str) -> BookError {
+    let name = match page {
+        Page::Cover => "Deckblatt".to_owned(),
+        Page::Month(sheet) => {
+            let (month, year) = calendar.month_and_year(sheet);
+            format!("{month} {year}")
+        }
+    };
+    BookError::Picture(format!("{name}: {why}"))
+}
+
+/// All that makes the picture of a page, but for the copies.
+fn leaf(calendar: &Calendar, page: Page, bleed: f32) -> Result<Leaf, BookError> {
+    let fields = page_fields(calendar, page);
+    let (colour, lines, dots) = match page {
+        Page::Cover => {
+            let photo = fields.first().map_or(0.0, |(field, _)| field.x + field.w);
+            (calendar.cover.colour, titles(calendar, photo), Vec::new())
+        }
+        Page::Month(index) => {
+            let missing = || BookError::Typeset(format!("there is no sheet {index}"));
+            let sheet = calendar.sheets.get(index).ok_or_else(missing)?;
+            let strip = strip(calendar, index);
+            (sheet.colour, strip.lines, strip.dots)
+        }
+    };
+    let mut photos = Vec::new();
+    for (field, id) in fields {
+        // An empty one has the colour of the page.
+        let Some(id) = id else { continue };
+        let photo = calendar.photos.get(&id);
+        let photo = photo.filter(|photo| photo.width > 0 && photo.height > 0);
+        let photo = photo.ok_or_else(|| on(calendar, page, "there is nothing known of a photo"))?;
+        let Shown { place, part } = shown(&photo.shot(id), photo.crop, field, bleed);
+        let Rect { x, y, w, h } = place;
+        photos.push(Picture {
+            file: String::new(),
+            x,
+            y,
+            w,
+            h,
+            from: format!("{PHOTOS}/{id}.jpg"),
+            part,
+        });
+    }
+    Ok(Leaf {
+        colour: hex(colour),
+        photos,
+        lines,
+        dots,
+        warm: hex(inks(colour).warm),
+    })
+}
+
+/// Title and the line below it, in the middle of what is right of the photo,
+/// which ends at `photo`.
+fn titles(calendar: &Calendar, photo: f32) -> Vec<Line> {
+    let Inks { white, soft, .. } = inks(calendar.cover.colour);
+    let w = WIDTH - photo - 2.0 * MARGIN;
+    let (title, below) = (clean(&calendar.title), clean(&calendar.below));
+    let title = fitted(&title, true, &TITLE_SIZES, (w, TITLE_HEIGHT), TITLE_PITCH);
+    let below = fitted(&below, false, &BELOW_SIZES, (w, BELOW_HEIGHT), BELOW_PITCH);
+    // From the top of the first line to the last baseline.
+    let height = |text: &Fitted, pitch: f32| match text.lines.len() {
+        0 => 0.0,
+        lines => text.size * (CAPITAL + (lines - 1) as f32 * pitch),
+    };
+    let (of_title, of_below) = (height(&title, TITLE_PITCH), height(&below, BELOW_PITCH));
+    let gap = if of_title > 0.0 && of_below > 0.0 {
+        BELOW_TITLE
+    } else {
+        0.0
+    };
+    let top = MIDDLE - (of_title + gap + of_below) / 2.0;
+
+    let mut lines = Vec::new();
+    let mut add = |text: &Fitted, pitch: f32, top: f32, bold: bool, ink: [u8; 3]| {
+        for (at, line) in text.lines.iter().enumerate() {
+            lines.push(Line {
+                x: (photo + WIDTH) / 2.0,
+                y: top + text.size * (CAPITAL + at as f32 * pitch),
+                anchor: 0.5,
+                parts: vec![Part::new(line, text.size, bold, ink)],
+            });
+        }
+    };
+    add(&title, TITLE_PITCH, top, true, white);
+    add(&below, BELOW_PITCH, top + of_title + gap, false, soft);
+    lines
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,8 @@
 //! Sets the pages of a book with Typst. All that is reckoned and worded is
 //! done here; the template only draws it. Typst sees nothing but what is given
 //! to it in memory: no disk, no network, no fonts of the system.
+//!
+//! A calendar is set in the same way, with a template and fonts of its own.
 
 mod axis;
 mod fonts;
@@ -8,7 +10,7 @@ mod pages;
 mod route;
 mod table;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod world;
 
 use std::collections::HashMap;
@@ -27,18 +29,19 @@ use crate::book::Book;
 use crate::picture::{MAX_THREADS, Measured, cut, dpi_of, encode};
 use crate::templates::{Part, Spot, cover_places, spots};
 use fonts::clean;
-pub(crate) use fonts::is_printable;
+pub(crate) use fonts::{Fonts, is_printable};
 use pages::{COVER, Cut, Data, Item, What, cover, name_of_day, spread};
 use route::MAP;
 pub use world::forget_photos;
 use world::{DATA_NAME, TEMPLATE_SOURCE, compile, refused};
+pub(crate) use world::{compile_with, named_source};
 
 const BLEED: f32 = 3.0;
 /// Below this, a printed photo looks coarse.
-const COARSE_DPI: u32 = 150;
+pub(crate) const COARSE_DPI: u32 = 150;
 /// The most a page is rendered with; A4 has 7000 px across then.
 const MOST_DPI: f32 = 600.0;
-const PREVIEW_QUALITY: u8 = 85;
+pub(crate) const PREVIEW_QUALITY: u8 = 85;
 
 /// What a book is set for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,16 @@ pub enum Purpose {
     Screen,
     /// Photos with up to 300 dpi and 3 mm bleed.
     Print,
+}
+
+impl Purpose {
+    /// The most dpi of the photos, and the bleed in mm.
+    pub(crate) fn dpi_and_bleed(self) -> (f32, f32) {
+        match self {
+            Purpose::Screen => (150.0, 0.0),
+            Purpose::Print => (300.0, BLEED),
+        }
+    }
 }
 
 /// The finished pages of a book.
@@ -60,10 +73,7 @@ pub struct Typeset {
 /// and its maps. A copy that is missing is an error with the name of its day; a
 /// map that is missing or no JPEG is replaced by the line of the way.
 pub fn typeset(book: &Book, dir: &Path, purpose: Purpose) -> Result<Typeset, BookError> {
-    let (dpi, bleed) = match purpose {
-        Purpose::Screen => (150.0, 0.0),
-        Purpose::Print => (300.0, BLEED),
-    };
+    let (dpi, bleed) = purpose.dpi_and_bleed();
     let mut cuts = Vec::new();
     let data = Data {
         title: clean(book.title.shown(), false),
@@ -145,14 +155,7 @@ fn set(mut data: Data, cuts: &[Cut], dir: &Path, dpi: f32) -> Result<Typeset, Bo
         }
         (Err(other), _) => Err(other),
     };
-    let threads = rayon::ThreadPoolBuilder::new()
-        .num_threads(MAX_THREADS)
-        .build()
-        .map_err(|e| BookError::Typeset(e.to_string()))?;
-    // All first: of several that fail, always the first of the book is named.
-    let cut: Vec<_> = threads.install(|| cuts.par_iter().map(cut_out).collect());
-    let cut = cut.into_iter().filter_map(Result::transpose);
-    let mut files = cut.collect::<Result<HashMap<_, _>, _>>()?;
+    let mut files: HashMap<_, _> = on_threads(cuts, cut_out)?.into_iter().flatten().collect();
     for items in &mut data.spreads {
         map_or_line(items, &files);
     }
@@ -161,6 +164,21 @@ fn set(mut data: Data, cuts: &[Cut], dir: &Path, dpi: f32) -> Result<Typeset, Bo
     let template = TEMPLATE_SOURCE.clone();
     let template = template.ok_or_else(|| BookError::Typeset("there is no template".to_owned()))?;
     compile(template, files)
+}
+
+/// What `cut_out` makes of each of `cuts`, on a few threads as each may take
+/// much memory.
+pub(crate) fn on_threads<C: Sync, T: Send>(
+    cuts: &[C],
+    cut_out: impl Fn(&C) -> Result<T, BookError> + Send + Sync,
+) -> Result<Vec<T>, BookError> {
+    let threads = rayon::ThreadPoolBuilder::new()
+        .num_threads(MAX_THREADS)
+        .build()
+        .map_err(|e| BookError::Typeset(e.to_string()))?;
+    // All first: of several that fail, always the first one is named.
+    let cut: Vec<_> = threads.install(|| cuts.par_iter().map(cut_out).collect());
+    cut.into_iter().collect()
 }
 
 /// Leaves the map if its file is there, else the line.
@@ -204,7 +222,7 @@ impl Typeset {
 
     /// The same in memory. A page has a colour everywhere, so no pixel is
     /// transparent.
-    fn picture(&self, page: usize, dpi: f32) -> Result<RgbImage, BookError> {
+    pub(crate) fn picture(&self, page: usize, dpi: f32) -> Result<RgbImage, BookError> {
         let (page, options) = self.to_draw(page, dpi)?;
         let drawn = typst_render::render(page, &options);
         let rgb = drawn
@@ -229,7 +247,7 @@ impl Typeset {
     }
 }
 
-fn check_dpi(dpi: f32) -> Result<(), BookError> {
+pub(crate) fn check_dpi(dpi: f32) -> Result<(), BookError> {
     if dpi > 0.0 && dpi <= MOST_DPI {
         Ok(())
     } else {

@@ -12,7 +12,7 @@ use typst::{Library, World};
 use typst_layout::PagedDocument;
 
 use super::Typeset;
-use super::fonts::{FONT_FILES, FONTS};
+use super::fonts::{FONTS, Fonts};
 use crate::BookError;
 
 pub(super) const TEMPLATE: &str = include_str!("../typst/tourenbuch.typ");
@@ -24,13 +24,19 @@ pub(super) static TEMPLATE_SOURCE: LazyLock<Option<Source>> =
     LazyLock::new(|| source_of(TEMPLATE).ok());
 
 pub(super) fn source_of(template: &str) -> Result<Source, BookError> {
-    Ok(Source::new(file_id(TEMPLATE_NAME)?, template.to_owned()))
+    named_source(TEMPLATE_NAME, template)
+}
+
+/// A template with the name it has in messages.
+pub(crate) fn named_source(name: &str, template: &str) -> Result<Source, BookError> {
+    Ok(Source::new(file_id(name)?, template.to_owned()))
 }
 
 /// All there is for Typst: the template, the files in memory and the fonts.
 struct Memory {
     main: Source,
     files: HashMap<FileId, Bytes>,
+    fonts: &'static Fonts,
 }
 
 fn file_id(name: &str) -> Result<FileId, BookError> {
@@ -38,8 +44,18 @@ fn file_id(name: &str) -> Result<FileId, BookError> {
     Ok(RootedPath::new(VirtualRoot::Project, path).intern())
 }
 
+/// Sets a book.
 pub(super) fn compile(main: Source, files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
-    if FONTS.fonts.len() != FONT_FILES.len() {
+    compile_with(&FONTS, main, files)
+}
+
+/// Sets the pages of `main`, which sees `files` by their names.
+pub(crate) fn compile_with(
+    fonts: &'static Fonts,
+    main: Source,
+    files: HashMap<String, Vec<u8>>,
+) -> Result<Typeset, BookError> {
+    if !fonts.complete {
         return Err(BookError::Typeset("a font cannot be read".to_owned()));
     }
     let memory = Memory {
@@ -48,6 +64,7 @@ pub(super) fn compile(main: Source, files: HashMap<String, Vec<u8>>) -> Result<T
             .into_iter()
             .map(|(name, bytes)| Ok((file_id(&name)?, Bytes::new(bytes))))
             .collect::<Result<_, BookError>>()?,
+        fonts,
     };
     let Warned { output, warnings } = typst::compile::<PagedDocument>(&memory);
     // Typst remembers what it did, photos included; two books are enough.
@@ -72,11 +89,11 @@ pub(super) fn refused(errors: &[SourceDiagnostic]) -> BookError {
 
 impl World for Memory {
     fn library(&self) -> &LazyHash<Library> {
-        &FONTS.library
+        &self.fonts.library
     }
 
     fn book(&self) -> &LazyHash<FontBook> {
-        &FONTS.book
+        &self.fonts.book
     }
 
     fn main(&self) -> FileId {
@@ -96,7 +113,7 @@ impl World for Memory {
     }
 
     fn font(&self, index: usize) -> Option<Font> {
-        FONTS.fonts.get(index).cloned()
+        self.fonts.fonts.get(index).cloned()
     }
 
     fn today(&self, _: Option<Duration>) -> Option<Datetime> {

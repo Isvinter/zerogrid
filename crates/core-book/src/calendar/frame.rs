@@ -188,12 +188,12 @@ fn cost(shot: &Shot, faces: &[Face], field: Rect, share: f32) -> f32 {
 }
 
 /// From where to where something goes, in pixels.
-type Span = (f32, f32);
+pub(super) type Span = (f32, f32);
 
 /// What there is of a face on the photo, without its air and with it.
-struct Face {
-    box_x: Span,
-    box_y: Span,
+pub(super) struct Face {
+    pub(super) box_x: Span,
+    pub(super) box_y: Span,
     airy_x: Span,
     airy_y: Span,
 }
@@ -205,7 +205,7 @@ impl Face {
 }
 
 /// The largest first.
-fn faces_of(shot: &Shot) -> Vec<Face> {
+pub(super) fn faces_of(shot: &Shot) -> Vec<Face> {
     let boxes = shot.faces.iter().filter(|face| {
         let [_, _, w, h] = face;
         face.iter().all(|v| v.is_finite()) && *w > 0.0 && *h > 0.0
@@ -329,7 +329,7 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> Fit {
 /// The first and the last pixel a part can begin at to show all of `span`. If
 /// that is larger than the part, the first is behind the last, and in between
 /// the part shows nothing but `span`.
-fn starts((from, to): Span, part: f32) -> Span {
+pub(super) fn starts((from, to): Span, part: f32) -> Span {
     ((to - part - SLACK).ceil(), (from + SLACK).floor())
 }
 
@@ -341,7 +341,7 @@ fn best_starts(span: Span, part: f32) -> Span {
 }
 
 /// What two ranges have in common.
-fn common(a: Span, b: Span) -> Option<Span> {
+pub(super) fn common(a: Span, b: Span) -> Option<Span> {
     let both = (a.0.max(b.0), a.1.min(b.1));
     (both.0 <= both.1).then_some(both)
 }

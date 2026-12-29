@@ -463,7 +463,50 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     let (width, height) = image.dimensions();
     let scale = pixels_per_mm(width, height, w_mm, h_mm);
     let [x, y, part_w, part_h] = window(width, height, w_mm, h_mm, crop);
-    let mut shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
+    let shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
+    for_place(shown, w_mm, h_mm, scale, dpi)
+}
+
+/// The same for a given part of the copy: left, top, width and height in
+/// pixels. What of it is beyond the photo shows the photo as in a mirror.
+pub(crate) fn cut_part(
+    copy: &Path,
+    [x, y, part_w, part_h]: [i64; 4],
+    w_mm: f32,
+    h_mm: f32,
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
+    let image = read_copy(copy)?;
+    let (width, height) = image.dimensions();
+    let side = |part: i64, whole: u32| {
+        let within = 1..=2 * i64::from(whole);
+        let side = within.contains(&part).then_some(part as u32);
+        side.ok_or_else(|| picture_error("the part of it has no size"))
+    };
+    let (shown_w, shown_h) = (side(part_w, width)?, side(part_h, height)?);
+    let mirrored = |at: i64, whole: u32| {
+        let whole = i64::from(whole);
+        let at = if at < 0 { -1 - at } else { at };
+        let at = if at < whole { at } else { 2 * whole - 1 - at };
+        at.clamp(0, whole - 1) as u32
+    };
+    let shown = RgbImage::from_fn(shown_w, shown_h, |column, row| {
+        let from_left = mirrored(x + i64::from(column), width);
+        *image.get_pixel(from_left, mirrored(y + i64::from(row), height))
+    });
+    let scale = pixels_per_mm(shown_w, shown_h, w_mm, h_mm);
+    for_place(shown, w_mm, h_mm, scale, dpi)
+}
+
+/// What a place shows, with `scale` pixels on a millimetre, made smaller if it
+/// has more than `dpi`.
+fn for_place(
+    mut shown: RgbImage,
+    w_mm: f32,
+    h_mm: f32,
+    scale: f32,
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
     if scale * MM_PER_INCH > dpi {
         let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
         shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
@@ -509,7 +552,7 @@ fn smaller(copy: &Path, side: u32) -> Result<Vec<u8>, BookError> {
     encode(&image, SMALL_QUALITY)
 }
 
-fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
+pub(crate) fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
     let bytes = std::fs::read(copy)
         .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
     Ok(decode(&bytes)?.0)
@@ -1362,5 +1405,36 @@ pub(crate) mod tests {
         assert!(bad[0].starts_with("notes.jpg: "), "{}", bad[0]);
         assert!(bad[1].starts_with("gone.jpg: "), "{}", bad[1]);
         assert!(bad.iter().all(|b| !b.contains(folder.as_ref())), "{bad:?}");
+    }
+
+    #[test]
+    fn a_part_beyond_the_photo_shows_it_as_in_a_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("a.jpg");
+        // Lighter to the right, by 2 a pixel.
+        let image = RgbImage::from_fn(100, 60, |x, _| [2 * x as u8; 3].into());
+        std::fs::write(&copy, encode(&image, 100).unwrap()).unwrap();
+        let shown = |part: [i64; 4]| {
+            let [_, _, w, h] = part.map(|side| side as f32);
+            // 254 dpi: ten pixels on a millimetre.
+            let jpeg = cut_part(&copy, part, w / 10.0, h / 10.0, 254.0).unwrap();
+            decode(&jpeg).unwrap().0
+        };
+        let near = |image: &RgbImage, x: u32, expected: i32| {
+            let found = i32::from(image.get_pixel(x, 5).0[0]);
+            assert!((found - expected).abs() <= 4, "{x}: {found} {expected}");
+        };
+        let within = shown([20, 10, 30, 20]);
+        assert_eq!(within.dimensions(), (30, 20));
+        near(&within, 0, 40);
+        near(&within, 29, 98);
+        let beyond = shown([-10, -5, 120, 70]);
+        assert_eq!(beyond.dimensions(), (120, 70));
+        for (x, expected) in [(0, 18), (9, 0), (10, 0), (109, 198), (119, 180)] {
+            near(&beyond, x, expected);
+        }
+        for part in [[0, 0, 0, 10], [0, 0, 10, -1], [0, 0, 1 << 40, 10]] {
+            assert!(cut_part(&copy, part, 10.0, 10.0, 254.0).is_err());
+        }
     }
 }

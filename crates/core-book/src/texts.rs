@@ -176,8 +176,8 @@ pub(crate) fn metres(m: f64) -> String {
     format!("{} m", m.round() as i64)
 }
 
-fn day_and_month(date: Date) -> String {
-    let month = match date.month() {
+pub(crate) fn month_name(month: Month) -> &'static str {
+    match month {
         Month::January => "Januar",
         Month::February => "Februar",
         Month::March => "März",
@@ -190,8 +190,11 @@ fn day_and_month(date: Date) -> String {
         Month::October => "Oktober",
         Month::November => "November",
         Month::December => "Dezember",
-    };
-    format!("{}. {month}", date.day())
+    }
+}
+
+fn day_and_month(date: Date) -> String {
+    format!("{}. {}", date.day(), month_name(date.month()))
 }
 
 fn full_date(date: Date) -> String {

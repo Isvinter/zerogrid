@@ -1,15 +1,28 @@
 //! A wall calendar of twelve months, with its photos, holidays and birthdays.
 
+mod bleed;
+mod book;
+mod colour;
 mod days;
 mod fields;
 mod frame;
 mod holidays;
+mod lettering;
 mod plan;
+mod render;
 mod shortlist;
+mod strip;
 
+pub use book::{
+    CALENDAR_VERSION, Calendar, CalendarPhoto, CoverSheet, MonthSheet, Page, coarse, page_fields,
+    year_title,
+};
+pub use colour::{choose_colours, colours_of, tones};
 pub use days::{Cell, DayEntry, OwnDay, OwnKind, Sheet, sheet};
 pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};
 pub use holidays::{Holidays, Land, Regional, easter, holidays};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
+pub use render::{calendar_page, calendar_pdf, page_key};
 pub use shortlist::{Offer, Wanted, shortlist};
+pub use strip::no_room;
