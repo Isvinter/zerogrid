@@ -20,7 +20,7 @@
 - Alles hat einen Besitzer; ein Konto sieht, zählt und ändert nichts vom anderen.
 - Es entsteht immer nur eines, Buch oder Kalender; das Einordnen wartet so lange.
 - Blatt 297 × 210 mm, Fotos 168 mm hoch, Leiste 42 mm, 1,2 mm zwischen Fotos. Zuschnitte und Anteile wie in der Spec. In der Leiste nichts näher als 8 mm am Rand; Beschnitt 3 mm nur beim Druck-PDF.
-- Schrift Lato Regular und Bold, beigelegt mit OFL. Monat und Jahr 9,5 mm, Tage 6,7 mm, Wochentage 3,7 mm, Eintragungen 4,6 mm. Kontrast mindestens 4,5 : 1.
+- Schrift Lato Regular und Bold, beigelegt mit OFL. Monat und Jahr 9,5 mm, Tage 6,0 mm, Wochentage 3,7 mm, Eintragungen 4,6 mm. Kontrast mindestens 4,5 : 1.
 - Vorauswahl höchstens 25 Fotos je Monat, Bewertung höchstens 150 je Kalender; nach dem Erstellen bleiben je Monat höchstens 8 Fotos außerhalb der Blätter. Grob heißt unter 150 dpi.
 - Tests brauchen kein Ollama, kein Netz, keine echten Fotos. Echte Fotos und Namen kommen nicht ins Repo und nicht in Berichte. Beispielnamen: Emma, Oma, Opa, Paul.
 - Die Uhr und den Zufall liest nur, wer sie hineinreicht: Gleiche Eingaben geben denselben Kalender.

@@ -14,7 +14,7 @@ const ROOM: f32 = WIDTH - 2.0 * MARGIN;
 
 const MONTH_SIZE: f32 = 9.5;
 const WEEKDAY_SIZE: f32 = 3.7;
-const NUMBER_SIZE: f32 = 6.7;
+const NUMBER_SIZE: f32 = 6.0;
 /// Of the entries in one line.
 const ENTRY_SIZE: f32 = 4.6;
 /// Of the entries in two lines.
@@ -22,9 +22,9 @@ const SMALLER: [f32; 5] = [4.2, 4.0, 3.8, 3.6, 3.4];
 
 // The baselines, and the middle of the dots.
 const MONTH_LINE: f32 = PHOTOS + 13.0;
-const WEEKDAY_LINE: f32 = PHOTOS + 22.6;
-const NUMBER_LINE: f32 = PHOTOS + 29.8;
-const DOT_LINE: f32 = PHOTOS + 32.9;
+const WEEKDAY_LINE: f32 = PHOTOS + 22.9;
+const NUMBER_LINE: f32 = PHOTOS + 29.6;
+const DOT_LINE: f32 = PHOTOS + 32.7;
 
 /// Between the month and its year.
 const BEFORE_YEAR: f32 = 2.5;

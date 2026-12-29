@@ -172,3 +172,25 @@ fn equal_columns(first: (i32, u8), february: usize, days: usize) {
         assert_eq!(dots.len(), if index == february { 2 } else { 0 });
     }
 }
+
+/// The user chose the numbers a little smaller than would just fit.
+#[test]
+fn weekday_and_dot_are_near_to_the_number() {
+    let mut calendar = empty((2028, 1));
+    calendar.own = vec![birthday(1, "Emma", (1, 21))];
+    let strip = strip(&calendar, 0);
+    let days: Vec<&Line> = strip.lines.iter().filter(|l| l.anchor == 0.5).collect();
+    assert_eq!(days.len(), 2 * 31);
+    let (weekday, number) = (days[40], days[41]);
+    assert_eq!(
+        (&*weekday.parts[0].text, &*number.parts[0].text),
+        ("Fr", "21")
+    );
+    assert_eq!((weekday.parts[0].size, number.parts[0].size), (3.7, 6.0));
+    // A digit of Lato is 0.72 times its size high.
+    let above = number.y - 0.72 * 6.0 - weekday.y;
+    assert!((2.3..=2.5).contains(&above), "{above}");
+    let [x, y] = strip.dots[0];
+    assert_eq!(x, number.x);
+    assert!((y - number.y - 3.1).abs() < 0.001, "{y}");
+}

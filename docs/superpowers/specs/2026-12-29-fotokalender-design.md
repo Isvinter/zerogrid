@@ -168,7 +168,8 @@ private Fotos und liegt deshalb nicht im Repo; ihre Maße stehen hier.
 ```
 
 - Alle Tage in einer Zeile, darüber der Wochentag. Samstage fett, Sonn- und Feiertage in einem warmen Ton, ein Punkt
-  unter Geburtstagen und eigenen Tagen. Die Zahlen sind so groß, wie 31 in eine Zeile passen (etwa 6,7 mm Schriftgröße).
+  unter Geburtstagen und eigenen Tagen. Die Zahlen haben 6,0 mm Schriftgröße, etwas
+  weniger, als 31 in einer Zeile zuließen (Wunsch des Nutzers nach der Probe).
 - Rechts oben die Feiertage und Geburtstage des Monats. Wird es zu viel, geht Base auf zwei Zeilen und wird kleiner.
   Reicht auch das nicht, sagt Base beim Blatt, was nicht hineinpasst; still fallen lässt es nichts.
 - Maße der Probe: 10 mm Rand links und rechts, Monat fett und Jahr blasser mit 9,5 mm Schriftgröße, Wochentage 3,7 mm,
