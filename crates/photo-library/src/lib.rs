@@ -10,6 +10,7 @@
 
 mod date;
 mod face_pictures;
+mod people;
 mod preview;
 mod read;
 mod store;
@@ -21,6 +22,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 use uuid::Uuid;
 
+pub use people::{Group, Limits, Named, People, Standing, sort_out};
 pub use read::{ReadEnd, ReadProgress, Seen, print_of};
 pub use store::{Content, FaceRow, Library, NewFace, Person, TourPrint, Verdict};
 

@@ -5134,6 +5134,7 @@ dependencies = [
  "face-prints",
  "kamadak-exif",
  "picture-tools",
+ "rayon",
  "rusqlite",
  "serde_json",
  "sha2 0.11.1",
