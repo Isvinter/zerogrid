@@ -131,6 +131,20 @@ test("a refused download is told also before the first time", () => {
   assert.match(sideOf(state({ model: "missing", problem: "faces_model_download" }), false).problem, /laden/);
 });
 
+test("a state that cannot be read is told, with or without an older one", () => {
+  assert.equal(sideOf(null, true), null);
+  assert.equal(sideOf(null, true, "unknown").problem, de["people.problem.state"]);
+  assert.equal(sideOf(null, true, "unknown").hasSwitch, false);
+  // "Datenbankfehler" alone does not say of what.
+  assert.equal(sideOf(null, true, "storage").problem, de["people.problem.state"]);
+  assert.match(sideOf(state(), true, "library_newer").problem, /neueren Version/);
+  assert.equal(sideOf(state(), true, "library_newer").hasSwitch, true);
+  // The sign-in page covers it.
+  assert.equal(sideOf(null, true, "not_signed_in"), null);
+  assert.equal(rowLine(null, "unknown"), "Nicht lesbar");
+  assert.equal(rowLine(null, "not_signed_in"), "");
+});
+
 test("the row of the settings", () => {
   assert.equal(rowLine(null), "");
   assert.equal(rowLine(state({ on: false })), "Ausgeschaltet");

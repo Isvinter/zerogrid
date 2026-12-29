@@ -63,8 +63,8 @@ export class LibraryView {
   private readonly tabs = new LibraryTabs(() => this.arrange());
   /** The area is in sight, whichever tab; `active`: "Alle Fotos" is. */
   private open = false;
-  /** Opened from "Personen": what gets the focus back, as that photo is none of the grid. */
-  private fromPeople: (() => void) | null = null;
+  /** Opened from "Personen", as that photo is none of the grid: is told once it is closed. */
+  private fromPeople: ((focus: boolean) => void) | null = null;
   private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
   private readonly finds = new LibraryFinds(library.find);
   private readonly again = new Soon(AGAIN_MS, () => this.look(true));
@@ -90,7 +90,12 @@ export class LibraryView {
     this.photo = new LibraryPhoto(this.pane, [$("library-scroll"), $("people-pane")], {
       neighbour: (hit, by) => (this.fromPeople ? null : this.grid.neighbour(hit, by)),
       shown: (hit) => this.fromPeople ?? void this.grid.reach(hit),
-      closed: () => (this.fromPeople ? this.fromPeople() : this.grid.focusCurrent()),
+      closed: (focus) => {
+        const { fromPeople } = this;
+        this.fromPeople = null;
+        if (fromPeople) fromPeople(focus);
+        else if (focus) this.grid.focusCurrent();
+      },
       gone: () => this.again.soon(),
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
@@ -103,7 +108,7 @@ export class LibraryView {
       personChanged: (id, now) => {
         if (this.person?.id === id) this.person = now;
       },
-      openPhoto: (hit, back) => this.openPhoto(hit, back),
+      openPhoto: (hit, closed) => this.openPhoto(hit, closed),
       confirm: (text) => host.confirm(text),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
@@ -155,21 +160,15 @@ export class LibraryView {
     $("library").hidden = $("library-scroll").hidden = !all;
     $("people").hidden = all;
     // One that was opened from the other tab, or before the area went.
-    if (all || !this.open) this.closeFromPeople();
+    if (this.fromPeople !== null && (all || !this.open)) this.photo.close(false);
     this.people.setActive(this.open && !all);
     this.setAllActive(this.open && all);
   }
 
-  /** `back`: what gets the focus once it is closed; `null`: the grid. */
-  private openPhoto(hit: LibraryHit, back: (() => void) | null): void {
-    this.fromPeople = back;
+  /** `closed`: is told once it is closed; `null`: it is one of the grid. */
+  private openPhoto(hit: LibraryHit, closed: ((focus: boolean) => void) | null): void {
+    this.fromPeople = closed;
     this.photo.open(hit);
-  }
-
-  private closeFromPeople(): void {
-    if (this.fromPeople === null) return;
-    this.photo.close(false);
-    this.fromPeople = null;
   }
 
   /** All photos of a person: nothing else that was looked for narrows them. */
@@ -241,7 +240,6 @@ export class LibraryView {
     this.state = null;
     this.clearQuery();
     // With the focus in it that goes to something that is always there.
-    this.fromPeople = null;
     this.photo.close(true);
     this.people.reset();
     this.grid.reset();

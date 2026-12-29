@@ -43,10 +43,10 @@ export class PeopleSide {
     this.draw(null, false);
   }
 
-  /** `any`: persons are known, or there is something to ask. */
-  draw(state: FacesState | null, any: boolean): void {
+  /** `any`: persons are known, or there is something to ask. `failed`: a code, why the state could not be read. */
+  draw(state: FacesState | null, any: boolean, failed: string | null = null): void {
     const focused = document.activeElement;
-    const side = state && sideOf(state, any);
+    const side = sideOf(state, any, failed);
     this.switch.box.hidden = side?.hasSwitch !== true;
     this.switch.input.checked = state?.on === true;
     say(this.problem, side?.problem ?? "");

@@ -18,8 +18,8 @@ export interface LibraryPhotoHost {
   neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null;
   /** This photo is in sight now. */
   shown(hit: LibraryHit): void;
-  /** The view closed with the focus in it. */
-  closed(): void;
+  /** The view closed; `focus`: it had the focus, which is to go back to where it was opened. */
+  closed(focus: boolean): void;
   /** The photo is not known any more, or cannot be asked about. */
   gone(): void;
   openTour(tour: string, photo: string): void;
@@ -123,7 +123,7 @@ export class LibraryPhoto {
     this.picture.replaceChildren();
     this.el.hidden = true;
     for (const el of this.below) el.inert = false;
-    if (focus && inside) this.host.closed();
+    this.host.closed(focus && inside);
   }
 
   /** There is another answer: the view closes if something else is looked for now, or if its photo is gone. */

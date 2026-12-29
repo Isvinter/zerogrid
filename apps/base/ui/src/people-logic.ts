@@ -134,8 +134,20 @@ export interface Side {
   hasSwitch: boolean;
 }
 
-/** What the sidebar says of the search; `any`: persons are known, or there is something to ask. */
-export function sideOf(state: FacesState, any: boolean): Side {
+/**
+ * What the sidebar says of the search; `any`: persons are known, or there is something to ask. `failed`: why the state
+ * could not be read, so that `state` is an older one, or none.
+ */
+export function sideOf(state: FacesState | null, any: boolean, failed: string | null = null): Side | null {
+  // Without an account the sign-in page covers it.
+  if (failed === null || failed === "not_signed_in") return state && sideOfState(state, any);
+  // "Datenbankfehler" alone does not say of what.
+  const problem = failed === "storage" ? say("people.problem.state") : peopleProblem(failed, "people.problem.state");
+  const nothing: Side = { text: "", bar: null, act: null, problem: "", hasSwitch: false };
+  return { ...(state === null ? nothing : sideOfState(state, any)), problem };
+}
+
+function sideOfState(state: FacesState, any: boolean): Side {
   const { model, on, running, paused } = state;
   const side: Side = { text: "", bar: null, act: null, problem: "", hasSwitch: any || model === "ready" };
   if (model === "loading") {
@@ -160,7 +172,8 @@ export function sideOf(state: FacesState, any: boolean): Side {
 }
 
 /** The value of the row "Personen" in "Einstellungen". */
-export function rowLine(state: FacesState | null): string {
+export function rowLine(state: FacesState | null, failed: string | null = null): string {
+  if (failed !== null && failed !== "not_signed_in") return say("people.row.failed");
   if (state === null) return "";
   if (!state.on) return say("people.row.off");
   return say(state.model === "missing" || state.model === "broken" ? "people.row.no_model" : "people.row.on");

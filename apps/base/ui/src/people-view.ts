@@ -8,27 +8,26 @@ import { problemLine } from "./folders-logic";
 import { button, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
 import { Soon } from "./library-logic";
-import { held, PeopleBoard, type AnySlot } from "./people-board";
-import { GroupCard, QuestionCard, say, type CardHost } from "./people-cards";
-import { FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, saidIgnored, saidNamed, speakWith, type Act } from "./people-logic";
+import { held, PeopleBoard, type Answer, type AnySlot } from "./people-board";
+import { PeopleAnswers } from "./people-answers";
+import { GroupCard, pressOnce, QuestionCard, say } from "./people-cards";
+import { FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, speakWith, type Act } from "./people-logic";
 import { PersonList, RenameDialog } from "./people-persons";
-import { Section, type AnyCard, type Kind } from "./people-section";
+import { FEW, isLost, Section, type AnyCard, type Kind } from "./people-section";
 import { PeopleSide } from "./people-side";
 
 speakWith(t, currentLocale);
 
 /** While faces are searched, the persons are asked for again so often at most. */
 const AGAIN_MS = 4000;
-/** So many cards of a kind are there at first: the questions are not to be far below the groups. */
-const FEW = { group: 3, question: 6 };
 
 export interface PeopleHost {
   /** Shows the photos of a person under "Alle Fotos". */
   show(person: Person): void;
   /** A person has another name now, or became another one; `null`: they are gone. */
   personChanged(person: string, now: { id: string; name: string } | null): void;
-  /** Shows a photo in large; `back` takes the focus once it is closed. */
-  openPhoto(hit: LibraryHit, back: () => void): void;
+  /** Shows a photo in large; `closed` is told in any case, and gets the focus back with `focus`. */
+  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void;
   confirm(text: string): Promise<boolean>;
   clearMessage(): void;
   showError(e: unknown): void;
@@ -54,12 +53,12 @@ export class PeopleView {
   private readonly rename: RenameDialog;
   private readonly cards = new Map<AnySlot, AnyCard>();
   private readonly board: PeopleBoard;
+  private readonly answers: PeopleAnswers;
   private readonly watch = new FacesWatch(faces.state, () => this.drawSearch());
   private readonly again = new Soon(AGAIN_MS, () => this.board.ask());
   private act: Act | null = null;
   /** One thing at a time: a second click does nothing. */
   private acting = false;
-  private releasing: ReturnType<typeof setTimeout> | undefined;
   private active = false;
   /** The focus is on its way to the next card. */
   private moving = false;
@@ -88,6 +87,18 @@ export class PeopleView {
       },
       back: (slot) => this.focusCard(slot),
     });
+    this.answers = new PeopleAnswers(this.board, {
+      send: (slot, answer) => this.send(slot, answer),
+      show: (text) => this.show(text),
+      tell: (text) => this.tell(text),
+      openPhoto: (hit, closed) => host.openPhoto(hit, closed),
+      focusLost: () => this.focusTop(),
+      clearMessage: () => host.clearMessage(),
+      showError: (e) => host.showError(e),
+    });
+    // What the focus goes to after an answer may be any button.
+    pressOnce(pane);
+    pressOnce(side);
     this.side = new PeopleSide(side, {
       act: (act) => void this.doAct(act),
       setOn: (on) => void this.run(() => faces.setOn(on)),
@@ -111,7 +122,7 @@ export class PeopleView {
     this.unignore.className = "link";
     this.unignore.addEventListener("click", () => void this.askAgain());
     this.ignored.append(this.ignoredText, " · ", this.unignore);
-    this.undo.addEventListener("click", () => void this.takeBack());
+    this.undo.addEventListener("click", () => void this.answers.takeBack());
     this.told.append(this.toldText, this.undo);
     this.scroll.append(this.failed, this.intro, this.persons.el, this.groups.el, this.questions.el, this.ignored);
     pane.append(this.scroll, this.told, this.live);
@@ -141,7 +152,7 @@ export class PeopleView {
   reset(): void {
     this.account++;
     this.again.drop();
-    clearTimeout(this.releasing);
+    this.answers.reset();
     this.acting = false;
     this.rename.reset();
     this.cards.clear();
@@ -152,70 +163,7 @@ export class PeopleView {
     if (this.active) void this.watch.refresh();
   }
 
-  // --- answers ------------------------------------------------------------------
-
-  private readonly cardHost: CardHost = {
-    persons: () => this.board.persons,
-    name: (slot, chosen, name) =>
-      this.answer(slot, async () => void (await people.name(chosen, name)), chosen, saidNamed(this.shownName(name), chosen.length)),
-    ignore: (slot, chosen) => this.answer(slot, () => people.ignore(chosen), chosen, saidIgnored(chosen.length)),
-    answer: (slot, yes) => {
-      const { face, person } = slot.question;
-      const name = this.board.persons.find(({ id }) => id === person)?.name ?? "";
-      this.answer(slot, () => people.answer(face, person, yes), [face], yes ? saidNamed(name, 1) : t("people.said.no", { name }));
-    },
-    other: (slot, name) => {
-      const { face, person } = slot.question;
-      const here = this.here();
-      const run = async () => {
-        await people.answer(face, person, false);
-        // Else the name would go to another account.
-        if (here()) await people.name([face], name);
-      };
-      this.answer(slot, run, [face], saidNamed(this.shownName(name), 1));
-    },
-    openPhoto: (hit, back) => this.host.openPhoto(hit, back),
-    letGo: () => {
-      // The focus may be on its way to another card.
-      clearTimeout(this.releasing);
-      this.releasing = setTimeout(() => this.board.release());
-    },
-  };
-
-  /** As the person is called already, however it was typed. */
-  private shownName(name: string): string {
-    return personNamed(this.board.persons, name)?.name ?? name;
-  }
-
-  private answer(slot: AnySlot, run: () => Promise<void>, chosen: string[], said: string): void {
-    const at = this.slotsOf(slot.kind).indexOf(slot);
-    if (at < 0) return;
-    this.host.clearMessage();
-    this.toldText.textContent = "";
-    this.moving = true;
-    void this.board.answer(slot, { run, faces: chosen, said });
-    this.moving = false;
-    // The next one of its kind has its place now.
-    const same = this.slotsOf(slot.kind);
-    const next = same[Math.min(at, same.length - 1)] ?? this.board.groups[0] ?? this.board.questions[0];
-    if (next) this.focusCard(next);
-    else this.focusTop();
-  }
-
-  private async takeBack(): Promise<void> {
-    const said = this.board.last?.said ?? "";
-    this.host.clearMessage();
-    this.toldText.textContent = "";
-    const here = this.here();
-    try {
-      await this.board.undo(t("people.undone"));
-    } catch (e) {
-      if (!here()) return;
-      this.toldText.textContent = said;
-      this.render();
-      this.host.showError(e);
-    }
-  }
+  // --- persons ------------------------------------------------------------------
 
   private async askAgain(): Promise<void> {
     if (await this.change(() => people.unignore())) this.tell(t("people.unignored"));
@@ -330,16 +278,19 @@ export class PeopleView {
       this.intro.hidden = intro === null;
       say(this.introText, intro?.text ?? "");
       say(this.introAct, this.act === null ? "" : t(`people.act.${this.act}`));
-      this.side.draw(known || failed !== null ? this.watch.state : null, !known || this.any());
+      const { state, failed: unread } = this.watch;
+      // The same reason twice says no more.
+      this.side.draw(known || failed !== null ? state : null, !known || this.any(), unread === failed ? null : unread);
     });
   }
 
   /** If what had the focus goes, something else gets it. */
   private keepFocus(change: () => void): void {
     const focused = document.activeElement;
-    const inside = focused !== null && this.pane.contains(focused);
+    // The menu of a person goes with them.
+    const inside = focused !== null && (this.pane.contains(focused) || focused.closest("#people-menu") !== null);
     change();
-    if (inside && this.active && !this.moving && focused.getClientRects().length === 0) this.focusTop();
+    if (inside && this.active && !this.moving && isLost()) this.focusTop();
   }
 
   private drawSection(section: Section, left: number): void {
@@ -361,7 +312,7 @@ export class PeopleView {
   private cardOf(slot: AnySlot): AnyCard {
     let card = this.cards.get(slot);
     if (card === undefined) {
-      card = slot.kind === "group" ? new GroupCard(slot, this.cardHost) : new QuestionCard(slot, this.cardHost);
+      card = slot.kind === "group" ? new GroupCard(slot, this.answers) : new QuestionCard(slot, this.answers);
       this.cards.set(slot, card);
     }
     return card;
@@ -387,10 +338,32 @@ export class PeopleView {
     if (el?.isConnected && el.getClientRects().length > 0) this.scroll.scrollTop += el.getBoundingClientRect().top - before;
   }
 
-  /** Says it once, and shows it until the next answer. */
-  private tell(text: string): void {
+  /** Sends an answer, and moves the focus to the card that has its place then. */
+  private send(slot: AnySlot, answer: Answer): void {
+    const at = this.slotsOf(slot.kind).indexOf(slot);
+    if (at < 0) return;
+    this.moving = true;
+    void this.board.answer(slot, answer);
+    this.moving = false;
+    const same = this.drawn(slot.kind);
+    const next = same[Math.min(at, same.length - 1)];
+    if (next) this.focusCard(next);
+    else this.focusTop();
+  }
+
+  /** The cards that are in the page. */
+  private drawn(kind: Kind): AnySlot[] {
+    return this.slotsOf(kind).filter((slot) => this.cards.get(slot)?.el.isConnected === true);
+  }
+
+  private show(text: string): void {
     this.toldText.textContent = text;
     this.render();
+  }
+
+  /** Says it once, and shows it until the next answer. */
+  private tell(text: string): void {
+    this.show(text);
     this.speak(text);
   }
 
@@ -401,15 +374,16 @@ export class PeopleView {
 
   private focusCard(slot: AnySlot): void {
     this.render();
-    if (this.active) this.cards.get(slot)?.focus();
+    const card = this.cards.get(slot);
+    if (this.active && card?.el.isConnected) card.focus();
+    else this.focusTop();
   }
 
   /** Something that is there. */
   private focusTop(): void {
     if (!this.active || document.querySelector("dialog[open]")) return;
-    const first = this.board.groups[0] ?? this.board.questions[0];
-    const card = first && this.cards.get(first);
-    if (card?.el.isConnected) card.focus();
+    const first = this.drawn("group")[0] ?? this.drawn("question")[0];
+    if (first) this.cards.get(first)!.focus();
     else if (!this.introAct.hidden && !this.intro.hidden) this.introAct.focus({ preventScroll: true });
     else if (!this.side.focus()) document.getElementById("library-tab-people")?.focus({ preventScroll: true });
   }

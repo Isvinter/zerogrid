@@ -2019,10 +2019,17 @@ export interface PeopleOverview {
 /** Who is who, as the user says it, for the open account or nobody. */
 export const people = {
   overview: () => invoke<PeopleOverview>("people_overview"),
-  /** Exactly these faces are this person, who is made if there is none of that name. */
-  name: (faces: string[], name: string) => invoke<string>("people_name", { faces, name }),
-  ignore: (faces: string[]) => invoke<void>("people_ignore", { faces }),
+  /**
+   * Exactly `faces` are this person, who is made if there is none of that name; `others` are somebody else.
+   * `insteadOf`: a person the faces are not.
+   */
+  name: (faces: string[], others: string[], name: string, insteadOf: string | null) =>
+    invoke<string>("people_name", { faces, others, name, insteadOf }),
+  /** `faces` do not matter; `others` are not among those. */
+  ignore: (faces: string[], others: string[]) => invoke<void>("people_ignore", { faces, others }),
   answer: (face: string, person: string, yes: boolean) => invoke<void>("people_answer", { face, person, yes }),
+  /** Puts back what was before the last `name`, `ignore` or `answer`, once; `not_found`: there is nothing to put back. */
+  takeBack: () => invoke<void>("people_take_back"),
   /** Takes back all that was said of a face. */
   undo: (face: string) => invoke<void>("people_undo", { face }),
   /** Returns the id of the person who has the name now: another one, if both became one. */

@@ -23,13 +23,13 @@ const overview = (more = {}) => ({ persons: [EMMA], ignored: 0, groups: [], more
 
 /** A board whose core answers `core.now`, or what `core.wait` holds back. */
 async function boardWith(now, held = () => false) {
-  const core = { now, asks: 0, wait: null, undone: [], undo: async () => {} };
+  const core = { now, asks: 0, wait: null, takenBack: 0, takeBack: async () => {} };
   const seen = { changed: 0, told: [], failed: [], back: [] };
   const it = { core, seen, held };
   it.board = new PeopleBoard(
     {
       overview: () => (core.asks++, core.wait === null ? Promise.resolve(core.now) : core.wait.promise),
-      undo: (face) => (core.undone.push(face), core.undo(face)),
+      takeBack: () => (core.takenBack++, core.takeBack()),
     },
     {
       changed: () => seen.changed++,
@@ -45,7 +45,7 @@ async function boardWith(now, held = () => false) {
 }
 
 const names = (slots) => slots.map(({ faces }) => faces[0]);
-const named = (run = async () => {}, faces = ["a0"]) => ({ run, faces, said: "Emma" });
+const named = (run = async () => {}) => ({ run, said: "Emma" });
 
 test("a draft confirms what is ticked and was seen, and nothing else", () => {
   const draft = new GroupDraft(group("a", 6));
@@ -59,6 +59,18 @@ test("a draft confirms what is ticked and was seen, and nothing else", () => {
   assert.equal(draft.rest(), 3);
   draft.toggle("a1");
   assert.equal(draft.touched, false);
+});
+
+test("those that were seen and taken out are told apart, also once the others are closed again", () => {
+  const draft = new GroupDraft(group("a", 6));
+  draft.all = true;
+  for (const face of ["a0", "a1", "a4"]) draft.see(face);
+  // Of the last one there is no picture.
+  for (const face of ["a1", "a4", "a5"]) draft.toggle(face);
+  assert.deepEqual(draft.others(), ["a1", "a4"]);
+  draft.all = false;
+  assert.deepEqual(draft.chosen(), ["a0"]);
+  assert.deepEqual(draft.others(), ["a1", "a4"]);
 });
 
 test("with all of them open, those that were scrolled into sight count too", () => {
@@ -120,6 +132,28 @@ test("while a question is worked on, the groups above it stay", async () => {
   await board.ask();
   assert.deepEqual(names(board.groups), ["a0"]);
   assert.deepEqual(names(board.questions), ["p", "r"]);
+});
+
+test("new groups come to a question that is worked on once none is left", async () => {
+  const it = await boardWith(overview({ questions: [question("p"), question("q")] }));
+  const { board, core } = it;
+  const [p] = board.questions;
+  it.held = (slot) => slot === p;
+  core.now = overview({ groups: [group("c")], more_groups: 2, questions: [question("r")] });
+  await board.ask();
+  assert.deepEqual(names(board.groups), ["c0"]);
+  assert.equal(board.groupsLeft, 3);
+  assert.equal(board.questions[0], p);
+});
+
+test("a question whose answer failed stays, but does not keep the groups", async () => {
+  const { board, core } = await boardWith(overview({ groups: [group("a")], questions: [question("p")] }));
+  const [p] = board.questions;
+  await board.answer(p, named(() => Promise.reject({ code: "storage", message: "" })));
+  core.now = overview({ groups: [group("c")] });
+  await board.ask();
+  assert.deepEqual(names(board.groups), ["c0"]);
+  assert.equal(board.questions[0], p);
 });
 
 test("after an answer the next card moves up at once, with what was typed there", async () => {
@@ -194,55 +228,76 @@ test("a card whose faces are all gone does not stay", async () => {
   assert.deepEqual(names(board.groups), ["b0"]);
 });
 
-test("the last answer is taken back face by face, and its card is back", async () => {
+test("the last answer is taken back as a whole, and its card is back", async () => {
   const { board, core, seen } = await boardWith(overview({ groups: [group("a"), group("b")] }));
   const [a] = board.groups;
   core.now = overview({ groups: [group("b")] });
-  await board.answer(a, named(undefined, ["a0", "a2"]));
+  await board.answer(a, named());
   core.now = overview({ groups: [group("a"), group("b")] });
-  // One of them is gone by now: there is nothing to take back.
-  core.undo = async (face) => {
-    if (face === "a0") throw { code: "not_found", message: "" };
-  };
   await board.undo("zurück");
   await settle();
-  assert.deepEqual(core.undone, ["a0", "a2"]);
+  assert.equal(core.takenBack, 1);
   assert.deepEqual(names(board.groups), ["a0", "b0"]);
   assert.equal(board.groups[0], a);
   assert.deepEqual(seen.back, [a.key]);
   assert.deepEqual(seen.told, ["Emma", "zurück"]);
   assert.equal(board.last, null);
   await board.undo("zurück");
-  assert.equal(core.undone.length, 2);
+  assert.equal(core.takenBack, 1);
   await board.answer(board.groups[0], named());
   await board.answer(board.groups[0], named());
   assert.equal(board.isOver(a), true);
 });
 
-test("an undo that fails can be tried again", async () => {
+test("an undo that fails can be tried again, but not if there is nothing to take back", async () => {
   const { board, core, seen } = await boardWith(overview({ groups: [group("a")] }));
   await board.answer(board.groups[0], named());
-  core.undo = () => Promise.reject({ code: "storage", message: "" });
+  core.takeBack = () => Promise.reject({ code: "storage", message: "" });
   await assert.rejects(board.undo("zurück"));
   assert.equal(board.last.said, "Emma");
+  core.takeBack = () => Promise.reject({ code: "not_found", message: "" });
+  await assert.rejects(board.undo("zurück"));
+  assert.equal(board.last, null);
   assert.deepEqual(seen.told, ["Emma"]);
 });
 
-test("of two answers the later one can be taken back, whichever is stored first", async () => {
+test("answers are stored in their order, one at a time: the core takes back the last one", async () => {
   const { board } = await boardWith(overview({ groups: [group("a"), group("b")] }));
   const [a, b] = board.groups;
   const wait = later();
-  const first = board.answer(a, { run: () => wait.promise, faces: ["a0"], said: "eins" });
-  await board.answer(b, { run: async () => {}, faces: ["b0"], said: "zwei" });
-  wait.resolve();
-  await first;
+  const begun = [];
+  const first = board.answer(a, { run: () => (begun.push("a"), wait.promise), said: "eins" });
+  const second = board.answer(b, { run: async () => void begun.push("b"), said: "zwei" });
+  await settle();
+  assert.deepEqual(begun, ["a"]);
+  // One that fails does not hold up the next.
+  wait.reject({ code: "storage", message: "" });
+  await Promise.all([first, second]);
+  assert.deepEqual(begun, ["a", "b"]);
   assert.equal(board.last.said, "zwei");
+});
+
+test("an answer that waits is not stored for another account", async () => {
+  const { board } = await boardWith(overview({ groups: [group("a"), group("b")] }));
+  const [a, b] = board.groups;
+  const wait = later();
+  let stored = 0;
+  const first = board.answer(a, named(() => wait.promise));
+  const second = board.answer(b, named(async () => void stored++));
+  board.reset();
+  // Those of the next account do not wait for it.
+  await board.change(async () => void (stored += 10));
+  wait.resolve();
+  await Promise.all([first, second]);
+  assert.equal(stored, 10);
 });
 
 test("another account: nothing of the last one stays, and late answers are dropped", async () => {
   const { board, core, seen } = await boardWith(overview({ groups: [group("a"), group("b")], ignored: 3 }));
   const wait = later();
   const failing = board.answer(board.groups[0], named(() => wait.promise));
+  // It is under way when the account changes.
+  await settle();
   core.wait = later();
   const old = core.wait;
   core.wait = null;

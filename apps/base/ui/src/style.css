@@ -1070,3 +1070,4 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 }
 .name-field-list li { padding: var(--zg-space-2) var(--zg-space-3); border-radius: var(--zg-space-2); overflow-wrap: anywhere; cursor: pointer; }
 .name-field-list li:is(:hover, [aria-selected="true"]) { background: var(--zg-selected); }
+.people-card button[aria-disabled="true"] { opacity: 0.45; cursor: default; }

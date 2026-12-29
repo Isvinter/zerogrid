@@ -15,7 +15,7 @@ export interface PeopleSettingsHost {
 }
 
 export class PeopleSettings {
-  private readonly watch = new FacesWatch(faces.state, () => this.host.stateChanged(rowLine(this.watch.state)));
+  private readonly watch = new FacesWatch(faces.state, () => this.host.stateChanged(rowLine(this.watch.state, this.watch.failed)));
   private acting = false;
   /** Counts the accounts. */
   private account = 0;

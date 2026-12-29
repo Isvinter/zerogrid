@@ -18,11 +18,16 @@ const SEEN = 0.45;
 
 export interface CardHost {
   persons(): readonly Known[];
-  name(slot: GroupSlot, faces: string[], name: string): void;
-  ignore(slot: GroupSlot, faces: string[]): void;
-  answer(slot: QuestionSlot, yes: boolean): void;
+  /** `others` were seen and taken out. */
+  name(slot: GroupSlot, faces: string[], others: string[], name: string): void;
+  ignore(slot: GroupSlot, faces: string[], others: string[]): void;
+  /** `name`: of the person that is asked about. */
+  answer(slot: QuestionSlot, yes: boolean, name: string): void;
   other(slot: QuestionSlot, name: string): void;
-  openPhoto(hit: LibraryHit, back: () => void): void;
+  /** `closed` is told in any case; `focus`: the focus is to go back. */
+  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void;
+  /** What was to have the focus is gone. */
+  focusLost(): void;
   /** The user may have let go of a card. */
   letGo(): void;
 }
@@ -35,6 +40,28 @@ const sight = new IntersectionObserver(
   },
   { threshold: 0.5 },
 );
+
+/** Runs `seen` each time the picture in `el` is loaded and in sight; `moved` hears of each coming and going. */
+function whenSeen(el: HTMLElement, face: string, seen: () => void, moved: (inSight: boolean) => void = () => {}): void {
+  let [there, inSight] = [false, false];
+  el.append(picture(face, () => {
+    there = true;
+    if (inSight) seen();
+  }));
+  watched.set(el, (now) => {
+    inSight = now;
+    if (there && now) seen();
+    moved(now);
+  });
+  sight.observe(el);
+}
+
+/** A key that is held down presses only the button it was pressed on, not those the focus goes to meanwhile. */
+export function pressOnce(el: HTMLElement): void {
+  el.addEventListener("keydown", (e) => {
+    if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target instanceof HTMLButtonElement) e.preventDefault();
+  });
+}
 
 abstract class Card<S extends AnySlot> {
   readonly el = make("div", "people-card");
@@ -102,12 +129,12 @@ export class GroupCard extends Card<GroupSlot> {
   constructor(slot: GroupSlot, host: CardHost) {
     super(slot, host);
     this.el.dataset.kind = "group";
-    this.field = this.nameField((name) => this.confirm((faces) => host.name(slot, faces, name)));
+    this.field = this.nameField((name) => this.confirm((faces, others) => host.name(slot, faces, others, name)));
     const ignore = button("", t("people.ignore"));
     ignore.dataset.act = "ignore";
     ignore.addEventListener("click", (e) => {
       // Not the second click of a double click: the next card has this place by then.
-      if (e.detail <= 1) this.confirm((faces) => host.ignore(slot, faces));
+      if (e.detail <= 1) this.confirm((faces, others) => host.ignore(slot, faces, others));
     });
     this.all.dataset.act = "all";
     this.all.addEventListener("click", () => {
@@ -166,9 +193,10 @@ export class GroupCard extends Card<GroupSlot> {
     this.field.focus();
   }
 
-  private confirm(run: (faces: string[]) => void): void {
-    const faces = this.slot.draft.chosen();
-    if (faces.length > 0) run(faces);
+  private confirm(run: (faces: string[], others: string[]) => void): void {
+    const { draft } = this.slot;
+    const faces = draft.chosen();
+    if (faces.length > 0) run(faces, draft.others());
     else this.field.tell(t("people.chosen.none"));
   }
 
@@ -193,26 +221,17 @@ export class GroupCard extends Card<GroupSlot> {
       this.drawLine();
       this.host.letGo();
     });
-    let [there, inSight] = [false, false];
-    const see = () => {
-      if (!there || !inSight) return;
+    const seen = () => {
       draft.see(face);
       this.drawLine();
     };
-    tile.append(picture(face, () => {
-      there = true;
-      see();
-    }));
-    watched.set(tile, (now) => {
-      inSight = now;
-      see();
+    whenSeen(tile, face, seen, (inSight) => {
       // The end of those in the page: more come.
-      if (now && tile === this.tiles.lastElementChild && this.limit < draft.shown().length) {
+      if (inSight && tile === this.tiles.lastElementChild && this.limit < draft.shown().length) {
         this.limit += STEP;
         this.draw();
       }
     });
-    sight.observe(tile);
     return tile;
   }
 
@@ -241,9 +260,14 @@ export class GroupCard extends Card<GroupSlot> {
 export class QuestionCard extends Card<QuestionSlot> {
   private readonly text = make("p", "people-question-text");
   private readonly yes = button("", t("people.yes"), "primary");
+  private readonly no = button("", t("people.no"));
+  /** Why it cannot be answered yet. */
+  private readonly unseen = make("p", "zg-status");
   private readonly toOther = button("", t("people.other"));
   private readonly field: NameField;
   private readonly photo = button("", "");
+  /** The whole photo is open: the user comes back to this card. */
+  private isOpen = false;
   /** The name of the person, as long as it is known. */
   private name = "";
 
@@ -255,31 +279,33 @@ export class QuestionCard extends Card<QuestionSlot> {
     this.photo.dataset.face = slot.question.face;
     this.photo.title = t("people.photo");
     this.photo.setAttribute("aria-label", t("people.photo"));
-    this.photo.append(picture(slot.question.face));
-    this.photo.addEventListener("click", () => host.openPhoto(slot.question.photo, () => this.photo.focus({ preventScroll: true })));
-    const no = button("", t("people.no"));
+    whenSeen(this.photo, slot.question.face, () => this.see());
+    this.photo.addEventListener("click", () => this.openPhoto());
+    const { yes, no, unseen } = this;
+    unseen.hidden = true;
+    unseen.dataset.state = "partial";
+    unseen.setAttribute("role", "status");
     // Not the second click of a double click: the next card has this place by then.
-    this.yes.addEventListener("click", (e) => e.detail <= 1 && host.answer(slot, true));
-    no.addEventListener("click", (e) => e.detail <= 1 && host.answer(slot, false));
-    this.toOther.addEventListener("click", () => this.openField(!this.isTouched()));
+    yes.addEventListener("click", (e) => e.detail <= 1 && this.answer(() => host.answer(slot, true, this.name)));
+    no.addEventListener("click", (e) => e.detail <= 1 && this.answer(() => host.answer(slot, false, this.name)));
+    this.toOther.addEventListener("click", () => this.openField(this.toOther.getAttribute("aria-expanded") !== "true"));
     this.field = this.nameField((name) => {
-      // It is that person after all.
-      if (personNamed([{ id: "", name: this.name }], name)) host.answer(slot, true);
-      else host.other(slot, name);
+      const isThem = personNamed([{ id: "", name: this.name }], name) !== null;
+      this.answer(() => (isThem ? host.answer(slot, true, this.name) : host.other(slot, name)));
     });
     this.field.el.addEventListener("keydown", (e) => {
       if (e.key !== "Escape" || e.isComposing) return;
       e.preventDefault();
       this.openField(false);
     });
-    this.yes.dataset.act = "yes";
+    yes.dataset.act = "yes";
     no.dataset.act = "no";
     this.toOther.dataset.act = "other";
-    for (const made of [this.photo, this.yes, no, this.toOther]) made.removeAttribute("id");
+    for (const made of [this.photo, yes, no, this.toOther]) made.removeAttribute("id");
     const actions = make("div", "people-card-actions");
-    actions.append(this.yes, no, this.toOther, this.field.el);
+    actions.append(yes, no, this.toOther, this.field.el);
     const beside = make("div", "people-question-beside");
-    beside.append(this.text, actions);
+    beside.append(this.text, actions, unseen);
     const line = make("div", "people-question");
     line.append(this.photo, beside);
     this.el.append(line);
@@ -295,10 +321,38 @@ export class QuestionCard extends Card<QuestionSlot> {
     const text = t("people.question", { name: this.name });
     say(this.text, text);
     this.el.setAttribute("aria-label", text);
+    // Not `disabled`: they keep the focus, and say why.
+    for (const act of [this.yes, this.no]) act.setAttribute("aria-disabled", String(!this.slot.seen));
+    if (this.slot.seen) say(this.unseen, "");
   }
 
   protected isTouched(): boolean {
-    return !this.field.el.hidden;
+    return this.isOpen || !this.field.el.hidden;
+  }
+
+  private see(): void {
+    if (this.slot.seen) return;
+    this.slot.seen = true;
+    this.draw();
+  }
+
+  /** Nobody can tell who it is without having seen them. */
+  private answer(run: () => void): void {
+    if (this.slot.seen) run();
+    else say(this.unseen, t("people.unseen"));
+  }
+
+  private openPhoto(): void {
+    this.isOpen = true;
+    this.see();
+    this.host.openPhoto(this.slot.question.photo, (focus) => {
+      this.isOpen = false;
+      if (focus) {
+        this.photo.focus({ preventScroll: true });
+        if (document.activeElement !== this.photo) this.host.focusLost();
+      }
+      this.host.letGo();
+    });
   }
 
   protected focusFirst(): void {

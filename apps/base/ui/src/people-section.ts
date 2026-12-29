@@ -8,6 +8,15 @@ import { leftLine } from "./people-logic";
 export type Kind = AnySlot["kind"];
 export type AnyCard = GroupCard | QuestionCard;
 
+/** So many cards of a kind are there at first: the questions are not to be far below the groups. */
+export const FEW = { group: 3, question: 6 };
+
+/** Nobody has the focus, or something that cannot be seen. */
+export function isLost(): boolean {
+  const focused = document.activeElement;
+  return focused === null || focused === document.body || focused.getClientRects().length === 0;
+}
+
 /** A heading with the number of those that wait, the cards, and a button for more of them. */
 export class Section {
   readonly el = make("section", "people-section");

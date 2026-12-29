@@ -1,6 +1,6 @@
 /** The known persons at the top of "Personen", each with a face, a number and a menu; and the dialog that renames one. */
 import { isCommandError, type Person } from "./api";
-import { openMenu } from "./action-bar";
+import { closeMenu, openMenu } from "./action-bar";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { icon } from "./icons";
@@ -37,8 +37,9 @@ export class PersonList {
   draw(persons: readonly Person[]): void {
     const focused = document.activeElement;
     const there = new Set(persons.map(({ id }) => id));
-    for (const [id, { el }] of this.rows) {
+    for (const [id, { el, more }] of this.rows) {
       if (there.has(id)) continue;
+      closeMenu(more);
       el.remove();
       this.rows.delete(id);
     }

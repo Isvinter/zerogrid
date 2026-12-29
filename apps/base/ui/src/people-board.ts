@@ -41,6 +41,11 @@ export class GroupDraft {
     return this.shown().filter((face) => this.seen.has(face) && this.isOn(face));
   }
 
+  /** Those the user saw and took out, also if they are not open any more: they are somebody else. */
+  others(): string[] {
+    return [...this.off].filter((face) => this.seen.has(face));
+  }
+
   /** How many more of the group there are, without those the user took out. */
   rest(): number {
     return Math.max(0, this.group.size - this.chosen().length - this.off.size);
@@ -69,21 +74,22 @@ export interface GroupSlot extends Slot {
 export interface QuestionSlot extends Slot {
   kind: "question";
   question: FaceQuestion;
+  /** The face, or its whole photo, was in sight: only then it can be answered. */
+  seen: boolean;
 }
 
 export type AnySlot = GroupSlot | QuestionSlot;
 
 export interface Answer {
   run(): Promise<void>;
-  /** Taken back with "Rückgängig". */
-  faces: string[];
   /** What is told once it is stored. */
   said: string;
 }
 
 export interface BoardCore {
   overview(): Promise<PeopleOverview>;
-  undo(face: string): Promise<void>;
+  /** Takes back the answer that was stored last. */
+  takeBack(): Promise<void>;
 }
 
 export interface BoardHost {
@@ -102,7 +108,7 @@ const ofGroup = (group: FaceGroup): GroupSlot => ({
 });
 
 const ofQuestion = (question: FaceQuestion): QuestionSlot => ({
-  kind: "question", key: `${question.face} ${question.person}`, faces: [question.face], question, typed: "", problem: null,
+  kind: "question", key: `${question.face} ${question.person}`, faces: [question.face], question, seen: false, typed: "", problem: null,
 });
 
 export class PeopleBoard {
@@ -115,7 +121,7 @@ export class PeopleBoard {
   /** A code: why the last overview could not be read. */
   failed: string | null = null;
   /** The last answer, as long as it can be taken back. */
-  last: { slot: AnySlot; at: number; faces: string[]; said: string } | null = null;
+  last: { slot: AnySlot; at: number; said: string } | null = null;
   private moreGroups = 0;
   private moreQuestions = 0;
   /** The last overview, while cards held back what is new in it. */
@@ -128,6 +134,8 @@ export class PeopleBoard {
   /** Counts the answers: only the newest one can be taken back. */
   private answers = 0;
   private account = 0;
+  /** What is stored, one after the other: the core takes back the last one. */
+  private queue: Promise<void> = Promise.resolve();
   /** The cards whose answers are not stored yet, or not taken back yet. */
   private readonly away = new Set<AnySlot>();
   private readonly core: BoardCore;
@@ -166,6 +174,7 @@ export class PeopleBoard {
     this.account++;
     this.asked++;
     this.open = 0;
+    this.queue = Promise.resolve();
     this.away.clear();
     this.known = false;
     this.persons = [];
@@ -205,13 +214,15 @@ export class PeopleBoard {
   private apply(overview: PeopleOverview): void {
     this.persons = overview.persons;
     this.ignored = overview.ignored;
-    const holds = (slot: AnySlot) => this.host.isHeld(slot) || (slot.problem !== null && slot.problem !== "not_found");
-    const asks = held(this.questions, holds);
+    // One that says why it was not stored stays too, but nobody has a hand on it.
+    const stays = (slot: AnySlot) => this.host.isHeld(slot) || (slot.problem !== null && slot.problem !== "not_found");
+    const asks = held(this.questions, stays);
     // The questions stand below the groups, and would move with them.
-    const groups = asks > 0 ? this.groups.length : held(this.groups, holds);
-    if (asks === 0) this.moreGroups = overview.more_groups;
+    const keeps = this.groups.length > 0 && this.questions.some((slot) => this.host.isHeld(slot));
+    const groups = keeps ? this.groups.length : held(this.groups, stays);
+    if (!keeps) this.moreGroups = overview.more_groups;
     this.moreQuestions = overview.more_questions;
-    this.groups = follow(this.groups, groups, asks > 0 ? [] : overview.groups.map(ofGroup), (slot, { draft, faces }) => {
+    this.groups = follow(this.groups, groups, keeps ? [] : overview.groups.map(ofGroup), (slot, { draft, faces }) => {
       slot.faces = faces;
       slot.draft.group = draft.group;
     });
@@ -222,7 +233,7 @@ export class PeopleBoard {
   }
 
   /** The card goes at once, and comes back if the answer cannot be stored. */
-  async answer(slot: AnySlot, { run, faces, said }: Answer): Promise<void> {
+  async answer(slot: AnySlot, { run, said }: Answer): Promise<void> {
     const at = this.listOf(slot).indexOf(slot as never);
     if (at < 0) return;
     this.listOf(slot).splice(at, 1);
@@ -234,7 +245,7 @@ export class PeopleBoard {
     this.begin();
     this.host.changed();
     try {
-      await run();
+      await this.store(run);
     } catch (e) {
       if (account !== this.account) return;
       slot.problem = codeOf(e);
@@ -245,12 +256,12 @@ export class PeopleBoard {
     }
     if (account !== this.account) return;
     this.away.delete(slot);
-    if (answer === this.answers) this.last = { slot, at, faces, said };
+    if (answer === this.answers) this.last = { slot, at, said };
     this.end();
     this.host.told(said);
   }
 
-  /** Takes the last answer back; fails as its commands do. */
+  /** Takes the last answer back; fails as `takeBack` does. */
   async undo(said: string): Promise<void> {
     const { last, answers } = this;
     if (last === null) return;
@@ -260,18 +271,14 @@ export class PeopleBoard {
     this.begin();
     this.host.changed();
     try {
-      for (const face of last.faces) {
-        await this.core.undo(face).catch((e: unknown) => {
-          // Its photo is gone, and with it what was said of it.
-          if (codeOf(e) !== "not_found") throw e;
-        });
-        if (account !== this.account) return;
-      }
+      await this.store(() => this.core.takeBack());
+      if (account !== this.account) return;
       this.putBack(last.slot, last.at);
     } catch (e) {
       if (account !== this.account) return;
       this.away.delete(last.slot);
-      if (answers === this.answers) this.last = last;
+      // `not_found`: there is nothing to take back, also the next time.
+      if (answers === this.answers && codeOf(e) !== "not_found") this.last = last;
       this.end();
       throw e;
     }
@@ -288,7 +295,7 @@ export class PeopleBoard {
     this.begin();
     this.host.changed();
     try {
-      await run();
+      await this.store(run);
     } catch (e) {
       // Nobody is there to hear of it.
       if (account === this.account) throw e;
@@ -307,6 +314,14 @@ export class PeopleBoard {
       return [slot];
     });
     this.host.changed();
+  }
+
+  /** Runs it once all before it is stored, unless another account is open by then. */
+  private store(run: () => Promise<void>): Promise<void> {
+    const { account } = this;
+    const stored = this.queue.then(() => (account === this.account ? run() : undefined));
+    this.queue = stored.catch(() => undefined);
+    return stored;
   }
 
   private listOf(slot: AnySlot): AnySlot[] {
