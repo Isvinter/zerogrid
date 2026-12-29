@@ -4,20 +4,29 @@
 //! A photo is its content, not its path: files with the same bytes are one
 //! photo, also across the folders of an account. Every entry has an owner, and
 //! every query names it.
+//!
+//! The faces on the photos of folders and tours are here too, with the persons
+//! the user named and what they said of each face.
 
 mod date;
+mod face_pictures;
+mod people;
 mod preview;
 mod read;
 mod store;
 
 use std::fmt;
+use std::io;
 use std::path::PathBuf;
 
 use thiserror::Error;
 use uuid::Uuid;
 
+pub use people::{Group, Limits, Named, People, Standing, sort_out};
 pub use read::{ReadEnd, ReadProgress, Seen, print_of};
-pub use store::{Content, Library, TourPrint};
+pub use store::{
+    Answer, Before, Content, FacePlace, FaceRow, Library, NewFace, Person, TourPrint, Verdict, Whom,
+};
 
 /// Whose folders and photos; `None`: of this device, without an account.
 pub type Owner = Option<Uuid>;
@@ -44,6 +53,13 @@ pub enum LibraryError {
     Moved,
     #[error("the file is a database of something else")]
     Foreign,
+    #[error("a name has 1 to 60 characters, and none that control the output")]
+    BadName,
+    /// Turned off, maybe while faces were searched; nothing was stored.
+    #[error("no faces are kept for this owner")]
+    FacesOff,
+    #[error("the picture of a face cannot be written: {0:?}")]
+    Unwritable(io::ErrorKind),
 }
 
 impl From<rusqlite::Error> for LibraryError {

@@ -30,6 +30,7 @@ const PARENTS = {
   body: "settings",
   "creative-models": "settings",
   folders: "settings",
+  people: "settings",
   "maps-regions": "maps",
   "maps-build": "maps",
   "maps-airspace": "maps",

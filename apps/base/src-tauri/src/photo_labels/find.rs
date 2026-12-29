@@ -1,20 +1,25 @@
-//! Finding photos by what they show. No model is asked, and no error says what
-//! was looked for.
+//! Finding photos of tours by what they show and who is on them. No model is asked, and
+//! no error says what was looked for.
 
 #[cfg(test)]
 mod tests;
 
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
 use core_app::{App, PhotoRange};
 use core_book::{Description, Search, Shows};
-use core_storage::{PhotoLabel, TourHead};
+use core_storage::{PhotoLabel, Scope, TourHead};
+use photo_library::{LibraryError, TourPrint};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::faces::{Known, Who};
+use crate::library::Photos;
 
 /// The times the page can show, as `isUsable` in `tour-filter.ts`: the years 1
 /// to 9999, a day less at both ends.
@@ -75,16 +80,111 @@ impl From<PhotoLabel> for LabelView {
     }
 }
 
-/// The photos of the open account that fit; without words and `shows`, all
-/// that have a label.
-pub fn find(app: &App, text: &str, shows: Option<&str>, within: &Within) -> CommandResult<Found> {
+/// What the page shows at a photo of a tour. Without `Debug`: it is private.
+#[derive(Serialize)]
+pub struct PhotoSays {
+    pub label: Option<LabelView>,
+    /// The names of who is on it for sure, in their order.
+    pub people: Vec<String>,
+}
+
+/// `not_found` also if the account changed meanwhile.
+pub fn says(app: &App, photos: &Photos, media: Uuid) -> CommandResult<PhotoSays> {
+    says_while(app, photos, media, || {})
+}
+
+/// With what happens `meanwhile`, for tests.
+fn says_while(
+    app: &App,
+    photos: &Photos,
+    media: Uuid,
+    meanwhile: impl FnOnce(),
+) -> CommandResult<PhotoSays> {
+    let (scope, _) = app.photo_changes();
+    let label = app.photo_label(media)?.map(LabelView::from);
+    let people = photos.names_in_tour(owner_of(scope)?, media)?;
+    meanwhile();
+    match app.photo_changes().0 == scope {
+        true => Ok(PhotoSays { label, people }),
+        false => Err(LibraryError::NotFound.into()),
+    }
+}
+
+/// Who is on the photos of tours.
+struct OnPhotos {
+    who: Arc<Who>,
+    prints: HashMap<Uuid, TourPrint>,
+}
+
+impl OnPhotos {
+    /// `None` if nobody is known: then nothing is read for it.
+    fn read(photos: &Photos, scope: Scope) -> CommandResult<Option<OnPhotos>> {
+        let who = owner_of(scope).ok().and_then(|owner| {
+            let who = photos.faces.who(owner)?;
+            (!who.names().is_empty()).then_some((owner, who))
+        });
+        let Some((owner, who)) = who else {
+            return Ok(None);
+        };
+        let prints = photos.library()?.tour_prints(owner)?;
+        Ok(Some(OnPhotos { who, prints }))
+    }
+
+    fn on(&self, photo: Uuid) -> Vec<&Known> {
+        let known = self.prints.get(&photo).into_iter();
+        known
+            .flat_map(|known| self.who.names().on(&known.print))
+            .collect()
+    }
+}
+
+/// The photos of the open account that fit, each word by what they show or by the name
+/// of who is on them; without words and `shows`, all that have a label. `busy` if the
+/// account changed meanwhile.
+pub fn find(
+    app: &App,
+    photos: &Photos,
+    text: &str,
+    shows: Option<&str>,
+    within: &Within,
+) -> CommandResult<Found> {
+    find_while(app, photos, text, shows, within, || {})
+}
+
+/// With what happens `meanwhile`, for tests.
+fn find_while(
+    app: &App,
+    photos: &Photos,
+    text: &str,
+    shows: Option<&str>,
+    within: &Within,
+    meanwhile: impl FnOnce(),
+) -> CommandResult<Found> {
     let shows = shows.map(str::parse::<Shows>).transpose();
     let shows = shows.map_err(|e| CommandError::new("invalid", e.to_string()))?;
     let search = Search::new(text, shows);
-    let photos = app.photos_by_label(within.range())?;
-    let mut hits = Vec::new();
-    for photo in photos.labelled {
-        if search.fits(&described(photo.label)) {
+    let (scope, _) = app.photo_changes();
+    // Without words nobody is looked for.
+    let people = match search.has_words() {
+        true => OnPhotos::read(photos, scope)?,
+        false => None,
+    };
+    let (mut hits, mut unlabelled) = (Vec::new(), 0);
+    for photo in app.photos_within(within.range())? {
+        // Without a label and a file there is nothing to see of it.
+        if photo.label.is_none() && !app.has_file(&photo) {
+            continue;
+        }
+        let on = people.as_ref();
+        let on = on.map_or_else(Vec::new, |people| people.on(photo.media));
+        let fits = match photo.label.map(described) {
+            Some(label) => search.fits_with(Some(&label), &on),
+            None => {
+                unlabelled += 1;
+                search.has_words() && search.fits_with(None, &on)
+            }
+        };
+        if fits {
             hits.push((photo.media, photo.track, photo.time_ms));
         }
     }
@@ -100,10 +200,16 @@ pub fn find(app: &App, text: &str, shows: Option<&str>, within: &Within) -> Comm
         tour_name: heads.get(&tour).and_then(|head| head.name.clone()),
         time_ms,
     });
-    Ok(Found {
+    let found = Found {
         found: found.collect(),
-        unlabelled: photos.unlabelled.len(),
-    })
+        unlabelled,
+    };
+    meanwhile();
+    // The names are of the account the search began with.
+    if people.is_some() && app.photo_changes().0 != scope {
+        return Err(CommandError::new("busy", "the account changed meanwhile"));
+    }
+    Ok(found)
 }
 
 pub fn described(label: PhotoLabel) -> Description {

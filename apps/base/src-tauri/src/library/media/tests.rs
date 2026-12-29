@@ -122,6 +122,67 @@ fn photos_of_others_are_never_served() {
     fs::remove_dir_all(&s.place.dir).unwrap();
 }
 
+/// A face with this picture on a photo of nobody's.
+fn face(s: &Setup, owner: Owner, picture: &[u8]) -> Uuid {
+    let library = s.place.photos.library().unwrap();
+    library.set_faces_on(owner, true).unwrap();
+    let face = photo_library::NewFace {
+        area: [0.1; 4],
+        width_px: 80,
+        score: 0.9,
+        print: crate::faces::tests::print(1),
+        picture: picture.to_vec(),
+    };
+    library.add_face(owner, &[9; 32], &face).unwrap()
+}
+
+#[test]
+fn the_picture_of_a_face_is_served_to_its_owner_only() {
+    let (place, accounts) = Place::signed_in("library-media-face");
+    let s = Setup {
+        accounts,
+        ..Setup::of(place)
+    };
+    let picture = b"\xFF\xD8\xFF a face";
+    let mine = face(&s, Some(ALEX), picture);
+    let others = [None, Some(Uuid::from_u128(0xb2))].map(|owner| face(&s, owner, picture));
+    let seen = get(&s, &format!("{mine}?face"));
+    assert_eq!((seen.status(), mime(&seen)), (StatusCode::OK, "image/jpeg"));
+    assert_eq!(seen.body(), picture);
+    // The page keeps none, also not for the next account.
+    assert_eq!(seen.headers()[header::CACHE_CONTROL], "no-store");
+    let status = |path: String| get(&s, &path).status();
+    let (_, path) = s.folder("a", &["1.jpg"]);
+    let photo = s.id(&path.join("1.jpg"));
+    for other in [
+        format!("{}?face", others[0]),
+        format!("{}?face", others[1]),
+        // Neither a photo is a face nor the other way round.
+        format!("{photo}?face"),
+        format!("{mine}"),
+        format!("{mine}?thumb"),
+        format!("{mine}?faces"),
+        format!("../photo-faces/{mine}?face"),
+        format!("{mine}.jpg?face"),
+        "?face".into(),
+    ] {
+        assert_eq!(status(other.clone()), StatusCode::NOT_FOUND, "{other}");
+    }
+    let path = format!("{mine}?face");
+    s.switch(|app| app.lock());
+    assert_eq!(status(path.clone()), StatusCode::NOT_FOUND);
+    s.switch(|app| app.unlock(ALEX, PASSWORD));
+    assert_eq!(status(path.clone()), StatusCode::OK);
+    // One without a picture, and one that is gone.
+    let library = s.place.photos.library().unwrap();
+    let file = library.face_picture(Some(ALEX), mine).unwrap().unwrap();
+    fs::write(&file, b"").unwrap();
+    assert_eq!(status(path.clone()), StatusCode::NOT_FOUND);
+    fs::remove_file(&file).unwrap();
+    assert_eq!(status(path), StatusCode::NOT_FOUND);
+    fs::remove_dir_all(&s.place.dir).unwrap();
+}
+
 #[test]
 fn an_account_that_goes_while_a_photo_is_read_takes_it_along() {
     let (place, accounts) = Place::signed_in("library-media-late");

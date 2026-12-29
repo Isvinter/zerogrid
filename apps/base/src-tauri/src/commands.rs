@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::account::{self, Accounts};
 use crate::error::{CommandError, CommandResult};
+use crate::photo_labels::commands::read_tours_in_background;
 use crate::publish::AppPublisher;
 
 /// Set to run the rendering benchmark on start and exit (see docs/ENTWICKELN.md).
@@ -376,12 +377,18 @@ pub async fn track_rename(
 
 #[tauri::command]
 pub async fn track_delete(
+    handle: AppHandle,
     app: State<'_, App>,
     accounts: State<'_, Accounts>,
     id: Uuid,
 ) -> CommandResult<()> {
-    let _job = accounts.job();
-    Ok(crate::media::delete_tour(&app, id)?)
+    {
+        let _job = accounts.job();
+        crate::media::delete_tour(&app, id)?;
+    }
+    // The faces on its photos go too.
+    read_tours_in_background(&handle);
+    Ok(())
 }
 
 #[tauri::command]

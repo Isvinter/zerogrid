@@ -3,19 +3,21 @@
  * "Fotos", the label in the large view, and "Fotos einordnen" for all
  * photos in "Einstellungen → Kreativ". Only what is in sight asks the core.
  */
-import { photoSearch, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
+import { people, photoSearch, type FacesState, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import { PhotoHits } from "./photo-hits";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoFinder } from "./photo-search";
-import { looksFor, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
+import { looksFor, NamedPersons, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
 import type { PhotoStrip } from "./photos";
 import { beginOf, isFlight, isUsable } from "./tour-filter";
 import { day, type ToursPanel } from "./tours";
 
 export interface PhotoLabelsHost {
   openSettings(): void;
+  /** This photo is in large now, or none. */
+  large(photo: string | null): void;
   showMessage(text: string): void;
   showError(e: unknown): void;
 }
@@ -36,6 +38,7 @@ export class TourPhotoLabels {
   private state: Known | null = null;
   /** Other tours have labels; `null`: not asked since this one was opened. */
   private others: { elsewhere: boolean | null } = { elsewhere: null };
+  private readonly named = new NamedPersons(() => people.count());
   private readonly hits: PhotoHits;
   /** The tour of the hit being opened: the search stays for it. */
   private opening: string | null = null;
@@ -71,8 +74,11 @@ export class TourPhotoLabels {
       describe: (hit) => this.describe(hit),
       open: (hit) => void this.open(hit),
     });
-    this.label = new ShownLabel({ ask: photoSearch.label, wait: hideLabel, show: showLabel });
-    photos.onLarge((id) => this.label.of(id));
+    this.label = new ShownLabel({ ask: async (photo) => (await photoSearch.label(photo)).label, wait: hideLabel, show: showLabel });
+    photos.onLarge((id) => {
+      this.label.of(id);
+      host.large(id);
+    });
     run.follow({
       draw: () => this.render(),
       look: () => {
@@ -93,6 +99,24 @@ export class TourPhotoLabels {
     // What went on out of sight is not said.
     if (active) this.finder.show(null);
     this.active = active;
+    void this.look();
+  }
+
+  /** `faces:run`. */
+  facesTold({ running, model }: FacesState): void {
+    if (running === null && model !== "loading") this.personsChanged();
+  }
+
+  /** Somebody may have a name by now, or nobody any more. A search that is there stays: it must not go under the user's hands. */
+  personsChanged(): void {
+    this.named.forget();
+    if (!this.state?.searchable) void this.look();
+  }
+
+  /** Another account is open, or none, or all persons were deleted: what is looked for may be a name. */
+  peopleReset(): void {
+    this.named.forget();
+    this.clear();
     void this.look();
   }
 
@@ -142,6 +166,7 @@ export class TourPhotoLabels {
         everywhere: () => this.finder.search.everywhere(),
         read: (all) => this.run.look(all ? null : [tour]),
         newest: () => look === this.looks,
+        named: () => this.named.any(),
         others: this.others,
       });
       if (known === null) return;

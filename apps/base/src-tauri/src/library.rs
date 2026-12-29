@@ -10,7 +10,7 @@
 
 mod accounts;
 pub mod commands;
-mod find;
+pub(crate) mod find;
 mod job;
 pub mod media;
 mod notes;
@@ -30,17 +30,21 @@ use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadPro
 use serde::Serialize;
 use uuid::Uuid;
 
+pub use self::find::{Hit, local_of, zone};
 use self::notes::Notes;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::faces::Faces;
 
 const NOTHING_YET: ReadProgress = ReadProgress { done: 0, total: 0 };
 
 type Code = &'static str;
 
-/// Managed state: the library, of which there must be only one, and the run.
+/// Managed state: the library, of which there must be only one, the run, and what
+/// has to do with the faces on its photos.
 pub struct Photos {
     library: Result<Library, Code>,
+    pub faces: Faces,
     data_dir: PathBuf,
     notes: Notes,
     /// Never held for long: the window takes it when it closes.
@@ -82,7 +86,7 @@ struct Next {
 }
 
 /// While it lives, the reading of no folder begins.
-struct Tidying<'a>(&'a Photos);
+pub struct Tidying<'a>(&'a Photos);
 
 impl Drop for Tidying<'_> {
     fn drop(&mut self) {
@@ -202,6 +206,11 @@ fn check_folder(path: &Path, data_dir: &Path) -> CommandResult<()> {
 
 impl Photos {
     pub fn open(data_dir: &Path) -> Photos {
+        Photos::open_with(data_dir, Faces::at(data_dir))
+    }
+
+    /// The self-test has faces of its own.
+    pub fn open_with(data_dir: &Path, faces: Faces) -> Photos {
         let library = Library::open(data_dir).map_err(|e| {
             eprintln!("error: the photo folders cannot be opened: {e}");
             match CommandError::from(e).code {
@@ -212,6 +221,7 @@ impl Photos {
         });
         Photos {
             library,
+            faces,
             data_dir: data_dir.to_owned(),
             notes: Notes::at(data_dir),
             run: Mutex::default(),
@@ -292,7 +302,7 @@ impl Photos {
 
     /// Fails with `library_reading` if a folder of the owner is read or waits,
     /// other than `but`.
-    fn tidying(&self, owner: Option<Uuid>, but: Option<Uuid>) -> CommandResult<Tidying<'_>> {
+    pub fn tidying(&self, owner: Option<Uuid>, but: Option<Uuid>) -> CommandResult<Tidying<'_>> {
         let run = self.run();
         let run = run.iter().filter(|run| run.owner == owner);
         let mut busy = run.flat_map(|run| {

@@ -73,7 +73,7 @@ test("missing photos are counted only where tidying would take them", () => {
 
 test("the question before tidying names the number and warns of a disk that is not connected", () => {
   const end =
-    "Die Fotos selbst bleiben, wo sie sind. Liegen sie auf einer Platte, die gerade nicht angeschlossen ist, schließ sie zuerst an.";
+    "Benannte Personen und bestätigte Gesichter bleiben erhalten. Die Fotos selbst bleiben, wo sie sind. Liegen sie auf einer Platte, die gerade nicht angeschlossen ist, schließ sie zuerst an.";
   const many = (n) => `Base vergisst, was es über ${n} fehlende Fotos weiß, auch wie sie eingeordnet sind. ${end}`;
   const one = `Base vergisst, was es über 1 fehlendes Foto weiß, auch wie es eingeordnet ist. ${end}`;
   const others = [folder({ id: "b", missing: 5, away: true }), folder({ id: "c" })];
@@ -98,7 +98,7 @@ test("without anything to tidy it says why, if photos are missing all the same",
 
 test("the question before removing says what goes and what stays, with the missing photos", () => {
   const begin = "„/media/platte/Urlaub“ entfernen? Base vergisst den Ordner";
-  const end = "Hast du Fotos von hier in einen anderen Ordner verschoben, lies den zuerst neu ein. Die Fotos selbst bleiben, wo sie sind.";
+  const end = "Hast du Fotos von hier in einen anderen Ordner verschoben, lies den zuerst neu ein. Benannte Personen und bestätigte Gesichter bleiben erhalten. Die Fotos selbst bleiben, wo sie sind.";
   const many = (n) => `${begin} und was es über seine ${n} Fotos weiß, auch wie sie eingeordnet sind, außer sie liegen noch in einem anderen Ordner. ${end}`;
   assert.equal(removeQuestion(folder()), many("12.340"));
   assert.equal(removeQuestion(folder({ photos: 0, missing: 300 })), many(300));

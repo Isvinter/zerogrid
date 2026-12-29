@@ -168,8 +168,21 @@ pub fn upright(
     on_white: bool,
     tools: Tools<'_>,
 ) -> Result<Command, Failed> {
+    upright_while(source, format, filter, on_white, tools, &|| true)
+}
+
+/// As [`upright`]; ffprobe, which is asked about HEIC pictures, ends as in
+/// [`run_while`].
+pub fn upright_while(
+    source: &Path,
+    format: Format,
+    filter: Option<&str>,
+    on_white: bool,
+    tools: Tools<'_>,
+    go_on: &dyn Fn() -> bool,
+) -> Result<Command, Failed> {
     let tiles = match format {
-        Format::Heif => heif::tile_filters(source, tools)?,
+        Format::Heif => heif::tile_filters(source, tools, go_on)?,
         _ => None,
     };
     let white = on_white && matches!(format, Format::Png | Format::Webp);
@@ -227,6 +240,16 @@ fn turn(source: &Path) -> &'static str {
 /// Runs ffmpeg or ffprobe and returns what it wrote to its output. After
 /// `limit` it is killed.
 pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
+    run_while(command, limit, &|| true)
+}
+
+/// As [`run`]; it is killed too, as [`Failed::Stopped`], once `go_on` says `false`,
+/// which is asked all the time.
+pub fn run_while(
+    command: &mut Command,
+    limit: Duration,
+    go_on: &dyn Fn() -> bool,
+) -> Result<Vec<u8>, Failed> {
     let name = command.get_program().to_string_lossy().into_owned();
     let stopped = |e: &dyn std::fmt::Display| format!("{name} was stopped: {e}");
     let mut child = command
@@ -243,14 +266,16 @@ pub fn run(command: &mut Command, limit: Duration) -> Result<Vec<u8>, Failed> {
     let (output, errors) = (read_all(child.stdout.take()), read_all(child.stderr.take()));
     let until = Instant::now() + limit;
     let status = loop {
+        let is_wanted = go_on();
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < until => std::thread::sleep(POLL),
+            Ok(None) if is_wanted && Instant::now() < until => std::thread::sleep(POLL),
             waited => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(match waited {
                     Err(e) => Failed::Stopped(stopped(&e)),
+                    Ok(_) if !is_wanted => Failed::Stopped(stopped(&"it is not wanted any more")),
                     Ok(_) => {
                         let why = format!("it took longer than {} s", limit.as_secs());
                         Failed::TooLong(stopped(&why))
@@ -328,5 +353,36 @@ mod tests {
         assert!(matches!(end("exec sleep 9", 50), Failed::TooLong(_)));
         assert!(of_picture(end("exit 1", 9000)));
         assert!(of_picture(end("kill -SEGV $$", 9000)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_ends_when_it_is_not_wanted_any_more() {
+        let began = Instant::now();
+        let go_on = || began.elapsed() < Duration::from_millis(50);
+        let mut sleep = Command::new("sleep");
+        let ended = run_while(sleep.arg("9"), Duration::from_secs(9), &go_on);
+        assert!(matches!(ended, Err(Failed::Stopped(_))));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asking_for_the_tiles_ends_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        std::fs::write(&ffprobe, "#!/bin/sh\nexec sleep 9\n").unwrap();
+        std::fs::set_permissions(&ffprobe, PermissionsExt::from_mode(0o755)).unwrap();
+        let tools = Tools {
+            ffprobe: ffprobe.to_str().unwrap(),
+            ..TOOLS
+        };
+        let tiled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/heic/tiled.heic");
+        let began = Instant::now();
+        let go_on = || began.elapsed() < Duration::from_millis(50);
+        let ended = upright_while(&tiled, Format::Heif, None, false, tools, &go_on);
+        assert!(matches!(ended, Err(Failed::Stopped(_))));
+        assert!(began.elapsed() < Duration::from_secs(5));
     }
 }

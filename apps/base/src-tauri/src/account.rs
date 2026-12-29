@@ -34,6 +34,7 @@ use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{Claim, CommandError, CommandResult};
+use crate::faces;
 use crate::library::{self, Photos};
 use crate::photo_labels::PhotoLabels;
 use crate::selftest::SELFTEST_SYNC_ENV;
@@ -216,8 +217,9 @@ fn switch<T>(
 /// not waited for, as it writes to nothing but its own folder. With an account
 /// open afterwards, the books made without one become its. Labelling the photos
 /// of the last account stops too; what a model says after that is not stored.
-/// So does the reading of its photo folders, once the account has changed: a
-/// wrong password does not end it. The folders of no account follow the books.
+/// So do the reading of its photo folders and the search for faces, once the
+/// account has changed: a wrong password does not end them. The folders, persons
+/// and faces of no account follow the books.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,
@@ -240,6 +242,7 @@ pub(crate) fn switch_with_books<T>(
             labels.stop();
             photos.stop();
             photos.forget_found();
+            photos.faces.close();
             // Before anybody can read or change them for the new account.
             photos.claim(accounts.scope());
         }
@@ -288,6 +291,7 @@ fn change_account<T>(
     }
     if changed {
         library::commands::start_by_itself(handle);
+        faces::commands::start_by_itself(handle);
     }
     result
 }
@@ -350,8 +354,8 @@ pub async fn account_set_server(handle: AppHandle, address: String) -> CommandRe
     .await
 }
 
-/// Fails with `claim_needed` if a sign-in would take over photo folders and the
-/// user has not agreed. Without any, the core asks for the rest by itself.
+/// Fails with `claim_needed` if a sign-in would take over photo folders or persons and
+/// the user has not agreed. Without any, the core asks for the rest by itself.
 pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> CommandResult<()> {
     // Without a server there is no sign-in, which the core says.
     if claim || app.account_server()?.is_empty() {
@@ -361,17 +365,24 @@ pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> Comman
     if photos.are_meant_for_somebody() {
         return Ok(());
     }
-    let folders = match photos.library() {
-        Ok(_) => photos.count(Scope::Unowned)?,
+    let (folders, persons) = match photos.library() {
+        Ok(_) => (
+            photos.count(Scope::Unowned)?,
+            photos.person_count(Scope::Unowned)?,
+        ),
         // A sign-in need not wait for a database that cannot be opened.
-        Err(_) => 0,
+        Err(_) => (0, 0),
     };
-    if folders == 0 {
+    if folders == 0 && persons == 0 {
         return Ok(());
     }
     let entries = app.accounts()?.unowned.unwrap_or_default();
-    let mut error = CommandError::new("claim_needed", "photo folders would be taken over");
-    error.claim = Some(Box::new(Claim { entries, folders }));
+    let mut error = CommandError::new("claim_needed", "photos or persons would be taken over");
+    error.claim = Some(Box::new(Claim {
+        entries,
+        folders,
+        persons,
+    }));
     Err(error)
 }
 
@@ -480,6 +491,7 @@ pub(crate) fn remove_account(
     }
     crate::media::forget_messages(app);
     photos.stop();
+    photos.faces.close();
     Ok(Removed {
         user,
         folders: photos.forget(user),

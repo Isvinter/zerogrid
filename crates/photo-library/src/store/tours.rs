@@ -9,6 +9,7 @@ use std::path::Path;
 use rusqlite::{OptionalExtension, Params, params};
 use uuid::Uuid;
 
+use super::faces::{Going, content_went};
 use super::{Library, PHOTO, mtime_ns, owner_key, read_photo};
 use crate::{Label, LibraryError, Owner, Taken, print_of};
 
@@ -104,38 +105,58 @@ impl Library {
         Ok(print.optional()?)
     }
 
+    /// If the photo had another content before, that counts as gone, but not as
+    /// deleted: faces on it that the user said something of stay.
     pub fn put_tour_print(
         &self,
         owner: Owner,
         media: Uuid,
         print: &TourPrint,
     ) -> Result<(), LibraryError> {
-        self.conn().execute(
-            "INSERT OR REPLACE INTO tour_prints (media, owner, size, mtime_ns, print)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                media,
-                owner_key(owner),
-                print.size as i64,
-                print.mtime_ns,
-                print.print
-            ],
-        )?;
-        Ok(())
+        let owner = owner_key(owner);
+        self.write_faces(|tx, faces| {
+            let sql = "SELECT owner, print FROM tour_prints WHERE media = ?1";
+            let before = tx.query_row(sql, [media], |row| Ok((row.get(0)?, row.get(1)?)));
+            let before: Option<(Vec<u8>, [u8; 32])> = before.optional()?;
+            tx.execute(
+                "INSERT OR REPLACE INTO tour_prints (media, owner, size, mtime_ns, print)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![media, owner, print.size as i64, print.mtime_ns, print.print],
+            )?;
+            match before {
+                Some((owner, before)) => content_went(tx, &owner, &before, Going::Undecided, faces),
+                None => Ok(()),
+            }
+        })
     }
 
-    /// Forgets the prints of all other photos of the owner's tours.
-    pub fn keep_tour_prints(&self, owner: Owner, keep: &HashSet<Uuid>) -> Result<(), LibraryError> {
+    /// Forgets the prints of these photos of the owner's tours, which the user deleted.
+    /// All faces go with a content that is in no folder and no tour now, for good also
+    /// those the user said something of: never to be called for photos that are only
+    /// not to be found.
+    pub fn forget_tour_prints(
+        &self,
+        owner: Owner,
+        deleted: &HashSet<Uuid>,
+    ) -> Result<(), LibraryError> {
         let mut known = self.tour_prints(owner)?;
-        known.retain(|media, _| !keep.contains(media));
+        known.retain(|media, _| deleted.contains(media));
         if known.is_empty() {
             return Ok(());
         }
         let owner = owner_key(owner);
-        self.write(|tx| {
-            let mut stmt = tx.prepare("DELETE FROM tour_prints WHERE media = ?1 AND owner = ?2")?;
+        self.write_faces(|tx, faces| {
+            let mut stmt = tx.prepare(
+                "DELETE FROM tour_prints WHERE media = ?1 AND owner = ?2 RETURNING print",
+            )?;
+            let mut contents = HashSet::new();
             for media in known.keys() {
-                stmt.execute(params![media, owner])?;
+                let print = stmt.query_row(params![media, owner], |row| row.get(0));
+                let print: Option<[u8; 32]> = print.optional()?;
+                contents.extend(print);
+            }
+            for content in contents {
+                content_went(tx, &owner, &content, Going::All, faces)?;
             }
             Ok(())
         })

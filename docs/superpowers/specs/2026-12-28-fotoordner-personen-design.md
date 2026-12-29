@@ -1,6 +1,6 @@
 # Fotoordner und Personen in Base
 
-Stand: 2026-12-28 · Entwurf, Weg B (dauerhafte Fotoordner) und Gesichtsabdrücke vom Nutzer gewählt
+Stand: 2026-12-29 · Etappe 1 gebaut; Entwurf, Weg B (dauerhafte Fotoordner) und Gesichtsabdrücke vom Nutzer gewählt
 
 ## Worum es geht
 
@@ -119,7 +119,13 @@ Drei Stufen, jede für sich fortsetzbar. Reihenfolge: neueste Fotos zuerst.
 - Falsches lässt sich am Foto berichtigen: „Das ist nicht Emma“ oder ein anderer Name. Das gilt dauerhaft.
 - Zwei Gruppen mit derselben Person werden durch denselben Namen eine. Personen lassen sich umbenennen und
   löschen; mit der Person verschwinden ihr Name und ihre Zuordnungen, nicht die Fotos.
-- Gesichter unter 40 Pixeln bleiben außen vor, ebenso Gruppen mit weniger als drei Gesichtern.
+- Gesichter unter 40 Pixeln bleiben außen vor. Gruppen mit weniger als drei Gesichtern fragt Base nicht ab.
+- **Wer nur selten auf Fotos ist, kommt auf zwei Wegen dazu** (Entscheidung des Nutzers, 29.12.2026):
+  - In der großen Ansicht ein Gesicht anklicken und den Namen eintippen.
+  - „Person hinzufügen“ unter „Personen“: Name und ein oder mehrere Fotos wählen. Sind mehrere Gesichter auf
+    einem Foto, fragt Base, welches gemeint ist. Die Fotos müssen in keinem Fotoordner liegen. Base behält davon
+    nur den Abdruck und einen kleinen Ausschnitt des Gesichts. Feste Ordner oder Dateinamen gibt es nicht.
+- „Nicht wichtig“ gilt auch für später gefundene, sehr ähnliche Gesichter und lässt sich zurücknehmen.
 - **„Alle Personendaten löschen“** in den Einstellungen entfernt Namen, Zuordnungen und Gesichtsabdrücke
   des offenen Kontos und schaltet die Personenerkennung aus. Erst wenn der Nutzer sie wieder einschaltet, sucht
   Base neu nach Gesichtern. *(Vorschlag)*
@@ -203,8 +209,8 @@ Das Beschreiben aller Fotos kann nach Etappe 1 oder 2 laufen; wiederholt werden 
 
 ## Was dem Bauenden bleibt
 
-- Womit die Gesichtsmodelle in Rust laufen. Bedingung: kein Python, kein Dienst, auf Prozessor mindestens
-  3 Fotos je Sekunde auf dem Rechner des Nutzers, gleiche Abdrücke wie in der Probe. Zuerst reines Rust
-  (`tract`) messen, sonst ONNX Runtime mitliefern.
+- Womit die Gesichtsmodelle in Rust laufen, ist gemessen (29.12.2026): reines Rust mit `tract-onnx` 0.23.12
+  (MIT/Apache-2.0). Auf einem Kern 0,21 s je Abdruck, Ähnlichkeit zu denen der Probe mindestens 0,9999994; YuNet
+  0,13 s für 1600 × 1216 Pixel, alle 38 Gesichter des vollsten Fotos gefunden.
 - Wie Gruppen berechnet und beim Dazukommen neuer Fotos ergänzt werden.
 - Aufteilung der Tabellen und Dateien, Größe der Vorschauen, genaue Form der Abdrücke auf der Platte.

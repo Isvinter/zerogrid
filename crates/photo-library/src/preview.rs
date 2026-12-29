@@ -2,7 +2,7 @@
 //! They belong to a content, not to an account, and can always be made again.
 
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use picture_tools::{Failed, Format, Tools, run, upright};
@@ -18,8 +18,26 @@ const SMALLER: &str =
 /// The folder of the previews.
 pub(crate) struct Previews(PathBuf);
 
-/// A preview not yet in its place; without that it goes with this.
+/// A picture not yet in its place; without that it goes with this.
 pub(crate) struct Made(PathBuf);
+
+impl Made {
+    /// `dir`: on the same disk as the place it is for.
+    pub fn write(dir: &Path, picture: &[u8]) -> io::Result<Made> {
+        fs::create_dir_all(dir)?;
+        let made = Made(dir.join(Uuid::now_v7().to_string()));
+        let mut file = File::create(&made.0)?;
+        file.write_all(picture)?;
+        // On the disk before it gets its name, so that none is ever cut off.
+        file.sync_all()?;
+        Ok(made)
+    }
+
+    /// In place of what was there. The folder must exist.
+    pub fn put(&self, path: &Path) -> io::Result<()> {
+        fs::rename(&self.0, path)
+    }
+}
 
 impl Drop for Made {
     fn drop(&mut self) {
@@ -65,22 +83,14 @@ impl Previews {
             Err(failed @ Failed::Picture(_)) => return Err(failed),
             Err(_) => return Ok(None),
         };
-        let dir = self.0.join(NEW);
-        let made = Made(dir.join(Uuid::now_v7().to_string()));
-        let written = fs::create_dir_all(&dir).and_then(|()| {
-            let mut file = File::create(&made.0)?;
-            file.write_all(&picture)?;
-            // On the disk before it gets its name, so that none is ever cut off.
-            file.sync_all()
-        });
-        Ok(written.is_ok().then_some(made))
+        Ok(Made::write(&self.0.join(NEW), &picture).ok())
     }
 
     /// If it fails, the next reading makes the preview again.
     pub fn put(&self, print: &[u8; 32], made: &Made) {
         let path = self.path(print);
         if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir).and_then(|()| fs::rename(&made.0, &path));
+            let _ = fs::create_dir_all(dir).and_then(|()| made.put(&path));
         }
     }
 

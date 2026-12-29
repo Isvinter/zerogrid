@@ -14,13 +14,16 @@ mod commands;
 mod data_adoption;
 mod error;
 mod events;
+mod faces;
 mod flights;
 mod library;
 mod library_selftest;
 mod live;
 mod media;
 mod messages;
+mod model_download;
 mod pack;
+mod people_selftest;
 mod photo_labels;
 mod photo_selftest;
 mod pictures;
@@ -59,6 +62,7 @@ fn main() -> ExitCode {
         .and_then(|()| book_selftest::check_folder())
         .and_then(|()| photo_selftest::check_folder())
         .and_then(|()| library_selftest::check_folder())
+        .and_then(|()| people_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -133,14 +137,19 @@ fn main() -> ExitCode {
             let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &mut books)?);
-            let (played, made) = library_selftest::start(&core, &books)?;
-            app.manage(match library_selftest::is_on() {
-                true => played,
-                false => photo_selftest::start(&core, &books)?,
-            });
-            app.manage(made);
+            let (of_folders, folders) = library_selftest::start(&core, &books)?;
+            let (of_people, people) = people_selftest::start(&core, &books)?;
+            app.manage(
+                match (library_selftest::is_on(), people_selftest::is_on()) {
+                    (true, _) => of_folders,
+                    (_, true) => of_people,
+                    _ => photo_selftest::start(&core, &books)?,
+                },
+            );
+            app.manage(folders);
             app.manage(books);
-            app.manage(library::Photos::open(&dir));
+            app.manage(people_selftest::open_photos(&dir, &people));
+            app.manage(people);
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
             // After what its thread needs: tours may be read as soon as it is there.
@@ -196,6 +205,7 @@ fn main() -> ExitCode {
                 let photos = handle.state::<library::Photos>();
                 photos.finish_pending(&handle.state::<App>(), &accounts);
                 library::commands::start_by_itself(&handle);
+                faces::commands::start_by_itself(&handle);
             });
             Ok(())
         })
@@ -311,6 +321,28 @@ fn main() -> ExitCode {
             library::commands::library_find,
             library::commands::library_photo,
             library::commands::library_show_file,
+            faces::commands::faces_state,
+            faces::commands::faces_model_load,
+            faces::commands::faces_model_cancel,
+            faces::commands::faces_set_on,
+            faces::commands::faces_start,
+            faces::commands::faces_stop,
+            faces::people::people_overview,
+            faces::people::people_name,
+            faces::people::people_ignore,
+            faces::people::people_answer,
+            faces::people::people_take_back,
+            faces::people::people_undo,
+            faces::people::people_rename,
+            faces::people::people_remove,
+            faces::people::people_unignore,
+            faces::people::people_forget_all,
+            faces::people::people_count,
+            faces::people::people_on_photo,
+            faces::people::people_added,
+            faces::add::people_add_look,
+            faces::add::people_add,
+            faces::add::people_add_end,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -413,6 +445,8 @@ fn main() -> ExitCode {
             photo_selftest::selftest_photos_do,
             library_selftest::selftest_library,
             library_selftest::selftest_library_do,
+            people_selftest::selftest_people,
+            people_selftest::selftest_people_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,
@@ -471,6 +505,8 @@ fn main() -> ExitCode {
                     // Nor are the photos being read: the next start goes on.
                     if let Some(photos) = handle.try_state::<library::Photos>() {
                         photos.stop();
+                        // Nor is what looks for faces or loads the model for it.
+                        photos.faces.shut_down();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

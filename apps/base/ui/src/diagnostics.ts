@@ -62,6 +62,10 @@
  *  - OUTDOOR_SELFTEST_LIBRARY=1: photo folders and the area "Fotos" with invented
  *    folders and a played Ollama, report, exit, see library-selftest.ts. Then with
  *    OUTDOOR_SELFTEST_LIBRARY_PART=restart: look at them after a new start.
+ *  - OUTDOOR_SELFTEST_PEOPLE=1: "Fotos › Personen" and the faces on photos in large
+ *    with drawn photos and a finder in place of the model, report, exit, see
+ *    people-selftest.ts. Then with OUTDOOR_SELFTEST_PEOPLE_PART=restart: look at them
+ *    after a new start.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -103,6 +107,9 @@ import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
 import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
+import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
+import type { PeopleSettings } from "./people-settings";
+import type { LibraryView } from "./library-view";
 import type { FoldersPage } from "./folders-view";
 import type { BooksView } from "./books-view";
 import { bodySelfTest } from "./body-selftest";
@@ -1145,6 +1152,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
     "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
   ],
   folders: ["folders-failed", "folders-add", "folders-list", "folders-live"],
+  people: ["people-forget"],
   advanced: [
     "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
     "loc-gpsd", "loc-stop", "follow", "loc-status",
@@ -1154,7 +1162,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
 
 /**
  * "Einstellungen" is only rows: "Konto", "Verbindungen", "Körperdaten" (no
- * account is open), "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert" and "Über ZeroGrid", each
+ * account is open), "Spracherkennung", "Kreativ", "Fotoordner", "Personen", "Erweitert" and "Über ZeroGrid", each
  * opening its own page; "Verbindungen"
  * holds the server and the share, each on a card, and "Gerät verbinden"
  * switches the share on by itself and says what its code is for. No address
@@ -1175,7 +1183,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
     const subpages: Record<string, unknown> = {};
-    for (const page of ["body", "speech", "creative-models", "folders", "advanced", "about"] as const) {
+    for (const page of ["body", "speech", "creative-models", "folders", "people", "advanced", "about"] as const) {
       clickElement(el(`settings-${page}`));
       await until(`section ${page}`, () => !el(`view-${page}`).hidden);
       const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
@@ -1261,7 +1269,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     report.ok =
       JSON.stringify(report.rows) ===
-        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert", "Über ZeroGrid"]) &&
+        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Fotoordner", "Personen", "Erweitert", "Über ZeroGrid"]) &&
       report.only_rows === true &&
       report.rows_first_in_view === true &&
       report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
@@ -3949,7 +3957,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
       "plan", "tours", "stats", "creative", "creative-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
-      "settings", "connections", "body", "speech", "creative-models", "folders", "advanced", "about",
+      "settings", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
@@ -6234,6 +6242,8 @@ export async function runDiagnostics(
   body: BodyForm,
   booksView: BooksView,
   folders: FoldersPage,
+  library: LibraryView,
+  people: PeopleSettings,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6260,6 +6270,8 @@ export async function runDiagnostics(
   if (madePhotos) return photoSelfTest(toursPanel, madePhotos);
   const madeFolders = await invoke<LibrarySelftestSetup | null>("selftest_library");
   if (madeFolders) return librarySelfTest(folders, madeFolders);
+  const madePeople = await invoke<PeopleSelftestSetup | null>("selftest_people");
+  if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

@@ -5,8 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use core_app::{App, AppError, PhotoRange};
-use core_storage::{PhotoLabel, StorageError};
+use core_app::{App, AppError, TourPhotos};
+use core_storage::{PhotoLabel, StorageError, TourPhoto};
 use photo_library::{Label, Library, Owner, Seen, TourPrint};
 use uuid::Uuid;
 
@@ -55,11 +55,13 @@ pub fn hand_over(
 pub struct Twins<'a> {
     app: &'a App,
     accounts: &'a Accounts,
+    photos: &'a Photos,
     /// `None` if it cannot be opened: then no photo has a twin.
     library: Option<&'a Library>,
     owner: Owner,
     go_on: &'a dyn Fn() -> bool,
-    /// Whether the owner has folders. Without them no file is read.
+    /// Whether the owner has folders or has faces searched. Else files are read only
+    /// if a photo was deleted.
     on: Cell<bool>,
     complained: Cell<bool>,
     seen: RefCell<Seen>,
@@ -76,6 +78,7 @@ impl<'a> Twins<'a> {
         Twins {
             app,
             accounts,
+            photos,
             library: photos.library().ok(),
             owner,
             go_on,
@@ -85,13 +88,13 @@ impl<'a> Twins<'a> {
         }
     }
 
-    /// The library, if there is anything in it. Folders may come at any time.
+    /// The library, if the photos of tours matter to it. That may change at any time.
     fn library(&self) -> CommandResult<Option<&'a Library>> {
         let Some(library) = self.library else {
             return Ok(None);
         };
         if !self.on.get() {
-            if library.counts(self.owner)?.0 == 0 {
+            if library.counts(self.owner)?.0 == 0 && !library.faces_on(self.owner)? {
                 return Ok(None);
             }
             self.on.set(true);
@@ -114,40 +117,110 @@ impl<'a> Twins<'a> {
         is_new
     }
 
+    /// All photos of tours, with whether their files are here. `None`: another
+    /// account is open. To be asked while a job is held.
+    fn tour_photos(&self) -> CommandResult<Option<Vec<(TourPhoto, bool)>>> {
+        let TourPhotos { scope, photos, .. } = self.app.tour_photos()?;
+        let is_mine = self.may_store() && owner_of(scope).ok() == Some(self.owner);
+        Ok(is_mine.then_some(photos))
+    }
+
+    /// The photos with a known content that the user deleted. Those that are only not
+    /// here do not count: a sync may bring them back, as after an older backup was
+    /// restored. To be asked while a job is held.
+    fn deleted(&self, library: &Library) -> CommandResult<HashSet<Uuid>> {
+        let (scope, mut deleted) = self.app.deleted_photos()?;
+        let is_mine = || self.may_store() && owner_of(scope).ok() == Some(self.owner);
+        // The tours of an account that could not take over its photos are not here.
+        if deleted.is_empty() || !is_mine() || self.photos.are_meant_for_somebody() {
+            return Ok(HashSet::new());
+        }
+        let known = library.tour_prints(self.owner)?;
+        deleted.retain(|photo| known.contains_key(photo));
+        Ok(deleted)
+    }
+
+    /// Forgets what is known of deleted photos, for good also what the user said of
+    /// their faces. One of them may be in another tour or a folder by now, so nothing
+    /// is while a folder is read or waits, nor before the contents of all other photos
+    /// of tours are read. If that cannot be now, the next look does it.
+    fn forget_deleted(&self, files: Files) -> CommandResult<()> {
+        let Some(library) = self.library else {
+            return Ok(());
+        };
+        let photos = {
+            let _job = self.accounts.job();
+            if self.deleted(library)?.is_empty() || self.photos.tidying(self.owner, None).is_err() {
+                return Ok(());
+            }
+            self.tour_photos()?.unwrap_or_default()
+        };
+        let mut unreadable = HashSet::new();
+        for (photo, _) in photos.into_iter().filter(|(_, here)| *here) {
+            if !(self.go_on)() {
+                return Ok(());
+            }
+            if self.print(library, photo.media, files)?.is_none() {
+                if files == Files::Known {
+                    return Ok(());
+                }
+                unreadable.insert(photo.media);
+            }
+        }
+        let _job = self.accounts.job();
+        // Meanwhile a folder or a photo may have come. No folder is read until the end.
+        let Ok(_tidying) = self.photos.tidying(self.owner, None) else {
+            return Ok(());
+        };
+        let Some(photos) = self.tour_photos()? else {
+            return Ok(());
+        };
+        let known = library.tour_prints(self.owner)?;
+        let is_new = |(photo, here): &(TourPhoto, bool)| {
+            *here && !known.contains_key(&photo.media) && !unreadable.contains(&photo.media)
+        };
+        if photos.iter().any(is_new) {
+            return Ok(());
+        }
+        Ok(library.forget_tour_prints(self.owner, &self.deleted(library)?)?)
+    }
+
     /// Gives a photo the label the same content has elsewhere; both ways. Returns
     /// how many. No lock is held while a file is read, and `go_on` is asked between
     /// two of them.
     pub fn hand_over(&self, files: Files) -> CommandResult<usize> {
+        self.forget_deleted(files)?;
         let Some(library) = self.library()? else {
             return Ok(0);
         };
         let photos = {
             let _job = self.accounts.job();
-            if !self.may_store() {
-                return Ok(0);
-            }
-            let photos = self.app.photos_by_label(PhotoRange::All)?;
-            let labelled = photos.labelled.iter().map(|photo| photo.media);
-            let all: HashSet<Uuid> = labelled.chain(photos.unlabelled.iter().copied()).collect();
-            library.keep_tour_prints(self.owner, &all)?;
-            photos
+            self.tour_photos()?.unwrap_or_default()
         };
+        let (mut labelled, mut unlabelled) = (Vec::new(), Vec::new());
+        for (photo, here) in photos {
+            match photo.label {
+                Some(label) => labelled.push((photo.media, label)),
+                None if here => unlabelled.push(photo.media),
+                None => {}
+            }
+        }
         let mut given = 0;
         let mut of_tours = HashMap::new();
-        for photo in photos.labelled {
+        for (photo, label) in labelled {
             if !(self.go_on)() {
                 return Ok(given);
             }
-            let Some(print) = self.print(library, photo.media, files)? else {
+            let Some(print) = self.print(library, photo, files)? else {
                 continue;
             };
             let twin = library.content_with(self.owner, &print)?;
             if let Some(twin) = twin.filter(|twin| twin.label.is_none()) {
-                given += usize::from(self.give(Target::Folder(twin.id), &photo.label)?);
+                given += usize::from(self.give(Target::Folder(twin.id), &label)?);
             }
-            of_tours.insert(print, photo.label);
+            of_tours.insert(print, label);
         }
-        for photo in photos.unlabelled {
+        for photo in unlabelled {
             if !(self.go_on)() {
                 return Ok(given);
             }

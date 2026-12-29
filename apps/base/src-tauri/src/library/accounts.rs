@@ -10,15 +10,15 @@ use crate::account::Accounts;
 use crate::error::{CommandError, CommandResult};
 
 impl Photos {
-    /// The folders added without an account become those of the open one, or of the
-    /// one they were meant for before, if that could not be done then.
+    /// The folders, persons and faces without an account become those of the open one,
+    /// or of the one they were meant for before, if that could not be done then.
     pub fn claim(&self, scope: Scope) {
         let Scope::Owner(user) = scope else {
             return;
         };
         let user = self.notes.read().claim_for.unwrap_or(user);
         let claimed = self.library().and_then(|library| {
-            if library.counts(None)?.0 > 0 {
+            if library.counts(None)?.0 > 0 || library.has_people(None)? {
                 self.notes.change(|pending| pending.claim_for = Some(user));
             }
             Ok(library.claim(user)?)

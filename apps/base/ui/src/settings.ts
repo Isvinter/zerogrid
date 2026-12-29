@@ -3,9 +3,9 @@
  * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
  * at the top, in the same place as in Trail and Sky, then "Körperdaten" (only
  * without an account: with one they are on "Konto"), "Spracherkennung",
- * "Kreativ", "Fotoordner", "Erweitert" and "Über ZeroGrid"; between them the one switch that stands
- * here by itself, for the pictures of messages. "Karten": "Meine Karten", "Neue Karte
- * bauen" and "Lufträume".
+ * "Kreativ", "Fotoordner", "Personen", "Erweitert" and "Über ZeroGrid"; between them the one
+ * switch that stands here by itself, for the pictures of messages. "Karten": "Meine Karten",
+ * "Neue Karte bauen" and "Lufträume".
  */
 import { messages } from "./api";
 import { MAPS_ICONS, SETTINGS_ICONS } from "./icons";
@@ -20,7 +20,7 @@ export interface ConnectionState {
 }
 
 /** The pages behind the rows, in their order. */
-const PAGES = ["account", "connections", "body", "speech", "creative-models", "folders", "advanced", "about"] as const;
+const PAGES = ["account", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about"] as const;
 export type SettingsPage = (typeof PAGES)[number];
 
 export interface SettingsHost {
@@ -68,6 +68,11 @@ export class SettingsOverview {
   /** How many photo folders there are, or that one is being read. */
   setFolders(text: string): void {
     $("settings-folders-value").textContent = text;
+  }
+
+  /** Whether Base looks for faces. */
+  setPeople(text: string): void {
+    $("settings-people-value").textContent = text;
   }
 
   /** What "Erweitert" holds, or the recording that runs there. */

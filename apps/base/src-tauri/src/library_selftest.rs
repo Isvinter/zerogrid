@@ -78,7 +78,7 @@ pub struct MadeFolders {
 
 /// A file, link or folder as it is; its path never leaves this module.
 #[derive(PartialEq, Clone, Serialize, Deserialize)]
-struct Entry {
+pub(crate) struct Entry {
     path: PathBuf,
     mode: u32,
     size: u64,
@@ -191,13 +191,17 @@ pub fn check_folder() -> Result<(), String> {
     refuse_place(&data, &place)
 }
 
-fn refuse_place(data: &Path, place: &Path) -> Result<(), String> {
+/// `place`: of the folders with photos, in `OUTDOOR_DATA`.
+pub(crate) fn refuse_place(data: &Path, place: &Path) -> Result<(), String> {
     let data = std::path::absolute(data).map_err(|e| format!("{DATA_DIR_ENV}: {e}"))?;
     if place.starts_with(&data) {
         return Err(format!("{BUILD_DATA_ENV} must not be in {DATA_DIR_ENV}"));
     }
     match place.symlink_metadata() {
-        Ok(_) => Err(format!("{BUILD_DATA_ENV} has {PLACE} already")),
+        Ok(_) => Err(format!(
+            "{BUILD_DATA_ENV} has {} already",
+            place.file_name().unwrap_or_default().display()
+        )),
         Err(_) => Ok(()),
     }
 }
@@ -215,7 +219,9 @@ pub fn start(app: &App, books: &Books) -> Result<(PlayedPhotos, MadeFolders), St
         *lock(&made.expected) = read_kept().map_err(|e| e.message)?.entries;
         return Ok((played, made));
     }
-    let tour = make_tours(app, &TOUR)?.pop().ok_or("no tour was made")?;
+    let tour = make_tours(app, &TOUR, draw)?
+        .pop()
+        .ok_or("no tour was made")?;
     let photo = tour.photos.first().ok_or("the tour has no photo")?.1;
     let of_tour = app.photo_file(photo).ok_or("the tour has no photo")?;
     let failed = |e: io::Error| format!("the photo folders: {e}");
@@ -263,7 +269,7 @@ fn make_folders(place: &Path, of_tour: &Path) -> io::Result<()> {
 }
 
 /// Everything below `place`, sorted by path.
-fn entries(place: &Path) -> io::Result<Vec<Entry>> {
+pub(crate) fn entries(place: &Path) -> io::Result<Vec<Entry>> {
     let mut all = Vec::new();
     let mut open = vec![place.to_owned()];
     while let Some(path) = open.pop() {
@@ -293,7 +299,7 @@ fn entries(place: &Path) -> io::Result<Vec<Entry>> {
 }
 
 /// How many entries are others, came or went. Says nothing of which.
-fn compare(expected: &[Entry], now: &[Entry]) -> Result<(), String> {
+pub(crate) fn compare(expected: &[Entry], now: &[Entry]) -> Result<(), String> {
     let missing = |from: &[Entry], of: &[Entry]| of.iter().filter(|e| !from.contains(e)).count();
     match (missing(now, expected), missing(expected, now)) {
         (0, 0) => Ok(()),

@@ -87,6 +87,7 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
   [Fotos einordnen und finden](#fotos-einordnen-und-finden)).
 - **Einstellungen → Fotoordner** – Ordner mit Fotos, die Base kennen soll (siehe
   [Fotoordner](#fotoordner)).
+- **Einstellungen → Personen** – alles löschen, was Base über Personen weiß (siehe [Personen](#personen)).
 - **Einstellungen → Über ZeroGrid** – Attribution der installierten Regionen und der
   Software.
 
@@ -96,8 +97,9 @@ Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `out
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
 Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
-Sprachmodell in `models/`, die Fotobücher in `books/`, alles über die [Fotoordner](#fotoordner) in
-`photos.sqlite`, ihre kleinen Vorschauen in `photo-previews/`.
+Sprachmodell und das Gesichtsmodell in `models/`, die Fotobücher in `books/`, alles über die
+[Fotoordner](#fotoordner) und die [Personen](#personen) in `photos.sqlite`, die kleinen Vorschauen der Fotos in
+`photo-previews/`, die kleinen Bilder der Gesichter in `photo-faces/`.
 
 **Backup:** Base beenden und den **ganzen** Datenordner kopieren. Datenbank, `media/` und
 `flights/` gehören zusammen, auch beim Zurückspielen. Beim Öffnen entfernt Base von den
@@ -131,6 +133,16 @@ Ordner selbst. Im Datenordner liegt nur, was Base über sie weiß, in `photos.sq
 das Neueste nur dort. Wer den ganzen Datenordner kopiert, hat beides. Ohne sie müssen alle Fotos der Ordner neu eingeordnet werden, bei Zehntausenden dauert das viele Stunden.
 Nur `photo-previews/` darf fehlen: Die kleinen Vorschauen brauchen bei 30.000 Fotos etwa 1 GB, und Base
 macht sie beim nächsten Einlesen neu.
+
+**Die Namen der Personen sind deine Arbeit und stehen nur hier:** in `photos.sqlite`, die Bilder der Gesichter
+dazu in `photo-faces/`. Fehlt so ein Bild, macht Base es bei der Suche neu, aber nur, wenn es das Foto noch
+erreicht; bei „Person hinzufügen“ etwa bleibt es weg. Sichere also `photos.sqlite`, eine danebenliegende
+`photos.sqlite-wal` und `photo-faces/` immer zusammen, und spiele sie auch zusammen zurück, **bevor du Base das
+erste Mal startest**. Spiele auch `outdoor.sqlite` vom selben Tag zurück: Steht in einer älteren eine Tour noch als
+gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ihren Fotos.
+
+**Vor dem ersten Start der Version mit den Personen sichern:** Sie stellt `photos.sqlite` um. Eine ältere Base
+öffnet die Datei danach nicht mehr.
 
 ## Touren
 
@@ -348,6 +360,76 @@ vielen Fotos dauert das Stunden.
 
 Fotoordner gelten nur auf diesem Rechner: Der Abgleich nimmt sie nicht mit. Mit Konten sieht jedes Konto nur
 seine eigenen Ordner (siehe [Konten in Base](SERVER.md#konten-in-base)).
+
+### Personen
+
+Im Bereich **Fotos** gibt es neben „Alle Fotos“ den Reiter **Personen**. Base findet Gesichter auf den Fotos
+deiner Touren und Fotoordner, legt ähnliche zusammen und fragt dich, wer das ist. Ein Name genügt, dann findest du
+„emma schnee“. Fotos von Flügen durchsucht Base nicht.
+
+**Alles bleibt auf diesem Rechner:** Kein Foto, kein Gesicht und kein Name wird übertragen, auch nicht beim
+Abgleich. An den Fotos ändert sich nichts.
+
+**So fängst du an:**
+
+1. **Fotos → Personen → „Gesichtsmodell laden (261 MB)“** anklicken. Das ist nur einmal nötig und das Einzige,
+   wofür Base hier ins Internet geht. Dazu muss `ffmpeg` installiert sein.
+2. Base sucht dann von selbst nach Gesichtern, später auch auf neuen Fotos. Auf einem Prozessor mit 32 Threads
+   schafft es etwa 12 Fotos je Sekunde, 30.000 Fotos also in rund 45 Minuten; auf einem kleineren dauert es mehrere
+   Stunden. Du kannst dabei weiterarbeiten. „Anhalten“ gilt bis zum nächsten Start von Base, „Weiter suchen“ macht
+   dort weiter, wo es war.
+3. Sobald Base drei ähnliche Gesichter gefunden hat, fragt es unter „Wer ist das?“.
+
+Der Haken **„Nach Gesichtern suchen“** schaltet die Suche ganz aus. Die Namen, die es schon gibt, bleiben und sind
+weiter zu sehen.
+
+Die Suche nutzt ein Viertel der Threads des Prozessors, höchstens 8. Ordnet Base zugleich neu zu, wer wer ist, braucht es
+für kurze Zeit doppelt so viel, bei 32 Threads also 16. Bei Zehntausenden Gesichtern kann dieses Zuordnen einige
+Sekunden bis etwa eine Minute dauern; so lange stehen noch die alten Namen da. Nach dem Start von Base sind es
+zuerst nur die Namen, die du bestätigt hast, und die Zahlen bei den Personen sind so lange kleiner.
+
+**„Wer ist das?“** zeigt bis zu zwölf Beispiele einer Person, „Alle zeigen“ den Rest. Gehört ein Gesicht nicht dazu,
+klicke es an, dann ist es abgewählt. Tippe den Namen ein und drücke `Enter`; bekannte Namen schlägt Base vor.
+Bestätigt sind damit nur die Gesichter, die du gesehen hast. Die übrigen ordnet Base selbst zu. Dieselbe Person
+kann in mehreren Gruppen stehen: Gib ihr einfach wieder denselben Namen. „Nicht wichtig“ blendet Fremde aus, auch
+sehr ähnliche Gesichter, die später dazukommen; „Wieder zeigen“ holt nach einer Rückfrage alle zurück.
+
+**„Ist das Emma?“** fragt Base, wenn es nicht sicher ist: „Ja“, „Nein“ oder „Jemand anders“. Ein Klick auf das
+Gesicht zeigt das ganze Foto. Unten steht nach jeder Antwort „Rückgängig“; es nimmt die letzte zurück.
+
+**Am Foto:** In der großen Ansicht, auch in „Touren“, stehen die Namen der Personen beim Foto. „Gesichter zeigen“
+legt Rahmen um die Gesichter. Ein Klick auf einen Rahmen öffnet das Feld, in dem du einen Namen gibst oder einen
+falschen berichtigst („Das ist nicht Emma“). So benennst du auch jemanden, der nur auf einem oder zwei Fotos ist.
+Was du selbst sagst, gilt dauerhaft; Base rechnet danach neu, wer auf den anderen Fotos ist.
+
+**„Person hinzufügen“** hilft bei Personen, die selten auf Fotos sind: Name eintippen, ein Foto oder mehrere wählen
+und, wenn mehrere Leute darauf sind, das richtige Gesicht anklicken. Die Fotos müssen in keinem Fotoordner liegen
+und bleiben, wo sie sind; Base behält davon nur das Gesicht. War es das falsche: „⋯“ bei der Person →
+**„Hinzugefügte Fotos …“ → „Entfernen“**. Dort stehen alle bestätigten Gesichter, deren Foto Base nicht zeigt, auch
+die, deren Foto in keinem Fotoordner mehr liegt.
+
+**Umbenennen, zusammenführen, löschen:** unter „⋯“ bei der Person. Gibst du ihr den Namen einer anderen, werden beide
+nach einer Rückfrage eine Person; das lässt sich nicht zurücknehmen. „Person löschen“ vergisst den Namen und auf
+welchen Fotos sie ist. Die Fotos bleiben.
+
+**Suchen:** Ein Klick auf eine Person zeigt alle ihre Fotos. In der Suche geht der Name wie ein Wort, auch zusammen mit
+anderen: „emma schnee“, „oma opa“. Das gilt unter „Alle Fotos“, in „Touren“ und beim Tauschen eines Fotos im
+[Fotobuch](#kreativ). Der Anfang des Namens genügt. Nur nach dem Namen suchen geht auch, bevor die Fotos
+[eingeordnet](#fotos-einordnen-und-finden) sind. Gefunden wird nur, wo Base sicher ist; was es noch fragt, fehlt.
+
+**Alles vergessen:** **Einstellungen → Personen → „Alle Personendaten löschen“** entfernt nach einer Rückfrage alle
+Namen, Gesichter und Antworten deines Kontos und schaltet die Suche aus. Die Fotos und das Gesichtsmodell
+bleiben. Zurücknehmen lässt sich das nicht.
+
+**Gut zu wissen:**
+
+- Gesichter unter 40 Pixeln findet Base nicht, und Gesichter von der Seite übersieht es manchmal.
+- Ein „Nein“ gilt für dieses eine Foto. Liegt dasselbe Bild noch einmal verkleinert da, etwa aus WhatsApp, fragt
+  Base dort womöglich noch einmal.
+- Löschst du ein Foto einer Tour oder die ganze Tour, sind auch die Namen darauf weg, ebenso wenn der Abgleich die
+  Löschung von einem anderen Gerät bringt. Liegt dasselbe Foto noch in einem Fotoordner, bleiben sie.
+- Beim „Aufräumen“ und „Entfernen“ eines Fotoordners behält Base die Gesichter, zu denen du etwas gesagt hast. Kommt
+  der Ordner wieder dazu, gelten deine Antworten weiter.
 
 ## Flugbuch
 

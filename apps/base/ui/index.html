@@ -389,7 +389,12 @@
       </div>
 
       <div class="view" id="view-photos" hidden>
-        <div id="library"></div>
+        <div id="library-tabs" class="tabs zg-seg" role="tablist" aria-labelledby="view-title">
+          <button id="library-tab-all" type="button" role="tab" aria-selected="true" aria-controls="library" data-i18n="library.tab.all"></button>
+          <button id="library-tab-people" type="button" role="tab" aria-selected="false" aria-controls="people" data-i18n="library.tab.people"></button>
+        </div>
+        <div id="library" role="tabpanel" aria-labelledby="library-tab-all"></div>
+        <div id="people" role="tabpanel" aria-labelledby="library-tab-people" hidden></div>
       </div>
 
       <div class="view" id="view-creative-new" hidden>
@@ -626,6 +631,13 @@
               <span class="zg-row-value" id="settings-folders-value"></span>
             </span>
           </button>
+          <button id="settings-people" class="zg-row" type="button">
+            <span class="zg-row-icon" id="settings-people-icon"></span>
+            <span class="zg-row-text">
+              <span class="zg-row-title" data-i18n="settings.people"></span>
+              <span class="zg-row-value" id="settings-people-value"></span>
+            </span>
+          </button>
           <button id="settings-advanced" class="zg-row" type="button">
             <span class="zg-row-icon" id="settings-advanced-icon"></span>
             <span class="zg-row-text">
@@ -681,6 +693,14 @@
           <p id="folders-none" class="gear-note" data-i18n="folders.row.none" hidden></p>
           <ul id="folders-list" hidden></ul>
           <p id="folders-live" class="unseen" role="status"></p>
+        </div>
+      </div>
+
+      <div class="view" id="view-people" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div id="people-settings">
+          <p class="gear-note" data-i18n="people.settings.about"></p>
+          <button id="people-forget" class="danger" type="button" data-i18n="people.forget"></button>
         </div>
       </div>
 
@@ -999,6 +1019,7 @@
       <!-- In place of the map while "Fotos" is open. -->
       <section id="library-pane" hidden>
         <div id="library-scroll"></div>
+        <div id="people-pane" role="region" aria-labelledby="library-tab-people" hidden></div>
       </section>
       <div id="flight-pane" role="region" hidden>
         <header>
@@ -1122,6 +1143,39 @@
       <div class="row dialog-buttons">
         <button id="account-remove-cancel" type="button" data-i18n="account.cancel"></button>
         <button id="account-remove-confirm" type="button" class="primary" data-i18n="account.remove.yes"></button>
+      </div>
+    </dialog>
+    <dialog id="people-rename" class="zg-dialog" aria-labelledby="people-rename-title">
+      <h2 id="people-rename-title"></h2>
+      <input id="people-rename-name" type="text" autocomplete="off" spellcheck="false" aria-labelledby="people-rename-title" aria-describedby="people-rename-error" />
+      <p id="people-rename-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="people-rename-cancel" type="button" data-i18n="people.cancel"></button>
+        <button id="people-rename-go" type="button" class="primary" data-i18n="people.rename.do"></button>
+      </div>
+    </dialog>
+    <dialog id="people-add" class="zg-dialog" aria-labelledby="people-add-title" aria-describedby="people-add-about">
+      <h2 id="people-add-title" data-i18n="people.add"></h2>
+      <div id="people-add-name"></div>
+      <p id="people-add-known" class="zg-dialog-note" role="status" hidden></p>
+      <p id="people-add-about" class="zg-dialog-note" data-i18n="people.add.about"></p>
+      <button id="people-add-choose" type="button" data-i18n="people.add.choose"></button>
+      <ul id="people-add-photos" hidden></ul>
+      <p id="people-add-line" class="zg-dialog-note" role="status" hidden></p>
+      <p id="people-add-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="people-add-cancel" type="button" data-i18n="people.cancel"></button>
+        <button id="people-add-go" type="button" class="primary" data-i18n="people.add.do"></button>
+      </div>
+    </dialog>
+    <dialog id="people-added" class="zg-dialog" aria-labelledby="people-added-title" aria-describedby="people-added-about">
+      <h2 id="people-added-title"></h2>
+      <p id="people-added-about" class="zg-dialog-note"></p>
+      <ul id="people-added-faces"></ul>
+      <p id="people-added-line" class="unseen" role="status"></p>
+      <p id="people-added-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="people-added-close" type="button" data-i18n="people.added.close"></button>
       </div>
     </dialog>
     <dialog id="messages-viewer" class="messages-viewer">

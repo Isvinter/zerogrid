@@ -246,6 +246,34 @@ fn deleted_photos_and_tours_are_not_found_and_come_back_with_their_label() {
 }
 
 #[test]
+fn what_was_deleted_is_told_apart_from_what_is_not_here() {
+    let mut db = db();
+    let (tour, flight) = (tour(&mut db, 1), track(&mut db, Activity::Flight, 2));
+    let (one, two) = (photo(&mut db, tour, 10), photo(&mut db, tour, 20));
+    let flown = photo(&mut db, flight, 30);
+    let note = medium(&mut db, tour, MediaKind::Text, None);
+    sync_all(&mut db);
+    let live = db.sync_track(tour).unwrap();
+    assert!(db.deleted_photos().unwrap().is_empty());
+    for id in [one, note, flown] {
+        db.delete_media(id, 50).unwrap();
+    }
+    assert_eq!(db.deleted_photos().unwrap(), [one, flown].into());
+    db.delete_track(tour, 60).unwrap();
+    assert_eq!(db.deleted_photos().unwrap(), [one, two, flown].into());
+    db.set_scope(Scope::Owner(kim()));
+    assert!(db.deleted_photos().unwrap().is_empty());
+    db.set_scope(Scope::Owner(alex()));
+    // Only what went with the tour comes back with it.
+    let rev = db.sync_mark(SyncKind::Track, tour).unwrap().unwrap().rev;
+    db.put_synced_track(&live, Some(rev)).unwrap();
+    assert_eq!(db.deleted_photos().unwrap(), [one, flown].into());
+    // Without a trace nothing is said.
+    db.purge_track(tour).unwrap();
+    assert_eq!(db.deleted_photos().unwrap(), [flown].into());
+}
+
+#[test]
 fn a_purged_tour_takes_its_labels_along() {
     let path = temp_db("purge");
     let mut db = Storage::open(&path).unwrap();

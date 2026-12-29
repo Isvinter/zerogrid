@@ -129,7 +129,7 @@ async function firstSteps(run: Run, panel: ToursPanel, { tours, extra }: PhotosS
     const filtered = await look("hütte", null, [3]);
     const strip = all("#filmstrip button[data-id]").filter((tile) => tile.getClientRects().length > 0).length === 6;
     const says = async (number: number) => {
-      const { sentence, words } = (await photoSearch.label(idOf(number)))!;
+      const { sentence, words } = (await photoSearch.label(idOf(number))).label!;
       const shown = () => [...$("photo-label").children].map((p) => p.textContent);
       await until("the label", () => large(idOf(number)) && seen("photo-label") && same(shown(), [sentence, words.join(" · ")]));
       return sentence;
@@ -296,6 +296,6 @@ async function firstSteps(run: Run, panel: ToursPanel, { tours, extra }: PhotosS
   });
 
   const labels: Kept["labels"] = {};
-  for (const [, id] of tours.flatMap(({ photos }) => photos)) labels[id] = await photoSearch.label(id);
+  for (const [, id] of tours.flatMap(({ photos }) => photos)) labels[id] = (await photoSearch.label(id)).label;
   await act({ op: "keep", what: { tours, labels } });
 }

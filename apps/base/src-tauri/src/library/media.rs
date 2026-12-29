@@ -4,9 +4,10 @@
 //! ```text
 //! library://localhost/<id>          the file as it is (HEIC as JPEG)
 //! library://localhost/<id>?thumb    a JPEG of at most 400 px on the longest side
+//! library://localhost/<face>?face   a face, as a JPEG of at most 160 px
 //! ```
 //!
-//! Only photos of the open account are served, and only files that are as they
+//! Only photos and faces of the open account are served, and only files that are as they
 //! were read; the database says where they are, never the URL. The small picture
 //! is there without the file, too. Nothing is written, and no path is logged.
 
@@ -46,7 +47,8 @@ pub fn respond(
     reply: impl FnOnce(Response<Vec<u8>>),
 ) {
     // Until the photo is handed over; how long the page keeps it is not known here.
-    let _slot = (!is_thumb(request.uri())).then(|| WHOLE.take());
+    let is_small = is_thumb(request.uri()) || is_face(request.uri());
+    let _slot = (!is_small).then(|| WHOLE.take());
     let range = request.headers().get(header::RANGE);
     let range = range.and_then(|value| value.to_str().ok());
     let (app, photos) = (handle.state::<App>(), handle.state::<Photos>());
@@ -55,6 +57,40 @@ pub fn respond(
 
 fn is_thumb(uri: &Uri) -> bool {
     uri.query() == Some("thumb")
+}
+
+fn is_face(uri: &Uri) -> bool {
+    uri.query() == Some("face")
+}
+
+fn answer_of(made: Made) -> Response<Vec<u8>> {
+    match made {
+        Ok(Some(response)) => response,
+        Ok(None) => failure(StatusCode::NOT_FOUND, "not found"),
+        Err(e) => {
+            if e.code != "not_signed_in" {
+                eprintln!("error: a photo of a folder is not shown: {}", e.code);
+            }
+            failure(StatusCode::NOT_FOUND, "not found")
+        }
+    }
+}
+
+/// The small picture of a face of the open account.
+fn face(app: &App, photos: &Photos, id: Uuid, range: Option<&str>) -> Made {
+    let (scope, _) = app.photo_changes();
+    let picture = photos.library()?.face_picture(owner_of(scope)?, id)?;
+    let seen = picture.and_then(|picture| small(&picture, range));
+    let seen = seen.map(not_kept);
+    // By now another account may be open.
+    Ok(seen.filter(|_| app.photo_changes().0 == scope))
+}
+
+/// The page would keep it, up to 100 MB of a photo, also for the next account.
+fn not_kept(mut view: Response<Vec<u8>>) -> Response<Vec<u8>> {
+    let keep_none = header::HeaderValue::from_static("no-store");
+    view.headers_mut().insert(header::CACHE_CONTROL, keep_none);
+    view
 }
 
 /// What `make` makes of a photo of the open account, if that is still the open
@@ -79,16 +115,7 @@ fn serve_own(
         let still = own()?.is_some_and(|(now, _)| now == scope);
         Ok(made.filter(|_| still))
     };
-    match made() {
-        Ok(Some(response)) => response,
-        Ok(None) => failure(StatusCode::NOT_FOUND, "not found"),
-        Err(e) => {
-            if e.code != "not_signed_in" {
-                eprintln!("error: a photo of a folder is not shown: {}", e.code);
-            }
-            failure(StatusCode::NOT_FOUND, "not found")
-        }
-    }
+    answer_of(made())
 }
 
 fn answer(
@@ -102,6 +129,9 @@ fn answer(
     let Some(Ok(id)) = id else {
         return failure(StatusCode::NOT_FOUND, "not found");
     };
+    if is_face(uri) {
+        return answer_of(face(app, photos, id, range));
+    }
     serve_own(app, photos, id, |library, owner, content| {
         if is_thumb(uri) {
             return Ok(small(&library.preview(&content.print), range));
@@ -109,14 +139,11 @@ fn answer(
         let Some((path, file)) = library.open_file(owner, id)? else {
             return Ok(None);
         };
-        let Some(mut view) = whole(&path, file, range, tools) else {
+        let Some(view) = whole(&path, file, range, tools) else {
             return Ok(None);
         };
-        // The page would keep up to 100 MB of each, also for the next account.
-        let keep_none = header::HeaderValue::from_static("no-store");
-        view.headers_mut().insert(header::CACHE_CONTROL, keep_none);
         // The tool opened it by its path: it must still be the same.
-        Ok(library.open_file(owner, id)?.map(|_| view))
+        Ok(library.open_file(owner, id)?.map(|_| not_kept(view)))
     })
 }
 

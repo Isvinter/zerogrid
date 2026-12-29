@@ -3,13 +3,11 @@
 //! download, which the user starts.
 
 use std::ffi::OsString;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use core_app::{App, MediaDetail};
 use serde::Serialize;
@@ -17,6 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::error::{CommandError, CommandResult};
+use crate::model_download::{
+    Download, DownloadError, MODELS_DIR, STALL_LIMIT, download, is_loopback_url,
+};
 
 /// Names the `whisper-cli` program to use instead of the one in `PATH`.
 const PROGRAM_ENV: &str = "OUTDOOR_WHISPER";
@@ -26,13 +27,8 @@ const DEFAULT_PROGRAM: &str = "whisper-cli";
 const MODEL_FILE: &str = "ggml-large-v3-turbo.bin";
 const MODEL_URL: &str =
     "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo.bin";
-const MODELS_DIR: &str = "models";
 /// Lines of an error output a failure message carries.
 const TAIL_LINES: usize = 6;
-/// A download with no data for this long is given up.
-const STALL_LIMIT: Duration = Duration::from_secs(60);
-/// How often a waiting download looks at the cancel flag.
-const CANCEL_POLL: Duration = Duration::from_secs(1);
 const PROGRESS_EVENT: &str = "whisper-progress";
 
 /// What a transcription needs, resolved once by the command layer.
@@ -72,12 +68,6 @@ fn find_program(named: Option<OsString>, path: Option<OsString>, default: &str) 
     std::env::split_paths(&path?)
         .map(|dir| dir.join(&name))
         .find(|candidate| is_executable(candidate))
-}
-
-fn part_path(model: &Path) -> PathBuf {
-    let mut name = model.as_os_str().to_owned();
-    name.push(".part");
-    PathBuf::from(name)
 }
 
 fn data_dir(app: &App) -> PathBuf {
@@ -233,20 +223,11 @@ fn recognise(app: &App, id: Uuid, config: &WhisperConfig) -> Result<String, Comm
 
 // --- model download ------------------------------------------------------
 
-#[derive(Debug, PartialEq)]
-enum Download {
-    Done,
-    Cancelled,
-}
-
 fn download_error(message: impl Into<String>) -> CommandError {
     CommandError::new("whisper_download", message.into())
 }
 
-/// Downloads `url` to `model` through `model.part`: a download that fails or is
-/// cancelled leaves no half model. `progress` gets the fraction 0 to 1 (only if
-/// the server tells the size). The download fails after `stall` without a
-/// single byte; the whole download has no time limit, as the model is large.
+/// Downloads the model, see [`download`].
 fn download_model(
     url: &str,
     model: &Path,
@@ -254,107 +235,13 @@ fn download_model(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Download, CommandError> {
-    let part = part_path(model);
-    let result = download_to(url, &part, stall, cancel, progress);
-    match result {
-        Ok(Download::Done) => std::fs::rename(&part, model).map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            download_error(format!("{}: {e}", model.display()))
-        })?,
-        _ => {
-            let _ = std::fs::remove_file(&part);
-        }
-    }
-    result
-}
-
-fn download_to(
-    url: &str,
-    part: &Path,
-    stall: Duration,
-    cancel: &AtomicBool,
-    progress: &mut dyn FnMut(f64),
-) -> Result<Download, CommandError> {
-    let io = |e: std::io::Error| download_error(format!("{}: {e}", part.display()));
-    if let Some(dir) = part.parent() {
-        std::fs::create_dir_all(dir).map_err(io)?;
-    }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_response(Some(Duration::from_secs(30)))
-        .build()
-        .into();
-    let response = agent
-        .get(url)
-        .call()
-        .map_err(|e| download_error(format!("{url}: {e}")))?;
-    let total = response
-        .headers()
-        .get("content-length")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok())
-        .filter(|&n| n > 0);
-    // ureq has no timeout per read, so a thread does the (blocking) reads and
-    // this one waits for them in short steps: it can give up on a stalled
-    // connection and answer a cancel at any time. A thread stuck in a stalled
-    // read ends with its socket.
-    let (sender, receiver) = mpsc::channel::<std::io::Result<Vec<u8>>>();
-    let mut body = response.into_body().into_reader();
-    std::thread::spawn(move || {
-        loop {
-            let mut buffer = vec![0u8; 64 * 1024];
-            match body.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(n) => {
-                    buffer.truncate(n);
-                    if sender.send(Ok(buffer)).is_err() {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    let _ = sender.send(Err(e));
-                    break;
-                }
-            }
-        }
-    });
-    let mut file = std::fs::File::create(part).map_err(io)?;
-    let mut done = 0u64;
-    let mut last_byte = Instant::now();
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Ok(Download::Cancelled);
-        }
-        let wait = stall.saturating_sub(last_byte.elapsed());
-        match receiver.recv_timeout(wait.min(CANCEL_POLL)) {
-            Ok(Ok(chunk)) => {
-                last_byte = Instant::now();
-                file.write_all(&chunk).map_err(io)?;
-                done += chunk.len() as u64;
-                if let Some(total) = total {
-                    progress((done as f64 / total as f64).min(1.0));
-                }
-            }
-            Ok(Err(e)) => return Err(download_error(format!("{url}: {e}"))),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if last_byte.elapsed() >= stall {
-                    return Err(download_error(format!(
-                        "{url}: no data for {} s",
-                        stall.as_secs().max(1)
-                    )));
-                }
-            }
-            // The reader ended: the body is complete.
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    file.flush().map_err(io)?;
-    if total.is_some_and(|t| t != done) {
-        return Err(download_error(format!(
-            "{url}: the download ended after {done} bytes"
-        )));
-    }
-    Ok(Download::Done)
+    download(url, model, stall, None, cancel, progress).map_err(|e| {
+        download_error(match e {
+            DownloadError::Net(text) => format!("{url}: {text}"),
+            DownloadError::File(file, e) => format!("{}: {e}", file.display()),
+            DownloadError::Other => format!("{url}: another file"),
+        })
+    })
 }
 
 // --- commands --------------------------------------------------------------
@@ -481,15 +368,6 @@ pub async fn whisper_cancel(whisper: State<'_, Whisper>) -> CommandResult<()> {
     Ok(())
 }
 
-/// Whether `url` is an HTTP address of this computer. Parsed, not compared by
-/// prefix: `http://127.0.0.1.example.com` is somewhere else.
-fn is_loopback_url(url: &str) -> bool {
-    tauri::Url::parse(url).is_ok_and(|url| {
-        matches!(url.scheme(), "http" | "https")
-            && matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"))
-    })
-}
-
 /// Whether the self-test may download the model: only from this computer, as
 /// the real download is for the user to start.
 #[tauri::command]
@@ -514,6 +392,7 @@ pub async fn media_transcribe(handle: AppHandle, id: Uuid) -> CommandResult<Medi
 mod tests {
     use super::*;
     use crate::media::ffmpeg_available;
+    use crate::model_download::part_path;
     use core_app::{AppListener, MediaInput, RecordingStatus};
     use core_location::{Fix, SourceStatus};
     use core_storage::{MediaKind, MediaSource};
@@ -521,7 +400,8 @@ mod tests {
     use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
+    use std::time::Instant;
 
     #[test]
     fn only_loopback_urls_allow_the_download_test() {

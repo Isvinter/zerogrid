@@ -2,12 +2,13 @@
  * A photo of the area "Fotos" in large, over the grid: when it was taken, what
  * it shows, and its tour or its file. The arrows leaf through what was found.
  */
-import { isCommandError, library, libraryUrl, type LibraryHit, type LibraryPhotoInfo } from "./api";
+import { isCommandError, library, libraryUrl, type FacesState, type LibraryHit, type LibraryPhotoInfo } from "./api";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { PHOTO_ICONS, PHOTO_MISSING } from "./icons";
 import { dateLine, keyOf, Latest, noteOf, type FullPicture } from "./library-logic";
 import { leaveOnEscape } from "./message-preview";
+import { PhotoPeople } from "./photo-people";
 import { ShownLabel } from "./photo-search-logic";
 import { typing } from "./photos";
 
@@ -18,14 +19,18 @@ export interface LibraryPhotoHost {
   neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null;
   /** This photo is in sight now. */
   shown(hit: LibraryHit): void;
-  /** The view closed with the focus in it. */
-  closed(): void;
+  /** A picture of it is there, small or full: the user can see it. */
+  pictured(): void;
+  /** The view closed; `focus`: it had the focus, which is to go back to where it was opened. */
+  closed(focus: boolean): void;
   /** The photo is not known any more, or cannot be asked about. */
   gone(): void;
   openTour(tour: string, photo: string): void;
   tourName(tour: string): string | null;
   /** What a photo is called in the grid. */
   nameOf(hit: LibraryHit): string;
+  /** Stores what the user said of a face. */
+  store(face: string, run: () => Promise<void>): Promise<void>;
   clearMessage(): void;
   showError(e: unknown): void;
 }
@@ -44,6 +49,7 @@ export class LibraryPhoto {
   private readonly before: HTMLButtonElement;
   private readonly after: HTMLButtonElement;
   private readonly asked: ShownLabel<LibraryPhotoInfo | "unknown">;
+  private readonly people: PhotoPeople;
   private hit: LibraryHit | null = null;
   private info: LibraryPhotoInfo | null = null;
   /** The last answer as `noteOf` takes it; `undefined`: there is none yet. */
@@ -58,13 +64,18 @@ export class LibraryPhoto {
   /** `below`: what the view covers, out of reach while it is open. */
   constructor(
     pane: HTMLElement,
-    private readonly below: HTMLElement,
+    private readonly below: readonly HTMLElement[],
     private readonly host: LibraryPhotoHost,
   ) {
     this.asked = new ShownLabel<LibraryPhotoInfo | "unknown">({
       ask: () => this.ask(this.hit!),
       wait: () => this.clearText(),
       show: (told) => this.show(told),
+    });
+    this.people = new PhotoPeople("library", {
+      store: (face, run) => host.store(face, run),
+      focusLost: () => this.el.focus({ preventScroll: true }),
+      showError: (e) => host.showError(e),
     });
     const { el } = this;
     el.hidden = true;
@@ -86,13 +97,13 @@ export class LibraryPhoto {
     // Said with each photo, also while leafing.
     head.setAttribute("aria-live", "polite");
     head.append(this.date, icon("library-photo-close", "close", () => this.close(true)));
-    this.stage.append(this.before, this.picture, this.after);
+    this.stage.append(this.before, this.picture, this.people.layer, this.after);
     const text = make("div", "library-photo-text");
     text.setAttribute("aria-live", "polite");
     text.append(this.note, this.sentence, this.words);
     const foot = make("footer");
     foot.append(this.where, this.toTour, this.showFile);
-    el.append(head, this.stage, text, foot);
+    el.append(head, this.stage, text, this.people.el, foot);
     pane.append(el);
     this.toTour.addEventListener("click", () => {
       if (this.info?.tour && this.hit) host.openTour(this.info.tour[0], this.hit.id);
@@ -102,10 +113,14 @@ export class LibraryPhoto {
     document.addEventListener("keydown", (e) => this.key(e));
   }
 
+  get isOpen(): boolean {
+    return this.hit !== null;
+  }
+
   open(hit: LibraryHit): void {
     this.hit = hit;
     this.el.hidden = false;
-    this.below.inert = true;
+    for (const el of this.below) el.inert = true;
     this.turnTo(hit);
     this.el.focus({ preventScroll: true });
   }
@@ -113,17 +128,26 @@ export class LibraryPhoto {
   /** `focus`: if it is in the view, it goes back to the photo in the grid. */
   close(focus: boolean): void {
     if (this.hit === null) return;
+    // With the focus in its field that goes back to the face first.
+    this.people.leave();
     // Nobody has the focus after a click on something that takes none.
     const inside = document.activeElement === document.body || this.el.contains(document.activeElement);
     this.hit = null;
     this.turn++;
     this.stopLoading();
     this.asked.of(null);
+    this.people.of(null);
     this.clearText();
     this.picture.replaceChildren();
     this.el.hidden = true;
-    this.below.inert = false;
-    if (focus && inside) this.host.closed();
+    for (const el of this.below) el.inert = false;
+    this.host.closed(focus && inside);
+  }
+
+  /** Another account is open, or nobody is known any more. */
+  reset(): void {
+    this.close(true);
+    this.people.reset();
   }
 
   /** There is another answer: the view closes if something else is looked for now, or if its photo is gone. */
@@ -140,6 +164,11 @@ export class LibraryPhoto {
   /** It may have a label by now, or its folder is connected again. */
   again(): void {
     this.asked.again();
+  }
+
+  /** `faces:run`. */
+  facesTold(state: FacesState): void {
+    this.people.facesTold(state);
   }
 
   /** `null`: the photo is not known any more. After another fault what is there stays. */
@@ -170,6 +199,7 @@ export class LibraryPhoto {
     this.turn++;
     this.drawPicture(hit);
     this.asked.of(keyOf(hit));
+    this.people.of(hit);
     this.host.shown(hit);
     this.drawArrows(hit);
   }
@@ -189,11 +219,15 @@ export class LibraryPhoto {
     const { turn } = this;
     const small = make("img");
     small.alt = this.host.nameOf(hit);
+    small.addEventListener("load", () => {
+      if (turn === this.turn) this.host.pictured();
+    });
     small.addEventListener("error", () => {
       if (turn === this.turn && small.isConnected) this.picture.innerHTML = PHOTO_MISSING;
     });
     small.src = libraryUrl(hit, true);
     this.picture.replaceChildren(small);
+    this.people.picture(small);
     this.stopLoading();
     this.full = "asked";
     this.wait = setTimeout(() => this.loading.want(() => this.loadFull(hit)), FULL_MS);
@@ -216,7 +250,11 @@ export class LibraryPhoto {
     });
     if (turn !== this.turn) return;
     this.full = state;
-    if (state === "there") this.picture.replaceChildren(full);
+    if (state === "there") {
+      this.picture.replaceChildren(full);
+      this.people.picture(full);
+      this.host.pictured();
+    }
     this.drawNote();
   }
 

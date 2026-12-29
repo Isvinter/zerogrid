@@ -7,7 +7,7 @@
  * The report holds only `true` or an error code per step: no address, code,
  * password or text of the page. The passwords are made up for this run.
  */
-import { claimQuestion, foldersNote } from "./account-logic";
+import { claimQuestion, forgottenNote } from "./account-logic";
 import { api, photoFolders } from "./api";
 import {
   clickElement,
@@ -147,7 +147,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const cancelShown = !$("account-gate-cancel").hidden;
       await redeem(alexCode, alexPassword);
       await until("question to take over", confirmOpen, 20_000);
-      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1 }, null);
+      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1, persons: 0 }, null);
       return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren und 1 Fotoordner");
     });
 
@@ -197,7 +197,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       clickElement($("account-remove"));
       const dialog = $<HTMLDialogElement>("account-remove-dialog");
       await until("remove dialog", () => dialog.open);
-      const said = !$("account-remove-folders").hidden && text("account-remove-folders") === foldersNote(1);
+      const said = !$("account-remove-folders").hidden && text("account-remove-folders") === forgottenNote(1, 0);
       clickElement($("account-remove-cancel"));
       await until("dialog closed", () => !dialog.open);
       return said;

@@ -128,6 +128,13 @@ Anfragen der Punkte (Stand der Umsetzung, Regeln im Code `apps/sky/src-tauri/src
 | Typst (Crates `typst`, `typst-pdf`, `typst-render`) | Satz der Fotobücher | Apache-2.0 |
 | TeX Gyre Schola (`crates/core-book/fonts`) | Schrift der Fotobücher, im PDF eingebettet | GUST Font License |
 | moxcms | Farbprofile der Fotos nach sRGB umrechnen | BSD-3-Clause oder Apache-2.0 |
+| tract (Crate `tract-onnx`) | rechnet die beiden Gesichtsmodelle in Base | MIT / Apache-2.0 |
+| YuNet (`face_detection_yunet_2023mar.onnx` aus [opencv_zoo](https://github.com/opencv/opencv_zoo)) | findet Gesichter auf Fotos in Base, liegt Base bei | MIT |
+| AuraFace v1 ([fal/AuraFace-v1](https://huggingface.co/fal/AuraFace-v1)) | erkennt ähnliche Gesichter in Base; liegt nicht bei, jeder lädt es selbst | Apache-2.0 (laut Modellkarte) |
+
+AuraFace lädt Base erst auf Knopfdruck, 261 MB (260.694.151 Bytes) von Hugging Face, immer genau den Stand
+`af6d057c9b0ec4071d4c49c80e3539258798b609`, und prüft danach die Prüfsumme. Die Lizenz von YuNet liegt daneben in
+`crates/face-prints/models/LICENSE-yunet`.
 
 Die Rust-Abhängigkeiten stehen in `Cargo.lock`, die des Frontends in
 `apps/base/ui/pnpm-lock.yaml`.

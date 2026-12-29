@@ -18,6 +18,8 @@ mod handover;
 mod job;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tour_tests;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};

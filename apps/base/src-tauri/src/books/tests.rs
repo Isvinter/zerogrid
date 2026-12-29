@@ -28,7 +28,7 @@ pub(crate) const GPX: &str = r#"<?xml version="1.0"?><gpx version="1.1" creator=
     <trkpt lat="10.02" lon="20.0"><ele>600</ele><time>2027-01-15T09:00:00Z</time></trkpt>
     </trkseg></trk></gpx>"#;
 
-struct Quiet;
+pub(crate) struct Quiet;
 
 impl AppListener for Quiet {
     fn on_position(&self, _: &Fix) {}

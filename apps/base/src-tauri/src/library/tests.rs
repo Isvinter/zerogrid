@@ -89,6 +89,11 @@ pub(crate) fn add_and_read(place: &Place, accounts: &Accounts, path: &Path) -> U
     folder
 }
 
+/// The folder waits to be read until the run is stopped.
+pub(crate) fn add_to_wait(place: &Place, accounts: &Accounts, path: &Path) {
+    assert!(add(place, accounts.scope(), path).1.is_some());
+}
+
 fn views(place: &Place, scope: Scope) -> Vec<FolderView> {
     place.photos.folders(scope).unwrap()
 }
@@ -391,7 +396,31 @@ fn a_sign_in_asks_before_it_takes_folders_over() {
     assert_eq!(asked["code"], "claim_needed");
     assert_eq!(
         asked["claim"],
-        json!({ "tours": 1, "routes": 0, "flights": 0, "gear": 0, "modules": 0, "folders": 1 })
+        json!({
+            "tours": 1, "routes": 0, "flights": 0, "gear": 0, "modules": 0,
+            "folders": 1, "persons": 0,
+        })
+    );
+    ask(true).unwrap();
+}
+
+#[test]
+fn a_sign_in_asks_before_it_takes_persons_over() {
+    let place = Place::new();
+    let ask = |claim| ask_for_folders(&place.app, &place.photos, claim);
+    place.app.set_account_server("http://base.invalid").unwrap();
+    let library = place.photos.library().unwrap();
+    // Those who do not matter are nobody to be told of, nor are those of others.
+    library.person_ignored(None).unwrap();
+    library.person_named(Some(ALEX), "Opa").unwrap();
+    ask(false).unwrap();
+    library.person_named(None, "Emma").unwrap();
+    library.person_named(None, "Oma").unwrap();
+    let asked = json_of(ask(false).unwrap_err());
+    assert_eq!(asked["code"], "claim_needed");
+    assert_eq!(
+        (&asked["claim"]["folders"], &asked["claim"]["persons"]),
+        (&json!(0), &json!(2))
     );
     ask(true).unwrap();
 }
@@ -975,10 +1004,35 @@ fn errors_of_the_library_have_codes() {
     let code = |e: LibraryError| CommandError::from(e).code;
     assert_eq!(code(LibraryError::Moved), "folder_moved");
     assert_eq!(code(LibraryError::Foreign), "library_broken");
+    assert_eq!(code(LibraryError::BadName), "person_name");
+    assert_eq!(code(LibraryError::FacesOff), "faces_off");
     assert_eq!(code(LibraryError::Database { code: Some(13) }), "storage");
     // Also with the extended codes, such as SQLITE_CORRUPT_INDEX.
     for broken in [11, 26, 779] {
         let e = LibraryError::Database { code: Some(broken) };
         assert_eq!(code(e), "library_broken");
     }
+}
+
+#[test]
+fn persons_without_a_folder_go_to_whom_they_were_meant_for() {
+    let (place, _) = Place::signed_in("library-persons");
+    let library = place.photos.library().unwrap();
+    library.person_named(None, "Emma").unwrap();
+    let db = database(&place);
+    // It is noted before it is tried, should Base end in the middle.
+    db.execute_batch("BEGIN IMMEDIATE").unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(|| place.photos.claim(OF_ALEX));
+        let until = Instant::now() + Duration::from_secs(2);
+        while !place.photos.are_meant_for_somebody() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let is_noted = place.photos.are_meant_for_somebody();
+        db.execute_batch("ROLLBACK").unwrap();
+        assert!(is_noted);
+    });
+    assert!(!place.photos.are_meant_for_somebody());
+    assert_eq!(library.persons(Some(ALEX)).unwrap().len(), 1);
+    fs::remove_dir_all(&place.dir).unwrap();
 }

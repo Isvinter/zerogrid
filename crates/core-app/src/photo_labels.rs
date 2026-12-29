@@ -68,6 +68,28 @@ impl App {
         })
     }
 
+    /// Whose tours are seen now, and their photos that were deleted, alone or with
+    /// their tour. Only of these it is sure: others may just not be here (yet).
+    pub fn deleted_photos(&self) -> Result<(Scope, HashSet<Uuid>), AppError> {
+        let inner = self.shared.inner();
+        Ok((inner.storage.scope(), inner.storage.deleted_photos()?))
+    }
+
+    /// The photos of tours in this range, in the order of all; whether their files are
+    /// there is not looked at.
+    pub fn photos_within(&self, range: PhotoRange) -> Result<Vec<TourPhoto>, AppError> {
+        let tours = match range {
+            PhotoRange::Tours(tours) => Some(tours),
+            PhotoRange::All | PhotoRange::Photos(_) => None,
+        };
+        let mut photos = self.shared.inner().storage.tour_photos(tours)?;
+        if let PhotoRange::Photos(only) = range {
+            let only: HashSet<&Uuid> = only.iter().collect();
+            photos.retain(|photo| only.contains(&photo.media));
+        }
+        Ok(photos)
+    }
+
     /// One of [`App::tour_photos`].
     pub fn tour_photo(&self, media: Uuid) -> Result<(TourPhoto, bool), AppError> {
         let photos = {
@@ -81,9 +103,14 @@ impl App {
     }
 
     fn with_file(&self, photo: TourPhoto) -> (TourPhoto, bool) {
-        let file = photo.file.as_deref().filter(|file| is_media_path(file));
-        let here = file.is_some_and(|file| self.shared.data_dir.join(file).is_file());
+        let here = self.has_file(&photo);
         (photo, here)
+    }
+
+    /// Whether the file of the photo is here now.
+    pub fn has_file(&self, photo: &TourPhoto) -> bool {
+        let file = photo.file.as_deref().filter(|file| is_media_path(file));
+        file.is_some_and(|file| self.shared.data_dir.join(file).is_file())
     }
 
     /// Reads all labels in the range: not for each step of something long.

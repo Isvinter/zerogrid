@@ -8,7 +8,7 @@ use std::path::Path;
 
 use core_app::App;
 use jiff::tz::TimeZone;
-use photo_library::{Library, LibraryError, Owner};
+use photo_library::{LibraryError, Owner};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -36,6 +36,8 @@ pub struct PhotoInfo {
     /// the file is gone. Always `true` for photos of tours and those that are here.
     pub folder_here: bool,
     pub label: Option<LabelView>,
+    /// The names of who is on it for sure, in their order.
+    pub people: Vec<String>,
 }
 
 /// Day and time of day of a local time.
@@ -49,7 +51,7 @@ fn told(local_ms: Option<i64>, day_only: bool) -> (Option<String>, Option<String
 
 fn of_tour(
     app: &App,
-    library: Option<&Library>,
+    photos: &Photos,
     owner: Owner,
     id: Uuid,
     zone: &TimeZone,
@@ -59,7 +61,8 @@ fn of_tour(
     let head = app.tour_heads(&HashSet::from([photo.track]))?;
     let name = head.into_values().next().and_then(|head| head.name);
     // As a search has it: a label of the same content in a folder holds too.
-    let label = match (photo.label, library) {
+    // Without the library there is still the tour.
+    let label = match (photo.label, photos.library().ok()) {
         (None, Some(library)) => {
             let twin = library.twin_of(owner, id)?;
             twin.and_then(|twin| twin.label).map(to_tour)
@@ -74,10 +77,12 @@ fn of_tour(
         here,
         folder_here: true,
         label: label.map(LabelView::from),
+        people: photos.names_in_tour(owner, id)?,
     })
 }
 
-fn of_folder(library: &Library, owner: Owner, id: Uuid) -> CommandResult<PhotoInfo> {
+fn of_folder(photos: &Photos, owner: Owner, id: Uuid) -> CommandResult<PhotoInfo> {
+    let library = photos.library()?;
     let photo = library.content(owner, id)?.ok_or(LibraryError::NotFound)?;
     let place = library.place(owner, id)?;
     let here = place.as_ref().is_some_and(|(_, here)| *here);
@@ -94,10 +99,29 @@ fn of_folder(library: &Library, owner: Owner, id: Uuid) -> CommandResult<PhotoIn
         folder_here: here || library.is_folder_there(owner, id)?,
         path: place.map(|(path, _)| path.to_string_lossy().into_owned()),
         label: photo.label.map(to_tour).map(LabelView::from),
+        people: photos.names_on(owner, &photo.print),
     })
 }
 
 impl Photos {
+    /// The names of who is on a photo with this content for sure, in their order.
+    fn names_on(&self, owner: Owner, print: &[u8; 32]) -> Vec<String> {
+        let who = self.faces.who(owner);
+        let known = who.iter().flat_map(|who| who.names().on(print));
+        known.map(|person| person.name.clone()).collect()
+    }
+
+    /// As [`Photos::names_on`], for a photo of a tour. If nobody is known, nothing is
+    /// read for it. The caller sees to it that the account does not change.
+    pub fn names_in_tour(&self, owner: Owner, media: Uuid) -> CommandResult<Vec<String>> {
+        let who = self.faces.who(owner);
+        if who.is_none_or(|who| who.names().is_empty()) {
+            return Ok(Vec::new());
+        }
+        let known = self.library()?.tour_print(owner, media)?;
+        Ok(known.map_or_else(Vec::new, |known| self.names_on(owner, &known.print)))
+    }
+
     /// `not_found` for photos of others, too.
     pub fn info(
         &self,
@@ -121,9 +145,8 @@ impl Photos {
         let (scope, _) = app.photo_changes();
         let owner = owner_of(scope)?;
         let info = match tour {
-            // Without the library there is still the tour.
-            true => of_tour(app, self.library().ok(), owner, id, zone)?,
-            false => of_folder(self.library()?, owner, id)?,
+            true => of_tour(app, self, owner, id, zone)?,
+            false => of_folder(self, owner, id)?,
         };
         meanwhile();
         // Neither for the last account nor of the next one.
