@@ -14,6 +14,7 @@ pub(crate) mod find;
 mod job;
 pub mod media;
 pub(crate) mod notes;
+pub mod offers;
 mod photo;
 #[cfg(test)]
 pub(crate) mod tests;

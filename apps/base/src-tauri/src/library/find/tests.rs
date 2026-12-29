@@ -14,7 +14,7 @@ use crate::media::tests::fixture;
 use crate::photo_labels::hand_over;
 
 pub(crate) mod people;
-mod speed;
+pub(crate) mod speed;
 
 /// Two hours before UTC, where some photos are of the month before.
 pub(crate) fn west() -> TimeZone {

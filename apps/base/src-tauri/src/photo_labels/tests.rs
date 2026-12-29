@@ -12,6 +12,7 @@ use super::*;
 use crate::account::tests::ALEX;
 use crate::account::{Accounts, Viewer, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, PLAIN, Place, code, json_of};
+use crate::calendars::tests::begin_calendar;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
 use crate::pictures::tests::with_exif;
@@ -335,6 +336,29 @@ fn it_waits_while_a_book_is_made_or_a_text_written() {
         assert!(place.books.is_busy());
         assert!(is_asked.recv_timeout(quiet).is_err());
         drop(writing);
+        is_asked.recv_timeout(WAIT).unwrap();
+        run.join().unwrap();
+    });
+    assert_eq!(labelled(&place), 2);
+}
+
+#[test]
+fn it_waits_while_a_calendar_is_made() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    begin_calendar(&place, MINE);
+    let started = begin(&place, MINE).unwrap();
+    let (asked, is_asked) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| {
+            go(&place, &accounts, &started, move |_, _| {
+                asked.send(()).unwrap();
+                Ok(berg())
+            })
+        });
+        assert!(is_asked.recv_timeout(Duration::from_millis(600)).is_err());
+        place.calendars.end();
         is_asked.recv_timeout(WAIT).unwrap();
         run.join().unwrap();
     });

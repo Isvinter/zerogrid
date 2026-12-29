@@ -25,7 +25,8 @@ use uuid::Uuid;
 pub use people::{Group, Limits, Named, People, Standing, sort_out};
 pub use read::{ReadEnd, ReadProgress, Seen, print_of};
 pub use store::{
-    Answer, Before, Content, FacePlace, FaceRow, Library, NewFace, Person, TourPrint, Verdict, Whom,
+    Answer, Before, Content, FacePlace, FaceRow, Library, NewFace, Person, Reachable, TourPrint,
+    Verdict, Whom,
 };
 
 /// Whose folders and photos; `None`: of this device, without an account.

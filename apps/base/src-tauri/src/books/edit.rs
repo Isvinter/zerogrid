@@ -15,9 +15,10 @@ use tempfile::TempPath;
 use uuid::Uuid;
 
 use super::forms::{Candidate, Candidates, OpenBook};
-use super::{Books, busy, not_found, without_path};
+use super::{Books, not_found, without_path};
 use crate::book_models::writer;
 use crate::error::{CommandError, CommandResult};
+use crate::making::busy;
 
 #[cfg(test)]
 mod tests;
@@ -61,11 +62,7 @@ impl Books {
     ) -> CommandResult<OpenBook> {
         // Whose it is comes first: another account does not learn of it.
         self.state(scope, id)?;
-        if self
-            .running()
-            .as_ref()
-            .is_some_and(|r| r.progress.book == id)
-        {
+        if self.making.is_making(id) {
             return Err(busy());
         }
         let book = self.store.book(id)?;
@@ -232,7 +229,7 @@ impl Books {
         if wish.is_some_and(|wish| wish.chars().count() > WISH_CHARS) {
             return Err(CommandError::new("wish_too_long", "the wish is too long"));
         }
-        if self.running().is_some() {
+        if self.making.is_busy() {
             return Err(busy());
         }
         let _alone = self.alone().ok_or_else(|| {

@@ -28,7 +28,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use core_app::App;
 use core_storage::Scope;
+use jiff::tz::TimeZone;
 use photo_library::{Library, Owner};
 use serde::Serialize;
 
@@ -36,6 +38,7 @@ use self::add::Adding;
 use self::model::{ModelFile, Play, Status};
 use self::people::Last;
 use self::who::Memory;
+use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 use crate::stats::Refresher;
@@ -269,6 +272,17 @@ impl Faces {
             left: 0,
         });
         Some(Started { owner, stop })
+    }
+
+    /// Works out at once who is who, if anything changed since. Takes seconds then.
+    pub fn renew(
+        &self,
+        app: &App,
+        accounts: &Accounts,
+        library: &Library,
+        zone: &TimeZone,
+    ) -> CommandResult<()> {
+        self.who.renew(app, accounts, library, zone)
     }
 
     /// Stops the run, whosever it is; waits for nothing.

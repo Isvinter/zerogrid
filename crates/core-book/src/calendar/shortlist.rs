@@ -248,7 +248,7 @@ fn bursts(photos: &[Candidate]) -> usize {
 }
 
 /// Whether there is somebody on it, known or not.
-pub(super) fn shows_people(offer: &Offer) -> bool {
+pub fn shows_people(offer: &Offer) -> bool {
     offer.people > 0
         || !offer.persons.is_empty()
         || !offer.faces.is_empty()

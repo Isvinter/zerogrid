@@ -223,9 +223,10 @@ pub(crate) struct Belongings<'a> {
     pub photos: &'a Photos,
 }
 
-/// As [`switch`], with the books: one that is being made stops first, and is
-/// not waited for, as it writes to nothing but its own folder. With an account
-/// open afterwards, the books made without one become its. Labelling the photos
+/// As [`switch`], with the books: one that is being made stops first, or a
+/// calendar, and is not waited for, as it writes to nothing but its own folder.
+/// With an account open afterwards, the books made without one become its.
+/// Labelling the photos
 /// of the last account stops too; what a model says after that is not stored.
 /// So do the reading of its photo folders and the search for faces, once the
 /// account has changed: a wrong password does not end them. The folders, persons
@@ -244,10 +245,10 @@ pub(crate) fn switch_with_books<T>(
         photos,
     } = with;
     // Before the wait, or one voice note after the other would keep it waiting.
-    books.stop();
+    books.making().stop();
     let (result, changed) = switch(accounts, app, wait, |app| {
         // One may have been started since; from here on none can be.
-        books.stop();
+        books.making().stop();
         let before = accounts.scope();
         let result = change(app);
         accounts.viewer.refresh(app);
@@ -865,7 +866,7 @@ pub(crate) mod tests {
     #[test]
     fn remove_needs_the_password() {
         let (app, dir) = with_account("remove", "correct horse battery");
-        let (calendars, photos) = (Calendars::new(&dir), Photos::open(&dir));
+        let (calendars, photos) = (Calendars::new(&dir, Arc::default()), Photos::open(&dir));
         // Nobody is signed in yet: nothing to remove.
         let fails = |password: &str| {
             account_error(remove_account(&app, &calendars, &photos, password).unwrap_err())

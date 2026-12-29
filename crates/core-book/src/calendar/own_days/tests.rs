@@ -8,6 +8,8 @@ use crate::calendar::book::tests::birthday;
 use crate::calendar::store::tests::{ANNA, BEN, Place, cut, make_newer};
 use crate::calendar::{Land, Regional};
 
+mod taken;
+
 fn listed(own: Vec<OwnDay>) -> Preset {
     Preset {
         own,
@@ -40,7 +42,7 @@ fn file_of(place: &Place, owner: Option<Uuid>) -> PathBuf {
 /// Why this is refused.
 fn refused(place: &Place, days: Vec<OwnDay>) -> Option<DayError> {
     match place.calendars.set_preset(None, &listed(days)) {
-        Ok(()) => None,
+        Ok(_) => None,
         Err(StoreError::Days(error)) => Some(error),
         Err(error) => panic!("{error}"),
     }
@@ -163,7 +165,9 @@ fn a_list_that_cannot_be_read_is_told_and_left_alone() {
         spoil(&nobodys);
         let before = fs::read(&nobodys).unwrap();
         assert!(told(calendars.preset(None).map(drop)));
-        assert!(told(calendars.set_preset(None, &Preset::default())));
+        assert!(told(
+            calendars.set_preset(None, &Preset::default()).map(drop)
+        ));
         // All else is taken over.
         let id = place.finished(None);
         assert!(told(calendars.claim(ANNA).map(drop)));

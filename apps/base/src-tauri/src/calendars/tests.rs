@@ -3,19 +3,34 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use core_app::{App, AppError};
-use core_book::StoreError;
-use core_book::calendar::{
-    Asked, CalendarOrder, DayError, Holidays, OwnDay, OwnKind, Period, Preset, Sources,
-};
+use core_book::calendar::{DayError, Holidays, OwnDay, Preset};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::*;
 use crate::account::tests::ALEX;
-use crate::account::{Removed, Viewer, ask_to_take_over, remove_account, switch_with_books};
+use crate::account::{
+    Accounts, Removed, Viewer, ask_to_take_over, remove_account, switch_with_books,
+};
 use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 use crate::error::CommandError;
 use crate::library::notes::Pending;
+
+mod made;
+mod page;
+mod year;
+
+pub(super) use self::year::{How, MUCH, PLAIN, Year, asked, birthday};
+
+macro_rules! needs_ffmpeg {
+    () => {
+        if !crate::media::ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+    };
+}
+pub(super) use needs_ffmpeg;
 
 const NOBODY: Scope = Scope::Unowned;
 const OF_ALEX: Scope = Scope::Owner(ALEX);
@@ -37,31 +52,18 @@ fn unread(calendars: usize) -> Count {
 }
 
 fn add_calendar(place: &Place, scope: Scope) -> Uuid {
-    let asked = Asked {
-        order: CalendarOrder {
-            first: (2028, 1),
-            title: "2028".to_owned(),
-            below: "Unser Jahr".to_owned(),
-            persons: Vec::new(),
-            holidays: Holidays::default(),
-        },
-        period: Period::All,
-        sources: Sources::default(),
-    };
     let owner = owner_of(scope).unwrap();
-    place.calendars.store.create(owner, &asked).unwrap()
+    place.calendars.store.create(owner, &asked()).unwrap()
+}
+
+/// It counts as being made until [`Calendars::end`].
+pub(crate) fn begin_calendar(place: &Place, scope: Scope) {
+    place.calendars.begin(scope, asked(), &MUCH).unwrap();
 }
 
 fn set_birthdays(place: &Place, scope: Scope, names: &[&str]) {
-    let birthday = |name: &&str| OwnDay {
-        id: Uuid::now_v7(),
-        text: (*name).to_owned(),
-        month: 8,
-        day: 21,
-        kind: OwnKind::Birthday { born: None },
-    };
     let preset = Preset {
-        own: names.iter().map(birthday).collect(),
+        own: names.iter().map(|name| birthday(name, (8, 21))).collect(),
         ..Preset::default()
     };
     let owner = owner_of(scope).unwrap();

@@ -3,8 +3,8 @@
 //! ask only the database.
 //!
 //! There is one run at most, of one account. It waits between two photos
-//! while a book is made or a text written, and a while after a text (see
-//! [`Books::is_busy`]); nobody waits for it. A stopped run is over at once for
+//! while a book or a calendar is made or a text written, and a while after a
+//! text (see [`Books::is_busy`]); nobody waits for it. A stopped run is over at once for
 //! everybody else: what the model still says about its last photo is not stored.
 //!
 //! [`Books::is_busy`]: crate::books::Books::is_busy
@@ -116,8 +116,8 @@ struct Started {
 #[derive(Debug, PartialEq)]
 enum Next {
     Photo(Target),
-    /// There is one, but not while a book is made or a text written, nor right
-    /// after a text.
+    /// There is one, but not while a book or a calendar is made or a text written,
+    /// nor right after a text.
     Wait,
     /// It was the last one; from now on there is no run.
     Over(Progress),

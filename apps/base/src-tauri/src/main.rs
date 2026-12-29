@@ -20,10 +20,13 @@ mod flights;
 mod library;
 mod library_selftest;
 mod live;
+mod making;
 mod media;
 mod messages;
 mod model_download;
 mod pack;
+mod page_pictures;
+mod pdf_file;
 mod people_selftest;
 mod photo_labels;
 mod photo_selftest;
@@ -120,6 +123,16 @@ fn main() -> ExitCode {
                 });
             },
         )
+        .register_asynchronous_uri_scheme_protocol(
+            calendars::pages::SCHEME,
+            |context, request, responder| {
+                // As for the books.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(calendars::pages::respond(&handle, &request));
+                });
+            },
+        )
         .on_window_event(close::on_window_event)
         .setup(|app| {
             let viewer = Arc::new(account::Viewer::new());
@@ -148,11 +161,11 @@ fn main() -> ExitCode {
                 },
             );
             app.manage(folders);
+            let calendars = calendars::Calendars::new(&dir, books.making().clone());
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
             app.manage(people);
             let accounts = account::Accounts::new(viewer);
-            let calendars = calendars::Calendars::new(&dir);
             calendars.finish_pending(&core, &accounts);
             app.manage(calendars);
             app.manage(core);
@@ -305,8 +318,19 @@ fn main() -> ExitCode {
             books::commands::book_pdf,
             books::commands::book_delete,
             books::commands::books_of_account,
-            calendars::calendars_of_account,
-            calendars::calendar_preset,
+            calendars::commands::calendars_overview,
+            calendars::commands::calendar_check,
+            calendars::commands::calendar_create,
+            calendars::commands::calendar_cancel,
+            calendars::commands::calendar_resume,
+            calendars::commands::calendar_open,
+            calendars::commands::calendar_pdf,
+            calendars::commands::calendar_delete,
+            calendars::commands::calendar_preset,
+            calendars::commands::calendar_set_preset,
+            calendars::commands::calendar_take_days,
+            calendars::commands::calendar_set_days,
+            calendars::commands::calendars_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,
@@ -501,9 +525,10 @@ fn main() -> ExitCode {
                     if let Some(server) = handle.try_state::<selftest::TestServer>() {
                         server.shutdown();
                     }
-                    // Not waited for: what is done of a book is kept already.
+                    // Not waited for: what is done of a book or a calendar is kept
+                    // already.
                     if let Some(books) = handle.try_state::<books::Books>() {
-                        books.stop();
+                        books.making().stop();
                     }
                     // Nor is the model: it may still look at a photo.
                     if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {

@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 
 use core_book::edit::{CAPTION_MOST, DAY_TEXT_MOST, QUOTE_MOST, TITLE_MOST};
 use core_book::{
-    Amount, Book, BookDay, BookPhoto, Choice, Crop, Entry, LocalTime, Order, Part, Progress, Spot,
-    Spread, Unread, Which, Why, layouts, part_key, spots_of_part, texts_on,
+    Amount, Book, BookDay, BookPhoto, Choice, Crop, Entry, LocalTime, Order, Part, Spot, Spread,
+    Which, layouts, part_key, spots_of_part, texts_on,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::RunningBook;
 use crate::book_pages::parts;
+use crate::making::{code_of, code_of_unread};
 
 /// An [`Order`] as the page has it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -86,17 +87,9 @@ impl From<Entry> for BookEntry {
             period: entry.period,
             pages: entry.pages,
             cover: entry.cover,
-            stage: entry.state.as_ref().map(|state| match state.stage {
-                Progress::Finished => "finished",
-                Progress::Unfinished(Why::Stopped) => "stopped",
-                Progress::Unfinished(Why::ModelGone) => "model_gone",
-                Progress::Unfinished(Why::Failed) => "failed",
-            }),
+            stage: entry.state.as_ref().map(|state| code_of(state.stage)),
             created_ms: entry.state.map(|state| state.created_ms),
-            unread: entry.unread.map(|why| match why {
-                Unread::Damaged => "damaged",
-                Unread::Newer => "newer",
-            }),
+            unread: entry.unread.map(code_of_unread),
         }
     }
 }

@@ -7,6 +7,7 @@ mod gone;
 mod migrate;
 mod people;
 mod privacy;
+mod reachable;
 
 use std::ffi::OsStr;
 use std::fs;

@@ -8,15 +8,15 @@ use serde_json::{Value, json};
 
 use super::commands::check;
 use super::forms::wanted_maps;
-use super::pdf::Target;
 use super::*;
 use crate::account::tests::{ALEX, with_account};
 use crate::account::{Accounts, Belongings, Viewer, remove_account, switch_with_books};
-use crate::book_job::Work;
+use crate::book_job::{self, Work};
 use crate::calendars::Calendars;
 use crate::library::Photos;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
+use crate::pdf_file::Target;
 use crate::photo_labels::PhotoLabels;
 use crate::whisper::{self, WhisperConfig};
 
@@ -90,8 +90,8 @@ impl Place {
         let mut books = Books::new(&dir);
         books.rest_after_text(Duration::ZERO);
         Place {
+            calendars: Calendars::new(&dir, books.making().clone()),
             books,
-            calendars: Calendars::new(&dir),
             labels: PhotoLabels::default(),
             photos: Photos::open(&dir),
             _temp: temp,

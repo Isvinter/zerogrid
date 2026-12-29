@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use time::{Date, Month};
 use uuid::Uuid;
 
-use super::{Calendars, Holidays, OwnDay, OwnKind, Period, Sources};
+use super::{Asked, Calendar, Calendars, Holidays, OwnDay, OwnKind, Period, Sources};
 use crate::folders::{alone, read_version, sync_dir};
 use crate::store::StoreError;
 
@@ -78,8 +78,8 @@ impl Calendars {
 
     /// Refuses a list with a day that cannot be, and does not write over one that
     /// cannot be read. Texts are stored without the blanks around them, each day
-    /// once and with an id of its own.
-    pub fn set_preset(&self, owner: Option<Uuid>, preset: &Preset) -> Result<(), StoreError> {
+    /// once and with an id of its own: returns them so.
+    pub fn set_preset(&self, owner: Option<Uuid>, preset: &Preset) -> Result<Preset, StoreError> {
         alone(LISTS, || {
             let before = self.read_preset(owner)?.unwrap_or_default();
             // Two lists that became one may have more: they can get shorter.
@@ -91,7 +91,24 @@ impl Calendars {
                 own: own.collect::<Result<_, _>>()?,
                 ..preset.clone()
             };
-            self.write_preset(owner, preset.numbered())
+            let preset = preset.numbered();
+            self.write_preset(owner, preset.clone())?;
+            Ok(preset)
+        })
+    }
+
+    /// The next form begins with what this one asked for. The list of days stays as
+    /// it is, and nothing is written if that cannot be read.
+    pub fn remember(&self, owner: Option<Uuid>, asked: &Asked) -> Result<(), StoreError> {
+        alone(LISTS, || {
+            let before = self.read_preset(owner)?.unwrap_or_default();
+            let preset = Preset {
+                own: before.own,
+                holidays: Some(asked.order.holidays.clone()),
+                period: asked.period,
+                sources: asked.sources.clone(),
+            };
+            self.write_preset(owner, preset)
         })
     }
 
@@ -195,6 +212,31 @@ impl Preset {
         }
         self.holidays = self.holidays.or(other.holidays);
         self
+    }
+}
+
+impl Calendar {
+    /// Whether the list of days says something else by now than this calendar does,
+    /// whatever their ids and their order are.
+    pub fn has_other_days(&self, list: &[OwnDay]) -> bool {
+        let is_in = |day: &OwnDay, days: &[OwnDay]| days.iter().any(|other| day.is_same_day(other));
+        self.own.len() != list.len()
+            || !self.own.iter().all(|day| is_in(day, list))
+            || !list.iter().all(|day| is_in(day, &self.own))
+    }
+
+    /// Shows the days of the list from now on. What was hidden stays hidden, also if
+    /// its day was entered anew.
+    pub fn take_days(&mut self, list: &[OwnDay]) {
+        let hidden = self.own.iter().filter(|day| self.hidden.contains(&day.id));
+        let hidden: Vec<&OwnDay> = hidden.collect();
+        let is_hidden = |day: &&OwnDay| {
+            let mut hidden = hidden.iter();
+            hidden.any(|other| other.id == day.id || other.is_same_day(day))
+        };
+        let hidden = list.iter().filter(is_hidden).map(|day| day.id).collect();
+        self.hidden = hidden;
+        self.own = list.to_vec();
     }
 }
 
