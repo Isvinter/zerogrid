@@ -13,6 +13,7 @@ pub mod add;
 pub mod commands;
 mod job;
 mod model;
+mod names;
 pub mod people;
 pub(crate) mod picture;
 #[cfg(test)]
@@ -39,6 +40,7 @@ use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 use crate::stats::Refresher;
 
+pub use self::names::{Known, Names};
 pub use self::who::Who;
 
 /// Rises when the search finds other faces or makes other prints: then all photos

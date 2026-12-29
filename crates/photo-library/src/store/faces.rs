@@ -142,8 +142,10 @@ impl Library {
             true => "INSERT OR IGNORE INTO faces_on (owner) VALUES (?1)",
             false => "DELETE FROM faces_on WHERE owner = ?1",
         };
-        self.conn().execute(sql, [owner_key(owner)])?;
-        Ok(())
+        self.write_people(|tx, _| {
+            tx.execute(sql, [owner_key(owner)])?;
+            Ok(())
+        })
     }
 
     /// Contents not yet searched with this version or a later one, that a folder has
@@ -374,7 +376,7 @@ impl Library {
     /// pictures, and turns the search off. What they were is overwritten.
     pub fn forget_persons(&self, owner: Owner) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| forget_all(tx, &owner, gone))?;
+        self.write_people(|tx, gone| forget_all(tx, &owner, gone))?;
         self.cut_log();
         Ok(())
     }

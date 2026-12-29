@@ -884,15 +884,16 @@ fn a_photo_tells_where_it_is_or_was() {
 fn every_change_is_noticed_and_looking_is_none() {
     let f = Fixture::new();
     let a = f.folder(USER, "a");
-    let mut last = f.library.changes();
+    let numbers = || [f.library.changes(), f.library.photo_changes()];
+    let mut last = numbers();
     let mut changed = |what: &str| {
-        let now = f.library.changes();
-        assert_ne!(now, last, "{what}");
+        let now = numbers();
+        assert!(now[0] != last[0] && now[1] != last[1], "{what}");
         last = now;
         f.photos(USER);
         f.library.folders(USER).unwrap();
         f.library.tour_prints(USER).unwrap();
-        assert_eq!(f.library.changes(), now, "{what}");
+        assert_eq!(numbers(), now, "{what}");
     };
     f.put(USER, a, &[("1.jpg", 1), ("2.jpg", 2)]);
     changed("reading");

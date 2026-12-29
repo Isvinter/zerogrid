@@ -74,7 +74,7 @@ export class TourPhotoLabels {
       describe: (hit) => this.describe(hit),
       open: (hit) => void this.open(hit),
     });
-    this.label = new ShownLabel({ ask: photoSearch.label, wait: hideLabel, show: showLabel });
+    this.label = new ShownLabel({ ask: async (photo) => (await photoSearch.label(photo)).label, wait: hideLabel, show: showLabel });
     photos.onLarge((id) => {
       this.label.of(id);
       host.large(id);

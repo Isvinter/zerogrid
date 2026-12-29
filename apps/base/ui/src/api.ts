@@ -1879,6 +1879,12 @@ export interface LibraryLabelState {
   seconds_each: number;
 }
 
+/** What a photo of a tour shows, and the names of who is on it. */
+export interface PhotoSays {
+  label: PhotoLabel | null;
+  people: string[];
+}
+
 /** What the photos show, and finding them by it. Only `start` ever asks a model. */
 export const photoSearch = {
   /** Resolves once a model is found, else fails with the code of `BookModels.problem`; `photos:labels` tells the rest. */
@@ -1891,8 +1897,8 @@ export const photoSearch = {
   state: (tours: string[] | null) => invoke<LabelState>("photo_labels_state", { tours }),
   /** Reads all labels too. */
   library: () => invoke<LibraryLabelState>("library_label_state"),
-  label: (media: string) => invoke<PhotoLabel | null>("photo_label", { media }),
-  /** `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
+  label: (media: string) => invoke<PhotoSays>("photo_label", { media }),
+  /** The words also find the names of who is on a photo. `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
   find: (query: { text: string; shows: string | null }, within: "all" | { tours: string[] } | { photos: string[] }) =>
     invoke<FoundPhotos>("photo_find", { ...query, within }),
 };
@@ -1944,6 +1950,8 @@ export interface LibraryPhotoInfo {
   /** Whether its folder is connected now. */
   folder_here?: boolean;
   label: PhotoLabel | null;
+  /** The names of who is on it. */
+  people: string[];
 }
 
 /** The photos of all tours and photo folders. */

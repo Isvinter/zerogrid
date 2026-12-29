@@ -7,6 +7,8 @@ use serde_json::json;
 use super::*;
 use crate::account::tests::ALEX;
 use crate::books::tests::{PASSWORD, Place, code, json_of};
+use crate::faces::tests::renew;
+use crate::library::find::tests::people::face_of;
 use crate::library::find::tests::{Setup, label, west};
 
 #[test]
@@ -31,6 +33,7 @@ fn a_photo_of_a_tour_tells_its_time_and_tour() {
             "label": {
                 "shows": "landscape", "people": 0, "words": ["Berg"], "sentence": "Ein Bild."
             },
+            "people": [],
         })
     );
     fs::remove_file(app.photo_file(without_file).unwrap()).unwrap();
@@ -173,4 +176,25 @@ fn only_an_own_file_that_is_there_is_shown() {
     fs::write(&file, "something else").unwrap();
     assert_eq!(code(show(id)), "file_away");
     assert_eq!(*shown.borrow(), [file]);
+}
+
+#[test]
+fn a_photo_tells_who_is_on_it() {
+    let s = Setup::new();
+    let tour = s.of_tour("tour", None);
+    let (_, path) = s.folder("a", &["1.jpg"]);
+    let of_folder = s.id(&path.join("1.jpg"));
+    let people = |id, tour| {
+        let info = s.place.photos.info(&s.place.app, id, tour, &west());
+        info.unwrap().people
+    };
+    assert!(people(tour, true).is_empty() && people(of_folder, false).is_empty());
+    s.is_on(tour, 1, "Opa");
+    s.is_on(of_folder, 2, "Oma");
+    // As a run finds it, both faces at once.
+    let faces = s.faces(tour, &[face_of(1, 1.0), face_of(2, 1.0)]);
+    assert_eq!(faces.len(), 2);
+    renew(&s.place, &s.accounts);
+    assert_eq!(people(tour, true), ["Oma", "Opa"]);
+    assert_eq!(people(of_folder, false), ["Oma"]);
 }

@@ -47,6 +47,19 @@ pub(crate) fn print(seed: usize) -> Print {
     Print::from_bytes(&bytes).unwrap()
 }
 
+/// Works out who is who, as Base does in the background.
+pub(crate) fn renew(place: &Place, accounts: &Accounts) {
+    let (library, zone) = (place.photos.library().unwrap(), jiff::tz::TimeZone::UTC);
+    let who = &place.photos.faces.who;
+    who.renew(&place.app, accounts, library, &zone).unwrap();
+}
+
+/// What is done at once after the user said something.
+pub(crate) fn lay_over(place: &Place, accounts: &Accounts) {
+    let library = place.photos.library().unwrap();
+    place.photos.faces.who.lay_over(accounts, library).unwrap();
+}
+
 pub(super) type Answer = Result<Vec<Face>, ModelError>;
 
 /// Hears which photo it is.

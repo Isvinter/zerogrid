@@ -10,7 +10,7 @@
 
 mod accounts;
 pub mod commands;
-mod find;
+pub(crate) mod find;
 mod job;
 pub mod media;
 mod notes;

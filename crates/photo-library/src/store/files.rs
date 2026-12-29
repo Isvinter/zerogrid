@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fs::{self, File, Metadata};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 
 use rusqlite::params;
 use uuid::Uuid;
@@ -49,6 +50,14 @@ impl Library {
         )?;
         let ids = stmt.query_map([owner_key(owner)], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(ids.collect::<Result<_, _>>()?)
+    }
+
+    /// As [`Library::changes`], but without what was written of faces and persons
+    /// alone: the photos, their labels and the prints of tours are the same while
+    /// this number is.
+    pub fn photo_changes(&self) -> u64 {
+        let conn = self.conn();
+        conn.total_changes() - self.of_people.load(Ordering::Relaxed)
     }
 
     /// A file with this content that is there now. One that changed since it

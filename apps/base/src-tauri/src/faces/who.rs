@@ -5,7 +5,7 @@
 //! of it stays, nor is a calculation kept that began before.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use core_app::App;
 use jiff::tz::TimeZone;
@@ -15,6 +15,7 @@ use photo_library::{
 use rayon::ThreadPoolBuilder;
 use uuid::Uuid;
 
+use super::names::Names;
 use super::threads;
 use crate::account::Accounts;
 use crate::books::owner_of;
@@ -36,6 +37,16 @@ pub struct Who {
     pub verdicts: HashMap<Uuid, Vec<Verdict>>,
     /// How many groups and questions wait for the user.
     pub open: usize,
+    /// See [`Who::names`].
+    names: OnceLock<Names>,
+}
+
+impl Who {
+    /// Who is on which photo. Put together when it is first asked for, which takes a
+    /// moment; it is as old as the rest of this.
+    pub fn names(&self) -> &Names {
+        self.names.get_or_init(|| Names::of(self))
+    }
 }
 
 /// When photos of tours were taken, in local time, by their contents.
@@ -157,6 +168,7 @@ impl Memory {
             faces: places.into_iter().map(|face| (face.id, face)).collect(),
             persons,
             verdicts,
+            names: OnceLock::new(),
         };
         let mut kept = self.kept();
         if kept.round == round {

@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use core_app::MediaInput;
 use core_storage::{MediaKind, MediaSource, PhotoLabel};
@@ -13,6 +12,9 @@ use crate::books::tests::{GPX, PASSWORD, Place, code, json_of};
 use crate::library::tests::{Folders, accounts_of, add_and_read, read_all};
 use crate::media::tests::fixture;
 use crate::photo_labels::hand_over;
+
+pub(crate) mod people;
+mod speed;
 
 /// Two hours before UTC, where some photos are of the month before.
 pub(crate) fn west() -> TimeZone {
@@ -402,6 +404,7 @@ fn an_account_that_goes_during_a_search_finds_nothing() {
         source: Source::All,
         years: None,
         month: None,
+        person: None,
     };
     let (app, photos) = (&s.place.app, &s.place.photos);
     let found = photos.find_while(app, &query(), &west(), || {});
@@ -429,105 +432,4 @@ fn a_broken_library_says_so() {
     fs::write(dir.path().join("photos.sqlite"), b"no database".repeat(100)).unwrap();
     s.place.photos = Photos::open(dir.path());
     assert_eq!(code(s.ask(json!({}))), "library_broken");
-}
-
-/// Prints how long searches take among 50.000 photos:
-/// `cargo test --release -p zerogrid-base fifty_thousand -- --ignored --nocapture`.
-#[test]
-#[ignore = "takes a while; for the release build"]
-fn fifty_thousand_photos_are_searched_in_a_moment() {
-    let s = Setup::new();
-    for n in 0..1_000 {
-        s.of_tour(&n.to_string(), None);
-    }
-    let library = s.place.photos.library().unwrap();
-    let folder = library.add_folder(None, &s.folders.with("a", &[])).unwrap();
-    // The entries alone: no search looks at a file.
-    let mut conn = rusqlite::Connection::open(s.place.dir.join("photos.sqlite")).unwrap();
-    let tx = conn.transaction().unwrap();
-    let words = [
-        "Berg",
-        "See",
-        "Wald",
-        "Skitour",
-        "Kapelle",
-        "Boot",
-        "Kinder",
-        "Schnee",
-        "Brücke",
-        "Zelt",
-        "Fahrrad",
-        "Sonnenuntergang",
-        "Gipfelkreuz",
-        "Hund",
-        "Tisch",
-        "Blumenwiese",
-    ];
-    let scattered = |n: u32| n.wrapping_mul(2_654_435_761);
-    let mut photos = Vec::new();
-    for n in 0..50_000_u32 {
-        let photo = Uuid::now_v7();
-        let print: Vec<u8> = scattered(n).to_le_bytes().repeat(8);
-        // Over 15 years, one in 50 without a date.
-        let time = (n % 50 != 0).then(|| ms("2011-01-01T00:00:00Z") + i64::from(n) * 9_460_800);
-        tx.execute(
-            "INSERT INTO photos VALUES (?1, x'', ?2, ?3, 0, NULL, NULL)",
-            rusqlite::params![photo, print, time],
-        )
-        .unwrap();
-        tx.execute(
-            "INSERT INTO files VALUES (?1, ?2, 1, 1, ?3, 0)",
-            rusqlite::params![folder, format!("{n}.jpg").as_bytes(), photo],
-        )
-        .unwrap();
-        photos.push((n, photo));
-    }
-    // Labels do not come in the order of the photos.
-    photos.sort_by_key(|(n, _)| scattered(*n));
-    for (n, photo) in photos {
-        let word = |step: u32| words[(n.wrapping_mul(step) >> 3) as usize % words.len()];
-        let sentence = format!(
-            "Zwei Personen stehen vor einem {} und blicken auf {} im Abendlicht.",
-            word(7),
-            word(13)
-        );
-        let named: Vec<&str> = [3, 5, 11, 17, 19, 23, 29, 31].map(word).to_vec();
-        tx.execute(
-            "INSERT INTO labels VALUES (?1, 'landscape', ?2, ?3, ?4, 'gespielt:1b', 1, 1)",
-            rusqlite::params![photo, n % 3, json!(named).to_string(), sentence],
-        )
-        .unwrap();
-    }
-    tx.commit().unwrap();
-    let searches = [
-        json!({}),
-        json!({ "text": "berg" }),
-        json!({ "text": "skitour schnee" }),
-        json!({ "text": "gibtesnicht" }),
-        json!({ "text": "leute am see" }),
-        json!({ "text": "b" }),
-        json!({ "shows": "people" }),
-        json!({ "text": "hütten", "month": 7 }),
-        json!({ "text": "abendlicht", "years": [2015, 2020] }),
-        json!({ "text": "blumen", "source": { "folder": folder } }),
-    ];
-    for query in searches {
-        for first in [true, false] {
-            if first {
-                s.place.photos.forget_found();
-            }
-            let began = Instant::now();
-            let found = s.ask(query.clone()).unwrap();
-            let searched = began.elapsed();
-            let json = serde_json::to_string(&found).unwrap();
-            let all = began.elapsed();
-            let hits: usize = found.months.iter().map(|month| month.photos.len()).sum();
-            println!(
-                "{query} first {first}: {searched:.0?}, with {} KB of JSON {all:.0?}; {hits} of {}",
-                json.len() / 1024,
-                found.total
-            );
-            assert!(all.as_millis() <= 300, "{all:?}");
-        }
-    }
 }

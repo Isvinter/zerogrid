@@ -3,7 +3,9 @@
 //!
 //! What is known of the photos is read once and kept in memory. Both databases
 //! count their changes, so nothing has to say when it is out of date: another
-//! number, or another account, and it is read again.
+//! number, or another account, and it is read again. Who is on them is not part of
+//! it: that comes with [`Who`](crate::faces::Who) and changes on its own, so neither
+//! has the other read again.
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -26,6 +28,7 @@ use uuid::Uuid;
 use super::Photos;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::faces::{Known, Names, Who};
 use crate::photo_labels::{USABLE_MS, described, to_tour};
 
 /// Without `Debug`: the words are private.
@@ -39,6 +42,8 @@ pub struct Query {
     pub years: Option<(i32, i32)>,
     /// 1 to 12, of all those years.
     pub month: Option<u8>,
+    /// Only photos this person is on for sure.
+    pub person: Option<Uuid>,
 }
 
 /// `"all"`, `"tours"` or `{"folder": …}`.
@@ -98,6 +103,8 @@ struct Photo {
     /// Those that have it, also if it is shown as a photo of a tour.
     folders: Vec<Uuid>,
     label: Option<Description>,
+    /// Its content; `None` for a photo of a tour that was not read yet.
+    print: Option<[u8; 32]>,
 }
 
 struct When {
@@ -131,6 +138,7 @@ impl Photo {
         local_ms: Option<i64>,
         folders: Vec<Uuid>,
         label: Option<Description>,
+        print: Option<[u8; 32]>,
     ) -> Self {
         let when = local_ms.and_then(|local_ms| {
             let time = civil_of(local_ms)?;
@@ -145,10 +153,16 @@ impl Photo {
             when,
             folders,
             label,
+            print,
         }
     }
 
-    fn of_tour(photo: TourPhoto, twin: Option<LibraryPhoto>, zone: &TimeZone) -> Self {
+    fn of_tour(
+        photo: TourPhoto,
+        print: Option<[u8; 32]>,
+        twin: Option<LibraryPhoto>,
+        zone: &TimeZone,
+    ) -> Self {
         let (folders, label) = twin.map_or_else(Default::default, |t| (t.folders, t.label));
         let hit = Hit {
             id: photo.media,
@@ -156,7 +170,7 @@ impl Photo {
         };
         let local_ms = photo.time_ms.and_then(|ms| local_of(ms, zone));
         let label = photo.label.or(label.map(to_tour));
-        Photo::new(hit, local_ms, folders, label.map(described))
+        Photo::new(hit, local_ms, folders, label.map(described), print)
     }
 
     fn of_folder(photo: LibraryPhoto) -> Self {
@@ -166,7 +180,7 @@ impl Photo {
         };
         let local_ms = photo.taken.map(|taken| taken.local_ms);
         let label = photo.label.map(to_tour).map(described);
-        Photo::new(hit, local_ms, photo.folders, label)
+        Photo::new(hit, local_ms, photo.folders, label, Some(photo.print))
     }
 
     fn is_of(&self, source: Source) -> bool {
@@ -193,7 +207,7 @@ impl All {
     fn read(app: &App, library: &Library, zone: &TimeZone) -> CommandResult<All> {
         // The numbers before the photos: if something changes in between, they are
         // read again the next time. The tours say whose they are; so are the folders.
-        let folders = library.changes();
+        let folders = library.photo_changes();
         let TourPhotos {
             scope,
             changes,
@@ -218,7 +232,7 @@ impl All {
                 continue;
             }
             let twin = print.and_then(|print| of_folders.remove(&print));
-            photos.push(Photo::of_tour(photo, twin, zone));
+            photos.push(Photo::of_tour(photo, print, twin, zone));
         }
         photos.extend(of_folders.into_values().map(Photo::of_folder));
         photos.sort_unstable_by_key(|Photo { hit, when, .. }| {
@@ -236,14 +250,19 @@ impl All {
         })
     }
 
-    fn find(&self, query: &Query, search: &Search) -> Found {
+    fn find(&self, query: &Query, search: &Search, names: &Names) -> Found {
         let of_source = || self.photos.iter().filter(|photo| photo.is_of(query.source));
         let years = || of_source().filter_map(|photo| Some(photo.when.as_ref()?.year));
         let asked: Vec<&Photo> = of_source()
             .filter(|photo| photo.is_in(query.years, query.month))
             .collect();
-        let fits = |photo: &&Photo| photo.label.as_ref().is_some_and(|label| search.fits(label));
-        let hits = match search.takes_all() {
+        let fits = |photo: &&Photo| {
+            let print = photo.print.iter();
+            let people: Vec<&Known> = print.flat_map(|print| names.on(print)).collect();
+            let is_on = |person| people.iter().any(|known| known.id == person);
+            query.person.is_none_or(is_on) && search.fits_with(photo.label.as_ref(), &people)
+        };
+        let hits = match search.takes_all() && query.person.is_none() {
             true => asked.clone(),
             false => asked.par_iter().copied().filter(fits).collect(),
         };
@@ -276,7 +295,7 @@ impl Photos {
         let (scope, changes) = app.photo_changes();
         let state = State {
             scope,
-            changes: (changes, library.changes()),
+            changes: (changes, library.photo_changes()),
             zone: zone.clone(),
         };
         let kept = self.memory().clone();
@@ -305,7 +324,11 @@ impl Photos {
         let shows = query.shows.as_deref().map(str::parse::<Shows>).transpose();
         let shows = shows.map_err(|_| CommandError::new("invalid", "there is no such kind"))?;
         let all = self.all(app, zone)?;
-        let found = all.find(query, &Search::new(&query.text, shows));
+        // Of the same owner as the photos.
+        let who = self.faces.who(owner_of(all.state.scope)?);
+        let nobody = Names::default();
+        let names = who.as_deref().map_or(&nobody, Who::names);
+        let found = all.find(query, &Search::new(&query.text, shows), names);
         meanwhile();
         if app.photo_changes().0 != all.state.scope {
             // It may have come into memory after the change.

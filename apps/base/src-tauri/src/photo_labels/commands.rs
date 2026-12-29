@@ -6,7 +6,7 @@ use core_app::App;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use super::find::{Found, LabelView, Within, find};
+use super::find::{Found, PhotoSays, Within, find, says};
 use super::folders::LibraryLabelState;
 use super::job::{self, Work};
 use super::{LabelState, PhotoLabels, Progress, Wanted, read_tours};
@@ -175,17 +175,17 @@ pub async fn library_label_state(handle: AppHandle) -> CommandResult<LibraryLabe
     .await
 }
 
-/// What a photo shows; `null` without a label.
+/// What a photo of a tour shows, and who is on it.
 #[tauri::command]
-pub async fn photo_label(handle: AppHandle, media: Uuid) -> CommandResult<Option<LabelView>> {
+pub async fn photo_label(handle: AppHandle, media: Uuid) -> CommandResult<PhotoSays> {
     blocking(handle, move |handle| {
-        let label = handle.state::<App>().photo_label(media)?;
-        Ok(label.map(LabelView::from))
+        says(&handle.state::<App>(), &handle.state::<Photos>(), media)
     })
     .await
 }
 
-/// `shows`: the stored name of a kind; `people` finds all photos with people.
+/// By what they show and by the names of who is on them. `shows`: the stored name of a
+/// kind; `people` finds all photos with people.
 #[tauri::command]
 pub async fn photo_find(
     handle: AppHandle,
@@ -194,7 +194,8 @@ pub async fn photo_find(
     within: Within,
 ) -> CommandResult<Found> {
     blocking(handle, move |handle| {
-        find(&handle.state::<App>(), &text, shows.as_deref(), &within)
+        let (app, photos) = (handle.state::<App>(), handle.state::<Photos>());
+        find(&app, &photos, &text, shows.as_deref(), &within)
     })
     .await
 }

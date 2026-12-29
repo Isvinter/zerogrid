@@ -1,3 +1,5 @@
+mod names;
+
 use core_search::index_terms;
 use unicode_normalization::UnicodeNormalization;
 
@@ -69,39 +71,61 @@ impl Search {
     /// Whether the description has all the words and shows what is asked for;
     /// people count wherever they can be seen clearly.
     pub fn fits(&self, description: &Description) -> bool {
-        let shown = match self.shows {
-            None => true,
-            Some(Shows::People) => has_people(description),
-            Some(shows) => shows == description.shows,
+        self.fits_with(Some(description), &[] as &[&str])
+    }
+
+    /// As [`Search::fits`], for a photo with these persons on it: each word may also
+    /// be the beginning of a name, or mean anybody. What a photo shows is said by its
+    /// description alone, so without one only words can fit.
+    pub fn fits_with(&self, description: Option<&Description>, names: &[impl AsRef<str>]) -> bool {
+        let shown = match (self.shows, description) {
+            (None, _) => true,
+            (Some(_), None) => false,
+            (Some(Shows::People), Some(description)) => has_people(description),
+            (Some(shows), Some(description)) => shows == description.shows,
         };
-        shown && (self.words.is_empty() || self.finds(description))
-    }
-
-    fn finds(&self, description: &Description) -> bool {
-        // "Sonstiges" says nothing of a photo.
-        let kind = (description.shows != Shows::Other).then(|| description.shows.german());
-        let words = description
-            .words
-            .iter()
-            .map(|word| (&**word, Source::Keyword));
-        let kind = kind.map(|name| (name, Source::Kind));
-        let sentence = [(&*description.sentence, Source::Sentence)];
-
-        let people = has_people(description);
-        let mut open: Vec<&Wanted> = self.words.iter().collect();
-        open.retain(|wanted| !(wanted.people && people));
-        for (text, source) in words.chain(kind).chain(sentence) {
-            if open.is_empty() {
-                return true;
-            }
-            let mut terms = index_terms(text);
-            if source == Source::Keyword && text.contains(HYPHENS) {
-                terms.extend(index_terms(&text.replace(HYPHENS, "")));
-            }
-            open.retain(|wanted| !terms.iter().any(|term| wanted.fits(term, source)));
+        if !shown {
+            return false;
         }
-        open.is_empty()
+        let mut open: Vec<&Wanted> = self.words.iter().collect();
+        if !names.is_empty() {
+            open.retain(|wanted| !wanted.people);
+        }
+        for name in names {
+            if open.is_empty() {
+                break;
+            }
+            let terms = names::terms(name.as_ref());
+            open.retain(|wanted| !terms.iter().any(|term| wanted.begins(term)));
+        }
+        open.is_empty() || description.is_some_and(|description| finds(description, open))
     }
+}
+
+/// Whether the description has all these words.
+fn finds(description: &Description, mut open: Vec<&Wanted>) -> bool {
+    // "Sonstiges" says nothing of a photo.
+    let kind = (description.shows != Shows::Other).then(|| description.shows.german());
+    let words = description
+        .words
+        .iter()
+        .map(|word| (&**word, Source::Keyword));
+    let kind = kind.map(|name| (name, Source::Kind));
+    let sentence = [(&*description.sentence, Source::Sentence)];
+
+    let people = has_people(description);
+    open.retain(|wanted| !(wanted.people && people));
+    for (text, source) in words.chain(kind).chain(sentence) {
+        if open.is_empty() {
+            return true;
+        }
+        let mut terms = index_terms(text);
+        if source == Source::Keyword && text.contains(HYPHENS) {
+            terms.extend(index_terms(&text.replace(HYPHENS, "")));
+        }
+        open.retain(|wanted| !terms.iter().any(|term| wanted.fits(term, source)));
+    }
+    open.is_empty()
 }
 
 fn has_people(description: &Description) -> bool {
@@ -130,6 +154,11 @@ impl Wanted {
             text == "leute" || begins("menschen") || begins("personen")
         });
         Wanted { forms, people }
+    }
+
+    /// Whether a term of a name begins with it: no other ending of a name is tried.
+    fn begins(&self, term: &str) -> bool {
+        self.forms.iter().any(|form| term.starts_with(&form.text))
     }
 
     fn fits(&self, term: &str, source: Source) -> bool {

@@ -211,13 +211,13 @@ impl Library {
     pub fn person_named(&self, owner: Owner, name: &str) -> Result<Uuid, LibraryError> {
         let name = Name::of(name)?;
         let owner = owner_key(owner);
-        self.write(|tx| Ok(name.found_or_made(tx, &owner)?.0))
+        self.write_people(|tx, _| Ok(name.found_or_made(tx, &owner)?.0))
     }
 
     /// The person that all are who do not matter, made if there is none.
     pub fn person_ignored(&self, owner: Owner) -> Result<Uuid, LibraryError> {
         let owner = owner_key(owner);
-        self.write(|tx| Ok(ignored(tx, &owner)?.0))
+        self.write_people(|tx, _| Ok(ignored(tx, &owner)?.0))
     }
 
     /// Gives a person this name as it is typed. If another one has it, both become
@@ -230,7 +230,7 @@ impl Library {
     ) -> Result<Uuid, LibraryError> {
         let name = Name::of(name)?;
         let owner = owner_key(owner);
-        self.write(|tx| {
+        self.write_people(|tx, _| {
             check(tx, &owner, "persons", person)?;
             if found(tx, &owner, "")? == Some(person) {
                 return Err(LibraryError::NotFound);
@@ -252,7 +252,7 @@ impl Library {
     /// whose photo is gone go too, if nothing is said of them any more.
     pub fn remove_person(&self, owner: Owner, person: Uuid) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| {
+        self.write_people(|tx, gone| {
             check(tx, &owner, "persons", person)?;
             let mut stmt = tx.prepare("SELECT face FROM verdicts WHERE person = ?1")?;
             let faces = stmt.query_map([person], |row| row.get(0))?;
@@ -287,7 +287,7 @@ impl Library {
     /// what is said of a face and a person that of before.
     pub fn decide(&self, owner: Owner, verdicts: &[(Uuid, Verdict)]) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write(|tx| {
+        self.write_people(|tx, _| {
             verdicts
                 .iter()
                 .try_for_each(|(face, verdict)| decide(tx, &owner, *face, *verdict))
@@ -297,7 +297,7 @@ impl Library {
     /// Takes back all that was said of a face. If its photo is gone, so is the face.
     pub fn undecide(&self, owner: Owner, face: Uuid) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| {
+        self.write_people(|tx, gone| {
             check(tx, &owner, "faces", face)?;
             tx.execute("DELETE FROM verdicts WHERE face = ?1", [face])?;
             faces::verdict_went(tx, face, gone)

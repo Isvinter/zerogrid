@@ -13,7 +13,7 @@ export async function restartSteps(run: Run, { tours, labels }: Kept): Promise<v
     // In one order: that of the names is another one after the file.
     const plain = (label: PhotoLabel | null) => label && [label.shows, label.people, label.words, label.sentence];
     let kept = 0;
-    for (const [id, label] of Object.entries(labels)) if (label !== null && same(plain(await photoSearch.label(id)), plain(label))) kept++;
+    for (const [id, label] of Object.entries(labels)) if (label !== null && same(plain((await photoSearch.label(id)).label), plain(label))) kept++;
     await opened(sea);
     await until("the search", () => isSeen("#photo-finder .photo-search"));
     typeInto(field(), "wanderer");

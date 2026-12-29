@@ -227,9 +227,10 @@ fn what_a_crash_left_goes_at_the_next_start() {
 }
 
 #[test]
-fn every_change_of_faces_and_persons_is_noticed() {
+fn every_change_of_faces_and_persons_is_noticed_and_none_is_one_of_the_photos() {
     let f = Fixture::new();
     f.tour(USER, 1, 1);
+    let photos = f.library.photo_changes();
     let mut last = f.library.changes();
     let mut changed = |what: &str| {
         let now = f.library.changes();
@@ -241,12 +242,17 @@ fn every_change_of_faces_and_persons_is_noticed() {
         f.library.verdicts(USER).unwrap();
         f.library.faces_on(USER).unwrap();
         assert_eq!(f.library.changes(), now, "{what}");
+        assert_eq!(f.library.photo_changes(), photos, "{what}");
     };
     let lib = &f.library;
     lib.set_faces_on(USER, true).unwrap();
     changed("on");
     lib.put_faces(USER, &[1; 32], 1, &[]).unwrap();
     changed("searched, nothing found");
+    lib.add_face(USER, &[9; 32], &face(0.1)).unwrap();
+    changed("chosen");
+    lib.person_ignored(USER).unwrap();
+    changed("who does not matter");
     let face = lib.put_faces(USER, &[1; 32], 1, &[face(0.1)]).unwrap()[0];
     changed("searched");
     let emma = f.named(USER, "Emma");
@@ -257,6 +263,19 @@ fn every_change_of_faces_and_persons_is_noticed() {
     changed("is not");
     lib.undecide(USER, face).unwrap();
     changed("undecided");
+    let answer = crate::Answer {
+        whom: crate::Whom::Named("Opa"),
+        faces: &[face],
+        others: &[],
+        instead_of: None,
+    };
+    let (_, before) = lib.answer(USER, &answer).ok().unwrap();
+    changed("answered");
+    lib.take_back(USER, &before).unwrap();
+    changed("taken back");
+    let chosen = [([8; 32], super::people::face(0.1))];
+    lib.add_person(USER, "Opa", &chosen).unwrap();
+    changed("person added");
     lib.rename_person(USER, emma, "Oma").unwrap();
     changed("renamed");
     lib.remove_person(USER, emma).unwrap();
@@ -265,6 +284,8 @@ fn every_change_of_faces_and_persons_is_noticed() {
     changed("off");
     lib.forget_persons(USER).unwrap();
     changed("forgotten");
+    f.tour(USER, 2, 2);
+    assert_ne!(lib.photo_changes(), photos);
 }
 
 /// Base starts again, without these pictures of faces.

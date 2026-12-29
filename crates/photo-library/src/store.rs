@@ -21,6 +21,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -60,6 +61,9 @@ const TO_TIDY: &str = "missing = 1 AND folder IN
 /// The photo folders of all accounts of this device.
 pub struct Library {
     conn: Mutex<Connection>,
+    /// How many of the rows written were of faces and persons alone. Changes only
+    /// while `conn` is held.
+    of_people: AtomicU64,
     pub(crate) previews: Previews,
     face_pictures: FacePictures,
 }
@@ -196,6 +200,7 @@ impl Library {
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
         let library = Library {
             conn: Mutex::new(conn),
+            of_people: AtomicU64::default(),
             previews: Previews::open(data_dir),
             face_pictures: FacePictures::open(data_dir),
         };
@@ -237,14 +242,30 @@ impl Library {
         Ok(done)
     }
 
-    /// As [`Library::write_faces`]. If it fails the pictures of the new faces that
+    /// As [`Library::write_faces`], for what changes nothing but faces and persons: no
+    /// photo has to be read again for it, see [`Library::photo_changes`].
+    fn write_people<T>(
+        &self,
+        change: impl FnOnce(&Transaction, &mut Vec<Uuid>) -> Result<T, LibraryError>,
+    ) -> Result<T, LibraryError> {
+        self.write_faces(|tx, gone| {
+            let before = tx.total_changes();
+            let done = change(tx, gone);
+            // Also of a change that fails: what is rolled back stays counted.
+            self.of_people
+                .fetch_add(tx.total_changes() - before, Ordering::Relaxed);
+            done
+        })
+    }
+
+    /// As [`Library::write_people`]. If it fails the pictures of the new faces that
     /// `change` collects last go again.
     fn write_new_faces<T>(
         &self,
         change: impl FnOnce(&Transaction, &mut Vec<Uuid>, &mut Vec<Uuid>) -> Result<T, LibraryError>,
     ) -> Result<T, LibraryError> {
         let mut new = Vec::new();
-        let done = self.write_faces(|tx, gone| change(tx, gone, &mut new));
+        let done = self.write_people(|tx, gone| change(tx, gone, &mut new));
         if done.is_err() {
             new.iter().for_each(|face| self.face_pictures.remove(*face));
         }

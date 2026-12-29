@@ -67,7 +67,7 @@ impl Library {
             Whom::Ignored | Whom::Known(_) => None,
         };
         let owner = owner_key(owner);
-        self.write(|tx| {
+        self.write_people(|tx, _| {
             let faces = still_there(tx, &owner, answer.faces)?;
             let chosen: HashSet<&Uuid> = answer.faces.iter().collect();
             let mut others = still_there(tx, &owner, answer.others)?;
@@ -111,7 +111,7 @@ impl Library {
     /// is said of them any more, and so does a face whose photo Base does not have.
     pub fn take_back(&self, owner: Owner, before: &Before) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| {
+        self.write_people(|tx, gone| {
             for (face, said) in &before.said {
                 if !is_theirs(tx, &owner, "faces", *face)? {
                     continue;
