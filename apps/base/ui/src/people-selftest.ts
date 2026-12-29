@@ -327,6 +327,8 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     const card = cards("group")[0]!;
     const alike = await photos.face(ALIKE, EMMA);
     await until("all faces to be seen", () => lineOf(card) === t("people.chosen.many", { n: 8 }));
+    // All of them are there already.
+    const no_more = !shown(within(card, '[data-act="all"]'));
     click(within(card, `.face-tile[data-face="${alike.face}"]`));
     const line = lineOf(card) === t("people.chosen.many", { n: 7 });
     // Nothing is no name.
@@ -344,7 +346,7 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     const { person, said } = await photos.face(ALIKE, EMMA);
     const { groups } = await people.overview();
     return allTrue({
-      line, empty,
+      no_more, line, empty,
       confirmed: (await Promise.all(photos.clear(EMMA).map((number) => photos.face(number, EMMA)))).every((face) => face.person?.name === "Emma" && face.standing === "confirmed"),
       not_her: person === null && said && !about.includes(alike.face),
       questions: same([...about].sort(), [...unsure].sort()),

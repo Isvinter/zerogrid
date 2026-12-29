@@ -185,8 +185,9 @@ export class GroupCard extends Card<GroupSlot> {
       else this.tiles.insertBefore(tile, before);
     });
     this.tiles.classList.toggle("all", all);
-    this.all.hidden = !all && group.faces.length <= group.examples.length;
     say(this.all, t(all ? "people.fewer" : "people.all"));
+    // Afterwards: with a text `say` shows it.
+    this.all.hidden = !all && group.faces.length <= group.examples.length;
     this.all.setAttribute("aria-expanded", String(all));
     this.markStop(this.stop);
     this.drawLine();
