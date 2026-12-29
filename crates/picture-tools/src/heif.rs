@@ -14,7 +14,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::{Failed, Format, Tools, read_from, run};
+use crate::{Failed, Format, Tools, read_from, run_while};
 
 /// The description of the pictures is a few kilobytes; more is not believed.
 const MAX_META_BYTES: u64 = 16 * 1024 * 1024;
@@ -427,7 +427,11 @@ pub fn color_profile(path: &Path) -> Option<Vec<u8>> {
 /// the HEIC file at `path`; `None` for a picture that is not made of others,
 /// of any format, which ffmpeg converts and turns by itself. An error for a
 /// picture made of others in a way that is not understood.
-pub fn tile_filters(path: &Path, tools: Tools<'_>) -> Result<Option<String>, Failed> {
+pub fn tile_filters(
+    path: &Path,
+    tools: Tools<'_>,
+    go_on: &dyn Fn() -> bool,
+) -> Result<Option<String>, Failed> {
     let Some(meta) = read_meta(path)? else {
         return Ok(None);
     };
@@ -443,7 +447,7 @@ pub fn tile_filters(path: &Path, tools: Tools<'_>) -> Result<Option<String>, Fai
     let mut command = Command::new(tools.ffprobe);
     command.args(["-v", "error", "-show_stream_groups", "-of", "json"]);
     read_from(&mut command, path, Format::Heif);
-    let output = run(&mut command, tools.limit)?;
+    let output = run_while(&mut command, tools.limit, go_on)?;
     Ok(Some(stitch(&items, &String::from_utf8_lossy(&output))?))
 }
 
@@ -682,7 +686,7 @@ mod tests {
                 ffprobe: "no-such-ffprobe-binary",
                 ..TOOLS
             };
-            tile_filters(&path, tools).map_err(|e| e.to_string())
+            tile_filters(&path, tools, &|| true).map_err(|e| e.to_string())
         };
         // Not a HEIF file, and one without a picture made of others.
         assert_eq!(ask(b"\xFF\xD8\xFF\xE0 a JPEG picture"), Ok(None));

@@ -168,8 +168,21 @@ pub fn upright(
     on_white: bool,
     tools: Tools<'_>,
 ) -> Result<Command, Failed> {
+    upright_while(source, format, filter, on_white, tools, &|| true)
+}
+
+/// As [`upright`]; ffprobe, which is asked about HEIC pictures, ends as in
+/// [`run_while`].
+pub fn upright_while(
+    source: &Path,
+    format: Format,
+    filter: Option<&str>,
+    on_white: bool,
+    tools: Tools<'_>,
+    go_on: &dyn Fn() -> bool,
+) -> Result<Command, Failed> {
     let tiles = match format {
-        Format::Heif => heif::tile_filters(source, tools)?,
+        Format::Heif => heif::tile_filters(source, tools, go_on)?,
         _ => None,
     };
     let white = on_white && matches!(format, Format::Png | Format::Webp);
@@ -349,6 +362,26 @@ mod tests {
         let go_on = || began.elapsed() < Duration::from_millis(50);
         let mut sleep = Command::new("sleep");
         let ended = run_while(sleep.arg("9"), Duration::from_secs(9), &go_on);
+        assert!(matches!(ended, Err(Failed::Stopped(_))));
+        assert!(began.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn asking_for_the_tiles_ends_too() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        std::fs::write(&ffprobe, "#!/bin/sh\nexec sleep 9\n").unwrap();
+        std::fs::set_permissions(&ffprobe, PermissionsExt::from_mode(0o755)).unwrap();
+        let tools = Tools {
+            ffprobe: ffprobe.to_str().unwrap(),
+            ..TOOLS
+        };
+        let tiled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/heic/tiled.heic");
+        let began = Instant::now();
+        let go_on = || began.elapsed() < Duration::from_millis(50);
+        let ended = upright_while(&tiled, Format::Heif, None, false, tools, &go_on);
         assert!(matches!(ended, Err(Failed::Stopped(_))));
         assert!(began.elapsed() < Duration::from_secs(5));
     }

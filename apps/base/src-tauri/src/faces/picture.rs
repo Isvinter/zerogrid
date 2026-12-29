@@ -7,7 +7,7 @@ use face_prints::Area;
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::{self, FilterType};
-use picture_tools::{Failed, Format, TOOLS, run_while, upright};
+use picture_tools::{Failed, Format, TOOLS, run_while, upright_while};
 
 /// The longest side the search gets; the limits of the prints were measured with it.
 const SIDE: u32 = 2400;
@@ -22,7 +22,7 @@ const QUALITY: u8 = 85;
 /// The photo, upright. `go_on` is asked all the time, so that it can be given up.
 pub fn read(photo: &Path, go_on: &dyn Fn() -> bool) -> Result<RgbImage, Failed> {
     let format = Format::of(photo).ok_or("no picture")?;
-    let made = upright(photo, format, Some(SMALLER), true, TOOLS)?;
+    let made = upright_while(photo, format, Some(SMALLER), true, TOOLS, go_on)?;
     let mut command = on_one_thread(&made);
     command.args(["-pix_fmt", "rgb24", "-c:v", "ppm", "-f", "image2pipe", "-"]);
     let picture = run_while(&mut command, TOOLS.limit, go_on)?;
