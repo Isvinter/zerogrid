@@ -263,3 +263,73 @@ fn every_change_of_faces_and_persons_is_noticed() {
     lib.forget_persons(USER).unwrap();
     changed("forgotten");
 }
+
+/// Base starts again, without these pictures of faces.
+fn restart_without(f: Fixture, faces: &[Uuid]) -> Fixture {
+    let Fixture { dir, library } = f;
+    drop(library);
+    for face in faces {
+        let picture = dir.path().join(format!("data/photo-faces/{face}.jpg"));
+        fs::remove_file(picture).unwrap();
+    }
+    let library = Library::open(&dir.path().join("data")).unwrap();
+    Fixture { dir, library }
+}
+
+#[test]
+fn a_lost_picture_is_made_again() {
+    let (f, _, faces) = emma_on_1();
+    let said = f.said(None, faces[0]);
+    let f = restart_without(f, &faces[..1]);
+    assert_eq!((f.ids(None), f.unsearched(None)), (faces.to_vec(), vec![1]));
+    assert_eq!(f.found(None, 1), faces[0]);
+    let picture = |f: &Fixture, face| f.library.face_picture(None, face).unwrap();
+    assert!(picture(&f, faces[0]).is_some());
+    assert_eq!(f.said(None, faces[0]), said);
+
+    // The whole folder, as after only the database came back from a backup.
+    fs::remove_dir_all(f.dir.path().join("data/photo-faces")).unwrap();
+    let f = restart_without(f, &[]);
+    assert_eq!(f.unsearched(None), [1, 2]);
+    assert_eq!([f.found(None, 1), f.found(None, 2)], faces);
+    assert!(faces.iter().all(|face| picture(&f, *face).is_some()));
+    let f = restart_without(f, &[]);
+    assert!(f.unsearched(None).is_empty());
+}
+
+#[test]
+fn a_lost_picture_is_not_looked_for_again_and_again() {
+    // The face is not found any more, or without a picture.
+    let empty = crate::NewFace {
+        picture: Vec::new(),
+        ..face(0.1)
+    };
+    for found in [vec![], vec![empty]] {
+        let (f, _, faces) = emma_on_1();
+        let f = restart_without(f, &faces[..1]);
+        assert_eq!(f.unsearched(None), [1]);
+        f.search(None, 1, &found);
+        assert_eq!(f.library.face_picture(None, faces[0]), Ok(None));
+        let f = restart_without(f, &[]);
+        assert!(f.unsearched(None).is_empty());
+        assert_eq!(f.ids(None), faces);
+        // Found after all it gets one.
+        f.found(None, 1);
+        assert!(f.library.face_picture(None, faces[0]).unwrap().is_some());
+    }
+    // Its photo is nowhere any more.
+    let (f, a, faces) = emma_on_1();
+    f.library.remove_folder(None, a).unwrap();
+    let f = restart_without(f, &faces[..1]);
+    assert_eq!((f.ids(None), f.unsearched(None).len()), (vec![faces[0]], 0));
+}
+
+#[test]
+fn pictures_that_cannot_be_listed_are_not_lost() {
+    let (f, _, _) = emma_on_1();
+    let pictures = f.dir.path().join("data/photo-faces");
+    fs::rename(&pictures, f.dir.path().join("elsewhere")).unwrap();
+    fs::write(&pictures, "in the way").unwrap();
+    let f = restart_without(f, &[]);
+    assert!(f.unsearched(None).is_empty());
+}

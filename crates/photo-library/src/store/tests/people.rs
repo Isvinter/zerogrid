@@ -108,6 +108,20 @@ fn a_name_is_one_person_however_it_is_written() {
 }
 
 #[test]
+fn a_name_turns_no_text_around() {
+    let f = Fixture::new();
+    let emma = f.named(None, "\u{202e}Em\u{2066}ma \u{2069}\u{202c}");
+    assert_eq!(f.names(None), [some("Emma")]);
+    assert_eq!(f.named(None, "Emma"), emma);
+    assert_eq!(f.library.rename_person(None, emma, "\u{202a}Oma"), Ok(emma));
+    assert_eq!(f.names(None), [some("Oma")]);
+    // What joins two signs to one stays.
+    let family = "Oma \u{1f469}\u{200d}\u{1f467}";
+    f.library.rename_person(None, emma, family).unwrap();
+    assert_eq!(f.names(None), [some(family)]);
+}
+
+#[test]
 fn a_bad_name_is_refused() {
     let f = Fixture::new();
     let emma = f.named(None, "Emma");
@@ -116,6 +130,7 @@ fn a_bad_name_is_refused() {
         "",
         "  \t\n ",
         "\u{200b}",
+        "\u{202e} \u{2069}",
         "Em\u{7}ma",
         &long,
         &"x".repeat(200),

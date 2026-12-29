@@ -60,9 +60,9 @@ fn claim_persons(tx: &Transaction, owner: &[u8]) -> Result<(), LibraryError> {
 }
 
 /// Makes the faces of no account those of the account. Of the same face on the same
-/// content, that of the account stays with what was said of it; only if nothing was,
-/// what was said without an account counts. What the account did not find stays if
-/// something was said of it, or if the account never searched the content.
+/// content, that of the account stays with what was said of it; what was said without
+/// an account is added where it does not contradict that. What the account did not find
+/// stays if something was said of it, or if the account never searched the content.
 fn claim_faces(tx: &Transaction, owner: &[u8], gone: &mut Vec<Uuid>) -> Result<(), LibraryError> {
     let mut stmt = tx.prepare(
         "SELECT DISTINCT photo, EXISTS
@@ -71,14 +71,16 @@ fn claim_faces(tx: &Transaction, owner: &[u8], gone: &mut Vec<Uuid>) -> Result<(
     )?;
     let photos = stmt.query_map([owner], |row| Ok((row.get(0)?, row.get(1)?)))?;
     let photos: Vec<([u8; 32], bool)> = photos.collect::<Result<_, _>>()?;
-    let mut hand_over = tx.prepare("UPDATE verdicts SET face = ?2 WHERE face = ?1")?;
+    // What the account already said of the person, or an `Is` where it has one, is in
+    // the way by the keys of the table: that verdict goes with its face.
+    let mut hand_over = tx.prepare("UPDATE OR IGNORE verdicts SET face = ?2 WHERE face = ?1")?;
     for (photo, is_searched) in photos {
         let own = kept_faces(tx, owner, &photo)?;
         let new = kept_faces(tx, b"", &photo)?;
         let areas: Vec<[f32; 4]> = own.iter().map(|face| face.area).collect();
         let same = same_faces(&new, &areas);
         for (own, same) in own.iter().zip(&same) {
-            if let (false, Some(same)) = (own.is_decided, same) {
+            if let Some(same) = same {
                 hand_over.execute([*same, own.id])?;
             }
         }

@@ -1,8 +1,10 @@
 //! Small pictures of faces, in the data folder: `photo-faces/<id>.jpg`. Unlike
-//! previews they cannot always be made again: the photo may be gone.
+//! previews they cannot always be made again: the photo may be gone. An empty file
+//! says that there is none and none to be had, so that it is not looked for again.
 
-use std::fs;
-use std::io;
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use uuid::Uuid;
@@ -52,18 +54,28 @@ impl FacePictures {
         made.put(&self.path(face)).map_err(unwritable)
     }
 
+    /// Notes that no picture can be had, unless there is one. If that fails it is
+    /// looked for once more after the next start.
+    pub fn give_up(&self, face: Uuid) {
+        let _ = fs::create_dir_all(&self.0).and_then(|()| File::create_new(self.path(face)));
+    }
+
     pub fn remove(&self, face: Uuid) {
         let _ = fs::remove_file(self.path(face));
     }
 
-    /// Whose pictures are there. Files with other names are not ours.
-    pub fn faces(&self) -> Vec<Uuid> {
-        let Ok(files) = fs::read_dir(&self.0) else {
-            return Vec::new();
+    /// Whose files are there, also empty ones. Files with other names are not ours.
+    pub fn faces(&self) -> io::Result<HashSet<Uuid>> {
+        let files = match fs::read_dir(&self.0) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(HashSet::new()),
+            files => files?,
         };
-        let names = files.filter_map(|file| file.ok()?.file_name().into_string().ok());
-        names
-            .filter_map(|name| Uuid::try_parse(name.strip_suffix(".jpg")?).ok())
-            .collect()
+        let mut faces = HashSet::new();
+        for file in files {
+            let name = file?.file_name();
+            let name = name.to_str().and_then(|name| name.strip_suffix(".jpg"));
+            faces.extend(name.and_then(|name| Uuid::try_parse(name).ok()));
+        }
+        Ok(faces)
     }
 }

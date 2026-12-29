@@ -26,6 +26,13 @@ pub(in crate::store) enum Going {
     All,
 }
 
+/// Whether anything is kept of faces of this owner, or was looked for.
+pub(in crate::store) fn has_any(tx: &Transaction, owner: &[u8]) -> Result<bool, LibraryError> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM faces WHERE owner = ?1)
+                   OR EXISTS (SELECT 1 FROM face_reads WHERE owner = ?1)";
+    Ok(tx.query_row(sql, [owner], |row| row.get(0))?)
+}
+
 /// Notes when a photo was taken in its faces, as its row in `photos` goes.
 pub(in crate::store) fn keep_time(
     tx: &Transaction,
@@ -119,8 +126,10 @@ pub(super) fn is_somewhere(
 }
 
 impl Library {
-    /// Removes what an end in the middle left: faces that were chosen without a
-    /// verdict on them, and pictures without a face.
+    /// Puts right what an end in the middle or a backup of only the database left.
+    /// Faces that were chosen without a verdict on them go, and pictures without a face.
+    /// Where a face lost its picture its content counts as not searched: the search
+    /// makes the picture again, or gives it up.
     pub(in crate::store) fn sweep_faces(&self) -> Result<(), LibraryError> {
         // The inner part needs only an index and finds next to nothing.
         let sql = format!(
@@ -133,17 +142,28 @@ impl Library {
             }
             Ok(())
         })?;
-        let pictures = self.face_pictures.faces();
-        if pictures.is_empty() {
+        // Without a list nothing is known to be lost.
+        let Ok(pictures) = self.face_pictures.faces() else {
             return Ok(());
+        };
+        let faces: HashSet<Uuid> = {
+            let conn = self.conn();
+            let mut stmt = conn.prepare("SELECT id FROM faces")?;
+            let faces = stmt.query_map([], |row| row.get(0))?;
+            faces.collect::<Result<_, _>>()?
+        };
+        for left in pictures.difference(&faces) {
+            self.face_pictures.remove(*left);
         }
-        let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT id FROM faces")?;
-        let known = stmt.query_map([], |row| row.get(0))?;
-        let known: HashSet<Uuid> = known.collect::<Result<_, _>>()?;
-        for face in pictures.into_iter().filter(|face| !known.contains(face)) {
-            self.face_pictures.remove(face);
-        }
-        Ok(())
+        self.write(|tx| {
+            let mut again = tx.prepare(
+                "DELETE FROM face_reads WHERE (owner, photo) =
+                     (SELECT owner, photo FROM faces WHERE id = ?1)",
+            )?;
+            for lost in faces.difference(&pictures) {
+                again.execute([lost])?;
+            }
+            Ok(())
+        })
     }
 }

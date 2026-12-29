@@ -18,7 +18,9 @@ use crate::preview::Made;
 use crate::{LibraryError, Owner};
 
 use going::is_somewhere;
-pub(super) use going::{Going, content_went, delete_face, forget_all, keep_time, verdict_went};
+pub(super) use going::{
+    Going, content_went, delete_face, forget_all, has_any, keep_time, verdict_went,
+};
 use same::Kept;
 pub(super) use same::{kept_faces, same_faces};
 
@@ -166,9 +168,10 @@ impl Library {
             }
             let old = kept_faces(tx, &owner, photo)?;
             let ids = self.store(tx, &owner, photo, &old, faces, &pictures)?;
-            for old in old {
-                if !old.is_decided && !ids.contains(&old.id) {
-                    delete_face(tx, old.id, gone)?;
+            for old in old.iter().filter(|old| !ids.contains(&old.id)) {
+                match old.is_decided {
+                    true => self.face_pictures.give_up(old.id),
+                    false => delete_face(tx, old.id, gone)?,
                 }
             }
             tx.prepare_cached(
@@ -247,8 +250,9 @@ impl Library {
                 face.score,
                 face.print.to_bytes()
             ])?;
-            if let Some(picture) = picture {
-                self.face_pictures.put(id, picture)?;
+            match picture {
+                Some(picture) => self.face_pictures.put(id, picture)?,
+                None => self.face_pictures.give_up(id),
             }
             ids.push(id);
         }
@@ -284,9 +288,11 @@ impl Library {
     }
 
     /// Deletes all persons and faces of the owner, with what they said and the
-    /// pictures, and turns the search off.
+    /// pictures, and turns the search off. What they were is overwritten.
     pub fn forget_persons(&self, owner: Owner) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| forget_all(tx, &owner, gone))
+        self.write_faces(|tx, gone| forget_all(tx, &owner, gone))?;
+        self.cut_log();
+        Ok(())
     }
 }

@@ -95,16 +95,21 @@ const SCHEMA_2: &str = "
 /// The first makes a new file one of schema 1, each other one adds the next.
 pub(super) const STEPS: [&str; SCHEMA_VERSION as usize] = [SCHEMA_1, SCHEMA_2];
 
-/// Brings the file to the schema of this app: all of it, or nothing.
-pub(super) fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
-    // First of all, as switching to WAL would already change the file.
-    let found: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+fn refuse_newer(found: u32) -> Result<(), LibraryError> {
     if found > SCHEMA_VERSION {
         return Err(LibraryError::SchemaTooNew {
             found,
             supported: SCHEMA_VERSION,
         });
     }
+    Ok(())
+}
+
+/// Brings the file to the schema of this app: all of it, or nothing.
+pub(super) fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
+    // First of all, as switching to WAL would already change the file.
+    let found: u32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    refuse_newer(found)?;
     if found == 0 {
         let used = "SELECT EXISTS (SELECT 1 FROM sqlite_schema)";
         if conn.query_row(used, [], |row| row.get(0))? {
@@ -114,16 +119,25 @@ pub(super) fn prepare(conn: &mut Connection) -> Result<(), LibraryError> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
+    // What is deleted is overwritten: names and faces are private.
+    conn.pragma_update(None, "secure_delete", true)?;
     if found < SCHEMA_VERSION {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        // Asked again, now that nobody else can change it.
-        let found: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        // A new file goes the same way, so that both end up the same.
-        for step in STEPS.iter().skip(found as usize) {
-            tx.execute_batch(step)?;
-        }
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        tx.commit()?;
+        upgrade(conn)?;
     }
+    Ok(())
+}
+
+/// Adds what is missing, in one transaction.
+pub(super) fn upgrade(conn: &mut Connection) -> Result<(), LibraryError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    // Asked again, now that nobody else can change it.
+    let found: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    refuse_newer(found)?;
+    // A new file goes the same way, so that both end up the same.
+    for step in STEPS.iter().skip(found as usize) {
+        tx.execute_batch(step)?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    tx.commit()?;
     Ok(())
 }

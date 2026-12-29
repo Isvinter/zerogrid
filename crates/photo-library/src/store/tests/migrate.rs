@@ -2,7 +2,7 @@
 
 use rusqlite::types::Value;
 
-use super::super::migrate::STEPS;
+use super::super::migrate::{STEPS, upgrade};
 use super::people::face;
 use super::*;
 
@@ -197,4 +197,20 @@ fn a_crash_in_the_middle_leaves_schema_1_whole() {
         (version(crashed.path()), old_rows(crashed.path())),
         (2, before)
     );
+}
+
+#[test]
+fn a_file_that_became_newer_meanwhile_is_not_taken_back() {
+    // As if another Base had changed it after this one looked at it.
+    let dir = schema_1();
+    connect(dir.path())
+        .pragma_update(None, "user_version", 3)
+        .unwrap();
+    let old_schema = schema(dir.path());
+    let refused = LibraryError::SchemaTooNew {
+        found: 3,
+        supported: 2,
+    };
+    assert_eq!(upgrade(&mut connect(dir.path())), Err(refused));
+    assert_eq!((version(dir.path()), schema(dir.path())), (3, old_schema));
 }

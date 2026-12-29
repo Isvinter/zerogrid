@@ -5,6 +5,7 @@ mod faces;
 mod gone;
 mod migrate;
 mod people;
+mod privacy;
 
 use std::ffi::OsStr;
 use std::fs;

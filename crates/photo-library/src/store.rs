@@ -21,7 +21,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
@@ -40,6 +40,8 @@ pub use tours::{Content, TourPrint};
 const FILE: &str = "photos.sqlite";
 /// How many of the files that cannot be read are named.
 const NAMED: usize = 500;
+/// How long a change waits for somebody else who writes the file.
+const BUSY: Duration = Duration::from_secs(5);
 
 /// The photos with their labels, for [`read_photo`].
 const PHOTO: &str = "SELECT p.id, p.print, p.local_ms, p.day_only, p.lat, p.lon, l.kind, l.people,
@@ -184,6 +186,7 @@ impl Library {
     /// broken or of something else is left as it is.
     pub fn open(data_dir: &Path) -> Result<Library, LibraryError> {
         let mut conn = Connection::open(data_dir.join(FILE))?;
+        conn.busy_timeout(BUSY)?;
         // Closing would otherwise write what a crash left in the log into a
         // file that is refused.
         conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
@@ -196,6 +199,7 @@ impl Library {
         };
         // If it fails, the next start does it.
         let _ = library.sweep_faces();
+        library.cut_log();
         Ok(library)
     }
 
@@ -231,6 +235,16 @@ impl Library {
         Ok(done)
     }
 
+    /// Empties the log, which still has what was overwritten in the file. While
+    /// somebody else reads the file that cannot be done; the next start does it then.
+    fn cut_log(&self) {
+        let conn = self.conn();
+        // Nobody should wait here as long as for a change.
+        let _ = conn.busy_timeout(Duration::from_millis(100));
+        let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        let _ = conn.busy_timeout(BUSY);
+    }
+
     /// Deletes photos of the owner, with their previews unless another owner has
     /// the same content; returns how many. The previews go before the change is
     /// stored: if that fails the next reading makes them again, while one left
@@ -249,12 +263,15 @@ impl Library {
         let photos = stmt.query_map([owner], |row| Ok((row.get(0)?, row.get(1)?)))?;
         let photos: Vec<([u8; 32], Option<i64>)> = photos.collect::<Result<_, _>>()?;
         let mut used = tx.prepare("SELECT 1 FROM photos WHERE print = ?1")?;
+        let has_faces = faces::has_any(tx, owner)?;
         for (print, taken_ms) in &photos {
             if !used.exists([print])? {
                 self.previews.remove(print);
             }
-            faces::keep_time(tx, owner, print, *taken_ms)?;
-            faces::content_went(tx, owner, print, Going::Undecided, faces)?;
+            if has_faces {
+                faces::keep_time(tx, owner, print, *taken_ms)?;
+                faces::content_went(tx, owner, print, Going::Undecided, faces)?;
+            }
         }
         Ok(photos.len())
     }
@@ -431,7 +448,9 @@ impl Library {
             self.delete_photos(tx, &owner, "1", faces)?;
             tx.execute("DELETE FROM tour_prints WHERE owner = ?1", [&owner])?;
             Ok(())
-        })
+        })?;
+        self.cut_log();
+        Ok(())
     }
 
     /// How many folders, and how many photos [`Library::photos`] finds.

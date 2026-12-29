@@ -55,22 +55,21 @@ fn of_the_same_photo_the_faces_of_the_account_count() {
     let f = Fixture::new();
     f.tour(None, 1, 1);
     f.tour(USER, 2, 1);
-    // Both said something of the first, only one side of the second and the third;
-    // the account did not find the fourth and the fifth.
+    // The account said something of the first two, and did not find the last two.
     let own = f.search(USER, 1, &[face(0.0), face(0.2), face(0.4)]);
     let new = f.search(None, 1, &[0.01, 0.21, 0.41, 0.6, 0.8].map(face));
     let (emma, oma) = (f.named(USER, "Emma"), f.named(None, "Oma"));
     f.say(USER, own[0], IsNot(emma));
     f.say(USER, own[1], Is(emma));
-    for at in [0, 2, 3] {
+    for at in [0, 1, 2, 3] {
         f.say(None, new[at], Is(oma));
     }
     f.library.claim(ALEX).unwrap();
     assert_eq!(f.ids(USER), [own[0], own[1], own[2], new[3]]);
     assert_eq!(f.pictures(), 4);
-    assert_eq!(f.said(USER, own[0]), [IsNot(emma)]);
+    // Nothing the user said is lost where the account says nothing against it.
+    assert_eq!(f.said(USER, own[0]), [Is(oma), IsNot(emma)]);
     assert_eq!(f.said(USER, own[1]), [Is(emma)]);
-    // Nothing the user said is lost where the account says nothing.
     assert_eq!(f.said(USER, own[2]), [Is(oma)]);
     assert_eq!(f.said(USER, new[3]), [Is(oma)]);
     assert_eq!((f.rows("face_reads"), f.rows("faces_on")), (1, 1));
@@ -91,4 +90,58 @@ fn a_photo_only_searched_without_an_account_keeps_all_faces() {
     expected.sort();
     assert_eq!((left, f.pictures()), (expected, 2));
     assert!(f.unsearched(USER).is_empty());
+}
+
+#[test]
+fn of_one_face_every_verdict_without_an_account_is_looked_at() {
+    // What the account said, what was said without one, and what is left; the
+    // persons are the same ones on both sides.
+    type Said = &'static [(bool, &'static str)];
+    let cases: [(Said, Said, Said); 5] = [
+        (
+            &[(true, "A")],
+            &[(true, "B"), (false, "C")],
+            &[(true, "A"), (false, "C")],
+        ),
+        (
+            &[(false, "A")],
+            &[(true, "A"), (false, "B")],
+            &[(false, "A"), (false, "B")],
+        ),
+        (
+            &[(false, "A")],
+            &[(true, "B")],
+            &[(true, "B"), (false, "A")],
+        ),
+        (&[(true, "A")], &[(false, "A")], &[(true, "A")]),
+        (&[(false, "A")], &[(false, "A")], &[(false, "A")]),
+    ];
+    for (own, new, left) in cases {
+        let f = Fixture::new();
+        f.tour(None, 1, 1);
+        f.tour(USER, 2, 1);
+        let mut faces = Vec::new();
+        for (owner, said) in [(USER, own), (None, new)] {
+            let face = f.found(owner, 1);
+            for (is, name) in said {
+                let person = f.named(owner, name);
+                f.say(owner, face, if *is { Is(person) } else { IsNot(person) });
+            }
+            faces.push(face);
+        }
+        f.library.claim(ALEX).unwrap();
+        assert_eq!(f.ids(USER), faces[..1]);
+        let mut said = f.said(USER, faces[0]);
+        let mut expected: Vec<_> = left
+            .iter()
+            .map(|(is, name)| match (is, f.named(USER, name)) {
+                (true, person) => Is(person),
+                (false, person) => IsNot(person),
+            })
+            .collect();
+        for verdicts in [&mut said, &mut expected] {
+            verdicts.sort_by_key(|verdict| format!("{verdict:?}"));
+        }
+        assert_eq!(said, expected, "{own:?} {new:?}");
+    }
 }

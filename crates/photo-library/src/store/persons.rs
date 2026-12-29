@@ -43,15 +43,21 @@ struct Name {
     folded: String,
 }
 
-/// Characters nobody sees; two names must not differ only by them.
+/// Characters that turn the direction of the text around, also that after the name.
+fn is_turning(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Characters nobody sees; two names must not differ only by them. Some are needed
+/// all the same: they join signs, such as emoji.
 fn is_invisible(c: char) -> bool {
-    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-        | '\u{2060}'..='\u{2069}' | '\u{feff}')
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}'
+        | '\u{2060}'..='\u{2065}' | '\u{feff}')
 }
 
 impl Name {
     fn of(typed: &str) -> Result<Name, LibraryError> {
-        let nfc: String = typed.nfc().collect();
+        let nfc: String = typed.chars().filter(|c| !is_turning(*c)).nfc().collect();
         let shown = nfc.split_whitespace().collect::<Vec<_>>().join(" ");
         let lower = shown.chars().filter(|c| !is_invisible(*c));
         let folded: String = lower.flat_map(char::to_lowercase).nfc().collect();
