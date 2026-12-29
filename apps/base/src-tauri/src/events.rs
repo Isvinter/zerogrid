@@ -8,6 +8,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::account::Viewer;
+use crate::photo_labels::commands::read_tours_in_background;
 
 /// Forwards what happens in the core to the frontend as Tauri events.
 pub struct EventForwarder {
@@ -58,6 +59,7 @@ impl AppListener for EventForwarder {
         if crate::transfer::shown(event, self.viewer.scope()) {
             if matches!(event, TransferEvent::Received { .. }) {
                 crate::stats::refresh_in_background(&self.app);
+                read_tours_in_background(&self.app);
             }
             self.emit("transfer:event", event.clone());
         }
@@ -76,6 +78,7 @@ impl AppListener for EventForwarder {
     /// The runner syncs only the signed-in account, so this is always for
     /// what the page shows.
     fn on_sync_tours(&self, tracks: &[Uuid]) {
+        read_tours_in_background(&self.app);
         self.emit(crate::sync::TOURS_EVENT, crate::sync::tours_event(tracks));
     }
 

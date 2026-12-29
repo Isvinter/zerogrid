@@ -1,7 +1,26 @@
 use core_app::{AppError, OwnedCounts, SyncError};
 use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
+use photo_library::LibraryError;
 use serde::Serialize;
+
+/// What a first sign-in would take over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Claim {
+    #[serde(flatten)]
+    pub entries: OwnedCounts,
+    /// Photo folders, which the core knows nothing of.
+    pub folders: usize,
+}
+
+impl From<OwnedCounts> for Claim {
+    fn from(entries: OwnedCounts) -> Self {
+        Self {
+            entries,
+            folders: 0,
+        }
+    }
+}
 
 /// Error as the frontend sees it: a stable code for translation plus details.
 #[derive(Debug, Clone, Serialize)]
@@ -11,7 +30,7 @@ pub struct CommandError {
     pub message: String,
     /// With `claim_needed`: what a first sign-in would take over.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub claim: Option<OwnedCounts>,
+    pub claim: Option<Box<Claim>>,
     /// With `too_many_attempts`: seconds until the next try.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
@@ -24,7 +43,7 @@ impl From<AppError> for CommandError {
     fn from(e: AppError) -> Self {
         let mut error = Self::new(code_of(&e), e.to_string());
         match e {
-            AppError::ClaimNeeded(counts) => error.claim = Some(counts),
+            AppError::ClaimNeeded(counts) => error.claim = Some(Box::new(counts.into())),
             AppError::Sync(SyncError::TooManyAttempts { retry_after_s }) => {
                 error.retry_after_s = Some(retry_after_s);
             }
@@ -162,6 +181,26 @@ impl From<StoreError> for CommandError {
             StoreError::Book(_) => return Self::book(),
             StoreError::Edit(e) => return Self::from(*e),
             StoreError::Io(_) => "io",
+        };
+        Self::new(code, e.to_string())
+    }
+}
+
+impl From<LibraryError> for CommandError {
+    fn from(e: LibraryError) -> Self {
+        let code = match e {
+            LibraryError::Nested => "folder_nested",
+            LibraryError::NoFolder => "folder_missing",
+            // Not trouble with the database: the page reads its list again.
+            LibraryError::NotFound => "not_found",
+            LibraryError::Moved => "folder_moved",
+            LibraryError::Foreign => "library_broken",
+            LibraryError::SchemaTooNew { .. } => "library_newer",
+            // SQLITE_CORRUPT and SQLITE_NOTADB; the extended codes say more above them.
+            LibraryError::Database { code: Some(code) } if matches!(code & 0xff, 11 | 26) => {
+                "library_broken"
+            }
+            LibraryError::Database { .. } => "storage",
         };
         Self::new(code, e.to_string())
     }
@@ -333,7 +372,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4 },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

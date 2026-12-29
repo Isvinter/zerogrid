@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::commands::{DISPLAY_SAMPLES, blocking, blocking_job};
 use crate::error::CommandResult;
 use crate::media;
+use crate::photo_labels::commands::read_tours_in_background;
 use crate::pictures::{Work, prepare};
 
 #[tauri::command]
@@ -165,7 +166,9 @@ pub async fn message_route(handle: AppHandle, id: Uuid) -> CommandResult<RoutePl
 
 #[tauri::command]
 pub async fn message_take_over(handle: AppHandle, id: Uuid) -> CommandResult<TakenOver> {
-    blocking_job(handle, move |app| app.take_over(id)).await
+    let taken = blocking_job(handle.clone(), move |app| app.take_over(id)).await?;
+    read_tours_in_background(&handle);
+    Ok(taken)
 }
 
 /// Whether this device sends pictures in full size.

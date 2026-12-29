@@ -5,11 +5,12 @@
  * "Einstellungen → Kreativ".
  */
 import { button, check, make, textInput } from "./gear-form";
-import { t } from "./i18n";
+import type { LabelScope } from "./api";
+import { currentLocale, t } from "./i18n";
 import type { LabelRun } from "./photo-run";
-import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
+import { finderLine, KINDS, MODEL_PROBLEMS, problemLine, runLine, shownProblem, speakWith, spoken, Typed, type FinderCounts, type LineShown, type Query } from "./photo-search-logic";
 
-speakWith(t);
+speakWith(t, currentLocale);
 
 /** How long after the last key press a search begins. */
 const TYPED_MS = 200;
@@ -107,8 +108,8 @@ export class PhotoSearch {
 
 /** What a `LabelLine` stands for. */
 export interface LabelLineHost {
-  /** Whose photos it labels; `null`: all. */
-  tours(): string[] | null;
+  /** Whose photos it labels. */
+  tours(): LabelScope;
   /** Opens "Einstellungen → Kreativ"; without it no way there is offered. */
   openSettings?(): void;
   showError(e: unknown): void;
@@ -121,6 +122,10 @@ export interface LabelLineShown {
   text: string;
   /** The button that labels the rest, or `null` if there is nothing to label. */
   start: string | null;
+  /** What stands before that button; empty or left out: nothing. */
+  before?: string;
+  /** Photos without a label are in folders that are not connected. */
+  away?: boolean;
   /** Tells one search from another; empty: nothing is looked for. */
   query?: string;
 }
@@ -135,6 +140,7 @@ export class LabelLine {
   private readonly said = make("div", "photo-labels-said");
   private readonly text = make("p");
   private readonly settings = button("", t("labels.settings"));
+  private readonly before = make("p", "photo-labels-before");
   private readonly start: HTMLButtonElement;
   private readonly progress = make("div", "book-progress");
   private readonly bar = make("progress");
@@ -142,7 +148,7 @@ export class LabelLine {
   private readonly stop: HTMLButtonElement;
   private shown: LabelLineShown | null = null;
   /** What was in sight last. */
-  private before: LineShown | null = null;
+  private last: LineShown | null = null;
 
   /** `id` begins the ids of its parts. */
   constructor(
@@ -161,6 +167,7 @@ export class LabelLine {
     said.append(this.text, this.problem);
     this.start = button(`${id}-start`, "");
     this.start.title = t("labels.start.hint");
+    this.before.id = `${id}-before`;
     this.start.addEventListener("click", () => void run.start(host.tours()));
     this.stop = button(`${id}-stop`, t("labels.stop"));
     this.stop.addEventListener("click", (e) => {
@@ -169,7 +176,7 @@ export class LabelLine {
     });
     this.bar.setAttribute("aria-label", t("labels.progress"));
     this.progress.append(this.bar, this.far, this.stop);
-    this.el.append(said, this.start, this.progress);
+    this.el.append(said, this.before, this.start, this.progress);
     this.show(null);
   }
 
@@ -186,7 +193,7 @@ export class LabelLine {
     const focused = this.el.contains(document.activeElement);
     // A run elsewhere says nothing where all is done.
     const runs = start !== null && run.busy();
-    const problem = start !== null && !runs ? run.problem : null;
+    const problem = shownProblem({ problem: run.problem, runs, start, away: shown?.away === true, library: this.host.tours() === "library" });
     say(this.text, shown?.text ?? "");
     this.said.hidden = problem === null && this.text.textContent === "";
     this.problem.hidden = problem === null;
@@ -194,9 +201,14 @@ export class LabelLine {
     this.settings.hidden = problem === null || !MODEL_PROBLEMS.includes(problem) || this.host.openSettings === undefined;
     this.start.hidden = start === null || (runs && run.covers(this.host.tours()));
     say(this.start, start ?? "");
+    say(this.before, this.start.hidden ? "" : (shown?.before ?? ""));
+    this.before.hidden = this.before.textContent === "";
+    // Else only the hint of the button is read out with it.
+    if (this.before.hidden) this.start.removeAttribute("aria-describedby");
+    else this.start.setAttribute("aria-describedby", this.before.id);
     this.progress.hidden = !runs;
     if (runs) this.drawRun();
-    this.el.hidden = !runs && start === null && this.text.textContent === "";
+    this.el.hidden = !runs && start === null && problem === null && this.text.textContent === "";
     this.speak(shown && { query: shown.query ?? "", text: shown.text, problem, runs, open: start !== null });
     if (!focused || (document.activeElement as HTMLElement | null)?.getClientRects().length) return;
     const next = [this.stop, this.start].find((b) => b.getClientRects().length > 0);
@@ -206,8 +218,8 @@ export class LabelLine {
   }
 
   private speak(now: LineShown | null): void {
-    const text = now && spoken(this.before, now);
-    this.before = now;
+    const text = now && spoken(this.last, now);
+    this.last = now;
     // The same words again are said only if something is new.
     if (text) this.live.textContent = text === this.live.textContent ? `${text}\u00a0` : text;
   }

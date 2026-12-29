@@ -3,7 +3,7 @@
  * (rail, rows of the overviews, "⋯") comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
  * chevron-left, chevron-right, trash-2; sync state of a tour: check,
  * arrow-up, cloud-download, circle-alert; the row "Körperdaten": activity;
- * the area "Kreativ": book-image.
+ * the area "Kreativ": book-image; a photo without a picture: image-off.
  */
 import { ZG_ICONS, type ZgIcon } from "./design/icons";
 import type { ViewName } from "./shell";
@@ -25,11 +25,18 @@ export const ICONS: Record<ViewName, string> = {
   tours: icon("tour", 20),
   stats: icon("stats", 20),
   creative: svg(CREATIVE_BODY, 20),
+  photos: icon("photo", 20),
   gear: icon("gear", 20),
   messages: icon("messages", 20),
   maps: icon("map", 20),
   settings: icon("settings", 20),
 };
+
+/** In place of a photo of the area "Fotos" that has no picture. */
+export const PHOTO_MISSING = svg(
+  '<path d="m2 2 20 20"/><path d="M10.41 10.41a2 2 0 1 1-2.83-2.83"/><path d="M13.5 13.5 6 21"/><path d="m18 12 3 3"/><path d="M3.59 3.59A1.99 1.99 0 0 0 3 5v14a2 2 0 0 0 2 2h14c.55 0 1.052-.22 1.41-.59"/><path d="M21 15V5a2 2 0 0 0-2-2H9"/>',
+  24,
+);
 
 /** The rows of "Einstellungen". */
 export const SETTINGS_ICONS = {
@@ -40,6 +47,10 @@ export const SETTINGS_ICONS = {
   about: icon("about", 18),
   body: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 18),
   "creative-models": svg(CREATIVE_BODY, 18),
+  folders: svg(
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    18,
+  ),
 };
 
 /** The rows of "Karten". */

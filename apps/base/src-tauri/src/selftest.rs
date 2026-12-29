@@ -48,6 +48,7 @@ use crate::commands::{
 };
 use crate::data_adoption::{CURRENT_DIR_NAME, LEGACY_DIR_NAME};
 use crate::error::{CommandError, CommandResult};
+use crate::library_selftest::SELFTEST_LIBRARY_ENV;
 use crate::photo_selftest::SELFTEST_PHOTOS_ENV;
 use crate::share::blocking;
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
@@ -65,7 +66,7 @@ pub(crate) const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../..
 const PEER_LOGIN: &str = "alex";
 
 /// Where the build script keeps its files, see `region-builder`.
-const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
+pub(crate) const BUILD_DATA_ENV: &str = "OUTDOOR_DATA";
 const BUILD_SCRIPT_ENV: &str = "OUTDOOR_BUILD_SCRIPT";
 const REPO_ENV: &str = "OUTDOOR_REPO";
 /// The repository this program was compiled in.
@@ -102,6 +103,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_MESSAGES_ENV,
         SELFTEST_BOOKS_ENV,
         SELFTEST_PHOTOS_ENV,
+        SELFTEST_LIBRARY_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -1511,6 +1513,12 @@ mod tests {
     fn photos_self_test_is_refused_without_folders_of_its_own() {
         assert_eq!(SELFTEST_PHOTOS_ENV, "OUTDOOR_SELFTEST_PHOTOS");
         assert!(asks_for_folders(|name| name == SELFTEST_PHOTOS_ENV));
+    }
+
+    #[test]
+    fn library_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_LIBRARY_ENV, "OUTDOOR_SELFTEST_LIBRARY");
+        assert!(asks_for_folders(|name| name == SELFTEST_LIBRARY_ENV));
     }
 
     #[test]

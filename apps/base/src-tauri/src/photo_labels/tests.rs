@@ -35,7 +35,7 @@ impl<F: Fn(usize, &[u8]) -> Said> Describer for Played<F> {
     }
 }
 
-fn berg() -> Description {
+pub(super) fn berg() -> Description {
     Description {
         shows: Shows::Landscape,
         people: 1,
@@ -44,14 +44,14 @@ fn berg() -> Description {
     }
 }
 
-fn accounts_of(app: &App) -> Accounts {
+pub(super) fn accounts_of(app: &App) -> Accounts {
     let viewer = Arc::new(Viewer::new());
     viewer.refresh(app);
     Accounts::new(viewer)
 }
 
 /// Runs what was started and returns all that was told.
-fn go(
+pub(super) fn go(
     place: &Place,
     accounts: &Accounts,
     started: &Started,
@@ -72,26 +72,62 @@ fn go_with(
     told.into_inner().unwrap()
 }
 
-fn go_telling(
+pub(super) fn go_telling(
     place: &Place,
     accounts: &Accounts,
     started: &Started,
     tell: &dyn Fn(Progress),
     open: impl FnOnce() -> Opened,
 ) {
+    go_preparing(place, accounts, started, tell, &|| {}, open);
+}
+
+pub(super) fn go_preparing(
+    place: &Place,
+    accounts: &Accounts,
+    started: &Started,
+    tell: &dyn Fn(Progress),
+    prepared: &dyn Fn(),
+    open: impl FnOnce() -> Opened,
+) {
     let work = Work {
         app: &place.app,
         accounts,
         books: &place.books,
+        photos: &place.photos,
         labels: &place.labels,
         started,
         tell,
+        prepared,
     };
     run(&work, open, |_| {});
 }
 
-fn played(answer: impl Fn(usize, &[u8]) -> Said + 'static) -> Opened {
+pub(super) fn played(answer: impl Fn(usize, &[u8]) -> Said + 'static) -> Opened {
     Ok(Box::new(Played(answer, Cell::new(0))))
+}
+
+impl PhotoLabels {
+    /// A run over photos of tours alone.
+    fn begin(
+        &self,
+        app: &App,
+        scope: Scope,
+        tours: Option<&[Uuid]>,
+        by_user: bool,
+    ) -> CommandResult<Option<Started>> {
+        let none = tempfile::tempdir().unwrap();
+        let photos = Photos::open(none.path());
+        let folders = false;
+        self.begin_with(app, &photos, scope, Wanted { tours, folders }, by_user)
+    }
+}
+
+/// So the tests of runs over tours need not say what kind of photo it is.
+impl PartialEq<Uuid> for Target {
+    fn eq(&self, other: &Uuid) -> bool {
+        *self == Target::Tour(*other)
+    }
 }
 
 fn begin(place: &Place, scope: Scope) -> Option<Started> {
@@ -102,7 +138,7 @@ fn state(place: &Place, scope: Scope) -> LabelState {
     place.labels.told(&place.app, scope, None).unwrap()
 }
 
-fn progress(done: usize, total: usize) -> Progress {
+pub(super) fn progress(done: usize, total: usize) -> Progress {
     Progress {
         done,
         total,
@@ -117,7 +153,7 @@ fn waiting(done: usize, total: usize) -> Progress {
     }
 }
 
-fn labelled(place: &Place) -> usize {
+pub(super) fn labelled(place: &Place) -> usize {
     place
         .app
         .photos_by_label(PhotoRange::All)
@@ -126,7 +162,7 @@ fn labelled(place: &Place) -> usize {
         .len()
 }
 
-fn photos(place: &Place) -> Vec<Uuid> {
+pub(super) fn photos(place: &Place) -> Vec<Uuid> {
     place
         .app
         .photos_by_label(PhotoRange::All)
@@ -617,9 +653,17 @@ fn the_run_of_the_last_account_stops_before_another_can_begin() {
                 locked.send(()).unwrap();
                 app.lock()
             };
-            switch_with_books(&accounts, &place.app, books, labels, WAIT, lock)
-                .0
-                .unwrap();
+            switch_with_books(
+                &accounts,
+                &place.app,
+                books,
+                labels,
+                &place.photos,
+                WAIT,
+                lock,
+            )
+            .0
+            .unwrap();
         });
         is_locked.recv_timeout(WAIT).unwrap();
         threads.spawn(|| {
@@ -761,7 +805,15 @@ fn after_a_change_of_the_account_nothing_is_stored() {
         // It is not kept waiting by the request.
         let wait = Duration::ZERO;
         let (books, labels) = (&place.books, &place.labels);
-        let (done, changed) = switch_with_books(&accounts, &place.app, books, labels, wait, change);
+        let (done, changed) = switch_with_books(
+            &accounts,
+            &place.app,
+            books,
+            labels,
+            &place.photos,
+            wait,
+            change,
+        );
         assert!(done.is_ok() && changed);
     };
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD).map(drop);
@@ -793,8 +845,15 @@ fn a_wrong_password_leaves_the_run_alone() {
     let started = begin(&place, Scope::Owner(ALEX)).unwrap();
     let wrong = |app: &App| app.unlock(ALEX, "wrong horse battery");
     let (books, labels) = (&place.books, &place.labels);
-    let (done, changed) =
-        switch_with_books(&accounts, &place.app, books, labels, Duration::ZERO, wrong);
+    let (done, changed) = switch_with_books(
+        &accounts,
+        &place.app,
+        books,
+        labels,
+        &place.photos,
+        Duration::ZERO,
+        wrong,
+    );
     assert!(done.is_err() && !changed);
     assert!(!started.stop.load(Ordering::SeqCst));
     std::fs::remove_dir_all(&place.dir).unwrap();

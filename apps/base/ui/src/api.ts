@@ -1134,7 +1134,7 @@ export interface CommandError {
   code: string;
   message: string;
   /** With `claim_needed`: what a first sign-in would take over. */
-  claim?: OwnedCounts;
+  claim?: Claim;
   /** With `too_many_attempts`: seconds until the next try. */
   retryAfterS?: number;
   /** With `book_too_long`: the most characters there may be. */
@@ -1148,6 +1148,12 @@ export interface OwnedCounts {
   flights: number;
   gear: number;
   modules: number;
+}
+
+/** What a first sign-in would take over. */
+export interface Claim extends OwnedCounts {
+  /** Photo folders. */
+  folders: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -1757,6 +1763,62 @@ export const books = {
     invoke<void>("book_set_models", { address, judge, writer }),
 };
 
+/** What a photo folder holds that Base does not read. */
+export interface LeftOut {
+  videos: number;
+  raw: number;
+  links: number;
+  unreadable: number;
+}
+
+/** How far the reading of a folder is. `total` 0: not known yet, or nothing is new. */
+export interface FolderReading {
+  done: number;
+  total: number;
+}
+
+export interface PhotoFolder {
+  id: string;
+  path: string;
+  photos: number;
+  /** Photos whose file is gone from here and that are nowhere else. */
+  missing: number;
+  left_out: LeftOut;
+  /** When it was last read to the end; `null` also after it was moved. */
+  read_at_ms: number | null;
+  /** Not connected when it was last read. */
+  away: boolean;
+  /** Also while it waits for its turn. */
+  reading: FolderReading | null;
+}
+
+/** A folder is being read, or that is over; `problem`: a code, if a fault ended it early. */
+export type FolderTold = ({ folder: string } & FolderReading) | { folder: string; over: true; problem?: string };
+
+/** The photo folders of the open account, or of nobody. Nothing in them is ever changed. */
+export const photoFolders = {
+  /** In the order they were added. */
+  list: () => invoke<PhotoFolder[]>("library_folders"),
+  /** How many go with the open account. */
+  count: () => invoke<number>("library_folder_count"),
+  /** Returns the id of the folder, which is then read in the background. */
+  add: (path: string) => invoke<string>("library_folder_add", { path }),
+  /** The same folder at another place, where it is read next. */
+  move: (folder: string, path: string) => invoke<void>("library_folder_move", { folder, path }),
+  /** Forgets the folder and what is known of its photos. */
+  remove: (folder: string) => invoke<void>("library_folder_remove", { folder }),
+  /** Looks for new photos in the background; `null`: in all folders. */
+  read: (folder: string | null) => invoke<void>("library_read", { folder }),
+  /** Stops the reading of all folders. */
+  stop: () => invoke<void>("library_read_stop"),
+  /** The files that could not be read, relative to the folder; at most 500, `left_out.unreadable` counts all. */
+  unreadable: (folder: string) => invoke<string[]>("library_unreadable", { folder }),
+  /** How many photos `tidy` would forget. */
+  tidyCount: () => invoke<number>("library_tidy_count"),
+  /** Forgets the missing photos of all folders that are there; returns how many. */
+  tidy: () => invoke<number>("library_tidy"),
+};
+
 /** What a photo shows, as a model on this computer said once; words of the model, never to be shown as HTML. */
 export interface PhotoLabel {
   /** `landscape`, `people`, `lodging`, `building`, `detail` or `other`. */
@@ -1798,17 +1860,94 @@ export interface FoundPhotos {
   unlabelled: number;
 }
 
+/** Whose photos are labelled: those of these tours, of all tours (`null`), or of all tours and photo folders. */
+export type LabelScope = string[] | null | "library";
+
+/** The labels of all photos, of tours and folders; each content counts once. */
+export interface LibraryLabelState {
+  labelled: number;
+  /** Without those that have no label and whose files are not here. */
+  all: number;
+  /** How many more have no label, as their folders are not connected. */
+  away: number;
+  running: LabelProgress | null;
+  /** A code: why the last run ended early. */
+  problem: string | null;
+  /** How long a photo takes, about. */
+  seconds_each: number;
+}
+
 /** What the photos show, and finding them by it. Only `start` ever asks a model. */
 export const photoSearch = {
   /** Resolves once a model is found, else fails with the code of `BookModels.problem`; `photos:labels` tells the rest. */
-  start: (tours: string[] | null) => invoke<void>("photo_labels_start", { tours }),
+  start: (scope: LabelScope) =>
+    scope === "library"
+      ? invoke<void>("photo_labels_start", { tours: null, folders: true })
+      : invoke<void>("photo_labels_start", { tours: scope }),
   stop: () => invoke<void>("photo_labels_stop"),
   /** Reads all labels of these tours: not for each event. */
   state: (tours: string[] | null) => invoke<LabelState>("photo_labels_state", { tours }),
+  /** Reads all labels too. */
+  library: () => invoke<LibraryLabelState>("library_label_state"),
   label: (media: string) => invoke<PhotoLabel | null>("photo_label", { media }),
   /** `people` finds all photos somebody is on. Without words and a kind: all that have a label. */
   find: (query: { text: string; shows: string | null }, within: "all" | { tours: string[] } | { photos: string[] }) =>
     invoke<FoundPhotos>("photo_find", { ...query, within }),
+};
+
+export type LibrarySource = "all" | "tours" | { folder: string };
+
+export interface LibraryQuery {
+  text: string;
+  /** The stored name of a kind, `null` for all. */
+  shows: string | null;
+  source: LibrarySource;
+  /** The first and the last year. */
+  years: [number, number] | null;
+  /** 1 to 12, of any year. */
+  month: number | null;
+}
+
+/** A photo of a tour, or of a photo folder. */
+export interface LibraryHit {
+  id: string;
+  tour: boolean;
+}
+
+export interface LibraryFound {
+  /** The newest first, those without a date (`null`) at the end; "2026-02". */
+  months: { month: string | null; photos: LibraryHit[] }[];
+  /** All photos of the source and the period. */
+  total: number;
+  /** How many of those have no label. */
+  unlabelled: number;
+  /** The first and the last year there are photos of. */
+  years: [number, number] | null;
+}
+
+/** What is known of one photo of the library. */
+export interface LibraryPhotoInfo {
+  /** "2024-05-12"; `null` without a date. */
+  day: string | null;
+  /** "14:05", only with a day. */
+  clock: string | null;
+  /** Its tour and the name of that, for a photo of a tour. */
+  tour: [string, string | null] | null;
+  /** Where the file is, for a photo of a folder. */
+  path: string | null;
+  /** The file can be read now. */
+  here: boolean;
+  /** Whether its folder is connected now. */
+  folder_here?: boolean;
+  label: PhotoLabel | null;
+}
+
+/** The photos of all tours and photo folders. */
+export const library = {
+  find: (query: LibraryQuery) => invoke<LibraryFound>("library_find", { query }),
+  photo: ({ id, tour }: LibraryHit) => invoke<LibraryPhotoInfo>("library_photo", { id, tour }),
+  /** Opens the file manager with the file of a photo of a folder marked. */
+  showFile: (id: string) => invoke<void>("library_show_file", { id }),
 };
 
 export const events = {
@@ -1867,6 +2006,9 @@ export const events = {
   /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
+  /** At most twice a second for the folder that is being read, and once when that is over. */
+  onFolderReading: (handler: (told: FolderTold) => void): Promise<UnlistenFn> =>
+    listen<FolderTold>("library:reading", (e) => handler(e.payload)),
   /** Stored tour values were computed anew or got terrain elevation: the statistics may differ. */
   onStatsChanged: (handler: () => void): Promise<UnlistenFn> => listen("stats:changed", () => handler()),
 };
@@ -1879,6 +2021,11 @@ export function isCommandError(e: unknown): e is CommandError {
 export function mediaUrl(id: string, thumb = false): string {
   // Not `convertFileSrc(id + "?thumb")`: that would escape the "?".
   return `${convertFileSrc("", "media")}${id}${thumb ? "?thumb" : ""}`;
+}
+
+/** URL of a photo of the library (`thumb`: a small JPEG); those of tours come from `media` as everywhere. */
+export function libraryUrl({ id, tour }: LibraryHit, thumb = false): string {
+  return tour ? mediaUrl(id, thumb) : `${convertFileSrc("", "library")}${id}${thumb ? "?thumb" : ""}`;
 }
 
 /** `mediaUrl` for the picture of a message, or a photo or voice note (`PreviewMedia.id`) of a tour in one. */

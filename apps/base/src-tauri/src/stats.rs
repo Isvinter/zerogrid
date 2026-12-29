@@ -78,7 +78,7 @@ impl Refresher {
 
     /// A trigger. Returns whether the caller is to start a run; otherwise
     /// the running one is followed by one more.
-    fn request(&self) -> bool {
+    pub fn request(&self) -> bool {
         let mut state = self.state();
         let (next, start) = match *state {
             RunState::Idle => (RunState::Running, true),
@@ -86,6 +86,26 @@ impl Refresher {
         };
         *state = next;
         start
+    }
+
+    /// Does the work, and once more as often as it was asked for meanwhile.
+    /// If it panics, the next trigger starts a run again.
+    pub fn run(&self, mut work: impl FnMut()) {
+        struct Reset<'a>(&'a Refresher);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    *self.0.state() = RunState::Idle;
+                }
+            }
+        }
+        let _reset = Reset(self);
+        loop {
+            work();
+            if !self.finished() {
+                break;
+            }
+        }
     }
 
     /// A run ended. Returns whether another one is to follow.
@@ -111,12 +131,8 @@ pub fn refresh_in_background(handle: &AppHandle) {
     }
     let handle = handle.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        loop {
-            refresh_once(&handle);
-            if !handle.state::<Refresher>().finished() {
-                break;
-            }
-        }
+        let refresher = handle.state::<Refresher>();
+        refresher.run(|| refresh_once(&handle));
     });
 }
 
@@ -164,6 +180,32 @@ mod tests {
         assert!(!refresher.finished(), "and no more");
         assert!(refresher.request(), "idle again: a trigger starts a run");
         assert!(!refresher.finished());
+    }
+
+    #[test]
+    fn a_run_that_panics_does_not_stand_in_the_way_of_the_next() {
+        let refresher = Refresher::default();
+        for asked_again in [false, true] {
+            assert!(refresher.request());
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                refresher.run(|| {
+                    if asked_again {
+                        refresher.request();
+                    }
+                    panic!("as a test wants it");
+                });
+            }));
+            assert!(ran.is_err());
+        }
+        assert!(refresher.request());
+        let mut runs = 0;
+        refresher.run(|| {
+            runs += 1;
+            if runs == 1 {
+                refresher.request();
+            }
+        });
+        assert_eq!(runs, 2);
     }
 
     #[test]

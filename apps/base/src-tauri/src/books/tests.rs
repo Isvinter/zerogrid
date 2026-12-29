@@ -13,6 +13,7 @@ use super::*;
 use crate::account::tests::{ALEX, with_account};
 use crate::account::{Accounts, Viewer, remove_account, switch_with_books};
 use crate::book_job::Work;
+use crate::library::Photos;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
 use crate::photo_labels::PhotoLabels;
@@ -44,6 +45,7 @@ pub(crate) struct Place {
     pub app: App,
     pub books: Books,
     pub labels: PhotoLabels,
+    pub photos: Photos,
     pub tour: Uuid,
 }
 
@@ -88,6 +90,7 @@ impl Place {
         Place {
             books,
             labels: PhotoLabels::default(),
+            photos: Photos::open(&dir),
             _temp: temp,
             dir,
             app,
@@ -260,6 +263,7 @@ fn a_change_of_the_account_stops_the_book() {
                 &place.app,
                 &place.books,
                 &place.labels,
+                &place.photos,
                 wait,
                 App::lock,
             );
@@ -288,6 +292,7 @@ fn a_change_of_the_account_stops_the_book() {
         &place.app,
         &place.books,
         &place.labels,
+        &place.photos,
         wait,
         unlock,
     )
@@ -315,6 +320,7 @@ fn signing_in_takes_the_books_without_an_account_over() {
         &place.app,
         &place.books,
         &place.labels,
+        &place.photos,
         wait,
         unlock,
     )
@@ -336,16 +342,18 @@ fn removing_the_account_removes_its_books() {
     let running = place.books.begin_again(accounts.scope(), mine.book);
     let remove = |password: &str| {
         let wait = Duration::from_secs(1);
-        let remove = |app: &App| remove_account(app, password);
+        let remove = |app: &App| remove_account(app, &place.photos, password);
         let user = switch_with_books(
             &accounts,
             &place.app,
             &place.books,
             &place.labels,
+            &place.photos,
             wait,
             remove,
         )
-        .0?;
+        .0?
+        .user;
         place.books.forget(user)
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");

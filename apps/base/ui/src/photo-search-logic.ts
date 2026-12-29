@@ -2,17 +2,21 @@
 // and without the DOM.
 
 // No run-time imports, so `node --test` can load it. The page hands over its
-// `t` once (`speakWith`), so the texts stay in `de.ts`.
+// `t` and its locale once (`speakWith`), so the texts stay in `de.ts`.
 
 import type { LabelProgress, LabelState, PhotoLabel } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
 let say: Say = (key) => key;
+let locale: () => string = () => "de";
 
-export function speakWith(texts: Say): void {
+export function speakWith(texts: Say, inLocale: () => string = locale): void {
   say = texts;
+  locale = inLocale;
 }
+
+const whole = (n: number): string => n.toLocaleString(locale(), { maximumFractionDigits: 0 });
 
 /** What somebody looks for; `shows`: the stored name of a kind, `null` for all. */
 export type Query = { text: string; shows: string | null };
@@ -32,11 +36,11 @@ export const looksFor = ({ text, shows }: Query): boolean => shows !== null || /
 
 /** The line below the photos; `found` `null`: nothing is looked for. */
 export function countLine(found: number | null, all: number, unlabelled: number): string {
-  const open = unlabelled === 0 ? "" : say("labels.open", { n: unlabelled });
+  const open = unlabelled === 0 ? "" : say("labels.open", { n: whole(unlabelled) });
   if (found === null) return open;
   // A sentence of its own, so no dot between.
   if (found === 0) return [say("labels.found.none"), open].filter((part) => part).join(" ");
-  return [say("labels.found", { found, all }), open].filter((part) => part).join(" · ");
+  return [say("labels.found", { found: whole(found), all: whole(all) }), open].filter((part) => part).join(" · ");
 }
 
 export interface FinderCounts {
@@ -73,13 +77,13 @@ export const shownHits = <T>(found: T[], limit: number): { hits: T[]; more: bool
 
 /** The line of "Einstellungen → Kreativ". */
 export const openLine = ({ labelled, unlabelled }: { labelled: number; unlabelled: number }): string =>
-  say("labels.all", { labelled, all: labelled + unlabelled });
+  say("labels.all", { labelled: whole(labelled), all: whole(labelled + unlabelled) });
 
 /** How far a run is; `null`: it is not known yet, the model is being looked for. */
 export function runLine(running: LabelProgress | null): string {
   if (running === null) return say("labels.starting");
   const { done, total, waiting } = running;
-  return say(waiting ? "labels.waiting" : "labels.running", { done, total });
+  return say(waiting ? "labels.waiting" : "labels.running", { done: whole(done), total: whole(total) });
 }
 
 /** Why the last run ended early or could not begin. */
@@ -90,6 +94,7 @@ export function problemLine(code: string): string {
     case "ollama_error":
     case "not_here":
     case "no_model":
+    case "folder_away":
       return say(`labels.problem.${code}`);
     case "model_gone":
       return say("books.halted.model_gone");
@@ -100,6 +105,22 @@ export function problemLine(code: string): string {
 
 /** Problems of Ollama or a model: what to do about them is found in "Einstellungen → Kreativ". */
 export const MODEL_PROBLEMS: readonly string[] = ["ollama_silent", "ollama_old", "ollama_error", "not_here", "no_model", "model_gone"];
+
+/** Which problem of the run a line tells, if any. */
+export function shownProblem({ problem, runs, start, away, library }: {
+  problem: string | null;
+  runs: boolean;
+  /** The button of the line; `null`: nothing is left to label. */
+  start: string | null;
+  /** There are photos without a label whose folders are not connected. */
+  away: boolean;
+  /** The line stands for the photos of folders too. */
+  library: boolean;
+}): string | null {
+  if (problem === null || runs) return null;
+  if (problem === "folder_away") return library && away ? problem : null;
+  return start === null ? null : problem;
+}
 
 /** What a line about labels shows. */
 export interface LineShown {
@@ -153,23 +174,24 @@ export class Typed {
   }
 }
 
-export interface ShownLabelHost {
-  ask(photo: string): Promise<PhotoLabel | null>;
+/** `T`: what is asked about a photo, as a rule its label. */
+export interface ShownLabelHost<T = PhotoLabel> {
+  ask(photo: string): Promise<T | null>;
   /** Another photo is in sight: what is shown is not its label. */
   wait(): void;
   /** `other`: of another photo than the last one. */
-  show(label: PhotoLabel | null, other: boolean): void;
+  show(label: T | null, other: boolean): void;
 }
 
 /** The label of the one photo in sight: answers about others are dropped. */
-export class ShownLabel {
+export class ShownLabel<T = PhotoLabel> {
   private photo: string | null = null;
   private asked = 0;
   /** What is shown, to compare; `null`: nothing of this photo yet. */
   private shown: string | null = null;
-  private readonly host: ShownLabelHost;
+  private readonly host: ShownLabelHost<T>;
 
-  constructor(host: ShownLabelHost) {
+  constructor(host: ShownLabelHost<T>) {
     this.host = host;
   }
 
@@ -194,7 +216,7 @@ export class ShownLabel {
   again(): void {
     if (this.photo === null) return;
     const asked = ++this.asked;
-    const told = (label: PhotoLabel | null) => {
+    const told = (label: T | null) => {
       const now = JSON.stringify(label);
       if (asked !== this.asked || now === this.shown) return;
       const other = this.shown === null;

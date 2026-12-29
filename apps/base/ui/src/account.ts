@@ -8,14 +8,17 @@ import {
   api,
   books,
   isCommandError,
+  photoFolders,
   type AccountDevice,
   type AccountInfo,
   type AccountOverview,
-  type OwnedCounts,
   type Unlocked,
   type Unsynced,
 } from "./api";
+import { claimQuestion, foldersNote, speakWith } from "./account-logic";
 import { currentLocale, t, type MessageKey } from "./i18n";
+
+speakWith(t);
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -78,31 +81,6 @@ export function unsyncedWarning(unsynced: Unsynced): string {
   const sentences = parts.length === 0 ? [] : [t("account.remove.unsynced", { what: parts.join(", ") })];
   if (unsynced.body) sentences.push(t("account.remove.body"));
   return sentences.join(" ");
-}
-
-/** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
-export function claimWhat(counts: OwnedCounts): string {
-  const parts = (["tours", "routes", "flights", "gear", "modules"] as const)
-    .filter((kind) => counts[kind] > 0)
-    .map((kind) => t(`account.claim.${kind}.${counts[kind] === 1 ? "one" : "many"}`, { n: counts[kind] }));
-  const and = t("account.claim.and");
-  return parts.length <= 1 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")}${and}${parts[parts.length - 1]}`;
-}
-
-/**
- * Whether the entries may go to the account `name`; null: the one of the
- * invitation. A single entry goes without its number, in the singular.
- */
-export function claimQuestion(counts: OwnedCounts, name: string | null): string {
-  const kinds = ["tours", "routes", "flights", "gear", "modules"] as const;
-  const total = kinds.reduce((sum, kind) => sum + counts[kind], 0);
-  const single = total === 1 ? kinds.find((kind) => counts[kind] === 1) : undefined;
-  if (single) {
-    const what = t(`account.claim.${single}.single`);
-    return name === null ? t("account.claim.single.invite", { what }) : t("account.claim.single", { what, name });
-  }
-  const what = claimWhat(counts);
-  return name === null ? t("account.claim.invite", { what }) : t("account.claim", { what, name });
 }
 
 // --- questions ---------------------------------------------------------------
@@ -761,6 +739,12 @@ export class AccountPanel {
     } catch (e) {
       api.log("error", `books: ${isCommandError(e) ? e.code : String(e)}`);
     }
+    let folders = 0;
+    try {
+      folders = await photoFolders.count();
+    } catch (e) {
+      api.log("error", `photo folders: ${isCommandError(e) ? e.code : String(e)}`);
+    }
     // Closed, or opened again, meanwhile; or the account went.
     if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
     $("account-remove-unsynced").textContent = warning;
@@ -769,6 +753,8 @@ export class AccountPanel {
       n: count,
     });
     $("account-remove-books").hidden = count === 0;
+    $("account-remove-folders").textContent = foldersNote(folders);
+    $("account-remove-folders").hidden = folders === 0;
     this.renderRemove();
     if (!dialog.open) dialog.showModal();
     $("account-remove-password").focus();
@@ -811,7 +797,7 @@ export class AccountPanel {
       if (opened === this.removeOpened) this.closeRemove();
     } catch (e) {
       // The account is gone and the dialog with it.
-      if (isCommandError(e) && e.code === "books_left") this.host.removedWith(e);
+      if (isCommandError(e) && (e.code === "books_left" || e.code === "library_left")) this.host.removedWith(e);
       else if (opened === this.removeOpened) {
         this.sayRemove(accountErrorText(e), true);
         field.focus();

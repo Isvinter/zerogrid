@@ -33,6 +33,7 @@ import { ReplayBar } from "./replay-bar";
 import { SharePanel } from "./share";
 import { PublishPanel } from "./publish";
 import { renderLegend } from "./legend";
+import { LibraryView } from "./library-view";
 import { AirspacePanel, AirspacePopup } from "./airspace";
 import { runDiagnostics } from "./diagnostics";
 import { parentOf, Shell, START_VIEW } from "./shell";
@@ -51,6 +52,8 @@ import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { BooksView } from "./books-view";
 import { BookSettings } from "./book-settings";
+import { FOLDER_CODES } from "./folders-logic";
+import { FoldersPage } from "./folders-view";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -129,6 +132,7 @@ const shell = new Shell(
     if (area === "settings" || section === "maps-regions") void publish.refreshInSight();
     if (section === "settings") void pictureSetting.refresh();
     if (section === "settings" || section === "creative-models") void bookSettings.refresh();
+    foldersPage.setActive(section === "folders" ? "page" : section === "settings" ? "row" : null);
     if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
@@ -142,17 +146,19 @@ const shell = new Shell(
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
  * message or a person is looked at on it or a place to send is chosen; in
- * "Kreativ" an open book does. What goes is hidden first, so that the other
- * never has only part of the height.
+ * "Kreativ" an open book does, in "Fotos" the photos. What goes is hidden
+ * first, so that the other never has only part of the height.
  */
 function arrangeMain(): void {
   const open = parentOf(shell.current()) === "messages";
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
-  const covered = (open && !onMap) || booksView.hasPages();
+  const photosOpen = shell.current() === "photos";
+  const covered = (open && !onMap) || booksView.hasPages() || photosOpen;
   if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
   booksView.arrange();
+  libraryView.setActive(photosOpen);
   if (!covered) $("map-wrap").hidden = false;
 }
 
@@ -243,7 +249,7 @@ function describeError(e: unknown): string {
 }
 
 /** Errors whose text is shown without the core's message. */
-const PLAIN_ERRORS = new Set([
+const PLAIN_ERRORS = new Set<string>([
   "not_fetched_yet",
   "not_a_picture",
   "picture_tool",
@@ -272,11 +278,15 @@ const PLAIN_ERRORS = new Set([
   "book_photo",
   "book_photo_gone",
   "exists",
-  "in_data_folder",
+  "file_away",
+  "file_manager",
+  ...FOLDER_CODES,
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.not_fetched_yet": true,
+  "error.file_away": true,
+  "error.file_manager": true,
   "error.not_a_picture": true,
   "error.picture_tool": true,
   "error.media_file": true,
@@ -287,6 +297,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.message_text": true,
   "error.no_such_contact": true,
   "error.books_left": true,
+  "error.library_left": true,
   "error.book_busy": true,
   "error.book_finished": true,
   "error.book_damaged": true,
@@ -965,6 +976,25 @@ const bookSettings = new BookSettings({
   modelsThere: () => labelRun.solved(MODEL_PROBLEMS),
   stateChanged: (text) => settings.setCreative(text),
 });
+const foldersPage = new FoldersPage({
+  showError,
+  showMessage: (text) => showMessage(text),
+  clearMessage,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  chooseFolder: () => open({ directory: true, multiple: false }),
+  stateChanged: (text) => settings.setFolders(text),
+});
+const libraryView = new LibraryView(labelRun, {
+  addFolder: () => foldersPage.add(),
+  openSettings: () => shell.show("creative-models"),
+  openTour: (tour, media) => {
+    shell.show("tours");
+    tourLabels.openFresh({ media, tour });
+  },
+  tourName: (tour) => tours.titleOf(tour),
+  clearMessage,
+  showError,
+});
 const pictureSetting = new PictureSetting(showError);
 /** Whether an account is open; "Konto" has a section only then. */
 let signedIn = false;
@@ -1095,6 +1125,8 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   packPage.reset();
   booksView.reset();
   labelRun.reset();
+  foldersPage.reset();
+  libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
   // Nor anybody who sends the live position to the last account.
@@ -1301,6 +1333,10 @@ async function start(): Promise<void> {
   await events.onLivePositions(() => void livePeople.refresh());
   await events.onBooksProgress((running) => booksView.progress(running));
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
+  await events.onFolderReading((told) => {
+    foldersPage.told(told);
+    libraryView.told(told);
+  });
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();
   fillSelect(
@@ -1363,6 +1399,11 @@ async function start(): Promise<void> {
   });
   await events.onSyncTours((tracks) => {
     syncedTours = syncedTours.then(() => tours.synced(tracks)).catch(showError);
+    libraryView.toursChanged();
+  });
+  // A tour from the phone brings its photos along.
+  await events.onTransfer((event) => {
+    if (event.kind === "received") libraryView.toursChanged();
   });
   await events.onSyncRoutes((routes) => {
     // The panel handles them one after the other, and "Speichern" waits for them.
@@ -1479,7 +1520,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView, foldersPage);
 }
 
 start().catch(showError);

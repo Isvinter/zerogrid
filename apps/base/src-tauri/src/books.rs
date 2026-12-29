@@ -426,7 +426,7 @@ fn is_plain(name: &str) -> bool {
 
 /// Writes the whole file or leaves the old one. The ending is that of the
 /// leftovers the store clears away.
-fn write_whole(target: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_whole(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let folder = target.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::Builder::new()
         .suffix(".part")

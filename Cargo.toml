@@ -30,6 +30,7 @@ core-ffi = { path = "crates/core-ffi" }
 core-share = { path = "crates/core-share" }
 core-sync = { path = "crates/core-sync" }
 flight-core = { path = "crates/flight-core" }
+photo-library = { path = "crates/photo-library" }
 picture-tools = { path = "crates/picture-tools" }
 sensor-bridge = { path = "crates/sensor-bridge" }
 sensor-sim = { path = "crates/sensor-sim" }

@@ -39,13 +39,18 @@ jiff.workspace = true
 # With its test server, as Base has those of its other self-tests.
 ollama-model = { workspace = true, features = ["test-server"] }
 percent-encoding = "2"
+photo-library.workspace = true
 picture-tools.workspace = true
+rayon.workspace = true
 region-builder.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.12", features = ["custom-protocol"] }
 tauri-plugin-dialog = "2.8"
 tauri-plugin-notification = "2"
+# Shows a file in the file manager. Only called from Rust: it is not registered,
+# so the page cannot ask it for anything.
+tauri-plugin-opener = "2"
 tempfile.workspace = true
 ureq.workspace = true
 uuid.workspace = true

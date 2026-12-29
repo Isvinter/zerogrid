@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, readKnown, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
+const { countLine, finderLine, HITS_STEP, KINDS, shownHits, looksFor, openLine, problemLine, shownProblem, readKnown, runLine, speakWith, spoken, ShownLabel, Typed } = await import("../src/photo-search-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -11,6 +11,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
 test("the line below the photos counts what was found and what has no label", () => {
   assert.equal(countLine(6, 24, 0), "6 von 24");
   assert.equal(countLine(6, 24, 3), "6 von 24 · 3 noch nicht eingeordnet");
+  assert.equal(countLine(1200, 24000, 3400), "1.200 von 24.000 · 3.400 noch nicht eingeordnet");
   assert.equal(countLine(1, 1, 0), "1 von 1");
   assert.equal(countLine(0, 24, 0), "Kein Foto passt.");
   assert.equal(countLine(0, 24, 1), "Kein Foto passt. 1 noch nicht eingeordnet");
@@ -20,6 +21,7 @@ test("without a search only the photos without a label are counted", () => {
   assert.equal(countLine(null, 24, 3), "3 noch nicht eingeordnet");
   assert.equal(countLine(null, 24, 1), "1 noch nicht eingeordnet");
   assert.equal(countLine(null, 24, 0), "");
+  assert.equal(openLine({ labelled: 1312, unlabelled: 0 }), "Fotos einordnen: 1.312 von 1.312");
   assert.equal(openLine({ labelled: 312, unlabelled: 68 }), "Fotos einordnen: 312 von 380");
 });
 
@@ -37,6 +39,7 @@ test("the kinds are those of the drawing, all of them first", () => {
 test("a run says how far it is, and what it waits for", () => {
   assert.equal(runLine({ done: 3, total: 24, waiting: false }), "Ordnet Fotos ein: 3 von 24");
   assert.equal(runLine({ done: 3, total: 24, waiting: true }), "Wartet, bis das Modell frei ist: 3 von 24");
+  assert.equal(runLine({ done: 1200, total: 31000, waiting: false }), "Ordnet Fotos ein: 1.200 von 31.000");
   assert.equal(runLine(null), "Sucht das Modell …");
 });
 
@@ -53,6 +56,26 @@ test("why no photo is labelled is told in the words of the models of the books",
   }
   assert.equal(problemLine("model_gone"), de["books.halted.model_gone"]);
   for (const code of ["io", "storage", "unknown"]) assert.equal(problemLine(code), "Das Einordnen ist abgebrochen. Was fertig ist, bleibt erhalten.");
+});
+
+test("a photo folder that went is told, also when only its photos are left", () => {
+  assert.equal(
+    problemLine("folder_away"),
+    "Ein Fotoordner ist nicht mehr angeschlossen. Schließ ihn an, lies ihn neu ein und starte noch einmal.",
+  );
+  const all = { problem: "folder_away", runs: false, start: "Einordnen", away: true, library: true };
+  assert.equal(shownProblem(all), "folder_away");
+  assert.equal(shownProblem({ ...all, start: null }), "folder_away");
+  assert.equal(shownProblem({ ...all, runs: true }), null);
+  // It is connected again and read, whether its photos are labelled or not.
+  assert.equal(shownProblem({ ...all, away: false }), null);
+  assert.equal(shownProblem({ ...all, start: null, away: false }), null);
+  // A tour has nothing to do with folders.
+  assert.equal(shownProblem({ ...all, library: false }), null);
+  // Other problems only where there is something to start.
+  assert.equal(shownProblem({ ...all, problem: "model_gone", library: false }), "model_gone");
+  assert.equal(shownProblem({ ...all, problem: "model_gone", start: null }), null);
+  assert.equal(shownProblem({ ...all, problem: null }), null);
 });
 
 test("a search begins once nothing was typed for a while, and at once with a kind", async () => {

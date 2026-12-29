@@ -15,6 +15,7 @@ use crate::account::Accounts;
 use crate::commands::blocking_job;
 use crate::error::CommandResult;
 use crate::media;
+use crate::photo_labels::commands::read_tours_in_background;
 
 /// What became of the pictures to be added.
 #[derive(Serialize)]
@@ -77,6 +78,7 @@ pub async fn tour_import(
     })
     .await?;
     crate::stats::refresh_in_background(&handle);
+    read_tours_in_background(&handle);
     Ok(import)
 }
 
@@ -128,10 +130,12 @@ pub async fn tour_add_photos(
     paths: Vec<String>,
     local_offset_min: i32,
 ) -> CommandResult<AddedPhotos> {
-    blocking_job(handle, move |app| {
+    let added = blocking_job(handle.clone(), move |app| {
         Ok(add_photos(app, track, &paths, local_offset_min))
     })
-    .await
+    .await?;
+    read_tours_in_background(&handle);
+    Ok(added)
 }
 
 #[tauri::command]

@@ -3,7 +3,7 @@
  * state and opening its own page. "Einstellungen": "Konto" and "Verbindungen"
  * at the top, in the same place as in Trail and Sky, then "Körperdaten" (only
  * without an account: with one they are on "Konto"), "Spracherkennung",
- * "Kreativ", "Erweitert" and "Über ZeroGrid"; between them the one switch that stands
+ * "Kreativ", "Fotoordner", "Erweitert" and "Über ZeroGrid"; between them the one switch that stands
  * here by itself, for the pictures of messages. "Karten": "Meine Karten", "Neue Karte
  * bauen" and "Lufträume".
  */
@@ -20,7 +20,7 @@ export interface ConnectionState {
 }
 
 /** The pages behind the rows, in their order. */
-const PAGES = ["account", "connections", "body", "speech", "creative-models", "advanced", "about"] as const;
+const PAGES = ["account", "connections", "body", "speech", "creative-models", "folders", "advanced", "about"] as const;
 export type SettingsPage = (typeof PAGES)[number];
 
 export interface SettingsHost {
@@ -63,6 +63,11 @@ export class SettingsOverview {
   /** Whether models can help with the books. */
   setCreative(text: string): void {
     $("settings-creative-models-value").textContent = text;
+  }
+
+  /** How many photo folders there are, or that one is being read. */
+  setFolders(text: string): void {
+    $("settings-folders-value").textContent = text;
   }
 
   /** What "Erweitert" holds, or the recording that runs there. */

@@ -1,14 +1,14 @@
 /**
  * The self-test of accounts (`OUTDOOR_SELFTEST_ACCOUNTS`): signs in with an
- * invitation from "Verbindungen → Server", takes over two tours, looks at the
+ * invitation from "Verbindungen → Server", takes over two tours and a photo folder, looks at the
  * section "Konto", locks right after typing into a note, tries a wrong
  * password, redeems a second invitation, switches back, and unlocks while
  * the address points elsewhere — all with real mouse and keyboard events.
  * The report holds only `true` or an error code per step: no address, code,
  * password or text of the page. The passwords are made up for this run.
  */
-import { api } from "./api";
-import { claimWhat } from "./account";
+import { claimQuestion, foldersNote } from "./account-logic";
+import { api, photoFolders } from "./api";
 import {
   clickElement,
   elementPng,
@@ -127,7 +127,8 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await openView("tours");
       await tours.importPaths(setup.tours);
       await until("two tours", () => listed() === 2);
-      return !gateShown() && $("rail-account").hidden === true;
+      await photoFolders.add(setup.tours[0].replace(/\/[^/]*$/, ""));
+      return !gateShown() && $("rail-account").hidden === true && (await photoFolders.count()) === 1;
     });
 
     await run("server_offers_accounts", async () => {
@@ -146,8 +147,8 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const cancelShown = !$("account-gate-cancel").hidden;
       await redeem(alexCode, alexPassword);
       await until("question to take over", confirmOpen, 20_000);
-      const wanted = t("account.claim.invite", { what: claimWhat({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0 }) });
-      return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren");
+      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1 }, null);
+      return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren und 1 Fotoordner");
     });
 
     await run("signed_in_as_alex", async () => {
@@ -156,7 +157,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       report.rail_account = menuName();
       await openView("tours");
       await until("tours of alex", () => listed() === 2);
-      return $("account-first").hidden === true;
+      return $("account-first").hidden === true && (await photoFolders.count()) === 1;
     });
 
     await run("account_section", async () => {
@@ -191,6 +192,16 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       );
     });
     if (shot && setup.shot === "account") png = await elementPng("sidebar");
+
+    await run("removal_names_the_folder", async () => {
+      clickElement($("account-remove"));
+      const dialog = $<HTMLDialogElement>("account-remove-dialog");
+      await until("remove dialog", () => dialog.open);
+      const said = !$("account-remove-folders").hidden && text("account-remove-folders") === foldersNote(1);
+      clickElement($("account-remove-cancel"));
+      await until("dialog closed", () => !dialog.open);
+      return said;
+    });
 
     await run("device_code", async () => {
       clickElement($("account-add-device"));
@@ -270,7 +281,8 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await redeem(kimCode, kimPassword);
       await until("signed in as kim", () => !gateShown() && menuName() === "Kim", 20_000);
       await until("no tours of alex", () => tours.selected() === null && listed() === 0);
-      return questions === asked && $("account-gate-cancel").hidden === true;
+      const folders = await photoFolders.count();
+      return questions === asked && $("account-gate-cancel").hidden === true && folders === 0;
     });
 
     await run("alex_again_with_note", async () => {

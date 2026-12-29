@@ -15,6 +15,8 @@ mod data_adoption;
 mod error;
 mod events;
 mod flights;
+mod library;
+mod library_selftest;
 mod live;
 mod media;
 mod messages;
@@ -56,6 +58,7 @@ fn main() -> ExitCode {
     if let Err(reason) = selftest::check()
         .and_then(|()| book_selftest::check_folder())
         .and_then(|()| photo_selftest::check_folder())
+        .and_then(|()| library_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -91,6 +94,18 @@ fn main() -> ExitCode {
             });
         })
         .register_asynchronous_uri_scheme_protocol(
+            library::media::SCHEME,
+            |context, request, responder| {
+                // As for the media.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    library::media::respond(&handle, &request, |response| {
+                        responder.respond(response);
+                    });
+                });
+            },
+        )
+        .register_asynchronous_uri_scheme_protocol(
             book_pages::SCHEME,
             |context, request, responder| {
                 // Draws pages; keep that off the UI thread.
@@ -118,11 +133,18 @@ fn main() -> ExitCode {
             let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
             app.manage(book_selftest::start(&core, &mut books)?);
-            app.manage(photo_selftest::start(&core, &books)?);
+            let (played, made) = library_selftest::start(&core, &books)?;
+            app.manage(match library_selftest::is_on() {
+                true => played,
+                false => photo_selftest::start(&core, &books)?,
+            });
+            app.manage(made);
             app.manage(books);
-            app.manage(photo_labels::PhotoLabels::default());
+            app.manage(library::Photos::open(&dir));
             app.manage(core);
             app.manage(account::Accounts::new(viewer));
+            // After what its thread needs: tours may be read as soon as it is there.
+            app.manage(photo_labels::PhotoLabels::default());
             app.manage(build::Builds::new(&dir));
             app.manage(share::Share::default());
             app.manage(transfer::Transfer::new(dir.join("phone"), dir.join("sky")));
@@ -167,6 +189,13 @@ fn main() -> ExitCode {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
                 media::forget_messages(&handle.state::<App>());
+            });
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let accounts = handle.state::<account::Accounts>();
+                let photos = handle.state::<library::Photos>();
+                photos.finish_pending(&handle.state::<App>(), &accounts);
+                library::commands::start_by_itself(&handle);
             });
             Ok(())
         })
@@ -266,8 +295,22 @@ fn main() -> ExitCode {
             photo_labels::commands::photo_labels_start,
             photo_labels::commands::photo_labels_stop,
             photo_labels::commands::photo_labels_state,
+            photo_labels::commands::library_label_state,
             photo_labels::commands::photo_label,
             photo_labels::commands::photo_find,
+            library::commands::library_folders,
+            library::commands::library_folder_add,
+            library::commands::library_folder_move,
+            library::commands::library_folder_remove,
+            library::commands::library_folder_count,
+            library::commands::library_read,
+            library::commands::library_read_stop,
+            library::commands::library_tidy,
+            library::commands::library_tidy_count,
+            library::commands::library_unreadable,
+            library::commands::library_find,
+            library::commands::library_photo,
+            library::commands::library_show_file,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -368,6 +411,8 @@ fn main() -> ExitCode {
             book_selftest::selftest_books_do,
             photo_selftest::selftest_photos,
             photo_selftest::selftest_photos_do,
+            library_selftest::selftest_library,
+            library_selftest::selftest_library_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,
@@ -422,6 +467,10 @@ fn main() -> ExitCode {
                     // Nor is the model: it may still look at a photo.
                     if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {
                         labels.stop();
+                    }
+                    // Nor are the photos being read: the next start goes on.
+                    if let Some(photos) = handle.try_state::<library::Photos>() {
+                        photos.stop();
                     }
                     share::stop(handle);
                     build::shutdown(handle);
