@@ -735,8 +735,8 @@ const photos = new PhotoStrip(view, tours, {
   send: (id) => sendTo.open({ kind: "photo", id }),
 });
 const labelRun = new LabelRun(photoSearch);
-// After the photos: it counts those they show.
 const tourPeople = peopleOfTourPhotos({ store: (face, run) => libraryView.people.storeOf(face, run), showError });
+// After the photos: it counts those they show.
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
   large: (id) => tourPeople.of(id === null ? null : { id, tour: true }),
   openSettings: () => shell.show("creative-models"),
@@ -1011,7 +1011,10 @@ const peopleSettings = new PeopleSettings({
   clearMessage,
   confirm: (text) => ask(text, { kind: "warning" }),
   stateChanged: (text) => settings.setPeople(text),
-  forgotten: () => libraryView.peopleForgotten(),
+  forgotten: () => {
+    libraryView.peopleForgotten();
+    tourPeople.reset();
+  },
 });
 const libraryView = new LibraryView(labelRun, {
   addFolder: () => foldersPage.add(),

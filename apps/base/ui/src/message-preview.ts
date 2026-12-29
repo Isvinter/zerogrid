@@ -24,13 +24,13 @@ export interface MessagePreviewHost {
   showError(error: unknown): void;
 }
 
-/** `Escape` runs `leave` while `shown`, unless something on top took it (a menu, a dialog, an open choice). */
+/** `Escape` runs `leave` while `shown`, unless something on top took it (a menu, a dialog, an open choice). Held down, it leaves only one thing. */
 export function leaveOnEscape(shown: () => boolean, leave: () => void): void {
   document.addEventListener("keydown", (e) => {
     if (e.key !== "Escape" || e.defaultPrevented || !shown() || document.querySelector("dialog[open]")) return;
     if (e.target instanceof HTMLSelectElement) return;
     e.preventDefault();
-    leave();
+    if (!e.repeat) leave();
   });
 }
 

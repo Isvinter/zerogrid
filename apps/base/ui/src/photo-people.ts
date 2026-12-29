@@ -8,9 +8,9 @@ import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { keyOf, Soon } from "./library-logic";
 import { pressOnce, say } from "./people-cards";
-import { peopleProblem, personNamed, saidIgnored, saidNamed, type Known } from "./people-logic";
+import { peopleProblem, personNamed, saidIgnored, saidNamed } from "./people-logic";
 import { calledOf, FaceField } from "./photo-face-field";
-import { commandOf, frameBox, namesOf, pictureBox, stateOf, type Says } from "./photo-people-logic";
+import { commandOf, frameBox, KnownPersons, levelsOf, namesOf, pictureBox, stateOf, type Says } from "./photo-people-logic";
 import { ShownLabel } from "./photo-search-logic";
 
 /** While faces are searched, those of the photo are asked for again so often at most. */
@@ -45,9 +45,9 @@ export class PhotoPeople {
   private turn = 0;
   private faces: FaceOnPhoto[] = [];
   private field: FaceField | null = null;
-  /** Something is being stored. */
-  private busy = false;
-  private persons: readonly Known[] = [];
+  /** What was said in these is being stored. */
+  private readonly busy = new WeakSet<FaceField>();
+  private readonly known = new KnownPersons(people.overview);
 
   /** `id`: of the button and, with `-people`, of the names. */
   constructor(
@@ -82,7 +82,6 @@ export class PhotoPeople {
   of(hit: LibraryHit | null): void {
     if (hit === null || this.hit === null || keyOf(hit) !== keyOf(this.hit)) {
       this.turn++;
-      this.busy = false;
       this.again.drop();
       this.close(false);
       this.faces = [];
@@ -119,10 +118,10 @@ export class PhotoPeople {
     else this.again.soon();
   }
 
-  /** Another account is open, or none. */
+  /** Another account is open, or none, or nobody is known any more. */
   reset(): void {
     this.of(null);
-    this.persons = [];
+    this.known.reset();
   }
 
   /** After a fault what is known stays. */
@@ -217,14 +216,17 @@ export class PhotoPeople {
     const photo = pictureBox(at, { width: image.naturalWidth, height: image.naturalHeight });
     photo.left += at.left - from.left;
     photo.top += at.top - from.top;
-    for (const { face, area } of this.faces) {
+    const boxes = this.faces.map(({ area }) => frameBox(area, photo));
+    const levels = levelsOf(boxes);
+    this.faces.forEach(({ face }, i) => {
       const frame = this.frames.get(face);
-      if (frame === undefined) continue;
-      const box = frameBox(area, photo);
+      if (frame === undefined) return;
+      const box = boxes[i]!;
+      frame.style.zIndex = String(levels[i]);
       for (const side of ["left", "top", "width", "height"] as const) frame.style[side] = `${box[side]}px`;
       // Below the last faces there is no room for a name.
       frame.toggleAttribute("data-low", box.top + box.height + 20 > photo.top + photo.height);
-    }
+    });
     this.field?.place();
   }
 
@@ -236,10 +238,10 @@ export class PhotoPeople {
     const seen = this.faces.find((own) => own.face === face);
     const frame = this.frames.get(face);
     if (same || seen === undefined || frame === undefined) return;
-    void this.readPersons();
+    void this.known.read();
     frame.setAttribute("aria-expanded", "true");
     const field: FaceField = new FaceField(seen, () => frame.getBoundingClientRect(), {
-      persons: () => this.persons,
+      persons: () => this.known.persons,
       said: (says, name) => void this.said(field, says, name),
       close: (focus) => this.close(focus),
     });
@@ -266,11 +268,11 @@ export class PhotoPeople {
   }
 
   private async said(field: FaceField, says: Says | "name", typed: string): Promise<void> {
-    // One after the other, and nothing twice.
-    if (this.busy) return;
-    this.busy = true;
+    // Nothing twice; another face does not wait for this one.
+    if (this.busy.has(field)) return;
+    this.busy.add(field);
     const { turn } = this;
-    const known = personNamed(this.persons, typed)?.name ?? typed;
+    const known = personNamed(this.known.persons, typed)?.name ?? typed;
     const same = (a: string, b: string) => personNamed([{ id: "", name: a }], b) !== null;
     field.tell("");
     try {
@@ -282,14 +284,11 @@ export class PhotoPeople {
       } else {
         field.tell(t("people.said.failed", { problem: peopleProblem(isCommandError(e) ? e.code : "", "error.unknown") }));
       }
-      if (turn === this.turn) {
-        this.busy = false;
-        this.asked.again();
-      }
+      this.busy.delete(field);
+      if (turn === this.turn) this.asked.again();
       return;
     }
     if (turn !== this.turn) return;
-    this.busy = false;
     const name = field.seen.person?.name ?? "";
     const texts = {
       name: () => saidNamed(known, 1), yes: () => saidNamed(name, 1), no: () => t("people.said.no", { name }),
@@ -299,17 +298,6 @@ export class PhotoPeople {
     this.live.textContent = text === this.live.textContent ? `${text}\u00a0` : text;
     if (field === this.field) this.close(true);
     this.asked.again();
-  }
-
-  /** Those whose names are suggested. Without them a name can be typed all the same. */
-  private async readPersons(): Promise<void> {
-    const { turn } = this;
-    try {
-      const { persons } = await people.overview();
-      if (turn === this.turn) this.persons = persons;
-    } catch {
-      // Those that were known stay.
-    }
   }
 }
 

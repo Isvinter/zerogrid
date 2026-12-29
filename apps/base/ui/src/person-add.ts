@@ -20,6 +20,7 @@ export interface PersonAddHost {
   store(run: () => Promise<void>): Promise<void>;
   /** It is done, and the dialog closed. */
   added(text: string): void;
+  showError(e: unknown): void;
   /** The button had the focus and cannot be used any more. */
   focusLost(): void;
 }
@@ -85,6 +86,8 @@ export class PersonAdd {
     $("people-add-cancel").addEventListener("click", () => this.adding || this.dialog.close());
     this.go.addEventListener("click", () => void this.add());
     this.dialog.addEventListener("close", () => this.clear());
+    // Held down, it closes only the list of names.
+    this.dialog.addEventListener("keydown", (e) => e.key === "Escape" && e.repeat && e.preventDefault());
     // What is being stored cannot be cancelled any more.
     this.dialog.addEventListener("cancel", (e) => this.adding && e.preventDefault());
     pressOnce(this.dialog);
@@ -185,7 +188,11 @@ export class PersonAdd {
       // Also if somebody closed it meanwhile.
       this.host.added(countedLine("people.add.done", chosen.length, { name }));
     } catch (e) {
-      if (round !== this.round) return;
+      if (round !== this.round) {
+        // It was closed meanwhile.
+        if (account === this.account) this.host.showError(e);
+        return;
+      }
       this.fail(e);
       if (codeOf(e) === "look_again") {
         this.draft.again();
@@ -236,17 +243,17 @@ export class PersonAdd {
     const row = this.rows.get(photo) ?? this.newRow(photo);
     const { state, faces, chosen } = photo;
     row.el.dataset.state = state;
-    const several = faces.length > 1;
+    const asks = faces.length > 1 || (state === "found" && chosen === null);
     const which = name === "" ? t("people.add.which.unnamed") : t("people.add.which", { name });
     const texts: Record<AddPhoto["state"], string> = {
       waits: t("people.add.looks"),
       looks: t("people.add.looks"),
-      found: several ? which : "",
+      found: asks ? which : "",
       none: t("people.add.none"),
       failed: peopleProblem(photo.problem ?? "", "error.unknown"),
     };
     say(row.text, texts[state]);
-    row.faces.setAttribute("aria-label", several ? which : photo.name);
+    row.faces.setAttribute("aria-label", asks ? which : photo.name);
     const wanted = faces.map(({ index }) => String(index));
     const drawn = [...row.faces.children] as HTMLElement[];
     for (const face of drawn) if (!wanted.includes(face.dataset.index!)) face.remove();

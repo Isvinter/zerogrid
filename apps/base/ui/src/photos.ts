@@ -174,8 +174,9 @@ export class PhotoStrip {
       if (e.defaultPrevented || this.current === null || $("photo-viewer").hidden || typing(e.target)) return;
       if (e.key === "ArrowLeft") this.step(-1);
       else if (e.key === "ArrowRight") this.step(1);
-      else if (e.key === "Escape") this.close();
-      else return;
+      else if (e.key !== "Escape") return;
+      // Held down, it closed what was on top.
+      else if (!e.repeat) this.close();
       e.preventDefault();
     });
 

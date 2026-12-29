@@ -265,6 +265,16 @@ test("a late answer of an older search is dropped", async () => {
   assert.deepEqual(await again, { fresh: false });
 });
 
+test("whether something else is looked for is known before the answer", async () => {
+  const { asked, finds: f } = finds();
+  assert.equal(f.isFresh(query("a")), true);
+  const first = f.ask(query("a"));
+  asked[0].resolve(found(1));
+  await first;
+  assert.equal(f.isFresh(query("a")), false);
+  assert.equal(f.isFresh({ ...query("a"), person: "emma" }), true);
+});
+
 test("the failure of an older search is dropped too, and that of a new one leaves nothing old", async () => {
   const { asked, finds: f } = finds();
   const [old, now] = [f.ask(query("a")), f.ask(query("b"))];

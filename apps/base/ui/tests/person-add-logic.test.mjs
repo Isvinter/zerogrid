@@ -77,22 +77,34 @@ test("a photo comes once, and only so many", () => {
   assert.equal(draft.photos.length, MOST_PHOTOS);
 });
 
-test("a face nobody can see is not to be chosen", () => {
+test("a face nobody can see is not to be chosen, and the one that is left is not chosen by itself", () => {
   const draft = new AddDraft();
   draft.add(["/a.jpg"]);
   const [photo] = draft.photos;
   draft.found(photo, [{ ...faces(1)[0], picture: "" }, { ...faces(1)[0], index: 1 }]);
+  assert.deepEqual(draft.chosen(), []);
+  assert.equal(draft.toChoose(), 1);
+  draft.choose(photo, 1);
   assert.deepEqual(draft.chosen(), [{ path: "/a.jpg", index: 1 }]);
   // Its picture turns out to be none.
   draft.unseen(photo, 1);
   assert.equal(photo.state, "none");
   assert.deepEqual(draft.chosen(), []);
-  const [two] = draftOf(3).photos;
-  const other = draftOf(3);
-  other.choose(other.photos[0], 1);
-  other.unseen(other.photos[0], 1);
+});
+
+test("a picture that fails leaves the choice of the user alone", () => {
+  const draft = draftOf(3);
+  const [photo] = draft.photos;
+  draft.choose(photo, 1);
+  draft.unseen(photo, 0);
+  assert.equal(photo.chosen, 1);
+  // The chosen one itself: the last one does not take its place.
+  draft.unseen(photo, 1);
+  assert.equal(photo.chosen, null);
+  assert.equal(draft.toChoose(), 1);
+  const other = draftOf(2);
+  other.unseen(other.photos[0], 0);
   assert.equal(other.toChoose(), 1);
-  assert.equal(two.faces.length, 3);
 });
 
 test("photos Base forgot are looked at again", () => {

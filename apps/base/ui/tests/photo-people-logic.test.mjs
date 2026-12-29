@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { commandOf, frameBox, namesOf, nextTo, pictureBox, saysOf, stateOf } = await import("../src/photo-people-logic.ts");
+const { commandOf, frameBox, KnownPersons, levelsOf, namesOf, nextTo, pictureBox, saysOf, stateOf } = await import("../src/photo-people-logic.ts");
 
 const emma = { id: "e", name: "Emma" };
 const oma = { id: "o", name: "Oma" };
@@ -98,4 +98,46 @@ test("each answer runs its command with the face and the person that were seen",
     ["answer", "1", "e", false], ["answer", "1", "e", true], ["ignore", ["1"], []], ["undo", "1"],
     ["name", ["1"], [], "Oma", "e"], ["name", ["1"], [], "Oma", "e"], ["name", ["1"], [], "emma", null], ["name", ["1"], [], "Oma", null],
   ]);
+});
+
+test("a small face can be hit in front of a large one", () => {
+  const box = (width, height) => ({ left: 0, top: 0, width, height });
+  assert.deepEqual(levelsOf([box(100, 100), box(20, 30), box(50, 50)]), [1, 3, 2]);
+  assert.deepEqual(levelsOf([]), []);
+});
+
+test("another account is never offered the names of the last one", async () => {
+  const waiting = [];
+  const known = new KnownPersons(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+  const first = known.read();
+  waiting[0].resolve({ persons: [emma, oma] });
+  await first;
+  assert.deepEqual(known.persons, [emma, oma]);
+  // It is asked once more as the account changes: the answer comes too late.
+  const late = known.read();
+  known.reset();
+  assert.deepEqual(known.persons, []);
+  waiting[1].resolve({ persons: [emma, oma] });
+  await late;
+  assert.deepEqual(known.persons, []);
+  // Not even if the next account cannot be asked.
+  const failing = known.read();
+  waiting[2].reject({ code: "storage" });
+  await failing;
+  assert.deepEqual(known.persons, []);
+});
+
+test("the known names stay if asking again fails, and the newest answer counts", async () => {
+  const waiting = [];
+  const known = new KnownPersons(() => new Promise((resolve, reject) => waiting.push({ resolve, reject })));
+  const [older, newer] = [known.read(), known.read()];
+  waiting[1].resolve({ persons: [emma, oma] });
+  await newer;
+  waiting[0].resolve({ persons: [emma] });
+  await older;
+  assert.deepEqual(known.persons, [emma, oma]);
+  const failing = known.read();
+  waiting[2].reject({ code: "storage" });
+  await failing;
+  assert.deepEqual(known.persons, [emma, oma]);
 });

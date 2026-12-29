@@ -66,7 +66,7 @@ export class LibraryView {
   private open = false;
   /** Opened from "Personen", as that photo is none of the grid. */
   private fromPeople: PhotoWatch | null = null;
-  /** It is known anew who is who while a photo of a person is in large: it stays, whoever is on it now. */
+  /** There may be other photos of a person while one of them is in large: it stays, whoever is on it now. */
   private waits = false;
   private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
   private readonly finds = new LibraryFinds(library.find);
@@ -102,7 +102,10 @@ export class LibraryView {
         if (this.waits && this.active) this.again.soon();
         this.waits = false;
       },
-      gone: () => this.again.soon(),
+      gone: () => {
+        if (this.holds(this.query())) this.photo.close(true);
+        this.again.soon();
+      },
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
       nameOf: (hit) => (this.fromPeople ? t("library.large") : this.grid.nameOf(hit)),
@@ -201,13 +204,13 @@ export class LibraryView {
     this.photo.facesTold(state);
     if (!this.active || this.person === null || state.running !== null) return;
     // Others may be on the photos of a person by now.
-    if (this.photo.isOpen) this.waits = true;
-    else this.again.soon();
+    this.again.soon();
   }
 
   /** "Alle Personendaten löschen": nobody is known any more. */
   peopleForgotten(): void {
     this.person = null;
+    this.photo.reset();
     this.people.reset();
   }
 
@@ -250,7 +253,7 @@ export class LibraryView {
     this.state = null;
     this.clearQuery();
     // With the focus in it that goes to something that is always there.
-    this.photo.close(true);
+    this.photo.reset();
     this.people.reset();
     this.grid.reset();
     this.folders.reset();
@@ -296,6 +299,7 @@ export class LibraryView {
     // The run is over: before the line, so that both are of the same labels.
     if (!finds && !this.run.busy()) {
       await this.find();
+      if (this.waits) this.render();
       return;
     }
     this.render();
@@ -306,14 +310,30 @@ export class LibraryView {
   private async find(): Promise<void> {
     if (!this.active) return;
     this.drawPerson();
-    const answer = await this.finds.ask(this.query());
+    const query = this.query();
+    // The grid is asked for again once the photo is closed.
+    if (this.holds(query)) {
+      this.waits = true;
+      return;
+    }
+    const answer = await this.finds.ask(query);
     if (answer === null) return;
+    // It was opened meanwhile.
+    if (!answer.fresh && this.holds(query)) {
+      this.waits = true;
+      return;
+    }
     const { found } = this.finds;
     if (found !== null) this.drawYears(found.years);
     this.grid.show(found?.months ?? [], answer.fresh);
     // After the grid, which takes the focus back.
     if (this.fromPeople === null) this.photo.follow(answer.fresh, (hit) => this.grid.has(hit));
     this.render();
+  }
+
+  /** A photo of a person is in large, and nothing else is looked for: after "Das ist nicht Emma" it is none of theirs, but must not close under the user's hands. */
+  private holds(query: LibraryQuery): boolean {
+    return this.photo.isOpen && this.fromPeople === null && this.person !== null && !this.finds.isFresh(query);
   }
 
   private drawPerson(): void {

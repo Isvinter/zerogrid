@@ -57,7 +57,9 @@ export class AddDraft {
 
   found(photo: AddPhoto, faces: readonly FoundFace[]): void {
     photo.faces = faces.filter(({ picture }) => picture !== "");
-    this.settle(photo);
+    photo.state = photo.faces.length === 0 ? "none" : "found";
+    // The only one is meant. Not one that is left because others cannot be seen.
+    if (faces.length === 1) photo.chosen = photo.faces[0]?.index ?? null;
   }
 
   failed(photo: AddPhoto, code: string): void {
@@ -69,17 +71,11 @@ export class AddDraft {
   unseen(photo: AddPhoto, index: number): void {
     photo.faces = photo.faces.filter((face) => face.index !== index);
     if (photo.chosen === index) photo.chosen = null;
-    this.settle(photo);
+    if (photo.faces.length === 0) photo.state = "none";
   }
 
   choose(photo: AddPhoto, index: number): void {
     photo.chosen = index;
-  }
-
-  private settle(photo: AddPhoto): void {
-    photo.state = photo.faces.length === 0 ? "none" : "found";
-    // The only one is meant.
-    if (photo.faces.length === 1) photo.chosen = photo.faces[0]!.index;
   }
 
   looking(): boolean {

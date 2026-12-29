@@ -144,6 +144,12 @@ export class LibraryPhoto {
     this.host.closed(focus && inside);
   }
 
+  /** Another account is open, or nobody is known any more. */
+  reset(): void {
+    this.close(true);
+    this.people.reset();
+  }
+
   /** There is another answer: the view closes if something else is looked for now, or if its photo is gone. */
   follow(fresh: boolean, has: (hit: LibraryHit) => boolean): void {
     if (this.hit === null) return;

@@ -119,7 +119,7 @@ export class FaceField {
   private leave(e: KeyboardEvent): void {
     e.preventDefault();
     e.stopPropagation();
-    this.host.close(true);
+    if (!e.repeat) this.host.close(true);
   }
 
   private key(e: KeyboardEvent): void {

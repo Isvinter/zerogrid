@@ -110,6 +110,7 @@ export class PeopleView {
       persons: () => this.board.persons,
       store: (run) => this.store(run),
       added: (text) => this.tell(text),
+      showError: (e) => host.showError(e),
       focusLost: () => this.focusTop(),
     });
     this.persons = new PersonList({

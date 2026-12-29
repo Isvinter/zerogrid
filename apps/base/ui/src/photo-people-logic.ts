@@ -3,7 +3,7 @@
 
 // No run-time imports, so `node --test` can load it.
 
-import type { FaceOnPhoto } from "./api";
+import type { FaceOnPhoto, Person } from "./api";
 
 export interface Size {
   width: number;
@@ -44,6 +44,14 @@ function side(at: number, long: number, all: number): [number, number] {
   return [within((from + to - LEAST) / 2, 0, Math.max(0, all - LEAST)), LEAST];
 }
 
+/** Which frame lies over which: the smaller ones over the larger ones, from 1 on. */
+export function levelsOf(frames: readonly Size[]): number[] {
+  const order = frames.map(({ width, height }, at) => ({ at, size: width * height })).sort((a, b) => b.size - a.size);
+  const levels: number[] = [];
+  order.forEach(({ at }, level) => (levels[at] = level + 1));
+  return levels;
+}
+
 /** Where the field of a face goes in the window: beside it, else below or above it. `below`: what it needs there for its suggestions. */
 export function nextTo(face: Box, field: Size, room: Size, below: number): { left: number; top: number } {
   const lastLeft = room.width - GAP - field.width;
@@ -63,6 +71,30 @@ export function namesOf(faces: readonly FaceOnPhoto[]): string[] {
   const names = new Map<string, string>();
   for (const { person, standing } of faces) if (person !== null && standing !== "unsure") names.set(person.id, person.name);
   return [...names.values()];
+}
+
+/** Those whose names are suggested for a face, of the open account only. */
+export class KnownPersons {
+  persons: Person[] = [];
+  private asked = 0;
+  private readonly overview: () => Promise<{ persons: Person[] }>;
+
+  constructor(overview: () => Promise<{ persons: Person[] }>) {
+    this.overview = overview;
+  }
+
+  /** If it fails, those that were known stay: a name can be typed all the same. */
+  async read(): Promise<void> {
+    const asked = ++this.asked;
+    const answer = await this.overview().catch(() => null);
+    if (asked === this.asked && answer !== null) this.persons = answer.persons;
+  }
+
+  /** Another account is open, or nobody is known any more. */
+  reset(): void {
+    this.asked++;
+    this.persons = [];
+  }
 }
 
 /** `named`: for sure. `asked`: perhaps the person. `ignored`: it does not matter. */

@@ -320,6 +320,11 @@ export class LibraryFinds {
     this.find = find;
   }
 
+  /** Something else is looked for than what is shown. */
+  isFresh(query: LibraryQuery): boolean {
+    return JSON.stringify(query) !== JSON.stringify(this.query);
+  }
+
   /** `null`: the answer does not count any more. `fresh`: something else was asked than before. */
   async ask(query: LibraryQuery): Promise<{ fresh: boolean } | null> {
     const asked = ++this.asked;
@@ -331,7 +336,7 @@ export class LibraryFinds {
       failed = codeOf(e);
     }
     if (asked !== this.asked) return null;
-    const fresh = JSON.stringify(query) !== JSON.stringify(this.query);
+    const fresh = this.isFresh(query);
     this.query = query;
     this.failed = failed;
     // The same photos stay in sight if only asking again failed.
