@@ -1,5 +1,5 @@
 /** A chosen photo of a book in the side bar: another one, leaving it out, moving it within its place. */
-import { bookPhotoUrl, books, mediaUrl, photoSearch, type BookCandidate, type BookCandidates, type BookEdit, type OpenBook } from "./api";
+import { bookPhotoUrl, books, mediaUrl, people, photoSearch, type BookCandidate, type BookCandidates, type BookEdit, type OpenBook } from "./api";
 import { cropNote, goneLine, photoName, photoPlace, photoTime, tileLabels, tilesOf, type Place } from "./book-edit-logic";
 import type { BookSpots } from "./book-spots";
 import { button, make } from "./gear-form";
@@ -194,7 +194,9 @@ export class BookPhotoPanel {
           photoSearch.find({ text: "", shows: null }, { photos }),
           looks ? photoSearch.find(query, { photos }) : null,
         ]);
-        labels = tileLabels(photos.length, labelled);
+        // Only then it matters; persons that cannot be counted are none.
+        const named = labelled.found.length === 0 && (await people.count().catch(() => 0)) > 0;
+        labels = tileLabels(photos.length, labelled, named);
         hits = fit && new Set(fit.found.map(({ media }) => media));
       } catch (e) {
         if (find === this.finds) this.host.showError(e);

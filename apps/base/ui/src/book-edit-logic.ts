@@ -406,12 +406,13 @@ export function tilesOf({ photos }: BookCandidates, cover: boolean, hits: Readon
 /**
  * What the search says of `all` photos to choose from; `labelled` is what it
  * finds without words. The book also has photos whose tour is deleted: they
- * have no label and cannot get one. `null`: too few to search.
+ * have no label and cannot get one. `named`: somebody has a name, which the
+ * search finds too. `null`: too few to search.
  */
-export function tileLabels(all: number, labelled: Pick<FoundPhotos, "found" | "unlabelled">) {
+export function tileLabels(all: number, labelled: Pick<FoundPhotos, "found" | "unlabelled">, named = false) {
   if (all < 2) return null;
   const n = labelled.found.length;
-  return { all, unlabelled: all - n, can: labelled.unlabelled > 0, searchable: n > 0 };
+  return { all, unlabelled: all - n, can: labelled.unlabelled > 0, searchable: n > 0 || named };
 }
 
 export function goneLine(gone: number): string {

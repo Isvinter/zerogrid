@@ -229,6 +229,12 @@ test("the labels of the photos to choose from are counted among themselves", () 
   assert.equal(labels(1, 1, 0), null);
   assert.equal(labels(0, 0, 0), null);
 });
+test("with somebody named the photos to choose from can be searched without any label", () => {
+  const none = { found: [], unlabelled: 8 };
+  assert.deepEqual(tileLabels(8, none, true), { all: 8, unlabelled: 8, can: true, searchable: true });
+  assert.deepEqual(tileLabels(8, none, false), { all: 8, unlabelled: 8, can: true, searchable: false });
+  assert.equal(tileLabels(1, none, true), null);
+});
 test("photos that are gone are told", () => {
   assert.equal(goneLine(0), "");
   assert.equal(goneLine(1), "1 Foto gibt es nicht mehr.");
