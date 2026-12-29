@@ -1152,6 +1152,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
     "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
   ],
   folders: ["folders-failed", "folders-add", "folders-list", "folders-live"],
+  people: ["people-forget"],
   advanced: [
     "activity", "rec-start", "rec-pause", "rec-resume", "rec-stop", "rec-phase", "live-stats", "loc-replay", "loc-speed",
     "loc-gpsd", "loc-stop", "follow", "loc-status",
@@ -1161,7 +1162,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
 
 /**
  * "Einstellungen" is only rows: "Konto", "Verbindungen", "Körperdaten" (no
- * account is open), "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert" and "Über ZeroGrid", each
+ * account is open), "Spracherkennung", "Kreativ", "Fotoordner", "Personen", "Erweitert" and "Über ZeroGrid", each
  * opening its own page; "Verbindungen"
  * holds the server and the share, each on a card, and "Gerät verbinden"
  * switches the share on by itself and says what its code is for. No address
@@ -1182,7 +1183,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     // Each new row opens its page alone, under its title, and "‹ Einstellungen" leads back.
     const subpages: Record<string, unknown> = {};
-    for (const page of ["body", "speech", "creative-models", "folders", "advanced", "about"] as const) {
+    for (const page of ["body", "speech", "creative-models", "folders", "people", "advanced", "about"] as const) {
       clickElement(el(`settings-${page}`));
       await until(`section ${page}`, () => !el(`view-${page}`).hidden);
       const shown = [...document.querySelectorAll<HTMLElement>("#sidebar > .view:not([hidden])")].map((view) => view.id);
@@ -1268,7 +1269,7 @@ async function connectionsSelfTest(): Promise<void> {
 
     report.ok =
       JSON.stringify(report.rows) ===
-        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Fotoordner", "Erweitert", "Über ZeroGrid"]) &&
+        JSON.stringify(["Konto", "Verbindungen", "Körperdaten", "Spracherkennung", "Kreativ", "Fotoordner", "Personen", "Erweitert", "Über ZeroGrid"]) &&
       report.only_rows === true &&
       report.rows_first_in_view === true &&
       report.advanced_value === "GPS-Wiedergabe, Aufzeichnung" &&
@@ -3956,7 +3957,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
       "plan", "tours", "stats", "creative", "creative-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
-      "settings", "connections", "body", "speech", "creative-models", "folders", "advanced", "about",
+      "settings", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
     for (const section of sections) {
