@@ -479,15 +479,7 @@ pub(crate) fn cut_part(
     (w_mm, h_mm): (f32, f32),
     dpi: f32,
 ) -> Result<Vec<u8>, BookError> {
-    let jpeg = bytes_of(copy)?;
-    // The decoder fills up what is missing with grey, and says nothing.
-    if !jpeg.ends_with(&[0xFF, 0xD9]) {
-        return Err(picture_error("the copy of a photo is not complete"));
-    }
-    let image = decode(&jpeg)?.0;
-    if image.dimensions() != size {
-        return Err(picture_error("the copy of a photo has another size"));
-    }
+    let image = read_whole_copy(copy, size)?;
     let (width, height) = size;
     let side = |part: i64, whole: u32| {
         let within = 1..=2 * i64::from(whole);
@@ -565,6 +557,20 @@ fn smaller(copy: &Path, side: u32) -> Result<Vec<u8>, BookError> {
 
 pub(crate) fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
     Ok(decode(&bytes_of(copy)?)?.0)
+}
+
+/// The same, but an error if the copy is not of this `size` or not complete.
+pub(crate) fn read_whole_copy(copy: &Path, size: (u32, u32)) -> Result<RgbImage, BookError> {
+    let jpeg = bytes_of(copy)?;
+    // The decoder fills up what is missing with grey, and says nothing.
+    if !jpeg.ends_with(&[0xFF, 0xD9]) {
+        return Err(picture_error("the copy of a photo is not complete"));
+    }
+    let image = decode(&jpeg)?.0;
+    if image.dimensions() != size {
+        return Err(picture_error("the copy of a photo has another size"));
+    }
+    Ok(image)
 }
 
 fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {

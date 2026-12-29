@@ -3,7 +3,7 @@
 use std::sync::atomic::AtomicUsize;
 
 use super::*;
-use crate::picture::read_copy;
+use crate::picture::{encode, read_copy};
 
 /// Neither the names of files nor the folder.
 #[track_caller]
@@ -114,11 +114,35 @@ fn a_copy_does_for_a_photo_that_is_gone() {
     assert_eq!(made.unwrap(), whole);
 }
 
-/// Writes over the copy of a photo that stands on a page, and names it.
-fn damage_one(files: &Files, folder: &str, calendar: &Calendar) -> (Uuid, PathBuf) {
+/// The decoder takes it for whole and shows grey where the rest was.
+fn cut_off(jpeg: &[u8]) -> Vec<u8> {
+    let end = jpeg.len() - jpeg.len() / 8;
+    let left = jpeg[..end].to_vec();
+    assert!(image::load_from_memory(&left).is_ok());
+    left
+}
+
+type Damage = fn(&[u8]) -> Vec<u8>;
+
+/// What can become of a copy: empty, half of its file, a little less than all,
+/// or a photo of another size.
+const DAMAGES: [Damage; 4] = [
+    |_| Vec::new(),
+    |jpeg| jpeg[..jpeg.len() / 2].to_vec(),
+    cut_off,
+    |_| encode(&drawn(3, (48, 64)), 90).unwrap(),
+];
+
+/// Damages the copy of a photo that stands on a page, and names it.
+fn damage_one(
+    files: &Files,
+    folder: &str,
+    calendar: &Calendar,
+    damaged: Damage,
+) -> (Uuid, PathBuf) {
     let id = standing(calendar)[0];
     let copy = files.folder(folder).join(PHOTOS).join(format!("{id}.jpg"));
-    std::fs::write(&copy, "").unwrap();
+    std::fs::write(&copy, damaged(&std::fs::read(&copy).unwrap())).unwrap();
     (id, copy)
 }
 
@@ -127,21 +151,38 @@ fn a_damaged_copy_is_made_again() {
     needs_ffmpeg!();
     let files = Files::with(&[(1, 3), (2, 3)]);
     let run = Run::to_the_end();
-    for judged in [false, true] {
-        let folder = format!("copies-{judged}");
-        let model = Model::default();
-        let judge = judged.then_some(&model as &dyn Judge);
-        let mut done = Done::default();
-        let whole = files.make(&folder, judge, &mut done, &run).unwrap();
-        let before = done.clone();
-        let (_, copy) = damage_one(&files, &folder, &whole.0);
-        let again = files.make(&folder, judge, &mut done, &run).unwrap();
-        assert_eq!(again, whole);
-        assert!(read_copy(&copy).is_ok());
-        assert_eq!(done, before);
-        // Its mark is still right.
-        assert_eq!(model.asked().len(), if judged { 6 } else { 0 });
+    for (at, damaged) in DAMAGES.into_iter().enumerate() {
+        for judged in [false, true] {
+            let folder = format!("copies-{at}-{judged}");
+            let model = Model::default();
+            let judge = judged.then_some(&model as &dyn Judge);
+            let mut done = Done::default();
+            let whole = files.make(&folder, judge, &mut done, &run).unwrap();
+            let before = done.clone();
+            let (_, copy) = damage_one(&files, &folder, &whole.0, damaged);
+            let again = files.make(&folder, judge, &mut done, &run).unwrap();
+            assert_eq!(again, whole, "{at}");
+            assert_eq!(read_copy(&copy).unwrap().dimensions(), (64, 48));
+            assert_eq!(done, before);
+            let pdf = calendar_pdf(&again.0, &files.folder(&folder), Purpose::Screen);
+            assert!(pdf.is_ok(), "{at}");
+        }
     }
+}
+
+#[test]
+fn a_mark_for_half_a_photo_does_not_count() {
+    needs_ffmpeg!();
+    let files = Files::with(&[(1, 3), (2, 3)]);
+    let run = Run::to_the_end();
+    let mut done = Done::default();
+    let whole = files.make("whole", Some(&Model::default()), &mut done, &run);
+    // Copied by a run that stopped before the model saw them.
+    let mut done = Done::default();
+    let (plain, _) = files.make("half", None, &mut done, &run).unwrap();
+    damage_one(&files, "half", &plain, cut_off);
+    let made = files.make("half", Some(&Model::default()), &mut done, &run);
+    assert_eq!(made.unwrap(), whole.unwrap());
 }
 
 #[test]
@@ -151,7 +192,7 @@ fn a_damaged_copy_of_a_photo_that_is_gone_is_left_out() {
     let run = Run::to_the_end();
     let mut done = Done::default();
     let (whole, _) = files.make("copies", None, &mut done, &run).unwrap();
-    let (id, _) = damage_one(&files, "copies", &whole);
+    let (id, _) = damage_one(&files, "copies", &whole, cut_off);
     let source = files.offers.iter().find(|offer| offer.id == id).unwrap();
     std::fs::remove_file(&source.file).unwrap();
     let (calendar, remarks) = files.make("copies", None, &mut done, &run).unwrap();
@@ -167,12 +208,15 @@ fn a_copy_that_is_damaged_again_and_again_does_not_hold_the_calendar_up() {
     let files = Files::with(&[(1, 3), (2, 3)]);
     let mut done = Done::default();
     let made = files.make("copies", None, &mut done, &Run::to_the_end());
-    let (id, copy) = damage_one(&files, "copies", &made.unwrap().0);
+    let (id, copy) = damage_one(&files, "copies", &made.unwrap().0, cut_off);
     let kept = AtomicUsize::new(0);
     // As a bad disk does it, right behind the copying.
     let keep = |_: &Done| {
         assert!(kept.fetch_add(1, Ordering::Relaxed) < 20);
-        std::fs::write(&copy, "").unwrap();
+        let jpeg = std::fs::read(&copy).unwrap();
+        if jpeg.ends_with(&[0xFF, 0xD9]) {
+            std::fs::write(&copy, cut_off(&jpeg)).unwrap();
+        }
         Ok(())
     };
     let run = Run {

@@ -14,14 +14,15 @@ use uuid::Uuid;
 pub use self::tidy::tidy_copies;
 
 use self::judging::to_judge;
+use super::colour::tones_of;
 use super::plan::weights;
 use super::{
     CALENDAR_VERSION, Calendar, CalendarPhoto, CoverSheet, Holidays, Known, MonthSheet, Offer,
-    OwnDay, Page, Plan, PlannedSheet, Wanted, choose_colours, plan, shortlist, tones,
+    OwnDay, Page, Plan, PlannedSheet, Wanted, choose_colours, plan, shortlist,
 };
 use crate::BookError;
 use crate::model::{Judge, judge_all};
-use crate::picture::{Measured, copy_all};
+use crate::picture::{Measured, copy_all, read_whole_copy};
 use crate::render::on_threads;
 use crate::source::Photo;
 use crate::store::PHOTOS;
@@ -82,6 +83,8 @@ pub fn produce_calendar(
         };
         for id in damaged {
             done.measured.remove(&id);
+            // The model may have seen what is left of the photo.
+            done.marks.remove(&id);
             if !made_again.insert(id) {
                 let told = "its copy cannot be read".to_owned();
                 done.unreadable.insert(id, told);
@@ -93,7 +96,7 @@ pub fn produce_calendar(
 
 enum Produced {
     Calendar(Box<Calendar>, Vec<String>),
-    /// Photos whose copies cannot be read.
+    /// Photos whose copies are not as they were made.
     Damaged(Vec<Uuid>),
 }
 
@@ -223,7 +226,7 @@ fn photo_of(offer: &Offer) -> Photo {
 struct Chosen {
     plan: Plan,
     photos: BTreeMap<Uuid, CalendarPhoto>,
-    /// Those of them whose copies cannot be read.
+    /// Those of them whose copies are not as they were made.
     damaged: Vec<Uuid>,
 }
 
@@ -254,9 +257,10 @@ fn chosen_photos(
     let weights = weights(known, lists, wanted);
     let photos = on_threads(&named, |(known, months)| {
         let (offer, measured) = (&known.offer, &known.measured);
-        let tones = match tones(&copies.join(format!("{}.jpg", offer.id))) {
+        let copy = copies.join(format!("{}.jpg", offer.id));
+        let copy = match read_whole_copy(&copy, (measured.width, measured.height)) {
             Err(BookError::Picture(_)) => return Ok(Err(offer.id)),
-            tones => tones?,
+            copy => copy?,
         };
         let photo = CalendarPhoto {
             taken: Some(offer.taken),
@@ -267,7 +271,7 @@ fn chosen_photos(
             weight: weights.get(&offer.id).copied().unwrap_or(0.0),
             crop: None,
             months: months.clone(),
-            tones,
+            tones: tones_of(&copy),
         };
         Ok(Ok((offer.id, photo)))
     })?;

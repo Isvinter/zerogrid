@@ -1,4 +1,3 @@
-use image::RgbImage;
 use uuid::Uuid;
 
 use super::super::book::tests::{empty, photo};
@@ -16,7 +15,7 @@ const GREY: [u8; 3] = [128, 128, 128];
 const PALE: [u8; 3] = [214, 222, 234];
 
 /// The tones of a picture with stripes of these colours, so many percent wide.
-fn tones_of(stripes: &[([u8; 3], u32)]) -> Vec<[u8; 3]> {
+fn painted(stripes: &[([u8; 3], u32)]) -> Vec<[u8; 3]> {
     let columns: Vec<[u8; 3]> = stripes
         .iter()
         .flat_map(|&(colour, share)| std::iter::repeat_n(colour, 4 * share as usize))
@@ -59,7 +58,7 @@ fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
 
 #[test]
 fn a_photo_gives_its_strong_colours_the_strongest_first() {
-    let found = tones_of(&[(GREY, 40), (BLUE, 35), (RED, 15), (GREEN, 10)]);
+    let found = painted(&[(GREY, 40), (BLUE, 35), (RED, 15), (GREEN, 10)]);
     assert_eq!(found.len(), 3, "{found:?}");
     for (found, painted) in found.iter().zip([BLUE, RED, GREEN]) {
         assert!(near(*found, painted), "{found:?} {painted:?}");
@@ -75,10 +74,10 @@ fn there_are_at_most_four_and_all_are_clearly_different() {
         (YELLOW, 15),
         (VIOLET, 10),
     ];
-    let found = tones_of(&five);
+    let found = painted(&five);
     assert_eq!(found.len(), 4, "{found:?}");
     // A second blue is none of its own.
-    let found = tones_of(&[(BLUE, 60), ([40, 110, 200], 30), (RED, 10)]);
+    let found = painted(&[(BLUE, 60), ([40, 110, 200], 30), (RED, 10)]);
     assert_eq!(found.len(), 2, "{found:?}");
     for (i, a) in found.iter().enumerate() {
         assert!(found[i + 1..].iter().all(|b| apart(muted(*a), muted(*b))));
@@ -88,31 +87,31 @@ fn there_are_at_most_four_and_all_are_clearly_different() {
 #[test]
 fn a_photo_without_colour_gives_none() {
     let grey = [(GREY, 50), ([20, 20, 22], 30), ([240, 240, 240], 20)];
-    assert_eq!(tones_of(&grey), [[0; 3]; 0]);
+    assert_eq!(painted(&grey), [[0; 3]; 0]);
     // As a camera makes grey in lamp light, and black and white on old paper.
-    assert_eq!(tones_of(&[([130, 128, 125], 100)]), [[0; 3]; 0]);
+    assert_eq!(painted(&[([130, 128, 125], 100)]), [[0; 3]; 0]);
 }
 
 #[test]
 fn a_pale_sky_over_snow_gives_its_tint() {
     let snow = [246, 246, 247];
-    let found = tones_of(&[(snow, 60), (PALE, 25), (GREY, 15)]);
+    let found = painted(&[(snow, 60), (PALE, 25), (GREY, 15)]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(near(found[0], PALE), "{found:?}");
     let strip = muted(found[0]);
     assert!(hue_of_strip(strip).is_some_and(|hue| between(hue, 216.0) < 6.0));
     // But not a speck of it.
-    assert_eq!(tones_of(&[(snow, 95), (PALE, 5)]), [[0; 3]; 0]);
+    assert_eq!(painted(&[(snow, 95), (PALE, 5)]), [[0; 3]; 0]);
 }
 
 #[test]
 fn a_tint_comes_behind_the_strong_colours_and_differs_from_them() {
     // However small the red jacket is.
-    let found = tones_of(&[(PALE, 70), (GREY, 27), (RED, 3)]);
+    let found = painted(&[(PALE, 70), (GREY, 27), (RED, 3)]);
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(near(found[0], RED) && near(found[1], PALE), "{found:?}");
     // Beside a strong blue a pale one is nothing new.
-    let found = tones_of(&[(PALE, 70), (BLUE, 30)]);
+    let found = painted(&[(PALE, 70), (BLUE, 30)]);
     assert_eq!(found.len(), 1, "{found:?}");
     let four = [
         (RED, 10),
@@ -121,7 +120,7 @@ fn a_tint_comes_behind_the_strong_colours_and_differs_from_them() {
         (VIOLET, 10),
         (PALE, 60),
     ];
-    let found = tones_of(&four);
+    let found = painted(&four);
     assert!(found.len() == 4 && !found.iter().any(|tone| near(*tone, PALE)));
 }
 

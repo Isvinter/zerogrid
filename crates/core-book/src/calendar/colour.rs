@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use image::imageops;
+use image::{RgbImage, imageops};
 
 use super::{Calendar, Page};
 use crate::BookError;
@@ -78,8 +78,13 @@ const GREY: f32 = 0.12;
 /// Up to 4 clearly different colours of a copy: the strong ones, the strongest
 /// first, and then weaker tints of large parts. None if all of it is grey.
 pub fn tones(copy: &Path) -> Result<Vec<[u8; 3]>, BookError> {
+    Ok(tones_of(&read_copy(copy)?))
+}
+
+/// The [`tones`] of a copy that is read already.
+pub(super) fn tones_of(copy: &RgbImage) -> Vec<[u8; 3]> {
     // The shape does not matter, only how much there is of each colour.
-    let small = imageops::thumbnail(&read_copy(copy)?, SIDE, SIDE);
+    let small = imageops::thumbnail(copy, SIDE, SIDE);
     let count = small.pixels().len().max(1) as f32;
     let all: Vec<Pixel> = small.pixels().map(|pixel| Pixel::of(pixel.0)).collect();
 
@@ -99,7 +104,7 @@ pub fn tones(copy: &Path) -> Result<Vec<[u8; 3]>, BookError> {
             tones.push(tone);
         }
     }
-    Ok(tones)
+    tones
 }
 
 struct Pixel {
