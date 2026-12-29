@@ -14,8 +14,8 @@ use picture_tools::{Failed, Format, TOOLS, Tools, color_profile, run, upright};
 use serde::{Deserialize, Serialize};
 
 use crate::BookError;
+use crate::folders::part_of;
 use crate::source::Photo;
-use crate::store::part_of;
 use crate::work::{Done, Halt, Run, Stage};
 
 /// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.

@@ -9,6 +9,7 @@ mod book_pages;
 mod book_selftest;
 mod books;
 mod build;
+mod calendars;
 mod close;
 mod commands;
 mod data_adoption;
@@ -150,8 +151,12 @@ fn main() -> ExitCode {
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
             app.manage(people);
+            let accounts = account::Accounts::new(viewer);
+            let calendars = calendars::Calendars::new(&dir);
+            calendars.finish_pending(&core, &accounts);
+            app.manage(calendars);
             app.manage(core);
-            app.manage(account::Accounts::new(viewer));
+            app.manage(accounts);
             // After what its thread needs: tours may be read as soon as it is there.
             app.manage(photo_labels::PhotoLabels::default());
             app.manage(build::Builds::new(&dir));
@@ -300,6 +305,7 @@ fn main() -> ExitCode {
             books::commands::book_pdf,
             books::commands::book_delete,
             books::commands::books_of_account,
+            calendars::calendars_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,

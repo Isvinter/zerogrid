@@ -153,17 +153,9 @@ impl Setup {
 
     pub fn switch<T>(&self, change: impl FnOnce(&App) -> Result<T, core_app::AppError>) {
         let place = &self.place;
-        let (books, labels, photos) = (&place.books, &place.labels, &place.photos);
         let wait = std::time::Duration::ZERO;
-        let changed = switch_with_books(
-            &self.accounts,
-            &place.app,
-            books,
-            labels,
-            photos,
-            wait,
-            change,
-        );
+        let changed =
+            switch_with_books(&self.accounts, &place.app, place.belongings(), wait, change);
         changed.0.unwrap();
     }
 }

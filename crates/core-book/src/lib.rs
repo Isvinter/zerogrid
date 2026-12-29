@@ -9,6 +9,7 @@ pub mod edit;
 pub mod exif;
 pub mod facts;
 pub mod folder;
+mod folders;
 pub mod layout;
 pub mod model;
 pub mod picture;

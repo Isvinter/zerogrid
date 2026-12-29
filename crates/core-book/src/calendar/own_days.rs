@@ -1,0 +1,208 @@
+//! The birthdays and other days of an account, which all its calendars show,
+//! and what else its next form begins with: `calendars/preset-<user>.json`, or
+//! `preset.json` without an account.
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use time::{Date, Month};
+use uuid::Uuid;
+
+use super::{Calendars, Holidays, OwnDay, OwnKind, Period, Sources};
+use crate::folders::{alone, read_version, sync_dir};
+use crate::store::StoreError;
+
+const PRESET_VERSION: u32 = 1;
+/// The most characters of a name or a text.
+pub const DAY_CHARS: usize = 80;
+/// The most days of a list.
+pub const MOST_DAYS: usize = 200;
+/// Those a birthday or another day can be of.
+const YEARS: RangeInclusive<i32> = 1900..=2100;
+/// Stands for all lists in [`alone`]: a change of one waits for the others, too.
+const LISTS: Uuid = Uuid::nil();
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preset {
+    pub own: Vec<OwnDay>,
+    /// `None`: nothing was chosen yet. Without holidays is a choice, too.
+    pub holidays: Option<Holidays>,
+    pub period: Period,
+    pub sources: Sources,
+}
+
+/// Only how many days.
+impl fmt::Debug for Preset {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Preset")
+            .field("own", &self.own.len())
+            .field("holidays", &self.holidays)
+            .field("period", &self.period)
+            .field("sources", &self.sources)
+            .finish()
+    }
+}
+
+/// Why a list of days is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum DayError {
+    #[error("the text of a day needs 1 to {DAY_CHARS} characters that can be printed")]
+    Text,
+    #[error("a day is in no calendar")]
+    Date,
+    #[error("a year is not from 1900 to 2100")]
+    Year,
+    #[error("there are more than {MOST_DAYS} days")]
+    TooMany,
+}
+
+/// As it is stored.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    version: u32,
+    #[serde(default)]
+    preset: Preset,
+}
+
+impl Calendars {
+    /// The defaults if nothing was stored yet.
+    pub fn preset(&self, owner: Option<Uuid>) -> Result<Preset, StoreError> {
+        Ok(self.read_preset(owner)?.unwrap_or_default())
+    }
+
+    /// Refuses a list with a day that cannot be, and does not write over one that
+    /// cannot be read. Texts are stored without the blanks around them.
+    pub fn set_preset(&self, owner: Option<Uuid>, preset: &Preset) -> Result<(), StoreError> {
+        alone(LISTS, || {
+            let before = self.read_preset(owner)?.unwrap_or_default();
+            // Two lists that became one may have more: they can get shorter.
+            if preset.own.len() > MOST_DAYS.max(before.own.len()) {
+                return Err(DayError::TooMany.into());
+            }
+            let own = preset.own.iter().map(OwnDay::checked);
+            let preset = Preset {
+                own: own.collect::<Result<_, _>>()?,
+                ..preset.clone()
+            };
+            self.write_preset(owner, preset)
+        })
+    }
+
+    /// The list of nobody becomes `user`'s, or a part of it.
+    pub(super) fn claim_preset(&self, user: Uuid) -> Result<(), StoreError> {
+        alone(LISTS, || {
+            let Some(nobodys) = self.read_preset(None)? else {
+                return Ok(());
+            };
+            let preset = match self.read_preset(Some(user))? {
+                Some(own) => own.with(nobodys),
+                None => nobodys,
+            };
+            self.write_preset(Some(user), preset)?;
+            // Should the program end before this, nothing comes twice.
+            self.remove_preset(None)
+        })
+    }
+
+    pub(super) fn delete_preset(&self, user: Uuid) -> Result<(), StoreError> {
+        alone(LISTS, || self.remove_preset(Some(user)))
+    }
+
+    fn preset_file(&self, owner: Option<Uuid>) -> PathBuf {
+        self.folders.root().join(preset_name(owner))
+    }
+
+    fn read_preset(&self, owner: Option<Uuid>) -> Result<Option<Preset>, StoreError> {
+        let file = self.preset_file(owner);
+        match read_version::<Stored>(&file, PRESET_VERSION..=PRESET_VERSION) {
+            Ok(stored) => Ok(Some(stored.preset)),
+            Err(StoreError::Gone) => Ok(None),
+            Err(StoreError::Damaged) => Err(StoreError::DaysDamaged),
+            Err(StoreError::Newer) => Err(StoreError::DaysNewer),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write_preset(&self, owner: Option<Uuid>, preset: Preset) -> Result<(), StoreError> {
+        let folder = self.folders.root();
+        fs::create_dir_all(folder)?;
+        let stored = Stored {
+            version: PRESET_VERSION,
+            preset,
+        };
+        self.folders
+            .write_lasting(folder, &preset_name(owner), &stored)
+    }
+
+    fn remove_preset(&self, owner: Option<Uuid>) -> Result<(), StoreError> {
+        match fs::remove_file(self.preset_file(owner)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            removed => Ok(removed.and_then(|()| sync_dir(self.folders.root()))?),
+        }
+    }
+}
+
+fn preset_name(owner: Option<Uuid>) -> String {
+    match owner {
+        None => "preset.json".to_owned(),
+        Some(user) => format!("preset-{user}.json"),
+    }
+}
+
+impl Preset {
+    /// Takes the days of another one that it does not have, and the Land if none
+    /// was chosen yet.
+    fn with(mut self, other: Preset) -> Preset {
+        for day in other.own {
+            if !self.own.iter().any(|own| own.is_same(&day)) {
+                self.own.push(day);
+            }
+        }
+        self.holidays = self.holidays.or(other.holidays);
+        self
+    }
+}
+
+impl OwnDay {
+    /// Whether both are the same day, though perhaps entered twice, or entered
+    /// once and corrected since.
+    fn is_same(&self, other: &OwnDay) -> bool {
+        let what = |day: &OwnDay| (day.month, day.day, day.kind);
+        self.id == other.id || (self.text == other.text && what(self) == what(other))
+    }
+
+    /// As it is stored, if it can be.
+    fn checked(&self) -> Result<OwnDay, DayError> {
+        let text = self.text.trim();
+        // Those that part lines are no control characters to Unicode.
+        let is_bad = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}');
+        if text.is_empty() || text.chars().count() > DAY_CHARS || text.contains(is_bad) {
+            return Err(DayError::Text);
+        }
+        // In a leap year, for the 29th of February.
+        let is_day = Month::try_from(self.month)
+            .is_ok_and(|month| Date::from_calendar_date(2028, month, self.day).is_ok());
+        if !is_day {
+            return Err(DayError::Date);
+        }
+        match self.kind {
+            OwnKind::Birthday { born: Some(year) } | OwnKind::Once(year)
+                if !YEARS.contains(&year) =>
+            {
+                Err(DayError::Year)
+            }
+            _ => Ok(OwnDay {
+                text: text.to_owned(),
+                ..self.clone()
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

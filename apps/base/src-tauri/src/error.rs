@@ -1,4 +1,5 @@
 use core_app::{AppError, OwnedCounts, SyncError};
+use core_book::calendar::DayError;
 use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
 use photo_library::LibraryError;
@@ -13,6 +14,9 @@ pub struct Claim {
     pub folders: usize,
     /// Persons with a name that were recognised on photos; as the folders.
     pub persons: usize,
+    /// Photo calendars and the days in the list of birthdays; as the folders.
+    pub calendars: usize,
+    pub own_days: usize,
 }
 
 impl From<OwnedCounts> for Claim {
@@ -21,6 +25,8 @@ impl From<OwnedCounts> for Claim {
             entries,
             folders: 0,
             persons: 0,
+            calendars: 0,
+            own_days: 0,
         }
     }
 }
@@ -183,6 +189,12 @@ impl From<StoreError> for CommandError {
             StoreError::Finished => "book_finished",
             StoreError::Book(_) => return Self::book(),
             StoreError::Edit(e) => return Self::from(*e),
+            StoreError::DaysDamaged => "days_damaged",
+            StoreError::DaysNewer => "days_newer",
+            StoreError::Days(DayError::Text) => "day_text",
+            StoreError::Days(DayError::Date) => "day_date",
+            StoreError::Days(DayError::Year) => "day_year",
+            StoreError::Days(DayError::TooMany) => "days_too_many",
             StoreError::Io(_) => "io",
         };
         Self::new(code, e.to_string())
@@ -377,7 +389,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0 },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

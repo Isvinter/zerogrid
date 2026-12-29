@@ -73,8 +73,11 @@ impl From<StoreError> for Halted {
             // Nobody reads it: there is no book any more.
             StoreError::Gone => "Das Buch ist gelöscht.",
             StoreError::Finished => "Das Buch ist schon fertig.",
-            // This book is not edited while it is made.
-            StoreError::Edit(_) => NOT_WRITTEN,
+            // This book is not edited while it is made, and it has no birthdays.
+            StoreError::Edit(_)
+            | StoreError::DaysDamaged
+            | StoreError::DaysNewer
+            | StoreError::Days(_) => NOT_WRITTEN,
             StoreError::Book(error) => return error.into(),
             StoreError::Io(why) => {
                 eprintln!("error: a book cannot be stored: {why}");

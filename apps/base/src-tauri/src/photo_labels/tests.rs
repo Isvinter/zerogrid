@@ -648,22 +648,13 @@ fn the_run_of_the_last_account_stops_before_another_can_begin() {
         // Whoever stops the run has to wait for this.
         let held = place.labels.state();
         threads.spawn(|| {
-            let (books, labels) = (&place.books, &place.labels);
             let lock = |app: &App| {
                 locked.send(()).unwrap();
                 app.lock()
             };
-            switch_with_books(
-                &accounts,
-                &place.app,
-                books,
-                labels,
-                &place.photos,
-                WAIT,
-                lock,
-            )
-            .0
-            .unwrap();
+            switch_with_books(&accounts, &place.app, place.belongings(), WAIT, lock)
+                .0
+                .unwrap();
         });
         is_locked.recv_timeout(WAIT).unwrap();
         threads.spawn(|| {
@@ -804,16 +795,8 @@ fn after_a_change_of_the_account_nothing_is_stored() {
     let switch = |change: &dyn Fn(&App) -> Result<(), core_app::AppError>| {
         // It is not kept waiting by the request.
         let wait = Duration::ZERO;
-        let (books, labels) = (&place.books, &place.labels);
-        let (done, changed) = switch_with_books(
-            &accounts,
-            &place.app,
-            books,
-            labels,
-            &place.photos,
-            wait,
-            change,
-        );
+        let (done, changed) =
+            switch_with_books(&accounts, &place.app, place.belongings(), wait, change);
         assert!(done.is_ok() && changed);
     };
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD).map(drop);
@@ -844,13 +827,10 @@ fn a_wrong_password_leaves_the_run_alone() {
     let (place, accounts) = Place::signed_in("labels-password");
     let started = begin(&place, Scope::Owner(ALEX)).unwrap();
     let wrong = |app: &App| app.unlock(ALEX, "wrong horse battery");
-    let (books, labels) = (&place.books, &place.labels);
     let (done, changed) = switch_with_books(
         &accounts,
         &place.app,
-        books,
-        labels,
-        &place.photos,
+        place.belongings(),
         Duration::ZERO,
         wrong,
     );
