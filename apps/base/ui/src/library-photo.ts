@@ -58,7 +58,7 @@ export class LibraryPhoto {
   /** `below`: what the view covers, out of reach while it is open. */
   constructor(
     pane: HTMLElement,
-    private readonly below: HTMLElement,
+    private readonly below: readonly HTMLElement[],
     private readonly host: LibraryPhotoHost,
   ) {
     this.asked = new ShownLabel<LibraryPhotoInfo | "unknown">({
@@ -105,7 +105,7 @@ export class LibraryPhoto {
   open(hit: LibraryHit): void {
     this.hit = hit;
     this.el.hidden = false;
-    this.below.inert = true;
+    for (const el of this.below) el.inert = true;
     this.turnTo(hit);
     this.el.focus({ preventScroll: true });
   }
@@ -122,7 +122,7 @@ export class LibraryPhoto {
     this.clearText();
     this.picture.replaceChildren();
     this.el.hidden = true;
-    this.below.inert = false;
+    for (const el of this.below) el.inert = false;
     if (focus && inside) this.host.closed();
   }
 

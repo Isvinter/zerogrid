@@ -941,7 +941,10 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 
 /* "Fotos": what is looked for in the sidebar, the photos by month in place of the map. */
 #library { position: relative; display: flex; flex-direction: column; gap: var(--zg-space-3); }
-#library [hidden], #library-pane[hidden], #library-pane [hidden] { display: none; }
+#library[hidden], #library [hidden], #library-pane[hidden], #library-pane [hidden] { display: none; }
+#library-tabs { margin: 0 0 var(--zg-space-3); }
+#library-person { align-self: flex-start; max-width: 100%; border-color: var(--zg-accent); border-radius: 999px; color: var(--zg-accent); overflow-wrap: anywhere; }
+#library-person::after { content: " ✕"; }
 .library-filters { display: flex; flex-direction: column; gap: var(--zg-space-2); }
 .library-filters select { width: 100%; min-width: 0; }
 .library-period { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
@@ -969,6 +972,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
   box-shadow: inset 0 0 0 3px var(--zg-accent), inset 0 0 0 5px var(--zg-ground);
 }
+#library-scroll[hidden] ~ .library-none { display: none; }
 .library-none { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--zg-muted); pointer-events: none; }
 /* A photo in large, over the grid. */
 .library-photo {
@@ -990,3 +994,79 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .library-photo footer { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-3); min-height: 34px; }
 .library-photo footer span { min-width: 0; max-height: 2.8em; overflow-y: auto; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library-photo footer button { flex: none; }
+
+/* "Fotos › Personen": who is known, then the cards of those to be named. */
+#people { display: flex; flex-direction: column; gap: var(--zg-space-3); }
+#people[hidden], #people [hidden], #people-actions:empty { display: none; }
+#people > * { margin: 0; }
+#people-pane { position: relative; display: flex; flex-direction: column; height: 100%; }
+/* What comes or goes above is made up for by the page itself, so that no card moves. */
+#people-scroll {
+  flex: 1; min-height: 0; overflow-y: scroll; overflow-anchor: none; display: flex; flex-direction: column; gap: var(--zg-space-4);
+  padding: var(--zg-space-4);
+}
+#people-scroll > * { flex: none; margin: 0; }
+#people-intro { display: flex; flex-direction: column; align-items: flex-start; gap: var(--zg-space-3); max-width: 56ch; margin: auto; }
+#people-intro p { margin: 0; line-height: 1.5; }
+#people-ignored { color: var(--zg-muted); }
+/* Always as high, with and without the button. */
+#people-told {
+  flex: none; display: flex; align-items: center; gap: var(--zg-space-3); min-height: 46px; padding: var(--zg-space-1) var(--zg-space-4);
+  border-top: 1px solid var(--zg-line);
+}
+#people-told span { min-width: 0; overflow-wrap: anywhere; }
+.people-persons { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); padding: 0; list-style: none; }
+.people-person {
+  position: relative; display: flex; width: 140px; border-radius: var(--zg-radius-tile); background: var(--zg-surface);
+}
+.people-person-open {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: var(--zg-space-1); padding: var(--zg-space-3) var(--zg-space-2);
+  border: 0; border-radius: inherit; background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.people-person-open:hover { background: var(--zg-selected); }
+.people-person-open strong { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-person-open .face-picture { width: 64px; height: 64px; border-radius: 50%; }
+.people-person-photos, .people-left { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+.people-person > .icon { position: absolute; top: 2px; right: 2px; min-height: 0; padding: var(--zg-space-1); border-color: transparent; background: none; }
+.face-picture { display: grid; place-items: center; overflow: hidden; background: var(--zg-ground); color: var(--zg-muted); }
+.face-picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.people-section { display: flex; flex-direction: column; gap: var(--zg-space-3); padding: 0; border: 0; background: none; }
+.people-section > header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--zg-space-3); }
+.people-section h2 { margin: 0; color: var(--zg-text); font-size: var(--zg-font-title); font-weight: 700; letter-spacing: normal; text-transform: none; }
+.people-section > button { align-self: flex-start; }
+.people-cards { display: flex; flex-direction: column; gap: var(--zg-space-3); }
+#people-questions .people-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-items: start; }
+.people-card { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: var(--zg-space-3); border-radius: var(--zg-radius-group); background: var(--zg-surface); }
+.people-card p { margin: 0; overflow-wrap: anywhere; }
+.people-card-line { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+.people-card-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--zg-space-2); }
+/* It is `offsetParent` of the faces, whose places tell how many stand in a row. */
+.face-tiles { position: relative; display: flex; flex-wrap: wrap; gap: 6px; padding: 3px; }
+.face-tiles.all { max-height: 50vh; overflow-y: auto; }
+.face-tile { position: relative; flex: none; width: 76px; height: 76px; min-height: 0; padding: 0; border: 0; border-radius: var(--zg-space-2); background: none; cursor: pointer; }
+.face-tile .face-picture { width: 100%; height: 100%; border-radius: inherit; }
+.face-tile[aria-pressed="false"] .face-picture { opacity: 0.3; }
+.face-tile::after {
+  content: "✓"; position: absolute; right: 3px; bottom: 3px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--zg-accent); color: var(--zg-on-accent); font-size: 12px; line-height: 1;
+}
+.face-tile[aria-pressed="false"]::after { content: "✕"; background: var(--zg-ground); color: var(--zg-text); }
+/* Without a picture nobody saw the face: it is not confirmed. */
+.face-tile:has([data-missing])::after { content: none; }
+.face-tile:focus-visible { outline: 3px solid var(--zg-accent); outline-offset: 0; }
+.people-question { display: flex; gap: var(--zg-space-3); }
+.people-question-beside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--zg-space-2); }
+.people-question-text { font-weight: 600; }
+.face-photo { flex: none; align-self: flex-start; width: 96px; height: 96px; min-height: 0; padding: 0; border: 0; border-radius: var(--zg-space-2); background: none; cursor: pointer; }
+.face-photo .face-picture { width: 100%; height: 100%; border-radius: inherit; }
+.name-field { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--zg-space-2); min-width: 0; }
+.name-field[hidden], .name-field [hidden] { display: none; }
+.name-field-box { position: relative; flex: 1 1 160px; min-width: 0; }
+.name-field-box input { width: 100%; margin: 0; }
+.name-field .zg-form-error { flex: 1 0 100%; }
+.name-field-list {
+  position: absolute; z-index: 2; top: 100%; left: 0; min-width: 100%; max-height: 240px; margin: var(--zg-space-1) 0 0; padding: var(--zg-space-1);
+  overflow-y: auto; border: 1px solid var(--zg-line); border-radius: var(--zg-radius-tile); background: var(--zg-surface); list-style: none;
+}
+.name-field-list li { padding: var(--zg-space-2) var(--zg-space-3); border-radius: var(--zg-space-2); overflow-wrap: anywhere; cursor: pointer; }
+.name-field-list li:is(:hover, [aria-selected="true"]) { background: var(--zg-selected); }

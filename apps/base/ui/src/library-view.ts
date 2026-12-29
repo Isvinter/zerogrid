@@ -1,20 +1,23 @@
 /**
- * The area "Fotos": all photos of tours and photo folders. The sidebar holds
+ * The area "Fotos" with its tabs "Alle Fotos" and "Personen" (`PeopleView`).
+ * "Alle Fotos": all photos of tours and photo folders. The sidebar holds
  * the search, the source, the period and the line that labels the rest; the
  * grid takes the place of the map. Only in sight it asks the core.
  */
-import { library, photoFolders, type FolderTold, type LibraryLabelState, type LibraryQuery } from "./api";
+import { library, photoFolders, type FacesState, type FolderTold, type LibraryHit, type LibraryLabelState, type LibraryQuery, type Person } from "./api";
 import { FolderList, folderPath, problemLine } from "./folders-logic";
 import { button, field, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
 import { LibraryGrid } from "./library-grid";
 import { LibraryPhoto } from "./library-photo";
+import { LibraryTabs } from "./library-tabs";
 import {
   durationLine, foundLine, isNarrowed, LibraryFinds, monthNames, Soon, sourceOptions, speakWith, startOf, yearOptions, yearsOf,
 } from "./library-logic";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoSearch } from "./photo-search";
 import { looksFor } from "./photo-search-logic";
+import { PeopleView } from "./people-view";
 
 speakWith(t, currentLocale);
 
@@ -24,6 +27,7 @@ const AGAIN_MS = 4000;
 export interface LibraryHost {
   /** Asks for a photo folder and adds it. */
   addFolder(): Promise<void>;
+  confirm(text: string): Promise<boolean>;
   /** Opens "Einstellungen → Kreativ". */
   openSettings(): void;
   /** Opens the tour of a photo and the photo in it. */
@@ -52,6 +56,15 @@ export class LibraryView {
   private readonly none = make("p", "library-none");
   private readonly grid: LibraryGrid;
   private readonly photo: LibraryPhoto;
+  readonly people: PeopleView;
+  /** Takes back that only photos of one person are shown. */
+  private readonly personChip = button("library-person", "");
+  private person: { id: string; name: string } | null = null;
+  private readonly tabs = new LibraryTabs(() => this.arrange());
+  /** The area is in sight, whichever tab; `active`: "Alle Fotos" is. */
+  private open = false;
+  /** Opened from "Personen": what gets the focus back, as that photo is none of the grid. */
+  private fromPeople: (() => void) | null = null;
   private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
   private readonly finds = new LibraryFinds(library.find);
   private readonly again = new Soon(AGAIN_MS, () => this.look(true));
@@ -71,19 +84,34 @@ export class LibraryView {
       focusLost: () => this.search.focus(),
     });
     this.grid = new LibraryGrid($("library-scroll"), {
-      open: (hit) => this.photo.open(hit),
+      open: (hit) => this.openPhoto(hit, null),
       focusLost: () => this.focusTop(),
     });
-    this.photo = new LibraryPhoto(this.pane, $("library-scroll"), {
-      neighbour: (hit, by) => this.grid.neighbour(hit, by),
-      shown: (hit) => void this.grid.reach(hit),
-      closed: () => this.grid.focusCurrent(),
+    this.photo = new LibraryPhoto(this.pane, [$("library-scroll"), $("people-pane")], {
+      neighbour: (hit, by) => (this.fromPeople ? null : this.grid.neighbour(hit, by)),
+      shown: (hit) => this.fromPeople ?? void this.grid.reach(hit),
+      closed: () => (this.fromPeople ? this.fromPeople() : this.grid.focusCurrent()),
       gone: () => this.again.soon(),
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
-      nameOf: (hit) => this.grid.nameOf(hit),
+      nameOf: (hit) => (this.fromPeople ? t("library.large") : this.grid.nameOf(hit)),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
+    });
+    this.people = new PeopleView($("people-pane"), $("people"), {
+      show: (person) => this.showPerson(person),
+      personChanged: (id, now) => {
+        if (this.person?.id === id) this.person = now;
+      },
+      openPhoto: (hit, back) => this.openPhoto(hit, back),
+      confirm: (text) => host.confirm(text),
+      clearMessage: () => host.clearMessage(),
+      showError: (e) => host.showError(e),
+    });
+    this.personChip.addEventListener("click", () => {
+      this.person = null;
+      void this.find();
+      this.search.focus();
     });
     this.failed.dataset.state = "error";
     this.failed.setAttribute("role", "status");
@@ -104,7 +132,7 @@ export class LibraryView {
         void this.find();
       });
     }
-    $("library").append(this.search.el, this.filters, this.failed, this.line.el, this.line.live, this.empty);
+    $("library").append(this.personChip, this.search.el, this.filters, this.failed, this.line.el, this.line.live, this.empty);
     this.reset();
     run.follow({
       draw: () => this.line.draw(),
@@ -115,9 +143,67 @@ export class LibraryView {
     });
   }
 
-  /** The area came into sight, or went. What is looked for, and how far it was scrolled, stays. */
-  setActive(active: boolean): void {
-    this.pane.hidden = !active;
+  /** The area came into sight, or went. The tab, what is looked for, and how far it was scrolled, stay. */
+  setActive(open: boolean): void {
+    this.open = open;
+    this.pane.hidden = !open;
+    this.arrange();
+  }
+
+  private arrange(): void {
+    const all = this.tabs.now === "all";
+    $("library").hidden = $("library-scroll").hidden = !all;
+    $("people").hidden = all;
+    // One that was opened from the other tab, or before the area went.
+    if (all || !this.open) this.closeFromPeople();
+    this.people.setActive(this.open && !all);
+    this.setAllActive(this.open && all);
+  }
+
+  /** `back`: what gets the focus once it is closed; `null`: the grid. */
+  private openPhoto(hit: LibraryHit, back: (() => void) | null): void {
+    this.fromPeople = back;
+    this.photo.open(hit);
+  }
+
+  private closeFromPeople(): void {
+    if (this.fromPeople === null) return;
+    this.photo.close(false);
+    this.fromPeople = null;
+  }
+
+  /** All photos of a person: nothing else that was looked for narrows them. */
+  private showPerson({ id, name }: Person): void {
+    this.clearQuery();
+    this.person = { id, name };
+    this.drawPerson();
+    this.tabs.show("all");
+    this.personChip.focus({ preventScroll: true });
+  }
+
+  private clearQuery(): void {
+    this.search.reset();
+    this.source.value = "all";
+    this.from.value = this.to.value = this.month.value = "";
+    this.person = null;
+    this.drawPerson();
+  }
+
+  /** `faces:run`. */
+  facesTold(state: FacesState): void {
+    this.people.facesTold(state);
+    // Others may be on the photos of a person by now.
+    if (this.active && this.person !== null && state.running === null) this.again.soon();
+  }
+
+  /** "Alle Personendaten löschen": nobody is known any more. */
+  peopleForgotten(): void {
+    this.person = null;
+    this.people.reset();
+  }
+
+  /** "Alle Fotos" came into sight, or went. */
+  private setAllActive(active: boolean): void {
     if (active === this.active) return;
     this.active = active;
     this.again.drop();
@@ -153,12 +239,11 @@ export class LibraryView {
     this.again.drop();
     this.finds.reset();
     this.state = null;
-    this.search.reset();
-    this.source.value = "all";
+    this.clearQuery();
     // With the focus in it that goes to something that is always there.
+    this.fromPeople = null;
     this.photo.close(true);
-    this.month.value = "";
-    this.from.value = this.to.value = "";
+    this.people.reset();
     this.grid.reset();
     this.folders.reset();
     this.drawYears(null);
@@ -183,6 +268,7 @@ export class LibraryView {
       source: source === "all" || source === "tours" ? source : { folder: source },
       years: yearsOf(this.from.value, this.to.value),
       month: this.month.value === "" ? null : Number(this.month.value),
+      person: this.person?.id ?? null,
     };
   }
 
@@ -211,14 +297,22 @@ export class LibraryView {
 
   private async find(): Promise<void> {
     if (!this.active) return;
+    this.drawPerson();
     const answer = await this.finds.ask(this.query());
     if (answer === null) return;
     const { found } = this.finds;
     if (found !== null) this.drawYears(found.years);
     this.grid.show(found?.months ?? [], answer.fresh);
     // After the grid, which takes the focus back.
-    this.photo.follow(answer.fresh, (hit) => this.grid.has(hit));
+    if (this.fromPeople === null) this.photo.follow(answer.fresh, (hit) => this.grid.has(hit));
     this.render();
+  }
+
+  private drawPerson(): void {
+    this.personChip.hidden = this.person === null;
+    const name = this.person?.name ?? "";
+    this.personChip.textContent = name === "" ? "" : t("library.person", { name });
+    this.personChip.setAttribute("aria-label", t("library.person.remove", { name }));
   }
 
   private foldersChanged(): void {
@@ -281,7 +375,8 @@ export class LibraryView {
 
   /** Something that is there: the search, or without any photo the button for a folder. */
   private focusTop(): void {
-    if (!this.search.el.hidden) this.search.focus();
+    if (!this.active) $("rail-photos").focus({ preventScroll: true });
+    else if (!this.search.el.hidden) this.search.focus();
     else if (!this.empty.hidden && !this.adder.hidden) this.adder.focus({ preventScroll: true });
     else $("rail-photos").focus({ preventScroll: true });
   }

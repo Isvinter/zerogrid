@@ -1906,6 +1906,8 @@ export interface LibraryQuery {
   years: [number, number] | null;
   /** 1 to 12, of any year. */
   month: number | null;
+  /** The id of a person who is on it. */
+  person: string | null;
 }
 
 /** A photo of a tour, or of a photo folder. */
@@ -1948,6 +1950,88 @@ export const library = {
   photo: ({ id, tour }: LibraryHit) => invoke<LibraryPhotoInfo>("library_photo", { id, tour }),
   /** Opens the file manager with the file of a photo of a folder marked. */
   showFile: (id: string) => invoke<void>("library_show_file", { id }),
+};
+
+/** The search for faces, and the model it needs. */
+export interface FacesState {
+  model: "missing" | "loading" | "ready" | "broken";
+  /** Of the model, while it is loaded: 0 to 1. */
+  fraction: number | null;
+  on: boolean;
+  /** Stopped by the user; it goes on with `start` or the next start of Base. */
+  paused: boolean;
+  /** Photos; `total` 0: not known yet. */
+  running: { done: number; total: number } | null;
+  /** How many groups and questions wait for the user. */
+  open: number;
+  /** A code: why the last run or loading ended early. */
+  problem: string | null;
+}
+
+/** Looking for faces in the background, with a model on this computer. */
+export const faces = {
+  state: () => invoke<FacesState>("faces_state"),
+  /** Returns at once; `faces:run` tells the rest. */
+  loadModel: () => invoke<void>("faces_model_load"),
+  cancelModel: () => invoke<void>("faces_model_cancel"),
+  /** Turned on, the search begins by itself; turned off, all that is known stays. */
+  setOn: (on: boolean) => invoke<void>("faces_set_on", { on }),
+  start: () => invoke<void>("faces_start"),
+  stop: () => invoke<void>("faces_stop"),
+};
+
+export interface Person {
+  id: string;
+  /** Typed by the user, never to be shown as HTML. */
+  name: string;
+  /** Those that "Alle Fotos" shows of them. */
+  photos: number;
+  /** A face to show, if there is one. */
+  face: string | null;
+}
+
+/** Faces that look like one person. */
+export interface FaceGroup {
+  size: number;
+  faces: string[];
+  /** Some of `faces`, as different as possible. */
+  examples: string[];
+}
+
+/** Whether the face is that person. */
+export interface FaceQuestion {
+  face: string;
+  person: string;
+  photo: LibraryHit;
+}
+
+export interface PeopleOverview {
+  persons: Person[];
+  /** How many faces do not matter. */
+  ignored: number;
+  groups: FaceGroup[];
+  /** How many more there are. */
+  more_groups: number;
+  questions: FaceQuestion[];
+  more_questions: number;
+}
+
+/** Who is who, as the user says it, for the open account or nobody. */
+export const people = {
+  overview: () => invoke<PeopleOverview>("people_overview"),
+  /** Exactly these faces are this person, who is made if there is none of that name. */
+  name: (faces: string[], name: string) => invoke<string>("people_name", { faces, name }),
+  ignore: (faces: string[]) => invoke<void>("people_ignore", { faces }),
+  answer: (face: string, person: string, yes: boolean) => invoke<void>("people_answer", { face, person, yes }),
+  /** Takes back all that was said of a face. */
+  undo: (face: string) => invoke<void>("people_undo", { face }),
+  /** Returns the id of the person who has the name now: another one, if both became one. */
+  rename: (person: string, name: string) => invoke<string>("people_rename", { person, name }),
+  remove: (person: string) => invoke<void>("people_remove", { person }),
+  /** Asks again about all faces that did not matter. */
+  unignore: () => invoke<void>("people_unignore"),
+  /** Forgets all persons and faces, and turns the search off. */
+  forgetAll: () => invoke<void>("people_forget_all"),
 };
 
 export const events = {
@@ -2006,6 +2090,9 @@ export const events = {
   /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
+  /** The state of the search for faces: how far it is, that it is over, or that it is known anew who is who. */
+  onFacesRun: (handler: (state: FacesState) => void): Promise<UnlistenFn> =>
+    listen<FacesState>("faces:run", (e) => handler(e.payload)),
   /** At most twice a second for the folder that is being read, and once when that is over. */
   onFolderReading: (handler: (told: FolderTold) => void): Promise<UnlistenFn> =>
     listen<FolderTold>("library:reading", (e) => handler(e.payload)),
@@ -2027,6 +2114,9 @@ export function mediaUrl(id: string, thumb = false): string {
 export function libraryUrl({ id, tour }: LibraryHit, thumb = false): string {
   return tour ? mediaUrl(id, thumb) : `${convertFileSrc("", "library")}${id}${thumb ? "?thumb" : ""}`;
 }
+
+/** The small picture of a face. */
+export const faceUrl = (face: string): string => `${convertFileSrc("", "library")}${face}?face`;
 
 /** `mediaUrl` for the picture of a message, or a photo or voice note (`PreviewMedia.id`) of a tour in one. */
 export function messageMediaUrl(id: string, thumb = false): string {

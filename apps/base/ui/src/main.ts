@@ -54,6 +54,8 @@ import { BooksView } from "./books-view";
 import { BookSettings } from "./book-settings";
 import { FOLDER_CODES } from "./folders-logic";
 import { FoldersPage } from "./folders-view";
+import { PEOPLE_CODES } from "./people-logic";
+import { PeopleSettings } from "./people-settings";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -133,6 +135,7 @@ const shell = new Shell(
     if (section === "settings") void pictureSetting.refresh();
     if (section === "settings" || section === "creative-models") void bookSettings.refresh();
     foldersPage.setActive(section === "folders" ? "page" : section === "settings" ? "row" : null);
+    if (section === "people" || section === "settings") peopleSettings.refresh();
     if (section === "body" || section === "account") void bodyForm.refresh();
   },
   // The account entry of the rail opens "Konto" and reads it again.
@@ -281,6 +284,7 @@ const PLAIN_ERRORS = new Set<string>([
   "file_away",
   "file_manager",
   ...FOLDER_CODES,
+  ...PEOPLE_CODES,
 ]);
 
 const errorKeys: Partial<Record<MessageKey, true>> = {
@@ -298,6 +302,17 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.no_such_contact": true,
   "error.books_left": true,
   "error.library_left": true,
+  "error.person_name": true,
+  "error.faces_off": true,
+  "error.faces_failed": true,
+  "error.faces_model_missing": true,
+  "error.faces_model_broken": true,
+  "error.faces_model_unreadable": true,
+  "error.faces_model_download": true,
+  "error.faces_model_space": true,
+  "error.faces_model_write": true,
+  "error.no_face": true,
+  "error.no_picture": true,
   "error.book_busy": true,
   "error.book_finished": true,
   "error.book_damaged": true,
@@ -984,8 +999,17 @@ const foldersPage = new FoldersPage({
   chooseFolder: () => open({ directory: true, multiple: false }),
   stateChanged: (text) => settings.setFolders(text),
 });
+const peopleSettings = new PeopleSettings({
+  showError,
+  showMessage: (text) => showMessage(text),
+  clearMessage,
+  confirm: (text) => ask(text, { kind: "warning" }),
+  stateChanged: (text) => settings.setPeople(text),
+  forgotten: () => libraryView.peopleForgotten(),
+});
 const libraryView = new LibraryView(labelRun, {
   addFolder: () => foldersPage.add(),
+  confirm: (text) => ask(text, { kind: "warning" }),
   openSettings: () => shell.show("creative-models"),
   openTour: (tour, media) => {
     shell.show("tours");
@@ -1126,6 +1150,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   booksView.reset();
   labelRun.reset();
   foldersPage.reset();
+  peopleSettings.reset();
   libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
@@ -1336,6 +1361,10 @@ async function start(): Promise<void> {
   await events.onFolderReading((told) => {
     foldersPage.told(told);
     libraryView.told(told);
+  });
+  await events.onFacesRun((state) => {
+    peopleSettings.told(state);
+    libraryView.facesTold(state);
   });
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();

@@ -58,7 +58,7 @@ type Request =
 const inFolder = (request: Request) => invoke<void>("selftest_library_do", { request });
 
 const AREA = "#library";
-const EVERYTHING: LibraryQuery = { text: "", shows: null, source: "all", years: null, month: null };
+const EVERYTHING: LibraryQuery = { text: "", shows: null, source: "all", years: null, month: null, person: null };
 const LONG_MS = 60_000;
 const PACE_MS = 600;
 /** After "Nein". */

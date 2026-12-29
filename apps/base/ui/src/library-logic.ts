@@ -280,8 +280,9 @@ export function foundLine({ looks, found, total, unlabelled, away }: FoundCounts
   return parts(what, all).join(" · ");
 }
 
-/** Only photos of one source or period are shown. */
-export const isNarrowed = ({ source, years, month }: LibraryQuery): boolean => source !== "all" || years !== null || month !== null;
+/** Only photos of one source, period or person are shown. */
+export const isNarrowed = ({ source, years, month, person }: LibraryQuery): boolean =>
+  source !== "all" || years !== null || month !== null || person !== null;
 
 /** The button that labels `open` photos: always all there are, also if fewer are shown. */
 export const startOf = (open: number, query: LibraryQuery): string | null =>

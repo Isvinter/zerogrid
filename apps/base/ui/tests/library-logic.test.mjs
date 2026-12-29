@@ -153,12 +153,12 @@ test("the line says what was found and what is open", () => {
 });
 
 test("the button says so if it labels more than is shown", () => {
-  const all = { text: "", shows: null, source: "all", years: null, month: null };
+  const all = { text: "", shows: null, source: "all", years: null, month: null, person: null };
   assert.equal(startOf(0, all), null);
   assert.equal(startOf(3, { ...all, text: "schnee" }), "Einordnen");
   assert.equal(startOf(3, { ...all, source: "tours" }), "Alle Fotos einordnen");
   assert.equal(isNarrowed(all), false);
-  assert.ok([{ source: { folder: "a" } }, { years: [2020, 2021] }, { month: 7 }].every((more) => isNarrowed({ ...all, ...more })));
+  assert.ok([{ source: { folder: "a" } }, { years: [2020, 2021] }, { month: 7 }, { person: "emma" }].every((more) => isNarrowed({ ...all, ...more })));
 });
 
 test("months and photos have names", () => {
@@ -248,7 +248,7 @@ function finds() {
   const core = (query) => new Promise((resolve, reject) => asked.push({ query, resolve, reject }));
   return { asked, finds: new LibraryFinds(core) };
 }
-const query = (text) => ({ text, shows: null, source: "all", years: null, month: null });
+const query = (text) => ({ text, shows: null, source: "all", years: null, month: null, person: null });
 const found = (total) => ({ months: [], total, unlabelled: 0, years: null });
 
 test("a late answer of an older search is dropped", async () => {
