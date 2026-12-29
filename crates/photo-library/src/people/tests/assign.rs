@@ -329,51 +329,35 @@ fn nothing_gives_nothing() {
     assert_eq!(Scene::new().sort_out(), People::default());
 }
 
-#[test]
-fn who_does_not_matter_is_found_by_a_single_face() {
-    let with = |likeness: f32| {
-        let mut scene = Scene::new();
-        // Strangers who have nothing in common.
-        scene.known(IGNORED, [0, 1, 2, 3]);
-        let face = scene.face(&[(2, likeness)]);
-        scene.who(face)
-    };
-    assert_eq!(with(0.451), Some((IGNORED, Sure)));
-    // Never a question.
-    assert_eq!(with(0.449), None);
-}
-
-#[test]
-fn who_is_like_one_who_does_not_matter_speaks_for_nobody() {
+/// Emma is known by three faces. Another is alike to one of them and as given to
+/// others; whether a third that is only alike to that one is Emma.
+fn speaks_for_emma(others: &[(Uuid, usize)], parts: &[(usize, f32)]) -> bool {
     let mut scene = Scene::new();
-    scene.known(IGNORED, [0]);
-    scene.face(&[(0, 0.6), (1, 0.8)]);
-    let third = scene.face(&[(1, 0.9)]);
-    assert_eq!(scene.who(third), None);
+    scene.known(EMMA, [0, 1, 2]);
+    for (person, direction) in others {
+        scene.known(*person, [*direction]);
+    }
+    let mut all = vec![(0, 0.46), (9, 0.5)];
+    all.extend(parts);
+    scene.face(&all);
+    let third = scene.face(&[(0, 0.35), (1, 0.35), (9, 0.86)]);
+    // 0.35, 0.35 and 0 or, with the other face, 0.59.
+    match scene.who(third) {
+        Some((EMMA, Sure)) => true,
+        Some((EMMA, Unsure)) => false,
+        _ => panic!("the third face is a question at least"),
+    }
 }
 
 #[test]
-fn many_on_a_photo_do_not_matter() {
-    let mut scene = Scene::new();
-    scene.known(IGNORED, [0, 1]);
-    let confirmed = scene.face_on(1, &[(5, 1.0)]);
-    scene.say(confirmed, Is(IGNORED));
-    let (one, two) = (scene.face_on(1, &[(0, 0.6)]), scene.face_on(1, &[(1, 0.5)]));
-    assert_eq!(scene.who(one), Some((IGNORED, Sure)));
-    assert_eq!(scene.who(two), Some((IGNORED, Sure)));
-}
-
-#[test]
-fn who_may_be_somebody_is_asked_about() {
-    let with = |to_ignored: f32| {
-        let mut scene = Scene::new();
-        scene.known(EMMA, [0]);
-        scene.known(IGNORED, [1]);
-        let face = scene.face(&[(0, 0.47), (1, to_ignored)]);
-        scene.who(face)
-    };
-    assert_eq!(with(0.40), Some((EMMA, Sure)));
-    assert_eq!(with(0.46), Some((EMMA, Unsure)));
-    assert_eq!(with(0.50), Some((EMMA, Unsure)));
-    assert_eq!(with(0.53), Some((IGNORED, Sure)));
+fn a_hit_that_is_more_like_somebody_else_speaks_for_nobody() {
+    assert!(speaks_for_emma(&[], &[]));
+    let oma = [(OMA, 3), (OMA, 4), (OMA, 5)];
+    // On average 0.15 to Emma.
+    assert!(!speaks_for_emma(&oma, &[(3, 0.39), (4, 0.39), (5, 0.39)]));
+    assert!(speaks_for_emma(&oma, &[(3, 0.39)]));
+    // Of those who do not matter a single one counts.
+    let ignored = [(IGNORED, 3), (IGNORED, 4)];
+    assert!(!speaks_for_emma(&ignored, &[(3, 0.39)]));
+    assert!(speaks_for_emma(&ignored, &[(3, 0.29)]));
 }

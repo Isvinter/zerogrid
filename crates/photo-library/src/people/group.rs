@@ -187,3 +187,30 @@ fn examples(faces: &[&FaceRow]) -> Vec<Uuid> {
     }
     chosen
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{Dice, row};
+    use super::*;
+
+    #[test]
+    fn the_first_ten_different_faces_speak_for_a_group() {
+        let mut dice = Dice(3);
+        let direction = dice.direction();
+        let mut rows: Vec<FaceRow> = (0..14)
+            .map(|at| row(at, at, dice.near(&direction, 0.8)))
+            .collect();
+        // A copy of the first one.
+        rows[1].print = rows[0].print.clone();
+        let alone = rows.iter().map(|face| Gathering {
+            faces: vec![face],
+            speakers: vec![face],
+        });
+        let gathered = gather(alone.collect(), true, 0.4);
+        assert_eq!(gathered.len(), 1);
+        assert_eq!(gathered[0].faces.len(), 14);
+        let speakers = gathered[0].speakers.iter();
+        let speakers: Vec<u128> = speakers.map(|face| face.id.as_u128() - 1).collect();
+        assert_eq!(speakers, [0, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    }
+}

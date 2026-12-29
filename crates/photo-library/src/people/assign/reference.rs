@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 
 use super::super::{COPY, Limits, compare};
-use super::Known;
+use super::{Known, rivals};
 use crate::FaceRow;
 
 /// So many speak for a person at most.
@@ -41,60 +41,55 @@ pub(super) fn references<'a>(
             confirmed[*person].push(face);
         }
     }
-    for (person, confirmed) in confirmed.iter_mut().enumerate() {
-        if known.matters(person) {
-            let all = confirmed.iter().map(|face| (1.0, *face)).collect();
-            *confirmed = of_all_ages(all, MOST);
-        }
-    }
+    let confirmed = confirmed.into_par_iter().enumerate();
+    let mut references: Vec<Vec<Reference>> = confirmed
+        .map(|(person, confirmed)| {
+            let mut references = Vec::new();
+            if known.matters(person) {
+                let all = confirmed.iter().map(|face| (1.0, *face)).collect();
+                add(&mut references, of_all_ages(all, MOST), true);
+            } else {
+                // The best one counts, so copies make no difference.
+                references.extend(confirmed.into_iter().map(|face| Reference {
+                    face,
+                    is_confirmed: true,
+                    picture: 0,
+                }));
+            }
+            references
+        })
+        .collect();
     let mut hits: Vec<Vec<(f32, &FaceRow)>> = vec![Vec::new(); known.persons.len()];
-    for hit in very_sure(open, &confirmed, known, limits) {
+    for hit in very_sure(open, &references, known, limits) {
         hits[hit.person].push((hit.likeness, hit.face));
     }
-    let both = confirmed.into_par_iter().zip(hits).enumerate();
-    both.map(|(person, (confirmed, hits))| {
-        if known.matters(person) {
-            let hits = of_all_ages(hits, MOST - confirmed.len());
-            return with_pictures(confirmed, hits);
-        }
-        // The best one counts, so copies make no difference.
-        let alone = confirmed.into_iter().map(|face| Reference {
-            face,
-            is_confirmed: true,
-            picture: 0,
+    let both = references.par_iter_mut().zip(hits);
+    both.filter(|(_, hits)| !hits.is_empty())
+        .for_each(|(references, hits)| {
+            let room = MOST - references.len();
+            add(references, of_all_ages(hits, room), false);
         });
-        alone.collect()
-    })
-    .collect()
+    references
 }
 
 /// The faces so alike to a confirmed one of a person that they speak for the person
-/// too. They must not be nearly as alike to somebody else, and of several on a photo
-/// it is only the most alike one.
+/// too. They must not be nearly as alike to one of somebody else, nor more alike to
+/// somebody else as a whole. Of several on a photo it is only the most alike one.
 fn very_sure<'a>(
     open: &[&'a FaceRow],
-    confirmed: &[Vec<&FaceRow>],
+    confirmed: &[Vec<Reference>],
     known: &Known,
     limits: &Limits,
 ) -> Vec<Hit<'a>> {
-    let all: Vec<&FaceRow> = confirmed.iter().flatten().copied().collect();
-    let best = compare(open, &all, |face, mut likes| {
-        // The two persons it is most alike to.
-        let (mut first, mut second) = ((f32::MIN, 0), f32::MIN);
-        for (person, confirmed) in confirmed.iter().enumerate() {
-            let (here, rest) = likes.split_at(confirmed.len());
-            likes = rest;
-            let likeness = here.iter().copied().fold(f32::MIN, f32::max);
-            if likeness > second && known.may_be(face, person) {
-                second = likeness.min(first.0);
-                if likeness > first.0 {
-                    first = (likeness, person);
-                }
-            }
-        }
-        let (likeness, person) = first;
-        let is_clear = likeness - second >= limits.close;
-        (likeness >= limits.reference && is_clear).then_some((likeness, person))
+    let all: Vec<&FaceRow> = confirmed.iter().flatten().map(|r| r.face).collect();
+    let best = compare(open, &all, |face, likes| {
+        let rivals = rivals(face, confirmed, likes, known, limits);
+        let hit = rivals.iter().find(|rival| {
+            rival.best >= limits.reference
+                && rival.is_clear(&rivals, |rival| rival.best, limits)
+                && rivals.iter().all(|other| other.likeness <= rival.likeness)
+        })?;
+        known.matters(hit.person).then_some((hit.best, hit.person))
     });
     let hits = open.iter().zip(best).filter_map(|(face, best)| {
         let (likeness, person) = best?;
@@ -135,31 +130,30 @@ fn of_all_ages(mut faces: Vec<(f32, &FaceRow)>, most: usize) -> Vec<&FaceRow> {
     ranked.into_iter().map(|(_, face)| face).collect()
 }
 
-fn with_pictures<'a>(confirmed: Vec<&'a FaceRow>, hits: Vec<&'a FaceRow>) -> Vec<Reference<'a>> {
-    let mut pictures: Vec<&FaceRow> = Vec::new();
-    let confirmed = confirmed.into_iter().map(|face| (face, true));
-    let all = confirmed.chain(hits.into_iter().map(|face| (face, false)));
-    all.map(|(face, is_confirmed)| {
-        let same = pictures
-            .iter()
-            .position(|known| known.print.likeness(&face.print) >= COPY);
-        let picture = same.unwrap_or_else(|| {
-            pictures.push(face);
-            pictures.len() - 1
+/// Adds faces to those of a person, and finds out which are the same picture.
+fn add<'a>(references: &mut Vec<Reference<'a>>, faces: Vec<&'a FaceRow>, is_confirmed: bool) {
+    for face in faces {
+        // A picture has the number of its first face.
+        let mut firsts = references.iter().enumerate();
+        let same = firsts.find(|(at, first)| {
+            first.picture == *at && first.face.print.likeness(&face.print) >= COPY
         });
-        Reference {
+        let picture = same.map_or(references.len(), |(at, _)| at);
+        references.push(Reference {
             face,
             is_confirmed,
             picture,
-        }
-    })
-    .collect()
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::super::super::tests::{Dice, row};
     use super::*;
+    use crate::{Person, Verdict};
 
     #[test]
     fn of_many_faces_those_of_all_ages_stay() {
@@ -185,5 +179,35 @@ mod tests {
         assert_eq!(chosen(3), [49, 58, 59]);
         assert_eq!(chosen(7), [47, 48, 49, 56, 57, 58, 59]);
         assert_eq!(chosen(100).len(), 60);
+    }
+
+    /// How many confirmed ones and hits speak for a person with so many of each.
+    fn speak(confirmed: usize, hits: usize) -> (usize, usize) {
+        let mut dice = Dice(2);
+        let direction = dice.direction();
+        let rows: Vec<FaceRow> = (0..confirmed + hits)
+            .map(|at| row(at, at, dice.near(&direction, 0.8)))
+            .collect();
+        let person = Person {
+            id: Uuid::from_u128(1001),
+            name: Some("Emma".to_owned()),
+        };
+        // The hits come first.
+        let said = rows[hits..].iter();
+        let said = said.map(|face| (face.id, vec![Verdict::Is(person.id)]));
+        let verdicts = said.collect();
+        let faces: Vec<&FaceRow> = rows.iter().collect();
+        let persons = [person];
+        let known = Known::new(&faces, &persons, &verdicts);
+        let references = references(&faces, &faces[..hits], &known, &Limits::default());
+        let first = references[0].iter().take_while(|r| r.is_confirmed).count();
+        (first, references[0].len() - first)
+    }
+
+    #[test]
+    fn confirmed_faces_come_first_and_hits_fill_up_to_300() {
+        assert_eq!(speak(5, 20), (5, 20));
+        assert_eq!(speak(290, 20), (290, 10));
+        assert_eq!(speak(310, 20), (300, 0));
     }
 }

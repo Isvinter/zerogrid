@@ -110,6 +110,59 @@ pub(super) fn assign(
     named
 }
 
+/// How alike a face is to a person, compared with others it may be.
+struct Rival {
+    person: usize,
+    /// As a whole, which decides who it is.
+    likeness: f32,
+    /// To the most alike reference.
+    best: f32,
+}
+
+impl Rival {
+    /// Whether no other one is nearly as much, or more, by this likeness.
+    fn is_clear(&self, all: &[Rival], by: impl Fn(&Rival) -> f32, limits: &Limits) -> bool {
+        all.iter()
+            .all(|other| other.person == self.person || by(self) - by(other) >= limits.close)
+    }
+}
+
+/// All persons a face can be, but those that are not even alike enough to be too
+/// close to another one. `references`: by the number of the person; `likes`: to all
+/// of them.
+fn rivals(
+    face: &FaceRow,
+    references: &[Vec<Reference>],
+    mut likes: &[f32],
+    known: &Known,
+    limits: &Limits,
+) -> Vec<Rival> {
+    let mut rivals = Vec::new();
+    for (person, references) in references.iter().enumerate() {
+        let (here, rest) = likes.split_at(references.len());
+        likes = rest;
+        let best = here.iter().copied().fold(f32::MIN, f32::max);
+        let from = match known.matters(person) {
+            true => limits.unsure.min(limits.sure - limits.close),
+            false => limits.sure,
+        };
+        if best < from || !known.may_be(face, person) {
+            continue;
+        }
+        let likeness = match known.matters(person) {
+            true => likeness(face, references, here),
+            // These are many different people, so a single one counts.
+            false => Some(best),
+        };
+        rivals.extend(likeness.map(|likeness| Rival {
+            person,
+            likeness,
+            best,
+        }));
+    }
+    rivals
+}
+
 /// `references`: by the number of the person.
 fn guesses<'a>(
     open: &[&'a FaceRow],
@@ -118,41 +171,25 @@ fn guesses<'a>(
     limits: &Limits,
 ) -> Vec<Guess<'a>> {
     let all: Vec<&FaceRow> = references.iter().flatten().map(|r| r.face).collect();
-    let by_face = compare(open, &all, |face, mut likes| {
-        let mut likely: Vec<(usize, f32)> = Vec::new();
-        for (person, references) in references.iter().enumerate() {
-            let (here, rest) = likes.split_at(references.len());
-            likes = rest;
-            let (likeness, from) = match known.matters(person) {
-                // Also who is too little alike to be asked about can be too close.
-                true => (
-                    likeness(face, references, here),
-                    limits.unsure.min(limits.sure - limits.close),
-                ),
-                // These are many different people, so a single one counts.
-                false => (here.iter().copied().reduce(f32::max), limits.reference),
-            };
-            if let Some(likeness) = likeness.filter(|likeness| *likeness >= from)
-                && known.may_be(face, person)
-            {
-                likely.push((person, likeness));
-            }
-        }
-        likely
+    let by_face = compare(open, &all, |face, likes| {
+        rivals(face, references, likes, known, limits)
     });
     let mut guesses = Vec::new();
-    for (face, likely) in open.iter().zip(by_face) {
-        for (person, likeness) in &likely {
-            let is_clear = likely
-                .iter()
-                .all(|(other, close)| other == person || likeness - close >= limits.close);
-            let is_sure = is_clear && (*likeness >= limits.sure || !known.matters(*person));
+    for (face, rivals) in open.iter().zip(by_face) {
+        for rival in &rivals {
+            let matters = known.matters(rival.person);
+            let sure = match matters {
+                true => limits.sure,
+                false => limits.reference,
+            };
+            let is_sure =
+                rival.likeness >= sure && rival.is_clear(&rivals, |rival| rival.likeness, limits);
             // Nobody is asked whether somebody does not matter.
-            if is_sure || (known.matters(*person) && *likeness >= limits.unsure) {
+            if is_sure || (matters && rival.likeness >= limits.unsure) {
                 guesses.push(Guess {
                     face,
-                    person: *person,
-                    likeness: *likeness,
+                    person: rival.person,
+                    likeness: rival.likeness,
                     is_sure,
                 });
             }

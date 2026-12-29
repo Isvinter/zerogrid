@@ -74,6 +74,29 @@ fn what_is_taken_back_is_not_confirmed() {
 }
 
 #[test]
+fn guesses_go_with_the_last_confirmed_face() {
+    let mut scene = Scene::new();
+    let emma = scene.known(EMMA, [0, 0]);
+    let ignored = scene.known(IGNORED, [1]);
+    let sure = scene.face(&[(0, 0.4)]);
+    let question = scene.face(&[(0, 0.25)]);
+    let stranger = scene.face(&[(1, 0.6)]);
+    let before = scene.sort_out();
+    assert_eq!(before.named.len(), 6);
+    scene.verdicts.remove(&emma[0]);
+    let after = scene.laid_over(&before);
+    assert_eq!(who(&after, sure), Some((EMMA, Sure)));
+    assert_eq!(who(&after, question), Some((EMMA, Unsure)));
+    scene.verdicts.remove(&emma[1]);
+    let after = scene.laid_over(&before);
+    assert_eq!(who(&after, sure), None);
+    assert_eq!(who(&after, question), None);
+    assert_eq!(who(&after, stranger), Some((IGNORED, Sure)));
+    scene.verdicts.remove(&ignored[0]);
+    assert!(scene.laid_over(&before).named.is_empty());
+}
+
+#[test]
 fn who_is_gone_has_no_faces() {
     let mut scene = Scene::new();
     scene.known(EMMA, [0]);

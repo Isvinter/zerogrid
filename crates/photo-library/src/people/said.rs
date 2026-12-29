@@ -29,6 +29,7 @@ impl People {
             .collect();
         let mut named = HashMap::with_capacity(self.named.len() + verdicts.len());
         let mut on_photo = HashSet::new();
+        let mut is_known = HashSet::new();
         for (face, said) in verdicts {
             let Some(photo) = faces.get(face) else {
                 continue;
@@ -38,6 +39,7 @@ impl People {
                 _ => None,
             });
             let Some(person) = is.min() else { continue };
+            is_known.insert(person);
             if matters.get(&person) == Some(&true) {
                 on_photo.insert((*photo, person));
             }
@@ -54,10 +56,11 @@ impl People {
                 continue;
             };
             let no = Verdict::IsNot(guess.person);
-            // One that was confirmed and is not any more is taken back.
+            // One that was confirmed and is not any more is taken back, and with the last
+            // one of a person all that followed from it.
             if guess.standing != Standing::Confirmed
                 && !is_confirmed.contains(face)
-                && matters.contains_key(&guess.person)
+                && is_known.contains(&guess.person)
                 && !on_photo.contains(&(*photo, guess.person))
                 && !verdicts.get(face).is_some_and(|said| said.contains(&no))
             {
