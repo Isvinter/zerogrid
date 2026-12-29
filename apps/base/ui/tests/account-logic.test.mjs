@@ -17,7 +17,7 @@ test("what is taken over is counted, photo folders last", () => {
 test("the question says that the photos themselves stay, if there are folders", () => {
   assert.equal(
     claimQuestion({ ...none, tours: 2 }, null),
-    "Die 2 Touren auf diesem Rechner gehören künftig zum Konto dieser Einladung. Fortfahren?",
+    "Auf diesem Rechner sind 2 Touren. Sie gehören künftig zum Konto dieser Einladung. Fortfahren?",
   );
   assert.equal(
     claimQuestion({ ...none, routes: 1 }, "alex"),
@@ -25,12 +25,12 @@ test("the question says that the photos themselves stay, if there are folders", 
   );
   assert.equal(
     claimQuestion({ ...none, tours: 2, folders: 2 }, "alex"),
-    "Die 2 Touren und 2 Fotoordner auf diesem Rechner gehören künftig zum Konto ‚alex‘. " +
+    "Auf diesem Rechner sind 2 Touren und 2 Fotoordner. Sie gehören künftig zum Konto ‚alex‘. " +
       "Die Fotos selbst bleiben, wo sie sind. Fortfahren?",
   );
   assert.equal(
     claimQuestion({ ...none, folders: 2 }, null),
-    "Die 2 Fotoordner auf diesem Rechner gehören künftig zum Konto dieser Einladung. " +
+    "Auf diesem Rechner sind 2 Fotoordner. Sie gehören künftig zum Konto dieser Einladung. " +
       "Die Fotos selbst bleiben, wo sie sind. Fortfahren?",
   );
 });
@@ -49,10 +49,10 @@ test("a single photo folder goes without its number", () => {
 
 test("persons go along by their number, after everything else", () => {
   assert.equal(claimWhat({ ...none, tours: 1, persons: 1 }), "1 Tour und 1 benannte Person");
-  assert.equal(claimWhat({ ...none, tours: 2, folders: 2, persons: 3 }), "2 Touren, 2 Fotoordner und 3 benannten Personen");
+  assert.equal(claimWhat({ ...none, tours: 2, folders: 2, persons: 3 }), "2 Touren, 2 Fotoordner und 3 benannte Personen");
   assert.equal(
     claimQuestion({ ...none, folders: 1, persons: 2 }, "alex"),
-    "Die 1 Fotoordner und 2 benannten Personen auf diesem Rechner gehören künftig zum Konto ‚alex‘. " +
+    "Auf diesem Rechner sind 1 Fotoordner und 2 benannte Personen. Sie gehören künftig zum Konto ‚alex‘. " +
       "Die Fotos selbst bleiben, wo sie sind. Fortfahren?",
   );
 });
@@ -60,7 +60,7 @@ test("persons go along by their number, after everything else", () => {
 test("persons alone are asked about too, without a word on photos", () => {
   assert.equal(
     claimQuestion({ ...none, persons: 3 }, "alex"),
-    "Die 3 benannten Personen auf diesem Rechner gehören künftig zum Konto ‚alex‘. Fortfahren?",
+    "Auf diesem Rechner sind 3 benannte Personen. Sie gehören künftig zum Konto ‚alex‘. Fortfahren?",
   );
   assert.equal(
     claimQuestion({ ...none, persons: 1 }, "alex"),

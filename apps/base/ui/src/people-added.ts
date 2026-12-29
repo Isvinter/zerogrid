@@ -14,6 +14,13 @@ const MENU_MS = 300;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+export interface AddedPhotosHost {
+  /** Runs it after all that was said before; fails as it does. */
+  store(run: () => Promise<void>): Promise<void>;
+  closed(person: Person): void;
+  showError(e: unknown): void;
+}
+
 export class AddedPhotos {
   private readonly dialog = $<HTMLDialogElement>("people-added");
   private readonly about = $("people-added-about");
@@ -28,17 +35,15 @@ export class AddedPhotos {
   /** Only the newest answer counts, and none after it was closed. */
   private asked = 0;
   private removing = false;
+  /** Counts the accounts. */
+  private account = 0;
 
-  /** `store`: runs it after all that was said before; fails as it does. */
-  constructor(
-    private readonly store: (run: () => Promise<void>) => Promise<void>,
-    private readonly closed: (person: Person) => void,
-  ) {
+  constructor(private readonly host: AddedPhotosHost) {
     this.done.addEventListener("click", () => this.dialog.close());
     this.dialog.addEventListener("close", () => {
       const { person } = this;
       this.clear();
-      if (person !== null) this.closed(person);
+      if (person !== null) host.closed(person);
     });
     pressOnce(this.dialog);
   }
@@ -60,6 +65,7 @@ export class AddedPhotos {
 
   /** Another account is open, or none: nothing of the last one stays. */
   reset(): void {
+    this.account++;
     this.clear();
     this.dialog.close();
   }
@@ -91,15 +97,19 @@ export class AddedPhotos {
   }
 
   private async remove(face: string): Promise<void> {
-    const { person } = this;
+    const { person, account } = this;
     if (person === null || this.removing) return;
     this.removing = true;
     this.line.textContent = "";
     say(this.error, "");
     try {
-      await this.store(() => people.undo(face));
+      await this.host.store(() => people.undo(face));
     } catch (e) {
-      if (person !== this.person) return;
+      if (person !== this.person) {
+        // It was closed meanwhile.
+        if (account === this.account) this.host.showError(e);
+        return;
+      }
       this.removing = false;
       say(this.error, t("people.said.failed", { problem: peopleProblem(codeOf(e), "error.unknown") }));
       // It may be gone already.

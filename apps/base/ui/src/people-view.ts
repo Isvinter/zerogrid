@@ -126,7 +126,7 @@ export class PeopleView {
     });
     const focusPerson = (person: Person) => this.persons.focus(person.id) || this.focusTop();
     this.rename = new RenameDialog((person, name) => this.renamed(person, name), focusPerson);
-    this.added = new AddedPhotos((run) => this.store(run), focusPerson);
+    this.added = new AddedPhotos({ store: (run) => this.store(run), closed: focusPerson, showError: (e) => host.showError(e) });
     this.failed.dataset.state = "error";
     this.failed.setAttribute("role", "status");
     this.live.setAttribute("role", "status");

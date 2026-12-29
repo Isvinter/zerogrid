@@ -807,8 +807,8 @@ export const de = {
   "account.menu": "Konto: {name}",
   "account.lock": "Abmelden",
   "account.working": "Einen Moment …",
-  "account.claim": "Die {what} auf diesem Rechner gehören künftig zum Konto ‚{name}‘.{photos} Fortfahren?",
-  "account.claim.invite": "Die {what} auf diesem Rechner gehören künftig zum Konto dieser Einladung.{photos} Fortfahren?",
+  "account.claim": "Auf diesem Rechner sind {what}. Sie gehören künftig zum Konto ‚{name}‘.{photos} Fortfahren?",
+  "account.claim.invite": "Auf diesem Rechner sind {what}. Sie gehören künftig zum Konto dieser Einladung.{photos} Fortfahren?",
   "account.claim.single": "{what} auf diesem Rechner gehört künftig zum Konto ‚{name}‘.{photos} Fortfahren?",
   "account.claim.single.invite": "{what} auf diesem Rechner gehört künftig zum Konto dieser Einladung.{photos} Fortfahren?",
   "account.claim.yes": "Übernehmen",
@@ -833,8 +833,7 @@ export const de = {
   "account.claim.folders.many": "{n} Fotoordner",
   "account.claim.persons.single": "Die benannte Person",
   "account.claim.persons.one": "{n} benannte Person",
-  // Always after "Die".
-  "account.claim.persons.many": "{n} benannten Personen",
+  "account.claim.persons.many": "{n} benannte Personen",
   "account.photos_stay": "Die Fotos selbst bleiben, wo sie sind.",
   "account.route_unsaved": "Die geplante Route ist nicht gespeichert und geht beim Abmelden verloren. Trotzdem abmelden?",
   "account.lock_failed":
