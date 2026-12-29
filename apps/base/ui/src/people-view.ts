@@ -12,7 +12,7 @@ import { held, PeopleBoard, type Answer, type AnySlot } from "./people-board";
 import { AddedPhotos } from "./people-added";
 import { PeopleAnswers } from "./people-answers";
 import { GroupCard, pressOnce, QuestionCard, say, type PhotoWatch } from "./people-cards";
-import { FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, speakWith, type Act } from "./people-logic";
+import { countedLine, FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, speakWith, type Act } from "./people-logic";
 import { PersonList, RenameDialog } from "./people-persons";
 import { FEW, isLost, Section, type AnyCard, type Kind } from "./people-section";
 import { PeopleSide } from "./people-side";
@@ -125,7 +125,11 @@ export class PeopleView {
       remove: (person) => void this.remove(person),
     });
     const focusPerson = (person: Person) => this.persons.focus(person.id) || this.focusTop();
-    this.rename = new RenameDialog((person, name) => this.renamed(person, name), focusPerson);
+    this.rename = new RenameDialog({
+      rename: (person, name) => this.renamed(person, name),
+      closed: focusPerson,
+      showError: (e) => host.showError(e),
+    });
     this.added = new AddedPhotos({ store: (run) => this.store(run), closed: focusPerson, showError: (e) => host.showError(e) });
     this.failed.dataset.state = "error";
     this.failed.setAttribute("role", "status");
@@ -197,6 +201,8 @@ export class PeopleView {
   // --- persons ------------------------------------------------------------------
 
   private async askAgain(): Promise<void> {
+    const here = this.here();
+    if (!(await this.confirm(countedLine("people.unignore.question", this.board.ignored))) || !here()) return;
     if (await this.change(() => people.unignore())) this.tell(t("people.unignored"));
   }
 

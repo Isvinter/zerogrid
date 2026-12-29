@@ -1,7 +1,7 @@
 /**
- * "Hinzugefügte Fotos …": the faces that came to a person with "Person
- * hinzufügen", from photos that are shown nowhere. Only here one that was
- * chosen by mistake can be taken out again.
+ * "Hinzugefügte Fotos …": the confirmed faces of a person on photos that Base
+ * shows nowhere: they came with "Person hinzufügen", or their photo is in no
+ * folder any more. Only here one that is wrong can be taken out again.
  */
 import { isCommandError, people, type Person } from "./api";
 import { button, make } from "./gear-form";

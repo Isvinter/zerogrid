@@ -1097,6 +1097,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .people-question-beside { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--zg-space-2); }
 .people-question-text { font-weight: 600; }
 .face-photo { flex: none; align-self: flex-start; width: 96px; height: 96px; min-height: 0; padding: 0; border: 0; border-radius: var(--zg-space-2); background: none; cursor: pointer; }
+.face-photo:disabled { opacity: 1; cursor: default; }
 .face-photo .face-picture { width: 100%; height: 100%; border-radius: inherit; }
 .name-field { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--zg-space-2); min-width: 0; }
 .name-field[hidden], .name-field [hidden] { display: none; }

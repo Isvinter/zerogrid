@@ -12,7 +12,7 @@ export interface PersonListHost {
   /** Shows the photos of a person. */
   show(person: Person): void;
   rename(person: Person): void;
-  /** Whether faces were added to them that are shown nowhere else; does not take long. */
+  /** Whether there are confirmed faces of them on photos that are not shown; does not take long. */
   hasAdded(person: Person): Promise<boolean>;
   /** Shows those. */
   added(person: Person): void;
@@ -108,6 +108,8 @@ export class PersonList {
     if (row.person.face !== person.face) this.drawFace(row, person);
     row.person = person;
     say(row.name, person.name);
+    // A long one is cut off.
+    row.name.title = person.name;
     say(row.photos, photosText(person.photos));
     row.open.setAttribute("aria-label", t("people.person.show", { name: person.name, photos: photosText(person.photos) }));
     row.more.setAttribute("aria-label", t("people.person.more", { name: person.name }));
@@ -123,6 +125,14 @@ export class PersonList {
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
+export interface RenameHost {
+  /** `false` if the user thought better of it. */
+  rename(person: Person, name: string): Promise<boolean>;
+  closed(person: Person): void;
+  /** It failed after the dialog was closed. */
+  showError(e: unknown): void;
+}
+
 /** Asks for another name of a person; it closes once that is stored. */
 export class RenameDialog {
   private readonly dialog = $<HTMLDialogElement>("people-rename");
@@ -130,12 +140,10 @@ export class RenameDialog {
   private readonly error = $("people-rename-error");
   private person: Person | null = null;
   private busy = false;
+  /** Counts the accounts. */
+  private account = 0;
 
-  /** `rename`: `false` if the user thought better of it. */
-  constructor(
-    private readonly rename: (person: Person, name: string) => Promise<boolean>,
-    private readonly closed: (person: Person) => void,
-  ) {
+  constructor(private readonly host: RenameHost) {
     // Somewhat more than fits, so that it can say why a name does not.
     this.input.maxLength = 2 * MOST_NAME_CHARS;
     $("people-rename-cancel").addEventListener("click", () => this.dialog.close());
@@ -151,7 +159,7 @@ export class RenameDialog {
       this.person = null;
       this.input.value = "";
       $("people-rename-title").textContent = "";
-      if (person !== null) this.closed(person);
+      if (person !== null) host.closed(person);
     });
   }
 
@@ -166,12 +174,13 @@ export class RenameDialog {
 
   /** Another account is open, or none: nothing of the last one stays. */
   reset(): void {
+    this.account++;
     this.person = null;
     this.dialog.close();
   }
 
   private async go(): Promise<void> {
-    const { person } = this;
+    const { person, account } = this;
     if (person === null || this.busy) return;
     const name = this.input.value.trim();
     const problem = nameProblem(name);
@@ -182,10 +191,11 @@ export class RenameDialog {
     }
     this.busy = true;
     try {
-      const done = name === person.name || (await this.rename(person, name));
+      const done = name === person.name || (await this.host.rename(person, name));
       if (done && this.person === person) this.dialog.close();
     } catch (e) {
       if (this.person === person) this.tell(peopleProblem(isCommandError(e) ? e.code : "", "error.unknown"));
+      else if (account === this.account) this.host.showError(e);
     } finally {
       this.busy = false;
     }

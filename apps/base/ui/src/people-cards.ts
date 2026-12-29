@@ -285,8 +285,6 @@ export class QuestionCard extends Card<QuestionSlot> {
     this.photo.className = "face-photo";
     this.photo.dataset.act = "photo";
     this.photo.dataset.face = slot.question.face;
-    this.photo.title = t("people.photo");
-    this.photo.setAttribute("aria-label", t("people.photo"));
     whenSeen(this.photo, slot.question.face, () => this.see());
     this.photo.addEventListener("click", () => this.openPhoto());
     const { yes, no, unseen } = this;
@@ -329,6 +327,11 @@ export class QuestionCard extends Card<QuestionSlot> {
     const text = t("people.question", { name: this.name });
     say(this.text, text);
     this.el.setAttribute("aria-label", text);
+    // The file may be gone: then there is nothing to open.
+    const isGone = this.slot.question.photo === null;
+    this.photo.disabled = isGone;
+    this.photo.title = isGone ? "" : t("people.photo");
+    this.photo.setAttribute("aria-label", isGone ? text : t("people.photo"));
     // Not `disabled`: they keep the focus, and say why.
     for (const act of [this.yes, this.no]) act.setAttribute("aria-disabled", String(!this.slot.seen));
     if (this.slot.seen) say(this.unseen, "");
@@ -347,7 +350,7 @@ export class QuestionCard extends Card<QuestionSlot> {
   /** Nobody can tell who it is without having seen them. */
   private answer(run: () => void): void {
     if (this.slot.seen) run();
-    else say(this.unseen, t("people.unseen"));
+    else say(this.unseen, t(this.slot.question.photo === null ? "people.unseen.gone" : "people.unseen"));
   }
 
   private openPhoto(): void {

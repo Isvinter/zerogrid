@@ -509,6 +509,7 @@ export const de = {
   "people.other": "Jemand anders",
   "people.photo": "Ganzes Foto zeigen",
   "people.unseen": "Das Gesicht war noch nicht zu sehen. Ein Klick auf das Bild zeigt das ganze Foto.",
+  "people.unseen.gone": "Das Gesicht ist nicht zu sehen, und Base findet sein Foto gerade nicht. Darum lässt sich die Frage nicht beantworten.",
   "people.said.named.one": "{name}: {n} Gesicht bestätigt.",
   "people.said.named.many": "{name}: {n} Gesichter bestätigt.",
   "people.said.ignored.one": "{n} Gesicht ausgeblendet.",
@@ -521,6 +522,10 @@ export const de = {
   "people.ignored.one": "{n} Gesicht ausgeblendet",
   "people.ignored.many": "{n} Gesichter ausgeblendet",
   "people.unignore": "Wieder zeigen",
+  "people.unignore.question.one":
+    "Das ausgeblendete Gesicht wieder zeigen? Base fragt dann neu danach. Das lässt sich nicht zurücknehmen.",
+  "people.unignore.question.many":
+    "Alle {n} ausgeblendeten Gesichter wieder zeigen? Base fragt dann neu nach ihnen. Das lässt sich nicht zurücknehmen.",
   "people.unignored": "Base fragt wieder nach den ausgeblendeten Gesichtern.",
   "people.frames": "Gesichter zeigen",
   "people.on_photo": "Personen auf diesem Foto",
@@ -554,7 +559,8 @@ export const de = {
   "people.add.done.many": "{n} Gesichter zu {name} hinzugefügt.",
   "people.added": "Hinzugefügte Fotos …",
   "people.added.title": "Hinzugefügte Fotos von {name}",
-  "people.added.about": "Diese Gesichter kamen mit „Person hinzufügen“ dazu, aus Fotos, die Base sonst nicht zeigt.",
+  "people.added.about":
+    "Diese Gesichter sind bestätigt, aber Base zeigt ihr Foto nicht: Sie kamen mit „Person hinzufügen“ dazu, oder das Foto liegt in keinem Fotoordner mehr.",
   "people.added.none": "Es gibt keine hinzugefügten Fotos.",
   "people.added.remove": "Entfernen",
   "people.added.remove.which": "Gesicht {n} von {all} entfernen",
@@ -1037,7 +1043,7 @@ export const de = {
   "route.saved_after_delete": "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert.",
 
   "about.data": "Kartendaten der installierten Regionen:",
-  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0), kamadak-exif (BSD-2-Clause), whisper.cpp (MIT, separat installiert); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
+  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0), kamadak-exif (BSD-2-Clause), whisper.cpp (MIT, separat installiert), YuNet (MIT) und tract (MIT/Apache-2.0) für die Gesichter, AuraFace (Apache-2.0, separat geladen); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
   "about.slope": "Hangneigung und Höhenprofile sind aus einem Geländemodell berechnet. Sie sind Planungshilfen und ersetzen weder Lawinenlagebericht noch die Beurteilung im Gelände.",
 
   "legend.title": "Legende",
