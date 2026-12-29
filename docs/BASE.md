@@ -126,8 +126,9 @@ sicher behalten will, sichert den Datenordner und speichert es zusätzlich als P
 mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
 
 **Die Fotos in deinen Fotoordnern gehören nicht zu diesem Backup.** Base kopiert sie nicht; sichere diese
-Ordner selbst. Im Datenordner liegt nur, was Base über sie weiß, in `photos.sqlite`. Sichere diese Datei mit,
-und **kopiere sie nur, wenn Base geschlossen ist**, sonst kann in der Kopie etwas fehlen. Ohne sie müssen alle Fotos der Ordner neu eingeordnet werden, bei Zehntausenden dauert das viele Stunden.
+Ordner selbst. Im Datenordner liegt nur, was Base über sie weiß, in `photos.sqlite`. Sichere sie mit,
+**bei geschlossenem Base und immer zusammen mit `photos.sqlite-wal`**, falls diese Datei daneben liegt: Oft steht
+das Neueste nur dort. Wer den ganzen Datenordner kopiert, hat beides. Ohne sie müssen alle Fotos der Ordner neu eingeordnet werden, bei Zehntausenden dauert das viele Stunden.
 Nur `photo-previews/` darf fehlen: Die kleinen Vorschauen brauchen bei 30.000 Fotos etwa 1 GB, und Base
 macht sie beim nächsten Einlesen neu.
 
@@ -300,6 +301,8 @@ es bei jedem Start und wenn du auf „Neu einlesen“ klickst.
 **Was Base liest:** JPEG, HEIC, PNG und WebP. Videos, RAW-Dateien und Verknüpfungen lässt es aus und sagt,
 wie viele es waren. Für die kleinen Vorschauen, für HEIC in groß (auch für AVIF-Bilder, die auf `.heic`
 enden) und zum Einordnen muss `ffmpeg` installiert sein. Dateien mit der Endung `.avif` liest Base nicht.
+
+**Doppelte Fotos:** Liegt dasselbe Foto mehrmals in deinen Ordnern, zeigt und zählt Base es nur einmal.
 
 **Datum:** Es kommt aus den Aufnahmedaten im Foto, sonst aus dem Dateinamen (etwa
 `IMG-20240512-WA0003.jpg`). Fehlt beides, steht das Foto unter „Ohne Datum“.
