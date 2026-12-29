@@ -103,6 +103,7 @@ export const PEOPLE_CODES = [
   "photo_large",
   "faces_photo",
   "look_again",
+  "too_many_photos",
 ] as const;
 /** Those that others have too. */
 const OTHER_CODES = ["library_broken", "library_newer", "library_unavailable", "not_found", "storage", "file_away", "picture_tool"] as const;

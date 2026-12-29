@@ -24,7 +24,7 @@ const overview = (more = {}) => ({ persons: [EMMA], ignored: 0, groups: [], more
 /** A board whose core answers `core.now`, or what `core.wait` holds back. */
 async function boardWith(now, held = () => false) {
   const core = { now, asks: 0, wait: null, takenBack: 0, takeBack: async () => {} };
-  const seen = { changed: 0, told: [], failed: [], back: [] };
+  const seen = { changed: 0, stored: 0, told: [], failed: [], back: [] };
   const it = { core, seen, held };
   it.board = new PeopleBoard(
     {
@@ -33,6 +33,7 @@ async function boardWith(now, held = () => false) {
     },
     {
       changed: () => seen.changed++,
+      stored: () => seen.stored++,
       isHeld: (slot) => it.held(slot),
       told: (text) => seen.told.push(text),
       failed: (slot, code) => seen.failed.push([slot.key, code]),
@@ -387,4 +388,48 @@ test("a question goes with its person, or asks about the one that person became"
   assert.deepEqual(board.questions.map(({ question: { person } }) => person), ["emma", "emma"]);
   board.became("emma", null);
   assert.deepEqual(board.questions, []);
+});
+
+test("a person who was added can be taken back like an answer, and no card comes back for it", async () => {
+  const { board, core, seen } = await boardWith(overview({ groups: [group("a")] }));
+  await board.change(async () => {}, "added");
+  assert.equal(board.last.said, "added");
+  await board.undo("undone");
+  assert.equal(core.takenBack, 1);
+  assert.equal(board.last, null);
+  assert.deepEqual(names(board.groups), ["a0"]);
+  assert.deepEqual([seen.back, seen.told], [[], ["undone"]]);
+});
+
+test("an addition that failed, or that an answer followed, is not the last one", async () => {
+  const { board } = await boardWith(overview({ groups: [group("a")] }));
+  await assert.rejects(board.change(() => Promise.reject({ code: "storage" }), "added"));
+  assert.equal(board.last, null);
+  const adds = board.change(async () => {}, "added");
+  await board.answer(board.groups[0], named());
+  await adds;
+  assert.equal(board.last.said, "Emma");
+});
+
+test("whoever wants to know who is named hears of everything that was stored", async () => {
+  const { board, seen } = await boardWith(overview({ groups: [group("a"), group("b")] }));
+  await board.answer(board.groups[0], named());
+  assert.equal(seen.stored, 1);
+  await board.undo("undone");
+  await board.change(async () => {});
+  assert.equal(seen.stored, 3);
+  await board.answer(board.groups[0], named(() => Promise.reject({ code: "storage" })));
+  assert.equal(seen.stored, 3);
+});
+
+test("what is stored for the last account is no news for this one", async () => {
+  const { board, seen } = await boardWith(overview());
+  const it = later();
+  const change = board.change(() => it.promise, "added");
+  await settle();
+  board.reset();
+  it.resolve();
+  await change;
+  assert.equal(seen.stored, 0);
+  assert.equal(board.last, null);
 });

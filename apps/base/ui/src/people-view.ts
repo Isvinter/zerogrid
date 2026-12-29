@@ -9,6 +9,7 @@ import { button, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
 import { Soon } from "./library-logic";
 import { held, PeopleBoard, type Answer, type AnySlot } from "./people-board";
+import { AddedPhotos } from "./people-added";
 import { PeopleAnswers } from "./people-answers";
 import { GroupCard, pressOnce, QuestionCard, say, type PhotoWatch } from "./people-cards";
 import { FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, speakWith, type Act } from "./people-logic";
@@ -27,6 +28,8 @@ export interface PeopleHost {
   show(person: Person): void;
   /** A person has another name now, or became another one; `null`: they are gone. */
   personChanged(person: string, now: { id: string; name: string } | null): void;
+  /** Something was stored: others may have a name by now. */
+  stored(): void;
   /** Shows a photo in large. */
   openPhoto(hit: LibraryHit, watch: PhotoWatch): void;
   confirm(text: string): Promise<boolean>;
@@ -53,6 +56,7 @@ export class PeopleView {
   private readonly side: PeopleSide;
   private readonly rename: RenameDialog;
   readonly add: PersonAdd;
+  private readonly added: AddedPhotos;
   private readonly cards = new Map<AnySlot, AnyCard>();
   private readonly board: PeopleBoard;
   private readonly answers: PeopleAnswers;
@@ -80,9 +84,9 @@ export class PeopleView {
     for (const [el, id] of ids) el.id = `people-${id}`;
     this.board = new PeopleBoard(people, {
       changed: () => this.render(),
+      stored: () => host.stored(),
       isHeld: (slot) => this.cards.get(slot)?.isHeld() === true,
-      // The line belongs to the newest answer, which can be taken back.
-      told: (text) => (this.board.last === null || this.board.last.said === text ? this.tell(text) : this.speak(text)),
+      told: (text) => this.tellAnswer(text),
       failed: (slot, code) => {
         this.tell(t("people.said.failed", { problem: peopleProblem(code, "error.unknown") }));
         if (this.active && document.activeElement === document.body) this.focusCard(slot);
@@ -108,20 +112,21 @@ export class PeopleView {
     });
     this.add = new PersonAdd(document.getElementById("people-actions")!, {
       persons: () => this.board.persons,
-      store: (run) => this.store(run),
-      added: (text) => this.tell(text),
+      store: (run, said) => this.store(run, said),
+      added: (text) => this.tellAnswer(text),
       showError: (e) => host.showError(e),
       focusLost: () => this.focusTop(),
     });
     this.persons = new PersonList({
       show: (person) => host.show(person),
       rename: (person) => this.rename.open(person),
+      hasAdded: (person) => this.added.any(person),
+      added: (person) => this.added.open(person),
       remove: (person) => void this.remove(person),
     });
-    this.rename = new RenameDialog(
-      (person, name) => this.renamed(person, name),
-      (person) => this.persons.focus(person.id) || this.focusTop(),
-    );
+    const focusPerson = (person: Person) => this.persons.focus(person.id) || this.focusTop();
+    this.rename = new RenameDialog((person, name) => this.renamed(person, name), focusPerson);
+    this.added = new AddedPhotos((run) => this.store(run), focusPerson);
     this.failed.dataset.state = "error";
     this.failed.setAttribute("role", "status");
     this.live.setAttribute("role", "status");
@@ -165,6 +170,7 @@ export class PeopleView {
     this.acting = false;
     this.rename.reset();
     this.add.reset();
+    this.added.reset();
     this.cards.clear();
     this.groups.all = this.questions.all = false;
     this.toldText.textContent = this.live.textContent = "";
@@ -179,10 +185,13 @@ export class PeopleView {
     this.board.answered(face);
   }
 
-  /** Stores something that is no answer of a card; fails as it does. "Rückgängig" would be about that from now on, so it goes. */
-  private store(run: () => Promise<void>): Promise<void> {
+  /**
+   * Stores something that is no answer of a card; fails as it does. "Rückgängig" would be about that from now on, so it
+   * goes, or with `said` it is about this.
+   */
+  private store(run: () => Promise<void>, said?: string): Promise<void> {
     this.toldText.textContent = "";
-    return this.board.change(run);
+    return this.board.change(run, said);
   }
 
   // --- persons ------------------------------------------------------------------
@@ -386,6 +395,13 @@ export class PeopleView {
   private tell(text: string): void {
     this.show(text);
     this.speak(text);
+  }
+
+  /** The line belongs to the newest answer, which can be taken back. */
+  private tellAnswer(text: string): void {
+    const { last } = this.board;
+    if (last === null || last.said === text) this.tell(text);
+    else this.speak(text);
   }
 
   private speak(text: string): void {

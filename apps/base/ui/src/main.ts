@@ -317,6 +317,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.photo_large": true,
   "error.faces_photo": true,
   "error.look_again": true,
+  "error.too_many_photos": true,
   "error.book_busy": true,
   "error.book_finished": true,
   "error.book_damaged": true,
@@ -1014,6 +1015,7 @@ const peopleSettings = new PeopleSettings({
   forgotten: () => {
     libraryView.peopleForgotten();
     tourPeople.reset();
+    tourLabels.peopleReset();
   },
 });
 const libraryView = new LibraryView(labelRun, {
@@ -1025,6 +1027,7 @@ const libraryView = new LibraryView(labelRun, {
     tourLabels.openFresh({ media, tour });
   },
   tourName: (tour) => tours.titleOf(tour),
+  personsChanged: () => tourLabels.personsChanged(),
   clearMessage,
   showError,
 });
@@ -1161,6 +1164,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   foldersPage.reset();
   peopleSettings.reset();
   tourPeople.reset();
+  tourLabels.peopleReset();
   libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
@@ -1374,6 +1378,7 @@ async function start(): Promise<void> {
   });
   await events.onFacesRun((state) => {
     tourPeople.facesTold(state);
+    tourLabels.facesTold(state);
     peopleSettings.told(state);
     libraryView.facesTold(state);
   });

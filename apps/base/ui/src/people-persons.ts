@@ -12,6 +12,10 @@ export interface PersonListHost {
   /** Shows the photos of a person. */
   show(person: Person): void;
   rename(person: Person): void;
+  /** Whether faces were added to them that are shown nowhere else; does not take long. */
+  hasAdded(person: Person): Promise<boolean>;
+  /** Shows those. */
+  added(person: Person): void;
   remove(person: Person): void;
 }
 
@@ -23,6 +27,8 @@ interface Row {
   name: HTMLElement;
   photos: HTMLElement;
   more: HTMLButtonElement;
+  /** The menu is about to open. */
+  opening: boolean;
 }
 
 export class PersonList {
@@ -71,22 +77,31 @@ export class PersonList {
     more.setAttribute("aria-expanded", "false");
     for (const made of [open, more]) made.removeAttribute("id");
     const row: Row = {
-      el: make("li", "people-person"), person, open, more, face: make("span"), name: make("strong"), photos: make("span", "people-person-photos"),
+      el: make("li", "people-person"), person, open, more, opening: false, face: make("span"), name: make("strong"), photos: make("span", "people-person-photos"),
     };
     row.el.dataset.person = person.id;
     open.append(row.face, row.name, row.photos);
     open.addEventListener("click", () => this.host.show(row.person));
-    more.addEventListener("click", () => {
-      if (more.getAttribute("aria-expanded") === "true") return;
-      openMenu(more, [
-        { id: "rename", label: t("people.rename"), run: () => this.host.rename(row.person) },
-        { id: "remove", label: t("people.remove"), danger: true, run: () => this.host.remove(row.person) },
-      ], undefined, { id: "people-menu" });
-    });
+    more.addEventListener("click", () => void this.openMenu(row));
     row.el.append(open, more);
     this.rows.set(person.id, row);
     this.drawFace(row, person);
     return row;
+  }
+
+  private async openMenu(row: Row): Promise<void> {
+    const { more } = row;
+    if (row.opening || more.getAttribute("aria-expanded") === "true") return;
+    row.opening = true;
+    const hasAdded = await this.host.hasAdded(row.person);
+    row.opening = false;
+    // They are gone, or the tab is.
+    if (more.getClientRects().length === 0) return;
+    openMenu(more, [
+      { id: "rename", label: t("people.rename"), run: () => this.host.rename(row.person) },
+      ...(hasAdded ? [{ id: "added", label: t("people.added"), run: () => this.host.added(row.person) }] : []),
+      { id: "remove", label: t("people.remove"), danger: true, run: () => this.host.remove(row.person) },
+    ], undefined, { id: "people-menu" });
   }
 
   private fill(row: Row, person: Person): void {

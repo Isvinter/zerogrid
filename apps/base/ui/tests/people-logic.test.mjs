@@ -183,7 +183,7 @@ test("what is told of the run counts more than an answer that is older", async (
 });
 
 test("what is wrong with a photo somebody chose is said", () => {
-  for (const code of ["photo_large", "look_again", "faces_photo", "file_away", "picture_tool", "no_picture"]) {
+  for (const code of ["photo_large", "look_again", "too_many_photos", "faces_photo", "file_away", "picture_tool", "no_picture"]) {
     assert.notEqual(peopleProblem(code, "error.unknown"), de["error.unknown"], code);
   }
 });

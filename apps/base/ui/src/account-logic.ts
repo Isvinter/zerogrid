@@ -14,7 +14,7 @@ export function speakWith(texts: Say): void {
   say = texts;
 }
 
-const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders"] as const;
+const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders", "persons"] as const;
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
 export function claimWhat(claim: Claim): string {
@@ -43,9 +43,13 @@ export function claimQuestion(claim: Claim, name: string | null): string {
   return name === null ? say("account.claim.invite", { what, photos }) : say("account.claim", { what, name, photos });
 }
 
-/** What the removal of an account does to its photo folders; empty without any. */
-export function foldersNote(folders: number): string {
-  if (folders === 0) return "";
-  const forgotten = say(folders === 1 ? "account.remove.folders.one" : "account.remove.folders.many", { n: folders });
-  return `${forgotten} ${say("account.photos_stay")}`;
+/** What the removal of an account does to its photo folders and named persons; empty without any. */
+export function forgottenNote(folders: number, persons: number): string {
+  const parts: string[] = [];
+  if (folders > 0) parts.push(say(folders === 1 ? "account.remove.folders.one" : "account.remove.folders.many", { n: folders }));
+  if (persons > 0) {
+    const key = folders > 0 ? "account.remove.persons.too" : "account.remove.persons";
+    parts.push(say(persons === 1 ? `${key}.one` : `${key}.many`, { n: persons }));
+  }
+  return parts.length === 0 ? "" : [...parts, say("account.photos_stay")].join(" ");
 }

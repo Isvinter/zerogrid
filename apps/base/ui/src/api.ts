@@ -1154,6 +1154,8 @@ export interface OwnedCounts {
 export interface Claim extends OwnedCounts {
   /** Photo folders. */
   folders: number;
+  /** Named persons. */
+  persons: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -2058,10 +2060,14 @@ export const people = {
   /** `faces` do not matter; `others` are not among those. */
   ignore: (faces: string[], others: string[]) => invoke<void>("people_ignore", { faces, others }),
   answer: (face: string, person: string, yes: boolean) => invoke<void>("people_answer", { face, person, yes }),
-  /** Puts back what was before the last `name`, `ignore` or `answer`, once; `not_found`: there is nothing to put back. */
+  /** Puts back what was before the last `name`, `ignore`, `answer` or `add`, once; `not_found`: there is nothing to put back. */
   takeBack: () => invoke<void>("people_take_back"),
   /** Takes back all that was said of a face. */
   undo: (face: string) => invoke<void>("people_undo", { face }),
+  /** How many persons have a name. */
+  count: () => invoke<number>("people_count"),
+  /** The faces of a person that came with `add`, from photos that are shown nowhere. */
+  added: (person: string) => invoke<string[]>("people_added", { person }),
   /** The faces on a photo, from left to right. */
   onPhoto: ({ id, tour }: LibraryHit) => invoke<FaceOnPhoto[]>("people_on_photo", { id, tour }),
   /** The faces on any photo of this computer, which is only read; takes a second or two. */

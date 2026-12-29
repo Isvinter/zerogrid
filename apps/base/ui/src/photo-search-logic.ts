@@ -54,7 +54,7 @@ export interface FinderCounts {
   unlabelled: number;
   /** Some of those could get one. */
   can: boolean;
-  /** There are labels to look among. */
+  /** There are labels or names to look among. */
   searchable: boolean;
   /** The search goes over all tours. */
   everywhere: boolean;
@@ -231,7 +231,7 @@ export class ShownLabel<T = PhotoLabel> {
 /** What is known of the labels: of the open tour, or of all tours. */
 export interface Known extends LabelState {
   everywhere: boolean;
-  /** There are labels to look among, if only those of other tours. */
+  /** There are labels to look among, if only those of other tours, or names. */
   searchable: boolean;
 }
 
@@ -242,8 +242,36 @@ export interface KnownHost {
   read(all: boolean): Promise<LabelState | null>;
   /** No other look began since. */
   newest(): boolean;
+  /** Whether anybody has a name: the search finds those too. */
+  named(): Promise<boolean>;
   /** Whether other tours have labels; `null`: not asked since this tour was opened. */
   others: { elsewhere: boolean | null };
+}
+
+/** Whether anybody has a name. It is counted once, until `forget`. */
+export class NamedPersons {
+  private known: boolean | null = null;
+  private turn = 0;
+  private readonly count: () => Promise<number>;
+
+  constructor(count: () => Promise<number>) {
+    this.count = count;
+  }
+
+  /** Persons that cannot be counted are none. */
+  async any(): Promise<boolean> {
+    if (this.known !== null) return this.known;
+    const { turn } = this;
+    const persons = await this.count().catch(() => null);
+    if (persons !== null && turn === this.turn) this.known = persons > 0;
+    return persons !== null && persons > 0;
+  }
+
+  /** There may be others by now. */
+  forget(): void {
+    this.turn++;
+    this.known = null;
+  }
 }
 
 /**
@@ -258,12 +286,18 @@ export async function readKnown(host: KnownHost): Promise<Known | null> {
     const state = await host.read(everywhere);
     if (state === null || !host.newest()) return null;
     if (host.everywhere() !== everywhere) continue;
-    if (!everywhere && state.labelled === 0 && others.elsewhere === null) {
+    let named = false;
+    if (!everywhere && state.labelled === 0) {
+      named = await host.named();
+      if (!host.newest()) return null;
+      if (host.everywhere() !== everywhere) continue;
+    }
+    if (!everywhere && state.labelled === 0 && !named && others.elsewhere === null) {
       const all = await host.read(true);
       if (all === null || !host.newest()) return null;
       others.elsewhere = all.labelled > 0;
       if (host.everywhere() !== everywhere) continue;
     }
-    return { ...state, everywhere, searchable: everywhere || state.labelled > 0 || others.elsewhere === true };
+    return { ...state, everywhere, searchable: everywhere || state.labelled > 0 || named || others.elsewhere === true };
   }
 }

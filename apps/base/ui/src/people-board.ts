@@ -94,6 +94,8 @@ export interface BoardCore {
 
 export interface BoardHost {
   changed(): void;
+  /** Something was stored: others may have a name by now. */
+  stored(): void;
   /** The user works on this card: it must neither change nor move. */
   isHeld(slot: AnySlot): boolean;
   told(text: string): void;
@@ -120,8 +122,8 @@ export class PeopleBoard {
   questions: QuestionSlot[] = [];
   /** A code: why the last overview could not be read. */
   failed: string | null = null;
-  /** The last answer, as long as it can be taken back. */
-  last: { slot: AnySlot; at: number; said: string } | null = null;
+  /** The last answer, as long as it can be taken back; `slot` `null`: it was given on no card. */
+  last: { slot: AnySlot | null; at: number; said: string } | null = null;
   private moreGroups = 0;
   private moreQuestions = 0;
   /** The last overview, while cards held back what is new in it. */
@@ -267,35 +269,40 @@ export class PeopleBoard {
     if (last === null) return;
     this.last = null;
     const { account } = this;
-    this.away.add(last.slot);
+    const { slot } = last;
+    if (slot !== null) this.away.add(slot);
     this.begin();
     this.host.changed();
     try {
       await this.store(() => this.core.takeBack());
       if (account !== this.account) return;
-      this.putBack(last.slot, last.at);
+      if (slot !== null) this.putBack(slot, last.at);
     } catch (e) {
       if (account !== this.account) return;
-      this.away.delete(last.slot);
+      if (slot !== null) this.away.delete(slot);
       // `not_found`: there is nothing to take back, also the next time.
       if (answers === this.answers && codeOf(e) !== "not_found") this.last = last;
       this.end();
       throw e;
     }
-    this.host.back(last.slot);
+    if (slot !== null) this.host.back(slot);
     this.end();
     this.host.told(said);
   }
 
-  /** Runs something that changes persons, or many faces at once; fails as it does. */
-  async change(run: () => Promise<void>): Promise<void> {
+  /**
+   * Runs something that changes persons, or many faces at once; fails as it does. `said`: what is told of it, if it
+   * can be taken back like an answer.
+   */
+  async change(run: () => Promise<void>, said?: string): Promise<void> {
     const { account } = this;
     this.last = null;
-    this.answers++;
+    const answer = ++this.answers;
     this.begin();
     this.host.changed();
     try {
       await this.store(run);
+      if (said !== undefined && account === this.account && answer === this.answers) this.last = { slot: null, at: 0, said };
     } catch (e) {
       // Nobody is there to hear of it.
       if (account === this.account) throw e;
@@ -327,7 +334,11 @@ export class PeopleBoard {
   /** Runs it once all before it is stored, unless another account is open by then. */
   private store(run: () => Promise<void>): Promise<void> {
     const { account } = this;
-    const stored = this.queue.then(() => (account === this.account ? run() : undefined));
+    const stored = this.queue.then(async () => {
+      if (account !== this.account) return;
+      await run();
+      if (account === this.account) this.host.stored();
+    });
     this.queue = stored.catch(() => undefined);
     return stored;
   }

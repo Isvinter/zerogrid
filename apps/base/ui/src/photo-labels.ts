@@ -3,13 +3,13 @@
  * "Fotos", the label in the large view, and "Fotos einordnen" for all
  * photos in "Einstellungen → Kreativ". Only what is in sight asks the core.
  */
-import { photoSearch, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
+import { people, photoSearch, type FacesState, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import { PhotoHits } from "./photo-hits";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoFinder } from "./photo-search";
-import { looksFor, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
+import { looksFor, NamedPersons, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
 import type { PhotoStrip } from "./photos";
 import { beginOf, isFlight, isUsable } from "./tour-filter";
 import { day, type ToursPanel } from "./tours";
@@ -38,6 +38,7 @@ export class TourPhotoLabels {
   private state: Known | null = null;
   /** Other tours have labels; `null`: not asked since this one was opened. */
   private others: { elsewhere: boolean | null } = { elsewhere: null };
+  private readonly named = new NamedPersons(() => people.count());
   private readonly hits: PhotoHits;
   /** The tour of the hit being opened: the search stays for it. */
   private opening: string | null = null;
@@ -101,6 +102,24 @@ export class TourPhotoLabels {
     void this.look();
   }
 
+  /** `faces:run`. */
+  facesTold({ running, model }: FacesState): void {
+    if (running === null && model !== "loading") this.personsChanged();
+  }
+
+  /** Somebody may have a name by now, or nobody any more. A search that is there stays: it must not go under the user's hands. */
+  personsChanged(): void {
+    this.named.forget();
+    if (!this.state?.searchable) void this.look();
+  }
+
+  /** Another account is open, or none, or all persons were deleted: what is looked for may be a name. */
+  peopleReset(): void {
+    this.named.forget();
+    this.clear();
+    void this.look();
+  }
+
   /** Another tour is open, or this one was read anew. */
   private selected(detail: TrackDetail | null): void {
     const tour = detail !== null && !isFlight(detail.record) && this.photos.count() > 0 ? detail.record.id : null;
@@ -147,6 +166,7 @@ export class TourPhotoLabels {
         everywhere: () => this.finder.search.everywhere(),
         read: (all) => this.run.look(all ? null : [tour]),
         newest: () => look === this.looks,
+        named: () => this.named.any(),
         others: this.others,
       });
       if (known === null) return;

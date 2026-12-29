@@ -8,6 +8,7 @@ import {
   api,
   books,
   isCommandError,
+  people,
   photoFolders,
   type AccountDevice,
   type AccountInfo,
@@ -15,7 +16,7 @@ import {
   type Unlocked,
   type Unsynced,
 } from "./api";
-import { claimQuestion, foldersNote, speakWith } from "./account-logic";
+import { claimQuestion, forgottenNote, speakWith } from "./account-logic";
 import { currentLocale, t, type MessageKey } from "./i18n";
 
 speakWith(t);
@@ -745,6 +746,12 @@ export class AccountPanel {
     } catch (e) {
       api.log("error", `photo folders: ${isCommandError(e) ? e.code : String(e)}`);
     }
+    let persons = 0;
+    try {
+      persons = await people.count();
+    } catch (e) {
+      api.log("error", `persons: ${isCommandError(e) ? e.code : String(e)}`);
+    }
     // Closed, or opened again, meanwhile; or the account went.
     if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
     $("account-remove-unsynced").textContent = warning;
@@ -753,8 +760,8 @@ export class AccountPanel {
       n: count,
     });
     $("account-remove-books").hidden = count === 0;
-    $("account-remove-folders").textContent = foldersNote(folders);
-    $("account-remove-folders").hidden = folders === 0;
+    $("account-remove-folders").textContent = forgottenNote(folders, persons);
+    $("account-remove-folders").hidden = folders + persons === 0;
     this.renderRemove();
     if (!dialog.open) dialog.showModal();
     $("account-remove-password").focus();

@@ -35,6 +35,8 @@ export interface LibraryHost {
   openTour(tour: string, photo: string): void;
   /** The name of a tour as "Touren" shows it. */
   tourName(tour: string): string | null;
+  /** Something was stored about persons: others may have a name by now. */
+  personsChanged(): void;
   clearMessage(): void;
   showError(e: unknown): void;
 }
@@ -118,6 +120,7 @@ export class LibraryView {
       personChanged: (id, now) => {
         if (this.person?.id === id) this.person = now;
       },
+      stored: () => host.personsChanged(),
       openPhoto: (hit, watch) => this.openPhoto(hit, watch),
       confirm: (text) => host.confirm(text),
       clearMessage: () => host.clearMessage(),
@@ -313,14 +316,14 @@ export class LibraryView {
     const query = this.query();
     // The grid is asked for again once the photo is closed.
     if (this.holds(query)) {
-      this.waits = true;
+      this.hold();
       return;
     }
     const answer = await this.finds.ask(query);
     if (answer === null) return;
     // It was opened meanwhile.
     if (!answer.fresh && this.holds(query)) {
-      this.waits = true;
+      this.hold();
       return;
     }
     const { found } = this.finds;
@@ -334,6 +337,12 @@ export class LibraryView {
   /** A photo of a person is in large, and nothing else is looked for: after "Das ist nicht Emma" it is none of theirs, but must not close under the user's hands. */
   private holds(query: LibraryQuery): boolean {
     return this.photo.isOpen && this.fromPeople === null && this.person !== null && !this.finds.isFresh(query);
+  }
+
+  /** The photo stays, unless it is gone: then it closes itself. */
+  private hold(): void {
+    this.waits = true;
+    this.photo.again();
   }
 
   private drawPerson(): void {

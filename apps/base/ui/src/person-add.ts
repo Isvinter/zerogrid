@@ -16,8 +16,8 @@ import { PHOTO_EXTENSIONS } from "./tours";
 
 export interface PersonAddHost {
   persons(): readonly Known[];
-  /** Stores the person, after all that was said before; fails as it does. */
-  store(run: () => Promise<void>): Promise<void>;
+  /** Stores the person, after all that was said before; fails as it does. `said`: what `added` tells of it. */
+  store(run: () => Promise<void>, said: string): Promise<void>;
   /** It is done, and the dialog closed. */
   added(text: string): void;
   showError(e: unknown): void;
@@ -177,16 +177,17 @@ export class PersonAdd {
     const chosen = this.draft.chosen();
     let isDone = false;
     const name = personNamed(this.host.persons(), typed)?.name ?? typed;
+    const said = countedLine("people.add.done", chosen.length, { name });
     say(this.error, "");
     try {
       await this.host.store(async () => {
         await people.add(typed, chosen);
         isDone = true;
-      });
+      }, said);
       if (!isDone || account !== this.account) return;
       if (round === this.round) this.dialog.close();
       // Also if somebody closed it meanwhile.
-      this.host.added(countedLine("people.add.done", chosen.length, { name }));
+      this.host.added(said);
     } catch (e) {
       if (round !== this.round) {
         // It was closed meanwhile.
