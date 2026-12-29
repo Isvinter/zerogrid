@@ -14,6 +14,7 @@ use super::{FolderView, Photos, Started};
 use crate::account::Accounts;
 use crate::build::blocking;
 use crate::error::CommandResult;
+use crate::faces;
 use crate::photo_labels::commands::read_tours_in_background;
 
 /// Tells how far a folder is, at most twice a second, and once when that is over
@@ -61,6 +62,8 @@ fn read(handle: &AppHandle, begun: CommandResult<Option<Started>>) -> CommandRes
             #[cfg(test)]
             hold: &|| {},
         });
+        // Also if it was stopped: what was read stays.
+        faces::commands::search_by_itself(&handle);
     });
     Ok(())
 }
@@ -142,13 +145,16 @@ pub async fn library_folder_move(
 /// `library_reading` while another folder is read or waits for it.
 #[tauri::command]
 pub async fn library_folder_remove(handle: AppHandle, folder: Uuid) -> CommandResult<()> {
-    with_photos(handle, move |handle, photos, scope| {
+    with_photos(handle.clone(), move |handle, photos, scope| {
         if photos.remove(scope, folder)? {
             tell_over(handle, [folder]);
         }
         Ok(())
     })
-    .await
+    .await?;
+    // Faces went with the photos.
+    faces::commands::renew_in_background(&handle);
+    Ok(())
 }
 
 /// Reads what is new in this folder, which is next then, or in all. Returns at
@@ -175,7 +181,10 @@ pub async fn library_read_stop(handle: AppHandle) -> CommandResult<()> {
 /// `library_reading` while a folder is read or waits for it.
 #[tauri::command]
 pub async fn library_tidy(handle: AppHandle) -> CommandResult<usize> {
-    with_photos(handle, |_, photos, scope| photos.tidy(scope)).await
+    let tidied = with_photos(handle.clone(), |_, photos, scope| photos.tidy(scope)).await?;
+    // Faces went with the photos.
+    faces::commands::renew_in_background(&handle);
+    Ok(tidied)
 }
 
 /// How many photos `library_tidy` would forget now.

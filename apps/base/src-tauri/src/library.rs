@@ -30,17 +30,21 @@ use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadPro
 use serde::Serialize;
 use uuid::Uuid;
 
+pub use self::find::{local_of, zone};
 use self::notes::Notes;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::faces::Faces;
 
 const NOTHING_YET: ReadProgress = ReadProgress { done: 0, total: 0 };
 
 type Code = &'static str;
 
-/// Managed state: the library, of which there must be only one, and the run.
+/// Managed state: the library, of which there must be only one, the run, and what
+/// has to do with the faces on its photos.
 pub struct Photos {
     library: Result<Library, Code>,
+    pub faces: Faces,
     data_dir: PathBuf,
     notes: Notes,
     /// Never held for long: the window takes it when it closes.
@@ -212,6 +216,7 @@ impl Photos {
         });
         Photos {
             library,
+            faces: Faces::at(data_dir),
             data_dir: data_dir.to_owned(),
             notes: Notes::at(data_dir),
             run: Mutex::default(),

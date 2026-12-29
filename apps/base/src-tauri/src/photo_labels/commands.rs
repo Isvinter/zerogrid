@@ -15,6 +15,7 @@ use crate::book_models;
 use crate::books::Books;
 use crate::build::blocking;
 use crate::error::{CommandError, CommandResult};
+use crate::faces;
 use crate::library::Photos;
 
 /// Tells how far the run is: at most twice a second and before each request to
@@ -74,7 +75,8 @@ fn start(
     Ok(Some(heard))
 }
 
-/// Reads what is new in the tours and hands labels over, in a thread of its own.
+/// Reads what is new in the tours and hands labels over, in a thread of its own;
+/// then faces are searched, if the user wants that.
 /// To be called when photos came into a tour or a folder; one that comes while
 /// that thread is at work is followed by one more look. Does nothing before Base
 /// is set up.
@@ -94,6 +96,8 @@ pub fn read_tours_in_background(handle: &AppHandle) {
                 &handle.state::<Photos>(),
             );
         });
+        // What was read may have faces on it.
+        faces::commands::search_by_itself(&handle);
     });
 }
 

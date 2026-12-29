@@ -34,6 +34,7 @@ use crate::book_selftest::SELFTEST_BOOKS_ENV;
 use crate::books::Books;
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{Claim, CommandError, CommandResult};
+use crate::faces;
 use crate::library::{self, Photos};
 use crate::photo_labels::PhotoLabels;
 use crate::selftest::SELFTEST_SYNC_ENV;
@@ -216,8 +217,9 @@ fn switch<T>(
 /// not waited for, as it writes to nothing but its own folder. With an account
 /// open afterwards, the books made without one become its. Labelling the photos
 /// of the last account stops too; what a model says after that is not stored.
-/// So does the reading of its photo folders, once the account has changed: a
-/// wrong password does not end it. The folders of no account follow the books.
+/// So do the reading of its photo folders and the search for faces, once the
+/// account has changed: a wrong password does not end them. The folders, persons
+/// and faces of no account follow the books.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,
@@ -240,6 +242,7 @@ pub(crate) fn switch_with_books<T>(
             labels.stop();
             photos.stop();
             photos.forget_found();
+            photos.faces.close();
             // Before anybody can read or change them for the new account.
             photos.claim(accounts.scope());
         }
@@ -288,6 +291,7 @@ fn change_account<T>(
     }
     if changed {
         library::commands::start_by_itself(handle);
+        faces::commands::start_by_itself(handle);
     }
     result
 }
@@ -480,6 +484,7 @@ pub(crate) fn remove_account(
     }
     crate::media::forget_messages(app);
     photos.stop();
+    photos.faces.close();
     Ok(Removed {
         user,
         folders: photos.forget(user),

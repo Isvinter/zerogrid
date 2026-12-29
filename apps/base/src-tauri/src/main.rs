@@ -14,6 +14,7 @@ mod commands;
 mod data_adoption;
 mod error;
 mod events;
+mod faces;
 mod flights;
 mod library;
 mod library_selftest;
@@ -197,6 +198,7 @@ fn main() -> ExitCode {
                 let photos = handle.state::<library::Photos>();
                 photos.finish_pending(&handle.state::<App>(), &accounts);
                 library::commands::start_by_itself(&handle);
+                faces::commands::start_by_itself(&handle);
             });
             Ok(())
         })
@@ -312,6 +314,12 @@ fn main() -> ExitCode {
             library::commands::library_find,
             library::commands::library_photo,
             library::commands::library_show_file,
+            faces::commands::faces_state,
+            faces::commands::faces_model_load,
+            faces::commands::faces_model_cancel,
+            faces::commands::faces_set_on,
+            faces::commands::faces_start,
+            faces::commands::faces_stop,
             body::body_state,
             body::body_save,
             body::body_give_password,
@@ -472,6 +480,8 @@ fn main() -> ExitCode {
                     // Nor are the photos being read: the next start goes on.
                     if let Some(photos) = handle.try_state::<library::Photos>() {
                         photos.stop();
+                        // Nor is what looks for faces or loads the model for it.
+                        photos.faces.shut_down();
                     }
                     share::stop(handle);
                     build::shutdown(handle);

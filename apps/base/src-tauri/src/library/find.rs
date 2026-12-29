@@ -107,12 +107,12 @@ struct When {
 }
 
 /// The time zone of this computer.
-pub(super) fn zone() -> TimeZone {
+pub fn zone() -> TimeZone {
     TimeZone::try_system().unwrap_or(TimeZone::UTC)
 }
 
 /// The local time of a moment; `None` for one no calendar here can show.
-pub(super) fn local_of(ms: i64, zone: &TimeZone) -> Option<i64> {
+pub fn local_of(ms: i64, zone: &TimeZone) -> Option<i64> {
     let ms = Some(ms).filter(|ms| USABLE_MS.contains(ms))?;
     let offset = zone.to_offset(Timestamp::from_millisecond(ms).ok()?);
     Some(ms + i64::from(offset.seconds()) * 1000)
