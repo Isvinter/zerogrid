@@ -14,7 +14,7 @@ export function speakWith(texts: Say): void {
   say = texts;
 }
 
-const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders", "persons"] as const;
+const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders", "persons", "calendars", "own_days"] as const;
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
 export function claimWhat(claim: Claim): string {
@@ -27,12 +27,16 @@ export function claimWhat(claim: Claim): string {
 
 /**
  * Whether the entries may go to the account `name`; null: the one of the
- * invitation. A single entry goes without its number, in the singular.
+ * invitation. A single entry goes without its number, in the singular. `photos`
+ * in the texts is what is told of all that does not go along.
  */
 export function claimQuestion(claim: Claim, name: string | null): string {
   const total = KINDS.reduce((sum, kind) => sum + claim[kind], 0);
   const single = total === 1 ? KINDS.find((kind) => claim[kind] === 1) : undefined;
-  const photos = claim.folders > 0 ? ` ${say("account.photos_stay")}` : "";
+  const stays = [claim.folders > 0 ? say("account.photos_stay") : "", claim.days_unread ? say("account.claim.days_unread") : ""];
+  const photos = stays.map((sentence) => sentence && ` ${sentence}`).join("");
+  // Only the list that cannot be read is here.
+  if (total === 0) return `${photos} ${say("account.claim.go_on")}`.trim();
   if (single) {
     const what = say(`account.claim.${single}.single`);
     return name === null
@@ -52,4 +56,14 @@ export function forgottenNote(folders: number, persons: number): string {
     parts.push(say(persons === 1 ? `${key}.one` : `${key}.many`, { n: persons }));
   }
   return parts.length === 0 ? "" : [...parts, say("account.photos_stay")].join(" ");
+}
+
+/** What the removal of an account deletes of its photo calendars and birthdays; empty without any. */
+export function calendarsNote({ calendars, own_days, days_unread }: Pick<Claim, "calendars" | "own_days" | "days_unread">): string {
+  const counted = (key: "calendars" | "own_days", n: number) => say(`account.remove.${key}.${n === 1 ? "one" : "many"}`, { n });
+  const parts: string[] = [];
+  if (calendars > 0) parts.push(counted("calendars", calendars));
+  if (own_days > 0) parts.push(counted("own_days", own_days));
+  if (days_unread) parts.push(say("account.remove.days_unread"));
+  return parts.join(" ");
 }

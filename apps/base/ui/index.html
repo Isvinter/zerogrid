@@ -383,7 +383,9 @@
       <div class="view" id="view-creative" hidden>
         <div class="gear-bar">
           <button id="books-new" type="button" class="primary" data-i18n="books.new"></button>
+          <button id="calendars-new" type="button" data-i18n="calendars.new"></button>
         </div>
+        <p id="creative-busy" class="gear-note" hidden></p>
         <p id="books-empty" class="gear-empty" data-i18n="books.empty" hidden></p>
         <ul id="books-list" class="zg-list" aria-labelledby="view-title"></ul>
       </div>
@@ -452,6 +454,85 @@
         <details id="book-remarks" class="book-remarks" hidden>
           <summary id="book-remarks-count"></summary>
           <ul id="book-remarks-list"></ul>
+        </details>
+      </div>
+
+      <div class="view" id="view-creative-calendar-new" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <form id="calendar-new-form" class="gear-form" novalidate>
+          <div class="gear-field" role="group" aria-labelledby="calendar-new-first-label">
+            <span id="calendar-new-first-label" class="gear-field-label" data-i18n="calendars.new.first"></span>
+            <div class="gear-field-line">
+              <select id="calendar-new-month" autocomplete="off"></select>
+              <select id="calendar-new-year" autocomplete="off"></select>
+            </div>
+          </div>
+          <div class="gear-field">
+            <span id="calendar-new-period-label" class="gear-field-label" data-i18n="calendars.new.period"></span>
+            <div id="calendar-new-period" class="calendar-choices" role="radiogroup" aria-labelledby="calendar-new-period-label">
+              <label class="check"><input type="radio" name="calendar-period" value="year" /><span data-i18n="calendars.new.period.year"></span></label>
+              <label class="check"><input type="radio" name="calendar-period" value="three" /><span data-i18n="calendars.new.period.three"></span></label>
+              <label class="check"><input type="radio" name="calendar-period" value="all" /><span data-i18n="calendars.new.period.all"></span></label>
+              <label class="check"><input type="radio" name="calendar-period" value="years" /><span data-i18n="calendars.new.period.years"></span></label>
+            </div>
+            <div id="calendar-new-years" class="gear-field-line" hidden>
+              <input id="calendar-new-from" class="gear-number" type="text" inputmode="numeric" maxlength="4" autocomplete="off" />
+              <span class="gear-unit" data-i18n="calendars.new.period.till"></span>
+              <input id="calendar-new-to" class="gear-number" type="text" inputmode="numeric" maxlength="4" autocomplete="off" />
+            </div>
+          </div>
+          <div class="gear-field">
+            <span id="calendar-new-sources-label" class="gear-field-label" data-i18n="calendars.new.sources"></span>
+            <div id="calendar-new-sources" class="calendar-choices" role="group" aria-labelledby="calendar-new-sources-label"></div>
+          </div>
+          <div id="calendar-new-who" class="gear-field" hidden>
+            <span id="calendar-new-who-label" class="gear-field-label" data-i18n="calendars.new.persons"></span>
+            <div id="calendar-new-persons" role="group" aria-labelledby="calendar-new-who-label" aria-describedby="calendar-new-who-all"></div>
+            <span id="calendar-new-who-all" class="gear-field-label" data-i18n="calendars.new.persons.all"></span>
+          </div>
+          <div id="calendar-new-lands"></div>
+          <div id="calendar-new-days"></div>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="calendars.new.title"></span>
+            <input id="calendar-new-title" type="text" autocomplete="off" />
+          </label>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="calendars.new.below"></span>
+            <input id="calendar-new-below" type="text" autocomplete="off" />
+          </label>
+          <p id="calendar-new-found" role="status"></p>
+          <div id="calendar-new-hints" class="book-hints"></div>
+          <button id="calendar-new-create" type="submit" class="primary" data-i18n="calendars.new.create"></button>
+        </form>
+      </div>
+
+      <div class="view" id="view-creative-calendar" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div class="book-head">
+          <h2 id="calendar-title" class="book-title" tabindex="-1"></h2>
+          <button id="calendar-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+        </div>
+        <p id="calendar-facts" class="book-facts"></p>
+        <div id="calendar-finished" class="book-finished" hidden>
+          <button id="calendar-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
+          <div id="calendar-saved" role="status"></div>
+          <div id="calendar-news" role="status"></div>
+          <div id="calendar-sheet"></div>
+          <div id="calendar-whole" role="group" aria-labelledby="calendar-whole-title">
+            <h3 id="calendar-whole-title" class="book-edit-title" data-i18n="calendars.entries.year"></h3>
+          </div>
+        </div>
+        <div id="calendar-progress"></div>
+        <div id="calendar-halted" class="book-halted" hidden>
+          <p id="calendar-reason"></p>
+          <div class="gear-actions">
+            <button id="calendar-resume" type="button" class="primary" data-i18n="books.resume"></button>
+            <button id="calendar-resume-plain" type="button" data-i18n="books.resume.plain"></button>
+          </div>
+        </div>
+        <details id="calendar-remarks" class="book-remarks" hidden>
+          <summary id="calendar-remarks-count"></summary>
+          <ul id="calendar-remarks-list"></ul>
         </details>
       </div>
 
@@ -680,6 +761,7 @@
           <p id="book-models-status" class="book-models-status" role="status"></p>
           <p class="gear-note" data-i18n="books.models.about"></p>
         </section>
+        <section id="creative-days"></section>
         <section id="photo-labels-all" hidden></section>
       </div>
 
@@ -889,8 +971,9 @@
       <div id="action-bar" hidden></div>
       <p id="message" role="status"></p>
     </aside>
-    <!-- The stages of a book being made, for screen readers. -->
+    <!-- The stages of a book or a calendar being made, for screen readers. -->
     <p id="books-live" class="unseen" role="status"></p>
+    <p id="calendars-live" class="unseen" role="status"></p>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
       <!-- Above the map while it stands in place of the conversation in "Nachrichten". -->
@@ -1016,6 +1099,13 @@
         <button id="book-next" class="icon" type="button"></button>
         <p id="book-at" role="status"></p>
       </section>
+      <!-- The same for a finished calendar. -->
+      <section id="calendar-pane" hidden>
+        <button id="calendar-prev" class="icon" type="button"></button>
+        <div id="calendar-stage" tabindex="-1"></div>
+        <button id="calendar-next" class="icon" type="button"></button>
+        <p id="calendar-at" role="status"></p>
+      </section>
       <!-- In place of the map while "Fotos" is open. -->
       <section id="library-pane" hidden>
         <div id="library-scroll"></div>
@@ -1133,6 +1223,7 @@
     <dialog id="account-remove-dialog" aria-labelledby="account-remove-text">
       <p id="account-remove-unsynced" hidden></p>
       <p id="account-remove-books" hidden></p>
+      <p id="account-remove-calendars" hidden></p>
       <p id="account-remove-folders" hidden></p>
       <p id="account-remove-text"></p>
       <label class="stacked">
@@ -1143,6 +1234,33 @@
       <div class="row dialog-buttons">
         <button id="account-remove-cancel" type="button" data-i18n="account.cancel"></button>
         <button id="account-remove-confirm" type="button" class="primary" data-i18n="account.remove.yes"></button>
+      </div>
+    </dialog>
+    <dialog id="days-dialog" class="zg-dialog" aria-labelledby="days-title" aria-describedby="days-about">
+      <h2 id="days-title" data-i18n="calendars.days.title"></h2>
+      <p id="days-problem" class="zg-dialog-note error" role="alert" hidden></p>
+      <form id="days-form" novalidate>
+        <div id="days-fields"></div>
+        <p id="days-wrong" class="zg-form-error" role="alert" hidden></p>
+      </form>
+      <div id="days-said" role="status"></div>
+      <div id="days-list">
+        <p id="days-empty" class="zg-dialog-note" data-i18n="calendars.days.empty" hidden></p>
+        <table id="days-table" aria-labelledby="days-title" hidden>
+          <thead class="unseen">
+            <tr>
+              <th scope="col" data-i18n="calendars.days.day"></th>
+              <th scope="col" data-i18n="calendars.days.text"></th>
+              <th scope="col" data-i18n="calendars.days.kind"></th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="days-rows"></tbody>
+        </table>
+      </div>
+      <p id="days-about" class="zg-dialog-note" data-i18n="calendars.days.about"></p>
+      <div class="row dialog-buttons">
+        <button id="days-done" type="button" class="primary" data-i18n="calendars.days.done"></button>
       </div>
     </dialog>
     <dialog id="people-rename" class="zg-dialog" aria-labelledby="people-rename-title">

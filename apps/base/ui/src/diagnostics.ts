@@ -1009,9 +1009,11 @@ export async function openSection(section: Section): Promise<void> {
   const row =
     section === "creative-new"
       ? "books-new"
-      : area === "maps"
-        ? `maps-row-${section.slice("maps-".length)}`
-        : `settings-${section}`;
+      : section === "creative-calendar-new"
+        ? "calendars-new"
+        : area === "maps"
+          ? `maps-row-${section.slice("maps-".length)}`
+          : `settings-${section}`;
   clickElement(document.getElementById(row) as HTMLElement);
   await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
 }
@@ -1149,7 +1151,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
   ],
   speech: ["speech-status", "speech-help", "whisper-download", "whisper-cancel", "whisper-progress", "whisper-language"],
   "creative-models": [
-    "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
+    "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status", "creative-days-open",
   ],
   folders: ["folders-failed", "folders-add", "folders-list", "folders-live"],
   people: ["people-forget"],
@@ -3956,7 +3958,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "creative", "creative-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
+      "plan", "tours", "stats", "creative", "creative-new", "creative-calendar-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
       "settings", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};

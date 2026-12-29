@@ -4,7 +4,7 @@
  * suggestion the arrows chose; a click on a suggestion confirms it too.
  */
 import { button, make, textInput } from "./gear-form";
-import { currentLocale, t } from "./i18n";
+import { currentLocale, t, type MessageKey } from "./i18n";
 import { nameProblem, speakWith, suggest, type Known } from "./people-logic";
 
 speakWith(t, currentLocale);
@@ -16,6 +16,8 @@ export interface NameFieldHost {
   confirm(name: string): void;
   /** Something else is typed. */
   changed?(): void;
+  /** Why this is none; without it, what is wrong with the name of a person. */
+  problem?(typed: string): MessageKey | null;
 }
 
 /** Counts the fields: the ids of their lists tell them apart. */
@@ -41,8 +43,7 @@ export class NameField {
     error.id = `${id}-error`;
     error.setAttribute("role", "alert");
     go.removeAttribute("id");
-    input.placeholder = t("people.name");
-    input.setAttribute("aria-label", t("people.name"));
+    this.label = t("people.name");
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-autocomplete", "list");
     input.setAttribute("aria-controls", list.id);
@@ -82,6 +83,12 @@ export class NameField {
     this.open([]);
   }
 
+  /** What is to be typed. */
+  set label(text: string) {
+    this.input.placeholder = text;
+    this.input.setAttribute("aria-label", text);
+  }
+
   focus(): void {
     this.input.focus({ preventScroll: true });
   }
@@ -96,7 +103,7 @@ export class NameField {
 
   private confirm(name: string): void {
     this.open([]);
-    const problem = nameProblem(name);
+    const problem = this.host.problem ? this.host.problem(name) : nameProblem(name);
     if (problem !== null) {
       this.tell(t(problem));
       this.focus();

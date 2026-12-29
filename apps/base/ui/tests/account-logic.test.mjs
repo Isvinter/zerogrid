@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { claimQuestion, claimWhat, forgottenNote, speakWith } = await import("../src/account-logic.ts");
+const { calendarsNote, claimQuestion, claimWhat, forgottenNote, speakWith } = await import("../src/account-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
 
-const none = { tours: 0, routes: 0, flights: 0, gear: 0, modules: 0, folders: 0, persons: 0 };
+const none = { tours: 0, routes: 0, flights: 0, gear: 0, modules: 0, folders: 0, persons: 0, calendars: 0, own_days: 0, days_unread: false };
 
 test("what is taken over is counted, photo folders last", () => {
   assert.equal(claimWhat({ ...none, tours: 2 }), "2 Touren");
@@ -87,4 +87,42 @@ test("the removal names the photo folders and the persons", () => {
     forgottenNote(1, 4),
     `Base vergisst 1 Fotoordner und alles, was es über dessen Fotos weiß. Dazu vergisst es 4 benannte Personen und auf welchen Fotos sie sind. ${stay}`,
   );
+});
+
+test("calendars and birthdays go along by their number", () => {
+  assert.equal(claimWhat({ ...none, calendars: 1, own_days: 1 }), "1 Fotokalender und 1 Eintrag der Geburtstagsliste");
+  assert.equal(claimWhat({ ...none, tours: 2, calendars: 3, own_days: 6 }), "2 Touren, 3 Fotokalender und 6 Einträge der Geburtstagsliste");
+  assert.equal(
+    claimQuestion({ ...none, calendars: 1 }, "alex"),
+    "Der Fotokalender auf diesem Rechner gehört künftig zum Konto ‚alex‘. Fortfahren?",
+  );
+  assert.equal(
+    claimQuestion({ ...none, own_days: 1 }, null),
+    "Der Eintrag der Geburtstagsliste auf diesem Rechner gehört künftig zum Konto dieser Einladung. Fortfahren?",
+  );
+});
+
+test("a list of birthdays that cannot be read is told before a sign-in", () => {
+  const stays = "Die Geburtstagsliste auf diesem Rechner lässt sich nicht lesen und bleibt zurück.";
+  assert.equal(
+    claimQuestion({ ...none, tours: 2, days_unread: true }, "alex"),
+    `Auf diesem Rechner sind 2 Touren. Sie gehören künftig zum Konto ‚alex‘. ${stays} Fortfahren?`,
+  );
+  assert.equal(
+    claimQuestion({ ...none, routes: 1, days_unread: true }, null),
+    `Die Route auf diesem Rechner gehört künftig zum Konto dieser Einladung. ${stays} Fortfahren?`,
+  );
+  // Nothing else is here.
+  assert.equal(claimQuestion({ ...none, days_unread: true }, "alex"), `${stays} Fortfahren?`);
+});
+
+test("the removal names the calendars and the birthdays", () => {
+  const note = (calendars, own_days, days_unread = false) => calendarsNote({ calendars, own_days, days_unread });
+  assert.equal(note(0, 0), "");
+  assert.equal(note(1, 0), "1 Fotokalender wird gelöscht. Es gibt ihn sonst nirgends.");
+  assert.equal(note(2, 0), "2 Fotokalender werden gelöscht. Es gibt sie sonst nirgends.");
+  assert.equal(note(0, 1), "Die Geburtstagsliste mit 1 Eintrag wird gelöscht.");
+  assert.equal(note(0, 6), "Die Geburtstagsliste mit 6 Einträgen wird gelöscht.");
+  assert.equal(note(1, 6), "1 Fotokalender wird gelöscht. Es gibt ihn sonst nirgends. Die Geburtstagsliste mit 6 Einträgen wird gelöscht.");
+  assert.equal(note(0, 0, true), "Die Geburtstagsliste lässt sich nicht lesen. Auch sie wird gelöscht.");
 });

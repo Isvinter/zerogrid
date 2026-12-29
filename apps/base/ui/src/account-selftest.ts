@@ -147,7 +147,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const cancelShown = !$("account-gate-cancel").hidden;
       await redeem(alexCode, alexPassword);
       await until("question to take over", confirmOpen, 20_000);
-      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1, persons: 0 }, null);
+      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1, persons: 0, calendars: 0, own_days: 0, days_unread: false }, null);
       return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren und 1 Fotoordner");
     });
 

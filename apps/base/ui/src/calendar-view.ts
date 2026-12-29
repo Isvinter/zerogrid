@@ -1,0 +1,201 @@
+/**
+ * The photo calendars of the area "Kreativ": what a calendar has beyond
+ * `creative-work.ts`. The way to a new one is `calendar-new.ts`; a finished one lies
+ * open in place of the map (`calendar-pages.ts`), with its birthdays, holidays and
+ * hints beside it (`calendar-panel.ts`).
+ */
+import { save } from "@tauri-apps/plugin-dialog";
+import type { BarAction } from "./action-bar";
+import { calendarPageUrl, calendars, people, type CalendarAsked, type CalendarEntry, type OpenCalendar, type RunningCalendar } from "./api";
+import { isGone } from "./books-logic";
+import { Birthdays } from "./calendar-birthdays";
+import { DayList, speakWith as speakOfDays } from "./calendar-days";
+import { calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
+import { CalendarNew } from "./calendar-new";
+import { CalendarPages, type MadeWork } from "./calendar-pages";
+import { CalendarPanel } from "./calendar-panel";
+import type { CreativeList } from "./creative-list";
+import { WorkView, type WorkHost } from "./creative-work";
+import { currentLocale, t } from "./i18n";
+import { PdfButton } from "./pdf-button";
+import type { Section } from "./shell";
+
+export interface CalendarHost extends WorkHost {
+  /** Its text for the user, to be shown elsewhere. */
+  describeError(e: unknown): string;
+}
+
+/** Pixels of a cover in the list: the least the core draws (`calendar://`). */
+const COVER_PX = 200;
+
+speakWith(t, currentLocale);
+speakOfDays(t, currentLocale);
+
+/** The calendars of the core. */
+const core = {
+  overview: async () => {
+    const { calendars: entries, running } = await calendars.overview();
+    return { entries, running };
+  },
+  remarks: async (id: string) => (await calendars.open(id)).remarks,
+  cancel: calendars.cancel,
+  resume: calendars.resume,
+  delete: calendars.delete,
+};
+
+/** The calendar with its sheets, or `null` while it is not finished. */
+const madeOf = (calendar: OpenCalendar): MadeWork | null => (calendar.made === null ? null : { entry: calendar.entry, made: calendar.made });
+
+export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenCalendar> {
+  /** For the self-test only: where to save a file of this name, instead of the dialog. */
+  autoSave: ((name: string) => string | null) | null = null;
+
+  private readonly days: DayList;
+  private readonly birthdays: Birthdays;
+  private readonly newCalendar: CalendarNew;
+  private readonly pages: CalendarPages;
+  private readonly panel: CalendarPanel;
+  private readonly pdf: PdfButton;
+
+  constructor(
+    private readonly works: CreativeList,
+    host: CalendarHost,
+  ) {
+    super("calendar", "creative-calendar", "creative-calendar-new", core, works, host);
+    this.days = new DayList({
+      read: calendars.preset,
+      write: calendars.setPreset,
+      changed: () => {
+        this.birthdays.render();
+        this.newCalendar.daysRead();
+      },
+      failed: (e) => isGone(e) || this.birthdays.failed(e),
+    });
+    this.birthdays = new Birthdays(this.days, {
+      persons: async () => (await people.overview()).persons,
+      stored: () => void this.act(() => this.readAgain()),
+      describeError: (e) => host.describeError(e),
+      showError: (e) => host.showError(e),
+    });
+    this.newCalendar = new CalendarNew(this.days, this.birthdays, {
+      created: (id) => void this.created(id),
+      showError: (e) => host.showError(e),
+    });
+    this.panel = new CalendarPanel(this.birthdays, {
+      changed: (calendar) => this.calendarChanged(calendar),
+      showError: (e) => host.showError(e),
+    });
+    this.pages = new CalendarPages({
+      turned: (work, at) => this.panel.show(work, at),
+      seen: () => undefined,
+      mayTurn: () => true,
+      closed: () => undefined,
+    });
+    this.pdf = new PdfButton(
+      "calendars",
+      {
+        work: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
+        choose: async (name) =>
+          this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
+        showMessage: (text) => host.showMessage(text),
+        showError: (e) => host.showError(e),
+      },
+      { drawing: () => false, ready: () => Promise.resolve(), write: ({ id }, print, path) => calendars.pdf(id, print, path) },
+      (title) => t("calendars.file", { title: title || t("calendars.no_title") }),
+      t("calendars.pdf.home"),
+    );
+    document.getElementById("calendars-new")!.addEventListener("click", () => this.begin(null));
+    // "Einstellungen → Kreativ" has the list, too.
+    document.getElementById("creative-days")!.append(this.birthdays.line("creative-days-open"));
+  }
+
+  private begin(asked: CalendarAsked | null): void {
+    const why = this.works.whyBusy();
+    if (why !== "") {
+      this.host.show("creative");
+      this.host.showMessage(why);
+      return;
+    }
+    this.host.show("creative-calendar-new");
+    void this.newCalendar.open(asked);
+  }
+
+  arrange(): void {
+    const work = this.hasPages() && this.shown ? madeOf(this.shown) : null;
+    if (work !== null) this.pages.show(work);
+    else this.pages.close();
+  }
+
+  override setActive(section: Section): void {
+    super.setActive(section);
+    if (section === "creative-models") void this.days.refresh();
+  }
+
+  override reset(): void {
+    super.reset();
+    this.newCalendar.reset();
+    this.birthdays.reset();
+    this.days.reset();
+  }
+
+  override async refresh(): Promise<void> {
+    // Its line is in sight there, also when the account changes.
+    if (this.host.current() === "creative-models") void this.days.refresh();
+    await super.refresh();
+  }
+
+  /** The list of birthdays is another one: the open calendar may not have it yet. */
+  private async readAgain(): Promise<void> {
+    const { opens } = this;
+    if (!this.hasPages() || this.shown === null) return;
+    const calendar = await calendars.open(this.shown.entry.id);
+    // An answer to a change that is under way tells it too, and is newer.
+    if (opens === this.opens && this.hasPages() && !this.panel.busy) this.calendarChanged(calendar);
+  }
+
+  private calendarChanged(calendar: OpenCalendar): void {
+    const { shown } = this;
+    this.changed(calendar);
+    // Only another look makes a PDF out of date, not that the list is another one.
+    const looks = (of: OpenCalendar | null) => of?.made?.pages.map(({ key }) => key).join();
+    if (shown?.entry.id === calendar.entry.id && looks(shown) !== looks(calendar)) this.pdf.changed(calendar.entry.id);
+  }
+
+  protected read(id: string): Promise<OpenCalendar> {
+    return calendars.open(id);
+  }
+
+  protected progressOf({ stage, done, total }: RunningCalendar): string {
+    return progressText(stage, done, total);
+  }
+
+  protected titleOf(entry: CalendarEntry): string {
+    return calendarTitle(entry);
+  }
+
+  protected orderedTitle({ asked }: OpenCalendar): string {
+    return asked.order.title;
+  }
+
+  protected factsOf(entry: CalendarEntry): string {
+    return calendarFacts(entry);
+  }
+
+  protected coverUrl(id: string, key: string): string {
+    return calendarPageUrl(id, 0, key, COVER_PX);
+  }
+
+  protected actions({ asked }: OpenCalendar): BarAction[] {
+    return [{ id: "again", label: t("books.again"), run: () => this.begin(asked) }];
+  }
+
+  protected opened(_calendar: OpenCalendar, other: boolean): void {
+    if (other) this.pdf.clear();
+    void this.days.refresh();
+  }
+
+  protected forget(id?: string): void {
+    this.pdf.stop(id);
+    if (id === undefined) this.panel.reset();
+  }
+}

@@ -7,6 +7,7 @@
 import {
   api,
   books,
+  calendars,
   isCommandError,
   people,
   photoFolders,
@@ -16,7 +17,7 @@ import {
   type Unlocked,
   type Unsynced,
 } from "./api";
-import { claimQuestion, forgottenNote, speakWith } from "./account-logic";
+import { calendarsNote, claimQuestion, forgottenNote, speakWith } from "./account-logic";
 import { currentLocale, t, type MessageKey } from "./i18n";
 
 speakWith(t);
@@ -752,6 +753,12 @@ export class AccountPanel {
     } catch (e) {
       api.log("error", `persons: ${isCommandError(e) ? e.code : String(e)}`);
     }
+    let ofCalendars = { calendars: 0, own_days: 0, days_unread: false };
+    try {
+      ofCalendars = await calendars.ofAccount();
+    } catch (e) {
+      api.log("error", `calendars: ${isCommandError(e) ? e.code : String(e)}`);
+    }
     // Closed, or opened again, meanwhile; or the account went.
     if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
     $("account-remove-unsynced").textContent = warning;
@@ -760,6 +767,9 @@ export class AccountPanel {
       n: count,
     });
     $("account-remove-books").hidden = count === 0;
+    const note = calendarsNote(ofCalendars);
+    $("account-remove-calendars").textContent = note;
+    $("account-remove-calendars").hidden = note === "";
     $("account-remove-folders").textContent = forgottenNote(folders, persons);
     $("account-remove-folders").hidden = folders + persons === 0;
     this.renderRemove();
@@ -804,7 +814,7 @@ export class AccountPanel {
       if (opened === this.removeOpened) this.closeRemove();
     } catch (e) {
       // The account is gone and the dialog with it.
-      if (isCommandError(e) && (e.code === "books_left" || e.code === "library_left")) this.host.removedWith(e);
+      if (isCommandError(e) && ["books_left", "calendars_left", "library_left"].includes(e.code)) this.host.removedWith(e);
       else if (opened === this.removeOpened) {
         this.sayRemove(accountErrorText(e), true);
         field.focus();
