@@ -51,6 +51,16 @@ export class GroupDraft {
     return Math.max(0, this.group.size - this.chosen().length - this.off.size);
   }
 
+  /** It is known who this one is: it is neither confirmed nor refused here any more. */
+  drop(face: string): void {
+    const { size, faces, examples } = this.group;
+    if (!faces.includes(face)) return;
+    const without = (list: string[]) => list.filter((own) => own !== face);
+    this.group = { ...this.group, size: size - 1, faces: without(faces), examples: without(examples) };
+    this.off.delete(face);
+    this.seen.delete(face);
+  }
+
   get touched(): boolean {
     return this.all || this.off.size > 0;
   }
@@ -258,6 +268,7 @@ export class PeopleBoard {
     }
     if (account !== this.account) return;
     this.away.delete(slot);
+    if (slot.kind === "question") this.dropFromGroups(slot.question.face);
     if (answer === this.answers) this.last = { slot, at, said };
     this.end();
     this.host.told(said);
@@ -311,12 +322,28 @@ export class PeopleBoard {
     }
   }
 
-  /** The user said something of a face elsewhere: it is not asked about any more, also if its card is held. */
+  /**
+   * The user said something of a face elsewhere: it is not asked about any more, also if its card is held. Else the
+   * answer of a group it still stands in would take the place of that.
+   */
   answered(face: string): void {
-    const left = this.questions.filter(({ question }) => question.face !== face);
-    if (left.length === this.questions.length) return;
-    this.questions = left;
+    const questions = this.questions.filter(({ question }) => question.face !== face);
+    const left = this.dropFromGroups(face);
+    if (!left && questions.length === this.questions.length) return;
+    this.questions = questions;
     this.host.changed();
+  }
+
+  /** `false`: it was in none. */
+  private dropFromGroups(face: string): boolean {
+    // One whose answer is not stored yet may come back.
+    const groups = [...this.groups, ...this.away].filter((slot) => slot.kind === "group" && slot.faces.includes(face)) as GroupSlot[];
+    for (const slot of groups) {
+      slot.draft.drop(face);
+      slot.faces = slot.draft.group.faces;
+    }
+    this.groups = this.groups.filter(({ faces }) => faces.length > 0);
+    return groups.length > 0;
   }
 
   /** A person is another one now, or gone (`null`): so are the questions about them. */
@@ -349,7 +376,8 @@ export class PeopleBoard {
 
   private putBack(slot: AnySlot, at: number): void {
     const list = this.listOf(slot);
-    list.splice(Math.min(at, list.length), 0, slot);
+    // All its faces may have been named elsewhere meanwhile.
+    if (slot.faces.length > 0) list.splice(Math.min(at, list.length), 0, slot);
     this.away.delete(slot);
   }
 

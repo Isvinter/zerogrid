@@ -380,6 +380,55 @@ test("a face that was answered elsewhere takes its question along, also a held o
   assert.equal(seen.changed, changed + 1);
 });
 
+test("a face that was named elsewhere leaves the group it stands in, also a held one", async () => {
+  const it = await boardWith(overview({ groups: [group("a"), group("b", 1)], questions: [question("p")] }));
+  const { board, core } = it;
+  const [slot, single] = board.groups;
+  slot.typed = "Emma";
+  for (const face of ["a0", "a1", "a2"]) slot.draft.see(face);
+  slot.draft.toggle("a1");
+  it.held = (one) => one === slot || one === single;
+  // The next overview knows it already, but a held card does not follow.
+  core.now = overview({ groups: [{ size: 3, faces: ["a2", "a3", "a4"], examples: ["a2", "a3", "a4"] }] });
+  board.answered("a0");
+  assert.deepEqual([slot.faces, slot.draft.shown(), slot.draft.group.size], [["a1", "a2", "a3", "a4"], ["a1", "a2"], 4]);
+  // Whoever was taken out of it and named elsewhere is nobody's "Nein" either.
+  board.answered("a1");
+  assert.deepEqual([slot.draft.chosen(), slot.draft.others(), slot.draft.rest()], [["a2"], [], 2]);
+  await board.ask();
+  assert.equal(board.groups[0], slot);
+  assert.deepEqual([slot.typed, slot.draft.chosen()], ["Emma", ["a2"]]);
+  // Of the other one nothing is left.
+  board.groups.push(single);
+  board.answered("b0");
+  assert.deepEqual(board.groups, [slot]);
+});
+
+test("a card that is on its way does not come back with a face that was named meanwhile", async () => {
+  const { board, seen } = await boardWith(overview({ groups: [group("a")] }));
+  const [slot] = board.groups;
+  const stored = later();
+  const answer = board.answer(slot, named(() => stored.promise));
+  board.answered("a0");
+  stored.reject({ code: "unknown", message: "" });
+  await answer;
+  assert.equal(seen.failed.length, 1);
+  assert.deepEqual([board.groups[0], slot.faces[0]], [slot, "a1"]);
+});
+
+test("an answered question takes its face out of a held group", async () => {
+  const it = await boardWith(overview({ groups: [group("a")], questions: [question("p")] }));
+  const { board, core } = it;
+  const [slot] = board.groups;
+  it.held = (one) => one === slot;
+  // Somebody was named meanwhile whom one of the group could be.
+  core.now = overview({ questions: [question("a0"), question("p")] });
+  await board.ask();
+  assert.deepEqual([names(board.groups), names(board.questions)], [["a0"], ["a0", "p"]]);
+  await board.answer(board.questions[0], named());
+  assert.deepEqual(slot.draft.shown(), ["a1", "a2"]);
+});
+
 test("a question goes with its person, or asks about the one that person became", async () => {
   const it = await boardWith(overview({ questions: [question("p"), question("q", "oma")] }));
   const { board } = it;
