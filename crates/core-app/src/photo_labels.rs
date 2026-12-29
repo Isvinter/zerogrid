@@ -68,6 +68,13 @@ impl App {
         })
     }
 
+    /// Whose tours are seen now, and their photos that were deleted, alone or with
+    /// their tour. Only of these it is sure: others may just not be here (yet).
+    pub fn deleted_photos(&self) -> Result<(Scope, HashSet<Uuid>), AppError> {
+        let inner = self.shared.inner();
+        Ok((inner.storage.scope(), inner.storage.deleted_photos()?))
+    }
+
     /// One of [`App::tour_photos`].
     pub fn tour_photo(&self, media: Uuid) -> Result<(TourPhoto, bool), AppError> {
         let photos = {

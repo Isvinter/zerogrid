@@ -613,7 +613,8 @@ fn a_file_somebody_else_read_is_not_read_again() {
     fs::write(&file, bytes).unwrap();
     let to_time = fs::File::options().write(true).open(&file).unwrap();
     to_time.set_modified(was).unwrap();
-    library.keep_tour_prints(None, &HashSet::new()).unwrap();
+    let known = library.tour_prints(None).unwrap().into_keys().collect();
+    library.forget_tour_prints(None, &known).unwrap();
     // It is done by another thread, while this one is at the photos before.
     let asked = Cell::new(0);
     let go_on = || {
@@ -633,7 +634,8 @@ fn reading_the_tours_ends_when_it_is_told_to() {
     setup.folder("a", &["c.jpg"]);
     let place = &setup.place;
     let library = place.photos.library().unwrap();
-    library.keep_tour_prints(None, &HashSet::new()).unwrap();
+    let known = library.tour_prints(None).unwrap().into_keys().collect();
+    library.forget_tour_prints(None, &known).unwrap();
     let go_on = || library.tour_prints(None).unwrap().is_empty();
     hand_over(&place.app, &setup.accounts, &place.photos, None, &go_on).unwrap();
     assert_eq!(library.tour_prints(None).unwrap().len(), 1);

@@ -783,7 +783,9 @@ fn prints_of_tour_photos_belong_to_their_owner() {
     f.library.claim(alex).unwrap();
     assert!(f.library.tour_prints(None).unwrap().is_empty());
     assert_eq!(f.library.tours_with(Some(alex), &[8; 32]).unwrap(), [a, b]);
-    f.library.keep_tour_prints(Some(alex), &[b].into()).unwrap();
+    f.library
+        .forget_tour_prints(Some(alex), &[a, c].into())
+        .unwrap();
     assert_eq!(f.library.tours_with(Some(alex), &[8; 32]).unwrap(), [b]);
     f.library.delete_of(alex).unwrap();
     assert_eq!(f.rows("tour_prints"), 1);

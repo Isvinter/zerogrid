@@ -2,7 +2,7 @@
 //! database. What is known of one holds for all: the model is asked once.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use core_app::{App, AppError, TourPhotos};
@@ -116,41 +116,73 @@ impl<'a> Twins<'a> {
         is_new
     }
 
-    /// All photos of tours, with whether their files are here. Those that are not
-    /// among them were deleted: what is known of these is forgotten, for good also
-    /// what the user said of their faces. So nothing is unless it is sure that these
-    /// are the tours of the owner. `None` if nobody needs the photos.
+    /// All photos of tours, with whether their files are here. `None`: another
+    /// account is open.
     fn tour_photos(&self) -> CommandResult<Option<Vec<(TourPhoto, bool)>>> {
+        let _job = self.accounts.job();
+        let TourPhotos { scope, photos, .. } = self.app.tour_photos()?;
+        let is_mine = self.may_store() && owner_of(scope).ok() == Some(self.owner);
+        Ok(is_mine.then_some(photos))
+    }
+
+    /// The photos with a known content that the user deleted. Those that are only not
+    /// here do not count: a sync may bring them back, as after an older backup was
+    /// restored. To be asked while a job is held.
+    fn deleted(&self, library: &Library) -> CommandResult<HashSet<Uuid>> {
+        let (scope, mut deleted) = self.app.deleted_photos()?;
+        let is_mine = || self.may_store() && owner_of(scope).ok() == Some(self.owner);
+        // The tours of an account that could not take over its photos are not here.
+        if deleted.is_empty() || !is_mine() || self.photos.are_meant_for_somebody() {
+            return Ok(HashSet::new());
+        }
+        let known = library.tour_prints(self.owner)?;
+        deleted.retain(|photo| known.contains_key(photo));
+        Ok(deleted)
+    }
+
+    /// Forgets what is known of deleted photos, for good also what the user said of
+    /// their faces. One of them may be in another tour by now, so first the contents
+    /// of all others are read; if that must not be, nothing is forgotten yet.
+    fn forget_deleted(&self, files: Files) -> CommandResult<()> {
         let Some(library) = self.library else {
-            return Ok(None);
+            return Ok(());
         };
-        if self.library()?.is_none() && library.tour_prints(self.owner)?.is_empty() {
-            return Ok(None);
+        let deleted = {
+            let _job = self.accounts.job();
+            self.deleted(library)?
+        };
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        let Some(photos) = self.tour_photos()? else {
+            return Ok(());
+        };
+        for (photo, _) in photos.into_iter().filter(|(_, here)| *here) {
+            if !(self.go_on)() {
+                return Ok(());
+            }
+            let print = self.print(library, photo.media, files)?;
+            if print.is_none() && files == Files::Known {
+                return Ok(());
+            }
         }
         let _job = self.accounts.job();
-        if !self.may_store() {
-            return Ok(None);
-        }
-        let TourPhotos { scope, photos, .. } = self.app.tour_photos()?;
-        if owner_of(scope).ok() != Some(self.owner) {
-            return Ok(None);
-        }
-        // The tours of an account that could not take over its photos are not here.
-        if !self.photos.are_meant_for_somebody() {
-            let all = photos.iter().map(|(photo, _)| photo.media).collect();
-            library.keep_tour_prints(self.owner, &all)?;
-        }
-        Ok(Some(photos))
+        // One that came back meanwhile stays, and one that was deleted since then too:
+        // it may be in a tour that was not looked at.
+        let mut still = self.deleted(library)?;
+        still.retain(|photo| deleted.contains(photo));
+        Ok(library.forget_tour_prints(self.owner, &still)?)
     }
 
     /// Gives a photo the label the same content has elsewhere; both ways. Returns
     /// how many. No lock is held while a file is read, and `go_on` is asked between
     /// two of them.
     pub fn hand_over(&self, files: Files) -> CommandResult<usize> {
-        let Some(photos) = self.tour_photos()? else {
+        self.forget_deleted(files)?;
+        let Some(library) = self.library()? else {
             return Ok(0);
         };
-        let Some(library) = self.library()? else {
+        let Some(photos) = self.tour_photos()? else {
             return Ok(0);
         };
         let (mut labelled, mut unlabelled) = (Vec::new(), Vec::new());

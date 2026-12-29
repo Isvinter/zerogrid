@@ -1,14 +1,17 @@
 //! What a look at the photos of tours means for the faces on them.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::fs;
+use std::sync::Arc;
 
 use photo_library::{Library, NewFace, Owner, Verdict};
 
+use super::handover::{Files, Twins};
 use super::*;
 use crate::account::Accounts;
 use crate::account::tests::ALEX;
-use crate::books::tests::Place;
+use crate::books::tests::{GPX, Place, Quiet};
 use crate::faces::tests::print;
 use crate::library::tests::{Folders, accounts_of, add_and_read};
 
@@ -103,6 +106,90 @@ fn a_deleted_photo_takes_its_faces_with_it() {
         assert!(!known(&place, MINE).contains(&photo));
         assert_eq!(known(&place, MINE).len(), 1);
     }
+}
+
+#[test]
+fn a_deleted_tour_takes_the_faces_on_its_photos_with_it() {
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    confirmed(&place, MINE, photos_of(&place)[0]);
+    crate::media::delete_tour(&place.app, place.tour).unwrap();
+    look(&place, &accounts);
+    assert!(faces(&place, MINE).is_empty() && known(&place, MINE).is_empty());
+}
+
+#[test]
+fn what_is_only_absent_was_not_deleted() {
+    let mut place = Place::new();
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    let photo = photos_of(&place)[0];
+    let face = confirmed(&place, MINE, photo);
+    let open = |name| App::open(&place.dir.join(name), Arc::new(Quiet)).unwrap();
+    let (fresh, again) = (open("fresh.sqlite"), open("outdoor.sqlite"));
+    // The tours are lost, or older than the photos: another device still has them.
+    place.app = fresh;
+    look(&place, &accounts);
+    assert!(photos_of(&place).is_empty());
+    assert_eq!(faces(&place, MINE), [face]);
+    // The tour came back under its id.
+    place.app = again;
+    look(&place, &accounts);
+    assert_eq!(faces(&place, MINE), [face]);
+    let verdicts = library(&place).verdicts(MINE).unwrap();
+    assert!(matches!(verdicts[&face][..], [Verdict::Is(_)]));
+    // Only now it is deleted.
+    crate::media::delete_photo(&place.app, photo).unwrap();
+    look(&place, &accounts);
+    assert!(faces(&place, MINE).is_empty());
+}
+
+#[test]
+fn a_photo_that_moved_to_another_tour_keeps_its_faces() {
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    let photo = photos_of(&place)[0];
+    let face = confirmed(&place, MINE, photo);
+    let other = place.app.import_gpx(GPX, None).unwrap()[0].id;
+    let file = place.app.photo_file(photo).unwrap();
+    place.app.add_photo_file(other, &file, 0).unwrap();
+    crate::media::delete_photo(&place.app, photo).unwrap();
+    // Whoever does not read the new one does not know that it is the same.
+    let twins = Twins::of(&place.app, &accounts, &place.photos, MINE, &|| true);
+    twins.hand_over(Files::Known).unwrap();
+    assert_eq!(faces(&place, MINE), [face]);
+    look(&place, &accounts);
+    assert_eq!(faces(&place, MINE), [face]);
+    assert!(!known(&place, MINE).contains(&photo));
+}
+
+#[test]
+fn what_is_deleted_while_the_others_are_read_goes_the_next_time() {
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    let photos = photos_of(&place);
+    crate::media::delete_photo(&place.app, photos[0]).unwrap();
+    let asked = Cell::new(0);
+    let go_on = || {
+        asked.set(asked.get() + 1);
+        // Before the first of the others is read.
+        if asked.get() == 3 {
+            crate::media::delete_photo(&place.app, photos[1]).unwrap();
+        }
+        true
+    };
+    let twins = Twins::of(&place.app, &accounts, &place.photos, MINE, &go_on);
+    twins.hand_over(Files::Read).unwrap();
+    assert_eq!(known(&place, MINE), [photos[1]].into());
+    look(&place, &accounts);
+    assert!(known(&place, MINE).is_empty());
 }
 
 #[test]

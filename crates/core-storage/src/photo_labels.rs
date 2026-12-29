@@ -5,6 +5,7 @@
 //! The rows of `track_media` are only ever updated in place, never replaced
 //! (`INSERT OR REPLACE` would delete the row first, and the label with it).
 
+use std::collections::HashSet;
 use std::fmt;
 
 use rusqlite::{Row, params};
@@ -220,6 +221,20 @@ impl Storage {
                 started_at_ms: row.get(3)?,
             })
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The photos that were deleted, alone or with their tour, those of flights too. One
+    /// that is neither here nor among the living was never here, or is not any more, as
+    /// after an older backup was restored: that says nothing of it.
+    pub fn deleted_photos(&self) -> Result<HashSet<Uuid>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.id FROM tracks t JOIN track_media m ON m.track_id = t.id
+             WHERE m.kind = 'photo' AND (m.deleted_at IS NOT NULL OR t.deleted_at IS NOT NULL)
+                 AND {}",
+            self.scope.owns("t.owner")
+        ))?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

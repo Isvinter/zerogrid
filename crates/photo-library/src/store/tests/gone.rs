@@ -82,7 +82,8 @@ fn a_photo_that_is_still_somewhere_keeps_all_its_faces() {
     assert!(f.unsearched(None).is_empty());
     // In that of another owner does not count.
     f.tour(USER, 3, 1);
-    f.library.keep_tour_prints(None, &[].into()).unwrap();
+    let deleted = [1, 2, 3].map(Uuid::from_u128).into();
+    f.library.forget_tour_prints(None, &deleted).unwrap();
     assert_eq!((f.ids(None), f.pictures()), (vec![], 0));
 }
 
@@ -101,15 +102,17 @@ fn a_deleted_tour_photo_takes_all_its_faces_with_it() {
     for face in faces {
         f.say(None, face, Is(emma));
     }
-    let all = [1, 2, 3, 4].map(Uuid::from_u128).into();
-    f.library.keep_tour_prints(None, &all).unwrap();
+    // One that nobody knows.
+    let other = [Uuid::from_u128(9)].into();
+    f.library.forget_tour_prints(None, &other).unwrap();
     assert_eq!(f.ids(None), faces);
-    let second = [Uuid::from_u128(3)].into();
-    f.library.keep_tour_prints(None, &second).unwrap();
+    let all_but_3 = [1, 2, 4].map(Uuid::from_u128).into();
+    f.library.forget_tour_prints(None, &all_but_3).unwrap();
     assert_eq!((f.ids(None), f.pictures()), (faces[1..].to_vec(), 2));
     assert_eq!((f.rows("verdicts"), f.rows("face_reads")), (2, 2));
     // The person stays, also without a face.
-    f.library.keep_tour_prints(None, &[].into()).unwrap();
+    let third = [Uuid::from_u128(3)].into();
+    f.library.forget_tour_prints(None, &third).unwrap();
     f.library.tidy(None).unwrap();
     assert_eq!(f.ids(None), [faces[2]]);
     assert_eq!(f.names(None).len(), 1);

@@ -130,11 +130,17 @@ impl Library {
         })
     }
 
-    /// Forgets the prints of all other photos of the owner's tours: these were deleted
-    /// for good. All faces go with a content that is in no folder and no tour now.
-    pub fn keep_tour_prints(&self, owner: Owner, keep: &HashSet<Uuid>) -> Result<(), LibraryError> {
+    /// Forgets the prints of these photos of the owner's tours, which the user deleted.
+    /// All faces go with a content that is in no folder and no tour now, for good also
+    /// those the user said something of: never to be called for photos that are only
+    /// not to be found.
+    pub fn forget_tour_prints(
+        &self,
+        owner: Owner,
+        deleted: &HashSet<Uuid>,
+    ) -> Result<(), LibraryError> {
         let mut known = self.tour_prints(owner)?;
-        known.retain(|media, _| !keep.contains(media));
+        known.retain(|media, _| deleted.contains(media));
         if known.is_empty() {
             return Ok(());
         }
