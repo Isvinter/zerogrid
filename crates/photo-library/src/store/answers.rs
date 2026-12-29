@@ -32,9 +32,9 @@ pub struct Answer<'a> {
     pub instead_of: Option<Uuid>,
 }
 
-/// What was said of the faces before an [`Answer`].
+/// What was said of the faces before an [`Answer`], or before a person was added.
 pub struct Before {
-    /// The person, if the answer made them.
+    /// The person, if they were made then.
     made: Option<Uuid>,
     said: Vec<(Uuid, Vec<Verdict>)>,
 }
@@ -106,9 +106,9 @@ impl Library {
         })
     }
 
-    /// Puts back what was said of the faces before an answer, in place of all that is
-    /// said of them now. What went since stays away; a person whom the answer made
-    /// goes if nothing is said of them any more.
+    /// Puts back what was said of the faces before, in place of all that is said of
+    /// them now. What went since stays away; a person who was made then goes if nothing
+    /// is said of them any more, and so does a face whose photo Base does not have.
     pub fn take_back(&self, owner: Owner, before: &Before) -> Result<(), LibraryError> {
         let owner = owner_key(owner);
         self.write_faces(|tx, gone| {
@@ -136,26 +136,33 @@ impl Library {
 
     /// Keeps faces the user chose on any photos, as [`Library::add_face`], and that
     /// they are the person of this name, made if there is none: all of them, or
-    /// nothing. `NotFound` without any.
+    /// nothing. `NotFound` without any. Returns the person, and what
+    /// [`Library::take_back`] needs.
     pub fn add_person(
         &self,
         owner: Owner,
         name: &str,
         faces: &[([u8; 32], NewFace)],
-    ) -> Result<Uuid, LibraryError> {
+    ) -> Result<(Uuid, Before), LibraryError> {
         let name = Name::of(name)?;
         if faces.is_empty() {
             return Err(LibraryError::NotFound);
         }
         let pictures = self.make_pictures(faces.iter().map(|(_, face)| face))?;
         let owner = owner_key(owner);
-        self.write(|tx| {
-            let (person, _) = name.found_or_made(tx, &owner)?;
+        self.write_new_faces(|tx, _, new| {
+            let (person, is_new) = name.found_or_made(tx, &owner)?;
+            let mut said: Vec<(Uuid, Vec<Verdict>)> = Vec::with_capacity(faces.len());
             for ((photo, face), picture) in faces.iter().zip(&pictures) {
-                let face = self.keep_face(tx, &owner, photo, face, picture)?;
+                let face = self.keep_face(tx, &owner, photo, face, picture, new)?;
+                // Chosen twice, only the first time tells how it was before.
+                if said.iter().all(|(known, _)| *known != face) {
+                    said.push((face, said_of(tx, face)?));
+                }
                 decide(tx, &owner, face, Verdict::Is(person))?;
             }
-            Ok(person)
+            let made = is_new.then_some(person);
+            Ok((person, Before { made, said }))
         })
     }
 }

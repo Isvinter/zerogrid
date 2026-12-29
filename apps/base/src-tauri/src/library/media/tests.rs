@@ -149,8 +149,8 @@ fn the_picture_of_a_face_is_served_to_its_owner_only() {
     let seen = get(&s, &format!("{mine}?face"));
     assert_eq!((seen.status(), mime(&seen)), (StatusCode::OK, "image/jpeg"));
     assert_eq!(seen.body(), picture);
-    // Kept by the page as a preview is.
-    assert!(seen.headers().get(header::CACHE_CONTROL).is_none());
+    // The page keeps none, also not for the next account.
+    assert_eq!(seen.headers()[header::CACHE_CONTROL], "no-store");
     let status = |path: String| get(&s, &path).status();
     let (_, path) = s.folder("a", &["1.jpg"]);
     let photo = s.id(&path.join("1.jpg"));

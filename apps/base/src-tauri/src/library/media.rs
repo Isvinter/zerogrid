@@ -81,8 +81,16 @@ fn face(app: &App, photos: &Photos, id: Uuid, range: Option<&str>) -> Made {
     let (scope, _) = app.photo_changes();
     let picture = photos.library()?.face_picture(owner_of(scope)?, id)?;
     let seen = picture.and_then(|picture| small(&picture, range));
+    let seen = seen.map(not_kept);
     // By now another account may be open.
     Ok(seen.filter(|_| app.photo_changes().0 == scope))
+}
+
+/// The page would keep it, up to 100 MB of a photo, also for the next account.
+fn not_kept(mut view: Response<Vec<u8>>) -> Response<Vec<u8>> {
+    let keep_none = header::HeaderValue::from_static("no-store");
+    view.headers_mut().insert(header::CACHE_CONTROL, keep_none);
+    view
 }
 
 /// What `make` makes of a photo of the open account, if that is still the open
@@ -131,14 +139,11 @@ fn answer(
         let Some((path, file)) = library.open_file(owner, id)? else {
             return Ok(None);
         };
-        let Some(mut view) = whole(&path, file, range, tools) else {
+        let Some(view) = whole(&path, file, range, tools) else {
             return Ok(None);
         };
-        // The page would keep up to 100 MB of each, also for the next account.
-        let keep_none = header::HeaderValue::from_static("no-store");
-        view.headers_mut().insert(header::CACHE_CONTROL, keep_none);
         // The tool opened it by its path: it must still be the same.
-        Ok(library.open_file(owner, id)?.map(|_| view))
+        Ok(library.open_file(owner, id)?.map(|_| not_kept(view)))
     })
 }
 

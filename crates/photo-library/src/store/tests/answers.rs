@@ -245,7 +245,10 @@ fn what_went_meanwhile_does_not_come_back() {
 fn a_person_is_added_with_chosen_faces() {
     let f = Fixture::new();
     let [a, ..] = f.five();
-    let add = |name, faces: &[_]| f.library.add_person(None, name, faces);
+    let add = |name, faces: &[_]| {
+        let added = f.library.add_person(None, name, faces);
+        added.map(|(person, _)| person)
+    };
     // The first is known from the tour, at nearly the same place.
     let emma = add("Emma", &[([1; 32], face(0.005)), ([9; 32], face(0.1))]).unwrap();
     assert_eq!((f.ids(None).len(), f.pictures()), (6, 6));
@@ -264,7 +267,10 @@ fn a_person_is_added_with_chosen_faces() {
 fn nobody_is_added_without_a_face() {
     let f = Fixture::new();
     let chosen = [([9; 32], face(0.1)), ([8; 32], face(0.1))];
-    let add = |name, faces: &[_]| f.library.add_person(None, name, faces);
+    let add = |name, faces: &[_]| {
+        let added = f.library.add_person(None, name, faces);
+        added.map(|(person, _)| person)
+    };
     assert_eq!(add("Emma", &chosen), Err(LibraryError::FacesOff));
     f.library.set_faces_on(None, true).unwrap();
     assert_eq!(add("Emma", &[]), Err(NOT_FOUND));
@@ -278,6 +284,48 @@ fn nobody_is_added_without_a_face() {
     .unwrap();
     assert!(add("Emma", &chosen).is_err());
     assert!(f.names(None).is_empty() && f.ids(None).is_empty());
+    assert_eq!(f.pictures(), 0);
+}
+
+#[test]
+fn a_person_who_was_added_can_be_taken_back() {
+    let f = Fixture::new();
+    let [a, b, ..] = f.five();
+    let oma = f.named(None, "Oma");
+    f.say(None, a, Is(oma));
+    f.say(None, b, IsNot(oma));
+    let before = f.all_said();
+    let add = |name, faces: &[_]| f.library.add_person(None, name, faces).ok().unwrap();
+    // Two that are known, and one photo from elsewhere, some of them chosen twice.
+    let chosen = [
+        ([1; 32], face(0.0)),
+        ([1; 32], face(0.0)),
+        ([1; 32], face(0.2)),
+        ([9; 32], face(0.1)),
+        ([9; 32], face(0.1)),
+    ];
+    let (emma, back) = add("Emma", &chosen);
+    assert_eq!((f.ids(None).len(), f.pictures()), (6, 6));
+    assert_eq!(f.said(None, a), [Is(emma)]);
+    f.library.take_back(None, &back).unwrap();
+    assert_eq!(f.all_said(), before);
+    assert_eq!(f.names(None), [Some("Oma".into())]);
+    assert_eq!((f.ids(None).len(), f.pictures()), (5, 5));
+
+    // Who was there before stays, with what was said of an added face since then.
+    let (_, _) = add("Oma", &chosen[3..4]);
+    let before = f.all_said();
+    let (_, back) = add("Emma", &chosen[3..4]);
+    f.library.take_back(None, &back).unwrap();
+    assert_eq!(f.all_said(), before);
+    assert_eq!((f.ids(None).len(), f.pictures()), (6, 6));
+
+    // A face on a photo of Base stays, too: the search would find it again.
+    f.tour(None, 2, 2);
+    let (_, back) = add("Emma", &[([2; 32], face(0.1))]);
+    f.library.take_back(None, &back).unwrap();
+    assert_eq!((f.ids(None).len(), f.pictures()), (7, 7));
+    assert_eq!(f.all_said(), before);
 }
 
 #[test]

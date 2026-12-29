@@ -392,21 +392,34 @@ fn a_dialog_that_ends_leaves_nothing() {
 }
 
 #[test]
-fn adding_somebody_ends_what_could_be_taken_back() {
+fn who_was_added_can_be_taken_back() {
     needs_ffmpeg!();
     let setup = Setup::new();
     let there = tempfile::tempdir().unwrap();
     let photo = draw(there.path(), 3);
     setup.look(&photo).unwrap();
     let kept = setup.library().add_face(None, &[9; 32], &new_face(1, 0.1));
+    let kept = kept.unwrap();
     let said = Answer {
         whom: Whom::Named("Emma"),
-        faces: &[kept.unwrap()],
+        faces: &[kept],
         others: &[],
         instead_of: None,
     };
-    let (_, before) = setup.library().answer(None, &said).ok().unwrap();
-    *setup.faces().last() = Some((None, before));
-    setup.add("Oma", &[(&photo, 0)]).unwrap();
-    assert!(setup.faces().last().is_none());
+    let photos = &setup.place.photos;
+    photos.answer(&setup.accounts, &said).unwrap();
+    let before = setup.library().verdicts(None).unwrap();
+    let oma = setup.add("Oma", &[(&photo, 0)]).unwrap();
+    let library = setup.library();
+    let content = print_of(&photo).unwrap();
+    let added = library.faces_with(None, &content).unwrap()[0].id;
+    let picture = library.face_picture(None, added).unwrap().unwrap();
+    assert_eq!(library.verdicts(None).unwrap()[&added], [Verdict::Is(oma)]);
+    photos.take_back(&setup.accounts).unwrap();
+    // Nothing is left of it, and the answer before it stays.
+    assert_eq!(library.verdicts(None).unwrap(), before);
+    assert_eq!(library.persons(None).unwrap().len(), 1);
+    assert_eq!(setup.found().len(), 1);
+    assert!(!picture.exists());
+    assert_eq!(code(photos.take_back(&setup.accounts)), "not_found");
 }

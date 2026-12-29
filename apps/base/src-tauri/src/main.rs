@@ -332,6 +332,7 @@ fn main() -> ExitCode {
             faces::people::people_forget_all,
             faces::people::people_count,
             faces::people::people_on_photo,
+            faces::people::people_added,
             faces::add::people_add_look,
             faces::add::people_add,
             faces::add::people_add_end,

@@ -229,6 +229,41 @@ fn a_picture_that_cannot_be_written_stores_nothing() {
 }
 
 #[test]
+fn no_picture_is_left_of_what_was_not_stored() {
+    let f = Fixture::new();
+    f.tour(None, 1, 1);
+    f.tour(None, 2, 2);
+    let kept = f.found(None, 1);
+    let db = Connection::open(f.dir.path().join("data").join(FILE)).unwrap();
+    // The first face goes well, the second does not.
+    db.execute_batch(
+        "CREATE TRIGGER no BEFORE INSERT ON faces WHEN NEW.x > 0.5
+         BEGIN SELECT RAISE(ABORT, 'no'); END",
+    )
+    .unwrap();
+    let put = |content: u8| {
+        let faces = [face(0.1), face(0.7)];
+        let put = f.library.put_faces(None, &[content; 32], 2, &faces);
+        assert!(put.is_err());
+    };
+    put(2);
+    assert_eq!((f.ids(None), f.pictures()), (vec![kept], 1));
+    // One that was there before keeps its picture.
+    put(1);
+    assert_eq!((f.ids(None), f.pictures()), (vec![kept], 1));
+    // Only the end fails.
+    db.execute_batch(
+        "DROP TRIGGER no;
+         CREATE TABLE a (id INTEGER PRIMARY KEY);
+         CREATE TABLE b (a REFERENCES a (id) DEFERRABLE INITIALLY DEFERRED);
+         CREATE TRIGGER late AFTER INSERT ON faces BEGIN INSERT INTO b VALUES (7); END",
+    )
+    .unwrap();
+    assert!(f.library.add_face(None, &[9; 32], &face(0.1)).is_err());
+    assert_eq!((f.ids(None), f.pictures()), (vec![kept], 1));
+}
+
+#[test]
 fn places_are_those_of_the_faces() {
     let f = Fixture::new();
     let a = f.folder(None, "a");

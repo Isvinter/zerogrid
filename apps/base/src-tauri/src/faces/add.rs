@@ -281,7 +281,8 @@ impl Photos {
         let person = self.change_people(accounts, |library, owner, _| {
             let picked = adding.seen().picked(owner, chosen);
             let picked = picked.ok_or_else(|| refused("look_again"))?;
-            Ok((library.add_person(owner, name, &picked)?, None))
+            let (person, before) = library.add_person(owner, name, &picked)?;
+            Ok((person, Some(before)))
         })?;
         adding.forget();
         Ok(person)
@@ -304,7 +305,7 @@ pub async fn people_add_look(handle: AppHandle, path: PathBuf) -> CommandResult<
 }
 
 /// These faces are the person of this name, made if there is none: all of them, or
-/// nothing is stored. Returns who it is. Codes: `person_name`, `faces_off`,
+/// nothing is stored. Returns who it is. `people_take_back` undoes it. Codes: `person_name`, `faces_off`,
 /// `too_many_photos` above 20, `look_again` if a photo is not in memory any more,
 /// `not_found` without a face.
 #[tauri::command]

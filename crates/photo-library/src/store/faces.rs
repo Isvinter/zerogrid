@@ -197,12 +197,13 @@ impl Library {
     ) -> Result<Vec<Uuid>, LibraryError> {
         let pictures = self.make_pictures(faces)?;
         let owner = owner_key(owner);
-        self.write_faces(|tx, gone| {
+        self.write_new_faces(|tx, gone, new| {
             if !is_on(tx, &owner)? || !is_somewhere(tx, &owner, photo)? {
                 return Ok(Vec::new());
             }
             let old = kept_faces(tx, &owner, photo)?;
-            let ids = self.store(tx, &owner, photo, &old, faces, &pictures)?;
+            let found: Vec<_> = faces.iter().zip(&pictures).collect();
+            let ids = self.store(tx, &owner, photo, &old, &found, new)?;
             for old in old.iter().filter(|old| !ids.contains(&old.id)) {
                 match old.is_decided {
                     true => self.face_pictures.give_up(old.id),
@@ -232,7 +233,7 @@ impl Library {
     ) -> Result<Uuid, LibraryError> {
         let picture = self.face_pictures.make(&face.picture)?;
         let owner = owner_key(owner);
-        self.write(|tx| self.keep_face(tx, &owner, photo, face, &picture))
+        self.write_new_faces(|tx, _, new| self.keep_face(tx, &owner, photo, face, &picture, new))
     }
 
     /// As [`Library::add_face`].
@@ -243,19 +244,13 @@ impl Library {
         photo: &[u8; 32],
         face: &NewFace,
         picture: &Option<Made>,
+        new: &mut Vec<Uuid>,
     ) -> Result<Uuid, LibraryError> {
         if !is_on(tx, owner)? {
             return Err(LibraryError::FacesOff);
         }
         let old = kept_faces(tx, owner, photo)?;
-        let ids = self.store(
-            tx,
-            owner,
-            photo,
-            &old,
-            std::slice::from_ref(face),
-            std::slice::from_ref(picture),
-        )?;
+        let ids = self.store(tx, owner, photo, &old, &[(face, picture)], new)?;
         ids.first().copied().ok_or(LibraryError::NotFound)
     }
 
@@ -270,17 +265,17 @@ impl Library {
             .collect()
     }
 
-    /// Each of `faces` in place of the same one of `old`, or as a new one.
+    /// Each of `faces` in place of the same one of `old`, or as one of `new`.
     fn store(
         &self,
         tx: &Transaction,
         owner: &[u8],
         photo: &[u8; 32],
         old: &[Kept],
-        faces: &[NewFace],
-        pictures: &[Option<Made>],
+        faces: &[(&NewFace, &Option<Made>)],
+        new: &mut Vec<Uuid>,
     ) -> Result<Vec<Uuid>, LibraryError> {
-        let areas: Vec<[f32; 4]> = faces.iter().map(|face| face.area).collect();
+        let areas: Vec<[f32; 4]> = faces.iter().map(|(face, _)| face.area).collect();
         let mut stmt = tx.prepare_cached(
             "INSERT INTO faces (id, owner, photo, x, y, w, h, width_px, score, print)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
@@ -289,8 +284,11 @@ impl Library {
                  print = excluded.print",
         )?;
         let mut ids = Vec::new();
-        for ((face, picture), same) in faces.iter().zip(pictures).zip(same_faces(old, &areas)) {
-            let id = same.unwrap_or_else(Uuid::now_v7);
+        for ((face, picture), same) in faces.iter().zip(same_faces(old, &areas)) {
+            let id = same.unwrap_or_else(|| {
+                new.push(Uuid::now_v7());
+                new[new.len() - 1]
+            });
             let [x, y, w, h] = face.area;
             stmt.execute(params![
                 id,

@@ -237,6 +237,20 @@ impl Library {
         Ok(done)
     }
 
+    /// As [`Library::write_faces`]. If it fails the pictures of the new faces that
+    /// `change` collects last go again.
+    fn write_new_faces<T>(
+        &self,
+        change: impl FnOnce(&Transaction, &mut Vec<Uuid>, &mut Vec<Uuid>) -> Result<T, LibraryError>,
+    ) -> Result<T, LibraryError> {
+        let mut new = Vec::new();
+        let done = self.write_faces(|tx, gone| change(tx, gone, &mut new));
+        if done.is_err() {
+            new.iter().for_each(|face| self.face_pictures.remove(*face));
+        }
+        done
+    }
+
     /// Empties the log, which still has what was overwritten in the file. While
     /// somebody else reads the file that cannot be done; the next start does it then.
     fn cut_log(&self) {

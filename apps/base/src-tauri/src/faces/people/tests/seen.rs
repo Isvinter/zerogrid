@@ -61,11 +61,23 @@ fn a_person_has_the_photos_that_are_shown() {
     assert_eq!(setup.found().len(), 6);
 }
 
+fn label() -> core_storage::PhotoLabel {
+    core_storage::PhotoLabel {
+        kind: "landscape".into(),
+        people: 1,
+        words: vec!["Berg".into()],
+        sentence: "Ein Bild.".into(),
+        model: "gespielt:1b".into(),
+        version: 1,
+        made_at_ms: 1,
+    }
+}
+
 #[test]
 fn a_question_has_the_photo_that_a_search_shows() {
     let setup = Setup::new();
     let known = setup.photos_of(1, &[1])[0];
-    let path = setup.folder("a", &[2, 3]);
+    let path = setup.folder("a", &[2, 3, 6]);
     let content = |photo| photo_library::print_of(&draw(&path, photo)).unwrap();
     // In a folder and the tour, only in a folder, nowhere, and in the tour without
     // its file.
@@ -78,18 +90,31 @@ fn a_question_has_the_photo_that_a_search_shows() {
     let nowhere = nowhere.unwrap();
     let (away, asked) = setup.with_faces(4, &[maybe(1, 4)]);
     fs::remove_file(setup.place.app.photo_file(away).unwrap()).unwrap();
+    // Also away, but with a label it is found: by itself, or as the one in a folder.
+    let labelled = [5, 6].map(|photo| {
+        let (media, faces) = setup.with_faces(photo, &[maybe(1, photo.into())]);
+        let app = &setup.place.app;
+        assert!(app.set_photo_label(media, &label()).unwrap());
+        fs::remove_file(app.photo_file(media).unwrap()).unwrap();
+        (media, faces[0])
+    });
     setup.name(&[known], &[], "Emma");
     setup.renew();
     let seen = setup.overview();
     let questions = seen["questions"].as_array().unwrap();
-    assert_eq!(questions.len(), 4);
+    assert_eq!(questions.len(), 6);
     let photo_of = |face: Uuid| {
         let one = questions.iter().find(|q| q["face"] == json!(face));
         one.unwrap()["photo"].clone()
     };
-    let in_folder = setup.library().content_with(None, &content(3)).unwrap();
+    let in_folder = |photo| {
+        let there = setup.library().content_with(None, &content(photo));
+        hit(there.unwrap().unwrap().id, false)
+    };
     assert_eq!(photo_of(faces[0]), hit(both, true));
-    assert_eq!(photo_of(faces[1]), hit(in_folder.unwrap().id, false));
+    assert_eq!(photo_of(faces[1]), in_folder(3));
+    assert_eq!(photo_of(labelled[0].1), hit(labelled[0].0, true));
+    assert_eq!(photo_of(labelled[1].1), in_folder(6));
     assert_eq!(photo_of(nowhere), json!(null));
     assert_eq!(photo_of(asked[0]), json!(null));
 
@@ -104,8 +129,8 @@ fn a_question_has_the_photo_that_a_search_shows() {
     let months = found["months"].as_array().unwrap().iter();
     let hits = months.flat_map(|month| month["photos"].as_array().unwrap());
     let hits: Vec<&Value> = hits.collect();
-    assert_eq!(hits.len(), 3);
-    for face in faces {
+    assert_eq!(hits.len(), 5);
+    for face in faces.into_iter().chain(labelled.map(|(_, face)| face)) {
         assert!(hits.contains(&&photo_of(face)));
     }
 }
@@ -228,6 +253,51 @@ fn the_faces_on_a_photo_say_who_they_are() {
 }
 
 #[test]
+fn faces_that_are_on_no_photo_of_base_can_be_seen_and_taken_out() {
+    let setup = Setup::new();
+    let library = setup.library();
+    let shown = setup.photos_of(1, &[1])[0];
+    let path = setup.folder("a", &[2, 3]);
+    let of_folder = [2_u8, 3].map(|own| {
+        let content = photo_library::print_of(&draw(&path, own)).unwrap();
+        setup.found_on(&content, &[same(1, own.into())])[0]
+    });
+    let add = |own: u8, somebody| {
+        let face = same(somebody, own.into());
+        library.add_face(None, &[own; 32], &face).unwrap()
+    };
+    let (older, newer) = (add(8, 1), add(9, 1));
+    let (oma_face, not_her) = (add(7, 2), add(6, 1));
+    let all = [shown, of_folder[0], of_folder[1], older, newer];
+    let emma = setup.name(&all, &[not_her], "Emma");
+    let oma = setup.name(&[oma_face], &[], "Oma");
+    setup.renew();
+    let added = |person| {
+        let photos = setup.photos();
+        photos.people_added(&setup.place.app, &setup.accounts, person)
+    };
+    assert_eq!(added(emma).unwrap(), [newer, older]);
+    assert_eq!(added(oma).unwrap(), [oma_face]);
+    // Gone from its folder, nobody can click on it either; when it was taken is known.
+    fs::remove_file(path.join("IMG-20240502-WA0001.jpg")).unwrap();
+    crate::library::tests::read_all(&setup.place, &setup.accounts);
+    setup.lay_over();
+    assert_eq!(added(emma).unwrap(), [of_folder[0], newer, older]);
+
+    // One by one they can be taken out, and leave nothing.
+    let picture = library.face_picture(None, newer).unwrap().unwrap();
+    setup.photos().undo(&setup.accounts, newer).unwrap();
+    setup.lay_over();
+    assert!(!picture.exists());
+    assert!(setup.found().iter().all(|face| face.id != newer));
+    assert_eq!(added(emma).unwrap(), [of_folder[0], older]);
+    assert_eq!(code(setup.take_back()), "not_found");
+    assert_eq!(code(added(Uuid::from_u128(77))), "not_found");
+    let theirs = library.person_named(Some(ALEX), "Emma").unwrap();
+    assert_eq!(code(added(theirs)), "not_found");
+}
+
+#[test]
 fn photos_of_others_have_no_faces() {
     let (place, _) = Place::signed_in("people-photos");
     let setup = Setup::of(place);
@@ -273,5 +343,13 @@ fn nothing_is_shown_of_an_account_that_was_closed_meanwhile() {
     assert_eq!(code(setup.on(media, true)), "not_signed_in");
     unlock();
     assert_eq!(setup.on(media, true).unwrap().as_array().unwrap().len(), 1);
+    let emma = setup.library().person_named(ALEX_OF, "Emma").unwrap();
+    setup.lay_over();
+    let seen = photos.people_added_while(app, accounts, emma, lock);
+    assert_eq!(code(seen), "busy");
+    assert_eq!(
+        code(photos.people_added(app, accounts, emma)),
+        "not_signed_in"
+    );
     fs::remove_dir_all(&setup.place.dir).unwrap();
 }

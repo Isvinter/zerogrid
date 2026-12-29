@@ -52,14 +52,14 @@ impl Photos {
         Ok(done)
     }
 
-    fn answer(&self, accounts: &Accounts, answer: &Answer) -> CommandResult<Uuid> {
+    pub(super) fn answer(&self, accounts: &Accounts, answer: &Answer) -> CommandResult<Uuid> {
         self.change_people(accounts, |library, owner, _| {
             let (person, before) = library.answer(owner, answer)?;
             Ok((person, Some(before)))
         })
     }
 
-    fn take_back(&self, accounts: &Accounts) -> CommandResult<()> {
+    pub(super) fn take_back(&self, accounts: &Accounts) -> CommandResult<()> {
         self.change_people(accounts, |library, owner, last| {
             library.take_back(owner, last.ok_or(LibraryError::NotFound)?)?;
             Ok(((), None))
@@ -215,8 +215,8 @@ pub async fn people_answer(
     .await
 }
 
-/// Puts back what was before the last `people_name`, `people_ignore` or
-/// `people_answer`, once. Codes: `not_found` if there was none, or anything else of
+/// Puts back what was before the last `people_name`, `people_ignore`, `people_answer` or
+/// `people_add`, once. Codes: `not_found` if there was none, or anything else of
 /// persons was changed since.
 #[tauri::command]
 pub async fn people_take_back(handle: AppHandle) -> CommandResult<()> {
@@ -267,6 +267,18 @@ pub async fn people_count(handle: AppHandle) -> CommandResult<usize> {
     blocking(handle, |handle| {
         let scope = handle.state::<Accounts>().scope();
         handle.state::<Photos>().person_count(scope)
+    })
+    .await
+}
+
+/// The faces that the user said are this person, on photos that Base does not show: only
+/// here a wrong one can be found, for `people_undo`. The newest first. Codes:
+/// `not_found`, `busy` if the account changed meanwhile.
+#[tauri::command]
+pub async fn people_added(handle: AppHandle, person: Uuid) -> CommandResult<Vec<Uuid>> {
+    blocking(handle, move |handle| {
+        let photos = handle.state::<Photos>();
+        photos.people_added(&handle.state::<App>(), &handle.state::<Accounts>(), person)
     })
     .await
 }

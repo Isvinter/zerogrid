@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use core_app::App;
 use core_storage::Scope;
-use photo_library::{FacePlace, Group, Library, LibraryError, Owner, Standing};
+use photo_library::{FacePlace, Group, Library, LibraryError, Owner, Standing, Verdict};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -247,6 +247,51 @@ impl Photos {
         meanwhile();
         match app.photo_changes().0 == scope {
             true => Ok(seen),
+            false => Err(busy()),
+        }
+    }
+
+    /// The faces confirmed for a person whose photos are not shown anywhere: chosen
+    /// elsewhere, or gone since. The newest first, then as they were kept. Codes:
+    /// `not_found`, `busy` if the account changed meanwhile.
+    pub fn people_added(
+        &self,
+        app: &App,
+        accounts: &Accounts,
+        person: Uuid,
+    ) -> CommandResult<Vec<Uuid>> {
+        self.people_added_while(app, accounts, person, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    pub(super) fn people_added_while(
+        &self,
+        app: &App,
+        accounts: &Accounts,
+        person: Uuid,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<Vec<Uuid>> {
+        let (scope, _) = app.photo_changes();
+        let owner = owner_of(scope)?;
+        let who = self.known(accounts, owner)?;
+        if !who.persons.iter().any(|known| known.id == person) {
+            return Err(LibraryError::NotFound.into());
+        }
+        let shown = shown(app, self.library()?, scope)?;
+        let is_them = |face: &&FacePlace| {
+            let said = who.verdicts.get(&face.id);
+            said.is_some_and(|said| said.contains(&Verdict::Is(person)))
+        };
+        let of_them = who.faces.values().filter(is_them);
+        let mut faces: Vec<_> = of_them
+            .filter(|face| !shown.contains_key(&face.photo))
+            // `None` is the least: those without a time come last.
+            .map(|face| (Reverse(face.taken_ms), Reverse(face.id)))
+            .collect();
+        faces.sort_unstable();
+        meanwhile();
+        match app.photo_changes().0 == scope {
+            true => Ok(faces.into_iter().map(|(_, Reverse(id))| id).collect()),
             false => Err(busy()),
         }
     }
