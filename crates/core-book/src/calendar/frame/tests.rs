@@ -3,6 +3,7 @@ use crate::calendar::cover_field;
 use crate::picture::{cut, encode};
 
 mod arrange;
+mod strangers;
 
 /// The size of a phone's photos.
 const WIDE: (u32, u32) = (3600, 2700);
@@ -51,10 +52,15 @@ fn has_air([x, y, w, h]: [f32; 4], part: [f32; 4], slack: f32) -> bool {
     is_whole(airy, part, slack)
 }
 
-/// How many faces are not whole, and how many are short of air.
+/// How many faces but those of strangers are not whole, and how many are short
+/// of air.
 fn faults(shot: &Shot, field: Rect) -> (usize, usize) {
     let framed = frame(shot, field);
     (framed.harmed, framed.tight)
+}
+
+fn strangers_cut(shot: &Shot, field: Rect) -> usize {
+    frame(shot, field).strangers
 }
 
 #[test]
@@ -213,12 +219,14 @@ fn a_tiny_stranger_takes_no_air_from_the_main_face() {
     let narrow = field(Cut::ThreeTall, 0);
     for stranger in [[0.23, 0.6, 0.03, 0.05], [0.78, 0.6, 0.03, 0.05]] {
         let photo = shot(WIDE, &[stranger, main]);
-        assert_eq!(faults(&photo, narrow), (1, 0));
+        assert_eq!(faults(&photo, narrow), (0, 0));
+        assert_eq!(strangers_cut(&photo, narrow), 1);
         assert!(has_air(main, part(&photo, narrow), 0.001));
     }
-    // Where there is room for both, he is not cut.
+    // Where there is room for both, nobody is cut.
     let photo = shot(WIDE, &[[0.70, 0.6, 0.02, 0.03], main]);
     assert_eq!(faults(&photo, narrow).0, 0);
+    assert_eq!(strangers_cut(&photo, narrow), 0);
     // Another person, not much smaller, is no stranger.
     let photo = shot(WIDE, &[[0.70, 0.3, 0.10, 0.17], main]);
     assert_eq!(faults(&photo, narrow), (0, 2));
@@ -231,7 +239,8 @@ fn who_is_short_of_air_loses_none_to_a_smaller_face() {
         let before = part(&shot(WIDE, faces), narrow);
         let after = shot(WIDE, &[faces, &[smaller]].concat());
         assert_eq!(part(&after, narrow), before);
-        assert_eq!(faults(&after, narrow), (1, 1));
+        assert_eq!(faults(&after, narrow), (0, 1));
+        assert_eq!(strangers_cut(&after, narrow), 1);
     };
     // The main face, with a stranger on either side who would just fit.
     let close = [0.38, 0.3, 0.34, 0.5];
@@ -406,11 +415,18 @@ fn no_face_is_cut_that_could_be_whole() {
             let cut = on_photo().filter(|&face| !is_whole(face, part, slack));
             cut.count()
         };
+        let persons_harmed = |slack| {
+            let cut = persons.iter().filter(|&&face| !is_whole(face, part, slack));
+            cut.count()
+        };
+        let of_persons = persons_harmed(slack)..=persons_harmed(0.0);
+        assert!(of_persons.contains(&framed.harmed), "{photo:?}");
         let short = |slack| {
             let short = on_photo().filter(|&face| !has_air(face, part, slack));
             short.count()
         };
-        let (cut, faulty) = (framed.harmed, framed.harmed + framed.tight);
+        let cut = framed.harmed + framed.strangers;
+        let faulty = cut + framed.tight;
         assert!((harmed(slack)..=harmed(0.0)).contains(&cut), "{photo:?}");
         assert!((short(slack)..=short(0.0)).contains(&faulty), "{photo:?}");
         tight += usize::from(cut == 0 && faulty > 0);

@@ -1,8 +1,10 @@
 //! Spreads the photos over the sheets of a year.
 
 mod improve;
+mod moments;
 mod score;
 mod supply;
+mod year;
 
 use std::collections::HashMap;
 use std::fmt;

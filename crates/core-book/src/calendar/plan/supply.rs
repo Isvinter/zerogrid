@@ -92,7 +92,7 @@ pub(super) struct Photo {
 impl Photo {
     /// Whether the two were taken within a few minutes.
     pub fn same_moment(&self, other: &Photo) -> bool {
-        has_clock(self.taken) && has_clock(other.taken) && close(self.taken, other.taken)
+        has_clock(self.taken) && has_clock(other.taken) && close(self.taken.0, other.taken.0)
     }
 }
 
@@ -309,11 +309,12 @@ fn printable(shot: &Shot) -> u8 {
 /// Whether two photos may be of one series by when they were taken.
 fn same_time(a: LocalTime, b: LocalTime) -> bool {
     match has_clock(a) && has_clock(b) {
-        true => close(a, b),
+        true => close(a.0, b.0),
         false => a.date() == b.date(),
     }
 }
 
-fn close(a: LocalTime, b: LocalTime) -> bool {
-    a.0.abs_diff(b.0) <= SERIES_MS
+/// Whether two times are of the same moment.
+pub(super) fn close(a: i64, b: i64) -> bool {
+    a.abs_diff(b) <= SERIES_MS
 }

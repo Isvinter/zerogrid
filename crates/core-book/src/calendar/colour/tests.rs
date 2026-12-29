@@ -12,6 +12,8 @@ const GREEN: [u8; 3] = [50, 160, 60];
 const YELLOW: [u8; 3] = [220, 190, 40];
 const VIOLET: [u8; 3] = [140, 40, 190];
 const GREY: [u8; 3] = [128, 128, 128];
+/// The sky of a dull day in winter: too weak for a strong colour.
+const PALE: [u8; 3] = [214, 222, 234];
 
 /// The tones of a picture with stripes of these colours, so many percent wide.
 fn tones_of(stripes: &[([u8; 3], u32)]) -> Vec<[u8; 3]> {
@@ -87,6 +89,40 @@ fn there_are_at_most_four_and_all_are_clearly_different() {
 fn a_photo_without_colour_gives_none() {
     let grey = [(GREY, 50), ([20, 20, 22], 30), ([240, 240, 240], 20)];
     assert_eq!(tones_of(&grey), [[0; 3]; 0]);
+    // As a camera makes grey in lamp light, and black and white on old paper.
+    assert_eq!(tones_of(&[([130, 128, 125], 100)]), [[0; 3]; 0]);
+}
+
+#[test]
+fn a_pale_sky_over_snow_gives_its_tint() {
+    let snow = [246, 246, 247];
+    let found = tones_of(&[(snow, 60), (PALE, 25), (GREY, 15)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(near(found[0], PALE), "{found:?}");
+    let strip = muted(found[0]);
+    assert!(hue_of_strip(strip).is_some_and(|hue| between(hue, 216.0) < 6.0));
+    // But not a speck of it.
+    assert_eq!(tones_of(&[(snow, 95), (PALE, 5)]), [[0; 3]; 0]);
+}
+
+#[test]
+fn a_tint_comes_behind_the_strong_colours_and_differs_from_them() {
+    // However small the red jacket is.
+    let found = tones_of(&[(PALE, 70), (GREY, 27), (RED, 3)]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(near(found[0], RED) && near(found[1], PALE), "{found:?}");
+    // Beside a strong blue a pale one is nothing new.
+    let found = tones_of(&[(PALE, 70), (BLUE, 30)]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let four = [
+        (RED, 10),
+        (GREEN, 10),
+        (YELLOW, 10),
+        (VIOLET, 10),
+        (PALE, 60),
+    ];
+    let found = tones_of(&four);
+    assert!(found.len() == 4 && !found.iter().any(|tone| near(*tone, PALE)));
 }
 
 #[test]
@@ -162,6 +198,96 @@ fn two_sheets_in_a_row_differ() {
     choose_colours(&mut calendar);
     assert_eq!(calendar.sheets[0].colour, ANTHRACITE);
     assert_eq!(calendar.sheets[1].colour, muted(BLUE));
+}
+
+fn strips(calendar: &Calendar) -> Vec<[u8; 3]> {
+    let sheets = calendar.sheets.iter().map(|sheet| sheet.colour);
+    std::iter::once(calendar.cover.colour)
+        .chain(sheets)
+        .collect()
+}
+
+#[test]
+fn a_sheet_leaves_its_colour_to_the_next_that_has_no_other() {
+    let mut calendar = coloured(&[&[RED], &[BLUE, GREEN], &[BLUE], &[RED]]);
+    choose_colours(&mut calendar);
+    assert_eq!(strips(&calendar)[..4], [RED, GREEN, BLUE, RED].map(muted));
+}
+
+#[test]
+fn a_tint_is_better_than_anthracite_and_than_no_strong_colour() {
+    let mut calendar = coloured(&[&[BLUE], &[PALE], &[RED, PALE], &[PALE]]);
+    choose_colours(&mut calendar);
+    // The pale blue is too near to the blue.
+    let expected = [muted(BLUE), ANTHRACITE, muted(RED), muted(PALE)];
+    assert_eq!(strips(&calendar)[..4], expected);
+
+    // On one sheet the strong ones of all photos come first.
+    let mut calendar = empty((2028, 1));
+    let of = |tones: &[[u8; 3]]| {
+        let mut photo = photo((400, 300), &[]);
+        photo.tones = tones.to_vec();
+        photo
+    };
+    calendar.put(0, Cut::Halves, vec![of(&[GREEN, PALE]), of(&[RED])]);
+    let expected = [muted(GREEN), muted(RED), muted(PALE), ANTHRACITE];
+    assert_eq!(colours_of(&calendar, Page::Month(0)), expected);
+}
+
+/// Against all ways there are to colour five pages.
+#[test]
+fn there_is_as_little_anthracite_as_the_neighbours_allow() {
+    let mut state = 9;
+    let all = [RED, YELLOW, GREEN, BLUE, VIOLET, PALE];
+    let (mut some, mut in_a_row) = (0, 0);
+    for round in 0..300 {
+        let tones: Vec<Vec<[u8; 3]>> = (0..5)
+            .map(|_| {
+                let count = dice(&mut state, 3);
+                let tone = |_| all[dice(&mut state, 6) as usize];
+                (0..count).map(tone).collect()
+            })
+            .collect();
+        let tones: Vec<&[[u8; 3]]> = tones.iter().map(Vec::as_slice).collect();
+        let mut calendar = coloured(&tones);
+        let choices: Vec<_> = calendar
+            .pages()
+            .take(5)
+            .map(|page| colours_of(&calendar, page))
+            .collect();
+        choose_colours(&mut calendar);
+        let found = strips(&calendar)[..5].to_vec();
+
+        // Pairs of anthracite, then sheets of it. The next one has no photo.
+        let rated = |strips: &[[u8; 3]]| {
+            let strips = [strips, &[ANTHRACITE]].concat();
+            let is_grey = |strip: &&[u8; 3]| **strip == ANTHRACITE;
+            let pairs = strips
+                .windows(2)
+                .filter(|two| two.iter().all(|s| is_grey(&s)));
+            (pairs.count(), strips.iter().filter(is_grey).count())
+        };
+        let mut ways: Vec<Vec<[u8; 3]>> = vec![Vec::new()];
+        for choices in &choices {
+            let further = |way: &Vec<[u8; 3]>| {
+                let before = way.last().copied();
+                let fits = move |colour: &&[u8; 3]| {
+                    before.is_none_or(|b| apart(**colour, b) || **colour == ANTHRACITE)
+                };
+                let way = way.clone();
+                let next = choices.iter().filter(fits);
+                next.map(move |&colour| [&way[..], &[colour]].concat())
+                    .collect::<Vec<_>>()
+            };
+            ways = ways.iter().flat_map(further).collect();
+        }
+        assert!(ways.contains(&found), "{round}: {found:?}");
+        let best = ways.iter().map(|way| rated(way)).min().unwrap();
+        assert_eq!(rated(&found), best, "{round}");
+        some += best.1;
+        in_a_row += best.0;
+    }
+    assert!(some > 100 && in_a_row > 10, "{some} {in_a_row}");
 }
 
 #[test]

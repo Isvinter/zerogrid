@@ -1,7 +1,8 @@
 //! What a photo weighs, and what counts for and against a plan.
 
-use super::super::score::{Group, Score, Year};
+use super::super::score::Score;
 use super::super::supply::Supply;
+use super::super::year::{Group, Year};
 use super::*;
 
 /// All of `known` for each sheet.
@@ -296,12 +297,13 @@ fn the_cover_leaves_a_person_the_third_sheet() {
 
 #[test]
 fn a_third_sheet_goes_before_the_cover() {
-    // Oma in January, May and September, one photo of the last on the cover.
-    let known: Vec<Known> = (0..13)
+    // Oma in January, May and September, one photo of the last on the cover. The
+    // last two are of September without her.
+    let known: Vec<Known> = (0..15)
         .map(|i| {
             let oma = [0, 4, 8, 12].contains(&i);
             let persons: &[Uuid] = if oma { &[EMMA, OMA] } else { &[EMMA] };
-            let month = if i == 12 { 9 } else { 1 + i as u8 };
+            let month = if i >= 12 { 9 } else { 1 + i as u8 };
             let mut photo = of(persons, i, at(2027, month, 5 + i as u8, 600));
             photo.offer.faces = vec![FACE];
             photo
@@ -315,9 +317,8 @@ fn a_third_sheet_goes_before_the_cover() {
         let cover = Some(cover);
         score.of(&Year { sheets, cover })
     };
-    // 7 stands twice here, which the score does not mind: it is not Oma.
-    let without = of(7, 7) - of(7, 12);
-    let third = of(8, 12) - of(8, 7);
+    let without = of(13, 14) - of(13, 12);
+    let third = of(8, 12) - of(8, 14);
     assert!(third > 3.0, "on the cover she counts: {third}");
     assert!(without > 2.0, "but not instead of a third sheet: {without}");
 }

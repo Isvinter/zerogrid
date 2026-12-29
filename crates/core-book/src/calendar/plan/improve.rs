@@ -1,7 +1,8 @@
 //! The way to a good plan: a first proposal, then one exchange after the other.
 
-use super::score::{Group, Score, Year};
+use super::score::{Score, TWICE};
 use super::supply::Supply;
+use super::year::{Group, Year};
 use crate::calendar::Cut;
 
 /// The most rounds; about five are usual.
@@ -203,13 +204,21 @@ impl Search<'_> {
         let list = self.supply.lists[sheet].iter().copied();
         let fits = |photo: usize| !views || self.supply.photos[photo].fine_view > 0.0;
         let free = list.filter(|&photo| !elsewhere.has(photo) && fits(photo));
-        let free: Vec<usize> = free.collect();
+        // What such a photo costs beside those elsewhere.
+        let twice = |photo: usize| {
+            if elsewhere.shows_moment_of(photo, self.supply) {
+                TWICE
+            } else {
+                0.0
+            }
+        };
+        let free: Vec<(usize, f32)> = free.map(|photo| (photo, twice(photo))).collect();
         let mut groups = vec![Group::default()];
         let mut group = Group::default();
         for _ in 0..Group::MOST.min(free.len()) {
             let mut best = None;
-            for &photo in free.iter().filter(|&&photo| !group.has(photo)) {
-                let score = self.score.of_sheet(sheet, group.with(photo));
+            for &(photo, twice) in free.iter().filter(|(photo, _)| !group.has(*photo)) {
+                let score = self.score.of_sheet(sheet, group.with(photo)) - twice;
                 if best.is_none_or(|(_, most)| score > most) {
                     best = Some((photo, score));
                 }
@@ -222,11 +231,19 @@ impl Search<'_> {
         groups
     }
 
-    /// The best photo for the cover that stands on no sheet of `year`.
+    /// The best photo for the cover that stands on no sheet of `year`, nor its
+    /// moment if there is another one.
     fn free_cover(&self, year: &Year) -> Option<usize> {
+        let sheets = Year {
+            cover: None,
+            ..*year
+        };
         let mut best = None;
         for photo in 0..self.supply.photos.len() {
-            let worth = self.score.of_cover(photo);
+            let mut worth = self.score.of_cover(photo);
+            if sheets.shows_moment_of(photo, self.supply) {
+                worth -= TWICE;
+            }
             if best.is_none_or(|(_, most)| worth > most) && year.on_sheet(photo).is_none() {
                 best = Some((photo, worth));
             }

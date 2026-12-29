@@ -21,21 +21,25 @@ const BINDING: f32 = 10.0;
 pub(super) const SLACK: f32 = 0.51;
 
 /// A face lower than this share of the largest one is a stranger in the
-/// background, who takes no air from the others.
+/// background, who takes no air from the others and may be cut.
 const SMALL: f32 = 0.4;
 
 // What an arrangement costs. The first two are rules rather than weights; the
 // lines below the constants keep them so.
-/// For each face that is cut or missing: more than all else on a sheet.
-const HARMED: f32 = 70.0;
+/// For each face that is cut or missing, but for those of strangers: more than
+/// all else on a sheet.
+pub(super) const HARMED: f32 = 80.0;
 /// For a selfie in a narrow field, where the face would fill all of it. More
 /// than another photo can lose by leaving the wide field to it, however much
 /// heavier it is.
-const SQUEEZED: f32 = 14.0;
+pub(super) const SQUEEZED: f32 = 17.0;
 /// For a lighter photo in the largest field, times how much lighter it is than
 /// the heaviest. Against `LOST`: a landscape photo and a portrait are placed by
 /// their shapes up to a difference of about 0.1, by their weights beyond.
 const LIGHTER: f32 = 5.0;
+/// If strangers are cut, however many: in a crowd some always are. More than all
+/// the air a face can miss.
+pub(super) const STRANGERS: f32 = 1.5;
 /// For the face of a photo that is the most short of air, times what is
 /// missing, in heights or widths of the face. All the air above it is worth
 /// about as much as losing half of a photo that has the sheet to itself.
@@ -54,10 +58,11 @@ const BOUND: f32 = 0.1;
 
 /// The most a photo costs beside what it loses and the rules. It moves along
 /// one side only, so that is where air can be missing.
-const REST: f32 = TIGHT * (ABOVE + BELOW) + 2.0 * COARSE + BOUND;
+const REST: f32 = TIGHT * (ABOVE + BELOW) + STRANGERS + 2.0 * COARSE + BOUND;
 // At most two photos change places for a selfie; three have narrow fields.
 const _: () = assert!(SQUEEZED > LIGHTER + LOST + 2.0 * REST);
 const _: () = assert!(HARMED > 3.0 * SQUEEZED + LIGHTER + LOST + 4.0 * REST);
+const _: () = assert!(SQUEEZED > 5.0 * STRANGERS && STRANGERS > TIGHT * (ABOVE + BELOW));
 
 /// Below so many dpi a print looks coarse.
 const FINE: f32 = 150.0;
@@ -93,8 +98,10 @@ pub struct Framed {
     pub crop: Crop,
     /// How much of the photo is cut away, from 0 to 1.
     pub lost: f32,
-    /// How many faces are cut or missing.
+    /// How many faces are cut or missing, without those of strangers.
     pub harmed: usize,
+    /// How many tiny faces in the background are cut or missing.
+    pub strangers: usize,
     /// How many are whole, but short of air.
     pub tight: usize,
     pub dpi: f32,
@@ -173,6 +180,9 @@ fn cost(shot: &Shot, faces: &[Face], field: Rect, share: f32) -> f32 {
     } = fit(shot, faces, field);
     let mut cost = framed.harmed as f32 * HARMED + framed.lost.powi(2) * share * LOST;
     cost += missing * TIGHT;
+    if framed.strangers > 0 {
+        cost += STRANGERS;
+    }
     if framed.dpi < FINE {
         cost += COARSE * (2.0 - framed.dpi / FINE);
     }
@@ -249,6 +259,7 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> Fit {
                 crop: Crop::default(),
                 lost: 1.0,
                 harmed: 0,
+                strangers: 0,
                 tight: 0,
                 dpi: 0.0,
             },
@@ -294,10 +305,15 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> Fit {
         };
         within(across, part_w, x) && within(down, part_h, y)
     };
-    let (mut harmed, mut tight, mut missing) = (0, 0, 0.0_f32);
+    let (mut harmed, mut strangers, mut tight, mut missing) = (0, 0, 0, 0.0_f32);
     for face in faces {
         if !shows(face.box_x, face.box_y) {
-            harmed += 1;
+            let kind = if small(face) {
+                &mut strangers
+            } else {
+                &mut harmed
+            };
+            *kind += 1;
         } else if !shows(face.airy_x, face.airy_y) {
             tight += 1;
             let beyond = |(from, to): Span, start: f32, part: f32| {
@@ -316,6 +332,7 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> Fit {
         crop,
         lost: 1.0 - (part_w / width) * (part_h / height),
         harmed,
+        strangers,
         tight,
         dpi: scale * MM_PER_INCH,
     };

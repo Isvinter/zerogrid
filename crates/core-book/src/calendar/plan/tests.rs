@@ -7,6 +7,7 @@ use crate::describe::Shows;
 use crate::model::Kind;
 
 mod little;
+mod moments;
 mod score;
 
 const EMMA: Uuid = Uuid::from_u128(1 << 100);

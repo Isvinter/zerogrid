@@ -1,12 +1,15 @@
 //! How good a whole plan is.
 //!
 //! All numbers are in the unit of what [`arrange`] lets a sheet cost. A cut face
-//! there costs 70: more than each number here but those for an empty sheet and
+//! there costs 80: more than each number here but those for an empty sheet and
 //! for no cover, though several together can outweigh it.
 
 use std::collections::HashMap;
 
+use super::moments::{Again, in_year, on_sheet};
 use super::supply::{Photo, Supply};
+use super::year::{Group, Year};
+use crate::calendar::frame::{HARMED, SQUEEZED, STRANGERS};
 use crate::calendar::{Cut, Shot, arrange, cover_field, fields, frame};
 use crate::picture::{MM_PER_INCH, pixels_per_mm};
 
@@ -20,6 +23,10 @@ const ALIKE: f32 = 30.0;
 /// For each sheet with four photos beyond two, and for one in a month without
 /// many good photos.
 const FOURS: f32 = 30.0;
+/// For each photo of a moment another one stands for already, on whatever page:
+/// more than all below, and than a squeezed selfie. Only for one of the rules
+/// above, or for a face that would be cut, it comes to that.
+pub(super) const TWICE: f32 = 25.0;
 
 // Of a sheet.
 /// For the mean weight of its photos. By `supply`, a chosen person instead of a
@@ -27,8 +34,6 @@ const FOURS: f32 = 30.0;
 const WORTH: f32 = 4.0;
 /// For each year beyond the first on one sheet.
 const YEARS: f32 = 1.5;
-/// For each two photos of a few minutes on one sheet.
-const MOMENT: f32 = 0.8;
 /// For a photo from another month, for each month it is away; its weight counts
 /// half, so the better photo stays in its own month.
 const BORROWED: f32 = 1.0;
@@ -48,6 +53,9 @@ const GOOD: f32 = 0.5;
 const MANY: usize = 8;
 
 // Of the year.
+/// If two pages show the same hours: more than the best photo is worth instead
+/// of the worst, less than a chosen person instead of a view.
+const HOURS: f32 = 1.5;
 /// For each sheet that one, two or three photos are used too often or too
 /// seldom.
 const MIX: f32 = 4.0;
@@ -74,8 +82,6 @@ const NO_COVER: f32 = 200.0;
 /// For each of the persons on the photo, however many were chosen: less than
 /// what a person loses with the third sheet.
 const TOGETHER: f32 = 4.0;
-/// For each cut face, as in [`arrange`].
-const HARMED: f32 = 70.0;
 const TIGHT: f32 = 0.5;
 /// For the share of the photo that is cut away.
 const LOST: f32 = 2.0;
@@ -83,64 +89,10 @@ const LOST: f32 = 2.0;
 // What the comments above promise, however the numbers are tuned.
 const _: () = assert!(MIX < BORROWED_MORE && BORROWED_MORE < ALIKE);
 const _: () = assert!(3.0 * TOGETHER < PERSON + ON_COVER && ON_COVER < PERSON);
+const _: () = assert!(SQUEEZED < TWICE && TWICE < ALIKE && TWICE < FOURS);
+const _: () = assert!(PERSON + ON_COVER < TWICE && BORROWED_MORE + MIX < TWICE);
 const _: () = assert!(EMPTY_AT_HOME > 3.0 * ALIKE);
 const _: () = assert!(HARMED > 2.0 * ALIKE && HARMED < NO_COVER && NO_COVER < EMPTY);
-
-/// The photos of a sheet, as places in the supply, in rising order.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
-pub(super) struct Group {
-    count: usize,
-    /// 0 where there is none.
-    places: [usize; 4],
-}
-
-impl Group {
-    pub const MOST: usize = 4;
-
-    pub fn photos(&self) -> &[usize] {
-        &self.places[..self.count]
-    }
-
-    pub fn has(&self, photo: usize) -> bool {
-        self.photos().contains(&photo)
-    }
-
-    /// `photo` must not be in it, and there must be room.
-    pub fn with(mut self, photo: usize) -> Group {
-        self.places[self.count] = photo;
-        self.count += 1;
-        self.places[..self.count].sort_unstable();
-        self
-    }
-
-    pub fn without(self, photo: usize) -> Group {
-        let left = self.photos().iter().filter(|&&other| other != photo);
-        left.fold(Group::default(), |group, &photo| group.with(photo))
-    }
-}
-
-/// A proposal for the whole calendar.
-#[derive(Clone, Copy, PartialEq, Default, Debug)]
-pub(super) struct Year {
-    pub sheets: [Group; 12],
-    pub cover: Option<usize>,
-}
-
-impl Year {
-    pub fn has(&self, photo: usize) -> bool {
-        self.cover == Some(photo) || self.on_sheet(photo).is_some()
-    }
-
-    /// The sheet it stands on.
-    pub fn on_sheet(&self, photo: usize) -> Option<usize> {
-        self.sheets.iter().position(|sheet| sheet.has(photo))
-    }
-
-    pub fn with_sheet(mut self, sheet: usize, group: Group) -> Year {
-        self.sheets[sheet] = group;
-        self
-    }
-}
 
 /// The cuts that differ by more than a mirror; those cost the same.
 fn cuts(count: usize) -> &'static [Cut] {
@@ -163,6 +115,8 @@ struct Rated {
     persons: u64,
     /// See [`Photo::fine_view`]; the least of its photos.
     fine_view: f32,
+    /// How many of its photos show a moment another one of them shows.
+    twice: usize,
 }
 
 pub(super) struct Score<'a> {
@@ -200,16 +154,21 @@ impl<'a> Score<'a> {
         let mut views = sheets.map(|sheet| sheet.fine_view);
         views.sort_by(|a, b| b.total_cmp(a));
         let views: f32 = views[..VIEW_SHEETS].iter().sum();
+        let Again { moments, hours } = in_year(self.supply, year);
+        // Those on one sheet it has paid for already.
+        let twice = moments - sheets.iter().map(|sheet| sheet.twice).sum::<usize>();
         worth + cover + views * VIEWS
             - best_cuts(year, &sheets).1
             - mix_cost(year)
+            - TWICE * twice as f32
+            - HOURS * hours as f32
             - self.persons_cost(year.cover, &sheets)
     }
 
     /// Of one sheet, as if there were no others.
     pub fn of_sheet(&mut self, sheet: usize, group: Group) -> f32 {
         let rated = self.rated(sheet, group);
-        let fits = &rated.fits[..cuts(group.count).len()];
+        let fits = &rated.fits[..cuts(group.count()).len()];
         rated.worth - fits.iter().copied().fold(f32::INFINITY, f32::min)
     }
 
@@ -234,7 +193,7 @@ impl<'a> Score<'a> {
     }
 
     fn rate(&self, sheet: usize, group: Group) -> Rated {
-        if group.count == 0 {
+        if group.count() == 0 {
             let at_home = if self.at_home[sheet] {
                 EMPTY_AT_HOME
             } else {
@@ -245,6 +204,7 @@ impl<'a> Score<'a> {
                 fits: [0.0; 2],
                 persons: 0,
                 fine_view: 0.0,
+                twice: 0,
             };
         }
         let photos = || {
@@ -260,7 +220,7 @@ impl<'a> Score<'a> {
             let away = (photo.month + 12 - month) % 12;
             let away = away.min(12 - away);
             let share = if away > 0 { 0.5 } else { 1.0 };
-            worth += WORTH * share * photo.shot.weight / group.count as f32;
+            worth += WORTH * share * photo.shot.weight / group.count() as f32;
             worth -= BORROWED * away as f32;
             borrowed += usize::from(away > 0);
         }
@@ -270,16 +230,17 @@ impl<'a> Score<'a> {
             if at > 0 && before().all(|other| other.year != photo.year) {
                 worth -= YEARS;
             }
-            worth -= MOMENT * before().filter(|other| other.same_moment(photo)).count() as f32;
         }
-        if group.count == 4 {
+        let twice = on_sheet(self.supply, group).moments;
+        worth -= TWICE * twice as f32;
+        if group.count() == 4 {
             let good = self.many[sheet] && photos().all(|photo| photo.quality >= GOOD);
             worth += if good { FOUR } else { -FOURS };
         }
 
         let shots: Vec<Shot> = photos().map(|photo| photo.shot.clone()).collect();
         let mut fits = [0.0; 2];
-        for (fit, &cut) in fits.iter_mut().zip(cuts(group.count)) {
+        for (fit, &cut) in fits.iter_mut().zip(cuts(group.count())) {
             let (order, cost) = arrange(&shots, cut);
             let placed = order.into_iter().zip(fields(cut));
             let coarse = placed.filter(|&(photo, field)| {
@@ -293,6 +254,7 @@ impl<'a> Score<'a> {
             fits,
             persons: photos().fold(0, |all, photo| all | photo.persons),
             fine_view: photos().map(|photo| photo.fine_view).fold(1.0, f32::min),
+            twice,
         }
     }
 
@@ -340,6 +302,9 @@ fn cover_worth(photo: &Photo) -> f32 {
     worth += TOGETHER * photo.persons.count_ones() as f32;
     worth -= HARMED * framed.harmed as f32 + TIGHT * framed.tight as f32;
     worth -= LOST * framed.lost;
+    if framed.strangers > 0 {
+        worth -= STRANGERS;
+    }
     if framed.dpi < FINE {
         worth -= COARSE;
     }
@@ -351,7 +316,7 @@ fn cover_worth(photo: &Photo) -> f32 {
 fn mix_cost(year: &Year) -> f32 {
     let mut used = [0_usize; Group::MOST + 1];
     for sheet in &year.sheets {
-        used[sheet.count] += 1;
+        used[sheet.count()] += 1;
     }
     let filled = 12 - used[0];
     let (least, most) = (filled / 4, (filled * 5).div_ceil(12));
@@ -366,7 +331,7 @@ fn best_cuts(year: &Year, sheets: &[Rated; 12]) -> ([Cut; 12], f32) {
     let mut ways = [([Cut::One; 12], 0.0); 2];
     for (at, sheet) in sheets.iter().enumerate() {
         let before = ways;
-        let count = |at: usize| year.sheets[at].count;
+        let count = |at: usize| year.sheets[at].count();
         for (which, &cut) in cuts(count(at)).iter().enumerate() {
             let from = match at {
                 0 => &before[..1],
@@ -389,7 +354,7 @@ fn best_cuts(year: &Year, sheets: &[Rated; 12]) -> ([Cut; 12], f32) {
             ways[which] = best;
         }
     }
-    let last = &ways[..cuts(year.sheets[11].count).len()];
+    let last = &ways[..cuts(year.sheets[11].count()).len()];
     match last {
         [a, b] if b.1 < a.1 => *b,
         _ => last[0],
