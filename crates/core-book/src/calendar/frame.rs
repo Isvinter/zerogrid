@@ -20,17 +20,26 @@ const BINDING: f32 = 10.0;
 /// half of one is lost at times; the rest is for rounding.
 const SLACK: f32 = 0.51;
 
-// What an arrangement costs.
-/// For each face that is not whole. A rule rather than a weight: more than all
-/// that is below it together can cost on a sheet.
-const HARMED: f32 = 20.0;
+/// A face lower than this share of the largest one is a stranger in the
+/// background, who takes no air from the others.
+const SMALL: f32 = 0.4;
+
+// What an arrangement costs. The first two are rules rather than weights; the
+// lines below the constants keep them so.
+/// For each face that is cut or missing: more than all else on a sheet.
+const HARMED: f32 = 70.0;
+/// For a selfie in a narrow field, where the face would fill all of it. More
+/// than another photo can lose by leaving the wide field to it, however much
+/// heavier it is.
+const SQUEEZED: f32 = 14.0;
 /// For a lighter photo in the largest field, times how much lighter it is than
 /// the heaviest. Against `LOST`: a landscape photo and a portrait are placed by
 /// their shapes up to a difference of about 0.1, by their weights beyond.
 const LIGHTER: f32 = 5.0;
-/// For a selfie in a narrow field, where the face would fill all of it. More
-/// than another photo usually loses by leaving the wide field to it.
-const SQUEEZED: f32 = 2.0;
+/// For the face of a photo that is the most short of air, times what is
+/// missing, in heights or widths of the face. All the air above it is worth
+/// about as much as losing half of a photo that has the sheet to itself.
+const TIGHT: f32 = 2.0;
 /// For the square of the share of a photo that is cut away, by the share of
 /// the sheet it covers. The square prefers two photos that lose a little to one
 /// that loses much; higher, the shapes of the photos count more than their
@@ -42,6 +51,13 @@ const COARSE: f32 = 0.5;
 /// For a photo with a face where the binding is. Only decides between photos
 /// that fit about equally well.
 const BOUND: f32 = 0.1;
+
+/// The most a photo costs beside what it loses and the rules. It moves along
+/// one side only, so that is where air can be missing.
+const REST: f32 = TIGHT * (ABOVE + BELOW) + 2.0 * COARSE + BOUND;
+// At most two photos change places for a selfie; three have narrow fields.
+const _: () = assert!(SQUEEZED > LIGHTER + LOST + 2.0 * REST);
+const _: () = assert!(HARMED > 3.0 * SQUEEZED + LIGHTER + LOST + 4.0 * REST);
 
 /// Below so many dpi a print looks coarse.
 const FINE: f32 = 150.0;
@@ -77,15 +93,17 @@ pub struct Framed {
     pub crop: Crop,
     /// How much of the photo is cut away, from 0 to 1.
     pub lost: f32,
-    /// How many faces are not whole.
+    /// How many faces are cut or missing.
     pub harmed: usize,
+    /// How many are whole, but short of air.
+    pub tight: usize,
     pub dpi: f32,
 }
 
-/// The part of `shot` to show in `field`: with all faces whole if that can be,
-/// else with the largest ones.
+/// The part of `shot` to show in `field`: with as many faces as fit, the
+/// largest first, and then with air around them.
 pub fn frame(shot: &Shot, field: Rect) -> Framed {
-    fit(shot, &faces_of(shot), field).0
+    fit(shot, &faces_of(shot), field).framed
 }
 
 /// Which of `shots` each field of `cut` gets, and what that costs: the least
@@ -148,8 +166,13 @@ fn try_orders(
 
 /// Of a photo in a field that is `share` of the sheet.
 fn cost(shot: &Shot, faces: &[Face], field: Rect, share: f32) -> f32 {
-    let (framed, bound) = fit(shot, faces, field);
+    let Fit {
+        framed,
+        missing,
+        bound,
+    } = fit(shot, faces, field);
     let mut cost = framed.harmed as f32 * HARMED + framed.lost.powi(2) * share * LOST;
+    cost += missing * TIGHT;
     if framed.dpi < FINE {
         cost += COARSE * (2.0 - framed.dpi / FINE);
     }
@@ -157,7 +180,7 @@ fn cost(shot: &Shot, faces: &[Face], field: Rect, share: f32) -> f32 {
         cost += BOUND;
     }
     let shorter = shot.width.min(shot.height) as f32;
-    let close = |face: &Face| face.box_y.1 - face.box_y.0 >= CLOSE * shorter;
+    let close = |face: &Face| face.height() >= CLOSE * shorter;
     if field.w < NARROW * field.h && faces.iter().any(close) {
         cost += SQUEEZED;
     }
@@ -173,6 +196,12 @@ struct Face {
     box_y: Span,
     airy_x: Span,
     airy_y: Span,
+}
+
+impl Face {
+    fn height(&self) -> f32 {
+        self.box_y.1 - self.box_y.0
+    }
 }
 
 /// The largest first.
@@ -195,24 +224,37 @@ fn faces_of(shot: &Shot) -> Vec<Face> {
             }
         })
         .collect();
-    let area = |face: &Face| (face.box_x.1 - face.box_x.0) * (face.box_y.1 - face.box_y.0);
+    let area = |face: &Face| (face.box_x.1 - face.box_x.0) * face.height();
     // Those beside the photo.
     faces.retain(|face| area(face) > 0.0);
     faces.sort_by(|a, b| area(b).total_cmp(&area(a)));
     faces
 }
 
-/// The part to show, and whether a face on it is where the binding is.
-fn fit(shot: &Shot, faces: &[Face], field: Rect) -> (Framed, bool) {
+/// How a photo comes out, with what only its cost needs.
+struct Fit {
+    framed: Framed,
+    /// How much air is missing at the face that is the most short of it, in
+    /// heights or widths of the face.
+    missing: f32,
+    /// Whether a face is where the binding is.
+    bound: bool,
+}
+
+fn fit(shot: &Shot, faces: &[Face], field: Rect) -> Fit {
     let (width, height) = (shot.width, shot.height);
     if width == 0 || height == 0 {
-        let nothing = Framed {
-            crop: Crop::default(),
-            lost: 1.0,
-            harmed: 0,
-            dpi: 0.0,
+        return Fit {
+            framed: Framed {
+                crop: Crop::default(),
+                lost: 1.0,
+                harmed: 0,
+                tight: 0,
+                dpi: 0.0,
+            },
+            missing: 0.0,
+            bound: false,
         };
-        return (nothing, false);
     }
     // Asks `cut` itself what it will show, so that the two agree.
     let shown = |crop| window(width, height, field.w, field.h, crop).map(|v| v as f32);
@@ -221,28 +263,51 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> (Framed, bool) {
     let (width, height) = (width as f32, height as f32);
     let binding = (BINDING - field.y).max(0.0) * scale;
 
-    let across = faces.iter().map(|face| (face.airy_x, face.box_x));
-    let x = start(part_w, width, across, |kept| match kept {
-        Some(Kept { from, to, .. }) => (from + to - part_w) / 2.0,
-        None => (width - part_w) / 2.0,
+    let small = |face: &Face| face.height() < SMALL * faces[0].height();
+    let across = faces.iter().map(|face| Along {
+        bare: face.box_x,
+        airy: face.airy_x,
+        small: small(face),
     });
-    let down = faces.iter().map(|face| (face.airy_y, face.box_y));
-    let y = start(part_h, height, down, |kept| match kept {
-        Some(Kept { from, to, first }) => ((from + to) / 2.0 - LEVEL * part_h).min(first - binding),
-        None if shot.middle.is_nan() => (height - part_h) / 2.0,
-        None => shot.middle * height - part_h / 2.0,
+    let down = faces.iter().map(|face| Along {
+        bare: face.box_y,
+        airy: face.airy_y,
+        small: small(face),
     });
+    let middle = if shot.middle.is_nan() {
+        0.5
+    } else {
+        shot.middle
+    };
+    let x = start(part_w, width, width / 2.0, 0.5, 0.0, across);
+    let y = start(part_h, height, middle * height, LEVEL, binding, down);
     let crop = Crop {
         x: (x + part_w / 2.0) / width,
         y: (y + part_h / 2.0) / height,
     };
 
     let [x, y, ..] = shown(crop);
-    let is_whole = |airy: Span, part: f32, start: f32| {
-        let (first, last) = starts(airy, part);
-        (first..=last).contains(&start)
+    let shows = |across: Span, down: Span| {
+        let within = |span, part, start| {
+            let (first, last) = starts(span, part);
+            (first..=last).contains(&start)
+        };
+        within(across, part_w, x) && within(down, part_h, y)
     };
-    let whole = |face: &&Face| is_whole(face.airy_x, part_w, x) && is_whole(face.airy_y, part_h, y);
+    let (mut harmed, mut tight, mut missing) = (0, 0, 0.0_f32);
+    for face in faces {
+        if !shows(face.box_x, face.box_y) {
+            harmed += 1;
+        } else if !shows(face.airy_x, face.airy_y) {
+            tight += 1;
+            let beyond = |(from, to): Span, start: f32, part: f32| {
+                (start - from).max(0.0) + (to - start - part).max(0.0)
+            };
+            let beside = beyond(face.airy_x, x, part_w) / (face.box_x.1 - face.box_x.0);
+            let above = beyond(face.airy_y, y, part_h) / face.height();
+            missing = missing.max(beside + above);
+        }
+    }
     let bound = |face: &Face| {
         let seen = face.box_y.1 > y && face.box_x.1 > x && face.box_x.0 < x + part_w;
         seen && face.box_y.0 < y + binding
@@ -250,10 +315,15 @@ fn fit(shot: &Shot, faces: &[Face], field: Rect) -> (Framed, bool) {
     let framed = Framed {
         crop,
         lost: 1.0 - (part_w / width) * (part_h / height),
-        harmed: faces.len() - faces.iter().filter(whole).count(),
+        harmed,
+        tight,
         dpi: scale * MM_PER_INCH,
     };
-    (framed, binding > 0.0 && faces.iter().any(bound))
+    Fit {
+        framed,
+        missing,
+        bound: binding > 0.0 && faces.iter().any(bound),
+    }
 }
 
 /// The first and the last pixel a part can begin at to show all of `span`. If
@@ -263,53 +333,91 @@ fn starts((from, to): Span, part: f32) -> Span {
     ((to - part - SLACK).ceil(), (from + SLACK).floor())
 }
 
-/// What the faces that count take up along one side of the photo.
-#[derive(Clone, Copy)]
-struct Kept {
-    /// With their air, also where there is no room for it: the larger part of
-    /// what there is then goes to the hair.
-    from: f32,
-    to: f32,
-    /// Where the first of them begins, without its air.
-    first: f32,
+/// What `starts` says, or for a span that is too large where the part shows
+/// nothing but it.
+fn best_starts(span: Span, part: f32) -> Span {
+    let (first, last) = starts(span, part);
+    (first.min(last), first.max(last))
 }
 
-/// Where a part begins along one side of a photo: as near to `wish` as `faces`
-/// allow, each with its air and without, the most important first. One that
-/// cannot be whole beside those before it gives up its air, then itself.
+/// What two ranges have in common.
+fn common(a: Span, b: Span) -> Option<Span> {
+    let both = (a.0.max(b.0), a.1.min(b.1));
+    (both.0 <= both.1).then_some(both)
+}
+
+/// A face along one side of the photo.
+#[derive(Clone, Copy)]
+struct Along {
+    bare: Span,
+    airy: Span,
+    /// Whether it is a stranger in the background.
+    small: bool,
+}
+
+/// Where a part begins along one side of a photo.
+///
+/// `faces`, the largest first, narrow down where it can: first each with its
+/// bare box, then each with its air. One that has no place beside those before
+/// it is left out; so a larger one can push out a smaller one, but not for its
+/// air. Once there is no room for all the air of a face, the faces share what
+/// there is. Small ones come after all that, one by one, and take nothing from
+/// a larger one, so for the air of others they may be cut.
+///
+/// Within what is left, the middle of the faces goes to `level`, the highest of
+/// them below `binding`; without faces, the middle of the part to `middle`.
 fn start(
     part: f32,
     whole: f32,
-    faces: impl Iterator<Item = (Span, Span)>,
-    wish: impl FnOnce(Option<Kept>) -> f32,
+    middle: f32,
+    level: f32,
+    binding: f32,
+    faces: impl Iterator<Item = Along> + Clone,
 ) -> f32 {
-    let (mut first, mut last) = (0.0, whole - part);
-    let mut kept: Option<Kept> = None;
-    for (airy, bare) in faces {
-        let with_air = starts(airy, part);
-        let (a, b) = starts(bare, part);
-        for (from, to) in [with_air, (a.min(b), a.max(b))] {
-            let both = (from.max(first), to.min(last));
-            if from > to || both.0 > both.1 {
-                continue;
-            }
-            (first, last) = both;
-            kept = Some(kept.map_or(
-                Kept {
-                    from: airy.0,
-                    to: airy.1,
-                    first: bare.0,
-                },
-                |kept| Kept {
-                    from: kept.from.min(airy.0),
-                    to: kept.to.max(airy.1),
-                    first: kept.first.min(bare.0),
-                },
-            ));
-            break;
+    let mut range = (0.0, whole - part);
+    // From where to where the faces go with their air, and where the first
+    // begins without it.
+    let mut kept: Option<(Span, f32)> = None;
+    let with = |kept: Option<(Span, f32)>, Along { bare, airy, .. }: Along| {
+        let ((from, to), first) = kept.unwrap_or((airy, bare.0));
+        Some(((from.min(airy.0), to.max(airy.1)), first.min(bare.0)))
+    };
+    let wish = |kept: Option<(Span, f32)>| match kept {
+        None => middle - part / 2.0,
+        // No room to choose: as much is missing on both sides.
+        Some(((from, to), _)) if to - from > part => (from + to - part) / 2.0,
+        Some(((from, to), first)) => ((from + to) / 2.0 - level * part).min(first - binding),
+    };
+    let near = |wish: f32, range: Span| wish.round().clamp(range.0, range.1);
+
+    for face in faces.clone().filter(|face| !face.small) {
+        if let Some(both) = common(range, best_starts(face.bare, part)) {
+            range = both;
+            kept = with(kept, face);
         }
     }
-    wish(kept).round().clamp(first, last)
+    for face in faces.clone().filter(|face| !face.small) {
+        if common(range, best_starts(face.bare, part)).is_none() {
+            continue;
+        }
+        let Some(both) = common(range, starts(face.airy, part)) else {
+            let shared = near(wish(kept), range);
+            range = (shared, shared);
+            break;
+        };
+        range = both;
+    }
+    for face in faces.filter(|face| face.small) {
+        let Some(both) = common(range, best_starts(face.bare, part)) else {
+            continue;
+        };
+        kept = with(kept, face);
+        range = common(both, starts(face.airy, part)).unwrap_or_else(|| {
+            let nearest = near((face.airy.0 + face.airy.1 - part) / 2.0, both);
+            (nearest, nearest)
+        });
+    }
+    near(wish(kept), range)
 }
 
 #[cfg(test)]
