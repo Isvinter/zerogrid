@@ -366,6 +366,19 @@ test("a change of persons is shown by the next overview, and takes the undo away
   await assert.rejects(board.change(() => Promise.reject({ code: "person_name", message: "" })));
 });
 
+test("a face that was answered elsewhere takes its question along, also a held one", async () => {
+  const it = await boardWith(overview({ questions: [question("p"), question("q", "oma")] }));
+  const { board, seen } = it;
+  it.held = () => true;
+  const { changed } = seen;
+  board.answered("p");
+  assert.deepEqual(names(board.questions), ["q"]);
+  assert.equal(seen.changed, changed + 1);
+  // Of a face nobody asks about nothing changes.
+  board.answered("p");
+  assert.equal(seen.changed, changed + 1);
+});
+
 test("a question goes with its person, or asks about the one that person became", async () => {
   const it = await boardWith(overview({ questions: [question("p"), question("q", "oma")] }));
   const { board } = it;

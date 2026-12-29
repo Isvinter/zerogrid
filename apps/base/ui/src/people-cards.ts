@@ -16,6 +16,14 @@ const STEP = 200;
 /** So much of a picture has to be in sight to count as seen: half of it, but for rounding. */
 const SEEN = 0.45;
 
+/** What is told of a photo that is opened in large. */
+export interface PhotoWatch {
+  /** The user can see it. */
+  seen(): void;
+  /** In any case; `focus`: the focus is to go back. */
+  closed(focus: boolean): void;
+}
+
 export interface CardHost {
   persons(): readonly Known[];
   /** `others` were seen and taken out. */
@@ -24,8 +32,7 @@ export interface CardHost {
   /** `name`: of the person that is asked about. */
   answer(slot: QuestionSlot, yes: boolean, name: string): void;
   other(slot: QuestionSlot, name: string): void;
-  /** `closed` is told in any case; `focus`: the focus is to go back. */
-  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void;
+  openPhoto(hit: LibraryHit, watch: PhotoWatch): void;
   /** What was to have the focus is gone. */
   focusLost(): void;
   /** The user may have let go of a card. */
@@ -343,15 +350,19 @@ export class QuestionCard extends Card<QuestionSlot> {
   }
 
   private openPhoto(): void {
+    const { photo } = this.slot.question;
+    if (photo === null) return;
     this.isOpen = true;
-    this.see();
-    this.host.openPhoto(this.slot.question.photo, (focus) => {
-      this.isOpen = false;
-      if (focus) {
-        this.photo.focus({ preventScroll: true });
-        if (document.activeElement !== this.photo) this.host.focusLost();
-      }
-      this.host.letGo();
+    this.host.openPhoto(photo, {
+      seen: () => this.see(),
+      closed: (focus) => {
+        this.isOpen = false;
+        if (focus) {
+          this.photo.focus({ preventScroll: true });
+          if (document.activeElement !== this.photo) this.host.focusLost();
+        }
+        this.host.letGo();
+      },
     });
   }
 

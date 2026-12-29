@@ -18,7 +18,7 @@ export function speakWith(texts: Say, inLocale: () => string): void {
 const whole = (n: number): string => n.toLocaleString(locale(), { maximumFractionDigits: 0 });
 
 /** The text of a key that ends in `.one` or `.many`. */
-const counted = (key: string, n: number, values: Record<string, string> = {}): string =>
+export const countedLine = (key: string, n: number, values: Record<string, string> = {}): string =>
   say(`${key}.${n === 1 ? "one" : "many"}` as MessageKey, { n: whole(n), ...values });
 
 // --- names --------------------------------------------------------------------
@@ -76,14 +76,14 @@ export function nameProblem(typed: string): MessageKey | null {
 /** "12 Gesichter ausgewählt. 36 weitere, ähnliche ordnet Base selbst zu." */
 export function groupLine(chosen: number, rest: number): string {
   if (chosen === 0) return say("people.chosen.none");
-  const line = counted("people.chosen", chosen);
-  return rest === 0 ? line : `${line} ${counted("people.rest", rest)}`;
+  const line = countedLine("people.chosen", chosen);
+  return rest === 0 ? line : `${line} ${countedLine("people.rest", rest)}`;
 }
 
 export const leftLine = (n: number): string => say("people.left", { n: whole(n) });
-export const saidNamed = (name: string, faces: number): string => counted("people.said.named", faces, { name });
-export const saidIgnored = (faces: number): string => counted("people.said.ignored", faces);
-export const ignoredLine = (faces: number): string => counted("people.ignored", faces);
+export const saidNamed = (name: string, faces: number): string => countedLine("people.said.named", faces, { name });
+export const saidIgnored = (faces: number): string => countedLine("people.said.ignored", faces);
+export const ignoredLine = (faces: number): string => countedLine("people.ignored", faces);
 
 // --- the search for faces -----------------------------------------------------
 
@@ -100,9 +100,12 @@ export const PEOPLE_CODES = [
   "faces_model_write",
   "no_face",
   "no_picture",
+  "photo_large",
+  "faces_photo",
+  "look_again",
 ] as const;
 /** Those that others have too. */
-const OTHER_CODES = ["library_broken", "library_newer", "library_unavailable", "not_found", "storage"] as const;
+const OTHER_CODES = ["library_broken", "library_newer", "library_unavailable", "not_found", "storage", "file_away", "picture_tool"] as const;
 
 /** The text of a code; `other` for one without. */
 export function peopleProblem(code: string, other: MessageKey = "people.problem.other"): string {

@@ -10,11 +10,12 @@ import { currentLocale, t } from "./i18n";
 import { Soon } from "./library-logic";
 import { held, PeopleBoard, type Answer, type AnySlot } from "./people-board";
 import { PeopleAnswers } from "./people-answers";
-import { GroupCard, pressOnce, QuestionCard, say } from "./people-cards";
+import { GroupCard, pressOnce, QuestionCard, say, type PhotoWatch } from "./people-cards";
 import { FacesWatch, ignoredLine, introOf, peopleProblem, personNamed, speakWith, type Act } from "./people-logic";
 import { PersonList, RenameDialog } from "./people-persons";
 import { FEW, isLost, Section, type AnyCard, type Kind } from "./people-section";
 import { PeopleSide } from "./people-side";
+import { PersonAdd } from "./person-add";
 
 speakWith(t, currentLocale);
 
@@ -26,8 +27,8 @@ export interface PeopleHost {
   show(person: Person): void;
   /** A person has another name now, or became another one; `null`: they are gone. */
   personChanged(person: string, now: { id: string; name: string } | null): void;
-  /** Shows a photo in large; `closed` is told in any case, and gets the focus back with `focus`. */
-  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void;
+  /** Shows a photo in large. */
+  openPhoto(hit: LibraryHit, watch: PhotoWatch): void;
   confirm(text: string): Promise<boolean>;
   clearMessage(): void;
   showError(e: unknown): void;
@@ -51,6 +52,7 @@ export class PeopleView {
   private readonly live = make("p", "unseen");
   private readonly side: PeopleSide;
   private readonly rename: RenameDialog;
+  readonly add: PersonAdd;
   private readonly cards = new Map<AnySlot, AnyCard>();
   private readonly board: PeopleBoard;
   private readonly answers: PeopleAnswers;
@@ -91,7 +93,7 @@ export class PeopleView {
       send: (slot, answer) => this.send(slot, answer),
       show: (text) => this.show(text),
       tell: (text) => this.tell(text),
-      openPhoto: (hit, closed) => host.openPhoto(hit, closed),
+      openPhoto: (hit, watch) => host.openPhoto(hit, watch),
       focusLost: () => this.focusTop(),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
@@ -102,6 +104,12 @@ export class PeopleView {
     this.side = new PeopleSide(side, {
       act: (act) => void this.doAct(act),
       setOn: (on) => void this.run(() => faces.setOn(on)),
+      focusLost: () => this.focusTop(),
+    });
+    this.add = new PersonAdd(document.getElementById("people-actions")!, {
+      persons: () => this.board.persons,
+      store: (run) => this.store(run),
+      added: (text) => this.tell(text),
       focusLost: () => this.focusTop(),
     });
     this.persons = new PersonList({
@@ -155,12 +163,25 @@ export class PeopleView {
     this.answers.reset();
     this.acting = false;
     this.rename.reset();
+    this.add.reset();
     this.cards.clear();
     this.groups.all = this.questions.all = false;
     this.toldText.textContent = this.live.textContent = "";
     this.watch.reset();
     this.board.reset();
     if (this.active) void this.watch.refresh();
+  }
+
+  /** Stores what was said of a face in the large view of a photo; fails as it does. */
+  async storeOf(face: string, run: () => Promise<void>): Promise<void> {
+    await this.store(run);
+    this.board.answered(face);
+  }
+
+  /** Stores something that is no answer of a card; fails as it does. "Rückgängig" would be about that from now on, so it goes. */
+  private store(run: () => Promise<void>): Promise<void> {
+    this.toldText.textContent = "";
+    return this.board.change(run);
   }
 
   // --- persons ------------------------------------------------------------------
@@ -176,8 +197,7 @@ export class PeopleView {
     if (other !== null && !(await this.confirm(t("people.rename.merge", { name: other.name })))) return false;
     if (!here()) return false;
     let id = person.id;
-    this.toldText.textContent = "";
-    await this.board.change(async () => void (id = await people.rename(person.id, name)));
+    await this.store(async () => void (id = await people.rename(person.id, name)));
     if (!here()) return false;
     if (id !== person.id) this.board.became(person.id, id);
     this.host.personChanged(person.id, { id, name });
@@ -199,9 +219,8 @@ export class PeopleView {
   private async change(run: () => Promise<void>): Promise<boolean> {
     const here = this.here();
     this.host.clearMessage();
-    this.toldText.textContent = "";
     try {
-      await this.board.change(run);
+      await this.store(run);
     } catch (e) {
       this.host.showError(e);
       return false;
@@ -280,6 +299,7 @@ export class PeopleView {
       say(this.introAct, this.act === null ? "" : t(`people.act.${this.act}`));
       const { state, failed: unread } = this.watch;
       // The same reason twice says no more.
+      this.add.draw(state);
       this.side.draw(known || failed !== null ? state : null, !known || this.any(), unread === failed ? null : unread);
     });
   }

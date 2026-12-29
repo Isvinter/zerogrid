@@ -983,7 +983,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .library-photo:focus { outline: none; }
 .library-photo header { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); min-height: 34px; }
 .library-photo header button { margin-left: auto; }
-.library-photo-stage { flex: 1; min-height: 0; display: flex; align-items: center; gap: var(--zg-space-2); }
+.library-photo-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; gap: var(--zg-space-2); }
 .library-photo-stage button { flex: none; }
 .library-photo-picture { flex: 1; align-self: stretch; min-width: 0; min-height: 0; display: grid; place-items: center; color: var(--zg-muted); }
 .library-photo-picture img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
@@ -994,6 +994,41 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .library-photo footer { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-3); min-height: 34px; }
 .library-photo footer span { min-width: 0; max-height: 2.8em; overflow-y: auto; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .library-photo footer button { flex: none; }
+
+/* Who is on a photo in large: the names below it, and frames over it that let the clicks beside them through. */
+.photo-people { position: relative; flex: none; display: flex; align-items: center; gap: var(--zg-space-2); min-height: 34px; }
+.photo-people[hidden], .photo-people [hidden], .photo-faces[hidden], .photo-face [hidden] { display: none; }
+.photo-people > button { flex: none; margin-left: auto; }
+.photo-people > button[aria-pressed="true"] { border-color: var(--zg-accent); color: var(--zg-accent); }
+.photo-people-names { flex: 1; min-width: 0; max-height: 58px; display: flex; flex-wrap: wrap; gap: var(--zg-space-1); margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.photo-people-name { max-width: 100%; padding: 2px 10px; border-radius: 999px; background: var(--zg-selected); color: var(--zg-text); font-size: 13px; overflow-wrap: anywhere; }
+.photo-faces { position: absolute; inset: 0; pointer-events: none; }
+/* A light and a dark line, seen on any photo. */
+.photo-face {
+  position: absolute; min-width: 0; min-height: 0; padding: 0; border: 2px solid #fff; border-radius: 6px; background: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7), inset 0 0 0 1px rgba(0, 0, 0, 0.7); cursor: pointer; pointer-events: auto;
+}
+.photo-face[data-state="named"] { border-color: var(--zg-accent); }
+.photo-face[data-state="asked"] { border-style: dashed; }
+.photo-face[data-state="ignored"] { opacity: 0.5; }
+.photo-face:is(:hover, [aria-expanded="true"]) { background: rgba(255, 255, 255, 0.15); }
+.photo-face:focus-visible { outline: 3px solid var(--zg-accent); outline-offset: 2px; }
+.photo-face span {
+  position: absolute; top: calc(100% + 3px); left: 50%; max-width: 140px; padding: 0 6px; transform: translateX(-50%); overflow: hidden; border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75); color: #fff; font-size: 12px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap;
+}
+.photo-face[data-low] span { top: auto; bottom: calc(100% + 3px); }
+.photo-face-field {
+  position: fixed; z-index: 1000; display: flex; flex-direction: column; gap: var(--zg-space-2); width: 290px; max-width: calc(100vw - 16px);
+  padding: var(--zg-space-3); border: 1px solid var(--zg-line); border-radius: var(--zg-radius-tile); background: var(--zg-surface); box-shadow: var(--shadow);
+}
+.photo-face-field:focus { outline: none; }
+.photo-face-field strong { overflow-wrap: anywhere; }
+.photo-face-field p { margin: 0; }
+.photo-face-field .name-field-list { max-height: 160px; }
+.photo-face-says { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
+.photo-face-says button { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.photo-face-field [hidden] { display: none; }
 
 /* "Fotos › Personen": who is known, then the cards of those to be named. */
 #people { display: flex; flex-direction: column; gap: var(--zg-space-3); }
@@ -1071,3 +1106,24 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .name-field-list li { padding: var(--zg-space-2) var(--zg-space-3); border-radius: var(--zg-space-2); overflow-wrap: anywhere; cursor: pointer; }
 .name-field-list li:is(:hover, [aria-selected="true"]) { background: var(--zg-selected); }
 .people-card button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+#people-actions { display: flex; flex-direction: column; align-items: flex-start; gap: var(--zg-space-2); }
+#people-actions p { margin: 0; color: var(--zg-muted); }
+/* The names it suggests go beyond the dialog; the photos scroll by themselves. */
+#people-add { overflow: visible; }
+#people-add > button { align-self: flex-start; }
+#people-add [hidden] { display: none; }
+#people-add-photos { max-height: min(45vh, 360px); display: flex; flex-direction: column; gap: var(--zg-space-3); margin: 0; padding: 3px; overflow-y: auto; list-style: none; }
+.people-add-photo { flex: none; display: flex; flex-direction: column; gap: var(--zg-space-1); }
+.people-add-photo header { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
+.people-add-photo header button { flex: none; min-height: 0; padding: var(--zg-space-1); border-color: transparent; background: none; }
+.people-add-file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-add-photo[data-state="failed"] > p { color: var(--zg-danger); }
+.people-add-faces { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px; }
+.people-add-face { position: relative; width: 76px; height: 76px; min-height: 0; padding: 0; overflow: hidden; border: 3px solid transparent; border-radius: var(--zg-space-2); background: var(--zg-ground); cursor: pointer; }
+.people-add-face img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.people-add-face[aria-pressed="true"] { border-color: var(--zg-accent); }
+.people-add-face[aria-pressed="true"]::after {
+  content: "✓"; position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%;
+  background: var(--zg-accent); color: var(--zg-on-accent); font-size: 12px; line-height: 1;
+}
+.people-add-face:focus-visible { outline: 3px solid var(--zg-accent); outline-offset: 0; }

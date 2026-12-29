@@ -2,7 +2,7 @@
 import { isCommandError, people, type LibraryHit } from "./api";
 import { t } from "./i18n";
 import type { Answer, AnySlot, GroupSlot, PeopleBoard, QuestionSlot } from "./people-board";
-import type { CardHost } from "./people-cards";
+import type { CardHost, PhotoWatch } from "./people-cards";
 import { personNamed, saidIgnored, saidNamed, type Known } from "./people-logic";
 
 /** So long after an answer the next card, which has its place then, takes none: a second click was meant for the first. */
@@ -15,7 +15,7 @@ export interface AnswersHost {
   show(text: string): void;
   /** Shows it, and says it once. */
   tell(text: string): void;
-  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void;
+  openPhoto(hit: LibraryHit, watch: PhotoWatch): void;
   focusLost(): void;
   clearMessage(): void;
   showError(e: unknown): void;
@@ -53,8 +53,8 @@ export class PeopleAnswers implements CardHost {
     this.send(slot, saidNamed(this.shownName(name), 1), async () => void (await people.name([face], [], name, person)));
   }
 
-  openPhoto(hit: LibraryHit, closed: (focus: boolean) => void): void {
-    this.host.openPhoto(hit, closed);
+  openPhoto(hit: LibraryHit, watch: PhotoWatch): void {
+    this.host.openPhoto(hit, watch);
   }
 
   focusLost(): void {

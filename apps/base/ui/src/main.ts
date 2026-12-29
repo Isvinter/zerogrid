@@ -56,6 +56,7 @@ import { FOLDER_CODES } from "./folders-logic";
 import { FoldersPage } from "./folders-view";
 import { PEOPLE_CODES } from "./people-logic";
 import { PeopleSettings } from "./people-settings";
+import { peopleOfTourPhotos } from "./photo-people";
 import { GearView } from "./gear-view";
 import { MessagesView } from "./messages-view";
 import { MessagePreview } from "./message-preview";
@@ -313,6 +314,9 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.faces_model_write": true,
   "error.no_face": true,
   "error.no_picture": true,
+  "error.photo_large": true,
+  "error.faces_photo": true,
+  "error.look_again": true,
   "error.book_busy": true,
   "error.book_finished": true,
   "error.book_damaged": true,
@@ -732,7 +736,9 @@ const photos = new PhotoStrip(view, tours, {
 });
 const labelRun = new LabelRun(photoSearch);
 // After the photos: it counts those they show.
+const tourPeople = peopleOfTourPhotos({ store: (face, run) => libraryView.people.storeOf(face, run), showError });
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
+  large: (id) => tourPeople.of(id === null ? null : { id, tour: true }),
   openSettings: () => shell.show("creative-models"),
   showMessage: (text) => showMessage(text),
   showError,
@@ -1151,6 +1157,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   labelRun.reset();
   foldersPage.reset();
   peopleSettings.reset();
+  tourPeople.reset();
   libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
   messagesView.reset(overview.state === "signed_in" && overview.current !== null);
@@ -1363,6 +1370,7 @@ async function start(): Promise<void> {
     libraryView.told(told);
   });
   await events.onFacesRun((state) => {
+    tourPeople.facesTold(state);
     peopleSettings.told(state);
     libraryView.facesTold(state);
   });

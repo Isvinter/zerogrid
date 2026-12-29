@@ -2002,7 +2002,8 @@ export interface FaceGroup {
 export interface FaceQuestion {
   face: string;
   person: string;
-  photo: LibraryHit;
+  /** `null`: it is not shown anywhere any more. */
+  photo: LibraryHit | null;
 }
 
 export interface PeopleOverview {
@@ -2014,6 +2015,35 @@ export interface PeopleOverview {
   more_groups: number;
   questions: FaceQuestion[];
   more_questions: number;
+}
+
+/** A face on a photo in large. */
+export interface FaceOnPhoto {
+  face: string;
+  /** Left, top, width and height in fractions of the upright photo; it may stick out a little. */
+  area: [number, number, number, number];
+  /** Who it is, or perhaps is; `null`: nobody knows, or it does not matter. */
+  person: { id: string; name: string } | null;
+  /** `confirmed`: the user said so; `sure`: Base does; `unsure`: the user is to be asked. */
+  standing: "confirmed" | "sure" | "unsure" | null;
+  /** It does not matter. */
+  ignored: boolean;
+  /** The user said something of it, which `people.undo` takes back. */
+  said: boolean;
+}
+
+/** A face on a photo that is looked at to add a person. */
+export interface FoundFace {
+  index: number;
+  area: [number, number, number, number];
+  /** The address of a small picture; empty if there is none. */
+  picture: string;
+}
+
+export interface ChosenFace {
+  path: string;
+  /** That of the `FoundFace`. */
+  index: number;
 }
 
 /** Who is who, as the user says it, for the open account or nobody. */
@@ -2032,6 +2062,14 @@ export const people = {
   takeBack: () => invoke<void>("people_take_back"),
   /** Takes back all that was said of a face. */
   undo: (face: string) => invoke<void>("people_undo", { face }),
+  /** The faces on a photo, from left to right. */
+  onPhoto: ({ id, tour }: LibraryHit) => invoke<FaceOnPhoto[]>("people_on_photo", { id, tour }),
+  /** The faces on any photo of this computer, which is only read; takes a second or two. */
+  addLook: (path: string) => invoke<FoundFace[]>("people_add_look", { path }),
+  /** Nobody adds a person any more: what was found is forgotten, and what is looked at given up. */
+  addEnd: () => invoke<void>("people_add_end"),
+  /** Keeps the chosen faces of photos that were looked at: they are this person, who is made if there is none of that name. */
+  add: (name: string, chosen: ChosenFace[]) => invoke<string>("people_add", { name, chosen }),
   /** Returns the id of the person who has the name now: another one, if both became one. */
   rename: (person: string, name: string) => invoke<string>("people_rename", { person, name }),
   remove: (person: string) => invoke<void>("people_remove", { person }),

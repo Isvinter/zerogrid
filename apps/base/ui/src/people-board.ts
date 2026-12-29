@@ -304,6 +304,14 @@ export class PeopleBoard {
     }
   }
 
+  /** The user said something of a face elsewhere: it is not asked about any more, also if its card is held. */
+  answered(face: string): void {
+    const left = this.questions.filter(({ question }) => question.face !== face);
+    if (left.length === this.questions.length) return;
+    this.questions = left;
+    this.host.changed();
+  }
+
   /** A person is another one now, or gone (`null`): so are the questions about them. */
   became(person: string, now: string | null): void {
     this.questions = this.questions.flatMap((slot) => {

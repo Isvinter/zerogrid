@@ -16,6 +16,8 @@ import { day, type ToursPanel } from "./tours";
 
 export interface PhotoLabelsHost {
   openSettings(): void;
+  /** This photo is in large now, or none. */
+  large(photo: string | null): void;
   showMessage(text: string): void;
   showError(e: unknown): void;
 }
@@ -72,7 +74,10 @@ export class TourPhotoLabels {
       open: (hit) => void this.open(hit),
     });
     this.label = new ShownLabel({ ask: photoSearch.label, wait: hideLabel, show: showLabel });
-    photos.onLarge((id) => this.label.of(id));
+    photos.onLarge((id) => {
+      this.label.of(id);
+      host.large(id);
+    });
     run.follow({
       draw: () => this.render(),
       look: () => {

@@ -17,6 +17,7 @@ import {
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoSearch } from "./photo-search";
 import { looksFor } from "./photo-search-logic";
+import type { PhotoWatch } from "./people-cards";
 import { PeopleView } from "./people-view";
 
 speakWith(t, currentLocale);
@@ -63,8 +64,10 @@ export class LibraryView {
   private readonly tabs = new LibraryTabs(() => this.arrange());
   /** The area is in sight, whichever tab; `active`: "Alle Fotos" is. */
   private open = false;
-  /** Opened from "Personen", as that photo is none of the grid: is told once it is closed. */
-  private fromPeople: ((focus: boolean) => void) | null = null;
+  /** Opened from "Personen", as that photo is none of the grid. */
+  private fromPeople: PhotoWatch | null = null;
+  /** It is known anew who is who while a photo of a person is in large: it stays, whoever is on it now. */
+  private waits = false;
   private readonly folders = new FolderList(photoFolders.list, () => this.foldersChanged());
   private readonly finds = new LibraryFinds(library.find);
   private readonly again = new Soon(AGAIN_MS, () => this.look(true));
@@ -90,16 +93,20 @@ export class LibraryView {
     this.photo = new LibraryPhoto(this.pane, [$("library-scroll"), $("people-pane")], {
       neighbour: (hit, by) => (this.fromPeople ? null : this.grid.neighbour(hit, by)),
       shown: (hit) => this.fromPeople ?? void this.grid.reach(hit),
+      pictured: () => this.fromPeople?.seen(),
       closed: (focus) => {
         const { fromPeople } = this;
         this.fromPeople = null;
-        if (fromPeople) fromPeople(focus);
+        if (fromPeople) fromPeople.closed(focus);
         else if (focus) this.grid.focusCurrent();
+        if (this.waits && this.active) this.again.soon();
+        this.waits = false;
       },
       gone: () => this.again.soon(),
       openTour: (tour, photo) => host.openTour(tour, photo),
       tourName: (tour) => host.tourName(tour),
       nameOf: (hit) => (this.fromPeople ? t("library.large") : this.grid.nameOf(hit)),
+      store: (face, run) => this.people.storeOf(face, run),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
     });
@@ -108,7 +115,7 @@ export class LibraryView {
       personChanged: (id, now) => {
         if (this.person?.id === id) this.person = now;
       },
-      openPhoto: (hit, closed) => this.openPhoto(hit, closed),
+      openPhoto: (hit, watch) => this.openPhoto(hit, watch),
       confirm: (text) => host.confirm(text),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
@@ -165,9 +172,9 @@ export class LibraryView {
     this.setAllActive(this.open && all);
   }
 
-  /** `closed`: is told once it is closed; `null`: it is one of the grid. */
-  private openPhoto(hit: LibraryHit, closed: ((focus: boolean) => void) | null): void {
-    this.fromPeople = closed;
+  /** `watch`: `null` for one of the grid. */
+  private openPhoto(hit: LibraryHit, watch: PhotoWatch | null): void {
+    this.fromPeople = watch;
     this.photo.open(hit);
   }
 
@@ -191,8 +198,11 @@ export class LibraryView {
   /** `faces:run`. */
   facesTold(state: FacesState): void {
     this.people.facesTold(state);
+    this.photo.facesTold(state);
+    if (!this.active || this.person === null || state.running !== null) return;
     // Others may be on the photos of a person by now.
-    if (this.active && this.person !== null && state.running === null) this.again.soon();
+    if (this.photo.isOpen) this.waits = true;
+    else this.again.soon();
   }
 
   /** "Alle Personendaten löschen": nobody is known any more. */
