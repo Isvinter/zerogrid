@@ -391,7 +391,31 @@ fn a_sign_in_asks_before_it_takes_folders_over() {
     assert_eq!(asked["code"], "claim_needed");
     assert_eq!(
         asked["claim"],
-        json!({ "tours": 1, "routes": 0, "flights": 0, "gear": 0, "modules": 0, "folders": 1 })
+        json!({
+            "tours": 1, "routes": 0, "flights": 0, "gear": 0, "modules": 0,
+            "folders": 1, "persons": 0,
+        })
+    );
+    ask(true).unwrap();
+}
+
+#[test]
+fn a_sign_in_asks_before_it_takes_persons_over() {
+    let place = Place::new();
+    let ask = |claim| ask_for_folders(&place.app, &place.photos, claim);
+    place.app.set_account_server("http://base.invalid").unwrap();
+    let library = place.photos.library().unwrap();
+    // Those who do not matter are nobody to be told of, nor are those of others.
+    library.person_ignored(None).unwrap();
+    library.person_named(Some(ALEX), "Opa").unwrap();
+    ask(false).unwrap();
+    library.person_named(None, "Emma").unwrap();
+    library.person_named(None, "Oma").unwrap();
+    let asked = json_of(ask(false).unwrap_err());
+    assert_eq!(asked["code"], "claim_needed");
+    assert_eq!(
+        (&asked["claim"]["folders"], &asked["claim"]["persons"]),
+        (&json!(0), &json!(2))
     );
     ask(true).unwrap();
 }

@@ -23,10 +23,6 @@ use crate::library::local_of;
 
 /// All that is known of the faces of an owner, but their prints. Without `Debug`: it
 /// is private.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the commands for persons and the search read it")
-)]
 pub struct Who {
     /// Another one after every change, never the same again until Base ends.
     pub number: u64,

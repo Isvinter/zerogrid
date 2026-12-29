@@ -354,8 +354,8 @@ pub async fn account_set_server(handle: AppHandle, address: String) -> CommandRe
     .await
 }
 
-/// Fails with `claim_needed` if a sign-in would take over photo folders and the
-/// user has not agreed. Without any, the core asks for the rest by itself.
+/// Fails with `claim_needed` if a sign-in would take over photo folders or persons and
+/// the user has not agreed. Without any, the core asks for the rest by itself.
 pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> CommandResult<()> {
     // Without a server there is no sign-in, which the core says.
     if claim || app.account_server()?.is_empty() {
@@ -365,17 +365,24 @@ pub(crate) fn ask_for_folders(app: &App, photos: &Photos, claim: bool) -> Comman
     if photos.are_meant_for_somebody() {
         return Ok(());
     }
-    let folders = match photos.library() {
-        Ok(_) => photos.count(Scope::Unowned)?,
+    let (folders, persons) = match photos.library() {
+        Ok(_) => (
+            photos.count(Scope::Unowned)?,
+            photos.person_count(Scope::Unowned)?,
+        ),
         // A sign-in need not wait for a database that cannot be opened.
-        Err(_) => 0,
+        Err(_) => (0, 0),
     };
-    if folders == 0 {
+    if folders == 0 && persons == 0 {
         return Ok(());
     }
     let entries = app.accounts()?.unowned.unwrap_or_default();
-    let mut error = CommandError::new("claim_needed", "photo folders would be taken over");
-    error.claim = Some(Box::new(Claim { entries, folders }));
+    let mut error = CommandError::new("claim_needed", "photos or persons would be taken over");
+    error.claim = Some(Box::new(Claim {
+        entries,
+        folders,
+        persons,
+    }));
     Err(error)
 }
 

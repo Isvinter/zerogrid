@@ -9,9 +9,11 @@
 //!
 //! All of it hangs on [`Photos`](crate::library::Photos), whose library it fills.
 
+pub mod add;
 pub mod commands;
 mod job;
 mod model;
+pub mod people;
 mod picture;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -28,7 +30,9 @@ use core_storage::Scope;
 use photo_library::{Library, Owner};
 use serde::Serialize;
 
+use self::add::Adding;
 use self::model::{ModelFile, Status};
+use self::people::Last;
 use self::who::Memory;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
@@ -55,6 +59,10 @@ pub struct Faces {
     /// told after something newer.
     told: Mutex<Option<Instant>>,
     who: Memory,
+    /// Held while anything is changed that the user said, so that this is of the last
+    /// change.
+    last: Mutex<Last>,
+    adding: Adding,
     /// At most one thread works out who is who.
     renewing: Refresher,
 }
@@ -147,6 +155,8 @@ impl Faces {
             turn: Mutex::default(),
             told: Mutex::default(),
             who: Memory::default(),
+            last: Mutex::default(),
+            adding: Adding::default(),
             renewing: Refresher::default(),
         }
     }
@@ -273,16 +283,19 @@ impl Faces {
         Ok(())
     }
 
-    /// Stops the run and forgets who is who: another account opens, or this one
-    /// loses all that is known of persons.
+    /// Stops the run and forgets all that memory has of persons: another account
+    /// opens, or this one loses all that is known of them.
     pub fn close(&self) {
         self.stop();
         self.who.forget();
+        *self.last() = None;
+        self.adding.forget();
     }
 
     /// Base ends.
     pub fn shut_down(&self) {
         self.stop();
+        self.adding.forget();
         self.model.cancel();
     }
 

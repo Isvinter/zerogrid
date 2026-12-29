@@ -9,9 +9,9 @@ use super::tests::{MINE, Setup, print};
 use super::*;
 use crate::account::tests::ALEX;
 
-const ALEX_OF: Owner = Some(ALEX);
+pub(super) const ALEX_OF: Owner = Some(ALEX);
 
-fn new_face(seed: usize, x: f32) -> NewFace {
+pub(super) fn new_face(seed: usize, x: f32) -> NewFace {
     NewFace {
         area: [x, 0.2, 0.1, 0.1],
         width_px: 80,
@@ -23,7 +23,7 @@ fn new_face(seed: usize, x: f32) -> NewFace {
 
 impl Setup {
     /// A tour photo with these faces.
-    fn photo_with(&self, photo: u8, seeds: &[usize]) -> Vec<Uuid> {
+    pub(super) fn photo_with(&self, photo: u8, seeds: &[usize]) -> Vec<Uuid> {
         let media = self.in_tour(photo);
         let content = self
             .library()
@@ -40,7 +40,7 @@ impl Setup {
             .unwrap()
     }
 
-    fn renew_while(&self, meanwhile: impl FnOnce()) {
+    pub(super) fn renew_while(&self, meanwhile: impl FnOnce()) {
         let place = &self.place;
         let zone = TimeZone::fixed(jiff::tz::offset(2));
         let memory = &self.faces().who;
@@ -49,27 +49,27 @@ impl Setup {
             .unwrap();
     }
 
-    fn renew(&self) {
+    pub(super) fn renew(&self) {
         self.renew_while(|| {});
     }
 
-    fn lay_over(&self) {
+    pub(super) fn lay_over(&self) {
         let memory = &self.faces().who;
         memory.lay_over(&self.accounts, self.library()).unwrap();
     }
 
-    fn is(&self, face: Uuid, name: &str) -> Uuid {
+    pub(super) fn is(&self, face: Uuid, name: &str) -> Uuid {
         let person = self.library().person_named(None, name).unwrap();
         let said = [(face, Verdict::Is(person))];
         self.library().decide(None, &said).unwrap();
         person
     }
 
-    fn who(&self) -> Arc<Who> {
+    pub(super) fn who(&self) -> Arc<Who> {
         self.faces().who(None).unwrap()
     }
 
-    fn standing(&self, face: Uuid) -> Option<Standing> {
+    pub(super) fn standing(&self, face: Uuid) -> Option<Standing> {
         self.who()
             .people
             .named

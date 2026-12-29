@@ -47,7 +47,7 @@ pub(crate) fn print(seed: usize) -> Print {
     Print::from_bytes(&bytes).unwrap()
 }
 
-type Answer = Result<Vec<Face>, ModelError>;
+pub(super) type Answer = Result<Vec<Face>, ModelError>;
 
 /// Hears which photo it is.
 struct Played<F>(F);
@@ -97,7 +97,7 @@ impl Setup {
         Setup::of(place)
     }
 
-    fn of(mut place: Place) -> Setup {
+    pub fn of(mut place: Place) -> Setup {
         fs::create_dir_all(place.dir.join("models")).unwrap();
         fs::write(place.dir.join("models/auraface-v1.onnx"), MODEL).unwrap();
         let accounts = accounts_of(&place.app);
@@ -155,7 +155,7 @@ impl Setup {
         read_tours(&self.place.app, &self.accounts, &self.place.photos);
     }
 
-    fn begin(&self) -> Option<Started> {
+    pub fn begin(&self) -> Option<Started> {
         self.faces().begin(self.library(), self.scope()).unwrap()
     }
 
@@ -164,7 +164,7 @@ impl Setup {
         begun.unwrap()
     }
 
-    fn state(&self) -> FacesState {
+    pub fn state(&self) -> FacesState {
         self.faces().told(self.library(), self.scope()).unwrap()
     }
 
@@ -205,7 +205,7 @@ impl Setup {
         self.search_with(|_| Ok(vec![face(1)]))
     }
 
-    fn search_with(&self, answer: impl Fn(u8) -> Answer + Send + Sync + 'static) -> Vec<u8> {
+    pub fn search_with(&self, answer: impl Fn(u8) -> Answer + Send + Sync + 'static) -> Vec<u8> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let answer = Arc::new(answer);
         self.go(&self.begin().unwrap(), &|_| {
@@ -231,7 +231,7 @@ impl Setup {
 
     /// Has `during` done while the first photo is searched, and nothing before that
     /// is over. Returns which photos were looked at after it.
-    fn during(&self, during: impl FnOnce()) -> Vec<u8> {
+    pub fn during(&self, during: impl FnOnce()) -> Vec<u8> {
         let started = self.begin().unwrap();
         let (tell, seen) = mpsc::channel();
         let (go_on, may_go_on) = mpsc::channel::<()>();
@@ -252,7 +252,7 @@ impl Setup {
         seen.try_iter().collect()
     }
 
-    fn switch(&self, change: impl FnOnce(&App) -> Result<(), core_app::AppError>) {
+    pub fn switch(&self, change: impl FnOnce(&App) -> Result<(), core_app::AppError>) {
         let place = &self.place;
         let (books, labels, photos) = (&place.books, &place.labels, &place.photos);
         // It is not kept waiting by the search.
@@ -279,7 +279,7 @@ fn reopen(place: &mut Place) {
     place.photos.faces = Faces::with(model);
 }
 
-fn draw(dir: &Path, photo: u8) -> PathBuf {
+pub(super) fn draw(dir: &Path, photo: u8) -> PathBuf {
     let path = dir.join(format!("IMG-202405{photo:02}-WA0001.jpg"));
     let drawn = RgbImage::from_pixel(64, 48, Rgb([photo * 10, 0, 0]));
     drawn.save(&path).unwrap();

@@ -11,6 +11,8 @@ pub struct Claim {
     pub entries: OwnedCounts,
     /// Photo folders, which the core knows nothing of.
     pub folders: usize,
+    /// Persons with a name that were recognised on photos; as the folders.
+    pub persons: usize,
 }
 
 impl From<OwnedCounts> for Claim {
@@ -18,6 +20,7 @@ impl From<OwnedCounts> for Claim {
         Self {
             entries,
             folders: 0,
+            persons: 0,
         }
     }
 }
@@ -374,7 +377,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0 },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

@@ -30,7 +30,7 @@ use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadPro
 use serde::Serialize;
 use uuid::Uuid;
 
-pub use self::find::{local_of, zone};
+pub use self::find::{Hit, local_of, zone};
 use self::notes::Notes;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};

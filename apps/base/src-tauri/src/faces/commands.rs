@@ -106,7 +106,6 @@ pub fn renew_in_background(handle: &AppHandle) {
 /// To be called after the user said something of faces or persons, not while a job is
 /// held: [`Faces::who`] has it when this returns, and what follows from it for other
 /// faces some seconds later.
-#[expect(dead_code, reason = "the commands for persons call it")]
 pub fn changed(handle: &AppHandle) -> CommandResult<()> {
     let photos = handle.state::<Photos>();
     let accounts = handle.state::<Accounts>();
