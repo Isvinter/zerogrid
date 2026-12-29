@@ -537,8 +537,8 @@ Rechner und Port.
 
 - **Erste Anmeldung:** Liegen schon Touren, Routen, Flüge, Gegenstände oder Module auf dem Rechner, oder kennt
   Base schon [Fotoordner](BASE.md#fotoordner), fragt Base, ob sie künftig zu diesem Konto gehören
-  („Übernehmen“). Von den Fotoordnern geht nur das Wissen von Base über; die Fotos bleiben, wo sie sind, und
-  nichts davon geht an den Server. **Das lässt sich nicht zurücknehmen;
+  („Übernehmen“). Dasselbe gilt für benannte [Personen](BASE.md#personen). Von den Fotoordnern geht nur das
+  Wissen von Base über; die Fotos bleiben, wo sie sind, und nichts davon geht an den Server. **Das lässt sich nicht zurücknehmen;
   vorher den Datenordner sichern.** Ein zweites Konto übernimmt nichts.
 - **Anmeldeseite:** Sobald es ein Konto gibt, beginnt Base mit „Wer bist du?“: Konto wählen,
   Passwort, Enter. Karte, Listen und Tasten dahinter sind gesperrt. „Anderes Konto anmelden“
@@ -547,7 +547,7 @@ Rechner und Port.
   **Einstellungen → Konto** mit „Abmelden“. Abmelden
   speichert vorher Notizen, Flugbuch und Namen wie beim Schließen und fragt, wenn eine geplante
   Route nicht gespeichert ist. Danach ist niemand angemeldet; jeder sieht nur seine Touren,
-  Flüge, Routen, Rückfragen, Fotoordner und gekoppelten Geräte.
+  Flüge, Routen, Rückfragen, Fotoordner, Personen und gekoppelten Geräte.
 - **Ohne Server:** Ist der Server nicht erreichbar, prüft Base das Passwort mit dem bei der
   letzten Anmeldung gespeicherten Prüfwert und sagt das unter **Konto**. Gehört das Konto zu
   einer anderen Adresse als der eingestellten, prüft Base nur hier und nennt den anderen
@@ -655,6 +655,8 @@ ein anderes Gerät desselben Kontos (Base, Trail oder Sky) geändert hat, kommt 
   gelöscht, und es gibt sie sonst nirgends**, auch nicht am Server; der Dialog nennt ihre Zahl (siehe
   [Kreativ in BASE.md](BASE.md#kreativ)). Auch die Fotoordner des Kontos vergisst Base dabei, samt allem,
   was es über ihre Fotos weiß; der Dialog nennt ihre Zahl. **Die Fotos selbst bleiben in ihren Ordnern.**
+  Ebenso vergisst es die Personen des Kontos mit allen Namen und Gesichtern. Die gibt es nur auf diesem
+  Rechner: Der Abgleich nimmt sie nicht mit, sie kommen also bei einer neuen Anmeldung nicht wieder.
 
 Der erste Abgleich nach der Anmeldung lädt alle Touren mit ihren Fotos und alle Routen auf den
 Server; dort muss genug Platz sein.
@@ -780,8 +782,8 @@ beim ersten Abgleich danach alles noch einmal, um die Körperdaten nicht zu übe
 - **Server:** der Ordner `data` als Ganzes (siehe [Konten](#konten)). Dort liegen jetzt auch die
   IGC-Dateien, das Flugbuch und die Nachrichten.
 - **Base:** der ganze Datenordner (siehe [Daten und Backup](BASE.md#daten-und-backup)),
-  mit Datenbank, `media/`, `flights/` und `photos.sqlite` (was Base über die Fotoordner weiß; die Fotos
-  darin sicherst du selbst). Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
+  mit Datenbank, `media/`, `flights/`, `photos.sqlite` (was Base über die Fotoordner und die Personen weiß; die Fotos
+  darin sicherst du selbst) und `photo-faces/` (die Bilder der Gesichter). Ab Schema 12 öffnet eine ältere Base ihn nicht mehr.
   Mit den Nachrichten geht die Datenbank auf Schema 15, mit ihren Anhängen auf Schema 16, mit
   den Körperdaten und dem Zusatzgewicht auf Schema 17, mit dem Einordnen der Fotos auf Schema 18;
   auch danach öffnet eine ältere Base sie nicht mehr. Die Dateien der Anhänge liegen im Ordner `chat/`.
