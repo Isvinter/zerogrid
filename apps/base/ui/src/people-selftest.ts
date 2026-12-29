@@ -10,7 +10,7 @@
  * after another start of the program, and forgets them.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { api, books, faces, library, people, photoFolders, type FaceOnPhoto, type LibraryHit, type PeopleOverview } from "./api";
+import { api, books, faces, library, people, photoFolders, photoSearch, type FaceOnPhoto, type LibraryHit, type PeopleOverview } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
 import { errorCode, layoutProblems, openSection, openTour, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
 import type { FoldersPage } from "./folders-view";
@@ -18,7 +18,7 @@ import { t } from "./i18n";
 import type { LibraryView } from "./library-view";
 import { $, all, typeInto } from "./messages-selftest-tools";
 import type { PeopleSettings } from "./people-settings";
-import { allTrue, large, same, type Run } from "./photo-selftest-tools";
+import { allTrue, field as wordsInTour, isSeen, large, same, type Run } from "./photo-selftest-tools";
 
 interface MadePhoto {
   number: number;
@@ -92,6 +92,7 @@ const nameIn = (el: HTMLElement) => within<HTMLInputElement>(el, ".name-field in
 const listIn = (el: HTMLElement) => within(el, ".name-field-list");
 const shown = (el: Element | null) => (el?.getClientRects().length ?? 0) > 0;
 const told = () => $("people-told").firstElementChild!.textContent;
+const idIn = (tile: HTMLElement) => tile.querySelector("img")?.getAttribute("src")?.match(/[0-9a-f]{8}-[0-9a-f-]{27}/)?.[0] ?? "";
 const personRows = () => all("[data-person]");
 const rowOf = (id: string) => document.querySelector<HTMLElement>(`[data-person="${id}"]`)!;
 const field = () => $("photo-face-field");
@@ -580,6 +581,72 @@ async function firstSteps(run: Run, { folders, library: view, settings }: People
     const names = personsOf(await people.overview()).map(([name]) => name.toLowerCase()).sort();
     const [first] = await photos.on(TURNED);
     return allTrue({ renamed, merged, names: same(names, ["emma", "oma", "opa"]), face: first!.person?.name.toLowerCase() === "oma" }, { names, asked: asked.length, told: told() });
+  });
+
+  /** On which photos somebody is said to be for sure, as the frames tell. */
+  const photosWith = async (name: string) =>
+    (await photos.said()).filter(([, faces]) => faces.some(([person, standing]) => person?.toLowerCase() === name && standing !== "unsure")).map(([number]) => number);
+  const shownNow = () => all("#library-scroll .library-tile").map((tile) => photos.numberOf(idIn(tile))).sort((a, b) => a - b);
+  const search = () => document.querySelector<HTMLInputElement>('#library .photo-search input[type="text"]')!;
+  /** Looks in "Alle Fotos" until exactly those `wanted` are seen. */
+  const find = async (words: string, wanted: number[]) => {
+    typeInto(search(), words);
+    await until(`photos ${wanted.join()} to be found`, () => same(shownNow(), wanted));
+    return true;
+  };
+
+  await run("photos_of_a_person", async () => {
+    await toPeople();
+    const { id } = (await personNow("Emma"))!;
+    const emma = await photosWith("emma");
+    await until("Emma among the persons", () => rowOf(id) !== null);
+    click(within(rowOf(id), ".people-person-open"));
+    await until("her photos", () => seen("library-person") && same(shownNow(), emma));
+    const chip = text("library-person").includes(t("library.person", { name: "Emma" })) && document.activeElement === $("library-person");
+    // All that are clear, and none that still is a question.
+    const { questions } = await people.overview();
+    const open = UNSURE.filter((number) => !emma.includes(number));
+    const right = photos.clear(EMMA).every((number) => emma.includes(number)) && !emma.includes(ALIKE) && questions.length === 1 && open.length === 3;
+    click($("library-person"));
+    await until("all photos", () => !seen("library-person") && shownNow().length === count);
+    return allTrue({ chip, right }, { emma, questions: questions.length });
+  });
+
+  await run("found_by_name", async () => {
+    const [emma, oma, opa] = [await photosWith("emma"), await photosWith("oma"), await photosWith("opa")];
+    // Nobody has told yet what the photos show.
+    const names = (await find("emma", emma)) && (await find("OMA", oma)) && (await find("emma oma", emma.filter((number) => oma.includes(number))));
+    // She has another name by now.
+    const gone = (await find("tante", [])) && (await find("omi", []));
+    typeInto(search(), "");
+    await until("the button", () => seen("library-labels-start"));
+    click($("library-labels-start"));
+    await untilCore("all labels", async () => {
+      const { labelled, running } = await photoSearch.library();
+      return labelled === count && running === null;
+    }, LONG_MS);
+    const words = (await find("emma wanderer", [2, 4])) && (await find("emma wald", emma.filter((number) => number >= 21))) && (await find("opa muschel", opa.filter((number) => number < 21)));
+    typeInto(search(), "");
+    await until("all photos", () => shownNow().length === count);
+    return allTrue({ names, gone, words });
+  });
+
+  await run("found_by_name_in_the_tour", async () => {
+    await openView("tours");
+    await openTour(tour.id);
+    const tiles = () => all("#tab-photos button[data-id]").filter(shown).map((tile) => photos.numberOf(tile.dataset.id!)).sort((a, b) => a - b);
+    const of_tour = tour.photos.map(([number]) => number);
+    await until("the search", () => isSeen("#photo-finder .photo-search") && same(tiles(), of_tour));
+    const look = async (words: string, wanted: number[]) => {
+      typeInto(wordsInTour(), words);
+      await until(`photos ${wanted.join()} of the tour to be found`, () => same(tiles(), wanted));
+    };
+    await look("emma", [OF_TOUR]);
+    await look("emma ufer", [OF_TOUR]);
+    await look("opa", [7]);
+    await look("oma", []);
+    await look("", of_tour);
+    return true;
   });
 
   await run(UNCHANGED, async () => {
