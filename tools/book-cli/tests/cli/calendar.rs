@@ -35,6 +35,9 @@ fn a_folder_becomes_a_calendar() {
     let home = Home::new();
     let folder = year_folder(&home);
     fs::write(folder.join("geheim-kaputt.jpg"), "no picture").unwrap();
+    for other in ["geheim.DNG", "geheim.mov", "b.mov", "geheim.gpx"] {
+        fs::write(folder.join(other), "").unwrap();
+    }
     fs::create_dir(folder.join("Unterordner")).unwrap();
     photo(
         &folder.join("Unterordner/x.jpg"),
@@ -63,6 +66,7 @@ fn a_folder_becomes_a_calendar() {
         "--faces",
         "Fertig: out/kalender.pdf (13 Seiten",
         "  Nicht dabei, weil ein Aufnahmedatum fehlt: 2 Fotos.",
+        "  Nicht dabei, weil ein Kalender dieses Format nicht kennt: 3 Bilder oder Videos (.dng, .mov).",
         "Zu grob für einen guten Druck (unter 150 dpi):",
         "  August 2028: ",
         "Gedauert hat es:",
@@ -72,6 +76,7 @@ fn a_folder_becomes_a_calendar() {
         assert!(told.contains(part), "{part}: {told}");
     }
     assert!(!told.contains("Bewerten"), "{told}");
+    assert!(!told.contains("Buch") && !told.contains("gpx"), "{told}");
     // Neither names of photos nor where they are.
     assert!(
         !told.contains("geheim") && !told.contains("Familie"),
@@ -130,15 +135,62 @@ fn a_folder_of_something_else_is_no_place_to_work_in() {
     let folder = year_folder(&home);
     let before = snapshot(&folder);
     let args = ["--plain", "-o", "a.pdf", "--work", text(&folder)];
-    fails(&home.calendar(&folder, &args), "neuer oder leerer Ordner");
+    fails(&home.calendar(&folder, &args), "Ordner mit den Fotos");
+    let other = home.path("andere");
+    fs::create_dir(&other).unwrap();
+    fs::write(other.join("brief.txt"), "").unwrap();
+    for option in ["--work", "--sheets"] {
+        let args = ["--plain", "-o", "a.pdf", option, "andere"];
+        fails(&home.calendar(&folder, &args), "neuer oder leerer Ordner");
+    }
     fs::create_dir(home.path("arbeit")).unwrap();
     fs::write(home.path("arbeit/work.json"), "{").unwrap();
     let args = ["--plain", "-o", "a.pdf", "--work", "arbeit"];
     fails(&home.calendar(&folder, &args), "work.json");
-    let args = ["--plain", "-o", "a.pdf", "--sheets", text(&folder)];
-    fails(&home.calendar(&folder, &args), "neuer oder leerer Ordner");
     assert_eq!(snapshot(&folder), before);
     assert!(!home.path("a.pdf").exists());
+}
+
+#[test]
+fn nothing_is_written_into_the_folder_with_the_photos() {
+    let home = Home::new();
+    let folder = year_folder(&home);
+    fs::create_dir(folder.join("Unterordner")).unwrap();
+    // A link that leads there, and one there that leads away.
+    symlink(folder.join("Unterordner"), home.path("link")).unwrap();
+    symlink(home.path("weg.pdf"), folder.join("weg.pdf")).unwrap();
+    symlink(&folder, home.path("fotos")).unwrap();
+    let before = snapshot(&folder);
+    for more in [
+        &["-o", "Familie/a.pdf"][..],
+        &["-o", "Familie/Unterordner/a.pdf"],
+        &["-o", "link/a.pdf"],
+        &["-o", "Familie/weg.pdf", "--force"],
+        &["-o", "a.pdf", "--work", "Familie/neu"],
+        &["-o", "a.pdf", "--work", "Familie/Unterordner"],
+        &["-o", "a.pdf", "--work", "link/neu/tief"],
+        &["-o", "a.pdf", "--sheets", "Familie/neu"],
+        &["-o", "a.pdf", "--sheets", "link"],
+        // The PDF and the work are fine, but nothing of it is begun.
+        &["-o", "a.pdf", "--work", "arbeit", "--sheets", "link/neu"],
+    ] {
+        for photos in [folder.clone(), home.path("fotos")] {
+            let more = [more, &["--plain"]].concat();
+            fails(&home.calendar(&photos, &more), "Ordner mit den Fotos");
+        }
+        assert_eq!(snapshot(&folder), before, "{more:?}");
+        assert!(!home.path("a.pdf").exists() && !home.path("arbeit").exists());
+    }
+}
+
+#[test]
+fn the_copies_of_an_earlier_run_are_no_photos_for_the_same_one() {
+    let home = Home::new();
+    let folder = home.path("arbeit/photos");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(home.path("arbeit/work.json"), "{}").unwrap();
+    let args = ["--plain", "-o", "a.pdf", "--work", "arbeit"];
+    fails(&home.calendar(&folder, &args), "Ordner mit den Fotos");
 }
 
 #[test]
@@ -225,6 +277,17 @@ fn a_wrong_call_for_a_calendar_is_explained_in_german() {
 }
 
 #[test]
+fn the_example_for_the_pdf_is_a_calendar() {
+    let home = Home::new();
+    let folder = year_folder(&home);
+    for args in [&["--plain"][..], &["--plain", "-o", "a.jpg"]] {
+        let o = home.calendar(&folder, args);
+        fails(&o, "kalender.pdf");
+        assert!(!stderr(&o).contains("buch"), "{}", stderr(&o));
+    }
+}
+
+#[test]
 fn a_land_can_be_written_as_people_do() {
     needs_ffmpeg();
     let home = Home::new();
@@ -285,6 +348,11 @@ fn without_a_photo_with_a_date_there_is_no_calendar() {
     let broken = "\u{FFFD}no picture";
     fs::write(folder.join("b.jpg"), broken).unwrap();
     fails(&home.calendar(&folder, &args), "kein Foto");
+    fs::write(folder.join("c.dng"), "").unwrap();
+    let o = home.calendar(&folder, &args);
+    for why in ["1 Bild oder Video (.dng)", "2 Fotos"] {
+        fails(&o, why);
+    }
     fails(&home.calendar(Path::new("missing"), &args), "missing");
     assert!(!home.path("a.pdf").exists());
 }

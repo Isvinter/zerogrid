@@ -9,25 +9,30 @@ use crate::live;
 /// Where the PDF goes, checked before any work is done.
 pub struct Target {
     pub pdf: PathBuf,
+    /// What is made, "buch" or "kalender".
+    what: &'static str,
     folder: PathBuf,
     force: bool,
 }
 
 impl Target {
-    /// `new`: folders that must be new or empty.
+    /// `what` is made, "buch" or "kalender"; `new`: folders that must be new or
+    /// empty.
     pub fn check(
+        what: &'static str,
         pdf: Option<&Path>,
         force: bool,
         new: &[&Option<PathBuf>],
     ) -> Result<Target, String> {
-        let pdf = pdf.ok_or("Es fehlt, wie das PDF heißen soll: -o <buch.pdf>")?;
+        let pdf =
+            pdf.ok_or_else(|| format!("Es fehlt, wie das PDF heißen soll: -o <{what}.pdf>"))?;
         // So that no photo is ever replaced.
         let is_pdf = pdf
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
         if !is_pdf {
             return Err(format!(
-                "„{}“ muss auf .pdf enden, zum Beispiel buch.pdf.",
+                "„{}“ muss auf .pdf enden, zum Beispiel {what}.pdf.",
                 pdf.display()
             ));
         }
@@ -56,6 +61,7 @@ impl Target {
         }
         Ok(Target {
             pdf: pdf.to_owned(),
+            what,
             folder,
             force,
         })
@@ -66,7 +72,7 @@ impl Target {
         let failed =
             |e: std::io::Error| format!("„{}“ lässt sich nicht schreiben: {e}", self.pdf.display());
         let mut file = tempfile::Builder::new()
-            .prefix(".buch-")
+            .prefix(&format!(".{}-", self.what))
             // As for any new file: the umask takes away what it does not allow.
             .permissions(std::fs::Permissions::from_mode(0o666))
             .tempfile_in(&self.folder)

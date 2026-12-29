@@ -124,7 +124,7 @@ fn folders() -> Result<Vec<Live>, String> {
 }
 
 /// `path` without links, also if its end does not exist yet.
-fn resolved(path: &Path) -> Result<PathBuf, String> {
+pub fn resolved(path: &Path) -> Result<PathBuf, String> {
     match path.canonicalize() {
         Ok(place) => Ok(place),
         // A link to nowhere is there and still cannot be resolved.
@@ -134,7 +134,7 @@ fn resolved(path: &Path) -> Result<PathBuf, String> {
 }
 
 /// Where the name `path` ends with stands, be it a link or not.
-fn name_place(path: &Path) -> Result<PathBuf, String> {
+pub fn name_place(path: &Path) -> Result<PathBuf, String> {
     let parent = match path.parent() {
         Some(parent) if parent.as_os_str().is_empty() => Path::new("."),
         Some(parent) => parent,

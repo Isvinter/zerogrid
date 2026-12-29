@@ -134,7 +134,12 @@ fn check_tools() -> Result<(), String> {
 }
 
 fn book_target(book: &BookArgs) -> Result<Target, String> {
-    Target::check(book.output.as_deref(), book.force, &[&book.keep, &book.png])
+    Target::check(
+        "buch",
+        book.output.as_deref(),
+        book.force,
+        &[&book.keep, &book.png],
+    )
 }
 
 fn make_book(

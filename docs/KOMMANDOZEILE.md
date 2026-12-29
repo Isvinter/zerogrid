@@ -354,6 +354,9 @@ Auf jedes Blatt kommen Fotos dieses Monats, gleich aus welchem Jahr. Es zählt d
 ohne Datum fehlen im Kalender, und das Programm sagt, wie viele es sind. Unterordner zählen nicht mit. Gibt es für
 einen Monat kein Foto, nimmt es eines aus den Monaten daneben.
 
+Bilder in anderen Formaten, etwa RAW-Dateien, und Videos kommen nicht in den Kalender; auch das sagt das Programm. In
+den Ordner mit den Fotos schreibt es nie: PDF, Blätter und Arbeitsordner müssen woanders liegen.
+
 Ohne weitere Angabe bewertet `gemma4:31b` in Ollama höchstens 150 der Fotos (siehe [Mit einem
 Modell](#mit-einem-modell)). Mit `--plain` geht es ohne Modell; dann zählt nur, was sich messen lässt, etwa die
 Schärfe.
@@ -393,6 +396,9 @@ Wer das ist, weiß das Programm nicht. Eine Person muss auf mindestens drei Foto
 genannten Ordner. Ein zweiter Aufruf mit demselben Ordner sucht, kopiert und fragt nur, was noch fehlt, auch mit
 anderen Personen oder einem anderen Beginn. Der Ordner muss neu, leer oder von einem früheren Aufruf sein. Er enthält
 Fotos und Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
+
+Ohne `--work` liegen die Kopien der Fotos in einem vorläufigen Ordner, den das Programm am Ende löscht. Brichst du es
+mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-…`, und du kannst ihn löschen.
 
 **Geburtstage und eigene Tage** stehen in einer JSON-Datei, zum Beispiel `tage.json`:
 

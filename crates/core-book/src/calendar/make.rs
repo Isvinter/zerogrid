@@ -72,6 +72,40 @@ pub fn produce_calendar(
     done: &mut Done,
     run: &Run,
 ) -> Result<(Calendar, Vec<String>), Halt> {
+    // A damaged copy is made once more; if that is damaged as well, the photo
+    // counts as one that cannot be read. So this comes to an end.
+    let mut made_again = HashSet::new();
+    loop {
+        let damaged = match produce_once(order, own, offers, dir, judge, done, run)? {
+            Produced::Calendar(calendar, remarks) => return Ok((*calendar, remarks)),
+            Produced::Damaged(photos) => photos,
+        };
+        for id in damaged {
+            done.measured.remove(&id);
+            if !made_again.insert(id) {
+                let told = "its copy cannot be read".to_owned();
+                done.unreadable.insert(id, told);
+            }
+        }
+        (run.keep)(done)?;
+    }
+}
+
+enum Produced {
+    Calendar(Box<Calendar>, Vec<String>),
+    /// Photos whose copies cannot be read.
+    Damaged(Vec<Uuid>),
+}
+
+fn produce_once(
+    order: &CalendarOrder,
+    own: &[OwnDay],
+    offers: &[Offer],
+    dir: &Path,
+    judge: Option<&dyn Judge>,
+    done: &mut Done,
+    run: &Run,
+) -> Result<Produced, Halt> {
     let wanted = Wanted {
         first: order.first,
         persons: order.persons.clone(),
@@ -104,10 +138,13 @@ pub fn produce_calendar(
 
     run.go_on()?;
     let photos = chosen_photos(&known, &lists, &wanted, &copies)?;
+    if !photos.damaged.is_empty() {
+        return Ok(Produced::Damaged(photos.damaged));
+    }
     run.go_on()?;
     let calendar = filled(order, own, photos);
     remarks.extend(pages_empty(&calendar));
-    Ok((calendar, remarks))
+    Ok(Produced::Calendar(Box::new(calendar), remarks))
 }
 
 /// What the plan is made from.
@@ -186,6 +223,8 @@ fn photo_of(offer: &Offer) -> Photo {
 struct Chosen {
     plan: Plan,
     photos: BTreeMap<Uuid, CalendarPhoto>,
+    /// Those of them whose copies cannot be read.
+    damaged: Vec<Uuid>,
 }
 
 fn chosen_photos(
@@ -215,6 +254,10 @@ fn chosen_photos(
     let weights = weights(known, lists, wanted);
     let photos = on_threads(&named, |(known, months)| {
         let (offer, measured) = (&known.offer, &known.measured);
+        let tones = match tones(&copies.join(format!("{}.jpg", offer.id))) {
+            Err(BookError::Picture(_)) => return Ok(Err(offer.id)),
+            tones => tones?,
+        };
         let photo = CalendarPhoto {
             taken: Some(offer.taken),
             width: measured.width,
@@ -224,15 +267,25 @@ fn chosen_photos(
             weight: weights.get(&offer.id).copied().unwrap_or(0.0),
             crop: None,
             months: months.clone(),
-            tones: tones(&copies.join(format!("{}.jpg", offer.id)))?,
+            tones,
         };
-        Ok((offer.id, photo))
+        Ok(Ok((offer.id, photo)))
     })?;
-    let photos = photos.into_iter().collect();
-    Ok(Chosen { plan, photos })
+    let mut chosen = Chosen {
+        plan,
+        photos: BTreeMap::new(),
+        damaged: Vec::new(),
+    };
+    for photo in photos {
+        match photo {
+            Ok((id, photo)) => drop(chosen.photos.insert(id, photo)),
+            Err(id) => chosen.damaged.push(id),
+        }
+    }
+    Ok(chosen)
 }
 
-fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos }: Chosen) -> Calendar {
+fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Chosen) -> Calendar {
     // The colours are chosen last, by what lies on the pages.
     let colour = [0; 3];
     let sheet = |planned: PlannedSheet| {

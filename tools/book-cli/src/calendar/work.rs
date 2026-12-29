@@ -18,6 +18,8 @@ use crate::target::{is_new, not_written};
 /// Also tells the folder of an earlier run from any other one.
 const STATE: &str = "work.json";
 const FACES: &str = "faces";
+/// So that a folder that stayed, as after Ctrl-C, can be found.
+const TEMPORARY: &str = "zerogrid-kalender-";
 
 pub struct Work {
     pub folder: PathBuf,
@@ -40,7 +42,8 @@ impl Work {
         let (folder, temporary) = match named {
             Some(folder) => (folder.to_owned(), None),
             None => {
-                let made = tempfile::tempdir().map_err(|e| {
+                let made = tempfile::Builder::new().prefix(TEMPORARY).tempdir();
+                let made = made.map_err(|e| {
                     format!("Ein Ordner für die Kopien lässt sich nicht anlegen: {e}")
                 })?;
                 (made.path().to_owned(), Some(made))

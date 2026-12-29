@@ -1,6 +1,9 @@
 //! Photos that cannot be read, or are not there any more.
 
+use std::sync::atomic::AtomicUsize;
+
 use super::*;
+use crate::picture::read_copy;
 
 /// Neither the names of files nor the folder.
 #[track_caller]
@@ -109,4 +112,77 @@ fn a_copy_does_for_a_photo_that_is_gone() {
     }
     let made = files.make("copies", None, &mut done, &run);
     assert_eq!(made.unwrap(), whole);
+}
+
+/// Writes over the copy of a photo that stands on a page, and names it.
+fn damage_one(files: &Files, folder: &str, calendar: &Calendar) -> (Uuid, PathBuf) {
+    let id = standing(calendar)[0];
+    let copy = files.folder(folder).join(PHOTOS).join(format!("{id}.jpg"));
+    std::fs::write(&copy, "").unwrap();
+    (id, copy)
+}
+
+#[test]
+fn a_damaged_copy_is_made_again() {
+    needs_ffmpeg!();
+    let files = Files::with(&[(1, 3), (2, 3)]);
+    let run = Run::to_the_end();
+    for judged in [false, true] {
+        let folder = format!("copies-{judged}");
+        let model = Model::default();
+        let judge = judged.then_some(&model as &dyn Judge);
+        let mut done = Done::default();
+        let whole = files.make(&folder, judge, &mut done, &run).unwrap();
+        let before = done.clone();
+        let (_, copy) = damage_one(&files, &folder, &whole.0);
+        let again = files.make(&folder, judge, &mut done, &run).unwrap();
+        assert_eq!(again, whole);
+        assert!(read_copy(&copy).is_ok());
+        assert_eq!(done, before);
+        // Its mark is still right.
+        assert_eq!(model.asked().len(), if judged { 6 } else { 0 });
+    }
+}
+
+#[test]
+fn a_damaged_copy_of_a_photo_that_is_gone_is_left_out() {
+    needs_ffmpeg!();
+    let files = Files::with(&[(1, 3), (2, 3)]);
+    let run = Run::to_the_end();
+    let mut done = Done::default();
+    let (whole, _) = files.make("copies", None, &mut done, &run).unwrap();
+    let (id, _) = damage_one(&files, "copies", &whole);
+    let source = files.offers.iter().find(|offer| offer.id == id).unwrap();
+    std::fs::remove_file(&source.file).unwrap();
+    let (calendar, remarks) = files.make("copies", None, &mut done, &run).unwrap();
+    assert!(!calendar.photos.contains_key(&id));
+    assert!(done.unreadable.contains_key(&id) && !done.measured.contains_key(&id));
+    assert!(remarks[0].starts_with("1 Foto fehlt"), "{remarks:?}");
+    tells_nothing_private(&remarks);
+}
+
+#[test]
+fn a_copy_that_is_damaged_again_and_again_does_not_hold_the_calendar_up() {
+    needs_ffmpeg!();
+    let files = Files::with(&[(1, 3), (2, 3)]);
+    let mut done = Done::default();
+    let made = files.make("copies", None, &mut done, &Run::to_the_end());
+    let (id, copy) = damage_one(&files, "copies", &made.unwrap().0);
+    let kept = AtomicUsize::new(0);
+    // As a bad disk does it, right behind the copying.
+    let keep = |_: &Done| {
+        assert!(kept.fetch_add(1, Ordering::Relaxed) < 20);
+        std::fs::write(&copy, "").unwrap();
+        Ok(())
+    };
+    let run = Run {
+        keep: &keep,
+        ..Run::to_the_end()
+    };
+    let (calendar, remarks) = files.make("copies", None, &mut done, &run).unwrap();
+    assert!(!calendar.photos.contains_key(&id) && done.unreadable.contains_key(&id));
+    assert_eq!(
+        remarks[0],
+        "1 Foto fehlt oder lässt sich nicht lesen. Es ist nicht im Kalender."
+    );
 }

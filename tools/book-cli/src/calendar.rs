@@ -14,7 +14,9 @@ use core_book::calendar::{
     Calendar, CalendarOrder, Holidays, LeftOut, Offer, OwnDay, Page, calendar_page, calendar_pdf,
     coarse, no_room, produce_calendar, year_title,
 };
-use core_book::{BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, Stage, from_folder};
+use core_book::{
+    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, Stage, from_folder, other_formats,
+};
 use face_prints::{Model, ModelError};
 use photo_library::print_of;
 use uuid::Uuid;
@@ -50,7 +52,9 @@ impl Times {
 
 pub fn make(args: &CalendarArgs) -> Result<(), String> {
     live::check_outside(&args.folder)?;
-    let target = Target::check(args.output.as_deref(), args.force, &[&args.sheets])?;
+    keep_apart(args)?;
+    let output = args.output.as_deref();
+    let target = Target::check("kalender", output, args.force, &[&args.sheets])?;
     let own = args.days.as_deref().map(days::read).transpose()?;
     let own = own.unwrap_or_default();
     let model = (!args.plain).then_some(args.model.as_str());
@@ -62,7 +66,10 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
 
     let (photos, left_out) = photos_in(&args.folder)?;
     if photos.is_empty() {
-        return Err("Für einen Kalender ist nichts da: kein Foto mit einem Datum.".to_owned());
+        return Err(nothing_for(
+            "ist nichts da: kein Foto mit einem Datum",
+            &left_out,
+        ));
     }
     say(&format!(
         "Gefunden: {} mit Datum",
@@ -106,10 +113,7 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
     )?;
     remarks.extend(left_out);
     if calendar.photos.is_empty() {
-        let why = remarks.join("\n  ");
-        return Err(format!(
-            "Für einen Kalender ist kein Foto zu gebrauchen.\n  {why}"
-        ));
+        return Err(nothing_for("ist kein Foto zu gebrauchen", &remarks));
     }
     // Before anything else can fail: the model took long.
     let written = work.write("calendar.json", &calendar);
@@ -136,6 +140,49 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
         say(&format!("  {step}: {seconds}"));
     }
     Ok(())
+}
+
+/// Refuses to write into the folder with the photos, wherever links lead.
+fn keep_apart(args: &CalendarArgs) -> Result<(), String> {
+    let photos = live::resolved(&args.folder)?;
+    let refuse = |path: &Path| {
+        Err(format!(
+            "„{}“ liegt im Ordner mit den Fotos. Darin ändert dieses Programm nichts, nimm einen \
+             anderen Ordner.",
+            path.display()
+        ))
+    };
+    // The name of the PDF is written, even if there is a link of this name.
+    if let Some(pdf) = &args.output
+        && live::name_place(pdf)?.starts_with(&photos)
+    {
+        return refuse(pdf);
+    }
+    for folder in [&args.sheets, &args.work].into_iter().flatten() {
+        if live::resolved(folder)?.starts_with(&photos) {
+            return refuse(folder);
+        }
+    }
+    // Then the photos are what an earlier run left there.
+    if let Some(work) = &args.work
+        && photos.starts_with(live::resolved(work)?)
+    {
+        return Err(format!(
+            "Der Ordner mit den Fotos liegt in „{}“. Nimm für --work einen anderen Ordner.",
+            work.display()
+        ));
+    }
+    Ok(())
+}
+
+/// That there is no calendar, and what may be the reason.
+fn nothing_for(what: &str, reasons: &[String]) -> String {
+    let mut told = format!("Für einen Kalender {what}.");
+    for reason in reasons {
+        told.push_str("\n  ");
+        told.push_str(reason);
+    }
+    told
 }
 
 fn open_finder(file: &Path) -> Result<Model, String> {
@@ -194,6 +241,16 @@ fn photos_in(folder: &Path) -> Result<(Vec<Dated>, Vec<String>), String> {
         let photos = count(closed, "Foto", "Fotos");
         left_out.push(format!(
             "Nicht dabei, weil es sich nicht öffnen lässt: {photos}."
+        ));
+    }
+    let mut endings = other_formats(folder).map_err(german::error)?;
+    if !endings.is_empty() {
+        let files = count(endings.len(), "Bild oder Video", "Bilder oder Videos");
+        endings.sort();
+        endings.dedup();
+        left_out.push(format!(
+            "Nicht dabei, weil ein Kalender dieses Format nicht kennt: {files} (.{}).",
+            endings.join(", .")
         ));
     }
     Ok((dated, left_out))
