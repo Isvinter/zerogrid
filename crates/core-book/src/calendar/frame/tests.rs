@@ -302,7 +302,7 @@ fn no_face_is_cut_that_could_be_whole() {
 #[test]
 fn two_portraits_share_the_sheet_equally() {
     for size in [(2700, 3600), (2400, 3600), (2025, 3600)] {
-        for weight in [1.0, 5.0] {
+        for weight in [1.0, 0.0] {
             let shots = [weighing(weight, shot(size, &[])), shot(size, &[])];
             assert_eq!(best(&shots), [Cut::Halves], "{size:?}");
         }
@@ -322,13 +322,13 @@ fn a_landscape_photo_gets_the_wide_field_beside_a_portrait() {
 }
 
 #[test]
-fn the_heaviest_photo_gets_the_largest_field() {
+fn a_clearly_heavier_photo_gets_the_largest_field() {
     for count in 2..=4 {
         for &cut in Cut::of(count) {
             for heaviest in 0..count {
                 let shots: Vec<Shot> = (0..count)
                     .map(|i| {
-                        let weight = if i == heaviest { 0.8 } else { 0.7 };
+                        let weight = if i == heaviest { 0.8 } else { 0.5 };
                         weighing(weight, shot(if i == 1 { TALL } else { WIDE }, &[]))
                     })
                     .collect();
@@ -344,12 +344,45 @@ fn the_heaviest_photo_gets_the_largest_field() {
 }
 
 #[test]
+fn nearly_equal_photos_are_placed_by_what_fits() {
+    let photos = |tall: f32, wide: f32| {
+        [
+            weighing(tall, shot(TALL, &[])),
+            weighing(wide, shot(WIDE, &[])),
+        ]
+    };
+    for (tall, wide) in [(0.70, 0.71), (0.71, 0.70)] {
+        let shots = photos(tall, wide);
+        assert_eq!(best(&shots), [Cut::WideLeft, Cut::WideRight]);
+        assert_eq!(arrange(&shots, Cut::WideLeft).0, [1, 0]);
+    }
+    assert_eq!(arrange(&photos(0.8, 0.5), Cut::WideLeft).0, [0, 1]);
+}
+
+#[test]
+fn the_cost_grows_evenly_with_the_difference_of_the_weights() {
+    let cost = |tall: f32| {
+        let shots = [
+            weighing(tall, shot(TALL, &[])),
+            weighing(0.5, shot(WIDE, &[])),
+        ];
+        arrange(&shots, Cut::WideLeft).1
+    };
+    let equal = cost(0.5);
+    // The landscape photo is in the main field, so only a heavier portrait costs.
+    assert_eq!(cost(0.4), equal);
+    let (one, two) = (cost(0.51) - equal, cost(0.52) - equal);
+    assert!(one > 0.0 && one < 0.1, "{one}");
+    assert!((two - 2.0 * one).abs() < 0.001, "{one} {two}");
+}
+
+#[test]
 fn the_heaviest_photo_steps_back_where_a_face_would_be_cut() {
     // From the hair to the chest it needs the height of the narrow field.
     let standing = shot(TALL, &[[0.25, 0.25, 0.5, 0.5]]);
     assert_eq!(frame(&standing, field(Cut::WideLeft, 0)).harmed, 1);
     assert_eq!(frame(&standing, field(Cut::WideLeft, 1)).harmed, 0);
-    let shots = [weighing(9.0, standing), shot(WIDE, &[])];
+    let shots = [standing, weighing(0.0, shot(WIDE, &[]))];
     assert_eq!(arrange(&shots, Cut::WideLeft).0, [1, 0]);
 }
 
@@ -443,4 +476,12 @@ fn a_wrong_number_of_photos_or_weight_is_no_trouble() {
     let (order, cost) = arrange(&shots, Cut::WideLeft);
     assert_eq!(order, [1, 0]);
     assert!(cost.is_finite());
+    // What lies outside counts as the end it is beyond, NaN as 0.
+    let cost = |a: f32, b: f32| {
+        let shots = [weighing(a, shot(TALL, &[])), weighing(b, shot(WIDE, &[]))];
+        arrange(&shots, Cut::WideLeft)
+    };
+    assert_eq!(cost(7.0, f32::INFINITY), cost(1.0, 1.0));
+    assert_eq!(cost(0.0, -3.0), cost(0.0, 0.0));
+    assert_eq!(cost(f32::NAN, 0.6), cost(0.0, 0.6));
 }

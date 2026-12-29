@@ -20,13 +20,14 @@ const BINDING: f32 = 10.0;
 /// half of one is lost at times; the rest is for rounding.
 const SLACK: f32 = 0.51;
 
-// What an arrangement costs. The first two are rules rather than weights: one
-// of them costs more than all that is below it together can on a sheet.
-/// For each face that is not whole.
+// What an arrangement costs.
+/// For each face that is not whole. A rule rather than a weight: more than all
+/// that is below it together can cost on a sheet.
 const HARMED: f32 = 20.0;
-/// For a lighter photo in the largest field. Less than `HARMED`: the most
-/// important photo steps back for a face, but not for a better fitting one.
-const LIGHTER: f32 = 10.0;
+/// For a lighter photo in the largest field, times how much lighter it is than
+/// the heaviest. Against `LOST`: a landscape photo and a portrait are placed by
+/// their shapes up to a difference of about 0.1, by their weights beyond.
+const LIGHTER: f32 = 5.0;
 /// For a selfie in a narrow field, where the face would fill all of it. More
 /// than another photo usually loses by leaving the wide field to it.
 const SQUEEZED: f32 = 2.0;
@@ -66,7 +67,7 @@ pub struct Shot {
     pub middle: f32,
     /// x, y, w, h from 0 to 1; what is no box is passed over.
     pub faces: Vec<[f32; 4]>,
-    /// The higher, the more important, on any scale.
+    /// How important it is, from 0 to 1.
     pub weight: f32,
 }
 
@@ -99,11 +100,11 @@ pub fn arrange(shots: &[Shot], cut: Cut) -> (Vec<usize>, f32) {
     let sheet: f32 = fields.iter().map(area).sum();
     let one_is_largest = fields.iter().any(|field| area(field) < area(&fields[0]));
     let weight = |shot: &Shot| match shot.weight.is_nan() {
-        true => f32::NEG_INFINITY,
-        false => shot.weight,
+        true => 0.0,
+        false => shot.weight.clamp(0.0, 1.0),
     };
     let shots = &shots[..count];
-    let heaviest = shots.iter().map(weight).fold(f32::NEG_INFINITY, f32::max);
+    let heaviest = shots.iter().map(weight).fold(0.0, f32::max);
 
     // By field, then by photo.
     let mut costs = [[0.0; MOST]; MOST];
@@ -112,8 +113,8 @@ pub fn arrange(shots: &[Shot], cut: Cut) -> (Vec<usize>, f32) {
         for (costs, field) in costs.iter_mut().zip(&fields[..count]) {
             costs[at] = cost(shot, &faces, *field, area(field) / sheet);
         }
-        if one_is_largest && weight(shot) < heaviest {
-            costs[0][at] += LIGHTER;
+        if one_is_largest {
+            costs[0][at] += LIGHTER * (heaviest - weight(shot));
         }
     }
     let mut best = ([0, 1, 2, 3], f32::INFINITY);
