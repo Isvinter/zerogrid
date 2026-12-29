@@ -29,6 +29,7 @@ core-transfer = { path = "crates/core-transfer" }
 core-ffi = { path = "crates/core-ffi" }
 core-share = { path = "crates/core-share" }
 core-sync = { path = "crates/core-sync" }
+face-prints = { path = "crates/face-prints" }
 flight-core = { path = "crates/flight-core" }
 photo-library = { path = "crates/photo-library" }
 picture-tools = { path = "crates/picture-tools" }
@@ -84,6 +85,8 @@ unicode-normalization = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 # The version `image` uses.
 moxcms = "0.8"
+# Runs the networks that find faces and make prints of them; pure Rust.
+tract-onnx = "0.23.12"
 uniffi = "0.32.2"
 uuid = { version = "1.29", features = ["v5", "v7", "serde"] }
 # Only deflate, through flate2 with its pure-Rust backend.
@@ -120,4 +123,13 @@ strip = "debuginfo"
 [profile.dev.package.contour-tiles]
 opt-level = 2
 [profile.dev.package.core-maps]
+opt-level = 2
+# Tests and debug builds of Base run the networks that find faces.
+[profile.dev.package.face-prints]
+opt-level = 2
+[profile.dev.package.tract-core]
+opt-level = 2
+[profile.dev.package.tract-data]
+opt-level = 2
+[profile.dev.package.tract-linalg]
 opt-level = 2

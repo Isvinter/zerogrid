@@ -1,0 +1,19 @@
+[package]
+name = "face-prints"
+description = "Finds the faces on a photo and makes prints of them that tell who is alike (YuNet and AuraFace, on the processor)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+image.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tract-onnx.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
