@@ -25,7 +25,7 @@ pub use days::{Cell, DayEntry, OwnDay, OwnKind, Sheet, sheet};
 pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};
 pub use holidays::{Holidays, Land, Regional, easter, holidays};
-pub use make::{CalendarOrder, produce_calendar, tidy_copies};
+pub use make::{COVER_CHARS, CalendarOrder, produce_calendar, tidy_copies};
 pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
 pub use render::{calendar_page, calendar_pdf, cut_off, page_key};

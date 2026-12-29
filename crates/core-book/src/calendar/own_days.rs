@@ -219,7 +219,9 @@ impl Calendar {
     /// Whether the list of days says something else by now than this calendar does,
     /// whatever their ids and their order are.
     pub fn has_other_days(&self, list: &[OwnDay]) -> bool {
-        let is_in = |day: &OwnDay, days: &[OwnDay]| days.iter().any(|other| day.is_same_day(other));
+        // The strip shows an age, so here the year of birth counts.
+        let is_same = |a: &OwnDay, b: &OwnDay| a.kind == b.kind && a.is_same_day(b);
+        let is_in = |day: &OwnDay, days: &[OwnDay]| days.iter().any(|other| is_same(day, other));
         self.own.len() != list.len()
             || !self.own.iter().all(|day| is_in(day, list))
             || !list.iter().all(|day| is_in(day, &self.own))

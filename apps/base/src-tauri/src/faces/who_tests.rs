@@ -1,5 +1,8 @@
 //! What is kept in memory of who is who.
 
+use std::sync::mpsc;
+use std::time::Duration;
+
 use core_storage::Scope;
 use jiff::tz::TimeZone;
 use photo_library::{NewFace, Standing, Verdict};
@@ -133,6 +136,31 @@ fn what_is_said_during_a_calculation_holds_after_it() {
     let mut again = false;
     setup.renew_while(|| again = true);
     assert!(again);
+}
+
+#[test]
+fn two_that_ask_at_once_have_it_calculated_once() {
+    let setup = Setup::new();
+    setup.photo_with(1, &[1]);
+    let (begun, has_begun) = mpsc::channel();
+    let (over, is_over) = mpsc::channel::<()>();
+    std::thread::scope(|threads| {
+        let setup = &setup;
+        let first = threads.spawn(move || {
+            setup.renew_while(|| {
+                begun.send(()).unwrap();
+                // The other one waits for this, so that is not heard.
+                assert!(is_over.recv_timeout(Duration::from_millis(300)).is_err());
+            });
+        });
+        has_begun.recv().unwrap();
+        setup.renew_while(|| panic!("calculated twice"));
+        let _ = over.send(());
+        first.join().unwrap();
+    });
+    let number = setup.who().number;
+    setup.renew();
+    assert_eq!(setup.who().number, number);
 }
 
 #[test]

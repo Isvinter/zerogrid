@@ -63,6 +63,30 @@ fn a_folder_that_lost_some_photos_is_connected() {
 }
 
 #[test]
+fn of_several_files_one_that_is_there_is_taken() {
+    let f = Fixture::new();
+    let (a, b) = (f.folder(None, "a"), f.folder(None, "b"));
+    f.put(None, a, &[("1.jpg", 1), ("2.jpg", 2), ("twice.jpg", 2)]);
+    f.put(None, b, &[("also.jpg", 1), ("other.jpg", 9)]);
+    let ids = [1, 2].map(|content| f.photo(None, content).unwrap().id);
+    let (root_a, root_b) = (f.root(None, a), f.root(None, b));
+    // Deleted since both were read; the folders are connected still.
+    for gone in ["1.jpg", "2.jpg"] {
+        fs::remove_file(root_a.join(gone)).unwrap();
+    }
+    let found = f.library.reachable(None).unwrap();
+    assert!(found.away.is_empty());
+    assert_eq!(found.files[&ids[0]], root_b.join("also.jpg"));
+    assert_eq!(found.files[&ids[1]], root_a.join("twice.jpg"));
+
+    // And whichever folder is looked at first.
+    f.put(None, a, &[("1.jpg", 1)]);
+    fs::remove_file(root_b.join("also.jpg")).unwrap();
+    let found = f.library.reachable(None).unwrap();
+    assert_eq!(found.files[&ids[0]], root_a.join("1.jpg"));
+}
+
+#[test]
 fn missing_files_and_those_of_others_are_nowhere() {
     let f = Fixture::new();
     let (a, b) = (f.folder(None, "a"), f.folder(OTHER, "b"));

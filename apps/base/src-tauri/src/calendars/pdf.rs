@@ -14,12 +14,12 @@ use crate::pdf_file::{SavedPdf, Target};
 impl Calendars {
     pub(super) fn save_pdf(
         &self,
-        scope: Scope,
+        scope: &dyn Fn() -> Scope,
         id: Uuid,
         print: bool,
         to: &Path,
     ) -> CommandResult<SavedPdf> {
-        let calendar = self.calendar(scope, id)?;
+        let calendar = self.calendar(scope(), id)?;
         // Before the pages are set, which takes a while.
         let target = Target::of(to, &self.data_dir)?;
         let purpose = match print {
@@ -27,7 +27,10 @@ impl Calendars {
             false => Purpose::Screen,
         };
         let pdf = calendar_pdf(&calendar, &self.store.folder(id), purpose);
-        target.write(&pdf.map_err(|_| pages_failed())?)?;
+        let pdf = pdf.map_err(|_| pages_failed())?;
+        // Another account may have been opened meanwhile.
+        self.state(scope(), id)?;
+        target.write(&pdf)?;
         let coarse = coarse(&calendar).into_iter();
         Ok(SavedPdf {
             pages: calendar.pages().count(),

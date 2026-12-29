@@ -32,8 +32,12 @@ fn only_what_a_day_says_makes_a_list_another_one() {
     let made = with(vec![emma(), oma(None)], &[]);
     assert!(!made.has_other_days(&[emma(), oma(None)]));
     assert!(!made.has_other_days(&[anew(&oma(None)), anew(&emma())]));
-    // As of two in the list, that one of both knows the year is no difference.
-    assert!(!made.has_other_days(&[emma(), oma(Some(1950))]));
+    // The strip shows how old somebody gets.
+    let known = with(vec![emma(), oma(Some(1950))], &[]);
+    assert!(made.has_other_days(&[emma(), oma(Some(1950))]));
+    assert!(known.has_other_days(&[emma(), oma(Some(1951))]));
+    assert!(known.has_other_days(&[emma(), oma(None)]));
+    assert!(!known.has_other_days(&[emma(), anew(&oma(Some(1950)))]));
 
     assert!(made.has_other_days(&[]));
     assert!(made.has_other_days(&[emma()]));
@@ -74,6 +78,11 @@ fn hidden_days_stay_hidden_in_the_new_list() {
         assert_eq!(made.hidden, BTreeSet::from([same.id]));
         assert!(!made.has_other_days(&list));
     }
+    // Also if the year of birth was added to a day entered anew.
+    let mut made = with(vec![emma.clone(), oma.clone()], &[&oma]);
+    let with_year = anew(&self::oma(Some(1950)));
+    made.take_days(&[emma.clone(), with_year.clone()]);
+    assert_eq!(made.hidden, BTreeSet::from([with_year.id]));
     // What is gone from the list is not remembered.
     let mut made = with(vec![emma.clone(), oma.clone()], &[&emma]);
     made.take_days(&[oma]);

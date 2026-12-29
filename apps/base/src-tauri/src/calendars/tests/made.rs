@@ -22,10 +22,15 @@ fn an_open_calendar_tells_all_the_page_needs() {
     list.extend((1..=30).map(|day| birthday(&format!("Paul {day}"), (3, day))));
     year.set_days(&list);
     let mut asked = asked();
-    asked.order.title = "Ein sehr langer Titel ".repeat(60);
     asked.order.holidays.land = Some(Land::Bayern);
     let id = year.made_of(asked.clone());
     let calendars = year.calendars();
+    // Longer than the form allows: up to there there is room for most.
+    let lengthen = |calendar: &mut Calendar| {
+        calendar.title = "Ein sehr langer Titel ".repeat(60);
+        Ok(())
+    };
+    calendars.store.change(id, lengthen).unwrap();
     let stored = calendars.store.calendar(id).unwrap();
     let open = json_of(calendars.open(NOBODY, id).unwrap());
 
@@ -110,7 +115,7 @@ fn nobody_else_gets_at_a_calendar() {
         assert_eq!(code(calendars.open(scope, id)), expected);
         assert_eq!(code(calendars.calendar(scope, id)), expected);
         assert_eq!(code(calendars.begin_again(scope, id, &MUCH)), expected);
-        assert_eq!(code(calendars.save_pdf(scope, id, true, pdf)), expected);
+        assert_eq!(code(calendars.save_pdf(&|| scope, id, true, pdf)), expected);
         assert_eq!(code(calendars.take_days(scope, id)), expected);
         let days = calendars.set_days(scope, id, Holidays::default(), Default::default());
         assert_eq!(code(days), expected);
@@ -129,7 +134,7 @@ fn nobody_else_gets_at_a_calendar() {
     // One that is not made yet has no pages and no days.
     assert!(calendars.open(OF_ALEX, id).unwrap().made.is_none());
     assert_eq!(
-        code(calendars.save_pdf(OF_ALEX, id, true, pdf)),
+        code(calendars.save_pdf(&|| OF_ALEX, id, true, pdf)),
         "not_found"
     );
 }
@@ -246,7 +251,7 @@ fn a_pdf_has_all_pages_and_goes_not_among_the_data() {
     let year = Year::new();
     let id = year.made();
     let out = tempfile::tempdir().unwrap();
-    let save = |print, to: &Path| year.calendars().save_pdf(NOBODY, id, print, to);
+    let save = |print, to: &Path| year.calendars().save_pdf(&|| NOBODY, id, print, to);
     for print in [false, true] {
         let file = out.path().join(format!("Kalender {print}.pdf"));
         let saved = save(print, &file).unwrap();
@@ -259,6 +264,16 @@ fn a_pdf_has_all_pages_and_goes_not_among_the_data() {
         );
         assert!(fs::read(&file).unwrap().starts_with(b"%PDF"));
     }
+    // Another account was opened while the pages were set.
+    let looks = std::cell::Cell::new(0);
+    let scope = || {
+        looks.set(looks.get() + 1);
+        if looks.get() == 1 { NOBODY } else { KIM }
+    };
+    let late = year
+        .calendars()
+        .save_pdf(&scope, id, false, &out.path().join("late.pdf"));
+    assert_eq!(code(late), "not_found");
     let data = &year.s.place.dir;
     assert_eq!(code(save(true, &data.join("x.pdf"))), "in_data_folder");
     // Without its photos none is written, and nothing says which is missing.

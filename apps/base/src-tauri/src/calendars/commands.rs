@@ -146,7 +146,8 @@ pub async fn calendar_check(handle: AppHandle, asked: Asked) -> CommandResult<Ca
 }
 
 /// Returns at once; the calendar is made in the background. `plain`: without a model.
-/// `book_busy` while a book or a calendar is being made, `calendar_no_space`.
+/// `book_busy` while a book or a calendar is being made, `calendar_no_space`,
+/// `calendar_too_long` with `most` for the title or the line below it.
 #[tauri::command]
 pub async fn calendar_create(handle: AppHandle, asked: Asked, plain: bool) -> CommandResult<Uuid> {
     begin(handle, plain, move |calendars, scope| {
@@ -186,8 +187,10 @@ pub async fn calendar_pdf(
     print: bool,
     path: String,
 ) -> CommandResult<SavedPdf> {
-    with_calendars(handle, move |calendars, scope| {
-        calendars.save_pdf(scope, id, print, Path::new(&path))
+    blocking(handle, move |handle| {
+        let accounts = handle.state::<Accounts>();
+        let calendars = handle.state::<Calendars>();
+        calendars.save_pdf(&|| accounts.scope(), id, print, Path::new(&path))
     })
     .await
 }

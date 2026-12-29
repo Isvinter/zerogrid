@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use core_book::Progress::{Finished, Unfinished};
+use core_book::calendar::CalendarOrder;
 use core_storage::Scope;
 use ollama_model::server::sees;
 
@@ -14,6 +15,7 @@ use crate::book_models::tests::{helpful, helpful_until, ollama, settings};
 use crate::books::tests::{KIM, PASSWORD, code};
 use crate::calendars::tests::{How, MUCH, PLAIN, Year, asked, birthday, needs_ffmpeg};
 use crate::calendars::{Calendars, Started};
+use crate::library::find::tests::people::face_of;
 
 const MINE: Scope = Scope::Unowned;
 
@@ -101,23 +103,40 @@ fn who_is_who_is_worked_out_first() {
     assert_eq!(known[..2], [(false, false), (true, true)]);
 }
 
+/// The same calendar comes out, whatever happened on the way.
 #[test]
 fn stopped_as_when_base_quits_it_goes_on_from_there() {
     needs_ffmpeg!();
     let year = Year::new();
-    let reference = year.made();
-    let of = |id| year.calendars().store.calendar(id).unwrap();
+    let faces: Vec<_> = (0..6).map(|n| face_of(n, 1.0)).collect();
+    for month in 1..=12 {
+        year.s.faces(year.photo(month), &faces);
+    }
+    year.set_days(&[birthday("Emma", (8, 21))]);
+    let server = ollama(vec![("m", sees())], helpful);
+    let settings = settings(server.address());
+    let helped = How {
+        models: Some(&settings),
+        ..PLAIN
+    };
+    let of = |id| Calendar {
+        id: Uuid::nil(),
+        ..year.calendars().store.calendar(id).unwrap()
+    };
+    let started = begin(&year);
+    year.run(&started, &helped);
+    let whole = of(started.calendar);
+    let group = |calendar: &Calendar| calendar.photos.values().any(|photo| photo.faces.len() == 6);
+    assert!(group(&whole));
     for (at, reached) in [("photos", 0), ("photos", 3), ("judge", 2)] {
-        let server = ollama(vec![("m", sees())], helpful);
-        let settings = settings(server.address());
         let started = begin(&year);
         let how = How {
-            models: Some(&settings),
             tell: &|stage, done, _| {
                 if (stage, done) == (at, reached) {
                     year.s.place.books.making().stop();
                 }
             },
+            ..helped
         };
         year.run(&started, &how);
         let id = started.calendar;
@@ -126,7 +145,9 @@ fn stopped_as_when_base_quits_it_goes_on_from_there() {
         let kept = crate::calendars::copied(&year.calendars().store.folder(id));
         assert_eq!(kept > 0, reached > 0, "{at} {reached}");
 
-        // Read anew: what is new since is there, too.
+        // As after a new start, where nothing is in memory.
+        year.s.place.photos.faces.close();
+        year.s.place.photos.forget_found();
         let again = Calendars::new(&year.s.place.dir, Default::default());
         assert_eq!(again.overview(MINE).calendars[0].stage, Some("stopped"));
         let first = Mutex::new(None);
@@ -134,12 +155,13 @@ fn stopped_as_when_base_quits_it_goes_on_from_there() {
             tell: &|stage, done, _| {
                 first.lock().unwrap().get_or_insert((stage, done));
             },
-            ..PLAIN
+            ..helped
         };
         year.run(&begin_again(&year, id), &how);
         assert_eq!(state(&year, id).0, Finished);
         assert_eq!(first.into_inner().unwrap(), Some(("photos", 0)));
-        assert_eq!(of(id).sheets.len(), of(reference).sheets.len());
+        // Not `assert_eq`: it would print them.
+        assert!(of(id) == whole, "another one after {at} {reached}");
     }
 }
 
@@ -413,6 +435,23 @@ fn what_cannot_go_on_says_why() {
         "not_found"
     );
 
+    for (long, blank) in [("ä".repeat(81), ""), ("ä".repeat(80), "  ")] {
+        for is_title in [true, false] {
+            let mut asked = asked();
+            let CalendarOrder { title, below, .. } = &mut asked.order;
+            *(if is_title { title } else { below }) = format!("{blank}{long}{blank}");
+            let begun = calendars.begin(MINE, asked, &MUCH);
+            calendars.end();
+            match blank {
+                "" => {
+                    let error = begun.unwrap_err();
+                    assert_eq!((error.code, error.most), ("calendar_too_long", Some(80)));
+                    assert!(!error.message.contains('ä'));
+                }
+                _ => assert!(begun.is_ok()),
+            }
+        }
+    }
     for first in [(2028, 0), (2028, 13), (1, 1)] {
         let mut wrong = asked();
         wrong.order.first = first;

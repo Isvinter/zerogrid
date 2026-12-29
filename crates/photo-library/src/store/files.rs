@@ -1,8 +1,9 @@
 //! Where the photos are, and whether anything changed since they were read.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fs::{self, File, Metadata};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use rusqlite::params;
@@ -33,6 +34,11 @@ impl Kept {
     }
 }
 
+/// No link is followed.
+fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
 struct Root {
     id: Uuid,
     path: PathBuf,
@@ -49,8 +55,7 @@ impl Root {
         if fs::read_dir(&self.path).is_err() {
             return false;
         }
-        let is_there =
-            |(_, file): &(Uuid, PathBuf)| fs::symlink_metadata(self.path.join(file)).is_ok();
+        let is_there = |(_, file): &(Uuid, PathBuf)| is_file(&self.path.join(file));
         let files = &self.files;
         files.is_empty() || spread(files).any(is_there) || files.iter().any(is_there)
     }
@@ -59,8 +64,8 @@ impl Root {
 /// Without `Debug`: paths are private.
 #[derive(Default)]
 pub struct Reachable {
-    /// A file of each photo that is in a folder that is connected now. Whether that
-    /// one file is there, and as it was read, is not looked at.
+    /// A file of each photo that is in a folder that is connected now. Whether it is
+    /// there is only looked at if there are several to choose from.
     pub files: HashMap<Uuid, PathBuf>,
     /// The folders that are not connected.
     pub away: Vec<Uuid>,
@@ -68,7 +73,8 @@ pub struct Reachable {
 
 impl Library {
     /// Where the photos of all folders are now. Opens no file and looks only for a
-    /// few of each folder, so it is quick for many.
+    /// few of each folder, and for the photos that have several, so it is quick for
+    /// many.
     pub fn reachable(&self, owner: Owner) -> Result<Reachable, LibraryError> {
         let mut found = Reachable::default();
         for folder in self.roots(owner)? {
@@ -78,8 +84,14 @@ impl Library {
                 continue;
             }
             for (photo, file) in folder.files {
-                let path = || folder.path.join(file);
-                found.files.entry(photo).or_insert_with(path);
+                match found.files.entry(photo) {
+                    Entry::Vacant(place) => drop(place.insert(folder.path.join(file))),
+                    Entry::Occupied(mut place) => {
+                        if !is_file(place.get()) {
+                            place.insert(folder.path.join(file));
+                        }
+                    }
+                }
             }
         }
         Ok(found)

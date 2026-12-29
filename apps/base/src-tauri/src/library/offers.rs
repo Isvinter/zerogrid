@@ -116,10 +116,14 @@ fn is_from(photo: &Photo, sources: &Sources) -> bool {
     sources.tours && photo.hit.tour || folders.any(|folder| is_chosen(folder, sources))
 }
 
-/// Where the faces are on each photo, by its content.
+/// Where the faces are on each photo, by its content. The largest first, and always in
+/// the same order: the same photos are to make the same calendar.
 fn faces_of<'a>(
     faces: impl IntoIterator<Item = &'a FacePlace>,
 ) -> HashMap<[u8; 32], Vec<[f32; 4]>> {
+    let mut faces: Vec<&FacePlace> = faces.into_iter().collect();
+    let size = |face: &FacePlace| face.area[2] * face.area[3];
+    faces.sort_unstable_by(|a, b| size(b).total_cmp(&size(a)).then(a.id.cmp(&b.id)));
     let mut on: HashMap<_, Vec<_>> = HashMap::new();
     for face in faces {
         on.entry(face.photo).or_default().push(face.area);

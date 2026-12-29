@@ -229,6 +229,28 @@ fn only_sure_persons_with_a_name_count_and_all_faces() {
     assert!(offers.photos.iter().all(|offer| offer.persons.is_empty()));
 }
 
+/// Two runs over the same photos are to make the same calendar.
+#[test]
+fn the_faces_of_a_photo_have_one_order() {
+    let s = Setup::new();
+    let photo = s.of_tour("group", Some("2026-05-01T12:00:00Z"));
+    let mut found: Vec<_> = (0..8).map(|n| face_of(n, 1.0)).collect();
+    let [.., largest] = &mut found[..] else {
+        unreachable!()
+    };
+    largest.area = [0.0, 0.5, 0.4, 0.4];
+    let mut expected: Vec<_> = s.faces(photo, &found).into_iter().zip(&found).collect();
+    // The largest first; of equal ones the id decides.
+    expected.sort_by_key(|(id, face)| (face.area[2] < 0.3, *id));
+    let expected: Vec<[f32; 4]> = expected.iter().map(|(_, face)| face.area).collect();
+    for _ in 0..3 {
+        s.place.photos.faces.close();
+        assert_eq!(all(&s).photos[0].faces, expected, "read from the library");
+        crate::faces::tests::renew(&s.place, &s.accounts);
+        assert_eq!(all(&s).photos[0].faces, expected, "from memory");
+    }
+}
+
 fn signed_in(name: &str) -> Setup {
     let (place, accounts) = Place::signed_in(name);
     Setup {

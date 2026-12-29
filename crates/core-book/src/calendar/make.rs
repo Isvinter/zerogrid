@@ -28,6 +28,9 @@ use crate::source::Photo;
 use crate::store::PHOTOS;
 use crate::work::{Done, Halt, Run};
 
+/// The most characters of the title, and of the line below it.
+pub const COVER_CHARS: usize = 80;
+
 /// What the user wants to have made.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CalendarOrder {

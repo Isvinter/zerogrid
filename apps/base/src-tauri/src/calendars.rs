@@ -20,7 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use core_book::calendar::{Asked, Calendar, CalendarState, Calendars as Store, Holidays, Preset};
+use core_book::calendar::{
+    Asked, COVER_CHARS, Calendar, CalendarState, Calendars as Store, Holidays, Preset,
+};
 use core_book::{PHOTOS, Progress, StoreError};
 use core_storage::Scope;
 use serde::Serialize;
@@ -107,9 +109,21 @@ fn checked(mut asked: Asked) -> CommandResult<Asked> {
         return Err(CommandError::new("invalid", "no calendar begins then"));
     }
     for text in [&mut asked.order.title, &mut asked.order.below] {
-        *text = text.trim().to_owned();
+        *text = cover_text(text)?;
     }
     Ok(asked)
+}
+
+/// A title or the line below it as it is stored: without the blanks around it.
+fn cover_text(text: &str) -> CommandResult<String> {
+    let text = text.trim();
+    if text.chars().count() > COVER_CHARS {
+        let message = "a text of the cover is too long";
+        let mut error = CommandError::new("calendar_too_long", message);
+        error.most = Some(COVER_CHARS);
+        return Err(error);
+    }
+    Ok(text.to_owned())
 }
 
 /// The bytes of the copies a run has made by now.
