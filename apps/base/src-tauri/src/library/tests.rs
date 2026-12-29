@@ -89,6 +89,11 @@ pub(crate) fn add_and_read(place: &Place, accounts: &Accounts, path: &Path) -> U
     folder
 }
 
+/// The folder waits to be read until the run is stopped.
+pub(crate) fn add_to_wait(place: &Place, accounts: &Accounts, path: &Path) {
+    assert!(add(place, accounts.scope(), path).1.is_some());
+}
+
 fn views(place: &Place, scope: Scope) -> Vec<FolderView> {
     place.photos.folders(scope).unwrap()
 }

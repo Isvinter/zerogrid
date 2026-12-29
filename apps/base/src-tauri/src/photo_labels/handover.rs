@@ -60,7 +60,8 @@ pub struct Twins<'a> {
     library: Option<&'a Library>,
     owner: Owner,
     go_on: &'a dyn Fn() -> bool,
-    /// Whether the owner has folders or has faces searched. Else no file is read.
+    /// Whether the owner has folders or has faces searched. Else files are read only
+    /// if a photo was deleted.
     on: Cell<bool>,
     complained: Cell<bool>,
     seen: RefCell<Seen>,
@@ -117,9 +118,8 @@ impl<'a> Twins<'a> {
     }
 
     /// All photos of tours, with whether their files are here. `None`: another
-    /// account is open.
+    /// account is open. To be asked while a job is held.
     fn tour_photos(&self) -> CommandResult<Option<Vec<(TourPhoto, bool)>>> {
-        let _job = self.accounts.job();
         let TourPhotos { scope, photos, .. } = self.app.tour_photos()?;
         let is_mine = self.may_store() && owner_of(scope).ok() == Some(self.owner);
         Ok(is_mine.then_some(photos))
@@ -141,37 +141,48 @@ impl<'a> Twins<'a> {
     }
 
     /// Forgets what is known of deleted photos, for good also what the user said of
-    /// their faces. One of them may be in another tour by now, so first the contents
-    /// of all others are read; if that must not be, nothing is forgotten yet.
+    /// their faces. One of them may be in another tour or a folder by now, so nothing
+    /// is while a folder is read or waits, nor before the contents of all other photos
+    /// of tours are read. If that cannot be now, the next look does it.
     fn forget_deleted(&self, files: Files) -> CommandResult<()> {
         let Some(library) = self.library else {
             return Ok(());
         };
-        let deleted = {
+        let photos = {
             let _job = self.accounts.job();
-            self.deleted(library)?
+            if self.deleted(library)?.is_empty() || self.photos.tidying(self.owner, None).is_err() {
+                return Ok(());
+            }
+            self.tour_photos()?.unwrap_or_default()
         };
-        if deleted.is_empty() {
-            return Ok(());
-        }
-        let Some(photos) = self.tour_photos()? else {
-            return Ok(());
-        };
+        let mut unreadable = HashSet::new();
         for (photo, _) in photos.into_iter().filter(|(_, here)| *here) {
             if !(self.go_on)() {
                 return Ok(());
             }
-            let print = self.print(library, photo.media, files)?;
-            if print.is_none() && files == Files::Known {
-                return Ok(());
+            if self.print(library, photo.media, files)?.is_none() {
+                if files == Files::Known {
+                    return Ok(());
+                }
+                unreadable.insert(photo.media);
             }
         }
         let _job = self.accounts.job();
-        // One that came back meanwhile stays, and one that was deleted since then too:
-        // it may be in a tour that was not looked at.
-        let mut still = self.deleted(library)?;
-        still.retain(|photo| deleted.contains(photo));
-        Ok(library.forget_tour_prints(self.owner, &still)?)
+        // Meanwhile a folder or a photo may have come. No folder is read until the end.
+        let Ok(_tidying) = self.photos.tidying(self.owner, None) else {
+            return Ok(());
+        };
+        let Some(photos) = self.tour_photos()? else {
+            return Ok(());
+        };
+        let known = library.tour_prints(self.owner)?;
+        let is_new = |(photo, here): &(TourPhoto, bool)| {
+            *here && !known.contains_key(&photo.media) && !unreadable.contains(&photo.media)
+        };
+        if photos.iter().any(is_new) {
+            return Ok(());
+        }
+        Ok(library.forget_tour_prints(self.owner, &self.deleted(library)?)?)
     }
 
     /// Gives a photo the label the same content has elsewhere; both ways. Returns
@@ -182,8 +193,9 @@ impl<'a> Twins<'a> {
         let Some(library) = self.library()? else {
             return Ok(0);
         };
-        let Some(photos) = self.tour_photos()? else {
-            return Ok(0);
+        let photos = {
+            let _job = self.accounts.job();
+            self.tour_photos()?.unwrap_or_default()
         };
         let (mut labelled, mut unlabelled) = (Vec::new(), Vec::new());
         for (photo, here) in photos {

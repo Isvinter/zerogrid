@@ -61,6 +61,19 @@ pub struct Noted {
     pub renewed: Mutex<Instant>,
 }
 
+impl Noted {
+    pub fn new() -> Noted {
+        Noted {
+            tried: Mutex::default(),
+            problem: Mutex::default(),
+            failures: AtomicUsize::default(),
+            away: AtomicBool::default(),
+            seen: Mutex::default(),
+            renewed: Mutex::new(Instant::now()),
+        }
+    }
+}
+
 impl Shared<'_> {
     /// Searches what is in the queue, to its end or until the run is to look again.
     pub fn search(self) -> Result<(), Halt> {
@@ -79,8 +92,9 @@ impl Shared<'_> {
     }
 
     fn halt(&self, halt: Halt) {
-        self.over.store(true, Ordering::SeqCst);
+        // First the reason: the others end for this one as soon as it is over.
         lock(&self.halt).get_or_insert(halt);
+        self.over.store(true, Ordering::SeqCst);
     }
 
     /// The work of one thread.
@@ -167,6 +181,8 @@ impl Shared<'_> {
                         Some(now) if now == file => self.gone(photo, End::Broken),
                         _ => self.gone(photo, End::Gone),
                     },
+                    // Only because another thread ended the run: the photo did not fail.
+                    Failed::Stopped(_) if self.over.load(Ordering::SeqCst) => Err(Halt::Stopped),
                     // It would be so with every photo.
                     Failed::Start(_) => Err(Halt::Problem("picture_tool")),
                     Failed::Stopped(_) | Failed::TooLong(_) => {
@@ -239,5 +255,49 @@ fn kept(face: &Face, photo: &RgbImage) -> NewFace {
         score: face.score,
         print: face.print.clone(),
         picture: picture::of_face(photo, area),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::faces::job::RENEW_EVERY;
+    use crate::faces::tests::Setup;
+    use crate::media::ffmpeg_available;
+
+    #[test]
+    fn a_photo_given_up_for_another_one_did_not_fail() {
+        if !ffmpeg_available() {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        }
+        let setup = Setup::new();
+        setup.folder("a", &[1]);
+        let photos = &setup.place.photos;
+        let library = photos.library().unwrap();
+        let photo = library.unsearched(None, VERSION).unwrap()[0];
+        let work = Work {
+            app: &setup.place.app,
+            accounts: &setup.accounts,
+            photos,
+            started: &setup.begin().unwrap(),
+            threads: 2,
+            open: &|_| panic!("opened"),
+            tell: &|| {},
+            renew: &|| {},
+            renew_every: RENEW_EVERY,
+        };
+        let shared = Shared {
+            work: &work,
+            library,
+            faces: &photos.faces,
+            finder: &OnceLock::new(),
+            queue: Mutex::new(vec![].into_iter()),
+            noted: &Noted::new(),
+            // Another thread has just ended the run, while this one reads.
+            over: AtomicBool::new(true),
+            halt: Mutex::default(),
+        };
+        assert!(matches!(shared.search_one(&photo), Err(Halt::Stopped)));
     }
 }

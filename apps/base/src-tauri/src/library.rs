@@ -86,7 +86,7 @@ struct Next {
 }
 
 /// While it lives, the reading of no folder begins.
-struct Tidying<'a>(&'a Photos);
+pub struct Tidying<'a>(&'a Photos);
 
 impl Drop for Tidying<'_> {
     fn drop(&mut self) {
@@ -297,7 +297,7 @@ impl Photos {
 
     /// Fails with `library_reading` if a folder of the owner is read or waits,
     /// other than `but`.
-    fn tidying(&self, owner: Option<Uuid>, but: Option<Uuid>) -> CommandResult<Tidying<'_>> {
+    pub fn tidying(&self, owner: Option<Uuid>, but: Option<Uuid>) -> CommandResult<Tidying<'_>> {
         let run = self.run();
         let run = run.iter().filter(|run| run.owner == owner);
         let mut busy = run.flat_map(|run| {

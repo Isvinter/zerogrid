@@ -9,9 +9,9 @@ mod pass;
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use core_app::App;
 use face_prints::{FaceFinder, ModelError};
@@ -131,14 +131,7 @@ impl Work<'_> {
     fn search_all(&self, faces: &Faces) -> Result<(), Halt> {
         let library = self.photos.library()?;
         let finder = OnceLock::new();
-        let noted = Noted {
-            tried: Mutex::default(),
-            problem: Mutex::default(),
-            failures: AtomicUsize::default(),
-            away: AtomicBool::default(),
-            seen: Mutex::default(),
-            renewed: Mutex::new(Instant::now()),
-        };
+        let noted = Noted::new();
         loop {
             self.go_on()?;
             faces.takes_look(self.started);

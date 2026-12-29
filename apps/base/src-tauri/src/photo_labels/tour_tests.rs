@@ -13,7 +13,7 @@ use crate::account::Accounts;
 use crate::account::tests::ALEX;
 use crate::books::tests::{GPX, Place, Quiet};
 use crate::faces::tests::print;
-use crate::library::tests::{Folders, accounts_of, add_and_read};
+use crate::library::tests::{Folders, accounts_of, add_and_read, add_to_wait, read_all};
 
 const MINE: Owner = None;
 
@@ -169,27 +169,72 @@ fn a_photo_that_moved_to_another_tour_keeps_its_faces() {
 }
 
 #[test]
-fn what_is_deleted_while_the_others_are_read_goes_the_next_time() {
+fn a_twin_that_comes_while_the_others_are_read_keeps_the_faces() {
     let place = Place::new();
     let accounts = accounts_of(&place.app);
     library(&place).set_faces_on(MINE, true).unwrap();
     look(&place, &accounts);
-    let photos = photos_of(&place);
-    crate::media::delete_photo(&place.app, photos[0]).unwrap();
+    let photo = photos_of(&place)[0];
+    let face = confirmed(&place, MINE, photo);
+    let copy = place.dir.join("copy.jpg");
+    fs::copy(place.app.photo_file(photo).unwrap(), &copy).unwrap();
+    let other = place.app.import_gpx(GPX, None).unwrap()[0].id;
+    crate::media::delete_photo(&place.app, photo).unwrap();
     let asked = Cell::new(0);
     let go_on = || {
         asked.set(asked.get() + 1);
-        // Before the first of the others is read.
+        // The others are listed, and the first of them is about to be read.
         if asked.get() == 3 {
-            crate::media::delete_photo(&place.app, photos[1]).unwrap();
+            place.app.add_photo_file(other, &copy, 0).unwrap();
         }
         true
     };
     let twins = Twins::of(&place.app, &accounts, &place.photos, MINE, &go_on);
     twins.hand_over(Files::Read).unwrap();
-    assert_eq!(known(&place, MINE), [photos[1]].into());
+    assert_eq!(faces(&place, MINE), [face]);
     look(&place, &accounts);
-    assert!(known(&place, MINE).is_empty());
+    assert_eq!(faces(&place, MINE), [face]);
+    assert!(!known(&place, MINE).contains(&photo));
+}
+
+#[test]
+fn a_folder_that_waits_to_be_read_may_have_the_deleted_photo() {
+    let (place, folders) = (Place::new(), Folders::new());
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    look(&place, &accounts);
+    let photo = photos_of(&place)[0];
+    let face = confirmed(&place, MINE, photo);
+    let folder = folders.with("a", &[]);
+    let file = place.app.photo_file(photo).unwrap();
+    fs::copy(file, folder.join("moved.jpg")).unwrap();
+    crate::media::delete_photo(&place.app, photo).unwrap();
+    add_to_wait(&place, &accounts, &folder);
+    look(&place, &accounts);
+    assert_eq!(faces(&place, MINE), [face]);
+    place.photos.stop();
+    read_all(&place, &accounts);
+    look(&place, &accounts);
+    assert_eq!(faces(&place, MINE), [face]);
+    assert!(!known(&place, MINE).contains(&photo));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_photo_that_cannot_be_read_does_not_keep_the_deleted_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    library(&place).set_faces_on(MINE, true).unwrap();
+    let photos = photos_of(&place);
+    let broken = place.app.photo_file(photos[1]).unwrap();
+    fs::set_permissions(&broken, PermissionsExt::from_mode(0o000)).unwrap();
+    look(&place, &accounts);
+    assert_eq!(known(&place, MINE), [photos[0]].into());
+    confirmed(&place, MINE, photos[0]);
+    crate::media::delete_photo(&place.app, photos[0]).unwrap();
+    look(&place, &accounts);
+    assert!(faces(&place, MINE).is_empty() && known(&place, MINE).is_empty());
 }
 
 #[test]
