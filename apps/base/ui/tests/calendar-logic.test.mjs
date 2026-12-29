@@ -216,7 +216,8 @@ test("books and calendars are one list, the newest first", () => {
 test("every stage has its words", () => {
   assert.equal(progressText("photos", 0, 0), "Sucht die Fotos zusammen …");
   assert.equal(progressText("photos", 24, 77), "Sieht 24 von 77 Fotos an …");
-  assert.equal(progressText("judge", 3, 9), "Bewertet …");
+  assert.equal(progressText("judge", 0, 0), "Bewertet …");
+  assert.equal(progressText("judge", 3, 9), "Bewertet 3 von 9 Fotos …");
   assert.equal(progressText("pages", 0, 1), "Setzt die Blätter …");
   // One of a later version is no reason to show nothing.
   assert.equal(progressText("other", 0, 0), "Der Kalender entsteht …");

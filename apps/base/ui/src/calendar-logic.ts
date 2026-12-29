@@ -213,7 +213,8 @@ export function progressText(stage: string, done: number, total: number): string
     case "photos":
       return total === 0 ? say("calendars.progress.photos") : say("books.progress.photos", { done, total });
     case "judge":
-      return say("books.progress.judge");
+      // With a year of photos this takes minutes, so it counts, other than with a book.
+      return total === 0 ? say("books.progress.judge") : say("calendars.progress.judge", { done, total });
     case "pages":
       return say("calendars.progress.pages");
     default:

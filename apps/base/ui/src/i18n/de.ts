@@ -1795,6 +1795,7 @@ export const de = {
   "calendars.file": "Kalender {title}",
 
   "calendars.progress.photos": "Sucht die Fotos zusammen …",
+  "calendars.progress.judge": "Bewertet {done} von {total} Fotos …",
   "calendars.progress.pages": "Setzt die Blätter …",
   "calendars.progress.other": "Der Kalender entsteht …",
   "calendars.progress.leave": "Weiterarbeiten geht, der Kalender entsteht im Hintergrund.",
