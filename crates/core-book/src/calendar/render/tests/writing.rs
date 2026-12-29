@@ -60,6 +60,7 @@ fn all_writing_keeps_its_distance_from_the_edge() {
     assert_eq!(no_room(&sample.0), []);
 }
 
+/// What is reckoned before a page is set must hold for the page.
 #[test]
 fn a_text_is_no_wider_than_reckoned() {
     let texts = [
@@ -129,6 +130,48 @@ fn texts_are_printed_as_they_are() {
 }
 
 #[test]
+fn a_february_of_28_days_ends_with_the_28th() {
+    let mut calendar = empty((2026, 1));
+    calendar.own = vec![birthday(1, "Emma", (2, 29))];
+    let dir = tempfile::tempdir().unwrap();
+    let t = set(&calendar, &[Page::Month(1)], dir.path(), DPI, 0.0).unwrap();
+    assert!(inside_page(&t, 0));
+    let texts = texts(&t, 0);
+    let all: Vec<&str> = texts.iter().map(|(text, _)| text.text.as_str()).collect();
+    assert_eq!(all[..2], ["Februar", "2026"]);
+    // The first is a Sunday, the last a Saturday.
+    let (number, day) = (texts.last().unwrap(), all[all.len() - 2..].to_vec());
+    assert_eq!(day, ["Sa", "28"]);
+    assert_eq!(all.iter().filter(|text| **text == "So").count(), 4);
+    let first = all.iter().position(|text| *text == "So").unwrap();
+    assert_eq!(all[first + 1], "1");
+    // In the 28th of 31 columns.
+    let middle = (number.1[0] + number.1[2]) / 2.0;
+    assert!(
+        (middle - (10.0 + 27.5 * 277.0 / 31.0)).abs() < 0.3,
+        "{middle}"
+    );
+}
+
+#[test]
+fn a_title_that_is_cut_off_is_told() {
+    let mut calendar = empty((2028, 1));
+    let long = "Emma und Opa ".repeat(60);
+    for (title, below, expected) in [
+        ("2028", "Unser Jahr", (false, false)),
+        ("", "", (false, false)),
+        ("Nur so gemeint…", "Und so weiter …", (false, false)),
+        (&long, "Unser Jahr", (true, false)),
+        ("2028", &long, (false, true)),
+        (&long, &long, (true, true)),
+    ] {
+        calendar.title = title.to_owned();
+        calendar.below = below.to_owned();
+        assert_eq!(cut_off(&calendar), expected);
+    }
+}
+
+#[test]
 fn the_cover_holds_any_title() {
     let mut sample = sample();
     let wide = sample.0.sheets[0].photos[0];
@@ -161,6 +204,10 @@ fn the_cover_holds_any_title() {
                     Some(line)
                 });
                 assert!(end.is_none_or(|end| end.1 < 180.0));
+                let ends = texts.iter().filter(|(text, _)| text.text.ends_with('…'));
+                let (title_cut, below_cut) = cut_off(&calendar);
+                let told = usize::from(title_cut) + usize::from(below_cut);
+                assert_eq!(ends.count(), told, "{title} {below}");
             }
         }
     }

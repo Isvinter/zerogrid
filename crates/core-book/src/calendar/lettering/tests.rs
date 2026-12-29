@@ -63,7 +63,11 @@ fn a_title_never_leaves_its_room() {
         "Unser schönes Jahr ".repeat(60).trim().to_owned(),
         "W".to_owned(),
     ] {
-        let Fitted { size, lines } = title(&text, 72.0, 75.0);
+        let Fitted {
+            size,
+            lines,
+            cut_off,
+        } = title(&text, 72.0, 75.0);
         assert!(!lines.is_empty());
         for line in &lines {
             assert!(width(line, true) * size <= 72.0, "{line} {size}");
@@ -71,6 +75,7 @@ fn a_title_never_leaves_its_room() {
         assert!(lines.len() as f32 * size * 1.1 <= 75.0 + 0.1 * size);
         let whole = lines.concat().replace(' ', "");
         // What is cut short says so.
-        assert!(whole == text.replace(' ', "") || whole.ends_with('…'));
+        assert_eq!(whole.ends_with('…'), cut_off);
+        assert_eq!(whole == text.replace(' ', ""), !cut_off);
     }
 }

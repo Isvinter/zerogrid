@@ -53,6 +53,22 @@ fn count(list: &[Uuid], range: std::ops::Range<usize>) -> usize {
     list.iter().filter(|id| range.contains(&number(id))).count()
 }
 
+/// The shortest of three runs. What else the computer does makes a run longer,
+/// never shorter; the limits leave much air for what is left of that.
+pub(crate) fn quickest(run: impl Fn()) -> Duration {
+    let took = || {
+        let start = Instant::now();
+        run();
+        start.elapsed()
+    };
+    took().min(took()).min(took())
+}
+
+/// For tests that something takes no time: `ms` in release.
+pub(crate) fn limit(ms: u64) -> Duration {
+    Duration::from_millis(if cfg!(debug_assertions) { 20 * ms } else { ms })
+}
+
 #[test]
 fn forty_thousand_photos_take_no_time() {
     // Once over the years, once all in one month.
@@ -64,10 +80,10 @@ fn forty_thousand_photos_take_no_time() {
     for (taken, full) in [(&spread as &dyn Fn(usize) -> LocalTime, 12), (&crowded, 5)] {
         let person = |i: usize| [EMMA, OMA, OPA][i % 3];
         let offers: Vec<Offer> = (0..40_000).map(|i| of(person(i), i, taken(i))).collect();
-        let start = Instant::now();
-        let lists = shortlist(&offers, &wanted(&[EMMA, OPA]));
-        let took = start.elapsed();
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        let lists = || shortlist(&offers, &wanted(&[EMMA, OPA]));
+        let took = quickest(|| drop(lists()));
+        assert!(took < limit(500), "{took:?}");
+        let lists = lists();
         // In the crowded year, those of May and the months that borrow from it.
         assert_eq!(lists.iter().filter(|list| list.len() == 25).count(), full);
         println!("{took:?}");

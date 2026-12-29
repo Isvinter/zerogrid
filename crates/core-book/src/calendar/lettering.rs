@@ -95,6 +95,8 @@ pub(super) fn printable(text: &str) -> Option<String> {
 pub(super) struct Fitted {
     pub(super) size: f32,
     pub(super) lines: Vec<String>,
+    /// Whether not all of it is there, so that it ends in "…".
+    pub(super) cut_off: bool,
 }
 
 /// Breaks a text into lines for a room `w` x `h` mm, at the first of `sizes` at
@@ -111,19 +113,28 @@ pub(super) fn fitted(
     for &size in sizes {
         let lines = broken(text, bold, w / size, false);
         if let Some(lines) = lines.filter(|lines| lines.len() <= most(size)) {
-            return Fitted { size, lines };
+            return Fitted {
+                size,
+                lines,
+                cut_off: false,
+            };
         }
     }
     let size = sizes.last().copied().unwrap_or(1.0);
     let mut lines = broken(text, bold, w / size, true).unwrap_or_default();
-    if lines.len() > most(size) {
+    let cut_off = lines.len() > most(size);
+    if cut_off {
         lines.truncate(most(size));
         if let Some(last) = lines.last_mut() {
             while width(last, bold) + width("…", bold) > w / size && last.pop().is_some() {}
             *last = format!("{}…", last.trim_end());
         }
     }
-    Fitted { size, lines }
+    Fitted {
+        size,
+        lines,
+        cut_off,
+    }
 }
 
 /// The words in lines at most `most` wide, for a size of 1. `None` if a word is

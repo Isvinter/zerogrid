@@ -2,9 +2,13 @@
 
 use super::Shot;
 use super::fields::{HEIGHT, WIDTH};
-use super::frame::{Face, Span, common, faces_of, frame, starts};
+use super::frame::{Face, SLACK, Span, common, faces_of, frame, starts};
 use crate::picture::{Crop, pixels_per_mm, window};
 use crate::templates::Rect;
+
+/// A face this far from an edge of its field, in mm, may come nearer to it down
+/// to this: sheets are not cut to the millimetre.
+const APART: f32 = 3.0;
 
 /// A photo on a page.
 pub(super) struct Shown {
@@ -19,8 +23,8 @@ pub(super) struct Shown {
 /// photo as far as the field is at the edge of the sheet.
 ///
 /// Where the photo has nothing more, it is enlarged by the least possible, so a
-/// little less of it is in the field. If that would cut a face, the picture
-/// stays as it is, and the part goes beyond the photo.
+/// little less of it is in the field. If that would move a face too near to an
+/// edge, the picture stays as it is, and the part goes beyond the photo.
 pub(super) fn shown(shot: &Shot, crop: Option<Crop>, field: Rect, bleed: f32) -> Shown {
     let crop = crop.unwrap_or_else(|| frame(shot, field).crop);
     let [x, y, w, h] = window(shot.width, shot.height, field.w, field.h, crop);
@@ -87,16 +91,20 @@ impl Side {
     }
 
     /// Start and length of what is shown with the bleed, with `scale` pixels on
-    /// a millimetre: about the same middle of the field, and all `faces` in it.
-    /// `None` if they do not fit.
+    /// a millimetre: about the same middle of the field, and all `faces` as far
+    /// from its edges as they were, or `APART`. `None` if that cannot be.
     fn enlarged(&self, scale: f32, faces: impl Iterator<Item = Span>) -> Option<[i64; 2]> {
         let [before, behind] = self.bleed.map(|bleed| bleed * scale);
         let field = self.field * scale;
         let part = (before + field + behind).round().clamp(1.0, self.whole);
-        let within = |(first, last): Span| (first - before, last - before);
+        let was = self.shown / self.field;
+        let kept = |pixels: f32| (pixels / was).clamp(0.0, APART) * scale;
         let mut range = (0.0, self.whole - part);
-        for face in faces {
-            range = common(range, within(starts(face, field)))?;
+        for (from, to) in faces {
+            let first = to + kept(self.start + self.shown - to) - field - before;
+            let last = from - kept(from - self.start) - before;
+            // Not refused for what is lost by rounding.
+            range = common(range, ((first - SLACK).ceil(), (last + SLACK).floor()))?;
         }
         let same_middle = self.start + (self.shown - field) / 2.0 - before;
         let start = same_middle.clamp(range.0, range.1).round();

@@ -1,8 +1,7 @@
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
 
 use super::*;
-use crate::calendar::shortlist::tests::{at, offer};
+use crate::calendar::shortlist::tests::{at, limit, offer, quickest};
 use crate::calendar::{cover_field, fields, frame, shortlist};
 use crate::describe::Shows;
 use crate::model::Kind;
@@ -205,12 +204,9 @@ fn a_rich_year_is_varied() {
 #[test]
 fn a_year_is_planned_in_no_time() {
     let known = rich(3);
-    let start = Instant::now();
-    planned(&known, &wanted(&[EMMA, OMA, OPA, PAUL]));
-    let took = start.elapsed();
+    let took = quickest(|| drop(planned(&known, &wanted(&[EMMA, OMA, OPA, PAUL]))));
     println!("{took:?}");
-    let most = if cfg!(debug_assertions) { 5000 } else { 500 };
-    assert!(took < Duration::from_millis(most), "{took:?}");
+    assert!(took < limit(500), "{took:?}");
 }
 
 #[test]

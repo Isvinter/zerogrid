@@ -29,6 +29,39 @@ fn inside(shown: &Shown, field: Rect) -> [f32; 4] {
     ]
 }
 
+/// How far each face is from the four edges of the field, in mm.
+fn distances(shot: &Shot, field: Rect, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 4]> {
+    let (width, height) = (shot.width as f32, shot.height as f32);
+    let (across, down) = (w / field.w, h / field.h);
+    let on = |at: f32, side: f32| at.clamp(0.0, 1.0) * side;
+    let faces = shot.faces.iter();
+    faces
+        .map(|&[left, top, wide, high]| {
+            [
+                (on(left, width) - x) / across,
+                (on(top, height) - y) / down,
+                (x + w - on(left + wide, width)) / across,
+                (y + h - on(top + high, height)) / down,
+            ]
+        })
+        .collect()
+}
+
+/// Whether the whole faces are as far from the edges as before, or 3 mm. A
+/// pixel and a half may be lost by rounding.
+fn keep_away(shot: &Shot, field: Rect, before: [f32; 4], after: [f32; 4]) -> bool {
+    let slack = 1.5 * field.w / after[2];
+    let whole = whole(shot, before, 0.51);
+    let both = distances(shot, field, before)
+        .into_iter()
+        .zip(distances(shot, field, after));
+    let mut both = both.zip(whole).filter(|(_, whole)| *whole);
+    both.all(|((before, after), _)| {
+        let mut sides = before.iter().zip(after);
+        sides.all(|(before, after)| after >= before.min(3.0) - slack)
+    })
+}
+
 /// The faces, by their bare boxes on the photo, that are whole in a part.
 fn whole(shot: &Shot, [x, y, w, h]: [f32; 4], slack: f32) -> Vec<bool> {
     let (width, height) = (shot.width as f32, shot.height as f32);
@@ -125,10 +158,14 @@ fn the_picture_is_enlarged_no_more_than_the_bleed_needs() {
                 let scales = [scales[0] / shown.place.w, scales[1] / shown.place.h];
                 assert!((scales[0] / scales[1] - 1.0).abs() < 0.02);
                 let before = whole(&shot, field_shows, 0.51);
-                let after = whole(&shot, inside, 1.6);
-                for (before, after) in before.iter().zip(after) {
-                    assert!(!before || after, "a face is cut: {shot:?} {field:?}");
-                }
+                assert!(
+                    keep_away(&shot, field, field_shows, inside),
+                    "{shot:?} {field:?}"
+                );
+                // What is beyond the photo is in the bleed only.
+                let [left, top, wide, high] = inside;
+                assert!(left > -1.0 && left + wide < size.0 as f32 + 1.0);
+                assert!(top > -1.0 && top + high < size.1 as f32 + 1.0);
                 let [x, y, w, h] = shown.part;
                 let within =
                     x >= 0 && y >= 0 && x + w <= i64::from(size.0) && y + h <= i64::from(size.1);
@@ -148,6 +185,50 @@ fn the_picture_is_enlarged_no_more_than_the_bleed_needs() {
     }
     // Many of these faces are at an edge.
     assert!(beyond > 0 && beyond < all / 2, "{beyond} of {all}");
+}
+
+#[test]
+fn a_face_does_not_move_towards_the_cut() {
+    // The whole height or width of these photos is in the field.
+    let (all, cover) = (fields(Cut::One)[0], cover_field(false));
+    let (wide, narrow) = ((3600, 2036), (3600, 3688));
+    let (mut mirrored, mut enlarged) = (0, 0);
+    for (size, field, sides) in [(wide, all, [0, 1, 2]), (narrow, cover, [0, 1, 3])] {
+        for side in sides {
+            for tenths in 0..=100 {
+                let away = tenths as f32 / 10.0;
+                // A tenth of the field high and wide, in the middle but for one
+                // side.
+                let (w, h) = (0.1, 0.1);
+                let (x, y) = (away / field.w, away / field.h);
+                let [x, y] = match side {
+                    0 => [x, 0.45],
+                    1 => [0.45, y],
+                    2 => [0.9 - x, 0.45],
+                    _ => [0.45, 0.9 - y],
+                };
+                let shot = shot(size, &[[x, y, w, h]]);
+                let before = framed(&shot, field);
+                let shown = shown(&shot, None, field, BLEED);
+                let after = inside(&shown, field);
+                let of = |part| distances(&shot, field, part)[0][side];
+                assert!((of(before) - away).abs() < 0.2, "{side} {away}");
+                assert!(
+                    of(after) >= away.min(3.0) - 0.13,
+                    "{side} {away} {}",
+                    of(after)
+                );
+                let beyond = shown.part[0] < 0 || shown.part[1] < 0;
+                match beyond {
+                    true => mirrored += 1,
+                    false => enlarged += 1,
+                }
+                // Only as long as it is needed.
+                assert!(!beyond || away < 6.3, "{side} {away}");
+            }
+        }
+    }
+    assert!(mirrored > 0 && enlarged > 0);
 }
 
 #[test]

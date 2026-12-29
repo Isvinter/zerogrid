@@ -83,7 +83,9 @@ struct Picture {
     h: f32,
     /// What it is cut from, in the folder of the calendar.
     from: String,
-    /// Which pixels of that.
+    /// How large that is, in pixels.
+    size: (u32, u32),
+    /// Which pixels of it.
     part: [i64; 4],
 }
 
@@ -135,28 +137,24 @@ fn set(
     bleed: f32,
 ) -> Result<Typeset, BookError> {
     let mut leaves = Vec::new();
-    let mut cuts = Vec::new();
     for page in pages {
-        let mut leaf = leaf(calendar, *page, bleed)?;
-        for photo in &mut leaf.photos {
-            photo.file = format!("{}.jpg", cuts.len());
-            let place = [photo.w, photo.h];
-            cuts.push((
-                *page,
-                photo.file.clone(),
-                dir.join(&photo.from),
-                photo.part,
-                place,
-            ));
-        }
-        leaves.push(leaf);
+        leaves.push(leaf(calendar, *page, bleed)?);
     }
-    let files = on_threads(&cuts, |(page, file, copy, part, [w, h])| {
-        let jpeg = cut_part(copy, *part, *w, *h, dpi).map_err(|error| match error {
+    let on_pages = pages.iter().zip(&mut leaves);
+    let photos = on_pages.flat_map(|(page, leaf)| leaf.photos.iter_mut().map(move |p| (page, p)));
+    let mut cuts = Vec::new();
+    for (at, (page, photo)) in photos.enumerate() {
+        photo.file = format!("{at}.jpg");
+        cuts.push((*page, &*photo));
+    }
+    let files = on_threads(&cuts, |(page, photo)| {
+        let (copy, place) = (dir.join(&photo.from), (photo.w, photo.h));
+        let jpeg = cut_part(&copy, photo.size, photo.part, place, dpi);
+        let jpeg = jpeg.map_err(|error| match error {
             BookError::Picture(why) | BookError::Io(why) => on(calendar, *page, &why),
             other => other,
         })?;
-        Ok((file.clone(), jpeg))
+        Ok((photo.file.clone(), jpeg))
     })?;
     let data = Data {
         title: clean(&calendar.title),
@@ -190,10 +188,7 @@ fn on(calendar: &Calendar, page: Page, why: &str) -> BookError {
 fn leaf(calendar: &Calendar, page: Page, bleed: f32) -> Result<Leaf, BookError> {
     let fields = page_fields(calendar, page);
     let (colour, lines, dots) = match page {
-        Page::Cover => {
-            let photo = fields.first().map_or(0.0, |(field, _)| field.x + field.w);
-            (calendar.cover.colour, titles(calendar, photo), Vec::new())
-        }
+        Page::Cover => (calendar.cover.colour, titles(calendar), Vec::new()),
         Page::Month(index) => {
             let missing = || BookError::Typeset(format!("there is no sheet {index}"));
             let sheet = calendar.sheets.get(index).ok_or_else(missing)?;
@@ -217,6 +212,7 @@ fn leaf(calendar: &Calendar, page: Page, bleed: f32) -> Result<Leaf, BookError> 
             w,
             h,
             from: format!("{PHOTOS}/{id}.jpg"),
+            size: (photo.width, photo.height),
             part,
         });
     }
@@ -229,14 +225,35 @@ fn leaf(calendar: &Calendar, page: Page, bleed: f32) -> Result<Leaf, BookError> 
     })
 }
 
-/// Title and the line below it, in the middle of what is right of the photo,
-/// which ends at `photo`.
-fn titles(calendar: &Calendar, photo: f32) -> Vec<Line> {
-    let Inks { white, soft, .. } = inks(calendar.cover.colour);
+/// Whether the title and the line below it are too long for the cover, so that
+/// they end in "…" there.
+pub fn cut_off(calendar: &Calendar) -> (bool, bool) {
+    let [title, below] = fitted_titles(calendar, end_of_photo(calendar));
+    (title.cut_off, below.cut_off)
+}
+
+/// Where the photo on the cover ends, in mm from the left.
+fn end_of_photo(calendar: &Calendar) -> f32 {
+    let fields = page_fields(calendar, Page::Cover);
+    fields.first().map_or(0.0, |(field, _)| field.x + field.w)
+}
+
+/// Title and the line below it in the room right of the photo, as they are
+/// drawn.
+fn fitted_titles(calendar: &Calendar, photo: f32) -> [Fitted; 2] {
     let w = WIDTH - photo - 2.0 * MARGIN;
     let (title, below) = (clean(&calendar.title), clean(&calendar.below));
-    let title = fitted(&title, true, &TITLE_SIZES, (w, TITLE_HEIGHT), TITLE_PITCH);
-    let below = fitted(&below, false, &BELOW_SIZES, (w, BELOW_HEIGHT), BELOW_PITCH);
+    [
+        fitted(&title, true, &TITLE_SIZES, (w, TITLE_HEIGHT), TITLE_PITCH),
+        fitted(&below, false, &BELOW_SIZES, (w, BELOW_HEIGHT), BELOW_PITCH),
+    ]
+}
+
+/// Title and the line below it, in the middle of the room right of the photo.
+fn titles(calendar: &Calendar) -> Vec<Line> {
+    let Inks { white, soft, .. } = inks(calendar.cover.colour);
+    let photo = end_of_photo(calendar);
+    let [title, below] = fitted_titles(calendar, photo);
     // From the top of the first line to the last baseline.
     let height = |text: &Fitted, pitch: f32| match text.lines.len() {
         0 => 0.0,

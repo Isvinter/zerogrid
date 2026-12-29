@@ -469,15 +469,26 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
 
 /// The same for a given part of the copy: left, top, width and height in
 /// pixels. What of it is beyond the photo shows the photo as in a mirror.
+///
+/// The part is only right for the copy it was reckoned for, so one that is not
+/// of this `size`, or that is not complete, is an error.
 pub(crate) fn cut_part(
     copy: &Path,
+    size: (u32, u32),
     [x, y, part_w, part_h]: [i64; 4],
-    w_mm: f32,
-    h_mm: f32,
+    (w_mm, h_mm): (f32, f32),
     dpi: f32,
 ) -> Result<Vec<u8>, BookError> {
-    let image = read_copy(copy)?;
-    let (width, height) = image.dimensions();
+    let jpeg = bytes_of(copy)?;
+    // The decoder fills up what is missing with grey, and says nothing.
+    if !jpeg.ends_with(&[0xFF, 0xD9]) {
+        return Err(picture_error("the copy of a photo is not complete"));
+    }
+    let image = decode(&jpeg)?.0;
+    if image.dimensions() != size {
+        return Err(picture_error("the copy of a photo has another size"));
+    }
+    let (width, height) = size;
     let side = |part: i64, whole: u32| {
         let within = 1..=2 * i64::from(whole);
         let side = within.contains(&part).then_some(part as u32);
@@ -553,9 +564,12 @@ fn smaller(copy: &Path, side: u32) -> Result<Vec<u8>, BookError> {
 }
 
 pub(crate) fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
-    let bytes = std::fs::read(copy)
-        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
-    Ok(decode(&bytes)?.0)
+    Ok(decode(&bytes_of(copy)?)?.0)
+}
+
+fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {
+    std::fs::read(copy)
+        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))
 }
 
 /// How many pixels of a photo come on a millimetre of a place it fills.
@@ -1417,7 +1431,7 @@ pub(crate) mod tests {
         let shown = |part: [i64; 4]| {
             let [_, _, w, h] = part.map(|side| side as f32);
             // 254 dpi: ten pixels on a millimetre.
-            let jpeg = cut_part(&copy, part, w / 10.0, h / 10.0, 254.0).unwrap();
+            let jpeg = cut_part(&copy, (100, 60), part, (w / 10.0, h / 10.0), 254.0).unwrap();
             decode(&jpeg).unwrap().0
         };
         let near = |image: &RgbImage, x: u32, expected: i32| {
@@ -1434,7 +1448,7 @@ pub(crate) mod tests {
             near(&beyond, x, expected);
         }
         for part in [[0, 0, 0, 10], [0, 0, 10, -1], [0, 0, 1 << 40, 10]] {
-            assert!(cut_part(&copy, part, 10.0, 10.0, 254.0).is_err());
+            assert!(cut_part(&copy, (100, 60), part, (10.0, 10.0), 254.0).is_err());
         }
     }
 }

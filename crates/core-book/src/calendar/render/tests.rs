@@ -152,7 +152,6 @@ fn every_photo_and_the_strip_are_in_their_place() {
     }
 }
 
-/// What is reckoned before a page is set must hold for the page.
 #[test]
 fn a_page_of_base_looks_like_that_of_the_pdf() {
     let sample = sample();
@@ -189,6 +188,34 @@ fn a_page_that_cannot_be_drawn_is_an_error_without_private_words() {
     let on_cover = calendar.cover.photo.unwrap();
     calendar.photos.get_mut(&on_cover).unwrap().width = 0;
     assert!(told(&calendar, Page::Cover, 60.0).contains("Deckblatt"));
+}
+
+#[test]
+fn a_copy_that_is_not_what_it_was_is_an_error() {
+    let (calendar, dir) = sample();
+    let copy = copy_of(&dir, calendar.sheets[1].photos[0].unwrap());
+    let whole = std::fs::read(&copy).unwrap();
+    let told = || {
+        let page = calendar_page(&calendar, dir.path(), Page::Month(1), 60.0);
+        let pdf = calendar_pdf(&calendar, dir.path(), Purpose::Print);
+        let (page, pdf) = (page.unwrap_err().to_string(), pdf.unwrap_err().to_string());
+        assert!(page.contains("August 2027") && pdf.contains("August 2027"));
+        assert!(!page.contains(copy.file_stem().unwrap().to_str().unwrap()));
+        page
+    };
+    // It is 400 x 300: half as large, larger, and turned.
+    for size in [(200, 150), (800, 600), (300, 400), (400, 299)] {
+        std::fs::write(&copy, encode(&drawn(1, size), 90).unwrap()).unwrap();
+        assert!(told().contains("another size"), "{size:?}");
+    }
+    let half = &whole[..whole.len() / 2];
+    let padded = [half, &vec![0; whole.len() / 2]].concat();
+    for damaged in [half, &whole[..whole.len() - 1], &padded] {
+        std::fs::write(&copy, damaged).unwrap();
+        assert!(told().contains("not complete"));
+    }
+    std::fs::write(&copy, whole).unwrap();
+    assert!(calendar_page(&calendar, dir.path(), Page::Month(1), 60.0).is_ok());
 }
 
 #[test]

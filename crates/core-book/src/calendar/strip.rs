@@ -113,13 +113,23 @@ pub(super) fn strip(calendar: &Calendar, index: usize) -> Strip {
     Strip { lines, dots }
 }
 
-/// Entries that found no room, by sheet, also those with letters the font does
-/// not have.
-pub fn no_room(calendar: &Calendar) -> Vec<(usize, DayEntry)> {
+/// Why an entry is not in the strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// There are too many, or it is too long.
+    NoRoom,
+    /// The font does not have its letters, or it is nothing but signs like
+    /// emojis.
+    NoLetters,
+}
+
+/// Entries that are not in the strip of their sheet, and why.
+pub fn no_room(calendar: &Calendar) -> Vec<(usize, DayEntry, LeftOut)> {
     let of_sheet = |index| {
         let (month, year) = calendar.month_and_year(index);
         let placed = placed(&calendar.days(index), beside_month(month, year));
-        placed.no_room.into_iter().map(move |entry| (index, entry))
+        let told = placed.no_room.into_iter();
+        told.map(move |(entry, why)| (index, entry, why))
     };
     (0..calendar.sheets.len()).flat_map(of_sheet).collect()
 }
@@ -178,7 +188,7 @@ struct Placed {
     size: f32,
     /// At most two, from top to bottom.
     lines: Vec<Vec<Entry>>,
-    no_room: Vec<DayEntry>,
+    no_room: Vec<(DayEntry, LeftOut)>,
 }
 
 /// Puts the entries into lines at most `room` wide: all into one, or into two
@@ -195,7 +205,9 @@ fn placed(sheet: &Sheet, room: f32) -> Placed {
         Placed {
             size,
             lines,
-            no_room: unwritten.map(|(entry, _)| entry.clone()).collect(),
+            no_room: unwritten
+                .map(|(entry, _)| (entry.clone(), LeftOut::NoLetters))
+                .collect(),
         }
     };
     if all.is_empty() {
@@ -218,17 +230,17 @@ fn placed(sheet: &Sheet, room: f32) -> Placed {
     };
     let mut kept = Vec::new();
     for (entry, written) in sheet.entries.iter().zip(written) {
-        let more = written.and_then(|written| {
-            kept.push(written);
-            let lines = in_two(&kept, room / smallest);
-            if lines.is_none() {
-                kept.pop();
-            }
-            lines
-        });
-        match more {
+        let Some(written) = written else {
+            placed.no_room.push((entry.clone(), LeftOut::NoLetters));
+            continue;
+        };
+        kept.push(written);
+        match in_two(&kept, room / smallest) {
             Some(lines) => placed.lines = lines,
-            None => placed.no_room.push(entry.clone()),
+            None => {
+                kept.pop();
+                placed.no_room.push((entry.clone(), LeftOut::NoRoom));
+            }
         }
     }
     placed

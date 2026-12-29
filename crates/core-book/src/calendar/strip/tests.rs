@@ -62,7 +62,8 @@ fn a_name_of_sixty_characters_is_there_or_told() {
     let wide = placed(&december(&birthdays(&["Emma", &"M".repeat(80)])), ROOM);
     assert_eq!(written(&wide), [["2. Geburtstag Emma"]]);
     assert_eq!(wide.no_room.len(), 1);
-    assert_eq!(wide.no_room[0].own, Some(Uuid::from_u128(1)));
+    assert_eq!(wide.no_room[0].0.own, Some(Uuid::from_u128(1)));
+    assert_eq!(wide.no_room[0].1, LeftOut::NoRoom);
 }
 
 #[test]
@@ -95,8 +96,20 @@ fn signs_are_left_out_and_unknown_letters_told() {
         written(&placed),
         [["2. Geburtstag Emma", "5. Geburtstag Оля"]]
     );
-    let told: Vec<&str> = placed.no_room.iter().map(|e| e.text.as_str()).collect();
-    assert_eq!(told, ["Geburtstag 小明", "\u{1f389}"]);
+    let told = |placed: &Placed| -> Vec<(String, LeftOut)> {
+        let told = placed.no_room.iter();
+        told.map(|(entry, why)| (entry.text.clone(), *why))
+            .collect()
+    };
+    let letters = |text: &str| (text.to_owned(), LeftOut::NoLetters);
+    let expected = [letters("Geburtstag 小明"), letters("\u{1f389}")];
+    assert_eq!(told(&placed), expected);
+    // Each has its own reason, also where others find no room.
+    own.push(birthday(9, &"M".repeat(80), (12, 6)));
+    let placed = self::placed(&december(&own), ROOM);
+    let wide = (format!("Geburtstag {}", "M".repeat(80)), LeftOut::NoRoom);
+    let [first, last] = expected;
+    assert_eq!(told(&placed), [wide, first, last]);
 }
 
 #[test]
@@ -106,7 +119,7 @@ fn what_is_told_is_what_is_not_in_the_strip() {
         .map(|at| birthday(at, "Emma Maria", (6, 1 + (at / 2) as u8)))
         .collect();
     let told = no_room(&calendar);
-    assert!(!told.is_empty() && told.iter().all(|(sheet, _)| *sheet == 11));
+    assert!(!told.is_empty() && told.iter().all(|(sheet, ..)| *sheet == 11));
     let drawn: usize = strip(&calendar, 11)
         .lines
         .iter()
@@ -121,8 +134,16 @@ fn what_is_told_is_what_is_not_in_the_strip() {
 
 #[test]
 fn the_days_stand_in_equal_columns() {
-    let mut calendar = empty((2027, 7));
+    // Over a leap year, and in a year with a February of 28 days.
+    for (first, february, days) in [((2027, 7), 7, 29), ((2026, 1), 1, 28)] {
+        equal_columns(first, february, days);
+    }
+}
+
+fn equal_columns(first: (i32, u8), february: usize, days: usize) {
+    let mut calendar = empty(first);
     calendar.own = vec![birthday(1, "Emma", (2, 29)), birthday(2, "Opa", (2, 3))];
+    assert_eq!(calendar.days(february).days.len(), days);
     for index in 0..12 {
         let sheet = calendar.days(index);
         let strip = strip(&calendar, index);
@@ -148,6 +169,6 @@ fn the_days_stand_in_equal_columns() {
         assert_eq!(dots, columns);
         // With their radius they keep 8 mm from the edge of the sheet.
         assert!(strip.dots.iter().all(|dot| dot[1] + 0.7 <= 202.0));
-        assert_eq!(dots.len(), if index == 7 { 2 } else { 0 });
+        assert_eq!(dots.len(), if index == february { 2 } else { 0 });
     }
 }

@@ -23,6 +23,6 @@ pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};
 pub use holidays::{Holidays, Land, Regional, easter, holidays};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
-pub use render::{calendar_page, calendar_pdf, page_key};
+pub use render::{calendar_page, calendar_pdf, cut_off, page_key};
 pub use shortlist::{Offer, Wanted, shortlist};
-pub use strip::no_room;
+pub use strip::{LeftOut, no_room};

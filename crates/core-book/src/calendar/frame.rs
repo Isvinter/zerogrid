@@ -18,7 +18,7 @@ const LEVEL: f32 = 0.45;
 const BINDING: f32 = 10.0;
 /// By how many pixels air may be missing. A part begins at a whole pixel, so
 /// half of one is lost at times; the rest is for rounding.
-const SLACK: f32 = 0.51;
+pub(super) const SLACK: f32 = 0.51;
 
 /// A face lower than this share of the largest one is a stranger in the
 /// background, who takes no air from the others.
