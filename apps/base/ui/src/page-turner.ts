@@ -92,6 +92,13 @@ export class PageTurner<W> {
     this.pictures.clear();
   }
 
+  /** Another account is open, or none: nothing stays, also not out of sight. */
+  forget(): void {
+    this.close();
+    this.work = null;
+    this.clear();
+  }
+
   /** Leafs by `step` parts; an infinite step goes to the end. */
   go(step: number): void {
     if (!this.open || this.work === null) return;

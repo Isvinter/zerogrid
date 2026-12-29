@@ -237,7 +237,6 @@ test("a list that cannot be read is told and never written over", async () => {
     assert.equal(days.unread, code);
     assert.equal(texts(days), null);
     assert.equal(await days.change((own) => own), false);
-    assert.equal(await days.remember({ holidays: null, period: "all", sources: { tours: true, folders: null } }), false);
   }
   assert.deepEqual([seen.sent, seen.failed], [[], []]);
   // Another error says nothing of the list.

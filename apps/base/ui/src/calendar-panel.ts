@@ -78,6 +78,8 @@ export class CalendarPanel {
     this.queue.drop();
     this.takes = false;
     this.shown = null;
+    say(this.title, "");
+    for (const el of [this.hints, this.entries, this.news]) el.replaceChildren();
   }
 
   private queueOf(id: string): ChangeQueue<Change, OpenCalendar> {
@@ -86,8 +88,9 @@ export class CalendarPanel {
       send: (change) => (change === "take" ? calendars.takeDays(id) : calendars.setDays(id, change.holidays, change.hidden)),
       done: (calendar) => {
         if (account !== this.account) return;
+        // An answer for the calendar before does not end the waiting in this one.
         const takes = this.takes && queue === this.queue;
-        this.takes = false;
+        if (takes) this.takes = false;
         this.host.changed(calendar);
         if (takes) this.take();
       },
@@ -153,12 +156,14 @@ export class CalendarPanel {
     this.hints.hidden = hints.length === 0;
     this.hints.replaceChildren(...hints.map((hint) => make("li", "", hint)));
     const days = page.month === null ? [] : daysOfMonth(work.made.own, page.month);
-    this.entries.hidden = days.length === 0;
     const ticks = [...this.entries.querySelectorAll("input")];
     // The same ones stay: one of them may have the focus.
     if (ticks.map(({ value }) => value).join() !== days.map(({ id }) => id).join()) {
+      // The arrows turn from a tick, too: it goes, and the focus with it.
+      if (this.entries.contains(document.activeElement)) this.title.focus({ preventScroll: true });
       this.entries.replaceChildren(make("span", "gear-field-label", t("calendars.entries")), ...days.map((day) => this.tick(day.id)));
     }
+    this.entries.hidden = days.length === 0;
     for (const tick of this.entries.querySelectorAll("input")) {
       const day = days.find(({ id }) => id === tick.value);
       tick.checked = !this.hidden.has(tick.value);

@@ -202,6 +202,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     this.awaited = null;
     this.opening = null;
     this.shown = null;
+    for (const name of ["title", "facts", "remarks-list"]) this.at(name).replaceChildren();
     this.setRunning(null);
     this.list.render();
     const section = this.host.current();

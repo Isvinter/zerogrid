@@ -2,11 +2,26 @@
  * "Neuer Kalender": all has a preset, so that a calendar needs little more than a
  * click. The line at the bottom says what there is for it, after every change anew.
  */
-import { calendars, isCommandError, people, photoFolders, type CalendarAsked, type CalendarCheck, type CalendarPeriod, type CalendarSources, type YearMonth } from "./api";
+import { calendars, isCommandError, people, photoFolders, type CalendarAsked, type CalendarCheck, type CalendarPeriod, type YearMonth } from "./api";
 import type { Birthdays } from "./calendar-birthdays";
 import type { DayList } from "./calendar-days";
 import { HolidayFields } from "./calendar-land";
-import { checkLines, choiceOf, firstOfNew, monthName, periodOf, textProblem, titleFor, yearChoices, type PeriodChoice } from "./calendar-logic";
+import {
+  checkLines,
+  hasSources,
+  missingLines,
+  monthName,
+  orderOf,
+  periodOf,
+  presetsOf,
+  textProblem,
+  tickedOf,
+  titleFor,
+  yearChoices,
+  type Offer,
+  type PeriodChoice,
+  type Ticked,
+} from "./calendar-logic";
 import { folderName } from "./folders-logic";
 import { button, check, FormError, make } from "./gear-form";
 import { t } from "./i18n";
@@ -16,12 +31,14 @@ export interface CalendarNewHost {
   /** The calendar `id` is being made. */
   created(id: string): void;
   showError(e: unknown): void;
+  /** Only for the log. */
+  log(e: unknown): void;
 }
 
 /** So long the form rests before the core counts the photos. */
 const CHECK_PAUSE_MS = 300;
-/** The value of the tick of the tours; the others have the id of their folder. */
-const TOURS = "tours";
+/** Nothing to choose from is known yet. */
+const NOTHING: Offer = { folders: null, persons: null };
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
@@ -35,9 +52,12 @@ export class CalendarNew {
   private readonly below = input("calendar-new-below");
   private readonly land: HolidayFields;
   private readonly error = new FormError(document.createElement("p"));
-  /** The names of the folders, by id. */
-  private folders = new Map<string, string>();
-  private readonly persons = new Set<string>();
+  /** The calendar that is made again. */
+  private again: CalendarAsked | null = null;
+  private offer = NOTHING;
+  private ticked: Ticked = tickedOf(null, NOTHING);
+  /** The folders and persons were read, or could not be: before that nothing is ordered. */
+  private stands = false;
   /** The title is the user's, and does not follow the start any more. */
   private typed = false;
   /** The Land was chosen by the user, or comes from the calendar that is made again. */
@@ -98,7 +118,7 @@ export class CalendarNew {
     this.below.addEventListener("input", () => this.error.hide());
     // Whoever read that something is missing may have done something about it in another window.
     window.addEventListener("focus", () => {
-      const lacks = this.checked !== null && checkLines(this.checked, this.folders).hints.length > 0;
+      const lacks = this.checked !== null && checkLines(this.checked, this.names()).hints.length > 0;
       if (lacks && this.month.offsetParent !== null) this.askCore(0);
     });
     $("calendar-new-form").addEventListener("submit", (e) => {
@@ -107,30 +127,34 @@ export class CalendarNew {
     });
   }
 
-  /** Begins anew, with what `asked` has: its persons and folders count as far as there still are any. */
+  /** Begins anew, with what `asked` has. */
   async open(asked: CalendarAsked | null): Promise<void> {
     this.reset();
     const { forms } = this;
+    this.again = asked;
     const today = new Date();
-    this.setFirst(asked?.order.first ?? firstOfNew(today), today);
-    const { choice, years } = choiceOf(asked?.period ?? { months: 12 });
+    const { first, choice, years, title, typed, below } = presetsOf(asked, today);
+    this.setFirst(first, today);
     this.choose(choice);
-    this.from.value = String(years?.[0] ?? today.getFullYear() - 2);
-    this.to.value = String(years?.[1] ?? today.getFullYear());
-    this.typed = asked !== null && asked.order.title !== titleFor(asked.order.first);
-    if (asked !== null && this.typed) this.title.value = asked.order.title;
+    [this.from.value, this.to.value] = years.map(String) as [string, string];
+    this.typed = typed;
+    this.title.value = title;
     this.followTitle();
-    this.below.value = asked?.order.below ?? t("calendars.new.below.first");
+    this.below.value = below ?? t("calendars.new.below.first");
     this.landChosen = asked !== null;
     this.land.value = asked?.order.holidays ?? this.days.holidays;
     this.month.focus({ preventScroll: true });
     void this.days.refresh();
-    const [folders, known] = await Promise.all([this.heard(photoFolders.list(), []), this.heard(people.overview(), null)]);
+    const [folders, known] = await Promise.all([this.heard(photoFolders.list()), this.heard(people.overview())]);
     if (forms !== this.forms) return;
-    this.folders = new Map(folders.map(({ id, path }) => [id, folderName(path)]));
-    this.renderSources(asked?.sources ?? null);
-    for (const { id } of known?.persons ?? []) if (asked?.order.persons.includes(id)) this.persons.add(id);
-    this.renderPersons(known?.persons ?? []);
+    this.offer = {
+      folders: folders && new Map(folders.map(({ id, path }) => [id, folderName(path)])),
+      persons: known && known.persons,
+    };
+    this.ticked = tickedOf(asked, this.offer);
+    this.stands = true;
+    this.renderSources();
+    this.renderPersons();
     this.ask();
   }
 
@@ -144,8 +168,10 @@ export class CalendarNew {
     this.asked++;
     this.forms++;
     window.clearTimeout(this.pause);
-    this.folders.clear();
-    this.persons.clear();
+    this.again = null;
+    this.offer = NOTHING;
+    this.ticked = tickedOf(null, NOTHING);
+    this.stands = false;
     this.checked = null;
     this.fresh = false;
     this.creating = false;
@@ -155,18 +181,18 @@ export class CalendarNew {
     this.below.value = "";
     this.error.hide();
     $("calendar-new-sources").replaceChildren();
-    this.renderPersons([]);
+    this.renderPersons();
     this.renderCheck();
   }
 
-  /** What `asked` answers, or `other` if it fails: the rest of the form works without it. */
-  private async heard<T>(asked: Promise<T>, other: T): Promise<T> {
+  /** What `asked` answers, or `null` if it fails: the form works without it, and says so. */
+  private async heard<T>(asked: Promise<T>): Promise<T | null> {
     const { forms } = this;
     try {
       return await asked;
     } catch (e) {
-      if (forms === this.forms) this.host.showError(e);
-      return other;
+      if (forms === this.forms) this.host.log(e);
+      return null;
     }
   }
 
@@ -215,47 +241,39 @@ export class CalendarNew {
     return null;
   }
 
-  private ticks(): HTMLInputElement[] {
-    return [...$("calendar-new-sources").querySelectorAll("input")];
+  private names(): ReadonlyMap<string, string> {
+    return this.offer.folders ?? new Map();
   }
 
-  /** All folders are told as `null`, so that one that is added later counts too when it is made again. */
-  private sources(): CalendarSources {
-    const [tours, ...folders] = this.ticks();
-    const ticked = folders.filter((tick) => tick.checked);
-    return { tours: tours?.checked ?? true, folders: ticked.length === folders.length ? null : ticked.map((tick) => tick.value) };
-  }
-
-  private hasSources(): boolean {
-    const ticks = this.ticks();
-    return ticks.length === 0 || ticks.some((tick) => tick.checked);
-  }
-
-  private renderSources(chosen: CalendarSources | null): void {
-    const row = (value: string, name: string, on: boolean) => {
+  private renderSources(): void {
+    const row = (value: string, name: string, on: boolean, choose: (on: boolean) => void) => {
       const { box, input: tick } = check(`calendar-source-${value}`, name);
-      tick.value = value;
       tick.checked = on;
       tick.autocomplete = "off";
-      tick.addEventListener("change", () => this.ask());
+      tick.addEventListener("change", () => {
+        choose(tick.checked);
+        this.ask();
+      });
       return box;
     };
-    const folders = chosen?.folders ?? null;
+    const { tours, folders } = this.ticked;
     $("calendar-new-sources").replaceChildren(
-      row(TOURS, t("calendars.new.sources.tours"), chosen?.tours ?? true),
-      ...[...this.folders].map(([id, name]) => row(id, name, folders === null || folders.includes(id))),
+      row("tours", t("calendars.new.sources.tours"), tours, (on) => (this.ticked.tours = on)),
+      ...[...this.names()].map(([id, name]) => row(id, name, folders.has(id), (on) => (on ? folders.add(id) : folders.delete(id)))),
     );
   }
 
-  private renderPersons(persons: { id: string; name: string }[]): void {
+  private renderPersons(): void {
+    const persons = this.offer.persons ?? [];
+    const chosen = this.ticked.persons;
     $("calendar-new-who").hidden = persons.length === 0;
     $("calendar-new-persons").replaceChildren(
       ...persons.map(({ id, name }) => {
         const toggle = button(`calendar-person-${id}`, name);
-        toggle.setAttribute("aria-pressed", String(this.persons.has(id)));
+        toggle.setAttribute("aria-pressed", String(chosen.has(id)));
         toggle.addEventListener("click", () => {
-          if (!this.persons.delete(id)) this.persons.add(id);
-          toggle.setAttribute("aria-pressed", String(this.persons.has(id)));
+          if (!chosen.delete(id)) chosen.add(id);
+          toggle.setAttribute("aria-pressed", String(chosen.has(id)));
         });
         return toggle;
       }),
@@ -266,18 +284,18 @@ export class CalendarNew {
 
   private order(period: CalendarPeriod): CalendarAsked {
     const holidays = this.land.value ?? { land: null, regional: [] };
-    const title = this.title.value.trim() || titleFor(this.first());
-    return {
-      order: { first: this.first(), title, below: this.below.value.trim(), persons: [...this.persons], holidays },
-      period,
-      sources: this.sources(),
-    };
+    const fields = { first: this.first(), title: this.title.value, below: this.below.value, holidays, period };
+    return orderOf(fields, this.ticked, this.offer, this.again);
+  }
+
+  private hasSources(): boolean {
+    return hasSources(this.order("all").sources, this.offer);
   }
 
   /** Asks the core what there is, once the form rests. */
   private ask(): void {
     this.fresh = false;
-    this.askCore(CHECK_PAUSE_MS);
+    if (this.stands) this.askCore(CHECK_PAUSE_MS);
     this.renderCheck();
   }
 
@@ -315,19 +333,21 @@ export class CalendarNew {
   }
 
   private renderCheck(): void {
-    const none = !this.hasSources();
-    const lines = this.checked === null ? null : checkLines(this.checked, this.folders);
+    const none = this.stands && !this.hasSources();
+    const lines = this.checked === null ? null : checkLines(this.checked, this.names());
     // What the last answer brought stays until the next one, so that nothing jumps; it blocks nothing any more.
-    $<HTMLButtonElement>("calendar-new-create").disabled = this.creating || none || (this.fresh && lines?.can === false);
+    $<HTMLButtonElement>("calendar-new-create").disabled = !this.stands || this.creating || none || (this.fresh && lines?.can === false);
     const found = $("calendar-new-found");
-    if (none) say(found, t("calendars.new.wrong.sources"));
+    if (!this.stands) say(found, t("calendars.new.reading"));
+    else if (none) say(found, t("calendars.new.wrong.sources"));
     else if (lines === null || !this.fresh) say(found, t("calendars.new.checking"));
     else say(found, lines.line);
-    $("calendar-new-hints").replaceChildren(...(none ? [] : (lines?.hints ?? [])).map((hint) => make("p", "", hint)));
+    const hints = [...(this.stands ? missingLines(this.again, this.offer) : []), ...(none ? [] : (lines?.hints ?? []))];
+    $("calendar-new-hints").replaceChildren(...hints.map((hint) => make("p", "", hint)));
   }
 
   private async create(): Promise<void> {
-    if (this.creating || !this.hasSources()) return;
+    if (!this.stands || this.creating || !this.hasSources()) return;
     this.error.hide();
     const period = this.checkYears(true);
     if (period === null) return;
@@ -349,7 +369,8 @@ export class CalendarNew {
     try {
       const id = await calendars.create(asked, plain);
       if (forms !== this.forms) return;
-      void this.days.remember({ holidays: asked.order.holidays, period, sources: asked.sources });
+      // The core remembers the Land; a change of the list must not store the last one again.
+      void this.days.refresh();
       this.host.created(id);
     } catch (e) {
       if (forms === this.forms) this.host.showError(e);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { ChangeQueue, calendarFacts, calendarTitle, checkLines, choiceOf, firstOfNew, newestFirst, periodOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, titleFor, yearChoices } =
+const { ChangeQueue, calendarFacts, calendarTitle, checkLines, choiceOf, firstOfNew, hasSources, missingLines, newestFirst, orderOf, periodOf, presetsOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, tickedOf, titleFor, yearChoices } =
   await import("../src/calendar-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -67,6 +67,102 @@ test("months with few photos are named", () => {
   );
   const all = Array.from({ length: 12 }, (_, i) => [i + 1, 3]);
   assert.equal(thinText(all), "Für keinen Monat gibt es mehr als 3.");
+});
+
+// --- a new one, and one that is made again ----------------------------------------
+
+const PAUL = { id: "p", name: "Paul" };
+const OMA = { id: "o", name: "Oma" };
+const offer = { folders: new Map([["a", "Familienfotos"], ["b", "Handy"]]), persons: [PAUL, OMA] };
+const again = {
+  order: { first: [2027, 7], title: "Für Oma", below: "Unser Jahr", persons: ["p"], holidays: { land: "bayern", regional: ["augsburg"] } },
+  period: { years: [2020, 2022] },
+  sources: { tours: false, folders: ["b"] },
+};
+const fields = { first: [2028, 1], title: " Für Opa ", below: " Alles Gute ", holidays: { land: null, regional: [] }, period: "all" };
+const order = (asked, offered) => orderOf(fields, tickedOf(asked, offered), offered, asked);
+
+test("the fields begin with presets, or with what was asked for", () => {
+  const today = new Date(2027, 5, 15);
+  assert.deepEqual(presetsOf(null, today), { first: [2028, 1], choice: "year", years: [2025, 2027], title: "2028", typed: false, below: null });
+  assert.deepEqual(presetsOf(again, today), { first: [2027, 7], choice: "years", years: [2020, 2022], title: "Für Oma", typed: true, below: "Unser Jahr" });
+  // A title Base gave goes on following the start; a line that was left empty stays empty.
+  const plain = { ...again, period: { months: 36 }, order: { ...again.order, title: "2027/28", below: "" } };
+  assert.deepEqual(presetsOf(plain, today), { first: [2027, 7], choice: "three", years: [2025, 2027], title: "2027/28", typed: false, below: "" });
+});
+
+test("a new calendar is of all sources and prefers nobody", () => {
+  assert.deepEqual(tickedOf(null, offer), { tours: true, folders: new Set(["a", "b"]), persons: new Set() });
+  assert.deepEqual(order(null, offer), {
+    order: { first: [2028, 1], title: "Für Opa", below: "Alles Gute", persons: [], holidays: { land: null, regional: [] } },
+    period: "all",
+    sources: { tours: true, folders: null },
+  });
+  assert.equal(orderOf({ ...fields, title: " " }, tickedOf(null, offer), offer, null).order.title, "2028");
+});
+
+test("one that is made again has the persons and folders it had", () => {
+  assert.deepEqual(tickedOf(again, offer), { tours: false, folders: new Set(["b"]), persons: new Set(["p"]) });
+  const { order: ordered, sources } = order(again, offer);
+  assert.deepEqual([ordered.persons, sources], [["p"], { tours: false, folders: ["b"] }]);
+  assert.deepEqual(missingLines(again, offer), []);
+});
+
+test("what is ticked is what is ordered", () => {
+  const ticked = tickedOf(again, offer);
+  ticked.tours = true;
+  ticked.folders.add("a");
+  ticked.persons.delete("p");
+  ticked.persons.add("o");
+  const { order: ordered, sources } = orderOf(fields, ticked, offer, again);
+  // All of them: one that is added later counts too.
+  assert.deepEqual([ordered.persons, sources], [["o"], { tours: true, folders: null }]);
+});
+
+test("persons and folders that could not be read stay as they were asked for", () => {
+  const { order: ordered, sources } = order(again, { folders: null, persons: null });
+  assert.deepEqual([ordered.persons, sources], [["p"], { tours: false, folders: ["b"] }]);
+  // Each for itself.
+  assert.deepEqual(order(again, { ...offer, folders: null }).sources, { tours: false, folders: ["b"] });
+  assert.deepEqual(order(again, { ...offer, persons: null }).order.persons, ["p"]);
+  assert.deepEqual(order(null, { folders: null, persons: null }).sources, { tours: true, folders: null });
+  assert.deepEqual(missingLines(again, { folders: null, persons: null }), [
+    "Die Fotoordner lassen sich gerade nicht lesen. Es gelten die des alten Kalenders.",
+    "Die Personen lassen sich gerade nicht lesen. Es gelten die des alten Kalenders.",
+  ]);
+  assert.deepEqual(missingLines(null, { folders: null, persons: null }), [
+    "Die Fotoordner lassen sich gerade nicht lesen. Es gelten alle.",
+    "Die Personen lassen sich gerade nicht lesen. Alle gelten gleich.",
+  ]);
+  const everyone = { ...again, order: { ...again.order, persons: [] }, sources: { tours: true, folders: null } };
+  assert.deepEqual(missingLines(everyone, { folders: null, persons: null }), missingLines(null, { folders: null, persons: null }));
+});
+
+test("persons and folders that are gone are told, and not ordered", () => {
+  const asked = { ...again, order: { ...again.order, persons: ["p", "x"] }, sources: { tours: false, folders: ["b", "y", "z"] } };
+  const { order: ordered, sources } = order(asked, offer);
+  assert.deepEqual([ordered.persons, sources.folders], [["p"], ["b"]]);
+  assert.deepEqual(missingLines(asked, offer), [
+    "2 Fotoordner des alten Kalenders gibt es nicht mehr.",
+    "Eine Person des alten Kalenders gibt es nicht mehr.",
+  ]);
+  const one = { ...again, order: { ...again.order, persons: ["x", "y"] }, sources: { tours: true, folders: ["z"] } };
+  assert.deepEqual(missingLines(one, offer), ["Einen Fotoordner des alten Kalenders gibt es nicht mehr.", "2 Personen des alten Kalenders gibt es nicht mehr."]);
+});
+
+test("without a source there is no calendar", () => {
+  const can = (sources, offered = offer) => {
+    const asked = { ...again, sources };
+    return hasSources(order(asked, offered).sources, offered);
+  };
+  assert.equal(can({ tours: false, folders: ["b"] }), true);
+  assert.equal(can({ tours: true, folders: [] }), true);
+  assert.equal(can({ tours: false, folders: [] }), false);
+  // The only one of them is gone: not "all", which would be another choice.
+  assert.equal(can({ tours: false, folders: ["x"] }), false);
+  assert.equal(can({ tours: false, folders: null }, { ...offer, folders: new Map() }), false);
+  assert.equal(can({ tours: false, folders: null }, { ...offer, folders: null }), true);
+  assert.equal(can({ tours: false, folders: [] }, { ...offer, folders: null }), false);
 });
 
 const models = { used: { judge: "eye:1", writer: null }, problem: null };

@@ -47,7 +47,8 @@ export class Birthdays {
   private editing: OwnDay | null = null;
   /** Counts how often the dialog was opened or closed: what comes late for the last time is dropped. */
   private round = 0;
-  private storing = false;
+  /** What is being stored, and whether it was. */
+  private storing: Promise<boolean> | null = null;
 
   constructor(
     private readonly list: DayList,
@@ -123,6 +124,7 @@ export class Birthdays {
     const problem = unread !== null ? t(`calendars.days.unread.${unread}`) : leftUnread ? t("calendars.days.left") : "";
     for (const line of this.lines) {
       line.text.textContent = own === null ? "" : countText(own.length);
+      line.text.hidden = own === null;
       line.problem.textContent = problem;
       line.problem.hidden = problem === "";
     }
@@ -164,7 +166,7 @@ export class Birthdays {
 
   private clear(): void {
     this.round++;
-    this.storing = false;
+    this.storing = null;
     this.said.replaceChildren();
     this.kind.value = "birthday";
     this.fill(null);
@@ -221,8 +223,11 @@ export class Birthdays {
   }
 
   /** Whether what was typed is in the list now. */
-  private async submit(): Promise<boolean> {
-    if (this.storing) return false;
+  private submit(): Promise<boolean> {
+    return this.once(() => this.enter());
+  }
+
+  private async enter(): Promise<boolean> {
     this.said.replaceChildren();
     const draft: DayDraft = {
       text: this.name.value,
@@ -248,20 +253,32 @@ export class Birthdays {
     return true;
   }
 
-  /** Whether it is stored, and the dialog still the one it was done in. */
-  private async store(edit: (own: NewDay[]) => NewDay[]): Promise<boolean> {
-    if (this.storing) return false;
-    const { round } = this;
-    this.storing = true;
-    const stored = await this.list.change(edit);
-    if (stored) this.host.stored();
-    if (round !== this.round) return false;
-    this.storing = false;
-    return stored;
+  /** One at a time: while something is stored, `run` does not begin. */
+  private async once(run: () => Promise<boolean>): Promise<boolean> {
+    if (this.storing !== null) return false;
+    const storing = run();
+    this.storing = storing;
+    try {
+      return await storing;
+    } finally {
+      if (this.storing === storing) this.storing = null;
+    }
   }
 
-  /** "Fertig": what is typed is not lost. */
+  /** Whether it is stored, and the dialog still the one it was done in. */
+  private async store(edit: (own: NewDay[]) => NewDay[]): Promise<boolean> {
+    const { round } = this;
+    const stored = await this.list.change(edit);
+    if (stored) this.host.stored();
+    return stored && round === this.round;
+  }
+
+  /** "Fertig": what is typed is not lost, and what did not get stored is seen. */
   private async done(): Promise<void> {
+    if (this.storing !== null) {
+      const { round } = this;
+      if (!(await this.storing) || round !== this.round) return;
+    }
     const typed = this.name.value.trim() !== "" && this.list.own !== null;
     if (typed && !(await this.submit())) return;
     this.dialog.close();
@@ -286,7 +303,7 @@ export class Birthdays {
     remove.setAttribute("aria-label", remove.title);
     remove.addEventListener("click", (e) => {
       // Not the second click of a double click: another row may have this place by then.
-      if (e.detail <= 1) void this.remove(day);
+      if (e.detail <= 1) void this.once(() => this.remove(day));
     });
     const actions = make("td", "days-actions");
     actions.append(edit, remove);
@@ -294,19 +311,21 @@ export class Birthdays {
     return row;
   }
 
-  private async remove(day: OwnDay): Promise<void> {
-    if (!(await this.store((own) => own.filter(({ id }) => id !== day.id)))) return;
+  private async remove(day: OwnDay): Promise<boolean> {
+    if (!(await this.store((own) => own.filter(({ id }) => id !== day.id)))) return false;
     if (this.editing?.id === day.id) this.fill(null);
     const undo = button("days-undo", t("calendars.days.undo"));
-    undo.addEventListener("click", () => void this.bringBack(day));
+    undo.addEventListener("click", () => void this.once(() => this.bringBack(day)));
     this.say(t("calendars.days.removed", { what: named(day) }), undo);
     undo.focus();
+    return true;
   }
 
-  private async bringBack(day: OwnDay): Promise<void> {
-    if (!(await this.store((own) => [...own, day]))) return;
+  private async bringBack(day: OwnDay): Promise<boolean> {
+    if (!(await this.store((own) => [...own, day]))) return false;
     this.say(t("calendars.days.added", { what: named(day) }));
     $(`days-edit-${this.list.own?.find(({ text, month, day: d }) => text === day.text && month === day.month && d === day.day)?.id ?? ""}`)?.focus();
+    return true;
   }
 
   private say(text: string, action?: HTMLElement): void {

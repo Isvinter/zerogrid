@@ -364,6 +364,11 @@ export class AccountGate {
     }
   }
 
+  /** A dialog that was open above the page had the focus, and gave it to what lies behind. */
+  takeFocus(): void {
+    if (this.shown() && !$("account-gate").contains(document.activeElement)) this.focusField();
+  }
+
   private focusField(): void {
     const first = {
       unlock: "account-password",

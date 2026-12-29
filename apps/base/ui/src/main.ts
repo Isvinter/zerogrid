@@ -286,6 +286,7 @@ const PLAIN_ERRORS = new Set<string>([
   "book_too_long",
   "book_photo",
   "book_photo_gone",
+  "invalid",
   "calendars_left",
   "calendar_damaged",
   "calendar_newer",
@@ -351,6 +352,7 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.book_no_other": true,
   "error.book_too_long": true,
   "error.book_photo": true,
+  "error.invalid": true,
   "error.calendars_left": true,
   "error.calendar_damaged": true,
   "error.calendar_newer": true,
@@ -1213,6 +1215,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   livePeople.reset(overview.state === "signed_in" && overview.current !== null);
   void livePeople.refresh();
   sendTo.close();
+  accountGate.takeFocus();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {

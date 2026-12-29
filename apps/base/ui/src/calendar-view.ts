@@ -62,6 +62,10 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     host: CalendarHost,
   ) {
     super("calendar", "creative-calendar", "creative-calendar-new", core, works, host);
+    // Not that a calendar is gone or its account closed: the page shows that already, or is about to.
+    const showError = (e: unknown): void => {
+      if (!isGone(e)) host.showError(e);
+    };
     this.days = new DayList({
       read: calendars.preset,
       write: calendars.setPreset,
@@ -73,17 +77,22 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     });
     this.birthdays = new Birthdays(this.days, {
       persons: async () => (await people.overview()).persons,
-      stored: () => void this.act(() => this.readAgain()),
+      stored: () => void this.readAgain().catch(showError),
       describeError: (e) => host.describeError(e),
-      showError: (e) => host.showError(e),
+      showError,
     });
     this.newCalendar = new CalendarNew(this.days, this.birthdays, {
-      created: (id) => void this.created(id),
-      showError: (e) => host.showError(e),
+      created: (id) => {
+        // What was wrong before is not any more.
+        host.showMessage("");
+        void this.created(id);
+      },
+      log: (e) => void host.describeError(e),
+      showError,
     });
     this.panel = new CalendarPanel(this.birthdays, {
       changed: (calendar) => this.calendarChanged(calendar),
-      showError: (e) => host.showError(e),
+      showError,
     });
     this.pages = new CalendarPages({
       turned: (work, at) => this.panel.show(work, at),
@@ -196,6 +205,8 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
 
   protected forget(id?: string): void {
     this.pdf.stop(id);
-    if (id === undefined) this.panel.reset();
+    if (id !== undefined) return;
+    this.pages.forget();
+    this.panel.reset();
   }
 }

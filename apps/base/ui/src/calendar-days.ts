@@ -200,22 +200,13 @@ export class DayList {
 
   /** Whether `edit` of the list is stored. */
   change(edit: (own: NewDay[]) => NewDay[]): Promise<boolean> {
-    return this.store(({ own, ...rest }) => ({ ...rest, own: edit(own) }));
-  }
-
-  /** Remembers what a form asked for. */
-  remember(asked: Omit<CalendarPreset, "own">): Promise<boolean> {
-    return this.store(({ own }) => ({ ...asked, own }));
-  }
-
-  private store(edit: (preset: CalendarPreset) => CalendarPreset): Promise<boolean> {
     const { account } = this;
     const stored = this.storing.then(async () => {
       // Never over a list that is not known.
       if (account !== this.account || this.preset === null) return false;
-      const { left_unread: _, ...preset } = this.preset;
+      const { left_unread: _, own, ...rest } = this.preset;
       try {
-        const answer = await this.core.write(edit(preset));
+        const answer = await this.core.write({ ...rest, own: edit(own) });
         if (account !== this.account) return false;
         this.reads++;
         this.show(answer);

@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` and its language once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { CalendarCheck, CalendarEntry, CalendarPage, CalendarPeriod, MadeCalendar, YearMonth } from "./api";
+import type { CalendarAsked, CalendarCheck, CalendarEntry, CalendarPage, CalendarPeriod, CalendarSources, Holidays, MadeCalendar, YearMonth } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -84,6 +84,88 @@ export function choiceOf(period: CalendarPeriod): { choice: PeriodChoice; years:
   if (period === "all") return { choice: "all", years: null };
   if ("years" in period) return { choice: "years", years: period.years };
   return { choice: period.months > 12 ? "three" : "year", years: null };
+}
+
+/** What the fields begin with: presets, or what `asked` has. `below` `null`: the line Base gives. */
+export function presetsOf(asked: CalendarAsked | null, today: Date) {
+  const first = asked?.order.first ?? firstOfNew(today);
+  const { choice, years } = choiceOf(asked?.period ?? { months: 12 });
+  const title = asked?.order.title ?? titleFor(first);
+  return {
+    first,
+    choice,
+    years: years ?? [today.getFullYear() - 2, today.getFullYear()],
+    title,
+    /** The title is the user's, and does not follow the start. */
+    typed: title !== titleFor(first),
+    below: asked?.order.below ?? null,
+  };
+}
+
+/** The folders, their names by id, and the persons there are to choose from; `null`: they could not be read. */
+export interface Offer {
+  folders: ReadonlyMap<string, string> | null;
+  persons: readonly { id: string; name: string }[] | null;
+}
+
+/** What is chosen of an offer. */
+export interface Ticked {
+  tours: boolean;
+  folders: Set<string>;
+  persons: Set<string>;
+}
+
+/** What is chosen at first: all sources and nobody, or what `asked` has, as far as it is still there. */
+export function tickedOf(asked: CalendarAsked | null, { folders, persons }: Offer): Ticked {
+  const wanted = asked?.sources.folders ?? null;
+  const known = persons?.map(({ id }) => id) ?? [];
+  return {
+    tours: asked?.sources.tours ?? true,
+    folders: new Set([...(folders?.keys() ?? [])].filter((id) => wanted === null || wanted.includes(id))),
+    persons: new Set(known.filter((id) => asked?.order.persons.includes(id))),
+  };
+}
+
+/** The other fields of the form. */
+export interface OrderFields {
+  first: YearMonth;
+  title: string;
+  below: string;
+  holidays: Holidays;
+  period: CalendarPeriod;
+}
+
+/** What the form orders. Of what could not be read, all stays as `asked` has it. */
+export function orderOf(fields: OrderFields, ticked: Ticked, offer: Offer, asked: CalendarAsked | null): CalendarAsked {
+  const { first, below, holidays, period } = fields;
+  const persons = offer.persons === null ? (asked?.order.persons ?? []) : [...ticked.persons];
+  let folders = asked?.sources.folders ?? null;
+  // All of them are told as `null`, so that one that is added later counts too when it is made again.
+  if (offer.folders !== null) folders = ticked.folders.size === offer.folders.size ? null : [...ticked.folders];
+  return {
+    order: { first, title: fields.title.trim() || titleFor(first), below: below.trim(), persons: [...persons], holidays },
+    period,
+    sources: { tours: ticked.tours, folders },
+  };
+}
+
+/** Whether photos can come from anywhere. */
+export function hasSources({ tours, folders }: CalendarSources, offer: Offer): boolean {
+  return tours || (folders === null ? offer.folders?.size !== 0 : folders.length > 0);
+}
+
+/** What of `asked` cannot be ordered again, and what could not be read. */
+export function missingLines(asked: CalendarAsked | null, { folders, persons }: Offer): string[] {
+  const line = (what: "folders" | "persons", wanted: readonly string[] | null, known: string[] | null): string[] => {
+    if (known === null) return [say(wanted === null ? `calendars.new.${what}.unread` : `calendars.new.${what}.unread.again`)];
+    const gone = (wanted ?? []).filter((id) => !known.includes(id)).length;
+    return gone === 0 ? [] : [counted(`calendars.new.${what}.gone`, gone)];
+  };
+  const preferred = asked?.order.persons.length ? asked.order.persons : null;
+  return [
+    ...line("folders", asked?.sources.folders ?? null, folders && [...folders.keys()]),
+    ...line("persons", preferred, persons && persons.map(({ id }) => id)),
+  ];
 }
 
 /** The months with few photos, by name. */
