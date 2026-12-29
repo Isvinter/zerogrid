@@ -37,7 +37,7 @@ const SMALL_QUALITY: u8 = 85;
 const SHARPNESS_SIDE: u32 = 512;
 /// The most photos that are worked on at a time; each may take 30 MB.
 pub(crate) const MAX_THREADS: usize = 4;
-const MM_PER_INCH: f32 = 25.4;
+pub(crate) const MM_PER_INCH: f32 = 25.4;
 const NOT_READ: &str = "it cannot be read or is no picture of a known format";
 const NOT_DECODED: &str = "it cannot be decoded";
 
@@ -462,6 +462,19 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     let image = read_copy(copy)?;
     let (width, height) = image.dimensions();
     let scale = pixels_per_mm(width, height, w_mm, h_mm);
+    let [x, y, part_w, part_h] = window(width, height, w_mm, h_mm, crop);
+    let mut shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
+    if scale * MM_PER_INCH > dpi {
+        let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
+        shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
+    }
+    encode(&shown, CUT_QUALITY)
+}
+
+/// The pixels of a photo that a place shows: left, top, width and height,
+/// centred as near to `crop` as the photo allows.
+pub(crate) fn window(width: u32, height: u32, w_mm: f32, h_mm: f32, crop: Crop) -> [u32; 4] {
+    let scale = pixels_per_mm(width, height, w_mm, h_mm);
     let part = |side_mm: f32, whole: u32| ((side_mm * scale).round() as u32).clamp(1, whole);
     let (part_w, part_h) = (part(w_mm, width), part(h_mm, height));
     let start = |centre: f32, part: u32, whole: u32| {
@@ -471,12 +484,7 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     };
     let x = start(crop.x, part_w, width);
     let y = start(crop.y, part_h, height);
-    let mut shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
-    if scale * MM_PER_INCH > dpi {
-        let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
-        shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
-    }
-    encode(&shown, CUT_QUALITY)
+    [x, y, part_w, part_h]
 }
 
 /// A small JPEG of a book copy for a model, its longer side at most 896 px,
@@ -508,7 +516,7 @@ fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
 }
 
 /// How many pixels of a photo come on a millimetre of a place it fills.
-fn pixels_per_mm(width: u32, height: u32, w_mm: f32, h_mm: f32) -> f32 {
+pub(crate) fn pixels_per_mm(width: u32, height: u32, w_mm: f32, h_mm: f32) -> f32 {
     (width as f32 / w_mm).min(height as f32 / h_mm)
 }
 
