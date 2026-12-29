@@ -2,6 +2,7 @@
 //! and what else its next form begins with: `calendars/preset-<user>.json`, or
 //! `preset.json` without an account.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -76,7 +77,8 @@ impl Calendars {
     }
 
     /// Refuses a list with a day that cannot be, and does not write over one that
-    /// cannot be read. Texts are stored without the blanks around them.
+    /// cannot be read. Texts are stored without the blanks around them, each day
+    /// once and with an id of its own.
     pub fn set_preset(&self, owner: Option<Uuid>, preset: &Preset) -> Result<(), StoreError> {
         alone(LISTS, || {
             let before = self.read_preset(owner)?.unwrap_or_default();
@@ -89,7 +91,7 @@ impl Calendars {
                 own: own.collect::<Result<_, _>>()?,
                 ..preset.clone()
             };
-            self.write_preset(owner, preset)
+            self.write_preset(owner, preset.numbered())
         })
     }
 
@@ -100,8 +102,8 @@ impl Calendars {
                 return Ok(());
             };
             let preset = match self.read_preset(Some(user))? {
-                Some(own) => own.with(nobodys),
-                None => nobodys,
+                Some(own) => own.numbered().with(nobodys.numbered()),
+                None => nobodys.numbered(),
             };
             self.write_preset(Some(user), preset)?;
             // Should the program end before this, nothing comes twice.
@@ -155,12 +157,40 @@ fn preset_name(owner: Option<Uuid>) -> String {
 }
 
 impl Preset {
+    /// Gives days without an id a new one, and those whose id is taken.
+    fn numbered(mut self) -> Preset {
+        let mut taken = BTreeSet::from([Uuid::nil()]);
+        for mut day in std::mem::take(&mut self.own) {
+            if !taken.insert(day.id) {
+                day.id = Uuid::now_v7();
+            }
+            self.add(day);
+        }
+        self
+    }
+
+    /// Adds a day unless it is there already; of two birthdays one may know the
+    /// year.
+    fn add(&mut self, day: OwnDay) {
+        match self.own.iter_mut().find(|own| own.is_same_day(&day)) {
+            None => self.own.push(day),
+            Some(own) => {
+                if let OwnKind::Birthday { born: None } = own.kind {
+                    own.kind = day.kind;
+                }
+            }
+        }
+    }
+
     /// Takes the days of another one that it does not have, and the Land if none
-    /// was chosen yet.
+    /// was chosen yet. Both are numbered.
     fn with(mut self, other: Preset) -> Preset {
+        let before: BTreeSet<Uuid> = self.own.iter().map(|day| day.id).collect();
         for day in other.own {
-            if !self.own.iter().any(|own| own.is_same(&day)) {
-                self.own.push(day);
+            // One with an id from here was taken over before, and what the user
+            // changed since stays.
+            if !before.contains(&day.id) {
+                self.add(day);
             }
         }
         self.holidays = self.holidays.or(other.holidays);
@@ -169,11 +199,17 @@ impl Preset {
 }
 
 impl OwnDay {
-    /// Whether both are the same day, though perhaps entered twice, or entered
-    /// once and corrected since.
-    fn is_same(&self, other: &OwnDay) -> bool {
-        let what = |day: &OwnDay| (day.month, day.day, day.kind);
-        self.id == other.id || (self.text == other.text && what(self) == what(other))
+    /// Whether both say the same, whatever their ids: a birthday is the same with
+    /// and without its year.
+    fn is_same_day(&self, other: &OwnDay) -> bool {
+        let is_same_kind = match (self.kind, other.kind) {
+            (OwnKind::Birthday { born: a }, OwnKind::Birthday { born: b }) => {
+                a == b || a.is_none() || b.is_none()
+            }
+            (a, b) => a == b,
+        };
+        let what = |day: &OwnDay| (day.month, day.day);
+        is_same_kind && self.text == other.text && what(self) == what(other)
     }
 
     /// As it is stored, if it can be.

@@ -38,7 +38,8 @@ fn a_run_goes_on_from_what_was_kept() {
 
     // Its disk may be there again.
     done.unreadable.clear();
-    assert_eq!(calendars.begin_again(id).unwrap(), (asked(), done));
+    let again = Again::GoOn(asked(), Box::new(done));
+    assert_eq!(calendars.begin_again(id).unwrap(), again);
 
     let told = vec!["Gut".to_owned()];
     calendars.finish(id, &made(), told.clone()).unwrap();
@@ -80,6 +81,23 @@ fn a_finished_calendar_is_not_made_again() {
     calendars.finish(id, &other, Vec::new()).unwrap();
     assert_eq!(calendars.calendar(id).unwrap(), changed);
     assert_eq!(calendars.proposal(id).unwrap().below, made().below);
+    assert_eq!(calendars.state(id).unwrap().stage, Progress::Finished);
+}
+
+#[test]
+fn a_calendar_that_is_there_only_needs_to_be_finished() {
+    let place = Place::new();
+    let calendars = &place.calendars;
+    let id = place.finished(None);
+    calendars.change(id, rename).unwrap();
+    // As a crash before the last step leaves it.
+    calendars.set_stage(id, STOPPED, Vec::new()).unwrap();
+    let Again::Made(calendar) = calendars.begin_again(id).unwrap() else {
+        panic!("it would be made again");
+    };
+    assert_eq!(calendar.title, "Für Opa");
+    calendars.finish(id, &calendar, Vec::new()).unwrap();
+    assert_eq!(calendars.calendar(id).unwrap(), *calendar);
     assert_eq!(calendars.state(id).unwrap().stage, Progress::Finished);
 }
 

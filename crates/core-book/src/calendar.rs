@@ -30,5 +30,5 @@ pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
 pub use render::{calendar_page, calendar_pdf, cut_off, page_key};
 pub use shortlist::{Offer, Wanted, shortlist};
-pub use store::{Asked, CalendarEntry, CalendarState, Calendars, Period, Sources};
+pub use store::{Again, Asked, CalendarEntry, CalendarState, Calendars, Period, Sources};
 pub use strip::{LeftOut, no_room};

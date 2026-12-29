@@ -290,11 +290,22 @@ fn what_was_asked_is_stored_by_its_names() {
 #[test]
 fn debug_shows_nothing_private() {
     let place = Place::new();
-    place.finished(None);
+    let id = place.started(None);
+    let told = vec!["IMG_Emma.jpg fehlt.".to_owned()];
+    place.calendars.finish(id, &made(), told).unwrap();
     let shown = format!("{:?}", place.calendars.list(None));
+    assert!(shown.contains("remarks: 1"), "{shown}");
     assert!(shown.contains("CalendarEntry") && shown.contains("Asked"));
     let folder = Uuid::from_u128(6).to_string();
-    for private in ["Oma", "Unser Jahr", "2024", "2026", folder.as_str()] {
+    for private in [
+        "IMG",
+        "Emma",
+        "Oma",
+        "Unser Jahr",
+        "2024",
+        "2026",
+        folder.as_str(),
+    ] {
         assert!(!shown.contains(private), "{private} in {shown}");
     }
 }

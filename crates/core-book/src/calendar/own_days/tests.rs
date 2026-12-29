@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::json;
@@ -243,6 +244,112 @@ fn two_lists_become_one_with_each_day_once() {
     calendars.set_preset(None, &nobodys).unwrap();
     calendars.claim(ANNA).unwrap();
     assert_eq!(calendars.preset(Some(ANNA)).unwrap(), mine);
+}
+
+#[test]
+fn each_day_gets_an_id_of_its_own() {
+    let place = Place::new();
+    let calendars = &place.calendars;
+    let own = vec![
+        birthday(0, "Emma", (8, 21)),
+        birthday(0, "Oma", (8, 21)),
+        birthday(7, "Opa", (8, 21)),
+        birthday(7, "Paul", (8, 21)),
+    ];
+    calendars.set_preset(None, &listed(own)).unwrap();
+    let stored = calendars.preset(None).unwrap();
+    assert_eq!(texts(&stored), ["Emma", "Oma", "Opa", "Paul"]);
+    assert_eq!(stored.own[2].id, Uuid::from_u128(7));
+    assert_unique(&stored);
+    // They stay from now on.
+    calendars.set_preset(None, &stored).unwrap();
+    assert_eq!(calendars.preset(None).unwrap(), stored);
+    // The page leaves out the id of a new one.
+    let day = json!({ "text": "Emma", "month": 8, "day": 21, "kind": "yearly" });
+    let day: OwnDay = serde_json::from_value(day).unwrap();
+    assert!(day.id.is_nil());
+}
+
+fn assert_unique(preset: &Preset) {
+    let ids: BTreeSet<Uuid> = preset.own.iter().map(|day| day.id).collect();
+    assert!(ids.len() == preset.own.len() && !ids.contains(&Uuid::nil()));
+}
+
+/// Stores a list as it is, as no version of Base would do it.
+fn write_raw(place: &Place, owner: Option<Uuid>, own: Vec<OwnDay>) {
+    let calendars = &place.calendars;
+    calendars.set_preset(owner, &Preset::default()).unwrap();
+    let stored = json!({ "version": 1, "preset": listed(own) });
+    fs::write(file_of(place, owner), stored.to_string()).unwrap();
+}
+
+#[test]
+fn no_day_is_lost_because_of_its_id() {
+    let names = ["Emma", "Oma"];
+    for id in [0, 7] {
+        let [emma, oma] = names.map(|name| birthday(id, name, (8, 21)));
+        // To an account with no list, with an empty one, and with one of them.
+        for mine in [None, Some(vec![]), Some(vec![emma.clone()])] {
+            let place = Place::new();
+            write_raw(&place, None, vec![emma.clone(), oma.clone()]);
+            if let Some(mine) = mine {
+                write_raw(&place, Some(ANNA), mine);
+            }
+            place.calendars.claim(ANNA).unwrap();
+            let all = place.calendars.preset(Some(ANNA)).unwrap();
+            assert_eq!(texts(&all), names);
+            assert_unique(&all);
+        }
+    }
+    // The other one is only in the account's list.
+    let place = Place::new();
+    write_raw(&place, None, vec![birthday(0, "Oma", (8, 21))]);
+    write_raw(&place, Some(ANNA), vec![birthday(0, "Emma", (8, 21))]);
+    place.calendars.claim(ANNA).unwrap();
+    let all = place.calendars.preset(Some(ANNA)).unwrap();
+    assert_eq!(texts(&all), names);
+    assert_unique(&all);
+}
+
+#[test]
+fn a_birthday_with_and_without_a_year_is_one() {
+    let born = |id, born| OwnDay {
+        kind: OwnKind::Birthday { born },
+        ..birthday(id, "Emma", (8, 21))
+    };
+    for (mine, nobodys, wanted) in [
+        (None, Some(2025), vec![Some(2025)]),
+        (Some(2025), None, vec![Some(2025)]),
+        (Some(2025), Some(2025), vec![Some(2025)]),
+        // Two of the same name.
+        (Some(2020), Some(2025), vec![Some(2020), Some(2025)]),
+    ] {
+        let wanted: Vec<OwnKind> = wanted
+            .into_iter()
+            .map(|born| OwnKind::Birthday { born })
+            .collect();
+        let kinds = |preset: Preset| -> Vec<OwnKind> {
+            preset.own.into_iter().map(|day| day.kind).collect()
+        };
+        let place = Place::new();
+        let calendars = &place.calendars;
+        let [mine, nobodys] = [born(1, mine), born(2, nobodys)];
+        calendars
+            .set_preset(Some(ANNA), &listed(vec![mine.clone()]))
+            .unwrap();
+        calendars
+            .set_preset(None, &listed(vec![nobodys.clone()]))
+            .unwrap();
+        calendars.claim(ANNA).unwrap();
+        let all = calendars.preset(Some(ANNA)).unwrap();
+        assert_eq!(all.own[0].id, mine.id);
+        assert_eq!(kinds(all), wanted);
+        // Also if both are entered in one list.
+        calendars
+            .set_preset(None, &listed(vec![mine, nobodys]))
+            .unwrap();
+        assert_eq!(kinds(calendars.preset(None).unwrap()), wanted);
+    }
 }
 
 #[test]

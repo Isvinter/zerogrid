@@ -12,6 +12,8 @@ use super::{Holidays, holidays};
 /// A birthday or another day that somebody entered.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnDay {
+    /// Nil for a new one: it gets an id where the list is stored.
+    #[serde(default)]
     pub id: Uuid,
     /// The name, for a birthday.
     pub text: String,

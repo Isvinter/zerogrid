@@ -306,6 +306,7 @@ fn main() -> ExitCode {
             books::commands::book_delete,
             books::commands::books_of_account,
             calendars::calendars_of_account,
+            calendars::calendar_preset,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,

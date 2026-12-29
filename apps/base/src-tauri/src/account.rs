@@ -366,9 +366,9 @@ pub async fn account_set_server(handle: AppHandle, address: String) -> CommandRe
 }
 
 /// Fails with `claim_needed` if a sign-in would take over photo folders, persons,
-/// calendars or birthdays and the user has not agreed. Without any, the core asks for
-/// the rest by itself.
-pub(crate) fn ask_for_folders(
+/// calendars or birthdays, or could not as their list is unreadable, and the user has
+/// not agreed. Without any, the core asks for the rest by itself.
+pub(crate) fn ask_to_take_over(
     app: &App,
     calendars: &Calendars,
     photos: &Photos,
@@ -406,6 +406,7 @@ pub(crate) fn ask_for_folders(
         persons,
         calendars: count.calendars,
         own_days: count.own_days,
+        days_unread: count.days_unread,
     }));
     Err(error)
 }
@@ -413,7 +414,7 @@ pub(crate) fn ask_for_folders(
 fn ask_before_sign_in(handle: &AppHandle, claim: bool) -> CommandResult<()> {
     let app = handle.state::<App>();
     let (calendars, photos) = (handle.state::<Calendars>(), handle.state::<Photos>());
-    ask_for_folders(&app, &calendars, &photos, claim)
+    ask_to_take_over(&app, &calendars, &photos, claim)
 }
 
 #[tauri::command]

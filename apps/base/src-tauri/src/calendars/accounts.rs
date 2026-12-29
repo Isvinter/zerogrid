@@ -63,7 +63,7 @@ impl Calendars {
         });
     }
 
-    fn are_meant_for(&self, user: Uuid) -> bool {
+    pub(super) fn are_meant_for(&self, user: Uuid) -> bool {
         self.notes.read().claim_for == Some(user)
     }
 

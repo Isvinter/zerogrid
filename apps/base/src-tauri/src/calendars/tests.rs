@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::account::tests::ALEX;
-use crate::account::{Removed, Viewer, ask_for_folders, remove_account, switch_with_books};
+use crate::account::{Removed, Viewer, ask_to_take_over, remove_account, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 use crate::error::CommandError;
 use crate::library::notes::Pending;
@@ -24,6 +24,15 @@ fn count(calendars: usize, own_days: usize) -> Count {
     Count {
         calendars,
         own_days,
+        days_unread: false,
+    }
+}
+
+/// As [`count`], with a list that cannot be read.
+fn unread(calendars: usize) -> Count {
+    Count {
+        days_unread: true,
+        ..count(calendars, 0)
     }
 }
 
@@ -105,7 +114,7 @@ fn only_its_own_are_counted() {
     assert_eq!(place.calendars.count(NOBODY), count(1, 0));
     assert_eq!(
         json_of(place.calendars.count(OF_ALEX)),
-        json!({ "calendars": 1, "own_days": 2 })
+        json!({ "calendars": 1, "own_days": 2, "days_unread": false })
     );
 }
 
@@ -126,7 +135,7 @@ fn a_sign_in_asks_before_it_takes_calendars_over() {
     ];
     for (add, wanted) in adds {
         let place = Place::new();
-        let ask = |claim| ask_for_folders(&place.app, &place.calendars, &place.photos, claim);
+        let ask = |claim| ask_to_take_over(&place.app, &place.calendars, &place.photos, claim);
         place.app.set_account_server("http://base.invalid").unwrap();
         // Those of others are nothing to be told of.
         add_calendar(&place, KIM);
@@ -165,8 +174,65 @@ fn calendars_are_asked_for_though_the_folders_are_meant_for_somebody() {
     // As a sign-in leaves it that could not take them over.
     let noted = format!("{{\"claim_for\":\"{ALEX}\"}}");
     fs::write(place.dir.join("photos-pending.json"), noted).unwrap();
-    let asked = ask_for_folders(&place.app, &place.calendars, &place.photos, false);
+    let asked = ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
     assert_eq!(asked.unwrap_err().claim.unwrap().calendars, 1);
+}
+
+#[test]
+fn both_questions_tell_of_a_list_that_cannot_be_read() {
+    let (place, accounts) = Place::signed_in("calendars-unread");
+    place.app.set_account_server("http://base.invalid").unwrap();
+    set_birthdays(&place, OF_ALEX, &["Emma"]);
+    let file = |name: String| place.dir.join("calendars").join(name);
+    let mine = file(format!("preset-{ALEX}.json"));
+    let newer: &[u8] = b"{\"version\":99}";
+    for bytes in [b"{\"version\":", newer] {
+        // Before the account is removed.
+        fs::write(&mine, bytes).unwrap();
+        assert_eq!(place.calendars.count(OF_ALEX), unread(0));
+        assert_eq!(place.calendars.count(KIM), count(0, 0));
+        // Before a sign-in, also if there is nothing else.
+        let ask = || ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
+        ask().unwrap();
+        fs::write(file("preset.json".to_owned()), bytes).unwrap();
+        let claim = ask().unwrap_err().claim.unwrap();
+        assert!(claim.days_unread);
+        assert_eq!((claim.calendars, claim.own_days), (0, 0));
+        fs::remove_file(file("preset.json".to_owned())).unwrap();
+    }
+    let removed = remove(&place, &accounts, PASSWORD).unwrap();
+    removed.calendars.unwrap();
+    assert!(!mine.exists());
+    fs::remove_dir_all(&place.dir).unwrap();
+}
+
+#[test]
+fn the_page_hears_of_a_list_that_stayed_behind() {
+    let (place, accounts) = Place::signed_in("calendars-left");
+    let preset = |scope| place.calendars.preset(scope);
+    set_birthdays(&place, OF_ALEX, &["Emma"]);
+    set_birthdays(&place, NOBODY, &["Oma"]);
+    let shown = json_of(preset(OF_ALEX).unwrap());
+    assert_eq!(shown["left_unread"], json!(false));
+    assert_eq!(shown["own"][0]["text"], "Emma");
+
+    let file = place.dir.join("calendars/preset.json");
+    let healthy = fs::read(&file).unwrap();
+    spoil_birthdays(&place);
+    assert_eq!(code(preset(NOBODY)), "days_damaged");
+    assert_eq!(code(preset(Scope::Nobody)), "not_signed_in");
+    place.calendars.claim(OF_ALEX);
+    let shown = preset(OF_ALEX).unwrap();
+    assert!(shown.left_unread);
+    assert_eq!(shown.preset.own.len(), 1);
+    // It is no business of others.
+    assert!(!preset(KIM).unwrap().left_unread);
+
+    fs::write(&file, healthy).unwrap();
+    place.calendars.finish_pending(&place.app, &accounts);
+    let shown = preset(OF_ALEX).unwrap();
+    assert_eq!((shown.preset.own.len(), shown.left_unread), (2, false));
+    fs::remove_dir_all(&place.dir).unwrap();
 }
 
 #[test]

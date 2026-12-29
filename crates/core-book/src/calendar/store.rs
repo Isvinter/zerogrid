@@ -34,7 +34,7 @@ pub struct Calendars {
     pub(super) folders: Folders,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct CalendarState {
     pub version: u32,
     /// `None`: made without an account.
@@ -44,6 +44,30 @@ pub struct CalendarState {
     pub stage: Progress,
     /// What the user should know about how the calendar was made.
     pub remarks: Vec<String>,
+}
+
+/// Only how many remarks: they may name files.
+impl fmt::Debug for CalendarState {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("CalendarState")
+            .field("version", &self.version)
+            .field("owner", &self.owner)
+            .field("asked", &self.asked)
+            .field("created_ms", &self.created_ms)
+            .field("stage", &self.stage)
+            .field("remarks", &self.remarks.len())
+            .finish()
+    }
+}
+
+/// How a run that was not over goes on, see [`Calendars::begin_again`].
+#[derive(Debug, PartialEq)]
+pub enum Again {
+    /// From what was kept.
+    GoOn(Asked, Box<Done>),
+    /// The calendar is there: the program ended within [`Calendars::finish`],
+    /// which only has to be called again, with this one.
+    Made(Box<Calendar>),
 }
 
 /// A calendar in the list.
@@ -195,21 +219,20 @@ impl Calendars {
         })
     }
 
-    /// What a run that was not over goes on with. Photos that could not be read
-    /// are tried again: their disk may be there now.
-    pub fn begin_again(&self, id: Uuid) -> Result<(Asked, Done), StoreError> {
+    /// Photos that could not be read are tried again: their disk may be there now.
+    pub fn begin_again(&self, id: Uuid) -> Result<Again, StoreError> {
         let state = self.state(id)?;
         if state.stage == Progress::Finished {
             return Err(StoreError::Finished);
         }
-        // One that is there already only needs to be noted as finished.
         match self.calendar(id) {
-            Ok(_) | Err(StoreError::Gone) => {}
+            Ok(calendar) => return Ok(Again::Made(Box::new(calendar))),
+            Err(StoreError::Gone) => {}
             Err(error) => return Err(error),
         }
         let mut done = self.done(id)?;
         done.unreadable.clear();
-        Ok((state.asked, done))
+        Ok(Again::GoOn(state.asked, Box::new(done)))
     }
 
     /// Stores the calendar as `produce_calendar` made it, also as the proposal,
