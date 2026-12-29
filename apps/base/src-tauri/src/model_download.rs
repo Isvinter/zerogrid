@@ -224,25 +224,28 @@ pub(crate) mod tests {
         }
     }
 
-    /// Answers one request with this body, but says that it has `told` bytes, and
-    /// holds the connection open for as long as the sender lives if there is one.
-    /// Returns the address, and what was asked.
+    /// Answers one request with this body, but says that it has `told` bytes, or
+    /// nothing of that, and holds the connection open for as long as the sender lives
+    /// if there is one. Returns the address, and what was asked.
     pub fn serve(
         body: &[u8],
-        told: usize,
+        told: impl Into<Option<usize>>,
         hold: Option<mpsc::Receiver<()>>,
     ) -> (String, mpsc::Receiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/model.bin", listener.local_addr().unwrap());
         let (tell, asked) = mpsc::channel();
         let body = body.to_owned();
+        let length = told
+            .into()
+            .map(|told| format!("Content-Length: {told}\r\n"));
+        let length = length.unwrap_or_default();
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut request = [0u8; 4096];
             let read = stream.read(&mut request).unwrap_or(0);
             let _ = tell.send(String::from_utf8_lossy(&request[..read]).into_owned());
-            let head =
-                format!("HTTP/1.1 200 OK\r\nContent-Length: {told}\r\nConnection: close\r\n\r\n");
+            let head = format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(&body);
             if let Some(hold) = hold {
@@ -272,12 +275,16 @@ pub(crate) mod tests {
         let mut other = body.clone();
         other[299_999] = 8;
         for (sent, told, wanted) in [
-            (&other[..], body.len(), "other"),
+            (&other[..], Some(body.len()), "other"),
             // Too long, too short, or something else, such as a page.
-            (&[7; 300_001], 300_001, "other"),
-            (&body[..200], 200, "other"),
+            (&[7; 300_001], Some(300_001), "other"),
+            (&body[..200], Some(200), "other"),
             // The connection went.
-            (&body[..200], body.len(), "net"),
+            (&body[..200], Some(body.len()), "net"),
+            // The same, but the server does not say how much there is.
+            (&other[..], None, "other"),
+            (&[7; 300_001], None, "other"),
+            (&body[..200], None, "net"),
         ] {
             assert_eq!(
                 end_of(&serve(sent, told, None).0, &file, &known(&body)),
