@@ -1,6 +1,6 @@
 # Fotokalender in Base
 
-Stand: 2026-12-29 · Entwurf; Stil „Farbige Leiste“, Zuschnitte und Zeitraum vom Nutzer gewählt
+Stand: 2026-12-29 · vom Nutzer freigegeben; Stil „Farbige Leiste“, Zuschnitte und Zeitraum vom Nutzer gewählt
 
 Was der Nutzer entschieden hat, steht ohne Zusatz da. Was ich festgelegt habe, trägt *(Vorschlag)*.
 
@@ -248,8 +248,10 @@ In der Leiste steht nichts näher als 8 mm am Rand, damit beim Schneiden nichts 
   Datenbanken noch Namen. Das Modell bekommt nur das Bild.
 - Jeder Kalender liegt in `calendars/<id>/`, neben `books/`, mit eigener Formatversion. Eine ältere Base sieht ihn
   dadurch nicht und kann ihn nicht beschädigen. Eine unlesbare Datei wird nie überschrieben.
-- **Die Fotos des Kalenders sind Kopien** wie beim Buch, auch die der Vorauswahl. Ein fertiger Kalender lässt sich
-  deshalb auch ohne die SSD ansehen, ändern und drucken; nur die Suche nach weiteren Fotos braucht die Originale.
+- **Die Fotos des Kalenders sind Kopien** wie beim Buch, dazu je Monat bis zu acht weitere aus der Vorauswahl; der Rest
+  wird nach dem Erstellen gelöscht (sonst über 1 GB je Kalender). „Kopieren“ belegt keinen Platz für Fotos doppelt.
+  Ein fertiger Kalender lässt sich deshalb auch ohne die SSD ansehen, ändern und drucken; nur die Suche nach weiteren
+  Fotos braucht die Originale.
 - Im Kalender stehen Ort und Größe der Gesichter für den Ausschnitt, aber keine Namen und keine Gesichtsabdrücke.
   Welche Personen gewählt waren, steht nur als Kennung darin.
 - Die Kalender und die Liste der Geburtstage gehören zum Konto, werden bei der Anmeldung übernommen, in den
