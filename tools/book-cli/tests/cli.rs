@@ -5,6 +5,9 @@
 #[path = "../../../crates/ollama-model/src/server.rs"]
 mod server;
 
+#[path = "cli/calendar.rs"]
+mod calendar;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{Cursor, ErrorKind};
@@ -828,13 +831,20 @@ fn a_wrong_call_is_explained_in_german() {
         assert!(err.starts_with("Fehler: ") && err.contains(says), "{err}");
         assert!(!err.contains("error") && !err.contains("Usage"), "{err}");
     }
-    for args in [&["--help"][..], &["folder", "--help"], &["tours", "-h"]] {
+    for args in [
+        &["--help"][..],
+        &["folder", "--help"],
+        &["tours", "-h"],
+        &["calendar", "-h"],
+    ] {
         let o = home.run(args);
         succeeds(&o);
         let out = stdout(&o);
         assert!(out.contains("Aufruf:"), "{out}");
         assert!(
-            out.contains("models") || out.contains("--judge-model"),
+            ["models", "--judge-model", "--plain"]
+                .iter()
+                .any(|part| out.contains(part)),
             "{out}"
         );
         for english in [

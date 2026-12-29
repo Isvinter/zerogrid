@@ -174,14 +174,7 @@ fn compose(data: &Data, mut files: HashMap<String, Vec<u8>>) -> Result<Typeset, 
 
 /// An error with the page it is on, as the user knows it.
 fn on(calendar: &Calendar, page: Page, why: &str) -> BookError {
-    let name = match page {
-        Page::Cover => "Deckblatt".to_owned(),
-        Page::Month(sheet) => {
-            let (month, year) = calendar.month_and_year(sheet);
-            format!("{month} {year}")
-        }
-    };
-    BookError::Picture(format!("{name}: {why}"))
+    BookError::Picture(format!("{}: {why}", calendar.page_name(page)))
 }
 
 /// All that makes the picture of a page, but for the copies.

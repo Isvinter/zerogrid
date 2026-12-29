@@ -1,18 +1,19 @@
 //! Makes a photo book as PDF from a folder or from tours in a copy of the data
-//! folder of Base. Photos and tours are only read.
+//! folder of Base, or a calendar from a folder. Photos and tours are only read.
 
+mod calendar;
 mod cli;
 mod german;
 mod live;
 mod models;
 mod progress;
+mod target;
 mod tours;
 mod zone;
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command as Program, ExitCode};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
@@ -29,6 +30,7 @@ use crate::cli::{BookArgs, Command};
 use crate::german::count;
 use crate::models::Models;
 use crate::progress::Progress;
+use crate::target::{Target, not_written, size_of};
 use crate::zone::Zone;
 
 const PNG_DPI: f32 = 100.0;
@@ -63,13 +65,14 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Folder { folder, book } => {
             live::check_outside(&folder)?;
-            let target = Target::check(&book)?;
+            let target = book_target(&book)?;
             check_tools()?;
             let models = Models::check(&book.models)?;
             let zone = zone();
             let source = from_folder(&folder, &|ms| zone.offset_min(ms)).map_err(german::error)?;
             make_book(&source, &book, &models, &target)
         }
+        Command::Calendar(args) => calendar::make(&args),
         Command::Models { ollama } => {
             for line in models::list(ollama.as_deref())? {
                 say(&line);
@@ -96,7 +99,7 @@ fn run(command: Command) -> Result<(), String> {
             if wanted.is_empty() {
                 return Err("Es fehlt --tour <id oder name>. Alle Touren zeigt --list.".to_owned());
             }
-            let target = Target::check(&book)?;
+            let target = book_target(&book)?;
             check_tools()?;
             let models = Models::check(&book.models)?;
             let app = tours::open(&data, login.as_deref())?;
@@ -130,91 +133,8 @@ fn check_tools() -> Result<(), String> {
     }
 }
 
-/// Where the book goes, checked before any work is done.
-struct Target {
-    pdf: PathBuf,
-    folder: PathBuf,
-    force: bool,
-}
-
-impl Target {
-    fn check(book: &BookArgs) -> Result<Target, String> {
-        let pdf = book
-            .output
-            .clone()
-            .ok_or("Es fehlt, wie das PDF heißen soll: -o <buch.pdf>")?;
-        // So that no photo is ever replaced.
-        let is_pdf = pdf
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-        if !is_pdf {
-            return Err(format!(
-                "„{}“ muss auf .pdf enden, zum Beispiel buch.pdf.",
-                pdf.display()
-            ));
-        }
-        let folder = match pdf.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.to_owned(),
-            _ => PathBuf::from("."),
-        };
-        if !folder.is_dir() {
-            return Err(format!("Den Ordner „{}“ gibt es nicht.", folder.display()));
-        }
-        live::check_outside(&folder)?;
-        if pdf.is_dir() {
-            return Err(format!("„{}“ ist ein Ordner.", pdf.display()));
-        }
-        if !book.force && pdf.symlink_metadata().is_ok() {
-            return Err(there_already(&pdf));
-        }
-        for dir in [&book.keep, &book.png].into_iter().flatten() {
-            live::check_outside(dir)?;
-            let empty = match dir.read_dir() {
-                Ok(mut entries) => entries.next().is_none(),
-                Err(_) => dir.symlink_metadata().is_err(),
-            };
-            if !empty {
-                return Err(format!(
-                    "„{}“ muss ein neuer oder leerer Ordner sein.",
-                    dir.display()
-                ));
-            }
-        }
-        Ok(Target {
-            pdf,
-            folder,
-            force: book.force,
-        })
-    }
-
-    /// Writes the PDF whole or not at all.
-    fn write(&self, pdf: &[u8]) -> Result<(), String> {
-        let failed =
-            |e: std::io::Error| format!("„{}“ lässt sich nicht schreiben: {e}", self.pdf.display());
-        let mut file = tempfile::Builder::new()
-            .prefix(".buch-")
-            // As for any new file: the umask takes away what it does not allow.
-            .permissions(std::fs::Permissions::from_mode(0o666))
-            .tempfile_in(&self.folder)
-            .map_err(failed)?;
-        file.write_all(pdf).map_err(failed)?;
-        file.as_file().sync_all().map_err(failed)?;
-        let written = match self.force {
-            true => file.persist(&self.pdf),
-            false => file.persist_noclobber(&self.pdf),
-        };
-        written.map(drop).map_err(|e| match e.error.kind() {
-            std::io::ErrorKind::AlreadyExists => there_already(&self.pdf),
-            _ => failed(e.error),
-        })
-    }
-}
-
-fn there_already(pdf: &Path) -> String {
-    format!(
-        "„{}“ gibt es schon. Mit --force wird es ersetzt.",
-        pdf.display()
-    )
+fn book_target(book: &BookArgs) -> Result<Target, String> {
+    Target::check(book.output.as_deref(), book.force, &[&book.keep, &book.png])
 }
 
 fn make_book(
@@ -279,11 +199,11 @@ fn make_book(
     }
     target.write(&pdf)?;
 
-    let size = format!("{:.1} MB", pdf.len() as f64 / 1e6).replace('.', ",");
     say(&format!(
-        "Fertig: {} ({}, {size})",
+        "Fertig: {} ({}, {})",
         target.pdf.display(),
         count(pages.pages(), "Seite", "Seiten"),
+        size_of(&pdf),
     ));
     if !plain.is_empty() {
         say("Nicht alles kam vom Modell, der Rest ist schlicht:");
@@ -314,10 +234,6 @@ fn keep_json(file: &Path, content: &impl Serialize) -> Result<(), String> {
     let json = serde_json::to_vec_pretty(content)
         .map_err(|e| format!("„{}“ lässt sich nicht schreiben: {e}", file.display()))?;
     std::fs::write(file, json).map_err(|e| not_written(file, &e))
-}
-
-fn not_written(path: &Path, error: &std::io::Error) -> String {
-    format!("„{}“ lässt sich nicht schreiben: {error}", path.display())
 }
 
 /// What `judgements.json` says of a photo, to compare models by it.

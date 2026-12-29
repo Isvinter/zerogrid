@@ -68,6 +68,12 @@ pub struct Wanted {
     pub persons: Vec<Uuid>,
 }
 
+impl Wanted {
+    fn wants(&self, person: &Uuid) -> bool {
+        self.persons.is_empty() || self.persons.contains(person)
+    }
+}
+
 /// Whether more than the day is known of when a photo was taken.
 pub(super) fn has_clock(taken: LocalTime) -> bool {
     taken.0.rem_euclid(DAY_MS) != 0
@@ -121,12 +127,27 @@ struct Candidate {
 }
 
 /// In which order photos come into a list.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Class {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Class {
     Wanted,
     Known,
     People,
     Rest,
+}
+
+impl Class {
+    pub(super) fn of(offer: &Offer, wanted: &Wanted) -> Class {
+        let is_wanted = |person: &Uuid| wanted.wants(person);
+        if offer.persons.iter().any(is_wanted) {
+            Class::Wanted
+        } else if !offer.persons.is_empty() {
+            Class::Known
+        } else if shows_people(offer) {
+            Class::People
+        } else {
+            Class::Rest
+        }
+    }
 }
 
 const WITH_PEOPLE: [Class; 3] = [Class::Wanted, Class::Known, Class::People];
@@ -154,19 +175,9 @@ impl Year {
             let clocks = has_clock(began) && has_clock(offer.taken);
             clocks && offer.taken.0.saturating_sub(began.0) <= BURST_MS
         });
-        let is_wanted =
-            |person: &&Uuid| wanted.persons.is_empty() || wanted.persons.contains(person);
-        let class = if offer.persons.iter().any(|person| is_wanted(&person)) {
-            Class::Wanted
-        } else if !offer.persons.is_empty() {
-            Class::Known
-        } else if shows_people(offer) {
-            Class::People
-        } else {
-            Class::Rest
-        };
+        let class = Class::of(offer, wanted);
         let counting = offer.persons.iter();
-        let counting = counting.filter(|person| class != Class::Wanted || is_wanted(person));
+        let counting = counting.filter(|person| class != Class::Wanted || wanted.wants(person));
         let mut persons: Vec<usize> = counting
             .map(|&person| {
                 let next = numbers.len();

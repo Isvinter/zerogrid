@@ -164,6 +164,17 @@ impl Calendar {
         (Month::try_from(month).map_or("", month_name), year)
     }
 
+    /// What the user calls a page: "Deckblatt" or "August 2027".
+    pub fn page_name(&self, page: Page) -> String {
+        match page {
+            Page::Cover => "Deckblatt".to_owned(),
+            Page::Month(sheet) => {
+                let (month, year) = self.month_and_year(sheet);
+                format!("{month} {year}")
+            }
+        }
+    }
+
     /// The photos of a page, those of the largest fields first.
     pub(super) fn photos_on(&self, page: Page) -> impl Iterator<Item = (Uuid, &CalendarPhoto)> {
         let fields = page_fields(self, page).into_iter();

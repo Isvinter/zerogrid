@@ -9,6 +9,7 @@ use crate::calendar::shortlist::{has_clock, months, shows_people};
 use crate::calendar::{Cut, Shot, Wanted, fields, frame};
 use crate::describe::Shows;
 use crate::model::Kind;
+use crate::picture::Measured;
 use crate::select::{Judgement, ranks, score, sharpness};
 use crate::when::LocalTime;
 
@@ -230,7 +231,7 @@ fn has_people(known: &Known) -> bool {
 }
 
 /// Whether it shows a view, or nobody looked at it yet.
-fn is_view(known: &Known) -> bool {
+pub(in crate::calendar) fn is_view(known: &Known) -> bool {
     match known.offer.shows {
         Some(shows) => matches!(shows, Shows::Landscape | Shows::Building),
         None => known.mark.is_none_or(|mark| mark.kind == Kind::Landscape),
@@ -245,10 +246,7 @@ fn one_of_each_series(known: &[&Known], photos: Vec<Photo>) -> Vec<Photo> {
         let (seen, other) = (&known[a].measured, &known[b].measured);
         seen.alike(other) && same_time(photos[a].taken, photos[b].taken)
     };
-    let is_copy = |photo: usize| {
-        (0..photos.len())
-            .any(|other| copied(&photos[other], &photos[photo]) && in_series(photo, other))
-    };
+    let is_copy = |photo: usize| known.iter().any(|other| is_copy_of(known[photo], other));
     let rare = rare_persons(&photos);
     let worth: Vec<(u8, u32, f32)> = photos
         .iter()
@@ -274,15 +272,17 @@ fn one_of_each_series(known: &[&Known], photos: Vec<Photo>) -> Vec<Photo> {
     photos.map(|(_, photo)| photo).collect()
 }
 
-/// Whether `copy`, which looks the same, is a smaller copy of `original`: of the
-/// same shape and moment, or without its time.
-fn copied(original: &Photo, copy: &Photo) -> bool {
-    let shape = |shot: &Shot| shot.width as f32 / shot.height as f32;
-    let (large, small) = (&original.shot, &copy.shot);
+/// Whether `copy` is a smaller copy of `original`: it looks the same, and is of
+/// the same shape and moment, or without its time.
+pub(in crate::calendar) fn is_copy_of(copy: &Known, original: &Known) -> bool {
+    let shape = |measured: &Measured| measured.width as f32 / measured.height as f32;
+    let (large, small) = (&original.measured, &copy.measured);
+    let (taken, of_copy) = (original.offer.taken, copy.offer.taken);
     small.width < large.width
         && small.height < large.height
         && (shape(small) / shape(large) - 1.0).abs() < SAME_SHAPE
-        && (copy.taken == original.taken || !has_clock(copy.taken))
+        && (of_copy == taken || (!has_clock(of_copy) && of_copy.date() == taken.date()))
+        && small.alike(large)
 }
 
 /// The persons on photos of a few months only, a bit each.

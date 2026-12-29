@@ -154,7 +154,7 @@ Abweichung geprüft.
 | `apps/trail` | iOS-App (SwiftUI, MapLibre Native, valhalla-mobile): Karte, Regionsverwaltung und Übernahme vom Desktop, Position, Routenplanung; keine Fachlogik |
 | `crates/region-builder` | nur Desktop: Regionen in der App bauen – Beschreibung, Wahl der Geofabrik-Auszüge, Lauf des Bauskripts mit Fortschritt und Abbruch |
 | `tools/track-cli` | Kommandozeile für Statistik und Tests |
-| `tools/book-cli` | Kommandozeile für das Fotobuch, siehe [KOMMANDOZEILE.md](KOMMANDOZEILE.md#fotobuch) |
+| `tools/book-cli` | Kommandozeile für Fotobuch und Fotokalender, siehe [KOMMANDOZEILE.md](KOMMANDOZEILE.md#fotobuch) |
 | `tools/call-cli` | Kommandozeile für Anrufe ohne Ton, zum Prüfen von Server und Kern |
 | `tools/slope-tiles` | Hangneigungskacheln aus Höhenkacheln |
 | `tools/contour-tiles` | Höhenlinien als Vektorkacheln aus Höhenkacheln |

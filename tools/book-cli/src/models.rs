@@ -84,6 +84,15 @@ impl Models {
     }
 }
 
+/// The model that judges the photos of a calendar.
+pub fn calendar_judge(name: &str, address: Option<&str>) -> Result<Box<dyn Judge>, String> {
+    let judge = connect(address).and_then(|ollama| {
+        let judge = ollama.judge(name);
+        judge.map_err(|e| refused(e, Some("--model")))
+    });
+    judge.map_err(|why| format!("{why} Ohne ein Modell geht es mit --plain."))
+}
+
 fn connect(address: Option<&str>) -> Result<Ollama, String> {
     Ollama::at(address.unwrap_or(DEFAULT_ADDRESS)).map_err(german::ollama)
 }

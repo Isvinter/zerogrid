@@ -4,12 +4,14 @@ mod improve;
 mod score;
 mod supply;
 
+use std::collections::HashMap;
 use std::fmt;
 
 use uuid::Uuid;
 
 use self::improve::best_year;
 use self::supply::Supply;
+pub(super) use self::supply::{is_copy_of, is_view};
 use super::{Cut, Offer, Shot, Wanted, arrange};
 use crate::picture::Measured;
 use crate::select::Judgement;
@@ -57,7 +59,7 @@ pub struct Plan {
 }
 
 /// The most photos kept beside a sheet.
-const SPARE: usize = 8;
+pub(super) const SPARE: usize = 8;
 
 /// Chooses among the `lists` of the shortlist what stands on each sheet and on
 /// the cover: a first proposal, made better by exchanges as long as its score
@@ -100,6 +102,17 @@ pub fn plan(known: &[Known], lists: &[Vec<Uuid>; 12], wanted: &Wanted) -> Plan {
         cover: year.cover.map(|photo| supply.photos[photo].shot.id),
         sheets,
     }
+}
+
+/// How much each photo that [`plan`] can name is worth, from 0 to 1. `lists` and
+/// all else as there.
+pub(super) fn weights(
+    known: &[Known],
+    lists: &[Vec<Uuid>; 12],
+    wanted: &Wanted,
+) -> HashMap<Uuid, f32> {
+    let photos = Supply::new(known, lists, wanted).photos.into_iter();
+    photos.map(|p| (p.shot.id, p.shot.weight)).collect()
 }
 
 /// `cut` as in a mirror, if it has a large field on one side.
