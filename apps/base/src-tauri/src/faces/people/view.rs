@@ -14,6 +14,7 @@ use crate::account::Accounts;
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 use crate::faces::Who;
+use crate::faces::names::in_order;
 use crate::library::{Hit, Photos};
 
 /// All that is open under "Personen". Without `Debug`: it is private.
@@ -337,7 +338,7 @@ impl Photos {
                 face: of.best(library, owner)?,
             });
         }
-        persons.sort_by_cached_key(|p| (Reverse(p.photos), p.name.to_lowercase(), p.id));
+        persons.sort_by_cached_key(|p| (Reverse(p.photos), in_order(&p.name), p.id));
 
         questions.sort_unstable_by(|(a, is_a), (b, is_b)| {
             (is_b.likeness.total_cmp(&is_a.likeness)).then(a.id.cmp(&b.id))

@@ -164,32 +164,28 @@ fn find_while(
     let shows = shows.map_err(|e| CommandError::new("invalid", e.to_string()))?;
     let search = Search::new(text, shows);
     let (scope, _) = app.photo_changes();
-    let people = match search.takes_all() {
-        true => None,
-        false => OnPhotos::read(photos, scope)?,
+    // Without words nobody is looked for.
+    let people = match search.has_words() {
+        true => OnPhotos::read(photos, scope)?,
+        false => None,
     };
-    let on = |photo| {
-        let people = people.as_ref();
-        people.map_or_else(Vec::new, |people| people.on(photo))
-    };
-    let photos = app.photos_by_label(within.range())?;
-    let mut hits = Vec::new();
-    for photo in photos.labelled {
-        if search.fits_with(Some(&described(photo.label)), &on(photo.media)) {
-            hits.push((photo.media, photo.track, photo.time_ms));
+    let (mut hits, mut unlabelled) = (Vec::new(), 0);
+    for photo in app.photos_within(within.range())? {
+        // Without a label and a file there is nothing to see of it.
+        if photo.label.is_none() && !app.has_file(&photo) {
+            continue;
         }
-    }
-    if people.is_some() {
-        let mut named = photos.unlabelled.clone();
-        named.retain(|photo| search.fits_with(None, &on(*photo)));
-        if !named.is_empty() {
-            // Among the others, in the order of all.
-            let fit: HashSet<Uuid> = hits.iter().map(|&(photo, ..)| photo).chain(named).collect();
-            let all = app.tour_photos()?.photos.into_iter();
-            hits = all
-                .filter(|(photo, _)| fit.contains(&photo.media))
-                .map(|(photo, _)| (photo.media, photo.track, photo.time_ms))
-                .collect();
+        let on = people.as_ref();
+        let on = on.map_or_else(Vec::new, |people| people.on(photo.media));
+        let fits = match photo.label.map(described) {
+            Some(label) => search.fits_with(Some(&label), &on),
+            None => {
+                unlabelled += 1;
+                search.has_words() && search.fits_with(None, &on)
+            }
+        };
+        if fits {
+            hits.push((photo.media, photo.track, photo.time_ms));
         }
     }
     let tours: HashSet<Uuid> = hits.iter().map(|&(_, tour, _)| tour).collect();
@@ -206,7 +202,7 @@ fn find_while(
     });
     let found = Found {
         found: found.collect(),
-        unlabelled: photos.unlabelled.len(),
+        unlabelled,
     };
     meanwhile();
     // The names are of the account the search began with.

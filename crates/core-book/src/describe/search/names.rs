@@ -4,19 +4,50 @@
 use core_search::index_terms;
 use unicode_normalization::UnicodeNormalization;
 
-use super::HYPHENS;
+/// A name, folded.
+pub(super) struct Name {
+    /// Its words, in order, each in all its spellings. Signs part them too.
+    words: Vec<Vec<String>>,
+    /// Words with a hyphen or another sign in them, as one.
+    joined: Vec<String>,
+}
 
-/// All a name is found by: its words, those with a hyphen also as one, and all of it
-/// as one.
-pub(super) fn terms(name: &str) -> Vec<String> {
-    let name: String = name.nfc().collect();
-    let mut terms = index_terms(&name);
-    if !name.chars().all(char::is_alphanumeric) {
-        terms.extend(index_terms(&name.replace(HYPHENS, "")));
-        let whole: String = name.chars().filter(|c| c.is_alphanumeric()).collect();
-        terms.extend(index_terms(&whole));
+fn is_sign(c: char) -> bool {
+    !c.is_alphanumeric()
+}
+
+impl Name {
+    pub fn new(name: &str) -> Name {
+        let name: String = name.nfc().collect();
+        let words = name.split(is_sign).map(index_terms);
+        let signed = name
+            .split_whitespace()
+            .filter(|word| word.contains(is_sign));
+        Name {
+            words: words.filter(|spellings| !spellings.is_empty()).collect(),
+            joined: signed
+                .flat_map(|word| index_terms(&word.replace(is_sign, "")))
+                .collect(),
+        }
     }
-    terms
+
+    /// Whether `typed` is the beginning of a word, or several words that follow each
+    /// other as one. These have to be whole: "jana" is not Jan Ahrens.
+    pub fn has(&self, typed: &str) -> bool {
+        let mut words = self.words.iter().flatten().chain(&self.joined);
+        words.any(|word| word.starts_with(typed))
+            || (0..self.words.len()).any(|at| is_row(typed, &self.words[at..]))
+    }
+}
+
+/// Whether `typed` is one or more of these words, from the first one on.
+fn is_row(typed: &str, words: &[Vec<String>]) -> bool {
+    let Some((first, others)) = words.split_first() else {
+        return false;
+    };
+    let rest = first.iter().filter_map(|word| typed.strip_prefix(&**word));
+    rest.into_iter()
+        .any(|rest| rest.is_empty() || is_row(rest, others))
 }
 
 #[cfg(test)]
@@ -95,13 +126,16 @@ mod tests {
                 "Anna Lena",
                 "lena anna",
                 "annalena",
-                "annal",
             ] {
                 assert!(finds(text, name), "{text} {name}");
             }
-            assert!(!finds("nalena", name));
-            assert!(!finds("anna lene", name));
+            for text in ["nalena", "nnalena", "annalenas", "anna lene"] {
+                assert!(!finds(text, name), "{text} {name}");
+            }
         }
+        // With a hyphen it is one word, which may be typed in part.
+        assert!(finds("annal", "Anna-Lena"));
+        assert!(!finds("annal", "Anna Lena"));
         assert!(finds("annalena", "Oma Anna-Lena"));
         assert!(finds("dangelo", "D'Angelo"));
         assert!(finds("müllerbär", "Müller-Bär"));
@@ -110,6 +144,30 @@ mod tests {
         let search = Search::new("emma oma", None);
         assert!(search.fits_with(None, &["Oma", "Emma"]));
         assert!(!search.fits_with(None, &["Oma"]));
+    }
+
+    #[test]
+    fn a_name_does_not_go_on_with_the_beginning_of_the_next() {
+        for (text, name) in [
+            ("jana", "Jan Ahrens"),
+            ("anna", "Ann Albers"),
+            ("evan", "Eva Nagel"),
+            ("evanag", "Eva Nagel"),
+            ("annamariam", "Anna Maria Meier"),
+        ] {
+            assert!(!finds(text, name), "{text} {name}");
+        }
+        for (text, name) in [
+            ("janahrens", "Jan Ahrens"),
+            ("annamaria", "Anna Maria Meier"),
+            ("mariameier", "Anna Maria Meier"),
+            ("annamariameier", "Anna Maria Meier"),
+            ("evamueller", "Eva Müller"),
+            ("evamüller", "Eva Müller"),
+            ("evamuller", "Eva Müller"),
+        ] {
+            assert!(finds(text, name), "{text} {name}");
+        }
     }
 
     #[test]

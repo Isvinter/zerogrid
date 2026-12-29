@@ -3,6 +3,7 @@ mod names;
 use core_search::index_terms;
 use unicode_normalization::UnicodeNormalization;
 
+use self::names::Name;
 use super::{Description, Shows};
 
 /// Taken from the end of a word that is looked for, to find "Berghütte" by
@@ -63,6 +64,11 @@ impl Search {
         Search { shows, words }
     }
 
+    /// Whether any word is looked for: only these can be names.
+    pub fn has_words(&self) -> bool {
+        !self.words.is_empty()
+    }
+
     /// Whether nothing is asked for, so that every description fits.
     pub fn takes_all(&self) -> bool {
         self.shows.is_none() && self.words.is_empty()
@@ -95,8 +101,8 @@ impl Search {
             if open.is_empty() {
                 break;
             }
-            let terms = names::terms(name.as_ref());
-            open.retain(|wanted| !terms.iter().any(|term| wanted.begins(term)));
+            let name = Name::new(name.as_ref());
+            open.retain(|wanted| !wanted.is_in(&name));
         }
         open.is_empty() || description.is_some_and(|description| finds(description, open))
     }
@@ -156,9 +162,9 @@ impl Wanted {
         Wanted { forms, people }
     }
 
-    /// Whether a term of a name begins with it: no other ending of a name is tried.
-    fn begins(&self, term: &str) -> bool {
-        self.forms.iter().any(|form| term.starts_with(&form.text))
+    /// No other ending is tried for a name.
+    fn is_in(&self, name: &Name) -> bool {
+        self.forms.iter().any(|form| name.has(&form.text))
     }
 
     fn fits(&self, term: &str, source: Source) -> bool {

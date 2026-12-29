@@ -6,6 +6,8 @@ use crate::books::tests::{GPX, PASSWORD, Place, json_of};
 use crate::library::find::tests::Setup;
 use crate::media::tests::fixture;
 
+mod speed;
+
 fn photos(place: &Place) -> Vec<Uuid> {
     let photos = place.app.photos_by_label(PhotoRange::All).unwrap();
     photos.unlabelled
@@ -211,4 +213,22 @@ fn an_account_that_goes_meanwhile_takes_its_people_along() {
     // Whoever is not signed in finds nothing, as ever.
     assert!(hits(&s, "emma", &Within::All).0.is_empty());
     std::fs::remove_dir_all(&s.place.dir).unwrap();
+}
+
+#[test]
+fn only_words_have_the_contents_of_photos_read() {
+    let s = Setup::new();
+    let photo = s.of_tour("a", None);
+    set(&s.place.app, photo, &["Schnee"], 0);
+    s.is_on(photo, 1, "Emma");
+    let db = rusqlite::Connection::open(s.place.dir.join("photos.sqlite")).unwrap();
+    db.execute_batch("ALTER TABLE tour_prints RENAME TO away")
+        .unwrap();
+    let (app, photos) = (&s.place.app, &s.place.photos);
+    let ask = |text, shows| find(app, photos, text, shows, &Within::All);
+    assert!(ask("schnee", None).is_err());
+    for text in ["", " … "] {
+        assert_eq!(ask(text, Some("landscape")).unwrap().found.len(), 1);
+        assert_eq!(ask(text, None).unwrap().found.len(), 1);
+    }
 }

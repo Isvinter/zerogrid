@@ -353,3 +353,16 @@ fn nothing_is_shown_of_an_account_that_was_closed_meanwhile() {
     );
     fs::remove_dir_all(&setup.place.dir).unwrap();
 }
+
+#[test]
+fn persons_with_as_many_photos_stand_in_the_order_of_a_dictionary() {
+    let setup = Setup::new();
+    for (name, n) in ["Zoe", "Ömer", "emma"].into_iter().zip(1..) {
+        let faces = setup.photos_of(n.into(), &[n]);
+        setup.name(&faces, &[], name);
+    }
+    let seen = setup.overview();
+    let names = seen["persons"].as_array().unwrap().iter();
+    let names: Vec<&Value> = names.map(|person| &person["name"]).collect();
+    assert_eq!(names, ["emma", "Ömer", "Zoe"]);
+}

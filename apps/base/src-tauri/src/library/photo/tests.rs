@@ -198,3 +198,20 @@ fn a_photo_tells_who_is_on_it() {
     assert_eq!(people(tour, true), ["Oma", "Opa"]);
     assert_eq!(people(of_folder, false), ["Oma"]);
 }
+
+#[test]
+fn names_stand_in_the_order_of_a_dictionary() {
+    let s = Setup::new();
+    let photo = s.of_tour("tour", None);
+    let names = ["Zoe", "Ömer", "emma", "Oma", "Opa", "Änne"];
+    for (somebody, name) in names.into_iter().enumerate() {
+        s.is_on(photo, somebody, name);
+    }
+    // As a run finds them, all at once.
+    let faces: Vec<_> = (0..names.len()).map(|n| face_of(n, 1.0)).collect();
+    s.faces(photo, &faces);
+    renew(&s.place, &s.accounts);
+    let info = s.place.photos.info(&s.place.app, photo, true, &west());
+    let sorted = ["Änne", "emma", "Oma", "Ömer", "Opa", "Zoe"];
+    assert_eq!(info.unwrap().people, sorted);
+}

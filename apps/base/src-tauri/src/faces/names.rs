@@ -29,6 +29,11 @@ impl AsRef<str> for Known {
     }
 }
 
+/// What names are sorted by, as in a dictionary: "Ömer" comes before "Zoe".
+pub(super) fn in_order(name: &str) -> (String, String) {
+    (core_search::normalize(name), name.to_lowercase())
+}
+
 impl Names {
     pub(super) fn of(who: &Who) -> Names {
         let persons = who.persons.iter().filter_map(|person| {
@@ -39,7 +44,7 @@ impl Names {
             })
         });
         let mut persons: Vec<Known> = persons.collect();
-        persons.sort_by_cached_key(|person| (person.name.to_lowercase(), person.id));
+        persons.sort_by_cached_key(|person| (in_order(&person.name), person.id));
         let places: HashMap<Uuid, usize> = persons
             .iter()
             .enumerate()

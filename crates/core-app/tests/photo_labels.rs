@@ -91,6 +91,22 @@ fn photos_are_told_apart_by_label_and_file() {
     );
     assert_eq!(found(PhotoRange::Photos(&[])), (vec![], vec![], 0));
 
+    // All that are asked for, whether their files are there or not.
+    let within = |range: PhotoRange| -> HashSet<Uuid> {
+        let photos = app.photos_within(range).unwrap();
+        photos.iter().map(|photo| photo.media).collect()
+    };
+    let of_a = HashSet::from([labelled, open, lost]);
+    assert_eq!(within(PhotoRange::Tours(&[a])), of_a);
+    assert_eq!(
+        within(PhotoRange::Photos(&named)),
+        HashSet::from([labelled, other])
+    );
+    assert_eq!(within(PhotoRange::All).len(), 4);
+    for photo in app.photos_within(PhotoRange::All).unwrap() {
+        assert_eq!(app.has_file(&photo), photo.media != lost);
+    }
+
     assert_eq!(app.photo_label(labelled).unwrap(), Some(label()));
     assert_eq!(app.photo_label(open).unwrap(), None);
     assert!(app.photo_label(Uuid::from_u128(7)).is_err());

@@ -9991,6 +9991,7 @@ dependencies = [
  "core-maps",
  "core-pack",
  "core-routing",
+ "core-search",
  "core-share",
  "core-stats",
  "core-storage",
