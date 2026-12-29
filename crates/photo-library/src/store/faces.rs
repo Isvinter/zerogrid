@@ -53,6 +53,26 @@ pub struct FaceRow {
     pub taken_ms: Option<i64>,
 }
 
+/// A [`FaceRow`] without its print, which is large and slow to read.
+#[derive(Clone, PartialEq)]
+pub struct FacePlace {
+    pub id: Uuid,
+    pub photo: [u8; 32],
+    pub area: [f32; 4],
+    pub width_px: u32,
+    pub taken_ms: Option<i64>,
+}
+
+/// Without photo, place and time, which are private.
+impl fmt::Debug for FacePlace {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("FacePlace")
+            .field("id", &self.id)
+            .field("width_px", &self.width_px)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Without print, picture and place, which are private.
 impl fmt::Debug for NewFace {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -274,6 +294,37 @@ impl Library {
         Ok(faces
             .filter_map(Result::transpose)
             .collect::<Result<_, _>>()?)
+    }
+
+    /// As [`Library::faces`], without the prints.
+    pub fn face_places(&self, owner: Owner) -> Result<Vec<FacePlace>, LibraryError> {
+        let conn = self.conn();
+        // The `+`: as in `Library::photos`.
+        let mut stmt = conn.prepare(
+            "SELECT f.id, f.photo, f.x, f.y, f.w, f.h, f.width_px,
+                 coalesce(p.local_ms, f.taken_ms)
+             FROM faces f LEFT JOIN photos p ON p.owner = f.owner AND p.print = f.photo
+             WHERE +f.owner = ?1",
+        )?;
+        let faces = stmt.query_map([owner_key(owner)], |row| {
+            Ok(FacePlace {
+                id: row.get(0)?,
+                photo: row.get(1)?,
+                area: [row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?],
+                width_px: row.get(6)?,
+                taken_ms: row.get(7)?,
+            })
+        })?;
+        Ok(faces.collect::<Result<_, _>>()?)
+    }
+
+    /// Whether there are persons or faces of this owner, or the search is on.
+    pub fn has_people(&self, owner: Owner) -> Result<bool, LibraryError> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM faces_on WHERE owner = ?1)
+                       OR EXISTS (SELECT 1 FROM persons WHERE owner = ?1)
+                       OR EXISTS (SELECT 1 FROM faces WHERE owner = ?1)";
+        let conn = self.conn();
+        Ok(conn.query_row(sql, [owner_key(owner)], |row| row.get(0))?)
     }
 
     /// The file with the small picture of a face; `None` if there is none.

@@ -227,3 +227,63 @@ fn a_picture_that_cannot_be_written_stores_nothing() {
     assert!(matches!(put, Err(LibraryError::Unwritable(_))));
     assert_eq!((f.faces(None).len(), f.unsearched(None)), (0, vec![1]));
 }
+
+#[test]
+fn places_are_those_of_the_faces() {
+    let f = Fixture::new();
+    let a = f.folder(None, "a");
+    let root = f.root(None, a);
+    let taken = Taken {
+        local_ms: 50,
+        day_only: false,
+    };
+    let file = NewFile {
+        taken: Some(taken),
+        ..write(&root, "1", 1)
+    };
+    f.library.put_files(None, a, &root, &[file]).unwrap();
+    f.tour(None, 1, 2);
+    f.tour(USER, 2, 3);
+    for (owner, content) in [(None, 1), (None, 2), (USER, 3)] {
+        f.found(owner, content);
+    }
+    for (owner, times) in [(None, vec![None, Some(50)]), (USER, vec![None])] {
+        let mut places = f.library.face_places(owner).unwrap();
+        let mut faces = f.faces(owner);
+        places.sort_by_key(|place| place.id);
+        faces.sort_by_key(|face| face.id);
+        let of_place = places
+            .iter()
+            .map(|p| (p.id, p.photo, p.area, p.width_px, p.taken_ms));
+        let of_face = faces
+            .iter()
+            .map(|p| (p.id, p.photo, p.area, p.width_px, p.taken_ms));
+        assert!(of_place.eq(of_face));
+        let mut found: Vec<_> = places.iter().map(|place| place.taken_ms).collect();
+        found.sort();
+        assert_eq!(found, times);
+    }
+    let shown = format!("{:?}", f.library.face_places(None).unwrap());
+    assert!(
+        !shown.contains("Some(") && !shown.contains("0.5"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn it_is_known_whether_anything_is_kept_of_people() {
+    let f = Fixture::new();
+    let has = |owner| f.library.has_people(owner).unwrap();
+    f.tour(None, 1, 1);
+    assert!(!has(None));
+    f.library.set_faces_on(None, true).unwrap();
+    assert!(has(None) && !has(USER));
+    f.library.set_faces_on(None, false).unwrap();
+    f.named(None, "Emma");
+    assert!(has(None));
+    f.tour(USER, 2, 1);
+    f.found(USER, 1);
+    assert!(has(USER));
+    f.library.forget_persons(None).unwrap();
+    assert!(!has(None) && has(USER));
+}

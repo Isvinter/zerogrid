@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 pub use people::{Group, Limits, Named, People, Standing, sort_out};
 pub use read::{ReadEnd, ReadProgress, Seen, print_of};
-pub use store::{Content, FaceRow, Library, NewFace, Person, TourPrint, Verdict};
+pub use store::{Content, FacePlace, FaceRow, Library, NewFace, Person, TourPrint, Verdict};
 
 /// Whose folders and photos; `None`: of this device, without an account.
 pub type Owner = Option<Uuid>;

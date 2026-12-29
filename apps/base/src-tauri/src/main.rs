@@ -20,6 +20,7 @@ mod library_selftest;
 mod live;
 mod media;
 mod messages;
+mod model_download;
 mod pack;
 mod photo_labels;
 mod photo_selftest;

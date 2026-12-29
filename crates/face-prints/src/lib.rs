@@ -30,12 +30,13 @@ use print::Printer;
 use trim::{TrimOnDrop, trim};
 
 /// `glintr100.onnx` of `fal/AuraFace-v1` at af6d057c9b0ec4071d4c49c80e3539258798b609.
-const AURAFACE_SHA256: [u8; 32] = [
+pub const AURAFACE_SHA256: [u8; 32] = [
     0xa7, 0x93, 0x3e, 0xa5, 0x33, 0x01, 0x13, 0xb0, 0x1c, 0x9b, 0x60, 0x35, 0x1d, 0x8f, 0x4c, 0x33,
     0x00, 0x3f, 0x14, 0x5d, 0x84, 0x70, 0xac, 0x5f, 0x0e, 0x52, 0xee, 0x2e, 0xff, 0xe2, 0x5c, 0x60,
 ];
 
-const AURAFACE_BYTES: u64 = 260_694_151;
+/// The size of that file.
+pub const AURAFACE_BYTES: u64 = 260_694_151;
 
 /// Smaller faces say too little about who it is.
 const LEAST_WIDTH: f32 = 40.0;

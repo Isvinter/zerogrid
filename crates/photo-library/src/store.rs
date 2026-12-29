@@ -32,7 +32,7 @@ use crate::preview::Previews;
 use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Owner, Taken};
 
 use faces::Going;
-pub use faces::{FaceRow, NewFace};
+pub use faces::{FacePlace, FaceRow, NewFace};
 pub use persons::{Person, Verdict};
 pub(crate) use reading::{Ending, Known, NewFile, Unreadable};
 pub use tours::{Content, TourPrint};
