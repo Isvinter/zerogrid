@@ -107,6 +107,10 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #track-list { flex: 1 0 0; min-height: 160px; overflow-y: auto; }
 #track-list input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; }
 #track-list input[type="checkbox"]:disabled { opacity: 1; cursor: default; }
+/* An empty box has an edge of its own that is not seen on a light row. WebKitGTK draws no border or shadow at it. */
+:is(#track-list, #tour-check) input[type="checkbox"]:not(:checked, :focus-visible) {
+  outline: 1px solid var(--muted); outline-offset: -1px; border-radius: 3px;
+}
 /* As far right as with a box. */
 #track-list .no-track .zg-list-head { padding-left: calc(2 * var(--zg-space-3) + 13px); }
 #track-list :is(.zg-list-title, .zg-list-facts) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -96,7 +96,8 @@ export class CheckGroup {
     const before = this.drawn.get(id);
     if (before?.shape === shape) return before;
     const tick = ticks ? this.tick(id, tour.title) : null;
-    const fine = button("", t("tours.check.fine"));
+    const fine = make("button", "", t("tours.check.fine"));
+    fine.type = "button";
     fine.setAttribute("aria-label", t("tours.check.fine.label", { name: tour.title }));
     fine.addEventListener("click", () => this.host.fine(id));
     const el = listRow({

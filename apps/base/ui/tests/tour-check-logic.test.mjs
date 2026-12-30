@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const logic = await import("../src/tour-check-logic.ts");
-const { changeText, checkedLine, dateNote, dayGiven, Gone, groups, groupTitle, keepTicks, kilometres, rowFacts, speakWith, toursKey, waitingLine } = logic;
+const { changeText, checkedLine, ClickedAway, dateNote, dayGiven, Gone, groups, groupTitle, keepTicks, kilometres, rowFacts, speakWith, toursKey, waitingLine } = logic;
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith(
@@ -32,7 +32,7 @@ test("a group knows which of its tours are to be changed; those without a tick s
   assert.deepEqual(car.rows.map((row) => row.ticked), [null]);
 });
 
-test("ticks are set from the start, except for longboard tours stored as Radfahren", () => {
+test("ticks are set from the start, except for longboard tours stored as rides", () => {
   const after = [suspect("a", "longboard"), suspect("b", "longboard", "bike"), suspect("c", "longboard", "other"), suspect("d", "bike")];
   assert.deepEqual([...keepTicks(new Map(), after)], ["b"]);
 });
@@ -52,7 +52,7 @@ test("a row says its sport and what is odd about it", () => {
   assert.equal(rowFacts(suspect("a", "longboard", "other", { median_kmh: 12.5 })), "Keine Angabe · flach, meist 13 km/h");
   assert.equal(rowFacts(suspect("a", "bike", "hike", { median_kmh: 21.6 })), "Wandern · meist 22 km/h");
   const drive = { distance_m: 180_200, car_m: 159_900 };
-  assert.equal(rowFacts(suspect("a", "car", "bike", drive)), "Radfahren · 160 von 180 km schneller als 60 km/h");
+  assert.equal(rowFacts(suspect("a", "car", "bike", drive)), "Rad · 160 von 180 km schneller als 60 km/h");
   const part = { distance_m: 17_100, car_m: 4_240 };
   assert.equal(rowFacts(suspect("a", "partly_car", "ski_tour", part)), "Skitour · 4,2 von 17 km schneller als 60 km/h");
 });
@@ -67,7 +67,7 @@ test("titles, buttons and sums, none, one and many", () => {
   assert.equal(groupTitle("car", 1), "Vielleicht Auto (1)");
   assert.equal(groupTitle("partly_car", 3), "Ein Stück mit dem Auto? (3)");
   assert.deepEqual([0, 1, 22].map((n) => changeText("longboard", n)), ["Zu Longboard ändern", "1 zu Longboard ändern", "22 zu Longboard ändern"]);
-  assert.deepEqual([0, 1, 8].map((n) => changeText("bike", n)), ["Zu Radfahren ändern", "1 zu Radfahren ändern", "8 zu Radfahren ändern"]);
+  assert.deepEqual([0, 1, 8].map((n) => changeText("bike", n)), ["Zu Rad ändern", "1 zu Rad ändern", "8 zu Rad ändern"]);
   assert.deepEqual([0, 1, 429, 1429].map(checkedLine), ["Geprüft: 0 Touren", "Geprüft: 1 Tour", "Geprüft: 429 Touren", "Geprüft: 1.429 Touren"]);
   assert.deepEqual([0, 1, 3].map(waitingLine), ["", "1 Tour ist noch nicht auf diesem Rechner", "3 Touren sind noch nicht auf diesem Rechner"]);
 });
@@ -98,6 +98,9 @@ test("below the date stands why there are no longboard tours", () => {
   assert.equal(note("2026-06-01", null), "");
   assert.equal(note("2026-06-01", "2026-06-01", false, 3), "");
   assert.equal(note(null, "2026-06-01", true, 3), "");
+  // The first check failed: whether there is a date is not known.
+  assert.equal(note(undefined, null), "");
+  assert.equal(note(undefined, null, true), "");
 });
 
 test("a row taken away stays away until a check begun afterwards is shown", () => {
@@ -138,4 +141,18 @@ test("only the number, the sport and the points of the tours ask for another che
   assert.notEqual(key([item("a"), item("b", {}, ["hike", "bike"])]), before);
   assert.notEqual(key([item("a"), item("b", { stats: { distance_m: 6 } })]), before);
   assert.notEqual(key([item("a"), item("b")], { b: "incomplete" }), before);
+});
+
+test("the second click of a double click meets nothing after a row went", () => {
+  const away = new ClickedAway();
+  assert.ok(!away.meets(1, 1000));
+  assert.ok(!away.meets(2, 1000), "nothing went");
+  away.gone(1000);
+  assert.ok(away.meets(2, 1200));
+  assert.ok(away.meets(3, 1500), "nor does the third");
+  // A click of its own counts at once, also one with a key (0).
+  assert.ok(!away.meets(1, 1200));
+  assert.ok(!away.meets(0, 1200));
+  // Who goes on clicking without a pause means it.
+  assert.ok(!away.meets(4, 1800));
 });

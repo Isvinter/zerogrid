@@ -10,8 +10,8 @@ export interface SinceHost {
   account(): string | null;
   clearMessage(): void;
   showError(e: unknown): void;
-  /** Another day is stored. */
-  stored(): void;
+  /** Another day is stored, or it has to be asked which one is: a check is due. */
+  due(): void;
 }
 
 /**
@@ -23,10 +23,10 @@ export class SinceField {
   readonly el = make("div", "tour-check-since");
   private readonly input = make("input");
   private readonly error = make("p", "zg-form-error");
-  /** As stored; `null`: none. */
-  private known: string | null = null;
+  /** As stored; `null`: none, `undefined`: no check told it yet. */
+  private known: string | null | undefined = undefined;
   /** The one asked for last, which is being stored or is `known`. */
-  private wanted: string | null = null;
+  private wanted: string | null | undefined = undefined;
   /** Whether a key was used in the field since it was clicked: then a change may be half a day. */
   private keyed = false;
   /** Counts the days given. */
@@ -67,8 +67,8 @@ export class SinceField {
     });
   }
 
-  /** The day as stored. */
-  since(): string | null {
+  /** The day as stored; `undefined`: not known. */
+  since(): string | null | undefined {
     return this.known;
   }
 
@@ -100,7 +100,7 @@ export class SinceField {
   reset(): void {
     this.person++;
     this.given++;
-    this.known = this.wanted = null;
+    this.known = this.wanted = undefined;
     // Also with the focus in it: leaving it must not give this account the day of the last one.
     this.put("");
     this.showWrong(null);
@@ -122,7 +122,8 @@ export class SinceField {
     this.keyed = false;
     const given = dayGiven(this.input.value, this.input.validity.badInput, localDay(Date.now()));
     this.showWrong("wrong" in given ? given.wrong : null);
-    if ("wrong" in given || given.day === this.wanted) return;
+    // An empty field takes no day away that is not known.
+    if ("wrong" in given || given.day === (this.wanted ?? null)) return;
     const { day } = given;
     const { person } = this;
     const account = this.host.account();
@@ -144,11 +145,12 @@ export class SinceField {
       if (!counts()) return;
       this.wanted = this.known;
       this.show();
+      if (this.known === undefined) this.host.due();
       return;
     }
     if (person !== this.person) return;
     this.known = day;
-    this.host.stored();
+    this.host.due();
   }
 
   private showWrong(key: MessageKey | null): void {

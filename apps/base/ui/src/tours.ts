@@ -719,8 +719,10 @@ export class ToursPanel {
   async synced(ids: string[]): Promise<void> {
     const epoch = this.accountEpoch;
     const open = this.selectedId;
+    const check = this.check.toursTaken();
     await this.reads.refresh();
     if (epoch !== this.accountEpoch) return;
+    if (ids.some((id) => this.isTour(id))) check();
     const gone = ids.filter((id) => !this.knows(id));
     for (const id of gone) {
       this.untick(id);
@@ -1204,6 +1206,11 @@ export class ToursPanel {
   /** Whether the list has the tour, whatever the filters hide. */
   knows(id: string): boolean {
     return this.item(id) !== null;
+  }
+
+  private isTour(id: string): boolean {
+    const item = this.item(id);
+    return item !== null && !isFlight(item.record);
   }
 
   /** The title of a tour as the list shows it. */

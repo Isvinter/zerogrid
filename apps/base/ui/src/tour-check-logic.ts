@@ -76,12 +76,11 @@ export function kilometres(metres: number): string {
 
 /** The sport it is stored with, and what does not fit it. */
 export function rowFacts({ hint, activity, distance_m, median_kmh, car_m }: Suspect): string {
-  const sport = say(activity === "bike" ? "tours.check.bike" : `activity.${activity}`);
   const pace =
     hint === "car" || hint === "partly_car"
       ? say("tours.check.fast", { part: kilometres(car_m), all: kilometres(distance_m) })
       : say(hint === "longboard" ? "tours.check.flat" : "tours.check.pace", { speed: number(median_kmh) });
-  return `${sport} · ${pace}`;
+  return `${say(`activity.${activity}`)} · ${pace}`;
 }
 
 /** "Vielleicht Rad (8)"; without a number if there are none. */
@@ -116,10 +115,13 @@ export function dayGiven(value: string, half: boolean, today: string): GivenDay 
   return value > today ? { wrong: "tours.check.since.future" } : { day: value };
 }
 
-/** Why there is no longboard tour. `since`: the date as stored, `reckoned`: the one of the check that is shown. */
-export function dateNote(now: { rows: number; since: string | null; reckoned: string | null; busy: boolean }): string {
+/**
+ * Why there is no longboard tour. `since`: the date as stored, `undefined` if
+ * that is not known; `reckoned`: the one of the check that is shown.
+ */
+export function dateNote(now: { rows: number; since: string | null | undefined; reckoned: string | null; busy: boolean }): string {
   const { rows, since, reckoned, busy } = now;
-  if (rows > 0) return "";
+  if (rows > 0 || since === undefined) return "";
   if (since === null) return say("tours.check.since.none");
   if (since === reckoned) return say("tours.check.since.nothing");
   return busy ? say("tours.check.running") : "";
@@ -131,7 +133,7 @@ export function dateNote(now: { rows: number; since: string | null; reckoned: st
 export function toursKey(items: TourItem[], states: SyncStates): string {
   const tours = items.filter(({ record }) => record.activity !== "flight");
   const parts = tours.map(({ record: { id, activity, started_at_ms, ended_at_ms, stats }, activities }) => {
-    // With points that are not here yet it waits.
+    // With points that are not here yet it waits; a missing photo hides that they came, see `toursTaken`.
     const waits = states[id] === "incomplete";
     return JSON.stringify([id, activity, activities, started_at_ms, ended_at_ms, stats?.distance_m ?? null, waits]);
   });
@@ -177,5 +179,23 @@ export class Gone {
 
   clear(): void {
     this.since.clear();
+  }
+}
+
+/** Longer than a double click (400 ms in GTK). */
+const AWAY_MS = 700;
+
+/** After a click took its row away, the second click of a double click must not meet what moved there. */
+export class ClickedAway {
+  private until = -Infinity;
+
+  /** At `now` a click took something away. */
+  gone(now: number): void {
+    this.until = now + AWAY_MS;
+  }
+
+  /** Whether a click at `now` counts for nothing. `detail` is that of its event: which click in a row it is, 0 for a key. */
+  meets(detail: number, now: number): boolean {
+    return detail >= 2 && now <= this.until;
   }
 }

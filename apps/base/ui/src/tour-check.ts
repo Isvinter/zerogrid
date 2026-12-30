@@ -9,7 +9,7 @@ import { visible } from "./action-bar";
 import { currentLocale, t } from "./i18n";
 import { ListReads } from "./list-reads";
 import { CheckGroup } from "./tour-check-group";
-import { checkedLine, dateNote, Gone, groups, HINTS, keepTicks, speakWith, SPORT_OF, waitingLine, type Group } from "./tour-check-logic";
+import { checkedLine, ClickedAway, dateNote, Gone, groups, HINTS, keepTicks, speakWith, SPORT_OF, waitingLine, type Group } from "./tour-check-logic";
 import { SinceField } from "./tour-check-since";
 import { hasMoved } from "./tour-sports";
 
@@ -51,6 +51,7 @@ export class TourCheckView {
   /** What scrolls. */
   private readonly body = $("tour-check-body");
   private readonly note = $("tour-check-note");
+  private readonly again = $<HTMLButtonElement>("tour-check-again");
   private readonly parts: Map<Hint, CheckGroup>;
   private readonly since: SinceField;
   private on = false;
@@ -59,9 +60,12 @@ export class TourCheckView {
   /** Counts the accounts. */
   private person = 0;
   private answer: Answer | null = null;
+  /** Whether the last check failed. */
+  private failed = false;
   /** The ticks the user set or took away. */
   private readonly ticks = new Map<string, boolean>();
   private readonly gone = new Gone();
+  private readonly away = new ClickedAway();
   /** The groups whose tours are being changed. */
   private readonly changing = new Set<Hint>();
   /** The groups as drawn. */
@@ -70,6 +74,8 @@ export class TourCheckView {
   private seen: string | null = null;
   /** Those who wait for a check. */
   private asking = 0;
+  /** Counts how often a check was asked for. */
+  private asked = 0;
   private place = 0;
   /** The row a tour was opened from, and those below it. */
   private from: string[] = [];
@@ -83,7 +89,7 @@ export class TourCheckView {
       account: () => host.account(),
       clearMessage: () => host.clearMessage(),
       showError: (e) => host.showError(e),
-      stored: () => void this.ask(),
+      due: () => void this.ask(),
     });
     const part = (hint: Hint) =>
       new CheckGroup(hint, {
@@ -105,6 +111,21 @@ export class TourCheckView {
       this.close();
       host.left();
     });
+    this.again.addEventListener("click", () => {
+      host.clearMessage();
+      // The button goes meanwhile.
+      this.title.focus({ preventScroll: true });
+      void this.ask();
+    });
+    this.section.addEventListener(
+      "click",
+      (e) => {
+        if (!this.away.meets(e.detail, performance.now())) return;
+        e.preventDefault();
+        e.stopPropagation();
+      },
+      true,
+    );
     // A key held down presses only what it was pressed on, not what the focus goes to meanwhile, as after "Stimmt so".
     this.section.addEventListener(
       "keydown",
@@ -139,6 +160,7 @@ export class TourCheckView {
     this.on = false;
     this.opened++;
     this.answer = null;
+    this.failed = false;
     this.ticks.clear();
     this.from = [];
     this.host.shown();
@@ -178,6 +200,14 @@ export class TourCheckView {
     else void this.ask();
   }
 
+  /**
+   * A sync took tours, maybe only their points, which `key` does not show.
+   * What this returns is called once the list is read.
+   */
+  toursTaken(): () => void {
+    return this.oneCheck();
+  }
+
   /** "‹" of tour `id` led back, or it was deleted (`null`): the focus goes to its row, else to the next one. */
   focusRow(id: string | null): void {
     this.focusFirst(id === null ? this.from : [id, ...this.from]);
@@ -189,6 +219,7 @@ export class TourCheckView {
   /** Reckons, once what runs is done. Never rejects. */
   private async ask(): Promise<void> {
     if (!this.on) return;
+    this.asked++;
     this.asking++;
     this.draw();
     await this.checks.refresh();
@@ -196,20 +227,30 @@ export class TourCheckView {
     this.draw();
   }
 
+  /** One check is due from now on: what this returns asks for it, unless one was asked for meanwhile. */
+  private oneCheck(): () => void {
+    const { asked } = this;
+    return () => {
+      if (asked === this.asked) void this.ask();
+    };
+  }
+
   /** `null`: closed by now, or it failed. */
   private async check(): Promise<Answer | null> {
-    // A day just given counts already.
+    // A day just given counts already. One given while this waits is newer than what the check will name.
+    const days = this.since.mark();
     await this.since.settled();
     if (!this.on) return null;
     const { opened } = this;
-    const days = this.since.mark();
     const number = this.gone.begin();
     this.seen = this.host.key();
     try {
       return { check: await api.toursCheck(this.host.account()), opened, number, days };
     } catch (e) {
       // The page hears of another account a little later.
-      if (opened === this.opened && !hasMoved(e)) this.host.showError(e);
+      if (opened !== this.opened || hasMoved(e)) return null;
+      this.failed = true;
+      this.host.showError(e);
       return null;
     }
   }
@@ -217,6 +258,7 @@ export class TourCheckView {
   private take(answer: Answer | null): void {
     if (answer === null || answer.opened !== this.opened) return;
     this.answer = answer;
+    this.failed = false;
     this.gone.known(answer.number);
     this.since.learn(answer.check.longboard_since, answer.days);
     this.draw();
@@ -233,6 +275,7 @@ export class TourCheckView {
     if (this.gone.has(id)) return;
     const { person } = this;
     this.host.clearMessage();
+    this.away.gone(performance.now());
     this.gone.hide(id);
     this.draw();
     try {
@@ -253,7 +296,8 @@ export class TourCheckView {
     const sport = SPORT_OF[hint];
     const ids = this.shownGroups.find((group) => group.hint === hint)?.ticked ?? [];
     if (sport === undefined || ids.length === 0 || this.changing.has(hint)) return;
-    const { person, seen } = this;
+    const { person } = this;
+    const check = this.oneCheck();
     this.changing.add(hint);
     this.draw();
     const { changed } = await this.host.changeSports(ids, sport);
@@ -264,16 +308,17 @@ export class TourCheckView {
     // Locking took the focus from the button.
     if (this.isFocusLost()) this.focusFirst([], this.parts.get(hint)!.change);
     // The list, read again, asked for it already, unless that failed.
-    if (changed.length > 0 && this.asking === 0 && this.seen === seen) await this.ask();
+    if (changed.length > 0) check();
   }
 
   // --- drawing -----------------------------------------------------------------------
 
   private draw(): void {
-    const { answer } = this;
+    const { answer, failed } = this;
     const busy = this.asking > 0;
     const suspects = answer?.check.suspects.filter(({ id }) => !this.gone.has(id) && this.host.tour(id) !== null) ?? [];
-    this.shownGroups = answer === null ? [] : groups({ suspects }, keepTicks(this.ticks, suspects));
+    // Without an answer the first group is there with its date once a check failed.
+    this.shownGroups = answer === null && !failed ? [] : groups({ suspects }, keepTicks(this.ticks, suspects));
     this.keepFocus(() => {
       for (const [hint, part] of this.parts) {
         const group = this.shownGroups.find((one) => one.hint === hint) ?? null;
@@ -284,25 +329,34 @@ export class TourCheckView {
       }
     });
     say($("tour-check-nothing"), answer !== null && suspects.length === 0 ? t("tours.check.nothing") : "");
-    say($("tour-check-checked"), busy ? t("tours.check.running") : answer ? checkedLine(answer.check.checked) : "");
+    const found = answer && !failed ? checkedLine(answer.check.checked) : "";
+    say($("tour-check-checked"), busy ? t("tours.check.running") : found);
+    this.again.hidden = busy || !failed;
     say($("tour-check-waiting"), answer ? waitingLine(answer.check.waiting) : "");
   }
 
-  /** A row that goes with the focus in it gives it to the next one, and one drawn anew keeps it. */
+  /**
+   * A row that goes with the focus in it gives it to the next one, one drawn
+   * anew keeps it, and a button that goes gives it to the title.
+   */
   private keepFocus(draw: () => void): void {
     const active = document.activeElement;
-    const row = active instanceof HTMLElement && this.body.contains(active) ? active.closest<HTMLElement>(".zg-list-row") : null;
+    if (!(active instanceof HTMLElement) || !this.body.contains(active)) return draw();
+    const row = active.closest<HTMLElement>(".zg-list-row");
     const next = row === null ? [] : this.rowsFrom(row.dataset.id!);
     draw();
-    if (row === null || !this.isFocusLost()) return;
+    // The button of a group whose tours are being changed gets it back, see `change`.
+    const locked = [...this.changing].some((hint) => this.parts.get(hint)!.change === active);
+    if (locked || !this.isFocusLost()) return;
     const again = this.rowOf(next[0]);
-    const what = active === row ? null : again?.querySelector<HTMLElement>(active!.tagName);
+    const what = active === row ? null : again?.querySelector<HTMLElement>(active.tagName);
     this.focusFirst(next, what);
   }
 
   private isFocusLost(): boolean {
     const active = document.activeElement;
-    return active === null || active === document.body || active.matches(":disabled");
+    // One that is hidden may count as focused until the page is drawn.
+    return !(active instanceof HTMLElement) || active === document.body || active.matches(":disabled") || !visible(active);
   }
 
   /** Focuses `first` if it can take it, else the first of the rows that is there, else the title. */
