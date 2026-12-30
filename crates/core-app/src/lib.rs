@@ -2,6 +2,7 @@
 //! GPX come together. User interfaces (the Tauri shell now, native mobile apps
 //! later) call [`App`] and render what it reports through [`AppListener`].
 
+mod account_setting;
 mod accounts;
 mod app;
 mod attachments;
@@ -32,6 +33,7 @@ mod share;
 mod statistics;
 mod sync;
 mod takeover;
+mod tour_check;
 mod tour_import;
 mod tour_path;
 mod tour_values;
@@ -98,6 +100,7 @@ pub use share::{
 pub use statistics::{StatisticsExtent, TourStatisticsView};
 pub use sync::{SyncPhase, SyncProblem, SyncStatus};
 pub use takeover::{PreviewMedia, TakenKind, TakenOver, TourPreview};
+pub use tour_check::{SportsChanged, Suspect, TourCheck};
 pub use tour_import::{ImportMode, TourImport};
 pub use tour_path::TourPath;
 pub use tour_values::ValuesRefresh;

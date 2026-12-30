@@ -3,6 +3,7 @@
 pub mod chat;
 pub mod phone;
 pub mod proxy;
+pub mod rides;
 pub mod sync;
 
 use std::f64::consts::PI;

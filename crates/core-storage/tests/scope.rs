@@ -1138,6 +1138,31 @@ fn deleted_flights_have_no_owner_that_counts() {
 }
 
 #[test]
+fn the_owners_of_all_tours() {
+    let mut db = Storage::open_in_memory().unwrap();
+    assert_eq!(db.tour_owners_of_all_owners().unwrap(), Vec::new());
+    let mut add = |scope, activity| {
+        db.with_scope(scope, |db| {
+            db.create_track(None, activity, TrackState::Finished, 1)
+                .unwrap()
+        })
+    };
+    add(Scope::Unowned, Activity::Hike);
+    add(Scope::Owner(alex()), Activity::Hike);
+    add(Scope::Owner(alex()), Activity::Bike);
+    // Neither a flight nor a deleted tour counts.
+    add(Scope::Owner(kim()), Activity::Flight);
+    let gone = add(Scope::Owner(kim()), Activity::Hike);
+    db.with_scope(Scope::Owner(kim()), |db| db.delete_track(gone, 2).unwrap());
+
+    for viewer in [Scope::Unowned, Scope::Owner(kim()), Scope::Nobody] {
+        db.set_scope(viewer);
+        let owners = sorted(db.tour_owners_of_all_owners().unwrap());
+        assert_eq!(owners, vec![None, Some(alex())], "{viewer:?}");
+    }
+}
+
+#[test]
 fn segment_counts_name_exactly_the_own_finished_tracks() {
     let (mut db, filled) = world();
     for (scope, own) in &filled {
