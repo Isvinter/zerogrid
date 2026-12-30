@@ -42,7 +42,11 @@ export class PhotoStrip {
   /** Its own photos and those of `folder`, by time. */
   private photos: TourPhoto[] = [];
   /** Those of photo folders that were taken on it. */
-  private readonly folder = new FolderPhotos(library.onTour, () => this.folderChanged());
+  private readonly folder = new FolderPhotos(
+    library.onTour,
+    () => this.folderChanged(),
+    (code) => void api.log("error", `folder photos of a tour: ${code}`),
+  );
   private readonly folderHandlers: (() => void)[] = [];
   private labels = new Map<string, string>();
   /** The tours on the map. */

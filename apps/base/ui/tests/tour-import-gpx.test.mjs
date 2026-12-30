@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { GpxFiles, gpxLines, ImportProgress, ImportRun, ProgressLine, speakWith } = await import("../src/tour-import-gpx.ts");
+const { GpxFiles, gpxLines, ImportProgress, ImportRun, ProgressLine, stoppedLines, speakWith } = await import("../src/tour-import-gpx.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
@@ -197,4 +197,18 @@ test("progress does not take away what somebody else told", () => {
   // The summary of the import before stands there: that is no stranger's.
   progress.tell("12 Touren importiert · Importiert 1 von 10 …");
   assert.equal(line, "12 Touren importiert · Importiert 1 von 10 …");
+});
+
+test("a stopped import also names how many failed and were not added", () => {
+  assert.deepEqual(stoppedLines({ left: 9, failed: 1, skipped: 1 }), [
+    "1 Datei fehlgeschlagen",
+    "1 Datei nicht hinzugefügt",
+    "Import beendet, weil das Konto gewechselt hat: 9 Dateien nicht importiert",
+  ]);
+  // Nothing left over: they are told all the same.
+  assert.deepEqual(stoppedLines({ left: 0, failed: 3, skipped: 2 }), ["3 Dateien fehlgeschlagen", "2 Dateien nicht hinzugefügt"]);
+  assert.deepEqual(stoppedLines({ left: 1, failed: 0, skipped: 0 }), [
+    "Import beendet, weil das Konto gewechselt hat: 1 Datei nicht importiert",
+  ]);
+  assert.deepEqual(stoppedLines({ left: 0, failed: 0, skipped: 0 }), []);
 });

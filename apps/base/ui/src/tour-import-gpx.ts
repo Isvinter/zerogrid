@@ -144,6 +144,19 @@ export function gpxLines(counts: GpxCounts, restored: number): string[] {
   return lines;
 }
 
+/**
+ * What an import stopped by a change of account says about the files it did not
+ * take: how many had failed or were not added before, and how many were left.
+ */
+export function stoppedLines({ left, failed, skipped }: { left: number; failed: number; skipped: number }): string[] {
+  const files = (count: number) => say(`count.files.${count === 1 ? "one" : "many"}`, { count });
+  const lines: string[] = [];
+  if (failed > 0) lines.push(say("tours.import.stopped_failed", { files: files(failed) }));
+  if (skipped > 0) lines.push(say("tours.import.stopped_skipped", { files: files(skipped) }));
+  if (left > 0) lines.push(say("tours.import.stopped", { files: files(left) }));
+  return lines;
+}
+
 /** What `GpxFiles` needs from the page. */
 export interface GpxHost {
   take(path: string, activity: Activity | null, mode: ImportMode): Promise<GpxImport>;

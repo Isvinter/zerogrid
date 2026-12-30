@@ -107,7 +107,7 @@ export function folderHits({ months }: Pick<LibraryFound, "months">, photos: rea
   return months.flatMap(({ photos: hits }) => hits.filter(({ id, tour }) => !tour && ours.has(id)).map(({ id }) => id));
 }
 
-/** The photos of folders that were taken on the open tour. They come after the tour, and a fault says nothing. */
+/** The photos of folders that were taken on the open tour. They come after the tour, and a fault shows nothing. */
 export class FolderPhotos {
   private track: string | null = null;
   private shown: readonly FolderPhoto[] = [];
@@ -115,12 +115,17 @@ export class FolderPhotos {
   private asked = 0;
   private readonly ask: (track: string) => Promise<FolderPhoto[]>;
   private readonly changed: () => void;
+  private readonly log: (code: string) => void;
 
   // Spelled out: `node --test` knows no parameter properties.
-  /** `changed`: an answer brought others, or `reset` took them away. */
-  constructor(ask: (track: string) => Promise<FolderPhoto[]>, changed: () => void) {
+  /**
+   * `changed`: an answer brought others, or `reset` took them away. `log` gets
+   * the code of a question that failed, never what it says.
+   */
+  constructor(ask: (track: string) => Promise<FolderPhoto[]>, changed: () => void, log: (code: string) => void) {
     this.ask = ask;
     this.changed = changed;
+    this.log = log;
   }
 
   get now(): readonly FolderPhoto[] {
@@ -141,7 +146,12 @@ export class FolderPhotos {
     const told = (photos: FolderPhoto[]) => {
       if (asked === this.asked) this.show(photos);
     };
-    this.ask(this.track).then(told, () => told([]));
+    this.ask(this.track).then(told, (e) => {
+      const code = (e as { code?: unknown } | null)?.code;
+      // Nothing is wrong then: the library is at work, or the tour is gone.
+      if (code !== "busy" && code !== "not_found") this.log(typeof code === "string" ? code : "failed");
+      told([]);
+    });
   }
 
   /** Another account is open, or none. */

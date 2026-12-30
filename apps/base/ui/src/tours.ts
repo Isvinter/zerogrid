@@ -55,7 +55,7 @@ import {
   type Period,
   type TourItem,
 } from "./tour-filter";
-import { GpxFiles, ImportRun, ProgressLine, speakWith } from "./tour-import-gpx";
+import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
 
 speakWith(t);
 
@@ -132,6 +132,8 @@ interface ImportResult {
   media: number | null;
   /** Files of deleted tours and flights that are to stay deleted. */
   skipped: string[];
+  /** Photos that had no tour to go to. */
+  homeless: string[];
   failed: string[];
   /** Why tour files failed. */
   reasons: string[];
@@ -1435,6 +1437,7 @@ export class ToursPanel {
       flights: { imported: 0, known: 0, waiting: 0 },
       media: null,
       skipped: [],
+      homeless: [],
       failed: [],
       reasons: [],
     };
@@ -1449,7 +1452,10 @@ export class ToursPanel {
     await this.askForDeleted(result);
     // Photos meant for a tour of this import must not end up in another one.
     const target = tourFiles.length > 0 ? result.tour : shown;
-    if (photos.length > 0 && result.run.goesOn(photos.length) && target) await this.addPhotos(photos, target, result);
+    if (photos.length > 0 && result.run.goesOn(photos.length)) {
+      if (target) await this.addPhotos(photos, target, result);
+      else result.homeless = photos;
+    }
     if (result.run.stopped || moved()) return this.tellStopped(result);
 
     const lines = this.importCounts(result);
@@ -1457,9 +1463,9 @@ export class ToursPanel {
     // With more than one, the names have to do; the log has every reason.
     if (result.reasons.length === 1) lines.push(result.reasons[0]!);
     if (result.skipped.length > 0) lines.push(aboutFiles("tours.import.skipped", result.skipped));
-    if (!target && photos.length > 0) {
+    if (result.homeless.length > 0) {
       lines.push(t(tourFiles.length > 0 ? "tours.import.no_tour" : "tours.no_selection"));
-      lines.push(aboutFiles("tours.import.skipped", photos));
+      lines.push(aboutFiles("tours.import.skipped", result.homeless));
     }
     if (unsupported.length > 0) lines.push(aboutFiles("tours.import.unsupported", unsupported));
     try {
@@ -1505,9 +1511,11 @@ export class ToursPanel {
     for (let waited = 0; this.account === result.account && waited < ACCOUNT_WAIT_MS; waited += ACCOUNT_POLL_MS) {
       await new Promise((resolve) => setTimeout(resolve, ACCOUNT_POLL_MS));
     }
-    const lines = this.importCounts(result);
-    const { left } = result.run;
-    if (left > 0) lines.push(t("tours.import.stopped", { files: amount("files", left) }));
+    const { failed, skipped, homeless } = result;
+    const lines = [
+      ...this.importCounts(result),
+      ...stoppedLines({ left: result.run.left, failed: failed.length, skipped: skipped.length + homeless.length }),
+    ];
     if (lines.length === 0) return;
     this.summary.push(...lines);
     const text = this.summary.join(" · ");

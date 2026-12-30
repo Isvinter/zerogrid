@@ -25,12 +25,14 @@ const ids = (photos) => photos.map(({ id }) => id);
 /** The photos of folders, with questions that are answered by hand. */
 function asking() {
   const asked = [];
+  const logged = [];
   let changes = 0;
   const photos = new FolderPhotos(
     (track) => new Promise((answer, fail) => asked.push({ track, answer, fail })),
     () => changes++,
+    (code) => logged.push(code),
   );
-  return { photos, asked, changes: () => changes };
+  return { photos, asked, logged, changes: () => changes };
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -173,4 +175,21 @@ test("the search asks for the years of the folder photos and takes only those", 
     { month: "2023-06", photos: [{ id: "x", tour: true }] },
   ];
   assert.deepEqual(folderHits({ months }, photos), ["y"]);
+});
+
+test("a question that fails logs its code alone", async () => {
+  const { photos, asked, logged } = asking();
+  const errors = [
+    { code: "database", message: "/home/emma/Seeweg.jpg" },
+    { code: "busy", message: "" },
+    { code: "not_found", message: "" },
+    new Error("Seeweg"),
+  ];
+  for (const [i, error] of errors.entries()) {
+    photos.of("seeweg");
+    asked[i].fail(error);
+    await settle();
+  }
+  assert.deepEqual(logged, ["database", "failed"]);
+  assert.deepEqual(photos.now, []);
 });
