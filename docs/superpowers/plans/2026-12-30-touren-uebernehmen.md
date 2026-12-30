@@ -20,6 +20,7 @@
 - Code and comments English, UI German without "du", texts in `ui/src/i18n/de.ts`. Files up to about 400 lines: `tours.ts`, `photos.ts` and `commands.rs` are larger already, so new logic goes into files of its own.
 - The repository is public: test data is made up (Emma, Oma, "Seeweg"), never real tours, names or places of the user.
 - `zerogrid-server` in the root and `spikes/` are never added; files are added by name.
+- Release builds go to `CARGO_TARGET_DIR=/mnt/data_ssd/Coding/zerogrid/touren-target`: the user's own Base runs from `target/release` and must neither be replaced nor stopped.
 - Never open the user's live data folder; self-tests run with `OUTDOOR_DATA_DIR` and `OUTDOOR_DATA` in a throwaway folder.
 - Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
@@ -69,10 +70,11 @@ pub fn recording_id(track: &Track) -> Option<Uuid>;
   - `one_file_with_the_same_track_twice_gives_one_tour`.
   - `a_deleted_tour_comes_back_only_if_wanted`: after `delete_track`, `Default` gives `deleted == 1` and nothing stored; `Recreate` gives the same id again, live.
   - `without_times_each_import_is_a_tour`: two imports, two tours, `known` empty.
-  - `the_id_of_another_account_gives_a_random_one`: account A has the tour, account B imports the same text: `imported.len() == 1`, another id, the tour of A untouched.
+  - `another_account_gets_an_id_of_its_own`: account A has the tour, account B imports the same text: `imported.len() == 1`, another id, the tour of A untouched; B imports it again: `known`, nothing new; B deletes it and imports again: `deleted == 1`.
+  - `two_devices_make_the_same_tour`: two apps with the same account import the same text: the ids of the tour and of its sections are equal.
   - `a_file_without_sport_stores_nothing`: `AppError::ActivityRequired` with two tracks of which only the first has a type; no tour is stored.
 - [ ] **Step 2: Run** `cargo test -p core-app gpx_import` — expected: does not compile, `take_gpx` missing.
-- [ ] **Step 3: Implement.** `recording_id`: `Uuid::new_v5(&RECORDING_NAMESPACE, bytes)` with a fixed random namespace; bytes are, for each point of all segments in order, `time_ms` as `i64` LE, then latitude and longitude times 1e7, rounded, as `i32` LE. Checks (sport, flight) for all tracks come before anything is stored. `Recreate` follows `import_tour_in` for a deleted tour. `changed_locally()` only if something was imported.
+- [ ] **Step 3: Implement.** `recording_id`: `Uuid::new_v5(&RECORDING_NAMESPACE, bytes)` with a fixed random namespace; bytes are, for each point of all segments in order, `time_ms` as `i64` LE, then latitude and longitude times 1e7, rounded, as `i32` LE. Checks (sport, flight) for all tracks come before anything is stored. The id of the tour is `recording_id`, or, if another owner's track has that (`track_presence_of_all_owners`), `Uuid::new_v5(&recording_id, owner.as_bytes())`; a tour of this owner under either id is known (or deleted). The ids of the sections are `Uuid::new_v5(&tour_id, &(index as u32).to_le_bytes())`. `Recreate` follows `import_tour_in` for a deleted tour. `changed_locally()` only if something was imported.
 - [ ] **Step 4: Run** `cargo test -p core-app` and `cargo clippy -p core-app --all-targets` — expected: all pass, no warning.
 - [ ] **Step 5: Commit** "Know a recording again when its GPX file comes twice".
 
@@ -95,11 +97,14 @@ export function gpxLines(counts: GpxCounts, restored: number): string[];
 
 Texts: `tracks.imported.one` „1 Tour importiert“, `tracks.imported.many` „{count} Touren importiert“, `tracks.known.one` „1 war schon da“, `tracks.known.many` „{count} waren schon da“, `tracks.importing` „Importiert {n} von {all} …“, `tracks.deleted.confirm.one` „Diese Tour wurde in Base gelöscht. Wieder anlegen?“, `tracks.deleted.confirm.many` „{count} dieser Touren wurden in Base gelöscht. Wieder anlegen?“. Existing keys with the same meaning are replaced, not doubled.
 
+Self-tests that import one GPX file several times to get several tours (`diagnostics.ts` around 4252, 5002, 5054, 5412 and 6076, `flight-selftest.ts`, `flightmap-selftest.ts`, `stats-selftest.ts`) now find the known tour. Those that need another tour get a file with other times; what they check stays the same.
+
 - [ ] **Step 1: Write the failing tests**: `progress_only_for_ten_files_or_more` (9 → always null; 429 → „Importiert 1 von 429 …“, then null within 250 ms), `the_last_line_names_imported_and_known` (`{imported: 429, known: 3}` → `["429 Touren importiert", "3 waren schon da"]`; `{imported: 0, known: 1}` → `["1 war schon da"]`), `restored_ones_count_as_imported`.
 - [ ] **Step 2: Run** `node --test apps/base/ui/tests/tour-import-gpx.test.mjs` — expected: module not found.
 - [ ] **Step 3: Implement** both sides. `importNow` collects the paths whose answer has `deleted > 0`, asks once after all files, and runs those again with `recreate`; "no" lists them as skipped. The progress goes to `host.showMessage`. If nothing new came but one was known, that tour is selected. The list is refreshed once at the end, not for each file.
 - [ ] **Step 4: Run** `node --test apps/base/ui/tests/*.test.mjs`, `npx tsc --noEmit` in `apps/base/ui`, `cargo test -p zerogrid-base` — expected: all pass.
-- [ ] **Step 5: Commit** "Import many GPX files with progress and none twice".
+- [ ] **Step 5: Run** the self-tests `OUTDOOR_SELFTEST_TOURS`, `_FLIGHTS`, `_STATS`, `_FLIGHTMAP` as in `docs/ENTWICKELN.md` — expected: `"ok":true` for each.
+- [ ] **Step 6: Commit** "Import many GPX files with progress and none twice".
 
 ### Task 3: Which photos were taken on a tour
 
