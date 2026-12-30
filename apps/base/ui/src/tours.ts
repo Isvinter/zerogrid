@@ -14,6 +14,7 @@ import {
   type ImportMode,
   type MediaDetail,
   type SectionDetail,
+  type SportsChanged,
   type StartValue,
   type SyncStates,
   type TourImport,
@@ -24,6 +25,7 @@ import {
 } from "./api";
 import { closeMenu, listRow, openMenu, rowToFocus, visible, type BarAction } from "./action-bar";
 import { bodyErrorCode, energyLine, kgText, loadGrams, sectionEnergy } from "./body-logic";
+import { menuOf } from "./creative-row";
 import { flightTiles } from "./flight-pane";
 import {
   bodyWords,
@@ -56,8 +58,10 @@ import {
   type TourItem,
 } from "./tour-filter";
 import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
+import { changeSports, speakWith as speakOfSports, SportsForm, tickedForSport } from "./tour-sports";
 
 speakWith(t);
+speakOfSports(t);
 
 /** Whether the user is typing in a field that is in sight; the focus is not taken from there. */
 function typingInSight(): boolean {
@@ -344,6 +348,12 @@ export class ToursPanel {
   private loadTyped = false;
   /** The extra load being stored, so that Enter and leaving the field store it once. */
   private storingLoad: { id: string; grams: number | null } | null = null;
+  private readonly sportsForm = new SportsForm(ACTIVITIES, {
+    ticked: () => tickedForSport(this.items, this.ticked, (item) => this.fits(item)),
+    knows: (id) => this.knows(id),
+    change: (ids, activity) => this.changeSports(ids, activity),
+    toggled: () => this.showMainAction(),
+  });
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -390,6 +400,7 @@ export class ToursPanel {
         if (picked) await this.importPaths(picked);
       }),
     );
+    menuOf($("tour-list-more"), () => [this.sportsForm.entry()], t("tours.more"));
     $("track-export").addEventListener(
       "click",
       this.action(async () => {
@@ -620,6 +631,7 @@ export class ToursPanel {
     for (const id of [...this.ticked]) this.untick(id);
     this.details.clear();
     this.lastSelected = null;
+    this.sportsForm.reset();
     // An extra load typed for a tour of the last account is not stored for it.
     this.loadOf = null;
     this.loadTyped = false;
@@ -893,6 +905,58 @@ export class ToursPanel {
       this.showActivityChoices();
       this.focusActivity(index);
     }
+  }
+
+  /**
+   * Gives many tours another sport, and says what became of them. What is
+   * being typed in the open tour is saved first, as for one tour. While
+   * another change of sport is under way nothing happens; the result has
+   * neither changed nor failed tours then, see `changeSports` of tour-sports.ts.
+   */
+  async changeSports(ids: string[], activity: Activity): Promise<SportsChanged> {
+    if (this.changingActivity) return { changed: [], failed: 0 };
+    const { account, accountEpoch } = this;
+    const moved = () => accountEpoch !== this.accountEpoch;
+    this.changingActivity = true;
+    this.showActivityChoices();
+    try {
+      return await changeSports(ids, activity, {
+        save: async () => {
+          // Its error is shown by then.
+          if (!(await this.commitName())) return false;
+          if (await this.host.saveNotes()) return true;
+          if (!moved()) this.host.showMessage(t("tours.activity_unsaved"));
+          return false;
+        },
+        store: (which, sport) => api.toursSetActivity(which, sport, account),
+        read: (changed) => this.sportsChanged(changed),
+        moved,
+        tell: (text) => this.host.showMessage(text),
+        failed: (e) => this.host.showError(e),
+        describe: (e) => this.host.describeError(e),
+      });
+    } finally {
+      this.changingActivity = false;
+      this.showActivityChoices();
+    }
+  }
+
+  /** The sport of these tours changed in the core: list, map and the open tour show it. */
+  private async sportsChanged(ids: string[]): Promise<void> {
+    // A list read or a load that began before does not know it: they are made again.
+    this.reads.changed();
+    this.replaced += 1;
+    const open = this.selectedId;
+    // The map loads those it shows once the list is read, and draws them together.
+    for (const id of ids) if (id !== open) this.details.delete(id);
+    await this.refresh();
+    if (open !== null && ids.includes(open)) await this.loadAgain(open);
+  }
+
+  /** The one main action of the list in sight: "Importieren …", unless a form above it has its own. */
+  showMainAction(): void {
+    const open = ["flight-new", "tour-sports"].some((id) => !$(id).hidden);
+    $("track-import").classList.toggle("primary", !open);
   }
 
   /** "Zählt in meiner Statistik" of a tour taken over; locked until the core answered, then as it is stored. */

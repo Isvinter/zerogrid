@@ -38,6 +38,7 @@ mod share;
 mod stats;
 mod sync;
 mod tiles;
+mod tour_check;
 mod tour_photos_selftest;
 mod tours;
 mod transfer;
@@ -395,6 +396,10 @@ fn main() -> ExitCode {
             body::body_save,
             body::body_give_password,
             tours::track_set_extra_load,
+            tour_check::tours_check,
+            tour_check::tours_longboard_since,
+            tour_check::tours_fine,
+            tour_check::tours_set_activity,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,

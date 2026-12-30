@@ -129,8 +129,8 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #flight-start { margin-top: 8px; }
 #flight-start input { width: 90px; flex: none; margin: 0; }
 input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--danger); }
-#flight-new { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
-#flight-new .row { margin: 8px 0 0; }
+:is(#flight-new, #tour-sports) { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
+:is(#flight-new, #tour-sports) .row { margin: 8px 0 0; }
 /* Two in a row, also where the second one is hidden. */
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
 .fields[hidden] { display: none; }

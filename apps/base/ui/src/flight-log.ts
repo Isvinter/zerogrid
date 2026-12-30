@@ -593,8 +593,7 @@ export class FlightLog {
       [localDay(Date.now()), "", ""].forEach((text, i) => put(fields[i]!, text));
       mark(fields, null);
       $("flight-new").hidden = false;
-      // Its "Speichern" is the one main action in sight while it is open.
-      $("track-import").classList.remove("primary");
+      this.tours.showMainAction();
       this.pause();
     }
     fields[0].focus();
@@ -602,7 +601,7 @@ export class FlightLog {
 
   private closeNew(): void {
     $("flight-new").hidden = true;
-    $("track-import").classList.add("primary");
+    this.tours.showMainAction();
     this.clickedAway();
   }
 
