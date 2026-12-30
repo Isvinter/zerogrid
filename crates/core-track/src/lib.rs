@@ -9,6 +9,7 @@ mod error;
 mod filter;
 pub mod geo;
 mod model;
+mod pace;
 mod params;
 mod recorder;
 mod rest;
@@ -23,6 +24,7 @@ pub use energy::{
 pub use error::TrackError;
 pub use filter::filter_segment;
 pub use model::{Activity, Segment, SegmentReason, Track, TrackPoint};
+pub use pace::{Hint, Pace, hint, pace};
 pub use params::StatsParams;
 pub use recorder::{Recorder, RecorderState};
 pub use rest::{RestDetector, RestEvent, RestParams};
