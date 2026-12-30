@@ -146,17 +146,17 @@ fn rejects_unparsable_numbers_and_times_with_line_number() {
     ))
     .unwrap_err();
     assert!(
-        matches!(&err, GpxError::InvalidNumber { value, line: 2 } if value == "abc"),
+        matches!(&err, GpxError::InvalidNumber { line: 2 }),
         "{err:?}"
     );
+    // Errors are logged: what stood in the file does not go into them.
+    assert_eq!(err.to_string(), "invalid number in line 2");
     let err = parse_gpx(&wrap(
         "<trk><trkseg><trkpt lat=\"1\" lon=\"2\">\n\n<time>yesterday</time></trkpt></trkseg></trk>",
     ))
     .unwrap_err();
-    assert!(
-        matches!(&err, GpxError::InvalidTime { value, line: 3 } if value == "yesterday"),
-        "{err:?}"
-    );
+    assert!(matches!(&err, GpxError::InvalidTime { line: 3 }), "{err:?}");
+    assert_eq!(err.to_string(), "invalid time in line 3");
 }
 
 #[test]

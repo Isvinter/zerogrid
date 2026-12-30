@@ -139,8 +139,8 @@ export interface GpxImport {
   imported: TrackRecord[];
   /** Tours that were there already; nothing was changed. */
   known: string[];
-  /** How many of its tours were deleted in Base; only `recreate` makes them again. */
-  deleted: number;
+  /** Its tours that were deleted in Base; only `recreate` makes them again. */
+  deleted: string[];
 }
 
 export type TourImport =
@@ -1307,13 +1307,18 @@ export const api = {
   /** Whether a tour taken over from a message counts in statistics and records. */
   trackSetCounts: (track: string, counts: boolean) => invoke<void>("track_set_counts", { track, counts }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
-  /** Without `activity` the file must name one (`activity_required`). Afterwards `refreshTourValues` is due, once for all files. */
-  trackImportGpx: (path: string, activity: Activity | null, mode: ImportMode) =>
-    invoke<GpxImport>("track_import_gpx", { path, activity, mode }),
-  tourImport: (path: string, mode: ImportMode) => invoke<TourImport>("tour_import", { path, mode }),
+  /**
+   * Without `activity` the file must name one (`activity_required`). Afterwards `refreshTourValues` is due, once for
+   * all files. `account`, here and in the other imports: the user the import began with, `null` without accounts;
+   * with another one open by now nothing happens (`account_changed`).
+   */
+  trackImportGpx: (path: string, activity: Activity | null, mode: ImportMode, account: string | null) =>
+    invoke<GpxImport>("track_import_gpx", { path, activity, mode, account }),
+  tourImport: (path: string, mode: ImportMode, account: string | null) =>
+    invoke<TourImport>("tour_import", { path, mode, account }),
   /** `localOffsetMin`: minutes east of UTC of this computer at the track's start, for EXIF times without offset. */
-  tourAddPhotos: (track: string, paths: string[], localOffsetMin: number) =>
-    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin }),
+  tourAddPhotos: (track: string, paths: string[], localOffsetMin: number, account: string | null) =>
+    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin, account }),
   noteAdd: (track: string, section: number | null, text: string) =>
     invoke<MediaDetail>("note_add", { track, section, text }),
   mediaSetText: (id: string, text: string) => invoke<MediaDetail>("media_set_text", { id, text }),
@@ -1341,7 +1346,8 @@ export const api = {
   flightAdd: (hand: HandTime) => invoke<string>("flight_add", { hand }),
   flightChange: (id: string, change: FlightChange) => invoke<void>("flight_change", { id, change }),
   flightSetStartValue: (value: StartValue) => invoke<void>("flight_set_start_value", { value }),
-  flightImport: (path: string, mode: FlightMode) => invoke<FlightImport>("flight_import", { path, mode }),
+  flightImport: (path: string, mode: FlightMode, account: string | null) =>
+    invoke<FlightImport>("flight_import", { path, mode, account }),
   /** Saves the original file of the chosen recording. */
   flightExportIgc: (id: string, path: string) => invoke<void>("flight_export_igc", { id, path }),
   /** Resolves with the flight the recording is in now. */

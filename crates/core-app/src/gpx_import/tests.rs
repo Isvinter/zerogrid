@@ -144,7 +144,7 @@ fn a_file_is_taken_once() {
     let before = app.track_detail(id).unwrap().record;
     let second = take(&app, &hike(), ImportMode::Default);
     assert!(second.imported.is_empty());
-    assert_eq!((second.known, second.deleted), (vec![id], 0));
+    assert_eq!((second.known, second.deleted), (vec![id], vec![]));
     assert_eq!(app.list_tracks().unwrap(), vec![before]);
 }
 
@@ -180,14 +180,14 @@ fn a_deleted_tour_comes_back_only_if_wanted() {
     app.delete_track(id).unwrap();
     let again = take(&app, &hike(), ImportMode::Default);
     assert!(again.imported.is_empty() && again.known.is_empty());
-    assert_eq!(again.deleted, 1);
+    assert_eq!(again.deleted, vec![id]);
     assert!(app.list_tracks().unwrap().is_empty());
     // The same deleted recording twice in one file is one tour.
     let both = gpx(&[trk(Some("hike"), true), trk(Some("hike"), true)]);
-    assert_eq!(take(&app, &both, ImportMode::Default).deleted, 1);
+    assert_eq!(take(&app, &both, ImportMode::Default).deleted, vec![id]);
     let back = take(&app, &hike(), ImportMode::Recreate);
     assert_eq!(back.imported.len(), 1);
-    assert_eq!((back.imported[0].id, back.deleted), (id, 0));
+    assert_eq!((back.imported[0].id, back.deleted), (id, vec![]));
     assert_eq!(app.section_ids(id).unwrap(), sections);
     assert_eq!(app.list_tracks().unwrap().len(), 1);
 }
@@ -220,7 +220,7 @@ fn another_account_gets_an_id_of_its_own() {
     assert!(again.imported.is_empty());
     assert_eq!(again.known, vec![id]);
     app.delete_track(id).unwrap();
-    assert_eq!(take(&app, &hike(), ImportMode::Default).deleted, 1);
+    assert_eq!(take(&app, &hike(), ImportMode::Default).deleted, vec![id]);
     let back = take(&app, &hike(), ImportMode::Recreate);
     assert_eq!(back.imported[0].id, id);
     switch(&app, emma);
@@ -256,7 +256,7 @@ fn a_tour_from_before_the_account_is_known() {
     assert!(again.imported.is_empty());
     assert_eq!(again.known, vec![id]);
     app.delete_track(id).unwrap();
-    assert_eq!(take(&app, &hike(), ImportMode::Default).deleted, 1);
+    assert_eq!(take(&app, &hike(), ImportMode::Default).deleted, vec![id]);
 }
 
 #[test]

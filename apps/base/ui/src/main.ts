@@ -756,6 +756,13 @@ const publish = new PublishPanel({
 regions.publish = publish;
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
+  messageText: () => $("message").textContent ?? "",
+  // The sign-in page covers the message line, which is cleared once somebody signed in.
+  tellAtSignIn: (text) => {
+    const shown = accountGate.shown();
+    if (shown) accountGate.tell(text);
+    return shown;
+  },
   showError,
   showNotice,
   clearMessage,
@@ -1201,7 +1208,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   showAccountRow(overview);
   publish.setNoAccount(overview.state === "no_accounts");
   syncLine.setAccount(syncedAccount(overview));
-  tours.setSyncing(syncedAccount(overview) !== null);
+  tours.setAccount(syncedAccount(overview));
   route.setSyncing(syncedAccount(overview) !== null);
   // What a round of the last account took is not shown for this one.
   syncedTours = Promise.resolve();
@@ -1258,7 +1265,7 @@ async function loadAccounts(): Promise<void> {
       showAccountRow(accounts);
       publish.setNoAccount(accounts.state === "no_accounts");
       syncLine.setAccount(syncedAccount(accounts));
-      tours.setSyncing(syncedAccount(accounts) !== null);
+      tours.setAccount(syncedAccount(accounts));
       route.setSyncing(syncedAccount(accounts) !== null);
       // The counter on the rail shows from the start, whatever area is open.
       messagesView.reset(signedIn);

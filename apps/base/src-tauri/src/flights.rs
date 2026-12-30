@@ -8,7 +8,7 @@ use core_storage::HandTime;
 use tauri::AppHandle;
 use uuid::Uuid;
 
-use crate::commands::{blocking, blocking_job};
+use crate::commands::{blocking, blocking_job, blocking_job_of};
 use crate::error::CommandResult;
 
 #[tauri::command]
@@ -37,8 +37,12 @@ pub async fn flight_import(
     handle: AppHandle,
     path: String,
     mode: FlightMode,
+    account: Option<Uuid>,
 ) -> CommandResult<FlightImport> {
-    blocking_job(handle, move |app| app.import_flight(Path::new(&path), mode)).await
+    blocking_job_of(handle, account, move |app| {
+        app.import_flight(Path::new(&path), mode)
+    })
+    .await
 }
 
 /// Writes the original file of the chosen recording to `path`, never into the

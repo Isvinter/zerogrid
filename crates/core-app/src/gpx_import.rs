@@ -22,7 +22,7 @@ pub struct GpxImport {
     /// Recordings that were there already; nothing was changed.
     pub known: Vec<Uuid>,
     /// Recordings whose tour was deleted here; only with `ImportMode::Default`.
-    pub deleted: usize,
+    pub deleted: Vec<Uuid>,
 }
 
 /// The tracks of a GPX document, each with its activity: `activity`, or else
@@ -129,7 +129,7 @@ fn store(
     let mut taken = GpxImport {
         imported: Vec::new(),
         known: Vec::new(),
-        deleted: 0,
+        deleted: Vec::new(),
     };
     // A recording that is twice in the file counts once.
     let mut seen = HashSet::new();
@@ -151,8 +151,8 @@ fn store(
                 taken.known.push(id);
                 continue;
             }
-            Found::Deleted(_) if mode != ImportMode::Recreate => {
-                taken.deleted += 1;
+            Found::Deleted(id) if mode != ImportMode::Recreate => {
+                taken.deleted.push(id);
                 continue;
             }
             Found::Deleted(id) => {

@@ -4999,7 +4999,7 @@ async function tourChecks(
     api.trackRename = async (id) => void calls.push(`rename ${id}`);
     return calls;
   };
-  const newTour = async (file: string) => (await real.trackImportGpx(file, "hike", "default")).imported[0]!.id;
+  const newTour = async (file: string) => (await real.trackImportGpx(file, "hike", "default", null)).imported[0]!.id;
   const home = panel.selected()!.record.id;
 
   await check("bad_file_keeps_the_good_one", async () => {
@@ -5052,16 +5052,16 @@ async function tourChecks(
     const gpx = await gpxFile(4);
     const held = gate();
     const order: string[] = [];
-    api.trackImportGpx = async (path, activity, mode) => {
+    api.trackImportGpx = async (...file) => {
       order.push("tour");
       await held.opened;
-      const result = await real.trackImportGpx(path, activity, mode);
+      const result = await real.trackImportGpx(...file);
       order.push("tour done");
       return result;
     };
-    api.tourAddPhotos = (track, paths, offset) => {
+    api.tourAddPhotos = (track, ...rest) => {
       order.push(`photo for ${track === second ? "the tour shown then" : "another tour"}`);
-      return real.tourAddPhotos(track, paths, offset);
+      return real.tourAddPhotos(track, ...rest);
     };
     const first = panel.importPaths([gpx]);
     const next = panel.importPaths([fixture("tours/src/b.jpg")]);
@@ -5080,7 +5080,7 @@ async function tourChecks(
 
   const [third, fourth] = [await newTour(await gpxFile(5)), await newTour(await gpxFile(6))];
   for (const id of [third, fourth]) await real.noteAdd(id, null, "Alter Text");
-  await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0);
+  await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0, null);
   await panel.refresh();
   /** Holds back the next details of this tour after they were read. */
   const holdDetail = (tour: string) => {
@@ -6074,7 +6074,7 @@ async function listChecks(panel: ToursPanel, report: Record<string, unknown>): P
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const home = panel.selected()!.record.id;
   const more: string[] = [];
-  for (let i = 7; i < 11; i++) more.push((await api.trackImportGpx(await gpxFile(i), "hike", "default")).imported[0]!.id);
+  for (let i = 7; i < 11; i++) more.push((await api.trackImportGpx(await gpxFile(i), "hike", "default", null)).imported[0]!.id);
   await panel.refresh();
   const list = el("track-list");
   try {

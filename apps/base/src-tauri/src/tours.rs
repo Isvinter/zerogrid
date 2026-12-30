@@ -12,7 +12,7 @@ use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::account::Accounts;
-use crate::commands::blocking_job;
+use crate::commands::{blocking_job, blocking_job_of};
 use crate::error::CommandResult;
 use crate::media;
 use crate::photo_labels::commands::read_tours_in_background;
@@ -72,8 +72,9 @@ pub async fn tour_import(
     handle: AppHandle,
     path: String,
     mode: ImportMode,
+    account: Option<Uuid>,
 ) -> CommandResult<TourImport> {
-    let import = blocking_job(handle.clone(), move |app| {
+    let import = blocking_job_of(handle.clone(), account, move |app| {
         app.import_tour(Path::new(&path), mode)
     })
     .await?;
@@ -129,8 +130,9 @@ pub async fn tour_add_photos(
     track: Uuid,
     paths: Vec<String>,
     local_offset_min: i32,
+    account: Option<Uuid>,
 ) -> CommandResult<AddedPhotos> {
-    let added = blocking_job(handle.clone(), move |app| {
+    let added = blocking_job_of(handle.clone(), account, move |app| {
         Ok(add_photos(app, track, &paths, local_offset_min))
     })
     .await?;

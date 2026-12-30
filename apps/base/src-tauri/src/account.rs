@@ -31,7 +31,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use crate::book_selftest::SELFTEST_BOOKS_ENV;
-use crate::books::Books;
+use crate::books::{Books, owner_of};
 use crate::calendars::{Calendars, Count};
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{Claim, CommandError, CommandResult};
@@ -183,6 +183,25 @@ pub(crate) fn run_job<T>(
 ) -> Result<T, AppError> {
     let _job = accounts.job();
     operation(app)
+}
+
+/// Like [`run_job`], for a step of something longer that began in the account
+/// `owner` (`None`: without accounts). If another one is open by now, or nobody
+/// is signed in, it does nothing: `account_changed`.
+pub(crate) fn run_job_of<T>(
+    accounts: &Accounts,
+    app: &App,
+    owner: Option<Uuid>,
+    operation: impl FnOnce(&App) -> Result<T, AppError>,
+) -> CommandResult<T> {
+    let _job = accounts.job();
+    if owner_of(accounts.scope()).ok() != Some(owner) {
+        return Err(CommandError::new(
+            "account_changed",
+            "another account is open",
+        ));
+    }
+    Ok(operation(app)?)
 }
 
 /// Runs `change` once no job runs, waiting at most `wait`, else `busy` and
@@ -592,7 +611,7 @@ pub(crate) mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc;
 
-    use core_app::{AppListener, RecordingStatus};
+    use core_app::{AppListener, ImportMode, RecordingStatus};
     use core_location::{Fix, SourceStatus};
 
     use core_app::{OwnedCounts, SyncError, TransferEvent};
@@ -960,6 +979,67 @@ pub(crate) mod tests {
         // Once the job is done, the change goes through.
         let (result, _) = switch(&accounts, &app, Duration::from_millis(300), App::lock);
         assert!(result.is_ok());
+        drop(app);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A hike with times from which Base knows it again.
+    const HIKE: &str = r#"<gpx version="1.1"><trk><type>hiking</type><trkseg>
+<trkpt lat="47.1" lon="11.1"><time>2024-07-01T08:00:00Z</time></trkpt>
+<trkpt lat="47.2" lon="11.2"><time>2024-07-01T09:00:00Z</time></trkpt>
+</trkseg></trk></gpx>"#;
+
+    #[test]
+    fn an_import_ends_with_its_account() {
+        const PASSWORD: &str = "correct horse battery";
+        let (app, dir) = with_account("import", PASSWORD);
+        let mut storage = core_storage::Storage::open(&dir.join("outdoor.sqlite")).unwrap();
+        let kim = core_storage::AccountRow {
+            user_id: KIM,
+            login: "kim".into(),
+            ..storage.account(ALEX).unwrap().unwrap()
+        };
+        storage.save_account(&kim).unwrap();
+        drop(storage);
+        let accounts = Accounts::new(Arc::new(Viewer::new()));
+        let open = |user| {
+            let unlock = |app: &App| app.unlock(user, PASSWORD);
+            switch(&accounts, &app, Duration::ZERO, unlock).0.unwrap();
+        };
+        let take = |owner, xml: &str, mode| {
+            run_job_of(&accounts, &app, owner, |app| app.take_gpx(xml, None, mode))
+                .map_err(|e| e.code)
+        };
+        let tours = || app.list_tracks().unwrap().len();
+        let later = HIKE.replace("2024", "2025");
+
+        open(ALEX);
+        let first = take(Some(ALEX), HIKE, ImportMode::Default).unwrap();
+        app.delete_track(first.imported[0].id).unwrap();
+        let again = take(Some(ALEX), HIKE, ImportMode::Default).unwrap();
+        assert_eq!(again.deleted, vec![first.imported[0].id]);
+        // Between two files, and while the question about the deleted one is open.
+        open(KIM);
+        for (xml, mode) in [
+            (later.as_str(), ImportMode::Default),
+            (HIKE, ImportMode::Recreate),
+        ] {
+            assert_eq!(take(Some(ALEX), xml, mode).unwrap_err(), "account_changed");
+            assert_eq!(take(None, xml, mode).unwrap_err(), "account_changed");
+        }
+        assert_eq!(tours(), 0);
+        // Nor with nobody signed in, whatever the import began with.
+        switch(&accounts, &app, Duration::ZERO, App::lock)
+            .0
+            .unwrap();
+        for owner in [Some(ALEX), Some(KIM), None] {
+            let refused = take(owner, &later, ImportMode::Default).unwrap_err();
+            assert_eq!(refused, "account_changed");
+        }
+        // Its own account goes on where it was.
+        open(ALEX);
+        let back = take(Some(ALEX), HIKE, ImportMode::Recreate).unwrap();
+        assert_eq!((back.imported.len(), tours()), (1, 1));
         drop(app);
         std::fs::remove_dir_all(&dir).unwrap();
     }

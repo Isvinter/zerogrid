@@ -74,6 +74,30 @@ where
     .map_err(CommandError::from)
 }
 
+/// Like [`blocking_job`], for a file of an import that began in the account
+/// `owner`: `account_changed` if that is no longer open (see
+/// [`account::run_job_of`]). The page hears of a change later than it happens.
+pub(crate) async fn blocking_job_of<T, F>(
+    handle: AppHandle,
+    owner: Option<Uuid>,
+    operation: F,
+) -> CommandResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&App) -> Result<T, AppError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        account::run_job_of(
+            &handle.state::<Accounts>(),
+            &handle.state::<App>(),
+            owner,
+            operation,
+        )
+    })
+    .await
+    .map_err(|e| CommandError::task(&e))?
+}
+
 // --- map regions ------------------------------------------------------------
 
 #[tauri::command]
@@ -400,10 +424,14 @@ pub async fn track_import_gpx(
     path: String,
     activity: Option<Activity>,
     mode: ImportMode,
+    account: Option<Uuid>,
 ) -> CommandResult<GpxImport> {
     // Without the path, as errors are logged; the page names the file.
     let xml = std::fs::read_to_string(&path).map_err(|e| CommandError::io("GPX", &e))?;
-    blocking_job(handle, move |app| app.take_gpx(&xml, activity, mode)).await
+    blocking_job_of(handle, account, move |app| {
+        app.take_gpx(&xml, activity, mode)
+    })
+    .await
 }
 
 #[tauri::command]

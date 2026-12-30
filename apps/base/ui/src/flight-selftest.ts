@@ -2959,12 +2959,12 @@ export async function flightSelfTest(
       await until("exported", () => text("message") === t("tracks.exported", { path: written }));
       const recording = (await flightOf(id)).recordings[0]!;
       // The same file again is known, so it was written as it is.
-      const known = await real.flightImport(written, "default");
+      const known = await real.flightImport(written, "default", null);
       // Never into the folder of the originals.
       target = written.replace("export.igc", `flights/${recording.id}.igc`);
       clickElement(el("track-export"));
       await until("refused", () => text("message").startsWith(t("error.flight_export_folder")));
-      const still = (await real.flightImport(written, "default")).kind;
+      const still = (await real.flightImport(written, "default", null)).kind;
       tours.autoSave = null;
       const right = names[0] === igcName(recording.label, "") && none === 0 && known.kind === "known" && still === "known";
       return (right && calls.length === 2) || { names, calls, none, known, still };

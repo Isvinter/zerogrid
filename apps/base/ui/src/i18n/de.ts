@@ -202,6 +202,7 @@ export const de = {
   "tours.import.failed": "{files} nicht importiert: {names}",
   "tours.import.unsupported": "{files} mit unbekanntem Format: {names}",
   "tours.import.skipped": "{files} nicht hinzugefügt: {names}",
+  "tours.import.stopped": "Import beendet, weil das Konto gewechselt hat: {files} nicht importiert",
   "tours.import.more": "{names} und {count} weitere",
   "tours.delete.confirm": "„{name}“ mit allem Inhalt löschen? Die Tour enthält {photos} und {notes}.",
   "count.files.none": "Keine Dateien",
