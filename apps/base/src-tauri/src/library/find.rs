@@ -84,7 +84,7 @@ pub struct Hit {
 /// All photos of an account, the newest first; each content once.
 pub(super) struct All {
     state: State,
-    photos: Vec<Photo>,
+    pub photos: Vec<Photo>,
 }
 
 /// What the photos were read from.
@@ -97,20 +97,23 @@ struct State {
     zone: TimeZone,
 }
 
-struct Photo {
-    hit: Hit,
-    when: Option<When>,
+/// Without `Debug`: where it is and what it shows is private.
+pub(super) struct Photo {
+    pub hit: Hit,
+    pub when: Option<When>,
     /// Those that have it, also if it is shown as a photo of a tour.
-    folders: Vec<Uuid>,
-    label: Option<Description>,
+    pub folders: Vec<Uuid>,
+    pub label: Option<Description>,
     /// Its content; `None` for a photo of a tour that was not read yet.
-    print: Option<[u8; 32]>,
+    pub print: Option<[u8; 32]>,
+    /// In the data folder, if it is one of a tour and was there when this was read.
+    pub file: Option<String>,
 }
 
-struct When {
-    local_ms: i64,
+pub(super) struct When {
+    pub local_ms: i64,
     year: i32,
-    month: u8,
+    pub month: u8,
 }
 
 /// The time zone of this computer.
@@ -154,11 +157,13 @@ impl Photo {
             folders,
             label,
             print,
+            file: None,
         }
     }
 
     fn of_tour(
         photo: TourPhoto,
+        here: bool,
         print: Option<[u8; 32]>,
         twin: Option<LibraryPhoto>,
         zone: &TimeZone,
@@ -170,7 +175,10 @@ impl Photo {
         };
         let local_ms = photo.time_ms.and_then(|ms| local_of(ms, zone));
         let label = photo.label.or(label.map(to_tour));
-        Photo::new(hit, local_ms, folders, label.map(described), print)
+        Photo {
+            file: photo.file.filter(|_| here),
+            ..Photo::new(hit, local_ms, folders, label.map(described), print)
+        }
     }
 
     fn of_folder(photo: LibraryPhoto) -> Self {
@@ -204,6 +212,10 @@ impl Photo {
 }
 
 impl All {
+    pub fn scope(&self) -> Scope {
+        self.state.scope
+    }
+
     fn read(app: &App, library: &Library, zone: &TimeZone) -> CommandResult<All> {
         // The numbers before the photos: if something changes in between, they are
         // read again the next time. The tours say whose they are; so are the folders.
@@ -232,7 +244,7 @@ impl All {
                 continue;
             }
             let twin = print.and_then(|print| of_folders.remove(&print));
-            photos.push(Photo::of_tour(photo, print, twin, zone));
+            photos.push(Photo::of_tour(photo, here, print, twin, zone));
         }
         photos.extend(of_folders.into_values().map(Photo::of_folder));
         photos.sort_unstable_by_key(|Photo { hit, when, .. }| {
@@ -290,7 +302,7 @@ impl Photos {
     }
 
     /// The photos as they are now.
-    fn all(&self, app: &App, zone: &TimeZone) -> CommandResult<Arc<All>> {
+    pub(super) fn all(&self, app: &App, zone: &TimeZone) -> CommandResult<Arc<All>> {
         let library = self.library()?;
         let (scope, changes) = app.photo_changes();
         let state = State {
@@ -330,12 +342,18 @@ impl Photos {
         let names = who.as_deref().map_or(&nobody, Who::names);
         let found = all.find(query, &Search::new(&query.text, shows), names);
         meanwhile();
-        if app.photo_changes().0 != all.state.scope {
-            // It may have come into memory after the change.
-            self.forget_found();
-            return Err(CommandError::new("busy", "the account changed meanwhile"));
-        }
+        self.is_still_of(app, &all)?;
         Ok(found)
+    }
+
+    /// `busy` if another account is open by now.
+    pub(super) fn is_still_of(&self, app: &App, all: &All) -> CommandResult<()> {
+        if app.photo_changes().0 == all.state.scope {
+            return Ok(());
+        }
+        // It may have come into memory after the change.
+        self.forget_found();
+        Err(CommandError::new("busy", "the account changed meanwhile"))
     }
 
     /// Nothing of the photos stays in memory.

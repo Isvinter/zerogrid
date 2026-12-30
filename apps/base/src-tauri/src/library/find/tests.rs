@@ -1,4 +1,6 @@
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use core_app::MediaInput;
@@ -14,7 +16,7 @@ use crate::media::tests::fixture;
 use crate::photo_labels::hand_over;
 
 pub(crate) mod people;
-mod speed;
+pub(crate) mod speed;
 
 /// Two hours before UTC, where some photos are of the month before.
 pub(crate) fn west() -> TimeZone {
@@ -153,24 +155,29 @@ impl Setup {
 
     pub fn switch<T>(&self, change: impl FnOnce(&App) -> Result<T, core_app::AppError>) {
         let place = &self.place;
-        let (books, labels, photos) = (&place.books, &place.labels, &place.photos);
         let wait = std::time::Duration::ZERO;
-        let changed = switch_with_books(
-            &self.accounts,
-            &place.app,
-            books,
-            labels,
-            photos,
-            wait,
-            change,
-        );
+        let changed =
+            switch_with_books(&self.accounts, &place.app, place.belongings(), wait, change);
         changed.0.unwrap();
     }
 }
 
-/// A picture with something behind its end, which makes the content another one.
+/// A picture of its own for each content: its corner has another colour, or two of
+/// them would be the same photo for a calendar.
 fn picture(path: &Path, content: &str) {
-    let mut bytes = fs::read(fixture("a.jpg")).unwrap();
+    let mut drawn = image::open(fixture("a.jpg")).unwrap().to_rgb8();
+    let mut hasher = DefaultHasher::new();
+    content.hash(&mut hasher);
+    let [r, g, b, ..] = hasher.finish().to_le_bytes();
+    let (w, h) = (drawn.width() / 4, drawn.height() / 4);
+    for (x, y) in (0..w).flat_map(|x| (0..h).map(move |y| (x, y))) {
+        drawn.put_pixel(x, y, image::Rgb([r, g, b]));
+    }
+    let mut bytes = Vec::new();
+    let format = image::ImageFormat::Jpeg;
+    drawn
+        .write_to(&mut Cursor::new(&mut bytes), format)
+        .unwrap();
     bytes.extend(content.as_bytes());
     fs::write(path, bytes).unwrap();
 }

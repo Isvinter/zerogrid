@@ -1,5 +1,5 @@
-//! What is still to be done to the photo folders for an account, in a file:
-//! the accounts are in another database, so that something may come between.
+//! What is still to be done for an account to what is not in its database, as the
+//! photo folders and the calendars, in a file: something may come between.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::books::write_whole;
-
-const FILE: &str = "photos-pending.json";
 
 pub struct Notes {
     file: PathBuf,
@@ -23,14 +21,14 @@ pub struct Notes {
 pub struct Pending {
     /// Accounts that were removed from this device, or were about to be.
     pub removed: Vec<Uuid>,
-    /// The account that gets the folders of no account.
+    /// The account that gets what is of no account.
     pub claim_for: Option<Uuid>,
 }
 
 impl Notes {
-    pub fn at(data_dir: &Path) -> Notes {
+    pub fn at(data_dir: &Path, name: &str) -> Notes {
         Notes {
-            file: data_dir.join(FILE),
+            file: data_dir.join(name),
             writing: Mutex::default(),
         }
     }
@@ -56,7 +54,7 @@ impl Notes {
                 .and_then(|json| write_whole(&self.file, &json)),
         };
         if let Err(e) = noted {
-            eprintln!("error: what is to be done to the photo folders cannot be noted: {e}");
+            eprintln!("error: what is to be done for an account cannot be noted: {e}");
         }
     }
 }

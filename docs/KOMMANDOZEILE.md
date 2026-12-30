@@ -339,3 +339,82 @@ ein Modell bewertet hat. Darin steht zu jedem Foto:
 Ohne Note steht `null` da: Von fast gleichen Fotos kurz nacheinander wird nur das schärfste bewertet, und
 manchmal gibt das Modell keine brauchbare Antwort. Verschiedene Modelle sind verschieden streng; vergleiche
 deshalb eher `rank` als `mark`. Die Unterschriften und Texte stehen in `book.json`.
+
+## Fotokalender
+
+`book-cli calendar` macht aus einem Ordner mit Fotos einen Wandkalender als PDF, A4 quer: Deckblatt und zwölf
+Monatsblätter. Die Fotos liest es nur, es ändert nichts im Ordner. Auch dieser Befehl braucht `ffmpeg` (siehe
+[Fotobuch](#fotobuch)).
+
+```sh
+cargo run --release -p book-cli -- calendar ~/Bilder/Familie --begin 2028-01 --land bayern -o ~/Schreibtisch/kalender.pdf
+```
+
+Auf jedes Blatt kommen Fotos dieses Monats, gleich aus welchem Jahr. Es zählt das Aufnahmedatum in der Datei; Fotos
+ohne Datum fehlen im Kalender, und das Programm sagt, wie viele es sind. Unterordner zählen nicht mit. Gibt es für
+einen Monat kein Foto, nimmt es eines aus den Monaten daneben.
+
+Bilder in anderen Formaten, etwa RAW-Dateien, und Videos kommen nicht in den Kalender; auch das sagt das Programm. In
+den Ordner mit den Fotos schreibt es nie: PDF, Blätter und Arbeitsordner müssen woanders liegen.
+
+Ohne weitere Angabe bewertet `gemma4:31b` in Ollama höchstens 150 der Fotos (siehe [Mit einem
+Modell](#mit-einem-modell)). Mit `--plain` geht es ohne Modell; dann zählt nur, was sich messen lässt, etwa die
+Schärfe.
+
+| Angabe | Wirkung |
+|---|---|
+| `--begin 2028-07` | der erste Monat; der Kalender hat immer zwölf |
+| `--land nordrhein-westfalen` | Bundesland für die Feiertage; ohne Angabe stehen keine im Kalender |
+| `--days ~/tage.json` | Geburtstage und eigene Tage, siehe unten |
+| `--faces ~/auraface.onnx` | sucht Gesichter, siehe unten |
+| `--person 1` | diese Person soll vorkommen; mehrmals möglich, nur mit `--faces` |
+| `--sheets ~/blaetter` | schreibt jedes Blatt auch als Bild; der Ordner muss neu oder leer sein |
+| `--work ~/kalender-arbeit` | behält, was fertig ist; ein zweiter Aufruf macht damit weiter |
+| `--force` | ersetzt ein PDF, das es schon gibt |
+| `--model mistral-small3.2` | ein anderes Modell für die Bewertung |
+| `--plain` | fragt kein Modell |
+| `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
+
+Am Ende stehen da: was fehlt, welche Blätter Fotos unter 150 dpi haben, welche Eintragungen nicht in die Leiste
+passen und wie lange jeder Schritt gedauert hat.
+
+**Gesichter.** Mit `--faces` und der Datei des Modells AuraFace sucht das Programm auf allen Fotos nach Gesichtern und
+schneidet sie im Kalender möglichst nicht an. Base lädt dieses Modell, wenn man dort die Gesichtserkennung einschaltet;
+es liegt danach unter `~/.local/share/de.zeibig.zerogrid.base/models/auraface-v1.onnx`. Das Programm liest die Datei
+nur. Gesichter, die zusammengehören, bekommen eine Nummer, die Person mit den meisten Gesichtern die 1:
+
+```text
+Personen auf den Fotos, zu wählen mit --person <Nummer>:
+  1: 214 Gesichter
+  2: 96 Gesichter
+```
+
+Wer das ist, weiß das Programm nicht. Eine Person muss auf mindestens drei Fotos sein. Solange sich im Ordner nichts
+ändert, bleiben die Nummern gleich. Alles bleibt auf diesem Rechner.
+
+**Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die gefundenen Gesichter und die Noten jedes Modells im
+genannten Ordner. Ein zweiter Aufruf mit demselben Ordner sucht, kopiert und fragt nur, was noch fehlt, auch mit
+anderen Personen oder einem anderen Beginn. Der Ordner muss neu, leer oder von einem früheren Aufruf sein. Er enthält
+Fotos und Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
+
+Ohne `--work` liegen die Kopien der Fotos in einem vorläufigen Ordner, den das Programm am Ende löscht. Brichst du es
+mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-…`, und du kannst ihn löschen.
+
+**Geburtstage und eigene Tage** stehen in einer JSON-Datei, zum Beispiel `tage.json`:
+
+```json
+[
+  {"text": "Emma", "month": 8, "day": 21, "kind": {"birthday": {"born": 2025}}},
+  {"text": "Opa", "month": 2, "day": 29, "kind": {"birthday": {}}},
+  {"text": "Hochzeitstag", "month": 5, "day": 9, "kind": "yearly"},
+  {"text": "Umzug", "month": 3, "day": 1, "kind": {"once": 2028}}
+]
+```
+
+| Eintrag | Bedeutung |
+|---|---|
+| `text` | der Name bei einem Geburtstag, sonst der Text |
+| `month`, `day` | Monat und Tag als Zahlen |
+| `kind` | `{"birthday": {"born": 2025}}`: Geburtstag, im Kalender „Emma wird 3“; `{"birthday": {}}`: ohne Geburtsjahr, „Geburtstag Opa“; `"yearly"`: jedes Jahr; `{"once": 2028}`: nur in diesem Jahr |
+
+Ein Tag am 29. Februar steht in anderen Jahren am 28.

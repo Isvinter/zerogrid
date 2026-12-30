@@ -9,6 +9,8 @@ mod book_pages;
 mod book_selftest;
 mod books;
 mod build;
+mod calendar_selftest;
+mod calendars;
 mod close;
 mod commands;
 mod data_adoption;
@@ -19,10 +21,13 @@ mod flights;
 mod library;
 mod library_selftest;
 mod live;
+mod making;
 mod media;
 mod messages;
 mod model_download;
 mod pack;
+mod page_pictures;
+mod pdf_file;
 mod people_selftest;
 mod photo_labels;
 mod photo_selftest;
@@ -63,6 +68,7 @@ fn main() -> ExitCode {
         .and_then(|()| photo_selftest::check_folder())
         .and_then(|()| library_selftest::check_folder())
         .and_then(|()| people_selftest::check_folder())
+        .and_then(|()| calendar_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -119,6 +125,16 @@ fn main() -> ExitCode {
                 });
             },
         )
+        .register_asynchronous_uri_scheme_protocol(
+            calendars::pages::SCHEME,
+            |context, request, responder| {
+                // As for the books.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(calendars::pages::respond(&handle, &request));
+                });
+            },
+        )
         .on_window_event(close::on_window_event)
         .setup(|app| {
             let viewer = Arc::new(account::Viewer::new());
@@ -139,19 +155,27 @@ fn main() -> ExitCode {
             app.manage(book_selftest::start(&core, &mut books)?);
             let (of_folders, folders) = library_selftest::start(&core, &books)?;
             let (of_people, people) = people_selftest::start(&core, &books)?;
-            app.manage(
-                match (library_selftest::is_on(), people_selftest::is_on()) {
-                    (true, _) => of_folders,
-                    (_, true) => of_people,
-                    _ => photo_selftest::start(&core, &books)?,
-                },
-            );
+            let (of_calendar, made) = calendar_selftest::start(&core, &books)?;
+            app.manage(if library_selftest::is_on() {
+                of_folders
+            } else if people_selftest::is_on() {
+                of_people
+            } else if calendar_selftest::is_on() {
+                of_calendar
+            } else {
+                photo_selftest::start(&core, &books)?
+            });
             app.manage(folders);
+            app.manage(made);
+            let calendars = calendars::Calendars::new(&dir, books.making().clone());
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
             app.manage(people);
+            let accounts = account::Accounts::new(viewer);
+            calendars.finish_pending(&core, &accounts);
+            app.manage(calendars);
             app.manage(core);
-            app.manage(account::Accounts::new(viewer));
+            app.manage(accounts);
             // After what its thread needs: tours may be read as soon as it is there.
             app.manage(photo_labels::PhotoLabels::default());
             app.manage(build::Builds::new(&dir));
@@ -300,6 +324,23 @@ fn main() -> ExitCode {
             books::commands::book_pdf,
             books::commands::book_delete,
             books::commands::books_of_account,
+            calendars::commands::calendars_overview,
+            calendars::commands::calendar_check,
+            calendars::commands::calendar_create,
+            calendars::commands::calendar_cancel,
+            calendars::commands::calendar_resume,
+            calendars::commands::calendar_open,
+            calendars::commands::calendar_pdf,
+            calendars::commands::calendar_delete,
+            calendars::commands::calendar_preset,
+            calendars::commands::calendar_set_preset,
+            calendars::commands::calendar_take_days,
+            calendars::commands::calendar_set_days,
+            calendars::commands::calendar_edit,
+            calendars::commands::calendar_undo,
+            calendars::commands::calendar_copy,
+            calendars::commands::calendar_candidates,
+            calendars::commands::calendars_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,
@@ -447,6 +488,8 @@ fn main() -> ExitCode {
             library_selftest::selftest_library_do,
             people_selftest::selftest_people,
             people_selftest::selftest_people_do,
+            calendar_selftest::selftest_calendar,
+            calendar_selftest::selftest_calendar_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,
@@ -494,9 +537,10 @@ fn main() -> ExitCode {
                     if let Some(server) = handle.try_state::<selftest::TestServer>() {
                         server.shutdown();
                     }
-                    // Not waited for: what is done of a book is kept already.
+                    // Not waited for: what is done of a book or a calendar is kept
+                    // already.
                     if let Some(books) = handle.try_state::<books::Books>() {
-                        books.stop();
+                        books.making().stop();
                     }
                     // Nor is the model: it may still look at a photo.
                     if let Some(labels) = handle.try_state::<photo_labels::PhotoLabels>() {

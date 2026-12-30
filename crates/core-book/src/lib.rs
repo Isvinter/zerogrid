@@ -2,12 +2,14 @@
 //! book data and typesetting.
 
 pub mod book;
+pub mod calendar;
 mod checks;
 pub mod describe;
 pub mod edit;
 pub mod exif;
 pub mod facts;
 pub mod folder;
+mod folders;
 pub mod layout;
 pub mod model;
 pub mod picture;
@@ -34,7 +36,7 @@ pub use describe::{
 pub use edit::{Edit, EditError, add_photo, apply, texts_on};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
-pub use folder::from_folder;
+pub use folder::{from_folder, other_formats};
 pub use layout::{layouts, relayout};
 pub use model::{Judge, Kind, ModelError, Writer};
 pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model, thumb};

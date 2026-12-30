@@ -66,6 +66,9 @@ pub struct Memory {
     /// Held from reading what the user said to keeping it, so that nothing older
     /// takes its place.
     laying: Mutex<()>,
+    /// Held while it is calculated: whoever comes meanwhile waits, and mostly finds it
+    /// done. Taken before a job is, never while one is held.
+    calculating: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -203,6 +206,8 @@ impl Memory {
         zone: &TimeZone,
         meanwhile: impl FnOnce(),
     ) -> CommandResult<()> {
+        let calculating = self.calculating.lock();
+        let _calculating = calculating.unwrap_or_else(PoisonError::into_inner);
         let (owner, round, before) = {
             let _job = accounts.job();
             let Ok(owner) = owner_of(accounts.scope()) else {

@@ -169,14 +169,7 @@ impl Models {
         }
         let mut remarks = Vec::new();
         for (chosen, used) in [(state.chosen.judge, &judge), (state.chosen.writer, &writer)] {
-            if let (Some(chosen), Some(used)) = (chosen, used)
-                && chosen != *used
-            {
-                remarks.push(format!(
-                    "Das gewählte Modell „{chosen}“ gibt es in Ollama nicht mehr. \
-                     Geholfen hat „{used}“."
-                ));
-            }
+            remarks.extend(used.as_ref().and_then(|used| instead_of(chosen, used)));
         }
         remarks.dedup();
         if judge.is_none() {
@@ -217,6 +210,36 @@ impl Models {
             texts: self.texts.as_deref(),
         }
     }
+}
+
+/// What to tell if another model helped than the chosen one.
+fn instead_of(chosen: Option<String>, used: &str) -> Option<String> {
+    let chosen = chosen.filter(|chosen| chosen != used)?;
+    Some(format!(
+        "Das gewählte Modell „{chosen}“ gibt es in Ollama nicht mehr. Geholfen hat „{used}“."
+    ))
+}
+
+/// The one that judges the photos of a calendar, which needs no other, and what the
+/// user should know of the choice. Fails with words for the user, as [`Models::open`].
+pub fn judge(settings: &ModelSettings) -> Result<(Box<dyn Judge>, Option<String>), String> {
+    let of_calendar = |problem| match problem {
+        "ollama_old" => "Ollama ist zu alt für die Kalender.".to_owned(),
+        problem => words(problem).to_owned(),
+    };
+    let failed = |e: OllamaError| of_calendar(problem_of(&e));
+    let ollama = Ollama::at(settings.address()).map_err(failed)?;
+    let state = ModelState::ask(Ok(&ollama), settings);
+    let Some(name) = state.used.judge else {
+        return Err(match state.problem {
+            Some("no_model" | "model_missing") | None => {
+                "In Ollama ist kein Modell, das Fotos bewerten kann.".to_owned()
+            }
+            Some(problem) => of_calendar(problem),
+        });
+    };
+    let judge = ollama.judge(&name).map_err(failed)?;
+    Ok((judge, instead_of(state.chosen.judge, &name)))
 }
 
 /// The one that writes a single text, with the temperature of a caption or of the

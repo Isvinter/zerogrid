@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use core_app::{App, MediaKind};
 use core_book::{
-    Book, BookError, Done, Halt, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
-    Stage, Store, StoreError, Why, from_tours, notes_left_out, produce, words,
+    Book, BookError, Done, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
+    Store, StoreError, Why, from_tours, notes_left_out, produce, words,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -16,10 +16,11 @@ use uuid::Uuid;
 
 use crate::book_models::{ModelSettings, Models};
 use crate::error::CommandResult;
+use crate::making::{
+    Halted, NOT_WRITTEN, NOTHING_FOR_BOOK, PAGES, PHOTOS as PHOTOS_STAGE, STOPPED, name_of,
+};
 
 pub const SPEECH: &str = "speech";
-pub const PHOTOS_STAGE: &str = "photos";
-const PAGES: &str = "pages";
 
 const NO_SPEECH: &str = "Die Spracherkennung ist nicht eingerichtet";
 const SPEECH_FAILED: &str = "Die Umwandlung in Text ist gescheitert";
@@ -38,33 +39,6 @@ pub struct Work<'a> {
     pub tell: &'a (dyn Fn(&'static str, usize, usize) + Sync),
 }
 
-/// Why there is no book yet, with words for the user.
-struct Halted {
-    why: Why,
-    remarks: Vec<String>,
-}
-
-impl Halted {
-    fn failed(remark: &str) -> Halted {
-        Halted {
-            why: Why::Failed,
-            remarks: vec![remark.to_owned()],
-        }
-    }
-
-    fn gone(remark: String) -> Halted {
-        Halted {
-            why: Why::ModelGone,
-            remarks: vec![remark],
-        }
-    }
-}
-
-const STOPPED: Halted = Halted {
-    why: Why::Stopped,
-    remarks: Vec::new(),
-};
-
 impl From<StoreError> for Halted {
     fn from(error: StoreError) -> Self {
         Halted::failed(match error {
@@ -73,8 +47,13 @@ impl From<StoreError> for Halted {
             // Nobody reads it: there is no book any more.
             StoreError::Gone => "Das Buch ist gelöscht.",
             StoreError::Finished => "Das Buch ist schon fertig.",
-            // This book is not edited while it is made.
-            StoreError::Edit(_) => NOT_WRITTEN,
+            // This book is not edited while it is made, and the rest is of calendars.
+            StoreError::Edit(_)
+            | StoreError::CalendarEdit(_)
+            | StoreError::NoSpace
+            | StoreError::DaysDamaged
+            | StoreError::DaysNewer
+            | StoreError::Days(_) => NOT_WRITTEN,
             StoreError::Book(error) => return error.into(),
             StoreError::Io(why) => {
                 eprintln!("error: a book cannot be stored: {why}");
@@ -84,52 +63,13 @@ impl From<StoreError> for Halted {
     }
 }
 
-const NOT_WRITTEN: &str = "Lesen oder Schreiben ist gescheitert. Vielleicht ist kein Platz mehr \
-                           auf der Festplatte, oder das Programm ffmpeg fehlt.";
-
-impl From<BookError> for Halted {
-    fn from(error: BookError) -> Self {
-        Halted::failed(match error {
-            BookError::NoContent(_) => NOTHING,
-            BookError::Flight(_) => "Ein Flug kann nicht in ein Buch.",
-            BookError::Folder(_) | BookError::Tour(_) => {
-                "Eine Tour lässt sich nicht lesen. Vielleicht ist sie gelöscht."
-            }
-            BookError::Picture(_) => "Ein Foto lässt sich nicht vorbereiten.",
-            BookError::Typeset(_) => "Die Seiten lassen sich nicht setzen.",
-            BookError::Io(why) => {
-                eprintln!("error: a book cannot be made: {why}");
-                NOT_WRITTEN
-            }
-        })
-    }
-}
-
-const NOTHING: &str = "Für ein Buch ist nichts da: kein Foto, keine Strecke, keine Notiz.";
-
-impl From<Halt> for Halted {
-    fn from(halt: Halt) -> Self {
-        match halt {
-            Halt::Stopped => STOPPED,
-            Halt::Gone => Halted::gone("Das Modell antwortet nicht mehr.".to_owned()),
-            Halt::Failed(error) => error.into(),
-        }
-    }
-}
-
 /// Goes on with the book until it is finished or something halts it, and
 /// stores which of the two.
 pub fn run(work: &Work) {
-    let Err(Halted { why, remarks }) = make(work) else {
+    let Err(halted) = make(work) else {
         return;
     };
-    // Whatever happened after a stop, such as photos that went with their
-    // account, is not told: the user goes on or not.
-    let (why, remarks) = match work.is_stopped() {
-        true => (Why::Stopped, Vec::new()),
-        false => (why, remarks),
-    };
-    let stage = Progress::Unfinished(why);
+    let (stage, remarks) = halted.told(work.is_stopped());
     match work.store.set_stage(work.book, stage, remarks) {
         // Deleted meanwhile.
         Ok(()) | Err(StoreError::Gone) => {}
@@ -203,7 +143,7 @@ fn make(work: &Work) -> Result<(), Halted> {
     (work.tell)(PAGES, 0, 1);
     let mut remarks = lacks(&source, &produced);
     if produced.book.spreads.is_empty() {
-        remarks.insert(0, NOTHING.to_owned());
+        remarks.insert(0, NOTHING_FOR_BOOK.to_owned());
         return Err(Halted {
             why: Why::Failed,
             remarks,
@@ -221,15 +161,6 @@ fn finish(work: &Work, book: &Book, remarks: Vec<String>) -> Result<(), Halted> 
     match work.store.finish(work.book, book, remarks) {
         Ok(()) | Err(StoreError::Finished) => Ok(()),
         Err(error) => Err(error.into()),
-    }
-}
-
-fn name_of(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Photos => PHOTOS_STAGE,
-        Stage::Judge => "judge",
-        Stage::Captions => "captions",
-        Stage::Texts => "texts",
     }
 }
 

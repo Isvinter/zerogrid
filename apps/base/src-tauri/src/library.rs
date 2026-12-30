@@ -13,8 +13,10 @@ pub mod commands;
 pub(crate) mod find;
 mod job;
 pub mod media;
-mod notes;
+pub(crate) mod notes;
+pub mod offers;
 mod photo;
+pub mod pick;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -37,6 +39,8 @@ use crate::error::{CommandError, CommandResult};
 use crate::faces::Faces;
 
 const NOTHING_YET: ReadProgress = ReadProgress { done: 0, total: 0 };
+
+const PENDING: &str = "photos-pending.json";
 
 type Code = &'static str;
 
@@ -223,7 +227,7 @@ impl Photos {
             library,
             faces,
             data_dir: data_dir.to_owned(),
-            notes: Notes::at(data_dir),
+            notes: Notes::at(data_dir, PENDING),
             run: Mutex::default(),
             tidying: AtomicUsize::default(),
             tidied: Condvar::default(),

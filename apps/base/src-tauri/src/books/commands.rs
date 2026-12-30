@@ -12,13 +12,13 @@ use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use super::forms::{BooksOverview, Candidates, OpenBook, OrderForm};
-use super::pdf::SavedPdf;
 use super::{Books, Started, not_found, owner_of};
 use crate::account::Accounts;
 use crate::book_job::{self, Work};
 use crate::book_models::{ModelSettings, ModelState};
 use crate::build::blocking;
 use crate::error::{CommandError, CommandResult};
+use crate::pdf_file::SavedPdf;
 use crate::{photo_labels, whisper};
 
 const CHANGED_EVENT: &str = "books:changed";
@@ -171,7 +171,7 @@ pub async fn book_check(handle: AppHandle, tours: Vec<Uuid>) -> CommandResult<Bo
 }
 
 /// Returns at once; the book is made in the background. `plain`: without
-/// models. `book_busy` while one is being made.
+/// models. `book_busy` while one is being made, or a calendar.
 #[tauri::command]
 pub async fn book_create(handle: AppHandle, order: OrderForm, plain: bool) -> CommandResult<Uuid> {
     blocking(handle, move |handle| {
@@ -244,9 +244,9 @@ pub async fn book_candidates(
 
 /// Another text for a place of the book, only proposed: nothing is stored.
 /// `null` if the model had none that is good enough, or there is nothing to
-/// write from. `book_busy` while any book is being made, `book_rewriting` while
-/// another text is written. `wish`: what the user wants of the text;
-/// `wish_too_long` above [`core_book::WISH_CHARS`].
+/// write from. `book_busy` while any book or calendar is being made,
+/// `book_rewriting` while another text is written. `wish`: what the user wants
+/// of the text; `wish_too_long` above [`core_book::WISH_CHARS`].
 #[tauri::command]
 pub async fn book_rewrite(
     handle: AppHandle,

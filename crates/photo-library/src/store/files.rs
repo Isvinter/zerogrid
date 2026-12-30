@@ -1,14 +1,16 @@
 //! Where the photos are, and whether anything changed since they were read.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::fs::{self, File, Metadata};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use rusqlite::params;
 use uuid::Uuid;
 
 use super::{Library, mtime_ns, owner_key, path_of};
+use crate::read::spread;
 use crate::{LibraryError, Owner};
 
 /// A file as it was when it was read.
@@ -32,7 +34,97 @@ impl Kept {
     }
 }
 
+/// No link is followed.
+fn is_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file())
+}
+
+struct Root {
+    id: Uuid,
+    path: PathBuf,
+    /// Its photos and where they are in it, without missing ones.
+    files: Vec<(Uuid, PathBuf)>,
+}
+
+impl Root {
+    /// Whether one of its files is there: some spread over all are looked for first,
+    /// and all only if none of these is. Without any the folder itself counts. An
+    /// empty mount point has none of them.
+    fn is_connected(&self) -> bool {
+        // Some disks are only mounted when their folder is entered.
+        if fs::read_dir(&self.path).is_err() {
+            return false;
+        }
+        let is_there = |(_, file): &(Uuid, PathBuf)| is_file(&self.path.join(file));
+        let files = &self.files;
+        files.is_empty() || spread(files).any(is_there) || files.iter().any(is_there)
+    }
+}
+
+/// Without `Debug`: paths are private.
+#[derive(Default)]
+pub struct Reachable {
+    /// A file of each photo that is in a folder that is connected now. Whether it is
+    /// there is only looked at if there are several to choose from.
+    pub files: HashMap<Uuid, PathBuf>,
+    /// The folders that are not connected.
+    pub away: Vec<Uuid>,
+}
+
 impl Library {
+    /// Where the photos of all folders are now. Opens no file and looks only for a
+    /// few of each folder, and for the photos that have several, so it is quick for
+    /// many.
+    pub fn reachable(&self, owner: Owner) -> Result<Reachable, LibraryError> {
+        let mut found = Reachable::default();
+        for folder in self.roots(owner)? {
+            // The disk may be slow or hang, so it is not asked under the lock.
+            if !folder.is_connected() {
+                found.away.push(folder.id);
+                continue;
+            }
+            for (photo, file) in folder.files {
+                match found.files.entry(photo) {
+                    Entry::Vacant(place) => drop(place.insert(folder.path.join(file))),
+                    Entry::Occupied(mut place) => {
+                        if !is_file(place.get()) {
+                            place.insert(folder.path.join(file));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn roots(&self, owner: Owner) -> Result<Vec<Root>, LibraryError> {
+        let mut conn = self.conn();
+        // Both are read of one state.
+        let tx = conn.transaction()?;
+        let mut stmt = tx.prepare("SELECT id, path FROM folders WHERE owner = ?1 ORDER BY id")?;
+        let roots = stmt.query_map([owner_key(owner)], |row| {
+            let path = path_of(&row.get::<_, Vec<u8>>(1)?);
+            Ok(Root {
+                id: row.get(0)?,
+                path,
+                files: Vec::new(),
+            })
+        })?;
+        let mut stmt = tx.prepare(
+            "SELECT photo, path FROM files WHERE folder = ?1 AND missing = 0 ORDER BY path",
+        )?;
+        let mut all = Vec::new();
+        for root in roots {
+            let mut root = root?;
+            let files = stmt.query_map([root.id], |row| {
+                Ok((row.get(0)?, path_of(&row.get::<_, Vec<u8>>(1)?)))
+            })?;
+            root.files = files.collect::<Result<_, _>>()?;
+            all.push(root);
+        }
+        Ok(all)
+    }
+
     /// Counts on with every row that is written, whatever it is of: what was read
     /// before still holds while this number is the same.
     pub fn changes(&self) -> u64 {

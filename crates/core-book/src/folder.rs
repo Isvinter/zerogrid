@@ -42,10 +42,7 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
         if shown.starts_with('.') {
             continue;
         }
-        let kind = file
-            .extension()
-            .map(|e| e.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
+        let kind = ending(&file);
         match kind.as_str() {
             "gpx" => match read_tracks(&file) {
                 Ok(read) => {
@@ -108,6 +105,28 @@ pub fn from_folder(dir: &Path, zone: &dyn Fn(i64) -> i32) -> Result<Source, Book
         return Err(BookError::NoContent(source.problems));
     }
     Ok(source)
+}
+
+/// The pictures and videos of `dir` that [`from_folder`] leaves out: the ending
+/// of each, in small letters.
+pub fn other_formats(dir: &Path) -> Result<Vec<String>, BookError> {
+    let files = files(dir).map_err(|e| BookError::Folder(format!("{}: {e}", dir.display())))?;
+    let hidden = |file: &PathBuf| {
+        let name = file.file_name().unwrap_or_default();
+        name.as_encoded_bytes().starts_with(b".")
+    };
+    let shown = files.iter().filter(|file| !hidden(file));
+    let endings = shown.map(|file| ending(file));
+    Ok(endings
+        .filter(|kind| OTHER_FORMATS.contains(&kind.as_str()))
+        .collect())
+}
+
+/// In small letters; empty if there is none.
+fn ending(file: &Path) -> String {
+    let ending = file.extension();
+    let ending = ending.map(|ending| ending.to_string_lossy().to_ascii_lowercase());
+    ending.unwrap_or_default()
 }
 
 /// `kinds` are the endings of the files, one for each.
@@ -347,6 +366,7 @@ mod tests {
         let source = from_folder(dir.path(), &zone).unwrap();
         assert_eq!(source.photos.len(), 6);
         assert!(source.problems.is_empty());
+        assert!(other_formats(dir.path()).unwrap().is_empty());
     }
 
     #[test]
@@ -367,6 +387,8 @@ mod tests {
             problems(),
             ["5 Bilder oder Videos in anderen Formaten fehlen im Buch (.avif, .dng, .mov, .tiff)"]
         );
+        let endings = other_formats(dir.path()).unwrap();
+        assert_eq!(endings, ["mov", "mov", "dng", "tiff", "avif"]);
     }
 
     #[test]

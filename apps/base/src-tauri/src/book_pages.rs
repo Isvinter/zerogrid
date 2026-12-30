@@ -11,63 +11,25 @@
 //! is always the part as it is now. Whatever is not in a book of the open
 //! account is 404.
 
-use std::collections::VecDeque;
-use std::sync::{Mutex, PoisonError};
-
-use core_book::{Book, PHOTOS, Part, part_key, preview, thumb};
+use core_book::{Book, Part, part_key, preview};
 use core_storage::Scope;
-use tauri::http::{Request, Response, StatusCode, Uri, header};
+use tauri::http::{Request, Response, Uri};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use crate::account::Accounts;
 use crate::books::Books;
-use crate::media::{Slots, failure, response};
+use crate::page_pictures::{self, Found, parts_of};
 
 pub const SCHEME: &str = "book";
-/// In pixels.
-const WIDTHS: (u32, u32) = (200, 3000);
-const USUAL_WIDTH: u32 = 1200;
-const MOST_KEPT: usize = 60;
 const PAGE_MM: f32 = 297.0;
 const MM_PER_INCH: f32 = 25.4;
-
-/// Each takes several processors and a lot of memory.
-static DRAWING: Slots = Slots::new(2);
-/// Many are asked for at once, and each is large before it is small.
-static SHRINKING: Slots = Slots::new(4);
 
 /// The parts in the order they are read.
 pub fn parts(book: &Book) -> Vec<Part> {
     let spreads = (0..book.spreads.len()).map(Part::Spread);
     let front = std::iter::once(Part::Cover);
     front.chain(spreads).chain([Part::Back]).collect()
-}
-
-/// A book, the key of the part and the width of the picture.
-type Key = (Uuid, String, u32);
-
-/// The pictures drawn last, the latest at the end.
-#[derive(Default)]
-pub struct Pages(Mutex<VecDeque<(Key, Vec<u8>)>>);
-
-impl Pages {
-    fn get(&self, key: &Key) -> Option<Vec<u8>> {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = kept.iter().position(|(known, _)| known == key)?;
-        let found = kept.remove(at)?;
-        let picture = found.1.clone();
-        kept.push_back(found);
-        Some(picture)
-    }
-
-    fn put(&self, key: Key, picture: Vec<u8>) {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.push_back((key, picture));
-        if kept.len() > MOST_KEPT {
-            kept.pop_front();
-        }
-    }
 }
 
 /// Answers one request to the scheme. Blocking: reads files and draws.
@@ -78,87 +40,40 @@ pub fn respond(handle: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u
 }
 
 fn answer(books: &Books, scope: &dyn Fn() -> Scope, uri: &Uri) -> Response<Vec<u8>> {
-    let asked_by = scope();
-    let found = picture(books, asked_by, uri);
-    // Another account may have been opened while it was drawn.
-    let found = found.filter(|_| scope() == asked_by);
-    let mut answer = match found {
-        None => failure(StatusCode::NOT_FOUND, "not found"),
-        Some(None) => failure(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "the page cannot be drawn",
-        ),
-        Some(Some(jpeg)) => response(StatusCode::OK, "image/jpeg", jpeg),
-    };
-    // Kept here, where it is known whose it is.
-    let headers = answer.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store"),
-    );
-    answer
+    page_pictures::answer(scope, |asked_by| picture(books, asked_by, uri))
 }
 
-/// `None`: there is no such picture; `Some(None)`: it cannot be drawn.
-fn picture(books: &Books, scope: Scope, uri: &Uri) -> Option<Option<Vec<u8>>> {
-    let mut path = uri.path().strip_prefix('/')?.split('/');
-    let (id, kind, which) = (path.next()?, path.next()?, path.next()?);
-    if path.next().is_some() {
-        return None;
-    }
-    let id: Uuid = id.parse().ok()?;
+fn picture(books: &Books, scope: Scope, uri: &Uri) -> Found {
+    let (id, kind, which) = parts_of(uri)?;
     let book = books.book(scope, id).ok()?;
     let folder = books.store().folder(id);
     match kind {
         "part" => {
             let part = *parts(&book).get(which.parse::<usize>().ok()?)?;
-            let width = width_of(uri.query().unwrap_or_default());
-            let key = (id, part_key(&book, part), width);
-            let kept = || books.pages().get(&key);
-            if let Some(kept) = kept() {
-                return Some(Some(kept));
-            }
-            let _slot = DRAWING.take();
-            // Another request may have drawn it meanwhile.
-            if let Some(kept) = kept() {
-                return Some(Some(kept));
-            }
             let across = match part {
                 Part::Cover | Part::Back => PAGE_MM,
                 Part::Spread(_) => 2.0 * PAGE_MM,
             };
-            let drawn = preview(&book, &folder, part, width as f32 * MM_PER_INCH / across);
-            // Without why: that would name the day.
-            let drawn = drawn.map_err(|_| eprintln!("error: a page of a book cannot be drawn"));
-            let drawn = drawn.ok();
-            if let Some(jpeg) = &drawn {
-                books.pages().put(key, jpeg.clone());
-            }
-            Some(drawn)
+            let pages = books.pages();
+            Some(pages.page(id, part_key(&book, part), uri.query(), |width| {
+                preview(&book, &folder, part, width as f32 * MM_PER_INCH / across)
+            }))
         }
         "photo" => {
             let photo: Uuid = which.parse().ok()?;
             book.photos.get(&photo)?;
-            let copy = folder.join(PHOTOS).join(format!("{photo}.jpg"));
-            if uri.query() != Some("thumb") {
-                return Some(Some(std::fs::read(copy).ok()?));
-            }
-            let _slot = SHRINKING.take();
-            Some(thumb(&copy).ok())
+            page_pictures::photo(&folder, photo, uri.query())
         }
         _ => None,
     }
 }
 
-fn width_of(query: &str) -> u32 {
-    let given = query.split('&').find_map(|one| one.strip_prefix("w="));
-    let width = given.and_then(|w| w.parse().ok()).unwrap_or(USUAL_WIDTH);
-    width.clamp(WIDTHS.0, WIDTHS.1)
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+
+    use core_book::PHOTOS;
+    use tauri::http::header;
 
     use super::*;
     use crate::books::tests::{KIM, Place};
@@ -285,8 +200,6 @@ mod tests {
         assert!(width(0, "400").abs_diff(400) <= 1);
         assert!(width(1, "900").abs_diff(900) <= 2);
         assert!(width(0, "7").abs_diff(200) <= 1);
-        assert_eq!(width_of("w=9999&k=1"), 3000);
-        assert_eq!(width_of("k=1&w=wide"), USUAL_WIDTH);
 
         // Without its photos it can only come from memory, by the width too.
         std::fs::remove_dir_all(place.books.store().folder(id).join(PHOTOS)).unwrap();
@@ -303,19 +216,5 @@ mod tests {
             .unwrap();
         let changed = get(&place, MINE, &format!("{id}/part/0?k=x&w=400"));
         assert_eq!(changed.status(), 500);
-    }
-
-    #[test]
-    fn only_the_latest_pictures_are_kept() {
-        let pages = Pages::default();
-        let key = |n: u32| (Uuid::nil(), "k".to_owned(), n);
-        for n in 0..MOST_KEPT as u32 {
-            pages.put(key(n), vec![1]);
-        }
-        assert!(pages.get(&key(0)).is_some());
-        pages.put(key(1000), vec![1]);
-        // The first was looked at since, so the second went.
-        assert!(pages.get(&key(0)).is_some() && pages.get(&key(1)).is_none());
-        assert_eq!(pages.0.lock().unwrap().len(), MOST_KEPT);
     }
 }

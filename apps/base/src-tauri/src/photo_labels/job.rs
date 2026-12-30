@@ -108,7 +108,8 @@ impl Work<'_> {
         }
     }
 
-    /// Until no book is made and no text written, nor one a short while ago.
+    /// Until no book or calendar is made and no text written, nor one a short while
+    /// ago.
     fn wait_for_books(&self) -> Result<(), Halt> {
         self.go_on()?;
         while self.books.is_busy() {

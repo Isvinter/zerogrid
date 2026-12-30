@@ -66,6 +66,9 @@
  *    with drawn photos and a finder in place of the model, report, exit, see
  *    people-selftest.ts. Then with OUTDOOR_SELFTEST_PEOPLE_PART=restart: look at them
  *    after a new start.
+ *  - OUTDOOR_SELFTEST_CALENDAR=1: make, change, copy and save a photo calendar with
+ *    drawn photos and a played Ollama, report, exit, see calendar-selftest.ts. Then
+ *    with OUTDOOR_SELFTEST_CALENDAR_PART=restart: look at it after a new start.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -108,6 +111,8 @@ import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
+import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import type { CalendarView } from "./calendar-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
 import type { FoldersPage } from "./folders-view";
@@ -1009,9 +1014,11 @@ export async function openSection(section: Section): Promise<void> {
   const row =
     section === "creative-new"
       ? "books-new"
-      : area === "maps"
-        ? `maps-row-${section.slice("maps-".length)}`
-        : `settings-${section}`;
+      : section === "creative-calendar-new"
+        ? "calendars-new"
+        : area === "maps"
+          ? `maps-row-${section.slice("maps-".length)}`
+          : `settings-${section}`;
   clickElement(document.getElementById(row) as HTMLElement);
   await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
 }
@@ -1149,7 +1156,7 @@ const SETTINGS_PAGE_IDS: Record<string, string[]> = {
   ],
   speech: ["speech-status", "speech-help", "whisper-download", "whisper-cancel", "whisper-progress", "whisper-language"],
   "creative-models": [
-    "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status",
+    "book-models-address", "book-models-check", "book-models-judge", "book-models-writer", "book-models-status", "creative-days-open",
   ],
   folders: ["folders-failed", "folders-add", "folders-list", "folders-live"],
   people: ["people-forget"],
@@ -3956,7 +3963,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "creative", "creative-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
+      "plan", "tours", "stats", "creative", "creative-new", "creative-calendar-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
       "settings", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
@@ -6244,6 +6251,7 @@ export async function runDiagnostics(
   folders: FoldersPage,
   library: LibraryView,
   people: PeopleSettings,
+  calendarView: CalendarView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6272,6 +6280,8 @@ export async function runDiagnostics(
   if (madeFolders) return librarySelfTest(folders, madeFolders);
   const madePeople = await invoke<PeopleSelftestSetup | null>("selftest_people");
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
+  const madeCalendar = await calendarSetup();
+  if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

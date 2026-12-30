@@ -1,5 +1,5 @@
 //! Photo books: the commands of the page. A book is made in the background,
-//! one at a time (see [`book_job`]), with its progress as `books:progress`;
+//! one at a time (see [`Making`]), with its progress as `books:progress`;
 //! `books:changed` says that the list may have changed.
 //!
 //! A book belongs to the account it was made in. Every command and every
@@ -30,10 +30,10 @@ use self::forms::{
     BookEntry, BooksOverview, MostChars, OpenBook, Size, day_forms, open_parts, photo_forms,
     wanted_maps,
 };
-use crate::book_job;
 use crate::book_models::ModelSettings;
-use crate::book_pages::Pages;
 use crate::error::{CommandError, CommandResult};
+use crate::making::{Making, Step, What, busy};
+use crate::page_pictures::Pages;
 
 const SETTINGS: &str = "settings.json";
 const MOST_MAP_BYTES: usize = 20_000_000;
@@ -46,7 +46,7 @@ const REST_AFTER_TEXT: Duration = Duration::from_secs(120);
 pub struct Books {
     store: Store,
     data_dir: PathBuf,
-    running: Mutex<Option<Running>>,
+    making: Arc<Making>,
     /// Whether a model writes a single text anew, see [`Books::alone`].
     rewriting: AtomicBool,
     /// When the last of them was written or given up.
@@ -55,20 +55,12 @@ pub struct Books {
     pages: Pages,
 }
 
-struct Running {
-    owner: Option<Uuid>,
-    stop: Arc<AtomicBool>,
-    progress: RunningBook,
-}
-
 /// How far the book is that is being made.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RunningBook {
     book: Uuid,
-    stage: &'static str,
-    done: usize,
-    /// 0: not known yet.
-    total: usize,
+    #[serde(flatten)]
+    step: Step,
 }
 
 /// A book that counts as being made until [`Books::end`].
@@ -99,10 +91,6 @@ pub fn owner_of(scope: Scope) -> CommandResult<Option<Uuid>> {
     }
 }
 
-fn busy() -> CommandError {
-    CommandError::new("book_busy", "a book is being made")
-}
-
 fn not_found() -> CommandError {
     StoreError::Gone.into()
 }
@@ -112,7 +100,7 @@ impl Books {
         Books {
             store: Store::at(data_dir),
             data_dir: data_dir.to_owned(),
-            running: Mutex::default(),
+            making: Arc::default(),
             rewriting: AtomicBool::default(),
             written: Mutex::default(),
             rest: REST_AFTER_TEXT,
@@ -133,8 +121,9 @@ impl Books {
         &self.pages
     }
 
-    fn running(&self) -> MutexGuard<'_, Option<Running>> {
-        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The place for what is being made, which the calendars share.
+    pub fn making(&self) -> &Arc<Making> {
+        &self.making
     }
 
     fn written(&self) -> MutexGuard<'_, Option<Instant>> {
@@ -148,10 +137,11 @@ impl Books {
         (!was).then(|| Alone(self))
     }
 
-    /// Whether the photos have to leave the model alone: a book is being made or
-    /// a text written, whosever it is, or one was written a short while ago.
+    /// Whether the photos have to leave the model alone: a book or a calendar is
+    /// being made or a text written, whosever it is, or one was written a short
+    /// while ago.
     pub fn is_busy(&self) -> bool {
-        self.running().is_some() || self.rewriting.load(Ordering::SeqCst) || self.rests()
+        self.making.is_busy() || self.rewriting.load(Ordering::SeqCst) || self.rests()
     }
 
     fn rests(&self) -> bool {
@@ -163,13 +153,6 @@ impl Books {
         let state = self.store.state(book).ok();
         let finished = state.filter(|state| state.stage == Progress::Finished);
         finished.map_or_else(Vec::new, |state| state.order.tours)
-    }
-
-    /// Stops the book that is being made, whosever it is; does not wait.
-    pub fn stop(&self) {
-        if let Some(running) = self.running().as_ref() {
-            running.stop.store(true, Ordering::SeqCst);
-        }
     }
 
     /// The books made without an account become those of the open one.
@@ -196,13 +179,11 @@ impl Books {
         if order.tours.is_empty() {
             return Err(CommandError::new("book_empty", "there is no tour"));
         }
-        let mut running = self.running();
-        if running.is_some() {
-            return Err(busy());
-        }
+        let free = self.making.free()?;
         // Its tours are read later: that takes a while.
         let book = self.store.create(owner, order, &Source::default())?;
-        Ok(start(&mut running, book, owner))
+        let stop = free.begin(What::Book, book, owner);
+        Ok(Started { book, owner, stop })
     }
 
     /// Goes on with a book that is not finished.
@@ -216,37 +197,25 @@ impl Books {
             Ok(_) | Err(StoreError::Gone) => {}
             Err(e) => return Err(e.into()),
         }
-        let mut running = self.running();
-        if running.is_some() {
-            return Err(busy());
-        }
-        Ok(start(&mut running, book, owner))
+        let stop = self.making.free()?.begin(What::Book, book, owner);
+        Ok(Started { book, owner, stop })
     }
 
     /// The thread of the book is over.
     fn end(&self) {
-        *self.running() = None;
+        self.making.end();
     }
 
     fn cancel(&self, scope: Scope) -> CommandResult<()> {
-        let owner = owner_of(scope)?;
-        if let Some(running) = self.running().as_ref().filter(|r| r.owner == owner) {
-            running.stop.store(true, Ordering::SeqCst);
-        }
+        self.making.cancel(What::Book, owner_of(scope)?);
         Ok(())
     }
 
     /// Notes how far the book is; returns that to be told.
     fn progress(&self, stage: &'static str, done: usize, total: usize) -> Option<RunningBook> {
-        let mut running = self.running();
-        let progress = &mut running.as_mut()?.progress;
-        *progress = RunningBook {
-            stage,
-            done,
-            total,
-            ..*progress
-        };
-        Some(progress.clone())
+        let step = Step { stage, done, total };
+        let book = self.making.note(step)?;
+        Some(RunningBook { book, step })
     }
 
     fn overview(&self, scope: Scope) -> BooksOverview {
@@ -256,11 +225,8 @@ impl Books {
                 running: None,
             };
         };
-        let running = self
-            .running()
-            .as_ref()
-            .filter(|r| r.owner == owner)
-            .map(|r| r.progress.clone());
+        let running = self.making.of(What::Book, owner);
+        let running = running.map(|(book, step)| RunningBook { book, step });
         let books = self.store.list(owner);
         BooksOverview {
             books: books.into_iter().map(BookEntry::from).collect(),
@@ -375,8 +341,7 @@ impl Books {
         // Finds also one whose state cannot be read.
         let entry = self.store.entry(id, owner_of(scope)?);
         entry.ok_or_else(not_found)?;
-        let is_it = |running: &Running| running.progress.book == id;
-        if self.running().as_ref().is_some_and(is_it) {
+        if self.making.is_making(id) {
             return Err(busy());
         }
         Ok(self.store.delete(id)?)
@@ -404,21 +369,6 @@ impl Books {
     }
 }
 
-fn start(running: &mut Option<Running>, book: Uuid, owner: Option<Uuid>) -> Started {
-    let stop = Arc::new(AtomicBool::new(false));
-    *running = Some(Running {
-        owner,
-        stop: Arc::clone(&stop),
-        progress: RunningBook {
-            book,
-            stage: book_job::PHOTOS_STAGE,
-            done: 0,
-            total: 0,
-        },
-    });
-    Started { book, owner, stop }
-}
-
 /// Whether it names a file in the folder itself.
 fn is_plain(name: &str) -> bool {
     Path::new(name).file_name().is_some_and(|file| file == name)
@@ -439,7 +389,7 @@ pub(crate) fn write_whole(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// The errors of `tempfile` name the whole path; what is left says why. Those of
 /// the system itself name none.
-fn without_path(e: io::Error) -> io::Error {
+pub(crate) fn without_path(e: io::Error) -> io::Error {
     match e.raw_os_error() {
         Some(_) => e,
         None => e.kind().into(),

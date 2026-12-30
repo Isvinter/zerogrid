@@ -14,8 +14,8 @@ use picture_tools::{Failed, Format, TOOLS, Tools, color_profile, run, upright};
 use serde::{Deserialize, Serialize};
 
 use crate::BookError;
+use crate::folders::part_of;
 use crate::source::Photo;
-use crate::store::part_of;
 use crate::work::{Done, Halt, Run, Stage};
 
 /// The longer side of a book copy, at most: 300 dpi across a page of 297 mm.
@@ -37,7 +37,7 @@ const SMALL_QUALITY: u8 = 85;
 const SHARPNESS_SIDE: u32 = 512;
 /// The most photos that are worked on at a time; each may take 30 MB.
 pub(crate) const MAX_THREADS: usize = 4;
-const MM_PER_INCH: f32 = 25.4;
+pub(crate) const MM_PER_INCH: f32 = 25.4;
 const NOT_READ: &str = "it cannot be read or is no picture of a known format";
 const NOT_DECODED: &str = "it cannot be decoded";
 
@@ -462,6 +462,65 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     let image = read_copy(copy)?;
     let (width, height) = image.dimensions();
     let scale = pixels_per_mm(width, height, w_mm, h_mm);
+    let [x, y, part_w, part_h] = window(width, height, w_mm, h_mm, crop);
+    let shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
+    for_place(shown, w_mm, h_mm, scale, dpi)
+}
+
+/// The same for a given part of the copy: left, top, width and height in
+/// pixels. What of it is beyond the photo shows the photo as in a mirror.
+///
+/// The part is only right for the copy it was reckoned for, so one that is not
+/// of this `size`, or that is not complete, is an error.
+pub(crate) fn cut_part(
+    copy: &Path,
+    size: (u32, u32),
+    [x, y, part_w, part_h]: [i64; 4],
+    (w_mm, h_mm): (f32, f32),
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
+    let image = read_whole_copy(copy, size)?;
+    let (width, height) = size;
+    let side = |part: i64, whole: u32| {
+        let within = 1..=2 * i64::from(whole);
+        let side = within.contains(&part).then_some(part as u32);
+        side.ok_or_else(|| picture_error("the part of it has no size"))
+    };
+    let (shown_w, shown_h) = (side(part_w, width)?, side(part_h, height)?);
+    let mirrored = |at: i64, whole: u32| {
+        let whole = i64::from(whole);
+        let at = if at < 0 { -1 - at } else { at };
+        let at = if at < whole { at } else { 2 * whole - 1 - at };
+        at.clamp(0, whole - 1) as u32
+    };
+    let shown = RgbImage::from_fn(shown_w, shown_h, |column, row| {
+        let from_left = mirrored(x + i64::from(column), width);
+        *image.get_pixel(from_left, mirrored(y + i64::from(row), height))
+    });
+    let scale = pixels_per_mm(shown_w, shown_h, w_mm, h_mm);
+    for_place(shown, w_mm, h_mm, scale, dpi)
+}
+
+/// What a place shows, with `scale` pixels on a millimetre, made smaller if it
+/// has more than `dpi`.
+fn for_place(
+    mut shown: RgbImage,
+    w_mm: f32,
+    h_mm: f32,
+    scale: f32,
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
+    if scale * MM_PER_INCH > dpi {
+        let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
+        shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
+    }
+    encode(&shown, CUT_QUALITY)
+}
+
+/// The pixels of a photo that a place shows: left, top, width and height,
+/// centred as near to `crop` as the photo allows.
+pub(crate) fn window(width: u32, height: u32, w_mm: f32, h_mm: f32, crop: Crop) -> [u32; 4] {
+    let scale = pixels_per_mm(width, height, w_mm, h_mm);
     let part = |side_mm: f32, whole: u32| ((side_mm * scale).round() as u32).clamp(1, whole);
     let (part_w, part_h) = (part(w_mm, width), part(h_mm, height));
     let start = |centre: f32, part: u32, whole: u32| {
@@ -471,12 +530,7 @@ pub fn cut(copy: &Path, w_mm: f32, h_mm: f32, crop: Crop, dpi: f32) -> Result<Ve
     };
     let x = start(crop.x, part_w, width);
     let y = start(crop.y, part_h, height);
-    let mut shown = imageops::crop_imm(&image, x, y, part_w, part_h).to_image();
-    if scale * MM_PER_INCH > dpi {
-        let target = |side_mm: f32| ((side_mm / MM_PER_INCH * dpi).round() as u32).max(1);
-        shown = imageops::resize(&shown, target(w_mm), target(h_mm), FilterType::CatmullRom);
-    }
-    encode(&shown, CUT_QUALITY)
+    [x, y, part_w, part_h]
 }
 
 /// A small JPEG of a book copy for a model, its longer side at most 896 px,
@@ -501,14 +555,31 @@ fn smaller(copy: &Path, side: u32) -> Result<Vec<u8>, BookError> {
     encode(&image, SMALL_QUALITY)
 }
 
-fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
-    let bytes = std::fs::read(copy)
-        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))?;
-    Ok(decode(&bytes)?.0)
+pub(crate) fn read_copy(copy: &Path) -> Result<RgbImage, BookError> {
+    Ok(decode(&bytes_of(copy)?)?.0)
+}
+
+/// The same, but an error if the copy is not of this `size` or not complete.
+pub(crate) fn read_whole_copy(copy: &Path, size: (u32, u32)) -> Result<RgbImage, BookError> {
+    let jpeg = bytes_of(copy)?;
+    // The decoder fills up what is missing with grey, and says nothing.
+    if !jpeg.ends_with(&[0xFF, 0xD9]) {
+        return Err(picture_error("the copy of a photo is not complete"));
+    }
+    let image = decode(&jpeg)?.0;
+    if image.dimensions() != size {
+        return Err(picture_error("the copy of a photo has another size"));
+    }
+    Ok(image)
+}
+
+pub(crate) fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {
+    std::fs::read(copy)
+        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))
 }
 
 /// How many pixels of a photo come on a millimetre of a place it fills.
-fn pixels_per_mm(width: u32, height: u32, w_mm: f32, h_mm: f32) -> f32 {
+pub(crate) fn pixels_per_mm(width: u32, height: u32, w_mm: f32, h_mm: f32) -> f32 {
     (width as f32 / w_mm).min(height as f32 / h_mm)
 }
 
@@ -1354,5 +1425,36 @@ pub(crate) mod tests {
         assert!(bad[0].starts_with("notes.jpg: "), "{}", bad[0]);
         assert!(bad[1].starts_with("gone.jpg: "), "{}", bad[1]);
         assert!(bad.iter().all(|b| !b.contains(folder.as_ref())), "{bad:?}");
+    }
+
+    #[test]
+    fn a_part_beyond_the_photo_shows_it_as_in_a_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("a.jpg");
+        // Lighter to the right, by 2 a pixel.
+        let image = RgbImage::from_fn(100, 60, |x, _| [2 * x as u8; 3].into());
+        std::fs::write(&copy, encode(&image, 100).unwrap()).unwrap();
+        let shown = |part: [i64; 4]| {
+            let [_, _, w, h] = part.map(|side| side as f32);
+            // 254 dpi: ten pixels on a millimetre.
+            let jpeg = cut_part(&copy, (100, 60), part, (w / 10.0, h / 10.0), 254.0).unwrap();
+            decode(&jpeg).unwrap().0
+        };
+        let near = |image: &RgbImage, x: u32, expected: i32| {
+            let found = i32::from(image.get_pixel(x, 5).0[0]);
+            assert!((found - expected).abs() <= 4, "{x}: {found} {expected}");
+        };
+        let within = shown([20, 10, 30, 20]);
+        assert_eq!(within.dimensions(), (30, 20));
+        near(&within, 0, 40);
+        near(&within, 29, 98);
+        let beyond = shown([-10, -5, 120, 70]);
+        assert_eq!(beyond.dimensions(), (120, 70));
+        for (x, expected) in [(0, 18), (9, 0), (10, 0), (109, 198), (119, 180)] {
+            near(&beyond, x, expected);
+        }
+        for part in [[0, 0, 0, 10], [0, 0, 10, -1], [0, 0, 1 << 40, 10]] {
+            assert!(cut_part(&copy, (100, 60), part, (10.0, 10.0), 254.0).is_err());
+        }
     }
 }

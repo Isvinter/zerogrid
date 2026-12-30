@@ -39,18 +39,17 @@ fn put_people(s: &Setup, photos: &[Vec<u8>]) -> Vec<Uuid> {
     persons
 }
 
-/// Prints how long searches take among 50.000 photos:
-/// `cargo test --release -p zerogrid-base fifty_thousand -- --ignored --nocapture`.
-#[test]
-#[ignore = "takes a while; for the release build"]
-fn fifty_thousand_photos_are_searched_in_a_moment() {
-    let s = Setup::new();
-    for n in 0..1_000 {
-        s.of_tour(&n.to_string(), None);
-    }
+/// So many photos of a folder over 15 years, with labels, and who is on them.
+pub(crate) struct Many {
+    pub folder: Uuid,
+    pub prints: Vec<Vec<u8>>,
+    pub persons: Vec<Uuid>,
+}
+
+/// Only the entries: none of the files is there.
+pub(crate) fn fill(s: &Setup, count: u32) -> Many {
     let library = s.place.photos.library().unwrap();
     let folder = library.add_folder(None, &s.folders.with("a", &[])).unwrap();
-    // The entries alone: no search looks at a file.
     let mut conn = rusqlite::Connection::open(s.place.dir.join("photos.sqlite")).unwrap();
     let tx = conn.transaction().unwrap();
     let words = [
@@ -73,7 +72,7 @@ fn fifty_thousand_photos_are_searched_in_a_moment() {
     ];
     let scattered = |n: u32| n.wrapping_mul(2_654_435_761);
     let (mut photos, mut prints) = (Vec::new(), Vec::new());
-    for n in 0..50_000_u32 {
+    for n in 0..count {
         let photo = Uuid::now_v7();
         let print: Vec<u8> = scattered(n).to_le_bytes().repeat(8);
         // Over 15 years, one in 50 without a date.
@@ -108,7 +107,29 @@ fn fifty_thousand_photos_are_searched_in_a_moment() {
         .unwrap();
     }
     tx.commit().unwrap();
-    let persons = put_people(&s, &prints);
+    let persons = put_people(s, &prints);
+    Many {
+        folder,
+        prints,
+        persons,
+    }
+}
+
+/// Prints how long searches take among 50.000 photos:
+/// `cargo test --release -p zerogrid-base fifty_thousand -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a while; for the release build"]
+fn fifty_thousand_photos_are_searched_in_a_moment() {
+    let s = Setup::new();
+    for n in 0..1_000 {
+        s.of_tour(&n.to_string(), None);
+    }
+    // No search looks at a file.
+    let Many {
+        folder,
+        prints,
+        persons,
+    } = fill(&s, 50_000);
     let began = Instant::now();
     lay_over(&s.place, &s.accounts);
     println!("what the user said laid over: {:.0?}", began.elapsed());

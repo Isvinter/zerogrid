@@ -1,4 +1,5 @@
 use core_app::{AppError, OwnedCounts, SyncError};
+use core_book::calendar::{CalendarEditError, DayError};
 use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
 use photo_library::LibraryError;
@@ -13,6 +14,11 @@ pub struct Claim {
     pub folders: usize,
     /// Persons with a name that were recognised on photos; as the folders.
     pub persons: usize,
+    /// Photo calendars and the days in the list of birthdays; as the folders.
+    pub calendars: usize,
+    pub own_days: usize,
+    /// Whether that list cannot be read; it would stay without an account.
+    pub days_unread: bool,
 }
 
 impl From<OwnedCounts> for Claim {
@@ -21,6 +27,9 @@ impl From<OwnedCounts> for Claim {
             entries,
             folders: 0,
             persons: 0,
+            calendars: 0,
+            own_days: 0,
+            days_unread: false,
         }
     }
 }
@@ -37,7 +46,7 @@ pub struct CommandError {
     /// With `too_many_attempts`: seconds until the next try.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
-    /// With `book_too_long`: the most characters there may be.
+    /// With `book_too_long` and `calendar_too_long`: the most characters there may be.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most: Option<usize>,
 }
@@ -183,6 +192,18 @@ impl From<StoreError> for CommandError {
             StoreError::Finished => "book_finished",
             StoreError::Book(_) => return Self::book(),
             StoreError::Edit(e) => return Self::from(*e),
+            StoreError::CalendarEdit(CalendarEditError::NotHere) => "calendar_not_here",
+            StoreError::CalendarEdit(CalendarEditError::Changed) => "calendar_changed",
+            StoreError::CalendarEdit(CalendarEditError::NoOther) => "calendar_no_other",
+            StoreError::CalendarEdit(CalendarEditError::Crop) => "calendar_crop",
+            StoreError::CalendarEdit(CalendarEditError::NoProposal) => "calendar_no_proposal",
+            StoreError::NoSpace => "calendar_no_space",
+            StoreError::DaysDamaged => "days_damaged",
+            StoreError::DaysNewer => "days_newer",
+            StoreError::Days(DayError::Text) => "day_text",
+            StoreError::Days(DayError::Date) => "day_date",
+            StoreError::Days(DayError::Year) => "day_year",
+            StoreError::Days(DayError::TooMany) => "days_too_many",
             StoreError::Io(_) => "io",
         };
         Self::new(code, e.to_string())
@@ -377,7 +398,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0 },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

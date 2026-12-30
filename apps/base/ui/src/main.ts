@@ -51,7 +51,10 @@ import { day, PHOTO_EXTENSIONS, ToursPanel } from "./tours";
 import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { BooksView } from "./books-view";
+import { CalendarView } from "./calendar-view";
+import { CreativeList } from "./creative-list";
 import { BookSettings } from "./book-settings";
+import type { WorkHost } from "./creative-work";
 import { FOLDER_CODES } from "./folders-logic";
 import { FoldersPage } from "./folders-view";
 import { PEOPLE_CODES } from "./people-logic";
@@ -128,6 +131,7 @@ const shell = new Shell(
     arrangeMain();
     packPage.setActive(section === "plan-pack");
     booksView.setActive(section);
+    calendarView.setActive(section);
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
@@ -150,7 +154,7 @@ const shell = new Shell(
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
  * message or a person is looked at on it or a place to send is chosen; in
- * "Kreativ" an open book does, in "Fotos" the photos. What goes is hidden
+ * "Kreativ" an open book or calendar does, in "Fotos" the photos. What goes is hidden
  * first, so that the other never has only part of the height.
  */
 function arrangeMain(): void {
@@ -158,10 +162,11 @@ function arrangeMain(): void {
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
   const photosOpen = shell.current() === "photos";
-  const covered = (open && !onMap) || booksView.hasPages() || photosOpen;
+  const covered = (open && !onMap) || booksView.hasPages() || calendarView.hasPages() || photosOpen;
   if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
   booksView.arrange();
+  calendarView.arrange();
   libraryView.setActive(photosOpen);
   if (!covered) $("map-wrap").hidden = false;
 }
@@ -281,6 +286,27 @@ const PLAIN_ERRORS = new Set<string>([
   "book_too_long",
   "book_photo",
   "book_photo_gone",
+  "invalid",
+  "calendars_left",
+  "calendar_damaged",
+  "calendar_newer",
+  "calendar_finished",
+  "calendar_no_space",
+  "calendar_too_long",
+  "calendar_pages",
+  "calendar_changed",
+  "calendar_not_here",
+  "calendar_no_other",
+  "calendar_crop",
+  "calendar_no_proposal",
+  "calendar_photo",
+  "calendar_photo_gone",
+  "days_damaged",
+  "days_newer",
+  "day_text",
+  "day_date",
+  "day_year",
+  "days_too_many",
   "exists",
   "file_away",
   "file_manager",
@@ -333,6 +359,27 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.book_no_other": true,
   "error.book_too_long": true,
   "error.book_photo": true,
+  "error.invalid": true,
+  "error.calendars_left": true,
+  "error.calendar_damaged": true,
+  "error.calendar_newer": true,
+  "error.calendar_finished": true,
+  "error.calendar_no_space": true,
+  "error.calendar_too_long": true,
+  "error.calendar_pages": true,
+  "error.calendar_changed": true,
+  "error.calendar_not_here": true,
+  "error.calendar_no_other": true,
+  "error.calendar_crop": true,
+  "error.calendar_no_proposal": true,
+  "error.calendar_photo": true,
+  "error.calendar_photo_gone": true,
+  "error.days_damaged": true,
+  "error.days_newer": true,
+  "error.day_text": true,
+  "error.day_date": true,
+  "error.day_year": true,
+  "error.days_too_many": true,
   "error.book_photo_gone": true,
   "error.exists": true,
   "error.in_data_folder": true,
@@ -802,10 +849,10 @@ const gear = new GearView({
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
 });
-const booksView = new BooksView({
+/** What both books and calendars need of the page. */
+const workHost: WorkHost = {
   show: (section) => shell.show(section),
   current: () => shell.current(),
-  choices: () => tourChoices((item) => tours.titleOfItem(item)),
   showMessage: (text, kind) => showMessage(text, kind),
   tell: (text, action) => {
     if ($("message").querySelector("button") !== null) {
@@ -819,14 +866,23 @@ const booksView = new BooksView({
     };
   },
   showError,
-  describeError,
   confirm: (text) => ask(text, { kind: "warning" }),
-  running: (on) => shell.setBadge("creative", on, t("books.badge")),
   arrange: arrangeMain,
+};
+/** Books and calendars in one list; one at a time is made. */
+const creativeList = new CreativeList((made) => {
+  shell.setBadge("creative", made !== null, made === null ? "" : t(`${made.many}.badge`));
+  booksView.setMaking(made !== null);
+});
+const booksView = new BooksView(creativeList, {
+  ...workHost,
+  describeError,
+  choices: () => tourChoices((item) => tours.titleOfItem(item)),
   // Read by the page at the start, but maybe not yet.
   regions: async () => overview ?? (await api.regionsOverview()),
   labels: labelRun,
 });
+const calendarView = new CalendarView(creativeList, { ...workHost, describeError });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
 /** A notice of the system; if the system refuses, nothing happens. */
@@ -1160,6 +1216,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   gear.reset();
   packPage.reset();
   booksView.reset();
+  calendarView.reset();
   labelRun.reset();
   foldersPage.reset();
   peopleSettings.reset();
@@ -1172,6 +1229,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   livePeople.reset(overview.state === "signed_in" && overview.current !== null);
   void livePeople.refresh();
   sendTo.close();
+  accountGate.takeFocus();
   if (shell.current() === "account" && overview.state !== "signed_in") shell.show("settings");
   const reloads = [tours.accountChanged(), route.accountChanged(), incoming.accountChanged(), pairing.accountChanged()];
   for (const result of await Promise.allSettled(reloads)) {
@@ -1179,7 +1237,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh()]);
+  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh(), calendarView.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -1208,6 +1266,7 @@ async function loadAccounts(): Promise<void> {
       livePeople.reset(signedIn);
       void livePeople.refresh();
       booksView.refresh().catch(showError);
+      calendarView.refresh().catch(showError);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -1261,8 +1320,8 @@ const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
-/** All edits of notes, flights, names and texts of books. */
-const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits();
+/** All edits of notes, flights, names, texts of books and titles of calendars. */
+const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits() + calendarView.newEdits();
 
 /** What failed counts most: it will not save itself. */
 function worst(results: FlushResult[]): FlushResult {
@@ -1280,7 +1339,7 @@ function flushNames(timeoutMs: number): Promise<FlushResult> {
 }
 
 /**
- * Saves notes, flights, names and texts of books, all at the same time, before the window
+ * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, before the window
  * closes. If that fails, the window stays open once; the next try closes it,
  * unless there was a new edit, which may fail as well, or everything was saved
  * in between. Times typed for a flight but not set count like a failed save,
@@ -1293,7 +1352,7 @@ async function watchClose(): Promise<void> {
 }
 
 /**
- * Saves notes, flights, names and texts of books, all at the same time, each waiting at most
+ * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, each waiting at most
  * `timeoutMs`; also tells the flights whose typed times are not set. `result`
  * counts those times as a failed save, `unsaved` does not.
  */
@@ -1303,6 +1362,7 @@ async function flushAll(timeoutMs: number): Promise<{ result: FlushResult; unsav
     () => flightLog.flush(timeoutMs),
     () => flushNames(timeoutMs),
     () => booksView.flush(timeoutMs),
+    () => calendarView.flush(timeoutMs),
   ];
   // At the same time as the saves: all have the same limit.
   const checked = flightLog.unappliedTimes(timeoutMs).catch((e) => {
@@ -1372,6 +1432,8 @@ async function start(): Promise<void> {
   await events.onLivePositions(() => void livePeople.refresh());
   await events.onBooksProgress((running) => booksView.progress(running));
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
+  await events.onCalendarsProgress((running) => calendarView.progress(running));
+  await events.onCalendarsChanged(() => void calendarView.refresh().catch(showError));
   await events.onFolderReading((told) => {
     foldersPage.told(told);
     libraryView.told(told);
@@ -1565,7 +1627,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView, foldersPage, libraryView, peopleSettings);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView, foldersPage, libraryView, peopleSettings, calendarView);
 }
 
 start().catch(showError);

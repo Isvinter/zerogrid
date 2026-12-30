@@ -275,9 +275,7 @@ fn the_account_stays_until_a_change_is_stored() {
         let (done, changed) = crate::account::switch_with_books(
             accounts,
             &place.app,
-            &place.books,
-            &place.labels,
-            photos,
+            place.belongings(),
             std::time::Duration::ZERO,
             App::lock,
         );
@@ -329,9 +327,7 @@ fn persons_follow_a_sign_in_and_nothing_can_be_taken_back_after_it() {
     let (done, changed) = crate::account::switch_with_books(
         &accounts,
         &place.app,
-        &place.books,
-        &place.labels,
-        &place.photos,
+        place.belongings(),
         std::time::Duration::ZERO,
         |app| app.unlock(ALEX, PASSWORD),
     );
@@ -355,7 +351,8 @@ fn persons_go_with_an_account_that_is_removed() {
     let theirs = setup.library().person_named(None, "Oma").unwrap();
     let photos = setup.photos();
     setup.switch(|app| {
-        let removed = crate::account::remove_account(app, photos, PASSWORD)?;
+        let removed =
+            crate::account::remove_account(app, &setup.place.calendars, photos, PASSWORD)?;
         removed.folders.unwrap();
         Ok(())
     });

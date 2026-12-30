@@ -9,7 +9,7 @@ use tempfile::TempDir;
 use super::job::{Told, Work, run};
 use super::*;
 use crate::account::tests::ALEX;
-use crate::account::{Accounts, ask_for_folders};
+use crate::account::{Accounts, ask_to_take_over};
 use crate::account::{Viewer, remove_account, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 use crate::media::ffmpeg_available;
@@ -116,10 +116,9 @@ fn switch<T>(
     accounts: &Accounts,
     change: impl FnOnce(&App) -> Result<T, core_app::AppError>,
 ) -> CommandResult<T> {
-    let (books, labels, photos) = (&place.books, &place.labels, &place.photos);
     // It is not kept waiting by a reading.
     let wait = Duration::ZERO;
-    switch_with_books(accounts, &place.app, books, labels, photos, wait, change).0
+    switch_with_books(accounts, &place.app, place.belongings(), wait, change).0
 }
 
 /// Looks for new photos in all folders.
@@ -387,7 +386,7 @@ fn signing_in_takes_over_the_folders() {
 #[test]
 fn a_sign_in_asks_before_it_takes_folders_over() {
     let (place, folders) = (Place::new(), Folders::new());
-    let ask = |claim| ask_for_folders(&place.app, &place.photos, claim);
+    let ask = |claim| ask_to_take_over(&place.app, &place.calendars, &place.photos, claim);
     place.app.set_account_server("http://base.invalid").unwrap();
     // The core asks for the tour.
     ask(false).unwrap();
@@ -398,7 +397,7 @@ fn a_sign_in_asks_before_it_takes_folders_over() {
         asked["claim"],
         json!({
             "tours": 1, "routes": 0, "flights": 0, "gear": 0, "modules": 0,
-            "folders": 1, "persons": 0,
+            "folders": 1, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false,
         })
     );
     ask(true).unwrap();
@@ -407,7 +406,7 @@ fn a_sign_in_asks_before_it_takes_folders_over() {
 #[test]
 fn a_sign_in_asks_before_it_takes_persons_over() {
     let place = Place::new();
-    let ask = |claim| ask_for_folders(&place.app, &place.photos, claim);
+    let ask = |claim| ask_to_take_over(&place.app, &place.calendars, &place.photos, claim);
     place.app.set_account_server("http://base.invalid").unwrap();
     let library = place.photos.library().unwrap();
     // Those who do not matter are nobody to be told of, nor are those of others.
@@ -447,7 +446,7 @@ fn removing_the_account_removes_its_photos() {
     }
 
     let remove = |password: &str| {
-        let remove = |app: &App| remove_account(app, &place.photos, password);
+        let remove = |app: &App| remove_account(app, &place.calendars, &place.photos, password);
         switch(&place, &accounts, remove)?.folders
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");
@@ -514,7 +513,7 @@ fn a_broken_database_does_not_keep_base_from_starting() {
         assert_eq!(code(photos.begin(OF_ALEX, None).map(drop)), wanted);
         assert_eq!(code(photos.tidy(OF_ALEX)), wanted);
         assert_eq!(code(photos.forget(ALEX)), "library_left");
-        ask_for_folders(&place.app, &photos, false).unwrap();
+        ask_to_take_over(&place.app, &place.calendars, &photos, false).unwrap();
         // What could not be removed waits.
         assert_eq!(photos.notes.read().removed, [Uuid::from_u128(0xc3)]);
         drop(photos);
@@ -883,7 +882,7 @@ fn an_account_that_could_not_be_removed_is_not_noted() {
     )
     .unwrap();
     let removed = switch(&place, &accounts, |app| {
-        remove_account(app, &place.photos, PASSWORD)
+        remove_account(app, &place.calendars, &place.photos, PASSWORD)
     });
     assert_eq!(code(removed.map(drop)), "storage");
     let notes = fs::read_dir(&place.dir).unwrap();
@@ -902,7 +901,7 @@ fn a_removal_is_whole_before_another_account_can_open() {
     let folders = Folders::new();
     add_and_read(&place, &accounts, &folders.with("a", &["a.jpg"]));
     switch(&place, &accounts, |app| {
-        let removed = remove_account(app, &place.photos, PASSWORD);
+        let removed = remove_account(app, &place.calendars, &place.photos, PASSWORD);
         // Still within the change.
         assert!(views(&place, OF_ALEX).is_empty());
         removed
@@ -945,7 +944,7 @@ fn folders_meant_for_an_account_are_not_promised_to_another() {
     let (place, folders) = (Place::new(), Folders::new());
     place.app.set_account_server("http://base.invalid").unwrap();
     place.photos.add(MINE, &folders.with("a", &[])).unwrap();
-    let ask = || ask_for_folders(&place.app, &place.photos, false);
+    let ask = || ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
     assert_eq!(code(ask()), "claim_needed");
     let meant = |pending: &mut notes::Pending| pending.claim_for = Some(ALEX);
     place.photos.notes.change(meant);
@@ -981,7 +980,7 @@ fn a_sign_in_does_not_pass_over_folders_it_cannot_count() {
     let db = database(&place);
     db.execute_batch("ALTER TABLE folders RENAME TO away")
         .unwrap();
-    let asked = ask_for_folders(&place.app, &place.photos, false);
+    let asked = ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
     assert_eq!(code(asked), "storage");
 }
 

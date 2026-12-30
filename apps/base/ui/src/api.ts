@@ -1137,7 +1137,7 @@ export interface CommandError {
   claim?: Claim;
   /** With `too_many_attempts`: seconds until the next try. */
   retryAfterS?: number;
-  /** With `book_too_long`: the most characters there may be. */
+  /** With `book_too_long` and `calendar_too_long`: the most characters there may be. */
   most?: number;
 }
 
@@ -1156,6 +1156,11 @@ export interface Claim extends OwnedCounts {
   folders: number;
   /** Named persons. */
   persons: number;
+  calendars: number;
+  /** Birthdays and other days for calendars. */
+  own_days: number;
+  /** The list of these days cannot be read: nobody knows how many there are. */
+  days_unread: boolean;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -1765,6 +1770,252 @@ export const books = {
     invoke<void>("book_set_models", { address, judge, writer }),
 };
 
+/** Year and month, 1 to 12. */
+export type YearMonth = [number, number];
+
+export type Land =
+  | "baden_wuerttemberg"
+  | "bayern"
+  | "berlin"
+  | "brandenburg"
+  | "bremen"
+  | "hamburg"
+  | "hessen"
+  | "mecklenburg_vorpommern"
+  | "niedersachsen"
+  | "nordrhein_westfalen"
+  | "rheinland_pfalz"
+  | "saarland"
+  | "sachsen"
+  | "sachsen_anhalt"
+  | "schleswig_holstein"
+  | "thueringen";
+/** Holidays of only a part of a Land. */
+export type Regional = "mariae_himmelfahrt" | "friedensfest" | "fronleichnam";
+
+/** Which holidays a calendar shows; without a Land none. */
+export interface Holidays {
+  land: Land | null;
+  regional: Regional[];
+}
+
+/** A birthday, or a day of every year or of one. */
+export type DayKind = { birthday: { born: number | null } } | "yearly" | { once: number };
+
+/** A day somebody entered; its texts are private. */
+export interface OwnDay {
+  id: string;
+  /** The name, for a birthday. */
+  text: string;
+  month: number;
+  day: number;
+  kind: DayKind;
+}
+/** One that is not stored yet gets its id there. */
+export type NewDay = Omit<OwnDay, "id"> & { id?: string };
+
+/** When the photos were taken: so many months back from today, or the first and the last year. */
+export type CalendarPeriod = { months: number } | "all" | { years: [number, number] };
+/** Where they come from; `folders` `null`: all. */
+export interface CalendarSources {
+  tours: boolean;
+  folders: string[] | null;
+}
+
+/** What the form asks for. */
+export interface CalendarAsked {
+  order: { first: YearMonth; title: string; below: string; persons: string[]; holidays: Holidays };
+  period: CalendarPeriod;
+  sources: CalendarSources;
+}
+
+/** What a calendar would be made of. */
+export interface CalendarCheck {
+  photos: number;
+  with_people: number;
+  /** The months with few photos, and how many, in the order of the sheets. */
+  thin: [month: number, photos: number][];
+  unlabelled: number;
+  /** Folders the photos are to be from that are not connected. */
+  away: string[];
+  models: BookModels;
+}
+
+export interface CalendarEntry {
+  id: string;
+  title: string;
+  first: YearMonth | null;
+  /** The key of the picture of its cover, for `calendarPageUrl`. */
+  cover: string | null;
+  stage: BookStage;
+  created_ms: number | null;
+  unread: "damaged" | "newer" | null;
+}
+
+export interface RunningCalendar {
+  calendar: string;
+  stage: "photos" | "judge" | "pages";
+  done: number;
+  total: number;
+}
+
+export interface DayEntry {
+  day: number;
+  text: string;
+  /** The id of the `OwnDay`; `null`: a holiday. */
+  own: string | null;
+}
+
+/** In millimetres from the upper left corner of the page. */
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** `photo` and `shown` `null`: empty; `from`: when the photo was taken, if that is another month than this. */
+export interface CalendarField extends Area {
+  photo: string | null;
+  /** The pixels of the copy, and the part of it that is shown. */
+  shown: { width: number; height: number; crop: Crop; crop_edited: boolean } | null;
+  from: YearMonth | null;
+}
+
+/** The cover, whose `month` is `null`, or a sheet; its place in the list is the one for `calendarPageUrl`. */
+export interface CalendarPage {
+  name: string;
+  /** Another one whenever the page looks different. */
+  key: string;
+  month: YearMonth | null;
+  /** All is as it was made, but for the title; `null`: nobody knows, and it cannot be put back. */
+  as_proposed: boolean | null;
+  /** There is another cut for as many photos, or another colour. */
+  other_cut: boolean;
+  other_colour: boolean;
+  fields: CalendarField[];
+  entries: DayEntry[];
+  /** The dpi of the photos too coarse for a good print. */
+  coarse: number[];
+  /** Entries that are not on the sheet, as there is no room or the font lacks letters. */
+  no_room: (DayEntry & { why: "no_room" | "no_letters" })[];
+}
+
+export interface MadeCalendar {
+  title: string;
+  below: string;
+  title_cut_off: boolean;
+  below_cut_off: boolean;
+  /** Where they stand on the cover; `null`: there are none. */
+  title_at: Area | null;
+  below_at: Area | null;
+  size: { width: number; height: number };
+  holidays: Holidays;
+  /** The days it has, whatever the list says by now, and the ids of those it does not show. */
+  own: OwnDay[];
+  hidden: string[];
+  /** The list says something else by now. */
+  days_changed: boolean;
+  /** A code, if the list cannot be read. */
+  days_unread: string | null;
+  pages: CalendarPage[];
+}
+
+export interface OpenCalendar {
+  entry: CalendarEntry;
+  asked: CalendarAsked;
+  /** Sentences of the core: what is missing, or why it is not finished. */
+  remarks: string[];
+  /** A change can be taken back. */
+  undo: boolean;
+  /** `null` while it is not finished. */
+  made: MadeCalendar | null;
+}
+
+/** A page as the changes name it; sheet 0 is `pages[1]`. */
+export type CalendarPageName = "cover" | { month: number };
+
+/** One change of a finished calendar. `seen`: the photo that was in sight there, `null` for an empty field. */
+export type CalendarEdit =
+  | { title: string }
+  | { below: string }
+  | { cover_photo: { with: string; seen: string | null } }
+  | { photo: { sheet: number; field: number; with: string; seen: string | null } }
+  | { leave_out: { sheet: number; field: number; seen: string | null } }
+  /** `null`: the one Base finds. */
+  | { crop: { photo: string; crop: Crop | null } }
+  | { count: { sheet: number; count: number } }
+  | { next_cut: { sheet: number } }
+  | { next_colour: { page: CalendarPageName } }
+  | { as_proposed: { page: CalendarPageName } };
+
+export interface CalendarCandidate {
+  photo: string;
+  /** Milliseconds, as a clock on the spot showed them; `null` without a date. */
+  taken: number | null;
+  /** Where it stands in the calendar: the two change places then. */
+  at: { page: CalendarPageName; field: number } | null;
+  /** Its small picture, for `pictureUrl`. */
+  picture: { scheme: string; path: string };
+}
+
+export interface CalendarCandidates {
+  /** Those kept for this month or standing on this sheet; for the cover all of the calendar. */
+  kept: CalendarCandidate[];
+  /** The others of the month. */
+  month: CalendarCandidate[];
+  /** The folders that are not connected: their photos are missing. */
+  away: string[];
+  /** A code: why the photos of the month cannot be read. */
+  unread: string | null;
+}
+
+/** The list of days, and what the last form asked for. */
+export interface CalendarPreset {
+  own: NewDay[];
+  /** `null`: nothing was chosen yet. */
+  holidays: Holidays | null;
+  period: CalendarPeriod;
+  sources: CalendarSources;
+}
+export interface StoredPreset extends CalendarPreset {
+  own: OwnDay[];
+  /** The list made without an account was to become this one's, but cannot be read. */
+  left_unread: boolean;
+}
+
+/** Photo calendars and the list of birthdays of the open account, or of nobody. */
+export const calendars = {
+  overview: () => invoke<{ calendars: CalendarEntry[]; running: RunningCalendar | null }>("calendars_overview"),
+  check: (asked: CalendarAsked) => invoke<CalendarCheck>("calendar_check", { asked }),
+  /** Returns the id at once; `calendars:progress` and `calendars:changed` tell the rest. `plain`: no model is asked. */
+  create: (asked: CalendarAsked, plain: boolean) => invoke<string>("calendar_create", { asked, plain }),
+  cancel: () => invoke<void>("calendar_cancel"),
+  resume: (id: string, plain: boolean) => invoke<void>("calendar_resume", { id, plain }),
+  open: (id: string) => invoke<OpenCalendar>("calendar_open", { id }),
+  delete: (id: string) => invoke<void>("calendar_delete", { id }),
+  /** Answers the changed calendar, as `takeDays`; `calendars:changed` does not follow. */
+  setDays: (id: string, holidays: Holidays, hidden: string[]) =>
+    invoke<OpenCalendar>("calendar_set_days", { id, holidays, hidden }),
+  /** Takes over what changed in the list of days. */
+  takeDays: (id: string) => invoke<OpenCalendar>("calendar_take_days", { id }),
+  /** Answers the changed calendar. A photo from elsewhere can have another id there than here. */
+  edit: (id: string, edit: CalendarEdit) => invoke<OpenCalendar>("calendar_edit", { id, edit }),
+  /** Takes back the last change, of whatever kind. */
+  undo: (id: string) => invoke<OpenCalendar>("calendar_undo", { id }),
+  /** Answers the copy. */
+  copy: (id: string, title: string) => invoke<OpenCalendar>("calendar_copy", { id, title }),
+  /** `sheet` `null`: for the cover. */
+  candidates: (id: string, sheet: number | null) => invoke<CalendarCandidates>("calendar_candidates", { id, sheet }),
+  /** `print`: with bleed and photos in full, for a printer. */
+  pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("calendar_pdf", { id, print, path }),
+  preset: () => invoke<StoredPreset>("calendar_preset"),
+  /** Answers what is stored: each day once, and with an id. */
+  setPreset: (preset: CalendarPreset) => invoke<StoredPreset>("calendar_set_preset", { preset }),
+  /** What goes with the open account. */
+  ofAccount: () => invoke<{ calendars: number; own_days: number; days_unread: boolean }>("calendars_of_account"),
+};
+
 /** What a photo folder holds that Base does not read. */
 export interface LeftOut {
   videos: number;
@@ -2146,6 +2397,10 @@ export const events = {
     listen<RunningBook>("books:progress", (e) => handler(e.payload)),
   /** A book began, went on, ended or was deleted. */
   onBooksChanged: (handler: () => void): Promise<UnlistenFn> => listen("books:changed", () => handler()),
+  onCalendarsProgress: (handler: (running: RunningCalendar) => void): Promise<UnlistenFn> =>
+    listen<RunningCalendar>("calendars:progress", (e) => handler(e.payload)),
+  /** A calendar began, went on, ended or was deleted. */
+  onCalendarsChanged: (handler: () => void): Promise<UnlistenFn> => listen("calendars:changed", () => handler()),
   /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
@@ -2191,3 +2446,16 @@ export function bookPartUrl(id: string, part: number, key: string, width: number
 export function bookPhotoUrl(id: string, photo: string, thumb = false): string {
   return `${convertFileSrc("", "book")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
 }
+
+/** URL of a page of a calendar, `width` pixels wide; the key changes with what it shows. */
+export function calendarPageUrl(id: string, page: number, key: string, width: number): string {
+  return `${convertFileSrc("", "calendar")}${id}/page/${page}?k=${encodeURIComponent(key)}&w=${width}`;
+}
+
+/** URL of the copy of a photo in a calendar (`thumb`: a small JPEG). */
+export function calendarPhotoUrl(id: string, photo: string, thumb = false): string {
+  return `${convertFileSrc("", "calendar")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
+}
+
+/** URL of a `CalendarCandidate.picture`. */
+export const pictureUrl = ({ scheme, path }: CalendarCandidate["picture"]): string => `${convertFileSrc("", scheme)}${path}`;

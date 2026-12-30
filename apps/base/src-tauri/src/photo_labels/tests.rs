@@ -12,6 +12,7 @@ use super::*;
 use crate::account::tests::ALEX;
 use crate::account::{Accounts, Viewer, switch_with_books};
 use crate::books::tests::{KIM, PASSWORD, PLAIN, Place, code, json_of};
+use crate::calendars::tests::begin_calendar;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
 use crate::pictures::tests::with_exif;
@@ -342,6 +343,29 @@ fn it_waits_while_a_book_is_made_or_a_text_written() {
 }
 
 #[test]
+fn it_waits_while_a_calendar_is_made() {
+    needs_ffmpeg!();
+    let place = Place::new();
+    let accounts = accounts_of(&place.app);
+    begin_calendar(&place, MINE);
+    let started = begin(&place, MINE).unwrap();
+    let (asked, is_asked) = mpsc::channel();
+    std::thread::scope(|threads| {
+        let run = threads.spawn(|| {
+            go(&place, &accounts, &started, move |_, _| {
+                asked.send(()).unwrap();
+                Ok(berg())
+            })
+        });
+        assert!(is_asked.recv_timeout(Duration::from_millis(600)).is_err());
+        place.calendars.end();
+        is_asked.recv_timeout(WAIT).unwrap();
+        run.join().unwrap();
+    });
+    assert_eq!(labelled(&place), 2);
+}
+
+#[test]
 fn a_run_without_a_photo_left_does_not_wait_for_a_book() {
     needs_ffmpeg!();
     let place = Place::new();
@@ -648,22 +672,13 @@ fn the_run_of_the_last_account_stops_before_another_can_begin() {
         // Whoever stops the run has to wait for this.
         let held = place.labels.state();
         threads.spawn(|| {
-            let (books, labels) = (&place.books, &place.labels);
             let lock = |app: &App| {
                 locked.send(()).unwrap();
                 app.lock()
             };
-            switch_with_books(
-                &accounts,
-                &place.app,
-                books,
-                labels,
-                &place.photos,
-                WAIT,
-                lock,
-            )
-            .0
-            .unwrap();
+            switch_with_books(&accounts, &place.app, place.belongings(), WAIT, lock)
+                .0
+                .unwrap();
         });
         is_locked.recv_timeout(WAIT).unwrap();
         threads.spawn(|| {
@@ -804,16 +819,8 @@ fn after_a_change_of_the_account_nothing_is_stored() {
     let switch = |change: &dyn Fn(&App) -> Result<(), core_app::AppError>| {
         // It is not kept waiting by the request.
         let wait = Duration::ZERO;
-        let (books, labels) = (&place.books, &place.labels);
-        let (done, changed) = switch_with_books(
-            &accounts,
-            &place.app,
-            books,
-            labels,
-            &place.photos,
-            wait,
-            change,
-        );
+        let (done, changed) =
+            switch_with_books(&accounts, &place.app, place.belongings(), wait, change);
         assert!(done.is_ok() && changed);
     };
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD).map(drop);
@@ -844,13 +851,10 @@ fn a_wrong_password_leaves_the_run_alone() {
     let (place, accounts) = Place::signed_in("labels-password");
     let started = begin(&place, Scope::Owner(ALEX)).unwrap();
     let wrong = |app: &App| app.unlock(ALEX, "wrong horse battery");
-    let (books, labels) = (&place.books, &place.labels);
     let (done, changed) = switch_with_books(
         &accounts,
         &place.app,
-        books,
-        labels,
-        &place.photos,
+        place.belongings(),
         Duration::ZERO,
         wrong,
     );

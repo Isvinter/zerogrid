@@ -36,6 +36,7 @@ use crate::{Folder, FolderState, Label, LeftOut, LibraryError, LibraryPhoto, Own
 pub use answers::{Answer, Before, Whom};
 use faces::Going;
 pub use faces::{FacePlace, FaceRow, NewFace};
+pub use files::Reachable;
 pub use persons::{Person, Verdict};
 pub(crate) use reading::{Ending, Known, NewFile, Unreadable};
 pub use tours::{Content, TourPrint};

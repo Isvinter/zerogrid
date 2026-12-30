@@ -267,18 +267,10 @@ impl Setup {
 
     pub fn switch(&self, change: impl FnOnce(&App) -> Result<(), core_app::AppError>) {
         let place = &self.place;
-        let (books, labels, photos) = (&place.books, &place.labels, &place.photos);
         // It is not kept waiting by the search.
         let wait = Duration::ZERO;
-        let (done, changed) = switch_with_books(
-            &self.accounts,
-            &place.app,
-            books,
-            labels,
-            photos,
-            wait,
-            change,
-        );
+        let (done, changed) =
+            switch_with_books(&self.accounts, &place.app, place.belongings(), wait, change);
         assert!(done.is_ok() && changed);
     }
 }

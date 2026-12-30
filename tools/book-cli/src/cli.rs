@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use clap::error::{ContextKind, ErrorKind};
 use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use core_book::Amount;
+use core_book::calendar::Land;
 
 use crate::german;
 
@@ -15,10 +16,11 @@ const HEADING: &str = "Angaben";
 #[derive(Parser)]
 #[command(
     name = "book-cli",
-    about = "Macht aus Fotos, Tracks und Notizen ein Fotobuch als PDF.",
+    about = "Macht aus Fotos, Tracks und Notizen ein Fotobuch oder einen Fotokalender als PDF.",
     override_usage = "book-cli folder <ORDNER> -o <BUCH.PDF>\n        \
         book-cli tours --data <KOPIE> --tour <ID ODER NAME> -o <BUCH.PDF>\n        \
         book-cli tours --data <KOPIE> --list\n        \
+        book-cli calendar <ORDNER> --begin <JAHR-MONAT> -o <KALENDER.PDF>\n        \
         book-cli models",
     help_template = HELP,
     subcommand_help_heading = "Befehle",
@@ -75,6 +77,13 @@ pub enum Command {
         #[command(flatten)]
         book: BookArgs,
     },
+    /// Wandkalender mit zwölf Monaten aus einem Ordner mit Fotos
+    #[command(
+        override_usage = "book-cli calendar <ORDNER> --begin <JAHR-MONAT> -o <KALENDER.PDF> [ANGABEN]",
+        help_template = HELP,
+        next_help_heading = HEADING
+    )]
+    Calendar(CalendarArgs),
     /// Zeigt die Modelle in Ollama: Name, Größe und was sie für ein Buch können
     #[command(
         override_usage = "book-cli models [ANGABEN]",
@@ -119,6 +128,86 @@ pub struct BookArgs {
     pub force: bool,
     #[command(flatten)]
     pub models: ModelArgs,
+}
+
+#[derive(Args)]
+pub struct CalendarArgs {
+    /// Ordner mit den Fotos; Unterordner zählen nicht mit
+    #[arg(value_name = "ORDNER")]
+    pub folder: PathBuf,
+    /// Der erste Monat, zum Beispiel 2028-01
+    #[arg(long, value_name = "JAHR-MONAT", value_parser = month)]
+    pub begin: (i32, u8),
+    /// Das PDF, das entsteht; sein Ordner muss schon da sein
+    #[arg(short, long, value_name = "KALENDER.PDF")]
+    pub output: Option<PathBuf>,
+    /// Bundesland für die Feiertage, zum Beispiel bayern; ohne Angabe keine Feiertage
+    #[arg(long, value_name = "LAND", value_parser = land)]
+    pub land: Option<Land>,
+    /// JSON-Datei mit Geburtstagen und eigenen Tagen; wie sie aussieht, steht in docs/KOMMANDOZEILE.md
+    #[arg(long, value_name = "DATEI")]
+    pub days: Option<PathBuf>,
+    /// Modell AuraFace, um Gesichter zu finden; sie bleiben auf diesem Rechner
+    #[arg(long, value_name = "AURAFACE.ONNX")]
+    pub faces: Option<PathBuf>,
+    /// Nummer einer Person, die vorkommen soll; mehrmals möglich, ohne Angabe zählen alle gleich
+    #[arg(long = "person", value_name = "NUMMER", value_parser = person, requires = "faces")]
+    pub persons: Vec<usize>,
+    /// Schreibt auch jedes Blatt als Bild in diesen neuen oder leeren Ordner
+    #[arg(long, value_name = "ORDNER")]
+    pub sheets: Option<PathBuf>,
+    /// Behält Kopien, Gesichter und Noten in diesem Ordner; ein zweiter Aufruf macht damit weiter
+    #[arg(long, value_name = "ORDNER")]
+    pub work: Option<PathBuf>,
+    /// Ersetzt ein PDF, das es schon gibt
+    #[arg(long)]
+    pub force: bool,
+    /// Modell in Ollama, das die Fotos bewertet; ohne Angabe gemma4:31b
+    #[arg(
+        long,
+        value_name = "NAME",
+        default_value = "gemma4:31b",
+        hide_default_value = true
+    )]
+    pub model: String,
+    /// Fragt kein Modell; es zählt, was sich messen lässt
+    #[arg(long, conflicts_with_all = ["model", "ollama"])]
+    pub plain: bool,
+    /// Adresse von Ollama auf diesem Rechner; ohne Angabe http://127.0.0.1:11434
+    #[arg(long, value_name = "ADRESSE")]
+    pub ollama: Option<String>,
+}
+
+fn month(text: &str) -> Result<(i32, u8), String> {
+    let digits = |part: &str, len: usize| {
+        let right = part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
+        right.then(|| part.parse::<u16>().ok()).flatten()
+    };
+    let parts = text.split_once('-');
+    let parts = parts.and_then(|(year, month)| Some((digits(year, 4)?, digits(month, 2)?)));
+    parts
+        .filter(|(year, month)| *year > 0 && (1..=12).contains(month))
+        .map(|(year, month)| (year.into(), month as u8))
+        .ok_or_else(|| "Gemeint sind Jahr und Monat, zum Beispiel 2028-01".to_owned())
+}
+
+/// With "ü" or "ue", as one likes.
+fn land(text: &str) -> Result<Land, String> {
+    let plain = |text: &str| {
+        let text = text.to_lowercase();
+        let text = text.replace('ä', "ae").replace('ö', "oe");
+        text.replace('ü', "ue").replace(' ', "-")
+    };
+    let mut lands = Land::ALL.into_iter();
+    let found = lands.find(|land| plain(land.german()) == plain(text));
+    found.ok_or_else(|| {
+        "Es muss ein Bundesland sein, zum Beispiel bayern oder nordrhein-westfalen".to_owned()
+    })
+}
+
+fn person(text: &str) -> Result<usize, String> {
+    let number = text.parse().ok().filter(|number| *number > 0);
+    number.ok_or_else(|| "Die Personen haben Nummern ab 1".to_owned())
 }
 
 /// Without any of them no model is asked.
@@ -189,10 +278,12 @@ fn explained(error: &clap::Error) -> String {
         ErrorKind::UnknownArgument => format!("Die Angabe „{argument}“ gibt es nicht."),
         ErrorKind::InvalidSubcommand => {
             let command = named(ContextKind::InvalidSubcommand).unwrap_or_default();
-            format!("Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“ und „models“.")
+            format!(
+                "Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“, „calendar“ und „models“."
+            )
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "Es fehlt der Befehl: „folder“, „tours“ oder „models“.".to_owned()
+            "Es fehlt der Befehl: „folder“, „tours“, „calendar“ oder „models“.".to_owned()
         }
         ErrorKind::MissingRequiredArgument => format!("Es fehlt: {argument}."),
         ErrorKind::InvalidValue => match named(ContextKind::InvalidValue) {

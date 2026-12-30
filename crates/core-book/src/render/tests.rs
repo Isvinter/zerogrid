@@ -76,7 +76,7 @@ fn walk(frame: &Frame, from: Point, see: &mut impl FnMut(Point, &FrameItem)) {
 }
 
 /// The texts of a page with their left, upper, right and lower edge in mm.
-pub(super) fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
+pub(crate) fn texts(t: &Typeset, page: usize) -> Vec<(TextItem, [f64; 4])> {
     let mut found = Vec::new();
     walk(
         &t.document.pages()[page].frame,
@@ -99,7 +99,7 @@ pub(super) fn text(t: &Typeset, page: usize) -> String {
     texts.join("|").replace('\u{200b}', "")
 }
 
-fn missing_glyphs(t: &Typeset) -> usize {
+pub(crate) fn missing_glyphs(t: &Typeset) -> usize {
     (0..t.pages())
         .flat_map(|page| texts(t, page))
         .flat_map(|(text, _)| text.glyphs)
@@ -108,7 +108,7 @@ fn missing_glyphs(t: &Typeset) -> usize {
 }
 
 /// Whether all texts of a page keep 8 mm from its edges, the fold too.
-pub(super) fn inside_page(t: &Typeset, page: usize) -> bool {
+pub(crate) fn inside_page(t: &Typeset, page: usize) -> bool {
     texts(t, page)
         .iter()
         .all(|(_, [left, top, right, bottom])| {
@@ -143,7 +143,7 @@ fn dots(t: &Typeset) -> usize {
 }
 
 /// Width and height in mm of a box of the first page.
-fn page_box(pdf: &[u8], name: &str) -> Option<(f64, f64)> {
+pub(crate) fn page_box(pdf: &[u8], name: &str) -> Option<(f64, f64)> {
     let pdf = Document::load_mem(pdf).unwrap();
     let page = pdf.get_dictionary(pdf.get_pages()[&1]).unwrap();
     let corners: Vec<f64> = page
@@ -1289,11 +1289,11 @@ fn from_png(png: &[u8]) -> RgbImage {
     RgbImage::from_raw(info.width, info.height, rgb.collect()).unwrap()
 }
 
-fn from_jpeg(jpeg: &[u8]) -> RgbImage {
+pub(crate) fn from_jpeg(jpeg: &[u8]) -> RgbImage {
     image::load_from_memory(jpeg).unwrap().into_rgb8()
 }
 
-fn mean_difference(a: &RgbImage, b: &RgbImage) -> f64 {
+pub(crate) fn mean_difference(a: &RgbImage, b: &RgbImage) -> f64 {
     assert_eq!(a.dimensions(), b.dimensions());
     let off = a
         .iter()

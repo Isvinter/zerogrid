@@ -231,7 +231,7 @@ fn one_can_be_read(root: &Path, files: &[PathBuf]) -> bool {
     spread(files).any(|path| read_a_piece(&root.join(path)).is_ok_and(|read| read > 0))
 }
 
-fn spread<T>(all: &[T]) -> impl Iterator<Item = &T> {
+pub(crate) fn spread<T>(all: &[T]) -> impl Iterator<Item = &T> {
     all.iter().step_by(all.len().div_ceil(PROBES).max(1))
 }
 

@@ -8,14 +8,15 @@ use serde_json::{Value, json};
 
 use super::commands::check;
 use super::forms::wanted_maps;
-use super::pdf::Target;
 use super::*;
 use crate::account::tests::{ALEX, with_account};
-use crate::account::{Accounts, Viewer, remove_account, switch_with_books};
-use crate::book_job::Work;
+use crate::account::{Accounts, Belongings, Viewer, remove_account, switch_with_books};
+use crate::book_job::{self, Work};
+use crate::calendars::Calendars;
 use crate::library::Photos;
 use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
+use crate::pdf_file::Target;
 use crate::photo_labels::PhotoLabels;
 use crate::whisper::{self, WhisperConfig};
 
@@ -44,6 +45,7 @@ pub(crate) struct Place {
     pub dir: PathBuf,
     pub app: App,
     pub books: Books,
+    pub calendars: Calendars,
     pub labels: PhotoLabels,
     pub photos: Photos,
     pub tour: Uuid,
@@ -88,6 +90,7 @@ impl Place {
         let mut books = Books::new(&dir);
         books.rest_after_text(Duration::ZERO);
         Place {
+            calendars: Calendars::new(&dir, books.making().clone()),
             books,
             labels: PhotoLabels::default(),
             photos: Photos::open(&dir),
@@ -95,6 +98,15 @@ impl Place {
             dir,
             app,
             tour,
+        }
+    }
+
+    pub fn belongings(&self) -> Belongings<'_> {
+        Belongings {
+            books: &self.books,
+            calendars: &self.calendars,
+            labels: &self.labels,
+            photos: &self.photos,
         }
     }
 
@@ -258,15 +270,8 @@ fn a_change_of_the_account_stops_the_book() {
         // Just before the tours are read, which are not there any more then.
         if (stage, done) == ("photos", 0) {
             let wait = Duration::from_secs(1);
-            let (locked, changed) = switch_with_books(
-                &accounts,
-                &place.app,
-                &place.books,
-                &place.labels,
-                &place.photos,
-                wait,
-                App::lock,
-            );
+            let (locked, changed) =
+                switch_with_books(&accounts, &place.app, place.belongings(), wait, App::lock);
             assert!(locked.is_ok() && changed);
         }
     };
@@ -287,17 +292,9 @@ fn a_change_of_the_account_stops_the_book() {
     // Back again, it goes on.
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD);
     let wait = Duration::from_secs(1);
-    switch_with_books(
-        &accounts,
-        &place.app,
-        &place.books,
-        &place.labels,
-        &place.photos,
-        wait,
-        unlock,
-    )
-    .0
-    .unwrap();
+    switch_with_books(&accounts, &place.app, place.belongings(), wait, unlock)
+        .0
+        .unwrap();
     let again = place.books.begin_again(mine, started.book).unwrap();
     place.run(&again, &PLAIN);
     assert_eq!(place.stage(started.book), Progress::Finished);
@@ -315,17 +312,9 @@ fn signing_in_takes_the_books_without_an_account_over() {
     let accounts = Accounts::new(viewer);
     let unlock = |app: &App| app.unlock(ALEX, PASSWORD);
     let wait = Duration::from_secs(1);
-    switch_with_books(
-        &accounts,
-        &place.app,
-        &place.books,
-        &place.labels,
-        &place.photos,
-        wait,
-        unlock,
-    )
-    .0
-    .unwrap();
+    switch_with_books(&accounts, &place.app, place.belongings(), wait, unlock)
+        .0
+        .unwrap();
     assert_eq!(place.listed(Scope::Owner(ALEX)), [book]);
     assert!(place.listed(Scope::Unowned).is_empty());
     std::fs::remove_dir_all(&place.dir).unwrap();
@@ -342,18 +331,10 @@ fn removing_the_account_removes_its_books() {
     let running = place.books.begin_again(accounts.scope(), mine.book);
     let remove = |password: &str| {
         let wait = Duration::from_secs(1);
-        let remove = |app: &App| remove_account(app, &place.photos, password);
-        let user = switch_with_books(
-            &accounts,
-            &place.app,
-            &place.books,
-            &place.labels,
-            &place.photos,
-            wait,
-            remove,
-        )
-        .0?
-        .user;
+        let remove = |app: &App| remove_account(app, &place.calendars, &place.photos, password);
+        let user = switch_with_books(&accounts, &place.app, place.belongings(), wait, remove)
+            .0?
+            .user;
         place.books.forget(user)
     };
     assert_eq!(code(remove("wrong horse battery")), "wrong_password");
