@@ -54,7 +54,7 @@ Jahresrückblick, der einen eigenen Entwurf bekommt.
 - Eine Aufzeichnung mit Zeiten bekommt ihre Kennung aus den Punkten. Name und Sportart zählen nicht mit: Wer eine
   Tour in Base umbenennt und die Datei noch einmal importiert, behält seine Tour, wie sie ist.
 - Schon da: nichts geschieht, sie wird am Ende gezählt („429 Touren importiert · 3 waren schon da“).
-- In Base gelöscht: Base fragt am Ende **einmal** für alle („5 dieser Touren hast du gelöscht. Wieder anlegen?“).
+- In Base gelöscht: Base fragt am Ende **einmal** für alle („5 dieser Touren wurden in Base gelöscht. Wieder anlegen?“).
 - Gehört die Kennung auf diesem Rechner schon einem anderen Konto, bekommt die Tour eine zufällige, wie bisher.
 - GPX-Dateien ohne Zeiten verhalten sich wie bisher.
 - Touren, die vor dieser Version aus GPX importiert wurden, erkennt Base nicht wieder.
