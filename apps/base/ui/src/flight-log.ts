@@ -19,6 +19,7 @@ import {
 import { FlightEdits } from "./flight-edits";
 import { hours, localInstant, localTime, parseHours } from "./format";
 import { t, type MessageKey } from "./i18n";
+import type { ListForm } from "./list-forms";
 import type { FlushResult } from "./notes";
 import { isDay, isFlight, isUsable, localDay } from "./tour-filter";
 import { clock, day, type ToursPanel } from "./tours";
@@ -293,6 +294,16 @@ export class FlightLog {
   private timeEdits = 0;
   /** The flight that can be confirmed on the page. */
   private confirmable: string | null = null;
+  /** Whether the user typed something in the form of a new flight. */
+  private newTyped = false;
+  private readonly newForm: ListForm = {
+    main: $("flight-new-save"),
+    opener: $("flight-add"),
+    busy: () => ($<HTMLButtonElement>("flight-new-save").disabled ? t("flights.new.running") : null),
+    giveWay: () => {
+      if (!this.newTyped) this.closeNew();
+    },
+  };
 
   constructor(
     private readonly tours: ToursPanel,
@@ -573,7 +584,13 @@ export class FlightLog {
 
   private watchNew(): void {
     $("flight-new-duration").setAttribute("placeholder", t("flights.duration_hint"));
-    for (const field of this.newFields()) field.addEventListener("input", () => mark([field], null));
+    for (const field of this.newFields()) {
+      field.addEventListener("input", () => {
+        this.newTyped = true;
+        mark([field], null);
+      });
+    }
+    this.tours.forms.add(this.newForm);
     $("flight-add").addEventListener("click", () => this.openNew());
     $("flight-new-cancel").addEventListener("click", () => this.closeNew());
     $("flight-new").addEventListener("submit", (e) => {
@@ -588,20 +605,22 @@ export class FlightLog {
 
   /** What was typed stays if it is open already. */
   private openNew(): void {
+    if (this.tours.forms.blocked(this.newForm) !== null) return;
     const fields = this.newFields();
     if ($("flight-new").hidden) {
       [localDay(Date.now()), "", ""].forEach((text, i) => put(fields[i]!, text));
       mark(fields, null);
       $("flight-new").hidden = false;
-      this.tours.showMainAction();
+      this.newTyped = false;
       this.pause();
     }
+    this.tours.forms.opened(this.newForm);
     fields[0].focus();
   }
 
   private closeNew(): void {
     $("flight-new").hidden = true;
-    this.tours.showMainAction();
+    this.tours.forms.closed(this.newForm);
     this.clickedAway();
   }
 
@@ -621,7 +640,11 @@ export class FlightLog {
       this.host.showMessage(t(hand.message), "error");
       return;
     }
-    for (const control of controls) control.disabled = true;
+    const lock = (locked: boolean) => {
+      for (const control of controls) control.disabled = locked;
+      this.tours.forms.show();
+    };
+    lock(true);
     let id: string;
     try {
       id = await api.flightAdd(hand);
@@ -629,7 +652,7 @@ export class FlightLog {
       this.host.showError(e);
       return;
     } finally {
-      for (const control of controls) control.disabled = false;
+      lock(false);
     }
     this.closeNew();
     await this.tours.flightAdded(id).catch((e) => this.host.showError(e));

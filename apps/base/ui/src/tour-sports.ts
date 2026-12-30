@@ -7,6 +7,7 @@
 import type { BarAction } from "./action-bar";
 import type { Activity, SportsChanged } from "./api";
 import type { MessageKey } from "./i18n";
+import type { ListForm, ListForms } from "./list-forms";
 import type { TourItem } from "./tour-filter";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -34,9 +35,44 @@ export function sportsTitle(count: number): string {
 export function changedLines({ changed, failed }: SportsChanged, activity: Activity): string[] {
   const lines: string[] = [];
   const count = changed.length;
-  if (count > 0) lines.push(say(`tours.sports.changed.${oneOrMany(count)}`, { count, activity: say(`activity.${activity}`) }));
+  // "Keine Angabe" is no name of a sport.
+  const text = activity === "other" ? "tours.sports.changed_other" : "tours.sports.changed";
+  if (count > 0) lines.push(say(`${text}.${oneOrMany(count)}`, { count, activity: say(`activity.${activity}`) }));
   if (failed > 0) lines.push(say(`tours.sports.failed.${oneOrMany(failed)}`, { count: failed }));
   return lines;
+}
+
+/** Changes of sport, of one tour or of many: one at a time. */
+export class SportsTurn {
+  private last: Promise<void> | null = null;
+  private readonly changed: () => void;
+
+  /** `changed` is told whenever `busy` may have changed. */
+  constructor(changed: () => void) {
+    this.changed = changed;
+  }
+
+  /** Whether a change is under way or waits. */
+  get busy(): boolean {
+    return this.last !== null;
+  }
+
+  /** Does `work` once the changes before it are done; at once if there are none. */
+  async run<T>(work: () => Promise<T>): Promise<T> {
+    const before = this.last;
+    let done = () => {};
+    const mine = new Promise<void>((resolve) => (done = resolve));
+    this.last = mine;
+    this.changed();
+    try {
+      if (before) await before;
+      return await work();
+    } finally {
+      if (this.last === mine) this.last = null;
+      done();
+      this.changed();
+    }
+  }
 }
 
 /** What `changeSports` needs from the page. */
@@ -44,8 +80,8 @@ export interface SportsChangeHost {
   /** Saves what is being typed in the open tour; `false` if that failed, and the user knows by then. */
   save(): Promise<boolean>;
   store(ids: string[], activity: Activity): Promise<SportsChanged>;
-  /** Shows the tours changed as they are stored now. */
-  read(changed: string[]): Promise<void>;
+  /** The steps that show the tours changed as they are stored now; one that fails keeps no other from being done. */
+  read(changed: string[]): (() => Promise<void>)[];
   /** Whether the page knows of another account than the one the change began in. */
   moved(): boolean;
   tell(text: string): void;
@@ -66,7 +102,8 @@ const hasMoved = (e: unknown) => MOVED.includes(String((e as { code?: unknown } 
  */
 export async function changeSports(ids: string[], activity: Activity, host: SportsChangeHost): Promise<SportsChanged> {
   const nothing: SportsChanged = { changed: [], failed: 0 };
-  if (ids.length === 0) return nothing;
+  // It may have waited for another change.
+  if (ids.length === 0 || host.moved()) return nothing;
   host.tell("");
   let done: SportsChanged;
   try {
@@ -78,14 +115,17 @@ export async function changeSports(ids: string[], activity: Activity, host: Spor
   }
   if (host.moved()) return nothing;
   const lines = changedLines(done, activity);
-  try {
-    // Also if none was changed: those that failed may be gone.
-    await host.read(done.changed);
-  } catch (e) {
-    // They are changed all the same.
-    if (!host.moved()) lines.push(host.describe(e));
+  const said = lines.length;
+  // Also if none was changed: those that failed may be gone.
+  for (const step of host.read(done.changed)) {
+    try {
+      await step();
+    } catch (e) {
+      // They are changed all the same. One error is enough: the next one is most likely the same.
+      if (!host.moved() && lines.length === said) lines.push(host.describe(e));
+    }
+    if (host.moved()) return nothing;
   }
-  if (host.moved()) return nothing;
   host.tell(lines.join(" · "));
   return done;
 }
@@ -94,22 +134,22 @@ export async function changeSports(ids: string[], activity: Activity, host: Spor
 export interface SportsFormHost {
   /** The ticked tours whose sport can be changed now. */
   ticked(): string[];
-  /** Whether the list still has the tour. */
-  knows(id: string): boolean;
   change(ids: string[], activity: Activity): Promise<SportsChanged>;
-  /** The form was opened or closed. */
-  toggled(): void;
+  forms: ListForms;
 }
+
+/** Whether a key that presses buttons is held down: only its first event may press one. */
+const isHeld = (e: KeyboardEvent) => e.repeat && (e.key === "Enter" || e.key === " ");
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 /** The form below "Importieren …" that asks for the sport of the ticked tours. */
-export class SportsForm {
+export class SportsForm implements ListForm {
   private readonly host: SportsFormHost;
   private readonly form = $<HTMLFormElement>("tour-sports");
   private readonly choice = $<HTMLSelectElement>("tour-sports-activity");
   private readonly cancel = $<HTMLButtonElement>("tour-sports-cancel");
-  private readonly save = $<HTMLButtonElement>("tour-sports-save");
+  readonly main = $<HTMLButtonElement>("tour-sports-save");
   /** The tours it was opened with. */
   private ids: string[] = [];
   /** The change under way; the form is locked meanwhile. */
@@ -128,6 +168,11 @@ export class SportsForm {
       e.preventDefault();
       void this.confirm();
     });
+    // The focus comes here when the form closes: the key that closed it may still be down.
+    $("tour-list-more").addEventListener("keydown", (e) => {
+      if (isHeld(e)) e.preventDefault();
+    });
+    host.forms.add(this);
   }
 
   /** The entry of the menu that opens it, for the tours ticked now. */
@@ -136,7 +181,7 @@ export class SportsForm {
     return {
       id: "sports",
       label: say("tours.sports.menu", { count: ids.length }),
-      disabled: ids.length === 0 ? say("tours.sports.none") : undefined,
+      disabled: ids.length === 0 ? say("tours.sports.none") : (this.host.forms.blocked(this) ?? undefined),
       run: () => this.open(ids),
     };
   }
@@ -147,25 +192,38 @@ export class SportsForm {
     this.hide();
   }
 
+  busy(): string | null {
+    return this.running ? say("tours.sports.running") : null;
+  }
+
+  giveWay(): void {
+    this.hide();
+  }
+
   private open(ids: string[]): void {
-    if (this.running) return;
+    if (this.running || this.host.forms.blocked(this) !== null) return;
     this.ids = ids;
     $("tour-sports-title").textContent = sportsTitle(ids.length);
     this.choice.value = "";
     this.lock();
     this.form.hidden = false;
-    this.host.toggled();
+    this.host.forms.opened(this);
     this.choice.focus();
   }
 
   /** "Ändern" waits for a sport, and everything for a change under way. */
   private lock(): void {
     this.choice.disabled = this.cancel.disabled = this.running !== null;
-    this.save.disabled = this.running !== null || this.choice.value === "";
+    this.main.disabled = this.running !== null || this.choice.value === "";
+    this.host.forms.show();
   }
 
   private key(e: KeyboardEvent): void {
-    if (e.defaultPrevented || e.repeat) return;
+    if (e.defaultPrevented) return;
+    if (e.repeat) {
+      if (isHeld(e)) e.preventDefault();
+      return;
+    }
     if (e.key === "Escape") {
       e.preventDefault();
       if (!this.running) this.close();
@@ -179,14 +237,9 @@ export class SportsForm {
   private async confirm(): Promise<void> {
     const activity = this.choice.value as Activity | "";
     if (this.running || this.form.hidden || activity === "") return;
-    const ids = this.ids.filter((id) => this.host.knows(id));
-    if (ids.length === 0) {
-      this.close();
-      return;
-    }
     const run = (this.running = {});
     this.lock();
-    const { changed, failed } = await this.host.change(ids, activity);
+    const { changed, failed } = await this.host.change(this.ids, activity);
     // Closed meanwhile, for another account.
     if (this.running !== run) return;
     this.running = null;
@@ -212,6 +265,6 @@ export class SportsForm {
     this.ids = [];
     this.form.hidden = true;
     this.lock();
-    this.host.toggled();
+    this.host.forms.closed(this);
   }
 }

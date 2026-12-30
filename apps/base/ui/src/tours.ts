@@ -42,6 +42,7 @@ import {
 import { currentLocale, t, type MessageKey } from "./i18n";
 import { ATTACHMENT_ICONS, icon } from "./icons";
 import type { MapView } from "./map";
+import { ListForms } from "./list-forms";
 import { ListReads } from "./list-reads";
 import { RenameQueue } from "./renames";
 import { syncBadge } from "./sync";
@@ -58,7 +59,7 @@ import {
   type TourItem,
 } from "./tour-filter";
 import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
-import { changeSports, speakWith as speakOfSports, SportsForm, tickedForSport } from "./tour-sports";
+import { changeSports, speakWith as speakOfSports, SportsForm, SportsTurn, tickedForSport } from "./tour-sports";
 
 speakWith(t);
 speakOfSports(t);
@@ -339,8 +340,9 @@ export class ToursPanel {
   private nameEdits = 0;
   /** The tours being deleted, also while the user is asked. */
   private readonly deleting = new Set<string>();
-  /** Whether a change of sport is under way: the choices are locked meanwhile. */
-  private changingActivity = false;
+  /** While a change of sport is under way the choices are locked. */
+  private readonly sportsTurn = new SportsTurn(() => this.showActivityChoices());
+  readonly forms = new ListForms($("track-import"));
   private changingCounts: { id: string; counts: boolean } | null = null;
   /** The tour whose extra load is in its field. */
   private loadOf: string | null = null;
@@ -350,9 +352,8 @@ export class ToursPanel {
   private storingLoad: { id: string; grams: number | null } | null = null;
   private readonly sportsForm = new SportsForm(ACTIVITIES, {
     ticked: () => tickedForSport(this.items, this.ticked, (item) => this.fits(item)),
-    knows: (id) => this.knows(id),
     change: (ids, activity) => this.changeSports(ids, activity),
-    toggled: () => this.showMainAction(),
+    forms: this.forms,
   });
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
@@ -873,9 +874,12 @@ export class ToursPanel {
    * again if the change failed.
    */
   private async changeActivity(id: string, index: number | null, activity: Activity): Promise<void> {
-    if (this.changingActivity) return;
-    this.changingActivity = true;
-    this.showActivityChoices();
+    if (this.sportsTurn.busy) return;
+    await this.sportsTurn.run(() => this.changeActivityNow(id, index, activity));
+    this.focusActivity(index);
+  }
+
+  private async changeActivityNow(id: string, index: number | null, activity: Activity): Promise<void> {
     this.host.showMessage("");
     try {
       // Its error is shown by then.
@@ -900,27 +904,20 @@ export class ToursPanel {
       await this.activityChanged(detail);
     } catch (e) {
       this.host.showError(e);
-    } finally {
-      this.changingActivity = false;
-      this.showActivityChoices();
-      this.focusActivity(index);
     }
   }
 
   /**
    * Gives many tours another sport, and says what became of them. What is
-   * being typed in the open tour is saved first, as for one tour. While
-   * another change of sport is under way nothing happens; the result has
-   * neither changed nor failed tours then, see `changeSports` of tour-sports.ts.
+   * being typed in the open tour is saved first, as for one tour. It waits
+   * for a change of sport under way; if another account is open by then,
+   * nothing happens. For what it returns see `changeSports` of tour-sports.ts.
    */
-  async changeSports(ids: string[], activity: Activity): Promise<SportsChanged> {
-    if (this.changingActivity) return { changed: [], failed: 0 };
+  changeSports(ids: string[], activity: Activity): Promise<SportsChanged> {
     const { account, accountEpoch } = this;
     const moved = () => accountEpoch !== this.accountEpoch;
-    this.changingActivity = true;
-    this.showActivityChoices();
-    try {
-      return await changeSports(ids, activity, {
+    return this.sportsTurn.run(() =>
+      changeSports(ids, activity, {
         save: async () => {
           // Its error is shown by then.
           if (!(await this.commitName())) return false;
@@ -934,29 +931,21 @@ export class ToursPanel {
         tell: (text) => this.host.showMessage(text),
         failed: (e) => this.host.showError(e),
         describe: (e) => this.host.describeError(e),
-      });
-    } finally {
-      this.changingActivity = false;
-      this.showActivityChoices();
-    }
+      }),
+    );
   }
 
   /** The sport of these tours changed in the core: list, map and the open tour show it. */
-  private async sportsChanged(ids: string[]): Promise<void> {
+  private sportsChanged(ids: string[]): (() => Promise<void>)[] {
     // A list read or a load that began before does not know it: they are made again.
     this.reads.changed();
     this.replaced += 1;
     const open = this.selectedId;
     // The map loads those it shows once the list is read, and draws them together.
     for (const id of ids) if (id !== open) this.details.delete(id);
-    await this.refresh();
-    if (open !== null && ids.includes(open)) await this.loadAgain(open);
-  }
-
-  /** The one main action of the list in sight: "Importieren …", unless a form above it has its own. */
-  showMainAction(): void {
-    const open = ["flight-new", "tour-sports"].some((id) => !$(id).hidden);
-    $("track-import").classList.toggle("primary", !open);
+    const steps = [() => this.refresh()];
+    if (open !== null && ids.includes(open)) steps.push(() => this.loadAgain(open));
+    return steps;
   }
 
   /** "Zählt in meiner Statistik" of a tour taken over; locked until the core answered, then as it is stored. */
@@ -1037,7 +1026,7 @@ export class ToursPanel {
     head.hidden = !tour;
     $("track-activity-hint").hidden = !tour || detail.points_here;
     if (!tour) return;
-    const locked = this.changingActivity || !detail.points_here;
+    const locked = this.sportsTurn.busy || !detail.points_here;
     showSports(head, detail.record.activity, mixedSports(detail));
     head.disabled = locked;
     for (const choice of document.querySelectorAll<HTMLSelectElement>("#tab-sections select")) {
