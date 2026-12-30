@@ -76,7 +76,9 @@ Rechners um.
   Tour zu dieser Zeit war.
 - Ein Foto, das schon zu einer Tour gehört (gleicher Inhalt), erscheint nicht noch einmal.
 - Passt ein Foto zu zwei Touren, zeigen es beide.
-- Das gilt auch für Flüge mit Aufzeichnung.
+- Das gilt auch für Flüge mit Aufzeichnung. Ein Foto, das an einem Flug hängt, erscheint nicht noch einmal bei der
+  Wanderung davor.
+- Ruht eine Aufzeichnung länger als 24 Stunden, gehören die Fotos aus dieser Zeit nicht dazu.
 
 Ein fremdes Foto ohne Ort kann so in eine Tour geraten. Das ist hingenommen; bei Handyfotos ist der Ort meist da.
 
