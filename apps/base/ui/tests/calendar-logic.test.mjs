@@ -259,10 +259,10 @@ test("photos of other months are told, all or some", () => {
 });
 
 test("empty fields and coarse photos are counted", () => {
-  assert.deepEqual(sheetHints(made, { ...page, fields: [field(null)] }), ["Ein Feld ist leer: Dafür gibt es kein passendes Foto."]);
+  assert.deepEqual(sheetHints(made, { ...page, fields: [field(null)] }), ["Ein Feld ist leer."]);
   assert.deepEqual(sheetHints(made, { ...page, fields: [field(null), field(null), field("p", [2026, 6])] }), [
     "Aus Juni 2026",
-    "2 Felder sind leer: Dafür gibt es keine passenden Fotos.",
+    "2 Felder sind leer.",
   ]);
   assert.deepEqual(sheetHints(made, { ...page, coarse: [96] }), ["1 Foto ist zu grob für einen guten Druck (96 dpi)."]);
   assert.deepEqual(sheetHints(made, { ...page, coarse: [120, 96] }), ["2 Fotos sind zu grob für einen guten Druck (ab 96 dpi)."]);

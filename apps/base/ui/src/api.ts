@@ -1866,14 +1866,34 @@ export interface DayEntry {
   own: string | null;
 }
 
+/** In millimetres from the upper left corner of the page. */
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** `photo` and `shown` `null`: empty; `from`: when the photo was taken, if that is another month than this. */
+export interface CalendarField extends Area {
+  photo: string | null;
+  /** The pixels of the copy, and the part of it that is shown. */
+  shown: { width: number; height: number; crop: Crop; crop_edited: boolean } | null;
+  from: YearMonth | null;
+}
+
 /** The cover, whose `month` is `null`, or a sheet; its place in the list is the one for `calendarPageUrl`. */
 export interface CalendarPage {
   name: string;
   /** Another one whenever the page looks different. */
   key: string;
   month: YearMonth | null;
-  /** In millimetres; `photo` `null`: empty; `from`: when it was taken, if that is another month than this. */
-  fields: { x: number; y: number; w: number; h: number; photo: string | null; from: YearMonth | null }[];
+  /** All is as it was made, but for the title; `null`: nobody knows, and it cannot be put back. */
+  as_proposed: boolean | null;
+  /** There is another cut for as many photos, or another colour. */
+  other_cut: boolean;
+  other_colour: boolean;
+  fields: CalendarField[];
   entries: DayEntry[];
   /** The dpi of the photos too coarse for a good print. */
   coarse: number[];
@@ -1886,6 +1906,10 @@ export interface MadeCalendar {
   below: string;
   title_cut_off: boolean;
   below_cut_off: boolean;
+  /** Where they stand on the cover; `null`: there are none. */
+  title_at: Area | null;
+  below_at: Area | null;
+  size: { width: number; height: number };
   holidays: Holidays;
   /** The days it has, whatever the list says by now, and the ids of those it does not show. */
   own: OwnDay[];
@@ -1902,8 +1926,48 @@ export interface OpenCalendar {
   asked: CalendarAsked;
   /** Sentences of the core: what is missing, or why it is not finished. */
   remarks: string[];
+  /** A change can be taken back. */
+  undo: boolean;
   /** `null` while it is not finished. */
   made: MadeCalendar | null;
+}
+
+/** A page as the changes name it; sheet 0 is `pages[1]`. */
+export type CalendarPageName = "cover" | { month: number };
+
+/** One change of a finished calendar. `seen`: the photo that was in sight there, `null` for an empty field. */
+export type CalendarEdit =
+  | { title: string }
+  | { below: string }
+  | { cover_photo: { with: string; seen: string | null } }
+  | { photo: { sheet: number; field: number; with: string; seen: string | null } }
+  | { leave_out: { sheet: number; field: number; seen: string | null } }
+  /** `null`: the one Base finds. */
+  | { crop: { photo: string; crop: Crop | null } }
+  | { count: { sheet: number; count: number } }
+  | { next_cut: { sheet: number } }
+  | { next_colour: { page: CalendarPageName } }
+  | { as_proposed: { page: CalendarPageName } };
+
+export interface CalendarCandidate {
+  photo: string;
+  /** Milliseconds, as a clock on the spot showed them; `null` without a date. */
+  taken: number | null;
+  /** Where it stands in the calendar: the two change places then. */
+  at: { page: CalendarPageName; field: number } | null;
+  /** Its small picture, for `pictureUrl`. */
+  picture: { scheme: string; path: string };
+}
+
+export interface CalendarCandidates {
+  /** Those kept for this month or standing on this sheet; for the cover all of the calendar. */
+  kept: CalendarCandidate[];
+  /** The others of the month. */
+  month: CalendarCandidate[];
+  /** The folders that are not connected: their photos are missing. */
+  away: string[];
+  /** A code: why the photos of the month cannot be read. */
+  unread: string | null;
 }
 
 /** The list of days, and what the last form asked for. */
@@ -1935,6 +1999,14 @@ export const calendars = {
     invoke<OpenCalendar>("calendar_set_days", { id, holidays, hidden }),
   /** Takes over what changed in the list of days. */
   takeDays: (id: string) => invoke<OpenCalendar>("calendar_take_days", { id }),
+  /** Answers the changed calendar. A photo from elsewhere can have another id there than here. */
+  edit: (id: string, edit: CalendarEdit) => invoke<OpenCalendar>("calendar_edit", { id, edit }),
+  /** Takes back the last change, of whatever kind. */
+  undo: (id: string) => invoke<OpenCalendar>("calendar_undo", { id }),
+  /** Answers the copy. */
+  copy: (id: string, title: string) => invoke<OpenCalendar>("calendar_copy", { id, title }),
+  /** `sheet` `null`: for the cover. */
+  candidates: (id: string, sheet: number | null) => invoke<CalendarCandidates>("calendar_candidates", { id, sheet }),
   /** `print`: with bleed and photos in full, for a printer. */
   pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("calendar_pdf", { id, print, path }),
   preset: () => invoke<StoredPreset>("calendar_preset"),
@@ -2379,3 +2451,11 @@ export function bookPhotoUrl(id: string, photo: string, thumb = false): string {
 export function calendarPageUrl(id: string, page: number, key: string, width: number): string {
   return `${convertFileSrc("", "calendar")}${id}/page/${page}?k=${encodeURIComponent(key)}&w=${width}`;
 }
+
+/** URL of the copy of a photo in a calendar (`thumb`: a small JPEG). */
+export function calendarPhotoUrl(id: string, photo: string, thumb = false): string {
+  return `${convertFileSrc("", "calendar")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
+}
+
+/** URL of a `CalendarCandidate.picture`. */
+export const pictureUrl = ({ scheme, path }: CalendarCandidate["picture"]): string => `${convertFileSrc("", scheme)}${path}`;

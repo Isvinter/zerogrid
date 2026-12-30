@@ -387,7 +387,7 @@ export function cropToStart(last: (PlacedPhoto & { told: Crop }) | null, now: Pl
 }
 
 /** The crop of the photo `undone` goes back to the suggested one, which is not known before the book has it. */
-export function cropWaits(book: OpenBook, photo: string, undone: string | null): boolean {
+export function cropWaits(book: { photos: Readonly<Record<string, { crop_edited: boolean }>> }, photo: string, undone: string | null): boolean {
   return photo === undone && book.photos[photo]?.crop_edited === true;
 }
 

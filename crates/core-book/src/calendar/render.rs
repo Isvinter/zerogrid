@@ -51,6 +51,8 @@ const MIDDLE: f32 = 94.0;
 const MARGIN: f32 = 10.0;
 /// The height of a capital letter, times the size.
 const CAPITAL: f32 = 0.72;
+/// What letters have below the baseline, times the size.
+const DESCENT: f32 = 0.25;
 
 /// What the template gets.
 #[derive(Serialize)]
@@ -242,23 +244,49 @@ fn fitted_titles(calendar: &Calendar, photo: f32) -> [Fitted; 2] {
     ]
 }
 
-/// Title and the line below it, in the middle of the room right of the photo.
-fn titles(calendar: &Calendar) -> Vec<Line> {
-    let Inks { white, soft, .. } = inks(calendar.cover.colour);
-    let photo = end_of_photo(calendar);
+/// Title and the line below it with the top of each, so that both together are in the
+/// middle of the page.
+fn placed_titles(calendar: &Calendar, photo: f32) -> [(Fitted, f32); 2] {
     let [title, below] = fitted_titles(calendar, photo);
-    // From the top of the first line to the last baseline.
-    let height = |text: &Fitted, pitch: f32| match text.lines.len() {
-        0 => 0.0,
-        lines => text.size * (CAPITAL + (lines - 1) as f32 * pitch),
-    };
-    let (of_title, of_below) = (height(&title, TITLE_PITCH), height(&below, BELOW_PITCH));
+    let of_title = height(&title, TITLE_PITCH);
+    let of_below = height(&below, BELOW_PITCH);
     let gap = if of_title > 0.0 && of_below > 0.0 {
         BELOW_TITLE
     } else {
         0.0
     };
     let top = MIDDLE - (of_title + gap + of_below) / 2.0;
+    [(title, top), (below, top + of_title + gap)]
+}
+
+/// From the top of the first line to the last baseline.
+fn height(text: &Fitted, pitch: f32) -> f32 {
+    match text.lines.len() {
+        0 => 0.0,
+        lines => text.size * (CAPITAL + (lines - 1) as f32 * pitch),
+    }
+}
+
+/// Where the title and the line below it stand on the cover, as wide as the room for
+/// them; `None` for one without a letter there.
+pub fn title_places(calendar: &Calendar) -> [Option<Rect>; 2] {
+    let photo = end_of_photo(calendar);
+    let [title, below] = placed_titles(calendar, photo);
+    [(title, TITLE_PITCH), (below, BELOW_PITCH)].map(|((text, top), pitch)| {
+        (!text.lines.is_empty()).then(|| Rect {
+            x: photo + MARGIN,
+            y: top,
+            w: WIDTH - photo - 2.0 * MARGIN,
+            h: height(&text, pitch) + DESCENT * text.size,
+        })
+    })
+}
+
+/// Title and the line below it, in the middle of the room right of the photo.
+fn titles(calendar: &Calendar) -> Vec<Line> {
+    let Inks { white, soft, .. } = inks(calendar.cover.colour);
+    let photo = end_of_photo(calendar);
+    let [(title, of_title), (below, of_below)] = placed_titles(calendar, photo);
 
     let mut lines = Vec::new();
     let mut add = |text: &Fitted, pitch: f32, top: f32, bold: bool, ink: [u8; 3]| {
@@ -271,8 +299,8 @@ fn titles(calendar: &Calendar) -> Vec<Line> {
             });
         }
     };
-    add(&title, TITLE_PITCH, top, true, white);
-    add(&below, BELOW_PITCH, top + of_title + gap, false, soft);
+    add(&title, TITLE_PITCH, of_title, true, white);
+    add(&below, BELOW_PITCH, of_below, false, soft);
     lines
 }
 

@@ -1,15 +1,19 @@
 /**
  * The photo calendars of the area "Kreativ": what a calendar has beyond
  * `creative-work.ts`. The way to a new one is `calendar-new.ts`; a finished one lies
- * open in place of the map (`calendar-pages.ts`), with its birthdays, holidays and
- * hints beside it (`calendar-panel.ts`).
+ * open in place of the map (`calendar-pages.ts`), beside it what can be changed
+ * (`calendar-edit.ts`) and its birthdays, holidays and hints (`calendar-panel.ts`).
  */
 import { save } from "@tauri-apps/plugin-dialog";
 import type { BarAction } from "./action-bar";
 import { calendarPageUrl, calendars, people, type CalendarAsked, type CalendarEntry, type OpenCalendar, type RunningCalendar } from "./api";
 import { isGone } from "./books-logic";
 import { Birthdays } from "./calendar-birthdays";
+import { CopyDialog } from "./calendar-copy";
 import { DayList, speakWith as speakOfDays } from "./calendar-days";
+import { CalendarEditor } from "./calendar-edit";
+import { speakWith as speakOfEdits } from "./calendar-edit-logic";
+import { CalendarEdits } from "./calendar-edits";
 import { calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
 import { CalendarNew } from "./calendar-new";
 import { CalendarPages, type MadeWork } from "./calendar-pages";
@@ -17,6 +21,7 @@ import { CalendarPanel } from "./calendar-panel";
 import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
+import type { FlushResult } from "./notes";
 import { PdfButton } from "./pdf-button";
 import type { Section } from "./shell";
 
@@ -30,6 +35,7 @@ const COVER_PX = 200;
 
 speakWith(t, currentLocale);
 speakOfDays(t, currentLocale);
+speakOfEdits(t, currentLocale);
 
 /** The calendars of the core. */
 const core = {
@@ -44,7 +50,7 @@ const core = {
 };
 
 /** The calendar with its sheets, or `null` while it is not finished. */
-const madeOf = (calendar: OpenCalendar): MadeWork | null => (calendar.made === null ? null : { entry: calendar.entry, made: calendar.made });
+const madeOf = (calendar: OpenCalendar): MadeWork | null => (calendar.made === null ? null : { entry: calendar.entry, undo: calendar.undo, made: calendar.made });
 
 export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenCalendar> {
   /** For the self-test only: where to save a file of this name, instead of the dialog. */
@@ -56,6 +62,14 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private readonly pages: CalendarPages;
   private readonly panel: CalendarPanel;
   private readonly pdf: PdfButton;
+  /** All that answers with a calendar goes through it, one after the other. */
+  private readonly edits: CalendarEdits;
+  private readonly editor: CalendarEditor;
+  private readonly copyDialog: CopyDialog;
+  /** Counts the accounts. */
+  private accounts = 0;
+  /** What was said of a change to who had left its calendar. */
+  private elsewhere = "";
 
   constructor(
     private readonly works: CreativeList,
@@ -66,6 +80,12 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     const showError = (e: unknown): void => {
       if (!isGone(e)) host.showError(e);
     };
+    this.edits = new CalendarEdits({
+      open: calendars.open,
+      changed: (calendar) => this.calendarChanged(calendar),
+      failed: (e, calendar) => this.notChanged(host.describeError(e), calendar),
+      gone: isGone,
+    });
     this.days = new DayList({
       read: calendars.preset,
       write: calendars.setPreset,
@@ -91,15 +111,29 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       showError,
     });
     this.panel = new CalendarPanel(this.birthdays, {
+      run: (id, change) => this.edits.run(id, change),
       changed: (calendar) => this.calendarChanged(calendar),
       showError,
     });
-    this.pages = new CalendarPages({
-      turned: (work, at) => this.panel.show(work, at),
-      seen: () => undefined,
-      mayTurn: () => true,
-      closed: () => undefined,
+    this.editor = new CalendarEditor({
+      edits: this.edits,
+      el: this.panel.edit,
+      title: this.panel.title,
+      chosen: (label) => this.panel.choose(label),
+      goTo: (at) => this.pages.goTo(at),
+      showError,
     });
+    this.pages = new CalendarPages({
+      overlay: this.editor.spots.el,
+      turned: (work, at) => {
+        this.panel.show(work, at);
+        this.editor.show(work, at);
+      },
+      seen: (work, at) => this.editor.seen(work, at),
+      mayTurn: () => this.editor.mayTurn(),
+      closed: () => this.editor.close(),
+    });
+    this.copyDialog = new CopyDialog({ copy: (id, title) => this.copy(id, title), describeError: (e) => host.describeError(e) });
     this.pdf = new PdfButton(
       "calendars",
       {
@@ -109,7 +143,15 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
         showMessage: (text) => host.showMessage(text),
         showError: (e) => host.showError(e),
       },
-      { drawing: () => false, ready: () => Promise.resolve(), write: ({ id }, print, path) => calendars.pdf(id, print, path) },
+      {
+        drawing: () => false,
+        ready: () => Promise.resolve(),
+        write: async ({ id }, print, path) => {
+          this.editor.commit();
+          await this.edits.settled(id);
+          return calendars.pdf(id, print, path);
+        },
+      },
       (title) => t("calendars.file", { title: title || t("calendars.no_title") }),
       t("calendars.pdf.home"),
     );
@@ -142,6 +184,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
 
   override reset(): void {
     super.reset();
+    this.copyDialog.reset();
     this.newCalendar.reset();
     this.birthdays.reset();
     this.days.reset();
@@ -157,7 +200,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private async readAgain(): Promise<void> {
     const { opens } = this;
     if (!this.hasPages() || this.shown === null) return;
-    const calendar = await calendars.open(this.shown.entry.id);
+    const calendar = await this.edits.read(this.shown.entry.id);
     // An answer to a change that is under way tells it too, and is newer.
     if (opens === this.opens && this.hasPages() && !this.panel.busy) this.calendarChanged(calendar);
   }
@@ -171,7 +214,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   }
 
   protected read(id: string): Promise<OpenCalendar> {
-    return calendars.open(id);
+    return this.edits.read(id);
   }
 
   protected progressOf({ stage, done, total }: RunningCalendar): string {
@@ -194,18 +237,61 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     return calendarPageUrl(id, 0, key, COVER_PX);
   }
 
-  protected actions({ asked }: OpenCalendar): BarAction[] {
-    return [{ id: "again", label: t("books.again"), run: () => this.begin(asked) }];
+  protected actions({ asked, entry, made }: OpenCalendar): BarAction[] {
+    const again = { id: "again", label: t("books.again"), run: () => this.begin(asked) };
+    if (made === null) return [again];
+    return [again, { id: "copy", label: t("calendars.copy"), run: () => this.askCopy(entry.id) }];
+  }
+
+  private askCopy(id: string): void {
+    this.editor.commit();
+    this.copyDialog.open(id, this.shown?.entry.title ?? "");
+  }
+
+  private async copy(id: string, title: string): Promise<void> {
+    const { accounts } = this;
+    await this.edits.settled(id);
+    const copy = await calendars.copy(id, title);
+    if (accounts !== this.accounts) return;
+    await this.open(copy.entry.id);
+    if (accounts === this.accounts) this.editor.tell(t("calendars.copy.done", { title: this.titleOf(copy.entry) }));
+  }
+
+  // --- what is said of the changes ----------------------------------------------------
+
+  private notChanged(text: string, { entry }: OpenCalendar): void {
+    const there = this.hasPages() && this.shown?.entry.id === entry.id;
+    if (there) this.editor.tell(text, true);
+    else {
+      this.elsewhere = t("calendars.edit.elsewhere", { title: this.titleOf(entry), text });
+      this.host.showMessage(this.elsewhere, "error");
+    }
+  }
+
+  /** Like `BooksView.flush`: the changes of calendars on their way, and what is being typed. */
+  flush(timeoutMs: number): Promise<FlushResult> {
+    this.editor.commit();
+    return this.edits.flush(timeoutMs);
+  }
+
+  newEdits(): number {
+    return this.editor.newEdits();
   }
 
   protected opened(_calendar: OpenCalendar, other: boolean): void {
+    // Who is back has seen it.
+    if (this.elsewhere !== "" && document.getElementById("message")!.textContent === this.elsewhere) this.host.showMessage("");
+    this.elsewhere = "";
     if (other) this.pdf.clear();
     void this.days.refresh();
   }
 
   protected forget(id?: string): void {
     this.pdf.stop(id);
+    this.edits.forget(id);
+    if (id === undefined || this.shown?.entry.id === id) this.editor.forget();
     if (id !== undefined) return;
+    this.accounts++;
     this.pages.forget();
     this.panel.reset();
   }

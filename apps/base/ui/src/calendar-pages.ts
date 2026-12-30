@@ -5,6 +5,8 @@ import { PageTurner, type TurnerHost } from "./page-turner";
 /** A calendar that is finished. */
 export interface MadeWork {
   entry: { id: string };
+  /** A change can be taken back. */
+  undo: boolean;
   made: MadeCalendar;
 }
 

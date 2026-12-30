@@ -1264,6 +1264,19 @@
         <button id="days-done" type="button" class="primary" data-i18n="calendars.days.done"></button>
       </div>
     </dialog>
+    <dialog id="calendar-copy" class="zg-dialog" aria-labelledby="calendar-copy-title" aria-describedby="calendar-copy-about">
+      <h2 id="calendar-copy-title" data-i18n="calendars.copy.title"></h2>
+      <p id="calendar-copy-about" class="zg-dialog-note" data-i18n="calendars.copy.about"></p>
+      <label class="gear-field">
+        <span class="gear-field-label" data-i18n="calendars.copy.name"></span>
+        <input id="calendar-copy-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="calendar-copy-error" />
+      </label>
+      <p id="calendar-copy-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="calendar-copy-cancel" type="button" data-i18n="calendars.copy.cancel"></button>
+        <button id="calendar-copy-go" type="button" class="primary"></button>
+      </div>
+    </dialog>
     <dialog id="people-rename" class="zg-dialog" aria-labelledby="people-rename-title">
       <h2 id="people-rename-title"></h2>
       <input id="people-rename-name" type="text" autocomplete="off" spellcheck="false" aria-labelledby="people-rename-title" aria-describedby="people-rename-error" />

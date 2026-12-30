@@ -13,6 +13,8 @@ import { t } from "./i18n";
 import { say } from "./people-cards";
 
 export interface CalendarPanelHost {
+  /** Stores a change of the calendar `id` after those that were asked for before. */
+  run(id: string, change: () => Promise<OpenCalendar>): Promise<OpenCalendar>;
   /** A change is stored, and this is what came of it. */
   changed(calendar: OpenCalendar): void;
   showError(e: unknown): void;
@@ -28,7 +30,11 @@ export class CalendarPanel {
   /** The entries this calendar does not show, as the ticks say. */
   private hidden = new Set<string>();
   private readonly land: HolidayFields;
-  private readonly title = make("h3", "book-edit-title");
+  /** The page in sight, or what is chosen on it. */
+  readonly title = make("h3", "book-edit-title");
+  /** What can be changed on the page (`calendar-edit.ts`). */
+  readonly edit = make("div", "book-panel");
+  private readonly whole = $("calendar-whole");
   private readonly hints = make("ul", "calendar-hints");
   private readonly entries = make("div", "calendar-entries");
   private readonly news = $("calendar-news");
@@ -36,6 +42,8 @@ export class CalendarPanel {
   /** Waits until what was ticked before is stored. */
   private takes = false;
   private locked = false;
+  /** What is chosen on the page; `null`: nothing, and then all of the page is in sight. */
+  private chosen: string | null = null;
   /** Counts the accounts: what fails for the last one is not told. */
   private account = 0;
 
@@ -50,8 +58,8 @@ export class CalendarPanel {
     this.entries.setAttribute("role", "group");
     this.entries.setAttribute("aria-label", t("calendars.entries"));
     this.land = new HolidayFields("calendar-land", () => this.store());
-    $("calendar-sheet").append(this.title, this.hints, this.entries);
-    $("calendar-whole").append(this.land.el, birthdays.line("calendar-days-open"));
+    $("calendar-sheet").append(this.title, this.edit, this.hints, this.entries);
+    this.whole.append(this.land.el, birthdays.line("calendar-days-open"));
     this.queue = this.queueOf("");
   }
 
@@ -72,12 +80,19 @@ export class CalendarPanel {
     this.render();
   }
 
+  /** Something is chosen on the page, or nothing any more. */
+  choose(label: string | null): void {
+    if (label === this.chosen) return;
+    this.chosen = label;
+    this.render();
+  }
+
   /** Another account is open, or none. */
   reset(): void {
     this.account++;
     this.queue.drop();
     this.takes = false;
-    this.shown = null;
+    this.shown = this.chosen = null;
     say(this.title, "");
     for (const el of [this.hints, this.entries, this.news]) el.replaceChildren();
   }
@@ -85,7 +100,7 @@ export class CalendarPanel {
   private queueOf(id: string): ChangeQueue<Change, OpenCalendar> {
     const { account } = this;
     const queue: ChangeQueue<Change, OpenCalendar> = new ChangeQueue({
-      send: (change) => (change === "take" ? calendars.takeDays(id) : calendars.setDays(id, change.holidays, change.hidden)),
+      send: (change) => this.host.run(id, () => (change === "take" ? calendars.takeDays(id) : calendars.setDays(id, change.holidays, change.hidden))),
       done: (calendar) => {
         if (account !== this.account) return;
         // An answer for the calendar before does not end the waiting in this one.
@@ -151,9 +166,11 @@ export class CalendarPanel {
     const page = work.made.pages[at];
     if (page === undefined) return;
     this.renderNews(work);
-    say(this.title, page.name);
+    const { chosen } = this;
+    say(this.title, chosen === null || at === 0 ? (chosen ?? page.name) : `${chosen} · ${page.name}`);
+    this.whole.hidden = chosen !== null;
     const hints = sheetHints(work.made, page);
-    this.hints.hidden = hints.length === 0;
+    this.hints.hidden = hints.length === 0 || chosen !== null;
     this.hints.replaceChildren(...hints.map((hint) => make("li", "", hint)));
     const days = page.month === null ? [] : daysOfMonth(work.made.own, page.month);
     const ticks = [...this.entries.querySelectorAll("input")];
@@ -163,7 +180,7 @@ export class CalendarPanel {
       if (this.entries.contains(document.activeElement)) this.title.focus({ preventScroll: true });
       this.entries.replaceChildren(make("span", "gear-field-label", t("calendars.entries")), ...days.map((day) => this.tick(day.id)));
     }
-    this.entries.hidden = days.length === 0;
+    this.entries.hidden = days.length === 0 || chosen !== null;
     for (const tick of this.entries.querySelectorAll("input")) {
       const day = days.find(({ id }) => id === tick.value);
       tick.checked = !this.hidden.has(tick.value);

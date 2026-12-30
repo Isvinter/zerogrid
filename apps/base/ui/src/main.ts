@@ -294,6 +294,13 @@ const PLAIN_ERRORS = new Set<string>([
   "calendar_no_space",
   "calendar_too_long",
   "calendar_pages",
+  "calendar_changed",
+  "calendar_not_here",
+  "calendar_no_other",
+  "calendar_crop",
+  "calendar_no_proposal",
+  "calendar_photo",
+  "calendar_photo_gone",
   "days_damaged",
   "days_newer",
   "day_text",
@@ -360,6 +367,13 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.calendar_no_space": true,
   "error.calendar_too_long": true,
   "error.calendar_pages": true,
+  "error.calendar_changed": true,
+  "error.calendar_not_here": true,
+  "error.calendar_no_other": true,
+  "error.calendar_crop": true,
+  "error.calendar_no_proposal": true,
+  "error.calendar_photo": true,
+  "error.calendar_photo_gone": true,
   "error.days_damaged": true,
   "error.days_newer": true,
   "error.day_text": true,
@@ -1306,8 +1320,8 @@ const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
-/** All edits of notes, flights, names and texts of books. */
-const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits();
+/** All edits of notes, flights, names, texts of books and titles of calendars. */
+const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits() + calendarView.newEdits();
 
 /** What failed counts most: it will not save itself. */
 function worst(results: FlushResult[]): FlushResult {
@@ -1325,7 +1339,7 @@ function flushNames(timeoutMs: number): Promise<FlushResult> {
 }
 
 /**
- * Saves notes, flights, names and texts of books, all at the same time, before the window
+ * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, before the window
  * closes. If that fails, the window stays open once; the next try closes it,
  * unless there was a new edit, which may fail as well, or everything was saved
  * in between. Times typed for a flight but not set count like a failed save,
@@ -1338,7 +1352,7 @@ async function watchClose(): Promise<void> {
 }
 
 /**
- * Saves notes, flights, names and texts of books, all at the same time, each waiting at most
+ * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, each waiting at most
  * `timeoutMs`; also tells the flights whose typed times are not set. `result`
  * counts those times as a failed save, `unsaved` does not.
  */
@@ -1348,6 +1362,7 @@ async function flushAll(timeoutMs: number): Promise<{ result: FlushResult; unsav
     () => flightLog.flush(timeoutMs),
     () => flushNames(timeoutMs),
     () => booksView.flush(timeoutMs),
+    () => calendarView.flush(timeoutMs),
   ];
   // At the same time as the saves: all have the same limit.
   const checked = flightLog.unappliedTimes(timeoutMs).catch((e) => {

@@ -172,6 +172,46 @@ fn a_title_that_is_cut_off_is_told() {
 }
 
 #[test]
+fn the_places_of_the_title_and_the_line_below_hold_their_letters() {
+    let mut calendar = empty((2028, 1));
+    let dir = tempfile::tempdir().unwrap();
+    let long = "Unser schönes langes Familienjahr".to_owned();
+    for (title, below) in [
+        ("2028", "Unser Jahr"),
+        (&*long, &*long),
+        ("", "Ägypten"),
+        ("gjpq", ""),
+    ] {
+        calendar.title = title.to_owned();
+        calendar.below = below.to_owned();
+        let places = title_places(&calendar);
+        assert_eq!(
+            places.map(|place| place.is_some()),
+            [title, below].map(|text| !text.is_empty())
+        );
+        if let [Some(title), Some(below)] = places {
+            assert!(title.y + title.h <= below.y, "{title:?} {below:?}");
+        }
+        let t = set(&calendar, &[Page::Cover], dir.path(), DPI, 0.0).unwrap();
+        for (text, [left, _, right, bottom]) in texts(&t, 0) {
+            let (left, right, bottom) = (left as f32, right as f32, bottom as f32);
+            // By the baseline.
+            let holds = |place: &Rect| {
+                let across = left >= place.x - 0.1 && right <= place.x + place.w + 0.1;
+                across && bottom > place.y && bottom <= place.y + place.h + 0.1
+            };
+            let places = places.iter().flatten();
+            assert_eq!(
+                places.filter(|place| holds(place)).count(),
+                1,
+                "{:?}",
+                text.text
+            );
+        }
+    }
+}
+
+#[test]
 fn the_cover_holds_any_title() {
     let mut sample = sample();
     let wide = sample.0.sheets[0].photos[0];

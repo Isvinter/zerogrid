@@ -5,7 +5,7 @@ use std::fmt;
 
 use core_book::calendar::{
     Asked, Calendar, CalendarEntry, Cut, DayEntry, Holidays, LeftOut, OwnDay, Page, Preset, coarse,
-    colours_of, cut_off, frame, is_as_proposed, no_room, page_fields, page_key,
+    colours_of, cut_off, frame, is_as_proposed, no_room, page_fields, page_key, title_places,
 };
 use core_book::{Crop, Rect, StoreError};
 use serde::Serialize;
@@ -116,6 +116,9 @@ pub(super) struct Made {
     /// Whether they are too long for the cover and end in "…" there.
     pub(super) title_cut_off: bool,
     pub(super) below_cut_off: bool,
+    /// Where they stand on the cover; `None` for an empty one.
+    pub(super) title_at: Option<Area>,
+    pub(super) below_at: Option<Area>,
     pub(super) size: Size,
     pub(super) holidays: Holidays,
     /// The birthdays and other days it has, and which of them it does not show.
@@ -133,6 +136,21 @@ pub(super) struct Made {
 pub(super) struct Size {
     width: f32,
     height: f32,
+}
+
+/// In millimetres from the upper left corner of the page.
+#[derive(Serialize)]
+pub(super) struct Area {
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+}
+
+impl From<Rect> for Area {
+    fn from(Rect { x, y, w, h }: Rect) -> Area {
+        Area { x, y, w, h }
+    }
 }
 
 #[derive(Serialize)]
@@ -220,6 +238,7 @@ pub(super) fn made(
     list: Result<Vec<OwnDay>, StoreError>,
 ) -> Made {
     let (title_cut_off, below_cut_off) = cut_off(&calendar);
+    let [title_at, below_at] = title_places(&calendar).map(|place| place.map(Area::from));
     let pages = open_pages(&calendar, proposal);
     let days_changed = list
         .as_ref()
@@ -229,6 +248,8 @@ pub(super) fn made(
         below: calendar.below,
         title_cut_off,
         below_cut_off,
+        title_at,
+        below_at,
         size: PAGE,
         holidays: calendar.holidays,
         own: calendar.own,

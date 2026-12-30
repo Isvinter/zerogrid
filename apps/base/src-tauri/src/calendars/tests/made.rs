@@ -53,6 +53,12 @@ fn an_open_calendar_tells_all_the_page_needs() {
         (&json!("Unser Jahr"), &json!(true))
     );
     assert_eq!(made["below_cut_off"], json!(false));
+    // Beside the photo, one below the other.
+    let (title, below) = (&made["title_at"], &made["below_at"]);
+    let number = |place: &serde_json::Value, side: &str| place[side].as_f64().unwrap();
+    let photo = number(&made["pages"][0]["fields"][0], "w");
+    assert!(number(title, "x") > photo && number(title, "w") > 50.0);
+    assert!(number(title, "y") + number(title, "h") <= number(below, "y"));
     assert_eq!(made["size"], json!({ "width": 297.0, "height": 210.0 }));
     assert_eq!(
         made["holidays"],
