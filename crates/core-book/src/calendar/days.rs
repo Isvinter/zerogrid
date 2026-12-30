@@ -148,7 +148,8 @@ pub fn sheet(
         }
         if let Some(text) = own.text_in(year) {
             sheet.entries.push(DayEntry {
-                // The 29th of February is the 28th in most years.
+                // The 29th of February is the 28th in most years. A day its month
+                // never has, as the 31st of April, is its last one.
                 day: own.day.clamp(1, last),
                 text,
                 own: Some(own.id),

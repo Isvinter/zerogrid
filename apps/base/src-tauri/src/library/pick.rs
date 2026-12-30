@@ -5,6 +5,7 @@
 mod tests;
 
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::sync::Arc;
 
 use core_app::App;
@@ -21,12 +22,22 @@ use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 
 /// The photos of a month, of any year.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct OfMonth {
     /// The oldest first.
     pub photos: Vec<(Hit, LocalTime)>,
     /// Folders they are to be from that are not connected.
     pub away: Vec<Uuid>,
+}
+
+/// Without when they were taken, which is private.
+impl fmt::Debug for OfMonth {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("OfMonth")
+            .field("photos", &self.photos.len())
+            .field("away", &self.away.len())
+            .finish()
+    }
 }
 
 impl Photos {

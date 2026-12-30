@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use uuid::Uuid;
 
 use super::{Known, Wanted};
-use crate::calendar::plan::{is_copy_of, is_view};
+use crate::calendar::plan::is_view;
 use crate::calendar::shortlist::Class;
 use crate::select::{score, sharpness};
 
@@ -21,11 +21,9 @@ const VIEWS: usize = 2;
 /// that show persons, always the best measured.
 pub(super) fn to_judge(known: &[Known], lists: &[Vec<Uuid>; 12], wanted: &Wanted) -> Vec<Uuid> {
     let by_id: BTreeMap<Uuid, &Known> = known.iter().map(|k| (k.offer.id, k)).collect();
-    // A copy never stands beside its original.
-    let is_copy = |photo: &Known| known.iter().any(|other| is_copy_of(photo, other));
     let mut months = lists.each_ref().map(|list| {
         let photos = list.iter().filter_map(|id| by_id.get(id).copied());
-        in_order(photos.filter(|photo| !is_copy(photo)).collect(), wanted).into_iter()
+        in_order(photos.collect(), wanted).into_iter()
     });
 
     let mut asked = Vec::new();

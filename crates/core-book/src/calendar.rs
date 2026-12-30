@@ -27,7 +27,7 @@ pub use edit::{CalendarEdit, CalendarEditError, apply_calendar, is_as_proposed};
 pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};
 pub use holidays::{Holidays, Land, Regional, easter, holidays};
-pub use make::{COVER_CHARS, CalendarOrder, produce_calendar, tidy_copies};
+pub use make::{COVER_CHARS, CalendarOrder, produce_calendar};
 pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
 pub use render::{calendar_page, calendar_pdf, cut_off, page_key, title_places};

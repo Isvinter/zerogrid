@@ -1,6 +1,7 @@
 //! Makes a calendar from the photos there are, so that it can be stopped at any
 //! time and go on later from what is finished.
 
+mod doubles;
 mod judging;
 mod tidy;
 
@@ -11,8 +12,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub use self::tidy::tidy_copies;
+pub(super) use self::tidy::tidy_copies;
 
+use self::doubles::{doubles, leave_out};
 use self::judging::to_judge;
 use super::colour::tones_of;
 use super::plan::weights;
@@ -61,7 +63,7 @@ impl fmt::Debug for CalendarOrder {
 /// so that after a [`Halt`] the same call goes on and gives the same calendar.
 ///
 /// The calendar names the photos on its pages and those to exchange them for;
-/// the copies of all others are left to [`tidy_copies`]. Its id is nil: whoever
+/// the copies of all others are there until it is stored. Its id is nil: whoever
 /// stores it gives it one. Also returns what the user should know of it, in
 /// German.
 ///
@@ -163,8 +165,8 @@ struct Copied {
 }
 
 /// Lists the photos worth a closer look and copies them. Some may be gone or
-/// broken; then others take their places, so that no sheet stays empty if there
-/// are photos for it.
+/// broken, or show what another one shows; then others take their places, so
+/// that no sheet stays empty if there are photos for it.
 fn copy_listed(
     offers: &[Offer],
     wanted: &Wanted,
@@ -172,15 +174,19 @@ fn copy_listed(
     done: &mut Done,
     run: &Run,
 ) -> Result<Copied, Halt> {
-    let by_id: HashMap<Uuid, &Offer> = offers.iter().map(|offer| (offer.id, offer)).collect();
     let mut left = offers.to_vec();
     // Not what `done` says: a run that goes on must take the same way.
     let mut tried: HashSet<Uuid> = HashSet::new();
-    let lists = loop {
+    let mut missing = 0;
+    loop {
         let lists = shortlist(&left, wanted);
+        let ids: HashSet<Uuid> = lists.iter().flatten().copied().collect();
+        let listed = left.iter().filter(|offer| ids.contains(&offer.id));
+        // In the order of their ids, each once.
+        let listed: BTreeMap<Uuid, &Offer> = listed.map(|offer| (offer.id, offer)).collect();
         let before = tried.len();
         let new = lists.iter().flatten().filter(|id| tried.insert(**id));
-        let new = new.filter_map(|id| by_id.get(id).copied());
+        let new = new.filter_map(|id| listed.get(id).copied());
         let photos: Vec<Photo> = new.map(photo_of).collect();
         // The user sees one row of photos, however often the lists are made.
         let progress = |stage, n, all| (run.progress)(stage, before + n, before + all);
@@ -189,30 +195,36 @@ fn copy_listed(
             ..*run
         };
         copy_all(&photos, copies, done, &counting)?;
-        if photos.iter().all(|p| done.measured.contains_key(&p.id)) {
-            break lists;
+        let all_there = photos.iter().all(|p| done.measured.contains_key(&p.id));
+        let known = listed.into_values().filter_map(|offer| {
+            Some(Known {
+                offer: offer.clone(),
+                measured: *done.measured.get(&offer.id)?,
+                mark: None,
+            })
+        });
+        let known: Vec<Known> = known.collect();
+        let pairs = doubles(&known, copies)?;
+        if all_there && pairs.is_empty() {
+            return Ok(Copied {
+                lists,
+                known,
+                missing,
+            });
         }
+        leave_out(&pairs, &mut left);
+        if all_there {
+            continue;
+        }
+        let before = left.len();
         // Perhaps a whole folder is not connected any more. That is found out
         // here at once, not by trying to copy all it had.
         left.retain(|offer| {
             let can_be_tried = || !tried.contains(&offer.id) && offer.file.is_file();
             done.measured.contains_key(&offer.id) || can_be_tried()
         });
-    };
-    let listed: BTreeSet<&Uuid> = lists.iter().flatten().collect();
-    let known = listed.into_iter().filter_map(|id| {
-        Some(Known {
-            offer: (*by_id.get(id)?).clone(),
-            measured: *done.measured.get(id)?,
-            mark: None,
-        })
-    });
-    let known = known.collect();
-    Ok(Copied {
-        lists,
-        known,
-        missing: offers.len() - left.len(),
-    })
+        missing += before - left.len();
+    }
 }
 
 fn photo_of(offer: &Offer) -> Photo {

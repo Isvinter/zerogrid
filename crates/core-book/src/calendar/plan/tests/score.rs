@@ -82,41 +82,6 @@ fn twins(change: impl Fn(&mut Known)) -> Vec<Known> {
 }
 
 #[test]
-fn an_original_goes_before_its_smaller_copy() {
-    for (sharpness, clock) in [(100.0, 0), (101.0, 0), (101.0, 600)] {
-        // With an id before that of the original, and after it.
-        for copy in [0, 3] {
-            for (width, height) in [(1280, 960), (1600, 1200), (3000, 2250)] {
-                let known = twins(|photo| {
-                    photo.offer.id = id(copy);
-                    photo.offer.taken = at(2027, 5, 1, clock);
-                    (photo.measured.width, photo.measured.height) = (width, height);
-                    photo.measured.sharpness = sharpness;
-                });
-                assert_eq!(by_weight(&known, &[]), [1], "{sharpness}, {copy}, {width}");
-            }
-        }
-    }
-}
-
-#[test]
-fn a_copy_does_not_stand_for_an_original_that_gave_way() {
-    // The last is a copy of the first, which is much the same as the second.
-    // The copy itself is a little less so.
-    let mut known = twins(|photo| {
-        photo.measured.sharpness = 200.0;
-        photo.measured.print = 77 ^ 0x3ff;
-    });
-    let mut copy = known[0].clone();
-    copy.offer.id = id(3);
-    copy.offer.taken = at(2027, 5, 1, 0);
-    (copy.measured.width, copy.measured.height) = (1280, 960);
-    copy.measured.print = 77 ^ 0xc000;
-    known.push(copy);
-    assert_eq!(by_weight(&known, &[]), [2]);
-}
-
-#[test]
 fn of_a_series_a_photo_stands_that_can_be_printed_well() {
     // Too small for half a sheet, although sharper.
     let small = twins(|photo| {

@@ -226,11 +226,11 @@ pub(crate) struct Belongings<'a> {
 /// As [`switch`], with the books: one that is being made stops first, or a
 /// calendar, and is not waited for, as it writes to nothing but its own folder.
 /// With an account open afterwards, the books made without one become its.
-/// Labelling the photos
-/// of the last account stops too; what a model says after that is not stored.
-/// So do the reading of its photo folders and the search for faces, once the
-/// account has changed: a wrong password does not end them. The folders, persons
-/// and faces of no account follow the books, and so do calendars and birthdays.
+/// Labelling the photos of the last account stops too; what a model says after
+/// that is not stored. So do the reading of its photo folders and the search for
+/// faces, once the account has changed: a wrong password does not end them. The
+/// folders, persons and faces of no account follow the books, and so do calendars
+/// and birthdays.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,

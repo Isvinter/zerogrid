@@ -9,7 +9,6 @@ use crate::calendar::shortlist::{has_clock, months, shows_people};
 use crate::calendar::{Cut, Shot, Wanted, fields, frame};
 use crate::describe::Shows;
 use crate::model::Kind;
-use crate::picture::Measured;
 use crate::select::{Judgement, ranks, score, sharpness};
 use crate::when::LocalTime;
 
@@ -47,8 +46,6 @@ const RARE: usize = 6;
 /// Photos much the same are a series if taken this close in time, or on one day
 /// if the time of one is not known: a messenger drops it.
 const SERIES_MS: u64 = 10 * 60 * 1000;
-/// Two photos have the same shape if their proportions differ by less.
-const SAME_SHAPE: f32 = 0.01;
 /// The least resolution for a photo to look good in print, and the cuts that
 /// show whether it can: the fields over the whole height.
 const DPI: f32 = 150.0;
@@ -240,13 +237,12 @@ pub(in crate::calendar) fn is_view(known: &Known) -> bool {
 
 /// Leaves out each photo that is much the same as a better one of its series.
 /// Better is what can be printed well, then what shows rare persons, then what
-/// weighs more. A copy never stands if there is its original.
+/// weighs more.
 fn one_of_each_series(known: &[&Known], photos: Vec<Photo>) -> Vec<Photo> {
     let in_series = |a: usize, b: usize| {
         let (seen, other) = (&known[a].measured, &known[b].measured);
         seen.alike(other) && same_time(photos[a].taken, photos[b].taken)
     };
-    let is_copy = |photo: usize| known.iter().any(|other| is_copy_of(known[photo], other));
     let rare = rare_persons(&photos);
     let worth: Vec<(u8, u32, f32)> = photos
         .iter()
@@ -256,7 +252,7 @@ fn one_of_each_series(known: &[&Known], photos: Vec<Photo>) -> Vec<Photo> {
             (printable(&photo.shot), rare, photo.shot.weight + more)
         })
         .collect();
-    let mut best_first: Vec<usize> = (0..photos.len()).filter(|&i| !is_copy(i)).collect();
+    let mut best_first: Vec<usize> = (0..photos.len()).collect();
     best_first.sort_by(|&a, &b| {
         let (a, b) = (worth[a], worth[b]);
         (b.0, b.1).cmp(&(a.0, a.1)).then(b.2.total_cmp(&a.2))
@@ -270,19 +266,6 @@ fn one_of_each_series(known: &[&Known], photos: Vec<Photo>) -> Vec<Photo> {
     let photos = photos.into_iter().enumerate();
     let photos = photos.filter(|(place, _)| stand.contains(place));
     photos.map(|(_, photo)| photo).collect()
-}
-
-/// Whether `copy` is a smaller copy of `original`: it looks the same, and is of
-/// the same shape and moment, or without its time.
-pub(in crate::calendar) fn is_copy_of(copy: &Known, original: &Known) -> bool {
-    let shape = |measured: &Measured| measured.width as f32 / measured.height as f32;
-    let (large, small) = (&original.measured, &copy.measured);
-    let (taken, of_copy) = (original.offer.taken, copy.offer.taken);
-    small.width < large.width
-        && small.height < large.height
-        && (shape(small) / shape(large) - 1.0).abs() < SAME_SHAPE
-        && (of_copy == taken || (!has_clock(of_copy) && of_copy.date() == taken.date()))
-        && small.alike(large)
 }
 
 /// The persons on photos of a few months only, a bit each.

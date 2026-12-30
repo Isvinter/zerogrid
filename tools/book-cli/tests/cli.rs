@@ -114,7 +114,9 @@ fn needs_ffmpeg() {
 fn photo(file: &Path, seed: u32, time: Option<&str>) {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         let cell = (x / 100 * (seed * 7 + 3) + y / 100 * (seed * 5 + 1)) % 11;
-        image::Rgb([(cell * 20) as u8, (x / 5) as u8, (y / 4) as u8])
+        // The pattern comes again after 11, the photo must not.
+        let blue = y / 4 + seed / 11 * 3;
+        image::Rgb([(cell * 20) as u8, (x / 5) as u8, blue as u8])
     });
     let mut jpeg = Vec::new();
     JpegEncoder::new_with_quality(&mut jpeg, 90)

@@ -17,6 +17,7 @@ use crate::render::Purpose;
 use crate::select::Judgement;
 use crate::work::{OnGone, Stage};
 
+mod doubles;
 mod missing;
 mod stopped;
 

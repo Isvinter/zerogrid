@@ -18,7 +18,10 @@ use crate::store::PHOTOS;
 /// A calendar as `produce_calendar` gives it names no others, so nothing of it
 /// changes. Store it before: if the program ends in between, there are only
 /// copies left over, which go the next time.
-pub fn tidy_copies(calendar: &mut Calendar, dir: &Path) -> Result<(), BookError> {
+pub(in crate::calendar) fn tidy_copies(
+    calendar: &mut Calendar,
+    dir: &Path,
+) -> Result<(), BookError> {
     let on_pages: HashSet<Uuid> = calendar
         .pages()
         .flat_map(|page| calendar.photos_on(page).map(|(id, _)| id))

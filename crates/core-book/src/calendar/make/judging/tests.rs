@@ -119,24 +119,6 @@ fn persons_go_first_but_two_views_come_along() {
 }
 
 #[test]
-fn of_an_original_and_its_smaller_copy_the_original_is_judged() {
-    let mut original = known(1, 3);
-    let mut copy = known(2, 3);
-    copy.measured.print = original.measured.print;
-    (copy.measured.width, copy.measured.height) = (1600, 1200);
-    // A messenger keeps only the day; it is sharper, as small photos are.
-    original.offer.taken = at(2027, 3, 5, 600);
-    copy.offer.taken = at(2027, 3, 5, 0);
-    assert_eq!(asked(&[original.clone(), copy.clone()], &[]), [1]);
-    assert_eq!(asked(&[copy.clone(), original.clone()], &[]), [1]);
-    // Without its original it is a photo like others, and so is one that only
-    // looks alike.
-    assert_eq!(asked(&[copy.clone()], &[]), [2]);
-    copy.offer.taken = at(2027, 3, 6, 0);
-    assert_eq!(asked(&[original, copy], &[]).len(), 2);
-}
-
-#[test]
 fn a_photo_of_two_lists_is_judged_once() {
     let photos: Vec<Known> = (1..=4).map(|i| known(i, 6)).collect();
     let ids: Vec<Uuid> = photos.iter().map(|photo| photo.offer.id).collect();

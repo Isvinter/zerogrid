@@ -1,7 +1,7 @@
 //! The calendars on the disk, beside the books and with the same care: each in
 //! a folder of its own, `calendars/<id>/{state,done,calendar,proposal}.json`, the
 //! [`steps`] back and its pictures. Between them are the lists of birthdays, see
-//! [`own_days`](super::own_days). Only the user may read these files.
+//! [`own_days`](super::own_days). Only the user may read the JSON files.
 
 mod added;
 mod asked;
@@ -18,7 +18,8 @@ use uuid::Uuid;
 pub use self::added::{FoundPhoto, NewPhoto};
 pub use self::asked::{Asked, Period, Sources};
 
-use super::{CALENDAR_VERSION, Calendar, Page, page_key, tidy_copies};
+use super::make::tidy_copies;
+use super::{CALENDAR_VERSION, Calendar, Page, page_key};
 use crate::folders::{self, Folders, Readers, alone};
 use crate::store::{Progress, StoreError, Unread, Why, now_ms};
 use crate::work::Done;
@@ -76,13 +77,23 @@ impl CalendarState {
 }
 
 /// How a run that was not over goes on, see [`Calendars::begin_again`].
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq)]
 pub enum Again {
     /// From what was kept.
     GoOn(Asked, Box<Done>),
     /// The calendar is there: the program ended within [`Calendars::finish`],
     /// which only has to be called again, with this one.
     Made(Box<Calendar>),
+}
+
+/// Without what is done: it names the files that cannot be read.
+impl fmt::Debug for Again {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Again::GoOn(asked, _) => f.debug_tuple("GoOn").field(asked).finish_non_exhaustive(),
+            Again::Made(calendar) => f.debug_tuple("Made").field(calendar).finish(),
+        }
+    }
 }
 
 /// A calendar in the list.
@@ -252,7 +263,7 @@ impl Calendars {
     }
 
     /// Stores the calendar as `produce_calendar` made it, also as the proposal,
-    /// and then removes the copies it does not need (see [`tidy_copies`]), before
+    /// and then removes the copies it does not need (see `tidy_copies`), before
     /// anybody can change it. A finished calendar is refused. If one is there
     /// although the run was not over, because the program ended in here, that one
     /// stays: it may have been changed since.

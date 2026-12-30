@@ -41,6 +41,17 @@ fn a_month_is_that_the_clock_showed() {
 }
 
 #[test]
+fn debug_of_a_month_shows_no_time() {
+    let s = Setup::new();
+    let photo = s.of_tour("a", Some("2026-01-01T01:00:00Z"));
+    let month = of_month(&s, 12, &BTreeSet::new());
+    let taken = month.photos[0].1;
+    let shown = format!("{month:?}");
+    assert_eq!(shown, "OfMonth { photos: 1, away: 0 }");
+    assert!(!shown.contains(&taken.0.to_string()) && !shown.contains(&photo.to_string()));
+}
+
+#[test]
 fn a_found_photo_has_its_file_and_its_time() {
     let s = Setup::new();
     let tour = s.of_tour("a", Some("2026-01-01T01:00:00Z"));

@@ -573,7 +573,7 @@ pub(crate) fn read_whole_copy(copy: &Path, size: (u32, u32)) -> Result<RgbImage,
     Ok(image)
 }
 
-fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {
+pub(crate) fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {
     std::fs::read(copy)
         .map_err(|e| BookError::Io(format!("the copy of a photo cannot be read: {e}")))
 }

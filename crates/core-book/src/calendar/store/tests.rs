@@ -295,8 +295,13 @@ fn debug_shows_nothing_private() {
     let id = place.started(None);
     let told = vec!["IMG_Emma.jpg fehlt.".to_owned()];
     place.calendars.finish(id, &made(), told).unwrap();
-    let shown = format!("{:?}", place.calendars.list(None));
+    let mut done = Done::default();
+    let why = "IMG_Emma.jpg: it cannot be decoded".to_owned();
+    done.unreadable.insert(Uuid::from_u128(1), why);
+    let again = Again::GoOn(asked(), Box::new(done));
+    let shown = format!("{:?} {again:?}", place.calendars.list(None));
     assert!(shown.contains("remarks: 1"), "{shown}");
+    assert!(shown.contains("GoOn"));
     assert!(shown.contains("CalendarEntry") && shown.contains("Asked"));
     let folder = Uuid::from_u128(6).to_string();
     for private in [
