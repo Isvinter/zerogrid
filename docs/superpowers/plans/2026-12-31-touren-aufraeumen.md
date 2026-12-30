@@ -23,7 +23,7 @@
 - Code and comments English, UI German without "du", texts in `ui/src/i18n/de.ts`. Files up to about 400 lines; `tours.ts` is larger already, so new logic goes into files of its own.
 - The repository is public: test data is made up, never real tours, names, dates or places of the user.
 - `zerogrid-server` in the root and `spikes/` are never added; files are added by name.
-- Release builds go to `CARGO_TARGET_DIR=/mnt/data_ssd/Coding/zerogrid/touren-target`; the user's Base may be running from there or from `target/release`: before a release build look with `pgrep -af zerogrid-base`, and if it runs from there build into `/mnt/data_ssd/Coding/zerogrid/touren-target-2`. Never stop it.
+- Release builds go to `CARGO_TARGET_DIR=/mnt/data_ssd/Coding/zerogrid/touren-target-2`: the user's own Base runs from `touren-target` or `target/release`, which must neither be replaced nor stopped.
 - Never open the user's live data folder; self-tests run with `OUTDOOR_DATA_DIR` and `OUTDOOR_DATA` in a throwaway folder.
 - Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`.
 
@@ -56,12 +56,12 @@ pub fn pace(track: &Track) -> Option<Pace>;
 pub fn hint(pace: &Pace, activity: Activity, longboard: bool) -> Option<Hint>;
 ```
 
-How it is reckoned: for each section that is no rest, windows are closed at the first point at least 30 s after their beginning; windows of 120 s or more, or slower than 3 km/h, do not count for the percentiles. Climb: sum of rises above the last low point, each counted once it exceeds 8 m. Car: a point belongs to a car stretch if the up to 150 s before it (at least 110 s) are faster than 60 km/h on average and fall less than 3 %; `car_m` is the length of all stretches of at least 1 km. Points whose time does not grow are left out. A car wins over the other hints.
+How it is reckoned: for each section that is no rest, windows are closed at the first point at least 30 s after their beginning; windows of 120 s or more, or slower than 3 km/h, do not count for the percentiles. Climb: sum of rises above the last low point, each counted once it exceeds 8 m. Car: a point belongs to a car stretch if the up to 150 s before it (at least 110 s) are faster than 60 km/h on average and fall less than 3 %, and steps faster than 45 km/h make up at least half of that time (so that one jump of the receiver does not count); `car_m` is the length of all stretches of at least 1 km. Points whose time does not grow are left out. A car wins over the other hints.
 
 - [ ] **Step 1: Write the failing tests** with a helper `ride(kmh: &[f64], minutes_each, climb_per_km)` that makes a track with a point every 5 s:
   - `a_flat_steady_ride_at_14_kmh_is_a_longboard`: Hike, Bike and Other with `longboard = true` → `Some(Longboard)`; with `false`: Hike → `Some(Bike)`, Bike and Other → `None`.
   - `a_walk_is_a_walk`: 5 km/h, Hike → `None`; `a_ride_stored_as_a_walk_is_a_bike`: 25 km/h, Hike → `Some(Bike)`, Bike → `None`.
-  - `a_drive_is_a_car_whatever_the_sport`: 100 km/h for 30 min, each of `Activity::TOURS` → `Some(Car)`; `a_drive_home_is_a_part`: 60 min at 4 km/h uphill, then 4 min at 75 km/h falling 2 %, SkiTour → `Some(PartlyCar)`, `car_m` within 5 % of 5000.
+  - `a_drive_is_a_car_whatever_the_sport`: 100 km/h for 30 min, each of `Activity::TOURS` → `Some(Car)`; `a_drive_home_is_a_part`: 120 min at 4 km/h uphill, then 4 min at 75 km/h falling 2 %, SkiTour → `Some(PartlyCar)`, `car_m` within 5 % of 5000.
   - `a_fast_descent_is_no_car`: 90 km/h falling 8 % for 5 min, Bike → `None`; `a_road_bike_at_55_kmh_on_the_flat_is_no_car`; `a_jump_of_the_receiver_is_no_car` (one point 3 km away).
   - `a_day_on_the_slope_is_no_bike`: Hike, 14 km/h median, 110 m climb per km → `None`.
   - `nothing_without_times`: no times, one point, equal times, times running backwards → `pace` is `None`.
