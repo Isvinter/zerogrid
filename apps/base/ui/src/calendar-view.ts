@@ -14,15 +14,15 @@ import { DayList, speakWith as speakOfDays } from "./calendar-days";
 import { CalendarEditor } from "./calendar-edit";
 import { speakWith as speakOfEdits } from "./calendar-edit-logic";
 import { CalendarEdits, codeOf } from "./calendar-edits";
-import { calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
+import { askedAgain, calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
 import { CalendarNew } from "./calendar-new";
 import { CalendarPages, type MadeWork } from "./calendar-pages";
 import { CalendarPanel } from "./calendar-panel";
+import { CalendarPdf } from "./calendar-pdf";
 import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
 import type { FlushResult } from "./notes";
-import { PdfButton } from "./pdf-button";
 import type { Section } from "./shell";
 
 export interface CalendarHost extends WorkHost {
@@ -63,7 +63,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private readonly newCalendar: CalendarNew;
   private readonly pages: CalendarPages;
   private readonly panel: CalendarPanel;
-  private readonly pdf: PdfButton;
+  private readonly pdf: CalendarPdf;
   /** All that answers with a calendar goes through it, one after the other. */
   private readonly edits: CalendarEdits;
   private readonly editor: CalendarEditor;
@@ -90,8 +90,8 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       gone: isGone,
     });
     this.days = new DayList({
-      read: calendars.preset,
-      write: calendars.setPreset,
+      read: () => calendars.preset(),
+      write: (preset) => calendars.setPreset(preset),
       changed: () => {
         this.birthdays.render();
         this.newCalendar.daysRead();
@@ -114,9 +114,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       showError,
     });
     this.panel = new CalendarPanel(this.birthdays, {
-      run: (id, change) => this.edits.run(id, change),
-      changed: (calendar) => this.calendarChanged(calendar),
-      showError,
+      store: (id, change) => this.editor.store(id, change),
     });
     this.editor = new CalendarEditor({
       edits: this.edits,
@@ -137,27 +135,14 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       closed: () => this.editor.close(),
     });
     this.copyDialog = new CopyDialog({ copy: (id, title) => this.copy(id, title), describeError: (e) => host.describeError(e) });
-    this.pdf = new PdfButton(
-      "calendars",
-      {
-        work: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
-        choose: async (name) =>
-          this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
-        showMessage: (text) => host.showMessage(text),
-        showError: (e) => host.showError(e),
-      },
-      {
-        drawing: () => false,
-        ready: () => Promise.resolve(),
-        write: async ({ id }, print, path) => {
-          this.editor.commit();
-          await this.edits.settled(id);
-          return calendars.pdf(id, print, path);
-        },
-      },
-      (title) => t("calendars.file", { title: title || t("calendars.no_title") }),
-      t("calendars.pdf.home"),
-    );
+    this.pdf = new CalendarPdf({
+      work: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
+      unstored: (id) => this.editor.unstored(id),
+      choose: async (name) =>
+        this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
+      showMessage: (text) => host.showMessage(text),
+      showError: (e) => host.showError(e),
+    });
     document.getElementById("calendars-new")!.addEventListener("click", () => this.begin(null));
     // "Einstellungen → Kreativ" has the list, too.
     document.getElementById("creative-days")!.append(this.birthdays.line("creative-days-open"));
@@ -241,9 +226,15 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   }
 
   protected actions({ asked, entry, made }: OpenCalendar): BarAction[] {
-    const again = { id: "again", label: t("books.again"), run: () => this.begin(asked) };
-    if (made === null) return [again];
-    return [again, { id: "copy", label: t("calendars.copy"), run: () => this.askCopy(entry.id) }];
+    const label = t("books.again");
+    if (made === null) return [{ id: "again", label, run: () => this.begin(asked) }];
+    return [{ id: "again", label, run: () => void this.again(entry.id) }, { id: "copy", label: t("calendars.copy"), run: () => this.askCopy(entry.id) }];
+  }
+
+  /** The form for another one, with what this one has by now: a change under way is waited for. One that is not made is told here. */
+  private async again(id: string): Promise<void> {
+    if ((await this.editor.unstored(id)) !== null) return;
+    if (this.hasPages() && this.shown?.entry.id === id) this.begin(askedAgain(this.shown));
   }
 
   private askCopy(id: string): void {

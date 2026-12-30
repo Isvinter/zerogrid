@@ -208,5 +208,7 @@ export class BooksView extends WorkView<BookEntry, RunningBook, OpenBook> {
     if (id === undefined) this.maps.stop();
     this.pdf.stop(id);
     this.editor.forget(id);
+    // The picture of a page would stay, out of sight.
+    if (id === undefined) this.pages.forget();
   }
 }

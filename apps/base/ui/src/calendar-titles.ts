@@ -26,6 +26,8 @@ export class CalendarTitles {
   private work: MadeWork | null = null;
   /** Counts what was typed. */
   private typed = 0;
+  /** Is over when no text is on its way any more. */
+  private storing: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly host: CalendarTitlesHost) {
     const input = (which: TitleField) => {
@@ -66,8 +68,14 @@ export class CalendarTitles {
       if (!this.isTyped(which)) continue;
       const text = this.inputs[which].value.trim();
       this.inputs[which].value = this.stored[which] = text;
-      void this.store(which, text);
+      this.storing = Promise.allSettled([this.storing, this.store(which, text)]);
     }
+  }
+
+  /** Waits for what is on its way: the text that is not stored then, if there is one. */
+  async unstored(): Promise<TitleField | null> {
+    await this.storing;
+    return WHICH.find((which) => this.isTyped(which)) ?? null;
   }
 
   newEdits(): number {

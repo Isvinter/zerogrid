@@ -979,8 +979,8 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .days-line input { width: 100px; }
 #days-add { margin-left: auto; }
 #days-form .zg-form-error { margin-top: var(--zg-space-2); }
-#days-said { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); overflow-wrap: anywhere; }
-#days-said:empty { display: none; }
+:is(#days-said, #days-unstored) { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-2); overflow-wrap: anywhere; }
+:is(#days-said, #days-unstored):empty { display: none; }
 #days-list { min-height: 0; max-height: 46vh; overflow-y: auto; }
 #days-table { width: 100%; border-collapse: collapse; }
 #days-table td { padding: var(--zg-space-1) var(--zg-space-2) var(--zg-space-1) 0; border-top: 1px solid var(--zg-line); }

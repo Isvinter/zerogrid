@@ -283,26 +283,23 @@ test("a change with nothing to do is none that an undo is for", async () => {
 });
 
 test("a change that changed nothing is no step, and none that an undo is for", async () => {
-  for (const how of ["send", "run"]) {
-    const r = await opened("k", ["x"]);
-    const same = () => r.edits[how]("k", () => Promise.resolve(r.edits.last.get("k")));
-    const failing = r.edits.send("k", r.add("k", "a"));
-    void same();
-    const undone = r.undo("k");
-    await r.tick();
-    await r.answer({ code: "calendar_photo_gone" });
-    while (r.waiting().length > 0) await r.answer();
-    assert.equal(await failing, null);
-    assert.equal(await undone, null, how);
-    assert.deepEqual(r.stored.get("k"), ["x"]);
-  }
+  const r = await opened("k", ["x"]);
+  const failing = r.edits.send("k", r.add("k", "a"));
+  void r.edits.send("k", (now) => Promise.resolve(now));
+  const undone = r.undo("k");
+  await r.tick();
+  await r.answer({ code: "calendar_photo_gone" });
+  while (r.waiting().length > 0) await r.answer();
+  assert.equal(await failing, null);
+  assert.equal(await undone, null);
+  assert.deepEqual(r.stored.get("k"), ["x"]);
 });
 
 test("an undo between two ticks is for the first one", async () => {
   const r = await opened();
-  const first = r.edits.run("k", r.add("k", "t"));
+  const first = r.edits.send("k", r.add("k", "t"));
   void r.undo("k");
-  const second = r.edits.run("k", (now) => (r.told.push(`from ${now.made.said.join("")}`), r.add("k", "u")()));
+  const second = r.edits.send("k", (now) => (r.told.push(`from ${now.made.said.join("")}`), r.add("k", "u")()));
   await r.tick();
   assert.deepEqual(r.waiting(), ["t k"]);
   while (r.waiting().length > 0) await r.answer();
@@ -313,39 +310,46 @@ test("an undo between two ticks is for the first one", async () => {
 
 test("an undo does nothing if the tick it was meant for was not stored", async () => {
   const r = await opened("k", ["x"]);
-  const ticked = r.edits.run("k", r.add("k", "t"));
+  const ticked = r.edits.send("k", r.add("k", "t"));
   const undone = r.undo("k");
   await r.tick();
   await r.answer({ code: "busy" });
-  await assert.rejects(ticked, { code: "busy" });
+  assert.equal(await ticked, null);
   assert.equal(await undone, null);
   assert.deepEqual([r.stored.get("k"), r.waiting()], [["x"], []]);
 });
 
-test("birthdays and holidays wait in the same line", async () => {
+test("a tick that could not be stored counts as a fault when Base is closed", async () => {
   const r = await opened();
-  void r.edits.send("k", r.add("k", "a"));
-  const days = r.edits.run("k", r.add("k", "d"));
-  void r.edits.send("k", (before) => (r.told.push(`after ${before.made.said.join("")}`), null));
-  await r.tick();
-  assert.deepEqual(r.waiting(), ["a k"]);
-  await r.answer();
-  await r.answer();
-  assert.deepEqual((await days).made.said, ["a", "d"]);
-  // Who asked tells the page; the next change begins from there all the same.
-  assert.deepEqual(r.told, ["changed k a", "after ad"]);
-});
-
-test("such a fault goes to who asked", async () => {
-  const r = await opened();
-  const days = r.edits.run("k", r.add("k", "d"));
+  const ticked = r.edits.send("k", r.add("k", "t"));
+  const flushed = r.edits.flush(1000);
   await r.tick();
   await r.answer({ code: "io" });
-  await assert.rejects(days, { code: "io" });
-  const late = r.edits.run("k", r.add("k", "e"));
-  r.edits.forget();
-  await assert.rejects(late, { code: "not_found" });
-  assert.deepEqual(r.waiting(), []);
+  // The disk may have it all the same.
+  assert.deepEqual(r.waiting(), ["open k"]);
+  await r.answer();
+  assert.equal(await ticked, null);
+  assert.equal(await flushed, "failed");
+  assert.deepEqual(r.told, ["failed io k", "changed k "]);
+});
+
+test("whoever waits for the changes hears whether all of them were made", async () => {
+  const r = await opened();
+  void r.edits.send("k", r.add("k", "a"));
+  await r.tick();
+  await r.answer({ code: "busy" });
+  // That one was told before, and holds nothing up.
+  assert.equal(await r.edits.settled("k"), true);
+  void r.edits.send("k", r.add("k", "b"));
+  void r.edits.send("k", r.add("k", "c"));
+  const settled = r.edits.settled("k");
+  await r.tick();
+  await r.answer({ code: "busy" });
+  await r.answer();
+  assert.equal(await settled, false);
+  assert.deepEqual(r.stored.get("k"), ["c"]);
+  // Of another calendar it says nothing.
+  assert.equal(await r.edits.settled("other"), true);
 });
 
 test("closing waits for what is on its way, but not for ever", async () => {

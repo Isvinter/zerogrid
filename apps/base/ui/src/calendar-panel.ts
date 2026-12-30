@@ -2,9 +2,10 @@
  * Beside an open calendar: what to know of the sheet in sight, which birthdays it
  * shows, and the holidays of the whole calendar. Every change is stored at once.
  */
-import { calendars, type OpenCalendar } from "./api";
+import { calendars } from "./api";
 import type { Birthdays } from "./calendar-birthdays";
 import { daysOfMonth } from "./calendar-days";
+import type { Step } from "./calendar-edits";
 import { HolidayFields } from "./calendar-land";
 import { daysAfter, sheetHints, type DaysChange } from "./calendar-logic";
 import type { MadeWork } from "./calendar-pages";
@@ -13,11 +14,8 @@ import { t } from "./i18n";
 import { say } from "./people-cards";
 
 export interface CalendarPanelHost {
-  /** Stores a change of the calendar `id` after those that were asked for before. */
-  run(id: string, change: (now: OpenCalendar) => Promise<OpenCalendar>): Promise<OpenCalendar>;
-  /** A change is stored, and this is what came of it. */
-  changed(calendar: OpenCalendar): void;
-  showError(e: unknown): void;
+  /** Makes a change of the calendar `id` after those that were asked for before, and tells if it was not made. */
+  store(id: string, change: Step): Promise<unknown>;
 }
 
 /** All that can be changed here, or taking over what is new in the list. */
@@ -44,8 +42,6 @@ export class CalendarPanel {
   private locked = false;
   /** What is chosen on the page; `null`: nothing, and then all of the page is in sight. */
   private chosen: string | null = null;
-  /** Counts the accounts: what fails for the last one is not told. */
-  private account = 0;
 
   constructor(
     birthdays: Birthdays,
@@ -85,7 +81,6 @@ export class CalendarPanel {
 
   /** Another account is open, or none. */
   reset(): void {
-    this.account++;
     this.waits = { count: 0 };
     this.shown = this.chosen = null;
     say(this.title, "");
@@ -110,26 +105,21 @@ export class CalendarPanel {
   /** Each goes into the line of the calendar at once: what is taken back after it is this one. */
   private async push(change: Change): Promise<void> {
     if (this.shown === null) return;
-    const { account, waits } = this;
+    const { waits } = this;
     const { id } = this.shown.work.entry;
     waits.count++;
     this.lock(change === "take");
-    const stored = this.host.run(id, (now) => {
+    const stored = this.host.store(id, (now) => {
       if (change === "take") return calendars.takeDays(id);
-      if (now.made === null) return Promise.resolve(now);
+      if (now.made === null) return null;
       const { holidays, hidden } = daysAfter(now.made, change);
       return calendars.setDays(id, holidays, hidden);
     });
-    try {
-      const calendar = await stored.finally(() => waits.count--);
-      if (account === this.account) this.host.changed(calendar);
-    } catch (e) {
-      if (account !== this.account) return;
-      this.host.showError(e);
-      if (waits !== this.waits || this.busy) return;
-      this.asMade();
-      this.render();
-    }
+    await stored.finally(() => waits.count--);
+    // Another calendar is in sight, or the next change says how it is.
+    if (waits !== this.waits || this.busy) return;
+    this.asMade();
+    this.render();
   }
 
   /** While the list is taken over nothing else is ticked: it would be of the days before. */

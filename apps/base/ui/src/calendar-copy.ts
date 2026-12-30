@@ -45,7 +45,7 @@ export class CopyDialog {
 
   open(id: string, title: string): void {
     this.id = id;
-    this.input.value = copyTitle(title);
+    this.input.value = copyTitle(title, MOST_TEXT);
     say(this.error, "");
     this.dialog.showModal();
     this.input.select();

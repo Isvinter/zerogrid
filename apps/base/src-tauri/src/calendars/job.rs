@@ -20,7 +20,8 @@ use crate::making::{Halted, NOT_WRITTEN, PAGES, PHOTOS, STOPPED, name_of};
 const NOTHING: &str = "In diesem Zeitraum und diesen Quellen ist kein Foto mit einem Datum, das \
                        sich gerade lesen lässt.";
 const NO_LIBRARY: &str = "Die Liste der Fotos lässt sich nicht lesen.";
-const NO_DAYS: &str = "Die Liste der Geburtstage lässt sich nicht lesen. Sie fehlen im Kalender.";
+const NO_DAYS: &str =
+    "Die Geburtstagsliste lässt sich nicht lesen. Ihre Einträge fehlen im Kalender.";
 
 /// One run for a calendar that is not finished.
 pub struct Work<'a> {

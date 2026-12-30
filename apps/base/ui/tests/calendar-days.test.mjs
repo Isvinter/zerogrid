@@ -42,36 +42,36 @@ test("a Land comes with its ticks as Base has them, until somebody chose", () =>
 const draft = { text: "Emma", day: "12", month: "3", kind: "birthday", year: "" };
 
 test("a birthday needs a name and a day that exists", () => {
-  assert.deepEqual(dayOf(draft), { day: { text: "Emma", month: 3, day: 12, kind: { birthday: { born: null } } } });
-  assert.deepEqual(dayOf({ ...draft, text: "  Oma   Anna " }).day.text, "Oma Anna");
-  assert.deepEqual(dayOf({ ...draft, text: "  " }), { problem: "calendars.days.wrong.text", field: "text" });
-  assert.deepEqual(dayOf({ ...draft, text: "x".repeat(81) }), { problem: "calendars.days.wrong.long", field: "text" });
-  assert.deepEqual(dayOf({ ...draft, text: "🎂".repeat(80) }).problem, undefined);
-  assert.deepEqual(dayOf({ ...draft, day: "" }), { problem: "calendars.days.wrong.no_day", field: "day" });
-  assert.deepEqual(dayOf({ ...draft, month: "" }), { problem: "calendars.days.wrong.no_day", field: "month" });
-  assert.deepEqual(dayOf({ ...draft, day: "31", month: "4" }), { problem: "calendars.days.wrong.date", field: "day" });
-  assert.deepEqual(dayOf({ ...draft, day: "30", month: "2" }), { problem: "calendars.days.wrong.date", field: "day" });
+  assert.deepEqual(dayOf(draft, 80), { day: { text: "Emma", month: 3, day: 12, kind: { birthday: { born: null } } } });
+  assert.deepEqual(dayOf({ ...draft, text: "  Oma   Anna " }, 80).day.text, "Oma Anna");
+  assert.deepEqual(dayOf({ ...draft, text: "  " }, 80), { problem: "calendars.days.wrong.text", field: "text" });
+  assert.deepEqual(dayOf({ ...draft, text: "x".repeat(81) }, 80), { problem: "calendars.wrong.long", field: "text" });
+  assert.deepEqual(dayOf({ ...draft, text: "🎂".repeat(80) }, 80).problem, undefined);
+  assert.deepEqual(dayOf({ ...draft, day: "" }, 80), { problem: "calendars.days.wrong.no_day", field: "day" });
+  assert.deepEqual(dayOf({ ...draft, month: "" }, 80), { problem: "calendars.days.wrong.no_day", field: "month" });
+  assert.deepEqual(dayOf({ ...draft, day: "31", month: "4" }, 80), { problem: "calendars.days.wrong.date", field: "day" });
+  assert.deepEqual(dayOf({ ...draft, day: "30", month: "2" }, 80), { problem: "calendars.days.wrong.date", field: "day" });
   // There is one in every fourth year.
-  assert.equal(dayOf({ ...draft, day: "29", month: "2" }).day.day, 29);
+  assert.equal(dayOf({ ...draft, day: "29", month: "2" }, 80).day.day, 29);
 });
 
 test("the year of birth may be missing, but not be wrong", () => {
-  assert.deepEqual(dayOf({ ...draft, year: " 2025 " }).day.kind, { birthday: { born: 2025 } });
+  assert.deepEqual(dayOf({ ...draft, year: " 2025 " }, 80).day.kind, { birthday: { born: 2025 } });
   for (const year of ["25", "1899", "2101", "abc", "-2020", "2020.5"]) {
-    assert.deepEqual(dayOf({ ...draft, year }), { problem: "calendars.days.wrong.year", field: "year" });
+    assert.deepEqual(dayOf({ ...draft, year }, 80), { problem: "error.day_year", field: "year" });
   }
 });
 
 test("a day of one year needs its year, one of every year has none", () => {
-  assert.deepEqual(dayOf({ ...draft, kind: "yearly", year: "2028" }).day.kind, "yearly");
-  assert.deepEqual(dayOf({ ...draft, kind: "once", year: "2028" }).day.kind, { once: 2028 });
-  assert.deepEqual(dayOf({ ...draft, kind: "once" }), { problem: "calendars.days.wrong.no_year", field: "year" });
+  assert.deepEqual(dayOf({ ...draft, kind: "yearly", year: "2028" }, 80).day.kind, "yearly");
+  assert.deepEqual(dayOf({ ...draft, kind: "once", year: "2028" }, 80).day.kind, { once: 2028 });
+  assert.deepEqual(dayOf({ ...draft, kind: "once" }, 80), { problem: "calendars.days.wrong.no_year", field: "year" });
 });
 
 test("a day can be changed: its fields come back as they were typed", () => {
   for (const day of [birthday("Emma", 3, 12, 2025), birthday("Oma", 2, 29), yearly("Fest", 6, 1), once("Umzug", 7, 9, 2028)]) {
     const { id, ...rest } = day;
-    assert.deepEqual(dayOf(draftOf(day)), { day: rest });
+    assert.deepEqual(dayOf(draftOf(day), 80), { day: rest });
   }
 });
 

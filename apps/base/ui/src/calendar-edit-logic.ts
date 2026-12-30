@@ -20,8 +20,6 @@ export function speakWith(texts: Say, inLocale: () => string): void {
 const ROW = 10;
 /** As many photos a sheet can have. */
 export const MOST_PHOTOS = 4;
-/** The most characters of a title, as in the core. */
-const MOST_TITLE = 80;
 const DAY_MS = 86_400_000;
 
 type Pages = Pick<MadeCalendar, "pages">;
@@ -158,13 +156,13 @@ export function countTo({ pages }: Pages, at: number, count: number): CalendarEd
   return page === undefined || at === 0 || page.fields.length === count ? null : { count: { sheet: at - 1, count } };
 }
 
-/** The title a copy is offered: "2027 Kopie", then "2027 Kopie 2". */
-export function copyTitle(title: string): string {
+/** The title a copy is offered: "2027 Kopie", then "2027 Kopie 2". `most`: as many characters it can have. */
+export function copyTitle(title: string, most: number): string {
   const word = say("calendars.copy.word");
   const [, first, n] = new RegExp(`^(.*) ${word}(?: (\\d+))?$`, "su").exec(title) ?? [];
   const end = first === undefined ? ` ${word}` : ` ${word} ${Number(n ?? 1) + 1}`;
   const begin = [...(first ?? (title || say("calendars.copy.of")))];
-  return begin.slice(0, MOST_TITLE - end.length).join("").trimEnd() + end;
+  return begin.slice(0, most - end.length).join("").trimEnd() + end;
 }
 
 // --- what a change has changed ----------------------------------------------------------

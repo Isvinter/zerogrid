@@ -195,7 +195,7 @@ test("two pages that exchanged a photo are told from where the user is", () => {
 test("titles and days are told by what they are", () => {
   const cover = (more) => (now) => Object.assign(now, more, { pages: [{ ...now.pages[0], key: "another cover" }, ...now.pages.slice(1)] });
   assert.deepEqual(change(cover({ title: "2029" }))(2), { what: "Titel", at: 0 });
-  assert.deepEqual(change(cover({ below: "" }))(0), { what: "Zeile unter dem Titel", at: 0 });
+  assert.deepEqual(change(cover({ below: "" }))(0), { what: "Zeile darunter", at: 0 });
   assert.deepEqual(change((now) => (now.holidays = { land: null, regional: [] }))(2), { what: "Feiertage", at: 2 });
   const hidden = change((now) => {
     now.hidden = ["emma"];
@@ -206,11 +206,11 @@ test("titles and days are told by what they are", () => {
 });
 
 test("a copy gets a title that says so and is not too long", () => {
-  assert.equal(copyTitle("2027"), "2027 Kopie");
-  assert.equal(copyTitle("2027 Kopie"), "2027 Kopie 2");
-  assert.equal(copyTitle("2027 Kopie 9"), "2027 Kopie 10");
-  assert.equal(copyTitle(""), "Fotokalender Kopie");
-  const long = copyTitle("🎄".repeat(80));
+  assert.equal(copyTitle("2027", 80), "2027 Kopie");
+  assert.equal(copyTitle("2027 Kopie", 80), "2027 Kopie 2");
+  assert.equal(copyTitle("2027 Kopie 9", 80), "2027 Kopie 10");
+  assert.equal(copyTitle("", 80), "Fotokalender Kopie");
+  const long = copyTitle("🎄".repeat(80), 80);
   assert.equal([...long].length, 80);
   assert.match(long, /^(🎄)+ Kopie$/u);
 });

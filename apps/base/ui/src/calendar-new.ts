@@ -9,6 +9,7 @@ import { HolidayFields } from "./calendar-land";
 import {
   checkLines,
   hasSources,
+  isUntitled,
   missingLines,
   monthName,
   orderOf,
@@ -112,7 +113,7 @@ export class CalendarNew {
     $("calendar-new-lands").append(this.land.el);
     $("calendar-new-days").append(birthdays.line("calendar-new-days-open"));
     this.title.addEventListener("input", () => {
-      this.typed = this.title.value.trim() !== "";
+      this.typed = this.title.value.trim() !== "" || isUntitled(this.again);
       this.error.hide();
     });
     this.below.addEventListener("input", () => this.error.hide());
@@ -210,7 +211,7 @@ export class CalendarNew {
 
   private followTitle(): void {
     const title = titleFor(this.first());
-    this.title.placeholder = title;
+    this.title.placeholder = isUntitled(this.again) ? "" : title;
     if (!this.typed) this.title.value = title;
   }
 
@@ -359,7 +360,7 @@ export class CalendarNew {
     const asked = this.order(period);
     const long = textProblem(asked.order.title, asked.order.below);
     if (long !== null) {
-      this.error.show("calendars.new.wrong.long", this[long]);
+      this.error.show("calendars.wrong.long", this[long]);
       this[long].focus();
       return;
     }

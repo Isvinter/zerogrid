@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` and its language once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { CalendarAsked, CalendarCheck, CalendarEntry, CalendarPage, CalendarPeriod, CalendarSources, Holidays, MadeCalendar, YearMonth } from "./api";
+import type { CalendarAsked, CalendarCheck, CalendarEntry, CalendarPage, CalendarPeriod, CalendarSources, Holidays, MadeCalendar, OpenCalendar, YearMonth } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -51,7 +51,7 @@ export function yearChoices(today: Date, asked: number): number[] {
 export const titleFor = ([year, month]: YearMonth): string =>
   month === 1 ? String(year) : `${year}/${String((year + 1) % 100).padStart(2, "0")}`;
 
-/** As many characters the title and the line below it can have (`calendar_too_long`). */
+/** As many characters the title, the line below it (`calendar_too_long`) and a day of the list (`day_text`) can have. */
 export const MOST_TEXT = 80;
 
 /** Which line is too long; `null`: none. */
@@ -126,6 +126,16 @@ export function tickedOf(asked: CalendarAsked | null, { folders, persons }: Offe
   };
 }
 
+/** What a calendar is made again with: what was asked for, with what was changed since and is a field of the form. */
+export function askedAgain({ asked, made }: Pick<OpenCalendar, "asked" | "made">): CalendarAsked {
+  if (made === null) return asked;
+  const { title, below, holidays } = made;
+  return { ...asked, order: { ...asked.order, title, below, holidays } };
+}
+
+/** The title was taken away: without one the calendar gets none, instead of that of Base. */
+export const isUntitled = (asked: CalendarAsked | null): boolean => asked?.order.title === "";
+
 /** The other fields of the form. */
 export interface OrderFields {
   first: YearMonth;
@@ -143,7 +153,7 @@ export function orderOf(fields: OrderFields, ticked: Ticked, offer: Offer, asked
   // All of them are told as `null`, so that one that is added later counts too when it is made again.
   if (offer.folders !== null) folders = ticked.folders.size === offer.folders.size ? null : [...ticked.folders];
   return {
-    order: { first, title: fields.title.trim() || titleFor(first), below: below.trim(), persons: [...persons], holidays },
+    order: { first, title: fields.title.trim() || (isUntitled(asked) ? "" : titleFor(first)), below: below.trim(), persons: [...persons], holidays },
     period,
     sources: { tours: ticked.tours, folders },
   };

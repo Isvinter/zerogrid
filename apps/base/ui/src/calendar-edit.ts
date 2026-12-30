@@ -161,6 +161,20 @@ export class CalendarEditor {
     this.spots.tell();
   }
 
+  /** Stores what was typed or moved and waits for all changes of `id`: the text that is not stored then, or `change` if anything else was not. */
+  async unstored(id: string): Promise<TitleField | "change" | null> {
+    this.commit();
+    const made = await this.host.edits.settled(id);
+    const text = this.work?.entry.id === id ? await this.titles.unstored() : null;
+    return text ?? (made ? null : "change");
+  }
+
+  /** Makes a change of `id` that is asked for elsewhere in the side bar; what becomes of it is told here as well. */
+  store(id: string, step: Step, on: Chosen | null = null, wanted?: string): Promise<Changed | null> {
+    this.tell("");
+    return this.after(id, this.host.edits.send(id, step, (changed) => this.follow(changed, on, wanted)));
+  }
+
   /** Says what came of a change; the next one takes it back. */
   tell(text: string, isError = false): void {
     this.said.className = isError ? "book-said" : "gear-note";
@@ -253,12 +267,11 @@ export class CalendarEditor {
     const { work } = this;
     if (work === null) return null;
     const { id } = work.entry;
-    this.tell("");
     const step: Step = ({ made }) => {
       const asked = typeof edit === "function" ? (made && edit(made)) : edit;
       return asked === null ? null : calendars.edit(id, asked);
     };
-    return this.after(id, this.host.edits.send(id, step, (changed) => this.follow(changed, on, wanted)));
+    return this.store(id, step, on, wanted);
   }
 
   /** What was sent shows at once that it is on its way, and at the end that nothing is any more. */

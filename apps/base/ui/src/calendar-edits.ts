@@ -37,13 +37,14 @@ interface Line {
   jobs: number;
   /** How many of them are changes, not readings. */
   changes: number;
+  /** How many changes were not made. */
+  failures: number;
   /** The changes no undo was for yet, while anything waits. */
   asked: Asked[];
 }
 
 /** After these the page may show something else than the calendar: `io` can come after it was stored. */
 const UNSURE: unknown[] = ["calendar_changed", "io"];
-const GONE = { code: "not_found", message: "nobody waits for this calendar any more" };
 
 export const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
 const isSame = (a: OpenCalendar, b: OpenCalendar): boolean => JSON.stringify([a.undo, a.made]) === JSON.stringify([b.undo, b.made]);
@@ -56,7 +57,6 @@ const isSame = (a: OpenCalendar, b: OpenCalendar): boolean => JSON.stringify([a.
 export class CalendarEdits {
   private readonly lines = new Map<string, Line>();
   private readonly last = new Map<string, OpenCalendar>();
-  private failures = 0;
   /** Tells what was before and after: counts the askings and their ends. */
   private clock = 0;
   private readonly host: CalendarEditsHost;
@@ -123,32 +123,13 @@ export class CalendarEdits {
         if (!isOpen()) return null;
         if (now !== null && codeOf(e) === "io" && !isSame(before, now)) return made(now);
         this.end(asked, "failed");
-        this.failures++;
+        this.line(id).failures++;
         this.host.failed(e, before, now !== null);
         if (now !== null) {
           this.last.set(id, now);
           this.host.changed(now);
         }
         return null;
-      }
-    });
-  }
-
-  /** Another change, in the same line: what comes of it goes only to who asked. */
-  run(id: string, change: (now: OpenCalendar) => Promise<OpenCalendar>): Promise<OpenCalendar> {
-    const asked = this.ask(id);
-    return this.after(id, async (isOpen) => {
-      const now = this.last.get(id);
-      if (!isOpen() || now === undefined) throw GONE;
-      try {
-        const calendar = await change(now);
-        if (!isOpen()) throw GONE;
-        this.last.set(id, calendar);
-        this.end(asked, isSame(now, calendar) ? "none" : "made");
-        return calendar;
-      } catch (e) {
-        this.end(asked, "failed");
-        throw e;
       }
     });
   }
@@ -178,18 +159,23 @@ export class CalendarEdits {
     }
   }
 
-  /** Resolves when nothing waits any more for the calendar. */
-  async settled(id: string): Promise<void> {
-    for (let line = this.lines.get(id); line !== undefined; line = this.lines.get(id)) await line.tail;
+  /** Resolves when nothing waits any more for the calendar: to whether all changes were made that were on their way. */
+  async settled(id: string): Promise<boolean> {
+    let made = true;
+    for (let line = this.lines.get(id); line !== undefined; line = this.lines.get(id)) {
+      const { failures } = line;
+      await line.tail;
+      made &&= line.failures === failures;
+    }
+    return made;
   }
 
   /** Waits for all that is on its way, at most `timeoutMs`, as an answer may never come. */
   async flush(timeoutMs: number): Promise<FlushResult> {
-    const { failures } = this;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<FlushResult>((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
     const all = Promise.all([...this.lines.keys()].map((id) => this.settled(id)));
-    const done = all.then((): FlushResult => (failures === this.failures ? "saved" : "failed"));
+    const done = all.then((made): FlushResult => (made.every(Boolean) ? "saved" : "failed"));
     return Promise.race([done, timeout]).finally(() => clearTimeout(timer));
   }
 
@@ -206,7 +192,7 @@ export class CalendarEdits {
 
   private line(id: string): Line {
     let line = this.lines.get(id);
-    if (line === undefined) this.lines.set(id, (line = { tail: Promise.resolve(), jobs: 0, changes: 0, asked: [] }));
+    if (line === undefined) this.lines.set(id, (line = { tail: Promise.resolve(), jobs: 0, changes: 0, failures: 0, asked: [] }));
     return line;
   }
 

@@ -68,23 +68,21 @@ export interface DayDraft {
 }
 export type DayField = "text" | "day" | "month" | "year";
 
-/** The limits of the core (`own_days.rs`). */
-const MOST_TEXT = 80;
 /** With a 29 February. */
 const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
-/** The day that was typed, or what is wrong and in which field. */
-export function dayOf({ text, day, month, kind, year }: DayDraft): { day: NewDay } | { problem: MessageKey; field: DayField } {
+/** The day that was typed, or what is wrong and in which field. `most`: as many characters the text can have. */
+export function dayOf({ text, day, month, kind, year }: DayDraft, most: number): { day: NewDay } | { problem: MessageKey; field: DayField } {
   const kept = text.replace(/[\s\p{Cc}]+/gu, " ").trim();
   if (kept === "") return { problem: "calendars.days.wrong.text", field: "text" };
-  if ([...kept].length > MOST_TEXT) return { problem: "calendars.days.wrong.long", field: "text" };
+  if ([...kept].length > most) return { problem: "calendars.wrong.long", field: "text" };
   const [d, m] = [Number(day), Number(month)];
   if (d === 0) return { problem: "calendars.days.wrong.no_day", field: "day" };
   if (m === 0) return { problem: "calendars.days.wrong.no_day", field: "month" };
   if (d > (DAYS_IN[m - 1] ?? 0)) return { problem: "calendars.days.wrong.date", field: "day" };
   const typed = year.trim();
   const known = /^\d{4}$/.test(typed) && Number(typed) >= 1900 && Number(typed) <= 2100;
-  if (kind !== "yearly" && typed !== "" && !known) return { problem: "calendars.days.wrong.year", field: "year" };
+  if (kind !== "yearly" && typed !== "" && !known) return { problem: "error.day_year", field: "year" };
   if (kind === "once" && typed === "") return { problem: "calendars.days.wrong.no_year", field: "year" };
   const of: DayKind = kind === "yearly" ? "yearly" : kind === "once" ? { once: Number(typed) } : { birthday: { born: typed === "" ? null : Number(typed) } };
   return { day: { text: kept, month: m, day: d, kind: of } };

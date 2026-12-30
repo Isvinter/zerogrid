@@ -4,7 +4,7 @@
  */
 import type { NewDay, OwnDay } from "./api";
 import { countText, dateText, dayOf, draftOf, kindText, sortedDays, type DayField, type DayList, type DayDraft, type KindChoice } from "./calendar-days";
-import { monthName } from "./calendar-logic";
+import { MOST_TEXT, monthName } from "./calendar-logic";
 import { button, make, textInput } from "./gear-form";
 import { t, type MessageKey } from "./i18n";
 import { NameField } from "./name-field";
@@ -12,6 +12,14 @@ import { pressOnce } from "./people-cards";
 import type { Known } from "./people-logic";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+/** What was entered: the fields as they were, and the day they make. */
+interface Entered {
+  draft: DayDraft;
+  /** The entry that was changed; `null`: a new one. */
+  editing: OwnDay | null;
+  day: NewDay;
+}
 
 /** "12. März · Emma". */
 const named = (day: NewDay): string => `${dateText(day)} · ${day.text}`;
@@ -40,6 +48,8 @@ export class Birthdays {
   private readonly stop = button("days-stop", t("calendars.days.cancel"));
   private readonly wrong = $("days-wrong");
   private readonly said = $("days-said");
+  /** What could not be stored while something else was typed already. */
+  private readonly unstored = make("div");
   private readonly rows = $("days-rows");
   private readonly lines: { text: HTMLElement; problem: HTMLElement }[] = [];
   private persons: readonly Known[] = [];
@@ -47,8 +57,11 @@ export class Birthdays {
   private editing: OwnDay | null = null;
   /** Counts how often the dialog was opened or closed: what comes late for the last time is dropped. */
   private round = 0;
-  /** What is being stored, and whether it was. */
-  private storing: Promise<boolean> | null = null;
+  /** What is being stored, each with whether it was. */
+  private readonly storing = new Set<Promise<boolean>>();
+  private failures: Entered[] = [];
+  /** Something is being removed or brought back. */
+  private busy = false;
 
   constructor(
     private readonly list: DayList,
@@ -76,6 +89,9 @@ export class Birthdays {
       select.addEventListener("change", () => this.hideWrong());
     }
     this.kind.addEventListener("change", () => this.renderKind());
+    this.unstored.id = "days-unstored";
+    this.unstored.setAttribute("role", "status");
+    this.said.after(this.unstored);
     this.year.inputMode = "numeric";
     this.year.maxLength = 4;
     this.year.addEventListener("input", () => this.hideWrong());
@@ -86,6 +102,9 @@ export class Birthdays {
       e.preventDefault();
       void this.submit();
     });
+    // The fields are empty after the first of two clicks: the second one would ask for a name.
+    this.add.addEventListener("click", (e) => e.detail > 1 && e.preventDefault());
+    $("days-form").addEventListener("keydown", (e) => e.repeat && e.key === "Enter" && e.preventDefault());
     this.stop.addEventListener("click", () => {
       this.fill(null);
       this.name.focus();
@@ -161,12 +180,19 @@ export class Birthdays {
     this.name.focus();
     void this.list.refresh();
     const persons = await this.host.persons().catch(() => []);
-    if (round === this.round) this.persons = persons;
+    if (round !== this.round) return;
+    const isFirst = this.persons.length === 0;
+    this.persons = persons;
+    // Known ones were offered from the first letter on.
+    if (isFirst) this.name.personsCame();
   }
 
   private clear(): void {
     this.round++;
-    this.storing = null;
+    this.storing.clear();
+    this.busy = false;
+    this.failures = [];
+    this.renderFailures();
     this.said.replaceChildren();
     this.kind.value = "birthday";
     this.fill(null);
@@ -180,8 +206,12 @@ export class Birthdays {
 
   /** The fields of `day`, or empty ones for a new one. The kind stays: often several of one kind are entered. */
   private fill(day: OwnDay | null): void {
+    this.put(day === null ? { text: "", day: "", month: "", kind: this.kindNow(), year: "" } : draftOf(day), day);
+    this.hideWrong();
+  }
+
+  private put(draft: DayDraft, day: OwnDay | null): void {
     this.editing = day;
-    const draft: DayDraft = day === null ? { text: "", day: "", month: "", kind: this.kindNow(), year: "" } : draftOf(day);
     this.name.value = draft.text;
     this.day.value = draft.day;
     this.month.value = draft.month;
@@ -199,7 +229,17 @@ export class Birthdays {
     this.year.hidden = kind === "yearly";
     this.year.placeholder = t(kind === "birthday" ? "calendars.days.year.born" : "calendars.days.year");
     this.year.setAttribute("aria-label", t(kind === "birthday" ? "calendars.days.year.maybe" : "calendars.days.year"));
-    this.hideWrong();
+  }
+
+  /** The fields as they are. */
+  private draft(): DayDraft {
+    return { text: this.name.value, day: this.day.value, month: this.month.value, kind: this.kindNow(), year: this.year.value };
+  }
+
+  /** Nothing is typed or chosen, and no entry is being changed. */
+  private isEmpty(): boolean {
+    const { text, day, month, year } = this.draft();
+    return this.editing === null && text + day + month + year === "";
   }
 
   private hideWrong(): void {
@@ -222,66 +262,99 @@ export class Birthdays {
     this[field].focus();
   }
 
-  /** Whether what was typed is in the list now. */
+  /** Whether what was typed is in the list now. The next one can be typed at once, however long that takes. */
   private submit(): Promise<boolean> {
-    return this.once(() => this.enter());
-  }
-
-  private async enter(): Promise<boolean> {
     this.said.replaceChildren();
-    const draft: DayDraft = {
-      text: this.name.value,
-      day: this.day.value,
-      month: this.month.value,
-      kind: this.kindNow(),
-      year: this.year.value,
-    };
-    const typed = dayOf(draft);
+    const draft = this.draft();
+    const typed = dayOf(draft, MOST_TEXT);
     if ("problem" in typed) {
       this.showWrong(typed.problem, typed.field);
-      return false;
+      return Promise.resolve(false);
     }
     const { editing } = this;
     const day = editing === null ? typed.day : { ...typed.day, id: editing.id };
-    const before = JSON.stringify(this.list.own);
-    const stored = await this.store((own) => [...own.filter(({ id }) => id === undefined || id !== editing?.id), day]);
-    if (!stored) return false;
-    if (JSON.stringify(this.list.own) === before) this.say(t("calendars.days.there"));
-    else this.say(t(editing === null ? "calendars.days.added" : "calendars.days.changed", { what: named(day) }));
     this.fill(null);
     this.name.focus();
-    return true;
+    return this.enter({ draft, editing, day });
   }
 
-  /** One at a time: while something is stored, `run` does not begin. */
-  private async once(run: () => Promise<boolean>): Promise<boolean> {
-    if (this.storing !== null) return false;
-    const storing = run();
-    this.storing = storing;
+  private async enter(entered: Entered): Promise<boolean> {
+    const { day, editing } = entered;
+    const { round } = this;
+    let before = "";
+    const stored = await this.store((own) => {
+      before = JSON.stringify(own);
+      return [...own.filter(({ id }) => id === undefined || id !== editing?.id), day];
+    });
+    if (round !== this.round) return false;
+    if (stored) {
+      if (JSON.stringify(this.list.own) === before) this.say(t("calendars.days.there"));
+      else this.say(t(editing === null ? "calendars.days.added" : "calendars.days.changed", { what: named(day) }));
+    } else if (this.isEmpty()) this.put(entered.draft, editing);
+    else {
+      this.failures.push(entered);
+      this.renderFailures();
+    }
+    return stored;
+  }
+
+  /** What is not in the fields any more and not in the list either, with a way to store it. */
+  private renderFailures(): void {
+    const { failures } = this;
+    if (failures.length === 0) {
+      this.unstored.replaceChildren();
+      return;
+    }
+    const again = button("days-again", t("calendars.days.again"));
+    again.addEventListener("click", () => {
+      // The button goes, and with it the focus.
+      this.name.focus();
+      this.tryAgain();
+    });
+    this.unstored.replaceChildren(make("p", "", t("calendars.days.unstored", { what: failures.map(({ day }) => named(day)).join(", ") })), again);
+  }
+
+  private tryAgain(): void {
+    const { failures } = this;
+    this.failures = [];
+    this.renderFailures();
+    this.hideWrong();
+    for (const entered of failures) void this.enter(entered);
+  }
+
+  /** Removing and bringing back: one at a time. */
+  private async once(run: () => Promise<boolean>): Promise<void> {
+    if (this.busy) return;
+    const { round } = this;
+    this.busy = true;
     try {
-      return await storing;
+      await run();
     } finally {
-      if (this.storing === storing) this.storing = null;
+      if (round === this.round) this.busy = false;
     }
   }
 
   /** Whether it is stored, and the dialog still the one it was done in. */
   private async store(edit: (own: NewDay[]) => NewDay[]): Promise<boolean> {
     const { round } = this;
-    const stored = await this.list.change(edit);
+    const storing = this.list.change(edit);
+    this.storing.add(storing);
+    const stored = await storing;
+    this.storing.delete(storing);
     if (stored) this.host.stored();
     return stored && round === this.round;
   }
 
   /** "Fertig": what is typed is not lost, and what did not get stored is seen. */
   private async done(): Promise<void> {
-    if (this.storing !== null) {
-      const { round } = this;
-      if (!(await this.storing) || round !== this.round) return;
-    }
-    const typed = this.name.value.trim() !== "" && this.list.own !== null;
-    if (typed && !(await this.submit())) return;
-    this.dialog.close();
+    const { round } = this;
+    const isTyped = () => this.name.value.trim() !== "" && this.list.own !== null;
+    this.tryAgain();
+    if (isTyped()) void this.submit();
+    // What is wrong with it is told.
+    if (isTyped()) return;
+    const stored = await Promise.all(this.storing);
+    if (round === this.round && stored.every(Boolean) && !isTyped()) this.dialog.close();
   }
 
   // --- the table ----------------------------------------------------------------------

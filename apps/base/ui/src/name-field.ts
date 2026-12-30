@@ -93,6 +93,11 @@ export class NameField {
     this.input.focus({ preventScroll: true });
   }
 
+  /** There are persons to suggest now: for a name that is being typed already they are shown at once. */
+  personsCame(): void {
+    if (document.activeElement === this.input) this.open(suggest(this.host.persons(), this.input.value));
+  }
+
   /** What is wrong; empty: nothing. */
   tell(problem: string): void {
     this.error.textContent = problem;

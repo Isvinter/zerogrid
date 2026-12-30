@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { calendarFacts, calendarTitle, checkLines, choiceOf, daysAfter, firstOfNew, hasSources, missingLines, newestFirst, orderOf, periodOf, presetsOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, tickedOf, titleFor, yearChoices } =
+const { askedAgain, calendarFacts, calendarTitle, checkLines, choiceOf, daysAfter, firstOfNew, hasSources, missingLines, newestFirst, orderOf, periodOf, presetsOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, tickedOf, titleFor, yearChoices } =
   await import("../src/calendar-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -89,6 +89,25 @@ test("the fields begin with presets, or with what was asked for", () => {
   // A title Base gave goes on following the start; a line that was left empty stays empty.
   const plain = { ...again, period: { months: 36 }, order: { ...again.order, title: "2027/28", below: "" } };
   assert.deepEqual(presetsOf(plain, today), { first: [2027, 7], choice: "three", years: [2025, 2027], title: "2027/28", typed: false, below: "" });
+});
+
+test("one is made again as it was changed", () => {
+  const holidays = { land: null, regional: [] };
+  const made = { title: "", below: "Alles Gute", holidays };
+  const asked = askedAgain({ asked: again, made });
+  assert.deepEqual(asked, { ...again, order: { ...again.order, title: "", below: "Alles Gute", holidays } });
+  assert.equal(again.order.title, "Für Oma");
+  // Not finished, it has only what was asked for.
+  assert.equal(askedAgain({ asked: again, made: null }), again);
+});
+
+test("a title that was taken away stays away, a new calendar has one", () => {
+  const empty = { ...again, order: { ...again.order, title: "" } };
+  const { title, typed } = presetsOf(empty, new Date(2027, 5, 15));
+  assert.deepEqual([title, typed], ["", true]);
+  const titled = (asked) => orderOf({ ...fields, title: " " }, tickedOf(asked, offer), offer, asked).order.title;
+  assert.equal(titled(empty), "");
+  assert.equal(titled(again), "2028");
 });
 
 test("a new calendar is of all sources and prefers nobody", () => {
@@ -244,7 +263,7 @@ test("the cover tells that its lines are cut off", () => {
   const cover = { ...page, name: "Deckblatt", month: null };
   assert.deepEqual(sheetHints(made, cover), [
     "Der Titel ist zu lang für das Deckblatt und endet mit „…“.",
-    "Die Zeile unter dem Titel ist zu lang für das Deckblatt und endet mit „…“.",
+    "Die „Zeile darunter“ ist zu lang für das Deckblatt und endet mit „…“.",
   ]);
   assert.deepEqual(sheetHints({ title_cut_off: false, below_cut_off: false }, cover), []);
 });

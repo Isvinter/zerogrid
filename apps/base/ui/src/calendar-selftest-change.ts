@@ -194,21 +194,17 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     const swapped = photosOn(made, JANUARY).includes(wanted) && photosOn(made, elsewhere).includes(photo);
     // Now a photo that stands nowhere.
     const free = tiles("found").find((one) => markOn(one) === "");
-    let steps = 1;
-    if (free !== undefined) {
-      const put = free.dataset.photo!;
-      await calendar.change(() => click(free));
-      steps++;
-      if (!photosOn(await calendar.made(), JANUARY).includes(put)) return "the photo that was found is not there";
-    }
-    const back = await calendar.back(before, steps);
+    if (free === undefined) return "no photo that was found is free";
+    const put = free.dataset.photo!;
+    const filled = photosOn(await calendar.change(() => click(free)), JANUARY).includes(put);
+    const back = await calendar.back(before, 2);
     await undone(t("calendars.changed.swap", { page: on.name }));
     typeInto(field, "");
     await until("the shortlist again", () => tiles("kept").length > 0 && tiles("found").length === 0);
     click($("calendar-photo-other"));
     const closed = !shown($("calendar-photos"));
     pressKey("Escape");
-    return allTrue({ swapped, back, closed, nothing_chosen: chosen() === null });
+    return allTrue({ swapped, filled, back, closed, nothing_chosen: chosen() === null });
   });
 
   await run("crop_moved", async () => {
@@ -283,9 +279,10 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
       await sleep(NO_MS);
       return after;
     });
+    const at = document.activeElement?.id || document.activeElement?.tagName;
     const once = sent === 1 && photosOn(made, JANUARY).length === count - 1 && !photosOn(made, JANUARY).includes(photo);
-    const focus = hasFocus() || document.activeElement === document.body;
-    return allTrue({ once, nothing_chosen: chosen() === null, focus, back: await calendar.back(before, steps + 1) }, { sent });
+    const focus = hasFocus();
+    return allTrue({ once, nothing_chosen: chosen() === null, focus, back: await calendar.back(before, steps + 1) }, { sent, at });
   });
 
   await run("empty_field_filled", async () => {
@@ -372,6 +369,36 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     await undone(t("calendars.changed.hidden"));
     await until("the tick", () => emma!.checked);
     return allTrue({ hidden, focus, shows, back: (await calendar.state()) === before });
+  });
+
+  await run("failed_tick_is_told_by_the_buttons", async () => {
+    const calendar = now();
+    await calendar.go(MARCH);
+    const before = await calendar.state();
+    const [emma] = ticks();
+    const reason = t("error.calendar_photo_gone");
+    const fails = () => sleep(NO_MS).then((): Promise<OpenCalendar> => Promise.reject({ code: "calendar_photo_gone", message: "x" }));
+    const told = await instead(calendars, { setDays: fails }, async () => {
+      click(emma!);
+      await until("the reason", () => isTold(reason), SHOWN_MS);
+      await until("the tick as it was", () => emma!.checked);
+      const land = $<HTMLSelectElement>("calendar-land");
+      const had = land.value;
+      choose("calendar-land", "berlin");
+      // Not of this one any more.
+      const cleared = said() === "";
+      await until("the reason", () => isTold(reason), SHOWN_MS);
+      await until("the Land as it was", () => land.value === had);
+      return cleared && text("message") === "";
+    });
+    await calendar.change(() => click(emma!));
+    const cleared = said() === "";
+    await calendar.change(() => ctrlZ());
+    await undone(t("calendars.changed.hidden"));
+    // What was said of the undo goes with the next tick.
+    await calendar.change(() => click(emma!));
+    const gone = said() === "";
+    return allTrue({ told, cleared, gone, back: await calendar.back(before, 1) });
   });
 
   await run("changed_birthdays_taken_over", async () => {

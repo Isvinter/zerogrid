@@ -331,7 +331,7 @@ export const de = {
   "flights.question.yes": "Ja, derselbe Flug",
   "flights.question.no": "Nein, eigener Flug",
   "close.failed":
-    "Nicht alle Änderungen (Notizen, Flugbuch, Namen oder Texte im Fotobuch) konnten gespeichert werden. Noch einmal schließen verwirft sie.",
+    "Nicht alle Änderungen (Notizen, Flugbuch, Namen, Fotobuch oder Fotokalender) konnten gespeichert werden. Noch einmal schließen verwirft sie.",
   "close.times":
     "Geänderte Start- oder Landezeiten gelten noch nicht: {names}. Klicke im Flugbuch auf „Zeiten ändern“ oder „Verwerfen“. Noch einmal schließen verwirft sie.",
   "photos.label": "Foto {n} · {time}",
@@ -854,7 +854,7 @@ export const de = {
   "account.photos_stay": "Die Fotos selbst bleiben, wo sie sind.",
   "account.route_unsaved": "Die geplante Route ist nicht gespeichert und geht beim Abmelden verloren. Trotzdem abmelden?",
   "account.lock_failed":
-    "Nicht alle Änderungen (Notizen, Flugbuch, Namen oder Texte im Fotobuch) konnten gespeichert werden. Noch einmal abmelden verwirft sie.",
+    "Nicht alle Änderungen (Notizen, Flugbuch, Namen, Fotobuch oder Fotokalender) konnten gespeichert werden. Noch einmal abmelden verwirft sie.",
   "account.lock_times":
     "Geänderte Start- oder Landezeiten gelten noch nicht: {names}. Klicke im Flugbuch auf „Zeiten ändern“ oder „Verwerfen“. Noch einmal abmelden verwirft sie.",
   "account.line": "{display} ({login}) · Server {server}",
@@ -1795,11 +1795,12 @@ export const de = {
   "calendars.delete.named": "Kalender löschen …",
   "calendars.delete.confirm": "Den Fotokalender „{title}“ löschen? Die Fotos bleiben.",
   "calendars.delete.confirm.unreadable": "Diesen Kalender löschen? Die Fotos bleiben.",
-  "calendars.remarks": "Hinweise ({n})",
+  "calendars.remarks": "Hinweise vom Erstellen ({n})",
   "calendars.halted.failed": "Der Kalender ließ sich nicht fertigstellen.",
   "calendars.span": "{from} bis {to}",
   "calendars.span.year": "{from} bis {to} {year}",
   "calendars.file": "Kalender {title}",
+  "calendars.pdf.unstored": "Das PDF ist nicht gespeichert, weil eine Änderung nicht gespeichert werden konnte.",
 
   "calendars.progress.photos": "Sucht die Fotos zusammen …",
   "calendars.progress.judge": "Bewertet {done} von {total} Fotos …",
@@ -1811,7 +1812,7 @@ export const de = {
   "calendars.page.broken": "Dieses Blatt lässt sich nicht zeigen.",
 
   "calendars.hint.title": "Der Titel ist zu lang für das Deckblatt und endet mit „…“.",
-  "calendars.hint.below": "Die Zeile unter dem Titel ist zu lang für das Deckblatt und endet mit „…“.",
+  "calendars.hint.below": "Die „Zeile darunter“ ist zu lang für das Deckblatt und endet mit „…“.",
   "calendars.hint.from": "Aus {month}",
   "calendars.hint.from.one": "{n} Foto aus {month}",
   "calendars.hint.from.many": "{n} Fotos aus {month}",
@@ -1854,7 +1855,7 @@ export const de = {
   "calendars.undone.on": "Zurückgenommen: {what} ({page})",
   "calendars.undone.same": "Zurückgenommen.",
   "calendars.changed.title": "Titel",
-  "calendars.changed.below": "Zeile unter dem Titel",
+  "calendars.changed.below": "Zeile darunter",
   "calendars.changed.holidays": "Feiertage",
   "calendars.changed.own": "Geburtstage",
   "calendars.changed.hidden": "ausgeblendete Einträge",
@@ -1969,7 +1970,7 @@ export const de = {
   "calendars.new.wrong.year": "Bitte ein Jahr mit vier Ziffern eingeben, zum Beispiel 2024.",
   "calendars.new.wrong.sources": "Bitte mindestens eine Quelle anhaken.",
   "calendars.new.wrong.land": "Bitte ein Bundesland wählen, oder „Ohne Feiertage“.",
-  "calendars.new.wrong.long": "Das ist zu lang: höchstens 80 Zeichen.",
+  "calendars.wrong.long": "Das ist zu lang: höchstens 80 Zeichen.",
 
   "calendars.days": "Geburtstage",
   "calendars.days.title": "Geburtstage und eigene Tage",
@@ -2002,6 +2003,8 @@ export const de = {
   "calendars.days.once": "nur {year}",
   "calendars.days.added": "Eingetragen: {what}",
   "calendars.days.changed": "Geändert: {what}",
+  "calendars.days.unstored": "Nicht gespeichert: {what}",
+  "calendars.days.again": "Noch einmal versuchen",
   "calendars.days.removed": "Entfernt: {what}",
   "calendars.days.undo": "Rückgängig",
   "calendars.days.there": "Das steht schon in der Liste.",
@@ -2009,10 +2012,8 @@ export const de = {
   "calendars.days.unread.days_newer": "Die Geburtstagsliste stammt aus einer neueren Version von Base. Diese hier kann sie nicht lesen und ändert nichts an ihr.",
   "calendars.days.left": "Die Geburtstagsliste, die ohne Konto entstanden ist, lässt sich nicht lesen. Sie ist nicht mit übernommen.",
   "calendars.days.wrong.text": "Bitte einen Namen oder Text eingeben.",
-  "calendars.days.wrong.long": "Das ist zu lang: höchstens 80 Zeichen.",
   "calendars.days.wrong.no_day": "Bitte Tag und Monat wählen.",
   "calendars.days.wrong.date": "Diesen Tag gibt es in dem Monat nicht.",
-  "calendars.days.wrong.year": "Das Jahr muss zwischen 1900 und 2100 liegen.",
   "calendars.days.wrong.no_year": "Bitte das Jahr eingeben.",
 
   "books.models.address": "Adresse von Ollama",

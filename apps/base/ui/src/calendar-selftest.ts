@@ -7,14 +7,17 @@
  * are answered here.
  *
  * With `OUTDOOR_SELFTEST_CALENDAR_PART=restart` it looks at the same calendar after
- * another start of the program. The changes are in `calendar-selftest-change.ts`.
+ * another start of the program. The changes are in `calendar-selftest-change.ts`,
+ * what is typed into the birthdays while they are stored in `calendar-selftest-days.ts`.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { api, books, calendars, faces, people, photoFolders, type MadeCalendar } from "./api";
+import { api, books, calendars, faces, people, photoFolders, type MadeCalendar, type OpenCalendar } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
 import { dateText, entryText } from "./calendar-days";
 import { copyTitle } from "./calendar-edit-logic";
+import { MOST_TEXT } from "./calendar-logic";
 import { changeSteps } from "./calendar-selftest-change";
+import { enterDay, typedOn } from "./calendar-selftest-days";
 import {
   act,
   at,
@@ -26,6 +29,7 @@ import {
   input,
   InSight,
   instead,
+  isTold,
   MAKING_MS,
   NO_MS,
   shown,
@@ -148,18 +152,6 @@ async function openCalendar(view: CalendarView, id: string): Promise<InSight> {
 
 const finished = (view: CalendarView, id: string) => until("the finished calendar", () => seen("calendar-finished") && view.shownId() === id && at() >= 0, MAKING_MS);
 
-/** Fills in the fields of the dialog and presses "Hinzufügen". */
-function enterDay({ name, day, month }: typeof EMMA, kind: "birthday" | "yearly" | "once" = "birthday", year = ""): void {
-  choose("days-kind", kind);
-  typeInto(input("days-text"), name);
-  // First the list of names, else it lies over the rest.
-  if (shown($("days-fields").querySelector(".name-field-list"))) pressKey("Escape");
-  choose("days-day", String(day));
-  choose("days-month", String(month));
-  if (year !== "") typeInto(input("days-year"), year);
-  click($("days-add"));
-}
-
 const isEntered = (what: string) => until("what was entered", () => text("days-said") === t("calendars.days.added", { what }));
 const named = (one: typeof EMMA) => `${dateText(one)} · ${one.name}`;
 
@@ -214,17 +206,22 @@ async function firstSteps(tools: CalendarTools): Promise<void> {
   });
 
   await run("birthdays_entered", async () => {
-    click($("calendar-new-days-open"));
-    await until("the dialog", () => $<HTMLDialogElement>("days-dialog").open);
-    await until("that the list is empty", () => seen("days-empty"));
-    const begins = document.activeElement?.id === "days-text";
-    // Base knows her already.
     const list = $("days-fields").querySelector<HTMLElement>(".name-field-list")!;
-    await until("the names", () => {
-      // They are read when the dialog opens, and offered at the next key.
-      if (!shown(list)) typeInto(input("days-text"), "Em");
-      return shown(list);
+    let come = () => {};
+    const gate = new Promise<void>((resolve) => (come = resolve));
+    const { overview } = people;
+    const begins = await instead(people, { overview: () => gate.then(overview) }, async () => {
+      click($("calendar-new-days-open"));
+      await until("the dialog", () => $<HTMLDialogElement>("days-dialog").open);
+      await until("that the list is empty", () => seen("days-empty"));
+      const inName = document.activeElement?.id === "days-text";
+      // Base knows her already, but the persons come only after the first letters.
+      typeInto(input("days-text"), "Em");
+      await sleep(50);
+      return inName && !shown(list);
     });
+    come();
+    await until("the names", () => shown(list));
     const suggested = same([...list.children].map((one) => one.textContent), [EMMA.name]);
     enterDay(EMMA, "birthday", String(year - 3));
     await isEntered(named(EMMA));
@@ -254,6 +251,8 @@ async function firstSteps(tools: CalendarTools): Promise<void> {
     await until("the number of days", () => text("calendar-new-days").includes(t("calendars.days.count", { n: 4 })));
     return allTrue({ begins, suggested, next, wrong, removed, focus: document.activeElement?.id === "calendar-new-days-open" });
   });
+
+  await run("birthdays_typed_on_while_they_are_stored", () => typedOn());
 
   await run("made_alone_cancelled_and_resumed", async () => {
     await counted();
@@ -315,6 +314,39 @@ async function firstSteps(tools: CalendarTools): Promise<void> {
 
   await changeSteps(tools, () => new InSight(id), year);
 
+  await run("made_again_as_it_was_changed", async () => {
+    const calendar = await openCalendar(view, id);
+    const state = await calendar.state();
+    await calendar.go(0);
+    await calendar.change(() => choose("calendar-land", "none"));
+    // Without a title and with another line below, and that is on its way still.
+    await calendar.change(() => {
+      click(document.querySelector<HTMLElement>('#calendar-stage [data-place="title"]')!);
+      typeInto(input("calendar-edit-title"), "");
+      pressKey("Enter");
+    });
+    typeInto(input("calendar-edit-below"), "Für Oma und Opa");
+    const { edit } = calendars;
+    await instead(calendars, { edit: (...change) => sleep(NO_MS).then(() => edit(...change)) }, async () => {
+      await inMenu("again");
+      await until("the form", () => seen("calendar-new-form"), SHOWN_MS);
+    });
+    await counted();
+    const [title, below] = [input("calendar-new-title"), input("calendar-new-below").value];
+    const fields = title.value === "" && title.placeholder === "" && below === "Für Oma und Opa";
+    const land = $<HTMLSelectElement>("calendar-new-land").value === "none";
+    let sent: unknown[] = [];
+    const refused = { code: "busy", message: "x" };
+    await instead(calendars, { create: (...order) => ((sent = order), Promise.reject(refused)) }, async () => {
+      click($("calendar-new-create"));
+      await until("the order", () => sent.length > 0 && !button("calendar-new-create").disabled);
+    });
+    const { order } = sent[0] as { order: { title: string; below: string; holidays: { land: string | null } } };
+    const ordered = order.title === "" && order.below === below && order.holidays.land === null;
+    await openCalendar(view, id);
+    return allTrue({ fields, land, ordered, back: await calendar.back(state, 3) }, { sent });
+  });
+
   await run("made_again_only_when_all_is_read", async () => {
     // The folders and persons come late.
     let let_go = () => {};
@@ -352,7 +384,7 @@ async function firstSteps(tools: CalendarTools): Promise<void> {
     const offers = async () => {
       await inMenu("copy");
       await until("the dialog", () => $<HTMLDialogElement>("calendar-copy").open);
-      return input("calendar-copy-name").value === copyTitle(title) && document.activeElement === input("calendar-copy-name");
+      return input("calendar-copy-name").value === copyTitle(title, MOST_TEXT) && document.activeElement === input("calendar-copy-name");
     };
     const offered = await offers();
     click($("calendar-copy-cancel"));
@@ -432,12 +464,31 @@ async function savePdfs({ view, setup }: CalendarTools, id: string): Promise<unk
   await calendar.go(0);
   click(document.querySelector<HTMLElement>('#calendar-stage [data-place="title"]')!);
   typeInto(input("calendar-edit-title"), "Unser Kalender");
+  // Not without the title, nor without any other change; and why is told.
+  const refused = async (what: string) => {
+    click($("calendar-pdf"));
+    await until("the menu of the PDF", () => menuItem("screen") !== null);
+    click(menuItem("screen")!);
+    await until("why there is no PDF", () => text("calendar-saved") === what, SHOWN_MS);
+    return isTold(t("error.calendar_photo_gone")) && names.length === 0 && !button("calendar-pdf").disabled;
+  };
+  const fails = () => sleep(NO_MS).then((): Promise<OpenCalendar> => Promise.reject({ code: "calendar_photo_gone", message: "x" }));
+  const without = await instead(calendars, { edit: fails }, async () => {
+    const title = await refused(t("books.pdf.unstored", { what: t("calendars.changed.title") }));
+    const kept = input("calendar-edit-title").value === "Unser Kalender";
+    typeInto(input("calendar-edit-title"), (await calendar.made()).title);
+    click($("calendar-colour"));
+    return title && kept && (await refused(t("calendars.pdf.unstored")));
+  });
+  typeInto(input("calendar-edit-title"), "Unser Kalender");
   const screen = await save("screen");
   const print = await save("print");
   const words = screen.words.replace(/\s+/g, " ");
   return allTrue(
     {
-      names: names.length === 2 && names.every((name) => /Kalender .*\.pdf$/.test(name)),
+      without,
+      // Both have the title that was still being typed.
+      names: names.length === 2 && names.every((name) => /Kalender Unser Kalender\.pdf$/.test(name)),
       pages: screen.pages === 13 && print.pages === 13,
       sizes: same([screen.size, print.size], [[297, 210], [303, 216]]),
       note: screen.home && screen.told.includes(t("calendars.pdf.home")),
