@@ -1,12 +1,13 @@
 /** The photos to choose from for a place of a calendar: the ones kept for the month, all of the month, or what is looked for. */
-import { calendars, library, libraryUrl, photoFolders, pictureUrl, type CalendarCandidates, type MadeCalendar } from "./api";
+import { calendars, library, libraryUrl, photoFolders, pictureUrl, type CalendarCandidates, type LibraryQuery, type MadeCalendar } from "./api";
 import { markOf, monthShort, takenName, takenText, tileName, tilesOf, type Tile } from "./calendar-edit-logic";
 import { monthName } from "./calendar-logic";
 import type { MadeWork } from "./calendar-pages";
 import { folderName } from "./folders-logic";
 import { button, make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
-import { foundLine, keyOf, LibraryFinds, photoName, speakWith } from "./library-logic";
+import { foundLine, isNarrowed, keyOf, LibraryFinds, photoName, speakWith } from "./library-logic";
+import { LibraryPeriod } from "./library-period";
 import { say } from "./people-cards";
 import { PhotoSearch } from "./photo-search";
 import { looksFor, shownHits } from "./photo-search-logic";
@@ -15,6 +16,8 @@ speakWith(t, currentLocale);
 
 /** So many photos of a list at first, and more with each press of "Mehr zeigen". */
 const STEP = 240;
+/** Finds none, but tells of which years there are photos. */
+const ONLY_YEARS: LibraryQuery = { text: "", shows: null, source: "all", years: [1, 1], month: null, person: null };
 
 export interface CalendarPhotosHost {
   chosen(photo: string): void;
@@ -123,6 +126,7 @@ class PhotoList {
 export class CalendarPhotos {
   readonly el = make("div", "book-panel");
   private readonly search: PhotoSearch;
+  private readonly period = new LibraryPeriod("calendar-photos", () => void this.find());
   private readonly note = make("p", "gear-note");
   private readonly away = make("p", "gear-note");
   private readonly kept: PhotoList;
@@ -136,6 +140,8 @@ export class CalendarPhotos {
   private awayNames: string[] = [];
   /** Drops candidates that arrive after a newer question. */
   private asked = 0;
+  /** Drops the years that arrive after it was closed. */
+  private opened = 0;
 
   constructor(private readonly host: CalendarPhotosHost) {
     this.search = new PhotoSearch({ changed: () => void this.find() });
@@ -147,7 +153,7 @@ export class CalendarPhotos {
     this.note.id = "calendar-photos-note";
     this.note.setAttribute("role", "status");
     this.el.id = "calendar-photos";
-    this.el.append(this.search.el, this.note, this.found.el, this.kept.el, this.month.el, this.away);
+    this.el.append(this.search.el, this.period.el, this.note, this.found.el, this.kept.el, this.month.el, this.away);
     this.el.hidden = true;
   }
 
@@ -161,7 +167,10 @@ export class CalendarPhotos {
     const before = this.place;
     this.place = place;
     this.el.hidden = false;
-    if (before === null) say(this.note, t("calendars.photo.loading"));
+    if (before === null) {
+      say(this.note, t("calendars.photo.loading"));
+      void this.loadYears();
+    }
     this.render();
     // Which ones are spare may be another matter after any change.
     if (before?.work.made !== place.work.made) void this.load(place);
@@ -169,10 +178,13 @@ export class CalendarPhotos {
 
   close(): void {
     this.asked++;
+    this.opened++;
     this.place = this.offer = null;
     this.tiles = [];
     this.awayNames = [];
     this.search.reset();
+    this.period.reset();
+    this.period.offer(null);
     this.finds.reset();
     for (const list of [this.kept, this.month, this.found]) list.clear();
     // Nor the names of the folders, for the next account.
@@ -201,16 +213,26 @@ export class CalendarPhotos {
     }
   }
 
+  private async loadYears(): Promise<void> {
+    const { opened } = this;
+    // If they cannot be read, a search says so, and the next one brings them.
+    const found = await library.find(ONLY_YEARS).catch(() => null);
+    if (found !== null && opened === this.opened) this.period.offer(found.years);
+  }
+
+  /** Words, a kind or a period, or any of them together. */
   private async find(): Promise<void> {
-    const { text, shows } = this.search.query();
-    if (!looksFor({ text, shows })) {
+    const query: LibraryQuery = { ...this.search.query(), source: "all", ...this.period.chosen(), person: null };
+    if (!looksFor(query) && !isNarrowed(query)) {
       this.finds.reset();
       this.found.clear();
       this.render();
       return;
     }
-    const answer = await this.finds.ask({ text, shows, source: "all", years: null, month: null, person: null });
-    if (answer !== null && this.place !== null) this.render(answer.fresh);
+    const answer = await this.finds.ask(query);
+    if (answer === null || this.place === null) return;
+    if (this.finds.found !== null) this.period.offer(this.finds.found.years);
+    this.render(answer.fresh);
   }
 
   private render(fresh = false): void {
@@ -259,13 +281,16 @@ export class CalendarPhotos {
   private renderFound(looks: boolean, mark: PhotoList["mark"], fresh: boolean): void {
     this.found.el.hidden = !looks;
     if (!looks) return;
-    const { found, failed } = this.finds;
+    const { found, failed, query } = this.finds;
     const photos = this.foundPhotos();
+    // Without words all of the period are there, labelled or not.
+    const words = query !== null && looksFor(query);
+    const period = query !== null && isNarrowed(query);
     const line =
       failed !== null || found === null
         ? t("calendars.photo.search.failed")
-        : foundLine({ looks: true, found: photos.length, total: found.total, unlabelled: found.unlabelled, away: 0 });
-    this.found.show(t("calendars.photo.found"), line, photos, mark, fresh);
+        : foundLine({ looks: words, found: photos.length, total: found.total, unlabelled: words ? found.unlabelled : 0, away: 0 });
+    this.found.show(t(period ? "calendars.photo.found.period" : "calendars.photo.found"), line, photos, mark, fresh);
   }
 }
 

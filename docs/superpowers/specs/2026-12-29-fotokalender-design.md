@@ -215,7 +215,7 @@ an, steht links, was damit geht:
 
 - **Ein Foto:** „Anderes Foto“ zeigt zuerst die übrigen aus der Vorauswahl des Monats, dann alle Fotos dieses Monats
   im Zeitraum. Die Suche darüber findet alles, was „Alle Fotos“ findet, auch andere Monate, Namen („emma schnee“)
-  und Fotos ohne Datum. Steht das gewählte schon im Kalender, tauschen die beiden die Plätze.
+  und Fotos ohne Datum. Sie lässt sich wie dort auf Jahre und einen Monat eingrenzen. Steht das gewählte schon im Kalender, tauschen die beiden die Plätze.
   „Ausschnitt schieben“ geht wie im Buch. „Weglassen“ setzt das Blatt mit einem Foto weniger neu.
 - **Das Blatt** (nichts angeklickt): „Andere Aufteilung“ zeigt den nächsten Zuschnitt für dieselbe Zahl von Fotos;
   „1 2 3 4“ ändert die Zahl, neue Plätze füllt Base aus der Vorauswahl. „Andere Farbe“ geht durch die Farben des

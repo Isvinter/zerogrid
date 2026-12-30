@@ -3,7 +3,7 @@
  * `calendar-selftest.ts`. All but the last one take back what they did with the
  * button or Strg+Z, and compare the calendar with how they found it.
  */
-import { calendars, type MadeCalendar, type OpenCalendar } from "./api";
+import { calendars, library, type LibraryQuery, type MadeCalendar, type OpenCalendar } from "./api";
 import { click } from "./books-selftest";
 import {
   at,
@@ -58,6 +58,42 @@ function drag(el: HTMLElement, dx: number, dy: number): void {
   send(document.elementFromPoint(x, y)!, "mousedown", 0, 1);
   for (let i = 1; i <= 8; i++) send(document, "mousemove", i / 8, 1);
   send(document, "mouseup", 1, 0);
+}
+
+/** Looks for photos in a month and in a year, with words and without; at the end nothing is looked for. */
+async function inThePeriod(field: HTMLInputElement): Promise<Record<string, boolean>> {
+  const list = (part: string) => $<HTMLSelectElement>(`calendar-photos-${part}`);
+  const values = (part: string) => [...list(part).options].map(({ value }) => value);
+  const found = async (query: Partial<LibraryQuery>) => {
+    const { months } = await library.find({ text: "", shows: null, source: "all", years: null, month: null, person: null, ...query });
+    return months.flatMap(({ photos }) => photos.map(({ id }) => id));
+  };
+  const shows = (ids: string[]) => tiles("found").map((tile) => tile.dataset.photo).join() === ids.join();
+  await until("the years", () => list("from").options.length > 1);
+  const year = values("from")[1]!;
+  const years: [number, number] = [Number(year), Number(year)];
+  const only = await found({ month: MARCH });
+  choose("calendar-photos-month", String(MARCH));
+  await until("the photos of March", () => shows(only), SHOWN_MS);
+  const without_words = only.length > 0 && tiles("kept").length === 0 && $("calendar-photos-found").textContent!.includes(t("calendars.photo.found.period"));
+  const oma = await found({ text: "Oma", month: MARCH });
+  typeInto(field, "Oma");
+  await until("those with Oma", () => shows(oma), SHOWN_MS);
+  const with_words = oma.length > 0 && oma.length < only.length;
+  const of_year = await found({ text: "Oma", years });
+  choose("calendar-photos-month", "");
+  choose("calendar-photos-from", year);
+  choose("calendar-photos-to", year);
+  await until("those of the year", () => shows(of_year), SHOWN_MS);
+  typeInto(field, "");
+  const all = await found({ years });
+  await until("all of the year", () => shows(all.slice(0, tiles("found").length)) && tiles("found").length > of_year.length, SHOWN_MS);
+  // Another try begins without a period.
+  click($("calendar-photo-other"));
+  await until("the photos to go", () => !shown($("calendar-photos")));
+  click($("calendar-photo-other"));
+  await until("the shortlist without a period", () => tiles("kept").length > 0 && tiles("found").length === 0, SHOWN_MS);
+  return { without_words, with_words, year: of_year.length > oma.length, forgotten: list("from").value === "" && list("to").value === "" };
 }
 
 export async function changeSteps({ run }: CalendarTools, now: () => InSight, year: number): Promise<void> {
@@ -201,10 +237,11 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     await undone(t("calendars.changed.swap", { page: on.name }));
     typeInto(field, "");
     await until("the shortlist again", () => tiles("kept").length > 0 && tiles("found").length === 0);
+    const period = await inThePeriod(field);
     click($("calendar-photo-other"));
     const closed = !shown($("calendar-photos"));
     pressKey("Escape");
-    return allTrue({ swapped, filled, back, closed, nothing_chosen: chosen() === null });
+    return allTrue({ swapped, filled, back, ...period, closed, nothing_chosen: chosen() === null });
   });
 
   await run("crop_moved", async () => {

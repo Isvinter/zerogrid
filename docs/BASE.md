@@ -758,7 +758,8 @@ ausgewählt ist.
   gewählt hatte. Steht eines der Fotos inzwischen auf einem anderen Blatt, tauschen die beiden ihre Plätze, und auch
   das andere Blatt ändert sich.
 - **Ein Foto:** auf dem Blatt anklicken. „Anderes Foto“ zeigt zuerst die Vorauswahl, dann alle Fotos aus diesem Monat.
-  Die Suche darüber findet auch Fotos aus anderen Monaten, nach Inhalt oder Namen. Steht das neue Foto schon im
+  Die Suche darüber findet auch Fotos aus anderen Monaten, nach Inhalt oder Namen. Mit „Jahr von“, „Jahr bis“ und
+  „Monat“ grenzt du sie ein; ohne Suchwort zeigt Base alle Fotos aus dem Zeitraum. Steht das neue Foto schon im
   Kalender, tauschen die beiden ihre Plätze. „Weglassen“ nimmt ein Foto vom Blatt. Beim letzten bleibt ein leeres Feld,
   ein Klick darauf zeigt wieder Fotos zur Wahl.
 - **Der Ausschnitt:** „Ausschnitt schieben“ gibt es nur, wenn vom Foto etwas abgeschnitten ist: das Foto ziehen oder mit

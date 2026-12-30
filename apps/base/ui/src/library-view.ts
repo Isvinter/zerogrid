@@ -12,8 +12,9 @@ import { LibraryGrid } from "./library-grid";
 import { LibraryPhoto } from "./library-photo";
 import { LibraryTabs } from "./library-tabs";
 import {
-  durationLine, foundLine, isNarrowed, LibraryFinds, monthNames, Soon, sourceOptions, speakWith, startOf, yearOptions, yearsOf,
+  durationLine, foundLine, isNarrowed, LibraryFinds, Soon, sourceOptions, speakWith, startOf,
 } from "./library-logic";
+import { fill, LibraryPeriod, select } from "./library-period";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoSearch } from "./photo-search";
 import { looksFor } from "./photo-search-logic";
@@ -46,9 +47,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 export class LibraryView {
   private readonly search = new PhotoSearch({ changed: () => void this.find() });
   private readonly source = select("library-source");
-  private readonly from = select("library-from");
-  private readonly to = select("library-to");
-  private readonly month = select("library-month");
+  private readonly period = new LibraryPeriod("library", () => void this.find());
   private readonly filters = make("div", "library-filters");
   private readonly failed = make("p", "zg-status");
   private readonly empty = make("div", "library-empty");
@@ -137,19 +136,8 @@ export class LibraryView {
     this.pane.append(this.none);
     this.empty.append(this.emptyText, this.adder);
     this.adder.addEventListener("click", () => void this.addFolder());
-    const period = make("div", "library-period");
-    period.append(field(t("library.from"), this.from), field(t("library.to"), this.to), field(t("library.month"), this.month));
-    this.filters.append(field(t("library.source"), this.source), period);
-    fill(this.month, [["", t("library.month.any")], ...monthNames().map((name, i): [string, string] => [String(i + 1), name])]);
+    this.filters.append(field(t("library.source"), this.source), this.period.el);
     this.source.addEventListener("change", () => void this.find());
-    this.month.addEventListener("change", () => void this.find());
-    // The two ends never cross: the other one comes along.
-    for (const [changed, other] of [[this.from, this.to], [this.to, this.from]] as const) {
-      changed.addEventListener("change", () => {
-        if (this.from.value !== "" && this.to.value !== "" && Number(this.from.value) > Number(this.to.value)) other.value = changed.value;
-        void this.find();
-      });
-    }
     $("library").append(this.personChip, this.search.el, this.filters, this.failed, this.line.el, this.line.live, this.empty);
     this.reset();
     run.follow({
@@ -196,7 +184,7 @@ export class LibraryView {
   private clearQuery(): void {
     this.search.reset();
     this.source.value = "all";
-    this.from.value = this.to.value = this.month.value = "";
+    this.period.reset();
     this.person = null;
     this.drawPerson();
   }
@@ -260,7 +248,7 @@ export class LibraryView {
     this.people.reset();
     this.grid.reset();
     this.folders.reset();
-    this.drawYears(null);
+    this.period.offer(null);
     this.render();
     this.line.live.textContent = "";
     if (!this.active) return;
@@ -280,8 +268,7 @@ export class LibraryView {
     return {
       ...this.search.query(),
       source: source === "all" || source === "tours" ? source : { folder: source },
-      years: yearsOf(this.from.value, this.to.value),
-      month: this.month.value === "" ? null : Number(this.month.value),
+      ...this.period.chosen(),
       person: this.person?.id ?? null,
     };
   }
@@ -327,7 +314,7 @@ export class LibraryView {
       return;
     }
     const { found } = this.finds;
-    if (found !== null) this.drawYears(found.years);
+    if (found !== null) this.period.offer(found.years);
     this.grid.show(found?.months ?? [], answer.fresh);
     // After the grid, which takes the focus back.
     if (this.fromPeople === null) this.photo.follow(answer.fresh, (hit) => this.grid.has(hit));
@@ -367,13 +354,6 @@ export class LibraryView {
       void this.find();
     }
     this.render();
-  }
-
-  private drawYears(years: [number, number] | null): void {
-    for (const choice of [this.from, this.to]) {
-      const all = yearOptions(years, choice.value).map((year): [string, string] => [String(year), String(year)]);
-      fill(choice, [["", t("library.year.any")], ...all]);
-    }
   }
 
   private render(): void {
@@ -417,25 +397,4 @@ export class LibraryView {
     else if (!this.empty.hidden && !this.adder.hidden) this.adder.focus({ preventScroll: true });
     else $("rail-photos").focus({ preventScroll: true });
   }
-}
-
-function select(id: string): HTMLSelectElement {
-  const made = make("select");
-  made.id = id;
-  return made;
-}
-
-/** Other options only if they are others, so that an open list stays open; the chosen one stays, if it is still there. */
-function fill(choice: HTMLSelectElement, options: [string, string][]): void {
-  const now = [...choice.options];
-  if (now.length === options.length && options.every(([value, text], i) => now[i]!.value === value && now[i]!.text === text)) return;
-  const chosen = choice.value;
-  choice.replaceChildren(
-    ...options.map(([value, text]) => {
-      const option = make("option", "", text);
-      option.value = value;
-      return option;
-    }),
-  );
-  choice.value = options.some(([value]) => value === chosen) ? chosen : options[0]![0];
 }

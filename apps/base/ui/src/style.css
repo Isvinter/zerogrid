@@ -1023,7 +1023,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 #library-person { align-self: flex-start; max-width: 100%; border-color: var(--zg-accent); border-radius: 999px; color: var(--zg-accent); overflow-wrap: anywhere; }
 #library-person::after { content: " ✕"; }
 .library-filters { display: flex; flex-direction: column; gap: var(--zg-space-2); }
-.library-filters select { width: 100%; min-width: 0; }
+.library-period select, .library-filters select { width: 100%; min-width: 0; }
 .library-period { display: flex; flex-wrap: wrap; gap: var(--zg-space-2); }
 .library-period .gear-field { flex: 1 1 72px; min-width: 0; }
 .library-period .gear-field:last-child { flex-basis: 96px; }

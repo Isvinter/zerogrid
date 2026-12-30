@@ -1882,6 +1882,7 @@ export const de = {
   "calendars.photo.kept.cover": "Fotos aus dem Kalender",
   "calendars.photo.month": "Alle Fotos aus dem {month}",
   "calendars.photo.found": "Gefunden in allen Fotos",
+  "calendars.photo.found.period": "Gefunden im Zeitraum",
   "calendars.photo.here": "gewählt",
   "calendars.photo.this": "dieses Blatt",
   "calendars.photo.on": "steht auf {page}",
