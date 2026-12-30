@@ -130,8 +130,8 @@ import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
 import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, type Size } from "./photo-size";
-import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
+import { labelsOf, pinsOf, tourPhotos } from "./tour-photos";
 import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
@@ -4151,7 +4151,8 @@ async function photosSelfTest(
   await idle(view);
   report.strip_shown = !el("filmstrip").hidden;
   report.strip_photos = strip().length;
-  const pins = photoPins(detail);
+  const own = tourPhotos(detail, []);
+  const pins = pinsOf(detail, own);
   report.pins_grouped_rest = pins.length;
   report.pins_drawn = view.photoPinCount();
   clickElement(strip()[1]!);
@@ -4184,7 +4185,7 @@ async function photosSelfTest(
   report.single_hover_labels = [...document.querySelectorAll("#photo-hover:not([hidden]) figcaption")].map(
     (c) => c.textContent,
   );
-  report.single_hover_expected = [photoLabels(detail).get(singlePin.ids[0]!)];
+  report.single_hover_expected = [labelsOf(own).get(singlePin.ids[0]!)];
   const zoom = view.map.getZoom();
   view.map.zoomTo(9, { duration: 0 });
   await idle(view);
@@ -4277,7 +4278,7 @@ async function photosSelfTest(
   view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_after_tick_again = view.photoPinCount();
-  const firstPin = photoPins(zugspitze)[0]!;
+  const firstPin = pinsOf(zugspitze, tourPhotos(zugspitze, []))[0]!;
   const canvas = view.map.getCanvas();
   const canvasBox = canvas.getBoundingClientRect();
   const pinPoint = view.map.project([firstPin.lon, firstPin.lat]);
@@ -4473,7 +4474,7 @@ async function notesSelfTest(
     !el("tab-notes").hidden && document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id;
   report.pin_note_text = area().value;
   // A photo at the very place of a note can still be clicked, and so can the note.
-  const photo = photoPins(detail)[0]!;
+  const photo = pinsOf(detail, tourPhotos(detail, []))[0]!;
   view.setNotePins([{ ...located, lat: photo.lat, lon: photo.lon }]);
   await idle(view);
   clickElement(voiceNote());
@@ -5032,20 +5033,20 @@ async function tourChecks(
   });
 
   await check("heic_shown_whole", async () => {
-    const image = el("photo-image") as HTMLImageElement;
+    // The full picture takes the place of the small one.
+    const image = () => el("photo-image") as HTMLImageElement;
     await panel.importPaths([fixture("heic/tiled-rotated.heic"), fixture("heic/broken-too-large.heic")]);
     await until("HEIC in the strip", () => strip().length === 3);
     const thumb = strip()[1]!.querySelector("img")!;
     await until("thumbnail", () => thumb.naturalHeight > 0);
     clickElement(strip()[1]!);
-    await until("HEIC picture", () => image.naturalHeight === 144);
-    const whole = [image.naturalWidth, image.naturalHeight, thumb.naturalHeight];
-    const failed = new Promise((resolve) => image.addEventListener("error", resolve, { once: true }));
+    await until("HEIC picture", () => image().naturalHeight === 144);
+    const whole = [image().naturalWidth, image().naturalHeight, thumb.naturalHeight];
     clickElement(strip()[2]!);
-    await Promise.race([failed, sleep(10_000)]);
-    const broken = image.naturalWidth;
+    await until("word of the broken one", () => !el("photo-gone").hidden);
+    const broken = !el("photo-image").hidden;
     clickElement(el("photo-close"));
-    return (whole.join() === "100,144,240" && broken === 0) || { whole, broken };
+    return (whole.join() === "100,144,240" && !broken) || { whole, broken };
   });
 
   await check("imports_do_not_mix", async () => {

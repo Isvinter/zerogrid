@@ -791,6 +791,7 @@ const photos = new PhotoStrip(view, tours, {
 });
 const labelRun = new LabelRun(photoSearch);
 const tourPeople = peopleOfTourPhotos({ store: (face, run) => libraryView.people.storeOf(face, run), showError });
+photos.onPicture((image) => tourPeople.picture(image));
 // After the photos: it counts those they show.
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
   large: (photo) => tourPeople.of(photo),

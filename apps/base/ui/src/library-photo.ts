@@ -6,14 +6,12 @@ import { isCommandError, library, libraryUrl, type FacesState, type LibraryHit, 
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { PHOTO_ICONS, PHOTO_MISSING } from "./icons";
-import { dateLine, keyOf, Latest, noteOf, type FullPicture } from "./library-logic";
+import { LargePicture } from "./large-picture";
+import { dateLine, keyOf, noteOf } from "./library-logic";
 import { leaveOnEscape } from "./message-preview";
 import { PhotoPeople } from "./photo-people";
 import { ShownLabel } from "./photo-search-logic";
 import { typing } from "./photos";
-
-/** So long a photo stays before it is loaded in full: not while leafing past it. */
-const FULL_MS = 150;
 
 export interface LibraryPhotoHost {
   neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null;
@@ -39,7 +37,8 @@ export class LibraryPhoto {
   private readonly el = make("div", "library-photo");
   private readonly date = make("strong");
   private readonly stage = make("div", "library-photo-stage");
-  private readonly picture = make("div", "library-photo-picture");
+  private readonly frame = make("div", "library-photo-picture");
+  private readonly picture: LargePicture<HTMLImageElement>;
   private readonly note = make("p", "zg-status");
   private readonly sentence = make("p");
   private readonly words = make("p", "library-photo-words");
@@ -54,10 +53,6 @@ export class LibraryPhoto {
   private info: LibraryPhotoInfo | null = null;
   /** The last answer as `noteOf` takes it; `undefined`: there is none yet. */
   private told: LibraryPhotoInfo | "unknown" | null | undefined;
-  private full: FullPicture = "asked";
-  /** Base goes on making a picture nobody waits for any more, so the next one waits for its end. */
-  private readonly loading = new Latest();
-  private wait: ReturnType<typeof setTimeout> | undefined;
   /** Counts the photos: what comes late for another one is dropped. */
   private turn = 0;
 
@@ -71,6 +66,16 @@ export class LibraryPhoto {
       ask: () => this.ask(this.hit!),
       wait: () => this.clearText(),
       show: (told) => this.show(told),
+    });
+    this.picture = new LargePicture({
+      make: () => {
+        const made = make("img");
+        made.alt = host.nameOf(this.hit!);
+        return made;
+      },
+      put: (picture, full) => this.put(picture, full),
+      smallFailed: () => (this.frame.innerHTML = PHOTO_MISSING),
+      told: () => this.drawNote(),
     });
     this.people = new PhotoPeople("library", {
       store: (face, run) => host.store(face, run),
@@ -97,7 +102,7 @@ export class LibraryPhoto {
     // Said with each photo, also while leafing.
     head.setAttribute("aria-live", "polite");
     head.append(this.date, icon("library-photo-close", "close", () => this.close(true)));
-    this.stage.append(this.before, this.picture, this.people.layer, this.after);
+    this.stage.append(this.before, this.frame, this.people.layer, this.after);
     const text = make("div", "library-photo-text");
     text.setAttribute("aria-live", "polite");
     text.append(this.note, this.sentence, this.words);
@@ -134,11 +139,11 @@ export class LibraryPhoto {
     const inside = document.activeElement === document.body || this.el.contains(document.activeElement);
     this.hit = null;
     this.turn++;
-    this.stopLoading();
+    this.picture.drop();
     this.asked.of(null);
     this.people.of(null);
     this.clearText();
-    this.picture.replaceChildren();
+    this.frame.replaceChildren();
     this.el.hidden = true;
     for (const el of this.below) el.inert = false;
     this.host.closed(focus && inside);
@@ -197,7 +202,7 @@ export class LibraryPhoto {
   private turnTo(hit: LibraryHit): void {
     this.hit = hit;
     this.turn++;
-    this.drawPicture(hit);
+    this.picture.show({ small: libraryUrl(hit, true), full: libraryUrl(hit) });
     this.asked.of(keyOf(hit));
     this.people.of(hit);
     this.host.shown(hit);
@@ -214,48 +219,11 @@ export class LibraryPhoto {
     }
   }
 
-  /** The small picture at once, and the full one in its place as soon as it is there. */
-  private drawPicture(hit: LibraryHit): void {
-    const { turn } = this;
-    const small = make("img");
-    small.alt = this.host.nameOf(hit);
-    small.addEventListener("load", () => {
-      if (turn === this.turn) this.host.pictured();
-    });
-    small.addEventListener("error", () => {
-      if (turn === this.turn && small.isConnected) this.picture.innerHTML = PHOTO_MISSING;
-    });
-    small.src = libraryUrl(hit, true);
-    this.picture.replaceChildren(small);
-    this.people.picture(small);
-    this.stopLoading();
-    this.full = "asked";
-    this.wait = setTimeout(() => this.loading.want(() => this.loadFull(hit)), FULL_MS);
-  }
-
-  private stopLoading(): void {
-    clearTimeout(this.wait);
-    this.loading.drop();
-  }
-
-  private async loadFull(hit: LibraryHit): Promise<void> {
-    const { turn } = this;
-    this.full = "asked";
-    const full = make("img");
-    full.alt = this.host.nameOf(hit);
-    const state = await new Promise<FullPicture>((resolve) => {
-      full.addEventListener("load", () => resolve("there"));
-      full.addEventListener("error", () => resolve("failed"));
-      full.src = libraryUrl(hit);
-    });
-    if (turn !== this.turn) return;
-    this.full = state;
-    if (state === "there") {
-      this.picture.replaceChildren(full);
-      this.people.picture(full);
-      this.host.pictured();
-    }
-    this.drawNote();
+  private put(picture: HTMLImageElement, full: boolean): void {
+    this.frame.replaceChildren(picture);
+    this.people.picture(picture);
+    if (full) this.host.pictured();
+    else picture.addEventListener("load", () => picture.isConnected && this.host.pictured());
   }
 
   private show(told: LibraryPhotoInfo | "unknown" | null): void {
@@ -270,7 +238,7 @@ export class LibraryPhoto {
     }
     const info = told;
     // Its folder may be connected again.
-    if (info.here && this.info?.here === false && this.full === "failed") this.loading.want(() => this.loadFull(hit));
+    if (info.here && this.info?.here === false) this.picture.again();
     this.info = this.told = info;
     say(this.date, dateLine(info));
     say(this.sentence, info.label?.sentence ?? "");
@@ -284,7 +252,7 @@ export class LibraryPhoto {
 
   private drawNote(): void {
     if (this.told === undefined) return;
-    const note = noteOf(this.told, this.full);
+    const note = noteOf(this.told, this.picture.state);
     if (note !== null) this.note.dataset.state = note.state;
     say(this.note, note === null ? "" : t(note.key));
   }

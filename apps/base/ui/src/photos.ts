@@ -9,9 +9,11 @@ import { api, library, type FolderPhoto, type LibraryHit, type TrackDetail } fro
 import { dateTime } from "./format";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
+import { LargePicture } from "./large-picture";
 import type { MapView, PhotoPin } from "./map";
+import { PhotoHover, type PinnedPhoto } from "./photo-hover";
 import { freeMiddleOffset, PhotoSize } from "./photo-size";
-import { awayText, fileHere, photoUrl, PhotoTiles, placeholder, smallPicture } from "./photo-tiles";
+import { awayText, fileHere, photoUrl, PhotoTiles } from "./photo-tiles";
 import { isFlight } from "./tour-filter";
 import { FolderPhotos, labelsOf, pinsOf, speakWith, tourPhotos, type TourPhoto } from "./tour-photos";
 import { clock, day, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
@@ -28,16 +30,7 @@ export interface PhotosHost {
   send(photo: string): void;
 }
 
-/** How long the hover window stays after the pointer left the pin. */
-const HOVER_CLOSE_MS = 300;
-
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-
-/** "Foto N · HH:MM" for every photo the tour has itself. */
-export const photoLabels = (detail: TrackDetail): Map<string, string> => labelsOf(tourPhotos(detail, []));
-
-/** The pins of the photos the tour has itself. */
-export const photoPins = (detail: TrackDetail): PhotoPin[] => pinsOf(detail, tourPhotos(detail, []));
 
 /** Whether a key press belongs to a text field rather than to the photo view. */
 export function typing(target: EventTarget | null): boolean {
@@ -54,23 +47,20 @@ export class PhotoStrip {
   private labels = new Map<string, string>();
   /** The tours on the map. */
   private shown: TrackDetail[] = [];
-  /** Labels of the photos of every tour on the map, each numbered within its tour. */
-  private pinLabels = new Map<string, string>();
   /** The tour each photo on the map belongs to. */
   private owner = new Map<string, string>();
-  /** The photos on the map, by id. */
-  private pinPhotos = new Map<string, TourPhoto>();
-  /** Order of the photos on the map: by tour, then by time. */
-  private rank = new Map<string, number>();
   /** The photo shown large, if the view is open. */
   private current: string | null = null;
   private active = false;
-  private hoverTimer: number | undefined;
-  private overHover = false;
+  private readonly hover = new PhotoHover((id) => this.openAny(id));
   private readonly size: PhotoSize;
   /** The photos a search found, or `null` for all: only the grid keeps to it. */
   private only: ReadonlySet<string> | null = null;
   private large: (photo: LibraryHit | null) => void = () => undefined;
+  private pictured: (image: HTMLImageElement) => void = () => undefined;
+  private readonly picture: LargePicture<HTMLImageElement>;
+  /** The address of the photo `picture` shows. */
+  private pictureOf: string | null = null;
   private readonly strip: PhotoTiles;
   private readonly grid: PhotoTiles;
 
@@ -95,14 +85,18 @@ export class PhotoStrip {
     const more = this.addTile(t("photos.add_tile"));
     more.id = "photo-add-tile";
     this.grid = new PhotoTiles($("tab-photos"), $("sidebar"), more, open);
-    const image = $<HTMLImageElement>("photo-image");
-    // As the picture is now: the word may be of one that was given up for the photo after it.
-    for (const told of ["load", "error"]) image.addEventListener(told, () => this.showAway(image.complete && image.naturalWidth === 0));
+    this.picture = new LargePicture({
+      make: () => document.createElement("img"),
+      put: (picture) => this.putPicture(picture),
+      // The full one may still come: until then nothing is said.
+      smallFailed: () => ($("photo-image").style.visibility = "hidden"),
+      told: (state) => this.showAway(state === "failed"),
+    });
     // It takes the focus only when the button that had it goes.
     $("photo-viewer").tabIndex = -1;
     this.size = new PhotoSize($("photo-viewer"), $("map-wrap"));
     for (const grip of document.querySelectorAll<HTMLElement>("#photo-viewer .photo-resize")) {
-      grip.addEventListener("mousedown", () => this.hideHover());
+      grip.addEventListener("mousedown", () => this.hover.hide());
       if (grip.dataset.edge === "corner") grip.title = t("photos.resize");
     }
     $("photo-close").addEventListener("click", () => this.close());
@@ -124,23 +118,13 @@ export class PhotoStrip {
       e.preventDefault();
     });
 
-    const hover = $("photo-hover");
-    hover.addEventListener("mouseenter", () => {
-      this.overHover = true;
-      window.clearTimeout(this.hoverTimer);
-    });
-    hover.addEventListener("mouseleave", () => {
-      this.overHover = false;
-      this.hideHoverSoon();
-    });
-
     tours.onSelect((detail) => this.update(detail));
     tours.countPhotosWith(() => this.count());
     tours.onShown((details) => this.showPins(details));
     view.onPhotoPins({
       open: (id) => this.openAny(id),
-      hover: (ids, at) => this.showHover(ids, at),
-      leave: () => this.hideHoverSoon(),
+      hover: (ids, at) => (this.active ? this.hover.show(ids, at) : this.hover.hide()),
+      leave: () => this.hover.hideSoon(),
     });
   }
 
@@ -149,7 +133,7 @@ export class PhotoStrip {
     this.active = active;
     if (!active) {
       this.close();
-      this.hideHover();
+      this.hover.hide();
     }
     this.renderStrip();
     // Folders may have been added, removed or connected meanwhile.
@@ -161,12 +145,7 @@ export class PhotoStrip {
     this.folder.again();
     this.strip.tryAgain();
     this.grid.tryAgain();
-    const image = $<HTMLImageElement>("photo-image");
-    const src = image.getAttribute("src");
-    if (src === null || $("photo-gone").hidden) return;
-    // Also if the view is closed: the photo is loaded anew when it opens again.
-    image.removeAttribute("src");
-    if (this.current !== null) image.src = src;
+    this.picture.again();
   }
 
   /** Another account is open, or none: nothing of the folders of the last one stays. */
@@ -244,6 +223,11 @@ export class PhotoStrip {
     this.large = handler;
   }
 
+  /** Calls `handler` with each picture that takes the place of the one in large: the small one, then the full one. */
+  onPicture(handler: (image: HTMLImageElement) => void): void {
+    this.pictured = handler;
+  }
+
   /** Lets the user choose photos and adds them to the selected tour. */
   add(): void {
     this.action(() => this.addPhotos())();
@@ -254,6 +238,7 @@ export class PhotoStrip {
     const sameTour = detail !== null && detail.record.id === this.detail?.record.id;
     this.detail = detail;
     if (!sameTour) this.only = null;
+    this.hover.hide();
     // Also if it is the same one: what it has itself now is not shown twice.
     this.folder.of(detail?.record.id ?? null);
     this.show(sameTour);
@@ -271,7 +256,6 @@ export class PhotoStrip {
   private show(sameTour: boolean): void {
     this.photos = this.detail ? tourPhotos(this.detail, this.folder.now) : [];
     this.labels = labelsOf(this.photos);
-    this.hideHover();
     // Also when its file went: the view shows only photos that are here.
     if (!sameTour || (this.current !== null && !this.openable(this.current))) this.close();
     this.renderStrip();
@@ -281,23 +265,21 @@ export class PhotoStrip {
 
   /** Pins for the photos of every tour on the map: the selected one and the ticked ones, those without the photos of folders. */
   private showPins(details: TrackDetail[]): void {
-    this.pinLabels = new Map();
     this.owner = new Map();
-    this.rank = new Map();
-    this.pinPhotos = new Map();
+    // By tour, then by time; each numbered within its tour.
+    const pinned = new Map<string, PinnedPhoto>();
     this.shown = details;
     const pins: PhotoPin[] = [];
     for (const detail of details) {
       const photos = tourPhotos(detail, detail.record.id === this.detail?.record.id ? this.folder.now : []);
       const labels = labelsOf(photos);
       for (const photo of photos) {
-        this.pinPhotos.set(photo.id, photo);
-        this.pinLabels.set(photo.id, labels.get(photo.id) ?? "");
+        pinned.set(photo.id, { photo, label: labels.get(photo.id) ?? "" });
         this.owner.set(photo.id, detail.record.id);
-        this.rank.set(photo.id, this.rank.size);
       }
       pins.push(...pinsOf(detail, photos));
     }
+    this.hover.know(pinned);
     this.view.setPhotoPins(pins);
   }
 
@@ -355,7 +337,7 @@ export class PhotoStrip {
     // Not active: "Touren" was left while the photo was being loaded.
     if (!this.active || !this.labels.has(id) || !this.openable(id)) return;
     this.current = id;
-    this.hideHover();
+    this.hover.hide();
     $("photo-viewer").hidden = false;
     this.renderViewer();
     this.strip.select(id);
@@ -379,13 +361,12 @@ export class PhotoStrip {
     const label = this.labels.get(id) ?? "";
     $("photo-title").textContent = label;
     $("photo-date").textContent = time_ms === null ? "" : dateTime(time_ms);
-    const img = $<HTMLImageElement>("photo-image");
-    const src = photoUrl(photo);
-    if (img.getAttribute("src") !== src) {
-      this.showAway(false);
-      img.src = src;
+    const full = photoUrl(photo);
+    if (this.pictureOf !== full) {
+      this.pictureOf = full;
+      this.picture.show({ small: photoUrl(photo, true), full });
     }
-    img.alt = label;
+    $<HTMLImageElement>("photo-image").alt = label;
     $("photo-gone").textContent = awayText(photo);
     const section = this.detail.sections.find((s) => s.index === photo.section);
     const place = section ? (section.reason === "rest" ? t("tours.rest") : t(`activity.${section.activity}`)) : null;
@@ -405,6 +386,15 @@ export class PhotoStrip {
     this.large({ id, tour: !folder });
   }
 
+  /** Puts a picture of the photo shown large in the place of the last one. */
+  private putPicture(picture: HTMLImageElement): void {
+    picture.id = "photo-image";
+    picture.alt = this.labels.get(this.current ?? "") ?? "";
+    $("photo-image").replaceWith(picture);
+    this.showAway(false);
+    this.pictured(picture);
+  }
+
   /** The photo shown large cannot be loaded: that is said in its place. */
   private showAway(away: boolean): void {
     $("photo-image").hidden = away;
@@ -421,7 +411,8 @@ export class PhotoStrip {
 
   private close(): void {
     this.size.stop();
-    this.current = null;
+    this.current = this.pictureOf = null;
+    this.picture.drop();
     this.large(null);
     $("photo-viewer").hidden = true;
     this.strip.select(null);
@@ -446,62 +437,6 @@ export class PhotoStrip {
   private async addPhotos(): Promise<void> {
     const picked = await open({ multiple: true, filters: [{ name: t("dialog.images"), extensions: PHOTO_EXTENSIONS }] });
     if (picked) await this.tours.importPaths(picked);
-  }
-
-  /** Shows the photos of a pin as small pictures next to it. */
-  private showHover(ids: string[], at: { x: number; y: number }): void {
-    window.clearTimeout(this.hoverTimer);
-    const known = ids.filter((id) => this.pinLabels.has(id));
-    known.sort((a, b) => (this.rank.get(a) ?? 0) - (this.rank.get(b) ?? 0));
-    const hover = $("photo-hover");
-    if (!this.active || known.length === 0) {
-      this.hideHover();
-      return;
-    }
-    hover.replaceChildren(
-      ...known.map((id) => {
-        const figure = document.createElement("figure");
-        const caption = document.createElement("figcaption");
-        caption.textContent = this.pinLabels.get(id) ?? "";
-        const photo = this.pinPhotos.get(id)!;
-        if (!fileHere(photo)) {
-          figure.classList.add("pending");
-          figure.append(placeholder(photo, "div"), caption);
-          return figure;
-        }
-        const img = smallPicture(photo, caption.textContent);
-        img.addEventListener("error", () => img.replaceWith(placeholder(photo, "div")));
-        figure.append(img, caption);
-        figure.addEventListener("click", () => this.openAny(id));
-        return figure;
-      }),
-    );
-    hover.hidden = false;
-    // Next to the pin, inside the map; the window's size is capped in style.css and it scrolls.
-    const map = $("map");
-    const gap = 16;
-    const margin = 12;
-    hover.scrollTop = 0;
-    const width = hover.offsetWidth;
-    const height = hover.offsetHeight;
-    const left =
-      at.x + gap + width <= map.clientWidth - margin ? at.x + gap : Math.max(at.x - gap - width, margin);
-    const top = Math.min(Math.max(at.y - height / 2, margin), Math.max(map.clientHeight - height - margin, margin));
-    hover.style.left = `${left}px`;
-    hover.style.top = `${top}px`;
-  }
-
-  private hideHoverSoon(): void {
-    window.clearTimeout(this.hoverTimer);
-    this.hoverTimer = window.setTimeout(() => {
-      if (!this.overHover) this.hideHover();
-    }, HOVER_CLOSE_MS);
-  }
-
-  private hideHover(): void {
-    window.clearTimeout(this.hoverTimer);
-    this.overHover = false;
-    $("photo-hover").hidden = true;
   }
 
   /** Runs a user action and reports failures in the message line. */

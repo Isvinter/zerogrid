@@ -6,6 +6,7 @@
 
 import type { LibraryFound, LibraryHit, LibraryPhotoInfo, LibraryQuery } from "./api";
 import type { MessageKey } from "./i18n";
+import type { FullPicture } from "./large-picture";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
 let say: Say = (key) => key;
@@ -211,9 +212,6 @@ export function neighbour(hits: readonly LibraryHit[], { id, tour }: LibraryHit,
   return at < 0 ? null : (hits[at + by] ?? null);
 }
 
-/** The picture in full: on its way, there, or not to be had. */
-export type FullPicture = "asked" | "there" | "failed";
-
 /**
  * What the large view says of a photo that is not all there. `told`: what is
  * known of it; `null`: it is not known any more, `"unknown"`: that could not be read.
@@ -348,33 +346,6 @@ export class LibraryFinds {
   reset(): void {
     this.asked++;
     this.found = this.query = this.failed = null;
-  }
-}
-
-/** Does one thing at a time; of those that wait only the newest. */
-export class Latest {
-  private busy = false;
-  private next: (() => Promise<void>) | null = null;
-
-  want(run: () => Promise<void>): void {
-    this.next = run;
-    void this.go();
-  }
-
-  /** What waits is not wanted any more. */
-  drop(): void {
-    this.next = null;
-  }
-
-  private async go(): Promise<void> {
-    if (this.busy) return;
-    this.busy = true;
-    while (this.next !== null) {
-      const run = this.next;
-      this.next = null;
-      await run().catch(() => undefined);
-    }
-    this.busy = false;
   }
 }
 

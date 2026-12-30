@@ -208,8 +208,8 @@ export class PhotoPeople {
   /** Puts the frames where the faces are in the picture as it is drawn now. */
   private fit(): void {
     const { image, layer } = this;
-    // While another picture is loaded, the last one may still be in sight.
-    const is = image !== null && image.isConnected && image.complete && image.naturalWidth > 0;
+    // While another picture is loaded, the last one may still be in sight; one that is hidden has no place.
+    const is = image !== null && image.isConnected && image.complete && image.naturalWidth > 0 && image.getClientRects().length > 0;
     layer.hidden = !is || this.frames.size === 0;
     if (layer.hidden || image === null) return;
     const [at, from] = [image.getBoundingClientRect(), layer.getBoundingClientRect()];

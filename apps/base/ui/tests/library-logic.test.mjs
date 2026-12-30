@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const {
-  anchorAt, columnsIn, dateLine, durationLine, foundLine, isNarrowed, Latest, LibraryFinds, monthName, neighbour, noteOf, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
+  anchorAt, columnsIn, dateLine, durationLine, foundLine, isNarrowed, LibraryFinds, monthName, neighbour, noteOf, photoName, placeOf, revealed, rowAt, rowsOf, Soon,
   sourceOptions, speakWith, startOf, step, topOf, visible, yearsOf, yearOptions,
 } = await import("../src/library-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
@@ -219,28 +219,6 @@ test("the large view says why something is missing", () => {
   assert.deepEqual(note(info({ here: false, folder_here: false }), "failed"), ["Ordner nicht angeschlossen", "partial"]);
   assert.deepEqual(note(info({ here: false }), "failed"), ["Ordner nicht angeschlossen", "partial"]);
   assert.deepEqual(note(info({ here: false, path: null, tour: ["t", null] })), ["Datei fehlt auf diesem Rechner", "partial"]);
-});
-
-test("one picture is loaded at a time, and of those that wait only the newest", async () => {
-  const [begun, ends] = [[], []];
-  const load = (name) => () => (begun.push(name), new Promise((resolve, reject) => ends.push({ resolve, reject })));
-  const latest = new Latest();
-  for (const name of ["a", "b", "c"]) latest.want(load(name));
-  assert.deepEqual(begun, ["a"]);
-  ends[0].resolve();
-  await pause(1);
-  assert.deepEqual(begun, ["a", "c"]);
-  latest.want(load("d"));
-  ends[1].reject(new Error("no"));
-  await pause(1);
-  assert.deepEqual(begun, ["a", "c", "d"]);
-  latest.want(load("e"));
-  latest.drop();
-  ends[2].resolve();
-  await pause(1);
-  assert.deepEqual(begun, ["a", "c", "d"]);
-  latest.want(load("f"));
-  assert.equal(begun.at(-1), "f");
 });
 
 function finds() {

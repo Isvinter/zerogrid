@@ -166,6 +166,7 @@ export class FlightPane {
       });
     }
     tours.onSelect((detail) => this.update(detail));
+    photos.onFolderPhotos(() => this.photosChanged());
     this.render();
   }
 
@@ -207,9 +208,18 @@ export class FlightPane {
     if (!detail?.flight) return null;
     if (!isFlight(this.tours.item(detail.record.id)?.record ?? detail.record)) return null;
     const { data, profile, pending } = detail.flight;
-    const hasPhotos = detail.media.some(({ record }) => record.kind === "photo");
+    // Also those of photo folders; the filmstrip heard of the flight before.
+    const hasPhotos = this.photos.count() > 0;
     if (data && profile.length > 0) return { data, profile, hasPhotos };
     return pending ? { data: null, profile: [], hasPhotos } : null;
+  }
+
+  /** Photos of folders came to the open flight or went: its replay, its profile and the tab stay as they are. */
+  private photosChanged(): void {
+    const hasPhotos = this.photos.count() > 0;
+    if (this.content === null || this.content.hasPhotos === hasPhotos) return;
+    this.content.hasPhotos = hasPhotos;
+    this.render();
   }
 
   /** What is installed changed: the replay button may be able to do more or less now. */
