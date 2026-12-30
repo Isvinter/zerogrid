@@ -134,6 +134,15 @@ export interface AddedPhotos {
 
 export type ImportMode = "default" | "replace_track" | "recreate";
 
+/** What came of a GPX file. */
+export interface GpxImport {
+  imported: TrackRecord[];
+  /** Tours that were there already; nothing was changed. */
+  known: string[];
+  /** How many of its tours were deleted in Base; only `recreate` makes them again. */
+  deleted: number;
+}
+
 export type TourImport =
   | { kind: "imported"; track: TrackRecord; added: number }
   | { kind: "merged"; track: TrackRecord; added: number; track_changed: boolean }
@@ -1298,8 +1307,9 @@ export const api = {
   /** Whether a tour taken over from a message counts in statistics and records. */
   trackSetCounts: (track: string, counts: boolean) => invoke<void>("track_set_counts", { track, counts }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
-  trackImportGpx: (path: string, activity: Activity | null) =>
-    invoke<TrackRecord[]>("track_import_gpx", { path, activity }),
+  /** Without `activity` the file must name one (`activity_required`). Afterwards `refreshTourValues` is due, once for all files. */
+  trackImportGpx: (path: string, activity: Activity | null, mode: ImportMode) =>
+    invoke<GpxImport>("track_import_gpx", { path, activity, mode }),
   tourImport: (path: string, mode: ImportMode) => invoke<TourImport>("tour_import", { path, mode }),
   /** `localOffsetMin`: minutes east of UTC of this computer at the track's start, for EXIF times without offset. */
   tourAddPhotos: (track: string, paths: string[], localOffsetMin: number) =>

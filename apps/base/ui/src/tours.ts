@@ -55,6 +55,9 @@ import {
   type Period,
   type TourItem,
 } from "./tour-filter";
+import { GpxFiles, ImportProgress, speakWith } from "./tour-import-gpx";
+
+speakWith(t);
 
 /** Whether the user is typing in a field that is in sight; the focus is not taken from there. */
 function typingInSight(): boolean {
@@ -115,15 +118,12 @@ interface ImportResult {
   tour: PhotoTarget | null;
   /** The tours that were changed. */
   changed: Set<string>;
-  /** Tracks from GPX files. */
-  tracks: number;
-  /** The activity of GPX files that name none. */
-  activity: Activity | null;
+  gpx: GpxFiles;
   /** Flights from IGC files: new ones, files that were there already, and those with or behind a question. */
   flights: { imported: number; known: number; waiting: number };
   /** Photos and notes added; `null` if none were to be. */
   media: number | null;
-  /** Files of deleted flights that are to stay deleted. */
+  /** Files of deleted tours and flights that are to stay deleted. */
   skipped: string[];
   failed: string[];
   /** Why tour files failed. */
@@ -1391,8 +1391,8 @@ export class ToursPanel {
     const result: ImportResult = {
       tour: null,
       changed: new Set(),
-      tracks: 0,
-      activity: null,
+      // Not `api.trackImportGpx` itself: a self-test may put another one in its place.
+      gpx: new GpxFiles({ take: (...file) => api.trackImportGpx(...file), activity: () => this.host.gpxActivity() }),
       flights: { imported: 0, known: 0, waiting: 0 },
       media: null,
       skipped: [],
@@ -1402,23 +1402,17 @@ export class ToursPanel {
     const tourFiles = paths.filter((path) => ["zip", "gpx", "igc"].includes(extension(path)));
     const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
     const unsupported = paths.filter((path) => !tourFiles.includes(path) && !photos.includes(path));
-    for (const path of tourFiles) {
-      try {
-        if (extension(path) === "zip") await this.importPackage(path, result);
-        else if (extension(path) === "igc") await this.importFlight(path, result);
-        else await this.importGpx(path, result);
-      } catch (e) {
-        result.failed.push(path);
-        result.reasons.push(this.host.describeError(e));
-      }
-    }
+    await this.eachFile(tourFiles, result, async (path) => {
+      if (extension(path) === "zip") await this.importPackage(path, result);
+      else if (extension(path) === "igc") await this.importFlight(path, result);
+      else await this.importGpx(path, "default", result);
+    });
+    await this.askForDeleted(result);
     // Photos meant for a tour of this import must not end up in another one.
     const target = tourFiles.length > 0 ? result.tour : shown;
     if (target && photos.length > 0) await this.addPhotos(photos, target, result);
 
-    const lines: string[] = [];
-    if (result.tracks > 0) lines.push(t("tracks.imported", { count: result.tracks }));
-    if (result.activity) lines.push(t("tracks.imported_as", { activity: t(`activity.${result.activity}`) }));
+    const lines = result.gpx.lines();
     const { imported, known, waiting } = result.flights;
     if (imported > 0) lines.push(t("flights.import.imported", { flights: amount("flights", imported) }));
     if (known > 0) lines.push(t("flights.import.known", { flights: amount("flights", known) }));
@@ -1435,10 +1429,15 @@ export class ToursPanel {
     if (unsupported.length > 0) lines.push(aboutFiles("tours.import.unsupported", unsupported));
     try {
       for (const id of result.changed) this.details.delete(id);
+      // Once for all files, as it looks at every tour. Nothing waits for it.
+      if (tourFiles.some((path) => extension(path) === "gpx")) {
+        api.refreshTourValues().catch((e) => this.host.describeError(e));
+      }
       await this.refresh();
-      if (result.tour) {
-        this.reveal(result.tour.id);
-        await this.select(result.tour.id);
+      const open = result.tour?.id ?? result.gpx.lastKnown;
+      if (open) {
+        this.reveal(open);
+        await this.select(open);
       } else if (this.selectedId && (target?.id === this.selectedId || result.changed.has(this.selectedId))) {
         await this.reload();
       }
@@ -1447,6 +1446,22 @@ export class ToursPanel {
     }
     this.summary.push(...lines);
     this.host.showMessage(this.summary.join(" · "));
+  }
+
+  /** Does `work` for each file and tells the progress. A file that fails does not stop the others. */
+  private async eachFile(paths: string[], result: ImportResult, work: (path: string) => Promise<void>): Promise<void> {
+    const progress = new ImportProgress(paths.length);
+    for (const [index, path] of paths.entries()) {
+      try {
+        await work(path);
+      } catch (e) {
+        result.failed.push(path);
+        result.reasons.push(this.host.describeError(e));
+      }
+      const told = progress.step(index + 1);
+      // The summary of an import before this one stays in sight.
+      if (told) this.host.showMessage([...this.summary, told].join(" · "));
+    }
   }
 
   private async addPhotos(photos: string[], target: PhotoTarget, result: ImportResult): Promise<void> {
@@ -1484,20 +1499,28 @@ export class ToursPanel {
     if (mode) take(await api.tourImport(path, mode));
   }
 
-  /** Imports a GPX file as before: a file without activity takes the one chosen for recording. */
-  private async importGpx(path: string, result: ImportResult): Promise<void> {
-    let imported: TrackRecord[];
-    try {
-      imported = await api.trackImportGpx(path, null);
-    } catch (e) {
-      if (!isCommandError(e) || e.code !== "activity_required") throw e;
-      const activity = this.host.gpxActivity();
-      imported = await api.trackImportGpx(path, activity);
-      result.activity = activity;
-    }
-    result.tracks += imported.length;
-    const [first] = imported;
+  /** Imports what of a GPX file is not there yet; `recreate` also makes its deleted tours again. */
+  private async importGpx(path: string, mode: "default" | "recreate", result: ImportResult): Promise<void> {
+    const made = await result.gpx.take(path, mode);
+    const [first] = made;
     if (first) result.tour = { id: first.id, item: tourItem(first) };
+    // One made again has the id it had.
+    for (const { id } of made) result.changed.add(id);
+  }
+
+  /** Asks once whether the tours from GPX files that were deleted in Base are to come back. */
+  private async askForDeleted(result: ImportResult): Promise<void> {
+    const question = result.gpx.question();
+    if (question === null) return;
+    const files = result.gpx.counts.deleted;
+    try {
+      if (await this.confirm(question)) await this.eachFile(files, result, (path) => this.importGpx(path, "recreate", result));
+      else result.skipped.push(...files);
+    } catch (e) {
+      // Nobody could be asked; what was imported is shown all the same.
+      result.skipped.push(...files);
+      result.reasons.push(this.host.describeError(e));
+    }
   }
 
   /** Imports an IGC file; asks if its flight was deleted in Base. */

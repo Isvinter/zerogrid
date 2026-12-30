@@ -106,6 +106,7 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
+import { gpxFile, manyGpxFiles } from "./gpx-selftest";
 import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
 import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
@@ -4998,12 +4999,11 @@ async function tourChecks(
     api.trackRename = async (id) => void calls.push(`rename ${id}`);
     return calls;
   };
-  const gpx = fixture("gpx/synthetic_two_segments.gpx");
-  const newTour = async () => (await real.trackImportGpx(gpx, "hike"))[0]!.id;
+  const newTour = async (file: string) => (await real.trackImportGpx(file, "hike", "default")).imported[0]!.id;
   const home = panel.selected()!.record.id;
 
   await check("bad_file_keeps_the_good_one", async () => {
-    await panel.importPaths([gpx, fixture("tours/broken.zip")]).catch(() => undefined);
+    await panel.importPaths([await gpxFile(3), fixture("tours/broken.zip")]).catch(() => undefined);
     const shown = panel.selected()?.record.id;
     return (
       (shown !== undefined && shown !== home && row(shown) !== null && text("message").includes("broken.zip")) ||
@@ -5049,12 +5049,13 @@ async function tourChecks(
   });
 
   await check("imports_do_not_mix", async () => {
+    const gpx = await gpxFile(4);
     const held = gate();
     const order: string[] = [];
-    api.trackImportGpx = async (path, activity) => {
+    api.trackImportGpx = async (path, activity, mode) => {
       order.push("tour");
       await held.opened;
-      const result = await real.trackImportGpx(path, activity);
+      const result = await real.trackImportGpx(path, activity, mode);
       order.push("tour done");
       return result;
     };
@@ -5074,10 +5075,10 @@ async function tourChecks(
     await panel.refresh();
     await panel.select(second);
     const right = order.join() === "tour,tour done,photo for the tour shown then";
-    return (right && added && message.includes("Track(s)") && message.includes("1 neue")) || { order, added, message };
+    return (right && added && message.includes(t("tracks.imported.one")) && message.includes("1 neue")) || { order, added, message };
   });
 
-  const [third, fourth] = [await newTour(), await newTour()];
+  const [third, fourth] = [await newTour(await gpxFile(5)), await newTour(await gpxFile(6))];
   for (const id of [third, fourth]) await real.noteAdd(id, null, "Alter Text");
   await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0);
   await panel.refresh();
@@ -5299,6 +5300,9 @@ async function tourChecks(
     return (closed && still) || { closed, before, after };
   });
 
+  await check("many_gpx_files", () => manyGpxFiles(panel));
+  await panel.select(home);
+
   // Last, as a queue that does not recover loses every later edit.
   await check("save_queue_recovers", async () => {
     clickElement(el("tab-button-notes"));
@@ -5361,7 +5365,6 @@ export function checksInto(results: Record<string, unknown>) {
 async function tourColorsSelfTest(
   view: MapView,
   panel: ToursPanel,
-  zip: string,
   report: Record<string, unknown>,
 ): Promise<boolean> {
   const results: Record<string, unknown> = {};
@@ -5370,7 +5373,6 @@ async function tourColorsSelfTest(
   const C = TICKED_TOUR_COLORS;
   const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const home = panel.selected()!;
-  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
 
   await check("colors_rules", async () => {
     const colors = new TickedColors();
@@ -5409,7 +5411,7 @@ async function tourColorsSelfTest(
     };
     const a = home.record.id;
     const found: unknown[] = [];
-    await panel.importPaths([gpx]);
+    await panel.importPaths([await gpxFile(1)]);
     let b = panel.selected()!.record.id;
     try {
       await set(a, false);
@@ -5431,7 +5433,7 @@ async function tourColorsSelfTest(
       // A deleted tour gives its colour back.
       await api.trackDelete(b);
       await panel.refresh();
-      await panel.importPaths([gpx]);
+      await panel.importPaths([await gpxFile(2)]);
       b = panel.selected()!.record.id;
       await set(b, true);
       found.push(has(b, C[0]!));
@@ -6066,14 +6068,13 @@ async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<s
  * Four more tours give it something to scroll; its height is made small for
  * that, whatever the window.
  */
-async function listChecks(panel: ToursPanel, zip: string, report: Record<string, unknown>): Promise<void> {
+async function listChecks(panel: ToursPanel, report: Record<string, unknown>): Promise<void> {
   const results: Record<string, unknown> = {};
   report.list = results;
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const home = panel.selected()!.record.id;
-  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
   const more: string[] = [];
-  for (let i = 0; i < 4; i++) more.push((await api.trackImportGpx(gpx, "hike"))[0]!.id);
+  for (let i = 7; i < 11; i++) more.push((await api.trackImportGpx(await gpxFile(i), "hike", "default")).imported[0]!.id);
   await panel.refresh();
   const list = el("track-list");
   try {
@@ -6145,10 +6146,10 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
-    const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
+    const colorsOk = await tourColorsSelfTest(view, panel, report);
     const photoSizeOk = await photoSizeSelfTest(view, panel, report);
     const second = await tourChecks(view, panel, notes, zip, report);
-    await listChecks(panel, zip, report);
+    await listChecks(panel, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
     let yes = true;

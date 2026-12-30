@@ -6,8 +6,8 @@ use std::io::Write;
 use std::path::Path;
 
 use core_app::{
-    App, AppError, KnownPosition, PlanRequest, ProfileInfo, RecordingStatus, RegionsOverview,
-    RoutePlan, RouteStart, SearchResults, TrackDetail,
+    App, AppError, GpxImport, ImportMode, KnownPosition, PlanRequest, ProfileInfo, RecordingStatus,
+    RegionsOverview, RoutePlan, RouteStart, SearchResults, TrackDetail,
 };
 use core_gpx::parse_gpx;
 use core_location::{GpsdSource, GpxReplaySource};
@@ -391,18 +391,19 @@ pub async fn track_delete(
     Ok(())
 }
 
+/// Takes over what of a GPX file is not there yet. The page asks for the
+/// refresh of the stored values itself, once after all files of an import
+/// (`refresh_tour_values`): each run looks at every tour.
 #[tauri::command]
 pub async fn track_import_gpx(
     handle: AppHandle,
-    app: State<'_, App>,
-    accounts: State<'_, Accounts>,
     path: String,
     activity: Option<Activity>,
-) -> CommandResult<Vec<TrackRecord>> {
-    let _job = accounts.job();
-    let tracks = app.import_gpx(&read_file(&path)?, activity)?;
-    crate::stats::refresh_in_background(&handle);
-    Ok(tracks)
+    mode: ImportMode,
+) -> CommandResult<GpxImport> {
+    // Without the path, as errors are logged; the page names the file.
+    let xml = std::fs::read_to_string(&path).map_err(|e| CommandError::io("GPX", &e))?;
+    blocking_job(handle, move |app| app.take_gpx(&xml, activity, mode)).await
 }
 
 #[tauri::command]
@@ -530,11 +531,12 @@ pub fn selftest_pack() -> Option<SelftestPack> {
 }
 
 /// Writes a new file into the data folder, to be imported; returns its path.
-/// Only in that self-test.
+/// Only in the self-tests of the tours and the flights.
 #[tauri::command]
 pub fn selftest_flight_file(name: String, text: String) -> CommandResult<String> {
-    if std::env::var_os(SELFTEST_FLIGHTS_ENV).is_none() {
-        let reason = format!("{SELFTEST_FLIGHTS_ENV} is not set");
+    let wanted = [SELFTEST_FLIGHTS_ENV, SELFTEST_TOURS_ENV];
+    if wanted.iter().all(|name| std::env::var_os(name).is_none()) {
+        let reason = format!("none of {} is set", wanted.join(", "));
         return Err(CommandError::task(&reason));
     }
     crate::selftest::check().map_err(|reason| CommandError::task(&reason))?;
