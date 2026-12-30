@@ -163,7 +163,9 @@ gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ih
   - **Schon da:** Haben alle Punkte eine Zeit, erkennt Base die Aufzeichnung an Zeit und Ort der Punkte wieder,
     auch in einer Datei mit anderem Namen. Sie kommt nicht zweimal, und die Tour bleibt, wie sie ist, auch mit
     deinem Namen und deiner Sportart. Am Ende steht, wie viele schon da waren. Fehlen Zeiten, wird die
-    Datei jedes Mal eine neue Tour, und GPX-Touren, die vor Ende Dezember 2026 importiert wurden, erkennt Base nicht wieder.
+    Datei jedes Mal eine neue Tour.
+  - **Nicht wiedererkannt:** Touren, die anders nach Base kamen (etwa aus Trail) oder vor Ende Dezember 2026 aus GPX
+    importiert wurden, erkennt Base nicht. Ihre GPX-Datei wird eine zweite Tour.
   - **In Base gelöscht:** Base fragt am Ende einmal für alle, ob es diese Touren wieder anlegen soll.
   - **Mit Konten:** Zwei Konten können dieselbe Datei importieren, jedes hat dann seine eigene Tour. Wechselt das
     Konto während des Imports, hört Base auf und sagt, wie viele Dateien nicht mehr drankamen. Hast du dieselbe Tour
@@ -304,7 +306,7 @@ Landschaft, Menschen, Unterkunft, Bauwerk und Detail. Beides geht auch zusammen.
 - **„alle Touren“** sucht überall und zeigt zu jedem Foto Tour und Tag, zuerst 60 Fotos, dann „Mehr zeigen“.
   Ein Klick öffnet die Tour mit dem Foto. „alle Touren“ ist danach aus, das Suchwort bleibt: Einmal
   anhaken, und du bist wieder bei den Treffern. Fotos aus Fotoordnern findet das nicht, dafür ist der Bereich
-  [Fotos](#fotos-alle-auf-einmal) da. In der offenen Tour findet die Suche auch sie, sobald sie dort eingeordnet sind.
+  [Fotos](#fotos-alle-auf-einmal) da. In der offenen Tour findet die Suche auch sie, sobald sie im Bereich **Fotos** eingeordnet sind.
 
 Satz und Stichwörter stehen auch in der großen Fotoansicht. Ändern kannst du sie nicht.
 

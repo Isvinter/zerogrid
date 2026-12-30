@@ -71,6 +71,18 @@ async function settled(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve));
 }
 
+/** Whether Base has this small picture of a folder now: asked for under another host, so that the cache of the page cannot answer. */
+function servedNow({ src }: HTMLImageElement): Promise<boolean> {
+  const fresh = src.replace("//localhost/", "//asked-anew/");
+  if (fresh === src || !src.endsWith("?thumb")) throw new Error("the small picture has another address");
+  return new Promise((resolve) => {
+    const picture = new Image();
+    picture.addEventListener("load", () => resolve(picture.naturalWidth > 0));
+    picture.addEventListener("error", () => resolve(false));
+    picture.src = fresh;
+  });
+}
+
 export async function tourPhotosSelfTest(tools: Tools, setup: TourPhotosSetup): Promise<void> {
   const report: Record<string, unknown> = {};
   const layout = new Set<string>();
@@ -254,6 +266,8 @@ async function photoSteps(run: Run, { view, tours, folders }: Tools, setup: Tour
     click($("send-to-cancel"));
     forget();
     click(find(2));
+    // This can hardly fail: no key deletes or sends today, it is for one that may come. The proof is
+    // in the buttons below, and for `Enter` on a button that goes in `paged_from_own_to_folder`.
     for (const key of ["Delete", "Backspace", "Enter", " "]) pressKey(key);
     const keys = await nothing();
     // Nobody can click them; if somebody could, nothing would happen.
@@ -370,8 +384,17 @@ async function photoSteps(run: Run, { view, tours, folders }: Tools, setup: Tour
     await whole();
     const own = agrees(OWN);
     await close();
-    const small = [...grid(), ...strip()].every((tile) => tile.querySelector(".photo-pending") === null && tile.querySelector("img")!.naturalWidth > 0);
-    return allTrue({ at_once, next, own, small, count: await shows(WITH_OWN, OF_SEA) });
+    // The tiles until now were loaded while the folder was there: another tour, and they are made anew.
+    const old = new Set([...grid(), ...strip()]);
+    await openTour(hut);
+    await shows(OF_HUT, OF_HUT);
+    await openTour(sea);
+    const count = await shows(WITH_OWN, OF_SEA);
+    const tiles = [...grid(), ...strip()];
+    const anew = tiles.every((tile) => !old.has(tile));
+    await until("the small pictures", () => tiles.every((tile) => tile.querySelector(".photo-pending") === null && (tile.querySelector("img")?.naturalWidth ?? 0) > 0));
+    const served = await Promise.all(tiles.filter((tile) => tile.querySelector(".photo-mark") !== null).map((tile) => servedNow(tile.querySelector("img")!)));
+    return allTrue({ at_once, next, own, count, anew, served: served.length === 2 * OF_SEA.length && !served.includes(false) }, { served });
   });
 
   await run("missing_in_tile_and_hover", async () => {

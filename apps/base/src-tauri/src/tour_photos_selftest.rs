@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn a_photo_says_when_and_gpsit_was_taken() {
+    fn a_photo_says_when_and_where_it_was_taken() {
         let folder = tempfile::tempdir().unwrap();
         let berlin = TimeZone::get("Europe/Berlin").unwrap();
         let read = |number, taken, place| {

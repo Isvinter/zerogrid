@@ -60,7 +60,8 @@ Jahresrückblick, der einen eigenen Entwurf bekommt.
 - Kennt der Abgleich dieselbe Tour von einem anderen Gerät, gilt deren Stand: Name, Sportart und auch, dass sie gelöscht
   wurde. Als Zeit der Änderung zählt beim Import deshalb das Ende der Tour, nicht der Augenblick des Imports.
 - GPX-Dateien ohne Zeiten verhalten sich wie bisher.
-- Touren, die vor dieser Version aus GPX importiert wurden, erkennt Base nicht wieder.
+- Touren, die anders nach Base kamen (etwa in Trail aufgezeichnet, gleich ob als Paket oder über den Abgleich) oder vor
+  dieser Version aus GPX importiert wurden, erkennt Base nicht wieder. Ihre GPX-Datei wird eine zweite Tour.
 - Ab 10 Dateien steht der Fortschritt in der Meldungszeile („Importiert 120 von 429 …“). Eine Datei mit Fehler hält
   die anderen nicht auf, wie bisher.
 
