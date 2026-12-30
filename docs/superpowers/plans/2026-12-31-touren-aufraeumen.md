@@ -17,7 +17,7 @@
 - Whole tours only: no recording is cut, no point is changed.
 - Longboard: at least 2 km, median pace 11.5 to 16.5 km/h, 90th percentile 14 to 18.6 km/h, less than 3 m of climb per km, sport Wandern, Radfahren or Keine Angabe, begun on or after the longboard date. Without a date never.
 - Bike: sport Wandern, median pace over 12 km/h, 90th percentile at most 40 km/h, less than 30 m of climb per km, no longboard, no car.
-- Car: stretches of at least 2 minutes and 1 km faster than 55 km/h that fall less than 3 m per 100 m. Half of the distance or more: the whole tour. Less: a part.
+- Car: stretches of at least 2 minutes and 1 km faster than 60 km/h that fall less than 3 m per 100 m. Half of the distance or more: the whole tour. Less: a part.
 - Flights, rests and a running recording are never looked at. Tours whose points are not on this computer are counted, not judged.
 - No log and no error names a name, a place, a time or a path.
 - Code and comments English, UI German without "du", texts in `ui/src/i18n/de.ts`. Files up to about 400 lines; `tours.ts` is larger already, so new logic goes into files of its own.
@@ -56,13 +56,13 @@ pub fn pace(track: &Track) -> Option<Pace>;
 pub fn hint(pace: &Pace, activity: Activity, longboard: bool) -> Option<Hint>;
 ```
 
-How it is reckoned: for each section that is no rest, windows are closed at the first point at least 30 s after their beginning; windows of 120 s or more, or slower than 3 km/h, do not count for the percentiles. Climb: sum of rises above the last low point, each counted once it exceeds 8 m. Car: a point belongs to a car stretch if the up to 150 s before it (at least 110 s) are faster than 55 km/h on average and fall less than 3 %; `car_m` is the length of all stretches of at least 1 km. Points whose time does not grow are left out. A car wins over the other hints.
+How it is reckoned: for each section that is no rest, windows are closed at the first point at least 30 s after their beginning; windows of 120 s or more, or slower than 3 km/h, do not count for the percentiles. Climb: sum of rises above the last low point, each counted once it exceeds 8 m. Car: a point belongs to a car stretch if the up to 150 s before it (at least 110 s) are faster than 60 km/h on average and fall less than 3 %; `car_m` is the length of all stretches of at least 1 km. Points whose time does not grow are left out. A car wins over the other hints.
 
 - [ ] **Step 1: Write the failing tests** with a helper `ride(kmh: &[f64], minutes_each, climb_per_km)` that makes a track with a point every 5 s:
   - `a_flat_steady_ride_at_14_kmh_is_a_longboard`: Hike, Bike and Other with `longboard = true` → `Some(Longboard)`; with `false`: Hike → `Some(Bike)`, Bike and Other → `None`.
   - `a_walk_is_a_walk`: 5 km/h, Hike → `None`; `a_ride_stored_as_a_walk_is_a_bike`: 25 km/h, Hike → `Some(Bike)`, Bike → `None`.
-  - `a_drive_is_a_car_whatever_the_sport`: 100 km/h for 30 min, each of `Activity::TOURS` → `Some(Car)`; `a_drive_home_is_a_part`: 60 min at 4 km/h uphill, then 4 min at 60 km/h, SkiTour → `Some(PartlyCar)`, `car_m` within 5 % of 4000.
-  - `a_fast_descent_is_no_car`: 70 km/h falling 8 % for 5 min, Bike → `None`; `a_road_bike_at_45_kmh_is_no_car`; `a_jump_of_the_receiver_is_no_car` (one point 3 km away).
+  - `a_drive_is_a_car_whatever_the_sport`: 100 km/h for 30 min, each of `Activity::TOURS` → `Some(Car)`; `a_drive_home_is_a_part`: 60 min at 4 km/h uphill, then 4 min at 75 km/h falling 2 %, SkiTour → `Some(PartlyCar)`, `car_m` within 5 % of 5000.
+  - `a_fast_descent_is_no_car`: 90 km/h falling 8 % for 5 min, Bike → `None`; `a_road_bike_at_55_kmh_on_the_flat_is_no_car`; `a_jump_of_the_receiver_is_no_car` (one point 3 km away).
   - `a_day_on_the_slope_is_no_bike`: Hike, 14 km/h median, 110 m climb per km → `None`.
   - `nothing_without_times`: no times, one point, equal times, times running backwards → `pace` is `None`.
 - [ ] **Step 2: Run** `cargo test -p core-track pace` — expected: does not compile.
@@ -134,8 +134,8 @@ What the user sees: the view stands in place of the list, with "‹" and the tit
 |---|---|---|
 | Vielleicht Longboard (n), below it "Longboard seit" with a date field | "Wandern · flach, meist 13 km/h" | "Zu Longboard ändern" |
 | Vielleicht Rad (n) | "Wandern · meist 22 km/h" | "Zu Radfahren ändern" |
-| Vielleicht Auto (n) | "Radfahren · 160 von 180 km schneller als 55 km/h" | "Löschen …" on the open tour, as today |
-| Ein Stück mit dem Auto? (n) | "Skitour · 4 von 17 km schneller als 55 km/h" | – |
+| Vielleicht Auto (n) | "Radfahren · 160 von 180 km schneller als 60 km/h" | "Löschen …" on the open tour, as today |
+| Ein Stück mit dem Auto? (n) | "Skitour · 4 von 17 km schneller als 60 km/h" | – |
 
 Each row is a `listRow` with name, date and distance; a click opens the tour, and its "‹" leads back to the view at the same place. Each row has "Stimmt so". Rows of the first two groups have a tick, set from the start except for longboard tours stored as Radfahren; the button names the count ("22 zu Longboard ändern") and is locked at 0. Below the groups: "Geprüft: 429 Touren" and, if there are any, "3 Touren sind noch nicht auf diesem Rechner". Nothing found: "Keine auffälligen Touren".
 

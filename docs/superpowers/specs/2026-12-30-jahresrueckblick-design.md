@@ -70,7 +70,7 @@ Ein Stück mit dem Auto? (2)                     [ Ansehen ]
   sonst auch.
 - **Woran es auffällt:** Tempo über Abschnitte von rund 30 Sekunden, ohne Pausen, dazu die Steigung. Startwerte aus
   den Aufzeichnungen des Nutzers: Longboard ist flach (unter 3 Höhenmeter je Kilometer), meist 11,5 bis 16,5 km/h
-  und selten über 18,6. Zu Fuß geht niemand meist über 12 km/h. Auto ist minutenlanges Tempo über 55 km/h,
+  und selten über 18,6. Zu Fuß geht niemand meist über 12 km/h. Auto ist minutenlanges Tempo über 60 km/h,
   ohne dass es deutlich bergab geht. Abfahrten und schnelle Strecken mit dem Rennrad zählen also nicht.
 - **Longboard und gemütliches Radfahren** sehen gleich aus. Longboard sucht Base bei Wandern, Radfahren und „Keine Angabe“;
   die Radtouren stehen in der Gruppe ohne Haken, der Nutzer setzt ihn selbst. „Vielleicht Rad“ ist, was als Wandern
