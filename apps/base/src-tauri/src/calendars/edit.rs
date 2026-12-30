@@ -178,7 +178,8 @@ impl Calendars {
         let of_month = sheet.map(|sheet| {
             let of = (state.owner, &state.asked.sources, &state.asked.period);
             let month = calendar.month(sheet).1;
-            photos.of_month(app, of, month, zone, state.counted_from_ms())
+            let known = calendar.photos.keys().copied().collect();
+            photos.of_month(app, of, &known, month, zone, state.counted_from_ms())
         });
         let of_month = of_month.unwrap_or_else(|| Ok(OfMonth::default()));
         self.state(scope(), id)?;

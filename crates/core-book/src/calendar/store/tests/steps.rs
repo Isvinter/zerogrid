@@ -1,12 +1,13 @@
 //! Changes that are stored, and how they are taken back.
 
+mod added;
 mod broken;
 
 use std::collections::BTreeSet;
 
 use super::*;
 use crate::calendar::edit::tests::random::{Dice, check};
-use crate::calendar::edit::tests::sample;
+use crate::calendar::edit::tests::{as_seen, sample};
 use crate::calendar::store::added::Part;
 use crate::calendar::{CalendarEdit, CalendarEditError, CalendarPhoto, FoundPhoto, NewPhoto};
 use crate::picture::Crop;
@@ -37,22 +38,33 @@ pub(super) fn copies(place: &Place, id: Uuid) -> BTreeSet<Uuid> {
 /// One that was found, with its copy as a run of it leaves it.
 fn found(place: &Place, id: Uuid, number: u128) -> NewPhoto {
     let photo = Uuid::from_u128(number);
-    let copy = Part(place.of(id, PHOTOS).join(format!("{photo}.x.part")));
-    fs::write(&copy.0, photo.to_string()).unwrap();
+    found_as(place, id, photo, &photo.to_string())
+}
+
+/// With a copy like that of other photos.
+fn found_as(place: &Place, id: Uuid, photo: Uuid, content: &str) -> NewPhoto {
+    let name = format!("{photo}.{}.part", Uuid::now_v7());
+    let copy = Part(place.of(id, PHOTOS).join(name));
+    fs::write(&copy.0, content).unwrap();
     let known = CalendarPhoto {
         months: Vec::new(),
         ..crate::calendar::book::tests::photo((400, 300), &[])
     };
     NewPhoto {
         id: photo,
+        also: Vec::new(),
         photo: known,
         copy,
     }
 }
 
 fn put(sheet: usize, with: Uuid) -> CalendarEdit {
-    let field = 0;
-    CalendarEdit::Photo { sheet, field, with }
+    CalendarEdit::Photo {
+        sheet,
+        field: 0,
+        with,
+        seen: None,
+    }
 }
 
 fn title(text: impl ToString) -> CalendarEdit {
@@ -65,16 +77,25 @@ impl Place {
     }
 
     fn edit(&self, id: Uuid, edit: CalendarEdit) -> Calendar {
-        self.calendars.edit(id, edit, None).unwrap()
+        self.send(id, edit, None).unwrap()
+    }
+
+    /// As a page does that shows the calendar as it is.
+    fn send(
+        &self,
+        id: Uuid,
+        edit: CalendarEdit,
+        new: Option<NewPhoto>,
+    ) -> Result<Calendar, StoreError> {
+        let calendar = self.calendars.calendar(id)?;
+        self.calendars.edit(id, as_seen(&calendar, edit), new)
     }
 
     /// Puts a found photo on a sheet.
     fn bring(&self, id: Uuid, sheet: usize, number: u128) -> Uuid {
         let new = found(self, id, number);
         let photo = new.id;
-        self.calendars
-            .edit(id, put(sheet, photo), Some(new))
-            .unwrap();
+        self.send(id, put(sheet, photo), Some(new)).unwrap();
         photo
     }
 
@@ -111,7 +132,7 @@ fn whatever_was_done_goes_back_one_by_one() {
             let now = place.now(id);
             let new = (dice.below(4) == 0).then(|| found(&place, id, 5000 + dice.below(3) as u128));
             let edit = match &new {
-                Some(new) => put(dice.below(3), new.id),
+                Some(new) => as_seen(&now, put(dice.below(3), new.id)),
                 None => dice.edit(&now),
             };
             match place.calendars.edit(id, edit, new) {
@@ -220,36 +241,6 @@ fn only_the_last_fifty_are_kept_and_copies_as_long_as_one_needs_them() {
 }
 
 #[test]
-fn a_photo_goes_with_the_change_that_brought_it() {
-    let place = Place::new();
-    let id = changeable(&place, None);
-    let photo = place.bring(id, 0, 5000);
-    let copy = copy_of(&place, id, photo);
-    assert!(copy.exists());
-    place.calendars.undo(id).unwrap();
-    assert!(!copy.exists());
-    // One that was refused leaves nothing either.
-    let new = found(&place, id, 5001);
-    let refused = place.calendars.edit(id, put(12, new.id), Some(new));
-    assert!(refused.is_err());
-    assert_eq!(names(&place.of(id, PHOTOS)).len(), sample().photos.len());
-    // Brought twice it is there once, and stays as it is known.
-    let twice = [found(&place, id, 5002), found(&place, id, 5003)];
-    let [one, mut other] = twice;
-    other.id = one.id;
-    let photo = one.id;
-    place.calendars.edit(id, put(0, photo), Some(one)).unwrap();
-    let crop = Some(Crop { x: 0.1, y: 0.1 });
-    place.edit(id, CalendarEdit::Crop { photo, crop });
-    let now = place
-        .calendars
-        .edit(id, put(1, photo), Some(other))
-        .unwrap();
-    assert_eq!(now.photos[&photo].crop, crop);
-    place.check(id);
-}
-
-#[test]
 fn what_was_proposed_keeps_its_copies() {
     let place = Place::new();
     let id = changeable(&place, None);
@@ -281,7 +272,9 @@ fn changes_at_the_same_time_are_all_kept() {
             scope.spawn(move || {
                 let calendars = Calendars::at(place.dir.path());
                 let new = found(place, id, 6000 + sheet as u128);
-                calendars.edit(id, put(sheet, new.id), Some(new)).unwrap();
+                let now = calendars.calendar(id).unwrap();
+                let edit = as_seen(&now, put(sheet, new.id));
+                calendars.edit(id, edit, Some(new)).unwrap();
                 let count = CalendarEdit::Count { sheet, count: 4 };
                 calendars.edit(id, count, None).unwrap();
             });
@@ -315,53 +308,8 @@ fn a_calendar_that_is_gone_or_not_made_is_not_changed() {
         file: PathBuf::from("nowhere"),
         taken: None,
         faces: Vec::new(),
+        also: Vec::new(),
     };
     assert!(gone(calendars.new_photo(id, &photo)));
     assert!(!calendars.folder(id).exists());
-}
-
-#[test]
-fn a_found_photo_is_copied_and_measured() {
-    needs_ffmpeg!();
-    let place = Place::new();
-    let id = changeable(&place, None);
-    let file = place.dir.path().join("private-Emma.png");
-    let red = image::RgbImage::from_pixel(90, 60, image::Rgb([200, 30, 30]));
-    red.save(&file).unwrap();
-    let photo = FoundPhoto {
-        id: Uuid::from_u128(5000),
-        file: file.clone(),
-        taken: None,
-        faces: vec![[0.1, 0.2, 0.3, 0.4]],
-    };
-    assert!(!format!("{photo:?}").contains("Emma"));
-    let photos = || names(&place.of(id, PHOTOS)).len();
-    let before = photos();
-    drop(place.calendars.new_photo(id, &photo).unwrap());
-    assert_eq!(photos(), before);
-    let new = place.calendars.new_photo(id, &photo).unwrap();
-    // The original stays as it was, and may go.
-    fs::remove_file(&file).unwrap();
-    let now = place
-        .calendars
-        .edit(id, put(0, photo.id), Some(new))
-        .unwrap();
-    let known = &now.photos[&photo.id];
-    assert_eq!((known.width, known.height), (90, 60));
-    assert_eq!((known.taken, &known.faces), (None, &photo.faces));
-    assert!(known.months.is_empty() && !known.tones.is_empty());
-    // It weighs as much as the one it came for.
-    let old = sample().sheets[0].photos[0].unwrap();
-    assert_eq!(known.weight, now.photos[&old].weight);
-    assert_eq!(names(&place.of(id, PHOTOS)).len(), before + 1);
-    let copy = copy_of(&place, id, photo.id);
-    assert!(crate::picture::read_whole_copy(&copy, (90, 60)).is_ok());
-
-    let missing = place.calendars.new_photo(id, &photo).unwrap_err();
-    assert!(matches!(
-        missing,
-        StoreError::Book(crate::BookError::Picture(_))
-    ));
-    assert!(!missing.to_string().contains("Emma"));
-    assert_eq!(photos(), before + 1);
 }

@@ -193,6 +193,7 @@ impl From<StoreError> for CommandError {
             StoreError::Book(_) => return Self::book(),
             StoreError::Edit(e) => return Self::from(*e),
             StoreError::CalendarEdit(CalendarEditError::NotHere) => "calendar_not_here",
+            StoreError::CalendarEdit(CalendarEditError::Changed) => "calendar_changed",
             StoreError::CalendarEdit(CalendarEditError::NoOther) => "calendar_no_other",
             StoreError::CalendarEdit(CalendarEditError::Crop) => "calendar_crop",
             StoreError::CalendarEdit(CalendarEditError::NoProposal) => "calendar_no_proposal",

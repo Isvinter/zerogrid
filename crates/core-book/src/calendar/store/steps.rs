@@ -45,7 +45,8 @@ impl Calendars {
     }
 
     /// Changes a calendar as the user wants it, with the photo that comes into it for
-    /// that, and gives it back. As [`Calendars::change`].
+    /// that, and gives it back. If the calendar has that photo already, under whatever
+    /// id, it is that one which changes places. As [`Calendars::change`].
     pub fn edit(
         &self,
         id: Uuid,
@@ -64,15 +65,19 @@ impl Calendars {
                 proposed => proposed.unwrap_or_else(|_| before.clone()),
             };
             let mut calendar = before.clone();
-            // Another change may have brought it meanwhile.
-            let new = new.filter(|new| !before.photos.contains_key(&new.id));
+            let photos = self.folder(id).join(PHOTOS);
+            let known = new.as_ref().and_then(|new| new.known_in(&before, &photos));
+            let (edit, new) = match known {
+                Some(known) => (edit.bringing(known), None),
+                None => (edit, new),
+            };
             if let Some(new) = &new {
                 new.make_known(&mut calendar, &edit);
             }
             apply_calendar(&mut calendar, &proposed, edit)?;
             if let Some(new) = new.filter(|new| calendar.photos.contains_key(&new.id)) {
                 // Before the calendar that names it.
-                new.put_into(&self.folder(id).join(PHOTOS))?;
+                new.put_into(&photos)?;
             }
             self.store_step(id, &before, &calendar)?;
             Ok(calendar)
@@ -88,10 +93,16 @@ impl Calendars {
             let Some((number, before)) = self.last_step(id, &now)? else {
                 return Ok(None);
             };
+            // Those above it are as the calendar is now, and do not count. But they would
+            // once it is another one, so they go before; if they cannot, nothing is
+            // taken back.
+            let numbers = self.steps(id)?.into_iter().rev();
+            for above in numbers.take_while(|other| *other > number) {
+                fs::remove_file(self.folder(id).join(step_name(above)))?;
+            }
             self.write_lasting(id, CALENDAR, &before)?;
-            // It is taken back; what is left of the step would not count.
-            let numbers = self.steps(id).unwrap_or_default();
-            self.remove_steps(id, numbers.into_iter().filter(|other| *other >= number));
+            // It is as the calendar is by now; should it stay, it does not count.
+            self.remove_steps(id, [number].into_iter());
             self.remove_unneeded(id, &before);
             Ok(Some(before))
         })

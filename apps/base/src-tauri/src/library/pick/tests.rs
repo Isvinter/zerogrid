@@ -9,11 +9,13 @@ use crate::books::tests::code;
 use crate::library::find::tests::speed::fill;
 use crate::library::find::tests::{Setup, west};
 
-fn of_month(s: &Setup, month: u8) -> OfMonth {
+fn of_month(s: &Setup, month: u8, known: &BTreeSet<Uuid>) -> OfMonth {
     let (sources, now) = (Sources::default(), 0);
     let place = &s.place;
     let of = (None, &sources, &Period::All);
-    let asked = place.photos.of_month(&place.app, of, month, &west(), now);
+    let asked = place
+        .photos
+        .of_month(&place.app, of, known, month, &west(), now);
     asked.unwrap()
 }
 
@@ -30,7 +32,7 @@ fn a_month_is_that_the_clock_showed() {
     let (_, folder) = s.folder("a", &["IMG-20260102-1.jpg", "undated.jpg"]);
     let of_folder = s.id(&folder.join("IMG-20260102-1.jpg"));
     let ids = |month| -> Vec<(Uuid, bool)> {
-        let photos = of_month(&s, month).photos.into_iter();
+        let photos = of_month(&s, month, &BTreeSet::new()).photos.into_iter();
         photos.map(|(hit, _)| (hit.id, hit.tour)).collect()
     };
     assert_eq!(ids(1), [(january, true), (of_folder, false)]);
@@ -73,6 +75,23 @@ fn faces_come_with_a_found_photo_the_largest_first() {
 }
 
 #[test]
+fn a_found_photo_tells_its_other_ids() {
+    let s = Setup::new();
+    let (_, path) = s.folder("a", &["Oma.jpg"]);
+    let of_folder = s.id(&path.join("Oma.jpg"));
+    let also = |id| found(&s, id).unwrap().unwrap().also;
+    assert!(also(of_folder).is_empty());
+    // Nobody has read the one of the tour yet.
+    let of_tour = s.of_tour("Oma.jpg", None);
+    assert_eq!(also(of_tour), [of_folder]);
+    s.of_tour("Opa.jpg", None);
+    s.hand_over();
+    assert_eq!(also(of_tour), [of_folder]);
+    s.place.app.delete_media(of_tour).unwrap();
+    assert_eq!(also(of_folder), [of_tour]);
+}
+
+#[test]
 fn nobody_gets_the_photos_of_another_account() {
     let s = Setup::new();
     let photo = s.of_tour("a", None);
@@ -82,7 +101,9 @@ fn nobody_gets_the_photos_of_another_account() {
     assert_eq!(code(asked), "busy");
     let sources = Sources::default();
     let of = (kim, &sources, &Period::All);
-    let asked = place.photos.of_month(&place.app, of, 1, &west(), 0);
+    let asked = place
+        .photos
+        .of_month(&place.app, of, &BTreeSet::new(), 1, &west(), 0);
     assert_eq!(code(asked), "busy");
 }
 
@@ -97,12 +118,15 @@ fn a_month_of_forty_thousand_photos_is_there_in_a_moment() {
     // One is enough to see that the folder is connected.
     fs::write(folders[0].path.join("0.jpg"), b"").unwrap();
     assert!(folders.iter().any(|folder| folder.id == many.folder));
-    s.place.photos.all(&s.place.app, &west()).unwrap();
+    let all = s.place.photos.all(&s.place.app, &west()).unwrap();
+    // As many as a calendar has.
+    let calendar = all.photos.iter().take(200).map(|photo| photo.hit.id);
+    let calendar: BTreeSet<Uuid> = calendar.collect();
     let mut best = Duration::MAX;
     let mut seen = BTreeSet::new();
     for month in 1..=12 {
         let began = Instant::now();
-        let photos = of_month(&s, month).photos;
+        let photos = of_month(&s, month, &calendar).photos;
         let took = began.elapsed();
         println!("{} photos of a month: {took:.0?}", photos.len());
         seen.extend(photos.iter().map(|(hit, _)| hit.id));

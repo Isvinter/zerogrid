@@ -26,6 +26,8 @@ pub struct FoundPhoto {
     pub taken: Option<LocalTime>,
     /// As those of an [`Offer`](crate::calendar::Offer).
     pub faces: Vec<[f32; 4]>,
+    /// Other ids of the same content: it may be in a calendar under one of them.
+    pub also: Vec<Uuid>,
 }
 
 /// Without file and time, which are private.
@@ -40,15 +42,24 @@ impl fmt::Debug for FoundPhoto {
 
 /// A photo that is to come into a calendar with [`Calendars::edit`]. Until then its
 /// copy has another name, and goes if it does not come.
-#[derive(Debug)]
 pub struct NewPhoto {
     pub(super) id: Uuid,
+    pub(super) also: Vec<Uuid>,
     pub(super) photo: CalendarPhoto,
     pub(super) copy: Part,
 }
 
+/// Without its copy: a path is private.
+impl fmt::Debug for NewPhoto {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("NewPhoto")
+            .field("id", &self.id)
+            .field("photo", &self.photo)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A file that is only there as long as this is, unless it gets another name.
-#[derive(Debug)]
 pub(super) struct Part(pub(super) PathBuf);
 
 impl Drop for Part {
@@ -58,6 +69,28 @@ impl Drop for Part {
 }
 
 impl NewPhoto {
+    /// The id under which the calendar, with its copies in `photos`, has this photo
+    /// already: its own, one the library knows for the same content, or that of a photo
+    /// with the same copy.
+    pub(super) fn known_in(&self, calendar: &Calendar, photos: &Path) -> Option<Uuid> {
+        let is_there = |id: &&Uuid| calendar.photos.contains_key(*id);
+        let mut ids = [&self.id].into_iter().chain(&self.also);
+        if let Some(id) = ids.find(is_there) {
+            return Some(*id);
+        }
+        let size = |file: &Path| Some(fs::metadata(file).ok()?.len());
+        let new_size = size(&self.copy.0)?;
+        let file = |id: &Uuid| photos.join(format!("{id}.jpg"));
+        let as_long = calendar.photos.keys().map(|id| (id, file(id)));
+        let mut as_long = as_long
+            .filter(|(_, copy)| size(copy) == Some(new_size))
+            .peekable();
+        as_long.peek()?;
+        let new = fs::read(&self.copy.0).ok()?;
+        let same = as_long.find(|(_, copy)| fs::read(copy).is_ok_and(|old| old == new));
+        same.map(|(id, _)| *id)
+    }
+
     pub(super) fn make_known(&self, calendar: &mut Calendar, edit: &CalendarEdit) {
         // It counts as much as the one it comes for, so it most likely gets its field.
         let gone = edit.brings().and_then(|(_, page, field)| {
@@ -104,6 +137,7 @@ impl Calendars {
         };
         Ok(NewPhoto {
             id: found.id,
+            also: found.also.clone(),
             photo,
             copy,
         })

@@ -31,6 +31,7 @@ pub(crate) fn birthday(id: u128, name: &str, (month, day): (u8, u8)) -> OwnDay {
 pub(crate) fn empty(first: (i32, u8)) -> Calendar {
     let sheet = MonthSheet {
         cut: Cut::One,
+        cut_picked: false,
         photos: vec![None],
         colour: COLOUR,
         picked: false,

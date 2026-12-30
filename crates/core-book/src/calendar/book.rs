@@ -51,6 +51,10 @@ pub struct CoverSheet {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct MonthSheet {
     pub cut: Cut,
+    /// Whether the user chose the cut, so that it stays when a photo changes, but not
+    /// their number.
+    #[serde(default)]
+    pub cut_picked: bool,
     /// In the order of the fields of the cut; `None` is an empty field.
     pub photos: Vec<Option<Uuid>>,
     pub colour: [u8; 3],

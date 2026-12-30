@@ -24,8 +24,17 @@ impl Dice {
         }
     }
 
-    /// One the page could send, also for a place there is not.
+    /// One the page could send, also for a place there is not; seldom it shows an older
+    /// calendar.
     pub fn edit(&mut self, calendar: &Calendar) -> CalendarEdit {
+        let edit = self.any_edit(calendar);
+        match self.below(12) {
+            0 => edit,
+            _ => as_seen(calendar, edit),
+        }
+    }
+
+    fn any_edit(&mut self, calendar: &Calendar) -> CalendarEdit {
         // Often the same sheets, so that changes meet.
         let sheet = self.below(4);
         let field = self.below(4);
@@ -37,9 +46,9 @@ impl Dice {
         match self.below(16) {
             0 => CalendarEdit::Title(format!("Titel {}", self.below(3))),
             1 => CalendarEdit::Below(format!("Zeile {}", self.below(3))),
-            2 | 3 => CalendarEdit::CoverPhoto(known),
+            2 | 3 => on_cover(known),
             4..=7 => put(sheet, field, known),
-            8 => CalendarEdit::LeaveOut { sheet, field },
+            8 => out(sheet, field),
             9 => CalendarEdit::Crop {
                 photo: known,
                 crop: (field > 0).then_some(Crop {
@@ -79,6 +88,25 @@ pub(in crate::calendar) fn check(calendar: &Calendar, proposed: &Calendar) {
     );
 }
 
+/// A cut of the user's changes only with the number of photos, or if they want it.
+fn keeps_chosen_cuts(before: &Calendar, now: &Calendar, edit: &CalendarEdit) {
+    for (at, (before, now)) in before.sheets.iter().zip(&now.sheets).enumerate() {
+        let is_meant = match edit {
+            CalendarEdit::NextCut { sheet } => *sheet == at,
+            CalendarEdit::AsProposed { page } => *page == Page::Month(at),
+            _ => before.photos.len() != now.photos.len(),
+        };
+        if before.cut_picked && !is_meant {
+            assert_eq!((now.cut, now.cut_picked), (before.cut, true), "{edit:?}");
+            if let Some((with, Page::Month(sheet), field)) = edit.brings()
+                && sheet == at
+            {
+                assert_eq!(now.photos[field], Some(with));
+            }
+        }
+    }
+}
+
 #[test]
 fn a_calendar_stays_whole_whatever_is_done() {
     let proposed = sample();
@@ -86,7 +114,6 @@ fn a_calendar_stays_whole_whatever_is_done() {
     for seed in 0..2_000 {
         let mut dice = Dice::new(seed + 1);
         let mut calendar = proposed.clone();
-        let mut before = Vec::new();
         for _ in 0..3 + dice.below(12) {
             let mut next = calendar.clone();
             let edit = dice.edit(&calendar);
@@ -99,7 +126,8 @@ fn a_calendar_stays_whole_whatever_is_done() {
                 Ok(()) => {
                     done += 1;
                     check(&next, &proposed);
-                    before.push(std::mem::replace(&mut calendar, next));
+                    keeps_chosen_cuts(&calendar, &next, &edit);
+                    calendar = next;
                 }
             }
         }

@@ -21,7 +21,9 @@ use crate::picture::Crop;
 const MOST: usize = 4;
 
 /// Sheets and fields count from 0. A photo that is to come in from elsewhere has to
-/// be known to the calendar before, see [`NewPhoto`](super::NewPhoto).
+/// be known to the calendar before, see [`NewPhoto`](super::NewPhoto). `seen` is what the
+/// user saw in that field, `None` if it was empty: if something else is there by now,
+/// they meant another one.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CalendarEdit {
@@ -30,15 +32,20 @@ pub enum CalendarEdit {
     /// The line below the title; as that.
     Below(String),
     /// As `Photo`, for the cover.
-    CoverPhoto(Uuid),
+    CoverPhoto { with: Uuid, seen: Option<Uuid> },
     /// Two that are both in the calendar change places, also with an empty field.
     Photo {
         sheet: usize,
         field: usize,
         with: Uuid,
+        seen: Option<Uuid>,
     },
     /// The sheet has one field less then; the last one stays, but empty.
-    LeaveOut { sheet: usize, field: usize },
+    LeaveOut {
+        sheet: usize,
+        field: usize,
+        seen: Option<Uuid>,
+    },
     /// `None`: the one that is reckoned. It holds for the photo wherever it is.
     Crop { photo: Uuid, crop: Option<Crop> },
     /// Empty fields are filled from the photos kept for this month that stand
@@ -58,6 +65,8 @@ pub enum CalendarEdit {
 pub enum CalendarEditError {
     #[error("this is not at that place in the calendar")]
     NotHere,
+    #[error("another photo is there by now")]
+    Changed,
     #[error("there is no other one to choose")]
     NoOther,
     #[error("this is no part of a photo")]
@@ -72,7 +81,7 @@ impl fmt::Debug for CalendarEdit {
         f.write_str(match self {
             CalendarEdit::Title(_) => "Title",
             CalendarEdit::Below(_) => "Below",
-            CalendarEdit::CoverPhoto(_) => "CoverPhoto",
+            CalendarEdit::CoverPhoto { .. } => "CoverPhoto",
             CalendarEdit::Photo { .. } => "Photo",
             CalendarEdit::LeaveOut { .. } => "LeaveOut",
             CalendarEdit::Crop { .. } => "Crop",
@@ -88,18 +97,31 @@ impl CalendarEdit {
     /// The photo it puts somewhere, and where.
     pub fn brings(&self) -> Option<(Uuid, Page, usize)> {
         match *self {
-            CalendarEdit::CoverPhoto(with) => Some((with, Page::Cover, 0)),
-            CalendarEdit::Photo { sheet, field, with } => Some((with, Page::Month(sheet), field)),
+            CalendarEdit::CoverPhoto { with, .. } => Some((with, Page::Cover, 0)),
+            CalendarEdit::Photo {
+                sheet, field, with, ..
+            } => Some((with, Page::Month(sheet), field)),
             _ => None,
         }
+    }
+
+    /// The same with the photo it puts somewhere under the id the calendar knows it by.
+    pub(super) fn bringing(mut self, known: Uuid) -> CalendarEdit {
+        if let CalendarEdit::CoverPhoto { with, .. } | CalendarEdit::Photo { with, .. } = &mut self
+        {
+            *with = known;
+        }
+        self
     }
 }
 
 /// Changes a calendar; if that fails, nothing of it. `proposed` is the calendar as it
 /// was made.
 ///
-/// Where the photos of a sheet or their number change, the cut is chosen again, and
-/// the colour unless the user chose it. The other pages stay as they are.
+/// Where the photos of a sheet change, cut and colour are chosen again, unless the user
+/// chose them; a cut of theirs goes only when the number of photos changes, and until
+/// then each photo stands in the very field it was put in. The other pages stay as they
+/// are.
 pub fn apply_calendar(
     calendar: &mut Calendar,
     proposed: &Calendar,
@@ -122,7 +144,7 @@ pub fn apply_calendar(
         let picked = match page {
             Page::Cover => new.cover.picked,
             Page::Month(sheet) => {
-                if is_other {
+                if is_other && !new.sheets[sheet].cut_picked {
                     set_anew(&mut new, sheet);
                 }
                 tell_months(&mut new, sheet);
@@ -149,18 +171,23 @@ fn change(
     proposed: &Calendar,
     edit: CalendarEdit,
 ) -> Result<(), CalendarEditError> {
-    use CalendarEditError::{NoOther, NotHere};
-    if let Some((with, page, field)) = edit.brings() {
-        return put(calendar, page, field, with);
-    }
+    use CalendarEditError::{Changed, NoOther, NotHere};
     match edit {
         CalendarEdit::Title(text) => calendar.title = text,
         CalendarEdit::Below(text) => calendar.below = text,
-        CalendarEdit::CoverPhoto(_) | CalendarEdit::Photo { .. } => {}
-        CalendarEdit::LeaveOut { sheet, field } => {
+        CalendarEdit::CoverPhoto { with, seen } => put(calendar, Page::Cover, 0, with, seen)?,
+        CalendarEdit::Photo {
+            sheet,
+            field,
+            with,
+            seen,
+        } => put(calendar, Page::Month(sheet), field, with, seen)?,
+        CalendarEdit::LeaveOut { sheet, field, seen } => {
             let on = sheet_of(calendar, sheet)?;
+            if on.photos.get(field) != Some(&seen) {
+                return Err(Changed);
+            }
             match on.photos.len() {
-                len if field >= len => return Err(NotHere),
                 1 => on.photos[0] = None,
                 _ => drop(on.photos.remove(field)),
             }
@@ -171,8 +198,8 @@ fn change(
             if !crop.as_ref().is_none_or(is_part) {
                 return Err(CalendarEditError::Crop);
             }
-            calendar.place_of(photo).ok_or(NotHere)?;
-            calendar.photos.get_mut(&photo).ok_or(NotHere)?.crop = crop;
+            calendar.place_of(photo).ok_or(Changed)?;
+            calendar.photos.get_mut(&photo).ok_or(Changed)?.crop = crop;
         }
         CalendarEdit::Count { sheet, count } => {
             sheet_of(calendar, sheet)?;
@@ -193,6 +220,7 @@ fn change(
             if !next_cut(calendar, sheet) {
                 return Err(NoOther);
             }
+            calendar.sheets[sheet].cut_picked = true;
         }
         CalendarEdit::NextColour { page } => {
             let all = colours_of(calendar, page);
@@ -229,7 +257,7 @@ fn any_cut(sheet: &mut MonthSheet) {
     if let [first, ..] = Cut::of(sheet.photos.len())
         && sheet.cut.count() != sheet.photos.len()
     {
-        sheet.cut = *first;
+        (sheet.cut, sheet.cut_picked) = (*first, false);
     }
 }
 
@@ -243,7 +271,8 @@ fn field_of(
         Page::Cover => (field == 0).then_some(&mut calendar.cover.photo),
         Page::Month(sheet) => sheet_of(calendar, sheet)?.photos.get_mut(field),
     };
-    of_page.ok_or(CalendarEditError::NotHere)
+    // The sheet had more photos before.
+    of_page.ok_or(CalendarEditError::Changed)
 }
 
 /// Puts `with` into a field, and what was there where `with` was, if that was
@@ -253,12 +282,17 @@ fn put(
     page: Page,
     field: usize,
     with: Uuid,
+    seen: Option<Uuid>,
 ) -> Result<(), CalendarEditError> {
     if !calendar.photos.contains_key(&with) {
         return Err(CalendarEditError::NotHere);
     }
     let from = calendar.place_of(with);
-    let gone = field_of(calendar, page, field)?.replace(with);
+    let there = field_of(calendar, page, field)?;
+    if *there != seen {
+        return Err(CalendarEditError::Changed);
+    }
+    let gone = there.replace(with);
     if let Some((page, field)) = from {
         // Last, for it may be the same field.
         *field_of(calendar, page, field)? = gone;

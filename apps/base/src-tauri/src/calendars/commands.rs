@@ -252,7 +252,9 @@ pub async fn calendar_set_days(
 
 /// Changes the calendar and gives it back; one that changes nothing is no step to take
 /// back. `edit` as [`CalendarEdit`], with sheets and fields from 0; a photo of the
-/// search that is put in is read in first. If it fails, nothing changed, but for `io`,
+/// search that is put in is read in first. If the calendar has it under another id, it
+/// is found under that in the answer. `calendar_changed` if a field shows another photo
+/// by now than `seen`: to be opened again. If it fails, nothing changed, but for `io`,
 /// as with a book. `book_busy` only for the one that is being made.
 /// `calendars:changed` does not follow. Codes besides: `calendar_not_here`,
 /// `calendar_no_other`, `calendar_crop`, `calendar_no_proposal`, `calendar_too_long`

@@ -1,6 +1,7 @@
 //! Changing, taking back and copying as the page asks for it.
 
 mod candidates;
+mod same;
 
 use std::collections::BTreeSet;
 
@@ -22,7 +23,11 @@ fn half() -> Asked {
 }
 
 impl Year {
-    fn try_edit(&self, scope: Scope, id: Uuid, edit: Value) -> CommandResult<Value> {
+    /// As a page does that shows the calendar as it is, unless `seen` says else.
+    fn try_edit(&self, scope: Scope, id: Uuid, mut edit: Value) -> CommandResult<Value> {
+        if let Ok(open) = self.calendars().open(self.scope(), id) {
+            see(&json_of(open), &mut edit);
+        }
         let edit: CalendarEdit = serde_json::from_value(edit).unwrap();
         let place = &self.s.place;
         let find = |photo| {
@@ -36,6 +41,19 @@ impl Year {
 
     fn edit(&self, id: Uuid, edit: Value) -> Value {
         self.try_edit(self.scope(), id, edit).unwrap()
+    }
+
+    /// The pictures of these tests all look the same, and so do their copies. Afterwards
+    /// none of the calendar is like a new one, `but` this.
+    fn tell_copies_apart(&self, id: Uuid, but: Option<Uuid>) {
+        let store = &self.calendars().store;
+        for photo in store.calendar(id).unwrap().photos.keys() {
+            if Some(*photo) != but {
+                let copy = store.folder(id).join(format!("photos/{photo}.jpg"));
+                let bytes = fs::read(&copy).unwrap();
+                fs::write(&copy, [&*bytes, b"x"].concat()).unwrap();
+            }
+        }
     }
 
     fn undo(&self, id: Uuid) -> Value {
@@ -63,6 +81,25 @@ impl Year {
 fn on(open: &Value, page: usize) -> Vec<Value> {
     let fields = open["made"]["pages"][page]["fields"].as_array().unwrap();
     fields.iter().map(|field| field["photo"].clone()).collect()
+}
+
+/// Tells for a field what is there.
+fn see(open: &Value, edit: &mut Value) {
+    if let Some(photo) = edit.get("cover_photo").filter(|photo| photo.is_string()) {
+        *edit = json!({ "cover_photo": { "with": photo } });
+    }
+    for (kind, edit) in edit.as_object_mut().unwrap() {
+        let page = match &**kind {
+            "cover_photo" => Some(0),
+            "photo" | "leave_out" => edit["sheet"].as_u64().map(|sheet| sheet as usize + 1),
+            _ => None,
+        };
+        let field = edit.get("field").and_then(Value::as_u64).unwrap_or(0) as usize;
+        if let Some(page) = page.filter(|_| edit.get("seen").is_none()) {
+            let fields = &open["made"]["pages"][page]["fields"];
+            edit["seen"] = fields[field]["photo"].clone();
+        }
+    }
 }
 
 fn title(text: &str) -> Value {
@@ -172,11 +209,13 @@ fn a_found_photo_is_read_in() {
     let tour = year.s.of_tour("tour", Some("1999-05-01T10:00:00Z"));
     let (_, folder) = year.s.folder("b", &["Oma.jpg"]);
     let undated = year.s.id(&folder.join("Oma.jpg"));
+    year.tell_copies_apart(id, None);
     let open = year.edit(id, put(0, 0, tour));
     assert!(on(&open, 1).contains(&json!(tour)));
     let fields = open["made"]["pages"][1]["fields"].as_array().unwrap();
     let field = fields.iter().find(|field| field["photo"] == json!(tour));
     assert_eq!(field.unwrap()["from"], json!([1999, 5]));
+    year.tell_copies_apart(id, None);
     let open = year.edit(id, json!({ "cover_photo": undated }));
     assert_eq!(on(&open, 0), [json!(undated)]);
 
@@ -228,6 +267,13 @@ fn what_cannot_be_done_has_a_code() {
     assert_eq!(refused(json!({ "below": long })), "calendar_too_long");
     let count = json!({ "count": { "sheet": 0, "count": 5 } });
     assert_eq!(refused(count), "calendar_not_here");
+    // Another photo stands there by now.
+    let mut old = put(0, 0, Uuid::now_v7());
+    old["photo"]["seen"] = json!(Uuid::now_v7());
+    old["photo"]["with"] = on(&before, 2)[0].clone();
+    assert_eq!(refused(old), "calendar_changed");
+    let old = json!({ "leave_out": { "sheet": 0, "field": 0, "seen": null } });
+    assert_eq!(refused(old), "calendar_changed");
     let wide = json!({ "crop": { "photo": photo, "crop": { "x": 7.0, "y": 0.5 } } });
     assert_eq!(refused(wide), "calendar_crop");
     assert_eq!(year.opened(id), before);

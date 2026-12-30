@@ -2,6 +2,7 @@
 
 mod pages;
 pub(in crate::calendar) mod random;
+mod stored;
 
 use std::collections::BTreeSet;
 
@@ -76,11 +77,44 @@ fn all_on(calendar: &Calendar, sheet: usize) -> BTreeSet<Uuid> {
 }
 
 fn change(calendar: &mut Calendar, edit: CalendarEdit) {
+    let edit = as_seen(calendar, edit);
     apply_calendar(calendar, &sample(), edit).unwrap();
 }
 
 fn put(sheet: usize, field: usize, with: Uuid) -> CalendarEdit {
-    CalendarEdit::Photo { sheet, field, with }
+    let seen = None;
+    CalendarEdit::Photo {
+        sheet,
+        field,
+        with,
+        seen,
+    }
+}
+
+fn on_cover(with: Uuid) -> CalendarEdit {
+    CalendarEdit::CoverPhoto { with, seen: None }
+}
+
+fn out(sheet: usize, field: usize) -> CalendarEdit {
+    let seen = None;
+    CalendarEdit::LeaveOut { sheet, field, seen }
+}
+
+/// As the page sends it that shows this calendar.
+pub(in crate::calendar) fn as_seen(calendar: &Calendar, mut edit: CalendarEdit) -> CalendarEdit {
+    let there = |sheet: usize, field: usize| {
+        let photos = &calendar.sheets.get(sheet)?.photos;
+        photos.get(field).copied().flatten()
+    };
+    match &mut edit {
+        CalendarEdit::CoverPhoto { seen, .. } => *seen = calendar.cover.photo,
+        CalendarEdit::Photo {
+            sheet, field, seen, ..
+        }
+        | CalendarEdit::LeaveOut { sheet, field, seen } => *seen = there(*sheet, *field),
+        _ => {}
+    }
+    edit
 }
 
 /// All but these pages are as they were made.
@@ -126,7 +160,7 @@ fn two_photos_change_places() {
 
     // Of a sheet and the cover, from either side.
     let cover = sample().cover.photo.unwrap();
-    for edit in [put(0, 0, cover), CalendarEdit::CoverPhoto(one)] {
+    for edit in [put(0, 0, cover), on_cover(one)] {
         let mut calendar = sample();
         change(&mut calendar, edit);
         assert_eq!(calendar.cover.photo, Some(one));
@@ -138,7 +172,7 @@ fn two_photos_change_places() {
 #[test]
 fn a_photo_changes_places_with_an_empty_field() {
     let mut calendar = sample();
-    change(&mut calendar, CalendarEdit::LeaveOut { sheet: 0, field: 0 });
+    change(&mut calendar, out(0, 0));
     assert_eq!(on(&calendar, 0), [None]);
     let from_two = on(&calendar, 1)[0].unwrap();
     change(&mut calendar, put(0, 0, from_two));
@@ -150,7 +184,7 @@ fn a_photo_changes_places_with_an_empty_field() {
     assert_eq!(calendar.cover.photo, None);
     assert!(all_on(&calendar, 1).contains(&cover));
     // An empty cover, too.
-    change(&mut calendar, CalendarEdit::CoverPhoto(cover));
+    change(&mut calendar, on_cover(cover));
     assert_eq!(calendar.cover.photo, Some(cover));
     assert_eq!(all_on(&calendar, 1).len(), 1);
 }
@@ -203,7 +237,7 @@ fn a_field_without_a_photo_for_it_stays_empty() {
     };
     // Two stand elsewhere, one on the cover, and one is not for January any more.
     change(&mut calendar, put(5, 0, a));
-    change(&mut calendar, CalendarEdit::CoverPhoto(b));
+    change(&mut calendar, on_cover(b));
     calendar.photos.get_mut(&c).unwrap().months = vec![3];
     let count = CalendarEdit::Count { sheet: 0, count: 4 };
     change(&mut calendar, count.clone());
@@ -214,7 +248,7 @@ fn a_field_without_a_photo_for_it_stays_empty() {
     assert!(there.contains(&Some(d)));
     // One that is free again fills a gap.
     let field = calendar.place_of(a).unwrap().1;
-    change(&mut calendar, CalendarEdit::LeaveOut { sheet: 5, field });
+    change(&mut calendar, out(5, field));
     change(&mut calendar, count);
     assert_eq!(all_on(&calendar, 0).len(), 3);
 }
@@ -240,19 +274,19 @@ fn a_moment_that_is_there_comes_only_if_there_is_nothing_else() {
 #[test]
 fn a_sheet_goes_on_with_one_photo_less() {
     let mut calendar = sample();
-    let out = CalendarEdit::LeaveOut { sheet: 2, field: 1 };
+    let middle = out(2, 1);
     let mut left = all_on(&calendar, 2);
     left.remove(&on(&calendar, 2)[1].unwrap());
-    change(&mut calendar, out.clone());
+    change(&mut calendar, middle.clone());
     assert_eq!(
         (all_on(&calendar, 2), calendar.sheets[2].cut.count()),
         (left, 2)
     );
     rest_is_as_made(&calendar, &[Page::Month(2)]);
-    change(&mut calendar, out.clone());
+    change(&mut calendar, middle);
     assert_eq!(on(&calendar, 2).len(), 1);
     // The last one leaves its field, which stays.
-    let last = CalendarEdit::LeaveOut { sheet: 2, field: 0 };
+    let last = out(2, 0);
     change(&mut calendar, last.clone());
     assert_eq!(
         (on(&calendar, 2), calendar.sheets[2].cut),
@@ -261,8 +295,48 @@ fn a_sheet_goes_on_with_one_photo_less() {
     let before = calendar.clone();
     change(&mut calendar, last);
     assert!(calendar == before);
-    let refused = apply_calendar(&mut calendar, &sample(), out);
-    assert_eq!(refused, Err(CalendarEditError::NotHere));
+}
+
+#[test]
+fn an_edit_that_means_another_photo_is_refused() {
+    let mut calendar = sample();
+    let seen = |edit| as_seen(&sample(), edit);
+    let known = spares(&calendar, 0)[0];
+    let other = spares(&calendar, 2)[0];
+    // What the page still shows, while each of these places changed.
+    let edits = [
+        seen(put(2, 2, known)),
+        seen(out(2, 2)),
+        seen(on_cover(known)),
+    ];
+    let there = on(&calendar, 2)[2].unwrap();
+    change(&mut calendar, on_cover(there));
+    let of_june = [seen(put(5, 0, known)), seen(out(5, 0))];
+    change(&mut calendar, out(5, 0));
+    // One that was not there, too, and a field that went.
+    let of_january = [
+        seen(put(0, 0, known)),
+        put(0, 0, known),
+        out(0, 0),
+        put(0, 1, known),
+    ];
+    change(&mut calendar, put(0, 0, other));
+    let fields = [seen(put(1, 1, known)), seen(out(1, 1)), out(1, 1)];
+    change(&mut calendar, out(1, 1));
+    let crop = CalendarEdit::Crop {
+        photo: on(&sample(), 5)[0].unwrap(),
+        crop: None,
+    };
+    let all = edits.into_iter().chain(of_june).chain(of_january);
+    let before = calendar.clone();
+    for edit in all.chain(fields).chain([crop]) {
+        let refused = apply_calendar(&mut calendar, &sample(), edit.clone());
+        assert_eq!(refused, Err(CalendarEditError::Changed), "{edit:?}");
+        assert!(calendar == before);
+    }
+    // An empty field is seen as one.
+    change(&mut calendar, out(3, 0));
+    apply_calendar(&mut calendar, &sample(), put(3, 0, known)).unwrap();
 }
 
 #[test]
@@ -274,7 +348,7 @@ fn a_crop_goes_with_its_photo() {
     change(&mut calendar, crop(Some(chosen)));
     let has = |calendar: &Calendar| calendar.photos[&photo].crop;
     change(&mut calendar, CalendarEdit::NextCut { sheet: 2 });
-    change(&mut calendar, CalendarEdit::CoverPhoto(photo));
+    change(&mut calendar, on_cover(photo));
     change(&mut calendar, put(7, 0, photo));
     assert_eq!(has(&calendar), Some(chosen));
     // Also while it stands nowhere, but then it has no part to choose.
@@ -285,7 +359,7 @@ fn a_crop_goes_with_its_photo() {
         (None, Some(chosen))
     );
     let refused = apply_calendar(&mut calendar, &sample(), crop(None));
-    assert_eq!(refused, Err(CalendarEditError::NotHere));
+    assert_eq!(refused, Err(CalendarEditError::Changed));
     change(&mut calendar, put(7, 0, photo));
     change(&mut calendar, crop(None));
     assert_eq!(has(&calendar), None);
@@ -325,72 +399,15 @@ fn what_is_not_there_is_refused_and_changes_nothing() {
     let off = Page::Month(12);
     for edit in [
         put(12, 0, known),
-        put(0, 1, known),
         put(0, 0, unknown),
-        CalendarEdit::CoverPhoto(unknown),
-        CalendarEdit::LeaveOut { sheet: 0, field: 1 },
-        CalendarEdit::LeaveOut {
-            sheet: 12,
-            field: 0,
-        },
+        on_cover(unknown),
+        out(12, 0),
         CalendarEdit::NextCut { sheet: 12 },
         CalendarEdit::NextColour { page: off },
         CalendarEdit::AsProposed { page: off },
-        CalendarEdit::Crop {
-            photo: unknown,
-            crop: None,
-        },
     ] {
         let refused = apply_calendar(&mut calendar, &sample(), edit.clone());
         assert_eq!(refused, Err(CalendarEditError::NotHere), "{edit:?}");
         assert!(calendar == sample());
     }
-}
-
-#[test]
-fn an_edit_is_told_by_its_name() {
-    let id = Uuid::from_u128(1);
-    let page = Page::Month(3);
-    for (edit, told) in [
-        (
-            CalendarEdit::Title("2028".to_owned()),
-            json!({ "title": "2028" }),
-        ),
-        (CalendarEdit::CoverPhoto(id), json!({ "cover_photo": id })),
-        (
-            put(1, 0, id),
-            json!({ "photo": { "sheet": 1, "field": 0, "with": id } }),
-        ),
-        (
-            CalendarEdit::Crop {
-                photo: id,
-                crop: None,
-            },
-            json!({ "crop": { "photo": id, "crop": null } }),
-        ),
-        (
-            CalendarEdit::NextColour { page: Page::Cover },
-            json!({ "next_colour": { "page": "cover" } }),
-        ),
-        (
-            CalendarEdit::AsProposed { page },
-            json!({ "as_proposed": { "page": { "month": 3 } } }),
-        ),
-    ] {
-        assert_eq!(serde_json::to_value(&edit).unwrap(), told);
-        assert!(serde_json::from_value::<CalendarEdit>(told).unwrap() == edit);
-    }
-    let private = CalendarEdit::Title("Familie".to_owned());
-    assert_eq!(format!("{private:?}"), "Title");
-}
-
-#[test]
-fn an_older_calendar_has_no_chosen_colours() {
-    let calendar = sample();
-    let mut stored = serde_json::to_value(&calendar).unwrap();
-    stored["cover"].as_object_mut().unwrap().remove("picked");
-    for sheet in stored["sheets"].as_array_mut().unwrap() {
-        sheet.as_object_mut().unwrap().remove("picked");
-    }
-    assert!(serde_json::from_value::<Calendar>(stored).unwrap() == calendar);
 }

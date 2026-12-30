@@ -298,6 +298,7 @@ fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Ch
     let sheet = |planned: PlannedSheet| {
         let mut sheet = MonthSheet {
             cut: planned.cut,
+            cut_picked: false,
             photos: planned.photos.iter().map(|photo| Some(photo.id)).collect(),
             colour,
             picked: false,

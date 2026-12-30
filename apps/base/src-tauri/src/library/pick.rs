@@ -4,13 +4,14 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use core_app::App;
 use core_book::calendar::{FoundPhoto, Period, Sources};
 use core_book::when::LocalTime;
 use jiff::tz::TimeZone;
+use photo_library::print_of;
 use uuid::Uuid;
 
 use super::Photos;
@@ -30,25 +31,43 @@ pub struct OfMonth {
 
 impl Photos {
     /// Those with a file, as [`Photos::offers`] has them. `of`: the account, and what
-    /// they are to be from. `busy` if another account is open.
+    /// they are to be from. `known`: the ids of a calendar; one with the content of
+    /// these gets its id there, as far as the library knows that. `busy` if another
+    /// account is open.
     pub fn of_month(
         &self,
         app: &App,
         of: (Option<Uuid>, &Sources, &Period),
+        known: &BTreeSet<Uuid>,
         month: u8,
         zone: &TimeZone,
         now_ms: i64,
     ) -> CommandResult<OfMonth> {
         let (owner, sources, period) = of;
         let all = self.all_of(app, owner, zone)?;
-        let reachable = self.library()?.reachable(owner)?;
+        let library = self.library()?;
+        let reachable = library.reachable(owner)?;
+        let mut contents = HashMap::new();
+        for id in known {
+            let of_tour = library.tour_print(owner, *id)?.map(|known| known.print);
+            let print = match of_tour {
+                Some(print) => Some(print),
+                None => library.content(owner, *id)?.map(|content| content.print),
+            };
+            contents.extend(print.map(|print| (print, *id)));
+        }
         let days = days_of(period, zone, now_ms);
         // They are there the newest first.
         let photos = all.photos.iter().rev().filter_map(|photo| {
             let is_of_month = photo.when.as_ref()?.month == month;
             let taken = taken_in(photo, days.as_ref()).filter(|_| is_of_month)?;
             let is_here = photo.file.is_some() || reachable.files.contains_key(&photo.hit.id);
-            (is_here && is_from(photo, sources)).then_some((photo.hit, taken))
+            let mut hit = photo.hit;
+            if !known.contains(&hit.id) {
+                let same = photo.print.and_then(|print| contents.get(&print));
+                hit.id = same.copied().unwrap_or(hit.id);
+            }
+            (is_here && is_from(photo, sources)).then_some((hit, taken))
         });
         let photos = photos.collect();
         let away = reachable.away.into_iter();
@@ -87,12 +106,28 @@ impl Photos {
             }
         };
         let faces = photo.print.and_then(|print| faces.remove(&print));
+        let Some(file) = file else {
+            return Ok(None);
+        };
+        // Of the file, as one of a tour may not have been read yet.
+        let print = print_of(&file).ok();
+        let mut also = Vec::new();
+        if let Some(print) = print {
+            also.extend(
+                library
+                    .content_with(owner, &print)?
+                    .map(|content| content.id),
+            );
+            also.extend(library.tours_with(owner, &print)?);
+            also.retain(|other| *other != id);
+        }
         self.is_still_of(app, &all)?;
-        Ok(file.map(|file| FoundPhoto {
+        Ok(Some(FoundPhoto {
             id,
             file,
             taken: photo.when.as_ref().map(|when| LocalTime(when.local_ms)),
             faces: faces.unwrap_or_default(),
+            also,
         }))
     }
 

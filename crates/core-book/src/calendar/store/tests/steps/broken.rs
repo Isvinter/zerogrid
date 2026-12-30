@@ -35,6 +35,29 @@ fn a_crash_loses_at_most_the_last_step() {
 }
 
 #[test]
+fn what_was_taken_back_does_not_come_again() {
+    let place = Place::new();
+    let id = changeable(&place, None);
+    place.edit(id, title("eins"));
+    place.edit(id, title("zwei"));
+    // The program ended after the step of a third change.
+    let latest = place.of(id, "step-2.json");
+    fs::copy(place.of(id, CALENDAR), &latest).unwrap();
+    // And again while "zwei" is taken back, here before the calendar is written: that
+    // step has to be gone by then, or it would be "zwei" once more.
+    let blocked = crate::folders::part_of(&place.of(id, CALENDAR));
+    fs::create_dir(&blocked).unwrap();
+    assert!(matches!(place.calendars.undo(id), Err(StoreError::Io(_))));
+    assert_eq!(place.now(id).title, "zwei");
+    assert!(!latest.exists() && place.steps(id).len() == 2);
+    fs::remove_dir(&blocked).unwrap();
+    let undo = || place.calendars.undo(id).unwrap().map(|back| back.title);
+    assert_eq!(undo().as_deref(), Some("eins"));
+    assert_eq!(undo(), Some(sample().title));
+    assert_eq!(undo(), None);
+}
+
+#[test]
 fn a_damaged_step_takes_only_the_steps_with_it() {
     for spoil in [cut as fn(&Path), make_newer] {
         let place = Place::new();
