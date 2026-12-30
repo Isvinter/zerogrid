@@ -11,6 +11,8 @@ use super::*;
 use crate::account::tests::ALEX;
 use crate::books::tests::{PASSWORD, Place, code, json_of};
 
+mod copies;
+
 /// At this distance beside the line of the tours here, which goes to the north.
 fn beside(metres: f64) -> Option<[f64; 2]> {
     let degree = 111_195.0 * 10.05_f64.to_radians().cos();
@@ -233,70 +235,6 @@ fn the_limits_hold_where_an_hour_is_there_twice() {
     assert_eq!(on(&s, second)[1].time_ms, shown("2023-10-29T01:20:00"));
 }
 
-/// Two photos of a folder, taken at 11:00 and at 11:01 of 2023-07-14.
-fn two_photos(s: &Setup) -> [std::path::PathBuf; 2] {
-    let (_, path) = s.folder("a", &["Emma.jpg", "Oma.jpg"]);
-    let files = ["Emma.jpg", "Oma.jpg"].map(|name| path.join(name));
-    let conn = Connection::open(s.place.dir.join("photos.sqlite")).unwrap();
-    for (n, file) in files.iter().enumerate() {
-        let time = shown("2023-07-14T11:00:00") + n as i64 * 60_000;
-        let changed = conn.execute(
-            "UPDATE photos SET local_ms = ?1, day_only = 0 WHERE id = ?2",
-            params![time, s.id(file)],
-        );
-        assert_eq!(changed.unwrap(), 1);
-    }
-    s.place.photos.forget_found();
-    files
-}
-
-#[test]
-fn a_photo_that_a_tour_has_is_not_there_again() {
-    let s = Setup::new();
-    let here = tour(&s, "2023-07-14T08:00:00Z", "2023-07-14T10:00:00Z");
-    let files = two_photos(&s);
-    let [emma, oma] = files.each_ref().map(|file| s.id(file).as_u128());
-    assert_eq!(ids(&s, here), [emma, oma]);
-
-    // Of the tour itself also if nobody has read its photo yet.
-    let own = s.place.app.add_photo_file(here, &files[0], 0).unwrap();
-    assert_eq!(ids(&s, here), [oma]);
-    s.hand_over();
-    assert_eq!(ids(&s, here), [oma]);
-
-    // Of any other tour, also if its file is not here.
-    let other = s
-        .place
-        .app
-        .add_photo_file(s.place.tour, &files[1], 0)
-        .unwrap();
-    s.hand_over();
-    assert!(ids(&s, here).is_empty());
-    for photo in [own.record.id, other.record.id] {
-        fs::remove_file(s.place.app.photo_file(photo).unwrap()).unwrap();
-    }
-    s.place.photos.forget_found();
-    assert!(ids(&s, here).is_empty());
-
-    for photo in [own.record.id, other.record.id] {
-        s.place.app.delete_media(photo).unwrap();
-    }
-    assert_eq!(ids(&s, here), [emma, oma]);
-}
-
-#[test]
-fn a_flight_does_not_show_its_own_photos_again() {
-    let s = Setup::new();
-    let flight = tour(&s, "2023-07-14T08:00:00Z", "2023-07-14T10:00:00Z");
-    let conn = Connection::open(s.place.dir.join("outdoor.sqlite")).unwrap();
-    let sql = "UPDATE tracks SET activity = 'flight' WHERE id = ?1";
-    assert_eq!(conn.execute(sql, [flight]).unwrap(), 1);
-    let files = two_photos(&s);
-    s.place.app.add_photo_file(flight, &files[0], 0).unwrap();
-    s.hand_over();
-    assert_eq!(ids(&s, flight), [s.id(&files[1]).as_u128()]);
-}
-
 #[test]
 fn an_account_sees_only_its_own() {
     let (place, accounts) = Place::signed_in("library-on-tour");
@@ -344,6 +282,46 @@ fn a_tour_without_times_has_none_and_one_that_is_gone_is_not_found() {
     let gone = Uuid::from_u128(5);
     let gone = s.place.photos.on_tour(&s.place.app, gone, &berlin());
     assert_eq!(code(gone.map(|_| ())), "not_found");
+}
+
+#[test]
+fn a_time_that_is_years_off_lets_in_nothing_of_those_years() {
+    let s = Setup::new();
+    let point = |lat: &str, time: &str| {
+        format!(r#"<trkpt lat="{lat}" lon="20.0"><time>{time}</time></trkpt>"#)
+    };
+    // The clock is wrong until there are satellites, and once more in between; there is
+    // a long pause as well.
+    let points = [
+        point("10.0", "2019-04-07T00:00:00Z"),
+        point("10.0", "2023-07-14T06:00:00Z"),
+        point("10.05", "2023-07-14T08:00:00Z"),
+        point("10.05", "2030-01-01T00:00:00Z"),
+        point("10.05", "2023-07-14T16:00:00Z"),
+        point("10.1", "2023-07-14T18:00:00Z"),
+    ];
+    let gpx = format!(
+        r#"<gpx version="1.1" creator="t"><trk><type>hiking</type><trkseg>{}</trkseg></trk></gpx>"#,
+        points.concat()
+    );
+    let tour = s.place.app.import_gpx(&gpx, None).unwrap()[0].id;
+    let shots = [
+        shot(1, "2021-07-14T11:00:00", None),
+        shot(2, "2021-07-14T11:00:00", beside(10.0)),
+        shot(3, "2023-07-14T07:50:00", None),
+        shot(4, "2023-07-14T09:00:00", None),
+        // In the pause.
+        shot(5, "2023-07-14T14:00:00", None),
+        shot(6, "2023-07-14T20:14:00", None),
+        shot(7, "2023-07-14T20:16:00", None),
+        shot(8, "2027-07-14T11:00:00", None),
+    ];
+    enter(&s, None, &shots);
+    assert_eq!(ids(&s, tour), [3, 4, 5, 6]);
+    let lats: Vec<f64> = on(&s, tour).iter().map(|p| p.lat.unwrap()).collect();
+    for (lat, wanted) in lats.iter().zip([10.0, 10.025, 10.05, 10.1]) {
+        assert!((lat - wanted).abs() < 1e-3, "{lats:?}");
+    }
 }
 
 /// `cargo test --release -p zerogrid-base forty_thousand -- --ignored --nocapture`.

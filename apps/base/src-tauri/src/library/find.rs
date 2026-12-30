@@ -378,5 +378,6 @@ impl Photos {
     /// Nothing of the photos stays in memory.
     pub fn forget_found(&self) {
         *self.memory() = None;
+        self.own_prints().clear();
     }
 }

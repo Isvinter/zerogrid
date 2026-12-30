@@ -1,14 +1,19 @@
 //! Which photos of the folders were taken on a tour. That is worked out whenever a
-//! tour is opened: nothing of it is kept, and no photo is opened or looked for.
+//! tour is opened: nothing of it is stored, and no file of a folder is read or looked
+//! for. Photos that tours and flights have themselves are read if nobody knows their
+//! content yet, each once while Base runs.
 
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ops::RangeInclusive;
+use std::sync::{MutexGuard, PoisonError};
 
-use core_app::{App, TourPath};
+use core_app::App;
+use core_storage::PhotoContent;
 use jiff::tz::{AmbiguousOffset, TimeZone};
-use photo_library::{Library, Owner, print_of};
+use photo_library::{Library, Owner, TourPrint};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -28,6 +33,9 @@ const PLACED_MS: i64 = 90 * MINUTE_MS;
 const NEAR_M: f64 = 1000.0;
 /// More than any clock is ever set back.
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+/// More than the clocks of any two countries differ: of the same photo, one time may
+/// be by the zone it names, and the other by the one of this computer.
+const ABROAD_MS: i64 = 2 * DAY_MS;
 
 /// A photo of a folder on a tour. Without `Debug`: it is private.
 #[derive(Serialize)]
@@ -86,25 +94,54 @@ fn in_time<'a>(
     })
 }
 
-/// The contents of the photos of the tour itself. Those nobody has read yet are read
-/// now: the photos of flights never are.
-fn own_prints(
-    app: &App,
-    library: &Library,
-    owner: Owner,
-    path: &TourPath,
-) -> CommandResult<HashSet<[u8; 32]>> {
-    let mut prints = HashSet::new();
-    for photo in path.photos() {
-        prints.extend(match library.tour_print(owner, *photo)? {
-            Some(known) => Some(known.print),
-            None => app.photo_file(*photo).and_then(|file| print_of(&file).ok()),
-        });
-    }
-    Ok(prints)
-}
-
 impl Photos {
+    pub(super) fn own_prints(&self) -> MutexGuard<'_, HashMap<Uuid, TourPrint>> {
+        let prints = self.own_prints.lock();
+        prints.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The contents of the photos of all tours and flights around this time, and of all
+    /// of `track`. `All` knows those of tours that were read; those of flights never
+    /// are.
+    fn prints_around(
+        &self,
+        app: &App,
+        library: &Library,
+        owner: Owner,
+        track: Uuid,
+        time_ms: RangeInclusive<i64>,
+    ) -> CommandResult<HashSet<[u8; 32]>> {
+        let mut prints = HashSet::new();
+        for PhotoContent { media, sha256 } in app.photos_around(track, time_ms)? {
+            if let Some(print) = sha256 {
+                prints.insert(print);
+                continue;
+            }
+            let kept = self.own_prints().get(&media).copied();
+            let known = match kept {
+                Some(_) => kept,
+                None => library.tour_print(owner, media)?,
+            };
+            // Without the file, what is known of it holds.
+            let Some(file) = app.photo_file(media) else {
+                prints.extend(known.map(|known| known.print));
+                continue;
+            };
+            let print = match known.filter(|known| known.is_of(&file)) {
+                Some(known) => known,
+                // One that cannot be read hides nothing, and is tried again the next
+                // time: better a photo twice than none, or no answer.
+                None => match TourPrint::read(&file) {
+                    Some(read) => read,
+                    None => continue,
+                },
+            };
+            self.own_prints().insert(media, print);
+            prints.insert(print.print);
+        }
+        Ok(prints)
+    }
+
     /// The photos of the folders that were taken on this tour, by time. None without
     /// a library or an account. `busy` if the account changed meanwhile.
     pub fn on_tour(
@@ -128,10 +165,10 @@ impl Photos {
             return Ok(Vec::new());
         };
         let path = app.tour_path(track)?;
-        let (Some(span), Ok(library)) = (path.span(), self.library()) else {
+        let Ok(library) = self.library() else {
             return Ok(Vec::new());
         };
-        if library.counts(owner)?.0 == 0 {
+        if path.span().is_none() || library.counts(owner)?.0 == 0 {
             return Ok(Vec::new());
         }
         let all = self.all_of(app, owner, zone)?;
@@ -139,12 +176,17 @@ impl Photos {
             Some([lat, lon]) => path.is_near(lat, lon, NEAR_M),
             None => true,
         };
-        let mut photos: Vec<_> = in_time(&all, span, zone)
+        // Those of two stretches are more than a day apart, so no photo fits both.
+        let mut photos: Vec<_> = path
+            .stretches()
+            .flat_map(|stretch| in_time(&all, stretch, zone))
             .filter(|(photo, _)| near(photo))
             .collect();
-        if !photos.is_empty() {
-            let own = own_prints(app, library, owner, &path)?;
-            photos.retain(|(photo, _)| photo.print.is_none_or(|print| !own.contains(&print)));
+        let times = || photos.iter().map(|(_, time_ms)| *time_ms);
+        if let Some((first, last)) = times().min().zip(times().max()) {
+            let around = first - ABROAD_MS..=last + ABROAD_MS;
+            let known = self.prints_around(app, library, owner, track, around)?;
+            photos.retain(|(photo, _)| photo.print.is_none_or(|print| !known.contains(&print)));
         }
         photos.sort_unstable_by_key(|(photo, time_ms)| (*time_ms, photo.hit.id));
         let photos = photos.into_iter().map(|(photo, time_ms)| {

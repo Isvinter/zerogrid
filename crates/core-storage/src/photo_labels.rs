@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use rusqlite::{Row, params};
 use uuid::Uuid;
@@ -89,6 +90,15 @@ pub struct TourPhoto {
     /// [`MediaRecord::file`]: crate::MediaRecord::file
     pub file: Option<String>,
     pub label: Option<PhotoLabel>,
+}
+
+/// A photo of a tour or a flight by its content; without `Debug`, as that is private.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PhotoContent {
+    pub media: Uuid,
+    /// SHA-256 of the file, whether it is here or not; `None` if no synchronisation
+    /// knows it.
+    pub sha256: Option<[u8; 32]>,
 }
 
 /// SQL condition that the medium `m` is a photo of the tour `t` of this scope,
@@ -235,6 +245,30 @@ impl Storage {
             self.scope.owns("t.owner")
         ))?;
         let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The photos that were taken in this time on tours and flights, and all of
+    /// `track`. Without deleted ones.
+    pub fn photos_around(
+        &self,
+        track: Uuid,
+        time_ms: RangeInclusive<i64>,
+    ) -> Result<Vec<PhotoContent>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT m.id, f.sha256 FROM tracks t JOIN track_media m ON m.track_id = t.id
+                 LEFT JOIN sync_files f ON f.item_id = m.id AND f.role = 'file'
+             WHERE (t.id = ?1 OR m.time_ms BETWEEN ?2 AND ?3) AND m.kind = 'photo'
+                 AND m.deleted_at IS NULL AND t.deleted_at IS NULL AND {}",
+            self.scope.owns("t.owner")
+        ))?;
+        let around = params![track, time_ms.start(), time_ms.end()];
+        let rows = stmt.query_map(around, |row| {
+            Ok(PhotoContent {
+                media: row.get(0)?,
+                sha256: row.get(1)?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

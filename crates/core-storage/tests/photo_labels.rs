@@ -3,12 +3,12 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use core_storage::{
-    LabelCount, MediaKind, MediaSource, NewMedia, PhotoLabel, PutSynced, Scope, Storage, SyncKind,
-    TourHead, TrackState,
+    LabelCount, MediaKind, MediaSource, NewMedia, PhotoLabel, PutSynced, Scope, Storage, SyncFile,
+    SyncKind, TourHead, TrackState,
 };
 use core_track::{Activity, Segment, SegmentReason, TourValues, Track, TrackPoint};
 use uuid::Uuid;
@@ -482,4 +482,52 @@ fn the_heads_of_tours_name_and_begin_them() {
     assert!(db.tour_heads(&[]).unwrap().is_empty());
     db.set_scope(Scope::Owner(kim()));
     assert!(db.tour_heads(&[one, other]).unwrap().is_empty());
+}
+
+#[test]
+fn photos_around_a_time_are_those_of_tours_and_flights() {
+    let mut db = db();
+    let hike = tour(&mut db, 1);
+    let flight = track(&mut db, Activity::Flight, 2);
+    let photos = [(hike, 100), (flight, 200), (flight, 201), (flight, 99)];
+    let [on_hike, on_flight, late, early] = photos.map(|(track, at)| photo(&mut db, track, at));
+    let untimed = medium(&mut db, flight, MediaKind::Photo, None);
+    medium(&mut db, flight, MediaKind::Text, Some(150));
+    let around = |db: &Storage, track| {
+        let found = db.photos_around(track, 100..=200).unwrap();
+        found
+            .iter()
+            .map(|photo| photo.media)
+            .collect::<HashSet<_>>()
+    };
+    // The track itself has all of its photos in it.
+    assert_eq!(around(&db, hike), HashSet::from([on_hike, on_flight]));
+    let of_flight = HashSet::from([on_hike, on_flight, late, early, untimed]);
+    assert_eq!(around(&db, flight), of_flight);
+
+    // The hash of the file, if it is known, and not that of something else.
+    let row = |item, role: &str, sha| SyncFile {
+        item,
+        role: role.into(),
+        sha256: [sha; 32],
+        size: 1,
+        held: false,
+        at_server: true,
+        wanted: 0,
+        failed: false,
+    };
+    db.put_sync_file(&row(on_flight, "file", 7)).unwrap();
+    db.put_sync_file(&row(on_hike, "other", 8)).unwrap();
+    let found = db.photos_around(hike, 100..=200).unwrap();
+    let known: HashMap<Uuid, _> = found.iter().map(|p| (p.media, p.sha256)).collect();
+    assert_eq!((known[&on_flight], known[&on_hike]), (Some([7; 32]), None));
+
+    // Nothing of somebody else, and nothing that was deleted.
+    db.set_scope(Scope::Owner(kim()));
+    assert!(around(&db, hike).is_empty());
+    db.set_scope(Scope::Owner(alex()));
+    db.delete_media(on_hike, 300).unwrap();
+    assert_eq!(around(&db, hike), HashSet::from([on_flight]));
+    db.delete_track(flight, 300).unwrap();
+    assert!(around(&db, hike).is_empty());
 }

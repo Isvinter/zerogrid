@@ -54,7 +54,7 @@ fn path(sections: &[Points]) -> TourPath {
         segments: sections.iter().map(segment).collect(),
     };
     let ids = (1..=sections.len() as u128).map(Uuid::from_u128).collect();
-    TourPath::new(track, ids, Vec::new())
+    TourPath::new(&track, ids)
 }
 
 #[test]
@@ -124,6 +124,61 @@ fn a_tour_stands_still_before_its_begin_and_after_its_end() {
 
     let sections = [1000, 100_000, 250_000, 300_000, 900_000].map(|ms| tour.section_at(ms));
     assert_eq!(sections, [Some(0), Some(0), Some(0), Some(2), Some(2)]);
+}
+
+#[test]
+fn a_wrong_time_moves_nobody() {
+    const HOUR: i64 = 3600;
+    let years = 9 * 365 * 24 * HOUR;
+    let tour = path(&[&[
+        // Of a clock that went wrong, before and after the others.
+        (Some(years), 10.0, 20.0),
+        (Some(100 * HOUR), 10.0, 20.0),
+        (Some(-years), 10.5, 20.0),
+        (Some(101 * HOUR), 11.0, 20.0),
+        (Some(111 * HOUR), 12.0, 20.0),
+    ]]);
+    assert_eq!(tour.span(), Some((-years * 1000, years * 1000)));
+    let ms = |hours: i64| hours * HOUR * 1000;
+    let stretches: Vec<_> = tour.stretches().collect();
+    let alone = |time: i64| (time * 1000, time * 1000);
+    // A pause of hours is part of the tour.
+    let whole = [alone(-years), (ms(100), ms(111)), alone(years)];
+    assert_eq!(stretches, whole);
+    let half = ms(100) + ms(1) / 2;
+    assert_eq!(tour.position_at(half), Some((10.5, 20.0)));
+    assert_eq!(tour.position_at(ms(106)), Some((11.5, 20.0)));
+    // Never nowhere.
+    for time_ms in [i64::MIN, -years * 1000, 0, ms(112), i64::MAX] {
+        assert!(tour.position_at(time_ms).is_some(), "{time_ms}");
+    }
+}
+
+#[test]
+fn a_position_is_the_one_a_photo_from_the_disk_gets() {
+    let points = [
+        (Some(100), 10.0, 20.0),
+        (Some(200), 11.0, 22.0),
+        (Some(200), 11.5, 22.0),
+    ];
+    let segment = |(seconds, lat, lon): &(Option<i64>, f64, f64)| {
+        let mut point = TrackPoint::new(*lat, *lon);
+        point.time_ms = seconds.map(|seconds| seconds * 1000);
+        point
+    };
+    let track = Track {
+        name: None,
+        activity: None,
+        segments: vec![Segment {
+            points: points.iter().map(segment).collect(),
+            activity: None,
+            reason: SegmentReason::default(),
+        }],
+    };
+    for time_ms in [100_000, 133_000, 200_000] {
+        let wanted = crate::photos::position_at(&track, time_ms);
+        assert_eq!(path(&[&points]).position_at(time_ms), wanted);
+    }
 }
 
 #[test]
