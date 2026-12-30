@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 pub(super) use self::tidy::tidy_copies;
 
-use self::doubles::{doubles, leave_out};
+use self::doubles::{Looks, doubles, leave_out};
 use self::judging::to_judge;
 use super::colour::tones_of;
 use super::plan::weights;
@@ -119,11 +119,15 @@ fn produce_once(
         persons: order.persons.clone(),
     };
     let copies = dir.join(PHOTOS);
+    let copied = match copy_listed(offers, &wanted, &copies, done, run)? {
+        Ok(copied) => copied,
+        Err(damaged) => return Ok(Produced::Damaged(damaged)),
+    };
     let Copied {
         lists,
         mut known,
         missing,
-    } = copy_listed(offers, &wanted, &copies, done, run)?;
+    } = copied;
     let mut remarks: Vec<String> = photos_missing(missing).into_iter().collect();
 
     let asked = to_judge(&known, &lists, &wanted);
@@ -166,15 +170,17 @@ struct Copied {
 
 /// Lists the photos worth a closer look and copies them. Some may be gone or
 /// broken, or show what another one shows; then others take their places, so
-/// that no sheet stays empty if there are photos for it.
+/// that no sheet stays empty if there are photos for it. The error inside: these
+/// copies are not as they were made.
 fn copy_listed(
     offers: &[Offer],
     wanted: &Wanted,
     copies: &Path,
     done: &mut Done,
     run: &Run,
-) -> Result<Copied, Halt> {
+) -> Result<Result<Copied, Vec<Uuid>>, Halt> {
     let mut left = offers.to_vec();
+    let mut looks = Looks::new(copies, run);
     // Not what `done` says: a run that goes on must take the same way.
     let mut tried: HashSet<Uuid> = HashSet::new();
     let mut missing = 0;
@@ -204,13 +210,17 @@ fn copy_listed(
             })
         });
         let known: Vec<Known> = known.collect();
-        let pairs = doubles(&known, copies)?;
+        let pairs = doubles(&known, &mut looks)?;
+        let damaged = looks.damaged();
+        if !damaged.is_empty() {
+            return Ok(Err(damaged));
+        }
         if all_there && pairs.is_empty() {
-            return Ok(Copied {
+            return Ok(Ok(Copied {
                 lists,
                 known,
                 missing,
-            });
+            }));
         }
         leave_out(&pairs, &mut left);
         if all_there {

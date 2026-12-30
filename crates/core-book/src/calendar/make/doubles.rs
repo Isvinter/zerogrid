@@ -1,5 +1,8 @@
 //! The same photo under two ids: its file in two places, or a smaller copy that
-//! a messenger sent. Only one of them is for the calendar.
+//! a messenger sent. Only one of them is for the calendar. In doubt they are two
+//! photos: none may vanish because it is much like another one.
+
+mod looks;
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -7,23 +10,31 @@ use std::path::Path;
 
 use uuid::Uuid;
 
+pub(super) use self::looks::Looks;
+
 use super::{Known, Offer};
 use crate::BookError;
 use crate::calendar::shortlist::has_clock;
 use crate::picture::{Measured, bytes_of};
+use crate::work::Halt;
 
 /// Two photos have the same shape if their proportions differ by less.
 const SAME_SHAPE: f32 = 0.01;
 /// So many days after its original a copy can have been sent.
 const SENT_DAYS: i32 = 30;
 /// By how many bits the prints of a photo and its copy of another day differ at
-/// most: another photo of the same view differs by more.
+/// most. That only saves comparing the pictures: those of any clear sky or
+/// sunset are as near to each other.
 const SENT_BITS: u32 = 2;
+/// By how much of 255 a cell of a photo and of its copy differs at most. Of 127
+/// real photos recompressed smaller copies differed by up to 9, and others with
+/// prints as near as [`Measured::alike`] allows by 24 or more.
+const SAME_LOOK: f32 = 12.0;
 
 /// Which of `listed` show what another one shows, each with the one to stand
-/// for both. That one is in no other pair as the copy. `copies` has the copy of
-/// each photo.
-pub(super) fn doubles(listed: &[Known], copies: &Path) -> Result<Vec<(Uuid, Uuid)>, BookError> {
+/// for both. That one is in no other pair as the copy. If `looks` has damaged
+/// ones afterwards, some may be missing.
+pub(super) fn doubles(listed: &[Known], looks: &mut Looks) -> Result<Vec<(Uuid, Uuid)>, Halt> {
     let mut photos: Vec<&Known> = listed.iter().collect();
     photos.sort_by_cached_key(|photo| {
         let (offer, measured) = (&photo.offer, &photo.measured);
@@ -43,21 +54,41 @@ pub(super) fn doubles(listed: &[Known], copies: &Path) -> Result<Vec<(Uuid, Uuid
         let before = &photos[..at];
         let mut original = None;
         for (place, other) in before.iter().enumerate() {
-            if same_content(photo, other, copies)? {
+            if same_content(photo, other, looks.copies())? {
                 original = Some(place);
                 break;
             }
         }
-        let original = original.or_else(|| {
-            let originals = (0..at).filter(|&other| is_copy_of(photo, before[other]));
-            originals.min_by_key(|&other| bits_apart(&photo.measured, &before[other].measured))
-        });
+        let original = match original {
+            None => original_of(photo, before, looks)?,
+            same => same,
+        };
         stands.push(original.map_or(at, |original| stands[original]));
     }
     let pairs = stands.into_iter().enumerate();
     let pairs = pairs.filter(|(at, stands)| at != stands);
     let id = |at: usize| photos[at].offer.id;
     Ok(pairs.map(|(at, stands)| (id(at), id(stands))).collect())
+}
+
+/// The place of the one among `photos` of which `copy` is a smaller copy; of
+/// several the most alike.
+fn original_of(copy: &Known, photos: &[&Known], looks: &mut Looks) -> Result<Option<usize>, Halt> {
+    let mut nearest: Option<(f32, u32, usize)> = None;
+    for (place, photo) in photos.iter().enumerate() {
+        if !may_be_copy_of(copy, photo) {
+            continue;
+        }
+        let Some(apart) = looks.apart(copy, photo)? else {
+            continue;
+        };
+        let bits = bits_apart(&copy.measured, &photo.measured);
+        let is_nearer = |(least, fewest, _)| (apart, bits) < (least, fewest);
+        if apart <= SAME_LOOK && nearest.is_none_or(is_nearer) {
+            nearest = Some((apart, bits, place));
+        }
+    }
+    Ok(nearest.map(|(_, _, place)| place))
 }
 
 /// Takes the copies of these `pairs` out of `offers`. Whom only the copy was
@@ -110,11 +141,10 @@ fn same_content(a: &Known, b: &Known, copies: &Path) -> Result<bool, BookError> 
     Ok(copy(a)? == copy(b)?)
 }
 
-/// Whether `copy` is a smaller copy of `original`: of the same shape, and it
-/// looks the same and is of the same moment or day. A messenger drops the hour
-/// and says when it was sent, so it may be of a later day if it looks no
-/// different at all.
-fn is_copy_of(copy: &Known, original: &Known) -> bool {
+/// Whether it is worth comparing the pictures: `copy` is smaller and of the same
+/// shape, looks much the same and is of the same moment or day. A messenger drops
+/// the hour and says when it was sent, so it may be of a later day.
+fn may_be_copy_of(copy: &Known, original: &Known) -> bool {
     let shape = |measured: &Measured| measured.width as f32 / measured.height as f32;
     let (large, small) = (&original.measured, &copy.measured);
     let is_smaller = small.width < large.width

@@ -23,6 +23,13 @@ impl Files {
         smaller
     }
 
+    /// A photo that shows this.
+    fn add_shown(&mut self, shown: &RgbImage, taken: crate::LocalTime) -> &mut Offer {
+        let offer = self.add((8, 6), taken);
+        shown.save(&offer.file).unwrap();
+        offer
+    }
+
     fn id(&self, at: usize) -> Uuid {
         self.offers[at].id
     }
@@ -254,4 +261,160 @@ fn others_come_into_the_list_for_copies_and_only_broken_ones_are_missing() {
         remarks[0],
         "1 Foto fehlt oder lässt sich nicht lesen. Es ist nicht im Kalender."
     );
+}
+
+// --- plain pictures, whose prints are nearly the same ----------------------------------
+
+/// The colours at the top and at the bottom.
+type Light = [[f32; 3]; 2];
+const SKY: Light = [[60.0, 110.0, 200.0], [170.0, 200.0, 235.0]];
+const SUNSET: Light = [[70.0, 50.0, 110.0], [250.0, 150.0, 60.0]];
+
+/// A plain picture with somebody small and dark at each of these places.
+fn plain_view(light: Light, (w, h): (u32, u32), places: &[(f32, f32)]) -> RgbImage {
+    RgbImage::from_fn(w, h, |x, y| {
+        let (x, y) = ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32);
+        let is_there = |&(left, top): &(f32, f32)| {
+            (left..left + 0.06).contains(&x) && (top..top + 0.08).contains(&y)
+        };
+        if places.iter().any(is_there) {
+            return image::Rgb([30, 25, 35]);
+        }
+        let [top, bottom] = light;
+        // A little darker to the right, as the sun is on the left.
+        let shade = |part: usize| top[part] + (bottom[part] - top[part]) * y - 40.0 * x;
+        image::Rgb([0, 1, 2].map(|part| shade(part) as u8))
+    })
+}
+
+const LARGE: (u32, u32) = (320, 240);
+const SMALL: (u32, u32) = (160, 120);
+/// Each in the middle of a cell of the print, of which that changes a bit.
+const LEFT: (f32, f32) = (0.137, 0.272);
+const RIGHT: (f32, f32) = (0.692, 0.522);
+
+/// Makes the calendar, once more from what is done, and in the other order.
+#[track_caller]
+fn made_in_any_order(files: &mut Files) -> (Calendar, Done) {
+    let run = Run::to_the_end();
+    let mut done = Done::default();
+    let (calendar, _) = files.make("whole", None, &mut done, &run).unwrap();
+    let (resumed, _) = files.make("whole", None, &mut done, &run).unwrap();
+    files.offers.reverse();
+    let (turned, _) = files
+        .make("turned", None, &mut Done::default(), &run)
+        .unwrap();
+    files.offers.reverse();
+    assert!(calendar == resumed && calendar == turned);
+    (calendar, done)
+}
+
+#[test]
+fn two_skies_with_a_paraglider_elsewhere_are_two_photos() {
+    needs_ffmpeg!();
+    let mut files = Files::new();
+    files.add_shown(&plain_view(SKY, LARGE, &[LEFT]), at(2027, 4, 1, 600));
+    files.add_shown(&plain_view(SKY, SMALL, &[RIGHT]), at(2027, 4, 18, 0));
+    let (calendar, done) = made_in_any_order(&mut files);
+    // By their prints they could be one.
+    let print = |at| done.measured[&files.id(at)].print;
+    assert!((print(0) ^ print(1)).count_ones() <= 2);
+    let standing = standing(&calendar);
+    assert!([0, 1].iter().all(|&at| standing.contains(&files.id(at))));
+}
+
+#[test]
+fn an_empty_sunset_does_not_stand_for_that_with_a_person() {
+    needs_ffmpeg!();
+    let mut files = Files::new();
+    files.add_shown(&plain_view(SUNSET, LARGE, &[]), at(2027, 4, 1, 1200));
+    let with_her = files.add_shown(&plain_view(SUNSET, SMALL, &[LEFT]), at(2027, 4, 1, 0));
+    with_her.persons = vec![EMMA];
+    with_her.faces = vec![[LEFT.0, LEFT.1, 0.05, 0.05]];
+    let (calendar, _) = made_in_any_order(&mut files);
+    // The rule for a series may leave the empty one out, but not her.
+    assert!(standing(&calendar).contains(&files.id(1)));
+    let empty = calendar.photos.get(&files.id(0));
+    assert!(empty.is_none_or(|photo| photo.faces.is_empty()));
+}
+
+#[test]
+fn two_sunsets_keep_their_own_people() {
+    needs_ffmpeg!();
+    let face = |(x, y): (f32, f32)| [x, y, 0.05, 0.05];
+    for (day, minute) in [(1, 0), (18, 0), (1, 1200)] {
+        let mut files = Files::new();
+        for (size, place, person, taken) in [
+            (LARGE, LEFT, EMMA, at(2027, 4, 1, 1200)),
+            (
+                SMALL,
+                RIGHT,
+                Uuid::from_u128(2 << 100),
+                at(2027, 4, day, minute),
+            ),
+        ] {
+            let offer = files.add_shown(&plain_view(SUNSET, size, &[place]), taken);
+            offer.persons = vec![person];
+            offer.faces = vec![face(place)];
+        }
+        let (calendar, _) = made_in_any_order(&mut files);
+        if day == 18 {
+            assert_eq!(standing(&calendar).len(), 2);
+        }
+        for (at, place) in [LEFT, RIGHT].into_iter().enumerate() {
+            let photo = calendar.photos.get(&files.id(at));
+            assert!(photo.is_none_or(|photo| photo.faces == [face(place)]));
+        }
+    }
+}
+
+#[test]
+fn a_copy_compressed_and_scaled_by_somebody_else_is_one() {
+    needs_ffmpeg!();
+    let mut original = plain_view(SUNSET, (2400, 1800), &[LEFT]);
+    // With fine detail, as another scaler and quality change that most.
+    for (x, y, pixel) in original.enumerate_pixels_mut() {
+        if (x / 3 + y / 5) % 7 == 0 {
+            pixel.0 = pixel.0.map(|part| part / 2);
+        }
+    }
+    let smaller = image::imageops::resize(
+        &original,
+        1600,
+        1200,
+        image::imageops::FilterType::CatmullRom,
+    );
+    let sent = crate::picture::encode(&smaller, 40).unwrap();
+    for day in [1, 21] {
+        let mut files = Files::new();
+        files.add_shown(&original, at(2027, 4, 1, 600));
+        let copy = files.add((8, 6), at(2027, 4, day, 0));
+        copy.file.set_extension("jpg");
+        std::fs::write(&copy.file, &sent).unwrap();
+        copy.persons = vec![EMMA];
+        copy.faces = vec![FACE];
+        let calendar = stands_once(&files, 0);
+        let photo = &calendar.photos[&files.id(0)];
+        assert_eq!(photo.faces, [FACE]);
+        assert!(photo.weight >= 0.7, "{}", photo.weight);
+    }
+}
+
+#[test]
+fn a_damaged_copy_is_made_again_before_it_is_compared() {
+    needs_ffmpeg!();
+    let mut files = Files::with(&[(4, 1)]);
+    files.add_smaller(0, at(2027, 4, 20, 0));
+    let mut done = Done::default();
+    let run = Run::to_the_end();
+    let whole = files.make("whole", None, &mut done, &run).unwrap();
+    for at in [0, 1] {
+        let copies = files.folder("whole").join(PHOTOS);
+        let copy = copies.join(format!("{}.jpg", files.id(at)));
+        let bytes = std::fs::read(&copy).unwrap();
+        std::fs::write(&copy, &bytes[..bytes.len() / 2]).unwrap();
+        let again = files.make("whole", None, &mut done, &run).unwrap();
+        assert!(again == whole);
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes);
+    }
 }

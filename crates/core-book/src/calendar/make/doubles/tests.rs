@@ -2,6 +2,8 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::calendar::shortlist::tests::{at, offer};
+use crate::picture::encode;
+use crate::work::Run;
 
 const EMMA: Uuid = Uuid::from_u128(1 << 100);
 const OMA: Uuid = Uuid::from_u128(2 << 100);
@@ -15,8 +17,8 @@ fn photo(number: usize) -> Known {
     Known {
         offer: offer(number, at(2027, 5, 1, 600)),
         measured: Measured {
-            width: 3600,
-            height: 2700,
+            width: 72,
+            height: 54,
             sharpness: 100.0,
             exposure: 1.0,
             print: 0xf0f0,
@@ -29,7 +31,7 @@ fn photo(number: usize) -> Known {
 /// As a messenger sends it, so many days later.
 fn sent(number: usize, days: i64) -> Known {
     let mut copy = photo(number);
-    (copy.measured.width, copy.measured.height) = (1600, 1200);
+    (copy.measured.width, copy.measured.height) = (32, 24);
     // Small photos are sharper.
     copy.measured.sharpness = 200.0;
     copy.offer.taken = at(2027, 5, 1, days * 24 * 60);
@@ -42,17 +44,21 @@ fn with(change: impl Fn(&mut Known), mut photo: Known) -> Known {
 }
 
 /// The numbers of the copies, each with that of its original. The copy of each
-/// photo says what `content` gives for its number.
+/// photo shows what `content` gives for its number.
 fn pairs_of(known: &[Known], content: impl Fn(usize) -> usize) -> Vec<(usize, usize)> {
     let dir = TempDir::new().unwrap();
     let number = |id: Uuid| id.as_u128() as usize;
     for photo in known {
         let id = photo.offer.id;
         let copy = dir.path().join(format!("{id}.jpg"));
-        std::fs::write(copy, content(number(id)).to_string()).unwrap();
+        let grey = image::Rgb([10 + 20 * content(number(id)) as u8; 3]);
+        let shown = image::RgbImage::from_pixel(photo.measured.width, photo.measured.height, grey);
+        std::fs::write(copy, encode(&shown, 90).unwrap()).unwrap();
     }
     let numbers = |known: &[Known]| {
-        let pairs = doubles(known, dir.path()).unwrap().into_iter();
+        let run = Run::to_the_end();
+        let mut looks = Looks::new(dir.path(), &run);
+        let pairs = doubles(known, &mut looks).unwrap().into_iter();
         let mut pairs: Vec<_> = pairs.map(|(a, b)| (number(a), number(b))).collect();
         pairs.sort_unstable();
         pairs
@@ -64,9 +70,9 @@ fn pairs_of(known: &[Known], content: impl Fn(usize) -> usize) -> Vec<(usize, us
     pairs
 }
 
-/// Each with a content of its own.
+/// All look the same.
 fn pairs(known: &[Known]) -> Vec<(usize, usize)> {
-    pairs_of(known, |number| number)
+    pairs_of(known, |_| 1)
 }
 
 #[test]
@@ -91,10 +97,10 @@ fn a_smaller_copy_is_one_by_its_size_day_and_looks() {
             (false, with(print(0x7ff), sent(n, 0))),
             (false, with(hour, sent(n, 0))),
             (false, with(hour, sent(n, 1))),
-            (true, with(size(3000, 2250), sent(n, 1))),
-            (false, with(size(2000, 1125), sent(n, 1))),
-            (false, with(size(1200, 1600), sent(n, 1))),
-            (false, with(size(3600, 2700), sent(n, 1))),
+            (true, with(size(60, 45), sent(n, 1))),
+            (false, with(size(48, 27), sent(n, 1))),
+            (false, with(size(24, 32), sent(n, 1))),
+            (false, with(size(72, 54), sent(n, 1))),
         ] {
             let expected = if is_copy { vec![(n, 1)] } else { vec![] };
             let told = format!("{:?}", copy.measured);
@@ -108,7 +114,7 @@ fn a_smaller_copy_is_one_by_its_size_day_and_looks() {
 #[test]
 fn equal_numbers_do_not_make_the_same_content() {
     let known = [photo(1), photo(2)];
-    assert!(pairs(&known).is_empty());
+    assert!(pairs_of(&known, |number| number).is_empty());
     assert_eq!(pairs_of(&known, |_| 7), [(2, 1)]);
 }
 
@@ -136,7 +142,7 @@ fn all_copies_lead_to_the_one_original() {
     // then is a copy of that one only, and so is a still smaller one of it.
     let next_day = |known: &mut Known| known.offer.taken = at(2027, 5, 2, 10);
     let smallest = |known: &mut Known| {
-        (known.measured.width, known.measured.height) = (800, 600);
+        (known.measured.width, known.measured.height) = (16, 12);
     };
     let known = [
         photo(1),
@@ -144,8 +150,35 @@ fn all_copies_lead_to_the_one_original() {
         sent(3, 31),
         with(smallest, sent(4, 40)),
     ];
-    let content = |number| if number <= 2 { 7 } else { number };
-    assert_eq!(pairs_of(&known, content), [(2, 1), (3, 1), (4, 1)]);
+    assert_eq!(pairs(&known), [(2, 1), (3, 1), (4, 1)]);
+}
+
+#[test]
+fn what_looks_different_is_no_copy_whatever_its_time_and_print() {
+    let of_original = |copy: &mut Known| copy.offer.taken = photo(1).offer.taken;
+    for copy in [sent(2, 0), sent(2, 9), with(of_original, sent(2, 0))] {
+        let known = [photo(1), copy];
+        assert_eq!(pairs(&known), [(2, 1)]);
+        assert!(pairs_of(&known, |number| number).is_empty());
+    }
+}
+
+#[test]
+fn of_two_originals_it_is_a_copy_of_the_one_it_looks_like() {
+    // Though its print is that of the other one.
+    let near = with(|known| known.measured.print ^= 0b11, photo(1));
+    let known = [near, photo(2), sent(3, 5)];
+    assert_eq!(pairs_of(&known, |number| number % 2), [(3, 1)]);
+}
+
+#[test]
+fn pictures_are_read_only_where_all_else_fits() {
+    let nowhere = Path::new("/nowhere");
+    let run = Run::to_the_end();
+    let doubles = |known: &[Known]| doubles(known, &mut Looks::new(nowhere, &run));
+    let other = with(|known| known.measured.print ^= 0xff, sent(2, 3));
+    assert!(doubles(&[photo(1), other, sent(3, 40)]).unwrap().is_empty());
+    assert!(doubles(&[photo(1), sent(2, 3)]).is_err());
 }
 
 #[test]

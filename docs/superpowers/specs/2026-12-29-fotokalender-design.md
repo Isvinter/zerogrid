@@ -103,8 +103,9 @@ Die Reihenfolge der Schritte steht fest; die Gewichte sind Startwerte und werden
 
 1. **Vorrat je Monat** aus Zeitraum und Quelle, ohne ein Modell und ohne die Fotodateien zu lesen. Gleiche Inhalte
    zählen einmal, ebenso ein Original und seine kleinere Kopie aus einem Messenger, auch bis zu 30 Tage später; das
-   sieht Base erst beim Messen (Schritt 3), und das Original bleibt. Von Serien (wenige Minuten, fast gleiches Bild)
-   bleibt später nur das beste Foto.
+   sieht Base erst beim Messen (Schritt 3), und das Original bleibt. Eine Kopie ist es nur, wenn die Bilder selbst
+   gleich aussehen (verkleinert verglichen); im Zweifel sind es zwei Fotos. Von Serien (wenige Minuten, fast gleiches
+   Bild) bleibt später nur das beste Foto.
 2. **Vorauswahl**, höchstens etwa 25 Fotos je Monat: zuerst mit gewählten Personen, dann mit anderen Personen, dann
    mit Menschen laut Einordnung, dann der Rest. Verteilt über die Tage, damit nicht ein Ausflug alles füllt.
 3. **Messen und bewerten:** Nur die Vorauswahl liest Base in voller Größe (Schärfe, Belichtung, Auflösung), und nur
