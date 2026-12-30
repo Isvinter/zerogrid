@@ -1,5 +1,5 @@
 use core_app::{AppError, OwnedCounts, SyncError};
-use core_book::calendar::DayError;
+use core_book::calendar::{CalendarEditError, DayError};
 use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
 use photo_library::LibraryError;
@@ -192,6 +192,11 @@ impl From<StoreError> for CommandError {
             StoreError::Finished => "book_finished",
             StoreError::Book(_) => return Self::book(),
             StoreError::Edit(e) => return Self::from(*e),
+            StoreError::CalendarEdit(CalendarEditError::NotHere) => "calendar_not_here",
+            StoreError::CalendarEdit(CalendarEditError::NoOther) => "calendar_no_other",
+            StoreError::CalendarEdit(CalendarEditError::Crop) => "calendar_crop",
+            StoreError::CalendarEdit(CalendarEditError::NoProposal) => "calendar_no_proposal",
+            StoreError::NoSpace => "calendar_no_space",
             StoreError::DaysDamaged => "days_damaged",
             StoreError::DaysNewer => "days_newer",
             StoreError::Days(DayError::Text) => "day_text",

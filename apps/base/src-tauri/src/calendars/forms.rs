@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use core_book::StoreError;
 use core_book::calendar::{
-    Asked, Calendar, CalendarEntry, DayEntry, Holidays, LeftOut, OwnDay, Page, Preset, coarse,
-    cut_off, no_room, page_fields, page_key,
+    Asked, Calendar, CalendarEntry, Cut, DayEntry, Holidays, LeftOut, OwnDay, Page, Preset, coarse,
+    colours_of, cut_off, frame, is_as_proposed, no_room, page_fields, page_key,
 };
+use core_book::{Crop, Rect, StoreError};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -93,6 +93,8 @@ pub struct OpenCalendar {
     /// What the form asked for, to begin a new one with.
     pub(super) asked: Asked,
     pub(super) remarks: Vec<String>,
+    /// Whether a change can be taken back.
+    pub(super) undo: bool,
     /// `None` if the calendar is not finished.
     pub(super) made: Option<Made>,
 }
@@ -141,6 +143,12 @@ pub(super) struct OpenPage {
     pub(super) key: String,
     /// Year and month; `None` for the cover.
     pub(super) month: Option<(i32, u8)>,
+    /// Whether all is as it was made, but for the title. `None`: nobody knows that
+    /// any more, and it cannot be put back.
+    pub(super) as_proposed: Option<bool>,
+    /// Whether there is another cut for as many photos, and another colour.
+    pub(super) other_cut: bool,
+    pub(super) other_colour: bool,
     pub(super) fields: Vec<Field>,
     /// What is entered on its days, also what is not in the strip.
     pub(super) entries: Vec<EntryOfDay>,
@@ -159,8 +167,22 @@ pub(super) struct Field {
     pub(super) h: f32,
     /// `None`: the field is empty.
     pub(super) photo: Option<Uuid>,
+    /// `None` with an empty field.
+    pub(super) shown: Option<ShownPhoto>,
     /// Year and month it was taken in, if that is not the month of the sheet.
     pub(super) from: Option<(i32, u8)>,
+}
+
+/// What is needed to choose the part of a photo.
+#[derive(Serialize)]
+pub(super) struct ShownPhoto {
+    /// In pixels, of the copy in the calendar.
+    pub(super) width: u32,
+    pub(super) height: u32,
+    /// The part shown.
+    pub(super) crop: Crop,
+    /// Whether the user chose it.
+    pub(super) crop_edited: bool,
 }
 
 #[derive(Serialize)]
@@ -190,10 +212,15 @@ impl From<DayEntry> for EntryOfDay {
     }
 }
 
-/// `list`: the days of the account as they are now.
-pub(super) fn made(calendar: Calendar, list: Result<Vec<OwnDay>, StoreError>) -> Made {
+/// `proposal`: the calendar as it was made. `list`: the days of the account as they are
+/// now.
+pub(super) fn made(
+    calendar: Calendar,
+    proposal: Option<&Calendar>,
+    list: Result<Vec<OwnDay>, StoreError>,
+) -> Made {
     let (title_cut_off, below_cut_off) = cut_off(&calendar);
-    let pages = open_pages(&calendar);
+    let pages = open_pages(&calendar, proposal);
     let days_changed = list
         .as_ref()
         .is_ok_and(|list| calendar.has_other_days(list));
@@ -212,7 +239,7 @@ pub(super) fn made(calendar: Calendar, list: Result<Vec<OwnDay>, StoreError>) ->
     }
 }
 
-fn open_pages(calendar: &Calendar) -> Vec<OpenPage> {
+fn open_pages(calendar: &Calendar, proposal: Option<&Calendar>) -> Vec<OpenPage> {
     let (coarse, no_room) = (coarse(calendar), no_room(calendar));
     let open = |page| {
         let sheet = match page {
@@ -225,6 +252,12 @@ fn open_pages(calendar: &Calendar) -> Vec<OpenPage> {
             name: calendar.page_name(page),
             key: page_key(calendar, page),
             month: sheet.map(|index| calendar.month(index)),
+            as_proposed: proposal.map(|proposal| is_as_proposed(calendar, proposal, page)),
+            other_cut: sheet.is_some_and(|index| {
+                let sheet = calendar.sheets.get(index);
+                sheet.is_some_and(|sheet| Cut::of(sheet.cut.count()).len() > 1)
+            }),
+            other_colour: has_other_colour(calendar, page),
             fields: fields_of(calendar, page, sheet),
             entries: sheet.map_or_else(Vec::new, |index| {
                 let entries = calendar.days(index).entries.into_iter();
@@ -245,15 +278,37 @@ fn open_pages(calendar: &Calendar) -> Vec<OpenPage> {
     calendar.pages().map(open).collect()
 }
 
+fn has_other_colour(calendar: &Calendar, page: Page) -> bool {
+    let now = match page {
+        Page::Cover => Some(calendar.cover.colour),
+        Page::Month(index) => calendar.sheets.get(index).map(|sheet| sheet.colour),
+    };
+    let colours = colours_of(calendar, page);
+    colours.into_iter().any(|colour| Some(colour) != now)
+}
+
+/// The photo in a field, with the part of it that is shown there.
+fn shown_in(calendar: &Calendar, place: Rect, id: Uuid) -> Option<ShownPhoto> {
+    let photo = calendar.photos.get(&id)?;
+    let reckoned = || frame(&photo.shot(id), place).crop;
+    Some(ShownPhoto {
+        width: photo.width,
+        height: photo.height,
+        crop: photo.crop.unwrap_or_else(reckoned),
+        crop_edited: photo.crop.is_some(),
+    })
+}
+
 fn fields_of(calendar: &Calendar, page: Page, sheet: Option<usize>) -> Vec<Field> {
     let from = sheet.and_then(|index| Some(&calendar.sheets.get(index)?.from));
     let fields = page_fields(calendar, page).into_iter().enumerate();
-    let field = |(at, (place, photo)): (usize, (core_book::Rect, Option<Uuid>))| Field {
+    let field = |(at, (place, photo)): (usize, (Rect, Option<Uuid>))| Field {
         x: place.x,
         y: place.y,
         w: place.w,
         h: place.h,
         photo,
+        shown: photo.and_then(|photo| shown_in(calendar, place, photo)),
         from: from.and_then(|from| from.get(at).copied().flatten()),
     };
     fields.map(field).collect()

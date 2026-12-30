@@ -113,7 +113,7 @@ pub(super) struct Photo {
 pub(super) struct When {
     pub local_ms: i64,
     year: i32,
-    month: u8,
+    pub month: u8,
 }
 
 /// The time zone of this computer.

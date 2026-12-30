@@ -7,6 +7,7 @@
 mod accounts;
 mod check;
 pub mod commands;
+mod edit;
 mod forms;
 mod job;
 pub mod pages;
@@ -304,11 +305,16 @@ impl Calendars {
             calendar => Some(calendar.map_err(failed)?),
         };
         let list = self.store.preset(owner).map(|preset| preset.own);
+        let undo = calendar.as_ref();
+        let undo = undo.is_some_and(|calendar| self.store.can_undo(id, calendar));
+        // Without it the calendar can be looked at and changed all the same.
+        let proposal = self.store.proposal(id).ok();
         Ok(OpenCalendar {
             entry: entry.into(),
             asked: state.asked,
             remarks: state.remarks,
-            made: calendar.map(|calendar| forms::made(calendar, list)),
+            undo,
+            made: calendar.map(|calendar| forms::made(calendar, proposal.as_ref(), list)),
         })
     }
 
@@ -320,11 +326,7 @@ impl Calendars {
         id: Uuid,
         change: impl FnOnce(&mut Calendar),
     ) -> CommandResult<OpenCalendar> {
-        self.state(scope, id)?;
-        // It is there a moment before its run is over, which looks for changes.
-        if self.making.is_making(id) {
-            return Err(busy());
-        }
+        self.changeable(scope, id)?;
         let changed = self.store.change(id, |calendar| {
             change(calendar);
             Ok(())

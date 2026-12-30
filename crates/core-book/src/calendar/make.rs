@@ -300,6 +300,7 @@ fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Ch
             cut: planned.cut,
             photos: planned.photos.iter().map(|photo| Some(photo.id)).collect(),
             colour,
+            picked: false,
             from: planned.photos.iter().map(|photo| photo.from).collect(),
         };
         // Without any there is an empty field.
@@ -316,6 +317,7 @@ fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Ch
         cover: CoverSheet {
             photo: plan.cover,
             colour,
+            picked: false,
         },
         sheets: plan.sheets.into_iter().map(sheet).collect(),
         photos,

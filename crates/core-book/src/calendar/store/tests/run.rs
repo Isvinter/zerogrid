@@ -113,17 +113,18 @@ fn only_the_photos_of_the_calendar_stay() {
     let left = || BTreeSet::from_iter(names(&photos));
     assert_eq!(left(), used);
 
-    // The program ended before they were gone: the next run does it, unless
-    // the calendar was changed since and may need one of them.
+    // The program ended before they were gone: the next run does it, or the next
+    // change, which knows what the calendar and its steps need.
     copies(&place, id);
     calendars.set_stage(id, STOPPED, Vec::new()).unwrap();
     calendars.finish(id, &made(), Vec::new()).unwrap();
     assert_eq!(left(), used);
     copies(&place, id);
     calendars.change(id, rename).unwrap();
+    assert_eq!(left(), used);
     calendars.set_stage(id, STOPPED, Vec::new()).unwrap();
     calendars.finish(id, &made(), Vec::new()).unwrap();
-    assert_eq!(left().len(), used.len() + 1);
+    assert_eq!(left(), used);
 }
 
 #[test]

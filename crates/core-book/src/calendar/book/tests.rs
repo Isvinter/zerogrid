@@ -33,6 +33,7 @@ pub(crate) fn empty(first: (i32, u8)) -> Calendar {
         cut: Cut::One,
         photos: vec![None],
         colour: COLOUR,
+        picked: false,
         from: vec![None],
     };
     Calendar {
@@ -44,6 +45,7 @@ pub(crate) fn empty(first: (i32, u8)) -> Calendar {
         cover: CoverSheet {
             photo: None,
             colour: COLOUR,
+            picked: false,
         },
         sheets: vec![sheet; 12],
         photos: BTreeMap::new(),

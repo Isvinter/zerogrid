@@ -160,10 +160,19 @@ fn strongest(pixels: &[&Pixel], count: f32, least: &Least) -> Option<[u8; 3]> {
 /// rather than one, being anthracite, a page takes one of its later colours.
 pub fn choose_colours(calendar: &mut Calendar) {
     let pages: Vec<Page> = calendar.pages().collect();
-    let choices: Vec<Vec<[u8; 3]>> = pages
-        .iter()
-        .map(|page| colours_of(calendar, *page))
-        .collect();
+    choose_colours_of(calendar, &pages);
+}
+
+/// The same for some pages only: the others keep theirs, and those chosen go with
+/// them.
+pub(super) fn choose_colours_of(calendar: &mut Calendar, some: &[Page]) {
+    let pages: Vec<Page> = calendar.pages().collect();
+    let choices = pages.iter().map(|page| match page {
+        page if some.contains(page) => colours_of(calendar, *page),
+        Page::Cover => vec![calendar.cover.colour],
+        Page::Month(sheet) => vec![calendar.sheets[*sheet].colour],
+    });
+    let choices: Vec<Vec<[u8; 3]>> = choices.collect();
     for (page, colour) in pages.into_iter().zip(best_together(&choices)) {
         match page {
             Page::Cover => calendar.cover.colour = colour,

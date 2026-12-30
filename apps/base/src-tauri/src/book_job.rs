@@ -47,8 +47,10 @@ impl From<StoreError> for Halted {
             // Nobody reads it: there is no book any more.
             StoreError::Gone => "Das Buch ist gelöscht.",
             StoreError::Finished => "Das Buch ist schon fertig.",
-            // This book is not edited while it is made, and it has no birthdays.
+            // This book is not edited while it is made, and the rest is of calendars.
             StoreError::Edit(_)
+            | StoreError::CalendarEdit(_)
+            | StoreError::NoSpace
             | StoreError::DaysDamaged
             | StoreError::DaysNewer
             | StoreError::Days(_) => NOT_WRITTEN,

@@ -16,6 +16,7 @@ use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 use crate::error::CommandError;
 use crate::library::notes::Pending;
 
+mod edited;
 mod made;
 mod page;
 mod year;

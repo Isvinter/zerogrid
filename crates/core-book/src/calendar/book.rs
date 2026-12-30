@@ -15,7 +15,8 @@ use crate::templates::Rect;
 use crate::texts::month_name;
 use crate::when::LocalTime;
 
-/// Of the shape a [`Calendar`] is stored in; to be raised when it changes.
+/// Of the shape a [`Calendar`] is stored in; to be raised when it changes, but for
+/// a field that has a default.
 pub const CALENDAR_VERSION: u32 = 1;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +43,9 @@ pub struct Calendar {
 pub struct CoverSheet {
     pub photo: Option<Uuid>,
     pub colour: [u8; 3],
+    /// Whether the user chose the colour, so that it stays when the photo changes.
+    #[serde(default)]
+    pub picked: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +54,9 @@ pub struct MonthSheet {
     /// In the order of the fields of the cut; `None` is an empty field.
     pub photos: Vec<Option<Uuid>>,
     pub colour: [u8; 3],
+    /// As that of the cover.
+    #[serde(default)]
+    pub picked: bool,
     /// For each photo its month, if it is another one than that of the sheet.
     pub from: Vec<Option<(i32, u8)>>,
 }
@@ -173,6 +180,23 @@ impl Calendar {
                 format!("{month} {year}")
             }
         }
+    }
+
+    /// What each field of a page has, in their order; none for a page there is not.
+    pub(super) fn on_page(&self, page: Page) -> Vec<Option<Uuid>> {
+        let fields = page_fields(self, page).into_iter();
+        fields.map(|(_, photo)| photo).collect()
+    }
+
+    /// The page and the field a photo stands in.
+    pub fn place_of(&self, photo: Uuid) -> Option<(Page, usize)> {
+        self.pages().find_map(|page| {
+            let field = self
+                .on_page(page)
+                .iter()
+                .position(|on| *on == Some(photo))?;
+            Some((page, field))
+        })
     }
 
     /// The photos of a page, those of the largest fields first.

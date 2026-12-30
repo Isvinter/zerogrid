@@ -315,6 +315,6 @@ fn same_time(a: LocalTime, b: LocalTime) -> bool {
 }
 
 /// Whether two times are of the same moment.
-pub(super) fn close(a: i64, b: i64) -> bool {
+pub(in crate::calendar) fn close(a: i64, b: i64) -> bool {
     a.abs_diff(b) <= SERIES_MS
 }

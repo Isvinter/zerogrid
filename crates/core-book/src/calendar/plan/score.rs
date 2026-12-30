@@ -19,7 +19,7 @@ const EMPTY: f32 = 1000.0;
 /// for the cuts of two neighbours nor for all else a photo is worth elsewhere.
 const EMPTY_AT_HOME: f32 = 200.0;
 /// For two sheets in a row with the same cut, or a mirrored one.
-const ALIKE: f32 = 30.0;
+pub(in crate::calendar) const ALIKE: f32 = 30.0;
 /// For each sheet with four photos beyond two, and for one in a month without
 /// many good photos.
 const FOURS: f32 = 30.0;

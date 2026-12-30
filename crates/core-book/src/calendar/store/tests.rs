@@ -1,7 +1,9 @@
 //! Those of a run, and of files that are damaged or newer, are in the parts.
 
+mod copied;
 mod damaged;
 mod run;
+mod steps;
 
 use std::fs;
 

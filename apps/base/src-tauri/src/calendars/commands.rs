@@ -7,13 +7,14 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use core_app::App;
-use core_book::calendar::{Asked, Holidays, Preset};
+use core_book::calendar::{Asked, CalendarEdit, Holidays, Preset};
 use core_storage::Scope;
 use jiff::Timestamp;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
 use super::check::{CalendarCheck, check};
+use super::edit::{Candidates, checked};
 use super::forms::{CalendarsOverview, OpenCalendar, PresetView};
 use super::job::{self, Work};
 use super::{Calendars, Count, Started};
@@ -245,6 +246,77 @@ pub async fn calendar_set_days(
 ) -> CommandResult<OpenCalendar> {
     storing(handle, move |calendars, scope| {
         calendars.set_days(scope, id, holidays, hidden)
+    })
+    .await
+}
+
+/// Changes the calendar and gives it back; one that changes nothing is no step to take
+/// back. `edit` as [`CalendarEdit`], with sheets and fields from 0; a photo of the
+/// search that is put in is read in first. If it fails, nothing changed, but for `io`,
+/// as with a book. `book_busy` only for the one that is being made.
+/// `calendars:changed` does not follow. Codes besides: `calendar_not_here`,
+/// `calendar_no_other`, `calendar_crop`, `calendar_no_proposal`, `calendar_too_long`
+/// with `most`, `calendar_photo_gone`, `calendar_photo`, `busy`.
+#[tauri::command]
+pub async fn calendar_edit(
+    handle: AppHandle,
+    id: Uuid,
+    edit: CalendarEdit,
+) -> CommandResult<OpenCalendar> {
+    let edit = checked(edit)?;
+    let bringing = edit.clone();
+    let new = blocking(handle.clone(), move |handle| {
+        let scope = handle.state::<Accounts>().scope();
+        let calendars = handle.state::<Calendars>();
+        calendars.new_photo(scope, id, &bringing, |photo| {
+            let (app, photos) = (handle.state::<App>(), handle.state::<Photos>());
+            photos.found(&app, owner_of(scope)?, photo, &zone())
+        })
+    });
+    let new = new.await?;
+    storing(handle, move |calendars, scope| {
+        calendars.edit(scope, id, edit, new)
+    })
+    .await
+}
+
+/// Takes back the last of up to 50 changes, of any kind, and gives the calendar back;
+/// as it is if there is none, see `undo` there. Else as `calendar_edit`.
+#[tauri::command]
+pub async fn calendar_undo(handle: AppHandle, id: Uuid) -> CommandResult<OpenCalendar> {
+    storing(handle, move |calendars, scope| calendars.undo(scope, id)).await
+}
+
+/// Makes a second calendar with another title, and opens that. Codes besides:
+/// `calendar_too_long` with `most`, `calendar_no_space`, `book_busy`.
+#[tauri::command]
+pub async fn calendar_copy(
+    handle: AppHandle,
+    id: Uuid,
+    title: String,
+) -> CommandResult<OpenCalendar> {
+    let copied = storing(handle.clone(), move |calendars, scope| {
+        calendars.copy(scope, id, &title, &core_share::free_space)
+    });
+    let copied = copied.await?;
+    changed(&handle);
+    Ok(copied)
+}
+
+/// The photos a sheet can have, from 0, or the cover without one. Codes besides:
+/// `calendar_not_here`.
+#[tauri::command]
+pub async fn calendar_candidates(
+    handle: AppHandle,
+    id: Uuid,
+    sheet: Option<usize>,
+) -> CommandResult<Candidates> {
+    blocking(handle, move |handle| {
+        let accounts = handle.state::<Accounts>();
+        let calendars = handle.state::<Calendars>();
+        let (app, photos) = (handle.state::<App>(), handle.state::<Photos>());
+        let of = (&*app, &*photos, &zone());
+        calendars.candidates(of, &|| accounts.scope(), id, sheet)
     })
     .await
 }

@@ -12,8 +12,9 @@ use std::fmt;
 use uuid::Uuid;
 
 use self::improve::best_year;
+pub(super) use self::score::ALIKE;
 use self::supply::Supply;
-pub(super) use self::supply::{is_copy_of, is_view};
+pub(super) use self::supply::{close, is_copy_of, is_view};
 use super::{Cut, Offer, Shot, Wanted, arrange};
 use crate::picture::Measured;
 use crate::select::Judgement;

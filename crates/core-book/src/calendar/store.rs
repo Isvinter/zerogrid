@@ -1,9 +1,12 @@
 //! The calendars on the disk, beside the books and with the same care: each in
-//! a folder of its own, `calendars/<id>/{state,done,calendar,proposal}.json` and
-//! its pictures. Between them are the lists of birthdays, see
+//! a folder of its own, `calendars/<id>/{state,done,calendar,proposal}.json`, the
+//! [`steps`] back and its pictures. Between them are the lists of birthdays, see
 //! [`own_days`](super::own_days). Only the user may read these files.
 
+mod added;
 mod asked;
+mod copied;
+mod steps;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -12,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use self::added::{FoundPhoto, NewPhoto};
 pub use self::asked::{Asked, Period, Sources};
 
 use super::{CALENDAR_VERSION, Calendar, Page, page_key, tidy_copies};
@@ -41,6 +45,10 @@ pub struct CalendarState {
     pub owner: Option<Uuid>,
     pub asked: Asked,
     pub created_ms: i64,
+    /// From when a number of months is counted back, if not from then: for a copy that
+    /// is when the first one was made.
+    #[serde(default)]
+    pub counted_from_ms: Option<i64>,
     pub stage: Progress,
     /// What the user should know about how the calendar was made.
     pub remarks: Vec<String>,
@@ -57,6 +65,13 @@ impl fmt::Debug for CalendarState {
             .field("stage", &self.stage)
             .field("remarks", &self.remarks.len())
             .finish()
+    }
+}
+
+impl CalendarState {
+    /// The day the period it was asked for ends with.
+    pub fn counted_from_ms(&self) -> i64 {
+        self.counted_from_ms.unwrap_or(self.created_ms)
     }
 }
 
@@ -166,11 +181,12 @@ impl Calendars {
             owner,
             asked: asked.clone(),
             created_ms: now_ms(),
+            counted_from_ms: None,
             stage: Progress::Unfinished(Why::Stopped),
             remarks: Vec::new(),
         };
         self.folders
-            .add(|new| self.folders.write(new, STATE, &state))
+            .add(|new, _| self.folders.write(new, STATE, &state))
     }
 
     /// Where its pictures are: the copies in `photos`.
@@ -282,6 +298,8 @@ impl Calendars {
     fn tidy_unchanged(&self, id: Uuid) {
         if let (Ok(mut calendar), Ok(proposal)) = (self.calendar(id), self.proposal(id))
             && calendar == proposal
+            // One that was changed and changed back may need more.
+            && self.steps(id).is_ok_and(|steps| steps.is_empty())
         {
             let _ = tidy_copies(&mut calendar, &self.folder(id));
         }
@@ -297,24 +315,6 @@ impl Calendars {
     pub fn proposal(&self, id: Uuid) -> Result<Calendar, StoreError> {
         let file = self.folder(id).join(PROPOSAL);
         folders::read_version(&file, CALENDAR_VERSION..=CALENDAR_VERSION)
-    }
-
-    /// Reads, changes and stores in one go; changes of one calendar wait for each
-    /// other. If `change` fails, nothing is stored. It must not write to the same
-    /// calendar through a [`Calendars`], nor look at it in the list: that would
-    /// wait for ever.
-    pub fn change<T>(
-        &self,
-        id: Uuid,
-        change: impl FnOnce(&mut Calendar) -> Result<T, StoreError>,
-    ) -> Result<T, StoreError> {
-        alone(id, || {
-            self.state(id)?;
-            let mut calendar = self.calendar(id)?;
-            let result = change(&mut calendar)?;
-            self.write_lasting(id, CALENDAR, &calendar)?;
-            Ok(result)
-        })
     }
 
     /// Also deletes a damaged calendar.

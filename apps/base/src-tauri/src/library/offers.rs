@@ -69,14 +69,11 @@ impl Photos {
             None => faces_of(&library.face_places(owner)?),
         };
         let days = days_of(period, zone, now_ms);
-        let taken = |photo: &Photo| {
-            let ms = photo.when.as_ref()?.local_ms;
-            let is_in = days.as_ref()?.contains(&civil_of(ms)?.date());
-            is_in.then_some(LocalTime(ms))
-        };
         let mut offers = Offers::default();
         for photo in all.photos.iter().filter(|photo| is_from(photo, sources)) {
-            let Some(taken) = taken(photo) else { continue };
+            let Some(taken) = taken_in(photo, days.as_ref()) else {
+                continue;
+            };
             let file = match &photo.file {
                 Some(file) => Some(self.data_dir.join(file)),
                 None => reachable.files.remove(&photo.hit.id),
@@ -105,20 +102,27 @@ impl Photos {
     }
 }
 
-fn is_chosen(folder: &Uuid, sources: &Sources) -> bool {
+pub(super) fn is_chosen(folder: &Uuid, sources: &Sources) -> bool {
     let chosen = sources.folders.as_ref();
     chosen.is_none_or(|chosen| chosen.contains(folder))
 }
 
+/// When it was taken, if that is on one of these days.
+pub(super) fn taken_in(photo: &Photo, days: Option<&RangeInclusive<Date>>) -> Option<LocalTime> {
+    let ms = photo.when.as_ref()?.local_ms;
+    let is_in = days?.contains(&civil_of(ms)?.date());
+    is_in.then_some(LocalTime(ms))
+}
+
 /// A photo of a tour that is in a folder too is of both.
-fn is_from(photo: &Photo, sources: &Sources) -> bool {
+pub(super) fn is_from(photo: &Photo, sources: &Sources) -> bool {
     let mut folders = photo.folders.iter();
     sources.tours && photo.hit.tour || folders.any(|folder| is_chosen(folder, sources))
 }
 
 /// Where the faces are on each photo, by its content. The largest first, and always in
 /// the same order: the same photos are to make the same calendar.
-fn faces_of<'a>(
+pub(super) fn faces_of<'a>(
     faces: impl IntoIterator<Item = &'a FacePlace>,
 ) -> HashMap<[u8; 32], Vec<[f32; 4]>> {
     let mut faces: Vec<&FacePlace> = faces.into_iter().collect();
@@ -134,7 +138,11 @@ fn faces_of<'a>(
 /// The first and the last day, as clocks here showed them. Months are counted back
 /// from today, which is the last day: so a year has each day of the year once.
 /// `None`: there is no such day.
-fn days_of(period: &Period, zone: &TimeZone, now_ms: i64) -> Option<RangeInclusive<Date>> {
+pub(super) fn days_of(
+    period: &Period,
+    zone: &TimeZone,
+    now_ms: i64,
+) -> Option<RangeInclusive<Date>> {
     match *period {
         Period::All => Some(Date::MIN..=Date::MAX),
         Period::Months(months) => {

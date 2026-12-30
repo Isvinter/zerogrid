@@ -70,17 +70,18 @@ impl Folders {
     }
 
     /// Makes a new one with the folder of the copies in it, as a run never makes
-    /// that. It is there only once `fill` has written its files.
+    /// that. It is there only once `fill` has written its files, which gets the folder
+    /// and the id.
     pub fn add(
         &self,
-        fill: impl FnOnce(&Path) -> Result<(), StoreError>,
+        fill: impl FnOnce(&Path, Uuid) -> Result<(), StoreError>,
     ) -> Result<Uuid, StoreError> {
         let id = Uuid::now_v7();
         let new = self.root.join(format!("{NEW}{id}"));
         alone(id, || {
             let made = fs::create_dir_all(new.join(PHOTOS))
                 .map_err(StoreError::from)
-                .and_then(|()| fill(&new))
+                .and_then(|()| fill(&new, id))
                 .and_then(|()| Ok(sync_dir(&new)?))
                 .and_then(|()| Ok(fs::rename(&new, self.folder(id))?))
                 .and_then(|()| Ok(sync_dir(&self.root)?));
