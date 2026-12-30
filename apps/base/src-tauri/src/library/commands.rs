@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use super::find::{Found, Query, zone};
 use super::job::{self, Told, Work};
+use super::on_tour::FolderPhoto;
 use super::photo::PhotoInfo;
 use super::{FolderView, Photos, Started};
 use crate::account::Accounts;
@@ -214,6 +215,18 @@ pub async fn library_find(handle: AppHandle, query: Query) -> CommandResult<Foun
     blocking(handle, move |handle| {
         let photos = handle.state::<Photos>();
         photos.find(&handle.state::<App>(), &query, &zone())
+    })
+    .await
+}
+
+/// The photos of the folders that were taken on this tour or flight, by time. None if
+/// there is no library or nobody is signed in. Codes: `not_found`, and `busy` if the
+/// account changed meanwhile.
+#[tauri::command]
+pub async fn library_on_tour(handle: AppHandle, track: Uuid) -> CommandResult<Vec<FolderPhoto>> {
+    blocking(handle, move |handle| {
+        let photos = handle.state::<Photos>();
+        photos.on_tour(&handle.state::<App>(), track, &zone())
     })
     .await
 }

@@ -3,7 +3,8 @@
  * (rail, rows of the overviews, "⋯") comes from `design/icons.ts`; notes: mic, pencil; photo view: x,
  * chevron-left, chevron-right, trash-2; sync state of a tour: check,
  * arrow-up, cloud-download, circle-alert; the row "Körperdaten": activity;
- * the area "Kreativ": book-image; a photo without a picture: image-off.
+ * the area "Kreativ": book-image; a photo without a picture: image-off;
+ * photo folders: folder.
  */
 import { ZG_ICONS, type ZgIcon } from "./design/icons";
 import type { ViewName } from "./shell";
@@ -18,6 +19,12 @@ export function icon(name: ZgIcon, size = 22): string {
 
 const CREATIVE_BODY =
   '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/><path d="m20 13.7-2.1-2.1a2 2 0 0 0-2.8 0L9.7 17"/><circle cx="10" cy="8" r="2"/>';
+
+const FOLDER_BODY =
+  '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>';
+
+/** On the tile of a photo that lies in a photo folder. */
+export const FOLDER_MARK = svg(FOLDER_BODY, 12);
 
 /** The areas of the rail, 20 px above their names. */
 export const ICONS: Record<ViewName, string> = {
@@ -47,10 +54,7 @@ export const SETTINGS_ICONS = {
   about: icon("about", 18),
   body: svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>', 18),
   "creative-models": svg(CREATIVE_BODY, 18),
-  folders: svg(
-    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
-    18,
-  ),
+  folders: svg(FOLDER_BODY, 18),
   people: svg(
     '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
     18,

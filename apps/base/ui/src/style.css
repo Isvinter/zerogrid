@@ -482,9 +482,16 @@ button.icon svg { display: block; margin: auto; }
   display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden;
 }
 /* The tiles of a photo: in the filmstrip and in the tab "Fotos" of a tour alike, see photos.ts. */
-:is(#filmstrip, #tab-photos) button { padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
+:is(#filmstrip, #tab-photos) button { position: relative; padding: 0; overflow: hidden; border: 2px solid transparent; background: var(--bg); }
 :is(#filmstrip, #tab-photos) button img { width: 100%; height: 100%; object-fit: cover; display: block; }
 :is(#filmstrip, #tab-photos) button.selected { border-color: var(--accent); }
+/* A photo of a photo folder. On a ground of its own, as the picture may have any colour. */
+.photo-mark {
+  position: absolute; right: 2px; bottom: 2px; display: grid; place-items: center; width: 18px; height: 18px;
+  border-radius: 5px; background: var(--bg); color: var(--text);
+}
+/* Loaded once more behind the text that stands there. */
+:is(#filmstrip, #tab-photos) button img.again { position: absolute; inset: 0; visibility: hidden; }
 /* A photo whose file is not on this computer: its text instead of the picture. */
 :is(#filmstrip, #tab-photos) button.pending { cursor: default; }
 #filmstrip button { flex: none; width: 62px; height: 62px; }
@@ -503,6 +510,10 @@ button.icon svg { display: block; margin: auto; }
 #photo-viewer header, #photo-viewer footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #photo-viewer header div { display: flex; flex-direction: column; min-width: 0; }
 #photo-viewer img { flex: 1; min-height: 0; width: 100%; object-fit: contain; background: var(--rail); border-radius: 6px; }
+#photo-gone { flex: 1; min-height: 0; background: var(--rail); border-radius: 6px; font-size: 14px; }
+#photo-gone[hidden] { display: none; }
+/* It only takes the focus so that the keys leaf. */
+#photo-viewer:focus { outline: none; }
 #photo-viewer .meta, #photo-hover figcaption { color: var(--muted); font-size: 12px; }
 #photo-details { margin: 0; }
 /* The photo matters more: in a small view a long label scrolls. */

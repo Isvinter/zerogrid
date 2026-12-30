@@ -320,6 +320,10 @@ fn snapshot(db: &mut Storage, scope: Scope, ids: &Ids) -> Vec<String> {
             out(db.sync_file(ids.media, "photo")),
             out(db.sync_file(ids.track, "failed")),
             out(db.sync_files_by_sha(&[1; 32])),
+            out(db.photos_around(ids.track, 0..=i64::MAX).map(|photos| {
+                let ids = photos.iter().map(|photo| photo.media);
+                ids.collect::<Vec<_>>()
+            })),
             out(db.sync_uploads()),
             out(db.sync_downloads()),
             format!("{sync_states:?}"),

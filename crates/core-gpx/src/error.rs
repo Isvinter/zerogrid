@@ -12,10 +12,11 @@ pub enum GpxError {
         attribute: &'static str,
         line: usize,
     },
-    #[error("invalid number `{value}` in line {line}")]
-    InvalidNumber { value: String, line: usize },
-    #[error("invalid time `{value}` in line {line}")]
-    InvalidTime { value: String, line: usize },
+    // Without the value: errors are logged, and it may be a place or a time.
+    #[error("invalid number in line {line}")]
+    InvalidNumber { line: usize },
+    #[error("invalid time in line {line}")]
+    InvalidTime { line: usize },
     #[error("track point has a non-finite coordinate")]
     InvalidCoordinate,
     #[error("track point time is outside the representable range")]

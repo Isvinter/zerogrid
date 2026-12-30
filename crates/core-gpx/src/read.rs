@@ -221,26 +221,16 @@ impl<'a> Parser<'a> {
         text.parse::<f64>()
             .ok()
             .filter(|v| v.is_finite())
-            .ok_or_else(|| GpxError::InvalidNumber {
-                value: text.to_owned(),
-                line: self.line(),
-            })
+            .ok_or_else(|| GpxError::InvalidNumber { line: self.line() })
     }
 
     fn time(&self, text: &str) -> Result<i64, GpxError> {
         let parsed = OffsetDateTime::parse(text, &Rfc3339)
             // Some devices omit the zone designator; GPX times are UTC by definition.
             .or_else(|_| OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339))
-            .map_err(|_| GpxError::InvalidTime {
-                value: text.to_owned(),
-                line: self.line(),
-            })?;
-        i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000).map_err(|_| {
-            GpxError::InvalidTime {
-                value: text.to_owned(),
-                line: self.line(),
-            }
-        })
+            .map_err(|_| GpxError::InvalidTime { line: self.line() })?;
+        i64::try_from(parsed.unix_timestamp_nanos() / 1_000_000)
+            .map_err(|_| GpxError::InvalidTime { line: self.line() })
     }
 }
 

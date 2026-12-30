@@ -38,7 +38,7 @@ pub use message_sync::{SyncChatState, SyncMessage, SyncMessagePart};
 pub use messages::{ChatRow, ContactRow, MessageRow, NewMessage, NewPart, PartRow};
 pub use pack::{GearFields, GearRow, ModuleRow, PACK_LIST_NAMESPACE, PackListRow, pack_list_id};
 pub use pack_sync::{SyncGear, SyncPackList, SyncPackModule};
-pub use photo_labels::{LabelCount, LabelledPhoto, PhotoLabel, TourHead, TourPhoto};
+pub use photo_labels::{LabelCount, LabelledPhoto, PhotoContent, PhotoLabel, TourHead, TourPhoto};
 pub use route_sync::SyncRoute;
 pub use scope::{OwnedCounts, Scope};
 pub use storage::{

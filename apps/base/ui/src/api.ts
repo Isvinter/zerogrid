@@ -134,6 +134,15 @@ export interface AddedPhotos {
 
 export type ImportMode = "default" | "replace_track" | "recreate";
 
+/** What came of a GPX file. */
+export interface GpxImport {
+  imported: TrackRecord[];
+  /** Tours that were there already; nothing was changed. */
+  known: string[];
+  /** Its tours that were deleted in Base; only `recreate` makes them again. */
+  deleted: string[];
+}
+
 export type TourImport =
   | { kind: "imported"; track: TrackRecord; added: number }
   | { kind: "merged"; track: TrackRecord; added: number; track_changed: boolean }
@@ -1298,12 +1307,18 @@ export const api = {
   /** Whether a tour taken over from a message counts in statistics and records. */
   trackSetCounts: (track: string, counts: boolean) => invoke<void>("track_set_counts", { track, counts }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
-  trackImportGpx: (path: string, activity: Activity | null) =>
-    invoke<TrackRecord[]>("track_import_gpx", { path, activity }),
-  tourImport: (path: string, mode: ImportMode) => invoke<TourImport>("tour_import", { path, mode }),
+  /**
+   * Without `activity` the file must name one (`activity_required`). Afterwards `refreshTourValues` is due, once for
+   * all files. `account`, here and in the other imports: the user the import began with, `null` without accounts;
+   * with another one open by now nothing happens (`account_changed`).
+   */
+  trackImportGpx: (path: string, activity: Activity | null, mode: ImportMode, account: string | null) =>
+    invoke<GpxImport>("track_import_gpx", { path, activity, mode, account }),
+  tourImport: (path: string, mode: ImportMode, account: string | null) =>
+    invoke<TourImport>("tour_import", { path, mode, account }),
   /** `localOffsetMin`: minutes east of UTC of this computer at the track's start, for EXIF times without offset. */
-  tourAddPhotos: (track: string, paths: string[], localOffsetMin: number) =>
-    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin }),
+  tourAddPhotos: (track: string, paths: string[], localOffsetMin: number, account: string | null) =>
+    invoke<AddedPhotos>("tour_add_photos", { track, paths, localOffsetMin, account }),
   noteAdd: (track: string, section: number | null, text: string) =>
     invoke<MediaDetail>("note_add", { track, section, text }),
   mediaSetText: (id: string, text: string) => invoke<MediaDetail>("media_set_text", { id, text }),
@@ -1331,7 +1346,8 @@ export const api = {
   flightAdd: (hand: HandTime) => invoke<string>("flight_add", { hand }),
   flightChange: (id: string, change: FlightChange) => invoke<void>("flight_change", { id, change }),
   flightSetStartValue: (value: StartValue) => invoke<void>("flight_set_start_value", { value }),
-  flightImport: (path: string, mode: FlightMode) => invoke<FlightImport>("flight_import", { path, mode }),
+  flightImport: (path: string, mode: FlightMode, account: string | null) =>
+    invoke<FlightImport>("flight_import", { path, mode, account }),
   /** Saves the original file of the chosen recording. */
   flightExportIgc: (id: string, path: string) => invoke<void>("flight_export_igc", { id, path }),
   /** Resolves with the flight the recording is in now. */
@@ -2205,10 +2221,24 @@ export interface LibraryPhotoInfo {
   people: string[];
 }
 
+/** A photo of a photo folder that was taken on a tour. */
+export interface FolderPhoto {
+  /** As in a `LibraryHit`, not one of the photos of tours. */
+  id: string;
+  time_ms: number;
+  /** Where it was taken, else where the tour was at that time. */
+  lat: number | null;
+  lon: number | null;
+  /** Index of the section of the tour. */
+  section: number | null;
+}
+
 /** The photos of all tours and photo folders. */
 export const library = {
   find: (query: LibraryQuery) => invoke<LibraryFound>("library_find", { query }),
   photo: ({ id, tour }: LibraryHit) => invoke<LibraryPhotoInfo>("library_photo", { id, tour }),
+  /** The photos of the folders that were taken on this tour or flight, by time; those it has itself are left out. */
+  onTour: (track: string) => invoke<FolderPhoto[]>("library_on_tour", { track }),
   /** Opens the file manager with the file of a photo of a folder marked. */
   showFile: (id: string) => invoke<void>("library_show_file", { id }),
 };

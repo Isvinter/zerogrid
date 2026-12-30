@@ -55,6 +55,9 @@ import {
   type Period,
   type TourItem,
 } from "./tour-filter";
+import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
+
+speakWith(t);
 
 /** Whether the user is typing in a field that is in sight; the focus is not taken from there. */
 function typingInSight(): boolean {
@@ -67,6 +70,10 @@ function typingInSight(): boolean {
 /** What the panel needs from the page around it. */
 export interface ToursHost {
   showMessage(text: string): void;
+  /** What stands in the message line. */
+  messageText(): string;
+  /** Tells it on the sign-in page if that is there; else returns `false`. */
+  tellAtSignIn(text: string): boolean;
   showError(e: unknown): void;
   /** A notice that came by itself: it must not take away a message's button. */
   showNotice(text: string): void;
@@ -111,20 +118,22 @@ interface PhotoTarget {
 
 /** What came of the files of one import, for its summary. */
 interface ImportResult {
+  /** The account it began in, see `account` of the panel. */
+  account: string | null;
+  run: ImportRun;
   /** The last tour or flight imported. */
   tour: PhotoTarget | null;
   /** The tours that were changed. */
   changed: Set<string>;
-  /** Tracks from GPX files. */
-  tracks: number;
-  /** The activity of GPX files that name none. */
-  activity: Activity | null;
+  gpx: GpxFiles;
   /** Flights from IGC files: new ones, files that were there already, and those with or behind a question. */
   flights: { imported: number; known: number; waiting: number };
   /** Photos and notes added; `null` if none were to be. */
   media: number | null;
-  /** Files of deleted flights that are to stay deleted. */
+  /** Files of deleted tours and flights that are to stay deleted. */
   skipped: string[];
+  /** Photos that had no tour to go to. */
+  homeless: string[];
   failed: string[];
   /** Why tour files failed. */
   reasons: string[];
@@ -145,6 +154,10 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const extension = (path: string) => path.split(/[\\/]/).pop()!.split(".").pop()!.toLowerCase();
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** How long the end of an import waits for the page to hear of the change of the account. */
+const ACCOUNT_WAIT_MS = 2000;
+const ACCOUNT_POLL_MS = 50;
 
 /** How many file names a message has at most. */
 const NAMES_SHOWN = 3;
@@ -301,6 +314,10 @@ export class ToursPanel {
   /** Imports run one after the other, see `importPaths`. */
   private imports: Promise<void> = Promise.resolve();
   private importsLeft = 0;
+  private readonly importLine = new ProgressLine({
+    text: () => this.host.messageText(),
+    show: (text) => this.host.showMessage(text),
+  });
   /** The summaries of the imports since none was left. */
   private summary: string[] = [];
   /** Counts `replaceMedia` calls, see `load`. */
@@ -338,6 +355,8 @@ export class ToursPanel {
     },
     (read) => this.applyRead(read),
   );
+  /** Whose tours these are; `null` without accounts, or while nobody is signed in. */
+  private account: string | null = null;
   /** Whether an account is open: only then do tours and flights have a sign of their sync state. */
   private syncing = false;
   /** The sync state of each tour and flight of the open account, read with the list. */
@@ -609,8 +628,12 @@ export class ToursPanel {
     await this.refresh();
   }
 
-  /** Whether the open account syncs its tours and flights: without one, none has a sign. */
-  setSyncing(on: boolean): void {
+  /** The user whose account is open; without one, no tour or flight has a sign of its sync state. */
+  setAccount(account: string | null): void {
+    // It may name files of the last account.
+    if (account !== this.account) this.summary = [];
+    this.account = account;
+    const on = account !== null;
     if (on === this.syncing) return;
     this.syncing = on;
     this.states = {};
@@ -1056,6 +1079,11 @@ export class ToursPanel {
     this.renderDetail();
     this.notify();
     // After the filmstrip heard of the tour: it counts what it shows.
+    this.showPhotoCount();
+  }
+
+  /** The number on the photos tab. */
+  showPhotoCount(): void {
     const photos = this.countPhotos();
     $("tab-button-photos").textContent = photos > 0 ? t("tours.tab.photos_count", { count: photos }) : t("tours.tab.photos");
   }
@@ -1372,14 +1400,16 @@ export class ToursPanel {
    * new tours, IGC files as flights, photos into the tour imported with them, else into the one shown
    * now. A file that fails does not stop the others. The button, drag and drop
    * and the self-test all come here. An import started while another one runs
-   * waits for it; their summaries are shown together.
+   * waits for it; their summaries are shown together. An import belongs to the
+   * account it was started in, and ends with it.
    */
   importPaths(paths: string[]): Promise<void> {
     const shown = this.detail && { id: this.detail.record.id, item: this.itemOf(this.detail) };
+    const account = this.account;
     if (this.importsLeft === 0) this.summary = [];
     this.importsLeft += 1;
     const run = this.imports
-      .then(() => this.importNow(paths, shown))
+      .then(() => this.importNow(paths, shown, account))
       .finally(() => {
         this.importsLeft -= 1;
       });
@@ -1387,66 +1417,109 @@ export class ToursPanel {
     return run;
   }
 
-  private async importNow(paths: string[], shown: PhotoTarget | null): Promise<void> {
+  private async importNow(paths: string[], shown: PhotoTarget | null, account: string | null): Promise<void> {
+    const moved = () => this.account !== account;
     const result: ImportResult = {
+      account,
+      run: new ImportRun({
+        moved,
+        failed: (path, e) => {
+          result.failed.push(path);
+          result.reasons.push(this.host.describeError(e));
+        },
+        // The summary of an import before this one stays in sight.
+        tell: (progress) => this.importLine.tell([...this.summary, progress].join(" · ")),
+      }),
       tour: null,
       changed: new Set(),
-      tracks: 0,
-      activity: null,
+      // Not `api.trackImportGpx` itself: a self-test may put another one in its place.
+      gpx: new GpxFiles({ take: (...file) => api.trackImportGpx(...file, account), activity: () => this.host.gpxActivity() }),
       flights: { imported: 0, known: 0, waiting: 0 },
       media: null,
       skipped: [],
+      homeless: [],
       failed: [],
       reasons: [],
     };
     const tourFiles = paths.filter((path) => ["zip", "gpx", "igc"].includes(extension(path)));
     const photos = paths.filter((path) => PHOTO_EXTENSIONS.includes(extension(path)));
     const unsupported = paths.filter((path) => !tourFiles.includes(path) && !photos.includes(path));
-    for (const path of tourFiles) {
-      try {
-        if (extension(path) === "zip") await this.importPackage(path, result);
-        else if (extension(path) === "igc") await this.importFlight(path, result);
-        else await this.importGpx(path, result);
-      } catch (e) {
-        result.failed.push(path);
-        result.reasons.push(this.host.describeError(e));
-      }
-    }
+    await result.run.each(tourFiles, async (path) => {
+      if (extension(path) === "zip") await this.importPackage(path, result);
+      else if (extension(path) === "igc") await this.importFlight(path, result);
+      else await this.importGpx(path, "default", result);
+    });
+    await this.askForDeleted(result);
     // Photos meant for a tour of this import must not end up in another one.
     const target = tourFiles.length > 0 ? result.tour : shown;
-    if (target && photos.length > 0) await this.addPhotos(photos, target, result);
+    if (photos.length > 0 && result.run.goesOn(photos.length)) {
+      if (target) await this.addPhotos(photos, target, result);
+      else result.homeless = photos;
+    }
+    if (result.run.stopped || moved()) return this.tellStopped(result);
 
-    const lines: string[] = [];
-    if (result.tracks > 0) lines.push(t("tracks.imported", { count: result.tracks }));
-    if (result.activity) lines.push(t("tracks.imported_as", { activity: t(`activity.${result.activity}`) }));
-    const { imported, known, waiting } = result.flights;
-    if (imported > 0) lines.push(t("flights.import.imported", { flights: amount("flights", imported) }));
-    if (known > 0) lines.push(t("flights.import.known", { flights: amount("flights", known) }));
-    if (waiting > 0) lines.push(t(`flights.import.waiting.${waiting === 1 ? "one" : "many"}`, { count: waiting }));
-    if (result.media !== null) lines.push(t("tours.import.added", { count: result.media }));
+    const lines = this.importCounts(result);
     if (result.failed.length > 0) lines.push(aboutFiles("tours.import.failed", result.failed));
     // With more than one, the names have to do; the log has every reason.
     if (result.reasons.length === 1) lines.push(result.reasons[0]!);
     if (result.skipped.length > 0) lines.push(aboutFiles("tours.import.skipped", result.skipped));
-    if (!target && photos.length > 0) {
+    if (result.homeless.length > 0) {
       lines.push(t(tourFiles.length > 0 ? "tours.import.no_tour" : "tours.no_selection"));
-      lines.push(aboutFiles("tours.import.skipped", photos));
+      lines.push(aboutFiles("tours.import.skipped", result.homeless));
     }
     if (unsupported.length > 0) lines.push(aboutFiles("tours.import.unsupported", unsupported));
     try {
       for (const id of result.changed) this.details.delete(id);
+      // Once for all files, as it looks at every tour. Nothing waits for it.
+      if (tourFiles.some((path) => extension(path) === "gpx")) {
+        api.refreshTourValues().catch((e) => this.host.describeError(e));
+      }
       await this.refresh();
-      if (result.tour) {
-        this.reveal(result.tour.id);
-        await this.select(result.tour.id);
+      if (moved()) return this.tellStopped(result);
+      const open = result.tour?.id ?? result.gpx.lastKnown;
+      if (open) {
+        this.reveal(open);
+        await this.select(open);
       } else if (this.selectedId && (target?.id === this.selectedId || result.changed.has(this.selectedId))) {
         await this.reload();
       }
     } catch (e) {
       lines.push(this.host.describeError(e));
     }
+    if (moved()) return this.tellStopped(result);
     this.summary.push(...lines);
-    this.host.showMessage(this.summary.join(" · "));
+    this.importLine.show(this.summary.join(" · "));
+  }
+
+  /** What an import brought, in numbers. */
+  private importCounts(result: ImportResult): string[] {
+    const lines = result.gpx.lines();
+    const { imported, known, waiting } = result.flights;
+    if (imported > 0) lines.push(t("flights.import.imported", { flights: amount("flights", imported) }));
+    if (known > 0) lines.push(t("flights.import.known", { flights: amount("flights", known) }));
+    if (waiting > 0) lines.push(t(`flights.import.waiting.${waiting === 1 ? "one" : "many"}`, { count: waiting }));
+    if (result.media !== null) lines.push(t("tours.import.added", { count: result.media }));
+    return lines;
+  }
+
+  /**
+   * The summary of an import whose account is no longer open: only numbers, no
+   * name of a file, and none of its tours is opened. The page clears its
+   * messages when it hears of the change, so this waits for that.
+   */
+  private async tellStopped(result: ImportResult): Promise<void> {
+    for (let waited = 0; this.account === result.account && waited < ACCOUNT_WAIT_MS; waited += ACCOUNT_POLL_MS) {
+      await new Promise((resolve) => setTimeout(resolve, ACCOUNT_POLL_MS));
+    }
+    const { failed, skipped, homeless } = result;
+    const lines = [
+      ...this.importCounts(result),
+      ...stoppedLines({ left: result.run.left, failed: failed.length, skipped: skipped.length + homeless.length }),
+    ];
+    if (lines.length === 0) return;
+    this.summary.push(...lines);
+    const text = this.summary.join(" · ");
+    if (!this.host.tellAtSignIn(text)) this.importLine.show(text);
   }
 
   private async addPhotos(photos: string[], target: PhotoTarget, result: ImportResult): Promise<void> {
@@ -1454,11 +1527,15 @@ export class ToursPanel {
     try {
       const item = target.item ?? this.itemOf(await this.load(target.id));
       const offset = -new Date(beginOf(item)).getTimezoneOffset();
-      const { added, failed } = await api.tourAddPhotos(target.id, photos, offset);
+      const { added, failed } = await api.tourAddPhotos(target.id, photos, offset, result.account);
       result.media += added.length;
       result.failed.push(...failed);
       result.changed.add(target.id);
     } catch (e) {
+      if (result.run.refused(e, photos.length)) {
+        result.media ||= null;
+        return;
+      }
       result.failed.push(...photos);
       result.reasons.push(this.host.describeError(e));
     }
@@ -1472,7 +1549,7 @@ export class ToursPanel {
       result.changed.add(step.track.id);
       result.media = (result.media ?? 0) + step.added;
     };
-    const first = await api.tourImport(path, "default");
+    const first = await api.tourImport(path, "default", result.account);
     take(first);
     let mode: ImportMode | null = null;
     if (first.kind === "deleted") {
@@ -1481,31 +1558,42 @@ export class ToursPanel {
     } else if (first.kind === "merged" && first.track_changed && (await this.confirm(t("tours.import.changed")))) {
       mode = "replace_track";
     }
-    if (mode) take(await api.tourImport(path, mode));
+    if (mode) take(await api.tourImport(path, mode, result.account));
   }
 
-  /** Imports a GPX file as before: a file without activity takes the one chosen for recording. */
-  private async importGpx(path: string, result: ImportResult): Promise<void> {
-    let imported: TrackRecord[];
-    try {
-      imported = await api.trackImportGpx(path, null);
-    } catch (e) {
-      if (!isCommandError(e) || e.code !== "activity_required") throw e;
-      const activity = this.host.gpxActivity();
-      imported = await api.trackImportGpx(path, activity);
-      result.activity = activity;
-    }
-    result.tracks += imported.length;
-    const [first] = imported;
+  /** Imports what of a GPX file is not there yet; `recreate` also makes its deleted tours again. */
+  private async importGpx(path: string, mode: "default" | "recreate", result: ImportResult): Promise<void> {
+    const made = await result.gpx.take(path, mode);
+    const [first] = made;
     if (first) result.tour = { id: first.id, item: tourItem(first) };
+    // One made again has the id it had.
+    for (const { id } of made) result.changed.add(id);
+  }
+
+  /** Asks once whether the tours from GPX files that were deleted in Base are to come back. */
+  private async askForDeleted(result: ImportResult): Promise<void> {
+    const question = result.gpx.question();
+    if (question === null) return;
+    const files = result.gpx.counts.deleted;
+    if (!result.run.goesOn(files.length)) return;
+    // The new tours are in the list while the user thinks; a failure shows at the end, when it is read again.
+    await this.refresh().catch(() => undefined);
+    try {
+      if (await this.confirm(question)) await result.run.each(files, (path) => this.importGpx(path, "recreate", result));
+      else result.skipped.push(...files);
+    } catch (e) {
+      // Nobody could be asked; what was imported is shown all the same.
+      result.skipped.push(...files);
+      result.reasons.push(this.host.describeError(e));
+    }
   }
 
   /** Imports an IGC file; asks if its flight was deleted in Base. */
   private async importFlight(path: string, result: ImportResult): Promise<void> {
-    let done = await api.flightImport(path, "default");
+    let done = await api.flightImport(path, "default", result.account);
     if (done.kind === "deleted") {
       if (await this.confirm(t("flights.import.deleted", { date: day(done.start_ms) }))) {
-        done = await api.flightImport(path, "recreate");
+        done = await api.flightImport(path, "recreate", result.account);
       }
       if (done.kind === "deleted") {
         result.skipped.push(path);

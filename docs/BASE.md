@@ -158,6 +158,18 @@ gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ih
   geänderten Track ersetzt oder eine gelöschte Tour neu anlegt. GPX-Dateien werden eigene Touren.
   Fotos kommen in die Tour, die mit ihnen importiert wird, sonst in die gerade gezeigte. Eine
   Datei mit Fehler hält die anderen nicht auf; am Ende steht da, welche fehlen.
+- **Viele GPX-Dateien auf einmal:** Wähle sie zusammen aus, auch mehrere hundert. Ab 10 Dateien steht der
+  Fortschritt in der Meldungszeile („Importiert 120 von 429 …“).
+  - **Schon da:** Haben alle Punkte eine Zeit, erkennt Base die Aufzeichnung an Zeit und Ort der Punkte wieder,
+    auch in einer Datei mit anderem Namen. Sie kommt nicht zweimal, und die Tour bleibt, wie sie ist, auch mit
+    deinem Namen und deiner Sportart. Am Ende steht, wie viele schon da waren. Fehlen Zeiten, wird die
+    Datei jedes Mal eine neue Tour.
+  - **Nicht wiedererkannt:** Touren, die anders nach Base kamen (etwa aus Trail) oder vor Ende Dezember 2026 aus GPX
+    importiert wurden, erkennt Base nicht. Ihre GPX-Datei wird eine zweite Tour.
+  - **In Base gelöscht:** Base fragt am Ende einmal für alle, ob es diese Touren wieder anlegen soll.
+  - **Mit Konten:** Zwei Konten können dieselbe Datei importieren, jedes hat dann seine eigene Tour. Wechselt das
+    Konto während des Imports, hört Base auf und sagt, wie viele Dateien nicht mehr drankamen. Hast du dieselbe Tour
+    auf einem anderen Gerät schon geändert oder gelöscht, gilt nach dem Abgleich der Stand von dort.
 - **Löschen:** „⋯ → Löschen“ in der offenen Tour fragt vorher und nennt, wie viele Fotos und
   Notizen die Tour enthält.
 - **Sportart:** In der offenen Tour steht die Sportart als Auswahl vor dem Datum; sie stellt
@@ -177,6 +189,23 @@ gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ih
   Vorschaubilder und HEIC-Fotos brauchen `ffmpeg` mit `ffprobe` (für HEIC aus Kacheln, wie vom
   iPhone, getestet mit Version 8). Wie du Fotos nach dem findest, was darauf ist, steht unter
   [Fotos einordnen und finden](#fotos-einordnen-und-finden).
+- **Fotos aus deinen Fotoordnern:** Eine Tour zeigt auch die Fotos der [Fotoordner](#fotoordner), die auf ihr
+  entstanden sind: nach der Zeit zwischen ihren eigenen, im Raster, im Filmstreifen, auf der Karte und groß. Die Kachel
+  hat ein kleines Ordner-Zeichen, in der großen Ansicht steht „Aus einem Fotoordner“. **Base zeigt sie nur:** Es kopiert
+  nichts, der Abgleich nimmt sie nicht mit, und „Löschen“ und „Senden“ gibt es für sie nicht.
+  - **Das Foto sagt, wo es entstand:** Es gehört dazu, wenn das höchstens 1 km neben der Strecke war und höchstens
+    90 Minuten vor dem Beginn oder nach dem Ende.
+  - **Es sagt das nicht:** Dann gelten höchstens 15 Minuten vor dem Beginn oder nach dem Ende. Auf der Karte steht es dort,
+    wo die Tour zu dieser Zeit war. So kann auch einmal ein fremdes Foto dabei sein.
+  - **Nur der Tag ist bekannt** (etwa bei WhatsApp): Es gehört nie dazu.
+  - Ruht die Aufzeichnung länger als 24 Stunden, gelten diese Zeiten vor und nach der Pause für sich: Die Fotos
+    dazwischen gehören nicht dazu.
+  - Es zählt die Uhrzeit, die die Kamera zeigte, in der Zeitzone dieses Rechners. Passt ein Foto zu zwei Touren,
+    zeigen es beide. Für Flüge mit Aufzeichnung gilt dasselbe. Angehakte Touren zeigen auf der Karte nur ihre eigenen
+    Fotos.
+  - Hat eine Tour oder ein Flug dasselbe Foto schon selbst, siehst du es nur einmal, als deren eigenes. Löschst du es dort,
+    steht danach das aus dem Fotoordner da.
+  - Ist der Ordner gerade nicht angeschlossen, bleiben die kleinen Vorschauen; groß steht „Datei fehlt“.
 - **Notizen:** Der Reiter „Notizen“ zeigt Sprach- und Textnotizen nach Zeit. Ein Klick öffnet
   eine Notiz im Textfeld; gespeichert wird nach einer kurzen Tipppause, beim Verlassen des
   Felds, beim Wechsel zu einer anderen Notiz oder Tour und beim Schließen des Fensters. „＋ Neue Notiz“ gehört zum Abschnitt, der im Reiter „Abschnitte“
@@ -276,7 +305,8 @@ Landschaft, Menschen, Unterkunft, Bauwerk und Detail. Beides geht auch zusammen.
   weiter durch alle Fotos der Tour.
 - **„alle Touren“** sucht überall und zeigt zu jedem Foto Tour und Tag, zuerst 60 Fotos, dann „Mehr zeigen“.
   Ein Klick öffnet die Tour mit dem Foto. „alle Touren“ ist danach aus, das Suchwort bleibt: Einmal
-  anhaken, und du bist wieder bei den Treffern.
+  anhaken, und du bist wieder bei den Treffern. Fotos aus Fotoordnern findet das nicht, dafür ist der Bereich
+  [Fotos](#fotos-alle-auf-einmal) da. In der offenen Tour findet die Suche auch sie, sobald sie im Bereich **Fotos** eingeordnet sind.
 
 Satz und Stichwörter stehen auch in der großen Fotoansicht. Ändern kannst du sie nicht.
 
@@ -319,6 +349,9 @@ es bei jedem Start und wenn du auf „Neu einlesen“ klickst.
 **Was Base liest:** JPEG, HEIC, PNG und WebP. Videos, RAW-Dateien und Verknüpfungen lässt es aus und sagt,
 wie viele es waren. Für die kleinen Vorschauen, für HEIC in groß (auch für AVIF-Bilder, die auf `.heic`
 enden) und zum Einordnen muss `ffmpeg` installiert sein. Dateien mit der Endung `.avif` liest Base nicht.
+
+**In den Touren:** Die Fotos, die auf einer Tour oder einem Flug entstanden sind, siehst du auch dort. Welche das
+sind, steht unter [Touren](#touren).
 
 **Doppelte Fotos:** Liegt dasselbe Foto mehrmals in deinen Ordnern, zeigt und zählt Base es nur einmal.
 

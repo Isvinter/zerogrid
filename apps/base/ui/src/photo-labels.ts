@@ -3,21 +3,23 @@
  * "Fotos", the label in the large view, and "Fotos einordnen" for all
  * photos in "Einstellungen → Kreativ". Only what is in sight asks the core.
  */
-import { people, photoSearch, type FacesState, type FoundPhoto, type LabelState, type PhotoLabel, type TrackDetail } from "./api";
+import { library, people, photoSearch, type FacesState, type FoundPhoto, type LabelState, type LibraryHit, type PhotoLabel, type TrackDetail } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
+import { keyOf } from "./library-logic";
 import { PhotoHits } from "./photo-hits";
 import type { LabelRun } from "./photo-run";
 import { LabelLine, PhotoFinder } from "./photo-search";
 import { looksFor, NamedPersons, openLine, readKnown, ShownLabel, type Known, type Query } from "./photo-search-logic";
 import type { PhotoStrip } from "./photos";
 import { beginOf, isFlight, isUsable } from "./tour-filter";
+import { folderHits, folderQuery } from "./tour-photos";
 import { day, type ToursPanel } from "./tours";
 
 export interface PhotoLabelsHost {
   openSettings(): void;
   /** This photo is in large now, or none. */
-  large(photo: string | null): void;
+  large(photo: LibraryHit | null): void;
   showMessage(text: string): void;
   showError(e: unknown): void;
 }
@@ -31,14 +33,15 @@ const unlabelled = ({ labelled, all }: LabelState): number => all - labelled;
 export class TourPhotoLabels {
   private readonly finder: PhotoFinder;
   private readonly label: ShownLabel;
-  /** The open tour, if it has photos that can be labelled. */
+  private inLarge: LibraryHit | null = null;
+  /** The open tour, if it shows photos. */
   private tour: string | null = null;
-  /** Its photos, and whether their files are on this computer. */
+  /** The photos it has itself, and whether their files are on this computer. */
   private known = new Map<string, boolean>();
   private state: Known | null = null;
   /** Other tours have labels; `null`: not asked since this one was opened. */
   private others: { elsewhere: boolean | null } = { elsewhere: null };
-  private readonly named = new NamedPersons(() => people.count());
+  private readonly persons = new NamedPersons(() => people.count());
   private readonly hits: PhotoHits;
   /** The tour of the hit being opened: the search stays for it. */
   private opening: string | null = null;
@@ -74,11 +77,13 @@ export class TourPhotoLabels {
       describe: (hit) => this.describe(hit),
       open: (hit) => void this.open(hit),
     });
-    this.label = new ShownLabel({ ask: async (photo) => (await photoSearch.label(photo)).label, wait: hideLabel, show: showLabel });
-    photos.onLarge((id) => {
-      this.label.of(id);
-      host.large(id);
+    this.label = new ShownLabel({ ask: () => labelOf(this.inLarge!), wait: hideLabel, show: showLabel });
+    photos.onLarge((photo) => {
+      this.inLarge = photo;
+      this.label.of(photo && keyOf(photo));
+      host.large(photo);
     });
+    photos.onFolderPhotos(() => this.selected(tours.selected()));
     run.follow({
       draw: () => this.render(),
       look: () => {
@@ -109,18 +114,18 @@ export class TourPhotoLabels {
 
   /** Somebody may have a name by now, or nobody any more. A search that is there stays: it must not go under the user's hands. */
   personsChanged(): void {
-    this.named.forget();
+    this.persons.forget();
     if (!this.state?.searchable) void this.look();
   }
 
   /** Another account is open, or none, or all persons were deleted: what is looked for may be a name. */
   peopleReset(): void {
-    this.named.forget();
+    this.persons.forget();
     this.clear();
     void this.look();
   }
 
-  /** Another tour is open, or this one was read anew. */
+  /** Another tour is open, this one was read anew, or it shows other photos of folders. */
   private selected(detail: TrackDetail | null): void {
     const tour = detail !== null && !isFlight(detail.record) && this.photos.count() > 0 ? detail.record.id : null;
     const photos = new Map<string, boolean>();
@@ -166,7 +171,7 @@ export class TourPhotoLabels {
         everywhere: () => this.finder.search.everywhere(),
         read: (all) => this.run.look(all ? null : [tour]),
         newest: () => look === this.looks,
-        named: () => this.named.any(),
+        named: () => this.named(),
         others: this.others,
       });
       if (known === null) return;
@@ -180,6 +185,23 @@ export class TourPhotoLabels {
     } catch (e) {
       if (look === this.looks) this.host.showError(e);
     }
+  }
+
+  /** Whether there is something to find without a label in any tour: somebody has a name, or photos of folders have labels. */
+  private async named(): Promise<boolean> {
+    if (await this.persons.any()) return true;
+    if (this.photos.folderPhotos().length === 0) return false;
+    return photoSearch.library().then(({ labelled }) => labelled > 0, () => false);
+  }
+
+  /** Which photos of the open tour fit, those of folders among them. */
+  private async findHere(tour: string, query: Query): Promise<Set<string>> {
+    const folder = this.photos.folderPhotos();
+    const [{ found }, ofFolders] = await Promise.all([
+      photoSearch.find(query, { tours: [tour] }),
+      folder.length === 0 ? [] : library.find(folderQuery(query, folder)).then((all) => folderHits(all, folder)),
+    ]);
+    return new Set([...found.map(({ media }) => media), ...ofFolders]);
   }
 
   private async find(): Promise<void> {
@@ -198,14 +220,16 @@ export class TourPhotoLabels {
       return;
     }
     try {
-      const { found } = await photoSearch.find(query, everywhere ? "all" : { tours: [tour] });
+      // "alle Touren" are the photos tours have themselves.
+      const all = everywhere ? (await photoSearch.find(query, "all")).found : null;
+      const here = everywhere ? null : await this.findHere(tour, query);
       if (find !== this.finds) return;
       this.query = query;
-      if (everywhere) {
-        this.hits.show(found, fresh);
-        this.found = found.length;
+      if (all !== null) {
+        this.hits.show(all, fresh);
+        this.found = all.length;
       } else {
-        this.found = this.photos.showOnly(new Set(found.map(({ media }) => media)));
+        this.found = this.photos.showOnly(here);
       }
       this.render();
     } catch (e) {
@@ -310,6 +334,11 @@ export class AllPhotoLabels {
       if (look === this.looks) this.showError(e);
     }
   }
+}
+
+/** What is known of a photo; one of a folder is another matter than one of a tour. */
+async function labelOf(photo: LibraryHit): Promise<PhotoLabel | null> {
+  return (await (photo.tour ? photoSearch.label(photo.id) : library.photo(photo))).label;
 }
 
 /** Until the label of the new photo is there, the old one leaves its room, so that the photo does not jump. */

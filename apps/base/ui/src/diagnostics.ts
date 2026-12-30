@@ -69,6 +69,9 @@
  *  - OUTDOOR_SELFTEST_CALENDAR=1: make, change, copy and save a photo calendar with
  *    drawn photos and a played Ollama, report, exit, see calendar-selftest.ts. Then
  *    with OUTDOOR_SELFTEST_CALENDAR_PART=restart: look at it after a new start.
+ *  - OUTDOOR_SELFTEST_TOUR_PHOTOS=1: import many GPX files, and the photos of a photo
+ *    folder in the tours and flights they were taken on, report, exit, see
+ *    tour-photos-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -106,12 +109,14 @@ import { flightMapSelfTest } from "./flightmap-selftest";
 import type { ReplayBar } from "./replay-bar";
 import { statsSelfTest } from "./stats-selftest";
 import { gearSelfTest } from "./gear-selftest";
+import { gpxFile, manyGpxFiles } from "./gpx-selftest";
 import { booksSelfTest, type BooksSelftestSetup } from "./books-selftest";
 import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
 import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import { tourPhotosSelfTest, type TourPhotosSetup } from "./tour-photos-selftest";
 import type { CalendarView } from "./calendar-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
@@ -129,8 +134,8 @@ import { TOUR_WIDTHS, type MapCamera, type MapView } from "./map";
 import type { RoutePanel } from "./route";
 import { notePins, type NotesTab } from "./notes";
 import { fitPhotoSize, freeMiddleOffset, parseWanted, PHOTO_SIZE_KEY, type Box, type Size } from "./photo-size";
-import { photoLabels, photoPins } from "./photos";
 import { SELECTED_TOUR_COLOR, TICKED_TOUR_COLORS, TickedColors } from "./tour-colors";
+import { labelsOf, pinsOf, tourPhotos } from "./tour-photos";
 import type { PairingPanel } from "./pairing";
 import type { PublishPanel } from "./publish";
 import { clock, day, type ToursPanel } from "./tours";
@@ -4115,7 +4120,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 }
 
 /** Waits until the map has drawn what it was last asked to show. */
-async function idle(view: MapView): Promise<void> {
+export async function idle(view: MapView): Promise<void> {
   await until("map at rest", () => !view.map.isMoving());
   await new Promise<void>((resolve) => {
     view.map.once("idle", () => resolve());
@@ -4124,7 +4129,7 @@ async function idle(view: MapView): Promise<void> {
 }
 
 /** Moves the real mouse over the map to this place. */
-async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Promise<void> {
+export async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Promise<void> {
   const canvas = view.map.getCanvas();
   const box = canvas.getBoundingClientRect();
   const { x, y } = view.map.project([at.lon, at.lat]);
@@ -4150,7 +4155,8 @@ async function photosSelfTest(
   await idle(view);
   report.strip_shown = !el("filmstrip").hidden;
   report.strip_photos = strip().length;
-  const pins = photoPins(detail);
+  const own = tourPhotos(detail, []);
+  const pins = pinsOf(detail, own);
   report.pins_grouped_rest = pins.length;
   report.pins_drawn = view.photoPinCount();
   clickElement(strip()[1]!);
@@ -4183,7 +4189,7 @@ async function photosSelfTest(
   report.single_hover_labels = [...document.querySelectorAll("#photo-hover:not([hidden]) figcaption")].map(
     (c) => c.textContent,
   );
-  report.single_hover_expected = [photoLabels(detail).get(singlePin.ids[0]!)];
+  report.single_hover_expected = [labelsOf(own).get(singlePin.ids[0]!)];
   const zoom = view.map.getZoom();
   view.map.zoomTo(9, { duration: 0 });
   await idle(view);
@@ -4276,7 +4282,7 @@ async function photosSelfTest(
   view.fitLine(zugspitze.line);
   await idle(view);
   report.pins_after_tick_again = view.photoPinCount();
-  const firstPin = photoPins(zugspitze)[0]!;
+  const firstPin = pinsOf(zugspitze, tourPhotos(zugspitze, []))[0]!;
   const canvas = view.map.getCanvas();
   const canvasBox = canvas.getBoundingClientRect();
   const pinPoint = view.map.project([firstPin.lon, firstPin.lat]);
@@ -4359,7 +4365,7 @@ export async function untilCore(what: string, condition: () => Promise<boolean>,
 }
 
 /** Clicks the map with real mouse events at this place. */
-function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0): void {
+export function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0): void {
   const canvas = view.map.getCanvas();
   const box = canvas.getBoundingClientRect();
   const { x, y } = view.map.project([at.lon, at.lat]);
@@ -4472,7 +4478,7 @@ async function notesSelfTest(
     !el("tab-notes").hidden && document.querySelector("#note-list li.selected")?.getAttribute("data-id") === located.id;
   report.pin_note_text = area().value;
   // A photo at the very place of a note can still be clicked, and so can the note.
-  const photo = photoPins(detail)[0]!;
+  const photo = pinsOf(detail, tourPhotos(detail, []))[0]!;
   view.setNotePins([{ ...located, lat: photo.lat, lon: photo.lon }]);
   await idle(view);
   clickElement(voiceNote());
@@ -4998,12 +5004,11 @@ async function tourChecks(
     api.trackRename = async (id) => void calls.push(`rename ${id}`);
     return calls;
   };
-  const gpx = fixture("gpx/synthetic_two_segments.gpx");
-  const newTour = async () => (await real.trackImportGpx(gpx, "hike"))[0]!.id;
+  const newTour = async (file: string) => (await real.trackImportGpx(file, "hike", "default", null)).imported[0]!.id;
   const home = panel.selected()!.record.id;
 
   await check("bad_file_keeps_the_good_one", async () => {
-    await panel.importPaths([gpx, fixture("tours/broken.zip")]).catch(() => undefined);
+    await panel.importPaths([await gpxFile(3), fixture("tours/broken.zip")]).catch(() => undefined);
     const shown = panel.selected()?.record.id;
     return (
       (shown !== undefined && shown !== home && row(shown) !== null && text("message").includes("broken.zip")) ||
@@ -5032,35 +5037,36 @@ async function tourChecks(
   });
 
   await check("heic_shown_whole", async () => {
-    const image = el("photo-image") as HTMLImageElement;
+    // The full picture takes the place of the small one.
+    const image = () => el("photo-image") as HTMLImageElement;
     await panel.importPaths([fixture("heic/tiled-rotated.heic"), fixture("heic/broken-too-large.heic")]);
     await until("HEIC in the strip", () => strip().length === 3);
     const thumb = strip()[1]!.querySelector("img")!;
     await until("thumbnail", () => thumb.naturalHeight > 0);
     clickElement(strip()[1]!);
-    await until("HEIC picture", () => image.naturalHeight === 144);
-    const whole = [image.naturalWidth, image.naturalHeight, thumb.naturalHeight];
-    const failed = new Promise((resolve) => image.addEventListener("error", resolve, { once: true }));
+    await until("HEIC picture", () => image().naturalHeight === 144);
+    const whole = [image().naturalWidth, image().naturalHeight, thumb.naturalHeight];
     clickElement(strip()[2]!);
-    await Promise.race([failed, sleep(10_000)]);
-    const broken = image.naturalWidth;
+    await until("word of the broken one", () => !el("photo-gone").hidden);
+    const broken = !el("photo-image").hidden;
     clickElement(el("photo-close"));
-    return (whole.join() === "100,144,240" && broken === 0) || { whole, broken };
+    return (whole.join() === "100,144,240" && !broken) || { whole, broken };
   });
 
   await check("imports_do_not_mix", async () => {
+    const gpx = await gpxFile(4);
     const held = gate();
     const order: string[] = [];
-    api.trackImportGpx = async (path, activity) => {
+    api.trackImportGpx = async (...file) => {
       order.push("tour");
       await held.opened;
-      const result = await real.trackImportGpx(path, activity);
+      const result = await real.trackImportGpx(...file);
       order.push("tour done");
       return result;
     };
-    api.tourAddPhotos = (track, paths, offset) => {
+    api.tourAddPhotos = (track, ...rest) => {
       order.push(`photo for ${track === second ? "the tour shown then" : "another tour"}`);
-      return real.tourAddPhotos(track, paths, offset);
+      return real.tourAddPhotos(track, ...rest);
     };
     const first = panel.importPaths([gpx]);
     const next = panel.importPaths([fixture("tours/src/b.jpg")]);
@@ -5074,12 +5080,12 @@ async function tourChecks(
     await panel.refresh();
     await panel.select(second);
     const right = order.join() === "tour,tour done,photo for the tour shown then";
-    return (right && added && message.includes("Track(s)") && message.includes("1 neue")) || { order, added, message };
+    return (right && added && message.includes(t("tracks.imported.one")) && message.includes("1 neue")) || { order, added, message };
   });
 
-  const [third, fourth] = [await newTour(), await newTour()];
+  const [third, fourth] = [await newTour(await gpxFile(5)), await newTour(await gpxFile(6))];
   for (const id of [third, fourth]) await real.noteAdd(id, null, "Alter Text");
-  await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0);
+  await real.tourAddPhotos(fourth, [fixture("tours/src/c.jpg")], 0, null);
   await panel.refresh();
   /** Holds back the next details of this tour after they were read. */
   const holdDetail = (tour: string) => {
@@ -5299,6 +5305,9 @@ async function tourChecks(
     return (closed && still) || { closed, before, after };
   });
 
+  await check("many_gpx_files", () => manyGpxFiles(panel));
+  await panel.select(home);
+
   // Last, as a queue that does not recover loses every later edit.
   await check("save_queue_recovers", async () => {
     clickElement(el("tab-button-notes"));
@@ -5361,7 +5370,6 @@ export function checksInto(results: Record<string, unknown>) {
 async function tourColorsSelfTest(
   view: MapView,
   panel: ToursPanel,
-  zip: string,
   report: Record<string, unknown>,
 ): Promise<boolean> {
   const results: Record<string, unknown> = {};
@@ -5370,7 +5378,6 @@ async function tourColorsSelfTest(
   const C = TICKED_TOUR_COLORS;
   const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
   const home = panel.selected()!;
-  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
 
   await check("colors_rules", async () => {
     const colors = new TickedColors();
@@ -5409,7 +5416,7 @@ async function tourColorsSelfTest(
     };
     const a = home.record.id;
     const found: unknown[] = [];
-    await panel.importPaths([gpx]);
+    await panel.importPaths([await gpxFile(1)]);
     let b = panel.selected()!.record.id;
     try {
       await set(a, false);
@@ -5431,7 +5438,7 @@ async function tourColorsSelfTest(
       // A deleted tour gives its colour back.
       await api.trackDelete(b);
       await panel.refresh();
-      await panel.importPaths([gpx]);
+      await panel.importPaths([await gpxFile(2)]);
       b = panel.selected()!.record.id;
       await set(b, true);
       found.push(has(b, C[0]!));
@@ -6066,14 +6073,13 @@ async function tourViewChecks(view: MapView, panel: ToursPanel, report: Record<s
  * Four more tours give it something to scroll; its height is made small for
  * that, whatever the window.
  */
-async function listChecks(panel: ToursPanel, zip: string, report: Record<string, unknown>): Promise<void> {
+async function listChecks(panel: ToursPanel, report: Record<string, unknown>): Promise<void> {
   const results: Record<string, unknown> = {};
   report.list = results;
   const el = (id: string) => document.getElementById(id) as HTMLElement;
   const home = panel.selected()!.record.id;
-  const gpx = zip.replace(/tours[\\/][^\\/]+$/, "gpx/synthetic_two_segments.gpx");
   const more: string[] = [];
-  for (let i = 0; i < 4; i++) more.push((await api.trackImportGpx(gpx, "hike"))[0]!.id);
+  for (let i = 7; i < 11; i++) more.push((await api.trackImportGpx(await gpxFile(i), "hike", "default", null)).imported[0]!.id);
   await panel.refresh();
   const list = el("track-list");
   try {
@@ -6145,10 +6151,10 @@ async function toursSelfTest(view: MapView, panel: ToursPanel, notes: NotesTab, 
     report.layout_problems = layoutProblems();
     const photosOk = await photosSelfTest(view, panel, zip, report);
     const notesOk = await notesSelfTest(view, panel, notes, report);
-    const colorsOk = await tourColorsSelfTest(view, panel, zip, report);
+    const colorsOk = await tourColorsSelfTest(view, panel, report);
     const photoSizeOk = await photoSizeSelfTest(view, panel, report);
     const second = await tourChecks(view, panel, notes, zip, report);
-    await listChecks(panel, zip, report);
+    await listChecks(panel, report);
     // Deleting asks; a tour deleted in Base comes back only after the question.
     let questions: string[] = [];
     let yes = true;
@@ -6282,6 +6288,8 @@ export async function runDiagnostics(
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const madeCalendar = await calendarSetup();
   if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
+  const tourFiles = await invoke<TourPhotosSetup | null>("selftest_tour_photos");
+  if (tourFiles) return tourPhotosSelfTest({ view, tours: toursPanel, folders }, tourFiles);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

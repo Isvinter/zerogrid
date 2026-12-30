@@ -36,6 +36,7 @@ import { FlightEdits } from "./flight-edits";
 import { correctedTimes, type FlightLog } from "./flight-log";
 import { isCollapsed, PANE_KEY } from "./flight-pane";
 import { climb, distance, elevation, hours, localInstant, localTime, speed } from "./format";
+import { gpxFile } from "./gpx-selftest";
 import { t } from "./i18n";
 import type { MapView } from "./map";
 import { beginOf, dayOf, localDay, matches, totals, type KindFilter, type Period, type TourItem } from "./tour-filter";
@@ -1899,7 +1900,7 @@ export async function flightSelfTest(
       await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
       const summary = text("message");
       const imported = tours.selected()!.record.id;
-      found.summary = [imported !== id, summary.includes(notice), summary.includes(t("tracks.imported", { count: 1 }))];
+      found.summary = [imported !== id, summary.includes(notice), summary.includes(t("tracks.imported.one"))];
       if (imported !== id) await remove(imported);
       await open(id);
       // A tour has no "Flugbuch", so another tab is open.
@@ -2421,7 +2422,7 @@ export async function flightSelfTest(
     await check("pane_visibility", async () => {
       const gaggle = await flightAt(14, 13);
       const before = new Set(rowIds());
-      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      await tours.importPaths([await gpxFile(1)]);
       const tour = rowIds().find((id) => !before.has(id))!;
       const found: unknown[] = [];
       /** The map fills what the pane leaves, and has taken over its size at once. */
@@ -2506,7 +2507,7 @@ export async function flightSelfTest(
           visible("filmstrip") ? strip.parentElement!.id : "",
         ].join();
       const before = new Set(rowIds());
-      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      await tours.importPaths([await gpxFile(2)]);
       const tour = rowIds().find((id) => !before.has(id))!;
       const found = [state()];
       await open(sky);
@@ -2958,12 +2959,12 @@ export async function flightSelfTest(
       await until("exported", () => text("message") === t("tracks.exported", { path: written }));
       const recording = (await flightOf(id)).recordings[0]!;
       // The same file again is known, so it was written as it is.
-      const known = await real.flightImport(written, "default");
+      const known = await real.flightImport(written, "default", null);
       // Never into the folder of the originals.
       target = written.replace("export.igc", `flights/${recording.id}.igc`);
       clickElement(el("track-export"));
       await until("refused", () => text("message").startsWith(t("error.flight_export_folder")));
-      const still = (await real.flightImport(written, "default")).kind;
+      const still = (await real.flightImport(written, "default", null)).kind;
       tours.autoSave = null;
       const right = names[0] === igcName(recording.label, "") && none === 0 && known.kind === "known" && still === "known";
       return (right && calls.length === 2) || { names, calls, none, known, still };
@@ -2982,7 +2983,7 @@ export async function flightSelfTest(
 
     await check("tabs_fit", async () => {
       const before = new Set(rowIds());
-      await tours.importPaths([file("../gpx/synthetic_two_segments.gpx")]);
+      await tours.importPaths([await gpxFile(3)]);
       const tour = rowIds().find((id) => !before.has(id))!;
       const found: string[] = [];
       const state = () => {

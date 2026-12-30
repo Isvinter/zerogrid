@@ -756,6 +756,13 @@ const publish = new PublishPanel({
 regions.publish = publish;
 const tours = new ToursPanel(view, {
   showMessage: (text) => showMessage(text),
+  messageText: () => $("message").textContent ?? "",
+  // The sign-in page covers the message line, which is cleared once somebody signed in.
+  tellAtSignIn: (text) => {
+    const shown = accountGate.shown();
+    if (shown) accountGate.tell(text);
+    return shown;
+  },
   showError,
   showNotice,
   clearMessage,
@@ -784,9 +791,10 @@ const photos = new PhotoStrip(view, tours, {
 });
 const labelRun = new LabelRun(photoSearch);
 const tourPeople = peopleOfTourPhotos({ store: (face, run) => libraryView.people.storeOf(face, run), showError });
+photos.onPicture((image) => tourPeople.picture(image));
 // After the photos: it counts those they show.
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
-  large: (id) => tourPeople.of(id === null ? null : { id, tour: true }),
+  large: (photo) => tourPeople.of(photo),
   openSettings: () => shell.show("creative-models"),
   showMessage: (text) => showMessage(text),
   showError,
@@ -1201,7 +1209,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   showAccountRow(overview);
   publish.setNoAccount(overview.state === "no_accounts");
   syncLine.setAccount(syncedAccount(overview));
-  tours.setSyncing(syncedAccount(overview) !== null);
+  tours.setAccount(syncedAccount(overview));
   route.setSyncing(syncedAccount(overview) !== null);
   // What a round of the last account took is not shown for this one.
   syncedTours = Promise.resolve();
@@ -1221,6 +1229,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   foldersPage.reset();
   peopleSettings.reset();
   tourPeople.reset();
+  photos.reset();
   tourLabels.peopleReset();
   libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
@@ -1258,7 +1267,7 @@ async function loadAccounts(): Promise<void> {
       showAccountRow(accounts);
       publish.setNoAccount(accounts.state === "no_accounts");
       syncLine.setAccount(syncedAccount(accounts));
-      tours.setSyncing(syncedAccount(accounts) !== null);
+      tours.setAccount(syncedAccount(accounts));
       route.setSyncing(syncedAccount(accounts) !== null);
       // The counter on the rail shows from the start, whatever area is open.
       messagesView.reset(signedIn);
@@ -1437,12 +1446,14 @@ async function start(): Promise<void> {
   await events.onFolderReading((told) => {
     foldersPage.told(told);
     libraryView.told(told);
+    if ("over" in told) photos.lookAtFolders();
   });
   await events.onFacesRun((state) => {
     tourPeople.facesTold(state);
     tourLabels.facesTold(state);
     peopleSettings.told(state);
     libraryView.facesTold(state);
+    if (state.running === null && state.model !== "loading") photos.lookAtFolders();
   });
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();

@@ -11,6 +11,7 @@ mod energy;
 mod error;
 mod farewell;
 mod flights;
+mod gpx_import;
 mod guide;
 mod live;
 mod media;
@@ -32,6 +33,7 @@ mod statistics;
 mod sync;
 mod takeover;
 mod tour_import;
+mod tour_path;
 mod tour_values;
 mod transfer;
 mod trip;
@@ -57,6 +59,7 @@ pub use flights::{
     FlightProfilePoint, FlightQuestion, MAX_IGC_BYTES, RecordingInfo, StartValue, ToursOverview,
     flight_id_of, recording_id,
 };
+pub use gpx_import::GpxImport;
 pub use guide::{
     Guide, GuideParams, GuidePhase, GuideStatus, HintParams, HintStage, LegKind, LegSpan, LineTurn,
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
@@ -96,6 +99,7 @@ pub use statistics::{StatisticsExtent, TourStatisticsView};
 pub use sync::{SyncPhase, SyncProblem, SyncStatus};
 pub use takeover::{PreviewMedia, TakenKind, TakenOver, TourPreview};
 pub use tour_import::{ImportMode, TourImport};
+pub use tour_path::TourPath;
 pub use tour_values::ValuesRefresh;
 pub use transfer::{
     PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,

@@ -15,12 +15,13 @@ mod job;
 pub mod media;
 pub(crate) mod notes;
 pub mod offers;
+pub mod on_tour;
 mod photo;
 pub mod pick;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use core_storage::Scope;
-use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadProgress};
+use photo_library::{Folder, FolderState, LeftOut, Library, LibraryError, ReadProgress, TourPrint};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -61,6 +62,9 @@ pub struct Photos {
     turn: Mutex<()>,
     /// What the last search read. Held only to take it out or put it in.
     found: Mutex<Option<Arc<find::All>>>,
+    /// The contents of photos of tours and flights that were read to compare them with
+    /// those of the folders. Held as `found`.
+    own_prints: Mutex<HashMap<Uuid, TourPrint>>,
 }
 
 struct Run {
@@ -233,6 +237,7 @@ impl Photos {
             tidied: Condvar::default(),
             turn: Mutex::default(),
             found: Mutex::default(),
+            own_prints: Mutex::default(),
         }
     }
 
