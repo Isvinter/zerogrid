@@ -55,8 +55,10 @@ Jahresrückblick, der einen eigenen Entwurf bekommt.
   Tour in Base umbenennt und die Datei noch einmal importiert, behält seine Tour, wie sie ist.
 - Schon da: nichts geschieht, sie wird am Ende gezählt („429 Touren importiert · 3 waren schon da“).
 - In Base gelöscht: Base fragt am Ende **einmal** für alle („5 dieser Touren wurden in Base gelöscht. Wieder anlegen?“).
-- Gehört die Kennung auf diesem Rechner schon einem anderen Konto, bekommt die Tour eine zweite, die aus der ersten
-  und dem eigenen Konto entsteht. Auch dort kommt sie also nicht doppelt.
+- Mit einem Konto gehört auch das Konto zur Kennung. Zwei Konten können so dieselbe Datei importieren, auch auf einem
+  Rechner, und jedes hat seine eigene Tour.
+- Kennt der Abgleich dieselbe Tour von einem anderen Gerät, gilt deren Stand: Name, Sportart und auch, dass sie gelöscht
+  wurde. Als Zeit der Änderung zählt beim Import deshalb das Ende der Tour, nicht der Augenblick des Imports.
 - GPX-Dateien ohne Zeiten verhalten sich wie bisher.
 - Touren, die vor dieser Version aus GPX importiert wurden, erkennt Base nicht wieder.
 - Ab 10 Dateien steht der Fortschritt in der Meldungszeile („Importiert 120 von 429 …“). Eine Datei mit Fehler hält
