@@ -25,6 +25,7 @@ use tauri::{AppHandle, Manager};
 use crate::DATA_DIR_ENV;
 use crate::book_selftest::{LONGEST_HOLD, lock, refuse_strange, refuse_used};
 use crate::books::Books;
+use crate::calendar_selftest;
 use crate::error::{CommandError, CommandResult};
 use crate::faces::Faces;
 use crate::library::Photos;
@@ -55,11 +56,11 @@ const TURNED: u8 = 26;
 
 /// Which face it is: who, and which one of theirs. Up to `CLEAR` they are much alike,
 /// `ALIKE` looks like them but is somebody else, and beyond it nobody can be sure.
-type Drawn = (u8, u8);
+pub(crate) type Drawn = (u8, u8);
 const CLEAR: u8 = 6;
 const ALIKE: u8 = 7;
-const EMMA: u8 = 0;
-const OMA: u8 = 1;
+pub(crate) const EMMA: u8 = 0;
+pub(crate) const OMA: u8 = 1;
 const STRANGER: u8 = 2;
 const OPA: u8 = 3;
 const AUNT: u8 = 4;
@@ -215,10 +216,10 @@ pub fn check_folder() -> Result<(), String> {
     refuse_place(&data, &place())
 }
 
-/// The photos with their faces: with the played finder in this self-test, else as
-/// always.
+/// The photos with their faces: with the played finder in this self-test and that of
+/// the calendars, else as always.
 pub fn open_photos(data_dir: &Path, made: &MadePeople) -> Photos {
-    if !is_on() {
+    if !is_on() && !calendar_selftest::is_on() {
         return Photos::open(data_dir);
     }
     let play = Arc::clone(&made.play);
@@ -280,21 +281,32 @@ fn colour_of((who, which): Drawn) -> Rgb<u8> {
     Rgb([90 + 20 * who, 90 + 15 * which, 0])
 }
 
-/// Grey, with the faces above and across the middle the stripes that tell the played
-/// Ollama its number.
 fn drawn(number: u8) -> RgbImage {
-    let (width, height) = size_of(number);
-    let mut photo = RgbImage::from_pixel(width, height, Rgb([40; 3]));
+    let faces = faces_on(number).iter().enumerate();
+    let faces: Vec<_> = faces
+        .map(|(at, face)| (*face, place_of(number, at)))
+        .collect();
+    paint(number, size_of(number), Rgb([40; 3]), &faces)
+}
+
+/// Of the colour `tint`, with the faces where they are said to be and across the middle
+/// the stripes that tell the played Ollama its number.
+pub(crate) fn paint(
+    number: u8,
+    (width, height): (u32, u32),
+    tint: Rgb<u8>,
+    faces: &[(Drawn, [u32; 4])],
+) -> RgbImage {
+    let mut photo = RgbImage::from_pixel(width, height, tint);
     for y in height * 9 / 20..height * 11 / 20 {
         for x in 0..width {
             let is_white = number >> (x * STRIPES / width) & 1 == 1;
             photo.put_pixel(x, y, Rgb([if is_white { 255 } else { 0 }; 3]));
         }
     }
-    for (at, face) in faces_on(number).iter().enumerate() {
-        let [left, top, w, h] = place_of(number, at);
+    for &(face, [left, top, w, h]) in faces {
         for (x, y) in (left..left + w).flat_map(|x| (top..top + h).map(move |y| (x, y))) {
-            photo.put_pixel(x, y, colour_of(*face));
+            photo.put_pixel(x, y, colour_of(face));
         }
     }
     photo

@@ -9,6 +9,7 @@ mod book_pages;
 mod book_selftest;
 mod books;
 mod build;
+mod calendar_selftest;
 mod calendars;
 mod close;
 mod commands;
@@ -67,6 +68,7 @@ fn main() -> ExitCode {
         .and_then(|()| photo_selftest::check_folder())
         .and_then(|()| library_selftest::check_folder())
         .and_then(|()| people_selftest::check_folder())
+        .and_then(|()| calendar_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -153,14 +155,18 @@ fn main() -> ExitCode {
             app.manage(book_selftest::start(&core, &mut books)?);
             let (of_folders, folders) = library_selftest::start(&core, &books)?;
             let (of_people, people) = people_selftest::start(&core, &books)?;
-            app.manage(
-                match (library_selftest::is_on(), people_selftest::is_on()) {
-                    (true, _) => of_folders,
-                    (_, true) => of_people,
-                    _ => photo_selftest::start(&core, &books)?,
-                },
-            );
+            let (of_calendar, made) = calendar_selftest::start(&core, &books)?;
+            app.manage(if library_selftest::is_on() {
+                of_folders
+            } else if people_selftest::is_on() {
+                of_people
+            } else if calendar_selftest::is_on() {
+                of_calendar
+            } else {
+                photo_selftest::start(&core, &books)?
+            });
             app.manage(folders);
+            app.manage(made);
             let calendars = calendars::Calendars::new(&dir, books.making().clone());
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
@@ -482,6 +488,8 @@ fn main() -> ExitCode {
             library_selftest::selftest_library_do,
             people_selftest::selftest_people,
             people_selftest::selftest_people_do,
+            calendar_selftest::selftest_calendar,
+            calendar_selftest::selftest_calendar_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

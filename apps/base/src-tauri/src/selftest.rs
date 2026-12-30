@@ -41,6 +41,7 @@ use uuid::Uuid;
 
 use crate::DATA_DIR_ENV;
 use crate::book_selftest::SELFTEST_BOOKS_ENV;
+use crate::calendar_selftest::SELFTEST_CALENDAR_ENV;
 use crate::commands::{
     SELFTEST_ACCOUNTS_ENV, SELFTEST_BODY_ENV, SELFTEST_CLOSE_ENV, SELFTEST_FLIGHTMAP_ENV,
     SELFTEST_FLIGHTS_ENV, SELFTEST_GEAR_ENV, SELFTEST_MESSAGES_ENV, SELFTEST_PACK_ENV,
@@ -106,6 +107,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_PHOTOS_ENV,
         SELFTEST_LIBRARY_ENV,
         SELFTEST_PEOPLE_ENV,
+        SELFTEST_CALENDAR_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -1527,6 +1529,12 @@ mod tests {
     fn people_self_test_is_refused_without_folders_of_its_own() {
         assert_eq!(SELFTEST_PEOPLE_ENV, "OUTDOOR_SELFTEST_PEOPLE");
         assert!(asks_for_folders(|name| name == SELFTEST_PEOPLE_ENV));
+    }
+
+    #[test]
+    fn calendar_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_CALENDAR_ENV, "OUTDOOR_SELFTEST_CALENDAR");
+        assert!(asks_for_folders(|name| name == SELFTEST_CALENDAR_ENV));
     }
 
     #[test]

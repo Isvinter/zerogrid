@@ -1627,7 +1627,7 @@ async function start(): Promise<void> {
   await loadRecordingState();
   await tours.refresh();
   await incoming.start();
-  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView, foldersPage, libraryView, peopleSettings);
+  await runDiagnostics(view, route, tours, notes, pairing, flightLog, regions, airspacePanel, publish, gear, packPage, messagesView, replayBar, bodyForm, booksView, foldersPage, libraryView, peopleSettings, calendarView);
 }
 
 start().catch(showError);

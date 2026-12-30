@@ -1,14 +1,15 @@
 /**
  * The self-test of accounts (`OUTDOOR_SELFTEST_ACCOUNTS`): signs in with an
- * invitation from "Verbindungen → Server", takes over two tours and a photo folder, looks at the
- * section "Konto", locks right after typing into a note, tries a wrong
+ * invitation from "Verbindungen → Server", takes over two tours, a photo folder, a photo
+ * calendar and a birthday, looks at the section "Konto", signs out with the calendar
+ * open, locks right after typing into a note, tries a wrong
  * password, redeems a second invitation, switches back, and unlocks while
  * the address points elsewhere — all with real mouse and keyboard events.
  * The report holds only `true` or an error code per step: no address, code,
  * password or text of the page. The passwords are made up for this run.
  */
-import { claimQuestion, forgottenNote } from "./account-logic";
-import { api, photoFolders } from "./api";
+import { calendarsNote, claimQuestion, forgottenNote } from "./account-logic";
+import { api, books, calendars, photoFolders } from "./api";
 import {
   clickElement,
   elementPng,
@@ -120,6 +121,16 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
     }
     throw new Error("timed out waiting for a tour with a note");
   };
+  let calendar = "";
+  /** What the open account has: its calendars and birthdays. */
+  const ofCalendars = async () => [(await calendars.overview()).calendars.length, (await calendars.preset()).own.length].join();
+  const openCalendar = async () => {
+    await openView("creative");
+    const row = () => document.querySelector<HTMLElement>(`#books-list > li[data-calendar="${calendar}"] .zg-list-head`);
+    await until("the calendar in the list", () => row() !== null);
+    clickElement(row()!);
+    await until("its cover", () => !$("calendar-pane").hidden && $("calendar-stage").querySelector("img") !== null, 60_000);
+  };
   const typed = `Vor dem Abmelden getippt ${Date.now()}`;
   let png: number[] = [];
   try {
@@ -128,6 +139,14 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await tours.importPaths(setup.tours);
       await until("two tours", () => listed() === 2);
       await photoFolders.add(setup.tours[0].replace(/\/[^/]*$/, ""));
+      // Nobody listens there: the real Ollama is not asked.
+      await books.setModels("http://127.0.0.1:9", null, null);
+      const sources = { tours: true, folders: null };
+      const holidays = { land: null, regional: [] };
+      await calendars.setPreset({ own: [{ text: "Emma", month: 3, day: 12, kind: { birthday: { born: null } } }], holidays, period: "all", sources });
+      const order = { first: [2028, 1] as [number, number], title: "Unser Jahr", below: "", persons: [], holidays };
+      calendar = await calendars.create({ order, period: "all", sources }, true);
+      await untilCore("the calendar", async () => (await calendars.open(calendar)).entry.stage === "finished", 120_000);
       return !gateShown() && $("rail-account").hidden === true && (await photoFolders.count()) === 1;
     });
 
@@ -147,8 +166,8 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const cancelShown = !$("account-gate-cancel").hidden;
       await redeem(alexCode, alexPassword);
       await until("question to take over", confirmOpen, 20_000);
-      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1, persons: 0, calendars: 0, own_days: 0, days_unread: false }, null);
-      return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren und 1 Fotoordner");
+      const wanted = claimQuestion({ tours: 2, routes: 0, flights: 0, gear: 0, modules: 0, folders: 1, persons: 0, calendars: 1, own_days: 1, days_unread: false }, null);
+      return cancelShown && text("account-confirm-text") === wanted && wanted.includes("2 Touren, 1 Fotoordner, 1 Fotokalender und 1 Eintrag der Geburtstagsliste");
     });
 
     await run("signed_in_as_alex", async () => {
@@ -157,7 +176,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       report.rail_account = menuName();
       await openView("tours");
       await until("tours of alex", () => listed() === 2);
-      return $("account-first").hidden === true && (await photoFolders.count()) === 1;
+      return $("account-first").hidden === true && (await photoFolders.count()) === 1 && (await ofCalendars()) === "1,1";
     });
 
     await run("account_section", async () => {
@@ -198,9 +217,10 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       const dialog = $<HTMLDialogElement>("account-remove-dialog");
       await until("remove dialog", () => dialog.open);
       const said = !$("account-remove-folders").hidden && text("account-remove-folders") === forgottenNote(1, 0);
+      const calendarToo = text("account-remove-calendars") === calendarsNote({ calendars: 1, own_days: 1, days_unread: false });
       clickElement($("account-remove-cancel"));
       await until("dialog closed", () => !dialog.open);
-      return said;
+      return said && calendarToo;
     });
 
     await run("device_code", async () => {
@@ -221,6 +241,28 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
         report.device_code_purpose ===
           "Dieser Code meldet Trail oder Sky an deinem Konto am Server an, für den Abgleich unterwegs. Am Gerät: Einstellungen → Konto → „Code scannen“."
       );
+    });
+
+    await run("signed_out_with_a_calendar_open", async () => {
+      await openCalendar();
+      clickElement(document.querySelector<HTMLElement>('#calendar-stage [data-place="title"]')!);
+      await until("the field of the title", () => document.activeElement === $("calendar-edit-title"));
+      typeInto($<HTMLInputElement>("calendar-edit-title"), "Beim Abmelden getippt");
+      await lock();
+      await until("sign-in page", gateShown, 20_000);
+      const refused = await calendars.open(calendar).then(
+        () => false,
+        () => true,
+      );
+      // Nothing of it stays, also not out of sight.
+      const left = $("calendar-stage").childElementCount + document.querySelectorAll("#books-list > li, #calendar-entries input").length;
+      const fields = ["calendar-edit-title", "calendar-edit-below"].map((id) => $<HTMLInputElement>(id).value).join("");
+      const gone = $("calendar-pane").hidden === true && left === 0 && fields === "" && text("calendar-title") === "";
+      await unlock(alexPassword);
+      await until("signed in as alex", () => !gateShown() && menuName() === "Alex", 20_000);
+      const stored = (await calendars.open(calendar)).made?.title === "Beim Abmelden getippt";
+      await openCalendar();
+      return refused && gone && stored;
     });
 
     let noteTourId = "";
@@ -282,7 +324,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await until("signed in as kim", () => !gateShown() && menuName() === "Kim", 20_000);
       await until("no tours of alex", () => tours.selected() === null && listed() === 0);
       const folders = await photoFolders.count();
-      return questions === asked && $("account-gate-cancel").hidden === true && folders === 0;
+      return questions === asked && $("account-gate-cancel").hidden === true && folders === 0 && (await ofCalendars()) === "0,0";
     });
 
     await run("alex_again_with_note", async () => {
@@ -299,7 +341,7 @@ export async function accountSelfTest(tours: ToursPanel, setup: AccountSelftestS
       await until("tours of alex", () => listed() === 2);
       const saved = async () => (await api.trackDetail(noteTourId)).media.some((media) => media.record.text === typed);
       await untilCore("typed note saved", saved, 5000);
-      return both;
+      return both && (await ofCalendars()) === "1,1";
     });
 
     await run("other_server_unlocks_here", async () => {

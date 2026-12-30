@@ -66,6 +66,9 @@
  *    with drawn photos and a finder in place of the model, report, exit, see
  *    people-selftest.ts. Then with OUTDOOR_SELFTEST_PEOPLE_PART=restart: look at them
  *    after a new start.
+ *  - OUTDOOR_SELFTEST_CALENDAR=1: make, change, copy and save a photo calendar with
+ *    drawn photos and a played Ollama, report, exit, see calendar-selftest.ts. Then
+ *    with OUTDOOR_SELFTEST_CALENDAR_PART=restart: look at it after a new start.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -108,6 +111,8 @@ import { photoSelfTest } from "./photo-selftest";
 import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
+import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import type { CalendarView } from "./calendar-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
 import type { FoldersPage } from "./folders-view";
@@ -6246,6 +6251,7 @@ export async function runDiagnostics(
   folders: FoldersPage,
   library: LibraryView,
   people: PeopleSettings,
+  calendarView: CalendarView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6274,6 +6280,8 @@ export async function runDiagnostics(
   if (madeFolders) return librarySelfTest(folders, madeFolders);
   const madePeople = await invoke<PeopleSelftestSetup | null>("selftest_people");
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
+  const madeCalendar = await calendarSetup();
+  if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

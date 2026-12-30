@@ -506,7 +506,7 @@ fn refuse_writing(_: &Path, _: bool) -> std::io::Result<()> {
 }
 
 /// The pages of a PDF whose page objects are not packed, as Typst writes it.
-fn pages_of(pdf: &[u8]) -> usize {
+pub(crate) fn pages_of(pdf: &[u8]) -> usize {
     let page = b"/Type/Page";
     let after = |i: usize| pdf.get(i + page.len()).copied();
     let found = pdf.windows(page.len()).enumerate();

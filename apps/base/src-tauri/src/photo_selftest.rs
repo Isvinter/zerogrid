@@ -2,8 +2,8 @@
 //! drives it, see docs/ENTWICKELN.md): invented tours with drawn photos, and an
 //! Ollama played in this process that knows each photo by the number drawn on
 //! it. As in `book_selftest.rs`, the real one is never asked. The self-test of
-//! the photo folders uses the same, see `library_selftest.rs`, and that of the
-//! persons, see `people_selftest.rs`.
+//! the photo folders uses the same, see `library_selftest.rs`, and those of the
+//! persons and the calendars, see `people_selftest.rs` and `calendar_selftest.rs`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -25,6 +25,7 @@ use crate::book_selftest::{
     LONGEST_HOLD, about_the_model, asks_for_label, for_a_book, lock, refuse_strange, refuse_used,
 };
 use crate::books::Books;
+use crate::calendar_selftest;
 use crate::error::{CommandError, CommandResult};
 use crate::library_selftest;
 use crate::people_selftest;
@@ -376,7 +377,12 @@ fn answer(request: &Request, play: &Play) -> Reply {
 }
 
 fn allowed() -> CommandResult<()> {
-    if !is_on() && !library_selftest::is_on() && !people_selftest::is_on() {
+    let others = [
+        library_selftest::is_on,
+        people_selftest::is_on,
+        calendar_selftest::is_on,
+    ];
+    if !is_on() && !others.iter().any(|is_on| is_on()) {
         return Err(CommandError::task(&format!(
             "{SELFTEST_PHOTOS_ENV} is not set"
         )));
