@@ -102,7 +102,9 @@ Titel        [ 2028          ]  darunter [ Unser Jahr       ]
 Die Reihenfolge der Schritte steht fest; die Gewichte sind Startwerte und werden mit echten Fotos geprüft.
 
 1. **Vorrat je Monat** aus Zeitraum und Quelle, ohne ein Modell und ohne die Fotodateien zu lesen. Gleiche Inhalte
-   zählen einmal. Von Serien (wenige Minuten, fast gleiches Bild) bleibt später nur das beste Foto.
+   zählen einmal, ebenso ein Original und seine kleinere Kopie aus einem Messenger, auch bis zu 30 Tage später; das
+   sieht Base erst beim Messen (Schritt 3), und das Original bleibt. Von Serien (wenige Minuten, fast gleiches Bild)
+   bleibt später nur das beste Foto.
 2. **Vorauswahl**, höchstens etwa 25 Fotos je Monat: zuerst mit gewählten Personen, dann mit anderen Personen, dann
    mit Menschen laut Einordnung, dann der Rest. Verteilt über die Tage, damit nicht ein Ausflug alles füllt.
 3. **Messen und bewerten:** Nur die Vorauswahl liest Base in voller Größe (Schärfe, Belichtung, Auflösung), und nur
@@ -226,7 +228,8 @@ an, steht links, was damit geht:
 - Ein selbst gewählter Ausschnitt gehört zum Foto und bleibt beim Wechsel der Aufteilung erhalten, so gut das neue
   Feld es zulässt. Vier Fotos auf mehr als zwei Blättern sind dem Nutzer erlaubt, die Grenze gilt nur für den Vorschlag.
 - Beginn, Zeitraum und Personen lassen sich nachträglich nicht ändern; dafür gibt es „⋯ → Neu erstellen …“, das mit
-  denselben Vorgaben ein neues Formular öffnet und den alten Kalender stehen lässt.
+  denselben Vorgaben ein neues Formular öffnet und den alten Kalender stehen lässt. Titel, „Zeile darunter“, Bundesland
+  und Haken kommen so mit, wie der Kalender sie jetzt hat.
 - **„⋯ → Kopieren“** macht eine eigenständige zweite Fassung mit allen Änderungen und fragt nach einem Titel. So
   entsteht der Kalender für die Großeltern. Bundesland und ausgeblendete Einträge kann die Kopie für sich ändern.
 
