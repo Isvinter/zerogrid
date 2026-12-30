@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use core_gpx::{GpxDocument, parse_gpx, write_gpx};
+use core_gpx::{GpxDocument, write_gpx};
 use core_location::{Fix, FixSink, LocationConfig, LocationSource, SourceStatus};
 use core_storage::{Scope, Storage, TrackRecord, TrackState};
 use core_track::{
@@ -17,6 +17,7 @@ use uuid::Uuid;
 use crate::AppError;
 use crate::energy::{TourEnergyView, energy_view};
 use crate::flights::{self, FlightDetail, files};
+use crate::gpx_import::{read_tracks, typed};
 use crate::guide::{ActiveGuide, GuideStatus};
 use crate::live::{LiveEnd, LiveStatus};
 use crate::media::{MediaDetail, media_details, not_held, remove_media_files};
@@ -1194,35 +1195,14 @@ impl App {
         xml: &str,
         activity: Option<Activity>,
     ) -> Result<Vec<TrackRecord>, AppError> {
-        if let Some(activity) = activity {
-            no_flight(activity)?;
-        }
-        let doc = parse_gpx(xml)?;
-        // A section the file names as a flight, too.
-        if doc
-            .tracks
-            .iter()
-            .flat_map(|t| &t.segments)
-            .any(|s| s.activity == Some(Activity::Flight))
-        {
-            return Err(AppError::FlightActivity);
-        }
-        let activities: Vec<Activity> = doc
-            .tracks
-            .iter()
-            .map(|t| activity.or(t.activity).ok_or(AppError::ActivityRequired))
-            .collect::<Result<_, _>>()?;
+        let tracks = read_tracks(xml, activity)?;
         let mut inner = self.shared.inner();
         let mut records = Vec::new();
-        for (track, activity) in doc.tracks.iter().zip(activities) {
-            // Sections named in the file keep their activity.
-            let typed = Track {
-                activity: Some(activity),
-                ..track.clone()
-            };
+        for (track, activity) in tracks {
+            let values = tour_values(&typed(&track, activity));
             let id = inner
                 .storage
-                .import_track(track, activity, &tour_values(&typed), now_ms())?;
+                .import_track(&track, activity, &values, now_ms())?;
             records.push(inner.storage.track(id)?);
         }
         self.shared.changed_locally();

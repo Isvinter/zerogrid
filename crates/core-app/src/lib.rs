@@ -11,6 +11,7 @@ mod energy;
 mod error;
 mod farewell;
 mod flights;
+mod gpx_import;
 mod guide;
 mod live;
 mod media;
@@ -57,6 +58,7 @@ pub use flights::{
     FlightProfilePoint, FlightQuestion, MAX_IGC_BYTES, RecordingInfo, StartValue, ToursOverview,
     flight_id_of, recording_id,
 };
+pub use gpx_import::GpxImport;
 pub use guide::{
     Guide, GuideParams, GuidePhase, GuideStatus, HintParams, HintStage, LegKind, LegSpan, LineTurn,
     NextWaypoint, OffNetwork, Projection, Remaining, RouteLine, TurnHint, WayBack, WayBackRouter,
