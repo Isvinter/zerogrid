@@ -69,6 +69,9 @@
  *  - OUTDOOR_SELFTEST_CALENDAR=1: make, change, copy and save a photo calendar with
  *    drawn photos and a played Ollama, report, exit, see calendar-selftest.ts. Then
  *    with OUTDOOR_SELFTEST_CALENDAR_PART=restart: look at it after a new start.
+ *  - OUTDOOR_SELFTEST_TOUR_PHOTOS=1: import many GPX files, and the photos of a photo
+ *    folder in the tours and flights they were taken on, report, exit, see
+ *    tour-photos-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -113,6 +116,7 @@ import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
 import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import { tourPhotosSelfTest, type TourPhotosSetup } from "./tour-photos-selftest";
 import type { CalendarView } from "./calendar-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
@@ -4116,7 +4120,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 }
 
 /** Waits until the map has drawn what it was last asked to show. */
-async function idle(view: MapView): Promise<void> {
+export async function idle(view: MapView): Promise<void> {
   await until("map at rest", () => !view.map.isMoving());
   await new Promise<void>((resolve) => {
     view.map.once("idle", () => resolve());
@@ -4125,7 +4129,7 @@ async function idle(view: MapView): Promise<void> {
 }
 
 /** Moves the real mouse over the map to this place. */
-async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Promise<void> {
+export async function hoverMapAt(view: MapView, at: { lat: number; lon: number }): Promise<void> {
   const canvas = view.map.getCanvas();
   const box = canvas.getBoundingClientRect();
   const { x, y } = view.map.project([at.lon, at.lat]);
@@ -4361,7 +4365,7 @@ export async function untilCore(what: string, condition: () => Promise<boolean>,
 }
 
 /** Clicks the map with real mouse events at this place. */
-function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0): void {
+export function clickMapAt(view: MapView, at: { lat: number; lon: number }, above = 0): void {
   const canvas = view.map.getCanvas();
   const box = canvas.getBoundingClientRect();
   const { x, y } = view.map.project([at.lon, at.lat]);
@@ -6284,6 +6288,8 @@ export async function runDiagnostics(
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const madeCalendar = await calendarSetup();
   if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
+  const tourFiles = await invoke<TourPhotosSetup | null>("selftest_tour_photos");
+  if (tourFiles) return tourPhotosSelfTest({ view, tours: toursPanel, folders }, tourFiles);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

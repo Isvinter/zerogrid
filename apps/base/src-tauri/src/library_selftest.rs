@@ -307,17 +307,19 @@ pub(crate) fn compare(expected: &[Entry], now: &[Entry]) -> Result<(), String> {
     }
 }
 
-impl MadeFolders {
-    /// Does something in the folders as a person would, after a look whether Base
-    /// changed anything since the last time.
-    fn change(&self, place: &Path, change: impl FnOnce() -> io::Result<()>) -> Result<(), String> {
-        let failed = |e: io::Error| format!("the photo folders: {:?}", e.kind());
-        let mut expected = lock(&self.expected);
-        compare(&expected, &entries(place).map_err(failed)?)?;
-        change().map_err(failed)?;
-        *expected = entries(place).map_err(failed)?;
-        Ok(())
-    }
+/// Does something below `place` as a person would, after a look whether Base changed
+/// anything there since the last time.
+pub(crate) fn change_in(
+    place: &Path,
+    expected: &Mutex<Vec<Entry>>,
+    change: impl FnOnce() -> io::Result<()>,
+) -> Result<(), String> {
+    let failed = |e: io::Error| format!("the photo folders: {:?}", e.kind());
+    let mut expected = lock(expected);
+    compare(&expected, &entries(place).map_err(failed)?)?;
+    change().map_err(failed)?;
+    *expected = entries(place).map_err(failed)?;
+    Ok(())
 }
 
 fn act(made: &MadeFolders, request: LibraryRequest) -> Result<(), String> {
@@ -326,7 +328,7 @@ fn act(made: &MadeFolders, request: LibraryRequest) -> Result<(), String> {
     // Beside the folders, so also compared.
     let [pulled, taken] = ["abgezogen", "herausgenommen.png"].map(|name| place.join(name));
     let endless = family.join(ENDLESS.0);
-    made.change(&place, || match request {
+    change_in(&place, &made.expected, || match request {
         LibraryRequest::Unchanged => Ok(()),
         LibraryRequest::Away { empty } => {
             fs::rename(&family, &pulled)?;

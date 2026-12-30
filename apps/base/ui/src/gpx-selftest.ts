@@ -1,9 +1,24 @@
-/** GPX files for the self-tests, and their check of importing many of them (part of `OUTDOOR_SELFTEST_TOURS`). */
+/**
+ * GPX files for the self-tests, what they see of an import, and a check of importing
+ * many files (part of `OUTDOOR_SELFTEST_TOURS`). That Base knows them again, and the
+ * question about deleted tours, are in `tour-photos-selftest.ts`.
+ */
 import { invoke } from "@tauri-apps/api/core";
 import { api } from "./api";
 import { text } from "./diagnostics";
 import { t } from "./i18n";
 import type { ToursPanel } from "./tours";
+
+/** What was told and asked during an import, and how often the list was read. */
+interface Seen {
+  /** The message line at the end, and all it said until then. */
+  last: string;
+  told: string[];
+  asked: string[];
+  reads: number;
+  /** While the user was asked last: the message line, and how many tours were listed. */
+  atQuestion: [string, number];
+}
 
 const START = Date.UTC(2024, 6, 1, 8);
 
@@ -32,44 +47,60 @@ export function gpxFile(minutes: number, type = "<type>hiking</type>"): Promise<
   return invoke<string>("selftest_flight_file", { name: `hike-${minutes}.gpx`, text: hike(minutes, type) });
 }
 
-/**
- * Twelve files at once: the progress, one read of the list, no tour twice, one
- * question about the deleted ones, a message from elsewhere stays, and the end
- * with another account. `true`, or what was found.
- */
-export async function manyGpxFiles(panel: ToursPanel): Promise<unknown> {
-  const real = { ...api };
+/** Watches the imports of `panel` and answers what they ask, until `stop`. */
+export function watchImports(panel: ToursPanel) {
+  const { toursOverview } = api;
   const answer = panel.autoConfirm;
-  const asked: string[] = [];
   let yes = false;
-  /** What stands there while the user is asked: the message line and how many tours are listed. */
-  let atQuestion: unknown[] = [];
-  const listed = () => document.querySelectorAll("#track-list li[data-id]").length;
+  let seen: Seen;
+  const forget = () => (seen = { last: "", told: [], asked: [], reads: 0, atQuestion: ["", 0] });
+  forget();
+  const rows = () => document.querySelectorAll("#track-list li[data-id]").length;
   panel.autoConfirm = (question) => {
-    asked.push(question);
-    atQuestion = [text("message"), listed()];
+    seen.asked.push(question);
+    seen.atQuestion = [text("message"), rows()];
     return yes;
   };
-  const told: string[] = [];
-  const observer = new MutationObserver(() => told.push(text("message")));
-  observer.observe(document.getElementById("message")!, { childList: true });
-  let reads = 0;
-  api.toursOverview = () => (reads++, real.toursOverview());
-  const all = async () => (await real.toursOverview()).tracks.map((track) => track.id).sort();
-  /** Imports them; what was told and asked meanwhile, and how often the list was read. */
-  const take = async (...imports: string[][]) => {
-    // As the button and dropping files do. The observer hears of it after this.
-    document.getElementById("message")!.textContent = "";
-    await new Promise((resolve) => setTimeout(resolve));
-    [told.length, asked.length, reads] = [0, 0, 0];
-    await Promise.all(imports.map((files) => panel.importPaths(files)));
-    // The observer is told of the last line after this.
-    await new Promise((resolve) => setTimeout(resolve));
-    return { last: text("message"), told: [...told], asked: [...asked], reads };
+  const line = document.getElementById("message")!;
+  const observer = new MutationObserver(() => seen.told.push(text("message")));
+  observer.observe(line, { childList: true });
+  api.toursOverview = () => (seen.reads++, toursOverview());
+  return {
+    say: (answers: boolean) => (yes = answers),
+    /** How many tours are listed. */
+    rows,
+    /** The ids of all tours, without a read of the list that counts. */
+    ids: async () => (await toursOverview()).tracks.map((track) => track.id).sort(),
+    /** Imports these files, each list as an import of its own, all begun at once. */
+    take: async (...imports: string[][]): Promise<Seen> => {
+      // As the button and dropping files do. The observer hears of it after this.
+      line.textContent = "";
+      await new Promise((resolve) => setTimeout(resolve));
+      forget();
+      await Promise.all(imports.map((files) => panel.importPaths(files)));
+      // The observer is told of the last line after this.
+      await new Promise((resolve) => setTimeout(resolve));
+      return { ...seen, last: text("message") };
+    },
+    stop: () => {
+      observer.disconnect();
+      api.toursOverview = toursOverview;
+      panel.autoConfirm = answer;
+    },
   };
-  const before = await all();
-  const ids = async () => (await all()).filter((id) => !before.includes(id));
-  let made: string[] = [];
+}
+
+/**
+ * Twelve files at once: the progress, one read of the list, two imports one after the
+ * other, a message from elsewhere stays, and the end with another account. `true`, or
+ * what was found.
+ */
+export async function manyGpxFiles(panel: ToursPanel): Promise<unknown> {
+  const { trackImportGpx } = api;
+  const watch = watchImports(panel);
+  const { take } = watch;
+  const before = await watch.ids();
+  const ids = async () => (await watch.ids()).filter((id) => !before.includes(id));
   try {
     // The first one names no sport.
     const files = [await gpxFile(100, "")];
@@ -79,7 +110,7 @@ export async function manyGpxFiles(panel: ToursPanel): Promise<unknown> {
       if (!right) found[what] = seen;
     };
     const first = await take(files);
-    made = await ids();
+    const made = await ids();
     expect("came", made.length === 12 && first.last.startsWith(t("tracks.imported.many", { count: 12 })), first);
     const steps = [1, 12].map((n) => t("tracks.importing", { n, all: 12 }));
     expect("progress", first.told[0] === steps[0] && first.told.includes(steps[1]!), first);
@@ -93,31 +124,12 @@ export async function manyGpxFiles(panel: ToursPanel): Promise<unknown> {
     expect("summary kept", again.told.includes(`${known} · ${t("tracks.importing", { n: 1, all: 12 })}`), again);
     expect("known selected", last !== undefined && panel.selected()?.record.id === last, [last, panel.selected()?.record.id]);
 
-    const untyped = (await real.tracksList()).find((track) => track.name === "Seeweg 100")!.id;
-    const gone = [untyped, ...made.filter((id) => id !== untyped).slice(0, 2)];
-    for (const id of gone) await real.trackDelete(id);
-    const question = t("tracks.deleted.confirm.many", { count: 3 });
-    const no = await take(files);
-    const left = `${t("tracks.known.many", { count: 9 })} · ${t("count.files.many", { count: 3 })} nicht hinzugefügt`;
-    expect("declined", no.asked.join("|") === question && no.last.startsWith(left) && (await ids()).length === 9, no);
-    yes = true;
-    const rows = listed();
-    const back = await take([...files, await gpxFile(112)]);
-    const end = t("tracks.importing", { n: 13, all: 13 });
-    expect("up to date while asked", atQuestion.join() === `${end},${rows + 1}` && back.reads === 2, [atQuestion, rows, back.reads]);
-    made = [...made, ...(await ids()).filter((id) => !made.includes(id))].sort();
-    expect("one more", made.length === 13, made);
-    const restored = `${t("tracks.imported.many", { count: 4 })} · ${t("tracks.known.many", { count: 9 })}`;
-    expect("restored", back.asked.join("|") === question && back.last.startsWith(restored), back);
-    expect("the same tours", (await ids()).join() === made.join(), await ids());
-    expect("shown", gone.includes(panel.selected()?.record.id ?? ""), panel.selected()?.record.id);
-
     // An error from elsewhere stays until the summary comes.
     const stranger = "Meldung von woanders";
     const line = document.getElementById("message")!;
     api.trackImportGpx = async (...file) => {
       if (file[0] === files[5]) line.textContent = stranger;
-      return real.trackImportGpx(...file);
+      return trackImportGpx(...file);
     };
     const beside = await take(files);
     const after = beside.told.slice(beside.told.indexOf(stranger));
@@ -125,22 +137,21 @@ export async function manyGpxFiles(panel: ToursPanel): Promise<unknown> {
 
     // From the third file on the command is told of an account that is not open.
     const more: string[] = [];
-    for (let i = 113; i < 118; i++) more.push(await gpxFile(i));
+    for (let i = 112; i < 117; i++) more.push(await gpxFile(i));
     let calls = 0;
     api.trackImportGpx = (path, activity, mode, account) => {
       calls += 1;
-      return real.trackImportGpx(path, activity, mode, path === more[2] ? crypto.randomUUID() : account);
+      return trackImportGpx(path, activity, mode, path === more[2] ? crypto.randomUUID() : account);
     };
     const stopped = await take(more);
     const rest = t("tours.import.stopped", { files: t("count.files.many", { count: 3 }) });
     expect("stopped", calls === 3 && stopped.last === `${t("tracks.imported.many", { count: 2 })} · ${rest}`, [calls, stopped]);
-    expect("nothing came after it", (await ids()).length === 15, await ids());
+    expect("nothing came after it", (await ids()).length === 14, await ids());
     return Object.keys(found).length === 0 || found;
   } finally {
-    observer.disconnect();
-    Object.assign(api, real);
-    panel.autoConfirm = answer;
-    for (const id of await ids()) await real.trackDelete(id);
+    api.trackImportGpx = trackImportGpx;
+    watch.stop();
+    for (const id of await ids()) await api.trackDelete(id);
     await panel.refresh();
   }
 }

@@ -53,6 +53,7 @@ use crate::library_selftest::SELFTEST_LIBRARY_ENV;
 use crate::people_selftest::SELFTEST_PEOPLE_ENV;
 use crate::photo_selftest::SELFTEST_PHOTOS_ENV;
 use crate::share::blocking;
+use crate::tour_photos_selftest::SELFTEST_TOUR_PHOTOS_ENV;
 use crate::transfer::{SELFTEST_PHASE_ENV, SELFTEST_TRANSFER_ENV};
 
 /// Set to the address of a ZeroGrid server with accounts and sync, with
@@ -108,6 +109,7 @@ fn asks_for_folders(is_set: impl Fn(&str) -> bool) -> bool {
         SELFTEST_LIBRARY_ENV,
         SELFTEST_PEOPLE_ENV,
         SELFTEST_CALENDAR_ENV,
+        SELFTEST_TOUR_PHOTOS_ENV,
     ]
     .into_iter()
     .any(is_set)
@@ -1535,6 +1537,12 @@ mod tests {
     fn calendar_self_test_is_refused_without_folders_of_its_own() {
         assert_eq!(SELFTEST_CALENDAR_ENV, "OUTDOOR_SELFTEST_CALENDAR");
         assert!(asks_for_folders(|name| name == SELFTEST_CALENDAR_ENV));
+    }
+
+    #[test]
+    fn tour_photos_self_test_is_refused_without_folders_of_its_own() {
+        assert_eq!(SELFTEST_TOUR_PHOTOS_ENV, "OUTDOOR_SELFTEST_TOUR_PHOTOS");
+        assert!(asks_for_folders(|name| name == SELFTEST_TOUR_PHOTOS_ENV));
     }
 
     #[test]

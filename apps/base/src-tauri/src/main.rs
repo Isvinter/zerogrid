@@ -38,6 +38,7 @@ mod share;
 mod stats;
 mod sync;
 mod tiles;
+mod tour_photos_selftest;
 mod tours;
 mod transfer;
 mod whisper;
@@ -69,6 +70,7 @@ fn main() -> ExitCode {
         .and_then(|()| library_selftest::check_folder())
         .and_then(|()| people_selftest::check_folder())
         .and_then(|()| calendar_selftest::check_folder())
+        .and_then(|()| tour_photos_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -156,17 +158,21 @@ fn main() -> ExitCode {
             let (of_folders, folders) = library_selftest::start(&core, &books)?;
             let (of_people, people) = people_selftest::start(&core, &books)?;
             let (of_calendar, made) = calendar_selftest::start(&core, &books)?;
+            let (of_tours, tour_photos) = tour_photos_selftest::start(&books)?;
             app.manage(if library_selftest::is_on() {
                 of_folders
             } else if people_selftest::is_on() {
                 of_people
             } else if calendar_selftest::is_on() {
                 of_calendar
+            } else if tour_photos_selftest::is_on() {
+                of_tours
             } else {
                 photo_selftest::start(&core, &books)?
             });
             app.manage(folders);
             app.manage(made);
+            app.manage(tour_photos);
             let calendars = calendars::Calendars::new(&dir, books.making().clone());
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
@@ -491,6 +497,8 @@ fn main() -> ExitCode {
             people_selftest::selftest_people_do,
             calendar_selftest::selftest_calendar,
             calendar_selftest::selftest_calendar_do,
+            tour_photos_selftest::selftest_tour_photos,
+            tour_photos_selftest::selftest_tour_photos_do,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

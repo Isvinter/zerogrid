@@ -3,7 +3,8 @@
 //! Ollama played in this process that knows each photo by the number drawn on
 //! it. As in `book_selftest.rs`, the real one is never asked. The self-test of
 //! the photo folders uses the same, see `library_selftest.rs`, and those of the
-//! persons and the calendars, see `people_selftest.rs` and `calendar_selftest.rs`.
+//! persons, the calendars and the folder photos of a tour, see `people_selftest.rs`,
+//! `calendar_selftest.rs` and `tour_photos_selftest.rs`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,7 @@ use crate::library_selftest;
 use crate::people_selftest;
 use crate::selftest::check;
 use crate::share::blocking;
+use crate::tour_photos_selftest;
 
 /// Set to label and find invented photos on start, report and exit (see
 /// docs/ENTWICKELN.md).
@@ -245,7 +247,7 @@ pub(crate) fn make_tours(
         for (i, number) in numbers.enumerate() {
             let file = format!("{}.jpg", Uuid::now_v7());
             draw(number, &app.media_dir().join(&file)).map_err(|e| format!("a photo: {e}"))?;
-            let start = START_MS + i64::from(day - 15) * DAY_MS;
+            let start = begin_ms(day);
             let photo = MediaInput {
                 kind: MediaKind::Photo,
                 source: MediaSource::Camera,
@@ -267,8 +269,13 @@ pub(crate) fn make_tours(
     Ok(made)
 }
 
+/// When the tour of this day in August 2026 begins.
+pub(crate) fn begin_ms(day: u8) -> i64 {
+    START_MS + (i64::from(day) - 15) * DAY_MS
+}
+
 /// An hour in a corner of the Alps where nobody was.
-fn gpx(name: &str, day: u8) -> String {
+pub(crate) fn gpx(name: &str, day: u8) -> String {
     let points: String = (0..12)
         .map(|i| {
             let (lat, minute) = (47.42 + 0.001 * f64::from(i), 5 * i);
@@ -282,13 +289,16 @@ fn gpx(name: &str, day: u8) -> String {
     )
 }
 
-pub(crate) fn draw(number: u8, file: &Path) -> image::ImageResult<()> {
+pub(crate) fn drawn(number: u8) -> GrayImage {
     let (width, height) = SIZE;
     let stripe = |x: u32| x * STRIPES / width;
-    let picture = GrayImage::from_fn(width, height, |x, _| {
+    GrayImage::from_fn(width, height, |x, _| {
         Luma([if number >> stripe(x) & 1 == 1 { 255 } else { 0 }])
-    });
-    picture.save(file)
+    })
+}
+
+pub(crate) fn draw(number: u8, file: &Path) -> image::ImageResult<()> {
+    drawn(number).save(file)
 }
 
 /// The number drawn on a photo, whatever size it has by now.
@@ -381,6 +391,7 @@ fn allowed() -> CommandResult<()> {
         library_selftest::is_on,
         people_selftest::is_on,
         calendar_selftest::is_on,
+        tour_photos_selftest::is_on,
     ];
     if !is_on() && !others.iter().any(|is_on| is_on()) {
         return Err(CommandError::task(&format!(
