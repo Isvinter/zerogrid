@@ -92,7 +92,7 @@ export interface SportsChangeHost {
 
 /** The commands refuse so once another account is open; the page hears of that later. */
 const MOVED = ["account_changed", "not_signed_in"];
-const hasMoved = (e: unknown) => MOVED.includes(String((e as { code?: unknown } | null)?.code));
+export const hasMoved = (e: unknown) => MOVED.includes(String((e as { code?: unknown } | null)?.code));
 
 /**
  * Gives the tours the sport and says what became of them. Never rejects: with

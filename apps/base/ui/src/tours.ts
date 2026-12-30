@@ -59,6 +59,8 @@ import {
   type TourItem,
 } from "./tour-filter";
 import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
+import { TourCheckView } from "./tour-check";
+import { toursKey } from "./tour-check-logic";
 import { changeSports, speakWith as speakOfSports, SportsForm, SportsTurn, tickedForSport } from "./tour-sports";
 
 speakWith(t);
@@ -355,6 +357,8 @@ export class ToursPanel {
     change: (ids, activity) => this.changeSports(ids, activity),
     forms: this.forms,
   });
+  /** "Touren prüfen", in place of the list. */
+  readonly check: TourCheckView;
   private readonly names = new RenameQueue(
     (id, name) => this.storeName(id, name),
     (id, name) => this.renameFailed(id, name),
@@ -401,7 +405,23 @@ export class ToursPanel {
         if (picked) await this.importPaths(picked);
       }),
     );
-    menuOf($("tour-list-more"), () => [this.sportsForm.entry()], t("tours.more"));
+    this.check = new TourCheckView({
+      account: () => this.account,
+      tour: (id) => {
+        const item = this.item(id);
+        return item && { title: this.titleOfItem(item), day: day(beginOf(item)) };
+      },
+      key: () => toursKey(this.items, this.states),
+      openTour: (id) => this.openRow(id),
+      changeSports: (ids, activity) => this.changeSports(ids, activity),
+      shown: () => this.showOpen(this.detail !== null),
+      left: () => $("tour-list-more").focus({ preventScroll: true }),
+      clearMessage: () => this.host.showMessage(""),
+      showError: (e) => this.host.showError(e),
+    });
+    this.onOverview(() => this.check.toursChanged());
+    const check = { id: "check", label: t("tours.check.menu"), run: this.action(() => this.check.open()) };
+    menuOf($("tour-list-more"), () => [this.sportsForm.entry(), check], t("tours.more"));
     $("track-export").addEventListener(
       "click",
       this.action(async () => {
@@ -452,11 +472,8 @@ export class ToursPanel {
       const id = this.detail?.record.id;
       if (id !== undefined) void this.changeCounts(id, counts.checked);
     });
-    const back = $("track-back");
-    back.title = t("tours.back.label");
-    back.setAttribute("aria-label", t("tours.back.label"));
     // Not `action()`: going back takes no message away.
-    back.addEventListener("click", () => {
+    $("track-back").addEventListener("click", () => {
       const open = this.selectedId;
       this.close()
         .then(() => this.focusList(open))
@@ -525,7 +542,7 @@ export class ToursPanel {
   }
 
   /**
-   * Back to the list. A name that was typed is saved first; if that fails,
+   * Back to the list, or to "Touren prüfen". A name that was typed is saved first; if that fails,
    * the tour stays open, as it does for "Anzeigen".
    */
   async close(): Promise<void> {
@@ -546,10 +563,15 @@ export class ToursPanel {
   /**
    * The user went back to the list, or deleted the open tour: the focus goes to
    * the row of tour `id` (else the first row), instead of being lost with the
-   * view. Not if a tour is open again or the user types somewhere.
+   * view; if "Touren prüfen" is there instead, it knows where. Not if a tour is
+   * open again or the user types somewhere.
    */
   private focusList(id: string | null): void {
     if (this.selectedId !== null || typingInSight()) return;
+    if (this.check.isOpen()) {
+      this.check.focusRow(id);
+      return;
+    }
     const row = rowToFocus($("track-list"), id ?? undefined);
     if (visible(row)) row.focus({ preventScroll: true });
   }
@@ -633,6 +655,7 @@ export class ToursPanel {
     this.details.clear();
     this.lastSelected = null;
     this.sportsForm.reset();
+    this.check.reset();
     // An extra load typed for a tour of the last account is not stored for it.
     this.loadOf = null;
     this.loadTyped = false;
@@ -1762,15 +1785,20 @@ export class ToursPanel {
           sign: syncBadge(this.states[id]) ?? undefined,
           lead: tick,
           selected,
-          onClick: this.action(async () => {
-            await this.select(id);
-            this.focusOpen(id);
-          }),
+          onClick: () => this.openRow(id),
         });
         row.classList.toggle("no-track", tick === undefined);
         return row;
       }),
     );
+  }
+
+  /** A click on a tour in the list, or in "Touren prüfen". */
+  private openRow(id: string): void {
+    this.action(async () => {
+      await this.select(id);
+      this.focusOpen(id);
+    })();
   }
 
   /** The tick of a tour in the list: whether it is shown on the map besides the open one. */
@@ -1845,14 +1873,22 @@ export class ToursPanel {
     this.showActivityChoices();
   }
 
-  /** The list, or the open tour in its place; the list is where it was when the tour was opened. */
+  /**
+   * The list, or in its place "Touren prüfen" or the open tour, which covers
+   * both. The list is where it was when it went.
+   */
   private showOpen(open: boolean): void {
-    const list = $("tours");
-    if (list.hidden === open) return;
-    if (open) this.listScroll = $("track-list").scrollTop;
-    list.hidden = open;
+    const [list, rows, back] = [$("tours"), $("track-list"), $("track-back")];
+    const away = open || this.check.isOpen();
+    const label = t(this.check.isOpen() ? "tours.back.check" : "tours.back.label");
+    back.title = label;
+    back.setAttribute("aria-label", label);
     $("track-detail").hidden = !open;
-    if (!open) $("track-list").scrollTop = this.listScroll;
+    this.check.cover(open);
+    if (list.hidden === away) return;
+    if (away) this.listScroll = rows.scrollTop;
+    list.hidden = away;
+    if (!away) rows.scrollTop = this.listScroll;
   }
 
   /** What the open tour is, when it was and who was there, and its four tiles. */

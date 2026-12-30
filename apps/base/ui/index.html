@@ -203,6 +203,23 @@
           <ul id="track-list" class="zg-list" role="listbox" tabindex="-1"></ul>
         </section>
 
+        <!-- "Touren prüfen", in place of the list; an open tour covers it. -->
+        <section id="tour-check" aria-labelledby="tour-check-title" hidden>
+          <header class="tour-head">
+            <button id="tour-check-back" class="zg-back" type="button" data-i18n="tours.back"></button>
+            <h2 id="tour-check-title" tabindex="-1" data-i18n="tours.check.title"></h2>
+          </header>
+          <div id="tour-check-body">
+            <div id="tour-check-groups"></div>
+            <p id="tour-check-note" hidden></p>
+            <div id="tour-check-found" role="status">
+              <p id="tour-check-nothing" hidden></p>
+              <p id="tour-check-checked" hidden></p>
+              <p id="tour-check-waiting" hidden></p>
+            </div>
+          </div>
+        </section>
+
         <section id="track-detail" hidden>
           <header class="tour-head">
             <button id="track-back" class="zg-back" type="button" data-i18n="tours.back"></button>
