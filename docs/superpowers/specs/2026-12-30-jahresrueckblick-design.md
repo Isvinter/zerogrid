@@ -57,26 +57,26 @@ Das nützt auch ohne Rückblick und kommt zuerst.
 ```text
 Touren prüfen                                              16 fallen auf
 
-Vielleicht Longboard (10)   seit [ März 2025 ]  [ Alle zu Longboard … ]
+Vielleicht Longboard (10)   seit [ 15.03.2025 ] [ Alle zu Longboard … ]
   [x] 4. Mai      9,0 km   Wandern   flach, meist 13 km/h
   [x] 7. Mai     12,0 km   Wandern   flach, meist 15 km/h
 Vielleicht Rad (3)                              [ Alle zu Radfahren … ]
 Vielleicht Auto (1)                             [ Ansehen ]  [ Löschen … ]
   [x] 9. April   100 km    Radfahren  davon 80 km schneller als 60 km/h
-Am Anfang oder Ende mit dem Auto? (3)           [ Ansehen ]
+Ein Stück mit dem Auto? (2)                     [ Ansehen ]
 ```
 
 - Jede Zeile hat „Stimmt so“; danach fällt die Tour nicht mehr auf. Nichts ändert sich ohne Klick, und Löschen fragt wie
   sonst auch.
 - **Woran es auffällt:** Tempo über Abschnitte von rund 30 Sekunden, ohne Pausen, dazu die Steigung. Startwerte aus
   den Aufzeichnungen des Nutzers: Longboard ist flach (unter 3 Höhenmeter je Kilometer), meist 11,5 bis 16,5 km/h
-  und selten über 18,6. Zu Fuß geht niemand meist über 12 km/h. Auto ist minutenlanges Tempo über 42 km/h
-  (zu Fuß und auf Ski 30), ohne dass es deutlich bergab geht. Abfahrten mit Rad und Ski zählen also nicht.
+  und selten über 18,6. Zu Fuß geht niemand meist über 12 km/h. Auto ist minutenlanges Tempo über 55 km/h,
+  ohne dass es deutlich bergab geht. Abfahrten und schnelle Strecken mit dem Rennrad zählen also nicht.
 - **Longboard und gemütliches Radfahren** sehen gleich aus. Longboard sucht Base bei Wandern, Radfahren und „Keine Angabe“;
   die Radtouren stehen in der Gruppe ohne Haken, der Nutzer setzt ihn selbst. „Vielleicht Rad“ ist, was als Wandern
   meist über 12 km/h schnell ist und nicht nach Longboard aussieht. *(Vorschlag)*
 - Einzelne Ausreißer im GPS fallen nicht auf; ein Verdacht braucht mindestens einen Kilometer und zwei Minuten.
-- **„Longboard seit [ März 2025 ]“** steht über der Gruppe: Davor sucht Base nicht danach. Ohne Angabe schlägt Base Longboard gar nicht vor. *(Vorschlag für das Feld)*
+- **„Longboard seit [ 15.03.2025 ]“** steht über der Gruppe: Davor sucht Base nicht danach. Ohne Angabe schlägt Base Longboard gar nicht vor. *(Vorschlag für das Feld)*
 
 ## Der Rückblick entsteht
 
@@ -148,7 +148,7 @@ Rückblick 2026 · Outdoor                      6 Kapitel · etwa 38 Seiten
 - **Der Haken** entscheidet, ob etwas eigene Seiten bekommt. In den Zahlen, auf der Karte und bei den Bestwerten zählt es
   trotzdem mit, denn es war ja so. **„⋯ → Ganz weglassen“** nimmt es überall heraus. *(Vorschlag)*
 - **Auffällige Touren** (Etappe 1) nennt die Liste immer. Ganze Autofahrten und falsche Sportarten zählen nicht mit, bis der
-  Nutzer sie geklärt hat. Steckt nur am Anfang oder Ende eine Autofahrt, bleibt die Tour mit ihren Fotos im Buch, aber **ohne
+  Nutzer sie geklärt hat. Steckt nur ein Stück Autofahrt darin, bleibt die Tour mit ihren Fotos im Buch, aber **ohne
   Werte**: Sie zählt in keiner Summe und bei keinem Bestwert. „Stimmt so“ hebt das auf.
 - **Die Art ändern:** Bei einem Tag ohne Aufzeichnung gilt das nur für das Buch, mit eigenen Arten wie Skitag oder Klettern. Bei
   einer Tour heißt der Punkt „Sportart der Tour ändern …“, fragt nach und ändert die Tour selbst.
