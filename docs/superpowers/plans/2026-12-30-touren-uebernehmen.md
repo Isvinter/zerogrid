@@ -28,7 +28,7 @@
 
 1. The same file twice in one import, or two files with the same recording under different names: one tour, the other counted as known.
 2. A tour that was renamed, given another sport or cut into sections in Base, then its file imported again: it stays exactly as it is.
-3. The folder is on a disk that is not connected: tiles say "Datei fehlt", nothing hangs, the tour opens at once.
+3. The folder is on a disk that is not connected: the large view says "Datei fehlt", tiles keep the small picture Base has, nothing hangs, the tour opens at once.
 4. The user opens another tour, or another account, while the folder photos are on their way: they never show in the wrong tour.
 5. "Löschen", `Entf` or "Senden" on a folder photo: impossible, also right after paging there from a photo of the tour.
 
@@ -184,7 +184,7 @@ Texts: `photos.folder` „Aus einem Fotoordner“, `photos.folder.missing` „Da
 - Consumes: everything above; the drawn photos of `library_selftest.rs`.
 - Produces: `OUTDOOR_SELFTEST_TOUR_PHOTOS=1`, answers `{"ok":true,…}` like the others.
 
-- [ ] **Step 1: Write the self-test** with real mouse events. Setup: 12 GPX files of made-up tours (two with the same recording), a photo folder with drawn photos during a tour, beside it, at home at the same time (place 30 km away) and with only a day. Keys: `many_files_once` (11 tours, 1 known, progress seen), `second_import_changes_nothing`, `deleted_asked_once`, `folder_photos_by_time`, `none_from_home`, `large_without_delete_and_send`, `paged_from_own_to_folder`, `pin_opens_it`, `other_tour_shows_its_own`, `folder_away_says_missing`, `folders_unchanged`.
+- [ ] **Step 1: Write the self-test** with real mouse events. Setup: 12 GPX files of made-up tours (two with the same recording), a photo folder with drawn photos during a tour, beside it, at home at the same time (place 30 km away) and with only a day. Keys: `many_files_once` (11 tours, 1 known, progress seen), `second_import_changes_nothing`, `deleted_asked_once`, `folder_photos_by_time`, `none_from_home`, `large_without_delete_and_send`, `paged_from_own_to_folder`, `pin_opens_it`, `other_tour_shows_its_own`, `folder_away_says_missing` (in large; the tiles keep their small pictures), `folders_unchanged`.
 - [ ] **Step 2: Run it** in a throwaway folder, then `OUTDOOR_SELFTEST_PHOTOS`, `_LIBRARY`, `_PEOPLE`, `_TOURS`, `_SHELL`, `_CALENDAR` — expected: `"ok":true` for each.
 - [ ] **Step 3: Write the docs**, German, in the tone of the chapters around them, with the rules of the spec (1 km, 90 and 15 minutes) and the sentence that nothing is copied.
 - [ ] **Step 4: Run** `cargo test --workspace` without Sky as in CI, clippy, fmt, page tests — expected: all pass.

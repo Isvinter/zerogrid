@@ -89,7 +89,9 @@ Ein fremdes Foto ohne Ort kann so in eine Tour geraten. Das ist hingenommen; bei
 - „Fotos (n)“ zählt sie mit.
 - Groß: „Löschen“ und „Senden“ gibt es für sie nicht. Namen und Gesichter erscheinen wie bei anderen Fotos.
 - Die Suche im Reiter findet auch sie, soweit sie eingeordnet sind.
-- Ist die Datei nicht erreichbar, steht „Datei fehlt“ auf der Kachel.
+- Ist die Datei nicht erreichbar, steht in der großen Ansicht „Datei fehlt“. Die Kachel zeigt weiter das kleine Bild,
+  das Base sich gemerkt hat, wie unter „Fotos“; ohne ein solches steht „Datei fehlt“ auch dort.
+- Wer ein Foto aus der Tour löscht, das auch in einem Fotoordner liegt, sieht danach das aus dem Ordner.
 - Sie kommen, sobald sie gefunden sind; die Tour selbst wartet nicht darauf. Wird ein Fotoordner neu gelesen, zieht
   die offene Tour nach.
 - Nur die offene Tour zeigt sie auf der Karte, angehakte nicht.
