@@ -1,19 +1,24 @@
 /**
  * The photos of the selected tour: pins on the map, the filmstrip over or
  * below the map, the grid of the tab "Fotos", the large view floating on the
- * right and the hover window of a pin.
+ * right and the hover window of a pin. Those of photo folders that were taken
+ * on it stand among them, but are only shown: they are somebody's originals.
  */
 import { open } from "@tauri-apps/plugin-dialog";
-import { api, mediaUrl, type MediaDetail, type TrackDetail } from "./api";
+import { api, library, type FolderPhoto, type LibraryHit, type TrackDetail } from "./api";
 import { dateTime } from "./format";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import type { MapView, PhotoPin } from "./map";
 import { freeMiddleOffset, PhotoSize } from "./photo-size";
+import { awayText, fileHere, photoUrl, PhotoTiles, placeholder, smallPicture } from "./photo-tiles";
 import { isFlight } from "./tour-filter";
+import { FolderPhotos, labelsOf, pinsOf, speakWith, tourPhotos, type TourPhoto } from "./tour-photos";
 import { clock, day, PHOTO_EXTENSIONS, type ToursPanel } from "./tours";
 
 export type { PhotoPin } from "./map";
+
+speakWith(t, clock);
 
 /** What the photos need from the page around them. */
 export interface PhotosHost {
@@ -28,95 +33,11 @@ const HOVER_CLOSE_MS = 300;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-/** The photos of a tour by time; photos without a time come last, in import order. */
-function orderedPhotos(detail: TrackDetail): MediaDetail[] {
-  return detail.media
-    .map((media, order) => ({ media, order }))
-    .filter(({ media }) => media.record.kind === "photo")
-    .sort((a, b) => {
-      const ta = a.media.record.time_ms;
-      const tb = b.media.record.time_ms;
-      if (ta === null || tb === null) return ta === tb ? a.order - b.order : ta === null ? 1 : -1;
-      return ta - tb || a.order - b.order;
-    })
-    .map(({ media }) => media);
-}
+/** "Foto N · HH:MM" for every photo the tour has itself. */
+export const photoLabels = (detail: TrackDetail): Map<string, string> => labelsOf(tourPhotos(detail, []));
 
-/** "Foto N · HH:MM" for every photo of the tour, N counting the photos by time. */
-export function photoLabels(detail: TrackDetail): Map<string, string> {
-  return new Map(
-    orderedPhotos(detail).map((media, i) => {
-      const time = media.record.time_ms;
-      const label =
-        time === null ? t("photos.label_untimed", { n: i + 1 }) : t("photos.label", { n: i + 1, time: clock(time) });
-      return [media.record.id, label];
-    }),
-  );
-}
-
-/**
- * The pins of a tour's photos: the photos of a rest share one pin in the middle
- * of the rest's points, every other photo with a place has a pin of its own.
- * A photo without a place has no pin.
- */
-export function photoPins(detail: TrackDetail): PhotoPin[] {
-  const pins: PhotoPin[] = [];
-  const rests = new Map<number, PhotoPin>();
-  for (const media of orderedPhotos(detail)) {
-    const { id, lat, lon } = media.record;
-    if (lat === null || lon === null) continue;
-    const section = detail.sections.find((s) => s.index === media.section);
-    const points = section ? (detail.line[section.index] ?? []) : [];
-    if (section?.reason !== "rest" || points.length === 0) {
-      pins.push({ ids: [id], lat, lon });
-      continue;
-    }
-    const rest = rests.get(section.index);
-    if (rest) {
-      rest.ids.push(id);
-      continue;
-    }
-    const pin: PhotoPin = {
-      ids: [id],
-      lon: points.reduce((sum, [x]) => sum + x, 0) / points.length,
-      lat: points.reduce((sum, [, y]) => sum + y, 0) / points.length,
-    };
-    rests.set(section.index, pin);
-    pins.push(pin);
-  }
-  return pins;
-}
-
-/** Whether the file of a photo is on this computer, so that it can be shown. */
-const fileHere = (media: MediaDetail) => media.file_state === "here";
-
-/** What stands in place of a photo whose file is not here: "Foto wird geholt …" and so on. */
-function placeholder(media: MediaDetail, tag: "span" | "div"): HTMLElement {
-  const state = media.file_state === "here" ? "missing" : media.file_state;
-  const element = document.createElement(tag);
-  element.className = "photo-pending";
-  element.dataset.fileState = state;
-  element.textContent = t(`photos.file.${state}`);
-  return element;
-}
-
-/** The tiles of the strip and the grid, by the photo they show; the open one is marked in both. */
-const TILES = "#filmstrip button[data-id], #tab-photos button[data-id]";
-
-/**
- * Puts new tiles in place of the old ones; what the user is on stays: the
- * place in the strip and the tile that has the focus (by its photo, or the
- * last tile, which has none).
- */
-function replaceKeeping(target: HTMLElement, tiles: HTMLButtonElement[]): void {
-  const scroll = target.scrollLeft;
-  const focus = document.activeElement;
-  const focused = focus instanceof HTMLElement && target.contains(focus) ? (focus.dataset.id ?? "") : null;
-  target.replaceChildren(...tiles);
-  target.scrollLeft = scroll;
-  if (focused === null) return;
-  tiles.find((tile) => (tile.dataset.id ?? "") === focused)?.focus({ preventScroll: true });
-}
+/** The pins of the photos the tour has itself. */
+export const photoPins = (detail: TrackDetail): PhotoPin[] => pinsOf(detail, tourPhotos(detail, []));
 
 /** Whether a key press belongs to a text field rather than to the photo view. */
 export function typing(target: EventTarget | null): boolean {
@@ -125,14 +46,20 @@ export function typing(target: EventTarget | null): boolean {
 
 export class PhotoStrip {
   private detail: TrackDetail | null = null;
-  private photos: MediaDetail[] = [];
+  /** Its own photos and those of `folder`, by time. */
+  private photos: TourPhoto[] = [];
+  /** Those of photo folders that were taken on it. */
+  private readonly folder = new FolderPhotos(library.onTour, () => this.folderChanged());
+  private readonly folderHandlers: (() => void)[] = [];
   private labels = new Map<string, string>();
+  /** The tours on the map. */
+  private shown: TrackDetail[] = [];
   /** Labels of the photos of every tour on the map, each numbered within its tour. */
   private pinLabels = new Map<string, string>();
   /** The tour each photo on the map belongs to. */
   private owner = new Map<string, string>();
   /** The photos on the map, by id. */
-  private pinMedia = new Map<string, MediaDetail>();
+  private pinPhotos = new Map<string, TourPhoto>();
   /** Order of the photos on the map: by tour, then by time. */
   private rank = new Map<string, number>();
   /** The photo shown large, if the view is open. */
@@ -143,7 +70,9 @@ export class PhotoStrip {
   private readonly size: PhotoSize;
   /** The photos a search found, or `null` for all: only the grid keeps to it. */
   private only: ReadonlySet<string> | null = null;
-  private large: (id: string | null) => void = () => undefined;
+  private large: (photo: LibraryHit | null) => void = () => undefined;
+  private readonly strip: PhotoTiles;
+  private readonly grid: PhotoTiles;
 
   constructor(
     private readonly view: MapView,
@@ -157,6 +86,20 @@ export class PhotoStrip {
       button.title = t(`photos.${name}`);
       button.setAttribute("aria-label", t(`photos.${name}`));
     }
+    const open = (id: string) => this.open(id);
+    const plus = this.addTile("＋");
+    plus.className = "add";
+    plus.title = t("photos.add");
+    plus.setAttribute("aria-label", t("photos.add"));
+    this.strip = new PhotoTiles($("filmstrip"), $("filmstrip"), plus, open);
+    const more = this.addTile(t("photos.add_tile"));
+    more.id = "photo-add-tile";
+    this.grid = new PhotoTiles($("tab-photos"), $("sidebar"), more, open);
+    const image = $<HTMLImageElement>("photo-image");
+    // As the picture is now: the word may be of one that was given up for the photo after it.
+    for (const told of ["load", "error"]) image.addEventListener(told, () => this.showAway(image.complete && image.naturalWidth === 0));
+    // It takes the focus only when the button that had it goes.
+    $("photo-viewer").tabIndex = -1;
     this.size = new PhotoSize($("photo-viewer"), $("map-wrap"));
     for (const grip of document.querySelectorAll<HTMLElement>("#photo-viewer .photo-resize")) {
       grip.addEventListener("mousedown", () => this.hideHover());
@@ -166,7 +109,8 @@ export class PhotoStrip {
     $("photo-prev").addEventListener("click", () => this.step(-1));
     $("photo-next").addEventListener("click", () => this.step(1));
     $("photo-send").addEventListener("click", () => {
-      if (this.current !== null) this.host.send(this.current);
+      const photo = this.ownCurrent();
+      if (photo !== null) this.host.send(photo.id);
     });
     $("photo-delete").addEventListener("click", this.action(() => this.deleteCurrent()));
     document.addEventListener("keydown", (e) => {
@@ -208,6 +152,36 @@ export class PhotoStrip {
       this.hideHover();
     }
     this.renderStrip();
+    // Folders may have been added, removed or connected meanwhile.
+    if (active) this.lookAtFolders();
+  }
+
+  /** The photo folders may have others by now, or be connected again. */
+  lookAtFolders(): void {
+    this.folder.again();
+    this.strip.tryAgain();
+    this.grid.tryAgain();
+    const image = $<HTMLImageElement>("photo-image");
+    const src = image.getAttribute("src");
+    if (src === null || $("photo-gone").hidden) return;
+    // Also if the view is closed: the photo is loaded anew when it opens again.
+    image.removeAttribute("src");
+    if (this.current !== null) image.src = src;
+  }
+
+  /** Another account is open, or none: nothing of the folders of the last one stays. */
+  reset(): void {
+    this.folder.reset();
+  }
+
+  /** The photos of folders among those of the selected tour. */
+  folderPhotos(): readonly FolderPhoto[] {
+    return this.folder.now;
+  }
+
+  /** Calls `handler` when photos of folders came to the selected tour or went, without anything else of it. */
+  onFolderPhotos(handler: () => void): void {
+    this.folderHandlers.push(handler);
   }
 
   /** Puts the filmstrip into `target`, or with `null` over the map. */
@@ -228,13 +202,23 @@ export class PhotoStrip {
     document.querySelector("#filmstrip button.selected")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  /** The label of a photo of the selected tour and its day, if the tour has it. */
+  /** The label of a photo the selected tour has itself, and its day. */
   describe(id: string): { title: string; facts: string } | null {
-    const media = this.photos.find((photo) => photo.record.id === id);
-    if (!media || !this.detail) return null;
-    const time = media.record.time_ms;
+    const photo = this.own(id);
+    if (photo === null || !this.detail) return null;
     const tour = this.tours.titleOf(this.detail.record.id) ?? "";
-    return { title: this.labels.get(id) ?? "", facts: [time === null ? "" : day(time), tour].filter((part) => part).join(" · ") };
+    const taken = photo.time_ms === null ? "" : day(photo.time_ms);
+    return { title: this.labels.get(id) ?? "", facts: [taken, tour].filter((part) => part).join(" · ") };
+  }
+
+  /** A photo the selected tour has itself: only such a one is sent, deleted or opened by its id. */
+  private own(id: string | null): TourPhoto | null {
+    return this.photos.find((photo) => photo.id === id && !photo.folder) ?? null;
+  }
+
+  /** The photo shown large, if the tour has it itself. */
+  private ownCurrent(): TourPhoto | null {
+    return this.own(this.current);
   }
 
   /** How many photos of the selected tour the filmstrip and the grid show. */
@@ -248,12 +232,7 @@ export class PhotoStrip {
    */
   showOnly(only: ReadonlySet<string> | null): number {
     this.only = only;
-    let shown = 0;
-    for (const tile of $("tab-photos").querySelectorAll<HTMLElement>("button[data-id]")) {
-      tile.hidden = !this.inGrid(tile.dataset.id!);
-      if (!tile.hidden) shown++;
-    }
-    return shown;
+    return this.grid.filter((id) => this.inGrid(id));
   }
 
   private inGrid(id: string): boolean {
@@ -261,7 +240,7 @@ export class PhotoStrip {
   }
 
   /** Calls `handler` with the photo shown large, again when its tour is read anew, and with `null` when it closes. */
-  onLarge(handler: (id: string | null) => void): void {
+  onLarge(handler: (photo: LibraryHit | null) => void): void {
     this.large = handler;
   }
 
@@ -274,31 +253,52 @@ export class PhotoStrip {
   private update(detail: TrackDetail | null): void {
     const sameTour = detail !== null && detail.record.id === this.detail?.record.id;
     this.detail = detail;
-    this.photos = detail ? orderedPhotos(detail) : [];
-    this.labels = detail ? photoLabels(detail) : new Map();
     if (!sameTour) this.only = null;
+    // Also if it is the same one: what it has itself now is not shown twice.
+    this.folder.of(detail?.record.id ?? null);
+    this.show(sameTour);
+  }
+
+  /** The photos of folders came, or others did. */
+  private folderChanged(): void {
+    this.show(true);
+    this.showPins(this.shown);
+    this.tours.showPhotoCount();
+    for (const handler of this.folderHandlers) handler();
+  }
+
+  /** Shows the photos of the tour as they are now. */
+  private show(sameTour: boolean): void {
+    this.photos = this.detail ? tourPhotos(this.detail, this.folder.now) : [];
+    this.labels = labelsOf(this.photos);
     this.hideHover();
     // Also when its file went: the view shows only photos that are here.
     if (!sameTour || (this.current !== null && !this.openable(this.current))) this.close();
     this.renderStrip();
-    this.renderGrid($("tab-photos"));
+    this.renderGrid();
     if (this.current !== null) this.renderViewer();
   }
 
-  /** Pins for the photos of every tour on the map: the selected one and the ticked ones. */
+  /** Pins for the photos of every tour on the map: the selected one and the ticked ones, those without the photos of folders. */
   private showPins(details: TrackDetail[]): void {
     this.pinLabels = new Map();
     this.owner = new Map();
     this.rank = new Map();
-    this.pinMedia = new Map(details.flatMap((detail) => detail.media.map((media) => [media.record.id, media])));
+    this.pinPhotos = new Map();
+    this.shown = details;
+    const pins: PhotoPin[] = [];
     for (const detail of details) {
-      for (const [id, label] of photoLabels(detail)) {
-        this.pinLabels.set(id, label);
-        this.owner.set(id, detail.record.id);
-        this.rank.set(id, this.rank.size);
+      const photos = tourPhotos(detail, detail.record.id === this.detail?.record.id ? this.folder.now : []);
+      const labels = labelsOf(photos);
+      for (const photo of photos) {
+        this.pinPhotos.set(photo.id, photo);
+        this.pinLabels.set(photo.id, labels.get(photo.id) ?? "");
+        this.owner.set(photo.id, detail.record.id);
+        this.rank.set(photo.id, this.rank.size);
       }
+      pins.push(...pinsOf(detail, photos));
     }
-    this.view.setPhotoPins(details.flatMap(photoPins));
+    this.view.setPhotoPins(pins);
   }
 
   /** Opens a photo of any tour on the map; one of another tour selects that tour first. */
@@ -313,76 +313,41 @@ export class PhotoStrip {
     })();
   }
 
-  /** Opens a photo of any tour, which is selected first; `false`: that did not work. */
+  /** Opens a photo a tour has itself; the tour is selected first. `false`: that did not work. */
   async openOf(tour: string, id: string): Promise<boolean> {
     if (tour !== this.detail?.record.id) await this.tours.select(tour);
-    if (tour !== this.detail?.record.id) return false;
+    if (tour !== this.detail?.record.id || this.own(id) === null) return false;
     this.open(id);
     return this.current === id;
   }
 
-  /**
-   * The one tile of a photo, in the filmstrip and in the grid of the tab
-   * "Fotos" alike: its picture, or what stands in its place, its label as the
-   * title, and the mark of the photo shown large.
-   */
-  thumb(media: MediaDetail): HTMLButtonElement {
-    const id = media.record.id;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.dataset.id = id;
-    button.title = this.labels.get(id) ?? "";
-    button.classList.toggle("selected", id === this.current);
-    if (!fileHere(media)) {
-      // Nothing to open: the photo view does not open for it.
-      const pending = placeholder(media, "span");
-      button.classList.add("pending");
-      button.title = [this.labels.get(id), pending.textContent].filter((part) => part).join(" · ");
-      button.append(pending);
-      return button;
-    }
-    const img = document.createElement("img");
-    img.loading = "lazy";
-    img.alt = this.labels.get(id) ?? "";
-    img.src = mediaUrl(id, true);
-    button.append(img);
-    button.addEventListener("click", () => this.open(id));
-    return button;
-  }
-
-  /** The photos of the selected tour as a grid in `target`, the last tile "+ Foto hinzufügen". */
-  renderGrid(target: HTMLElement): void {
+  /** The tile behind the photos that lets the user choose more. */
+  private addTile(text: string): HTMLButtonElement {
     const add = document.createElement("button");
     add.type = "button";
-    add.id = "photo-add-tile";
-    add.textContent = t("photos.add_tile");
+    add.textContent = text;
     add.addEventListener("click", () => this.add());
-    const tiles = this.photos.map((media) => {
-      const tile = this.thumb(media);
-      tile.hidden = !this.inGrid(media.record.id);
-      return tile;
-    });
-    replaceKeeping(target, [...tiles, add]);
+    return add;
+  }
+
+  /** The photos of the selected tour in the tab "Fotos", the last tile "+ Foto hinzufügen". */
+  private renderGrid(): void {
+    const { photos, labels, current } = this;
+    this.grid.show({ photos, labels, current, fits: (id) => this.inGrid(id) });
   }
 
   private renderStrip(): void {
     const strip = $("filmstrip");
     strip.hidden = !this.active || this.detail === null;
     if (strip.hidden) return;
-    const add = document.createElement("button");
-    add.type = "button";
-    add.className = "add";
-    add.textContent = "＋";
-    add.title = t("photos.add");
-    add.setAttribute("aria-label", t("photos.add"));
-    add.addEventListener("click", () => this.add());
-    replaceKeeping(strip, [...this.photos.map((media) => this.thumb(media)), add]);
+    const { photos, labels, current } = this;
+    this.strip.show({ photos, labels, current, fits: () => true });
   }
 
   /** Whether the photo is one of the selected tour and its file is here. */
   private openable(id: string): boolean {
-    const media = this.photos.find((photo) => photo.record.id === id);
-    return media !== undefined && fileHere(media);
+    const photo = this.photos.find((one) => one.id === id);
+    return photo !== undefined && fileHere(photo);
   }
 
   /** Opens a photo large and moves the map to its place, keeping the zoom. */
@@ -393,12 +358,10 @@ export class PhotoStrip {
     this.hideHover();
     $("photo-viewer").hidden = false;
     this.renderViewer();
-    for (const button of document.querySelectorAll<HTMLElement>(TILES)) {
-      const selected = button.dataset.id === id;
-      button.classList.toggle("selected", selected);
-      if (selected && $("filmstrip").contains(button)) button.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
-    const { lat, lon } = this.photos.find((media) => media.record.id === id)!.record;
+    this.strip.select(id);
+    this.grid.select(id);
+    this.showSelected();
+    const { lat, lon } = this.photos.find((photo) => photo.id === id)!;
     if (lat !== null && lon !== null) this.view.showPlace({ lat, lon }, this.visibleMiddleOffset());
   }
 
@@ -410,35 +373,50 @@ export class PhotoStrip {
   }
 
   private renderViewer(): void {
-    const index = this.photos.findIndex((media) => media.record.id === this.current);
-    const media = this.photos[index];
-    if (!media || !this.detail) return;
-    const record = media.record;
-    const label = this.labels.get(record.id) ?? "";
+    const photo = this.photos.find(({ id }) => id === this.current);
+    if (!photo || !this.detail) return;
+    const { id, folder, time_ms } = photo;
+    const label = this.labels.get(id) ?? "";
     $("photo-title").textContent = label;
-    $("photo-date").textContent = record.time_ms === null ? "" : dateTime(record.time_ms);
+    $("photo-date").textContent = time_ms === null ? "" : dateTime(time_ms);
     const img = $<HTMLImageElement>("photo-image");
-    const src = mediaUrl(record.id);
-    if (img.getAttribute("src") !== src) img.src = src;
+    const src = photoUrl(photo);
+    if (img.getAttribute("src") !== src) {
+      this.showAway(false);
+      img.src = src;
+    }
     img.alt = label;
-    const section = this.detail.sections.find((s) => s.index === media.section);
+    $("photo-gone").textContent = awayText(photo);
+    const section = this.detail.sections.find((s) => s.index === photo.section);
     const place = section ? (section.reason === "rest" ? t("tours.rest") : t(`activity.${section.activity}`)) : null;
-    $("photo-details").textContent = [record.original_name, place].filter((part) => part).join(" · ");
+    const from = folder ? t("photos.folder") : photo.name;
+    $("photo-details").textContent = [from, place].filter((part) => part).join(" · ");
+    const [send, remove] = [$("photo-send"), $("photo-delete")];
+    const focused = document.activeElement;
     // Flights are not sent, so neither are their photos.
-    $("photo-send").hidden = isFlight(this.detail.record);
+    send.hidden = folder || isFlight(this.detail.record);
+    remove.hidden = folder;
+    // The keys go on, and what is pressed does nothing.
+    if ((focused === send || focused === remove) && (focused as HTMLElement).hidden) $("photo-viewer").focus({ preventScroll: true });
     const shown = this.photos.filter(fileHere);
-    const at = shown.indexOf(media);
+    const at = shown.indexOf(photo);
     $<HTMLButtonElement>("photo-prev").disabled = at <= 0;
     $<HTMLButtonElement>("photo-next").disabled = at < 0 || at >= shown.length - 1;
-    this.large(record.id);
+    this.large({ id, tour: !folder });
+  }
+
+  /** The photo shown large cannot be loaded: that is said in its place. */
+  private showAway(away: boolean): void {
+    $("photo-image").hidden = away;
+    $("photo-gone").hidden = !away;
   }
 
   /** Pages to the previous (-1) or next (1) photo whose file is here. */
   private step(by: number): void {
     const shown = this.photos.filter(fileHere);
-    const index = shown.findIndex((media) => media.record.id === this.current);
+    const index = shown.findIndex(({ id }) => id === this.current);
     const next = shown[index + by];
-    if (index >= 0 && next) this.open(next.record.id);
+    if (index >= 0 && next) this.open(next.id);
   }
 
   private close(): void {
@@ -446,19 +424,22 @@ export class PhotoStrip {
     this.current = null;
     this.large(null);
     $("photo-viewer").hidden = true;
-    for (const button of document.querySelectorAll<HTMLElement>(TILES)) button.classList.remove("selected");
+    this.strip.select(null);
+    this.grid.select(null);
   }
 
   /** Deletes the photo shown after asking; shows the next one, or the one before the last. */
   private async deleteCurrent(): Promise<void> {
-    const id = this.current;
-    if (id === null || !(await this.tours.confirm(t("photos.delete_confirm")))) return;
+    const asked = this.ownCurrent()?.id;
+    if (asked === undefined || !(await this.tours.confirm(t("photos.delete_confirm")))) return;
+    // Another photo is shown by now: the question was not about that one.
+    if (this.ownCurrent()?.id !== asked) return;
     const shown = this.photos.filter(fileHere);
-    const index = shown.findIndex((media) => media.record.id === id);
+    const index = shown.findIndex(({ id }) => id === asked);
     const then = shown[index + 1] ?? shown[index - 1] ?? null;
-    await api.mediaDelete(id);
+    await api.mediaDelete(asked);
     await this.tours.reload();
-    if (then && this.labels.has(then.record.id)) this.open(then.record.id);
+    if (then && this.labels.has(then.id)) this.open(then.id);
     else this.close();
   }
 
@@ -482,16 +463,14 @@ export class PhotoStrip {
         const figure = document.createElement("figure");
         const caption = document.createElement("figcaption");
         caption.textContent = this.pinLabels.get(id) ?? "";
-        const media = this.pinMedia.get(id);
-        if (media && !fileHere(media)) {
+        const photo = this.pinPhotos.get(id)!;
+        if (!fileHere(photo)) {
           figure.classList.add("pending");
-          figure.append(placeholder(media, "div"), caption);
+          figure.append(placeholder(photo, "div"), caption);
           return figure;
         }
-        const img = document.createElement("img");
-        img.loading = "lazy";
-        img.alt = this.pinLabels.get(id) ?? "";
-        img.src = mediaUrl(id, true);
+        const img = smallPicture(photo, caption.textContent);
+        img.addEventListener("error", () => img.replaceWith(placeholder(photo, "div")));
         figure.append(img, caption);
         figure.addEventListener("click", () => this.openAny(id));
         return figure;

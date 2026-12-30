@@ -2221,10 +2221,24 @@ export interface LibraryPhotoInfo {
   people: string[];
 }
 
+/** A photo of a photo folder that was taken on a tour. */
+export interface FolderPhoto {
+  /** As in a `LibraryHit`, not one of the photos of tours. */
+  id: string;
+  time_ms: number;
+  /** Where it was taken, else where the tour was at that time. */
+  lat: number | null;
+  lon: number | null;
+  /** Index of the section of the tour. */
+  section: number | null;
+}
+
 /** The photos of all tours and photo folders. */
 export const library = {
   find: (query: LibraryQuery) => invoke<LibraryFound>("library_find", { query }),
   photo: ({ id, tour }: LibraryHit) => invoke<LibraryPhotoInfo>("library_photo", { id, tour }),
+  /** The photos of the folders that were taken on this tour or flight, by time; those it has itself are left out. */
+  onTour: (track: string) => invoke<FolderPhoto[]>("library_on_tour", { track }),
   /** Opens the file manager with the file of a photo of a folder marked. */
   showFile: (id: string) => invoke<void>("library_show_file", { id }),
 };

@@ -1077,6 +1077,11 @@ export class ToursPanel {
     this.renderDetail();
     this.notify();
     // After the filmstrip heard of the tour: it counts what it shows.
+    this.showPhotoCount();
+  }
+
+  /** The number on the photos tab. */
+  showPhotoCount(): void {
     const photos = this.countPhotos();
     $("tab-button-photos").textContent = photos > 0 ? t("tours.tab.photos_count", { count: photos }) : t("tours.tab.photos");
   }

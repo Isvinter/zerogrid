@@ -793,7 +793,7 @@ const labelRun = new LabelRun(photoSearch);
 const tourPeople = peopleOfTourPhotos({ store: (face, run) => libraryView.people.storeOf(face, run), showError });
 // After the photos: it counts those they show.
 const tourLabels = new TourPhotoLabels(tours, photos, labelRun, {
-  large: (id) => tourPeople.of(id === null ? null : { id, tour: true }),
+  large: (photo) => tourPeople.of(photo),
   openSettings: () => shell.show("creative-models"),
   showMessage: (text) => showMessage(text),
   showError,
@@ -1228,6 +1228,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   foldersPage.reset();
   peopleSettings.reset();
   tourPeople.reset();
+  photos.reset();
   tourLabels.peopleReset();
   libraryView.reset();
   // Selection and drafts of the last account go; the list of this one is read below.
@@ -1444,12 +1445,14 @@ async function start(): Promise<void> {
   await events.onFolderReading((told) => {
     foldersPage.told(told);
     libraryView.told(told);
+    if ("over" in told) photos.lookAtFolders();
   });
   await events.onFacesRun((state) => {
     tourPeople.facesTold(state);
     tourLabels.facesTold(state);
     peopleSettings.told(state);
     libraryView.facesTold(state);
+    if (state.running === null && state.model !== "loading") photos.lookAtFolders();
   });
   await events.onPhotoLabels((progress) => labelRun.told(progress));
   await loadAccounts();

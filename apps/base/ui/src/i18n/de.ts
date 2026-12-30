@@ -356,6 +356,8 @@ export const de = {
   "photos.file.on_demand": "Foto wird geholt …",
   "photos.file.not_uploaded": "Foto noch nicht hochgeladen",
   "photos.file.missing": "Datei fehlt auf diesem Rechner",
+  "photos.folder": "Aus einem Fotoordner",
+  "photos.folder.missing": "Datei fehlt",
 
   "folders.about":
     "Base liest Fotos aus diesen Ordnern und ihren Unterordnern (JPEG, HEIC, PNG und WebP) und merkt sie sich. In den Ordnern ändert es nichts.",
