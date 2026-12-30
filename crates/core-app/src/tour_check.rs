@@ -2,6 +2,7 @@
 //! said about them, and changes the sport of many tours at once.
 
 use std::collections::{BTreeSet, HashSet};
+use std::time::Duration;
 
 use core_storage::{Scope, Storage, StorageError};
 use core_track::{Activity, Hint, Track, hint, pace};
@@ -11,11 +12,15 @@ use uuid::Uuid;
 
 use crate::app::{App, no_flight, now_ms};
 use crate::flights::day_of;
+use crate::sync::points_not_here;
 use crate::{AppError, account_setting};
 
 /// Settings key holding [`Settings`] as JSON for the tours without owner; an
 /// account's key adds its id, see [`account_setting::key`].
 const SETTINGS_KEY: &str = "tour_check";
+/// Without the lock after each tour changed: a `Mutex` is not fair, and a round
+/// or a change of account would wait until nearly all tours are done.
+const PAUSE: Duration = Duration::from_millis(1);
 
 /// A tour whose pace does not fit its sport.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -64,6 +69,8 @@ struct Settings {
 /// What a tour to be judged turned out to be.
 enum Look {
     Here(Track),
+    /// Marked as fine; not loaded.
+    Fine,
     Waiting,
     /// Deleted meanwhile, or being recorded.
     Skipped,
@@ -122,22 +129,15 @@ impl App {
         let mut found = Vec::new();
         for id in ids {
             before_each();
-            let track = match self.look_at(id, scope)? {
-                Look::Skipped => continue,
-                // The user has judged it, with or without its points.
-                _ if settings.fine.contains(&id) => {
+            match self.look_at(id, scope, settings.fine.contains(&id))? {
+                Look::Skipped => {}
+                Look::Waiting => done.waiting += 1,
+                Look::Fine => done.checked += 1,
+                Look::Here(track) => {
                     done.checked += 1;
-                    continue;
+                    let suspect = judge(id, &track, since);
+                    found.extend(suspect.map(|suspect| (begin_ms(&track), suspect)));
                 }
-                Look::Waiting => {
-                    done.waiting += 1;
-                    continue;
-                }
-                Look::Here(track) => track,
-            };
-            done.checked += 1;
-            if let Some(suspect) = judge(id, &track, since) {
-                found.push((begin_ms(&track), suspect));
             }
         }
         // Not shown to an account opened since the last tour.
@@ -149,7 +149,7 @@ impl App {
         Ok(done)
     }
 
-    fn look_at(&self, id: Uuid, scope: Scope) -> Result<Look, AppError> {
+    fn look_at(&self, id: Uuid, scope: Scope, fine: bool) -> Result<Look, AppError> {
         let inner = self.shared.inner();
         let storage = &inner.storage;
         if storage.scope() != scope {
@@ -158,14 +158,14 @@ impl App {
         if inner.recording_track() == Some(id) {
             return Ok(Look::Skipped);
         }
-        Ok(match storage.load_track(id) {
-            Err(StorageError::NotFound(_)) => Look::Skipped,
-            Ok(track) if matches!(crate::sync::points_not_here(storage, id), Ok(false)) => {
-                Look::Here(track)
-            }
-            // A damaged tour waits; the others go on.
-            _ => Look::Waiting,
-        })
+        let track = match storage.track(id) {
+            Err(StorageError::NotFound(_)) => return Ok(Look::Skipped),
+            _ if fine => return Ok(Look::Fine),
+            Ok(_) if matches!(points_not_here(storage, id), Ok(false)) => storage.load_track(id),
+            _ => return Ok(Look::Waiting),
+        };
+        // A damaged tour waits; the others go on.
+        Ok(track.map_or(Look::Waiting, Look::Here))
     }
 
     fn set_tours_activity_with(
@@ -180,13 +180,17 @@ impl App {
             return Err(StorageError::NoOwner.into());
         }
         let mut done = SportsChanged::default();
-        let (mut written, mut switched) = (false, false);
+        let (mut written, mut pause) = (false, false);
         for &id in ids {
+            if std::mem::take(&mut pause) {
+                std::thread::sleep(PAUSE);
+            }
             before_each();
             let mut inner = self.shared.inner();
+            // What was changed until now is marked in its rows, and goes up
+            // when its account is opened again.
             if inner.storage.scope() != scope {
-                switched = true;
-                break;
+                return Err(AppError::NotSignedIn);
             }
             let changed = inner.changeable_track(id).and_then(|track| {
                 let differs = !has_activity(&track, activity);
@@ -197,20 +201,19 @@ impl App {
             });
             match changed {
                 Ok(differs) => {
+                    pause = differs;
                     written |= differs;
                     done.changed.push(id);
                 }
                 Err(_) => done.failed += 1,
             }
         }
-        // What was changed before a switch goes up all the same.
-        if written {
+        // Not for an account opened since the last tour.
+        let inner = self.shared.inner();
+        if written && inner.storage.scope() == scope {
             self.shared.changed_locally();
         }
-        match switched {
-            true => Err(AppError::NotSignedIn),
-            false => Ok(done),
-        }
+        Ok(done)
     }
 
     /// Changes the settings of the current account; signed out it fails with

@@ -319,10 +319,13 @@ fn changes_many_and_counts_what_failed() {
     assert_eq!(sports, [Some(Activity::Longboard), Some(Activity::Hike)]);
 
     take_points(&dir, missing);
+    let recording = app.start_recording(Activity::Hike).unwrap().track_id;
+    let recording = recording.unwrap();
     let done = app
-        .set_tours_activity(&[missing, first], Activity::Bike)
+        .set_tours_activity(&[missing, recording, first], Activity::Bike)
         .unwrap();
-    assert_eq!((done.changed, done.failed), (vec![first], 1));
+    assert_eq!((done.changed, done.failed), (vec![first], 2));
+    assert_eq!(activity(&app, recording), Activity::Hike);
 }
 
 #[test]
