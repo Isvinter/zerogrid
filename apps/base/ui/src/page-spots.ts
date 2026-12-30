@@ -108,7 +108,7 @@ export class SpotButtons {
       button.style.width = `${(w / page.width) * 100}%`;
       button.style.height = `${(h / page.height) * 100}%`;
       button.setAttribute("aria-label", label);
-      if (text !== undefined && button.textContent !== text) button.textContent = text;
+      if (text !== undefined && button.textContent !== text) button.replaceChildren(make("span", "book-spot-text", text));
       return button;
     });
     if (buttons.length !== this.el.children.length || buttons.some((button, i) => button !== this.el.children[i])) {
@@ -238,6 +238,8 @@ export class SpotButtons {
   /** The page in sight is right as it is: what was moved need not stay for it. */
   settle(): void {
     if (!this.isMoving()) this.drop();
+    // The suggested crop may never come: it was taken back before its picture was there.
+    if (this.undone !== null) this.endUndo();
   }
 
   /**

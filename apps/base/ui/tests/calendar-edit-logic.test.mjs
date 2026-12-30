@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { copyTitle, countTo, exchange, followed, leaveOut, markOf, monthShort, photoActions, placesOn, sheetActions, speakWith, takenName, takenText, tilesOf, undoneText, whatChanged } =
+const { copyTitle, countTo, exchange, followed, leaveOut, markOf, monthShort, photoActions, placesOn, sheetActions, speakWith, takenName, takenText, tileName, tilesOf, undoneText, whatChanged } =
   await import("../src/calendar-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -179,6 +179,11 @@ test("two pages that exchanged a photo are told from where the user is", () => {
   assert.deepEqual(swap(1), { what: "Tausch mit März 2028", at: 1 });
   assert.deepEqual(swap(3), { what: "Tausch mit Januar 2028", at: 3 });
   assert.deepEqual(swap(0), { what: "Tausch mit März 2028", at: 1 });
+  const cover = change((now) => {
+    now.pages[0] = page(0, ["f"]);
+    now.pages[3] = page(3, ["c"]);
+  });
+  assert.deepEqual(cover(3), { what: "Tausch mit dem Deckblatt", at: 3 });
   const many = change((now) => {
     now.pages[1] = page(1, ["d", "f"]);
     now.pages[2] = page(2, ["a", "e", null]);
@@ -241,7 +246,7 @@ test("a photo that was chosen stays where it is, so that the next one is easy to
 test("photos in the calendar are marked with their sheet", () => {
   const calendar = usual();
   assert.deepEqual(markOf(calendar, "f", 1, "photo:a"), { short: "März", long: "steht auf März 2028" });
-  assert.deepEqual(markOf(calendar, "c", 1, "photo:a"), { short: "Deckblatt", long: "steht auf Deckblatt" });
+  assert.deepEqual(markOf(calendar, "c", 1, "photo:a"), { short: "Deckblatt", long: "steht auf dem Deckblatt" });
   assert.deepEqual(markOf(calendar, "b", 1, "photo:a"), { short: "dieses Blatt", long: "steht auf diesem Blatt" });
   assert.deepEqual(markOf(calendar, "a", 1, "photo:a"), { short: "gewählt", long: "" });
   assert.equal(markOf(calendar, "s", 1, "photo:a"), null);
@@ -266,4 +271,12 @@ test("what was taken back elsewhere is told with its page", () => {
   assert.equal(undoneText(calendar, { what: "Farbe", at: 2 }, 2), "Zurückgenommen: Farbe");
   assert.equal(undoneText(calendar, { what: "Farbe", at: 2 }, 1), "Zurückgenommen: Farbe (Februar 2028)");
   assert.equal(undoneText(calendar, null, 1), "Zurückgenommen.");
+});
+
+test("the name of a tile says where the photo stands, and that its file is gone", () => {
+  assert.equal(tileName("Foto vom 12. August 2026", null, false), "Foto vom 12. August 2026");
+  assert.equal(tileName("Foto", { short: "gewählt", long: "" }, true), "Foto, Datei fehlt");
+  const mark = markOf(usual(), "c", 1, "photo:a");
+  assert.equal(tileName("Foto", mark, false), "Foto, steht auf dem Deckblatt, tauscht den Platz");
+  assert.equal(tileName("Foto", mark, true), "Foto, steht auf dem Deckblatt, tauscht den Platz, Datei fehlt");
 });

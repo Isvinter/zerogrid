@@ -1,6 +1,6 @@
 /** The photos to choose from for a place of a calendar: the ones kept for the month, all of the month, or what is looked for. */
 import { calendars, library, libraryUrl, photoFolders, pictureUrl, type CalendarCandidates, type MadeCalendar } from "./api";
-import { markOf, monthShort, takenName, takenText, tilesOf, type Tile } from "./calendar-edit-logic";
+import { markOf, monthShort, takenName, takenText, tileName, tilesOf, type Tile } from "./calendar-edit-logic";
 import { monthName } from "./calendar-logic";
 import type { MadeWork } from "./calendar-pages";
 import { folderName } from "./folders-logic";
@@ -102,7 +102,10 @@ class PhotoList {
       picture.loading = "lazy";
       picture.decoding = "async";
       picture.alt = "";
-      picture.addEventListener("error", () => picture.replaceWith(make("span", "book-tile-missing", t("calendars.photo.missing"))));
+      picture.addEventListener("error", () => {
+        picture.replaceWith(make("span", "book-tile-missing", t("calendars.photo.missing")));
+        made.setAttribute("aria-label", tileName(name, this.mark(photo), true));
+      });
       picture.src = url;
       made.append(picture, make("span", "book-tile-time", time), make("span", "book-tile-used"));
       made.addEventListener("click", () => this.choose(photo));
@@ -112,7 +115,7 @@ class PhotoList {
     const mark = this.mark(photo);
     say(tile.querySelector<HTMLElement>(".book-tile-used")!, mark?.short ?? "");
     tile.setAttribute("aria-pressed", String(mark?.long === ""));
-    tile.setAttribute("aria-label", mark ? (mark.long === "" ? name : t("calendars.photo.named", { photo: name, mark: mark.long })) : name);
+    tile.setAttribute("aria-label", tileName(name, mark, tile.querySelector(".book-tile-missing") !== null));
     return tile;
   }
 }

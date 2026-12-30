@@ -196,7 +196,10 @@ export function whatChanged(before: MadeCalendar, after: MadeCalendar, at: numbe
   const sorted = (page: CalendarPage) => photos(page).sort();
   const exchanged = pages.filter(({ page, had }) => !same(sorted(page), sorted(had)));
   if (exchanged.length > 2) return told("calendars.changed.many");
-  if (exchanged.length === 2) return told("calendars.changed.swap", { page: exchanged.find(({ i }) => i !== seen)!.page.name });
+  if (exchanged.length === 2) {
+    const { i, page } = exchanged.find((one) => one.i !== seen)!;
+    return i === 0 ? told("calendars.changed.swap.cover") : told("calendars.changed.swap", { page: page.name });
+  }
   const { page: now, had } = pages[seen]!;
   if (now.fields.length !== had.fields.length) return told("calendars.changed.count");
   if (exchanged.length === 1) {
@@ -245,8 +248,15 @@ export function markOf({ pages }: Pages, photo: string, at: number, key: string)
   if (page === undefined) return null;
   if (on === at && key === keyOf(photo, 0)) return { short: say("calendars.photo.here"), long: "" };
   if (on === at) return { short: say("calendars.photo.this"), long: say("calendars.photo.on.this") };
-  const short = page.month === null ? page.name : inWords(Date.UTC(page.month[0], page.month[1] - 1, 1), { month: "long" });
+  if (page.month === null) return { short: page.name, long: say("calendars.photo.on.cover") };
+  const short = inWords(Date.UTC(page.month[0], page.month[1] - 1, 1), { month: "long" });
   return { short, long: say("calendars.photo.on", { page: page.name }) };
+}
+
+/** What a screen reader says of a tile; `missing`: its picture cannot be shown. */
+export function tileName(photo: string, mark: ReturnType<typeof markOf>, missing: boolean): string {
+  const name = mark && mark.long !== "" ? say("calendars.photo.named", { photo, mark: mark.long }) : photo;
+  return missing ? `${name}, ${say("calendars.photo.missing")}` : name;
 }
 
 const inWords = (ms: number, how: Intl.DateTimeFormatOptions): string => new Intl.DateTimeFormat(locale(), { ...how, timeZone: "UTC" }).format(ms);

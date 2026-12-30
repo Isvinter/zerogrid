@@ -8,8 +8,8 @@ export interface CalendarEditsHost {
   open(id: string): Promise<OpenCalendar>;
   /** The calendar as it is after a change. */
   changed(calendar: OpenCalendar): void;
-  /** A change of this calendar was not made. */
-  failed(e: unknown, calendar: OpenCalendar): void;
+  /** A change of this calendar was not made; `reopened`: it was read again for that, and is told next. */
+  failed(e: unknown, calendar: OpenCalendar, reopened: boolean): void;
   /** The error says that the calendar is deleted, or its account closed. */
   gone(e: unknown): boolean;
 }
@@ -23,19 +23,29 @@ export interface Changed {
 /** Asks the core for a change of the calendar as it is by then; `null`: there is nothing to change. */
 export type Step = (now: OpenCalendar) => Promise<OpenCalendar> | null;
 
+/** A change that was asked for, and what became of it. */
+interface Asked {
+  at: number;
+  /** `none`: it changed nothing, for which the core keeps no step to take back. */
+  outcome: "waits" | "made" | "failed" | "none";
+  over: number;
+}
+
 /** What waits for one calendar. */
 interface Line {
   tail: Promise<unknown>;
   jobs: number;
   /** How many of them are changes, not readings. */
   changes: number;
+  /** The changes no undo was for yet, while anything waits. */
+  asked: Asked[];
 }
 
 /** After these the page may show something else than the calendar: `io` can come after it was stored. */
 const UNSURE: unknown[] = ["calendar_changed", "io"];
 const GONE = { code: "not_found", message: "nobody waits for this calendar any more" };
 
-const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
+export const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
 const isSame = (a: OpenCalendar, b: OpenCalendar): boolean => JSON.stringify([a.undo, a.made]) === JSON.stringify([b.undo, b.made]);
 
 /**
@@ -47,6 +57,8 @@ export class CalendarEdits {
   private readonly lines = new Map<string, Line>();
   private readonly last = new Map<string, OpenCalendar>();
   private failures = 0;
+  /** Tells what was before and after: counts the askings and their ends. */
+  private clock = 0;
   private readonly host: CalendarEditsHost;
 
   // Spelled out: `node --test` knows no parameter properties.
@@ -69,13 +81,28 @@ export class CalendarEdits {
   }
 
   /** `null` if it was not made, which is told. `done` runs before the page is told. */
-  async send(id: string, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+  send(id: string, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+    return this.change(id, this.ask(id), step, done);
+  }
+
+  /**
+   * Like `send`, for taking back the last change. Asked for while changes are on
+   * their way it is meant for the last of them: if that is not made, nothing is
+   * taken back in its place.
+   */
+  undo(id: string, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+    const at = ++this.clock;
+    return this.change(id, null, (now) => (this.isThere(id, at) ? step(now) : null), done);
+  }
+
+  private change(id: string, asked: Asked | null, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
     return this.after(id, async (isOpen) => {
       if (!isOpen()) return null;
       const before = this.last.get(id);
       if (before === undefined) return null;
       const made = (after: OpenCalendar): Changed => {
         this.last.set(id, after);
+        this.end(asked, isSame(before, after) ? "none" : "made");
         const changed = { before, after };
         done?.(changed);
         this.host.changed(after);
@@ -83,7 +110,9 @@ export class CalendarEdits {
       };
       try {
         const after = await step(before);
-        return after === null || !isOpen() ? null : made(after);
+        if (after !== null && isOpen()) return made(after);
+        this.end(asked, "none");
+        return null;
       } catch (e) {
         if (!isOpen()) return null;
         if (this.host.gone(e)) {
@@ -93,8 +122,9 @@ export class CalendarEdits {
         const now = UNSURE.includes(codeOf(e)) ? await this.host.open(id).catch(() => null) : null;
         if (!isOpen()) return null;
         if (now !== null && codeOf(e) === "io" && !isSame(before, now)) return made(now);
+        this.end(asked, "failed");
         this.failures++;
-        this.host.failed(e, before);
+        this.host.failed(e, before, now !== null);
         if (now !== null) {
           this.last.set(id, now);
           this.host.changed(now);
@@ -105,14 +135,47 @@ export class CalendarEdits {
   }
 
   /** Another change, in the same line: what comes of it goes only to who asked. */
-  run(id: string, change: () => Promise<OpenCalendar>): Promise<OpenCalendar> {
+  run(id: string, change: (now: OpenCalendar) => Promise<OpenCalendar>): Promise<OpenCalendar> {
+    const asked = this.ask(id);
     return this.after(id, async (isOpen) => {
-      if (!isOpen()) throw GONE;
-      const calendar = await change();
-      if (!isOpen()) throw GONE;
-      this.last.set(id, calendar);
-      return calendar;
+      const now = this.last.get(id);
+      if (!isOpen() || now === undefined) throw GONE;
+      try {
+        const calendar = await change(now);
+        if (!isOpen()) throw GONE;
+        this.last.set(id, calendar);
+        this.end(asked, isSame(now, calendar) ? "none" : "made");
+        return calendar;
+      } catch (e) {
+        this.end(asked, "failed");
+        throw e;
+      }
     });
+  }
+
+  // --- what an undo is for -------------------------------------------------------------
+
+  private ask(id: string): Asked {
+    const asked: Asked = { at: ++this.clock, outcome: "waits", over: 0 };
+    this.line(id).asked.push(asked);
+    return asked;
+  }
+
+  private end(asked: Asked | null, outcome: Asked["outcome"]): void {
+    if (asked !== null) Object.assign(asked, { outcome, over: ++this.clock });
+  }
+
+  /** Whether the change is there that an undo asked for at `at` is meant for. All asked for before that are over. */
+  private isThere(id: string, at: number): boolean {
+    const { asked } = this.line(id);
+    for (;;) {
+      const last = asked.map((one) => one.at < at).lastIndexOf(true);
+      if (last < 0) return true;
+      const [one] = asked.splice(last, 1);
+      if (one!.outcome === "made") return true;
+      // One that had failed before was known not to be there.
+      if (one!.outcome === "failed" && one!.over > at) return false;
+    }
   }
 
   /** Resolves when nothing waits any more for the calendar. */
@@ -141,10 +204,15 @@ export class CalendarEdits {
     this.last.delete(id);
   }
 
+  private line(id: string): Line {
+    let line = this.lines.get(id);
+    if (line === undefined) this.lines.set(id, (line = { tail: Promise.resolve(), jobs: 0, changes: 0, asked: [] }));
+    return line;
+  }
+
   /** `isOpen`: nobody forgot the calendar since the job was asked for. */
   private after<T>(id: string, job: (isOpen: () => boolean) => Promise<T>, changes = true): Promise<T> {
-    const line = this.lines.get(id) ?? { tail: Promise.resolve(), jobs: 0, changes: 0 };
-    this.lines.set(id, line);
+    const line = this.line(id);
     line.jobs++;
     if (changes) line.changes++;
     const isOpen = () => this.lines.get(id) === line;

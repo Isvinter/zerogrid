@@ -958,7 +958,13 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 /* The lines of the title stand close together: a ring of one must not cover the other. */
 #calendar-stage .book-spot:is([data-place="title"], [data-place="below"]):is(:focus-visible, [aria-pressed="true"]) { outline-width: 2px; box-shadow: 0 0 0 3px var(--zg-ground); }
 /* An empty field has nothing to be seen on the sheet but its colour, which is a dark one on every sheet. */
-.book-spot[data-place^="empty:"] { color: #fff; font-size: var(--zg-font-body); }
+.book-spot[data-place^="empty:"] { display: grid; place-items: center; padding: 0; color: #fff; }
+/* All of the field can be pressed; what looks like a button is in its middle. */
+.book-spot-text {
+  display: flex; align-items: center; min-height: 32px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--zg-muted); border-radius: var(--zg-radius-tile);
+  background: var(--zg-surface); color: var(--zg-text); font-size: var(--zg-font-body); line-height: 1.2;
+}
+.book-spot:hover > .book-spot-text { border-color: var(--zg-accent); }
 .book-spot[data-place^="empty:"]:not(:hover, :focus-visible, [aria-pressed="true"]) { outline: 1px dashed; outline-offset: calc(-1 * var(--zg-space-2)); }
 #calendar-whole p { margin: 0; }
 .calendar-hints { margin: 0; padding-left: var(--zg-space-4); color: var(--zg-muted); overflow-wrap: anywhere; }

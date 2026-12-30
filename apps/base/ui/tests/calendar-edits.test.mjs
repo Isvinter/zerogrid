@@ -11,16 +11,23 @@ function rig() {
   const stored = new Map();
   const asked = [];
   const told = [];
+  /** Per fault, whether the calendar was opened again. */
+  const opened = [];
   const at = (id) => calendar(id, stored.get(id) ?? []);
   const later = (what, act) =>
     new Promise((resolve, reject) => asked.push({ what, answer: () => { try { resolve(act()); } catch (e) { reject(e); } }, fail: (e) => reject(e) }));
   const edits = new CalendarEdits({
     open: (id) => later(`open ${id}`, () => at(id)),
     changed: (now) => told.push(`changed ${now.entry.id} ${now.made.said.join("")}`),
-    failed: (e, before) => told.push(`failed ${e.code} ${before.entry.id}`),
+    failed: (e, before, reopened) => {
+      told.push(`failed ${e.code} ${before.entry.id}`);
+      opened.push(reopened);
+    },
     gone: (e) => e.code === "not_found",
   });
   const add = (id, word) => () => later(`${word} ${id}`, () => (stored.set(id, [...(stored.get(id) ?? []), word]), at(id)));
+  /** Takes back the last word, if there is one. */
+  const undo = (id) => edits.undo(id, (now) => (now.undo ? later(`undo ${id}`, () => (stored.set(id, stored.get(id).slice(0, -1)), at(id))) : null));
   const tick = async () => { for (let i = 0; i < 20; i++) await null; };
   const answer = async (fail) => {
     const next = asked.shift();
@@ -28,11 +35,12 @@ function rig() {
     else next.answer();
     await tick();
   };
-  return { edits, stored, asked, told, add, tick, answer, waiting: () => asked.map(({ what }) => what) };
+  return { edits, stored, asked, told, opened, add, undo, tick, answer, waiting: () => asked.map(({ what }) => what) };
 }
 
-async function opened(id = "k") {
+async function opened(id = "k", said = []) {
   const r = rig();
+  r.stored.set(id, said);
   const read = r.edits.read(id);
   await r.tick();
   await r.answer();
@@ -194,6 +202,124 @@ test("calendars do not wait for each other", async () => {
   void r.edits.send("m", r.add("m", "b"));
   await r.tick();
   assert.deepEqual(r.waiting(), ["a k", "b m"]);
+});
+
+test("whether the calendar could be opened again is told", async () => {
+  const r = await opened();
+  for (const fault of [undefined, { code: "io" }]) {
+    void r.edits.send("k", r.add("k", "a"));
+    await r.tick();
+    await r.answer({ code: "calendar_changed" });
+    await r.answer(fault);
+  }
+  void r.edits.send("k", r.add("k", "a"));
+  await r.tick();
+  await r.answer({ code: "calendar_photo_gone" });
+  assert.deepEqual(r.opened, [true, false, false]);
+});
+
+test("an undo takes back the change that was on its way", async () => {
+  const r = await opened("k", ["x"]);
+  void r.edits.send("k", r.add("k", "a"));
+  const undone = r.undo("k");
+  await r.tick();
+  await r.answer();
+  await r.answer();
+  assert.deepEqual((await undone).after.made.said, ["x"]);
+});
+
+test("an undo does nothing if the change it was meant for was not made", async () => {
+  const r = await opened("k", ["x"]);
+  void r.edits.send("k", r.add("k", "a"));
+  const undone = r.undo("k");
+  await r.tick();
+  await r.answer({ code: "calendar_photo_gone" });
+  assert.equal(await undone, null);
+  assert.deepEqual([r.stored.get("k"), r.waiting()], [["x"], []]);
+  // The error is the last that is said.
+  assert.equal(r.told.at(-1), "failed calendar_photo_gone k");
+  // The next one is for what is there.
+  const next = r.undo("k");
+  await r.tick();
+  await r.answer();
+  assert.deepEqual((await next).after.made.said, []);
+});
+
+test("each undo is for one of the changes on their way, the last one first", async () => {
+  for (const [fails, left] of [[["a"], ["x"]], [["b"], ["x"]], [["a", "b"], ["x"]], [[], ["x"]]]) {
+    const r = await opened("k", ["x"]);
+    void r.edits.send("k", r.add("k", "a"));
+    void r.edits.send("k", r.add("k", "b"));
+    const undone = [r.undo("k"), r.undo("k")];
+    await r.tick();
+    for (const word of ["a", "b"]) await r.answer(fails.includes(word) ? { code: "calendar_photo_gone" } : undefined);
+    while (r.waiting().length > 0) await r.answer();
+    await Promise.all(undone);
+    assert.deepEqual(r.stored.get("k"), left, `fails: ${fails}`);
+  }
+});
+
+test("an undo asked for after the fault was told is for the step before", async () => {
+  const r = await opened("k", ["x"]);
+  void r.edits.send("k", r.add("k", "a"));
+  void r.edits.send("k", r.add("k", "b"));
+  await r.tick();
+  await r.answer({ code: "calendar_photo_gone" });
+  // "b" is still on its way: the first is for that, the second for "x".
+  const undone = [r.undo("k"), r.undo("k")];
+  while (r.waiting().length > 0) await r.answer();
+  await Promise.all(undone);
+  assert.deepEqual(r.stored.get("k"), []);
+});
+
+test("a change with nothing to do is none that an undo is for", async () => {
+  const r = await opened("k", ["x"]);
+  void r.edits.send("k", r.add("k", "a"));
+  void r.edits.send("k", () => null);
+  void r.undo("k");
+  await r.tick();
+  while (r.waiting().length > 0) await r.answer();
+  assert.deepEqual(r.stored.get("k"), ["x"]);
+});
+
+test("a change that changed nothing is no step, and none that an undo is for", async () => {
+  for (const how of ["send", "run"]) {
+    const r = await opened("k", ["x"]);
+    const same = () => r.edits[how]("k", () => Promise.resolve(r.edits.last.get("k")));
+    const failing = r.edits.send("k", r.add("k", "a"));
+    void same();
+    const undone = r.undo("k");
+    await r.tick();
+    await r.answer({ code: "calendar_photo_gone" });
+    while (r.waiting().length > 0) await r.answer();
+    assert.equal(await failing, null);
+    assert.equal(await undone, null, how);
+    assert.deepEqual(r.stored.get("k"), ["x"]);
+  }
+});
+
+test("an undo between two ticks is for the first one", async () => {
+  const r = await opened();
+  const first = r.edits.run("k", r.add("k", "t"));
+  void r.undo("k");
+  const second = r.edits.run("k", (now) => (r.told.push(`from ${now.made.said.join("")}`), r.add("k", "u")()));
+  await r.tick();
+  assert.deepEqual(r.waiting(), ["t k"]);
+  while (r.waiting().length > 0) await r.answer();
+  await Promise.all([first, second]);
+  assert.deepEqual(r.stored.get("k"), ["u"]);
+  assert.ok(r.told.includes("from "));
+});
+
+test("an undo does nothing if the tick it was meant for was not stored", async () => {
+  const r = await opened("k", ["x"]);
+  const ticked = r.edits.run("k", r.add("k", "t"));
+  const undone = r.undo("k");
+  await r.tick();
+  await r.answer({ code: "busy" });
+  await assert.rejects(ticked, { code: "busy" });
+  assert.equal(await undone, null);
+  assert.deepEqual([r.stored.get("k"), r.waiting()], [["x"], []]);
 });
 
 test("birthdays and holidays wait in the same line", async () => {

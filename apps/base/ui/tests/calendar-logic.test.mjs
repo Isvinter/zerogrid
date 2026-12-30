@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { ChangeQueue, calendarFacts, calendarTitle, checkLines, choiceOf, firstOfNew, hasSources, missingLines, newestFirst, orderOf, periodOf, presetsOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, tickedOf, titleFor, yearChoices } =
+const { calendarFacts, calendarTitle, checkLines, choiceOf, daysAfter, firstOfNew, hasSources, missingLines, newestFirst, orderOf, periodOf, presetsOf, progressText, sheetHints, spanText, speakWith, textProblem, thinText, tickedOf, titleFor, yearChoices } =
   await import("../src/calendar-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -277,66 +277,12 @@ test("an entry that is not on the sheet is told with the reason", () => {
   );
 });
 
-/** A promise to be settled from outside. */
-function later() {
-  const it = {};
-  it.promise = new Promise((resolve, reject) => Object.assign(it, { resolve, reject }));
-  return it;
-}
-const settle = () => new Promise((resolve) => setTimeout(resolve, 2));
-
-/** A queue whose answers come when the test wants. */
-function queue() {
-  const seen = { sent: [], shown: [], failed: [] };
-  const answers = [];
-  const changes = new ChangeQueue({
-    send: (value) => (seen.sent.push(value), answers.push(later()), answers.at(-1).promise),
-    done: (answer) => seen.shown.push(answer),
-    failed: (e) => seen.failed.push(e),
-  });
-  return { changes, seen, answers };
-}
-
-test("one change is stored after the other, and of those that wait only the last", async () => {
-  const { changes, seen, answers } = queue();
-  changes.push("a");
-  changes.push("b");
-  changes.push("c");
-  assert.deepEqual(seen.sent, ["a"]);
-  answers[0].resolve("A");
-  await settle();
-  // What was answered is older than what is still to be stored.
-  assert.deepEqual(seen, { sent: ["a", "c"], shown: [], failed: [] });
-  answers[1].resolve("C");
-  await settle();
-  assert.deepEqual(seen.shown, ["C"]);
-  assert.equal(changes.busy, false);
-});
-
-test("a change that fails is told, and the next one goes on", async () => {
-  const { changes, seen, answers } = queue();
-  changes.push("a");
-  answers[0].reject("no");
-  await settle();
-  assert.deepEqual(seen.failed, ["no"]);
-  changes.push("b");
-  answers[1].resolve("B");
-  await settle();
-  assert.deepEqual(seen.shown, ["B"]);
-});
-
-test("after another calendar or account a late answer is dropped, and what waited is not sent", async () => {
-  for (const settled of ["resolve", "reject"]) {
-    const { changes, seen, answers } = queue();
-    changes.push("a");
-    changes.push("b");
-    changes.drop();
-    changes.push("other");
-    answers[0][settled]("A");
-    await settle();
-    assert.deepEqual(seen, { sent: ["a", "other"], shown: [], failed: [] });
-    answers[1].resolve("O");
-    await settle();
-    assert.deepEqual(seen.shown, ["O"]);
-  }
+test("a tick is made in the calendar as it is by then", () => {
+  const holidays = { land: "bayern", regional: ["assumption"] };
+  const made = { holidays, hidden: ["emma"] };
+  assert.deepEqual(daysAfter(made, { id: "oma", shown: false }), { holidays, hidden: ["emma", "oma"] });
+  assert.deepEqual(daysAfter(made, { id: "emma", shown: true }), { holidays, hidden: [] });
+  assert.deepEqual(daysAfter(made, { id: "emma", shown: false }), { holidays, hidden: ["emma"] });
+  const none = { land: null, regional: [] };
+  assert.deepEqual(daysAfter(made, { holidays: none }), { holidays: none, hidden: ["emma"] });
 });

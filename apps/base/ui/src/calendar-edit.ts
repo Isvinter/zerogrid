@@ -48,6 +48,8 @@ export class CalendarEditor {
   private work: MadeWork | null = null;
   private at = 0;
   private chosen: Chosen | null = null;
+  /** The page whose picture is in sight; that of `at` may still be on its way. */
+  private seenAt = 0;
   /** The pages are in sight. */
   private open = false;
   /** Counts the pages the user turned to: only who stays is led to what was taken back. */
@@ -139,6 +141,7 @@ export class CalendarEditor {
 
   /** The picture of a page is in sight. */
   seen(work: MadeWork, at: number): void {
+    this.seenAt = at;
     this.spots.show(work, at);
     this.settle();
     this.render();
@@ -185,9 +188,11 @@ export class CalendarEditor {
 
   private choose(key: string | null, byKey = false): void {
     if (this.work === null || !this.open) return;
-    // The picture still in sight may be the last one.
-    if (key !== null && !isThere(this.work.made, this.at, key)) return;
+    // The picture still in sight may be the last one, or that of the page before, with places of the same names.
+    if (key !== null && (this.seenAt !== this.at || !isThere(this.work.made, this.at, key))) return;
     if (key !== null && isText(key)) {
+      // The fields are hidden while a photo is chosen, and take no focus then.
+      this.take(key);
       this.titles.focus(key);
       return;
     }
@@ -253,11 +258,11 @@ export class CalendarEditor {
       const asked = typeof edit === "function" ? (made && edit(made)) : edit;
       return asked === null ? null : calendars.edit(id, asked);
     };
-    return this.queue(id, step, on, wanted);
+    return this.after(id, this.host.edits.send(id, step, (changed) => this.follow(changed, on, wanted)));
   }
 
-  private async queue(id: string, step: Step, on: Chosen | null, wanted?: string): Promise<Changed | null> {
-    const sent = this.host.edits.send(id, step, (changed) => this.follow(changed, on, wanted));
+  /** What was sent shows at once that it is on its way, and at the end that nothing is any more. */
+  private async after(id: string, sent: Promise<Changed | null>): Promise<Changed | null> {
     this.render();
     const changed = await sent;
     await this.host.edits.settled(id);
@@ -317,9 +322,10 @@ export class CalendarEditor {
     this.commit();
     this.spots.stopMoving();
     const { id } = this.work.entry;
-    const { turns } = this;
+    const { turns, chosen } = this;
     this.tell("");
-    const changed = await this.queue(id, (now) => (now.undo ? calendars.undo(id) : null), this.chosen);
+    const step: Step = (now) => (now.undo ? calendars.undo(id) : null);
+    const changed = await this.after(id, this.host.edits.undo(id, step, (done) => this.follow(done, chosen)));
     if (changed === null || !this.open || this.work?.entry.id !== id) return;
     this.tellUndone(changed, turns === this.turns);
   }

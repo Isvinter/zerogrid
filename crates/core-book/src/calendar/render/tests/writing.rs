@@ -176,14 +176,19 @@ fn the_places_of_the_title_and_the_line_below_hold_their_letters() {
     let mut calendar = empty((2028, 1));
     let dir = tempfile::tempdir().unwrap();
     let long = "Unser schönes langes Familienjahr".to_owned();
+    let longer = "Emma und Opa ".repeat(60);
     for (title, below) in [
         ("2028", "Unser Jahr"),
         (&*long, &*long),
         ("", "Ägypten"),
         ("gjpq", ""),
+        (&longer, "Unser Jahr"),
+        ("2028", &longer),
+        (&longer, &longer),
     ] {
         calendar.title = title.to_owned();
         calendar.below = below.to_owned();
+        assert_eq!(cut_off(&calendar), (title == longer, below == longer));
         let places = title_places(&calendar);
         assert_eq!(
             places.map(|place| place.is_some()),
@@ -193,7 +198,16 @@ fn the_places_of_the_title_and_the_line_below_hold_their_letters() {
             assert!(title.y + title.h <= below.y, "{title:?} {below:?}");
         }
         let t = set(&calendar, &[Page::Cover], dir.path(), DPI, 0.0).unwrap();
-        for (text, [left, _, right, bottom]) in texts(&t, 0) {
+        let texts = texts(&t, 0);
+        let ends = texts.iter().filter(|(text, _)| text.text.ends_with('…'));
+        assert_eq!(
+            ends.count(),
+            [title, below]
+                .iter()
+                .filter(|text| **text == longer)
+                .count()
+        );
+        for (text, [left, _, right, bottom]) in texts {
             let (left, right, bottom) = (left as f32, right as f32, bottom as f32);
             // By the baseline.
             let holds = |place: &Rect| {

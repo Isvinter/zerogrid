@@ -255,61 +255,12 @@ export function sheetHints(made: Pick<MadeCalendar, "title_cut_off" | "below_cut
 
 // --- changes ----------------------------------------------------------------------
 
-export interface ChangeQueueHost<T, A> {
-  send(value: T): Promise<A>;
-  /** Everything is stored, and this is what came of it. */
-  done(answer: A): void;
-  failed(e: unknown): void;
-}
+/** One press on the birthdays and holidays of a calendar: an entry is shown or not, or the holidays are others. */
+export type DaysChange = { id: string; shown: boolean } | { holidays: Holidays };
 
-/**
- * Stores one change after the other. Each value holds all that can be changed, so
- * of those that wait only the last is sent, and only the last answer is shown.
- */
-export class ChangeQueue<T, A> {
-  private waiting: { value: T } | null = null;
-  /** Another object for each sending: one that was dropped finds that it is not this any more. */
-  private sending: object | null = null;
-  private readonly host: ChangeQueueHost<T, A>;
-
-  constructor(host: ChangeQueueHost<T, A>) {
-    this.host = host;
-  }
-
-  get busy(): boolean {
-    return this.sending !== null;
-  }
-
-  push(value: T): void {
-    this.waiting = { value };
-    if (this.sending === null) void this.run();
-  }
-
-  /** Another calendar, or another account: what waits is not sent, and no answer counts. */
-  drop(): void {
-    this.waiting = null;
-    this.sending = null;
-  }
-
-  private async run(): Promise<void> {
-    const run = {};
-    this.sending = run;
-    while (this.waiting !== null) {
-      const { value } = this.waiting;
-      this.waiting = null;
-      let tell: () => void;
-      try {
-        const answer = await this.host.send(value);
-        tell = () => this.host.done(answer);
-      } catch (e) {
-        tell = () => this.host.failed(e);
-      }
-      if (this.sending !== run) return;
-      if (this.waiting === null) {
-        this.sending = null;
-        tell();
-        return;
-      }
-    }
-  }
+/** What is stored for it, from the calendar as it is by then: something else may have been taken back before. */
+export function daysAfter({ holidays, hidden }: Pick<MadeCalendar, "holidays" | "hidden">, change: DaysChange): { holidays: Holidays; hidden: string[] } {
+  if ("holidays" in change) return { holidays: change.holidays, hidden };
+  const others = hidden.filter((id) => id !== change.id);
+  return { holidays, hidden: change.shown ? others : [...others, change.id] };
 }

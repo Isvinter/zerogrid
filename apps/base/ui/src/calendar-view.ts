@@ -13,7 +13,7 @@ import { CopyDialog } from "./calendar-copy";
 import { DayList, speakWith as speakOfDays } from "./calendar-days";
 import { CalendarEditor } from "./calendar-edit";
 import { speakWith as speakOfEdits } from "./calendar-edit-logic";
-import { CalendarEdits } from "./calendar-edits";
+import { CalendarEdits, codeOf } from "./calendar-edits";
 import { calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
 import { CalendarNew } from "./calendar-new";
 import { CalendarPages, type MadeWork } from "./calendar-pages";
@@ -56,6 +56,8 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   /** For the self-test only: where to save a file of this name, instead of the dialog. */
   autoSave: ((name: string) => string | null) | null = null;
 
+  /** The text of an error for the user, which is logged with it. */
+  private readonly describe: (e: unknown) => string;
   private readonly days: DayList;
   private readonly birthdays: Birthdays;
   private readonly newCalendar: CalendarNew;
@@ -80,10 +82,11 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     const showError = (e: unknown): void => {
       if (!isGone(e)) host.showError(e);
     };
+    this.describe = (e) => host.describeError(e);
     this.edits = new CalendarEdits({
       open: calendars.open,
       changed: (calendar) => this.calendarChanged(calendar),
-      failed: (e, calendar) => this.notChanged(host.describeError(e), calendar),
+      failed: (e, calendar, reopened) => this.notChanged(e, calendar, reopened),
       gone: isGone,
     });
     this.days = new DayList({
@@ -253,15 +256,24 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     await this.edits.settled(id);
     const copy = await calendars.copy(id, title);
     if (accounts !== this.accounts) return;
-    await this.open(copy.entry.id);
-    if (accounts === this.accounts) this.editor.tell(t("calendars.copy.done", { title: this.titleOf(copy.entry) }));
+    const named = this.titleOf(copy.entry);
+    try {
+      await this.open(copy.entry.id);
+    } catch (e) {
+      // It is made all the same: told as an error of copying, it would be made once more.
+      this.describe(e);
+      if (accounts === this.accounts) this.editor.tell(t("calendars.copy.unopened", { title: named }), true);
+      return;
+    }
+    if (accounts === this.accounts) this.editor.tell(t("calendars.copy.done", { title: named }));
   }
 
   // --- what is said of the changes ----------------------------------------------------
 
-  private notChanged(text: string, { entry }: OpenCalendar): void {
+  private notChanged(e: unknown, { entry }: OpenCalendar, reopened: boolean): void {
+    const text = this.describe(e);
     const there = this.hasPages() && this.shown?.entry.id === entry.id;
-    if (there) this.editor.tell(text, true);
+    if (there) this.editor.tell(reopened && codeOf(e) === "calendar_changed" ? `${text} ${t("calendars.edit.reopened")}` : text, true);
     else {
       this.elsewhere = t("calendars.edit.elsewhere", { title: this.titleOf(entry), text });
       this.host.showMessage(this.elsewhere, "error");

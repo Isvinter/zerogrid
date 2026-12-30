@@ -2,11 +2,11 @@
  * Beside an open calendar: what to know of the sheet in sight, which birthdays it
  * shows, and the holidays of the whole calendar. Every change is stored at once.
  */
-import { calendars, type Holidays, type OpenCalendar } from "./api";
+import { calendars, type OpenCalendar } from "./api";
 import type { Birthdays } from "./calendar-birthdays";
 import { daysOfMonth } from "./calendar-days";
 import { HolidayFields } from "./calendar-land";
-import { ChangeQueue, sheetHints } from "./calendar-logic";
+import { daysAfter, sheetHints, type DaysChange } from "./calendar-logic";
 import type { MadeWork } from "./calendar-pages";
 import { button, check, make } from "./gear-form";
 import { t } from "./i18n";
@@ -14,14 +14,14 @@ import { say } from "./people-cards";
 
 export interface CalendarPanelHost {
   /** Stores a change of the calendar `id` after those that were asked for before. */
-  run(id: string, change: () => Promise<OpenCalendar>): Promise<OpenCalendar>;
+  run(id: string, change: (now: OpenCalendar) => Promise<OpenCalendar>): Promise<OpenCalendar>;
   /** A change is stored, and this is what came of it. */
   changed(calendar: OpenCalendar): void;
   showError(e: unknown): void;
 }
 
 /** All that can be changed here, or taking over what is new in the list. */
-type Change = { holidays: Holidays; hidden: string[] } | "take";
+type Change = DaysChange | "take";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -38,9 +38,9 @@ export class CalendarPanel {
   private readonly hints = make("ul", "calendar-hints");
   private readonly entries = make("div", "calendar-entries");
   private readonly news = $("calendar-news");
-  private queue: ChangeQueue<Change, OpenCalendar>;
-  /** Waits until what was ticked before is stored. */
-  private takes = false;
+  /** How many changes of the calendar in sight wait for their answer. */
+  private waits = { count: 0 };
+  /** The list is being taken over. */
   private locked = false;
   /** What is chosen on the page; `null`: nothing, and then all of the page is in sight. */
   private chosen: string | null = null;
@@ -60,21 +60,17 @@ export class CalendarPanel {
     this.land = new HolidayFields("calendar-land", () => this.store());
     $("calendar-sheet").append(this.title, this.edit, this.hints, this.entries);
     this.whole.append(this.land.el, birthdays.line("calendar-days-open"));
-    this.queue = this.queueOf("");
   }
 
   /** Changes are being stored: what was read meanwhile is older. */
   get busy(): boolean {
-    return this.queue.busy;
+    return this.waits.count > 0;
   }
 
   show(work: MadeWork, at: number): void {
     const other = this.shown?.work.entry.id !== work.entry.id;
     // What waits of the one before is still stored, but not shown any more.
-    if (other) {
-      this.queue = this.queueOf(work.entry.id);
-      this.takes = false;
-    }
+    if (other) this.waits = { count: 0 };
     this.shown = { work, at };
     if (!this.busy) this.asMade();
     this.render();
@@ -90,35 +86,10 @@ export class CalendarPanel {
   /** Another account is open, or none. */
   reset(): void {
     this.account++;
-    this.queue.drop();
-    this.takes = false;
+    this.waits = { count: 0 };
     this.shown = this.chosen = null;
     say(this.title, "");
     for (const el of [this.hints, this.entries, this.news]) el.replaceChildren();
-  }
-
-  private queueOf(id: string): ChangeQueue<Change, OpenCalendar> {
-    const { account } = this;
-    const queue: ChangeQueue<Change, OpenCalendar> = new ChangeQueue({
-      send: (change) => this.host.run(id, () => (change === "take" ? calendars.takeDays(id) : calendars.setDays(id, change.holidays, change.hidden))),
-      done: (calendar) => {
-        if (account !== this.account) return;
-        // An answer for the calendar before does not end the waiting in this one.
-        const takes = this.takes && queue === this.queue;
-        if (takes) this.takes = false;
-        this.host.changed(calendar);
-        if (takes) this.take();
-      },
-      failed: (e) => {
-        if (account !== this.account) return;
-        this.host.showError(e);
-        if (queue !== this.queue) return;
-        this.takes = false;
-        this.asMade();
-        this.render();
-      },
-    });
-    return queue;
   }
 
   /** The ticks as the calendar is. */
@@ -133,12 +104,32 @@ export class CalendarPanel {
 
   private store(): void {
     const holidays = this.land.value;
-    if (holidays !== null) this.push({ holidays, hidden: [...this.hidden] });
+    if (holidays !== null) void this.push({ holidays });
   }
 
-  private push(change: Change): void {
-    this.queue.push(change);
+  /** Each goes into the line of the calendar at once: what is taken back after it is this one. */
+  private async push(change: Change): Promise<void> {
+    if (this.shown === null) return;
+    const { account, waits } = this;
+    const { id } = this.shown.work.entry;
+    waits.count++;
     this.lock(change === "take");
+    const stored = this.host.run(id, (now) => {
+      if (change === "take") return calendars.takeDays(id);
+      if (now.made === null) return Promise.resolve(now);
+      const { holidays, hidden } = daysAfter(now.made, change);
+      return calendars.setDays(id, holidays, hidden);
+    });
+    try {
+      const calendar = await stored.finally(() => waits.count--);
+      if (account === this.account) this.host.changed(calendar);
+    } catch (e) {
+      if (account !== this.account) return;
+      this.host.showError(e);
+      if (waits !== this.waits || this.busy) return;
+      this.asMade();
+      this.render();
+    }
   }
 
   /** While the list is taken over nothing else is ticked: it would be of the days before. */
@@ -152,10 +143,7 @@ export class CalendarPanel {
     // The button goes, and with it the focus.
     this.title.focus({ preventScroll: true });
     this.news.replaceChildren();
-    if (this.busy) {
-      this.takes = true;
-      this.lock(true);
-    } else this.push("take");
+    void this.push("take");
   }
 
   // --- what is shown ------------------------------------------------------------------
@@ -195,16 +183,17 @@ export class CalendarPanel {
     input.value = id;
     input.autocomplete = "off";
     input.addEventListener("change", () => {
-      if (input.checked) this.hidden.delete(id);
+      const shown = input.checked;
+      if (shown) this.hidden.delete(id);
       else this.hidden.add(id);
-      this.store();
+      void this.push({ id, shown });
     });
     return box;
   }
 
   /** Whether something is new in the list of birthdays. That it cannot be read says its line. */
   private renderNews({ made }: MadeWork): void {
-    if (!made.days_changed || this.takes || this.busy) {
+    if (!made.days_changed || this.busy) {
       this.news.replaceChildren();
       return;
     }
