@@ -1058,7 +1058,7 @@ export const de = {
   "route.saved_after_delete": "Diese Route wurde auf einem anderen Gerät gelöscht. Deine Fassung ist als neue Route gespeichert.",
 
   "about.data": "Kartendaten der installierten Regionen:",
-  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0), kamadak-exif (BSD-2-Clause), whisper.cpp (MIT, separat installiert), YuNet (MIT) und tract (MIT/Apache-2.0) für die Gesichter, AuraFace (Apache-2.0, separat geladen); Symbole nach Lucide (ISC); Schrift Noto Sans (SIL OFL 1.1).",
+  "about.software": "Software: MapLibre GL JS (BSD-3-Clause), maplibre-contour (BSD-3-Clause), Valhalla (MIT), Tauri (MIT/Apache-2.0), Planetiler (Apache-2.0), kamadak-exif (BSD-2-Clause), whisper.cpp (MIT, separat installiert), YuNet (MIT) und tract (MIT/Apache-2.0) für die Gesichter, AuraFace (Apache-2.0, separat geladen); Symbole nach Lucide (ISC); Schriften Noto Sans (SIL OFL 1.1), TeX Gyre Schola (GUST Font License) für die Fotobücher und Lato (SIL OFL 1.1) für die Fotokalender.",
   "about.slope": "Hangneigung und Höhenprofile sind aus einem Geländemodell berechnet. Sie sind Planungshilfen und ersetzen weder Lawinenlagebericht noch die Beurteilung im Gelände.",
 
   "legend.title": "Legende",

@@ -82,9 +82,10 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     100×). Beispiele liegen in `fixtures/gpx/real/`.
 - **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
   lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
-- **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für die Fotobücher (siehe
-  [Kreativ](#kreativ)) und „Alle Fotos einordnen“ (siehe
-  [Fotos einordnen und finden](#fotos-einordnen-und-finden)).
+- **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für Fotobücher und Fotokalender (siehe
+  [Kreativ](#kreativ)), „Alle Fotos einordnen“ (siehe
+  [Fotos einordnen und finden](#fotos-einordnen-und-finden)) und die Liste der Geburtstage (siehe
+  [Fotokalender](#fotokalender)).
 - **Einstellungen → Fotoordner** – Ordner mit Fotos, die Base kennen soll (siehe
   [Fotoordner](#fotoordner)).
 - **Einstellungen → Personen** – alles löschen, was Base über Personen weiß (siehe [Personen](#personen)).
@@ -97,7 +98,8 @@ Die Daten liegen unter `~/.local/share/de.zeibig.zerogrid.base/`: Datenbank `out
 Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
 Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
-Sprachmodell und das Gesichtsmodell in `models/`, die Fotobücher in `books/`, alles über die
+Sprachmodell und das Gesichtsmodell in `models/`, die Fotobücher in `books/`, die
+[Fotokalender](#fotokalender) und die Liste der Geburtstage in `calendars/`, alles über die
 [Fotoordner](#fotoordner) und die [Personen](#personen) in `photos.sqlite`, die kleinen Vorschauen der Fotos in
 `photo-previews/`, die kleinen Bilder der Gesichter in `photo-faces/`.
 
@@ -123,6 +125,10 @@ in Base auf eine Antwort warten, also nicht zu einer älteren Version von Base z
 nicht mit einem Konto. Geht der Ordner verloren, sind sie weg; die Touren mit ihren Fotos und Notizen
 bleiben. Jedes Buch hat dort einen eigenen Ordner mit verkleinerten Kopien seiner Fotos. Wer ein Buch
 sicher behalten will, sichert den Datenordner und speichert es zusätzlich als PDF.
+
+**Dasselbe gilt für Fotokalender und Geburtstage in `calendars/`:** Es gibt sie nur auf diesem Rechner. Jeder
+Kalender hat dort einen eigenen Ordner mit Kopien seiner Fotos. Auch hier hilft: den Datenordner sichern und den
+Kalender als PDF speichern.
 
 **Was die Fotos zeigen, steht nur in der Datenbank auf diesem Rechner.** Der Abgleich nimmt auch das nicht
 mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
@@ -414,7 +420,7 @@ welchen Fotos sie ist. Die Fotos bleiben.
 
 **Suchen:** Ein Klick auf eine Person zeigt alle ihre Fotos. In der Suche geht der Name wie ein Wort, auch zusammen mit
 anderen: „emma schnee“, „oma opa“. Das gilt unter „Alle Fotos“, in „Touren“ und beim Tauschen eines Fotos im
-[Fotobuch](#kreativ). Der Anfang des Namens genügt. Nur nach dem Namen suchen geht auch, bevor die Fotos
+[Fotobuch](#kreativ) oder [Fotokalender](#fotokalender). Der Anfang des Namens genügt. Nur nach dem Namen suchen geht auch, bevor die Fotos
 [eingeordnet](#fotos-einordnen-und-finden) sind. Gefunden wird nur, wo Base sicher ist; was es noch fragt, fehlt.
 
 **Alles vergessen:** **Einstellungen → Personen → „Alle Personendaten löschen“** entfernt nach einer Rückfrage alle
@@ -594,6 +600,9 @@ Linien daneben. Ältere Bücher ohne diese Tabelle bleiben, wie sie sind; „⋯
 denselben Touren ein weiteres Buch mit ihr. Flüge kommen nicht hinein.
 Deine Fotos und Touren werden dabei nur gelesen.
 
+Auch **Fotokalender** entstehen hier, aus den Fotos der Touren und der Fotoordner: siehe
+[Fotokalender](#fotokalender).
+
 **Ein Buch machen:**
 
 1. „Neues Buch“ klicken. Oder in „Touren“ bei einer offenen Tour „⋯ → Buch erstellen“: Dann sind sie
@@ -689,6 +698,90 @@ In den Datenordner von Base lässt sich kein PDF speichern.
 übernimmt das erste Konto. „⋯ → Buch löschen …“ löscht nach einer Rückfrage nur das Buch. Wer unter
 **Konto** sein Konto von diesem Rechner entfernt, löscht seine Bücher mit; der Dialog sagt, wie viele es
 sind. Es gibt sie sonst nirgends (siehe [Daten und Backup](#daten-und-backup)).
+
+### Fotokalender
+
+Ein Fotokalender ist ein Wandkalender in A4 quer: ein Deckblatt und zwölf Monatsblätter mit einem bis vier Fotos und
+einem Streifen mit den Tagen. Base wählt die Fotos aus. Danach lässt sich jedes Blatt ändern. Die Fotos selbst werden nur
+gelesen und bleiben, wo sie sind.
+
+**Einen Kalender machen:** In **Kreativ** auf „Neuer Kalender“ klicken.
+
+- **Beginnt:** der erste Monat. Es muss kein Januar sein, es sind immer zwölf Monate.
+- **Fotos aus:** den letzten 12 Monaten, den letzten 3 Jahren, allen Jahren oder bestimmten Jahren.
+- **Quelle:** die Touren und die [Fotoordner](#fotoordner), jeder einzeln. Fotos ohne Datum kommen nicht hinein.
+- **Wer soll vorkommen?** Zur Wahl stehen die benannten [Personen](#personen). Ist niemand gewählt, gelten alle gleich.
+- **Titel** und **Zeile darunter** stehen auf dem Deckblatt.
+- **Bundesland:** für die Feiertage. „Ohne Feiertage“ geht auch.
+- **Geburtstage:** „Bearbeiten …“ öffnet die Liste.
+
+Unten steht, wie viele Fotos es dafür gibt und für welche Monate es wenige sind. „Kalender erstellen“ beginnt. Der
+Kalender entsteht im Hintergrund und öffnet sich danach. Solange ein Kalender oder ein Buch entsteht, kann kein
+weiteres Werk beginnen. „Abbrechen“ hält an, ebenso das Beenden von Base oder ein Wechsel des Kontos. „Fortsetzen“
+macht dort weiter. Antwortet das Modell nicht mehr, gibt es auch „Ohne Modell fertigstellen“.
+
+**Wie Base auswählt:** Auf ein Blatt kommen Fotos aus demselben Monat, gleich aus welchem Jahr. Gibt es für einen Monat
+gar keine, nimmt Base welche aus den Monaten daneben. Das steht dann neben dem Blatt („Aus September“), aber nicht im
+gedruckten Kalender. Fotos mit Menschen gehen meist vor, zuerst die mit den gewählten Personen. Von fast gleichen Fotos
+eines Augenblicks bleibt das beste. Kein Foto steht zweimal im Kalender. Kennt Base die Gesichter auf den Fotos (siehe
+[Personen](#personen)), schneidet es sie möglichst nicht an.
+
+Ein Modell in Ollama bewertet dafür höchstens 150 Fotos, **nur auf diesem Rechner**. Ohne Ollama entsteht der Kalender
+auch, dann zählen Schärfe und Belichtung. Texte schreibt das Modell für einen Kalender nicht. Besser wird die Auswahl,
+wenn die Fotos vorher [eingeordnet](#fotos-einordnen-und-finden) sind.
+
+**Feiertage und Geburtstage:** Base kennt die gesetzlichen Feiertage aller Bundesländer, ohne Internet. Gilt einer nur in
+Teilen des Landes, gibt es dafür einen Haken, etwa Mariä Himmelfahrt in Bayern. In der Liste der Geburtstage stehen
+Geburtstage und eigene Tage, jedes Jahr oder nur in einem. Mit Geburtsjahr steht im Kalender „Emma wird 3“, ohne
+„Geburtstag Opa“. Ein Tag am 29. Februar steht in anderen Jahren am 28.
+
+Die Liste gilt für alle Kalender. Ein fertiger Kalender ändert sich aber nicht von selbst: Neben ihm steht dann
+„Geburtstage haben sich geändert“, und erst „Übernehmen“ trägt es ein. Soll ein Geburtstag in einem Kalender nicht
+stehen, nimmt man neben dem Blatt den Haken weg. Das Bundesland lässt sich dort auch später ändern.
+
+**Blättern:** mit den Pfeilen neben dem Blatt, den Pfeiltasten, `Pos1` und `Ende`. Die Tasten gehen, solange nichts
+ausgewählt ist.
+
+**Ändern:** Alles wird sofort gespeichert.
+
+- **Das ganze Blatt** (nichts angeklickt): „Andere Aufteilung“, die Zahl der Fotos von 1 bis 4 und „Andere Farbe“.
+  „Blatt wie vorgeschlagen“ holt Fotos, Ausschnitte, Aufteilung und Farbe dieses Blatts wieder so her, wie Base sie
+  gewählt hatte.
+- **Ein Foto:** auf dem Blatt anklicken. „Anderes Foto“ zeigt zuerst die Vorauswahl, dann alle Fotos aus diesem Monat.
+  Die Suche darüber findet auch Fotos aus anderen Monaten, nach Inhalt oder Namen. Steht das neue Foto schon im
+  Kalender, tauschen die beiden ihre Plätze. „Weglassen“ nimmt ein Foto vom Blatt. Beim letzten bleibt ein leeres Feld,
+  ein Klick darauf zeigt wieder Fotos zur Wahl.
+- **Der Ausschnitt:** „Ausschnitt schieben“, dann das Foto mit der Maus ziehen oder die Pfeiltasten nehmen, dann
+  „Fertig“. „Automatisch“ stellt den Ausschnitt von Base wieder her. Den Knopf gibt es nur, wenn vom Foto etwas
+  abgeschnitten ist.
+- **Das Deckblatt:** Foto, Titel oder die Zeile darunter anklicken.
+- **„Rückgängig“** oder `Strg+Z` nimmt die letzte Änderung zurück, auch mehrmals und auch nach einem Neustart, bis zu 50
+  Schritte. War sie auf einem anderen Blatt, zeigt Base dieses.
+
+`Escape` oder ein Klick daneben nimmt die Auswahl zurück.
+
+**Kopieren und neu erstellen:** „⋯ → Kopieren …“ macht einen zweiten Kalender mit allen Änderungen, zum Beispiel mit
+anderem Titel für Oma und Opa. Beide sind danach unabhängig. „⋯ → Neu erstellen …“ öffnet das Formular mit den Angaben
+von damals und macht daraus einen weiteren Kalender, ohne die Änderungen. Der alte bleibt.
+
+**PDF:** „Als PDF speichern …“ bietet zwei Arten an:
+
+- **Zum Ansehen und für zu Hause:** A4 ohne Beschnitt. Viele Drucker lassen am Rand einen weißen Streifen.
+- **Für die Druckerei:** Fotos mit bis zu 300 dpi und rundum 3 mm Beschnitt, die Seiten sind also 303 × 216 mm groß. Zu
+  bestellen ist A4 quer. Oben am Blatt sitzt meist die Spirale: In den oberen 10 mm hat Base möglichst kein Gesicht.
+
+Nach dem PDF für die Druckerei nennt Base die Blätter mit Fotos, die für einen guten Druck zu grob sind (unter
+150 dpi). Vor dem Druck lohnt ein Blick auf jedes Blatt: Daneben steht, was dort fehlt, zu grob ist oder keinen Platz
+hat.
+
+**Was nicht geht:** andere Formate als A4 quer, weniger oder mehr als zwölf Monate, Feiertage anderer Staaten, einzelne
+Feiertage ausblenden und Bestellen aus Base heraus. Zeichen, die die Schrift nicht hat, etwa Emojis, werden nicht
+gedruckt.
+
+**Konto und Löschen:** Kalender und Geburtstage gehören zu dem Konto, in dem sie gemacht wurden. Bei der ersten Anmeldung
+fragt Base, ob die von vorher mitkommen. Der Abgleich nimmt sie nicht mit, sie gibt es nur auf diesem Rechner (siehe
+[Daten und Backup](#daten-und-backup)). „⋯ → Kalender löschen …“ löscht nach einer Rückfrage nur diesen Kalender. Wer
+sein Konto von diesem Rechner entfernt, löscht seine Kalender und Geburtstage mit. Der Dialog sagt, wie viele es sind.
 
 ## Ausrüstung
 
