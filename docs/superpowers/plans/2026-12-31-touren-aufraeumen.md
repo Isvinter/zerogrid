@@ -15,7 +15,7 @@
 - No schema change, no new dependency. Settings only in the existing table, with one key per account.
 - Nothing changes without a click. Deleting asks as it does today.
 - Whole tours only: no recording is cut, no point is changed.
-- Longboard: at least 2 km, median pace 11.5 to 16.5 km/h, 90th percentile 14 to 18.6 km/h, less than 3 m of climb per km, sport Wandern, Radfahren or Keine Angabe, begun on or after the longboard date. Without a date never.
+- Longboard: at least 1 km, median pace 11.5 to 16.5 km/h, 90th percentile 14 to 18.6 km/h, less than 3 m of climb per km, sport Wandern, Radfahren or Keine Angabe, begun on or after the longboard date. Without a date never.
 - Bike: sport Wandern, median pace over 12 km/h, 90th percentile at most 40 km/h, less than 30 m of climb per km, no longboard, no car.
 - Car: stretches of at least 2 minutes and 1 km faster than 60 km/h that fall less than 3 m per 100 m. Half of the distance or more: the whole tour. Less: a part.
 - Flights, rests and a running recording are never looked at. Tours whose points are not on this computer are counted, not judged.
