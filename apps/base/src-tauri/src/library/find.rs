@@ -101,6 +101,10 @@ struct State {
 pub(super) struct Photo {
     pub hit: Hit,
     pub when: Option<When>,
+    /// Of `when`, only the day is known.
+    pub day_only: bool,
+    /// Latitude and longitude, of a photo of a folder.
+    pub place: Option<[f64; 2]>,
     /// Those that have it, also if it is shown as a photo of a tour.
     pub folders: Vec<Uuid>,
     pub label: Option<Description>,
@@ -108,6 +112,8 @@ pub(super) struct Photo {
     pub print: Option<[u8; 32]>,
     /// In the data folder, if it is one of a tour and was there when this was read.
     pub file: Option<String>,
+    /// It is one of a folder, and also one of a tour whose file was not there.
+    pub in_tour: bool,
 }
 
 pub(super) struct When {
@@ -154,10 +160,13 @@ impl Photo {
         Photo {
             hit,
             when,
+            day_only: false,
+            place: None,
             folders,
             label,
             print,
             file: None,
+            in_tour: false,
         }
     }
 
@@ -181,14 +190,19 @@ impl Photo {
         }
     }
 
-    fn of_folder(photo: LibraryPhoto) -> Self {
+    fn of_folder(photo: LibraryPhoto, in_tour: bool) -> Self {
         let hit = Hit {
             id: photo.id,
             tour: false,
         };
         let local_ms = photo.taken.map(|taken| taken.local_ms);
         let label = photo.label.map(to_tour).map(described);
-        Photo::new(hit, local_ms, photo.folders, label, Some(photo.print))
+        Photo {
+            day_only: photo.taken.is_some_and(|taken| taken.day_only),
+            place: photo.place,
+            in_tour,
+            ..Photo::new(hit, local_ms, photo.folders, label, Some(photo.print))
+        }
     }
 
     fn is_of(&self, source: Source) -> bool {
@@ -231,13 +245,14 @@ impl All {
         let mut of_folders: HashMap<_, _> = of_folders.map(|photo| (photo.print, photo)).collect();
         // Of several with one content the first counts: one whose file is here.
         of_tours.sort_by_key(|(_, here)| !here);
-        let mut taken = HashSet::new();
+        let (mut taken, mut away) = (HashSet::new(), HashSet::new());
         let mut photos = Vec::with_capacity(of_tours.len() + of_folders.len());
         for (photo, here) in of_tours {
             let print = prints.get(&photo.media).map(|known| known.print);
             let is_in_folder = print.is_some_and(|print| of_folders.contains_key(&print));
             // There is nothing to see of it, or more of the one in the folder.
             if !here && (photo.label.is_none() || is_in_folder) {
+                away.extend(print);
                 continue;
             }
             if print.is_some_and(|print| !taken.insert(print)) {
@@ -246,7 +261,11 @@ impl All {
             let twin = print.and_then(|print| of_folders.remove(&print));
             photos.push(Photo::of_tour(photo, here, print, twin, zone));
         }
-        photos.extend(of_folders.into_values().map(Photo::of_folder));
+        let of_folders = of_folders.into_values();
+        photos.extend(of_folders.map(|photo| {
+            let in_tour = away.contains(&photo.print);
+            Photo::of_folder(photo, in_tour)
+        }));
         photos.sort_unstable_by_key(|Photo { hit, when, .. }| {
             let time = when.as_ref().map(|when| when.local_ms);
             // `None` is the least.

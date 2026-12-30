@@ -142,7 +142,13 @@ impl Photos {
         }))
     }
 
-    fn all_of(&self, app: &App, owner: Option<Uuid>, zone: &TimeZone) -> CommandResult<Arc<All>> {
+    /// The photos as they are now; `busy` if they are of somebody else.
+    pub(super) fn all_of(
+        &self,
+        app: &App,
+        owner: Option<Uuid>,
+        zone: &TimeZone,
+    ) -> CommandResult<Arc<All>> {
         let all = self.all(app, zone)?;
         match owner_of(all.scope())? == owner {
             true => Ok(all),

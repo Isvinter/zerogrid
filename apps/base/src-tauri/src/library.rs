@@ -15,6 +15,7 @@ mod job;
 pub mod media;
 pub(crate) mod notes;
 pub mod offers;
+pub mod on_tour;
 mod photo;
 pub mod pick;
 #[cfg(test)]

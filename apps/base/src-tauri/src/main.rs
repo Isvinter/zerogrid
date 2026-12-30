@@ -360,6 +360,7 @@ fn main() -> ExitCode {
             library::commands::library_tidy_count,
             library::commands::library_unreadable,
             library::commands::library_find,
+            library::commands::library_on_tour,
             library::commands::library_photo,
             library::commands::library_show_file,
             faces::commands::faces_state,

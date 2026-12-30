@@ -33,6 +33,7 @@ mod statistics;
 mod sync;
 mod takeover;
 mod tour_import;
+mod tour_path;
 mod tour_values;
 mod transfer;
 mod trip;
@@ -98,6 +99,7 @@ pub use statistics::{StatisticsExtent, TourStatisticsView};
 pub use sync::{SyncPhase, SyncProblem, SyncStatus};
 pub use takeover::{PreviewMedia, TakenKind, TakenOver, TourPreview};
 pub use tour_import::{ImportMode, TourImport};
+pub use tour_path::TourPath;
 pub use tour_values::ValuesRefresh;
 pub use transfer::{
     PairedBase, SectionMark, SendControl, SendPhase, SendProgress, SendStatus, SendSummary,
