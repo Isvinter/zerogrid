@@ -57,20 +57,70 @@ fn a_flat_steady_ride_at_14_kmh_is_a_longboard() {
     assert_eq!(hint_of(&t, Activity::Longboard, true), None);
 }
 
+/// A pace well inside what a longboard tour looks like.
+const ROLLING: Pace = Pace {
+    distance_m: 5000.0,
+    median_kmh: 14.0,
+    fast_kmh: 16.0,
+    climb_per_km: 0.0,
+    car_m: 0.0,
+};
+
 #[test]
-fn longboard_counts_from_1_km_on() {
-    let of = |distance_m| {
-        let p = Pace {
-            distance_m,
-            median_kmh: 14.0,
-            fast_kmh: 16.0,
-            climb_per_km: 0.0,
-            car_m: 0.0,
-        };
-        hint(&p, Activity::Other, true)
+fn the_bounds_of_a_longboard() {
+    // Stored as a ride, so that the bike hint cannot stand in.
+    let check = |change: fn(&mut Pace, f64), value: f64, inside: bool| {
+        let mut p = ROLLING;
+        change(&mut p, value);
+        let expected = inside.then_some(Hint::Longboard);
+        assert_eq!(hint(&p, Activity::Bike, true), expected, "{p:?}");
     };
-    assert_eq!(of(1001.0), Some(Hint::Longboard));
-    assert_eq!(of(999.0), None);
+    let distance = |p: &mut Pace, v| p.distance_m = v;
+    check(distance, 1001.0, true);
+    check(distance, 999.0, false);
+    let median = |p: &mut Pace, v| p.median_kmh = v;
+    check(median, 11.5, true);
+    check(median, 11.49, false);
+    check(median, 16.5, true);
+    check(median, 16.51, false);
+    let fast = |p: &mut Pace, v| p.fast_kmh = v;
+    check(fast, 14.0, true);
+    check(fast, 13.99, false);
+    check(fast, 18.6, true);
+    check(fast, 18.61, false);
+    let climb = |p: &mut Pace, v| p.climb_per_km = v;
+    check(climb, 2.99, true);
+    check(climb, 3.0, false);
+}
+
+#[test]
+fn the_bounds_of_a_bike() {
+    let check = |change: fn(&mut Pace, f64), value: f64, inside: bool| {
+        let mut p = Pace {
+            median_kmh: 20.0,
+            fast_kmh: 30.0,
+            ..ROLLING
+        };
+        change(&mut p, value);
+        let expected = inside.then_some(Hint::Bike);
+        assert_eq!(hint(&p, Activity::Hike, false), expected, "{p:?}");
+    };
+    let median = |p: &mut Pace, v| p.median_kmh = v;
+    check(median, 12.01, true);
+    check(median, 12.0, false);
+    let fast = |p: &mut Pace, v| p.fast_kmh = v;
+    check(fast, 40.0, true);
+    check(fast, 40.01, false);
+    let climb = |p: &mut Pace, v| p.climb_per_km = v;
+    check(climb, 29.99, true);
+    check(climb, 30.0, false);
+}
+
+#[test]
+fn half_of_the_way_by_car_makes_a_drive() {
+    let of = |car_m| hint(&Pace { car_m, ..ROLLING }, Activity::Bike, false);
+    assert_eq!(of(2500.0), Some(Hint::Car));
+    assert_eq!(of(2499.0), Some(Hint::PartlyCar));
 }
 
 #[test]
@@ -159,14 +209,36 @@ fn small_waves_are_no_climb() {
 
 #[test]
 fn rests_and_slow_windows_do_not_slow_the_pace() {
-    let mut t = ride(&[14.0, 1.0], 20, 0.0);
+    let mut points = Vec::new();
+    add(&mut points, 14.0, 20, 0.0);
+    // Standing about, longer than the ride.
+    add(&mut points, 1.0, 40, 0.0);
+    let mut t = track(points);
     let mut rest = ride(&[4.0], 60, 0.0).segments.remove(0);
     rest.reason = SegmentReason::Rest;
     t.segments.push(rest);
     let p = pace(&t).unwrap();
     assert!((p.median_kmh - 14.0).abs() < 0.1, "{p:?}");
-    // 20 minutes at 14 km/h and 20 at 1 km/h, nothing of the rest.
-    assert!((p.distance_m - 5000.0).abs() < 1.0, "{p:?}");
+    // 20 minutes at 14 km/h and 40 at 1 km/h, nothing of the rest.
+    assert!((p.distance_m - 5333.3).abs() < 1.0, "{p:?}");
+}
+
+#[test]
+fn a_hole_in_the_recording_is_no_slow_window() {
+    // 20 windows at 14 km/h, then 30 fixes far apart, at 5 km/h between them.
+    let median_with_fixes_every = |seconds: i64| {
+        let mut points = Vec::new();
+        add(&mut points, 14.0, 10, 0.0);
+        for _ in 0..30 {
+            let mut p = points[points.len() - 1];
+            p.lat += (5.0 / 3.6 * seconds as f64 / EARTH_RADIUS_M).to_degrees();
+            p.time_ms = p.time_ms.map(|t| t + seconds * 1000);
+            points.push(p);
+        }
+        pace(&track(points)).unwrap().median_kmh
+    };
+    assert!((median_with_fixes_every(120) - 14.0).abs() < 0.1);
+    assert!((median_with_fixes_every(115) - 5.0).abs() < 0.1);
 }
 
 #[test]

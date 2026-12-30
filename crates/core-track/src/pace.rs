@@ -29,8 +29,6 @@ const CAR_FALL: f64 = 0.03;
 /// Half of the time has to be faster than this, so that one jump of the receiver
 /// does not make a car.
 const CAR_STEP_KMH: f64 = 45.0;
-/// Shorter stretches do not count.
-const CAR_STRETCH_M: f64 = 1000.0;
 /// From this share of the way on the whole tour was a drive.
 const CAR_SHARE: f64 = 0.5;
 
@@ -199,32 +197,23 @@ fn climb(fixes: &[Fix]) -> f64 {
     sum
 }
 
-/// Way of the car stretches of a section, each at least [`CAR_STRETCH_M`] long.
+/// Way of the car stretches of a section. Each is over 1.8 km long, since it
+/// holds a window of at least [`CAR_WINDOW_MIN_MS`] at more than [`CAR_KMH`].
 fn car_way(fixes: &[Fix]) -> f64 {
-    let counted = |(from, to): (usize, usize)| {
-        let way_m = fixes[to].way_m - fixes[from].way_m;
-        if way_m >= CAR_STRETCH_M { way_m } else { 0.0 }
-    };
     let mut sum = 0.0;
-    // The stretch being gathered from windows that overlap or touch.
-    let mut stretch: Option<(usize, usize)> = None;
+    // Where the way has been counted up to: windows overlap.
+    let mut counted = 0;
     let mut i = 0;
     for (j, end) in fixes.iter().enumerate() {
         while end.time_ms.saturating_sub(fixes[i].time_ms) > CAR_WINDOW_MS {
             i += 1;
         }
-        if !is_car(&fixes[i], end) {
-            continue;
+        if is_car(&fixes[i], end) {
+            sum += end.way_m - fixes[i.max(counted)].way_m;
+            counted = j;
         }
-        stretch = match stretch {
-            Some((from, to)) if i <= to => Some((from, j)),
-            done => {
-                sum += done.map_or(0.0, counted);
-                Some((i, j))
-            }
-        };
     }
-    sum + stretch.map_or(0.0, counted)
+    sum
 }
 
 fn is_car(from: &Fix, to: &Fix) -> bool {
