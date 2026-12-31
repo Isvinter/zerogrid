@@ -65,7 +65,7 @@ pub fn merged(
             print,
             file: photo.file,
             taken: photo.taken,
-            day: Some(photo.day),
+            day: photo.day,
             place: photo.place,
             label,
             from: photo.from,

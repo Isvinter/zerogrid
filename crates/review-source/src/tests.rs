@@ -272,7 +272,11 @@ impl Setup {
     }
 
     fn igc(&self) -> Uuid {
-        let file = Path::new(FIXTURES).join("flights/gaggle.igc");
+        self.igc_of("gaggle.igc")
+    }
+
+    fn igc_of(&self, name: &str) -> Uuid {
+        let file = Path::new(FIXTURES).join("flights").join(name);
         match self.app.import_flight(&file, FlightMode::Default).unwrap() {
             FlightImport::Imported { flight } => flight,
             other => panic!("{other:?}"),

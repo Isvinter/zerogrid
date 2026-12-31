@@ -158,6 +158,30 @@ fn photos_of_a_folder_near_its_line_say_the_clock_too() {
     assert_eq!(input.tours[0].start, clock("2026-06-10T09:45:00"));
 }
 
+/// Somebody added one of another day, or the clock of a camera was set wrongly.
+#[test]
+fn an_own_photo_that_does_not_fit_says_nothing_of_the_clock() {
+    for taken in ["2026:06:05 12:00:00", "2026:06:10 18:00:00"] {
+        let s = Setup::new();
+        let there = [28.0, 85.0];
+        let tour = s.walk_from(there, "2026-06-10T04:00:00Z", 120);
+        let wrong = Says {
+            offset: Some("+02:00"),
+            ..says(taken)
+        };
+        s.attach(tour, "a", &wrong);
+        let near = Says {
+            offset: Some("+05:45"),
+            place: Some(there),
+            ..says("2026:06:10 10:15:00")
+        };
+        s.folder("a", &[("b.jpg", near)]);
+        let input = s.gather(&of_2026());
+        let start = input.tours[0].start;
+        assert_eq!(start, clock("2026-06-10T09:45:00"), "{taken}");
+    }
+}
+
 #[test]
 fn a_photo_of_a_tour_without_a_time_has_the_day_of_the_tour() {
     let s = Setup::new();

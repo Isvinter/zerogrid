@@ -199,6 +199,10 @@ fn a_tour_whose_points_are_not_here_is_there_without_its_line() {
         failed: false,
     };
     storage.put_sync_file(&points).unwrap();
+    let raw = Connection::open(s.database()).unwrap();
+    let sql = "DELETE FROM track_points WHERE segment_id IN
+                   (SELECT id FROM track_segments WHERE track_id = ?1)";
+    assert!(raw.execute(sql, [tour]).unwrap() > 0);
     let photo = s.attach(tour, "a", &Says::default());
     let near = Says {
         taken: Some("2026:06:10 11:14:00"),
@@ -217,6 +221,13 @@ fn a_tour_whose_points_are_not_here_is_there_without_its_line() {
     }
     let told = "1 Tour ist ohne ihre Strecke im Rückblick, die noch nicht auf diesem Rechner ist";
     assert_eq!(input.problems, [told]);
+
+    // Where its end was not stored, its sections know that too.
+    s.change("UPDATE tracks SET ended_at = NULL WHERE id = ?1", tour);
+    let input = s.gather(&of_2026());
+    assert_eq!(input.tours[0].end, clock("2026-06-10T11:00:00"));
+    let before = s.gather(&from_to("2025-01-01", "2025-12-31"));
+    assert_eq!((before.tours.len(), before.problems.len()), (0, 0));
 }
 
 #[test]
@@ -334,12 +345,34 @@ fn nothing_private_is_in_the_debug_output() {
     s.folder("geheim", &[("b.jpg", Says::default())]);
     fs::rename(s.path("geheim"), s.path("aside")).unwrap();
     let input = s.gather(&of_2026());
-    let told = format!("{input:?} {:?} {:?}", input.tours, input.photos);
-    // Ids may have any digits.
-    let told = told.replace(|c: char| c.is_ascii_hexdigit() || c == '-', "");
-    for private in ["Geheim", "geheim", ".jpg", "."] {
-        let found = told.replace("..", "").contains(private);
-        assert!(!found, "{private}: {told}");
+    let mut told = format!("{input:?} {:?} {:?}", input.tours, input.photos);
+    // Ids are not private, and may have any digits.
+    let known = [tour].into_iter().chain(ids(&input));
+    for id in known {
+        assert!(told.contains(&id.to_string()));
+        told = told.replace(&id.to_string(), "");
     }
+    let times = [input.tours[0].start.0, utc("2026-06-10T08:00:00Z")];
+    let times = times.map(|ms| (ms / 1_000_000).to_string());
+    let private = ["Geheim", "geheim", "jpg", "2026", "47", "11", "10:", "08:"];
+    for private in private.into_iter().chain(times.iter().map(String::as_str)) {
+        assert!(!told.contains(private), "{private}: {told}");
+    }
+    // Nothing has a fraction but places and values.
+    assert!(!told.replace("..", "").contains('.'), "{told}");
     assert!(!input.problems.concat().contains("geheim"));
+}
+
+#[test]
+fn what_is_asked_shows_neither_days_nor_folders() {
+    let folder = Uuid::from_u128(0xf1);
+    let asked = Asked {
+        folders: Some(vec![folder]),
+        always_outdoor: [folder].into(),
+        ..of_2026()
+    };
+    assert_eq!(
+        format!("{asked:?}"),
+        "Asked { tours: true, flights: true, folders: Some(1), always_outdoor: 1, .. }"
+    );
 }

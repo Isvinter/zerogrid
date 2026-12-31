@@ -9,7 +9,7 @@ use photo_library::{Library, LibraryError, LibraryPhoto, Owner};
 use uuid::Uuid;
 
 use crate::Asked;
-use crate::way::{NEAR_M, PLACED_MS};
+use crate::way::{NEAR_M, PLACED_MS, is_clock_of};
 
 const HOUR_MS: i64 = 3_600_000;
 /// How far clocks are behind UTC and ahead of it at most.
@@ -48,9 +48,9 @@ impl Folders {
     /// When a photo was taken on this path between two UTC times, by its place and what
     /// its file says of the clock, and how far that was ahead of UTC. Any folder may
     /// have it: the days of a tour are the same whatever a review is made from.
-    pub fn clock_on(&self, path: &TourPath, (begin, end): (i64, i64)) -> Option<(LocalTime, i32)> {
-        let near = begin.saturating_sub(PLACED_MS)..=end.saturating_add(PLACED_MS);
-        let around = near.start().saturating_sub(BEHIND_MS)..=near.end().saturating_add(AHEAD_MS);
+    pub fn clock_on(&self, path: &TourPath, times: (i64, i64)) -> Option<(LocalTime, i32)> {
+        let first = times.0.saturating_sub(PLACED_MS + BEHIND_MS);
+        let around = first..=times.1.saturating_add(PLACED_MS + AHEAD_MS);
         let on_it = self.photos.iter().filter_map(|photo| {
             let taken = photo.taken.filter(|taken| !taken.day_only)?;
             let [lat, lon] = photo.place?;
@@ -59,9 +59,8 @@ impl Folders {
         });
         on_it.take(OPENED).find_map(|file| {
             let taken = read_taken(file)?;
-            let offset = taken.offset_min?;
-            let utc = taken.local.0 - i64::from(offset) * 60_000;
-            near.contains(&utc).then_some((taken.local, offset))
+            let clock = (taken.local, taken.offset_min?);
+            is_clock_of(clock, times).then_some(clock)
         })
     }
 }

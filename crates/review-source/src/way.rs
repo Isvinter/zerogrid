@@ -55,6 +55,10 @@ impl Way {
         };
         let whole = recorded.first().zip(recorded.last());
         let whole = whole.map(|(first, last)| (first.0, last.1));
+        // One of another day, or of a clock set wrongly, says nothing of this way.
+        if let Some(times) = whole.or(stored) {
+            offsets.retain(|clock| is_clock_of(*clock, times));
+        }
         if offsets.is_empty()
             && let Some(whole) = whole
         {
@@ -113,6 +117,12 @@ impl Way {
         let is_near = |[lat, lon]: [f64; 2]| self.path.is_near(lat, lon, NEAR_M);
         place.is_none_or(is_near).then_some(nearest)
     }
+}
+
+/// Whether a photo with this time and offset was taken about between two UTC times.
+pub fn is_clock_of((taken, offset_min): (LocalTime, i32), (begin, end): (i64, i64)) -> bool {
+    let utc = taken.0.saturating_sub(i64::from(offset_min) * MINUTE_MS);
+    (begin.saturating_sub(PLACED_MS)..=end.saturating_add(PLACED_MS)).contains(&utc)
 }
 
 /// One point with a time that is years off is no part of the way, or it would last for

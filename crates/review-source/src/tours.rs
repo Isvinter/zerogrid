@@ -34,8 +34,8 @@ pub struct Attached {
     /// If it is here.
     pub file: Option<PathBuf>,
     pub taken: Option<LocalTime>,
-    /// Midnight of the day its recording began, for one without a time.
-    pub day: LocalTime,
+    /// Midnight of the day its recording began, if that is known, for one without a time.
+    pub day: Option<LocalTime>,
     pub place: Option<[f64; 2]>,
     /// `None` if its recording is not in the review or left out.
     pub from: PhotoFrom,
@@ -108,14 +108,18 @@ impl Reader<'_> {
         let suspects: HashMap<Uuid, Hint> = suspects.map(|s| (s.id, s.hint)).collect();
         // A tour of another year can have photos of this one.
         let photos = of_tours.photos.iter().map(|(photo, _)| photo);
-        let is_near = |ms| self.asked.may_have((ms, ms));
-        let photos = photos.filter(|photo| photo.time_ms.is_some_and(is_near));
+        let photos = photos.filter(|photo| self.may_have_photo(photo.time_ms));
         let with_photos: HashSet<Uuid> = photos.map(|photo| photo.track).collect();
         // One taken over from somebody else that does not count is not there at all.
         let tracks = tracks.iter().filter(|track| track.counts);
         for track in tracks.filter(|track| track.activity != Activity::Flight) {
             let Some(stored) = stored_times(track) else {
                 missing.undated_tours += 1;
+                if with_photos.contains(&track.id)
+                    && let Ok(recording) = self.recording(track.id, None)
+                {
+                    recorded.attach(&recording, PhotoFrom::None, None);
+                }
                 continue;
             };
             // Not only by its begin: a clock may have been wrong for one point.
@@ -155,14 +159,14 @@ impl Reader<'_> {
         let begins_in_it = self.asked.has(start.date());
         missing.without_values += usize::from(begins_in_it && values.is_none());
         let Some(values) = values.filter(|_| begins_in_it) else {
-            recorded.attach(&recording, PhotoFrom::None, start);
+            recorded.attach(&recording, PhotoFrom::None, Some(start));
             return;
         };
         let from = match standing {
             Standing::Counts | Standing::PartlyCar => PhotoFrom::Tour(track.id),
             Standing::LeftOut => PhotoFrom::None,
         };
-        recorded.attach(&recording, from, start);
+        recorded.attach(&recording, from, Some(start));
         let (notes, mut way) = (recording.notes, recording.way);
         missing.without_line += usize::from(way.line.is_empty());
         recorded.tours.push(ReviewTour {
@@ -187,20 +191,23 @@ impl Reader<'_> {
         recorded: &mut Recorded,
         missing: &mut Missing,
     ) -> Result<(), SourceError> {
-        let begins = entries.iter().map(|entry| (entry.id, entry.start_ms));
-        let begins: HashMap<Uuid, Option<i64>> = begins.collect();
-        for values in self.app.flight_inputs()? {
+        // Only of those that count.
+        let values = self.app.flight_inputs()?.into_iter();
+        let mut values: HashMap<Uuid, FlightInput> = values.map(|f| (f.id, f)).collect();
+        for entry in entries {
             // As the user entered it; `None` with a recording.
-            let day = values.day.as_deref();
+            let day = entry.date.as_deref();
             let day = day.and_then(|day| Date::parse(day, &Iso8601::DATE).ok());
-            let begin = begins.get(&values.id).copied().flatten();
+            let begin = entry.start_ms;
             let is_near = |ms| self.asked.may_have((ms, ms));
-            if !day.map_or_else(|| begin.is_some_and(is_near), |day| self.asked.has(day)) {
+            let is_near = day.map_or_else(|| begin.is_some_and(is_near), |day| self.asked.has(day));
+            let values = values.remove(&entry.id).filter(|_| is_near);
+            if values.is_none() && !self.has_photos(entry.id) {
                 continue;
             }
-            let times = begin.map(|begin| (begin, end_of(begin, &values)));
-            let Ok(mut recording) = self.recording(values.id, times) else {
-                missing.unreadable += 1;
+            let times = begin.map(|begin| (begin, end_of(begin, entry)));
+            let Ok(mut recording) = self.recording(entry.id, times) else {
+                missing.unreadable += usize::from(values.is_some());
                 continue;
             };
             let way = &mut recording.way;
@@ -210,14 +217,15 @@ impl Reader<'_> {
             way.spans
                 .retain(|(start, _)| day.is_none_or(|day| start.date() == day));
             let whole_day = day.map(|day| (midnight_of(day), midnight_of(day)));
-            let Some((start, end)) = way.spans.first().copied().or(whole_day) else {
+            let span = way.spans.first().copied().or(whole_day);
+            let in_it = span.filter(|(start, _)| self.asked.has(start.date()));
+            let Some(((start, end), values)) = in_it.zip(values) else {
+                let start = span.map(|(start, _)| start);
+                recorded.attach(&recording, PhotoFrom::None, start);
                 continue;
             };
-            if !self.asked.has(start.date()) {
-                continue;
-            }
             let from = PhotoFrom::Flight(values.id);
-            recorded.attach(&recording, from, start);
+            recorded.attach(&recording, from, Some(start));
             let mut way = recording.way;
             recorded.flights.push(ReviewFlight {
                 start,
@@ -228,6 +236,20 @@ impl Reader<'_> {
             recorded.ways.push(OnWay { from, way });
         }
         Ok(())
+    }
+
+    /// Whether photos of the period may hang on a flight.
+    fn has_photos(&self, flight: Uuid) -> bool {
+        let media = self.app.track_media(flight).unwrap_or_default();
+        let mut photos = media
+            .iter()
+            .filter(|medium| medium.kind == MediaKind::Photo);
+        photos.any(|photo| self.may_have_photo(photo.time_ms))
+    }
+
+    /// One without a time may have one in its file.
+    fn may_have_photo(&self, time_ms: Option<i64>) -> bool {
+        time_ms.is_none_or(|ms| self.asked.may_have((ms, ms)))
     }
 
     /// `stored`: begin and end in UTC, if there are no points here.
@@ -267,8 +289,8 @@ impl Reader<'_> {
 }
 
 impl Recorded {
-    /// The photos of a recording that began at `start`.
-    fn attach(&mut self, recording: &Recording, from: PhotoFrom, start: LocalTime) {
+    /// The photos of a recording that began at `start`, if it is known.
+    fn attach(&mut self, recording: &Recording, from: PhotoFrom, start: Option<LocalTime>) {
         let offset_min = recording.way.offset_min;
         self.photos.extend(recording.photos.iter().map(|photo| {
             let medium = &photo.medium;
@@ -289,7 +311,7 @@ impl Recorded {
                 id: medium.id,
                 file: photo.file.clone(),
                 taken,
-                day: midnight(start),
+                day: start.map(midnight),
                 place: place.or_else(in_file),
                 from,
             }
@@ -298,13 +320,25 @@ impl Recorded {
 }
 
 /// Begin and end in UTC, as they were stored with a tour; `None` for one without times.
+/// The begin is that of its points: if they are not here yet, its sections know it.
 fn stored_times(track: &TrackRecord) -> Option<(i64, i64)> {
-    let begin = track.started_at_ms.filter(|ms| *ms > 0)?;
-    Some((begin, track.ended_at_ms.map_or(begin, |end| end.max(begin))))
+    let sections = track.sections.iter().flat_map(|all| &all.sections);
+    let sections = sections.filter_map(|section| {
+        let start = section.start_ms.filter(|ms| *ms > 0)?;
+        let lasted_ms = (section.total_time_s * 1000.0) as i64;
+        Some((start, start.saturating_add(lasted_ms)))
+    });
+    let first = sections.clone().map(|(start, _)| start).min();
+    let last = sections.max().map(|(_, end)| end);
+    let ended = track.ended_at_ms.filter(|ms| *ms > 0);
+    let begin = track.started_at_ms.filter(|ms| *ms > 0);
+    let begin = begin.or(first).or(ended)?;
+    let end = ended.filter(|end| *end >= begin).or(last);
+    Some((begin, end.map_or(begin, |end| end.max(begin))))
 }
 
 /// The begin itself if nobody knows how long it was.
-fn end_of(begin: i64, values: &FlightInput) -> i64 {
-    let seconds = values.duration_s.map_or(0, i64::from);
+fn end_of(begin: i64, entry: &FlightEntry) -> i64 {
+    let seconds = entry.duration_s.map_or(0, i64::from);
     begin.saturating_add(seconds * 1000)
 }

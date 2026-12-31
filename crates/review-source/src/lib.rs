@@ -3,6 +3,7 @@
 //! in a database nor in a folder.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use core_app::{App, AppError};
 use core_book::LocalTime;
@@ -27,7 +28,7 @@ mod tours;
 mod way;
 
 /// What a review is to be made of.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Asked {
     /// The first and the last day.
     pub from: Date,
@@ -39,6 +40,18 @@ pub struct Asked {
     pub folders: Option<Vec<Uuid>>,
     /// Folders whose photos all count as taken outdoors.
     pub always_outdoor: BTreeSet<Uuid>,
+}
+
+/// Without the days and which folders, which are private.
+impl fmt::Debug for Asked {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Asked")
+            .field("tours", &self.tours)
+            .field("flights", &self.flights)
+            .field("folders", &self.folders.as_ref().map(Vec::len))
+            .field("always_outdoor", &self.always_outdoor.len())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Without anything private: neither names nor paths.

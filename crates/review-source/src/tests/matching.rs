@@ -207,3 +207,46 @@ fn a_photo_from_a_pause_of_days_is_not_of_the_tour() {
     assert_eq!(input.tours[0].start, clock("2026-06-08T10:00:00"));
     assert_eq!(input.tours[0].end, clock("2026-06-10T17:00:00"));
 }
+
+/// Its photos are of the period all the same.
+#[test]
+fn photos_of_recordings_that_are_not_in_the_review_are_of_none() {
+    let s = Setup::new();
+    let mut points = section(0, HERE, &[(4.0, 10)]);
+    points.iter_mut().for_each(|point| point.time_ms = None);
+    let planned = s.import(Activity::Hike, points);
+    let doubtful = s.igc_of("sky-no-takeoff.igc");
+    let other_year = s.flight("2025-06-10", Some("2025-06-10T10:00:00Z"), Some(30));
+    let tracks = [planned, doubtful, other_year];
+    let time = Some(utc("2026-06-10T10:00:00Z"));
+    let noon = at("12:00:00");
+    let now = Says {
+        taken: Some(&noon),
+        ..Says::default()
+    };
+    for (n, track) in tracks.into_iter().enumerate() {
+        s.attach_as(track, &format!("{n}"), &now, MediaSource::Library, time);
+        // Of the year of that flight.
+        let old = Says {
+            taken: Some("2025:06:10 12:00:00"),
+            ..Says::default()
+        };
+        let old_time = Some(utc("2025-06-10T10:00:00Z"));
+        s.attach_as(
+            track,
+            &format!("old {n}"),
+            &old,
+            MediaSource::Library,
+            old_time,
+        );
+    }
+    let input = s.gather(&of_2026());
+    assert_eq!(input.photos.len(), tracks.len());
+    for photo in &input.photos {
+        assert_eq!(photo.from, PhotoFrom::None);
+        assert_eq!(photo.offer.taken, clock("2026-06-10T12:00:00"));
+    }
+    assert_eq!((input.tours.len(), input.flights.len()), (0, 0));
+    let told = "1 Tour hat kein Datum und fehlt im Rückblick";
+    assert_eq!(input.problems, [told]);
+}
