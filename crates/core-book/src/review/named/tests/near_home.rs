@@ -53,3 +53,44 @@ fn no_other_name_stands_for_one_near_home() {
     assert_eq!(strips(16.0, &[("Nah", 12.5), ("Fern", 19.0)]), 12);
     assert_eq!(strips(14.0, &[("Fern", 16.0)]), 0);
 }
+
+/// A journey is called after the town its photos are nearest to, but not if that is near
+/// home.
+#[test]
+fn a_journey_is_not_called_after_a_town_near_home() {
+    let of = |north: f64| {
+        let mut input = at_home();
+        for (id, day) in (1..).zip(days_of_august()) {
+            let photos = views(id * 100, day, 6, "Strand", km(north + 1.0));
+            input.photos.extend(photos);
+        }
+        let mut outline = outlined(&input, ReviewKind::Mixed);
+        let mut days = Vec::new();
+        for (id, day) in (1..4u128).zip(days_of_august()) {
+            days.push(crate::review::OutlineDay {
+                date: day,
+                what: DayKind::Away,
+                tours: Vec::new(),
+                flights: Vec::new(),
+                photos: (0..6).map(|i| Uuid::from_u128(id * 100 + i)).collect(),
+                ticked: true,
+            });
+        }
+        outline.chapters = vec![crate::review::Chapter {
+            id: Uuid::nil(),
+            kind: crate::review::ChapterKind::Journey,
+            title: "Schlicht".into(),
+            keywords: String::new(),
+            ticked: true,
+            days,
+        }];
+        let map = drawn(vec![place(Town, "Beispielort", km(north), None)]);
+        name_places(&input, &outline, &map).titles.remove(0)
+    };
+    assert_eq!(of(15.1), "In Beispielort");
+    assert_eq!(of(14.9), "Schlicht");
+}
+
+fn days_of_august() -> [Date; 3] {
+    [1, 2, 3].map(|day| date(8, day))
+}

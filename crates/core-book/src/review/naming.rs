@@ -152,7 +152,7 @@ pub(super) fn span(first: Date, last: Date) -> String {
 }
 
 /// Numbers those that are still the same, from the second on.
-fn number(titles: &mut [String]) {
+pub(super) fn number(titles: &mut [String]) {
     let mut times: HashMap<String, usize> = HashMap::new();
     for title in titles {
         let times = times.entry(title.clone()).or_default();

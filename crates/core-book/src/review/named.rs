@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::home::{home, metres};
 use super::naming::Sort;
-use super::titles::titles;
+use super::titles::{Towns, titles};
 use super::{Ground, Outline, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
 use PlaceKind::{Hut, Pass, Peak, Town};
 use map::Map;
@@ -48,10 +48,12 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
         .map(|photo| (photo.offer.id, photo))
         .collect();
     let mut named = Named::default();
+    let mut towns = Vec::new();
     for day in outline.chapters.iter().flat_map(|chapter| &chapter.days) {
         let photos = day.photos.iter().filter_map(|id| photos.get(id).copied());
         let photos: Vec<&ReviewPhoto> = photos.collect();
         let sights = recordings.sights(day, &photos, &mut map);
+        towns.push(towns_of(&photos, &mut map));
         let mut places = [&sights.peaks[..], &sights.passes, &sights.huts].concat();
         for photo in photos {
             let wheels = match photo.from {
@@ -69,7 +71,7 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
         }
         named.days.push((day.date, places));
     }
-    named.titles = titles(&outline.chapters, &named.days);
+    named.titles = titles(&outline.chapters, &named.days, &towns);
     named
 }
 
@@ -108,11 +110,29 @@ fn place_of(photo: &ReviewPhoto, wheels: bool, sights: &Sights, map: &mut Map) -
             return Some(place);
         }
     }
+    town_at(at, map)
+}
+
+fn town_at(at: [f64; 2], map: &mut Map) -> Option<Place> {
     // If the nearest may not be told, the next one would be wrong.
     let nearest = map.near(at, Town, TOWN_M).into_iter().next();
     nearest
         .map(|(_, town)| town)
         .filter(|town| map.may_tell(town))
+}
+
+/// The towns of all photos of a day, also of those that a peak tells.
+fn towns_of(photos: &[&ReviewPhoto], map: &mut Map) -> Towns {
+    let places = photos.iter().filter_map(|photo| photo.place);
+    let places: Vec<_> = places.filter(|at| map.is_away(*at)).collect();
+    let mut towns: Vec<(Place, usize)> = Vec::new();
+    for town in places.iter().filter_map(|at| town_at(*at, map)) {
+        match towns.iter_mut().find(|(known, _)| same(known, &town)) {
+            Some((_, photos)) => *photos += 1,
+            None => towns.push((town, 1)),
+        }
+    }
+    (!places.is_empty()).then_some(towns)
 }
 
 fn on_wheels(activity: Activity) -> bool {
