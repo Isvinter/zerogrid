@@ -2,7 +2,7 @@
 
 use super::super::orders::again_order;
 use super::super::proof::Finding;
-use super::{Desk, Draft, Written, length};
+use super::{Desk, Draft, Written, length, with_a_beginning};
 use crate::checks::worn;
 use crate::model::{ModelError, Proof};
 use crate::work::{Halt, go_on};
@@ -39,7 +39,7 @@ impl Desk<'_> {
                         }
                         Ok(sentences) => dull = Some(sentences),
                         Err(_) => {
-                            let left = rules.rest(&text);
+                            let left = with_a_beginning(rules.rest(&text), &text);
                             if length(&left) >= length(&rest) {
                                 rest = left;
                             }

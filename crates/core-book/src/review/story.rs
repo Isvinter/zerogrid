@@ -343,6 +343,7 @@ impl Desk<'_> {
             let findings = &mut draft.reading.findings;
             let Proved { stand, failed } = findings.prove(&draft.known, &sentences, read, keep)?;
             let whole = stand.len() == sentences.len();
+            let stand = with_a_beginning(stand, &sentences.join(" "));
             if whole || length(&stand) >= length(&draft.reading.best) {
                 draft.reading.best = stand;
             }
@@ -362,6 +363,15 @@ impl Desk<'_> {
             again.drain(..).for_each(|draft| course.leave(&draft));
         }
         Ok(again)
+    }
+}
+
+/// What is left of a text, or nothing if that is a single sentence from further on: it
+/// tells how something ended that nobody has begun.
+fn with_a_beginning(left: Vec<String>, text: &str) -> Vec<String> {
+    match &left[..] {
+        [one] if !text.trim_start().starts_with(one.as_str()) => Vec::new(),
+        _ => left,
     }
 }
 
