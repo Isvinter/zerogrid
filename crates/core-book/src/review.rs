@@ -5,26 +5,30 @@ mod along;
 mod chapter_text;
 mod covered;
 mod extent;
+mod facts;
+mod figures;
 mod groups;
 mod home;
 mod input;
 mod journeys;
 mod named;
 mod naming;
+mod nouns;
 mod orders;
 mod outdoor;
 mod outline;
 mod pieces;
 mod places;
+mod plain;
 mod presence;
 mod proof;
 mod shortlist;
 mod spread;
-// Until `write_review` calls it.
-#[cfg_attr(not(test), expect(dead_code))]
 mod story;
+mod telling;
 #[cfg(test)]
 mod testing;
+mod texts;
 mod titles;
 mod words;
 
@@ -42,3 +46,4 @@ pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
 pub use shortlist::shortlist_review;
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
 pub use story::{ReviewWriters, TextRun};
+pub use texts::write_review;

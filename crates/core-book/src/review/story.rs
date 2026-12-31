@@ -190,6 +190,11 @@ impl Course<'_> {
         (self.run.keep)(self.done)
     }
 
+    fn has_draft(&self, draft: &Draft) -> bool {
+        let there = self.done.get(&draft.subject.id);
+        matches!(there, Some(ChapterText::Draft(_)))
+    }
+
     /// Nothing better will come of it.
     fn finish(&mut self, draft: &Draft) -> Result<(), BookError> {
         let text = (!draft.best.is_empty()).then(|| draft.best.join(" "));
@@ -281,10 +286,14 @@ impl Desk<'_> {
                     written.push((draft, sentences));
                     continue;
                 }
-                Written::Sentences(sentences) => draft.best = sentences,
-                Written::Useless => {}
+                Written::Sentences(sentences) => {
+                    draft.best = sentences;
+                    course.finish(&draft)?;
+                }
+                // Somebody may read what is there another time.
+                Written::Useless if !course.proves && course.has_draft(&draft) => {}
+                Written::Useless => course.finish(&draft)?,
             }
-            course.finish(&draft)?;
             // All its steps at once, if it was never read.
             course.step(1 + usize::from(first && course.proves));
         }

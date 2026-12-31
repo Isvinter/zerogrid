@@ -115,7 +115,7 @@ fn what(draft: &Draft) -> &'static str {
 }
 
 /// "im Mai", "im März und April", "im Sommer" or "von Mai bis Juli".
-fn season(first: Date, last: Date) -> String {
+pub(super) fn season(first: Date, last: Date) -> String {
     let index = |date: Date| date.year() * 12 + i32::from(u8::from(date.month()));
     let [from, to] = [first, last].map(|date| month_name(date.month()));
     match index(last) - index(first) {

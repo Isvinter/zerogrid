@@ -219,6 +219,8 @@ fn what_refers_to_a_sentence_goes_with_it() {
         "Der Weg führte zum See.",
         "Das Rad stand am See.",
         "Das kleine Zelt stand am See.",
+        "Das gute Brot kam vom Hafen.",
+        "Die roten Zelte standen am See.",
         "Das letzte große Stück führte zum See.",
         "Die letzten Meter waren steil.",
         "Das zweite Zelt stand am See.",

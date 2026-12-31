@@ -148,6 +148,21 @@ fn a_draft_needs_no_writer_but_a_prover() {
 }
 
 #[test]
+fn useless_answers_leave_the_draft_that_is_there() {
+    let kept = begun(&ChapterText::Draft(text(&[START, RAIN, END])));
+    let models = Models::new(vec![broken(), broken()], &no_rain);
+    let mut done = kept.clone();
+    let outcome = play(&[subject(1)], &models, false, OnGone::Stop, &mut done).unwrap();
+    assert_eq!(
+        (outcome.texts, outcome.problems.len()),
+        (vec![PLAIN.into()], 1)
+    );
+    // Somebody may still read it another time.
+    assert_eq!(done, kept);
+    assert_eq!(outcome.steps.last(), Some(&(1, 1)));
+}
+
+#[test]
 fn a_refused_sentence_is_in_no_later_book() {
     let bad = text(&[START, RAIN, END]);
     // Written in the first run, or in one before it without a prover.

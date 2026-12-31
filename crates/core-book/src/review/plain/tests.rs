@@ -1,0 +1,172 @@
+use core_track::Activity;
+
+use super::*;
+use crate::review::telling::testing::{Made, peak};
+use crate::review::testing::{at, date, flight, km, tour};
+use crate::review::{ChapterKind, DayKind, ReviewTour, Standing};
+
+const ALL: [DayKind; 16] = [
+    DayKind::Tour(Activity::Bike),
+    DayKind::Tour(Activity::Longboard),
+    DayKind::Tour(Activity::Mtb),
+    DayKind::Tour(Activity::Hike),
+    DayKind::Tour(Activity::SkiTour),
+    DayKind::Tour(Activity::Other),
+    DayKind::Tour(Activity::Flight),
+    DayKind::Flight,
+    DayKind::Ski,
+    DayKind::Mountains,
+    DayKind::Climbing,
+    DayKind::Bike,
+    DayKind::Outdoors,
+    DayKind::Away,
+    DayKind::Home,
+    DayKind::Tour(Activity::Bike),
+];
+
+fn plain(made: &Made) -> String {
+    made.told(plain_text)
+}
+
+fn of(id: u128, activity: Activity, day: u8, km_m: f64, up: f64) -> ReviewTour {
+    Made::with_values(tour(id, activity, date(2, day), [km(100.0); 2]), km_m, up)
+}
+
+/// So many days from the first of February on, with a tour of 60 km each if it is one.
+fn days(kind: DayKind, count: u8) -> Made {
+    let mut made = Made::new(ChapterKind::Journey);
+    for day in 1..=count {
+        made.day(date(2, day), kind);
+        if let DayKind::Tour(activity) = kind {
+            made.tour(of(day.into(), activity, day, 60_000.0, 900.0));
+        }
+    }
+    made
+}
+
+#[test]
+fn one_tour_is_told_with_its_day() {
+    let mut made = Made::new(ChapterKind::Group);
+    made.day(date(2, 8), DayKind::Tour(Activity::SkiTour))
+        .tour(of(1, Activity::SkiTour, 8, 8_000.0, 1_050.0));
+    assert_eq!(
+        plain(&made),
+        "Eine Skitour am 8. Februar, 8 km und 1.050 Höhenmeter."
+    );
+    made.tour(of(2, Activity::Bike, 8, 5_000.0, 0.0))
+        .tour(of(3, Activity::Bike, 8, 5_000.0, 0.0));
+    assert_eq!(
+        plain(&made),
+        "Eine Skitour und zwei Radtouren am 8. Februar, 18 km und 1.050 Höhenmeter."
+    );
+}
+
+#[test]
+fn many_days_are_told_with_sums_and_the_highest_point() {
+    let mut made = days(DayKind::Tour(Activity::Bike), 7);
+    for tour in &mut made.input.tours {
+        tour.values.sections[0].max_ele_m = Some(2_290.0);
+        tour.line[1].ele = Some(2_290.0);
+    }
+    let start = "Sieben Tage mit dem Rad im Februar, 420 km und 6.300 Höhenmeter.";
+    assert_eq!(plain(&made), format!("{start} Höchster Punkt: 2.290 m."));
+    made.places(vec![peak("Beispielkogel", km(100.0), Some(2292))]);
+    assert_eq!(
+        plain(&made),
+        format!("{start} Höchster Punkt: Beispielkogel, 2.292 m.")
+    );
+}
+
+#[test]
+fn what_is_not_recorded_is_said() {
+    let mut made = days(DayKind::Tour(Activity::SkiTour), 1);
+    made.day(date(2, 9), DayKind::Ski);
+    assert_eq!(
+        plain(&made),
+        "Zwei Tage auf Ski im Februar. Davon aufgezeichnet: 60 km und 900 Höhenmeter."
+    );
+    let mut made = days(DayKind::Tour(Activity::SkiTour), 2);
+    made.input.tours[1].standing = Standing::PartlyCar;
+    assert!(plain(&made).contains("Davon aufgezeichnet: 60 km"));
+    made.input.tours[0].standing = Standing::PartlyCar;
+    assert_eq!(plain(&made), "Zwei Tage auf Ski im Februar.");
+}
+
+#[test]
+fn different_days_are_only_days_on_the_way() {
+    let mut made = days(DayKind::Ski, 2);
+    made.day(date(3, 9), DayKind::Bike);
+    assert_eq!(plain(&made), "Drei Tage unterwegs im Februar und März.");
+}
+
+#[test]
+fn flights_are_told_by_number_and_time() {
+    let of = |id, day| {
+        let mut flight = flight(id, date(5, day), km(100.0));
+        flight.values.duration_s = Some(2_700);
+        flight
+    };
+    let mut made = Made::new(ChapterKind::Group);
+    made.day(date(5, 4), DayKind::Flight).flight(of(1, 4));
+    assert_eq!(
+        plain(&made),
+        "Ein Gleitschirmflug am 4. Mai, 45 min in der Luft."
+    );
+    made.day(date(5, 6), DayKind::Flight)
+        .flight(of(2, 6))
+        .flight(of(3, 6));
+    assert_eq!(
+        plain(&made),
+        "Zwei Tage mit dem Gleitschirm im Mai, drei Flüge und 2 h 15 min in der Luft."
+    );
+}
+
+#[test]
+fn a_flight_beside_a_tour_is_told_for_itself() {
+    let mut made = days(DayKind::Tour(Activity::SkiTour), 1);
+    let mut flight = flight(2, date(2, 1), km(100.0));
+    flight.values.duration_s = Some(1_200);
+    made.flight(flight);
+    assert_eq!(
+        plain(&made),
+        "Eine Skitour und ein Gleitschirmflug am 1. Februar. \
+         Touren: 60 km und 900 Höhenmeter. In der Luft: 20 min."
+    );
+}
+
+#[test]
+fn a_tour_of_several_days_tells_all_of_them() {
+    let mut made = days(DayKind::Tour(Activity::Bike), 1);
+    made.input.tours[0].end = at(date(2, 3), 900);
+    assert_eq!(
+        plain(&made),
+        "Eine Radtour vom 1. bis 3. Februar, 60 km und 900 Höhenmeter."
+    );
+}
+
+#[test]
+fn every_kind_has_a_sentence_for_one_day_and_for_many() {
+    for kind in ALL {
+        for count in [1, 2, 13] {
+            let text = plain(&days(kind, count));
+            assert!(text.ends_with('.') && !text.contains("  "), "{text}");
+            assert!(
+                text.starts_with(char::is_uppercase) || count == 13,
+                "{text}"
+            );
+            assert!(!text.contains(" 0 ") && !text.contains("Hause"), "{text}");
+            let start = match count {
+                1 => "Ein",
+                2 => "Zwei Tage",
+                _ => "13 Tage",
+            };
+            assert!(text.starts_with(start), "{text}");
+            assert!(!(count == 1 && text.contains("Tage ")), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_chapter_without_days_has_no_text() {
+    assert_eq!(plain(&Made::new(ChapterKind::Group)), "");
+}

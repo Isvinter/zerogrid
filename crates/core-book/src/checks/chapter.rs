@@ -75,8 +75,6 @@ impl ChapterRules<'_> {
 
     /// What one sentence may not say, wherever it stands.
     fn sentence(&self, sentence: &str) -> Result<(), String> {
-        const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
-                          wir uns unser unsere unserem unseren unserer unseres";
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
@@ -98,11 +96,18 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        if !self.speaks && words(&lower).any(|word| WE.split_whitespace().any(|w| w == word)) {
+        if !self.speaks && speaks(&lower) {
             return Err("Schreibe ohne „ich“ und „wir“: Keine Notiz spricht so.".into());
         }
         Ok(())
     }
+}
+
+/// Whether a text speaks of "ich" or "wir".
+pub(crate) fn speaks(text: &str) -> bool {
+    const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
+                      wir uns unser unsere unserem unseren unserer unseres";
+    words(&text.to_lowercase()).any(|word| WE.split_whitespace().any(|w| w == word))
 }
 
 /// A feeling that a word in lower case names, beyond those of [`super::claim`].
@@ -239,8 +244,8 @@ fn stands_for_something(sentence: &str) -> bool {
     /// So only these are none, without their endings.
     const IN_T: &str = "\
         acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
-        hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
-        neunt nächst recht sanft satt schlecht schnellst schönst sechst siebt spät spätest \
+        gut hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
+        neunt nächst recht rot sanft satt schlecht schnellst schönst sechst siebt spät spätest \
         steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
     let mut words = words(sentence);
     let first = words.next().unwrap_or_default().to_lowercase();

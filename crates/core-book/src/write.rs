@@ -47,7 +47,7 @@ const TITLE_NOTE_CHARS: usize = 400;
 const OWN: &str = "Eigene Worte";
 
 /// The marks around a note in an order.
-const MARKS: [&str; 2] = ["<notiz>", "</notiz>"];
+pub(crate) const MARKS: [&str; 2] = ["<notiz>", "</notiz>"];
 
 /// An invented first time in the orders, and what must not come from there.
 const FIRST: &str = "meine erste Radtour";
@@ -597,17 +597,12 @@ fn tours_of<'a>(source: &'a Source, day: &'a Day) -> impl Iterator<Item = &'a To
 /// without marks, after its place in [`Day::notes`].
 fn notes_of(day: &Day) -> Vec<(usize, String)> {
     let mut seen = BTreeSet::new();
-    // What is left of a mark says nothing.
-    let says = |text: &str| {
-        let mut words = text.split(|c: char| !c.is_alphanumeric());
-        words.any(|w| !w.is_empty() && !w.eq_ignore_ascii_case("notiz"))
-    };
     let mut notes: Vec<(usize, String)> = day
         .notes
         .iter()
         .map(|note| without_marks(&note.text).trim().to_owned())
         .enumerate()
-        .filter(|(_, text)| says(text) && seen.insert(text.clone()))
+        .filter(|(_, text)| says_something(text) && seen.insert(text.clone()))
         .collect();
     notes.sort_by_key(|(_, text)| std::cmp::Reverse(text.chars().count()));
     notes.truncate(NOTES_MOST);
@@ -616,6 +611,12 @@ fn notes_of(day: &Day) -> Vec<(usize, String)> {
         .into_iter()
         .map(|(i, text)| (i, cut(&text, NOTE_CHARS)))
         .collect()
+}
+
+/// What is left of a mark says nothing.
+pub(crate) fn says_something(text: &str) -> bool {
+    let mut words = text.split(|c: char| !c.is_alphanumeric());
+    words.any(|w| !w.is_empty() && !w.eq_ignore_ascii_case("notiz"))
 }
 
 /// At most so many characters, up to the end of a word.

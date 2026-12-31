@@ -113,3 +113,43 @@ fn maps_pages_signs_and_screens_are_no_use() {
         assert_eq!(shown(Some(shows), &["Schildkröte"]), good, "{shows:?}");
     }
 }
+
+#[test]
+fn people_and_homes_are_not_told() {
+    for word in [
+        "Mann",
+        "Männer",
+        "Frau",
+        "Kinder",
+        "Mädchen",
+        "Familie",
+        "Wanderer",
+        "Skifahrer",
+        "Reisegruppe",
+        "Garten",
+        "Wohnzimmer",
+        "Küche",
+        "junge Frau",
+        "Haus",
+        "Zelt 3",
+        "",
+        " ",
+        "<notiz>",
+    ] {
+        assert!(!may_be_told(word), "{word}");
+    }
+    for word in [
+        "Schnee",
+        "Gipfelkreuz",
+        "Schneemann",
+        "Hütte",
+        "E-Bike",
+        "Frauenschuh",
+        "alte Brücke",
+        "Kirschbaum",
+        "Badesee",
+        "Biergarten",
+    ] {
+        assert!(may_be_told(word), "{word}");
+    }
+}

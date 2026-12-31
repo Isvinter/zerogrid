@@ -80,6 +80,19 @@ const PAPER: &str = "karte karten *karte *karten stadtplan* fahrplan* lageplan* 
     gedenktafel* kassenbon* kassenzettel* kassenbeleg* beleg belege urkunde* ausweis* \
     personalausweis* reisepass* fuhrerschein* vertrag* scan scans";
 
+/// What is not repeated from a photo; for a doubtful word it is no loss.
+const PEOPLE: &str = "person* mensch* leute mann manner* frau frauen kind kinder kindern \
+    kindergruppe* junge jungen madchen* baby* kleinkind* jugendliche* erwachsene* teenager* \
+    familie* paar parchen eltern* grosseltern* vater mutter papa mama sohn tochter* bruder \
+    schwester* geschwister* opa oma enkel* onkel tante freund* kollege* gruppe gruppen \
+    gruppenbild* gruppenfoto* *gruppe portrat* selfie* gesicht* lacheln braut* hochzeitspaar \
+    wanderer* wanderin* *fahrer *fahrerin *fahrerinnen kletterer* kletterin* bergsteiger* \
+    pilot* taucher* schwimmer* spazierganger* reiter reiterin* zuschauer* besucher* passant*";
+const HOMES: &str = "haus zuhause daheim wohnung* wohnhaus* einfamilienhaus* reihenhaus* \
+    *zimmer kuche* bad flur hausflur garten* vorgarten hof innenhof balkon* terrasse* garage* \
+    carport* einfahrt* hausture* haustur* sofa* couch* esstisch* kinderbett* bett badewanne* \
+    nachbar*";
+
 /// What the words of a photo tell together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Meaning {
@@ -171,8 +184,16 @@ pub(super) fn usable(photo: &ReviewPhoto) -> bool {
     }
 }
 
+/// Whether a word may stand in the facts of a chapter: nobody is told of whom only a
+/// model saw, nor what it is like at home, and no number that nobody counted.
+pub(super) fn may_be_told(word: &str) -> bool {
+    let plain = word.chars().all(|c| c.is_alphabetic() || " -".contains(c));
+    let private = |part: &str| fits(part, PEOPLE) || fits(part, HOMES);
+    plain && !word.trim().is_empty() && !folded(word).split(' ').any(private)
+}
+
 /// "E-Bike" as "ebike", "Gipfelhütte" as "gipfelhutte".
-fn folded(word: &str) -> String {
+pub(super) fn folded(word: &str) -> String {
     normalize(&word.replace('-', ""))
 }
 
