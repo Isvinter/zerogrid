@@ -67,6 +67,14 @@ fn sentences_end_where_they_end() {
                 "So ging es.",
             ],
         ),
+        (
+            "Auf dem Schild stand „Heute zu. Morgen auf.\" Danach kam \"Los. Weiter.\" Es ging heim.",
+            &[
+                "Auf dem Schild stand „Heute zu. Morgen auf.\"",
+                "Danach kam \"Los. Weiter.\"",
+                "Es ging heim.",
+            ],
+        ),
         ("Ohne Punkt am Ende", &["Ohne Punkt am Ende"]),
         ("", &[]),
     ] {
@@ -187,6 +195,16 @@ fn what_refers_to_a_sentence_goes_with_it() {
         "Eine Woche später lag Schnee.",
         "Trotzdem ging es weiter.",
         "Diese Hütte lag am See.",
+        "Das war der höchste Punkt.",
+        "Das machte nichts.",
+        "Das alles lag im Schnee.",
+        "Die waren schnell weg.",
+        "Der hielt bis zum Abend.",
+        "Es war der höchste Punkt.",
+        "Es lag im Schnee.",
+        "Es blieb der einzige Tag.",
+        "Oben war Rast.",
+        "Unten lag der See.",
     ] {
         assert!(refers_back(text), "{text}");
     }
@@ -195,6 +213,13 @@ fn what_refers_to_a_sentence_goes_with_it() {
         "Es gab Kuchen, und dort war ein See.",
         "Daheim war Regen.",
         "Der Weg führte zum See.",
+        "Das Rad stand am See.",
+        "Das kleine Zelt stand am See.",
+        "Das letzte große Stück führte zum See.",
+        "Die letzten Meter waren steil.",
+        "Der höchste Punkt lag im Schnee.",
+        "Es ging früh los.",
+        "Es gab Kuchen.",
     ] {
         assert!(!refers_back(text), "{text}");
     }

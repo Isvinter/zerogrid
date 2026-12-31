@@ -173,10 +173,15 @@ pub(crate) fn split(text: &str) -> Vec<String> {
     sentences
 }
 
-/// Whether a quotation begins in the text and does not end there.
+/// Whether a quotation begins in the text and does not end there. A model may
+/// begin one with a mark of one kind and end it with another.
 fn in_quotation(text: &str) -> bool {
-    let of = |mark: char| text.matches(mark).count();
-    of('„') > of('“') + of('”') || of('"') % 2 == 1 || of('»') != of('«')
+    text.chars().fold(false, |open, c| match c {
+        '„' => true,
+        '”' => false,
+        '"' | '“' | '»' | '«' => !open,
+        _ => open,
+    })
 }
 
 /// The sentences that `stays` keeps, told their places. One that refers to a
@@ -196,22 +201,57 @@ pub(crate) fn without(
     kept
 }
 
-/// Whether a sentence only makes sense after the one before. "Es" does not
-/// count: mostly it stands for nothing, as in "Es ging los".
+/// Whether a sentence only makes sense after the one before. In doubt it does:
+/// else it would say something new of whatever comes to stand before it.
 pub(crate) fn refers_back(sentence: &str) -> bool {
     const FIRST: &str = "\
-        aber also anschließend auch außerdem beide beides da dabei dadurch dafür dagegen daher \
-        dahin dahinter damit daneben dann daran darauf daraufhin daraus darin darum darunter \
-        davor dazu denn dennoch deren derselbe deshalb dessen dies diese diesem diesen dieser \
-        dieses doch er erst hier ihm ihn ihr ihre ihren jene jener jenes nachher schließlich \
-        sein seine seinen sie so sonst trotzdem und vorher zudem zuvor";
+        aber allerdings alles also anschließend auch außerdem beide beides da dabei dadurch \
+        dafür dagegen daher dahin dahinter damit daneben dann daran darauf daraufhin daraus \
+        darin darum darunter davor dazu denn dennoch deren derselbe deshalb dessen dies diese \
+        diesem diesen dieser dieses doch draußen drinnen drüben ebenfalls ebenso er erst \
+        gleichzeitig hier ihm ihn ihr ihre ihren immerhin jene jener jenes nachher oben \
+        schließlich sein seine seinen sie so solche sonst stattdessen trotzdem und unten vorher \
+        zudem zuvor";
     /// Also a little later, as in "Eine Woche später".
     const EARLY: &str = "\
         danach darauf davon dort dorthin folgenden gleichen nächsten selben später";
+    /// Behind these "es" stands for nothing, as in "Es ging los".
+    const OF_NOTHING: &str = "ging geht gab gibt regnete schneite folgte folgten";
     let is = |list: &str, word: &str| list.split_whitespace().any(|w| w == word);
     let lower = sentence.to_lowercase();
-    words(&lower).next().is_some_and(|word| is(FIRST, word))
+    let mut start = words(&lower);
+    let (first, second) = (start.next(), start.next());
+    first.is_some_and(|word| is(FIRST, word))
+        || first == Some("es") && !second.is_some_and(|word| is(OF_NOTHING, word))
         || words(&lower).take(4).any(|word| is(EARLY, word))
+        || stands_for_something(sentence)
+}
+
+/// Whether a sentence begins with "das", "die" or the like without a noun to
+/// it: "Das war weit", but not "Das Rad" or "Das kleine Zelt".
+fn stands_for_something(sentence: &str) -> bool {
+    /// Verbs that end like adjectives, and other words of that kind.
+    const NO_ADJECTIVES: &str = "\
+        alle alles begannen blieben brachte brachten dauerte dauerten endete endeten fehlte \
+        fehlten fielen freute fuhren führte führten gaben gehörte gehörten genügte genügten \
+        gingen haben hatte hatten hielten kamen klappte klappten konnte konnten lagen liefen \
+        ließen lohnte lohnten machte machten musste mussten passte passten reichte reichten \
+        sahen schaffte schafften schmeckte schmeckten sollte sollten sorgte sorgten standen \
+        störte trugen waren wollte wollten wurde wurden zeigte zeigten zogen";
+    let mut words = words(sentence);
+    let first = words.next().unwrap_or_default().to_lowercase();
+    if !["das", "der", "die", "den", "dem"].contains(&&*first) {
+        return false;
+    }
+    let is_noun = |word: &str| word.starts_with(char::is_uppercase);
+    let Some(next) = words.next() else {
+        return true;
+    };
+    let adjective = ["e", "en", "er", "es"]
+        .iter()
+        .any(|end| next.ends_with(end))
+        && !NO_ADJECTIVES.split_whitespace().any(|w| w == next);
+    !is_noun(next) && !(adjective && words.take(3).any(is_noun))
 }
 
 #[cfg(test)]

@@ -10,14 +10,20 @@ const ENDINGS: [&str; 16] = [
 /// What stands before such an ending in an ordinary noun, or in one that only
 /// ends alike: "Bergsee", "Kompass", "Kapital".
 const ORDINARY: &str = "\
-    alp alpen alpenvereins alt bade bagger bauern baum berg binnen biwak block boden digi \
-    doppel edel eis elfen eng fahrrad felsen fels ferien finger fischer fluss gebirgs \
-    gletscher gras grill groß hafen haupt haus heimat hoch holz hospi hüpf impf innen insel \
-    jagd kapi karst kies kirchturm klein kom krater kristall land leder martins moor müll \
-    nachbar nas nasen natur neben nord ober ost pack por quar quell quer rad rei reise reit \
-    rennrad ritter salz sand schnee schuh schutz schutt seiten selbstversorger ski sommer \
-    speicher stau stein süd tief trocken trog turm über ufer unter vor wald wander wein west \
-    wiesen wild winter zauber zeh zehen zelt";
+    alm alp alpen alpenvereins alt aussichts bach bade bagger bauern baum berg binnen biwak \
+    block boden bretter chaus digi doppel dorf edel einkehr eis elfen eng ersatz fahrrad fels \
+    felsen ferien finger fischer fluss fron fundamen füll garten gebirgs geister gipfel \
+    gletscher gras grenz grill groß hafen haupt haus heimat her hirten hoch holz horizon hospi \
+    hunde höhen hüpf hütten impf innen insel instrumen jagd kanal kapi kar karst kerb kies \
+    kinder kirchturm klein kletter kloster kom kontinen krater kristall kuh kur künstler \
+    küsten land leder lehm lieblings lift längs martins material messer moor museums mühl müll \
+    nachbar nas nasen natur nebel neben nord nordost nordwest ober odys ost pack park pfeil \
+    por quar quell quer rad rei reise reit rennrad ritter rodel salz sand schaf schlitten \
+    schmelzwasser schnee schuh schutt schutz schäfer seiten selbstversorger senn sentimen \
+    signal ski sommer speicher stadt stau steigeisen stein steinbock stock strand straßen \
+    stroh sturz süd südost südwest tafel tal tief traum trocken trog turm ufer unter urlaubs \
+    vereins vor vulkan wald wander wasser wein west widder wiesen wild winter winzer zauber \
+    zeh zehen zelt zoll über übernachtungs";
 /// Seas, ranges and countries a model likes to add.
 const KNOWN_TO_ALL: &str = "\
     adria alpen alpenvorland atlantik balkan bayern bodensee deutschland dolomiten europa \
@@ -170,6 +176,25 @@ mod tests {
             "Das Kapital der Altstadt ist ihr Hafen.",
         ] {
             assert_eq!(invented(text, ""), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn nouns_of_travel_built_like_names_pass() {
+        let nouns = "\
+            Almhütte Gartenhütte Strandhütte Fischerhütte Hirtenhütte Lieblingshütte Gipfelhütte \
+            Talhütte Einkehrhütte Bretterhütte Dorfsee Stadtsee Karsee Badesee Gipfelsee Odyssee \
+            Chaussee Bachtal Kerbtal Längstal Seitental Dorfbach Schmelzwasserbach Mühlbach \
+            Sturzbach Grenzbach Hausberg Rodelberg Aussichtsberg Lieblingsberg Vulkanberg \
+            Liftpass Reisepass Grenzpass Wiesensattel Fahrradsattel Pfeilspitze Baumspitze \
+            Nordostspitze Messerspitze Füllhorn Nebelhorn Kuhalm Sennalm Schafalm Almdorf \
+            Hüttendorf Museumsdorf Küstendorf Urlaubsdorf Weindorf Kletterburg Felsenburg \
+            Strandburg Wasserburg Kapital Hospital Frontal Horizontal Fundamental Herberg";
+        let nouns: Vec<&str> = nouns.split_whitespace().collect();
+        assert!(nouns.len() >= 50);
+        for noun in nouns {
+            let text = format!("Am Abend kam {noun} dazu.");
+            assert_eq!(invented(&text, ""), None);
         }
     }
 }

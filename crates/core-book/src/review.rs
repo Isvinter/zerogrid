@@ -2,6 +2,7 @@
 //! Places are always latitude and longitude here.
 
 mod along;
+mod chapter_text;
 mod covered;
 mod extent;
 mod groups;
@@ -10,6 +11,7 @@ mod input;
 mod journeys;
 mod named;
 mod naming;
+mod orders;
 mod outdoor;
 mod outline;
 mod pieces;
@@ -26,6 +28,7 @@ mod testing;
 mod titles;
 mod words;
 
+pub use chapter_text::{ChapterText, ChapterTexts};
 pub use covered::unrecorded_days;
 pub use input::{
     LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
@@ -38,4 +41,4 @@ pub use outline::{
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
 pub use shortlist::shortlist_review;
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
-pub use story::{ChapterTexts, ReviewWriters, TextRun};
+pub use story::{ReviewWriters, TextRun};
