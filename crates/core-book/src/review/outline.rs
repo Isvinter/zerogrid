@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use time::Date;
 use uuid::Uuid;
 
+use super::company::Company;
 use super::covered::loose;
 use super::groups::groups;
 use super::home::home;
@@ -146,9 +147,13 @@ impl DayKind {
         matches!(self, DayKind::Tour(_) | DayKind::Flight)
     }
 
+    pub(super) fn is_outdoors(self) -> bool {
+        !matches!(self, DayKind::Away | DayKind::Home)
+    }
+
     /// Whether only photos tell that it was a day outdoors.
     pub(super) fn is_guessed(self) -> bool {
-        !self.is_recorded() && !matches!(self, DayKind::Away | DayKind::Home)
+        !self.is_recorded() && self.is_outdoors()
     }
 }
 
@@ -159,7 +164,8 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     let pieces = pieces(input, order, home);
     let mut loose = loose(&pieces, input, home);
     let presence = Presence::of(input, home);
-    let (mut drafts, mut rest) = journeys(pieces, &presence, home, order.kind);
+    let mut company = Company::of(&pieces, order);
+    let (mut drafts, mut rest) = journeys(pieces, &presence, home, order.kind, &mut company);
     if order.kind != ReviewKind::Family {
         let room = MOST_CHAPTERS.saturating_sub(drafts.len());
         let (groups, others) = groups(rest, room);
@@ -167,6 +173,7 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         rest = others;
     }
     if order.kind != ReviewKind::Outdoor {
+        rest = company.on_days(rest);
         drafts.extend(months(&rest, home));
     }
     // Journeys stay before groups and months of the same day.
@@ -188,7 +195,7 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         version: OUTLINE_VERSION,
         between: recordings(&rest, &mut told),
         loose,
-        hints: hints(input, chapters.is_empty()),
+        hints: hints(input, company.hint(), chapters.is_empty()),
         chapters,
     }
 }
@@ -295,7 +302,7 @@ fn id_of(kind: ChapterKind, days: &[OutlineDay]) -> Uuid {
 }
 
 /// What the user should know, without anything private.
-fn hints(input: &ReviewInput, nothing: bool) -> Vec<String> {
+fn hints(input: &ReviewInput, alone: Option<String>, nothing: bool) -> Vec<String> {
     let left_out = input
         .tours
         .iter()
@@ -316,7 +323,7 @@ fn hints(input: &ReviewInput, nothing: bool) -> Vec<String> {
         .map(|told| format!("{told}. Tage draußen ohne Aufzeichnung fehlen deshalb vielleicht"));
     let nothing =
         nothing.then(|| "In diesem Zeitraum gibt es nicht genug für ein Kapitel".to_owned());
-    [left_out, unlabelled, nothing]
+    [left_out, unlabelled, alone, nothing]
         .into_iter()
         .flatten()
         .collect()

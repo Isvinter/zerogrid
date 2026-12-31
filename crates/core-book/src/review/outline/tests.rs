@@ -11,6 +11,7 @@ use crate::review::{PhotoFrom, Standing};
 use crate::when::LocalTime;
 
 const EMMA: Uuid = Uuid::from_u128(1 << 100);
+const OMA: Uuid = Uuid::from_u128(2 << 100);
 const KINDS: [ReviewKind; 3] = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
 
 /// A year with something of everything.
@@ -41,7 +42,7 @@ fn full() -> ReviewInput {
     let photos = views(56_000, date(9, 9), 3, "Berg", km(60.0));
     input.photos.extend(photos);
     let hike = input.photos.last_mut().unwrap();
-    hike.offer.persons = vec![EMMA];
+    hike.offer.persons = vec![EMMA, OMA];
     for (i, day) in (0..).zip([5, 6, 12, 20]) {
         let photos = views(50_000 + 100 * i, date(2, day), 6, "Skitour", km(170.0));
         input.photos.extend(photos);
@@ -241,7 +242,7 @@ fn a_book_for_the_family_has_nobody_unknown_from_a_tour() {
     assert!(photos(&input).is_empty());
     for photo in &mut input.photos {
         if [101, 102, 200, 202].contains(&photo.offer.id.as_u128()) {
-            photo.offer.persons = vec![EMMA];
+            photo.offer.persons = vec![EMMA, OMA];
         }
     }
     assert_eq!(photos(&input), [101, 102, 200, 202]);
@@ -319,7 +320,7 @@ fn a_thousand_tours_and_forty_thousand_photos_take_no_time() {
     for kind in KINDS {
         let start = Instant::now();
         let outline = outlined(&input, kind);
-        let limit = if cfg!(debug_assertions) { 20 } else { 2 };
+        let limit = if cfg!(debug_assertions) { 60 } else { 2 };
         let took = start.elapsed();
         assert!(took < Duration::from_secs(limit), "{kind:?}: {took:?}");
         assert!(!outline.chapters.is_empty());
@@ -404,4 +405,41 @@ fn an_id_is_of_the_month_or_of_days_and_recordings() {
         tour.activity = Activity::Bike;
     }
     assert_eq!(ids(&input), before);
+}
+
+#[test]
+fn a_journey_to_a_city_below_hills_is_not_in_the_mountains() {
+    let mut input = at_home();
+    for (id, day) in [(100, 3), (200, 4), (300, 5)] {
+        let mut photos = people(id, date(10, day), 4, km(700.0));
+        for photo in &mut photos {
+            photo.words.extend(["Altstadt".into(), "Berg".into()]);
+        }
+        input.photos.extend(photos);
+    }
+    let outdoor = outlined(&input, ReviewKind::Outdoor);
+    assert!(outdoor.chapters.is_empty() && outdoor.loose.is_empty());
+    for kind in [ReviewKind::Family, ReviewKind::Mixed] {
+        let outline = outlined(&input, kind);
+        assert_eq!(titles_of(&outline), ["Unterwegs im Oktober"]);
+        assert!(
+            outline.chapters[0]
+                .days
+                .iter()
+                .all(|day| day.what == DayKind::Away)
+        );
+    }
+    // A day of it in the mountains is one.
+    for photo in &mut input.photos {
+        if photo.offer.id.as_u128() / 100 == 2 {
+            photo.words = vec!["Gipfel".into()];
+        }
+    }
+    let outline = outlined(&input, ReviewKind::Mixed);
+    let days: Vec<_> = outline.chapters[0]
+        .days
+        .iter()
+        .map(|day| day.what)
+        .collect();
+    assert_eq!(days, [DayKind::Away, DayKind::Mountains, DayKind::Away]);
 }

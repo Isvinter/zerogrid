@@ -6,6 +6,7 @@ use core_track::Activity;
 use time::Date;
 use uuid::Uuid;
 
+use super::company::Company;
 use super::home::metres;
 use super::pieces::{Draft, Piece, good, main_piece, midnight};
 use super::presence::Presence;
@@ -37,6 +38,7 @@ pub(super) fn journeys<'a>(
     presence: &Presence,
     home: Option<[f64; 2]>,
     kind: ReviewKind,
+    company: &mut Company,
 ) -> (Vec<Draft<'a>>, Vec<Piece<'a>>) {
     let spans = spans(&pieces, presence, home);
     let mut found: Vec<Vec<Piece>> = vec![Vec::new(); spans.len()];
@@ -51,6 +53,10 @@ pub(super) fn journeys<'a>(
     }
     let mut journeys = Vec::new();
     for pieces in found {
+        if !company.on_journey(&pieces) {
+            // Its days are in no month either.
+            continue;
+        }
         let taken = pieces.iter().cloned().filter_map(|mut piece| {
             if piece.what == DayKind::Home {
                 piece.what = DayKind::Away;

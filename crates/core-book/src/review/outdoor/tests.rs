@@ -168,3 +168,133 @@ fn screenshots_of_a_tour_make_no_day_outdoors() {
     }
     assert!(found(marked).is_empty());
 }
+
+/// Photos of a day with these words each, all at one place.
+fn seen(photos: &[&str]) -> Vec<ReviewPhoto> {
+    let mut views = views(1, day(), photos.len() as u128, "", km(300.0));
+    for (photo, words) in views.iter_mut().zip(photos) {
+        photo.words = words.split(", ").map(str::to_owned).collect();
+    }
+    views
+}
+
+fn kind_of(photos: &[&str]) -> Option<DayKind> {
+    found(seen(photos)).first().map(|day| day.1)
+}
+
+#[test]
+fn hills_behind_a_city_are_no_day_in_the_mountains() {
+    let city = [
+        "Altstadt, Berge",
+        "Kuppel, Himmel, Berg",
+        "Kathedrale, Platz",
+        "Gasse, Berge",
+        "Kaffee",
+        "Brücke, Berg",
+    ];
+    assert_eq!(kind_of(&city), None);
+    let village = ["Dorf am Meer, Berg", "Dorf, Meer, Berg", "Haus, Berge"];
+    assert_eq!(kind_of(&village), None);
+}
+
+#[test]
+fn a_harbour_below_mountains_is_no_day_in_them() {
+    let harbour = [
+        "Hafen, Boot, Berge",
+        "Hafenstadt, Berg",
+        "Fischerboote, Berge",
+        "Eis, Berg",
+    ];
+    assert_eq!(kind_of(&harbour), None);
+}
+
+#[test]
+fn a_walk_along_the_coast_is_a_day_outdoors() {
+    let coast = [
+        "Küste, Meer, Berg",
+        "Wanderweg, Steilküste, Berg",
+        "Meer, Rucksack, Berge",
+        "Bucht, Weg, Küste, Berg",
+        "Strand",
+        "Meer",
+    ];
+    assert_eq!(kind_of(&coast), Some(DayKind::Outdoors));
+    // A way alone is in every town, and a third of the photos has to show the walk.
+    let little = coast.map(|words| words.replace("Weg, Küste, Berg", "Weg"));
+    let little: Vec<&str> = little.iter().map(String::as_str).collect();
+    assert_eq!(kind_of(&little), Some(DayKind::Outdoors));
+    let less = [&little[..], &["Meer"]].concat();
+    assert_eq!(kind_of(&less), None);
+}
+
+#[test]
+fn a_day_in_the_mountains_may_have_a_lake_and_a_village() {
+    let lake = [
+        "Berg, Gipfel",
+        "Gipfelkreuz",
+        "Bergsee, Boot",
+        "Boot, Berge",
+        "Dorf, Berge",
+        "Berghütte",
+    ];
+    assert_eq!(kind_of(&lake), Some(DayKind::Mountains));
+    let villages = ["Dorf, Berg", "Bergdorf, Alpen", "Dorf, Kirche, Berg"];
+    assert_eq!(kind_of(&villages), Some(DayKind::Mountains));
+    // Half of them is too much.
+    assert_eq!(
+        kind_of(&["Berg", "Gipfel", "Hafen", "Berg"]),
+        Some(DayKind::Mountains)
+    );
+    assert_eq!(kind_of(&["Berg", "Gipfel", "Hafen, Berg", "Strand"]), None);
+}
+
+#[test]
+fn words_that_only_sound_like_town_or_sea_are_neither() {
+    for word in [
+        "Zeltplatz",
+        "Parkplatz",
+        "Flughafen",
+        "Wolkenmeer",
+        "Nebelmeer",
+        "Domino",
+        "Bootcamp",
+        "Ortler",
+        "Platzregen",
+    ] {
+        let words = format!("{word}, Berg");
+        assert_eq!(
+            kind_of(&[words.as_str(); 4]),
+            Some(DayKind::Mountains),
+            "{word}"
+        );
+    }
+}
+
+#[test]
+fn skiing_beside_a_village_or_a_town_stays_skiing() {
+    assert_eq!(
+        kind_of(&[
+            "Skifahrer, Dorf",
+            "Altstadt, Berg",
+            "Gasse, Schnee",
+            "Platz"
+        ]),
+        Some(DayKind::Ski)
+    );
+    let bike = ["Fahrrad, Hafen", "Fahrrad, Meer", "Strand, Berg"];
+    assert_eq!(kind_of(&bike), Some(DayKind::Bike));
+}
+
+#[test]
+fn a_folder_that_is_always_outdoors_stays_so_by_the_sea() {
+    let mut photos = seen(&["Hafen, Berg", "Meer, Berg", "Strand, Berg", "Boot"]);
+    photos[1].always_outdoor = true;
+    assert_eq!(found(photos), [(day(), DayKind::Outdoors, vec![2])]);
+}
+
+#[test]
+fn a_page_or_a_screen_tells_neither_of_town_nor_of_the_mountains() {
+    let mut words = vec!["Berg"; 3];
+    words.extend(["Stadt, Screenshot"; 5]);
+    assert_eq!(kind_of(&words), Some(DayKind::Mountains));
+}

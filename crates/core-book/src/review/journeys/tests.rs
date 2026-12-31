@@ -218,10 +218,10 @@ fn a_journey_is_one_whoever_is_on_its_photos() {
     // Seven hikes far away, with somebody known on some.
     let days: Vec<_> = (1..=7).map(|day| (day, 500.0)).collect();
     let mut input = hikes(&days);
-    let emma = Uuid::from_u128(1 << 100);
+    let known = [1 << 100, 2 << 100].map(Uuid::from_u128);
     for photo in &mut input.photos {
         if [1, 4, 7].contains(&(photo.offer.id.as_u128() / 100)) {
-            photo.offer.persons = vec![emma];
+            photo.offer.persons = known.to_vec();
         }
     }
     let family = outlined(&input, ReviewKind::Family);
@@ -387,7 +387,7 @@ fn a_recording_of_several_days_is_a_journey() {
 
     // Without photos the middle one is a day all the same. The recording stands with
     // the first day that is in the chapter.
-    let emma = vec![Uuid::from_u128(1 << 100)];
+    let known = [1 << 100, 2 << 100].map(Uuid::from_u128);
     input
         .photos
         .retain(|photo| photo.offer.id.as_u128() / 100 != 4);
@@ -398,7 +398,7 @@ fn a_recording_of_several_days_is_a_journey() {
     assert!(outline.between.is_empty());
     for photo in &mut input.photos {
         if photo.offer.id.as_u128() / 100 == 5 {
-            photo.offer.persons = emma.clone();
+            photo.offer.persons = known.to_vec();
         }
     }
     let family = outlined(&input, ReviewKind::Family);
