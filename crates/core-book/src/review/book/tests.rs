@@ -134,6 +134,7 @@ pub(in crate::review) fn sample(kind: ReviewKind) -> Review {
             colour: [36, 60, 87],
         },
         numbers: numbers_page(),
+        map: None,
         chapters: Vec::new(),
         closing: closing_page(),
         photos: BTreeMap::new(),

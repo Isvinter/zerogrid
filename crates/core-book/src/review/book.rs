@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{ReviewKind, ReviewOrder};
+use super::{MapPage, ReviewKind, ReviewOrder};
 use crate::calendar::fields::{HEIGHT, fields_in};
 use crate::calendar::{CalendarPhoto, Cut, cover_field};
 use crate::templates::Rect;
@@ -32,6 +32,9 @@ pub struct Review {
     pub order: ReviewOrder,
     pub cover: CoverPage,
     pub numbers: NumbersPage,
+    /// `None` if nobody knows where anything was.
+    #[serde(default)]
+    pub map: Option<MapPage>,
     /// In the order of time.
     pub chapters: Vec<ReviewChapter>,
     pub closing: ClosingPage,
@@ -145,6 +148,7 @@ pub struct PhotoPage {
 pub enum ReviewPage {
     Cover,
     Numbers,
+    Map,
     Opener(usize),
     Photos(usize, usize),
     Closing,
@@ -183,6 +187,9 @@ impl Review {
         if counts && !self.numbers.is_empty() {
             pages.push(ReviewPage::Numbers);
         }
+        if self.map.is_some() {
+            pages.push(ReviewPage::Map);
+        }
         for (at, chapter) in self.chapters.iter().enumerate() {
             if !chapter.month {
                 pages.push(ReviewPage::Opener(at));
@@ -201,6 +208,7 @@ impl Review {
         match page {
             ReviewPage::Cover => "Deckblatt".to_owned(),
             ReviewPage::Numbers => "Das Jahr in Zahlen".to_owned(),
+            ReviewPage::Map => "Das Jahr auf der Karte".to_owned(),
             ReviewPage::Opener(chapter) => format!("Kapitel {}, Anfang", chapter + 1),
             ReviewPage::Photos(chapter, page) => {
                 // As one counts them in the book.
@@ -246,7 +254,7 @@ impl Review {
                 let fields = fields_in(page.cut, PHOTOS_HEIGHT, PHOTOS_GAP);
                 fields.into_iter().zip(photos).collect()
             }
-            ReviewPage::Closing => Vec::new(),
+            ReviewPage::Map | ReviewPage::Closing => Vec::new(),
         }
     }
 }
@@ -267,6 +275,7 @@ impl fmt::Debug for Review {
             .field("order", &self.order)
             .field("cover", &self.cover)
             .field("numbers", &self.numbers)
+            .field("map", &self.map)
             .field("chapters", &self.chapters)
             .field("closing", &self.closing)
             .field("photos", &self.photos.len())

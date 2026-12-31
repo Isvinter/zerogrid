@@ -154,24 +154,25 @@ impl<'a> Recorded<'a> {
         count(self.flights.len(), "Flug", "Flüge")
     }
 
-    /// Days with a recording. One belongs to the day it begins, over midnight as well;
-    /// only one of more than a day has further ones, those with points.
+    /// Days with a recording.
     fn days(&self) -> BTreeSet<Date> {
-        let mut days: BTreeSet<Date> = BTreeSet::new();
-        for tour in &self.tours {
-            days.insert(tour.start.date());
-            if tour.end.0.saturating_sub(tour.start.0) > DAY_MS {
-                let times = tour.line.iter().filter_map(|point| point.time);
-                days.extend(
-                    times
-                        .map(|time| time.date())
-                        .filter(|day| (tour.start.date()..=tour.end.date()).contains(day)),
-                );
-            }
-        }
+        let mut days: BTreeSet<Date> = self.tours.iter().flat_map(|tour| days_of(tour)).collect();
         days.extend(self.flights.iter().map(|flight| flight.start.date()));
         days
     }
+}
+
+/// The days of a tour. It belongs to the day it begins, over midnight as well; only one of
+/// more than a day has further ones, those with points.
+pub(super) fn days_of(tour: &ReviewTour) -> BTreeSet<Date> {
+    let (first, last) = (tour.start.date(), tour.end.date());
+    let mut days = BTreeSet::from([first]);
+    if tour.end.0.saturating_sub(tour.start.0) > DAY_MS {
+        let times = tour.line.iter().filter_map(|point| point.time);
+        let dates = times.map(|time| time.date());
+        days.extend(dates.filter(|day| (first..=last).contains(day)));
+    }
+    days
 }
 
 /// Whole tours, whatever the period: those of the input are in it.

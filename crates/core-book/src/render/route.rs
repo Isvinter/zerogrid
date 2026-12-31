@@ -76,7 +76,7 @@ pub(super) fn track(line: &[Vec<[f64; 2]>], place: Rect) -> Option<Item> {
 
 /// Whether it is the name of a file and no path, which could lead out of the
 /// folder of the book.
-fn is_plain_name(name: &str) -> bool {
+pub(crate) fn is_plain_name(name: &str) -> bool {
     Path::new(name).file_name() == Some(OsStr::new(name))
 }
 

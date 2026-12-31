@@ -79,9 +79,12 @@ fn set(
     }
     let on_pages = pages.iter().zip(&mut leaves);
     let photos = on_pages.flat_map(|(page, leaf)| leaf.photos.iter_mut().map(move |p| (*page, p)));
-    let files = cut_out(photos.collect(), dir, dpi, |page, why| {
+    let mut files = cut_out(photos.collect(), dir, dpi, |page, why| {
         on(review, page, why)
     })?;
+    for map in leaves.iter_mut().flat_map(|leaf| &mut leaf.maps) {
+        map.take_relief(dir, &mut files);
+    }
     leaves.extend((0..blanks).map(|_| blank(review.cover.colour)));
     let data = Data {
         title: clean(&review.cover.title),

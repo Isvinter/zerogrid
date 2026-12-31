@@ -2,9 +2,11 @@
 //! Places are always latitude and longitude here.
 
 mod along;
+mod areas;
 mod book;
 mod chapter_text;
 mod colours;
+mod corners;
 mod covered;
 mod extent;
 mod facts;
@@ -13,9 +15,13 @@ mod groups;
 mod home;
 mod input;
 mod journeys;
+mod labels;
 mod leaf;
+mod map;
+mod marks;
 mod named;
 mod naming;
+mod net;
 mod nouns;
 mod numbers;
 mod opener;
@@ -27,7 +33,9 @@ mod places;
 mod plain;
 mod presence;
 mod proof;
+mod relief;
 mod render;
+mod sheets;
 mod shortlist;
 mod sights;
 mod spread;
@@ -54,6 +62,7 @@ pub use german::days_line;
 pub use input::{
     LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
 };
+pub use map::{MapPage, MapView, map_page};
 pub use named::{Named, name_places};
 pub use numbers::{chapter_values, closing, day_values, numbers};
 pub use outline::{

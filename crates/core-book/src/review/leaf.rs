@@ -5,7 +5,9 @@ use serde::Serialize;
 
 use super::book::PHOTOS_HEIGHT;
 use super::opener::opener;
+use super::relief::LEVEL;
 use super::render::on;
+use super::sheets::{Sheet, sheets};
 use super::tables::{closing_page, numbers_page};
 use super::title::{Sizes, title};
 use super::writing::{balanced, in_line, in_lines, size_of_line};
@@ -31,6 +33,8 @@ pub(super) struct Leaf {
     areas: Vec<Area>,
     ways: Vec<Way>,
     lines: Vec<Line>,
+    /// The maps of the year, one on the other.
+    pub(super) maps: Vec<Sheet>,
 }
 
 /// A bar or a rule.
@@ -142,6 +146,10 @@ pub(super) fn leaf(review: &Review, page: ReviewPage, bleed: f32) -> Result<Leaf
             let title = (chapter.month && is_first).then_some(&*chapter.title);
             strip(&chapter.pages[page], title, chapter.colour)
         }
+        ReviewPage::Map => Leaf {
+            maps: review.map.as_ref().map(sheets).unwrap_or_default(),
+            ..Leaf::of(LEVEL)
+        },
         ReviewPage::Closing => closing_page(&review.closing),
     };
     for (field, id) in fields {

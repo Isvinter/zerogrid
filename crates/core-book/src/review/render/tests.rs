@@ -7,9 +7,11 @@ use crate::calendar::Cut;
 use crate::render::tests::{from_jpeg, mean_difference, page_box};
 use crate::review::ReviewKind;
 use crate::review::book::tests::sample;
+use crate::review::relief::LEVEL;
 use crate::review::tables::{BLUE, GROUND};
 use crate::templates::Rect;
 
+mod map;
 mod writing;
 
 /// Each photo in another colour, at the edges lighter than in the middle.
@@ -53,6 +55,7 @@ fn ground(review: &Review, page: ReviewPage) -> [u8; 3] {
     match page {
         ReviewPage::Cover => review.cover.colour,
         ReviewPage::Numbers | ReviewPage::Closing => GROUND,
+        ReviewPage::Map => LEVEL,
         ReviewPage::Opener(chapter) | ReviewPage::Photos(chapter, _) => {
             review.chapters[chapter].colour
         }
