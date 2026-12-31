@@ -34,6 +34,18 @@ const PLACES_KEPT: usize = 200_000;
 /// 64 MB.
 const HEIGHTS_KEPT: usize = 16 << 20;
 
+/// How words in the names of huts end, as [`normalize`] writes them.
+const HUT_WORDS: [&str; 6] = [
+    "hutte",
+    "huette",
+    "schutzhaus",
+    "rifugio",
+    "refuge",
+    "refugio",
+];
+/// A restaurant with such a name is a hut where the ground is so high.
+const HUTS_FROM_M: f32 = 1_000.0;
+
 /// Zoom, column and row.
 type Tile = (u8, u32, u32);
 
@@ -119,23 +131,43 @@ impl Maps {
                 continue;
             }
             let index = index.lock().unwrap_or_else(PoisonError::into_inner);
-            for (kind, category) in [(Kind::Poi, Some(Category::Lodging)), (Kind::Place, None)] {
+            for (kind, category) in [
+                (Kind::Poi, Some(Category::Lodging)),
+                (Kind::Poi, Some(Category::Food)),
+                (Kind::Place, None),
+            ] {
                 let hits = index.in_box(kind, category, [west, south, east, north]);
                 for hit in hits.unwrap_or_default() {
-                    let kind = entry_kind(hit.kind, hit.subtype.as_deref());
+                    let at = [hit.lat, hit.lon];
+                    let kind = match hit.subtype.as_deref() {
+                        Some("amenity=restaurant") => self.is_hut(&hit.name, at),
+                        subtype => entry_kind(hit.kind, subtype),
+                    };
                     let (Some(kind), Some(name)) = (kind, tidy(&hit.name)) else {
                         continue;
                     };
                     found.push(Place {
                         name,
                         kind,
-                        at: [hit.lat, hit.lon],
+                        at,
                         ele: None,
                     });
                 }
             }
         }
         found
+    }
+
+    /// Whether a restaurant is a hut: the index says of a hut with a kitchen only that it
+    /// is a restaurant. In the valley many are just called so.
+    fn is_hut(&self, name: &str, [lat, lon]: [f64; 2]) -> Option<PlaceKind> {
+        let name = normalize(name);
+        let mut words = name.split(' ');
+        if !words.any(|word| HUT_WORDS.iter().any(|end| word.ends_with(end))) {
+            return None;
+        }
+        let ground = self.store.elevation(lat, lon).ok()??;
+        (ground >= HUTS_FROM_M).then_some(PlaceKind::Hut)
     }
 }
 

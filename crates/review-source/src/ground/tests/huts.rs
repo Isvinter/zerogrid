@@ -112,3 +112,41 @@ fn two_huts_stay_two() {
     let both = owned(&[("+++", None), ("Obere Hütte", Some(1900))]);
     assert_eq!(told(odd), both);
 }
+
+/// What is found of a restaurant with this name, the ground there being so high.
+fn restaurant(name: &str, subtype: &str, ground: Option<f64>) -> Vec<(String, Option<i32>)> {
+    let mut entry = entry(Kind::Poi, subtype, name, spot([2048, 2048]));
+    entry.category = Some(Category::Food);
+    let dem = ground.map(|metres| (3, 4, 2, heights_png(2, |_, _| metres)));
+    told(Region {
+        dem: dem.into_iter().collect(),
+        entries: vec![entry],
+        ..Region::default()
+    })
+}
+
+#[test]
+fn a_restaurant_with_the_name_of_a_hut_is_one_high_up() {
+    let found = |name, ground| !restaurant(name, "amenity=restaurant", ground).is_empty();
+    for name in [
+        "Musterhütte",
+        "MUSTERHUETTE",
+        "Muster-Hütte am See",
+        "Schutzhaus Muster",
+        "Rifugio Esempio",
+        "Refuge de l'Exemple",
+        "Refugio Ejemplo",
+    ] {
+        assert!(found(name, Some(1000.0)), "{name}");
+        assert!(!found(name, Some(999.0)), "{name}");
+        assert!(!found(name, None), "{name}");
+    }
+    for name in ["Zum Hüttenwirt", "Gasthaus Muster", "Refugium", ""] {
+        assert!(!found(name, Some(2000.0)), "{name}");
+    }
+    let cafe = restaurant("Musterhütte", "amenity=cafe", Some(2000.0));
+    assert!(cafe.is_empty());
+    // How high the ground is there is not what the hut says of itself.
+    let hut = restaurant("Musterhütte", "amenity=restaurant", Some(2000.0));
+    assert_eq!(hut, owned(&[("Musterhütte", None)]));
+}
