@@ -4,6 +4,7 @@ mod balance;
 mod choice;
 mod large;
 mod partition;
+mod series;
 mod supply;
 
 use std::collections::{BTreeMap, HashMap};

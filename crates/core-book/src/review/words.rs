@@ -107,8 +107,11 @@ const CAR: [&str; 5] = [
     "kratzer lackschaden* delle dellen",
 ];
 
-/// Photos this close in time are of one series if so many of ten of their words are the
-/// same. Fewer than three words say too little.
+/// Photos this close in time are of one series whatever their words are: a model has other
+/// ones for the same child a moment later.
+const SAME_MINUTE_MS: u64 = 60 * 1000;
+/// Up to this they are if so many of ten of their words are the same. Fewer than three
+/// words say too little.
 const SAME_WORDS_MS: u64 = 15 * 60 * 1000;
 const OF_TEN_WORDS: usize = 6;
 const LEAST_WORDS: usize = 3;
@@ -222,6 +225,11 @@ pub(super) fn words_of(photo: &ReviewPhoto) -> BTreeSet<String> {
 /// show the same.
 pub(super) fn may_be_same(a: LocalTime, b: LocalTime) -> bool {
     has_clock(a) && has_clock(b) && a.0.abs_diff(b.0) <= SAME_WORDS_MS
+}
+
+/// Whether two photos were taken in one minute; nobody knows it of one without a time.
+pub(super) fn same_minute(a: LocalTime, b: LocalTime) -> bool {
+    has_clock(a) && has_clock(b) && a.0.abs_diff(b.0) <= SAME_MINUTE_MS
 }
 
 /// Whether two photos seem to show the same, by what a model saw on them.

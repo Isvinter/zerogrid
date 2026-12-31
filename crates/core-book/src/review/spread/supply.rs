@@ -7,11 +7,12 @@ use uuid::Uuid;
 
 use super::super::extent::{SIDES, days, good_photos, has_opener, side};
 use super::super::home::metres;
-use super::super::words::{may_be_same, same_words, seem_same, shows_paper, usable, words_of};
-use super::super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto};
-use crate::calendar::{
-    Known, Scale, Shot, close, has_clock, has_people, is_view, kept_out, printable, same_time,
+use super::super::words::{
+    may_be_same, same_minute, same_words, seem_same, shows_paper, usable, words_of,
 };
+use super::super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto};
+use super::series::one_of_each_series;
+use crate::calendar::{Known, Scale, Shot, close, has_clock, has_people, is_view, kept_out};
 use crate::select::{score, sharpness};
 use crate::when::LocalTime;
 
@@ -98,6 +99,11 @@ impl Photo<'_> {
     /// Whether both seem to show the same, by what a model saw on them.
     pub fn same_words(&self, other: &Photo) -> bool {
         may_be_same(self.taken, other.taken) && same_words(&self.words, &other.words)
+    }
+
+    /// Whether both were taken within a minute, so that only one of them is printed.
+    pub fn same_minute(&self, other: &Photo) -> bool {
+        same_minute(self.taken, other.taken)
     }
 
     fn have_clocks(&self, other: &Photo) -> bool {
@@ -286,52 +292,4 @@ fn hopeless(known: &[&Known], chapter: impl Fn(&Known) -> usize) -> HashSet<Uuid
         hopeless.extend(others.iter().map(|known| known.offer.id));
     }
     hopeless
-}
-
-/// Leaves out each photo that is much the same as a better one of its series, or has the
-/// same words. Better is what can be printed well, then what weighs more. So also no large
-/// photo is on a page once more. `photos` are as `known`, in the order of their ids.
-///
-/// If a chapter that `begins` with a photo has no other one for a page at all, a second one
-/// with the same words stays.
-fn one_of_each_series<'a>(
-    known: &[&Known],
-    photos: Vec<Photo<'a>>,
-    begins: &[bool],
-) -> Vec<Photo<'a>> {
-    let alike = |a: usize, b: usize| {
-        let alike = known[a].measured.alike(&known[b].measured);
-        a == b || alike && same_time(photos[a].taken, photos[b].taken)
-    };
-    let printable: Vec<u8> = photos.iter().map(|photo| printable(&photo.shot)).collect();
-    let mut best_first: Vec<usize> = (0..photos.len()).collect();
-    best_first.sort_by(|&a, &b| {
-        let weight = |photo: usize| photos[photo].shot.weight;
-        let by_print = printable[b].cmp(&printable[a]);
-        let by_weight = weight(b).total_cmp(&weight(a));
-        by_print
-            .then(by_weight)
-            .then(photos[a].taken.cmp(&photos[b].taken))
-    });
-    let mut stand: Vec<usize> = Vec::new();
-    for &photo in &best_first {
-        let of_series =
-            |&better: &usize| alike(photo, better) || photos[photo].same_words(&photos[better]);
-        if !stand.iter().any(of_series) {
-            stand.push(photo);
-        }
-    }
-    for chapter in (0..begins.len()).filter(|&chapter| begins[chapter]) {
-        let of_chapter = |photo: &&usize| photos[**photo].chapter == chapter;
-        if stand.iter().filter(of_chapter).count() != 1 {
-            continue;
-        }
-        let mut others = best_first.iter().filter(of_chapter);
-        let second = others.find(|&&photo| !stand.iter().any(|&better| alike(photo, better)));
-        stand.extend(second);
-    }
-    let stand: HashSet<usize> = stand.into_iter().collect();
-    let photos = photos.into_iter().enumerate();
-    let photos = photos.filter(|(at, _)| stand.contains(at));
-    photos.map(|(_, photo)| photo).collect()
 }

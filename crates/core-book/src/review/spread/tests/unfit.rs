@@ -2,18 +2,18 @@
 
 use super::*;
 
-fn judged(sample: &mut Sample, number: usize, mark: f32, kind: Kind) {
+pub(super) fn judged(sample: &mut Sample, number: usize, mark: f32, kind: Kind) {
     sample.change(number, |known| {
         known.mark = Some(Judgement::new(mark, kind));
     });
 }
 
-fn words(sample: &mut Sample, number: usize, words: &str) {
+pub(super) fn words(sample: &mut Sample, number: usize, words: &str) {
     sample.input.photos[number].words = words.split(' ').map(str::to_owned).collect();
 }
 
 /// All a plan names, by their numbers.
-fn named(plan: &PlannedPages) -> Vec<usize> {
+pub(super) fn named(plan: &PlannedPages) -> Vec<usize> {
     let spare = plan.chapters.iter().flat_map(|c| &c.spare);
     let named = numbers(standing(plan).iter().chain(spare)).into_iter();
     named.map(|id| id as usize - 1).collect()
