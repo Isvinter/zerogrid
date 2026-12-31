@@ -115,6 +115,19 @@ fn a_chapter_that_is_not_in_the_book_has_no_name() {
 }
 
 #[test]
+fn places_of_another_day_are_not_told() {
+    let (input, outline) = year(&[12, 20]);
+    let at = |name: &str| vec![place(name, PlaceKind::Town, None, km(100.0))];
+    // As if the outline had changed since the places were looked for.
+    let named = Named {
+        days: vec![(date(2, 5), at("Fremd")), (date(3, 5), at("Ort"))],
+        ..Named::default()
+    };
+    let found = names(ReviewKind::Outdoor, &input, &outline, &named, &[]);
+    assert_eq!(texts(&found), ["Ort"]);
+}
+
+#[test]
 fn a_name_is_beside_its_place_and_on_nothing() {
     let mut sheet = sheet(Vec::new());
     let first = name(&sheet, "Gipfel", [100.0, 50.0]);

@@ -1,6 +1,9 @@
 //! The ground of a map: hills in a light grey green, as if the sun stood in the upper
 //! left.
 
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+
 use image::{Rgb, RgbImage};
 
 use super::net::{View, WORLD};
@@ -29,8 +32,102 @@ const LARGE_TILE: u32 = 512;
 /// No ground is lower: a tile has this where it knows nothing.
 const LOWEST_M: f32 = -500.0;
 
+/// How many tiles are kept, each of a megabyte at most.
+const KEPT: usize = 48;
+
+/// Heights that were asked for to see whether there are any are kept for the drawing.
+pub(super) struct Asked<'a> {
+    from: &'a dyn Ground,
+    tiles: RefCell<HashMap<(u8, u32, u32), Option<Heights>>>,
+}
+
+impl Asked<'_> {
+    pub(super) fn new(from: &dyn Ground) -> Asked<'_> {
+        Asked {
+            from,
+            tiles: RefCell::default(),
+        }
+    }
+
+    fn heights(&self, zoom: u8, x: u32, y: u32) -> Option<Heights> {
+        let mut tiles = self.tiles.borrow_mut();
+        if let Some(known) = tiles.get(&(zoom, x, y)) {
+            return known.clone();
+        }
+        let found = self.from.heights(zoom, x, y);
+        // That there is nothing takes no room.
+        if found.is_none() || tiles.values().flatten().count() < KEPT {
+            tiles.insert((zoom, x, y), found.clone());
+        }
+        found
+    }
+}
+
+/// How much of the net a pixel of the picture is.
+fn pixel(view: &View) -> f64 {
+    f64::from(MM_PER_INCH / DPI) / view.per_metre()
+}
+
+/// The coarsest tiles of this size that are as fine as the picture.
+fn zoom_for(pixel: f64, side: u32) -> u8 {
+    let zoom = (WORLD / (f64::from(side) * pixel)).log2().ceil();
+    zoom.clamp(0.0, FINEST_ZOOM) as u8
+}
+
+fn is_sound(tile: &Heights) -> bool {
+    tile.side > 0 && tile.metres.len() == tile.side as usize * tile.side as usize
+}
+
+fn is_known(height: f32) -> bool {
+    height.is_finite() && height > LOWEST_M
+}
+
+/// Whether the height is known at a third of these places of the net at least, by the tiles
+/// a map of this scale takes.
+pub(super) fn has_heights(from: &Asked, view: &View, places: &[[f64; 2]]) -> bool {
+    let at = |side: u32| are_known(from, zoom_for(pixel(view), side), side, places);
+    match at(LARGE_TILE) {
+        Err(side) => at(side).unwrap_or(false),
+        Ok(are_known) => are_known,
+    }
+}
+
+/// An error with the size of the tiles if they are smaller than `least_side`.
+fn are_known(from: &Asked, zoom: u8, least_side: u32, places: &[[f64; 2]]) -> Result<bool, u32> {
+    let is_enough = |known: usize| known > 0 && 3 * known >= places.len();
+    let all = 1_u32 << zoom;
+    let mut of_tiles: BTreeMap<[u32; 2], Vec<[f64; 2]>> = BTreeMap::new();
+    for place in places {
+        // Around the world it begins again; to the north and south it ends.
+        let [x, y] = place.map(|net| (net / WORLD + 0.5) * f64::from(all));
+        let x = x.rem_euclid(f64::from(all));
+        let tile = [x, y].map(|at| (at.max(0.0) as u32).min(all - 1));
+        let within = [x - f64::from(tile[0]), y - f64::from(tile[1])];
+        of_tiles.entry(tile).or_default().push(within);
+    }
+    let mut known = 0;
+    for ([x, y], places) in of_tiles {
+        let Some(heights) = from.heights(zoom, x, y).filter(is_sound) else {
+            continue;
+        };
+        if heights.side < least_side {
+            return Err(heights.side);
+        }
+        let side = heights.side as usize;
+        let height = |within: &[f64; 2]| {
+            let [column, row] = within.map(|at| ((at * side as f64) as usize).min(side - 1));
+            heights.metres[row * side + column]
+        };
+        known += places.iter().filter(|at| is_known(height(at))).count();
+        if is_enough(known) {
+            break;
+        }
+    }
+    Ok(is_enough(known))
+}
+
 /// The relief below a part of a view with 150 dpi; `None` where no height is known.
-pub(super) fn relief(from: &dyn Ground, view: &View, part: Rect) -> Option<RgbImage> {
+pub(super) fn relief(from: &Asked, view: &View, part: Rect) -> Option<RgbImage> {
     let raster = Raster::of(from, view, part)?;
     let (w, h) = raster.size;
     let heights = raster.means();
@@ -116,7 +213,7 @@ enum Found {
 
 impl Raster {
     /// `None` if there are no heights at all.
-    fn of(from: &dyn Ground, view: &View, part: Rect) -> Option<Raster> {
+    fn of(from: &Asked, view: &View, part: Rect) -> Option<Raster> {
         let per_mm = f64::from(DPI / MM_PER_INCH);
         let pixels = |side: f32| (f64::from(side) * per_mm).ceil().max(1.0) as usize;
         let (w, h) = (pixels(part.w), pixels(part.h));
@@ -124,14 +221,10 @@ impl Raster {
             sums: vec![[0.0; 2]; w * h],
             size: (w, h),
             corner: view.seen_at([part.x, part.y].map(f64::from)),
-            metres: 1.0 / (view.per_metre() * per_mm),
+            metres: pixel(view),
         };
-        // The coarsest tiles that are as fine as the picture, taken for large ones.
-        let metres = raster.metres;
-        let zoom = |side: u32| {
-            let zoom = (WORLD / (f64::from(side) * metres)).log2().ceil();
-            zoom.clamp(0.0, FINEST_ZOOM) as u8
-        };
+        // Taken for large ones first.
+        let zoom = |side: u32| zoom_for(pixel(view), side);
         let found = match raster.read(from, zoom(LARGE_TILE), LARGE_TILE) {
             Found::Small(side) => raster.read(from, zoom(side), side),
             found => found,
@@ -140,7 +233,7 @@ impl Raster {
     }
 
     /// Asks for each tile once.
-    fn read(&mut self, from: &dyn Ground, zoom: u8, least_side: u32) -> Found {
+    fn read(&mut self, from: &Asked, zoom: u8, least_side: u32) -> Found {
         let all = 1_i64 << zoom;
         let tile = WORLD / all as f64;
         let numbers = |axis: usize, pixels: usize| {
@@ -154,13 +247,11 @@ impl Raster {
             for column in columns.clone() {
                 // Around the world it begins again.
                 let x = column.rem_euclid(all) as u32;
-                let Some(heights) = from.heights(zoom, x, row as u32) else {
+                let heights = from.heights(zoom, x, row as u32);
+                let Some(heights) = heights.filter(is_sound) else {
                     continue;
                 };
                 let side = heights.side;
-                if side == 0 || heights.metres.len() != side as usize * side as usize {
-                    continue;
-                }
                 if matches!(found, Found::Nothing) && side < least_side {
                     return Found::Small(side);
                 }
@@ -197,8 +288,7 @@ impl Raster {
                 continue;
             }
             for ((x, on_columns), height) in columns.iter().zip(heights) {
-                let is_known = height.is_finite() && *height > LOWEST_M;
-                if on_columns.is_empty() || !is_known {
+                if on_columns.is_empty() || !is_known(*height) {
                     continue;
                 }
                 for (row, on_row) in on_rows.iter().enumerate() {

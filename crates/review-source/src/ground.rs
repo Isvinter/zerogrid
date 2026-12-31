@@ -18,6 +18,7 @@ use kept::{Kept, Tile};
 use languages::{may_have_several, name_of_hut, name_of_peak, name_of_town};
 use once::{SAME_HUT_M, each_once};
 
+mod credit;
 mod kept;
 mod languages;
 mod once;
@@ -259,6 +260,10 @@ impl Ground for Maps {
             })
         };
         self.heights.get((z, x, y), bytes, read).as_ref().clone()
+    }
+
+    fn credit(&self) -> Option<String> {
+        credit::credit(&self.store)
     }
 }
 

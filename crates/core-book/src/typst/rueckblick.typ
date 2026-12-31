@@ -57,9 +57,9 @@
 }
 
 // Written twice, first with a light seam that hides what is below.
-#let name-on-map(it) = {
+#let name-on-map(it, seam: 1mm) = {
   {
-    set text(stroke: (paint: rgb("#f1f5ee"), thickness: 1mm, join: "round"))
+    set text(stroke: (paint: rgb("#f1f5ee"), thickness: seam, join: "round"))
     line-of-text(it)
   }
   line-of-text(it)
@@ -85,6 +85,7 @@
       )
     }
     for line in it.names { name-on-map(line) }
+    if it.credit != none { name-on-map(it.credit, seam: 0.4mm) }
     if it.framed {
       place(rect(width: 100%, height: 100%, stroke: 1.6mm + white))
     }

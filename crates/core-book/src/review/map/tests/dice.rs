@@ -1,7 +1,6 @@
 //! Made-up years by the dice.
 
 use super::*;
-use crate::review::relief::tests::Drawn;
 
 /// The same numbers every time.
 struct Dice(u64);
@@ -91,11 +90,10 @@ fn nothing_ever_lies_on_something_else() {
         let dir = Path::new("/nowhere");
         let kind = ReviewKind::Mixed;
         let page = map_page(kind, &input, &outline, &named, &NoGround, dir).unwrap();
-        // Somewhere there is always something, unless it is all around home.
-        let Some(page) = page else {
-            assert!(input.tours.is_empty(), "{number}");
-            continue;
-        };
+        // Without heights there is a map only if there is a line.
+        let marks = marks(kind, &input, &outline);
+        assert_eq!(page.is_some(), marks.iter().any(Mark::is_way), "{number}");
+        let Some(page) = page else { continue };
         check(&page);
         windows += page.insets.len();
         names += page.main.labels.len();

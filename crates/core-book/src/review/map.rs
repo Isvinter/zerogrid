@@ -10,19 +10,18 @@ use image::RgbImage;
 use serde::{Deserialize, Serialize};
 use time::Date;
 
-use super::areas::{Area, areas};
-use super::corners::{FINEST, arranged};
+use super::corners::arranged;
 use super::labels::{Sheet, label, names};
 use super::marks::{DOT, Mark, ink_of, marks};
 use super::net::View;
 use super::numbers::sport_name;
-use super::relief::relief;
+use super::parts::{Parts, parts};
+use super::relief::{Asked, relief};
 use super::sheets::legend_size;
-use super::{Chapter, Ground, Named, Outline, ReviewInput, ReviewKind};
+use super::{Ground, Named, Outline, ReviewInput, ReviewKind};
 use crate::BookError;
 use crate::calendar::fields::{HEIGHT, WIDTH};
-use crate::calendar::lettering::clean;
-use crate::picture::encode;
+use crate::picture::{encode, write_whole};
 use crate::templates::Rect;
 
 pub(super) const PAGE: Rect = Rect {
@@ -33,20 +32,22 @@ pub(super) const PAGE: Rect = Rect {
 };
 /// Of a window, in mm.
 const WINDOW: (f32, f32) = (74.0, 70.0);
-const WINDOW_ROOM: Rect = Rect {
+pub(super) const WINDOW_ROOM: Rect = Rect {
     x: 0.0,
     y: 0.0,
     w: WINDOW.0,
     h: WINDOW.1,
 };
 /// What is drawn in it stays within: left, top, width and height. Above is its name.
-const IN_WINDOW: [f64; 4] = [8.0, 13.0, 58.0, 49.0];
+pub(super) const IN_WINDOW: [f64; 4] = [8.0, 13.0, 58.0, 49.0];
 /// The relief of the page goes on so far beyond its edges, for the print.
 pub(super) const BLEED: f32 = 3.0;
 /// How far names are from the edge, and how far lines go on beyond it.
 const ON_PAGE: (f32, f32) = (12.0, 5.0);
-const ON_WINDOW: (f32, f32) = (3.0, 1.0);
+pub(super) const ON_WINDOW: (f32, f32) = (3.0, 1.0);
 const QUALITY: u8 = 88;
+/// The page and its windows.
+const MOST: usize = 3;
 /// The order of the legend; a mountain bike is a bike there.
 const SPORTS: [Activity; 6] = [
     Activity::Bike,
@@ -71,6 +72,9 @@ pub struct MapPage {
     pub legend: Option<(Rect, Vec<Row>)>,
     /// How many days are on none of the maps.
     pub elsewhere: usize,
+    /// Whom to name for the maps.
+    #[serde(default)]
+    pub credit: Option<String>,
 }
 
 /// Lines, dots and the first baselines of labels in mm from the upper left corner of the
@@ -86,8 +90,9 @@ pub struct MapView {
     pub labels: Vec<([f32; 2], String)>,
 }
 
-/// Draws where a year was and writes the relief into `dir`. `None` if nobody knows of a
-/// place. The same input gives the same page.
+/// Draws where a year was and writes the relief into `dir`, in place of an earlier one.
+/// `None` if nobody knows of a place, or if there are only dots and no heights. The same
+/// input gives the same page.
 pub fn map_page(
     kind: ReviewKind,
     input: &ReviewInput,
@@ -97,22 +102,24 @@ pub fn map_page(
     dir: &Path,
 ) -> Result<Option<MapPage>, BookError> {
     let marks = marks(kind, input, outline);
-    let areas = areas(&marks);
-    let Some(((main, on_main), far)) = areas.split_first() else {
+    let mut names = names(kind, input, outline, named, &marks);
+    let asked = Asked::new(ground);
+    let Some(Parts { main, windows }) = parts(&marks, outline, &mut names, &asked) else {
+        remove_from(dir, 0);
         return Ok(None);
     };
+    let (area, on_main) = main;
     let on_main: Vec<&Mark> = on_main.iter().map(|at| &marks[*at]).collect();
-    let windows: Vec<View> = far.iter().map(|(area, _)| in_window(area)).collect();
     let set = |told: &Told| {
         let boxes = windows.iter().map(|_| WINDOW).chain(told.size());
-        arranged(main, &on_main, &boxes.collect::<Vec<_>>())
+        arranged(&area, &on_main, &boxes.collect::<Vec<_>>())
     };
     // A line of a window may cross the page and add its sport to the legend, which then
     // takes more room; with that all may move a little.
     let mut told = Told::default();
     let (mut view, mut places) = set(&told);
     for _ in 0..4 {
-        let on_windows = windows.iter().map(|view| (view, &WINDOW_ROOM));
+        let on_windows = windows.iter().map(|sheet| (&sheet.view, &WINDOW_ROOM));
         let views: Vec<_> = [(&view, &PAGE)].into_iter().chain(on_windows).collect();
         let now = Told::of(kind, &marks, &views);
         if now == told {
@@ -121,40 +128,31 @@ pub fn map_page(
         told = now;
         (view, places) = set(&told);
     }
-    let legend = places.split_off(far.len()).pop();
-    let names = names(kind, input, outline, named, &marks);
-    let mut sheets = vec![Sheet::new(
-        &marks,
-        view,
-        PAGE,
-        ON_PAGE,
-        legend.iter().chain(&places).copied().collect(),
-    )];
-    for (view, (_, some)) in windows.into_iter().zip(far) {
-        let mut sheet = Sheet::new(&marks, view, WINDOW_ROOM, ON_WINDOW, Vec::new());
-        let days = some.iter().flat_map(|at| &marks[*at].days);
-        let name = main_title(outline, &days.copied().collect());
-        // A label says it better, as it stands where it was.
-        let name = name.filter(|name| !names.iter().any(|other| other.text == *name));
-        sheet.call(&name.unwrap_or_default());
-        sheets.push(sheet);
-    }
+    let legend = places.split_off(windows.len()).pop();
+    let boxes = legend.iter().chain(&places).copied().collect();
+    let mut sheets = vec![Sheet::new(&marks, view, PAGE, ON_PAGE, boxes)];
+    sheets.extend(windows);
     label(&names, &mut sheets);
     let mut views = Vec::new();
     for (number, sheet) in sheets.into_iter().enumerate() {
         let bleed = if number == 0 { BLEED } else { 0.0 };
-        let relief = match relief(ground, &sheet.view, wider(&sheet.room, bleed)) {
+        let relief = match relief(&asked, &sheet.view, wider(&sheet.room, bleed)) {
             Some(picture) => Some(store(&picture, dir, number)?),
-            None => None,
+            None => {
+                remove(dir, number);
+                None
+            }
         };
         views.push(sheet.done(relief));
     }
+    remove_from(dir, views.len());
     let main = views.remove(0);
     Ok(Some(MapPage {
         main,
         insets: places.into_iter().zip(views).collect(),
         legend: legend.map(|place| (place, told.sports)),
         elsewhere: told.elsewhere,
+        credit: ground.credit(),
     }))
 }
 
@@ -190,28 +188,6 @@ impl Told {
     }
 }
 
-fn in_window(area: &Area) -> View {
-    let [x, y, w, h] = IN_WINDOW;
-    View {
-        middle: area.middle(),
-        at: [x + w / 2.0, y + h / 2.0],
-        scale: area.scale_for((w, h)).max(FINEST),
-    }
-}
-
-/// The title of the chapter with the most of these days.
-fn main_title(outline: &Outline, days: &BTreeSet<Date>) -> Option<String> {
-    let count = |chapter: &Chapter| {
-        let of_chapter = chapter.days.iter();
-        of_chapter.filter(|day| days.contains(&day.date)).count()
-    };
-    let chapters = outline.chapters.iter().map(|c| (count(c), c));
-    let chapters = chapters.filter(|(count, _)| *count > 0);
-    // Of equal ones the first.
-    let most = chapters.rev().max_by_key(|(count, _)| *count)?;
-    Some(clean(&most.1.title))
-}
-
 /// The same with so much more on all sides.
 pub(super) fn wider(room: &Rect, by: f32) -> Rect {
     Rect {
@@ -222,13 +198,27 @@ pub(super) fn wider(room: &Rect, by: f32) -> Rect {
     }
 }
 
+/// Of the page or a window in the folder.
+fn file_of(number: usize) -> String {
+    format!("map-{}.jpg", number + 1)
+}
+
 /// Its name in the folder.
 fn store(picture: &RgbImage, dir: &Path, number: usize) -> Result<String, BookError> {
-    let name = format!("map-{}.jpg", number + 1);
-    let jpeg = encode(picture, QUALITY)?;
-    let stored = std::fs::write(dir.join(&name), jpeg);
-    stored.map_err(|error| BookError::Io(error.to_string()))?;
+    let name = file_of(number);
+    let stored = write_whole(&dir.join(&name), &encode(picture, QUALITY)?);
+    stored.map_err(|error| BookError::Io(format!("a map cannot be written: {error}")))?;
     Ok(name)
+}
+
+/// Removes what an earlier run left. If that fails it only takes room, as no page names it.
+fn remove(dir: &Path, number: usize) {
+    let _ = std::fs::remove_file(dir.join(file_of(number)));
+}
+
+/// The same for this one and all after it.
+fn remove_from(dir: &Path, number: usize) {
+    (number..MOST).for_each(|number| remove(dir, number));
 }
 
 /// Without places and names, which are private.
@@ -239,6 +229,7 @@ impl fmt::Debug for MapPage {
             .field("insets", &self.insets)
             .field("has_legend", &self.legend.is_some())
             .field("elsewhere", &self.elsewhere)
+            .field("has_credit", &self.credit.is_some())
             .finish()
     }
 }

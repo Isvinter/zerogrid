@@ -25,6 +25,9 @@ const ONWARDS_M: f64 = 0.75 * NET_M;
 /// But where its points are further apart, none is left out.
 const FAR_M: f64 = 1.5 * NET_M;
 
+/// Home is known to about a kilometre and a half, and a spot to half of one.
+const AT_HOME_M: f64 = 2_000.0;
+
 /// A line or a dot, in metres of the net. A line over 180 degrees goes on beyond the edge
 /// of the world, so that it stays in one piece.
 pub(super) struct Mark {
@@ -73,6 +76,11 @@ impl Mark {
         pieces
     }
 
+    /// Whether it is more than a dot or a spot.
+    pub(super) fn is_way(&self) -> bool {
+        self.points.iter().any(|at| *at != self.points[0])
+    }
+
     pub(super) fn is_on(&self, view: &View, room: &Rect) -> bool {
         !self.drawn(view, room, 0.0).is_empty()
     }
@@ -91,7 +99,7 @@ pub(super) fn ink_of(activity: Activity) -> [u8; 3] {
 }
 
 /// Tours in the order of time, then flights, then dots. In a book for the family only the
-/// days of its journeys, as dots.
+/// days of its journeys, as dots. What is ticked does not matter here.
 pub(super) fn marks(kind: ReviewKind, input: &ReviewInput, outline: &Outline) -> Vec<Mark> {
     let home = home(input);
     let known = input.photos.iter().map(|photo| (photo.offer.id, photo));
@@ -106,21 +114,21 @@ pub(super) fn marks(kind: ReviewKind, input: &ReviewInput, outline: &Outline) ->
     let mut marks = Vec::new();
     if kind == ReviewKind::Family {
         let journeys = outline.chapters.iter();
-        let journeys = journeys.filter(|c| c.kind == ChapterKind::Journey && c.ticked);
+        // Also those without pages of their own: they were there all the same.
+        let journeys = journeys.filter(|chapter| chapter.kind == ChapterKind::Journey);
         let days = journeys.flat_map(|chapter| &chapter.days);
-        let days = days.filter(|day| day.ticked);
         marks.extend(days.filter_map(|day| dot(day.date, &places(&[day], false), home)));
         return marks;
     }
     for tour in &input.tours {
         if tour.standing != Standing::LeftOut {
             let days = days_of(tour).into_iter().collect();
-            marks.extend(line(ink_of(tour.activity), days, &tour.line));
+            marks.extend(line(ink_of(tour.activity), days, &tour.line, home));
         }
     }
     for flight in &input.flights {
         let days = vec![flight.start.date()];
-        marks.extend(line(ink_of(Activity::Flight), days, &flight.line));
+        marks.extend(line(ink_of(Activity::Flight), days, &flight.line, home));
     }
     let mut by_date: BTreeMap<Date, Vec<&OutlineDay>> = BTreeMap::new();
     let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
@@ -170,8 +178,9 @@ fn middle(places: &[[f64; 2]]) -> Option<[f64; 2]> {
     Some([lat, lon])
 }
 
-/// A recording on the 500 m net; `None` without a place.
-fn line(ink: [u8; 3], days: Vec<Date>, line: &[LinePoint]) -> Option<Mark> {
+/// A recording on the 500 m net; `None` without a place, or if it is a spot at home, which
+/// would be marked by it.
+fn line(ink: [u8; 3], days: Vec<Date>, line: &[LinePoint], home: Option<[f64; 2]>) -> Option<Mark> {
     let places = line
         .iter()
         .filter_map(|point| Some((point.at, rounded(point.at)?)));
@@ -189,6 +198,9 @@ fn line(ink: [u8; 3], days: Vec<Date>, line: &[LinePoint]) -> Option<Mark> {
             kept.push(*crossing);
         }
     }
+    if is_spot(&kept) && home.is_some_and(|home| metres(home, kept[0]) < AT_HOME_M) {
+        return None;
+    }
     let mut points: Vec<[f64; 2]> = Vec::new();
     for at in kept {
         let [x, y] = project(at);
@@ -205,6 +217,12 @@ fn line(ink: [u8; 3], days: Vec<Date>, line: &[LinePoint]) -> Option<Mark> {
         points,
         is_dot: false,
     })
+}
+
+/// Whether crossings are all within a mesh of the net, which is a millimetre on a map.
+fn is_spot(crossings: &[[f64; 2]]) -> bool {
+    let is_near = |from: &[f64; 2]| crossings.iter().all(|at| metres(*from, *at) < FAR_M);
+    !crossings.is_empty() && crossings.iter().all(is_near)
 }
 
 #[cfg(test)]

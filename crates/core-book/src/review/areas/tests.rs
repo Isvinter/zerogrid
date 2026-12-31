@@ -23,7 +23,7 @@ fn found(marks: &[Mark]) -> Vec<Vec<usize>> {
 }
 
 #[test]
-fn the_most_days_are_first_and_at_most_two_others_follow() {
+fn the_most_days_are_first_and_the_others_follow() {
     assert!(found(&[]).is_empty());
     let marks = [
         mark(0, &[[62.0, 7.0]]),
@@ -35,7 +35,7 @@ fn the_most_days_are_first_and_at_most_two_others_follow() {
         mark(6, &[[40.0, 3.0]]),
     ];
     // Of equal ones the furthest north.
-    assert_eq!(found(&marks), [vec![1, 2, 3], vec![4, 5], vec![0]]);
+    assert_eq!(found(&marks), [vec![1, 2, 3], vec![4, 5], vec![0], vec![6]]);
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn what_is_together_fits_on_a_sheet() {
         let areas = areas(&chain);
         // 409 km hold seven of them.
         let counts: Vec<usize> = areas.iter().map(|(_, some)| some.len()).collect();
-        assert_eq!(counts, [7, 7, 7], "{lat}");
+        assert_eq!(counts, [7, 7, 7, 7, 2], "{lat}");
         for (area, _) in &areas {
             assert!(area.scale_for(ROOM) <= COARSEST, "{lat}");
         }
@@ -97,4 +97,19 @@ fn a_line_larger_than_a_sheet_does_not_make_the_map_coarse() {
     // What lies in the area of the long one is seen there.
     assert_eq!(together, [vec![0, 2], vec![1, 3]]);
     assert!(areas[1].0.scale_for(ROOM) > COARSEST);
+}
+
+#[test]
+fn no_sheet_is_coarser_in_the_south() {
+    // A row to the east at the northern edge of a sheet: further south there is more room.
+    for lat in [-20.0, -40.0, -60.0_f64] {
+        let step = 59.0 / 111.195 / lat.to_radians().cos();
+        let row = (0..20).map(|day| mark(day, &[[lat, f64::from(day) * step]]));
+        let areas = areas(&row.collect::<Vec<_>>());
+        for (area, _) in &areas {
+            let scale = area.scale_for(ROOM);
+            assert!(scale <= COARSEST, "{lat} {scale}");
+        }
+        assert_eq!(areas[0].1.len(), 7, "{lat}");
+    }
 }

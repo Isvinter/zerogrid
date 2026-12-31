@@ -28,6 +28,7 @@ mod opener;
 mod orders;
 mod outdoor;
 mod outline;
+mod parts;
 mod pieces;
 mod places;
 mod plain;

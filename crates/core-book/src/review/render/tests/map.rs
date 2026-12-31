@@ -146,7 +146,16 @@ fn what_is_written_on_a_map_keeps_the_margin() {
             "{name} {told:?}"
         );
     }
+    let credit = map(&review).credit.clone().unwrap();
+    let credits = texts.iter().filter(|(text, _)| text.text == credit);
+    assert_eq!(credits.count(), 2, "{told:?}");
     for (text, [left, top, right, bottom]) in texts {
+        if text.text == credit {
+            // Below all else: windows and the legend end 8 mm from the edge.
+            assert!(left >= 8.0 && right <= 289.01, "{left} {right}");
+            assert!(top >= 202.5 && bottom <= 207.0, "{top} {bottom}");
+            continue;
+        }
         let inside = left >= 11.99 && top >= 11.0 && right <= 285.01 && bottom <= 199.0;
         assert!(inside, "{:?}: {left} {top} {right} {bottom}", text.text);
     }
@@ -163,8 +172,12 @@ fn without_its_file_a_map_has_only_its_lines() {
         close(pixel(&page, 150.0, 3.0), LEVEL)
     };
     assert!(!level(&review));
-    std::fs::write(dir.path().join("map-1.jpg"), b"no picture").unwrap();
-    assert!(level(&review));
+    let whole = std::fs::read(dir.path().join("map-1.jpg")).unwrap();
+    // As a power cut may leave it, and something else.
+    for broken in [&whole[..whole.len() / 2], b"no picture"] {
+        std::fs::write(dir.path().join("map-1.jpg"), broken).unwrap();
+        assert!(level(&review));
+    }
     std::fs::remove_file(dir.path().join("map-1.jpg")).unwrap();
     assert!(level(&review));
     // A name never leads out of the folder.

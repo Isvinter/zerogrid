@@ -1,5 +1,4 @@
-//! Which parts of the world a map of a year shows: where the most days are, and up to two
-//! others.
+//! The parts of the world a year was in, each as large as a sheet at most.
 
 use std::collections::HashSet;
 
@@ -12,8 +11,6 @@ use super::net::{WORLD, beside, ground};
 pub(super) const ROOM: (f64, f64) = (273.0, 186.0);
 /// What belongs to one part fits into the room at one to so many.
 pub(super) const COARSEST: f64 = 1_500_000.0;
-/// The map with the most days, and two others.
-const MOST: usize = 3;
 
 /// A part of the world: west, north, east and south of what is in it, in the net.
 #[derive(Clone, Copy, PartialEq)]
@@ -71,7 +68,7 @@ pub(super) fn areas(marks: &[Mark]) -> Vec<(Area, Vec<usize>)> {
     let mut left: Vec<usize> = (0..marks.len()).collect();
     left.sort_by(|a, b| bounds[*a].0[1].total_cmp(&bounds[*b].0[1]));
     let mut found = Vec::new();
-    while found.len() < MOST && !left.is_empty() {
+    while !left.is_empty() {
         let mut together = fullest(marks, &bounds, &left);
         let mut all = together.iter().map(|at| bounds[*at]);
         let Some(first) = all.next() else { break };
@@ -119,10 +116,31 @@ fn fullest(marks: &[Mark], bounds: &[Area], left: &[usize]) -> Vec<usize> {
                 let from = (bounds[**at].0[0] - west).rem_euclid(WORLD);
                 from + bounds[**at].size().0 <= wide
             };
-            offer(row.iter().filter(inside).copied().collect());
+            offer(held(bounds, row.iter().filter(inside).copied().collect()));
         }
     }
     best.1
+}
+
+/// Without the most eastern ones, if they do not fit after all: in the south a few in the
+/// upper part of a sheet have less room than the whole of it.
+fn held(bounds: &[Area], mut some: Vec<usize>) -> Vec<usize> {
+    while some.len() > 1 {
+        let mut all = some.iter().map(|at| bounds[*at]);
+        let Some(first) = all.next() else { break };
+        let area = all.fold(first, |area, next| area.with(&next));
+        if area.scale_for(ROOM) <= COARSEST {
+            break;
+        }
+        let [x, _] = area.middle();
+        let end = |at: usize| {
+            let [w, _, e, _] = bounds[at].0;
+            beside((w + e) / 2.0, x) + (e - w) / 2.0
+        };
+        let last = (0..some.len()).max_by(|a, b| end(some[*a]).total_cmp(&end(some[*b])));
+        some.remove(last.unwrap_or(0));
+    }
+    some
 }
 
 /// How much of the net a sheet covers that begins so far north.

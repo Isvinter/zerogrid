@@ -188,9 +188,44 @@ fn a_book_for_the_family_shows_only_the_days_of_its_journeys() {
             .iter()
             .all(|mark| mark.is_dot && near(mark, km(300.0)))
     );
+    // The ticks decide only on pages of their own.
     let mut outline = outlined(&input, ReviewKind::Family);
-    outline.chapters.iter_mut().for_each(|c| c.ticked = false);
-    assert!(marks(ReviewKind::Family, &input, &outline).is_empty());
+    for chapter in &mut outline.chapters {
+        chapter.ticked = false;
+        chapter.days.iter_mut().for_each(|day| day.ticked = false);
+    }
+    assert_eq!(marks(ReviewKind::Family, &input, &outline).len(), 4);
+}
+
+#[test]
+fn a_walk_around_the_house_does_not_mark_it() {
+    let walk = |place: [f64; 2], long: f64| {
+        let mut input = at_home();
+        let mut tour = tour(1, Activity::Hike, date(5, 1), [place, place]);
+        // To the east and back.
+        let sample = tour.line[0];
+        tour.line = [0.0, 0.5, 1.0, 0.5, 0.0]
+            .map(|share| {
+                let at = [
+                    place[0],
+                    place[1] + share * long * (away(0.0, 1.0)[1] - HOME[1]),
+                ];
+                LinePoint { at, ..sample }
+            })
+            .to_vec();
+        input.tours.push(tour);
+        all(&input, ReviewKind::Outdoor).len()
+    };
+    for long in [0.0, 0.1, 0.4] {
+        assert_eq!(walk(HOME, long), 0, "{long}");
+        assert_eq!(walk(away(1.0, 0.5), long), 0, "{long}");
+        // Elsewhere it is a spot that tells of a day.
+        assert_eq!(walk(away(4.0, 0.0), long), 1, "{long}");
+    }
+    assert_eq!(walk(HOME, 5.0), 1);
+    let mut input = at_home();
+    input.flights.push(flight(50, date(9, 1), HOME));
+    assert!(all(&input, ReviewKind::Mixed).is_empty());
 }
 
 #[test]

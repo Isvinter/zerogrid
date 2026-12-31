@@ -20,6 +20,10 @@ impl<F: Fn([f64; 2]) -> Option<f32>> Drawn<F> {
             asked: RefCell::new(Vec::new()),
         }
     }
+
+    pub(in crate::review) fn asked(self) -> Vec<(u8, u32, u32)> {
+        self.asked.into_inner()
+    }
 }
 
 impl<F: Fn([f64; 2]) -> Option<f32>> Ground for Drawn<F> {
@@ -41,6 +45,10 @@ impl<F: Fn([f64; 2]) -> Option<f32>> Ground for Drawn<F> {
             side: self.side,
             metres: metres.iter().map(|m| m.unwrap_or(-32_768.0)).collect(),
         })
+    }
+
+    fn credit(&self) -> Option<String> {
+        Some("© Beispielkarte · Höhen: Beispiel & Söhne".into())
     }
 }
 
@@ -68,6 +76,11 @@ fn hill([x, y]: [f64; 2]) -> Option<f32> {
     Some((2_000.0 * (1.0 - away / 5_000.0)).max(0.0) as f32)
 }
 
+/// As if nothing had been asked for before.
+fn drawn(from: &dyn Ground, view: &View, part: Rect) -> Option<RgbImage> {
+    relief(&Asked::new(from), view, part)
+}
+
 /// How light the picture is at a place in mm.
 fn light(picture: &RgbImage, x: f32, y: f32) -> i32 {
     let pixel = |mm: f32| (mm * DPI / MM_PER_INCH) as u32;
@@ -79,7 +92,7 @@ fn light(picture: &RgbImage, x: f32, y: f32) -> i32 {
 fn the_sun_stands_in_the_upper_left() {
     let level: i32 = LEVEL.iter().map(|part| i32::from(*part)).sum();
     for side in [256, 512] {
-        let picture = relief(&Drawn::new(side, hill), &view(500_000.0), PART).unwrap();
+        let picture = drawn(&Drawn::new(side, hill), &view(500_000.0), PART).unwrap();
         assert_eq!(picture.dimensions(), (237, 237));
         // The hill is 20 mm wide.
         let (sun, shade) = (light(&picture, 16.5, 16.5), light(&picture, 23.5, 23.5));
@@ -96,7 +109,7 @@ fn the_sun_stands_in_the_upper_left() {
 
 #[test]
 fn without_heights_there_is_no_relief() {
-    assert!(relief(&NoGround, &view(500_000.0), PART).is_none());
+    assert!(drawn(&NoGround, &view(500_000.0), PART).is_none());
     let broken = |z, x, y| {
         let heights = Drawn::new(256, hill).heights(z, x, y)?;
         Some(Heights {
@@ -113,7 +126,7 @@ fn without_heights_there_is_no_relief() {
             (self.0)(z, x, y)
         }
     }
-    assert!(relief(&Broken(broken), &view(500_000.0), PART).is_none());
+    assert!(drawn(&Broken(broken), &view(500_000.0), PART).is_none());
 }
 
 #[test]
@@ -125,7 +138,7 @@ fn a_tile_that_is_missing_is_level_ground() {
         let missing = (x - mx).abs() < half && (y - my).abs() < half;
         (!missing).then_some(((x - mx) * 0.4) as f32 + 5_000.0)
     };
-    let picture = relief(&Drawn::new(256, height), &view, PART).unwrap();
+    let picture = drawn(&Drawn::new(256, height), &view, PART).unwrap();
     let level: i32 = LEVEL.iter().map(|part| i32::from(*part)).sum();
     assert_eq!(light(&picture, 20.0, 20.0), level);
     // It fades towards the hole, without an edge.
@@ -142,8 +155,8 @@ fn each_tile_is_asked_for_once_and_as_fine_as_the_picture() {
     for (side, scale) in [(256, 500_000.0), (512, 500_000.0), (512, 1_500_000.0)] {
         let ground = Drawn::new(side, hill);
         let view = view(scale);
-        relief(&ground, &view, PART).unwrap();
-        let mut asked = ground.asked.into_inner();
+        drawn(&ground, &view, PART).unwrap();
+        let mut asked = ground.asked();
         let zoom = asked.last().unwrap().0;
         let pixel = 1.0 / (view.per_metre() * f64::from(DPI / MM_PER_INCH));
         let sample = WORLD / f64::from(1_u32 << zoom) / f64::from(side);
@@ -166,9 +179,36 @@ fn the_relief_goes_on_over_180_degrees() {
     let ground = Drawn::new(256, |[_, y]: [f64; 2]| {
         Some((y / 5.0).rem_euclid(9_000.0) as f32)
     });
-    relief(&ground, &view, PART).unwrap();
-    let asked = ground.asked.into_inner();
+    drawn(&ground, &view, PART).unwrap();
+    let asked = ground.asked();
     let all = 1_u32 << asked.last().unwrap().0;
     assert!(asked.iter().any(|tile| tile.1 == 0) && asked.iter().any(|tile| tile.1 == all - 1));
     assert!(asked.iter().all(|tile| tile.1 < 1 << tile.0));
+}
+
+#[test]
+fn a_third_of_the_places_needs_heights() {
+    let [mx, my] = project(MIDDLE);
+    let view = view(500_000.0);
+    // From the middle to the east there are heights.
+    let east = |[x, _]: [f64; 2]| (x > mx).then_some(100.0);
+    let place = |km: f64| [mx + 1_000.0 * km, my];
+    for side in [256, 512] {
+        let ground = Drawn::new(side, east);
+        let asked = Asked::new(&ground);
+        let are_there = |kms: &[f64]| {
+            let places: Vec<[f64; 2]> = kms.iter().map(|km| place(*km)).collect();
+            has_heights(&asked, &view, &places)
+        };
+        assert!(are_there(&[5.0]) && are_there(&[-5.0, -6.0, 5.0]));
+        assert!(!are_there(&[-5.0]) && !are_there(&[-5.0, -6.0, -7.0, 5.0]));
+        assert!(!are_there(&[]));
+        assert!(relief(&asked, &view, PART).is_some());
+        let mut tiles = ground.asked();
+        let all = tiles.len();
+        tiles.sort_unstable();
+        tiles.dedup();
+        assert_eq!(tiles.len(), all, "{side}");
+    }
+    assert!(!has_heights(&Asked::new(&NoGround), &view, &[place(5.0)]));
 }

@@ -3,7 +3,6 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::review::relief::tests::Drawn;
 
 #[test]
 fn the_relief_is_in_the_folder_and_a_little_larger_than_the_page() {
@@ -71,4 +70,49 @@ fn a_map_is_stored_and_tells_nothing_private() {
     for word in ["Geheim", "Fuß", "August", "50.0", "Wandern"] {
         assert!(!told.contains(word), "{word}: {told}");
     }
+}
+
+#[test]
+fn what_an_earlier_run_left_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let ground = Drawn::new(256, |_: [f64; 2]| Some(100.0));
+    let run = |input: &ReviewInput| {
+        let kind = ReviewKind::Mixed;
+        let outline = outlined(input, kind);
+        let page = map_page(
+            kind,
+            input,
+            &outline,
+            &Named::default(),
+            &ground,
+            dir.path(),
+        );
+        let files = std::fs::read_dir(dir.path()).unwrap();
+        let mut files: Vec<String> = files
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        (page.unwrap(), files)
+    };
+    std::fs::write(dir.path().join("andere.jpg"), b"stays").unwrap();
+    let all = ["andere.jpg", "map-1.jpg", "map-2.jpg", "map-3.jpg"];
+    assert_eq!(run(&far_away()).1, all);
+    let mut fewer = far_away();
+    fewer.tours.truncate(9);
+    let (page, files) = run(&fewer);
+    assert_eq!(
+        (page.unwrap().insets.len(), &files[..]),
+        (0, &all.map(String::from)[..2])
+    );
+    let (page, files) = run(&at_home());
+    assert!(page.is_none());
+    assert_eq!(files, ["andere.jpg"]);
+}
+
+#[test]
+fn a_map_from_before_there_was_a_credit_is_read() {
+    let page = drawn(&far_away(), ReviewKind::Mixed).unwrap();
+    let mut stored = serde_json::to_value(&page).unwrap();
+    stored.as_object_mut().unwrap().remove("credit").unwrap();
+    assert!(serde_json::from_value::<MapPage>(stored).unwrap() == page);
 }

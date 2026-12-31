@@ -8,6 +8,10 @@ pub trait Ground {
     /// Heights in metres of a tile of the web mercator grid, row by row; `None` where
     /// there is no model. Each call copies them: who needs them again keeps them.
     fn heights(&self, z: u8, x: u32, y: u32) -> Option<Heights>;
+    /// Whom to name for the maps, as a line of plain text; `None` if nobody asks for it.
+    fn credit(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Something with a name on the map.

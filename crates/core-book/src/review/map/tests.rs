@@ -6,10 +6,12 @@ use super::*;
 use crate::calendar::lettering::width;
 use crate::review::labels::{LABEL, WINDOW_NAME, WINDOW_NAME_SIZE, around, overlap};
 use crate::review::net::rounded;
+use crate::review::relief::tests::Drawn;
 use crate::review::testing::*;
-use crate::review::{ChapterKind, NoGround, Place, PlaceKind, ReviewTour};
+use crate::review::{Chapter, ChapterKind, NoGround, Place, PlaceKind, ReviewTour};
 
 mod dice;
+mod parts;
 mod stored;
 
 /// So many kilometres north and east of a place.
@@ -27,6 +29,25 @@ fn drawn_in(dir: &Path, input: &ReviewInput, kind: ReviewKind) -> Option<MapPage
 
 fn drawn(input: &ReviewInput, kind: ReviewKind) -> Option<MapPage> {
     drawn_in(Path::new("/nowhere"), input, kind)
+}
+
+/// With heights in some places of the net.
+fn on_ground(
+    input: &ReviewInput,
+    kind: ReviewKind,
+    height: impl Fn([f64; 2]) -> Option<f32>,
+) -> Option<MapPage> {
+    let (outline, dir) = (outlined(input, kind), tempfile::tempdir().unwrap());
+    let ground = Drawn::new(256, height);
+    map_page(
+        kind,
+        input,
+        &outline,
+        &Named::default(),
+        &ground,
+        dir.path(),
+    )
+    .unwrap()
 }
 
 fn hike(id: u128, day: Date, place: [f64; 2], km: f64) -> ReviewTour {
@@ -305,7 +326,7 @@ fn a_book_for_the_family_has_dots_and_the_names_of_its_journeys() {
     }
     input.tours.push(hike(1, date(5, 1), HOME, 10.0));
     let outline = outlined(&input, ReviewKind::Family);
-    let page = drawn(&input, ReviewKind::Family).unwrap();
+    let page = on_ground(&input, ReviewKind::Family, |_| Some(100.0)).unwrap();
     assert!(page.main.lines.is_empty() && page.legend.is_none() && page.insets.is_empty());
     assert_eq!(page.main.dots.len(), 4);
     let names: Vec<&str> = page

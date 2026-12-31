@@ -53,6 +53,36 @@ fn the_legend_is_as_large_as_what_it_says() {
 }
 
 #[test]
+fn the_credit_is_small_and_in_one_line() {
+    let page = |credit: &str| MapPage {
+        main: MapView {
+            name: String::new(),
+            relief: None,
+            lines: Vec::new(),
+            dots: Vec::new(),
+            labels: Vec::new(),
+        },
+        insets: Vec::new(),
+        legend: None,
+        elsewhere: 0,
+        credit: Some(credit.to_owned()),
+    };
+    let sheets = sheets(&page("© Karte\u{200b} · Höhen: Amt"));
+    let line = sheets[0].credit.as_ref().unwrap();
+    let part = &line.parts[0];
+    // 5.5 pt.
+    assert_eq!(
+        (part.text.as_str(), part.size),
+        ("© Karte · Höhen: Amt", 1.94)
+    );
+    let many = super::sheets(&page(&"© Karte und Höhen · ".repeat(16)));
+    let part = &many[0].credit.as_ref().unwrap().parts[0];
+    assert!(part.size < 1.94 && !part.text.ends_with('…'));
+    assert!(part.size * width(&part.text, false) <= 281.0);
+    assert!(super::sheets(&page(" "))[0].credit.is_none());
+}
+
+#[test]
 fn a_recording_all_in_one_place_is_a_spot() {
     let view = MapView {
         name: String::new(),

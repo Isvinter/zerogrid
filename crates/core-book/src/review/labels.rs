@@ -99,7 +99,10 @@ fn days(input: &ReviewInput, outline: &Outline, named: &Named) -> Vec<Name> {
     let mut places = named.days.iter();
     for (number, chapter) in outline.chapters.iter().enumerate() {
         let title = named.titles.get(number);
-        for (day, (_, places)) in chapter.days.iter().zip(&mut places) {
+        for (day, (date, places)) in chapter.days.iter().zip(&mut places) {
+            if *date != day.date {
+                continue;
+            }
             let away: Vec<&Place> = places.iter().filter(|p| is_away(home, p.at)).collect();
             let Some(place) = most_telling(&away, title) else {
                 continue;
@@ -223,7 +226,7 @@ impl Sheet {
     }
 
     /// Writes a name where it hides the least; `false` if there is no room for it.
-    fn write(&mut self, name: &Name) -> bool {
+    pub(super) fn write(&mut self, name: &Name) -> bool {
         let x = beside(name.at[0], self.view.middle[0]);
         let at = self.view.place([x, name.at[1]]);
         let is_hidden = self.taken.iter().any(|taken| within(at, taken, 0.0));
@@ -268,6 +271,11 @@ impl Sheet {
         COST_LINE * lines as f32 + COST_DOT * dots.count() as f32
     }
 
+    /// Whether anything says what is there.
+    pub(super) fn is_named(&self) -> bool {
+        !self.name.is_empty() || !self.labels.is_empty()
+    }
+
     pub(super) fn done(self, relief: Option<String>) -> MapView {
         MapView {
             name: self.name,
@@ -279,12 +287,13 @@ impl Sheet {
     }
 }
 
-/// Puts the best names on the maps: first one on each, then whatever is the most telling.
-/// None is on two of them.
+/// Puts the best names on the maps: first one on each that has none, then whatever is the
+/// most telling. None is on two of them.
 pub(super) fn label(names: &[Name], sheets: &mut [Sheet]) {
     let mut left: Vec<&Name> = names.iter().collect();
-    let mut free = MOST;
-    for sheet in sheets.iter_mut() {
+    let there: usize = sheets.iter().map(|sheet| sheet.labels.len()).sum();
+    let mut free = MOST.saturating_sub(there);
+    for sheet in sheets.iter_mut().filter(|sheet| sheet.labels.is_empty()) {
         if let Some(at) = left.iter().position(|name| sheet.write(name)) {
             left.remove(at);
             free -= 1;

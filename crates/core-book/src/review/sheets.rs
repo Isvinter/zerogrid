@@ -10,7 +10,8 @@ use super::leaf::CAPITAL;
 use super::map::{BLEED, PAGE, wider};
 use super::marks::DOT;
 use super::relief::LEVEL;
-use super::tables::{DARK, GROUND};
+use super::tables::{DARK, GREY, GROUND};
+use super::writing::in_line;
 use super::{MapPage, MapView};
 use crate::calendar::colour::hex;
 use crate::calendar::lettering::{Line, Part, clean, width};
@@ -29,6 +30,8 @@ pub(super) struct Sheet {
     ways: Vec<Way>,
     dots: Vec<Dot>,
     names: Vec<Line>,
+    /// Whom to name for the maps.
+    credit: Option<Line>,
     /// Whether it stands on a map and has an edge.
     framed: bool,
 }
@@ -53,6 +56,12 @@ const DOT_SIZE: f32 = 3.0;
 /// Of a recording that is all in one place on the map.
 const SPOT_SIZE: f32 = 1.4;
 
+/// The size of the credit, 5.5 pt, and how small it may get to be in one line.
+const CREDIT: (f32, f32) = (1.94, 1.2);
+/// Where it begins on the page. Windows end 8 mm above the edge.
+const CREDIT_X: f32 = 8.0;
+const CREDIT_Y: f32 = 206.0;
+
 // The legend.
 const PAD: f32 = 4.0;
 const ROW: f32 = 5.6;
@@ -69,6 +78,7 @@ pub(super) fn sheets(page: &MapPage) -> Vec<Sheet> {
             ..sheet(view, *place, 0.0)
         });
     }
+    sheets[0].credit = page.credit.as_deref().and_then(credit);
     if let Some((place, rows)) = &page.legend {
         sheets.push(legend(*place, rows, page.elsewhere));
     }
@@ -85,6 +95,7 @@ fn sheet(view: &MapView, place: Rect, before: f32) -> Sheet {
         ways: Vec::new(),
         dots: Vec::new(),
         names: Vec::new(),
+        credit: None,
         framed: false,
     };
     for (ink, line) in &view.lines {
@@ -106,6 +117,18 @@ fn sheet(view: &MapView, place: Rect, before: f32) -> Sheet {
     }
     sheet.write(at(WINDOW_NAME), &view.name, WINDOW_NAME_SIZE, true);
     sheet
+}
+
+/// Along the lower edge of the page, below windows and the legend.
+fn credit(text: &str) -> Option<Line> {
+    let (text, size) = in_line(&clean(text), false, CREDIT, PAGE.w - 2.0 * CREDIT_X);
+    let part = (!text.is_empty()).then(|| Part::new(text, size, false, GREY))?;
+    Some(Line {
+        x: BLEED + CREDIT_X,
+        y: BLEED + CREDIT_Y,
+        anchor: 0.0,
+        parts: vec![part],
+    })
 }
 
 fn dot([x, y]: [f32; 2], size: f32, ink: String) -> Dot {
@@ -147,6 +170,7 @@ fn legend(place: Rect, rows: &[(String, [u8; 3])], elsewhere: usize) -> Sheet {
         ways: Vec::new(),
         dots: Vec::new(),
         names: Vec::new(),
+        credit: None,
         framed: true,
     };
     let baseline = |row: usize| PAD + CAPITAL * LABEL + row as f32 * ROW;

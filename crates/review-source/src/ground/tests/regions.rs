@@ -192,3 +192,35 @@ fn an_error_does_not_say_where_the_maps_are() {
         assert!(!told.contains(&folder), "{told}");
     }
 }
+
+#[test]
+fn the_credit_names_each_once_without_markup() {
+    let data = data_with(vec![
+        Region::default(),
+        Region::default(),
+        Region::default(),
+    ]);
+    let lines = [
+        r#"["© <a href=\"https://example.org\">Karte</a>", "Höhen: Amt &amp; Söhne"]"#,
+        r#"["Höhen: Amt & Söhne", " ", "© Weg"]"#,
+        r#"["© Aus"]"#,
+    ];
+    for (id, lines) in ["a", "b", "c"].into_iter().zip(lines) {
+        let file = data.path().join("regions").join(id).join("manifest.json");
+        let manifest = fs::read_to_string(&file).unwrap();
+        let from = r#""attribution":[]"#;
+        assert!(manifest.contains(from));
+        let manifest = manifest.replace(from, &format!(r#""attribution":{lines}"#));
+        fs::write(&file, manifest).unwrap();
+    }
+    let store = RegionStore::open(&data.path().join("regions")).unwrap();
+    store.set_enabled("c", false).unwrap();
+    let maps = Maps::open(data.path()).unwrap();
+    let credit = maps.credit();
+    assert_eq!(
+        credit.as_deref(),
+        Some("© Karte · Höhen: Amt & Söhne · © Weg")
+    );
+    let none = data_with(vec![Region::default()]);
+    assert_eq!(Maps::open(none.path()).unwrap().credit(), None);
+}

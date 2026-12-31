@@ -9,7 +9,8 @@ use super::net::{View, beside, within};
 use crate::calendar::fields::{HEIGHT, WIDTH};
 use crate::templates::Rect;
 
-/// No map is finer, so that nobody finds a house on it.
+/// No map is finer, so that nobody finds a house on it. That is the scale of its middle; one
+/// that covers much from north to south is a little finer towards the pole.
 pub(super) const FINEST: f64 = 500_000.0;
 /// Between a window and the edge of the page.
 const EDGE: f32 = 8.0;
