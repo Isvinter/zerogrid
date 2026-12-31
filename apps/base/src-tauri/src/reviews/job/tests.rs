@@ -342,3 +342,35 @@ fn the_list_of_a_finished_one_is_changed_in_a_draft() {
         "not_found"
     );
 }
+
+/// The disk was full, or Base ended, before the book was stored.
+#[test]
+fn that_the_list_is_another_is_told_also_if_the_book_was_not_stored() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.composed();
+    let before = year.reviews().store.outline(id).unwrap();
+    year.s.place.app.delete_track(year.hikes[0]).unwrap();
+    // In place of a file.
+    let in_the_way = year.reviews().store.folder(id).join("proposal.json");
+    let tell = |stage: &'static str, done: usize, _: usize| {
+        if (stage, done) == (PAGES, 0) {
+            fs::create_dir_all(in_the_way.join("x")).unwrap();
+        }
+    };
+    year.run(
+        &year.begin(id),
+        &How {
+            tell: &tell,
+            ..PLAIN
+        },
+    );
+    assert_eq!(year.state(id).0, FAILED);
+    assert!(year.reviews().store.outline(id).unwrap() == before);
+    fs::remove_dir_all(&in_the_way).unwrap();
+    year.run(&year.begin(id), &PLAIN);
+    let (stage, remarks) = year.state(id);
+    assert_eq!((stage, &*remarks[0]), (DONE, RENEWED));
+    let list = year.reviews().store.outline(id).unwrap();
+    assert!(list.made_from != before.made_from);
+}

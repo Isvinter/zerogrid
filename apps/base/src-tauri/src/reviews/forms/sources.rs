@@ -53,6 +53,14 @@ impl fmt::Debug for ReviewForm {
 
 impl ReviewForm {
     pub(in crate::reviews) fn of(from: &Sources) -> CommandResult<ReviewForm> {
+        ReviewForm::of_while(from, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    pub(in crate::reviews) fn of_while(
+        from: &Sources,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<ReviewForm> {
         let scope = from.scope();
         let owner = owner_of(scope)?;
         let (folders, ticked) = from.folders()?;
@@ -71,7 +79,7 @@ impl ReviewForm {
             path: folder.path,
         });
         let form = ReviewForm {
-            years: years(from)?.into_iter().rev().collect(),
+            years: years(from, meanwhile)?.into_iter().rev().collect(),
             persons,
             folders: folders.collect(),
         };
@@ -82,8 +90,12 @@ impl ReviewForm {
     }
 }
 
-fn years(from: &Sources) -> CommandResult<BTreeSet<i32>> {
-    let mut years = from.photos.years(from.app, from.zone)?;
+fn years(from: &Sources, meanwhile: impl FnOnce()) -> CommandResult<BTreeSet<i32>> {
+    let years = from.photos.years_while(from.app, from.zone, meanwhile);
+    let mut years = years.map_err(|e| match e.code {
+        "busy" => account_changed(),
+        _ => e,
+    })?;
     let recorded = from.app.tours_overview()?;
     let year_of = |ms: i64| {
         let local = core_book::LocalTime(local_of(ms, from.zone)?);

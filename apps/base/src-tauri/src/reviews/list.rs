@@ -60,6 +60,16 @@ impl Reviews {
     /// With its list, as long as there is no book; gathered again only if something changed
     /// since. While the book is being made there is neither.
     pub(super) fn open(&self, from: &Sources, id: Uuid) -> CommandResult<OpenReview> {
+        self.open_while(from, id, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    pub(super) fn open_while(
+        &self,
+        from: &Sources,
+        id: Uuid,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<OpenReview> {
         let scope = from.scope();
         let open = self.open_of(scope, id)?;
         if open.made.is_some() || self.making.is_making(id) {
@@ -67,9 +77,9 @@ impl Reviews {
         }
         let gathered = match self.gathered.as_now(from, scope, id)? {
             Some(kept) => kept,
-            None => self.gather_anew(from, scope, id, &open.asked)?,
+            None => self.gather_anew(from, scope, id, &open.asked, meanwhile)?,
         };
-        let open = self.with_list(open, id, &gathered)?;
+        let open = self.with_list(scope, open, id, &gathered)?;
         // Another account may have been opened meanwhile.
         match from.scope() == scope {
             true => Ok(open),
@@ -83,8 +93,10 @@ impl Reviews {
         scope: Scope,
         id: Uuid,
         asked: &ReviewAsked,
+        meanwhile: impl FnOnce(),
     ) -> CommandResult<Arc<Gathered>> {
         let gathered = from.gather(scope, asked, &self.data_dir)?;
+        meanwhile();
         let _job = from.accounts.job();
         match from.scope() == scope {
             true => Ok(self.gathered.put(id, gathered)),
@@ -114,14 +126,23 @@ impl Reviews {
         })
     }
 
+    /// With its list, unless a run began meanwhile: then as while it is being made, or
+    /// with its book.
     fn with_list(
         &self,
+        scope: Scope,
         open: OpenReview,
         id: Uuid,
         gathered: &Gathered,
     ) -> CommandResult<OpenReview> {
         let stored = self.store.outline(id).map_err(failed)?;
         let list = forms::list(stored, gathered, &open.asked.order);
+        let has_book = !matches!(self.store.review(id), Err(StoreError::Gone));
+        if has_book || self.making.is_making(id) {
+            // It may have come into memory after the run let go of it.
+            self.gathered.forget_one(id);
+            return self.open_of(scope, id);
+        }
         Ok(OpenReview {
             list: Some(list),
             ..open
@@ -162,7 +183,7 @@ impl Reviews {
         let asked = self.changeable(scope, id)?;
         let gathered = match kept(scope) {
             Some(kept) => kept,
-            None => self.gather_anew(from, scope, id, &asked)?,
+            None => self.gather_anew(from, scope, id, &asked, || {})?,
         };
         let _job = from.accounts.job();
         if from.scope() != scope {
@@ -171,6 +192,7 @@ impl Reviews {
         let changed = self.store.change_outline(id, |list| {
             // A run that begins reads the list after this, or this sees that it began.
             if self.making.is_making(id) {
+                self.gathered.forget_one(id);
                 return Ok(Err(busy()));
             }
             let mut next = list.clone();
@@ -181,7 +203,7 @@ impl Reviews {
             Ok(changed)
         });
         changed.map_err(failed)??;
-        self.with_list(self.open_of(scope, id)?, id, &gathered)
+        self.with_list(scope, self.open_of(scope, id)?, id, &gathered)
     }
 
     /// What was asked for, of one whose list can be changed.

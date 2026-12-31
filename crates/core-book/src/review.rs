@@ -77,7 +77,7 @@ pub use input::{
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};
-pub use named::{Named, entitled, name_places};
+pub use named::{KnownNames, Named, entitled, name_places, name_places_again};
 pub use nouns::day_name;
 pub use numbers::{chapter_values, closing, day_values, numbers, until};
 pub use outline::{

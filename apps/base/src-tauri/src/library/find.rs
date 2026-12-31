@@ -339,11 +339,18 @@ impl Photos {
         Ok(all)
     }
 
-    /// The years with a photo that has a date. `busy` if the account changed meanwhile.
-    pub fn years(&self, app: &App, zone: &TimeZone) -> CommandResult<BTreeSet<i32>> {
+    /// The years with a photo that has a date. `busy` if the account changed `meanwhile`,
+    /// which is for tests.
+    pub fn years_while(
+        &self,
+        app: &App,
+        zone: &TimeZone,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<BTreeSet<i32>> {
         let all = self.all(app, zone)?;
         let when = all.photos.iter().filter_map(|photo| photo.when.as_ref());
         let years = when.map(|when| when.year).collect();
+        meanwhile();
         self.is_still_of(app, &all)?;
         Ok(years)
     }

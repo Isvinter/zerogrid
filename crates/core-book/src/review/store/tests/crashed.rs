@@ -60,6 +60,35 @@ fn a_book_is_whole_wherever_finishing_ends() {
     }
 }
 
+/// The list is no other before the book is there, else nobody would know that it changed.
+#[test]
+fn another_list_comes_with_its_book() {
+    let told = vec!["Anders".to_owned()];
+    let mut other = listed();
+    retitle(&mut other).unwrap();
+    for name in [PROPOSAL, REVIEW, OUTLINE, STATE] {
+        let place = Place::new();
+        let reviews = &place.reviews;
+        let id = place.run(None);
+        let finish = || reviews.finish_with(id, &made(), Some(other.clone()), told.clone());
+        let blocked = Blocked::new(&place.of(id, name));
+        assert!(matches!(finish(), Err(StoreError::Io(_))), "{name}");
+        drop(blocked);
+        let has_book = reviews.review(id).is_ok();
+        assert_eq!(has_book, name == OUTLINE || name == STATE);
+        let is_other = reviews.outline(id).unwrap() == other;
+        assert_eq!(is_other, name == STATE, "{name}");
+        finish().unwrap();
+        assert_eq!(reviews.state(id).unwrap().remarks, told);
+    }
+    let place = Place::new();
+    let id = place.run(None);
+    let list = Some(other.clone());
+    let reviews = &place.reviews;
+    reviews.finish_with(id, &made(), list, told).unwrap();
+    assert_eq!(reviews.outline(id).unwrap(), other);
+}
+
 #[test]
 fn a_changed_list_is_the_old_or_the_new_one() {
     let place = Place::new();

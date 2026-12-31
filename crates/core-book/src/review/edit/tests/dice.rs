@@ -3,9 +3,10 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::review::PhotoFrom;
-use crate::review::renewed;
+use crate::review::home::metres;
 use crate::review::testing::{from as of_recording, km, mixed as chance, views};
+use crate::review::{Ground, Heights, KnownNames, PhotoFrom, Place, PlaceKind};
+use crate::review::{name_places, name_places_again, renewed};
 
 const SEQUENCES: u64 = 2_000;
 const EDITS: usize = 10;
@@ -194,6 +195,60 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
     });
     // Most of them can be done.
     assert!(done > SEQUENCES as usize * EDITS / 2, "{done}");
+}
+
+/// A map with something every few kilometres to the north of home.
+struct Everywhere;
+
+impl Ground for Everywhere {
+    fn places(&self, at: [f64; 2], within_m: f64) -> Vec<Place> {
+        const KINDS: [PlaceKind; 4] = [
+            PlaceKind::Peak,
+            PlaceKind::Town,
+            PlaceKind::Hut,
+            PlaceKind::Pass,
+        ];
+        let places = (0..200).map(|i| Place {
+            name: format!("Beispiel {i}"),
+            kind: KINDS[i % 4],
+            // By fours at one place, as a day has only some.
+            at: km((i / 4 * 10) as f64),
+            ele: None,
+        });
+        let mut near: Vec<Place> = places.filter(|p| metres(at, p.at) <= within_m).collect();
+        near.sort_by(|a, b| metres(at, a.at).total_cmp(&metres(at, b.at)));
+        near
+    }
+
+    fn heights(&self, _: u8, _: u32, _: u32) -> Option<Heights> {
+        None
+    }
+}
+
+#[test]
+fn names_after_each_edit_are_those_of_a_new_look_at_the_map() {
+    let input = varied();
+    let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
+    let lists = kinds.map(|kind| outlined(&input, kind));
+    let named_otherwise = each_seed(SEQUENCES / 10, |mut dice| {
+        let mut outline = lists[dice.seed as usize % 3].clone();
+        let mut known = KnownNames::default();
+        let mut others = 0;
+        for _ in 0..EDITS {
+            let again = name_places_again(&input, &outline, &Everywhere, &mut known);
+            assert!(again == name_places(&input, &outline, &Everywhere));
+            let titles = outline.chapters.iter().map(|chapter| &chapter.title);
+            others += usize::from(!titles.eq(&again.titles) && !again.strip.is_empty());
+            let edit = edit(&mut dice, &outline);
+            let _ = apply_outline(&mut outline, &input, edit);
+        }
+        others
+    });
+    // The map has something to say.
+    assert!(
+        named_otherwise > SEQUENCES as usize / 10,
+        "{named_otherwise}"
+    );
 }
 
 /// Something the user does to tours and photos between two looks at the list.

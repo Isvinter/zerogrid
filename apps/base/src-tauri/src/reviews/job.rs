@@ -143,19 +143,16 @@ fn make(work: &Work) -> Result<(), Halted> {
             remarks,
         });
     }
-    // Only now: until then the user finds the list as they left it.
-    if is_other {
-        let stored = store.change_outline(id, |stored| {
-            *stored = list;
-            Ok(())
-        });
-        stored.map_err(not_stored)?;
-    }
     // Before the book is there: should the program end in between, the next run only
     // finishes it, and has them from here.
     work.note(remarks.clone())?;
     (work.tell)(PAGES, 0, 1);
-    finish(work, &review, remarks)?;
+    // The list only with the book: until then the user finds it as they left it, and the
+    // next run sees that it is another.
+    match store.finish_with(id, &review, is_other.then_some(list), remarks) {
+        Ok(()) | Err(StoreError::Finished) => {}
+        Err(error) => return Err(not_stored(error)),
+    }
     (work.tell)(PAGES, 1, 1);
     Ok(())
 }

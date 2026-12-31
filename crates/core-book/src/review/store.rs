@@ -248,12 +248,29 @@ impl Reviews {
         review: &Review,
         remarks: Vec<String>,
     ) -> Result<(), StoreError> {
+        self.finish_with(id, review, None, remarks)
+    }
+
+    /// As [`Self::finish`]. `list`: that the review was made from, if it is another than the
+    /// stored one, which stays until the book is stored.
+    pub fn finish_with(
+        &self,
+        id: Uuid,
+        review: &Review,
+        list: Option<StoredOutline>,
+        remarks: Vec<String>,
+    ) -> Result<(), StoreError> {
         alone(id, || {
             let state = self.state(id)?;
             match self.review(id) {
                 Ok(_) if state.stage == FINISHED => return Err(StoreError::Finished),
                 Ok(_) => {}
-                Err(StoreError::Gone) => self.write_new(id, review)?,
+                Err(StoreError::Gone) => {
+                    self.write_new(id, review)?;
+                    if let Some(list) = list {
+                        self.write_lasting(id, OUTLINE, &OutlineFile::from(list))?;
+                    }
+                }
                 Err(error) => return Err(error),
             }
             if let (Ok(review), Ok(proposal)) = (self.review(id), self.proposal(id)) {
