@@ -46,6 +46,7 @@ mod sheets;
 mod shortlist;
 mod sights;
 mod spread;
+mod store;
 mod story;
 mod tables;
 mod taken;
@@ -84,10 +85,13 @@ pub use outline::{
     ReviewKind, ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
-pub use render::{coarse, review_page, review_pdf};
+pub use render::{coarse, review_page, review_page_key, review_pdf};
 pub use renewed::renewed;
 pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
+pub use store::{
+    ReviewAgain, ReviewAsked, ReviewEntry, ReviewStage, ReviewState, Reviews, StoredOutline,
+};
 pub use story::{ReviewWriters, TextRun};
 pub use taken::taken;
 pub use texts::{ChapterSource, write_review};

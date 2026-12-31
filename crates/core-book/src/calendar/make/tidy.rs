@@ -1,4 +1,4 @@
-//! Which photos a finished calendar keeps.
+//! Which photos a finished calendar or review keeps.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -26,7 +26,14 @@ pub(in crate::calendar) fn tidy_copies(
         .pages()
         .flat_map(|page| calendar.photos_on(page).map(|(id, _)| id))
         .collect();
-    let spare = calendar.photos.iter();
+    keep_best(&mut calendar.photos, &on_pages);
+    delete_others(&calendar.photos, &dir.join(PHOTOS))
+}
+
+/// Leaves of the photos beside those on the pages at most 8 for each month of a calendar
+/// or chapter of a review: those that weigh most.
+pub(crate) fn keep_best(photos: &mut BTreeMap<Uuid, CalendarPhoto>, on_pages: &HashSet<Uuid>) {
+    let spare = photos.iter();
     let spare = spare.filter(|(id, _)| !on_pages.contains(*id));
     let mut months: BTreeMap<usize, Vec<(Uuid, &CalendarPhoto)>> = BTreeMap::new();
     for (&id, photo) in spare {
@@ -41,14 +48,13 @@ pub(in crate::calendar) fn tidy_copies(
             kept.entry(id).or_default().push(month);
         }
     }
-    calendar.photos.retain(|id, photo| {
+    photos.retain(|id, photo| {
         if let Some(months) = kept.remove(id) {
             photo.months = months;
             return true;
         }
         on_pages.contains(id)
     });
-    delete_others(calendar, &dir.join(PHOTOS))
 }
 
 fn heaviest_first(a: &(Uuid, &CalendarPhoto), b: &(Uuid, &CalendarPhoto)) -> Ordering {
@@ -56,9 +62,9 @@ fn heaviest_first(a: &(Uuid, &CalendarPhoto), b: &(Uuid, &CalendarPhoto)) -> Ord
     by_weight.then(a.0.cmp(&b.0))
 }
 
-/// Deletes the copies in `copies` that are not of a photo of the calendar, also
-/// those a crash left half written.
-fn delete_others(calendar: &Calendar, copies: &Path) -> Result<(), BookError> {
+/// Deletes the copies in `copies` that are of none of these photos, also those a crash
+/// left half written.
+pub(crate) fn delete_others<T>(photos: &BTreeMap<Uuid, T>, copies: &Path) -> Result<(), BookError> {
     let failed = |e: std::io::Error| {
         BookError::Io(format!("the copies of the photos cannot be tidied: {e}"))
     };
@@ -73,7 +79,7 @@ fn delete_others(calendar: &Calendar, copies: &Path) -> Result<(), BookError> {
         let Ok(id) = Uuid::parse_str(id) else {
             continue;
         };
-        if end != "jpg" || !calendar.photos.contains_key(&id) {
+        if end != "jpg" || !photos.contains_key(&id) {
             std::fs::remove_file(file.path()).map_err(failed)?;
         }
     }

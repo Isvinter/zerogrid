@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 use typst::syntax::Source;
+use typst::utils::hash128;
 
 use super::leaf::{Leaf, blank, leaf};
 use super::{Review, ReviewPage, blank_pages};
@@ -65,6 +66,15 @@ pub fn review_page(
     check_dpi(dpi)?;
     let set = set(review, &[page], 0, dir, dpi, 0.0)?;
     encode(&set.picture(0, dpi)?, PREVIEW_QUALITY)
+}
+
+/// Changes whenever the picture of the page would, if the copies and reliefs stay as they
+/// are, as [`page_key`](crate::calendar::page_key) of a calendar.
+pub fn review_page_key(review: &Review, page: ReviewPage) -> String {
+    let content = leaf(review, page, 0.0)
+        .map_err(|e| e.to_string())
+        .and_then(|leaf| serde_json::to_string(&leaf).map_err(|e| e.to_string()));
+    format!("{:032x}", hash128(&content))
 }
 
 fn set(

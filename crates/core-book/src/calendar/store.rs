@@ -17,6 +17,7 @@ use uuid::Uuid;
 
 pub use self::added::{FoundPhoto, NewPhoto};
 pub use self::asked::{Asked, Period, Sources};
+pub(crate) use self::copied::{Link, take_along};
 
 use super::make::tidy_copies;
 use super::{CALENDAR_VERSION, Calendar, Page, page_key};

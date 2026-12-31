@@ -24,6 +24,7 @@ mod missing;
 mod pages;
 mod placed;
 mod stopped;
+mod stored;
 mod told;
 mod unfit;
 mod values;

@@ -244,3 +244,51 @@ fn the_smallest_review_is_a_cover() {
     );
     assert_eq!(Cut::of(1), [Cut::One]);
 }
+
+#[test]
+fn only_the_page_that_changed_has_a_new_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let review = map::with_map(&dir);
+    let pages = review.pages();
+    let keys = |review: &Review| -> Vec<String> {
+        let pages = pages.iter();
+        pages.map(|page| review_page_key(review, *page)).collect()
+    };
+    let before = keys(&review);
+    assert_eq!(before, keys(&review.clone()));
+    let different: std::collections::BTreeSet<&String> = before.iter().collect();
+    assert_eq!(different.len(), pages.len());
+    let changed = |change: &dyn Fn(&mut Review)| -> Vec<ReviewPage> {
+        let mut review = review.clone();
+        change(&mut review);
+        let after = keys(&review);
+        let changed = pages.iter().zip(before.iter().zip(&after));
+        let changed = changed.filter(|(_, (before, after))| before != after);
+        changed.map(|(page, _)| *page).collect()
+    };
+    use ReviewPage::{Closing, Cover, Map, Numbers, Opener, Photos};
+    assert_eq!(changed(&|r| r.cover.title = "Neu".into()), [Cover]);
+    assert_eq!(changed(&|r| r.numbers.photo = None), [Numbers]);
+    let relief = |r: &mut Review| r.map.as_mut().unwrap().main.relief = None;
+    assert_eq!(changed(&relief), [Map]);
+    assert_eq!(changed(&|r| r.chapters[0].text.clear()), [Opener(0)]);
+    let place = |r: &mut Review| r.chapters[1].pages[0].place = "Neu".into();
+    assert_eq!(changed(&place), [Photos(1, 0)]);
+    // The name of a month is on its first page only.
+    assert_eq!(
+        changed(&|r| r.chapters[3].title = "Neu".into()),
+        [Photos(3, 0)]
+    );
+    assert_eq!(changed(&|r| r.closing.most.clear()), [Closing]);
+    let crop = |r: &mut Review| {
+        let photo = r.chapters[0].pages[2].photos[0].unwrap();
+        r.photos.get_mut(&photo).unwrap().crop = Some(crate::Crop { x: 0.1, y: 0.5 });
+    };
+    assert_eq!(changed(&crop), [Photos(0, 2)]);
+    // Not seen on a page.
+    assert!(changed(&|r| r.id = Uuid::from_u128(8)).is_empty());
+    let kept = |r: &mut Review| {
+        r.add((9, 9));
+    };
+    assert!(changed(&kept).is_empty());
+}

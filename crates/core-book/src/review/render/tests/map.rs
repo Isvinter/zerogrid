@@ -9,7 +9,7 @@ use core_track::Activity;
 const HOME: [f64; 2] = crate::review::testing::HOME;
 
 /// A review with a map: tours around home, a dot, and a window; all in `dir`.
-fn with_map(dir: &TempDir) -> Review {
+pub(super) fn with_map(dir: &TempDir) -> Review {
     let mut input = at_home();
     for day in 1..8 {
         let ends = [beside(HOME, 0.0, -40.0), beside(HOME, 0.0, 40.0)];

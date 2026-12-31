@@ -18,6 +18,7 @@ pub(crate) use self::copying::{Copied, copy_listed, forget_damaged};
 pub(crate) use self::judging::judge_known;
 pub(crate) use self::named::named_photos;
 pub(super) use self::tidy::tidy_copies;
+pub(crate) use self::tidy::{delete_others, keep_best};
 
 use self::judging::{give_marks, judge_photos, to_judge};
 use super::plan::{kept_out, weights};
