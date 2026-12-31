@@ -122,7 +122,7 @@ fn the_numbers_are_those_of_the_statistics() {
     assert_eq!(figures(&page), figures_of_year);
     let sports = [
         ["Radfahren", "2 Touren", "1.240 km", "904 Hm"],
-        ["Wandern", "1 Tour", "15,0 km", "1.311 Hm"],
+        ["Wandern", "1 Tour", "15 km", "1.311 Hm"],
     ];
     assert_eq!(rows(&page), sports);
     assert_eq!(page.unrecorded, "");
@@ -270,9 +270,9 @@ fn between_has_a_bar_for_each_month() {
         .map(|bar| (&*bar.name, &*bar.value, bar.share))
         .collect();
     let expected = [
-        ("März", "40,0 km", 0.5),
+        ("März", "40 km", 0.5),
         ("April", "", 0.0),
-        ("Mai", "80,0 km", 1.0),
+        ("Mai", "80 km", 1.0),
     ];
     assert_eq!(bars, expected);
     // From one year to the next.
@@ -315,13 +315,13 @@ fn the_most_is_told_for_each_sport_with_its_day() {
     };
     let expected = [
         "Radfahren: 84,3 km, 1. Mai; 700 Hm, 2. Mai",
-        "Wandern: 9,0 km, 3. August; 1.500 Hm, 3. August",
+        "Wandern: 9 km, 3. August; 1.500 Hm, 3. August",
         "Höchster Punkt: 3.012 m, 3. August",
     ];
     assert_eq!(told(&input), expected);
     // What does not count holds no record.
     input.tours[0].standing = Standing::PartlyCar;
-    assert!(told(&input)[0].starts_with("Radfahren: 60,0 km, 2. Mai"));
+    assert!(told(&input)[0].starts_with("Radfahren: 60 km, 2. Mai"));
     // Only tours nobody gave a sport.
     input.tours.drain(..3);
     assert_eq!(told(&input), ["Alle Touren: 200 km, 4. August; -"]);
@@ -343,8 +343,8 @@ fn the_values_of_days_and_chapters() {
     );
     let ids = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect::<Vec<_>>();
     let day = |tours: &[u128], flights: &[u128]| day_values(&input, &ids(tours), &ids(flights));
-    assert_eq!(day(&[1], &[]), "42,0 km · 1.234 Hm");
-    assert_eq!(day(&[1], &[9]), "42,0 km · 1.234 Hm · 1 Flug, 0:48 h");
+    assert_eq!(day(&[1], &[]), "42 km · 1.234 Hm");
+    assert_eq!(day(&[1], &[9]), "42 km · 1.234 Hm · 1 Flug, 0:48 h");
     assert_eq!(day(&[3], &[]), "");
     assert_eq!(day(&[], &[]), "");
     let chapter = chapter_values(&input, &ids(&[1, 2, 3]), &[]);
@@ -374,6 +374,6 @@ fn a_whole_year_adds_up_with_its_outline() {
     assert_eq!(told, "Dazu kommen 3 Tage draußen ohne Aufzeichnung.");
     assert_eq!(
         closing(&input, &outline).between.unwrap().total,
-        "1 Tour · 42,0 km"
+        "1 Tour · 42 km"
     );
 }

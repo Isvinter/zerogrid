@@ -7,7 +7,7 @@ use super::{Telling, Things};
 use crate::review::testing::at_home;
 use crate::review::{
     Chapter, ChapterKind, DayKind, OutlineDay, Place, PlaceKind, ReviewFlight, ReviewInput,
-    ReviewPhoto, ReviewTour,
+    ReviewKind, ReviewPhoto, ReviewTour,
 };
 
 pub fn peak(name: &str, at: [f64; 2], ele: Option<i32>) -> Place {
@@ -39,7 +39,8 @@ fn place(kind: PlaceKind, name: &str, at: [f64; 2], ele: Option<i32>) -> Place {
 pub struct Made {
     pub chapter: Chapter,
     pub input: ReviewInput,
-    places: Vec<(Date, Vec<Place>)>,
+    pub kind: ReviewKind,
+    pub places: Vec<(Date, Vec<Place>)>,
 }
 
 impl Made {
@@ -54,6 +55,7 @@ impl Made {
                 days: Vec::new(),
             },
             input: at_home(),
+            kind: ReviewKind::Outdoor,
             places: Vec::new(),
         }
     }
@@ -117,7 +119,7 @@ impl Made {
     }
 
     pub fn told(&self, told: impl Fn(&Telling) -> String) -> String {
-        let things = Things::of(&self.input);
+        let things = Things::of(&self.input, self.kind);
         told(&Telling::of(&self.chapter, &self.places, &things))
     }
 

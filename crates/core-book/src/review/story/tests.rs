@@ -13,7 +13,7 @@ mod writing;
 const FACTS: &str = "\
 Zeit: 3. bis 8. August
 Art: Radtour
-Strecke: 300 km
+Kehren: 300
 4. August: Beispielkogel
 Stichworte: Gegenwind, Eis am Hafen";
 const PLAIN: &str = "Sechs Tage mit dem Rad.";
@@ -22,7 +22,7 @@ const START: &str = "Im August ging es mit dem Rad los, und bald kam auch der Ge
 const RAIN: &str = "Am Morgen fiel leiser Regen auf das Zelt und auf den Weg zum See.";
 const THERE: &str = "Dort war Rast.";
 const PEAK: &str = "Einmal lag sogar der Beispielkogel am Weg, und wieder ging es weiter.";
-const END: &str = "Am Hafen gab es Eis, und 300 km waren geschafft.";
+const END: &str = "Am Hafen gab es Eis, und 300 Kehren waren geschafft.";
 
 fn text(sentences: &[&str]) -> String {
     sentences.join(" ")
@@ -111,7 +111,6 @@ fn subject(id: u128) -> Subject {
         title: "Mit dem Rad im August".into(),
         facts: FACTS.into(),
         plain: PLAIN.into(),
-        speaks: false,
     }
 }
 

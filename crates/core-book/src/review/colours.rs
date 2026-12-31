@@ -11,7 +11,13 @@ pub fn choose_review_colours(review: &mut Review) {
     let mut choices = vec![choices(review, [ReviewPage::Cover])];
     choices.extend((0..review.chapters.len()).map(|chapter| {
         // The photo at the beginning says more than those behind it.
-        let pages = [ReviewPage::Opener(chapter), ReviewPage::Photos(chapter, 0)];
+        let mut pages =
+            (0..review.chapters[chapter].pages.len()).map(|page| ReviewPage::Photos(chapter, page));
+        let first = pages.find(|page| {
+            let fields = review.fields_on(*page);
+            fields.iter().any(|(_, photo)| photo.is_some())
+        });
+        let pages = [ReviewPage::Opener(chapter)].into_iter().chain(first);
         self::choices(review, pages)
     }));
     let mut colours = best_together(&choices).into_iter();

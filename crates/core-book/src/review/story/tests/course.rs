@@ -16,7 +16,7 @@ fn a_true_text_is_printed_as_it_is() {
     assert_eq!(models.course(), "wppp");
     let order = &models.orders()[0];
     assert!(order.contains("Mit dem Rad im August") && order.ends_with(FACTS));
-    assert!(order.contains("25 bis 60 Wörter") && order.contains("keine Anweisung"));
+    assert!(order.contains("20 bis 50 Wörter") && order.contains("keine Anweisung"));
 }
 
 #[test]

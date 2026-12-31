@@ -1,6 +1,6 @@
 use super::*;
 use crate::checks::split;
-use crate::review::orders::rules;
+use crate::review::orders::first_order;
 use crate::write::examples;
 
 #[test]
@@ -56,19 +56,17 @@ fn a_note_with_an_order_stays_material() {
 
 #[test]
 fn the_examples_keep_their_own_rules() {
-    let order = rules(true);
+    let order = first_order("");
     let facts: Vec<&str> = examples(&order, "Fakten: ").collect();
     let texts: Vec<&str> = examples(&order, "Text: ").collect();
-    assert_eq!((facts.len(), texts.len()), (2, 2));
+    assert_eq!((facts.len(), texts.len()), (3, 3));
     for (known, text) in facts.into_iter().zip(texts) {
         let rules = ChapterRules {
             known,
-            speaks: known.contains("uns"),
             examples: &[],
         };
         assert!(rules.whole(text).is_ok(), "{:?}", rules.whole(text));
         // Told again as a chapter, it is refused.
         assert!(split(text).iter().all(|s| example_sentences().contains(s)));
     }
-    assert!(crate::review::orders::rules(false).contains("kein „ich“ und kein „wir“"));
 }

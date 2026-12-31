@@ -4,7 +4,7 @@ const FACTS: &str = "\
 Zeit: 3. bis 8. August
 Tage: 6
 Art: Radtour
-Strecke: 300 km
+Kehren: 300
 Höchster Punkt: 2.104 m
 4. August: Beispielkogel
 Stichworte: Gegenwind, Eis am Hafen";
@@ -12,12 +12,11 @@ Stichworte: Gegenwind, Eis am Hafen";
 const GOOD: &str = "\
 Im August ging es mit dem Rad los, und bald kam der Gegenwind dazu. \
 Einmal lag sogar der Beispielkogel am Weg. \
-Am Ende waren 300 km geschafft, und am Hafen gab es Eis.";
+Am Ende waren 300 Kehren geschafft, und am Hafen gab es Eis.";
 
 fn rules(known: &str) -> ChapterRules<'_> {
     ChapterRules {
         known,
-        speaks: false,
         examples: &[],
     }
 }
@@ -83,26 +82,25 @@ fn sentences_end_where_they_end() {
 }
 
 #[test]
-fn a_text_has_25_to_60_words() {
+fn a_text_has_12_to_55_words() {
     let of = |n: usize| {
         let filler = vec!["weiter"; n - 5].join(" ");
         format!("Es ging los und {filler}. Schluss.")
     };
-    assert!(rules("").whole(&of(25)).is_ok());
-    assert!(rules("").whole(&of(60)).is_ok());
-    for text in [of(24), of(61)] {
+    assert!(rules("").whole(&of(12)).is_ok());
+    assert!(rules("").whole(&of(55)).is_ok());
+    for text in [of(11), of(56)] {
         let reason = rules("").whole(&text).unwrap_err();
-        assert!(reason.contains("25 bis 60 Wörter"), "{reason}");
+        assert!(reason.contains("12 bis 55 Wörter"), "{reason}");
     }
 }
 
 #[test]
-fn a_text_has_two_to_four_sentences() {
-    let one = GOOD.replace(". ", ", ");
+fn a_text_has_one_to_four_sentences() {
     let five = format!("{GOOD} Geschafft. Heim.");
-    for text in [one, five] {
-        assert!(refused(&text).contains("2 bis 4 Sätze"));
-    }
+    assert!(refused(&five).contains("1 bis 4 Sätze"));
+    let one = GOOD.replace(". ", ", ");
+    assert!(rules(FACTS).whole(&one).is_ok());
     assert!(rules(FACTS).whole(&format!("{GOOD} Geschafft.")).is_ok());
 }
 
@@ -112,7 +110,7 @@ fn one_number_is_enough_and_it_is_known() {
     assert_eq!(refused(&two), "Nenne höchstens eine Zahl.");
     let wrong = GOOD.replace("300", "310");
     assert_eq!(refused(&wrong), "Die Zahl 310 steht nicht in den Fakten.");
-    let words = GOOD.replace("300 km", "sieben Etappen");
+    let words = GOOD.replace("300 Kehren", "sieben Etappen");
     assert_eq!(refused(&words), "Die Zahl 7 steht nicht in den Fakten.");
 }
 
@@ -139,14 +137,45 @@ fn feelings_need_a_ground() {
 }
 
 #[test]
-fn we_only_speaks_if_a_note_does() {
-    let text = GOOD.replace("waren 300 km geschafft", "hatten wir 300 km geschafft");
-    assert!(refused(&text).contains("„wir“"));
-    let speaks = ChapterRules {
-        speaks: true,
-        ..rules(FACTS)
-    };
-    assert!(speaks.whole(&text).is_ok());
+fn nobody_speaks_and_no_group_is_named() {
+    // Also if a note does.
+    let noted = format!("{FACTS}\nNotiz: da waren wir als Gruppe, und man hat uns gesehen");
+    for (part, word) in [
+        ("hatten wir 300 Kehren geschafft", "wir"),
+        ("hatte man 300 Kehren geschafft", "man"),
+        ("hatte die Gruppe 300 Kehren geschafft", "gruppe"),
+        ("lagen 300 Kehren hinter uns", "uns"),
+    ] {
+        let text = GOOD.replace("waren 300 Kehren geschafft", part);
+        let reason = rules(&noted).whole(&text).unwrap_err();
+        assert!(reason.contains(&format!("„{word}“")), "{reason}");
+    }
+    let mankind = GOOD.replace("Einmal lag", "Manchmal lag");
+    assert!(rules(FACTS).whole(&mankind).is_ok());
+}
+
+#[test]
+fn what_is_printed_beside_the_text_is_not_in_it() {
+    let known = format!("{FACTS}\n28. Juni und 3. bis 8. August, 300 km");
+    for part in [
+        "Am 4. August lag",
+        "Am 28.6. lag",
+        "Am 28.06.2030 lag",
+        "Vom 3. bis 8. August lag",
+        "Nach 300 km lag",
+        "Nach 300 Kilometern lag",
+    ] {
+        let text = format!("{part} einmal sogar der Beispielkogel am Weg.");
+        let reason = rules(&known).sentence(&text).unwrap_err();
+        assert!(reason.contains("daneben"), "{part}: {reason}");
+    }
+    for text in [
+        "Im August ging es los.",
+        "Der Beispielkogel ist 2.104 m hoch.",
+        "Nach 300 Kehren kam der August.",
+    ] {
+        assert_eq!(rules(&known).sentence(text), Ok(()), "{text}");
+    }
 }
 
 #[test]
@@ -240,13 +269,13 @@ fn what_refers_to_a_sentence_goes_with_it() {
 fn the_rest_of_a_text_keeps_the_rules() {
     // The invented peak goes, and what was there with it.
     let text = "Im August ging es mit dem Rad los. Bald kam der Musterkogel. Dort war Rast. \
-                Nach 300 km gab es Eis. Es blieben 6 Tage. Am Hafen war Gegenwind.";
+                Nach 300 Kehren gab es Eis. Es blieben 6 Tage. Am Hafen war Gegenwind.";
     let rest = rules(FACTS).rest(text);
     assert_eq!(
         rest,
         [
             "Im August ging es mit dem Rad los.",
-            "Nach 300 km gab es Eis.",
+            "Nach 300 Kehren gab es Eis.",
             "Am Hafen war Gegenwind.",
         ]
     );

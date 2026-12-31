@@ -80,7 +80,7 @@ pub fn closing(input: &ReviewInput, outline: &Outline) -> ClosingPage {
     }
 }
 
-/// What was recorded on some tours and flights, as "42,0 km · 1.230 Hm · 1 Flug,
+/// What was recorded on some tours and flights, as "42 km · 1.230 Hm · 1 Flug,
 /// 0:48 h"; empty without a value.
 pub fn day_values(input: &ReviewInput, tours: &[Uuid], flights: &[Uuid]) -> String {
     let recorded = Recorded::some(input, tours, flights);

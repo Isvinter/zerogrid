@@ -9,6 +9,9 @@ use crate::render::syllables;
 /// The fewest letters of a broken word on a line.
 const LEAST_LETTERS: usize = 3;
 
+/// They stay with their number.
+const UNITS: [&str; 5] = ["m", "km", "Hm", "h", "min"];
+
 /// Where lines may end beside the blanks.
 #[derive(Clone, Copy, PartialEq)]
 enum Breaks {
@@ -80,7 +83,17 @@ struct Part {
 
 impl Parts {
     fn of(text: &str) -> Parts {
-        let words = text.split_whitespace().flat_map(|word| {
+        let mut words: Vec<String> = Vec::new();
+        for word in text.split_whitespace() {
+            match words
+                .last_mut()
+                .filter(|last| UNITS.contains(&word) && is_number(last))
+            {
+                Some(number) => *number = format!("{number} {word}"),
+                None => words.push(word.to_owned()),
+            }
+        }
+        let words = words.iter().flat_map(|word| {
             let parts = word.split_inclusive('-').enumerate();
             parts.map(|(at, part)| Part {
                 text: part.to_owned(),
@@ -149,6 +162,11 @@ impl Parts {
         }
         Some(lines)
     }
+}
+
+/// "2.504"
+fn is_number(word: &str) -> bool {
+    word.ends_with(|c: char| c.is_ascii_digit()) && !word.contains(char::is_alphabetic)
 }
 
 /// A word in lines that end with a hyphen between two of its pieces, each as long as it
@@ -244,6 +262,24 @@ mod tests {
             lines.concat().replace('-', ""),
             "Weltumrundungsvorbereitungen"
         );
+    }
+
+    #[test]
+    fn a_number_stays_with_its_unit() {
+        for text in [
+            "Vom Tal zum Beispiel 2.504 m und zurück",
+            "Beispielspitze 2.504 m",
+            "Hinauf über 1.200 Hm nach oben",
+            "Ganze 88 km bis nach Hause",
+        ] {
+            let at = text.find(|c: char| c.is_ascii_digit()).unwrap();
+            let number: Vec<&str> = text[at..].split(' ').take(2).collect();
+            let number = number.join(" ");
+            for w in [30.0, 40.0, 50.0, 68.0] {
+                let lines = title(text, &SIZES, (w, 90.0)).lines;
+                assert!(lines.iter().any(|l| l.contains(&number)), "{w}: {lines:?}");
+            }
+        }
     }
 
     #[test]

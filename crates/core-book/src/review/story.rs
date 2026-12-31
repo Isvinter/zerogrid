@@ -50,8 +50,6 @@ pub(super) struct Subject {
     pub facts: String,
     /// What is printed if nobody writes.
     pub plain: String,
-    /// Whether a note speaks of "ich" or "wir".
-    pub speaks: bool,
 }
 
 impl Subject {
@@ -148,7 +146,7 @@ impl<'a> Draft<'a> {
         let known = format!("Titel des Kapitels: {title}\n{}", subject.facts);
         Draft {
             subject,
-            order: first_order(subject.speaks, &known),
+            order: first_order(&known),
             known,
             begun: None,
             findings: Findings::default(),
@@ -159,7 +157,6 @@ impl<'a> Draft<'a> {
     fn rules<'b>(&'b self, examples: &'b [String]) -> ChapterRules<'b> {
         ChapterRules {
             known: &self.known,
-            speaks: self.subject.speaks,
             examples,
         }
     }
@@ -321,7 +318,7 @@ impl Desk<'_> {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
-                draft.order = next_order(draft.subject.speaks, &draft.known, &sentences, &failed);
+                draft.order = next_order(&draft.known, &sentences, &failed);
                 again.push(draft);
             }
         }

@@ -4,19 +4,20 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
+use time::Month;
+
 use super::{EXAMPLE, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
+use crate::texts::month_name;
 
-pub(crate) const CHAPTER_WORDS: RangeInclusive<usize> = 25..=60;
-pub(crate) const CHAPTER_SENTENCES: RangeInclusive<usize> = 2..=4;
-pub(crate) const CHAPTER_NUMBERS: usize = 1;
+const CHAPTER_WORDS: RangeInclusive<usize> = 12..=55;
+const CHAPTER_SENTENCES: RangeInclusive<usize> = 1..=4;
+const CHAPTER_NUMBERS: usize = 1;
 
 /// The rules for one chapter.
 pub(crate) struct ChapterRules<'a> {
     /// All that its text may rest on, notes included.
     pub known: &'a str,
-    /// Whether a note speaks of "ich" or "wir".
-    pub speaks: bool,
     /// Sentences of the order, which must not come back.
     pub examples: &'a [String],
 }
@@ -78,6 +79,9 @@ impl ChapterRules<'_> {
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
+        if of_the_margin(&sentence.to_lowercase()) {
+            return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
+        }
         numbers_from(sentence, self.known, "den Fakten")?;
         if let Some(name) = names::invented(sentence, self.known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
@@ -96,18 +100,44 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        if !self.speaks && speaks(&lower) {
-            return Err("Schreibe ohne „ich“ und „wir“: Keine Notiz spricht so.".into());
+        if let Some(word) = words(&lower).find(|word| speaks(word)) {
+            return Err(format!(
+                "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
+            ));
         }
         Ok(())
     }
 }
 
-/// Whether a text speaks of "ich" or "wir".
-pub(crate) fn speaks(text: &str) -> bool {
+/// Whether a word tells of somebody who was there, but not of whom.
+fn speaks(word: &str) -> bool {
     const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
-                      wir uns unser unsere unserem unseren unserer unseres";
-    words(&text.to_lowercase()).any(|word| WE.split_whitespace().any(|w| w == word))
+                      wir uns unser unsere unserem unseren unserer unseres man gruppe gruppen";
+    WE.split_whitespace().any(|we| we == word)
+}
+
+/// Whether a text in lower case has a date or a way in it, as they are printed beside it.
+fn of_the_margin(text: &str) -> bool {
+    let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
+    let bare = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
+    let is_month = |word: &str| {
+        let mut months = (1..=12).filter_map(|month| Month::try_from(month).ok());
+        months.any(|month| month_name(month).to_lowercase() == word)
+    };
+    // "28.6." and "28.06.2030", but not "2.104".
+    let is_date = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
+        let parts: Vec<&str> = word.split('.').collect();
+        let short = |part: &&str| matches!(part.len(), 1 | 2) && digit(part);
+        parts.len() == 3 && parts[..2].iter().all(short)
+    };
+    let all: Vec<&str> = text.split_whitespace().collect();
+    let day = |two: &[&str]| {
+        let number = two[0].trim_start_matches(|c: char| !c.is_alphanumeric());
+        digit(number) && number.ends_with('.') && is_month(&bare(two[1]))
+    };
+    let far = |word: &str| word == "km" || word.starts_with("kilometer");
+    all.windows(2).any(day) || all.iter().any(|word| is_date(word)) || words(text).any(far)
 }
 
 /// A feeling that a word in lower case names, beyond those of [`super::claim`].

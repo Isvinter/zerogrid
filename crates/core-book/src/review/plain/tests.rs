@@ -1,9 +1,9 @@
 use core_track::Activity;
 
 use super::*;
-use crate::review::telling::testing::{Made, peak};
+use crate::review::telling::testing::{Made, pass, peak};
 use crate::review::testing::{at, date, flight, km, tour};
-use crate::review::{ChapterKind, DayKind, ReviewTour, Standing};
+use crate::review::{ChapterKind, DayKind, ReviewKind, ReviewTour, Standing};
 
 const ALL: [DayKind; 16] = [
     DayKind::Tour(Activity::Bike),
@@ -110,14 +110,14 @@ fn flights_are_told_by_number_and_time() {
     made.day(date(5, 4), DayKind::Flight).flight(of(1, 4));
     assert_eq!(
         plain(&made),
-        "Ein Gleitschirmflug am 4. Mai, 45 min in der Luft."
+        "Ein Gleitschirmflug am 4. Mai, 0:45 h in der Luft."
     );
     made.day(date(5, 6), DayKind::Flight)
         .flight(of(2, 6))
         .flight(of(3, 6));
     assert_eq!(
         plain(&made),
-        "Zwei Tage mit dem Gleitschirm im Mai, drei Flüge und 2 h 15 min in der Luft."
+        "Zwei Tage mit dem Gleitschirm im Mai, drei Flüge und 2:15 h in der Luft."
     );
 }
 
@@ -130,7 +130,7 @@ fn a_flight_beside_a_tour_is_told_for_itself() {
     assert_eq!(
         plain(&made),
         "Eine Skitour und ein Gleitschirmflug am 1. Februar. \
-         Touren: 60 km und 900 Höhenmeter. In der Luft: 20 min."
+         Touren: 60 km und 900 Höhenmeter. In der Luft: 0:20 h."
     );
 }
 
@@ -142,6 +142,87 @@ fn a_tour_of_several_days_tells_all_of_them() {
         plain(&made),
         "Eine Radtour vom 1. bis 3. Februar, 60 km und 900 Höhenmeter."
     );
+}
+
+#[test]
+fn a_tour_over_midnight_is_of_its_first_day() {
+    let mut made = days(DayKind::Tour(Activity::Hike), 1);
+    made.input.tours[0].end = at(date(2, 2), 60);
+    let start = "Eine Wanderung am 1. Februar, 60 km und 900 Höhenmeter.";
+    assert_eq!(plain(&made), start);
+}
+
+#[test]
+fn a_long_tour_beside_another_says_how_long_it_took() {
+    let mut made = days(DayKind::Tour(Activity::Bike), 1);
+    made.input.tours[0].end = at(date(2, 3), 900);
+    made.tour(of(2, Activity::Hike, 1, 5_000.0, 0.0));
+    assert_eq!(
+        plain(&made),
+        "Eine Radtour bis 3. Februar und eine Wanderung am 1. Februar, 65 km und 900 Höhenmeter."
+    );
+}
+
+/// Two days on foot, one higher than the other, the second by a pass.
+fn heights(up: f64, standing: Standing) -> Made {
+    let mut made = days(DayKind::Tour(Activity::Hike), 2);
+    made.places(vec![pass("Beispieljoch", km(100.0), Some(2292))]);
+    let of_days = [(up, Standing::Counts), (2_290.0, standing)];
+    for (tour, (up, standing)) in made.input.tours.iter_mut().zip(of_days) {
+        tour.values.sections[0].max_ele_m = Some(up);
+        tour.line[1].ele = Some(up as f32);
+        tour.standing = standing;
+    }
+    made
+}
+
+#[test]
+fn a_pass_reached_by_car_is_not_the_highest_point() {
+    let highest = |made: &Made| plain(made).split(". ").last().unwrap().to_owned();
+    let made = heights(1_200.0, Standing::Counts);
+    let joch = "Höchster Punkt: Beispieljoch, 2.292 m.";
+    assert!(plain(&made).ends_with(joch), "{}", highest(&made));
+    for standing in [Standing::PartlyCar, Standing::LeftOut] {
+        let told = plain(&heights(1_200.0, standing));
+        assert!(!told.contains("Beispieljoch"), "{told}");
+        assert!(told.contains("Punkt: 1.200 m."), "{told}");
+    }
+    // Nor if the drive began the day before.
+    let mut made = heights(1_200.0, Standing::Counts);
+    made.input.tours[0].standing = Standing::PartlyCar;
+    made.input.tours[0].end = at(date(2, 2), 900);
+    assert!(!plain(&made).contains("Beispieljoch"));
+}
+
+#[test]
+fn a_guessed_day_without_a_tour_may_have_the_highest_point() {
+    let mut made = heights(1_200.0, Standing::Counts);
+    made.day(date(2, 3), DayKind::Ski)
+        .places(vec![peak("Beispielkogel", km(100.0), Some(2_410))]);
+    let told = plain(&made);
+    assert!(
+        told.ends_with("Höchster bekannter Punkt: Beispielkogel, 2.410 m."),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_low_highest_point_is_not_worth_it() {
+    let mut made = heights(499.0, Standing::LeftOut);
+    assert!(!plain(&made).contains("Punkt"));
+    made = heights(500.0, Standing::LeftOut);
+    assert!(plain(&made).contains("Punkt: 500 m."));
+}
+
+#[test]
+fn a_book_for_the_family_has_no_values() {
+    let mut made = heights(1_200.0, Standing::Counts);
+    made.kind = ReviewKind::Family;
+    assert_eq!(plain(&made), "Zwei Tage zu Fuß im Februar.");
+    let mut flight = flight(9, date(2, 2), km(100.0));
+    flight.values.duration_s = Some(1_200);
+    made.flight(flight);
+    assert_eq!(plain(&made), "Zwei Tage zu Fuß im Februar.");
 }
 
 #[test]

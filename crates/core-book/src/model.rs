@@ -43,7 +43,7 @@ pub trait Writer {
     fn write(&self, order: &str, jpeg: Option<&[u8]>) -> Result<String, ModelError>;
 }
 
-/// Says whether a sentence rests on the facts, and on nothing else.
+/// Says whether a sentence rests on the facts, and on nothing else, and is right German.
 pub trait Prover {
     /// `sentence` alone; what it refers to stands in `facts`, too.
     fn proves(&self, facts: &str, sentence: &str) -> Result<Proof, ModelError>;
@@ -53,7 +53,7 @@ pub trait Prover {
 #[derive(Clone, PartialEq, Eq)]
 pub enum Proof {
     Stands,
-    /// In German: what is not in the facts.
+    /// In German: what is not in the facts, or no right German.
     Fails(String),
 }
 

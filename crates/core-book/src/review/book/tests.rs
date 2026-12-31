@@ -35,7 +35,7 @@ impl Review {
             photos,
             date: "3. August".into(),
             place: "Geheimtal".into(),
-            values: "42,0 km · 1.230 Hm".into(),
+            values: "42 km · 1.230 Hm".into(),
         }
     }
 }
@@ -107,7 +107,7 @@ pub(in crate::review) fn closing_page() -> ClosingPage {
         most: vec![
             line("Radfahren", "184 km", "1.210 Hm"),
             line("Wandern", "24,3 km", "1.820 Hm"),
-            line("Longboard", "31,0 km", ""),
+            line("Longboard", "31 km", ""),
             line("Skitouren", "16,2 km", "1.640 Hm"),
         ],
         others: vec![

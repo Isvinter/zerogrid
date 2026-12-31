@@ -86,6 +86,28 @@ fn the_photo_at_the_beginning_counts_more_than_those_behind_it() {
 }
 
 #[test]
+fn a_chapter_without_a_photo_on_its_first_page_has_the_colour_of_the_next() {
+    let mut review = sample(ReviewKind::Outdoor);
+    let at = review
+        .chapters
+        .iter()
+        .position(|c| c.pages.len() > 1)
+        .unwrap();
+    review.chapters.swap(0, at);
+    review.chapters.truncate(1);
+    let chapter = &mut review.chapters[0];
+    chapter.opener = None;
+    chapter.pages[0]
+        .photos
+        .iter_mut()
+        .for_each(|photo| *photo = None);
+    let photo = chapter.pages[1].photos.iter().flatten().next().copied();
+    review.photos.get_mut(&photo.unwrap()).unwrap().tones = vec![RED];
+    choose_review_colours(&mut review);
+    assert_eq!(review.chapters[0].colour, colours_from([RED])[0]);
+}
+
+#[test]
 fn all_writing_stands_out_whatever_the_photos_show() {
     let mut seed = 7_u32;
     let mut roll = || {
