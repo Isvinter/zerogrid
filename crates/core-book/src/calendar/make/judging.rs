@@ -1,14 +1,20 @@
 //! Which photos a model is asked about: it takes seconds for each.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 use uuid::Uuid;
 
+use super::copying::photo_of;
 use super::{Known, Wanted};
 use crate::calendar::plan::is_view;
 use crate::calendar::shortlist::Class;
+use crate::model::{Judge, judge_all};
+use crate::picture::Measured;
 use crate::select::{score, sharpness};
+use crate::source::Photo;
+use crate::work::{Done, Halt, Run};
 
 /// The most photos a model judges for a calendar.
 const JUDGED: usize = 150;
@@ -58,6 +64,34 @@ fn in_order(mut photos: Vec<&Known>, wanted: &Wanted) -> Vec<Uuid> {
     // Stable, so within a class the best stays first.
     photos.sort_by_key(|k| (Reverse(views.contains(&k.offer.id)), class(k)));
     photos.into_iter().map(|photo| photo.offer.id).collect()
+}
+
+/// Has the photos `asked` judged and gives `known` their marks. Each as if it were
+/// alone on its day: of a burst all are judged, for a face can be better on another
+/// one than the sharpest.
+pub(crate) fn judge_known(
+    judge: Option<&dyn Judge>,
+    known: &mut [Known],
+    asked: &[Uuid],
+    copies: &Path,
+    done: &mut Done,
+    run: &Run,
+) -> Result<Vec<String>, Halt> {
+    let by_id: HashMap<Uuid, &Known> = known.iter().map(|k| (k.offer.id, k)).collect();
+    let alone = |id: &Uuid| {
+        let known = by_id.get(id)?;
+        Some(vec![(photo_of(&known.offer), known.measured)])
+    };
+    let days: Vec<Vec<(Photo, Measured)>> = asked.iter().filter_map(alone).collect();
+    let remarks = judge_all(judge, &days, copies, done, run)?;
+    // A run for another order may have left other marks: they would make this one
+    // another.
+    let asked: HashSet<&Uuid> = asked.iter().collect();
+    for known in known {
+        let mark = done.marks.get(&known.offer.id).copied().flatten();
+        known.mark = mark.filter(|_| asked.contains(&known.offer.id));
+    }
+    Ok(remarks)
 }
 
 #[cfg(test)]

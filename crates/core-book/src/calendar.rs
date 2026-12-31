@@ -29,6 +29,7 @@ pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};
 pub use holidays::{Holidays, Land, Regional, easter, holidays};
 pub use make::{COVER_CHARS, CalendarOrder, produce_calendar};
+pub(crate) use make::{Copied, copy_listed, forget_damaged, judge_known, named_photos};
 pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
 pub(crate) use plan::{Scale, close, cuts, has_people, is_view, mirrored, printable, same_time};

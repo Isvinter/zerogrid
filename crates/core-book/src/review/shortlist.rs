@@ -36,9 +36,34 @@ pub fn shortlist_review(
     lists
 }
 
+/// About how many pages a review will have, before anybody looked at its photos.
+pub fn expected_pages(input: &ReviewInput, outline: &Outline, order: &ReviewOrder) -> usize {
+    let photos = input.photos.iter().map(|photo| (photo.offer.id, photo));
+    let photos: HashMap<Uuid, &ReviewPhoto> = photos.collect();
+    let chapters = outline.chapters.iter();
+    let openers = chapters.filter(|chapter| has_opener(chapter) && days(chapter).next().is_some());
+    // The cover and the map, and what counts the year.
+    let others = 2 + 2 * usize::from(counts(input, order)) + openers.count();
+    others
+        + with_photos(&photos, input, outline, order)
+            .iter()
+            .sum::<usize>()
+}
+
 /// How many pages each chapter is to have, if all photos are as good as they seem; 1
 /// also for one that has only an opener.
 fn wished(
+    photos: &HashMap<Uuid, &ReviewPhoto>,
+    input: &ReviewInput,
+    outline: &Outline,
+    order: &ReviewOrder,
+) -> Vec<usize> {
+    let pages = with_photos(photos, input, outline, order).into_iter();
+    pages.map(|pages| pages.max(1)).collect()
+}
+
+/// The same without those that have only an opener.
+fn with_photos(
     photos: &HashMap<Uuid, &ReviewPhoto>,
     input: &ReviewInput,
     outline: &Outline,
@@ -56,11 +81,8 @@ fn wished(
     };
     let stocks: Vec<Stock> = outline.chapters.iter().map(stock).collect();
     let pages = photo_pages(&stocks, openers, counts(input, order), order);
-    let pages = pages
-        .pages
-        .into_iter()
-        .map(|pages| pages.iter().sum::<usize>());
-    pages.map(|pages| pages.max(1)).collect()
+    let pages = pages.pages.into_iter();
+    pages.map(|pages| pages.iter().sum()).collect()
 }
 
 /// Cuts the lists to 400 in all, so that each chapter has as many for a page as the

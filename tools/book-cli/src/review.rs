@@ -1,0 +1,362 @@
+//! Makes the review of a year from a copy of the data folder of Base.
+
+mod keywords;
+mod list;
+mod work;
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::time::Instant;
+
+use core_book::review::{
+    NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
+    ReviewRun, ReviewWriters, blank_pages, name_places, numbers, outline, produce_review,
+    review_page, review_pdf,
+};
+use core_book::{Halt, OnGone, Purpose};
+use core_storage::Scope;
+use photo_library::{Folder, Library};
+use review_source::{Asked, Maps, SourceError, gather};
+use time::{Date, Month};
+use uuid::Uuid;
+
+use self::list::List;
+use self::work::{Names, Work};
+use crate::cli::ReviewArgs;
+use crate::german::{self, count};
+use crate::models::{self, ReviewModels};
+use crate::progress::Progress;
+use crate::steps::{Listener, Times};
+use crate::target::{self, Target, not_written, size_of};
+use crate::{check_tools, live, say, say_all, tours, zone};
+
+const PAGE_DPI: f32 = 150.0;
+/// The photo folders in a data folder, and its maps.
+const LIBRARY: &str = "photos.sqlite";
+const REGIONS: &str = "regions";
+
+pub fn make(args: &ReviewArgs) -> Result<(), String> {
+    live::check_data(&args.data)?;
+    tours::check(&args.data)?;
+    let keywords = args.stichworte.as_deref().map(keywords::read).transpose()?;
+    if args.liste {
+        let mut year = Year::read(args)?;
+        keywords::give(&keywords.unwrap_or_default(), &mut year.outline)?;
+        year.list().iter().for_each(|line| say(line));
+        return Ok(());
+    }
+
+    let output = args.output.as_deref();
+    let target = Target::check("rueckblick", output, args.force, &[&args.seiten])?;
+    args.work.as_deref().map_or(Ok(()), live::check_outside)?;
+    check_tools()?;
+    let models = (!args.ohne_modell)
+        .then(|| models::of_review(&args.foto_modell, &args.text_modell, args.ollama.as_deref()));
+    let models = models.transpose()?;
+    let mut times = Times::default();
+    let since = Instant::now();
+    let mut year = Year::read(args)?;
+    keywords::give(&keywords.unwrap_or_default(), &mut year.outline)?;
+    times.add("Zusammenstellen", since);
+    let remarks = year.remarks();
+    if year.is_empty() {
+        return Err(nothing_for(args.jahr, &remarks));
+    }
+    say(&format!(
+        "Gefunden: {}, {}, {}, {}",
+        count(year.outline.chapters.len(), "Kapitel", "Kapitel"),
+        count(year.input.tours.len(), "Tour", "Touren"),
+        count(year.input.flights.len(), "Flug", "Flüge"),
+        count(year.input.photos.len(), "Foto", "Fotos"),
+    ));
+
+    let names = models.as_ref().map(|models| Names {
+        photos: args.foto_modell.clone(),
+        texts: models.texts.is_some().then(|| args.text_modell.clone()),
+    });
+    let work = Work::open(args.work.as_deref(), names)?;
+    let (review, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
+    remarks.extend(year.of_source.iter().cloned());
+    if is_empty(&review) {
+        return Err(nothing_for(args.jahr, &remarks));
+    }
+    // Before anything else can fail: the models took long.
+    let written = work.folder.write("review.json", &review);
+    written.map_err(|e| not_written(&work.folder.path.join("review.json"), &e))?;
+
+    say("Setze die Seiten …");
+    let since = Instant::now();
+    let (purpose, blanks) = match args.druck {
+        true => (Purpose::Print, blank_pages(&review)),
+        false => (Purpose::Screen, 0),
+    };
+    let pdf = review_pdf(&review, &work.folder.path, purpose).map_err(german::error)?;
+    times.add("Seiten setzen", since);
+    target.write(&pdf)?;
+    if let Some(folder) = &args.seiten {
+        write_pages(&review, &work.folder.path, folder)?;
+    }
+    say(&format!(
+        "Fertig: {} ({}, {})",
+        target.pdf.display(),
+        count(review.pages().len() + blanks, "Seite", "Seiten"),
+        size_of(&pdf),
+    ));
+    say_all("Zu beachten:", &remarks);
+    times.tell();
+    Ok(())
+}
+
+/// What the copy has of the year.
+struct Year {
+    order: ReviewOrder,
+    input: ReviewInput,
+    outline: Outline,
+    maps: Maps,
+    persons: Vec<(Uuid, usize)>,
+    /// How many photos each photo folder has.
+    folders: Vec<usize>,
+    /// What is missing, beside what the outline says of it.
+    of_source: Vec<String>,
+}
+
+impl Year {
+    /// Everything is read here; nothing is written but by the opening of the copy.
+    fn read(args: &ReviewArgs) -> Result<Year, String> {
+        let zone = zone();
+        let app = tours::open(&args.data, args.login.as_deref())?;
+        // Opening it would make a new one, and the next run would not know that it is
+        // missing.
+        let elsewhere = tempfile::tempdir()
+            .map_err(|e| format!("Ein vorläufiger Ordner lässt sich nicht anlegen: {e}"))?;
+        let has_library = args.data.join(LIBRARY).is_file();
+        let of_library = if has_library {
+            &args.data
+        } else {
+            elsewhere.path()
+        };
+        let library = Library::open(of_library).map_err(|e| source(e.into()))?;
+        let owner = match app.photo_changes().0 {
+            Scope::Unowned => None,
+            Scope::Owner(user) => Some(user),
+            Scope::Nobody => return Err(source(SourceError::NotSignedIn)),
+        };
+        let folders = library.folders(owner).map_err(|e| source(e.into()))?;
+        keep_apart(args, &folders)?;
+        let ends = [(Month::January, 1), (Month::December, 31)]
+            .map(|(month, day)| Date::from_calendar_date(args.jahr, month, day));
+        let [Ok(from), Ok(to)] = ends else {
+            return Err(format!("Mit dem Jahr {} geht es nicht.", args.jahr));
+        };
+        let always_outdoor = args.folders.iter().map(|number| {
+            let folder = folders.get(number - 1);
+            folder.map(|folder| folder.id).ok_or_else(|| {
+                format!("Einen Fotoordner mit der Nummer {number} gibt es nicht. {LISTED}")
+            })
+        });
+        let asked = Asked {
+            from,
+            to,
+            tours: true,
+            flights: true,
+            folders: None,
+            always_outdoor: always_outdoor.collect::<Result<BTreeSet<_>, _>>()?,
+        };
+        let offset = |ms| zone.offset_min(ms);
+        let input = gather(&app, &library, &asked, &offset).map_err(source)?;
+        let maps = Maps::open(&args.data).map_err(source)?;
+        let persons = list::persons(&input);
+        let chosen = args.persons.iter().map(|number| {
+            let person = persons.get(number - 1);
+            person.map(|(id, _)| *id).ok_or_else(|| {
+                format!("Eine Person mit der Nummer {number} gibt es nicht. {LISTED}")
+            })
+        });
+        let order = ReviewOrder {
+            from,
+            to,
+            kind: args.art.into(),
+            extent: args.umfang.into(),
+            persons: chosen.collect::<Result<_, _>>()?,
+            title: args.titel.clone().unwrap_or_else(|| args.jahr.to_string()),
+            below: args
+                .darunter
+                .clone()
+                .unwrap_or_else(|| "Unterwegs".to_owned()),
+        };
+        let mut of_source = input.problems.clone();
+        if !has_library {
+            of_source.push(format!(
+                "In der Kopie fehlt {LIBRARY}: Fotos aus den Fotoordnern sind nicht dabei"
+            ));
+        }
+        // The folder itself is made by the opening of the copy.
+        let regions = std::fs::read_dir(args.data.join(REGIONS));
+        if regions.map_or(true, |mut regions| regions.next().is_none()) {
+            of_source.push(format!(
+                "In der Kopie sind keine Karten (Ordner {REGIONS}): Namen von Orten und das Relief \
+                 sind nicht dabei"
+            ));
+        }
+        of_source.extend(maps_unread(maps.unread_regions()));
+        Ok(Year {
+            outline: outline(&input, &order),
+            order,
+            input,
+            maps,
+            persons,
+            folders: folders.iter().map(|folder| folder.photos).collect(),
+            of_source,
+        })
+    }
+
+    fn remarks(&self) -> Vec<String> {
+        [&self.outline.hints[..], &self.of_source].concat()
+    }
+
+    /// Whether there would be no page with anything on it.
+    fn is_empty(&self) -> bool {
+        let counts = self.order.kind != ReviewKind::Family;
+        let numbers: NumbersPage = numbers(&self.input, &self.outline);
+        self.outline.chapters.is_empty() && !(counts && !numbers.is_empty())
+    }
+
+    fn list(&self) -> Vec<String> {
+        let list = List {
+            order: &self.order,
+            outline: &self.outline,
+            titles: &name_places(&self.input, &self.outline, &self.maps).titles,
+            input: &self.input,
+            persons: &self.persons,
+            folders: &self.folders,
+            remarks: &self.remarks(),
+        };
+        list.lines()
+    }
+}
+
+const LISTED: &str = "Welche es gibt, zeigt --liste.";
+
+/// Refuses to write into a folder with photos, wherever links lead. Which folder that is
+/// is not told.
+fn keep_apart(args: &ReviewArgs, folders: &[Folder]) -> Result<(), String> {
+    for folder in folders {
+        // One that is not to be found is nowhere to write into.
+        let photos = live::resolved(&folder.path).unwrap_or_else(|_| folder.path.clone());
+        let written = [&args.seiten, &args.work];
+        if let Some(path) = target::inside(&photos, args.output.as_deref(), &written)? {
+            return Err(format!(
+                "„{}“ liegt in einem Ordner mit Fotos. Darin ändert dieses Programm nichts, nimm \
+                 einen anderen Ordner.",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn maps_unread(regions: usize) -> Option<String> {
+    let without = "Namen von dort fehlen vielleicht";
+    match regions {
+        0 => None,
+        1 => Some(format!(
+            "Zu 1 Region der installierten Karten lässt sich die Suche nicht lesen. {without}"
+        )),
+        n => Some(format!(
+            "Zu {n} Regionen der installierten Karten lässt sich die Suche nicht lesen. {without}"
+        )),
+    }
+}
+
+/// Without names and paths.
+fn source(error: SourceError) -> String {
+    match error {
+        SourceError::NotSignedIn => "In dieser Kopie ist niemand angemeldet.".to_owned(),
+        SourceError::AccountChanged => {
+            "Das Konto in dieser Kopie hat gerade gewechselt. Schließe, was sie offen hat.".into()
+        }
+        SourceError::App(why) => {
+            format!("Die Touren und Flüge lassen sich nicht lesen: {why}")
+        }
+        SourceError::Library(why) => format!("Die Fotoordner lassen sich nicht lesen: {why}"),
+        SourceError::Maps(why) => {
+            format!("Die installierten Karten lassen sich nicht lesen ({why}).")
+        }
+    }
+}
+
+/// That there is no review, and what may be the reason.
+fn nothing_for(year: i32, reasons: &[String]) -> String {
+    let mut told = format!("Für einen Rückblick auf {year} ist nichts da.");
+    for reason in reasons {
+        told.push_str("\n  ");
+        told.push_str(reason);
+    }
+    told
+}
+
+fn is_empty(review: &Review) -> bool {
+    let pages = review.pages();
+    let mut pages = pages.iter();
+    pages.all(|page| matches!(page, ReviewPage::Cover | ReviewPage::Map))
+}
+
+fn produced(
+    year: &Year,
+    work: &Work,
+    models: Option<&ReviewModels>,
+    times: &mut Times,
+) -> Result<(Review, Vec<String>), String> {
+    let texts = models.and_then(|models| models.texts.as_ref());
+    let helpers = ReviewHelpers {
+        judge: models.map(|models| &*models.judge),
+        writers: ReviewWriters {
+            writer: texts.map(|(writer, _)| &**writer),
+            prover: texts.map(|(_, prover)| &**prover),
+        },
+    };
+    let progress = Progress::of_this_terminal();
+    let listener = Listener::new(&progress);
+    let run = ReviewRun {
+        progress: &|stage, n, all| listener.hear(stage, n, all),
+        keep: &|done| work.keep(done),
+        stop: &AtomicBool::new(false),
+        on_gone: OnGone::Plain,
+    };
+    let mut done = work.done();
+    let made = produce_review(
+        &year.order,
+        &year.outline,
+        &year.input,
+        &year.maps,
+        &work.folder.path,
+        &helpers,
+        &mut done,
+        &run,
+    );
+    listener.end(times);
+    made.map_err(|halt| match halt {
+        Halt::Failed(error) => german::error(error),
+        Halt::Stopped | Halt::Gone => "Der Rückblick ist nicht fertig geworden.".to_owned(),
+    })
+}
+
+/// As "01-deckblatt.jpg" and "05-kapitel-1-fotos.jpg", so that they lie in order.
+fn write_pages(review: &Review, work: &Path, folder: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(folder).map_err(|e| not_written(folder, &e))?;
+    for (page, number) in review.pages().into_iter().zip(1..) {
+        let name = match page {
+            ReviewPage::Cover => "deckblatt".to_owned(),
+            ReviewPage::Numbers => "zahlen".to_owned(),
+            ReviewPage::Map => "karte".to_owned(),
+            ReviewPage::Opener(chapter) => format!("kapitel-{}", chapter + 1),
+            ReviewPage::Photos(chapter, _) => format!("kapitel-{}-fotos", chapter + 1),
+            ReviewPage::Closing => "schluss".to_owned(),
+        };
+        let jpeg = review_page(review, work, page, PAGE_DPI).map_err(german::error)?;
+        let file = folder.join(format!("{number:02}-{name}.jpg"));
+        std::fs::write(&file, jpeg).map_err(|e| not_written(&file, &e))?;
+    }
+    Ok(())
+}

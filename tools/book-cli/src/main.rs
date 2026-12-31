@@ -1,5 +1,6 @@
 //! Makes a photo book as PDF from a folder or from tours in a copy of the data
-//! folder of Base, or a calendar from a folder. Photos and tours are only read.
+//! folder of Base, a calendar from a folder, or the review of a year from such a copy.
+//! Photos and tours are only read.
 
 mod calendar;
 mod cli;
@@ -7,8 +8,11 @@ mod german;
 mod live;
 mod models;
 mod progress;
+mod review;
+mod steps;
 mod target;
 mod tours;
+mod work;
 mod zone;
 
 use std::collections::HashSet;
@@ -57,6 +61,16 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stdout(), "{line}");
 }
 
+/// Lines below a head, if there are any.
+fn say_all(head: &str, lines: &[String]) {
+    if !lines.is_empty() {
+        say(head);
+        for line in lines {
+            say(&format!("  {line}"));
+        }
+    }
+}
+
 fn complain(why: &str) {
     let _ = writeln!(std::io::stderr(), "Fehler: {why}");
 }
@@ -73,6 +87,7 @@ fn run(command: Command) -> Result<(), String> {
             make_book(&source, &book, &models, &target)
         }
         Command::Calendar(args) => calendar::make(&args),
+        Command::Review(args) => review::make(&args),
         Command::Models { ollama } => {
             for line in models::list(ollama.as_deref())? {
                 say(&line);
@@ -210,25 +225,14 @@ fn make_book(
         count(pages.pages(), "Seite", "Seiten"),
         size_of(&pdf),
     ));
-    if !plain.is_empty() {
-        say("Nicht alles kam vom Modell, der Rest ist schlicht:");
-        for one in &plain {
-            say(&format!("  {one}"));
-        }
-    }
-    if !problems.is_empty() {
-        say("Nicht alles ist im Buch:");
-        for problem in &problems {
-            say(&format!("  {problem}"));
-        }
-    }
-    let coarse = too_coarse(&book);
-    if !coarse.is_empty() {
-        say("Zu grob für einen guten Druck (unter 150 dpi):");
-        for (day, dpi) in coarse {
-            say(&format!("  {day}: {dpi} dpi"));
-        }
-    }
+    say_all("Nicht alles kam vom Modell, der Rest ist schlicht:", &plain);
+    say_all("Nicht alles ist im Buch:", &problems);
+    let coarse = too_coarse(&book).into_iter();
+    let coarse = coarse.map(|(day, dpi)| format!("{day}: {dpi} dpi"));
+    say_all(
+        "Zu grob für einen guten Druck (unter 150 dpi):",
+        &coarse.collect::<Vec<_>>(),
+    );
     for warning in pages.warnings() {
         say(&format!("Hinweis vom Satz: {warning}"));
     }
@@ -275,7 +279,7 @@ fn arrange(
     let tell_loading = || {
         loading.call_once(|| {
             if any {
-                say("Ollama muss das Modell vielleicht erst laden, dann dauert der Anfang etwas.");
+                steps::tell_loading();
             }
         });
     };
@@ -305,13 +309,7 @@ fn arrange(
                         stop.store(true, Ordering::Relaxed);
                     }
                 }
-                let step = match stage {
-                    Stage::Photos => "Sehe die Fotos an",
-                    Stage::Judge => "Bewerte die Fotos",
-                    Stage::Captions => "Schreibe Unterschriften",
-                    Stage::Texts => "Schreibe Texte",
-                };
-                progress.show(step, n, all);
+                progress.show(steps::name_of(stage), n, all);
             },
             keep: &|done| {
                 *lock() = done.clone();

@@ -17,6 +17,7 @@ mod input;
 mod journeys;
 mod labels;
 mod leaf;
+mod make;
 mod map;
 mod marks;
 mod named;
@@ -63,8 +64,10 @@ pub use german::days_line;
 pub use input::{
     LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
 };
+pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};
 pub use named::{Named, name_places};
+pub use nouns::day_name;
 pub use numbers::{chapter_values, closing, day_values, numbers};
 pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, OUTLINE_VERSION, Outline, OutlineDay, ReviewKind,
@@ -72,7 +75,7 @@ pub use outline::{
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
 pub use render::{review_page, review_pdf};
-pub use shortlist::shortlist_review;
+pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
 pub use story::{ReviewWriters, TextRun};
 pub use texts::{ChapterSource, write_review};

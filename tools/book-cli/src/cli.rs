@@ -10,17 +10,22 @@ use core_book::calendar::Land;
 
 use crate::german;
 
+mod review;
+
+pub use review::ReviewArgs;
+
 const HELP: &str = "{about}\n\nAufruf: {usage}\n\n{all-args}";
 const HEADING: &str = "Angaben";
 
 #[derive(Parser)]
 #[command(
     name = "book-cli",
-    about = "Macht aus Fotos, Tracks und Notizen ein Fotobuch oder einen Fotokalender als PDF.",
+    about = "Macht aus Fotos, Tracks und Notizen ein Fotobuch, einen Fotokalender oder den Rückblick auf ein Jahr als PDF.",
     override_usage = "book-cli folder <ORDNER> -o <BUCH.PDF>\n        \
         book-cli tours --data <KOPIE> --tour <ID ODER NAME> -o <BUCH.PDF>\n        \
         book-cli tours --data <KOPIE> --list\n        \
         book-cli calendar <ORDNER> --begin <JAHR-MONAT> -o <KALENDER.PDF>\n        \
+        book-cli rueckblick --data <KOPIE> --jahr <JAHR> --art <ART> -o <RUECKBLICK.PDF>\n        \
         book-cli models",
     help_template = HELP,
     subcommand_help_heading = "Befehle",
@@ -84,6 +89,15 @@ pub enum Command {
         next_help_heading = HEADING
     )]
     Calendar(CalendarArgs),
+    /// Rückblick auf ein Jahr aus einer Kopie des Datenordners von Base
+    #[command(
+        name = "rueckblick",
+        override_usage = "book-cli rueckblick --data <KOPIE> --jahr <JAHR> --art <ART> -o <RUECKBLICK.PDF> [ANGABEN]\n        \
+            book-cli rueckblick --data <KOPIE> --jahr <JAHR> --art <ART> --liste",
+        help_template = HELP,
+        next_help_heading = HEADING
+    )]
+    Review(ReviewArgs),
     /// Zeigt die Modelle in Ollama: Name, Größe und was sie für ein Buch können
     #[command(
         override_usage = "book-cli models [ANGABEN]",
@@ -279,11 +293,12 @@ fn explained(error: &clap::Error) -> String {
         ErrorKind::InvalidSubcommand => {
             let command = named(ContextKind::InvalidSubcommand).unwrap_or_default();
             format!(
-                "Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“, „calendar“ und „models“."
+                "Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“, „calendar“, „rueckblick“ und „models“."
             )
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "Es fehlt der Befehl: „folder“, „tours“, „calendar“ oder „models“.".to_owned()
+            "Es fehlt der Befehl: „folder“, „tours“, „calendar“, „rueckblick“ oder „models“."
+                .to_owned()
         }
         ErrorKind::MissingRequiredArgument => format!("Es fehlt: {argument}."),
         ErrorKind::InvalidValue => match named(ContextKind::InvalidValue) {

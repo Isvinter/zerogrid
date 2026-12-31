@@ -23,10 +23,6 @@ impl Home {
         let args = [&["calendar", text(folder)][..], &BEGIN, more].concat();
         self.run(&args)
     }
-
-    fn json(&self, file: &str) -> Json {
-        serde_json::from_slice(&fs::read(self.path(file)).unwrap()).unwrap()
-    }
 }
 
 #[test]

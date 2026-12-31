@@ -187,3 +187,26 @@ fn forty_thousand_photos_take_little_time() {
     assert_eq!(sample.lists().len(), 10);
     assert!(begun.elapsed() < Duration::from_secs(5));
 }
+
+#[test]
+fn how_many_pages_there_will_be_is_known_before_anybody_looks_at_a_photo() {
+    let mut whole = sample();
+    let journey = whole.chapter(Journey, &row(date(3, 1), 6, Mountains, 12));
+    whole.chapter(Group, &row(date(5, 1), 6, Mountains, 12));
+    let expected = |sample: &Sample| expected_pages(&sample.input, &sample.outline, &sample.order);
+    // Cover, numbers, map and end, and an opener for each chapter.
+    let planned = |sample: &Sample| {
+        let plan = sample.planned(&crate::review::Named::default());
+        let ticked = sample.outline.chapters.iter().filter(|c| c.ticked).count();
+        let pages = plan.chapters.iter().map(|chapter| chapter.pages.len());
+        4 + ticked + pages.sum::<usize>()
+    };
+    assert!(expected(&whole).abs_diff(planned(&whole)) <= 2);
+    whole.outline.chapters[journey].ticked = false;
+    let one = expected(&whole);
+    assert!(one.abs_diff(planned(&whole)) <= 2, "{one}");
+    // A chapter none of whose photos is of use still has its page.
+    let mut bare = sample();
+    bare.chapter(Journey, &row(date(3, 1), 3, Mountains, 0));
+    assert_eq!(expected(&bare), 5);
+}

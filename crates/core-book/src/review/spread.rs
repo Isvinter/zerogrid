@@ -6,7 +6,7 @@ mod large;
 mod partition;
 mod supply;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use uuid::Uuid;
 
@@ -118,6 +118,23 @@ pub fn spread(
         numbers: large.numbers.map(|photo| supply.id(photo)),
         chapters,
     }
+}
+
+/// What each photo that can be on a page weighs, as [`spread`] sees it with the same
+/// input.
+pub(super) fn review_weights(
+    known: &[Known],
+    lists: &[Vec<Uuid>],
+    input: &ReviewInput,
+    outline: &Outline,
+    named: &Named,
+    order: &ReviewOrder,
+) -> HashMap<Uuid, f32> {
+    let supply = Supply::new(known, lists, input, outline, named, order);
+    let photos = supply.photos.iter();
+    photos
+        .map(|photo| (photo.shot.id, photo.shot.weight))
+        .collect()
 }
 
 /// What the photos `left` of a chapter do for: a weak one stands for a day that has no good

@@ -1,0 +1,120 @@
+//! The folder a calendar or a review is made in, and what a run leaves there for the
+//! next one.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use core_book::{Done, Judgement};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tempfile::{NamedTempFile, TempDir};
+use uuid::Uuid;
+
+use crate::live;
+use crate::target::{is_new, not_written};
+
+pub struct Folder {
+    pub path: PathBuf,
+    /// Gone at the end with all that is in it, unless the folder has a name.
+    temporary: Option<TempDir>,
+}
+
+impl Folder {
+    /// The folder `named`, if there is such a one, and what an earlier run kept in its
+    /// file `state`, which also tells it from any other folder. `what` is made in it,
+    /// so that a temporary one that stayed, as after Ctrl-C, can be found.
+    pub fn open<S: Default + DeserializeOwned>(
+        named: Option<&Path>,
+        what: &str,
+        state: &str,
+    ) -> Result<(Folder, S), String> {
+        let folder = match named {
+            Some(path) => Folder {
+                path: path.to_owned(),
+                temporary: None,
+            },
+            None => {
+                let prefix = format!("zerogrid-{what}-");
+                let made = tempfile::Builder::new().prefix(&prefix).tempdir();
+                let made = made.map_err(|e| {
+                    format!("Ein Ordner für die Kopien lässt sich nicht anlegen: {e}")
+                })?;
+                Folder {
+                    path: made.path().to_owned(),
+                    temporary: Some(made),
+                }
+            }
+        };
+        let state = state_in(&folder.path, state)?;
+        Ok((folder, state))
+    }
+
+    /// Makes a folder in it, if it is not there yet.
+    pub fn make(&self, name: &str) -> Result<(), String> {
+        let folder = self.path.join(name);
+        std::fs::create_dir_all(&folder).map_err(|e| not_written(&folder, &e))
+    }
+
+    /// Writes a file whole or not at all, for the user's eyes only. Nothing in
+    /// a folder that goes at the end.
+    pub fn write(&self, name: &str, content: &impl Serialize) -> std::io::Result<()> {
+        if self.temporary.is_some() {
+            return Ok(());
+        }
+        let mut file = NamedTempFile::new_in(&self.path)?;
+        file.write_all(&serde_json::to_vec(content)?)?;
+        file.persist(self.path.join(name))?;
+        Ok(())
+    }
+}
+
+/// What an earlier run left in `folder`, if it is not new.
+fn state_in<S: Default + DeserializeOwned>(folder: &Path, name: &str) -> Result<S, String> {
+    live::check_outside(folder)?;
+    if is_new(folder) {
+        return Ok(S::default());
+    }
+    let state = folder.join(name);
+    let Ok(json) = std::fs::read(&state) else {
+        return Err(format!(
+            "„{}“ muss ein neuer oder leerer Ordner sein, oder einer von einem früheren Aufruf.",
+            folder.display()
+        ));
+    };
+    serde_json::from_slice(&json).map_err(|_| {
+        format!(
+            "„{}“ ist beschädigt. Nimm einen neuen Ordner.",
+            state.display()
+        )
+    })
+}
+
+/// What is finished of the photos.
+#[derive(Default, Serialize, Deserialize)]
+pub struct Judged {
+    /// Without marks: these are of a model each.
+    photos: Done,
+    marks: BTreeMap<String, BTreeMap<Uuid, Option<Judgement>>>,
+}
+
+impl Judged {
+    /// With the marks of this model only.
+    pub fn done(&self, model: Option<&str>) -> Done {
+        let marks = model.and_then(|name| self.marks.get(name));
+        Done {
+            marks: marks.cloned().unwrap_or_default(),
+            ..self.photos.clone()
+        }
+    }
+
+    pub fn keep(&mut self, model: Option<&str>, done: &Done) {
+        self.photos = Done {
+            marks: BTreeMap::new(),
+            ..done.clone()
+        };
+        if let Some(model) = model {
+            self.marks.insert(model.to_owned(), done.marks.clone());
+        }
+    }
+}

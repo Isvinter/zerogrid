@@ -7,6 +7,8 @@ mod server;
 
 #[path = "cli/calendar.rs"]
 mod calendar;
+#[path = "cli/review.rs"]
+mod review;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,7 +25,7 @@ use core_app::{App, AppListener, MediaInput, MediaKind, MediaSource, RecordingSt
 use core_location::{Fix, SourceStatus};
 use core_storage::{AccountRow, Storage};
 use exif::experimental::Writer;
-use exif::{Field, In, Tag, Value};
+use exif::{Field, In, Rational, Tag, Value};
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value as Json, json};
@@ -72,6 +74,10 @@ impl Home {
     fn run(&self, args: &[&str]) -> Output {
         self.command().args(args).output().unwrap()
     }
+
+    fn json(&self, file: &str) -> Json {
+        serde_json::from_slice(&fs::read(self.path(file)).unwrap()).unwrap()
+    }
 }
 
 fn text(path: &Path) -> &str {
@@ -112,6 +118,11 @@ fn needs_ffmpeg() {
 
 /// A photo of 1200 x 900 with a pattern of its own, taken at `time`.
 fn photo(file: &Path, seed: u32, time: Option<&str>) {
+    photo_at(file, seed, time, None);
+}
+
+/// The same, taken at a place in the north and east.
+fn photo_at(file: &Path, seed: u32, time: Option<&str>, place: Option<[f64; 2]>) {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         let cell = (x / 100 * (seed * 7 + 3) + y / 100 * (seed * 5 + 1)) % 11;
         // The pattern comes again after 11, the photo must not.
@@ -122,14 +133,34 @@ fn photo(file: &Path, seed: u32, time: Option<&str>) {
     JpegEncoder::new_with_quality(&mut jpeg, 90)
         .encode_image(&picture)
         .unwrap();
-    if let Some(time) = time {
-        let field = Field {
-            tag: Tag::DateTimeOriginal,
-            ifd_num: In::PRIMARY,
-            value: Value::Ascii(vec![time.as_bytes().to_vec()]),
+    let text = |tag, text: &str| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![text.as_bytes().to_vec()]),
+    };
+    let degrees = |tag, value: f64| {
+        let whole = Rational {
+            num: (value * 1e7).round() as u32,
+            denom: 10_000_000,
         };
+        let none = Rational { num: 0, denom: 1 };
+        Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![whole, none, none]),
+        }
+    };
+    let mut fields = Vec::new();
+    fields.extend(time.map(|time| text(Tag::DateTimeOriginal, time)));
+    if let Some([lat, lon]) = place {
+        fields.push(text(Tag::GPSLatitudeRef, "N"));
+        fields.push(degrees(Tag::GPSLatitude, lat));
+        fields.push(text(Tag::GPSLongitudeRef, "E"));
+        fields.push(degrees(Tag::GPSLongitude, lon));
+    }
+    if !fields.is_empty() {
         let mut writer = Writer::new();
-        writer.push_field(&field);
+        fields.iter().for_each(|field| writer.push_field(field));
         let mut tiff = Cursor::new(Vec::new());
         writer.write(&mut tiff, false).unwrap();
         let tiff = tiff.into_inner();
@@ -838,13 +869,14 @@ fn a_wrong_call_is_explained_in_german() {
         &["folder", "--help"],
         &["tours", "-h"],
         &["calendar", "-h"],
+        &["rueckblick", "-h"],
     ] {
         let o = home.run(args);
         succeeds(&o);
         let out = stdout(&o);
         assert!(out.contains("Aufruf:"), "{out}");
         assert!(
-            ["models", "--judge-model", "--plain"]
+            ["models", "--judge-model", "--plain", "--ohne-modell"]
                 .iter()
                 .any(|part| out.contains(part)),
             "{out}"

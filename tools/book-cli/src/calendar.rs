@@ -7,15 +7,14 @@ mod work;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, Once, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use core_book::calendar::{
     Calendar, CalendarOrder, Holidays, LeftOut, Offer, OwnDay, Page, calendar_page, calendar_pdf,
     coarse, no_room, produce_calendar, year_title,
 };
 use core_book::{
-    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, Stage, from_folder, other_formats,
+    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, from_folder, other_formats,
 };
 use face_prints::{Model, ModelError};
 use photo_library::print_of;
@@ -26,8 +25,9 @@ use self::work::Work;
 use crate::cli::CalendarArgs;
 use crate::german::{self, count};
 use crate::progress::Progress;
-use crate::target::{Target, not_written, size_of};
-use crate::{check_tools, live, models, say};
+use crate::steps::{Listener, Times};
+use crate::target::{self, Target, not_written, size_of};
+use crate::{check_tools, live, models, say, say_all};
 
 const SHEET_DPI: f32 = 150.0;
 
@@ -38,16 +38,6 @@ struct Dated {
     print: [u8; 32],
     file: PathBuf,
     taken: LocalTime,
-}
-
-/// How long each step took, in their order.
-#[derive(Default)]
-struct Times(Vec<(&'static str, Duration)>);
-
-impl Times {
-    fn add(&mut self, step: &'static str, since: Instant) {
-        self.0.push((step, since.elapsed()));
-    }
 }
 
 pub fn make(args: &CalendarArgs) -> Result<(), String> {
@@ -116,16 +106,17 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
         return Err(nothing_for("ist kein Foto zu gebrauchen", &remarks));
     }
     // Before anything else can fail: the model took long.
-    let written = work.write("calendar.json", &calendar);
-    written.map_err(|e| not_written(&work.folder.join("calendar.json"), &e))?;
+    let written = work.folder.write("calendar.json", &calendar);
+    written.map_err(|e| not_written(&work.folder.path.join("calendar.json"), &e))?;
 
     say("Setze die Seiten …");
     let since = Instant::now();
-    let pdf = calendar_pdf(&calendar, &work.folder, Purpose::Screen).map_err(german::error)?;
+    let pdf = calendar_pdf(&calendar, &work.folder.path, Purpose::Screen);
+    let pdf = pdf.map_err(german::error)?;
     times.add("Seiten setzen", since);
     target.write(&pdf)?;
     if let Some(folder) = &args.sheets {
-        write_sheets(&calendar, &work.folder, folder)?;
+        write_sheets(&calendar, &work.folder.path, folder)?;
     }
     say(&format!(
         "Fertig: {} ({}, {})",
@@ -134,34 +125,20 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
         size_of(&pdf),
     ));
     tell_problems(&calendar, &remarks);
-    say("Gedauert hat es:");
-    for (step, took) in &times.0 {
-        let seconds = format!("{:.1} s", took.as_secs_f32()).replace('.', ",");
-        say(&format!("  {step}: {seconds}"));
-    }
+    times.tell();
     Ok(())
 }
 
 /// Refuses to write into the folder with the photos, wherever links lead.
 fn keep_apart(args: &CalendarArgs) -> Result<(), String> {
     let photos = live::resolved(&args.folder)?;
-    let refuse = |path: &Path| {
-        Err(format!(
+    let folders = [&args.sheets, &args.work];
+    if let Some(path) = target::inside(&photos, args.output.as_deref(), &folders)? {
+        return Err(format!(
             "„{}“ liegt im Ordner mit den Fotos. Darin ändert dieses Programm nichts, nimm einen \
              anderen Ordner.",
             path.display()
-        ))
-    };
-    // The name of the PDF is written, even if there is a link of this name.
-    if let Some(pdf) = &args.output
-        && live::name_place(pdf)?.starts_with(&photos)
-    {
-        return refuse(pdf);
-    }
-    for folder in [&args.sheets, &args.work].into_iter().flatten() {
-        if live::resolved(folder)?.starts_with(&photos) {
-            return refuse(folder);
-        }
+        ));
     }
     // Then the photos are what an earlier run left there.
     if let Some(work) = &args.work
@@ -326,47 +303,21 @@ fn produced(
     progress: &Progress<std::io::Stdout>,
     times: &mut Times,
 ) -> Result<(Calendar, Vec<String>), String> {
-    let loading = Once::new();
-    // When the copying and the judging were last heard of.
-    let since = Instant::now();
-    let ends = Mutex::new([None; 2]);
+    let listener = Listener::new(progress);
     let run = Run {
-        progress: &|stage, n, all| {
-            let (step, at) = match stage {
-                Stage::Photos => ("Sehe die Fotos an", 0),
-                _ => ("Bewerte die Fotos", 1),
-            };
-            if at == 1 {
-                loading.call_once(|| {
-                    say(
-                        "Ollama muss das Modell vielleicht erst laden, dann dauert der Anfang etwas.",
-                    );
-                });
-            }
-            ends.lock().unwrap_or_else(PoisonError::into_inner)[at] = Some(Instant::now());
-            progress.show(step, n, all);
-        },
+        progress: &|stage, n, all| listener.hear(stage, n, all),
         keep: &|done| work.keep(done),
         stop: &AtomicBool::new(false),
         on_gone: OnGone::Plain,
     };
     let mut done = work.done();
-    let made = produce_calendar(order, own, offers, &work.folder, judge, &mut done, &run);
-    progress.end();
+    let folder = &work.folder.path;
+    let made = produce_calendar(order, own, offers, folder, judge, &mut done, &run);
+    listener.end(times);
     let made = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped | Halt::Gone => "Der Kalender ist nicht fertig geworden.".to_owned(),
     })?;
-    let ends = ends.into_inner().unwrap_or_else(PoisonError::into_inner);
-    let steps = ["Kopieren und Messen", "Bewerten"].into_iter().zip(ends);
-    let mut before = since;
-    for (step, end) in steps {
-        if let Some(end) = end {
-            times.0.push((step, end - before));
-            before = end;
-        }
-    }
-    times.add("Auswählen und Verteilen", before);
     Ok(made)
 }
 
@@ -389,20 +340,12 @@ fn write_sheets(calendar: &Calendar, work: &Path, folder: &Path) -> Result<(), S
 }
 
 fn tell_problems(calendar: &Calendar, remarks: &[String]) {
-    let told = |head: &str, lines: Vec<String>| {
-        if !lines.is_empty() {
-            say(head);
-            for line in lines {
-                say(&format!("  {line}"));
-            }
-        }
-    };
-    told("Zu beachten:", remarks.to_vec());
+    say_all("Zu beachten:", remarks);
     let grob = coarse(calendar).into_iter();
     let grob = grob.map(|(page, dpi)| format!("{}: {dpi} dpi", calendar.page_name(page)));
-    told(
+    say_all(
         "Zu grob für einen guten Druck (unter 150 dpi):",
-        grob.collect(),
+        &grob.collect::<Vec<_>>(),
     );
     let left_out = no_room(calendar).into_iter().map(|(sheet, entry, why)| {
         let why = match why {
@@ -412,5 +355,5 @@ fn tell_problems(calendar: &Calendar, remarks: &[String]) {
         let sheet = calendar.page_name(Page::Month(sheet));
         format!("{sheet}, {}.: {} ({why})", entry.day, entry.text)
     });
-    told("Nicht in der Leiste:", left_out.collect());
+    say_all("Nicht in der Leiste:", &left_out.collect::<Vec<_>>());
 }

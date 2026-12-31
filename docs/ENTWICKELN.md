@@ -137,6 +137,14 @@ Echte GPX-Aufzeichnungen in `fixtures/gpx/real/` werden von den Tests automatisc
 eingelesen. Stehen in `reference.json` Vergleichswerte einer anderen App, wird die
 Abweichung geprüft.
 
+**Jahresrückblick:** `book-cli rueckblick` macht ihn aus einer Kopie des Datenordners, die Schritte stehen in
+[KOMMANDOZEILE.md](KOMMANDOZEILE.md#jahresrückblick). `review_source::gather` liest Touren, Flüge, Fotos und Personen,
+`core_book::review::outline` macht daraus die Gliederung, `produce_review` kopiert und bewertet die Fotos, verteilt sie
+und lässt die Kapiteltexte schreiben und prüfen. Was fertig ist, steht in `ReviewDone`: Mit demselben Stand entsteht
+Byte für Byte dasselbe PDF, und ein Text entsteht neu, wenn sich die Tatsachen seines Kapitels geändert haben. Die Tests
+in `tools/book-cli/tests/cli/review.rs` legen sich einen erfundenen Datenordner an und fragen das gespielte Ollama; sie
+brauchen `ffmpeg`.
+
 ## Aufbau
 
 | Pfad | Inhalt |
@@ -149,7 +157,7 @@ Abweichung geprüft.
 | `crates/core-routing` | Routenprofile, Router-Schnittstelle, Valhalla (Feature `valhalla`), manuelle Route, DIN-Gehzeit |
 | `crates/core-app` | Anwendungsdienste; einzige Schnittstelle für Oberflächen |
 | `crates/picture-tools` | Fotos mit ffmpeg lesen: Format erkennen, aufrecht drehen, HEIC-Kacheln zusammensetzen |
-| `crates/core-book` | Fotobuch und Fotokalender: Quelle (Ordner; Touren mit Feature `tours`), Auswahl der Fotos, Aufteilung, Satz mit Typst; braucht Rust 1.92, `core-app` kennt es nicht |
+| `crates/core-book` | Fotobuch, Fotokalender und Jahresrückblick: Quelle (Ordner; Touren mit Feature `tours`), Auswahl der Fotos, Aufteilung, Satz mit Typst; braucht Rust 1.92, `core-app` kennt es nicht |
 | `crates/review-source` | Was in einen Jahresrückblick kommt: Touren, Flüge, Fotos und Personen eines Kontos aus `core-app` und `photo-library`, als reine Daten für `core_book::review`; ändert nichts |
 | `crates/ollama-model` | Fotos bewerten und Texte schreiben mit Ollama auf diesem Rechner; Feature `test-server`: ein gespieltes Ollama für Tests und die Selbsttests der Fotobücher, Fotos und Fotokalender |
 | `apps/base/src-tauri` | Tauri-Hülle: Commands und Events, keine Fachlogik |
@@ -158,7 +166,7 @@ Abweichung geprüft.
 | `apps/trail` | iOS-App (SwiftUI, MapLibre Native, valhalla-mobile): Karte, Regionsverwaltung und Übernahme vom Desktop, Position, Routenplanung; keine Fachlogik |
 | `crates/region-builder` | nur Desktop: Regionen in der App bauen – Beschreibung, Wahl der Geofabrik-Auszüge, Lauf des Bauskripts mit Fortschritt und Abbruch |
 | `tools/track-cli` | Kommandozeile für Statistik und Tests |
-| `tools/book-cli` | Kommandozeile für Fotobuch und Fotokalender, siehe [KOMMANDOZEILE.md](KOMMANDOZEILE.md#fotobuch) |
+| `tools/book-cli` | Kommandozeile für Fotobuch, Fotokalender und Jahresrückblick, siehe [KOMMANDOZEILE.md](KOMMANDOZEILE.md#fotobuch) |
 | `tools/call-cli` | Kommandozeile für Anrufe ohne Ton, zum Prüfen von Server und Kern |
 | `tools/slope-tiles` | Hangneigungskacheln aus Höhenkacheln |
 | `tools/contour-tiles` | Höhenlinien als Vektorkacheln aus Höhenkacheln |

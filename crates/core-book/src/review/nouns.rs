@@ -91,6 +91,15 @@ pub(super) fn doing(what: DayKind) -> Option<&'static str> {
 
 const ON_THE_WAY: &str = "unterwegs";
 
+/// What a day is called in the list of an outline.
+pub fn day_name(what: DayKind) -> &'static str {
+    match what {
+        DayKind::Tour(activity) => of_tour(activity).one,
+        DayKind::Flight => of_tour(Activity::Flight).one,
+        what => of_day(what).map_or("Tag zu Hause", |noun| noun.one),
+    }
+}
+
 /// How days of all these kinds were spent, to go behind "Tage"; empty if there is nothing
 /// to say. "unterwegs, meist mit dem Rad," if most were of one kind.
 pub(super) fn spent(kinds: impl IntoIterator<Item = DayKind>) -> String {
@@ -141,5 +150,24 @@ pub(super) fn listed(parts: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [first @ .., last] => format!("{} und {last}", first.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_in_the_list_is_called_what_it_was() {
+        for (what, name) in [
+            (DayKind::Tour(Activity::Bike), "Radtour"),
+            (DayKind::Tour(Activity::Flight), "Gleitschirmflug"),
+            (DayKind::Flight, "Gleitschirmflug"),
+            (DayKind::Ski, "Skitag"),
+            (DayKind::Away, "Tag unterwegs"),
+            (DayKind::Home, "Tag zu Hause"),
+        ] {
+            assert_eq!(day_name(what), name);
+        }
     }
 }

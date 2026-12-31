@@ -418,3 +418,83 @@ mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-�
 | `kind` | `{"birthday": {"born": 2025}}`: Geburtstag, im Kalender „Emma wird 3“; `{"birthday": {}}`: ohne Geburtsjahr, „Geburtstag Opa“; `"yearly"`: jedes Jahr; `{"once": 2028}`: nur in diesem Jahr |
 
 Ein Tag am 29. Februar steht in anderen Jahren am 28.
+
+## Jahresrückblick
+
+`book-cli rueckblick` macht aus den Touren, Flügen und Fotos eines Jahres ein Buch als PDF, A4 quer: Deckblatt, das Jahr
+in Zahlen, eine Karte, Kapitel mit Fotos und ein Schluss. Auch dieser Befehl braucht `ffmpeg` (siehe
+[Fotobuch](#fotobuch)) und arbeitet nur mit einer **Kopie** des Datenordners. Den Ordner, mit dem Base selbst arbeitet,
+lehnt er ab.
+
+1. Base beenden. Sonst kann die Kopie unvollständig sein.
+2. Den Datenordner kopieren, so weit der Rückblick ihn braucht: Datenbank, Fotoordner und Personen, Karten, Fotos der
+   Touren. Die Karten können viele Gigabyte haben. Den Block als Ganzes einfügen; der Ordner `~/base-kopie` darf vorher
+   nicht da sein, sonst passiert nichts:
+
+   ```sh
+   mkdir ~/base-kopie &&
+   cp ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite* ~/base-kopie/ &&
+   cp ~/.local/share/de.zeibig.zerogrid.base/photos.sqlite* ~/base-kopie/ &&
+   cp -r ~/.local/share/de.zeibig.zerogrid.base/media ~/base-kopie/ &&
+   cp -r ~/.local/share/de.zeibig.zerogrid.base/regions ~/base-kopie/
+   ```
+
+   Ohne `photos.sqlite` fehlen die Fotos aus den Fotoordnern, ohne `regions` die Namen von Orten und das Relief; das
+   Programm sagt es. Die Fotos aus den Fotoordnern liest es dort, wo sie liegen, und ändert sie nicht.
+3. Base darf jetzt wieder laufen. Die Gliederung ansehen; das dauert nicht lange und fragt kein Modell:
+
+   ```sh
+   cargo run --release -p book-cli -- rueckblick --data ~/base-kopie --jahr 2025 --art gemischt --liste
+   ```
+4. Den Rückblick machen:
+
+   ```sh
+   cargo run --release -p book-cli -- rueckblick --data ~/base-kopie --jahr 2025 --art gemischt --work ~/rueckblick-arbeit -o ~/Schreibtisch/rueckblick.pdf
+   ```
+5. Wenn du die Kopie und den Arbeitsordner nicht mehr brauchst, löschen. Der Befehl fragt nicht nach:
+
+   ```sh
+   rm -r ~/base-kopie ~/rueckblick-arbeit
+   ```
+
+Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die Kopie deshalb
+nicht in Base zurück; sie ist kein Backup.
+
+| Angabe | Wirkung |
+|---|---|
+| `--art outdoor` | was hineinkommt: `outdoor`, `familie` (ohne Zahlen) oder `gemischt` |
+| `--umfang knapp` | etwa 20 Seiten; `normal` etwa 40, `ausfuehrlich` etwa 60; ohne Angabe `normal` |
+| `--titel "Unser Jahr"` | Titel auf dem Deckblatt; ohne Angabe das Jahr |
+| `--darunter "Berge und Meer"` | Zeile unter dem Titel; ohne Angabe „Unterwegs“ |
+| `--person 1` | Fotos dieser Person gehen vor; mehrmals möglich, die Nummern zeigt `--liste` |
+| `--ordner-outdoor 2` | alle Fotos dieses Fotoordners zählen als draußen; mehrmals möglich, die Nummern zeigt `--liste` |
+| `--stichworte ~/stichworte.txt` | was in den Kapiteltexten vorkommen soll, siehe unten |
+| `--liste` | zeigt nur die Gliederung und die Nummern, schreibt kein PDF |
+| `--login alex` | Konto, dessen Touren und Fotos gemeint sind; nur nötig, wenn das Programm danach fragt |
+| `--druck` | 3 mm Beschnitt und Fotos bis 300 dpi, am Ende leere Seiten bis zum Vielfachen von vier |
+| `--seiten ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
+| `--work ~/rueckblick-arbeit` | behält, was fertig ist; ein zweiter Aufruf macht damit weiter |
+| `--force` | ersetzt ein PDF, das es schon gibt |
+| `--foto-modell gemma4:31b` | Modell, das die Fotos bewertet und die Texte prüft |
+| `--text-modell gemma4:31b` | Modell, das die Kapiteltexte schreibt |
+| `--ohne-modell` | fragt kein Modell; die Texte bleiben schlicht |
+| `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
+
+Personen und Fotoordner nennt das Programm nie mit Namen oder Pfad. Die Person auf den meisten Fotos des Jahres hat die
+Nummer 1.
+
+**Stichworte** stehen in einer Textdatei, je Zeile die Nummer eines Kapitels aus `--liste` und ein Text. Kapitel, die
+ein Monat sind, haben keinen Text:
+
+```text
+1: Emmas erste Skitage
+2: Gegenwind am zweiten Tag, Zelt vergessen
+```
+
+**Texte.** Jeden Kapiteltext prüft ein zweiter Durchgang gegen die Tatsachen. Besteht er nicht, oder kann das
+Modell aus `--foto-modell` nur bewerten, steht ein schlichter Satz da, und das Programm sagt, bei wie vielen Kapiteln.
+
+**Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die Noten und die Texte jedes Modells im genannten Ordner.
+Ein zweiter Aufruf kopiert und fragt nur, was noch fehlt, auch mit anderen Angaben. Texte entstehen neu, wenn sich an
+ihrem Kapitel etwas geändert hat. Ohne `--work` liegen die Kopien in einem vorläufigen Ordner `/tmp/zerogrid-rueckblick-…`,
+den das Programm am Ende löscht; nach Strg+C bleibt er liegen, und du kannst ihn löschen.
