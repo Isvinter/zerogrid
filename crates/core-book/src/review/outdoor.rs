@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::home::{is_away, metres};
 use super::pieces::in_time;
-use super::words::{Sense, sense};
+use super::words::{Dictionary, Meaning, Sense};
 use super::{DayKind, PhotoFrom, ReviewInput, ReviewPhoto};
 use crate::calendar::has_clock;
 
@@ -26,10 +26,11 @@ pub(super) fn outdoor_days(
 ) -> Vec<(Date, DayKind, Vec<Uuid>)> {
     let mut days: BTreeMap<Date, Vec<Heard>> = BTreeMap::new();
     let free = input.photos.iter().filter(|p| p.from == PhotoFrom::None);
+    let mut dictionary = Dictionary::default();
     for photo in free {
         let heard = Heard {
             photo,
-            sense: sense(&photo.words),
+            means: dictionary.meaning(&photo.words),
             away: photo.place.map(|place| is_away(home, place)),
         };
         days.entry(photo.offer.taken.date())
@@ -38,6 +39,7 @@ pub(super) fn outdoor_days(
     }
     let days = days.into_iter().filter_map(|(date, mut photos)| {
         photos.sort_by_key(|heard| in_time(heard.photo));
+        hear_lifts(&mut photos);
         let (kind, photos) = day_outdoors(&photos)?;
         Some((date, kind, photos))
     });
@@ -46,19 +48,29 @@ pub(super) fn outdoor_days(
 
 struct Heard<'a> {
     photo: &'a ReviewPhoto,
-    sense: Sense,
+    means: Meaning,
     /// `None`: nobody knows where it was taken.
     away: Option<bool>,
 }
 
 impl Heard<'_> {
     fn is_sure(&self) -> bool {
-        matches!(self.sense, Sense::Outdoors(_))
+        matches!(self.means.sense, Sense::Outdoors(_))
     }
 
     /// Whether it helps to make a day one outdoors. At home it does not.
     fn counts(&self) -> bool {
-        self.sense != Sense::Nothing && self.away != Some(false)
+        self.means.sense != Sense::Nothing && self.away != Some(false)
+    }
+}
+
+/// On a day with snow or skiing a lift or a piste is a sign of skiing, too.
+fn hear_lifts(photos: &mut [Heard]) {
+    let ski = Sense::Outdoors(DayKind::Ski);
+    let mut away = photos.iter().filter(|heard| heard.away != Some(false));
+    if away.any(|heard| heard.means.sense == ski || heard.means.snow) {
+        let lifts = photos.iter_mut().filter(|heard| heard.means.lift);
+        lifts.for_each(|heard| heard.means.sense = ski);
     }
 }
 
@@ -72,7 +84,7 @@ fn day_outdoors(photos: &[Heard]) -> Option<(DayKind, Vec<Uuid>)> {
     let makes_it =
         |heard: &Heard| heard.photo.always_outdoor || (!made_by.is_empty() && heard.counts());
     let kinds = photos.iter().filter(|heard| makes_it(heard));
-    let kinds = kinds.filter_map(|heard| match heard.sense {
+    let kinds = kinds.filter_map(|heard| match heard.means.sense {
         Sense::Outdoors(kind) => Some(kind),
         _ => None,
     });

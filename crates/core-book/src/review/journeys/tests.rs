@@ -2,8 +2,10 @@ use core_track::Activity::*;
 use time::Duration;
 use uuid::Uuid;
 
+use crate::describe::Shows;
 use crate::review::testing::*;
 use crate::review::*;
+use crate::when::LocalTime;
 
 /// Bike tours, each on a day of August and from so many kilometres to so many, with
 /// two photos.
@@ -59,35 +61,196 @@ fn a_night_away_is_further_than_15_km_from_home() {
     assert_eq!(night(15.1), [[3, 4]]);
 }
 
-#[test]
-fn other_days_away_may_have_one_day_between() {
-    let hikes = |days: &[u8]| {
-        let mut input = at_home();
-        for (id, &day) in (1..).zip(days) {
-            // Not where the last one ended.
-            let place = km(50.0 + 20.0 * id as f64);
-            add_tour(&mut input, tour(id, Hike, date(8, day), [place, place]), 1);
-        }
-        journeys(&outdoor(&input))
-    };
-    assert!(hikes(&[3]).is_empty());
-    assert_eq!(hikes(&[3, 4]), [[3, 4]]);
-    assert_eq!(hikes(&[3, 5, 7]), [[3, 5, 7]]);
-    assert!(hikes(&[3, 6]).is_empty());
+/// Hikes, each on a day of August and at one place, with two photos.
+fn hikes(days: &[(u8, f64)]) -> ReviewInput {
+    let mut input = at_home();
+    for &(day, north) in days {
+        let hike = tour(day.into(), Hike, date(8, day), [km(north); 2]);
+        add_tour(&mut input, hike, 2);
+    }
+    input
+}
+
+/// A photo of a day of August that shows nobody, so many minutes after midnight.
+fn seen(day: u8, minute: i64, north: f64) -> ReviewPhoto {
+    let id = 10_000 * u128::from(day) + minute as u128;
+    photo(id, at(date(8, day), minute), Some(km(north)))
+}
+
+/// The journeys of two hikes 50 km away on the 3rd and another day, with these photos.
+fn two_hikes(next: u8, photos: &[ReviewPhoto]) -> Vec<Vec<u8>> {
+    let mut input = hikes(&[(3, 50.0), (next, 50.0)]);
+    input.photos.extend_from_slice(photos);
+    journeys(&outdoor(&input))
 }
 
 #[test]
-fn other_days_are_away_further_than_15_km() {
-    let at = |north| {
-        let mut input = at_home();
-        for day in [3, 4] {
-            let hike = tour(day.into(), Hike, date(8, day), [km(north); 2]);
-            add_tour(&mut input, hike, 1);
-        }
+fn far_away_two_days_are_a_journey_and_may_have_one_between() {
+    let far = |days: &[u8]| {
+        let days: Vec<_> = days
+            .iter()
+            .map(|&day| (day, 200.0 + f64::from(day)))
+            .collect();
+        journeys(&outdoor(&hikes(&days)))
+    };
+    assert!(far(&[3]).is_empty());
+    assert_eq!(far(&[3, 4]), [[3, 4]]);
+    assert_eq!(far(&[3, 5, 7]), [[3, 5, 7]]);
+    assert!(far(&[3, 6]).is_empty());
+}
+
+#[test]
+fn without_a_proof_both_days_have_to_be_further_than_150_km() {
+    let at = |a, b| journeys(&outdoor(&hikes(&[(3, a), (4, b)])));
+    assert_eq!(at(150.1, 150.1), [[3, 4]]);
+    assert!(at(149.9, 150.1).is_empty() && at(150.1, 149.9).is_empty());
+}
+
+#[test]
+fn three_days_in_a_row_are_a_journey_but_two_are_day_trips() {
+    let near = |days: &[u8]| {
+        let days: Vec<_> = days.iter().map(|&day| (day, 50.0)).collect();
+        journeys(&outdoor(&hikes(&days)))
+    };
+    assert!(near(&[3, 4]).is_empty());
+    assert_eq!(near(&[3, 4, 5]), [[3, 4, 5]]);
+    assert!(near(&[3, 5, 7]).is_empty());
+    // The one after a day at an unknown place may be a day trip.
+    assert_eq!(near(&[3, 4, 5, 7]), [[3, 4, 5]]);
+    // They are single days then, which can be a group.
+    let outline = outdoor(&hikes(&[(3, 50.0), (10, 50.0), (11, 50.0)]));
+    assert_eq!(outline.chapters.len(), 1);
+    assert_eq!(outline.chapters[0].kind, ChapterKind::Group);
+}
+
+#[test]
+fn three_days_near_home_are_none() {
+    let days = |north| hikes(&[(3, north), (4, north), (5, north)]);
+    assert!(journeys(&outdoor(&days(14.9))).is_empty());
+    assert_eq!(journeys(&outdoor(&days(15.1))), [[3, 4, 5]]);
+}
+
+#[test]
+fn a_night_away_is_proved_from_21_to_7() {
+    assert_eq!(two_hikes(4, &[seen(3, 21 * 60, 50.0)]), [[3, 4]]);
+    assert!(two_hikes(4, &[seen(3, 21 * 60 - 1, 50.0)]).is_empty());
+    assert_eq!(two_hikes(4, &[seen(4, 7 * 60 - 1, 50.0)]), [[3, 4]]);
+    assert!(two_hikes(4, &[seen(4, 7 * 60, 50.0)]).is_empty());
+    assert_eq!(two_hikes(5, &[seen(3, 22 * 60, 50.0)]), [[3, 5]]);
+    // A recording proves it as well.
+    let mut input = hikes(&[(3, 50.0), (4, 50.0)]);
+    input.tours[0].line[1].time = Some(at(date(8, 3), 22 * 60));
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+}
+
+#[test]
+fn who_was_at_home_in_between_was_on_no_journey() {
+    let far = || hikes(&[(3, 200.0), (5, 200.0)]);
+    let with = |photos: &[ReviewPhoto]| {
+        let mut input = far();
+        input.photos.extend_from_slice(photos);
         journeys(&outdoor(&input))
     };
-    assert!(at(14.9).is_empty());
-    assert_eq!(at(15.1), [[3, 4]]);
+    assert_eq!(with(&[]), [[3, 5]]);
+    assert!(with(&[seen(4, 700, 0.0)]).is_empty());
+    assert!(with(&[seen(3, 1300, 14.9)]).is_empty());
+    assert!(with(&[seen(5, 400, 0.0)]).is_empty());
+    // Before and after it does not matter, and only a day does not tell when.
+    assert_eq!(with(&[seen(3, 400, 0.0), seen(5, 1300, 0.0)]), [[3, 5]]);
+    assert_eq!(with(&[seen(4, 0, 0.0)]), [[3, 5]]);
+    // Not even a night away before helps.
+    let night = [seen(3, 1300, 200.0), seen(4, 700, 0.0)];
+    assert!(with(&night).is_empty());
+    // A round from the front door is a proof, and also a drive that is left out.
+    for standing in [Standing::Counts, Standing::LeftOut] {
+        let mut input = far();
+        let mut round = tour(50, Hike, date(8, 4), [HOME, HOME]);
+        round.standing = standing;
+        input.tours.push(round);
+        assert!(journeys(&outdoor(&input)).is_empty());
+    }
+}
+
+#[test]
+fn a_second_camera_at_home_proves_nothing() {
+    // While somebody was away until the evening, another one took photos at home.
+    let evening = seen(4, 1200, 200.0);
+    let days = [(3, 200.0), (4, 200.0), (5, 200.0)];
+    let with = |photos: &[ReviewPhoto]| {
+        let mut input = hikes(&days);
+        input.photos.extend_from_slice(photos);
+        input
+    };
+    let both = [evening, seen(4, 800, 0.0), seen(4, 1300, 0.0)];
+    assert_eq!(journeys(&outdoor(&with(&both))), [[3, 4, 5]]);
+    // Alone the later one is a proof.
+    let input = with(&both[2..]);
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+    // A recording that ends at home always is.
+    let mut input = with(&both);
+    let mut back = tour(50, Hike, date(8, 4), [HOME, HOME]);
+    (back.start, back.end) = (at(date(8, 4), 1260), at(date(8, 4), 1320));
+    for point in &mut back.line {
+        point.time = Some(back.start);
+    }
+    input.tours.push(back);
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+}
+
+#[test]
+fn a_journey_is_one_whoever_is_on_its_photos() {
+    // Ten days far away, with somebody on every third.
+    let mut input = at_home();
+    for day in 1..=10 {
+        let id = 100 * u128::from(day);
+        let photos = match day % 3 {
+            1 => people(id, date(8, day), 2, km(900.0)),
+            _ => views(id, date(8, day), 2, "Kirche", km(900.0)),
+        };
+        input.photos.extend(photos);
+    }
+    for kind in [ReviewKind::Family, ReviewKind::Mixed] {
+        assert_eq!(journeys(&outlined(&input, kind)), [[1, 4, 7, 10]]);
+    }
+    assert!(outdoor(&input).chapters.is_empty());
+
+    // Seven hikes far away, with somebody known on some.
+    let days: Vec<_> = (1..=7).map(|day| (day, 500.0)).collect();
+    let mut input = hikes(&days);
+    let emma = Uuid::from_u128(1 << 100);
+    for photo in &mut input.photos {
+        if [1, 4, 7].contains(&(photo.offer.id.as_u128() / 100)) {
+            photo.offer.persons = vec![emma];
+        }
+    }
+    let family = outlined(&input, ReviewKind::Family);
+    assert_eq!(journeys(&family), [[1, 4, 7]]);
+    assert_eq!(numbers(&family.chapters[0].days[1].tours), [4]);
+    for kind in [ReviewKind::Outdoor, ReviewKind::Mixed] {
+        let days = journeys(&outlined(&input, kind));
+        assert_eq!(days, [[1, 2, 3, 4, 5, 6, 7]]);
+    }
+}
+
+#[test]
+fn days_in_a_city_keep_a_journey_of_hikes_together() {
+    let mut input = hikes(&[(3, 200.0), (6, 200.0)]);
+    assert!(journeys(&outdoor(&input)).is_empty());
+    for day in [4, 5] {
+        input.photos.push(seen(day, 700, 200.0));
+    }
+    assert_eq!(journeys(&outdoor(&input)), [[3, 6]]);
+}
+
+#[test]
+fn rides_from_different_places_do_not_tear_a_journey() {
+    let mut input = by_bike(&[(3, 200.0, 200.0), (4, 230.0, 230.0)]);
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+    // By bike a photo at home of somebody else does not matter.
+    input = by_bike(&[(3, 0.0, 80.0), (6, 80.0, 0.0)]);
+    input.photos.push(seen(4, 700, 0.0));
+    input.photos.push(seen(5, 700, 80.0));
+    assert_eq!(journeys(&outdoor(&input)), [[3, 6]]);
 }
 
 #[test]
@@ -131,29 +294,33 @@ fn what_was_done_at_home_on_a_day_of_the_journey_is_no_part_of_it() {
 }
 
 #[test]
-fn a_journey_without_a_photo_is_no_chapter() {
+fn a_journey_has_four_photos_of_use() {
     let mut input = by_bike(&[(3, 0.0, 80.0), (4, 80.0, 0.0)]);
-    let photos = input.photos.clone();
-    input.photos.retain(|photo| photo.from == PhotoFrom::None);
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+    // Two of a burst are one.
+    let last = input.photos.len() - 1;
+    let before = input.photos[last - 1].offer.taken.0;
+    let taken = input.photos[last].offer.taken;
+    input.photos[last].offer.taken = LocalTime(before + 1000);
     let outline = outdoor(&input);
     assert!(outline.chapters.is_empty());
     assert_eq!(numbers(&outline.between), [1, 2]);
-    // One is enough.
-    input.photos.push(photos.last().unwrap().clone());
-    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+    input.photos[last].offer.taken = taken;
+    input.photos[last].offer.shows = Some(Shows::Other);
+    assert!(outdoor(&input).chapters.is_empty());
 }
 
 #[test]
 fn a_journey_over_new_year_has_its_days_of_the_period() {
     let mut input = at_home();
     for (id, day) in (1..).zip([30, 31]) {
-        let hike = tour(id, SkiTour, date(12, day), [km(80.0); 2]);
+        let hike = tour(id, SkiTour, date(12, day), [km(200.0); 2]);
         add_tour(&mut input, hike, 2);
     }
     let next_year = date(12, 31).next_day().unwrap();
     for days in 0..3 {
         let day = next_year + Duration::days(days);
-        let hike = tour(10 + days as u128, SkiTour, day, [km(80.0); 2]);
+        let hike = tour(10 + days as u128, SkiTour, day, [km(200.0); 2]);
         add_tour(&mut input, hike, 2);
     }
     let this_year = outdoor(&input);
@@ -200,7 +367,8 @@ fn a_recording_of_several_days_is_a_journey() {
         point(3, 1000, 50.0),
         point(4, 540, 50.0),
         point(4, 1000, 70.0),
-        point(5, 540, 70.0),
+        // The night at a campsite 20 km from there.
+        point(5, 540, 90.0),
         point(5, 960, 100.0),
     ];
     input.tours.push(whole);
@@ -215,6 +383,44 @@ fn a_recording_of_several_days_is_a_journey() {
     assert_eq!(numbers(days.iter().flat_map(|day| &day.tours)), [1]);
     assert!(days.iter().all(|day| day.photos.len() == 2));
     assert!(days.iter().all(|day| day.what == DayKind::Tour(Bike)));
+
+    // Without photos the middle one is a day all the same. The recording stands with
+    // the first day that is in the chapter.
+    let emma = vec![Uuid::from_u128(1 << 100)];
+    input
+        .photos
+        .retain(|photo| photo.offer.id.as_u128() / 100 != 4);
+    input.photos.extend(people(510, date(8, 5), 2, km(100.0)));
+    input.photos.extend(people(601, date(8, 4), 2, km(70.0)));
+    let outline = outdoor(&input);
+    assert_eq!(journeys(&outline), [[3, 4, 5]]);
+    assert!(outline.between.is_empty());
+    for photo in &mut input.photos {
+        if photo.offer.id.as_u128() / 100 == 5 {
+            photo.offer.persons = emma.clone();
+        }
+    }
+    let family = outlined(&input, ReviewKind::Family);
+    assert_eq!(journeys(&family), [[4, 5]]);
+    assert_eq!(numbers(&family.chapters[0].days[0].tours), [0; 0]);
+    assert_eq!(numbers(&family.chapters[0].days[1].tours), [1]);
+}
+
+#[test]
+fn a_recording_of_several_days_has_only_those_of_the_period() {
+    let mut input = at_home();
+    let mut whole = tour(1, Hike, date(8, 3), [km(200.0); 2]);
+    whole.end = at(date(8, 6), 960);
+    whole.line.clear();
+    input.tours.push(whole);
+    for day in 3..=6 {
+        let views = views(u128::from(day) * 100, date(8, day), 2, "Himmel", km(200.0));
+        let of = PhotoFrom::Tour(Uuid::from_u128(1));
+        input.photos.extend(from(views, of));
+    }
+    let mut order = order(ReviewKind::Outdoor);
+    order.to = date(8, 4);
+    assert_eq!(journeys(&outline(&input, &order)), [[3, 4]]);
 }
 
 #[test]
@@ -270,14 +476,22 @@ fn photos_without_a_place_are_of_the_journey_they_fall_into() {
 }
 
 #[test]
-fn days_known_only_by_their_words_are_a_journey_too() {
-    let mut input = at_home();
-    for day in [3, 4] {
-        let mut views = views(u128::from(day) * 100, date(2, day), 3, "Skitour", HOME);
-        for photo in &mut views {
-            photo.place = None;
+fn days_known_only_by_their_words_are_a_journey_if_they_are_three() {
+    let of = |days: &[u8]| {
+        let mut input = at_home();
+        for &day in days {
+            let mut views = views(u128::from(day) * 100, date(2, day), 3, "Skitour", HOME);
+            for photo in &mut views {
+                photo.place = None;
+            }
+            input.photos.extend(views);
         }
-        input.photos.extend(views);
-    }
-    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+        input
+    };
+    assert!(journeys(&outdoor(&of(&[3, 4]))).is_empty());
+    let mut three = of(&[3, 4, 5]);
+    assert_eq!(journeys(&outdoor(&three)), [[3, 4, 5]]);
+    let home = photo(1, at(date(2, 4), 1200), Some(HOME));
+    three.photos.push(home);
+    assert!(journeys(&outdoor(&three)).is_empty());
 }

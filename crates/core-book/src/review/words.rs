@@ -1,5 +1,7 @@
 //! What the words tell that a model found for a photo.
 
+use std::collections::HashMap;
+
 use core_search::normalize;
 
 use super::{DayKind, ReviewPhoto};
@@ -14,50 +16,59 @@ pub(super) enum Sense {
     Nothing,
 }
 
-/// Words as [`folded`] makes them. A star stands for any end or any beginning. The
-/// first that fits counts, so what only looks alike comes first.
-const SENSES: [(Sense, &str); 8] = [
-    (
-        Sense::Nothing,
-        "skizz* skispr* bergwerk* bergbau* bergmann* bergleute bergbahn* bergstrasse \
-            bergkase bergkirche gipfeltreffen klettergerust* kletterpflanze* \
-            kletterrose* kletterhalle* kletterturm* kletterwand* kletternetz* \
-            kletterwald* kletterpark* kletterspinne* schneebesen schneekugel* \
-            schneewittchen zeltfest* wanderausstellung* wanderdune* felsenkeller \
-            felsenkirche",
-    ),
+/// What only looks like a word for outdoors. In these lists words are as [`folded`]
+/// makes them, and a star stands for any end or any beginning.
+const ALIKE: &str = "bergwerk* bergbau* bergmann* bergleute bergbahn* bergstrasse bergkase \
+    bergkirche bergamott* gipfeltreffen klettergerust* kletterpflanze* kletterrose* \
+    kletterhalle* kletterturm* kletterwand* kletternetz* kletterwald* kletterpark* \
+    kletterspinne* schneebesen schneekugel* schneewittchen schneeglockchen* zeltfest* \
+    festzelt* bierzelt* partyzelt* zirkuszelt* wanderausstellung* wanderdune* wanderzirkus* \
+    felsenkeller felsenkirche";
+
+/// They are there in summer, too.
+const LIFTS: &str = "piste pisten sessellift* skilift*";
+const SNOW: &str = "schnee* tiefschnee* neuschnee* pulverschnee*";
+
+/// The first that fits counts.
+const SENSES: [(Sense, &str); 6] = [
     // What is worn in the snow makes nobody a skier.
     (
         Sense::Outdoors(DayKind::Outdoors),
-        "skianzug* skijacke* skihose* skimutze* skihandschuh* skiunterwasche",
+        "skianzug* skijacke* skihose* skimutze* skihandschuh* skihelm* skibrille* \
+            skiunterwasche",
     ),
-    // A lift and a hut are there in summer, too.
-    (Sense::Outdoors(DayKind::Mountains), "skilift* skihutte*"),
     (
         Sense::Outdoors(DayKind::Ski),
-        "ski* tourenski* alpinski* langlauf* snowboard* splitboard*",
+        "ski skis skier* skifahr* skitour* skihochtour* skipiste* skigebiet* skistock* \
+            skistiefel* skischuh* skispur* skischule* skikurs* skilehrer* skipass* skiabfahrt* \
+            skihang* skiausrustung* skibindung* skifell* skilauf* skilanglauf* skiurlaub* \
+            skiwander* skitag* skigelande* skigruppe* skireise* \
+            skiausflug* skibergsteig* tourenski* alpinski* langlauf* loipe* snowboard* \
+            splitboard*",
     ),
     (
         Sense::Outdoors(DayKind::Climbing),
-        "kletter* eiskletter* felskletter* hochtour* steigeisen eispickel* \
-            seilschaft* abseil* boulderer bouldern",
+        "kletter* eiskletter* felskletter* hochtour* steigeisen eispickel* seilschaft* \
+            abseil* boulderer bouldern",
     ),
     (
         Sense::Outdoors(DayKind::Bike),
-        "fahrrad* mountainbike* rennrad* ebike* gravelbike* trekkingrad* bike bikes \
-            bikepacking radtour* radfahr* radreise* radweg* radhelm* radtrikot*",
+        "fahrrad* *fahrrad *fahrrader mountainbike* rennrad* ebike* gravelbike* \
+            trekkingrad* bike bikes bikepacking radtour* radfahr* radreise* radweg* \
+            radhelm* radtrikot*",
     ),
     (
         Sense::Outdoors(DayKind::Mountains),
         "berg* gipfel* gletscher* gebirg* hochgebirg* alpen alpenpanorama* \
-            alpenlandschaft* alpenuberquerung* alm almen almhutte* schutzhutte* \
+            alpenlandschaft* alpenuberquerung* alm almen almhutte* schutzhutte* skihutte* \
             felswand* felsgrat* felsgipfel* grat passhohe* lawine* schneeschuh*",
     ),
     (
         Sense::Outdoors(DayKind::Outdoors),
-        "schnee* schlitten* rodel* fels* zelt* camping* biwak* lagerfeuer* \
-            schlafsack* isomatte* wander* trekking* kajak* kanu kanus kanutour* \
-            kanufahr* paddel* schlucht* klamm wasserfall* gleitschirm* paraglid*",
+        "schnee* tiefschnee* neuschnee* pulverschnee* schlitten* rodel* fels* *felsen zelt* \
+            *zelt *zelte camping* biwak* lagerfeuer* schlafsack* isomatte* wander* trekking* \
+            kajak* kanu kanus kanutour* kanufahr* paddel* schlucht* klamm wasserfall* \
+            gleitschirm* paraglid*",
     ),
 ];
 
@@ -71,27 +82,69 @@ const PAPER: &str = "karte karten *karte *karten stadtplan* fahrplan* lageplan* 
     schilder *schild *schilder wegweiser* infotafel* *bildschirm screenshot* monitor \
     informationstafel* hinweistafel* schautafel* anzeigetafel* bildschirm* display";
 
-/// The strongest of its words.
-pub(super) fn sense(words: &[String]) -> Sense {
-    let mut best = Sense::Nothing;
-    for word in words {
-        for word in folded(word).split(' ') {
-            let found = sense_of(word);
-            if found.rank() < best.rank() {
-                best = found;
-            }
-        }
-    }
-    best
+/// What the words of a photo tell together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Meaning {
+    /// The strongest of them.
+    pub sense: Sense,
+    /// Whether there is a lift or a piste, which means skiing only on a day with snow or
+    /// with something else of skiing.
+    pub lift: bool,
+    pub snow: bool,
 }
 
-fn sense_of(word: &str) -> Sense {
-    let senses = SENSES.iter();
-    let sense = senses
-        .filter(|(_, words)| fits(word, words))
-        .map(|(sense, _)| *sense);
-    let perhaps = fits(word, PERHAPS).then_some(Sense::Perhaps);
-    sense.chain(perhaps).next().unwrap_or(Sense::Nothing)
+const NO_MEANING: Meaning = Meaning {
+    sense: Sense::Nothing,
+    lift: false,
+    snow: false,
+};
+
+/// Many photos have the same words, so each is looked up once.
+#[derive(Default)]
+pub(super) struct Dictionary<'a>(HashMap<&'a str, Meaning>);
+
+impl<'a> Dictionary<'a> {
+    pub fn meaning(&mut self, words: &'a [String]) -> Meaning {
+        let found = words.iter().map(|word| {
+            let known = self.0.entry(word);
+            *known.or_insert_with(|| {
+                folded(word)
+                    .split(' ')
+                    .map(meaning_of)
+                    .fold(NO_MEANING, both)
+            })
+        });
+        found.fold(NO_MEANING, both)
+    }
+}
+
+fn both(a: Meaning, b: Meaning) -> Meaning {
+    Meaning {
+        sense: match b.sense.rank() < a.sense.rank() {
+            true => b.sense,
+            false => a.sense,
+        },
+        lift: a.lift || b.lift,
+        snow: a.snow || b.snow,
+    }
+}
+
+fn meaning_of(word: &str) -> Meaning {
+    if fits(word, ALIKE) {
+        return NO_MEANING;
+    }
+    let lift = fits(word, LIFTS);
+    let mut senses = SENSES.iter();
+    let sense = match senses.find(|(_, words)| fits(word, words)) {
+        Some((sense, _)) => *sense,
+        None if lift || fits(word, PERHAPS) => Sense::Perhaps,
+        None => Sense::Nothing,
+    };
+    Meaning {
+        sense,
+        lift,
+        snow: fits(word, SNOW),
+    }
 }
 
 impl Sense {
@@ -108,7 +161,7 @@ impl Sense {
 /// Whether a photo may be of use on a page, as far as is known before anybody looks at
 /// it. A sign somewhere in a view does no harm.
 pub(super) fn usable(photo: &ReviewPhoto) -> bool {
-    let is_paper = |word: &String| fits(&folded(word), PAPER);
+    let is_paper = |word: &String| folded(word).split(' ').any(|part| fits(part, PAPER));
     match photo.offer.shows {
         Some(Shows::Other) => false,
         // The most important word is the first.

@@ -35,10 +35,15 @@ fn full() -> ReviewInput {
     for day in [2, 9, 16, 23] {
         add(Activity::Hike, 9, day, [km(60.0); 2], 4);
     }
+    // A single day, and one that was recorded.
+    let photos = views(55_000, date(11, 10), 4, "Berg", km(70.0));
+    input.photos.extend(photos);
+    let photos = views(56_000, date(9, 9), 3, "Berg", km(60.0));
+    input.photos.extend(photos);
     let hike = input.photos.last_mut().unwrap();
     hike.offer.persons = vec![EMMA];
     for (i, day) in (0..).zip([5, 6, 12, 20]) {
-        let photos = views(50_000 + 100 * i, date(2, day), 6, "Skitour", km(70.0));
+        let photos = views(50_000 + 100 * i, date(2, day), 6, "Skitour", km(170.0));
         input.photos.extend(photos);
     }
     for day in 1..=9 {
@@ -107,7 +112,8 @@ fn everything_is_in_at_most_one_place() {
     for kind in KINDS {
         let outline = outlined(&input, kind);
         let days = || outline.chapters.iter().flat_map(|chapter| &chapter.days);
-        let photos: Vec<_> = days().flat_map(|day| &day.photos).collect();
+        let photos = days().chain(&outline.loose).flat_map(|day| &day.photos);
+        let photos: Vec<_> = photos.collect();
         let recorded = days().flat_map(|day| day.tours.iter().chain(&day.flights));
         let recorded: Vec<_> = recorded.chain(&outline.between).collect();
         let ids: Vec<_> = outline.chapters.iter().map(|chapter| &chapter.id).collect();
@@ -218,7 +224,7 @@ fn a_month_that_is_there_twice_has_its_year() {
 fn a_book_for_the_family_has_nobody_unknown_from_a_tour() {
     let mut input = at_home();
     for (id, day) in (1..).zip([3, 4]) {
-        let hike = tour(id, Activity::Hike, date(8, day), [km(50.0); 2]);
+        let hike = tour(id, Activity::Hike, date(8, day), [km(200.0); 2]);
         add_tour(&mut input, hike, 3);
     }
     for photo in &mut input.photos {
@@ -234,11 +240,11 @@ fn a_book_for_the_family_has_nobody_unknown_from_a_tour() {
     };
     assert!(photos(&input).is_empty());
     for photo in &mut input.photos {
-        if [101, 202].contains(&photo.offer.id.as_u128()) {
+        if [101, 102, 200, 202].contains(&photo.offer.id.as_u128()) {
             photo.offer.persons = vec![EMMA];
         }
     }
-    assert_eq!(photos(&input), [101, 202]);
+    assert_eq!(photos(&input), [101, 102, 200, 202]);
 }
 
 #[test]
@@ -279,7 +285,7 @@ fn nothing_private_is_in_the_debug_output() {
         assert!(!told.contains(private), "{private}: {told}");
     }
     assert!(
-        told.contains("Journey") && told.contains("between: 21"),
+        told.contains("Journey") && told.contains("between: 21, loose: 1"),
         "{told}"
     );
 }
@@ -290,11 +296,9 @@ fn a_thousand_tours_and_forty_thousand_photos_take_no_time() {
     let day = |i: u128| date(1, 1) + time::Duration::days((i % 365) as i64);
     for i in 0..1000 {
         let place = km((i % 7 * 30) as f64);
-        add_tour(
-            &mut input,
-            tour(i + 1, Activity::ALL[i as usize % 6], day(i), [place; 2]),
-            10,
-        );
+        let mut tour = tour(i + 1, Activity::ALL[i as usize % 6], day(i), [place; 2]);
+        tour.line = vec![tour.line[0]; 2000];
+        add_tour(&mut input, tour, 10);
     }
     let words = ["Berg", "Skitour", "Kirche", "Zelt", "Himmel", "Fahrrad"];
     for i in 0..3000 {
@@ -308,11 +312,96 @@ fn a_thousand_tours_and_forty_thousand_photos_take_no_time() {
             .extend(people(2_000_000 + 10 * i, day(i), 5, place));
     }
     assert_eq!(input.photos.len(), 40_000);
+    for photo in &mut input.photos {
+        let more = "Himmel Wolke Straßenschild Dorfplatz Brücke Abendsonne Menschengruppe";
+        photo.words.extend(more.split(' ').map(str::to_owned));
+    }
     for kind in KINDS {
         let start = Instant::now();
         let outline = outlined(&input, kind);
         let limit = if cfg!(debug_assertions) { 20 } else { 2 };
-        assert!(start.elapsed() < Duration::from_secs(limit), "{kind:?}");
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(limit), "{kind:?}: {took:?}");
         assert!(!outline.chapters.is_empty());
     }
+}
+
+#[test]
+fn days_outdoors_that_are_in_no_chapter_are_loose() {
+    let mut input = at_home();
+    let mut add = |id, month, day, word, place| {
+        let photos = views(id, date(month, day), 4, word, place);
+        input.photos.extend(photos);
+    };
+    add(1, 8, 10, "Berg", km(70.0));
+    add(11, 2, 3, "Skitour", km(70.0));
+    // In a chapter of three days.
+    for (id, day) in [(21, 1), (31, 8), (41, 15)] {
+        add(id, 6, day, "Zelt", km(70.0));
+    }
+    // Beside a hike of that day, and beside a ride.
+    add(51, 11, 3, "Berg", km(70.0));
+    add(61, 11, 9, "Berg", km(70.0));
+    let hike = tour(1, Activity::Hike, date(11, 3), [km(70.0); 2]);
+    input.tours.push(hike);
+    let ride = tour(2, Activity::Bike, date(11, 9), [HOME, HOME]);
+    input.tours.push(ride);
+    for kind in KINDS {
+        let mut order = order(kind);
+        let loose = outline(&input, &order).loose;
+        let days: Vec<_> = loose.iter().map(|day| (day.date, day.what)).collect();
+        let few = [
+            (date(2, 3), DayKind::Ski),
+            (date(8, 10), DayKind::Mountains),
+            (date(11, 9), DayKind::Mountains),
+        ];
+        if kind == ReviewKind::Family {
+            // It has no groups.
+            assert_eq!(days.len(), 6);
+        } else {
+            assert_eq!(days, few);
+        }
+        assert_eq!(numbers(&loose[0].photos), [11, 12, 13, 14]);
+        assert!(loose.iter().all(|day| !day.ticked && day.tours.is_empty()));
+        order.to = date(9, 30);
+        let loose = outline(&input, &order).loose;
+        assert!(loose.iter().all(|day| day.date <= order.to) && !loose.is_empty());
+    }
+}
+
+#[test]
+fn a_day_outdoors_in_a_month_of_the_family_is_not_loose() {
+    let mut input = at_home();
+    let mut photos = people(1, date(2, 3), 4, km(70.0));
+    for photo in &mut photos {
+        photo.words.push("Skitour".into());
+    }
+    input.photos.extend(photos);
+    assert_eq!(outlined(&input, ReviewKind::Outdoor).loose.len(), 1);
+    let family = outlined(&input, ReviewKind::Family);
+    assert!(family.loose.is_empty());
+    assert_eq!(family.chapters[0].days[0].what, DayKind::Ski);
+}
+
+#[test]
+fn an_id_is_of_the_month_or_of_days_and_recordings() {
+    let ids = |input: &ReviewInput| -> Vec<Uuid> {
+        let chapters = outlined(input, ReviewKind::Mixed).chapters;
+        chapters.iter().map(|chapter| chapter.id).collect()
+    };
+    let mut input = at_home();
+    input.photos.extend(people(1, date(4, 5), 5, HOME));
+    for (id, day) in (1..).zip([3, 10, 17]) {
+        let hike = tour(id, Activity::Hike, date(8, day), [HOME, HOME]);
+        add_tour(&mut input, hike, 1);
+    }
+    let before = ids(&input);
+    assert_eq!(before.len(), 2);
+    // One day more in the month, and another sport for a tour.
+    input.photos.extend(people(11, date(4, 6), 1, HOME));
+    input.photos.extend(people(21, date(4, 7), 1, km(70.0)));
+    for tour in &mut input.tours {
+        tour.activity = Activity::Bike;
+    }
+    assert_eq!(ids(&input), before);
 }

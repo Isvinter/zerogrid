@@ -1,6 +1,6 @@
 //! What a review has in it, as the user sees and changes it before the book is made.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 
 use core_track::Activity;
@@ -11,8 +11,9 @@ use uuid::Uuid;
 use super::groups::groups;
 use super::home::home;
 use super::journeys::journeys;
-use super::naming::titles;
+use super::naming::{Sort, titles};
 use super::pieces::{Draft, Piece, good, in_time, main_piece, of_family, pieces};
+use super::presence::Presence;
 use super::{ReviewInput, ReviewPhoto, Standing};
 
 /// Of the shape an [`Outline`] is stored in; to be raised when it changes, but for
@@ -66,6 +67,9 @@ pub struct Outline {
     /// Recordings without pages of their own, in the order of time. None in a book
     /// for the family, which does not tell of them.
     pub between: Vec<Uuid>,
+    /// Days outdoors nobody recorded that are in no chapter, in the order of time, with
+    /// all their photos. They have no pages, so none is ticked.
+    pub loose: Vec<OutlineDay>,
     /// What the user should know, in German.
     pub hints: Vec<String>,
 }
@@ -142,7 +146,10 @@ impl DayKind {
 /// order it comes.
 pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     let home = home(input);
-    let (mut drafts, mut rest) = journeys(pieces(input, order, home), home);
+    let pieces = pieces(input, order, home);
+    let mut loose = loose(&pieces);
+    let presence = Presence::of(input, home);
+    let (mut drafts, mut rest) = journeys(pieces, &presence, home, order.kind);
     if order.kind != ReviewKind::Family {
         let room = MOST_CHAPTERS.saturating_sub(drafts.len());
         let (groups, others) = groups(rest, room);
@@ -155,12 +162,22 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     // Journeys stay before groups and months of the same day.
     drafts.sort_by_key(|draft| draft.days.keys().next().copied());
     let titles = titles(&drafts);
-    let chapters: Vec<Chapter> = drafts.iter().zip(titles).map(chapter).collect();
-    rest.retain(|piece| piece.recording.is_some() && order.kind != ReviewKind::Family);
+    let mut told = HashSet::new();
+    let chapters = drafts.iter().zip(titles);
+    let chapters: Vec<Chapter> = chapters
+        .map(|(draft, title)| chapter(draft, title, &mut told))
+        .collect();
+    let photos = drafts.iter().flat_map(Draft::photos);
+    let photos: HashSet<Uuid> = photos.map(|photo| photo.offer.id).collect();
+    loose.retain(|day| !day.photos.iter().any(|photo| photos.contains(photo)));
+    if order.kind == ReviewKind::Family {
+        rest.clear();
+    }
     rest.sort_by_key(|piece| (piece.start, piece.recording));
     Outline {
         version: OUTLINE_VERSION,
-        between: rest.iter().filter_map(|piece| piece.recording).collect(),
+        between: recordings(&rest, &mut told),
+        loose,
         hints: hints(input, chapters.is_empty()),
         chapters,
     }
@@ -176,7 +193,7 @@ fn months<'a>(rest: &[Piece<'a>], home: Option<[f64; 2]>) -> Vec<Draft<'a>> {
             continue;
         }
         // The recording itself is not in the month.
-        if matches!(piece.what, DayKind::Tour(_) | DayKind::Flight) {
+        if piece.is_recorded() {
             piece.what = match piece.begins_away(home) || piece.ends_away(home) {
                 true => DayKind::Away,
                 false => DayKind::Home,
@@ -194,11 +211,35 @@ fn months<'a>(rest: &[Piece<'a>], home: Option<[f64; 2]>) -> Vec<Draft<'a>> {
         .collect()
 }
 
-fn chapter((draft, title): (&Draft, String)) -> Chapter {
+/// Those of these pieces that nobody has told of yet. One over several days is told of
+/// once, on the first of its days that is in the book.
+fn recordings<'p>(
+    pieces: impl IntoIterator<Item = &'p Piece<'p>>,
+    told: &mut HashSet<Uuid>,
+) -> Vec<Uuid> {
+    let ids = pieces.into_iter().filter_map(|piece| piece.recording);
+    ids.filter(|id| told.insert(*id)).collect()
+}
+
+/// The days outdoors without a recording of their kind.
+fn loose(pieces: &[Piece]) -> Vec<OutlineDay> {
+    let sort = |piece: &Piece| (piece.date, Sort::of(piece.what));
+    let recorded = pieces.iter().filter(|piece| piece.is_recorded());
+    let recorded: BTreeSet<_> = recorded.map(sort).collect();
+    let days = pieces.iter().filter(|piece| piece.is_guessed());
+    let days = days.filter(|piece| !recorded.contains(&sort(piece)));
+    let days = days.map(|piece| OutlineDay {
+        ticked: false,
+        ..day(piece.date, std::slice::from_ref(piece), &mut HashSet::new())
+    });
+    days.collect()
+}
+
+fn chapter(draft: &Draft, title: String, told: &mut HashSet<Uuid>) -> Chapter {
     let days: Vec<OutlineDay> = draft
         .days
         .iter()
-        .map(|(date, pieces)| day(*date, pieces))
+        .map(|(date, pieces)| day(*date, pieces, told))
         .collect();
     Chapter {
         id: id_of(draft.kind, &days),
@@ -210,14 +251,15 @@ fn chapter((draft, title): (&Draft, String)) -> Chapter {
     }
 }
 
-fn day(date: Date, pieces: &[Piece]) -> OutlineDay {
+fn day(date: Date, pieces: &[Piece], told: &mut HashSet<Uuid>) -> OutlineDay {
     let mut photos: Vec<&ReviewPhoto> = pieces.iter().flat_map(|p| &p.photos).copied().collect();
     photos.sort_by_key(|photo| in_time(photo));
-    let recorded = |flights: bool| {
-        let pieces = pieces
-            .iter()
-            .filter(|p| (p.what == DayKind::Flight) == flights);
-        pieces.filter_map(|piece| piece.recording).collect()
+    let mut recorded = |flights: bool| {
+        let pieces = pieces.iter();
+        recordings(
+            pieces.filter(|p| (p.what == DayKind::Flight) == flights),
+            told,
+        )
     };
     OutlineDay {
         date,
@@ -229,18 +271,26 @@ fn day(date: Date, pieces: &[Piece]) -> OutlineDay {
     }
 }
 
-/// Of days and recordings, not of photos: a photo more does not make it another
+/// Of a month only which one it is. Of others the days with their recordings, and the
+/// kind of a day where there are none. Not of photos: one more does not make it another
 /// chapter.
 fn id_of(kind: ChapterKind, days: &[OutlineDay]) -> Uuid {
-    let kind = match kind {
-        ChapterKind::Journey => 0,
-        ChapterKind::Group => 1,
-        ChapterKind::Month { .. } => 2,
-    };
-    let mut key: Vec<u8> = vec![kind];
+    let mut key: Vec<u8> = Vec::new();
+    match kind {
+        ChapterKind::Journey => key.push(0),
+        ChapterKind::Group => key.push(1),
+        ChapterKind::Month { year, month } => {
+            key.push(2);
+            key.extend(year.to_le_bytes());
+            key.push(month);
+            return Uuid::new_v5(&CHAPTER_NAMESPACE, &key);
+        }
+    }
     for day in days {
         key.extend(day.date.to_julian_day().to_le_bytes());
-        key.push(day.what.rank());
+        if day.tours.is_empty() && day.flights.is_empty() {
+            key.push(day.what.rank());
+        }
         for id in day.tours.iter().chain(&day.flights) {
             key.extend(id.as_bytes());
         }
@@ -294,6 +344,7 @@ impl fmt::Debug for Outline {
             .field("version", &self.version)
             .field("chapters", &self.chapters)
             .field("between", &self.between.len())
+            .field("loose", &self.loose.len())
             .field("hints", &self.hints.len())
             .finish()
     }

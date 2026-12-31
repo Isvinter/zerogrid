@@ -9,6 +9,7 @@ mod naming;
 mod outdoor;
 mod outline;
 mod pieces;
+mod presence;
 #[cfg(test)]
 mod testing;
 mod words;

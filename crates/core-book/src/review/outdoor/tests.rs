@@ -132,3 +132,18 @@ fn of_several_kinds_skiing_wins() {
     let snow = views(1, day(), 5, "Schnee", km(50.0));
     assert_eq!(found(snow)[0].1, DayKind::Outdoors);
 }
+
+#[test]
+fn a_lift_in_the_snow_is_skiing_and_in_summer_it_is_not() {
+    let mut photos = views(1, day(), 4, "Piste", km(50.0));
+    assert!(found(photos.clone()).is_empty());
+    photos[0].words = vec!["Berg".into()];
+    assert_eq!(found(photos.clone())[0].1, DayKind::Mountains);
+    photos[0].words.push("Neuschnee".into());
+    assert_eq!(found(photos.clone())[0].1, DayKind::Ski);
+    // Not by snow at home.
+    photos[0].words = vec!["Berg".into()];
+    photos.push(photo(11, at(day(), 1200), Some(HOME)));
+    photos[4].words = vec!["Schnee".into()];
+    assert_eq!(found(photos)[0].1, DayKind::Mountains);
+}

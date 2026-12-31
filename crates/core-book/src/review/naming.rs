@@ -71,7 +71,8 @@ fn title(draft: &Draft, exact: bool) -> String {
     }
 }
 
-/// What was done on more than half of the days. It says no more than is known.
+/// What was done on more than half of the days, or that they were of several kinds in
+/// the mountains. It says no more than is known.
 fn what(draft: &Draft) -> &'static str {
     let days: Vec<_> = draft
         .days
@@ -88,6 +89,8 @@ fn what(draft: &Draft) -> &'static str {
     for sort in days.iter().filter_map(|piece| Sort::of(piece.what)) {
         *sorts.entry(sort).or_default() += 1;
     }
+    let of_mountains = [Sort::Ski, Sort::Climbing, Sort::OnFoot].map(|sort| sorts.get(&sort));
+    let of_mountains = of_mountains.into_iter().flatten().sum();
     let sort = sorts
         .into_iter()
         .find(|(_, n)| mostly(*n))
@@ -102,6 +105,7 @@ fn what(draft: &Draft) -> &'static str {
         Some(Sort::OnFoot) if mostly(in_mountains) => "In den Bergen",
         Some(Sort::OnFoot) => "Zu Fuß",
         Some(Sort::Outdoors) => "Draußen",
+        None if mostly(of_mountains) => "In den Bergen",
         None => "Unterwegs",
     }
 }

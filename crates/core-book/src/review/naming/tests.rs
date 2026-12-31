@@ -56,7 +56,7 @@ fn days_from_and_to() {
 fn named(tours: Vec<ReviewTour>) -> String {
     let mut input = at_home();
     for tour in tours {
-        add_tour(&mut input, tour, 1);
+        add_tour(&mut input, tour, 2);
     }
     let outline = outlined(&input, ReviewKind::Outdoor);
     titles_of(&outline).join(", ")
@@ -139,20 +139,43 @@ fn climbing(ascent_m: f64) -> core_track::SectionValues {
 
 #[test]
 fn a_journey_of_many_kinds_has_no_kind_in_its_name() {
-    let hike = |id, activity| tour(id, activity, date(5, id as u8), [km(50.0); 2]);
-    assert_eq!(
-        named(vec![hike(3, Bike), hike(4, Hike)]),
-        "Unterwegs im Mai"
-    );
-    let mostly = vec![hike(3, Bike), hike(4, Hike), hike(5, Hike)];
+    let on = |id, activity| tour(id, activity, date(5, id as u8), [km(200.0); 2]);
+    assert_eq!(named(vec![on(3, Bike), on(4, Hike)]), "Unterwegs im Mai");
+    let mostly = vec![on(3, Bike), on(4, Hike), on(5, Hike)];
     assert_eq!(named(mostly), "Zu Fuß im Mai");
+}
+
+#[test]
+fn a_mix_of_what_is_done_in_the_mountains_is_told_so() {
+    let named = |words: [&str; 3], city: bool| {
+        let mut input = at_home();
+        for (day, word) in (1..).zip(words) {
+            let id = 100 * u128::from(day);
+            input
+                .photos
+                .extend(views(id, date(2, day), 3, word, km(200.0)));
+        }
+        if city {
+            let city = people(5000, date(2, 4), 3, km(200.0));
+            input.photos.extend(city);
+        }
+        let outline = outlined(&input, ReviewKind::Mixed);
+        titles_of(&outline).join(", ")
+    };
+    let mixed = ["Skitour", "Berg", "Klettersteig"];
+    assert_eq!(named(mixed, false), "In den Bergen im Februar");
+    assert_eq!(named(mixed, true), "In den Bergen im Februar");
+    let mixed = ["Skitour", "Berg", "Fahrrad"];
+    assert_eq!(named(mixed, true), "Unterwegs im Februar");
+    let skis = ["Skitour", "Skitour", "Berg"];
+    assert_eq!(named(skis, false), "Auf Ski im Februar");
 }
 
 #[test]
 fn no_two_chapters_have_the_same_title() {
     let mut tours = Vec::new();
     for day in [3, 4, 13, 14] {
-        tours.push(tour(day.into(), Bike, date(8, day), [km(50.0); 2]));
+        tours.push(tour(day.into(), Bike, date(8, day), [km(200.0); 2]));
     }
     for day in [1, 20, 30] {
         tours.push(tour(day.into(), Bike, date(8, day), [HOME, HOME]));

@@ -26,7 +26,7 @@ const MOUNTAIN_ASCENT_M: f64 = 500.0;
 pub(super) struct Piece<'a> {
     pub date: Date,
     pub what: DayKind,
-    /// The tour or flight. Of one over several days only the first has it.
+    /// The tour or flight; the same on each day of one over several.
     pub recording: Option<Uuid>,
     pub start: LocalTime,
     pub end: LocalTime,
@@ -73,11 +73,30 @@ impl Piece<'_> {
 
     /// A day outdoors is away, if only its words say so.
     fn away_at(&self, place: Option<[f64; 2]>, home: Option<[f64; 2]>) -> bool {
-        let guessed = !matches!(
-            self.what,
-            DayKind::Tour(_) | DayKind::Flight | DayKind::Away | DayKind::Home
-        );
-        place.map_or(guessed, |place| is_away(home, place))
+        place.map_or(self.is_guessed(), |place| is_away(home, place))
+    }
+
+    pub fn is_recorded(&self) -> bool {
+        matches!(self.what, DayKind::Tour(_) | DayKind::Flight)
+    }
+
+    /// Whether only photos tell that it was a day outdoors.
+    pub fn is_guessed(&self) -> bool {
+        !self.is_recorded() && !matches!(self.what, DayKind::Away | DayKind::Home)
+    }
+
+    /// With the photos a review of this kind takes; `None` if nothing is left. A book for
+    /// the family tells of no recording without them.
+    pub fn for_kind(mut self, kind: ReviewKind) -> Option<Self> {
+        let others = matches!(self.what, DayKind::Away | DayKind::Home);
+        if others && kind == ReviewKind::Outdoor {
+            return None;
+        }
+        if others || kind == ReviewKind::Family {
+            self.photos.retain(|photo| of_family(photo));
+        }
+        let stays = self.is_recorded() && kind != ReviewKind::Family;
+        (stays || !self.photos.is_empty()).then_some(self)
     }
 
     /// Whether it is known to have begun and ended there.
@@ -127,13 +146,14 @@ pub(super) fn of_family(photo: &ReviewPhoto) -> bool {
     }
 }
 
-/// Everything of the period that may be in a review of this kind, in the order of time.
+/// Everything of the period, in the order of time, whatever a review takes of it.
 pub(super) fn pieces<'a>(
     input: &'a ReviewInput,
     order: &ReviewOrder,
     home: Option<[f64; 2]>,
 ) -> Vec<Piece<'a>> {
-    let in_period = |time: LocalTime| (order.from..=order.to).contains(&time.date());
+    let period = order.from..=order.to;
+    let in_period = |time: LocalTime| period.contains(&time.date());
     let mut photos: Vec<_> = input.photos.iter().collect();
     photos.retain(|photo| in_period(photo.offer.taken));
     photos.sort_by_key(|photo| in_time(photo));
@@ -185,24 +205,13 @@ pub(super) fn pieces<'a>(
         *photos = others;
         pieces.extend(of_photos(date, what, outdoors));
     }
-    if order.kind != ReviewKind::Outdoor {
-        for (date, photos) in free {
-            let (away, at_home) = apart(photos, home);
-            pieces.extend(of_photos(date, DayKind::Away, away));
-            pieces.extend(of_photos(date, DayKind::Home, at_home));
-        }
+    for (date, photos) in free {
+        let (away, at_home) = apart(photos, home);
+        pieces.extend(of_photos(date, DayKind::Away, away));
+        pieces.extend(of_photos(date, DayKind::Home, at_home));
     }
-    for piece in &mut pieces {
-        let all = match piece.what {
-            DayKind::Away | DayKind::Home => false,
-            _ => order.kind != ReviewKind::Family,
-        };
-        piece.photos.retain(|photo| all || of_family(photo));
-    }
-    pieces.retain(|piece| {
-        let counts = piece.recording.is_some() && order.kind != ReviewKind::Family;
-        counts || !piece.photos.is_empty()
-    });
+    // A recording may go on after it.
+    pieces.retain(|piece: &Piece| period.contains(&piece.date));
     pieces.sort_by_key(|piece| (piece.date, piece.start, piece.recording, piece.what.rank()));
     pieces
 }
@@ -227,37 +236,67 @@ fn recording<'a>(id: Uuid, what: DayKind, (start, end): (LocalTime, LocalTime)) 
     }
 }
 
-/// A recording is on the day it begins, over midnight as well. Only one of more than a
-/// day is taken apart: each further day has the photos of that day, if there are any.
+/// The day a time of a recording belongs to: the one it began, over midnight as well,
+/// but for one of more than a day.
+pub(super) fn day_of(start: LocalTime, end: LocalTime, time: LocalTime) -> Date {
+    match end.0.saturating_sub(start.0) > DAY_MS {
+        true => time.date().max(start.date()),
+        false => start.date(),
+    }
+}
+
+/// A piece for each day of a recording, also for those without a photo.
 fn by_day<'a>(
     whole: Piece<'a>,
     line: &[LinePoint],
     photos: Vec<&'a ReviewPhoto>,
 ) -> Vec<Piece<'a>> {
-    if whole.end.0.saturating_sub(whole.start.0) <= DAY_MS {
+    let (start, end) = (whole.start, whole.end);
+    if day_of(start, end, end) == whole.date {
         let ends = (line.first().map(|p| p.at), line.last().map(|p| p.at));
         return vec![with(whole, ends, photos)];
     }
-    let mut days: BTreeMap<Date, Vec<&ReviewPhoto>> = BTreeMap::new();
+    #[derive(Default)]
+    struct Day<'a> {
+        points: Vec<(LocalTime, [f64; 2])>,
+        photos: Vec<&'a ReviewPhoto>,
+    }
+    let mut days: BTreeMap<Date, Day> = BTreeMap::new();
+    for point in line {
+        if let Some(time) = point.time {
+            let day = days.entry(day_of(start, end, time)).or_default();
+            day.points.push((time, point.at));
+        }
+    }
+    if days.is_empty() {
+        // Nobody knows on which days it rested.
+        let next = |date: &Date| date.next_day().filter(|date| *date <= end.date());
+        let dates = std::iter::successors(Some(whole.date), next);
+        days.extend(dates.map(|date| (date, Day::default())));
+    }
     days.entry(whole.date).or_default();
     for photo in photos {
-        // One from before the begin is none of a day of its own.
-        let date = photo.offer.taken.date().max(whole.date);
-        days.entry(date).or_default().push(photo);
+        let date = day_of(start, end, photo.offer.taken);
+        days.entry(date).or_default().photos.push(photo);
     }
-    let days = days.into_iter().map(|(date, photos)| {
-        let on_day = |point: &&LinePoint| point.time.is_some_and(|time| time.date() == date);
-        let mut points = line.iter().filter(on_day).map(|point| point.at);
-        let begin = points.next();
-        let first = date == whole.date;
+    let days = days.into_iter().map(|(date, Day { points, photos })| {
+        let times = points.iter().map(|(time, _)| *time);
+        let times = times.chain(photos.iter().map(|photo| photo.offer.taken));
+        let ends = (points.first().map(|p| p.1), points.last().map(|p| p.1));
         let day = Piece {
             date,
-            recording: whole.recording.filter(|_| first),
+            start: times.clone().min().unwrap_or(midnight(date)),
+            end: times.max().unwrap_or(midnight(date)),
             ..whole.clone()
         };
-        with(day, (begin, points.next_back().or(begin)), photos)
+        with(day, ends, photos)
     });
     days.collect()
+}
+
+pub(super) fn midnight(date: Date) -> LocalTime {
+    const EPOCH: i32 = 2_440_588;
+    LocalTime(i64::from(date.to_julian_day() - EPOCH) * DAY_MS)
 }
 
 type Ends = (Option<[f64; 2]>, Option<[f64; 2]>);

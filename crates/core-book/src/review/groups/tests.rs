@@ -174,8 +174,8 @@ fn journeys_are_not_joined_even_if_there_are_too_many() {
         for day in 0..2 {
             let day = date(1, 1) + Duration::days(i * 7 + day);
             let id = u128::from(day.ordinal());
-            let place = km(50.0 + 10.0 * i as f64);
-            add_tour(&mut input, tour(id, Hike, day, [place; 2]), 1);
+            let place = km(200.0 + 10.0 * i as f64);
+            add_tour(&mut input, tour(id, Hike, day, [place; 2]), 2);
         }
     }
     add_rounds(&mut input, 500, Bike, &[(100, 1), (101, 1), (102, 1)]);

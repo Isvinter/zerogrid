@@ -3,8 +3,12 @@ use crate::describe::Shows;
 use crate::review::testing::*;
 
 fn of(words: &[&str]) -> Sense {
+    meaning(words).sense
+}
+
+fn meaning(words: &[&str]) -> Meaning {
     let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-    sense(&words)
+    Dictionary::default().meaning(&words)
 }
 
 #[test]
@@ -13,7 +17,7 @@ fn words_tell_what_was_done() {
     for (kind, words) in [
         (
             Ski,
-            "Ski Skier Skitour SKISTOCK Ski-Tour Skipiste Tourenski Langlauf Snowboard",
+            "Ski Skier Skitour SKISTOCK Ski-Tour Skipiste Skifahrerin Skigebiet Skistiefel Tourenski Loipe Snowboard",
         ),
         (
             Climbing,
@@ -21,7 +25,7 @@ fn words_tell_what_was_done() {
         ),
         (
             Bike,
-            "Fahrrad Fahrräder Mountainbike Mountain-Bike E-Bike Rennrad Radtour Bikepacking",
+            "Fahrrad Fahrräder Kinderfahrrad Mountainbike Mountain-Bike E-Bike Rennrad Radtour Bikepacking",
         ),
         (
             Mountains,
@@ -29,7 +33,7 @@ fn words_tell_what_was_done() {
         ),
         (
             Outdoors,
-            "Zelt Zeltplatz Schnee Fels Felsen Wanderweg Schlitten Kajak Kanu Skianzug",
+            "Zelt Zeltplatz Schnee Fels Felsen Wanderweg Schlitten Kajak Kanu Skianzug Tiefschnee Neuschnee Pulverschnee Igluzelt Sandsteinfelsen",
         ),
     ] {
         for word in words.split(' ') {
@@ -42,7 +46,8 @@ fn words_tell_what_was_done() {
 fn words_that_only_look_alike_tell_nothing() {
     let words = "Skizze Skizzenbuch Skisprungschanze Bergwerk Bergbau Seilbahn Weinberg \
         Klettergerüst Kletterpflanze Kletterhalle Schneebesen Schneekugel Kanüle Radio Radieschen \
-        Riesenrad Motorrad Festzelt Zeltfest Alpenveilchen Wanderausstellung Felsenkeller Wasserski \
+        Riesenrad Motorrad Festzelt Bierzelt Partyzelt Zeltfest Skipper Skiff Skinny Skin Skink \
+        Skihalle Schneeglöckchen Bergamotte Wanderzirkus Alpenveilchen Wanderausstellung Felsenkeller Wasserski \
         Husky Whisky Haus Himmel Mann";
     for word in words.split_whitespace() {
         assert_eq!(of(&[word]), Sense::Nothing, "{word}");
@@ -63,6 +68,21 @@ fn the_kind_that_goes_first_wins() {
 }
 
 #[test]
+fn a_lift_is_a_sign_of_skiing_only_beside_others() {
+    let says = |word: &str| {
+        let means = meaning(&[word]);
+        (means.lift, means.snow)
+    };
+    for word in ["Piste", "Sessellift", "Skilift"] {
+        assert_eq!((of(&[word]), says(word)), (Sense::Perhaps, (true, false)));
+    }
+    for word in ["Schnee", "Neuschnee", "Schneeschuhe"] {
+        assert_eq!(says(word), (false, true), "{word}");
+    }
+    assert_eq!(says("Schneeglöckchen"), (false, false));
+}
+
+#[test]
 fn maps_pages_signs_and_screens_are_no_use() {
     let shown = |shows, words: &[&str]| {
         let mut photo = photo(1, at(date(5, 1), 600), None);
@@ -71,9 +91,11 @@ fn maps_pages_signs_and_screens_are_no_use() {
         usable(&photo)
     };
     for word in "Landkarte Wanderkarte Buchseite Schild Straßenschild Wegweiser Bildschirm \
-        Computerbildschirm Screenshot Infotafel Zeitung"
+        Computerbildschirm Screenshot Infotafel Zeitung Offenes-Buch"
         .split_whitespace()
+        .map(|word| word.replace("Offenes-", "Offenes "))
     {
+        let word = word.as_str();
         assert!(!shown(Some(Shows::Detail), &["Hand", word]), "{word}");
         assert!(!shown(Some(Shows::Landscape), &[word, "Berg"]), "{word}");
         // Somewhere in a view it does no harm.
