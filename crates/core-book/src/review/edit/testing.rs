@@ -99,7 +99,7 @@ pub fn everything(outline: &Outline, input: &ReviewInput) -> (Vec<Uuid>, Vec<Uui
     let told: HashSet<Uuid> = photos.iter().copied().collect();
     let between = input.photos.iter().filter(|photo| match photo.from {
         PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => outline.between.contains(&id),
-        PhotoFrom::None => false,
+        PhotoFrom::LeftOut | PhotoFrom::None => false,
     });
     let between = between.map(|photo| photo.offer.id);
     photos.extend(between.filter(|id| !told.contains(id)));

@@ -90,7 +90,7 @@ impl<'a> Recordings<'a> {
             let in_the_air = match photo.from {
                 PhotoFrom::Flight(_) => true,
                 PhotoFrom::Tour(_) => false,
-                PhotoFrom::None => flown,
+                PhotoFrom::LeftOut | PhotoFrom::None => flown,
             };
             let Some(at) = photo.place.filter(|_| !in_the_air) else {
                 continue;

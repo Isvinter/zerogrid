@@ -9,8 +9,7 @@ use uuid::Uuid;
 
 use super::{Chapter, DayKind, LeftOut, Outline, OutlineDay, ReviewInput};
 use chapters::{is_month, join, own_chapter, split};
-use days::{days_in_between, put, put_between};
-use proposed::proposed;
+use days::{days_in_between, put};
 
 mod chapters;
 mod days;
@@ -18,7 +17,8 @@ mod proposed;
 mod settled;
 
 pub(super) use chapters::free_id;
-pub(super) use days::merge;
+pub(super) use days::{merge, put_back, put_between};
+pub(super) use proposed::propose_titles;
 pub(super) use settled::settle;
 
 /// So many characters have room.
@@ -101,9 +101,8 @@ pub enum OutlineEditError {
     Month,
 }
 
-/// Changes the list, or leaves it as it is and says why not. A chapter keeps its title
-/// whatever comes into it; only a new one, and one without a title, is proposed a plain
-/// one. `input` is all of the period, with what is left out.
+/// Changes the list, or leaves it as it is and says why not. A title of the user's own
+/// stays; the others follow the days. `input` is all of the period, with what is left out.
 pub fn apply_outline(
     outline: &mut Outline,
     input: &ReviewInput,
@@ -112,11 +111,27 @@ pub fn apply_outline(
     let mut next = outline.clone();
     change(&mut next, input, edit)?;
     settle(&mut next);
+    if is_to_propose(outline, &next) {
+        propose_titles(&mut next, input);
+    }
     if next != *outline {
         next.changed = true;
         *outline = next;
     }
     Ok(())
+}
+
+/// Whether a chapter is without a title, or one has other days. It takes a while to say what
+/// they are called, and ticks and keywords do not matter for it.
+fn is_to_propose(before: &Outline, next: &Outline) -> bool {
+    let days = |outline: &Outline| -> Vec<(Uuid, Vec<OutlineDay>)> {
+        let mut chapters = outline.chapters.clone();
+        let days = chapters.iter_mut().flat_map(|chapter| &mut chapter.days);
+        days.for_each(|day| day.ticked = true);
+        let chapters = chapters.into_iter();
+        chapters.map(|chapter| (chapter.id, chapter.days)).collect()
+    };
+    next.chapters.iter().any(|chapter| chapter.title.is_empty()) || days(before) != days(next)
 }
 
 fn change(
@@ -130,7 +145,7 @@ fn change(
             day_of(chapter_of(outline, chapter)?, date)?.ticked = on;
         }
         OutlineEdit::TickBetween(on) => outline.between_ticked = on,
-        OutlineEdit::Title { chapter, title } => entitle(outline, input, chapter, title.trim())?,
+        OutlineEdit::Title { chapter, title } => call(outline, chapter, title.trim())?,
         OutlineEdit::Keywords { chapter, keywords } => {
             let chapter = chapter_of(outline, chapter)?;
             chapter.keywords = fitting(keywords, MOST_OF_KEYWORDS)?;
@@ -148,7 +163,7 @@ fn change(
         }
         OutlineEdit::Move { from, to } => relocate(outline, input, from, to)?,
         OutlineEdit::Join { chapter } => join(outline, input, chapter)?,
-        OutlineEdit::Split { chapter, from } => split(outline, input, chapter, from)?,
+        OutlineEdit::Split { chapter, from } => split(outline, chapter, from)?,
         OutlineEdit::LeaveOutChapter { chapter } => {
             let days = std::mem::take(&mut chapter_of(outline, chapter)?.days);
             let chapter = Some(chapter);
@@ -192,24 +207,11 @@ fn fitting(text: String, most: usize) -> Result<String, OutlineEditError> {
     }
 }
 
-fn entitle(
-    outline: &mut Outline,
-    input: &ReviewInput,
-    id: Uuid,
-    title: &str,
-) -> Result<(), OutlineEditError> {
+/// By the user, also if it is what was proposed. An empty title is proposed again.
+fn call(outline: &mut Outline, id: Uuid, title: &str) -> Result<(), OutlineEditError> {
     let title = fitting(title.to_owned(), MOST_OF_TITLE)?;
-    // Who leaves what is proposed did not think of a title.
-    if chapter_of(outline, id)?.title == title {
-        return Ok(());
-    }
-    let own_title = !title.is_empty();
-    let title = match own_title {
-        true => title,
-        false => proposed(outline, input, id),
-    };
     let chapter = chapter_of(outline, id)?;
-    (chapter.title, chapter.own_title) = (title, own_title);
+    (chapter.own_title, chapter.title) = (!title.is_empty(), title);
     Ok(())
 }
 
@@ -249,7 +251,7 @@ fn relocate(
                 put(&mut chapter.days, day, input);
             }
         }
-        None => own_chapter(outline, input, days),
+        None => own_chapter(outline, days),
     }
     Ok(())
 }
@@ -298,13 +300,7 @@ fn take_back(
     }
     let LeftOut { day, chapter } = outline.left_out.remove(at);
     let Some(id) = chapter else {
-        if is_recorded(&day) {
-            // Its photos are where it is.
-            let recordings = day.recordings();
-            recordings.for_each(|id| put_between(outline, input, *id));
-        } else {
-            put(&mut outline.loose, day, input);
-        }
+        put_back(outline, input, day);
         return Ok(());
     };
     let emptied = outline.emptied.iter().position(|chapter| chapter.id == id);
@@ -314,7 +310,7 @@ fn take_back(
     }
     match chapter_of(outline, id) {
         Ok(chapter) => put(&mut chapter.days, day, input),
-        Err(_) => own_chapter(outline, input, vec![day]),
+        Err(_) => own_chapter(outline, vec![day]),
     }
     Ok(())
 }

@@ -230,18 +230,10 @@ fn chapters_keep_their_id_and_an_outline_can_be_stored() {
 
 #[test]
 fn a_list_from_before_it_could_be_changed_is_read() {
-    let mut outline = outlined(&full(), ReviewKind::Mixed);
-    // Only a new list has to have these.
-    outline.between_days.clear();
+    let outline = outlined(&full(), ReviewKind::Mixed);
     let mut json = serde_json::to_value(&outline).unwrap();
     let list = json.as_object_mut().unwrap();
-    for field in [
-        "between_ticked",
-        "left_out",
-        "emptied",
-        "between_days",
-        "changed",
-    ] {
+    for field in ["between_ticked", "left_out", "emptied", "changed"] {
         assert!(list.remove(field).is_some(), "{field}");
     }
     for chapter in list["chapters"].as_array_mut().unwrap() {

@@ -5,28 +5,23 @@ use uuid::Uuid;
 
 use super::super::outline::id_of;
 use super::super::{Chapter, ChapterKind, Outline, OutlineDay, ReviewInput};
-use super::{MOST_OF_KEYWORDS, OutlineEditError, fitting, proposed, put};
+use super::{MOST_OF_KEYWORDS, OutlineEditError, fitting, put};
 
 pub(super) fn is_month(chapter: &Chapter) -> bool {
     matches!(chapter.kind, ChapterKind::Month { .. })
 }
 
 /// Adds a chapter of these days.
-pub(super) fn own_chapter(outline: &mut Outline, input: &ReviewInput, days: Vec<OutlineDay>) {
+pub(super) fn own_chapter(outline: &mut Outline, days: Vec<OutlineDay>) {
     let kind = match days.len() {
         0 | 1 => ChapterKind::Group,
         _ => ChapterKind::Journey,
     };
-    add(outline, input, kind, true, days);
+    add(outline, kind, true, days);
 }
 
-fn add(
-    outline: &mut Outline,
-    input: &ReviewInput,
-    kind: ChapterKind,
-    ticked: bool,
-    days: Vec<OutlineDay>,
-) -> Uuid {
+/// It has no title yet.
+fn add(outline: &mut Outline, kind: ChapterKind, ticked: bool, days: Vec<OutlineDay>) -> Uuid {
     let id = free_id(outline, id_of(kind, &days));
     outline.chapters.push(Chapter {
         id,
@@ -37,10 +32,6 @@ fn add(
         own_title: false,
         days,
     });
-    let title = proposed(outline, input, id);
-    if let Some(chapter) = outline.chapters.last_mut() {
-        chapter.title = title;
-    }
     id
 }
 
@@ -95,12 +86,7 @@ pub(super) fn join(
     Ok(())
 }
 
-pub(super) fn split(
-    outline: &mut Outline,
-    input: &ReviewInput,
-    id: Uuid,
-    from: Date,
-) -> Result<(), OutlineEditError> {
+pub(super) fn split(outline: &mut Outline, id: Uuid, from: Date) -> Result<(), OutlineEditError> {
     let chapter = super::chapter_of(outline, id)?;
     if is_month(chapter) {
         return Err(OutlineEditError::Month);
@@ -112,7 +98,7 @@ pub(super) fn split(
     }
     let days = chapter.days.split_off(at);
     let (kind, ticked) = (chapter.kind, chapter.ticked);
-    let part = add(outline, input, kind, ticked, days);
+    let part = add(outline, kind, ticked, days);
     // What was left out of these days belongs to them.
     for left in &mut outline.left_out {
         if left.chapter == Some(id) && left.day.date >= from {

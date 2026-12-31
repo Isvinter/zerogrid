@@ -102,6 +102,7 @@ fn of_photo(photo: &ReviewPhoto) -> Uuid {
     let from = match from {
         PhotoFrom::Tour(id) => (1, Some(id)),
         PhotoFrom::Flight(id) => (2, Some(id)),
+        PhotoFrom::LeftOut => (3, None),
         PhotoFrom::None => (0, None),
     };
     let shows = shows.map(|shows| shows as u8);

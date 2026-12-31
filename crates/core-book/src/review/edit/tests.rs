@@ -33,6 +33,12 @@ fn mixed() -> (ReviewInput, Outline) {
     (input, outline)
 }
 
+fn family() -> (ReviewInput, Outline) {
+    let input = varied();
+    let outline = outlined(&input, ReviewKind::Family);
+    (input, outline)
+}
+
 fn id(outline: &Outline, chapter: usize) -> Uuid {
     outline.chapters[chapter].id
 }
@@ -88,12 +94,15 @@ fn what_is_ticked_is_what_the_user_ticks() {
 #[test]
 fn an_edit_that_changes_nothing_is_none() {
     let (input, outline) = year();
-    let (chapter, title) = (id(&outline, SKI), outline.chapters[SKI].title.clone());
+    let chapter = id(&outline, SKI);
     let own = day_of(&outline, SKI, 0);
     for edit in [
         OutlineEdit::TickBetween(true),
         OutlineEdit::TickChapter { chapter, on: true },
-        OutlineEdit::Title { chapter, title },
+        OutlineEdit::Title {
+            chapter,
+            title: String::new(),
+        },
         OutlineEdit::Move {
             from: own,
             to: Some(chapter),
@@ -124,8 +133,25 @@ fn a_title_is_that_of_the_user_until_it_is_empty() {
 }
 
 #[test]
+fn a_typed_title_is_that_of_the_user_also_if_it_was_proposed() {
+    let (input, mut outline) = year();
+    let chapter = id(&outline, HIKES);
+    let title = outline.chapters[HIKES].title.clone();
+    let edit = OutlineEdit::Title {
+        chapter,
+        title: title.clone(),
+    };
+    change(&mut outline, &input, edit);
+    assert!(outline.chapters[HIKES].own_title && outline.changed);
+    let (from, to) = (At::Loose(date(5, 25)), Some(chapter));
+    change(&mut outline, &input, OutlineEdit::Move { from, to });
+    let mut chapters = outline.chapters.iter();
+    assert_eq!(chapters.find(|c| c.id == chapter).unwrap().title, title);
+}
+
+#[test]
 fn each_chapter_is_proposed_its_first_title_again() {
-    for (input, before) in [year(), mixed()] {
+    for (input, before) in [year(), mixed(), family()] {
         for at in 0..before.chapters.len() {
             let mut outline = before.clone();
             outline.chapters[at].title = "Emmas Tage".into();

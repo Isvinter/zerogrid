@@ -8,8 +8,10 @@ use crate::review::testing::{
     HOME, add_tour, date, dates, km, numbers, outlined, people, titles_of, tour, views,
 };
 use crate::review::{
-    At, Chapter, ChapterKind, DayKind, OutlineEdit, PhotoFrom, ReviewInput, ReviewKind, Standing,
+    At, Chapter, ChapterKind, DayKind, OutlineEdit, PhotoFrom, ReviewKind, Standing,
 };
+
+mod kept;
 
 /// A list of the year in which the user changed something.
 struct Edited {
@@ -48,10 +50,11 @@ impl Edited {
     }
 
     fn renewed(&self) -> Outline {
-        let renewed = renewed(&self.outline, outlined(&self.input, self.kind));
+        let fresh = outlined(&self.input, self.kind);
+        let renewed = renewed(&self.outline, fresh.clone(), &self.input);
         everything(&renewed, &self.input);
         // Once more there is nothing to do, but the hint is told.
-        let mut again = super::renewed(&renewed, outlined(&self.input, self.kind));
+        let mut again = super::renewed(&renewed, fresh, &self.input);
         again.hints.clone_from(&renewed.hints);
         assert!(again == renewed);
         renewed
@@ -81,7 +84,7 @@ fn a_list_nobody_changed_is_made_anew() {
     let mut edited = Edited::new(ReviewKind::Outdoor);
     edited.without_tour(1);
     let fresh = outlined(&edited.input, edited.kind);
-    assert!(renewed(&edited.outline, fresh.clone()) == fresh);
+    assert!(renewed(&edited.outline, fresh.clone(), &edited.input) == fresh);
 }
 
 #[test]
@@ -133,15 +136,16 @@ fn a_chapter_that_is_gone_with_its_title_is_told() {
 fn a_new_tour_goes_to_the_other_days_of_its_chapter() {
     let mut edited = Edited::new(ReviewKind::Outdoor);
     let from = date(9, 16);
+    let first = edited.id(HIKES);
     let split = OutlineEdit::Split {
-        chapter: edited.id(HIKES),
+        chapter: first,
         from,
     };
     edited.edit(split);
     let second = edited.outline.chapters.last().unwrap().id;
     let third = OutlineEdit::Move {
         from: At::Day {
-            chapter: edited.id(HIKES),
+            chapter: first,
             date: date(9, 9),
         },
         to: Some(second),
@@ -251,7 +255,8 @@ fn new_photos_go_to_their_day_in_the_order_of_time() {
     }
     let renewed = edited.renewed();
     let ids = |photos: &[Uuid]| photos.iter().map(Uuid::as_u128).collect::<Vec<_>>();
-    let camp = &chapter(&renewed, RIDE).days[0];
+    let mut chapters = renewed.chapters.iter();
+    let camp = &chapters.find(|c| c.id == ride).unwrap().days[0];
     assert_eq!(ids(&camp.photos), [91_000, 57_000, 91_001, 57_001, 57_002]);
     let left_out = &renewed.left_out[0].day;
     assert_eq!(left_out.photos.len(), 7);
@@ -307,7 +312,8 @@ fn a_tour_from_in_between_is_kept_up_to_date_where_the_user_put_it() {
         days.extend(chapter.into_iter().flat_map(|c| c.days.clone()));
         let photos: Vec<_> = days.iter().map(|day| numbers(&day.photos)).collect();
         match left_out {
-            false => assert_eq!(photos, [[71_000], [91_000]]),
+            // On the last day it still goes on.
+            false => assert_eq!(photos, [vec![71_000], vec![91_000], vec![]]),
             true => assert_eq!(photos, [[71_000, 91_000]]),
         }
         let ski = DayKind::Tour(Activity::SkiTour);
@@ -352,7 +358,7 @@ fn a_photo_that_was_taken_on_another_day_moves() {
 }
 
 #[test]
-fn a_tour_that_stands_out_now_is_gone_and_its_chapter_remains() {
+fn a_tour_that_stands_out_now_is_gone_and_its_photos_remain() {
     let mut edited = Edited::new(ReviewKind::Outdoor);
     edited.title(RIDE, "Ans Meer");
     edited.input.tours[0].standing = Standing::LeftOut;
@@ -363,7 +369,10 @@ fn a_tour_that_stands_out_now_is_gone_and_its_chapter_remains() {
     }
     let renewed = edited.renewed();
     let ride = chapter(&renewed, "Ans Meer");
-    assert_eq!(dates(ride), [date(8, 4), date(8, 6)]);
+    assert_eq!(dates(ride), [date(8, 3), date(8, 4), date(8, 6)]);
+    let first = &ride.days[0];
+    assert!(first.tours.is_empty() && first.photos.len() == 3);
+    assert!(!first.what.is_recorded());
     assert_eq!(renewed.hints.len(), 1);
     assert!(renewed.hints[0].starts_with("1 Tour fällt auf"));
 }

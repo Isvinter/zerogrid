@@ -1,5 +1,7 @@
 //! Many edits, one after the other, by the dice.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::review::PhotoFrom;
 use crate::review::renewed;
@@ -27,6 +29,23 @@ impl Drop for Dice {
             eprintln!("the seed was {}", self.seed);
         }
     }
+}
+
+/// Runs it for so many seeds, several at a time, and adds up what it gives.
+fn each_seed(seeds: u64, run: impl Fn(Dice) -> usize + Sync) -> usize {
+    const AT_A_TIME: u64 = 8;
+    std::thread::scope(|scope| {
+        let run = &run;
+        let start = |first: u64| {
+            let mine = (first..seeds).step_by(AT_A_TIME as usize);
+            scope.spawn(move || {
+                mine.map(|seed| run(Dice { seed, rolled: 0 }))
+                    .sum::<usize>()
+            })
+        };
+        let started: Vec<_> = (0..AT_A_TIME).map(start).collect();
+        started.into_iter().map(|of_it| of_it.join().unwrap()).sum()
+    })
 }
 
 /// Sometimes of something that is not there.
@@ -153,10 +172,9 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
     let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
     let fresh = kinds.map(|kind| outlined(&input, kind));
     let all = fresh.each_ref().map(|fresh| everything(fresh, &input));
-    let mut done = 0;
-    for seed in 0..SEQUENCES {
-        let mut dice = Dice { seed, rolled: 0 };
-        let kind = seed as usize % 3;
+    let done = each_seed(SEQUENCES, |mut dice| {
+        let mut done = 0;
+        let kind = dice.seed as usize % 3;
         let mut outline = fresh[kind].clone();
         for _ in 0..EDITS {
             let edit = edit(&mut dice, &outline);
@@ -169,10 +187,11 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
             assert!(everything(&outline, &input) == all[kind]);
         }
         there_and_back(&mut dice, &outline, &input);
-        assert!(renewed(&outline, fresh[kind].clone()) == outline);
+        assert!(renewed(&outline, fresh[kind].clone(), &input) == outline);
         let json = serde_json::to_string(&outline).unwrap();
         assert!(serde_json::from_str::<Outline>(&json).unwrap() == outline);
-    }
+        done
+    });
     // Most of them can be done.
     assert!(done > SEQUENCES as usize * EDITS / 2, "{done}");
 }
@@ -183,7 +202,19 @@ fn other_data(dice: &mut Dice, input: &mut ReviewInput, number: u128) {
     let id = input.tours[tour_at].id;
     let from = PhotoFrom::Tour(id);
     let day = date(1 + dice.below(12) as u8, 1 + dice.below(28) as u8);
-    match dice.below(7) {
+    match dice.below(9) {
+        7 => {
+            // Its photos remain.
+            input.tours.remove(tour_at);
+            let of_it = input.photos.iter_mut().filter(|photo| photo.from == from);
+            of_it.for_each(|photo| photo.from = PhotoFrom::None);
+        }
+        8 => {
+            // The clock of the camera was wrong.
+            let at = dice.below(input.photos.len());
+            let same = input.photos[at..].iter_mut().take(6);
+            same.for_each(|photo| photo.offer.taken.0 += 24 * 60 * 60 * 1000);
+        }
         0 | 1 => {
             input.tours.remove(tour_at);
             input.photos.retain(|photo| photo.from != from);
@@ -211,30 +242,76 @@ fn other_data(dice: &mut Dice, input: &mut ReviewInput, number: u128) {
     }
 }
 
+/// What a new list has, and what the old one had that is still there.
+fn all_of(fresh: &Outline, old: &Outline, input: &ReviewInput) -> (Vec<Uuid>, Vec<Uuid>) {
+    let left_out = old.left_out.iter().map(|left| &left.day);
+    let days = old.chapters.iter().flat_map(|chapter| &chapter.days);
+    let days: Vec<&OutlineDay> = days.chain(&old.loose).chain(left_out).collect();
+    let (mut recorded, mut photos) = everything(fresh, input);
+    let tours = input.tours.iter().map(|tour| tour.id);
+    let flights = input.flights.iter().map(|flight| flight.values.id);
+    let there: HashSet<Uuid> = tours.chain(flights).collect();
+    let had = days.iter().flat_map(|day| day.recordings());
+    let had = had.chain(&old.between).filter(|id| there.contains(id));
+    let had: Vec<Uuid> = had.copied().collect();
+    let on_days: HashSet<Uuid> = days.iter().flat_map(|day| &day.photos).copied().collect();
+    photos.extend(input.photos.iter().filter_map(|photo| {
+        let of_between = match photo.from {
+            PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => {
+                old.between.contains(&id) && had.contains(&id)
+            }
+            _ => false,
+        };
+        let id = photo.offer.id;
+        (of_between || on_days.contains(&id)).then_some(id)
+    }));
+    recorded.extend(had);
+    for all in [&mut recorded, &mut photos] {
+        all.sort_unstable();
+        all.dedup();
+    }
+    (recorded, photos)
+}
+
 #[test]
 fn whatever_the_data_become_the_list_has_what_there_is_once() {
     let first = varied();
     let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
     let lists = kinds.map(|kind| outlined(&first, kind));
-    for seed in 0..SEQUENCES / 4 {
-        let mut dice = Dice { seed, rolled: 0 };
-        let kind = seed as usize % 3;
+    each_seed(SEQUENCES / 4, |mut dice| {
+        let kind = dice.seed as usize % 3;
         let mut input = first.clone();
         let mut outline = lists[kind].clone();
         for round in 0..3 {
             for _ in 0..5 {
                 let edit = edit(&mut dice, &outline);
+                let before = everything(&outline, &input);
                 let _ = apply_outline(&mut outline, &input, edit);
+                check(&outline);
+                let after = everything(&outline, &input);
+                assert!(after.0 == before.0);
+                // A book for the family has not all photos of a tour, but what is in
+                // between is there as a whole.
+                let is_family = kinds[kind] == ReviewKind::Family;
+                assert!(is_family || after.1 == before.1);
+                assert!(before.1.iter().all(|id| after.1.contains(id)));
             }
             for number in 0..3 {
                 other_data(&mut dice, &mut input, 3 * round + number);
             }
             let fresh = outlined(&input, kinds[kind]);
-            let there_is = everything(&fresh, &input);
+            // A list nobody changed is made anew.
+            let there_is = match outline.changed {
+                true => all_of(&fresh, &outline, &input),
+                false => everything(&fresh, &input),
+            };
             let before = outline;
-            outline = renewed(&before, fresh);
+            outline = renewed(&before, fresh.clone(), &input);
             check(&outline);
             assert!(everything(&outline, &input) == there_is);
+            let mut again = renewed(&outline, fresh, &input);
+            again.hints.clone_from(&outline.hints);
+            assert!(again == outline);
             // What is ticked is so on each day that is still in its chapter.
             for chapter in &outline.chapters {
                 let mut chapters = before.chapters.iter().chain(&before.emptied);
@@ -246,10 +323,13 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
                 assert!(!was.own_title || chapter.title == was.title);
                 for day in &chapter.days {
                     let mut days = was.days.iter();
-                    let was = days.find(|was| was.date == day.date);
+                    // Another day may have come to a date of which nothing is left.
+                    let is_it = |was: &&OutlineDay| was.ids().any(|id| day.ids().any(|i| i == id));
+                    let was = days.find(|was| was.date == day.date && is_it(was));
                     assert!(was.is_none_or(|was| was.ticked == day.ticked));
                 }
             }
         }
-    }
+        0
+    });
 }

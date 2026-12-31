@@ -20,7 +20,6 @@ use super::{ReviewInput, ReviewPhoto, Standing};
 mod between;
 mod debug;
 
-use between::between_days;
 pub(super) use between::days_of;
 
 /// Of the shape an [`Outline`] is stored in; to be raised when it changes, but for
@@ -90,11 +89,6 @@ pub struct Outline {
     /// that is taken back finds its chapter again.
     #[serde(default)]
     pub emptied: Vec<Chapter>,
-    /// For each of `between`, as the list was made, its days with the photos that are in no
-    /// chapter. No edit changes it: it tells [`renewed`](super::renewed) what a recording
-    /// has that the user gave a chapter.
-    #[serde(default)]
-    pub between_days: Vec<Vec<OutlineDay>>,
     /// Whether the user changed something.
     #[serde(default)]
     pub changed: bool,
@@ -249,11 +243,9 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         rest.clear();
     }
     rest.sort_by_key(|piece| (piece.start, piece.recording));
-    let between = recordings(&rest, &mut told);
     Outline {
         version: OUTLINE_VERSION,
-        between_days: between_days(&between, rest, &photos),
-        between,
+        between: recordings(&rest, &mut told),
         loose,
         hints: hints(input, company.hints(), chapters.is_empty()),
         chapters,

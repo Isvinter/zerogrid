@@ -29,9 +29,9 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
     input.around.extend(begins);
     // Of home a flight tells nothing.
     input.flights.retain(|f| !recorded.contains(&f.values.id));
-    let is_without = |photo: &ReviewPhoto| match photo.from {
-        PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => recorded.contains(&id),
-        PhotoFrom::None => false,
+    let is_without = |photo: &ReviewPhoto| {
+        let from = photo.from.recording();
+        from.is_some_and(|id| recorded.contains(&id))
     };
     // Also one that came to its recording after the list was made.
     let gone = input.photos.extract_if(.., |photo| {
@@ -45,9 +45,9 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
         let is_unlabelled = usize::from(photo.offer.shows.is_none());
         input.unlabelled = input.unlabelled.saturating_sub(is_unlabelled);
     }
-    // A photo in a month stays there, whatever becomes of its tour.
+    // A photo in a month stays there, and one of a later day, whatever becomes of the tour.
     for photo in input.photos.iter_mut().filter(|photo| is_without(photo)) {
-        photo.from = PhotoFrom::None;
+        photo.from = PhotoFrom::LeftOut;
     }
     input
 }

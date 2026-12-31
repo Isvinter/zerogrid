@@ -6,7 +6,7 @@ use crate::review::edit::testing::*;
 use crate::review::home::{home, is_unsure};
 use crate::review::testing::{date, dates, outlined, titles_of};
 use crate::review::{
-    At, Named, NoGround, OutlineEdit, PhotoFrom, ReviewKind, closing, map_page, numbers,
+    At, DayKind, Named, NoGround, OutlineEdit, PhotoFrom, ReviewKind, closing, map_page, numbers,
     unrecorded_days,
 };
 
@@ -29,7 +29,7 @@ fn fits(input: &ReviewInput) {
         let there = match photo.from {
             PhotoFrom::Tour(id) => input.tours.iter().any(|tour| tour.id == id),
             PhotoFrom::Flight(id) => input.flights.iter().any(|f| f.values.id == id),
-            PhotoFrom::None => true,
+            PhotoFrom::LeftOut | PhotoFrom::None => true,
         };
         assert!(there);
     }
@@ -140,7 +140,7 @@ fn a_photo_of_a_month_stays_without_its_tour() {
         let mut photos = taken.photos.iter();
         photos.find(|photo| photo.offer.id.as_u128() == id)
     };
-    assert_eq!(photo(71_010).unwrap().from, PhotoFrom::None);
+    assert_eq!(photo(71_010).unwrap().from, PhotoFrom::LeftOut);
     assert!(photo(71_000).is_none());
 }
 
@@ -200,4 +200,36 @@ fn without_a_tick_what_is_in_between_has_no_bars_but_counts() {
     assert!(after.between.is_none());
     assert!((after.most, after.others) == (before.most, before.others));
     assert!(numbers(&input, &outline) == numbers_before);
+}
+
+#[test]
+fn a_day_is_not_unrecorded_because_its_tour_was_left_out() {
+    let mut input = varied();
+    // What is on the photos of the last day would make it a day outdoors.
+    for photo in &mut input.photos {
+        if photo.from == PhotoFrom::Tour(Uuid::from_u128(JOURNEY)) {
+            photo.words = vec!["Berg".into()];
+        }
+    }
+    let before = outlined(&input, ReviewKind::Outdoor);
+    let first = day_of(&before, 2, 0);
+    let outline = left_out(&input, ReviewKind::Outdoor, &[first]);
+    let without = taken(&input, &outline);
+    fits(&without);
+    let of_last = without.photos.iter();
+    let of_last = of_last.filter(|photo| photo.offer.taken.date() == date(6, 14));
+    assert_eq!(of_last.count(), 3);
+    assert_eq!(
+        unrecorded_days(&outline, &without),
+        unrecorded_days(&before, &input)
+    );
+
+    // Neither one that is called something else than its photos are.
+    let mut outline = before.clone();
+    let last = &mut outline.chapters[2].days[2];
+    last.what = DayKind::Mountains;
+    let all = unrecorded_days(&outline, &input);
+    let first = OutlineEdit::LeaveOut(first);
+    change(&mut outline, &input, first);
+    assert_eq!(unrecorded_days(&outline, &taken(&input, &outline)), all);
 }

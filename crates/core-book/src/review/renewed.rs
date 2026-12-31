@@ -5,9 +5,10 @@ use std::collections::{HashMap, HashSet};
 use time::Date;
 use uuid::Uuid;
 
-use super::edit::{free_id, merge, settle};
-use super::naming::plain_title;
-use super::{Chapter, ChapterKind, DayKind, Outline, OutlineDay};
+use super::edit::{free_id, merge, propose_titles, put_back, put_between, settle};
+use super::outline::days_of;
+use super::pieces::of_recording;
+use super::{Chapter, ChapterKind, Outline, OutlineDay, PhotoFrom, ReviewInput};
 use now::Now;
 
 mod now;
@@ -16,46 +17,89 @@ mod now;
 const LOST: &str = "Ein Kapitel mit eigenem Titel oder Stichworten ist weggefallen: Seine Tage \
     gibt es nicht mehr.";
 
-/// `old` with the days there are now: what the user changed stays as far as its days exist.
+/// `old` with the days there are now. Only what is not in `input` any more goes; whether
+/// `fresh`, the new list of it, has a place for something does not matter for what is in
+/// the old one.
 ///
 /// A photo stays on its day, and new ones come to it. What was only proposed is proposed
-/// anew: recordings in between and loose days.
-pub fn renewed(old: &Outline, fresh: Outline) -> Outline {
+/// anew: recordings in between and loose days. Those that have no other place now stay.
+pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
     if !old.changed {
         return fresh;
     }
-    let now = Now::of(&fresh);
+    let now = Now::of(input);
     let mut next = old.clone();
+    let mut of_other_months: Vec<(Uuid, OutlineDay)> = Vec::new();
     for chapter in &mut next.chapters {
-        let days = std::mem::take(&mut chapter.days).into_iter();
-        chapter.days = days.filter_map(|day| now.left_of(day, true)).collect();
+        let mut of_other_dates = Vec::new();
+        for day in std::mem::take(&mut chapter.days) {
+            for left in now.by_date(&day) {
+                match left.date == day.date {
+                    true => chapter.days.push(left),
+                    false => of_other_dates.push(left),
+                }
+            }
+        }
+        match is_month(chapter) {
+            // First its own month is asked.
+            true => of_other_months.extend(of_other_dates.into_iter().map(|day| (chapter.id, day))),
+            false => put(chapter, of_other_dates),
+        }
     }
     let left_out = std::mem::take(&mut next.left_out).into_iter();
     let left_out = left_out.filter_map(|mut left| {
         // One over several days is left out as one day.
-        left.day = now.left_of(left.day, false)?;
+        left.day = now.as_one(left.day)?;
         Some(left)
     });
     next.left_out = left_out.collect();
-    next.loose.clear();
-    place_new(&mut next, &fresh);
+    let loose = std::mem::take(&mut next.loose);
+    place_new(&mut next, &fresh, input);
 
     let placed = Placed::of(&next);
-    next.between.clone_from(&fresh.between);
-    next.between.retain(|id| !placed.spots.contains_key(id));
-    next.between_days.clone_from(&fresh.between_days);
+    let is_free = |id: &&Uuid| !placed.spots.contains_key(id);
+    next.between = fresh.between.iter().filter(is_free).copied().collect();
+    let more = old.between.iter().filter(is_free);
+    for id in more.filter(|id| !fresh.between.contains(id) && now.has(id)) {
+        put_between(&mut next, input, *id);
+    }
+    let there = all_there(&next, input);
+    let rest = |mut day: OutlineDay| {
+        for all in [&mut day.tours, &mut day.flights, &mut day.photos] {
+            all.retain(|id| !there.contains(id));
+        }
+        day.is_anything().then_some(day)
+    };
+    for (id, day) in of_other_months {
+        put_into(&mut next, id, rest(day).into_iter().collect());
+    }
+    let loose = loose.iter().flat_map(|day| now.by_date(day));
+    for day in loose.filter_map(rest) {
+        put_back(&mut next, input, day);
+    }
     next.version = fresh.version;
-    next.hints.clone_from(&fresh.hints);
+    next.hints = fresh.hints;
     settle(&mut next);
     next.hints.extend(lost(old, &next).then(|| LOST.to_owned()));
-    for chapter in next
-        .chapters
-        .iter_mut()
-        .filter(|chapter| !chapter.own_title)
-    {
-        propose(chapter, old, &fresh);
-    }
+    propose_titles(&mut next, input);
     next
+}
+
+/// All that has a place in the list, also the photos of what is in between.
+fn all_there(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
+    let left_out = outline.left_out.iter().map(|left| &left.day);
+    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    let days = days.chain(&outline.loose).chain(left_out);
+    let between: HashSet<Uuid> = outline.between.iter().copied().collect();
+    let photos = input.photos.iter();
+    let is_there = |from: PhotoFrom| from.recording().is_some_and(|id| between.contains(&id));
+    let photos = photos.filter(|photo| is_there(photo.from));
+    let photos = photos.map(|photo| photo.offer.id);
+    let on_days = days.flat_map(OutlineDay::ids).copied();
+    on_days
+        .chain(photos)
+        .chain(between.iter().copied())
+        .collect()
 }
 
 /// Where something is now.
@@ -126,7 +170,7 @@ fn is_month(chapter: &Chapter) -> bool {
 
 /// Puts what is in no place yet to the rest of its day, or to the other days of its
 /// chapter, or into a chapter of its own.
-fn place_new(next: &mut Outline, fresh: &Outline) {
+fn place_new(next: &mut Outline, fresh: &Outline, input: &ReviewInput) {
     let placed = Placed::of(next);
     let is_new = |id: &Uuid| !placed.spots.contains_key(id);
     let news = |day: &OutlineDay| {
@@ -160,7 +204,7 @@ fn place_new(next: &mut Outline, fresh: &Outline) {
         let same = chapters.find(|c| in_month && c.kind == chapter.kind && !c.days.is_empty());
         let same = same.map(|chapter| chapter.id);
         match same.or_else(|| most(others.into_iter())) {
-            Some(id) => put(next, id, new_days),
+            Some(id) => put_into(next, id, new_days),
             None => next.chapters.push(Chapter {
                 id: free_id(next, chapter.id),
                 days: new_days,
@@ -176,18 +220,20 @@ fn place_new(next: &mut Outline, fresh: &Outline) {
         }
     }
     // What is in between is there as a whole, but the user may have given it a day.
-    for (id, days) in fresh.between.iter().zip(&fresh.between_days) {
+    let in_chapters = fresh.chapters.iter().flat_map(|chapter| &chapter.days);
+    let in_chapters = in_chapters.flat_map(|day| &day.photos).copied().collect();
+    for id in &fresh.between {
         let Some(given) = placed.spots.get(id) else {
             continue;
         };
-        for day in days {
-            let Some(new) = news(day) else {
+        for day in days_of(of_recording(input, *id), &in_chapters) {
+            let Some(new) = news(&day) else {
                 continue;
             };
-            match (placed.of_day(day, false), given) {
-                (Some(spot), _) => add(next, spot, new, day),
-                (None, Spot::LeftOut(_)) => add(next, *given, new, day),
-                (None, Spot::Chapter(id, _)) => put(next, *id, vec![new]),
+            match (placed.of_day(&day, false), given) {
+                (Some(spot), _) => add(next, spot, new, &day),
+                (None, Spot::LeftOut(_)) => add(next, *given, new, &day),
+                (None, Spot::Chapter(id, _)) => put_into(next, *id, vec![new]),
             }
         }
     }
@@ -231,12 +277,15 @@ fn insert(photos: &mut Vec<Uuid>, new: &HashSet<Uuid>, order: &[Uuid]) {
     }
 }
 
-/// Puts new days into a chapter; each date is there once.
-fn put(next: &mut Outline, id: Uuid, new: Vec<OutlineDay>) {
+fn put_into(next: &mut Outline, id: Uuid, new: Vec<OutlineDay>) {
     let mut chapters = next.chapters.iter_mut();
-    let Some(chapter) = chapters.find(|chapter| chapter.id == id) else {
-        return;
-    };
+    if let Some(chapter) = chapters.find(|chapter| chapter.id == id) {
+        put(chapter, new);
+    }
+}
+
+/// Puts new days into a chapter; each date is there once.
+fn put(chapter: &mut Chapter, new: Vec<OutlineDay>) {
     for day in new {
         match chapter.days.binary_search_by_key(&day.date, |day| day.date) {
             // What the user ticked stays so.
@@ -254,32 +303,6 @@ fn lost(old: &Outline, next: &Outline) -> bool {
         own.map(|chapter| chapter.id).collect::<HashSet<Uuid>>()
     };
     !all(old).is_subset(&all(next))
-}
-
-/// If a chapter has other days than before, its title may not be so any more. A new list
-/// may know one for them.
-fn propose(chapter: &mut Chapter, old: &Outline, fresh: &Outline) {
-    if is_month(chapter) {
-        // It is always called the same.
-        return;
-    }
-    let days = |chapter: &Chapter| -> Vec<(Date, DayKind)> {
-        chapter
-            .days
-            .iter()
-            .map(|day| (day.date, day.what))
-            .collect()
-    };
-    let these = days(chapter);
-    let before = old.chapters.iter().find(|before| before.id == chapter.id);
-    if before.is_some_and(|before| days(before) == these) {
-        return;
-    }
-    let same = fresh.chapters.iter().find(|fresh| days(fresh) == these);
-    chapter.title = match same {
-        Some(same) => same.title.clone(),
-        None => plain_title(chapter.kind, &these),
-    };
 }
 
 #[cfg(test)]

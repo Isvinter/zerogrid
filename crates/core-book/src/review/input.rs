@@ -77,7 +77,19 @@ pub struct ReviewPhoto {
 pub enum PhotoFrom {
     Tour(Uuid),
     Flight(Uuid),
+    /// On one the user left out, which only [`taken`](super::taken) says. It tells of no
+    /// day without a recording.
+    LeftOut,
     None,
+}
+
+impl PhotoFrom {
+    pub(super) fn recording(self) -> Option<Uuid> {
+        match self {
+            PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => Some(id),
+            PhotoFrom::LeftOut | PhotoFrom::None => None,
+        }
+    }
 }
 
 #[derive(Clone, Default, PartialEq)]

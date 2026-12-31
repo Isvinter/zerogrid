@@ -156,7 +156,9 @@ fn bursts<'a>(
 pub(super) fn of_family(photo: &ReviewPhoto) -> bool {
     match photo.from {
         PhotoFrom::None => shows_people(&photo.offer),
-        PhotoFrom::Tour(_) | PhotoFrom::Flight(_) => !photo.offer.persons.is_empty(),
+        PhotoFrom::Tour(_) | PhotoFrom::Flight(_) | PhotoFrom::LeftOut => {
+            !photo.offer.persons.is_empty()
+        }
     }
 }
 
@@ -175,7 +177,9 @@ pub(super) fn pieces(
     for photo in photos {
         match photo.from {
             PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => recorded.entry(id).or_default(),
-            PhotoFrom::None => free.entry(photo.offer.taken.date()).or_default(),
+            PhotoFrom::LeftOut | PhotoFrom::None => {
+                free.entry(photo.offer.taken.date()).or_default()
+            }
         }
         .push(photo);
     }

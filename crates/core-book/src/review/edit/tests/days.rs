@@ -23,8 +23,8 @@ fn a_day_goes_into_another_chapter() {
         titles_of(&outline),
         [
             "Auf Ski, 5. – 6. Februar",
-            "Mit dem Rad im August",
-            "Auf Ski, 12. – 20. Februar",
+            "Mit dem Rad von Februar bis August",
+            "Auf Ski, 20. Februar",
             "Zu Fuß im Juni",
             "Zu Fuß im September",
         ]
@@ -263,4 +263,48 @@ fn the_hint_that_there_is_no_chapter_goes_with_the_first_one() {
     let from = At::Loose(date(5, 25));
     change(&mut outline, &input, OutlineEdit::Move { from, to: None });
     assert_eq!((outline.chapters.len(), outline.hints.len()), (1, 0));
+}
+
+#[test]
+fn a_proposed_title_follows_the_days() {
+    let (input, before) = year();
+    let hikes = id(&before, HIKES);
+    let to = Some(hikes);
+    let from = At::Loose(date(5, 25));
+    let mut outline = before.clone();
+    change(&mut outline, &input, OutlineEdit::Move { from, to });
+    let with_may = of(&outline, hikes).title.clone();
+    assert_eq!(with_may, "Zu Fuß von Mai bis September");
+    let first = At::Day {
+        chapter: hikes,
+        date: date(5, 25),
+    };
+    change(&mut outline, &input, OutlineEdit::LeaveOut(first));
+    assert_eq!(of(&outline, hikes).title, before.chapters[HIKES].title);
+    change(&mut outline, &input, OutlineEdit::TakeBack { at: 0 });
+    assert_eq!(of(&outline, hikes).title, with_may);
+    let split = OutlineEdit::Split {
+        chapter: hikes,
+        from: date(9, 2),
+    };
+    change(&mut outline, &input, split);
+    assert_eq!(of(&outline, hikes).title, "Draußen im Mai");
+    let edit = OutlineEdit::Kind {
+        chapter: hikes,
+        date: date(5, 25),
+        what: DayKind::Climbing,
+    };
+    change(&mut outline, &input, edit);
+    assert_eq!(of(&outline, hikes).title, "Klettern und Hochtouren im Mai");
+
+    // One of the user stays.
+    let mut outline = before;
+    let title = "Gipfel".to_owned();
+    let edit = OutlineEdit::Title {
+        chapter: hikes,
+        title,
+    };
+    change(&mut outline, &input, edit);
+    change(&mut outline, &input, OutlineEdit::Move { from, to });
+    assert_eq!(of(&outline, hikes).title, "Gipfel");
 }

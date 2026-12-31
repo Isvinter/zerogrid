@@ -189,7 +189,7 @@ fn stretches(path: &TourPath) -> Vec<(i64, i64)> {
 pub fn taken_on(ways: &[OnWay], taken: LocalTime, place: Option<[f64; 2]>) -> PhotoFrom {
     let id = |from| match from {
         PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => id,
-        PhotoFrom::None => Uuid::nil(),
+        PhotoFrom::LeftOut | PhotoFrom::None => Uuid::nil(),
     };
     let near = ways.iter().filter_map(|OnWay { from, way, .. }| {
         let (away, length) = way.distance(taken, place)?;

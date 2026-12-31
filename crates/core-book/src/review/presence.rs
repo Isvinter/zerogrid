@@ -6,9 +6,9 @@ use std::ops::RangeInclusive;
 use time::Date;
 use uuid::Uuid;
 
+use super::ReviewInput;
 use super::home::is_away;
 use super::pieces::day_of;
-use super::{PhotoFrom, ReviewInput};
 use crate::calendar::has_clock;
 use crate::when::LocalTime;
 
@@ -69,10 +69,7 @@ impl Presence {
                 continue;
             };
             // As long as it runs its line tells it better, and of which day it is.
-            let told = match photo.from {
-                PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => told.get(&id),
-                PhotoFrom::None => None,
-            };
+            let told = photo.from.recording().and_then(|id| told.get(&id));
             let told = told.is_some_and(|times| times.contains(&taken));
             match is_away(home, place) {
                 true if told => {}

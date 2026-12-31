@@ -27,7 +27,6 @@ impl fmt::Debug for Outline {
             .field("between_ticked", &self.between_ticked)
             .field("left_out", &self.left_out)
             .field("emptied", &self.emptied.len())
-            .field("between_days", &self.between_days.len())
             .field("changed", &self.changed)
             .finish()
     }

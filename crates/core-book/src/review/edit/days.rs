@@ -3,11 +3,14 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
+use time::Date;
 use uuid::Uuid;
 
+use super::super::home::home;
 use super::super::outline::days_of;
-use super::super::pieces::of_recording;
-use super::super::{DayKind, Outline, OutlineDay, ReviewInput};
+use super::super::pieces::{of_recording, pieces};
+use super::super::{DayKind, Outline, OutlineDay, ReviewInput, ReviewPhoto};
+use super::is_recorded;
 use crate::when::LocalTime;
 
 /// The days of a recording, without those that have nothing to show, but for the first. It
@@ -53,8 +56,51 @@ fn sort(day: &mut OutlineDay, input: &ReviewInput) {
     day.flights.sort_by_key(|id| (start_of(input, *id), *id));
 }
 
+/// Puts a day back that is in no chapter: its recordings in between, and what else it has
+/// to the loose days.
+pub(in crate::review) fn put_back(outline: &mut Outline, input: &ReviewInput, day: OutlineDay) {
+    let is_recorded = is_recorded(&day);
+    for id in day.recordings() {
+        put_between(outline, input, *id);
+    }
+    if !is_recorded {
+        put(&mut outline.loose, day, input);
+        return;
+    }
+    let between = &outline.between;
+    let is_there = |photo: &ReviewPhoto| {
+        let from = photo.from.recording();
+        from.is_some_and(|id| between.contains(&id))
+    };
+    let of_day: HashSet<Uuid> = day.photos.into_iter().collect();
+    let mut loose = Vec::new();
+    for piece in pieces(input, Date::MIN..=Date::MAX, home(input)) {
+        let photos = piece.photos.iter().filter(|photo| !is_there(photo));
+        let photos = photos.map(|photo| photo.offer.id);
+        let photos: Vec<Uuid> = photos.filter(|id| of_day.contains(id)).collect();
+        if photos.is_empty() {
+            continue;
+        }
+        loose.push(OutlineDay {
+            date: piece.date,
+            // Nothing that was recorded is a loose day.
+            what: match piece.what.is_recorded() {
+                true => DayKind::Outdoors,
+                false => piece.what,
+            },
+            tours: Vec::new(),
+            flights: Vec::new(),
+            photos,
+            ticked: false,
+        });
+    }
+    for day in loose {
+        put(&mut outline.loose, day, input);
+    }
+}
+
 /// In the order of time, as all in between.
-pub(super) fn put_between(outline: &mut Outline, input: &ReviewInput, id: Uuid) {
+pub(in crate::review) fn put_between(outline: &mut Outline, input: &ReviewInput, id: Uuid) {
     let key = |id: Uuid| (start_of(input, id), id);
     let later = outline
         .between

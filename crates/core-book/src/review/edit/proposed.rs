@@ -1,4 +1,4 @@
-//! What a chapter would be called if nobody had given it a title.
+//! What chapters are called as long as the user gives them no title.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -11,18 +11,23 @@ use super::super::pieces::{Draft, Piece, pieces};
 use super::super::{Chapter, DayKind, Outline, OutlineDay, ReviewInput};
 use super::is_recorded;
 
-/// The plain title of a chapter among all others, as [`outline`](super::super::outline)
-/// gives it.
-pub(super) fn proposed(outline: &Outline, input: &ReviewInput, id: Uuid) -> String {
+/// Gives all chapters the title [`outline`](super::super::outline) would give them, but for
+/// those with one of the user's own. No two are the same, so one may change with another.
+pub(in crate::review) fn propose_titles(outline: &mut Outline, input: &ReviewInput) {
     let mut dates: BTreeMap<Date, Vec<Piece>> = BTreeMap::new();
     for piece in pieces(input, Date::MIN..=Date::MAX, home(input)) {
         dates.entry(piece.date).or_default().push(piece);
     }
-    let chapters = outline.chapters.iter();
-    let drafts: Vec<Draft> = chapters.map(|chapter| draft(chapter, &dates)).collect();
-    let mut titles = outline.chapters.iter().zip(titles(&drafts));
-    let found = titles.find(|(chapter, _)| chapter.id == id);
-    found.map(|(_, title)| title).unwrap_or_default()
+    let drafts = outline
+        .chapters
+        .iter()
+        .map(|chapter| draft(chapter, &dates));
+    let titles = titles(&drafts.collect::<Vec<_>>());
+    for (chapter, title) in outline.chapters.iter_mut().zip(titles) {
+        if !chapter.own_title {
+            chapter.title = title;
+        }
+    }
 }
 
 /// The chapter with the pieces its days are made of.

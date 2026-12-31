@@ -10,7 +10,7 @@ fn keywords(outline: &mut Outline, chapter: usize, words: &str) {
 fn two_chapters_become_the_first_one() {
     let (input, mut outline) = year();
     let all = everything(&outline, &input);
-    let (first, title) = (id(&outline, HIKE), outline.chapters[HIKE].title.clone());
+    let first = id(&outline, HIKE);
     keywords(&mut outline, HIKE, "Regen");
     keywords(&mut outline, RIDE, "Eis am Hafen");
     outline.chapters[RIDE].title = "Ans Meer".into();
@@ -18,7 +18,7 @@ fn two_chapters_become_the_first_one() {
     change(&mut outline, &input, OutlineEdit::Join { chapter: first });
     assert_eq!(outline.chapters.len(), 4);
     let joined = &outline.chapters[HIKE];
-    assert_eq!((joined.id, &joined.title), (first, &title));
+    assert_eq!((joined.id, &*joined.title), (first, "Unterwegs im Sommer"));
     assert_eq!(joined.keywords, "Regen, Eis am Hafen");
     assert_eq!(joined.days.len(), 6);
     assert!(!joined.own_title && everything(&outline, &input) == all);
