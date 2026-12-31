@@ -66,9 +66,16 @@ impl From<StoreError> for Halted {
 /// Goes on with the book until it is finished or something halts it, and
 /// stores which of the two.
 pub fn run(work: &Work) {
-    let Err(halted) = make(work) else {
+    if let Err(halted) = make(work) {
+        note_halt(work, halted);
+    }
+}
+
+fn note_halt(work: &Work, halted: Halted) {
+    if work.store.book(work.book).is_ok() {
+        // It only needs to be noted as finished, with the remarks that are there.
         return;
-    };
+    }
     let (stage, remarks) = halted.told(work.is_stopped());
     match work.store.set_stage(work.book, stage, remarks) {
         // Deleted meanwhile.
@@ -140,7 +147,6 @@ fn make(work: &Work) -> Result<(), Halted> {
             on_gone: OnGone::Stop,
         },
     )?;
-    (work.tell)(PAGES, 0, 1);
     let mut remarks = lacks(&source, &produced);
     remarks.extend(unchecked(produced.unchecked).map(|told| format!("{told}.")));
     if produced.book.spreads.is_empty() {
@@ -152,6 +158,9 @@ fn make(work: &Work) -> Result<(), Halted> {
     }
     remarks.extend(models.remarks);
     remarks.extend(produced.plain);
+    // The program may end after the book was written and before that was noted.
+    store.set_stage(id, Progress::Unfinished(Why::Stopped), remarks.clone())?;
+    (work.tell)(PAGES, 0, 1);
     finish(work, &produced.book, remarks)?;
     (work.tell)(PAGES, 1, 1);
     Ok(())
@@ -596,6 +605,47 @@ mod tests {
         place.run(&again, &PLAIN);
         assert_eq!(place.stage(id), Finished);
         assert_eq!(store.book(id).unwrap().title.shown(), "Meins");
+    }
+
+    /// What a run says at its end is stored before the book is, and what fails after that
+    /// does not take its place.
+    #[test]
+    fn what_fails_after_the_book_is_stored_keeps_the_remarks() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let started = place.begin(MINE);
+        let id = started.book;
+        let store = place.books.store();
+        let noted = Mutex::new(Vec::new());
+        let how = How {
+            tell: &|place, stage, done, _| {
+                if (stage, done) == (PAGES, 0) {
+                    assert!(place.books.store().book(id).is_err());
+                    *noted.lock().unwrap() = place.remarks(id);
+                }
+            },
+            ..PLAIN
+        };
+        place.run(&started, &how);
+        let remarks = place.remarks(id);
+        assert!(!remarks.is_empty());
+        assert_eq!(noted.into_inner().unwrap(), remarks);
+
+        let stopped = Unfinished(Why::Stopped);
+        store.set_stage(id, stopped, remarks.clone()).unwrap();
+        let again = place.books.begin_again(MINE, id).unwrap();
+        place.with_work(&again, &PLAIN, |work| {
+            note_halt(work, Halted::failed(NOT_WRITTEN));
+        });
+        assert_eq!(
+            (place.stage(id), place.remarks(id)),
+            (stopped, remarks.clone())
+        );
+        let again = place.books.begin_again(MINE, id).unwrap();
+        place.run(&again, &PLAIN);
+        assert_eq!((place.stage(id), place.remarks(id)), (Finished, remarks));
     }
 
     #[test]

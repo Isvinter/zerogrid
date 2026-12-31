@@ -10,7 +10,7 @@ use super::super::home::home;
 use super::super::pieces::pieces;
 use super::super::{DayKind, OutlineDay, ReviewInput};
 
-pub(super) struct Now {
+pub(in crate::review) struct Now {
     /// By recording and photo.
     all: HashMap<Uuid, Found>,
     /// What goes on, on the days after its first one.
@@ -64,9 +64,24 @@ impl Now {
         of_date.collect()
     }
 
-    /// The same for a day that stays one, whatever dates it has: it is left out.
-    pub fn as_one(&self, day: OutlineDay) -> Option<OutlineDay> {
+    /// The same for a day that stays one, whatever dates it has: it is left out. It has the
+    /// first of them if nothing in it is of its own any more.
+    pub fn as_one(&self, mut day: OutlineDay) -> Option<OutlineDay> {
+        let found = day.ids().filter_map(|id| self.all.get(id));
+        let dates: BTreeSet<Date> = found.map(|found| found.on(day.date)).collect();
+        if !dates.contains(&day.date) {
+            day.date = dates.first().copied().unwrap_or(day.date);
+        }
         self.left_of(day, |_| true)
+    }
+
+    /// What a day is by those of its photos that are on no recording.
+    pub fn guessed(&self, day: &OutlineDay) -> DayKind {
+        let found = day.photos.iter().filter_map(|id| self.all.get(id));
+        let kinds = found.map(|found| found.what).filter(|w| !w.is_recorded());
+        kinds
+            .min_by_key(|what| what.rank())
+            .unwrap_or(DayKind::Outdoors)
     }
 
     fn left_of(

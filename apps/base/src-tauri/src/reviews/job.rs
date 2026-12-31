@@ -58,6 +58,10 @@ pub fn run(work: &Work) {
     let Err(halted) = make(work) else {
         return;
     };
+    if work.store().review(work.review).is_ok() {
+        // It only needs to be noted as finished, with the remarks that are there.
+        return;
+    }
     let (progress, remarks) = halted.told(work.is_stopped());
     let stage = ReviewStage::Book(progress);
     match work.store().set_stage(work.review, stage, remarks) {

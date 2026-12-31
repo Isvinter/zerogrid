@@ -1,9 +1,10 @@
 //! Many edits, one after the other, by the dice.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::*;
-use crate::review::home::metres;
+use crate::review::home::{home, metres};
+use crate::review::pieces::pieces;
 use crate::review::testing::{from as of_recording, km, mixed as chance, views};
 use crate::review::{Ground, Heights, KnownNames, PhotoFrom, Place, PlaceKind};
 use crate::review::{name_places, name_places_again, renewed};
@@ -139,6 +140,33 @@ fn check(outline: &Outline) {
         assert!(chapter.days.is_empty() && left_out.any(|l| l.chapter == Some(chapter.id)));
     }
     assert!(outline.loose.iter().all(|day| !day.ticked));
+}
+
+/// Each photo of a chapter stands on its day, and no loose day has one of a recording that
+/// is in between. What is left out has a date of something in it.
+fn check_dates(outline: &Outline, input: &ReviewInput) {
+    let mut dates: HashMap<Uuid, Vec<Date>> = HashMap::new();
+    for piece in pieces(input, Date::MIN..=Date::MAX, home(input)) {
+        let photos = piece.photos.iter().map(|photo| photo.offer.id);
+        for id in photos.chain(piece.recording) {
+            dates.entry(id).or_default().push(piece.date);
+        }
+    }
+    let is_on = |id: &Uuid, date: Date| dates[id].contains(&date);
+    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    for day in days.chain(&outline.loose) {
+        assert!(day.ids().all(|id| is_on(id, day.date)));
+    }
+    for LeftOut { day, .. } in &outline.left_out {
+        assert!(!day.is_anything() || day.ids().any(|id| is_on(id, day.date)));
+    }
+    let of_between = input.photos.iter().filter(|photo| {
+        let from = photo.from.recording();
+        from.is_some_and(|id| outline.between.contains(&id))
+    });
+    let of_between: HashSet<Uuid> = of_between.map(|photo| photo.offer.id).collect();
+    let mut loose = outline.loose.iter().flat_map(|day| &day.photos);
+    assert!(!loose.any(|id| of_between.contains(id)));
 }
 
 /// Whatever is left out and taken back at once, the list is what it was.
@@ -343,6 +371,7 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
                 let before = everything(&outline, &input);
                 let _ = apply_outline(&mut outline, &input, edit);
                 check(&outline);
+                check_dates(&outline, &input);
                 let after = everything(&outline, &input);
                 assert!(after.0 == before.0);
                 // A book for the family has not all photos of a tour, but what is in
@@ -363,6 +392,7 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
             let before = outline;
             outline = renewed(&before, fresh.clone(), &input);
             check(&outline);
+            check_dates(&outline, &input);
             assert!(everything(&outline, &input) == there_is);
             let mut again = renewed(&outline, fresh, &input);
             again.hints.clone_from(&outline.hints);

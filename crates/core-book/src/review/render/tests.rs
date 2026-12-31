@@ -285,6 +285,12 @@ fn only_the_page_that_changed_has_a_new_key() {
         r.photos.get_mut(&photo).unwrap().crop = Some(crate::Crop { x: 0.1, y: 0.5 });
     };
     assert_eq!(changed(&crop), [Photos(0, 2)]);
+    // Of no other chapter, and not of the map or the numbers.
+    let colour = |r: &mut Review| r.chapters[0].colour = [1, 2, 3];
+    let of_first = |page: &&ReviewPage| matches!(page, Opener(0) | Photos(0, _));
+    let of_first: Vec<ReviewPage> = pages.iter().filter(of_first).copied().collect();
+    assert_eq!(of_first.len(), 1 + review.chapters[0].pages.len());
+    assert_eq!(changed(&colour), of_first);
     // Not seen on a page.
     assert!(changed(&|r| r.id = Uuid::from_u128(8)).is_empty());
     let kept = |r: &mut Review| {

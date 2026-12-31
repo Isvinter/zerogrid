@@ -374,3 +374,40 @@ fn that_the_list_is_another_is_told_also_if_the_book_was_not_stored() {
     let list = year.reviews().store.outline(id).unwrap();
     assert!(list.made_from != before.made_from);
 }
+
+/// The book is there, but its list could not be stored: what the run said stays for the
+/// next one, which only finishes it.
+#[test]
+fn what_fails_after_the_book_is_stored_keeps_the_remarks() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.composed();
+    year.s.place.app.delete_track(year.hikes[0]).unwrap();
+    let list = year.reviews().store.folder(id).join("outline.json");
+    let aside = list.with_extension("aside");
+    let noted = Mutex::new(Vec::new());
+    let tell = |stage: &'static str, done: usize, _: usize| {
+        if (stage, done) == (PAGES, 0) {
+            *noted.lock().unwrap() = year.state(id).1;
+            fs::rename(&list, &aside).unwrap();
+            // In place of a file.
+            fs::create_dir_all(list.join("x")).unwrap();
+        }
+    };
+    year.run(
+        &year.begin(id),
+        &How {
+            tell: &tell,
+            ..PLAIN
+        },
+    );
+    let noted = noted.into_inner().unwrap();
+    assert_eq!(noted[0], RENEWED);
+    let book = year.reviews().store.review(id).unwrap();
+    assert_eq!(year.state(id), (STOPPED_ONE, noted.clone()));
+    fs::remove_dir_all(&list).unwrap();
+    fs::rename(&aside, &list).unwrap();
+    year.run(&year.begin(id), &PLAIN);
+    assert_eq!(year.state(id), (DONE, noted));
+    assert!(year.reviews().store.review(id).unwrap() == book);
+}

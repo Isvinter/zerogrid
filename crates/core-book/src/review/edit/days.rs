@@ -3,13 +3,12 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use time::Date;
 use uuid::Uuid;
 
-use super::super::home::home;
 use super::super::outline::days_of;
-use super::super::pieces::{of_recording, pieces};
-use super::super::{DayKind, Outline, OutlineDay, ReviewInput, ReviewPhoto};
+use super::super::pieces::of_recording;
+use super::super::renewed::Now;
+use super::super::{DayKind, Outline, OutlineDay, ReviewInput};
 use super::is_recorded;
 use crate::when::LocalTime;
 
@@ -31,7 +30,7 @@ pub(super) fn put(days: &mut Vec<OutlineDay>, day: OutlineDay, input: &ReviewInp
             let into = &mut days[at];
             into.ticked |= day.ticked;
             merge(into, day);
-            sort(into, input);
+            InTime::of(input).sort(into);
         }
     }
 }
@@ -48,53 +47,63 @@ pub(in crate::review) fn merge(into: &mut OutlineDay, day: OutlineDay) {
     into.photos.extend(day.photos);
 }
 
-fn sort(day: &mut OutlineDay, input: &ReviewInput) {
-    let taken = input.photos.iter();
-    let taken: HashMap<Uuid, LocalTime> = taken.map(|p| (p.offer.id, p.offer.taken)).collect();
-    day.photos.sort_by_key(|id| (taken.get(id).copied(), *id));
-    day.tours.sort_by_key(|id| (start_of(input, *id), *id));
-    day.flights.sort_by_key(|id| (start_of(input, *id), *id));
+/// When each recording begins and each photo was taken.
+pub(in crate::review) struct InTime(HashMap<Uuid, LocalTime>);
+
+impl InTime {
+    pub fn of(input: &ReviewInput) -> InTime {
+        let photos = input.photos.iter();
+        let photos = photos.map(|photo| (photo.offer.id, photo.offer.taken));
+        let tours = input.tours.iter().map(|tour| (tour.id, tour.start));
+        let flights = input.flights.iter();
+        let flights = flights.map(|flight| (flight.values.id, flight.start));
+        InTime(photos.chain(tours).chain(flights).collect())
+    }
+
+    /// Puts what a day has in the order everything here is in.
+    pub fn sort(&self, day: &mut OutlineDay) {
+        for all in [&mut day.tours, &mut day.flights, &mut day.photos] {
+            all.sort_by_key(|id| (self.0.get(id).copied(), *id));
+        }
+    }
 }
 
-/// Puts a day back that is in no chapter: its recordings in between, and what else it has
-/// to the loose days.
-pub(in crate::review) fn put_back(outline: &mut Outline, input: &ReviewInput, day: OutlineDay) {
-    let is_recorded = is_recorded(&day);
+/// The photos that are on a recording in between.
+pub(in crate::review) fn photos_between(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
+    let photos = input.photos.iter().filter(|photo| {
+        let from = photo.from.recording();
+        from.is_some_and(|id| outline.between.contains(&id))
+    });
+    photos.map(|photo| photo.offer.id).collect()
+}
+
+/// Puts a day back that is in no chapter: its recordings in between, and the photos that
+/// are not on one of those to the loose days, each on its date.
+pub(in crate::review) fn put_back(
+    outline: &mut Outline,
+    input: &ReviewInput,
+    now: &Now,
+    mut day: OutlineDay,
+) {
+    let was_recorded = is_recorded(&day);
     for id in day.recordings() {
         put_between(outline, input, *id);
     }
-    if !is_recorded {
-        put(&mut outline.loose, day, input);
-        return;
+    let between = photos_between(outline, input);
+    day.tours.clear();
+    day.flights.clear();
+    day.photos.retain(|id| !between.contains(id));
+    day.ticked = false;
+    let mut days = now.by_date(&day);
+    if days.is_empty() && !was_recorded {
+        // All of it is gone, which only a new list tells.
+        days.push(day);
     }
-    let between = &outline.between;
-    let is_there = |photo: &ReviewPhoto| {
-        let from = photo.from.recording();
-        from.is_some_and(|id| between.contains(&id))
-    };
-    let of_day: HashSet<Uuid> = day.photos.into_iter().collect();
-    let mut loose = Vec::new();
-    for piece in pieces(input, Date::MIN..=Date::MAX, home(input)) {
-        let photos = piece.photos.iter().filter(|photo| !is_there(photo));
-        let photos = photos.map(|photo| photo.offer.id);
-        let photos: Vec<Uuid> = photos.filter(|id| of_day.contains(id)).collect();
-        if photos.is_empty() {
-            continue;
-        }
-        loose.push(OutlineDay {
-            date: piece.date,
+    for mut day in days.into_iter().filter(OutlineDay::is_anything) {
+        if was_recorded {
             // Nothing that was recorded is a loose day.
-            what: match piece.what.is_recorded() {
-                true => DayKind::Outdoors,
-                false => piece.what,
-            },
-            tours: Vec::new(),
-            flights: Vec::new(),
-            photos,
-            ticked: false,
-        });
-    }
-    for day in loose {
+            day.what = now.guessed(&day);
+        }
         put(&mut outline.loose, day, input);
     }
 }

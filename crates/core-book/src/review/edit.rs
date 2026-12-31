@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use time::Date;
 use uuid::Uuid;
 
+use super::renewed::Now;
 use super::{Chapter, DayKind, LeftOut, Outline, OutlineDay, ReviewInput};
 use chapters::{is_month, join, own_chapter, split};
 use days::{days_in_between, put};
@@ -17,7 +18,7 @@ mod proposed;
 mod settled;
 
 pub(super) use chapters::free_id;
-pub(super) use days::{merge, put_back, put_between};
+pub(super) use days::{InTime, merge, photos_between, put_back, put_between};
 pub(super) use proposed::propose_titles;
 pub(super) use settled::settle;
 
@@ -299,8 +300,9 @@ fn take_back(
         return Err(OutlineEditError::NotHere);
     }
     let LeftOut { day, chapter } = outline.left_out.remove(at);
+    let now = Now::of(input);
     let Some(id) = chapter else {
-        put_back(outline, input, day);
+        put_back(outline, input, &now, day);
         return Ok(());
     };
     let emptied = outline.emptied.iter().position(|chapter| chapter.id == id);
@@ -308,9 +310,19 @@ fn take_back(
         let chapter = outline.emptied.remove(at);
         outline.chapters.push(chapter);
     }
+    // What it has may have got other dates while it was left out.
+    let mut days = now.by_date(&day);
+    if days.is_empty() {
+        // All of it is gone, which only a new list tells.
+        days.push(day);
+    }
     match chapter_of(outline, id) {
-        Ok(chapter) => put(&mut chapter.days, day, input),
-        Err(_) => own_chapter(outline, vec![day]),
+        Ok(chapter) => {
+            for day in days {
+                put(&mut chapter.days, day, input);
+            }
+        }
+        Err(_) => own_chapter(outline, days),
     }
     Ok(())
 }

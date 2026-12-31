@@ -149,6 +149,32 @@ fn a_late_answer_shows_no_list_of_a_review_that_is_being_made() {
     assert!(reviews.gathered.of(year.scope(), other).is_none());
 }
 
+/// A run began and ended while the page waited for the list.
+#[test]
+fn a_late_answer_says_how_it_is_now() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.composed();
+    let (reviews, from) = (year.reviews(), year.sources());
+    let told = vec!["Ollama antwortet nicht.".to_owned()];
+    reviews.forget_gathered();
+    let halt = || {
+        let stop = |_: &'static str, _: usize, _: usize| year.s.place.books.making().stop();
+        let how = How {
+            tell: &stop,
+            ..PLAIN
+        };
+        year.run(&year.begin(id), &how);
+        let stage = ReviewStage::Book(Progress::Unfinished(core_book::Why::ModelGone));
+        reviews.store.set_stage(id, stage, told.clone()).unwrap();
+    };
+    let open = json_of(reviews.open_while(&from, id, halt).unwrap());
+    assert!(!open["list"].is_null());
+    assert_eq!(open["entry"], json_of(year.open(id))["entry"]);
+    assert_ne!(open["entry"]["stage"], "draft");
+    assert_eq!(open["remarks"], json!(told));
+}
+
 #[test]
 fn other_maps_are_looked_at_the_next_time() {
     let year = Year::new();

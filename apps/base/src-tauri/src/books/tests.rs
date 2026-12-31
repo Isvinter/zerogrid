@@ -129,13 +129,17 @@ impl Place {
 
     /// As the thread of a book does it.
     pub fn run(&self, started: &Started, how: &How) {
+        self.with_work(started, how, book_job::run);
+    }
+
+    pub fn with_work(&self, started: &Started, how: &How, run: impl FnOnce(&Work)) {
         let config = WhisperConfig {
             program: how.speech.clone(),
             model: self.dir.join("model.bin"),
             language: "de".into(),
         };
         std::fs::write(&config.model, b"").unwrap();
-        book_job::run(&Work {
+        run(&Work {
             app: &self.app,
             store: &self.books.store,
             book: started.book,

@@ -5,13 +5,16 @@ use std::collections::{HashMap, HashSet};
 use time::Date;
 use uuid::Uuid;
 
-use super::edit::{free_id, merge, propose_titles, put_back, put_between, settle};
+use super::edit::{
+    InTime, free_id, merge, photos_between, propose_titles, put_back, put_between, settle,
+};
 use super::outline::days_of;
 use super::pieces::of_recording;
-use super::{Chapter, ChapterKind, Outline, OutlineDay, PhotoFrom, ReviewInput};
-use now::Now;
+use super::{Chapter, ChapterKind, Outline, OutlineDay, ReviewInput};
 
 mod now;
+
+pub(super) use now::Now;
 
 /// Told if a chapter is gone the user gave something to.
 const LOST: &str = "Ein Kapitel mit eigenem Titel oder Stichworten ist weggefallen: Seine Tage \
@@ -63,20 +66,24 @@ pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
     for id in more.filter(|id| !fresh.between.contains(id) && now.has(id)) {
         put_between(&mut next, input, *id);
     }
-    let there = all_there(&next, input);
-    let rest = |mut day: OutlineDay| {
-        for all in [&mut day.tours, &mut day.flights, &mut day.photos] {
-            all.retain(|id| !there.contains(id));
-        }
-        day.is_anything().then_some(day)
-    };
+    // The month had it, though it may be on a recording in between.
+    let on_days = on_days(&next);
     for (id, day) in of_other_months {
-        put_into(&mut next, id, rest(day).into_iter().collect());
+        put_into(&mut next, id, without(day, &on_days).into_iter().collect());
     }
+    let there = all_there(&next, input);
     let loose = loose.iter().flat_map(|day| now.by_date(day));
-    for day in loose.filter_map(rest) {
-        put_back(&mut next, input, day);
+    for day in loose.filter_map(|day| without(day, &there)) {
+        put_back(&mut next, input, &now, day);
     }
+    let in_time = InTime::of(input);
+    let days = next
+        .chapters
+        .iter_mut()
+        .flat_map(|chapter| &mut chapter.days);
+    let left_out = next.left_out.iter_mut().map(|left| &mut left.day);
+    let days = days.chain(&mut next.loose).chain(left_out);
+    days.for_each(|day| in_time.sort(day));
     next.version = fresh.version;
     next.hints = fresh.hints;
     settle(&mut next);
@@ -85,21 +92,28 @@ pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
     next
 }
 
-/// All that has a place in the list, also the photos of what is in between.
-fn all_there(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
+/// The rest of a day, if there is any.
+fn without(mut day: OutlineDay, there: &HashSet<Uuid>) -> Option<OutlineDay> {
+    for all in [&mut day.tours, &mut day.flights, &mut day.photos] {
+        all.retain(|id| !there.contains(id));
+    }
+    day.is_anything().then_some(day)
+}
+
+/// What the days of the list have, and the recordings in between.
+fn on_days(outline: &Outline) -> HashSet<Uuid> {
     let left_out = outline.left_out.iter().map(|left| &left.day);
     let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
     let days = days.chain(&outline.loose).chain(left_out);
-    let between: HashSet<Uuid> = outline.between.iter().copied().collect();
-    let photos = input.photos.iter();
-    let is_there = |from: PhotoFrom| from.recording().is_some_and(|id| between.contains(&id));
-    let photos = photos.filter(|photo| is_there(photo.from));
-    let photos = photos.map(|photo| photo.offer.id);
-    let on_days = days.flat_map(OutlineDay::ids).copied();
-    on_days
-        .chain(photos)
-        .chain(between.iter().copied())
-        .collect()
+    let on_days = days.flat_map(OutlineDay::ids);
+    on_days.chain(&outline.between).copied().collect()
+}
+
+/// All that has a place in the list, also the photos of what is in between.
+fn all_there(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
+    let mut there = on_days(outline);
+    there.extend(photos_between(outline, input));
+    there
 }
 
 /// Where something is now.
@@ -259,22 +273,8 @@ fn add(next: &mut Outline, spot: Spot, new: OutlineDay, whole: &OutlineDay) {
     }
     day.tours.extend(new.tours);
     day.flights.extend(new.flights);
-    let new: HashSet<Uuid> = new.photos.into_iter().collect();
-    insert(&mut day.photos, &new, &whole.photos);
-}
-
-/// Each new photo behind the one before it in `order`, or before the first one of it.
-fn insert(photos: &mut Vec<Uuid>, new: &HashSet<Uuid>, order: &[Uuid]) {
-    let first = photos.iter().position(|id| order.contains(id));
-    let mut at = first.unwrap_or(photos.len());
-    for id in order {
-        if new.contains(id) {
-            photos.insert(at, *id);
-            at += 1;
-        } else if let Some(known) = photos.iter().position(|known| known == id) {
-            at = known + 1;
-        }
-    }
+    // In the order of time they are put at the end.
+    day.photos.extend(new.photos);
 }
 
 fn put_into(next: &mut Outline, id: Uuid, new: Vec<OutlineDay>) {

@@ -297,6 +297,31 @@ fn remarks_survive_an_end_while_it_is_stored() {
     assert_eq!(store.calendar(id).unwrap(), calendar);
 }
 
+/// It could be written, but not that it is finished.
+#[test]
+fn what_fails_after_the_calendar_is_stored_keeps_the_remarks() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let started = begin(&year);
+    let id = started.calendar;
+    let halt = |work: &Work| note_halt(work, Halted::failed(NOT_WRITTEN));
+    year.with_work(&started, &PLAIN, halt);
+    let failed = (Unfinished(Why::Failed), vec![NOT_WRITTEN.to_owned()]);
+    assert_eq!(state(&year, id), failed);
+
+    year.run(&begin_again(&year, id), &PLAIN);
+    let (_, remarks) = state(&year, id);
+    assert!(!remarks.is_empty());
+    let store = &year.calendars().store;
+    let stopped = Unfinished(Why::Stopped);
+    store.set_stage(id, stopped, remarks.clone()).unwrap();
+    let again = begin_again(&year, id);
+    year.with_work(&again, &PLAIN, halt);
+    assert_eq!(state(&year, id), (stopped, remarks.clone()));
+    year.run(&begin_again(&year, id), &PLAIN);
+    assert_eq!(state(&year, id), (Finished, remarks));
+}
+
 #[test]
 fn a_list_of_birthdays_that_cannot_be_read_is_told() {
     needs_ffmpeg!();

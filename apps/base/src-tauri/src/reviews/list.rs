@@ -79,7 +79,7 @@ impl Reviews {
             Some(kept) => kept,
             None => self.gather_anew(from, scope, id, &open.asked, meanwhile)?,
         };
-        let open = self.with_list(scope, open, id, &gathered)?;
+        let open = self.with_list(scope, id, &open.asked, &gathered)?;
         // Another account may have been opened meanwhile.
         match from.scope() == scope {
             true => Ok(open),
@@ -126,22 +126,24 @@ impl Reviews {
         })
     }
 
-    /// With its list, unless a run began meanwhile: then as while it is being made, or
-    /// with its book.
+    /// As it is now, with its list, unless a run began meanwhile: then as while it is being
+    /// made, or with its book.
     fn with_list(
         &self,
         scope: Scope,
-        open: OpenReview,
         id: Uuid,
+        asked: &ReviewAsked,
         gathered: &Gathered,
     ) -> CommandResult<OpenReview> {
         let stored = self.store.outline(id).map_err(failed)?;
-        let list = forms::list(stored, gathered, &open.asked.order);
-        let has_book = !matches!(self.store.review(id), Err(StoreError::Gone));
-        if has_book || self.making.is_making(id) {
+        let list = forms::list(stored, gathered, &asked.order);
+        // First, for a run that ends in between has stored its book by then.
+        let is_making = self.making.is_making(id);
+        let open = self.open_of(scope, id)?;
+        if is_making || open.made.is_some() {
             // It may have come into memory after the run let go of it.
             self.gathered.forget_one(id);
-            return self.open_of(scope, id);
+            return Ok(open);
         }
         Ok(OpenReview {
             list: Some(list),
@@ -203,7 +205,7 @@ impl Reviews {
             Ok(changed)
         });
         changed.map_err(failed)??;
-        self.with_list(scope, self.open_of(scope, id)?, id, &gathered)
+        self.with_list(scope, id, &asked, &gathered)
     }
 
     /// What was asked for, of one whose list can be changed.
