@@ -14,6 +14,10 @@ const CHAPTER_WORDS: RangeInclusive<usize> = 12..=55;
 const CHAPTER_SENTENCES: RangeInclusive<usize> = 1..=4;
 const CHAPTER_NUMBERS: usize = 1;
 
+mod phrases;
+
+pub(crate) use phrases::worn;
+
 /// The rules for one chapter.
 pub(crate) struct ChapterRules<'a> {
     /// All that its text may rest on, notes included.

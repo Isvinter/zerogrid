@@ -284,3 +284,69 @@ fn the_rest_of_a_text_keeps_the_rules() {
     assert!(rules(FACTS).rest("The end of the year is here.").is_empty());
     assert!(rules(FACTS).rest(" ").is_empty());
 }
+
+#[test]
+fn a_worn_phrase_is_named_however_it_is_bent() {
+    for (sentence, phrase) in [
+        (
+            "Knapp eine Woche in den Bergen, beginnend beim Turm.",
+            "beginnend",
+        ),
+        ("Eine Reise, BEGINNEND mit dem Hafen.", "beginnend"),
+        ("Im Zentrum lag der See.", "im Zentrum"),
+        ("Alles stand im Zeichen des Windes.", "im Zeichen"),
+        ("Die Tage standen ganz im Zeichen des Windes.", "im Zeichen"),
+        (
+            "Im Mai stand der Hafen auf dem Programm.",
+            "auf dem Programm",
+        ),
+        ("Dann schloss sich eine Radtour an.", "schloss sich an"),
+        ("Zwei Tage am Meer schlossen sich an.", "schloss sich an"),
+        ("Dann schloß sich eine Radtour an.", "schloss sich an"),
+        (
+            "Den krönenden Abschluss gab das Meer.",
+            "krönender Abschluss",
+        ),
+        (
+            "Das Meer war ein krönender Abschluss.",
+            "krönender Abschluss",
+        ),
+        ("Zwei Tage später ging es weiter zum See.", "ging es weiter"),
+        ("Weiter ging es zum See.", "ging es weiter"),
+    ] {
+        for text in [
+            sentence.to_owned(),
+            format!("Es war Mai. {sentence} Schluss."),
+        ] {
+            let reason = worn(&text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(
+                reason,
+                format!("Schreibe ohne die Floskel „{phrase}“."),
+                "{text}"
+            );
+        }
+        // What is left of a text keeps it.
+        let text = format!("Es war nicht weit. {sentence}");
+        assert_eq!(rules(sentence).rest(&text).last().unwrap(), sentence);
+    }
+    let two = "Beginnend am Hafen, stand der See im Zentrum.";
+    let both = "Schreibe ohne die Floskeln „beginnend“ und „im Zentrum“.";
+    assert_eq!(worn(two).as_deref(), Some(both));
+}
+
+#[test]
+fn what_only_sounds_worn_is_fine() {
+    for text in [
+        GOOD,
+        "Am Hafen begann die Tour.",
+        "Das Zentrum war der See.",
+        "Einmal lag der Gipfel am Weg, und wieder ging es weiter.",
+        "Das Schloss lag an der Straße.",
+        "Die Tür schloss sich.",
+        "Am Weg stand ein Zeichen.",
+        "Der Abschluss war das Meer.",
+        "Es ging wieder in den Schnee, und das Wetter hielt weiter.",
+    ] {
+        assert_eq!(worn(text), None, "{text}");
+    }
+}

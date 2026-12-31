@@ -12,7 +12,7 @@ use crate::render::is_printable;
 mod chapter;
 mod names;
 
-pub(crate) use chapter::{ChapterRules, refers_back, split, without};
+pub(crate) use chapter::{ChapterRules, refers_back, split, without, worn};
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;

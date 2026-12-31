@@ -56,12 +56,18 @@ fn on(tour: u128, mut photos: Vec<ReviewPhoto>, places: &[f64]) -> Vec<ReviewPho
     photos
 }
 
-/// A journey of days in a row from the first of May on, each with a town.
+/// A photo without words, taken on a tour that is told nowhere else.
+fn there(id: u128, day: time::Date) -> Vec<ReviewPhoto> {
+    on(id, seen(id, day, 1, &[]), &[AWAY])
+}
+
+/// A journey of days in a row from the first of May on, each with a town and a photo there.
 fn journey(days: u8) -> Made {
     let mut made = Made::new(ChapterKind::Journey);
     for day in 1..=days {
         made.day(date(5, day), BIKE)
-            .places(vec![town(&format!("Beispielort {day}"), km(AWAY))]);
+            .places(vec![town(&format!("Beispielort {day}"), km(AWAY))])
+            .photos(there(8_000 + u128::from(day), date(5, day)));
     }
     made
 }

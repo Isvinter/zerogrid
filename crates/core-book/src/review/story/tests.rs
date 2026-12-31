@@ -3,6 +3,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use super::*;
+use crate::model::{ModelError, Proof};
 
 mod course;
 mod going_on;

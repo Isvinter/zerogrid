@@ -47,8 +47,7 @@ impl<'a> Towns<'a> {
             return Towns::Way(from, to);
         }
         // In the evening somebody may have been far from the tour.
-        let on_it =
-            |town: &&&Place| tours.is_empty() || tours.iter().any(|tour| is_on(&tour.line, town));
+        let on_it = |town: &&&Place| tours.iter().any(|tour| is_on(&tour.line, town));
         let first = ways.first().map(|(_, from, _)| *from);
         let first = first.or_else(|| towns.iter().find(on_it).copied());
         Self::at(first)

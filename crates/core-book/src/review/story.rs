@@ -7,21 +7,19 @@ use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
 use super::chapter_text::{ChapterText, ChapterTexts, Reading};
-use super::orders::{again_order, example_sentences, first_order, next_order};
-use super::proof::{Finding, Findings, Proved, key_of};
+use super::orders::{example_sentences, first_order, next_order};
+use super::proof::{Findings, Proved, key_of};
 use crate::BookError;
 use crate::checks::ChapterRules;
-use crate::model::{ModelError, Proof, Prover, Writer};
-use crate::work::{Halt, OnGone, Stage, go_on};
+use crate::model::{Prover, Writer};
+use crate::work::{Halt, OnGone, Stage};
 use crate::write::{Missing, one_line, without_marks};
+
+mod asking;
 
 /// How often a chapter is written at most: once, and again for each time that
 /// sentences are sent back.
 const TURNS: usize = 3;
-/// How often each time, until the text keeps the fixed rules.
-const TRIES: usize = 2;
-/// How often a sentence is read until the answer is one.
-const READS: usize = 2;
 
 /// Who writes and who checks. Without a writer all texts are plain but those of
 /// a run before; without a prover only the fixed rules hold.
@@ -362,66 +360,6 @@ impl Desk<'_> {
             again.drain(..).for_each(|draft| course.leave(&draft));
         }
         Ok(again)
-    }
-
-    /// Has a chapter written until it keeps the fixed rules, else what of the
-    /// better text does.
-    fn text(&self, draft: &Draft) -> Result<Written, Halt> {
-        let Some(writer) = self.writers.writer else {
-            return Ok(Written::Gone);
-        };
-        let rules = draft.rules(&self.examples);
-        let mut order = draft.order.clone();
-        let mut rest = Vec::new();
-        for _ in 0..TRIES {
-            if self.writer_gone.get() {
-                break;
-            }
-            go_on(self.run.stop)?;
-            match writer.write(&order, None) {
-                Ok(text) => match rules.whole(&text) {
-                    Ok(sentences) => return Ok(Written::Sentences(sentences)),
-                    Err(reason) => {
-                        let left = rules.rest(&text);
-                        if length(&left) >= length(&rest) {
-                            rest = left;
-                        }
-                        order = again_order(&draft.order, Some((&text, &reason)));
-                    }
-                },
-                Err(ModelError::Answer(_)) => order = again_order(&draft.order, None),
-                Err(ModelError::Gone(_)) => self.writer_gone.set(true),
-            }
-        }
-        if !rest.is_empty() {
-            return Ok(Written::Sentences(rest));
-        }
-        if self.writer_gone.get() {
-            self.run.on_gone.model_gone()?;
-            return Ok(Written::Gone);
-        }
-        Ok(Written::Useless)
-    }
-
-    /// `None`: there is nobody to read it any more.
-    fn read(&self, facts: &str, sentence: &str) -> Result<Option<Finding>, Halt> {
-        for _ in 0..READS {
-            let prover = self.writers.prover.filter(|_| !self.prover_gone.get());
-            let Some(prover) = prover else {
-                return Ok(None);
-            };
-            go_on(self.run.stop)?;
-            match prover.proves(facts, sentence) {
-                Ok(Proof::Stands) => return Ok(Some(Finding::Stands)),
-                Ok(Proof::Fails(reason)) => return Ok(Some(Finding::fails(&reason))),
-                Err(ModelError::Answer(_)) => {}
-                Err(ModelError::Gone(_)) => {
-                    self.run.on_gone.model_gone()?;
-                    self.prover_gone.set(true);
-                }
-            }
-        }
-        Ok((!self.prover_gone.get()).then_some(Finding::Unread))
     }
 }
 

@@ -7,8 +7,10 @@ fn days_of_their_own_say_how_far_apart_they_are() {
     let mut made = Made::new(ChapterKind::Group);
     let ski = DayKind::Tour(Activity::SkiTour);
     for (month, day) in [(2, 1), (2, 2), (2, 4), (2, 11), (2, 21), (3, 7), (3, 20)] {
+        let id = 8_000 + 100 * u128::from(month) + u128::from(day);
         made.day(date(month, day), ski)
-            .places(vec![town("Musterstadt", km(AWAY))]);
+            .places(vec![town("Musterstadt", km(AWAY))])
+            .photos(there(id, date(month, day)));
     }
     let told = facts(&made);
     assert_eq!(told[0], "Zeit: 1. Februar bis 20. März, 7 einzelne Tage");
@@ -193,7 +195,8 @@ fn how_much_later_is_from_the_end_of_a_long_tour() {
     long.end = at(date(5, 6), 900);
     made.day(date(5, 1), BIKE).tour(long);
     for day in [3, 5, 8] {
-        made.day(date(5, day), BIKE);
+        made.day(date(5, day), BIKE)
+            .photos(there(8_000 + u128::from(day), date(5, day)));
     }
     for (_, places) in &mut made.places {
         *places = vec![town("Musterstadt", km(AWAY))];
