@@ -230,14 +230,18 @@ pub(crate) fn refers_back(sentence: &str) -> bool {
 /// Whether a sentence begins with "das", "die" or the like without a noun to
 /// it: "Das war weit", but not "Das Rad" or "Das kleine Zelt".
 fn stands_for_something(sentence: &str) -> bool {
-    /// Verbs that end like adjectives, and other words of that kind.
+    /// Verbs that end like adjectives, and other words of that kind. Those in
+    /// "-te" and "-ten" are too many to tell.
     const NO_ADJECTIVES: &str = "\
-        alle alles begannen blieben brachte brachten dauerte dauerten endete endeten fehlte \
-        fehlten fielen freute fuhren führte führten gaben gehörte gehörten genügte genügten \
-        gingen haben hatte hatten hielten kamen klappte klappten konnte konnten lagen liefen \
-        ließen lohnte lohnten machte machten musste mussten passte passten reichte reichten \
-        sahen schaffte schafften schmeckte schmeckten sollte sollten sorgte sorgten standen \
-        störte trugen waren wollte wollten wurde wurden zeigte zeigten zogen";
+        alle alles aßen begannen blieben fanden fielen fuhren gaben gewannen gingen haben \
+        halfen hingen kamen lagen liefen ließen nahmen riefen sahen sangen saßen schienen \
+        schliefen schwammen standen stiegen trafen tranken trugen waren wurde wurden zogen";
+    /// So only these are none, without their endings.
+    const IN_T: &str = "\
+        acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
+        hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
+        neunt nächst recht sanft satt schlecht schnellst schönst sechst siebt spät spätest \
+        steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
     let mut words = words(sentence);
     let first = words.next().unwrap_or_default().to_lowercase();
     if !["das", "der", "die", "den", "dem"].contains(&&*first) {
@@ -247,10 +251,12 @@ fn stands_for_something(sentence: &str) -> bool {
     let Some(next) = words.next() else {
         return true;
     };
-    let adjective = ["e", "en", "er", "es"]
+    let is = |list: &str, word: &str| list.split_whitespace().any(|w| w == word);
+    let stem = ["en", "er", "es", "e"]
         .iter()
-        .any(|end| next.ends_with(end))
-        && !NO_ADJECTIVES.split_whitespace().any(|w| w == next);
+        .find_map(|end| next.strip_suffix(end));
+    let in_t = next.ends_with("te") || next.ends_with("ten");
+    let adjective = stem.is_some_and(|stem| !is(NO_ADJECTIVES, next) && (!in_t || is(IN_T, stem)));
     !is_noun(next) && !(adjective && words.take(3).any(is_noun))
 }
 

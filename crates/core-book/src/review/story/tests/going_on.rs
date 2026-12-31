@@ -110,35 +110,67 @@ fn an_unread_text_is_not_printed_once_somebody_should_read() {
     let outcome = play(&[subject(1)], &models, true, OnGone::Plain, &mut done).unwrap();
     assert_eq!(outcome.texts, [PLAIN]);
     assert_eq!(outcome.problems.len(), 1);
-    // Without a prover it is as good as any.
-    let outcome = play(&[subject(1)], &models, false, OnGone::Plain, &mut done).unwrap();
-    assert_eq!(outcome.texts, [good]);
+    // Somebody began to read it, so it is a draft now.
+    assert_eq!(stages(&done), "d");
 }
 
-#[test]
-fn a_draft_needs_no_writer() {
-    let draft = text(&[START, RAIN, END]);
+/// One chapter without a writer, perhaps with a prover.
+fn unwritten(models: Option<&Models>, done: &mut ChapterTexts) -> (Vec<String>, Vec<String>) {
+    let eye = models.map(Eye);
+    let writers = ReviewWriters {
+        writer: None,
+        prover: eye.as_ref().map(|eye| eye as &dyn Prover),
+    };
     let run = TextRun {
         progress: &|_, _, _| {},
         keep: &|_| Ok(()),
         stop: &AtomicBool::new(false),
         on_gone: OnGone::Stop,
     };
+    write_all(&[subject(1)], &writers, done, &run).unwrap()
+}
+
+#[test]
+fn a_draft_needs_no_writer_but_a_prover() {
+    let kept = begun(&ChapterText::Draft(text(&[START, RAIN, END])));
     let models = Models::new(Vec::new(), &no_rain);
-    let eye = Eye(&models);
-    for (prover, told, stage) in [
-        (None, draft.clone(), "f"),
-        (Some(&eye as &dyn Prover), text(&[START, END]), "d"),
+    let mut done = kept.clone();
+    let (texts, problems) = unwritten(Some(&models), &mut done);
+    assert_eq!(texts, [text(&[START, END])]);
+    assert!(problems.is_empty());
+    assert_eq!(stages(&done), "d");
+
+    let mut done = kept.clone();
+    let (texts, problems) = unwritten(None, &mut done);
+    assert_eq!(texts, [PLAIN]);
+    assert!(problems.is_empty());
+    assert_eq!(done, kept);
+}
+
+#[test]
+fn a_refused_sentence_is_in_no_later_book() {
+    let bad = text(&[START, RAIN, END]);
+    // Written in the first run, or in one before it without a prover.
+    let unread = begun(&finished(Some(&bad), false));
+    for (mut done, answers) in [
+        (ChapterTexts::new(), vec![Ok(bad.clone()), gone()]),
+        (unread, vec![gone()]),
     ] {
-        let writers = ReviewWriters {
-            writer: None,
-            prover,
-        };
-        let mut done = begun(&ChapterText::Draft(draft.clone()));
-        let (texts, problems) = write_all(&[subject(1)], &writers, &mut done, &run).unwrap();
-        assert_eq!(texts, [told]);
-        assert!(problems.is_empty());
-        assert_eq!(stages(&done), stage);
+        let models = Models::new(answers, &no_rain);
+        let halted = play(&[subject(1)], &models, true, OnGone::Stop, &mut done);
+        assert!(matches!(halted, Err(Halt::Gone)));
+        assert!(models.read().contains(&RAIN.to_owned()));
+
+        let kept = done.clone();
+        assert_eq!(unwritten(None, &mut done).0, [PLAIN]);
+        assert_eq!(done, kept);
+
+        let good = text(&[START, PEAK, END]);
+        let models = Models::new(vec![Ok(good.clone())], &no_rain);
+        let outcome = play(&[subject(1)], &models, false, OnGone::Stop, &mut done).unwrap();
+        assert_eq!(outcome.texts, [good.as_str()]);
+        assert_eq!(outcome.steps, [(0, 1), (1, 1)]);
+        assert_eq!(done, begun(&finished(Some(&good), false)));
     }
 }
 

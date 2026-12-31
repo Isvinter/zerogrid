@@ -10,7 +10,7 @@ use uuid::Uuid;
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ChapterText {
     /// It keeps the fixed rules, but was not read against the facts yet, or not
-    /// all of it stood.
+    /// all of it stood: only to be printed after a prover has read it.
     Draft(String),
     Finished {
         /// `None`: nothing came of it, so it stays plain.
@@ -35,15 +35,18 @@ impl fmt::Debug for ChapterText {
 }
 
 impl ChapterText {
-    /// The text a run may begin with. `None`: nothing is left to do.
-    pub(super) fn begun(&self, proves: bool) -> Option<&str> {
+    /// Whether there is nothing left to do. `proves`: there is a prover.
+    pub(super) fn is_over(&self, proves: bool) -> bool {
+        match self {
+            ChapterText::Draft(_) => false,
+            ChapterText::Finished { text, proved } => *proved || !proves || text.is_none(),
+        }
+    }
+
+    pub(super) fn text(&self) -> Option<&str> {
         match self {
             ChapterText::Draft(text) => Some(text),
-            ChapterText::Finished {
-                text: Some(text),
-                proved: false,
-            } if proves => Some(text),
-            ChapterText::Finished { .. } => None,
+            ChapterText::Finished { text, .. } => text.as_deref(),
         }
     }
 }

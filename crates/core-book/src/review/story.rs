@@ -22,8 +22,9 @@ const TURNS: usize = 3;
 const TRIES: usize = 2;
 /// How often a sentence is read until the answer is one.
 const READS: usize = 2;
-/// Who writes and who checks. Without a writer all texts are plain but those
-/// begun before; without a prover only the fixed rules hold.
+
+/// Who writes and who checks. Without a writer all texts are plain but those of
+/// a run before; without a prover only the fixed rules hold.
 pub struct ReviewWriters<'a> {
     pub writer: Option<&'a dyn Writer>,
     pub prover: Option<&'a dyn Prover>,
@@ -80,11 +81,9 @@ pub(super) fn write_all(
     let (mut plain, mut short) = (Missing::default(), Missing::default());
     let texts = subjects.iter().map(|subject| {
         let kept = done.get(&subject.id);
-        if let Some(ChapterText::Finished { text, .. }) = kept
-            && kept.is_some_and(|kept| kept.begun(proves).is_none())
-        {
-            plain.useless += usize::from(text.is_none());
-            return text.clone().unwrap_or_else(|| subject.plain.clone());
+        if let Some(kept) = kept.filter(|kept| kept.is_over(proves)) {
+            plain.useless += usize::from(kept.text().is_none());
+            return kept.text().unwrap_or(&subject.plain).to_owned();
         }
         // Else nobody was to write it.
         let missing = usize::from(writers.writer.is_some() && subject.tells());
@@ -128,7 +127,8 @@ struct Draft<'a> {
     /// What its text may rest on, as both models see it.
     known: String,
     order: String,
-    /// What was written of it in a run before.
+    /// What was written of it in a run before, to be read now. That is the last
+    /// text: a better one of an earlier turn is forgotten.
     begun: Option<Vec<String>>,
     findings: Findings,
     /// The sentences that stand, of the best text so far.
@@ -220,11 +220,12 @@ impl Desk<'_> {
         let (mut drafts, mut finished) = (Vec::new(), 0);
         for subject in subjects.iter().filter(|subject| subject.tells()) {
             let kept = done.get(&subject.id);
-            let begun = kept.and_then(|kept| kept.begun(proves));
-            if kept.is_some() && begun.is_none() {
+            if kept.is_some_and(|kept| kept.is_over(proves)) {
                 finished += 1;
                 continue;
             }
+            // Without a prover a draft is written anew: one may have refused it.
+            let begun = kept.filter(|_| proves).and_then(ChapterText::text);
             let mut draft = Draft::of(subject);
             // The facts may be others by now.
             let rest = begun.map(|text| draft.rules(&self.examples).rest(text));
@@ -273,10 +274,10 @@ impl Desk<'_> {
                     continue;
                 }
                 Written::Sentences(sentences) if course.proves => {
-                    if new {
-                        course.drafted(&draft, &sentences)?;
-                        course.step(usize::from(first));
-                    }
+                    // Also one finished without a prover: once this one has begun to
+                    // read, it must not be printed as it is.
+                    course.drafted(&draft, &sentences)?;
+                    course.step(usize::from(first && new));
                     written.push((draft, sentences));
                     continue;
                 }
