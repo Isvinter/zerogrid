@@ -6,21 +6,31 @@
  */
 import { save } from "@tauri-apps/plugin-dialog";
 import type { BarAction } from "./action-bar";
-import { books, reviewPageUrl, reviews, type OpenReview, type ReviewEntry, type RunningReview } from "./api";
-import type { BookKind } from "./books-logic";
+import { books, reviewPageUrl, reviews, type Activity, type OpenReview, type ReviewEntry, type RunningReview } from "./api";
+import { isGone, type BookKind } from "./books-logic";
 import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
+import type { FlushResult } from "./notes";
 import { PdfButton } from "./pdf-button";
+import { ReviewEdits } from "./review-edits";
 import { ReviewList } from "./review-list";
+import { sportQuestion } from "./review-list-logic";
 import { printNotes, progressText, reviewFacts, reviewTitle, sentence, speakWith } from "./review-logic";
 import { ReviewNew } from "./review-new";
 import { ReviewPages, showHints, type MadeWork } from "./review-pages";
 import type { Section } from "./shell";
+import { hasMoved } from "./tour-sports";
 
 export interface ReviewHost extends WorkHost {
   /** Its text for the user, to be shown elsewhere. */
   describeError(e: unknown): string;
+  /** The sport of a tour; `null` if the list of the tours does not have it. */
+  sportOf(tour: string): Activity | null;
+  /** Changes the tours themselves and says what came of it; resolves to whether any was changed. */
+  changeSports(tours: string[], sport: Activity): Promise<boolean>;
+  /** Shows "Touren prüfen"; "‹" of it calls `back`. */
+  checkTours(back: () => void): void;
 }
 
 /** Pixels of a cover in the list: the least the core draws (`review://`). */
@@ -42,6 +52,8 @@ const core = {
   delete: reviews.delete,
 };
 
+const told = (open: OpenReview): OpenReview => ({ ...open, remarks: open.remarks.map(sentence) });
+
 /** The review with its pages, or `null` while it is not finished. */
 const madeOf = ({ entry, made }: OpenReview): MadeWork | null => (made === null ? null : { entry, made });
 
@@ -54,15 +66,23 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   private readonly log: (e: unknown) => void;
   private readonly newReview: ReviewNew;
   private readonly chapters: ReviewList;
+  /** All that answers with a list goes through it, one after the other. */
+  private readonly edits: ReviewEdits;
   private readonly pages: ReviewPages;
   private readonly pdf: PdfButton;
   /** Counts the accounts. */
   private accounts = 0;
   /** A draft with the list of a finished one is on its way. */
   private changing = false;
+  /** What was said of a change to who had left its list. */
+  private elsewhere = "";
 
-  constructor(works: CreativeList, host: ReviewHost) {
-    super("review", "creative-review", "creative-review-new", core, works, host);
+  constructor(
+    works: CreativeList,
+    private readonly page: ReviewHost,
+  ) {
+    super("review", "creative-review", "creative-review-new", core, works, page);
+    const host = page;
     this.log = (e) => void host.describeError(e);
     this.newReview = new ReviewNew({
       composed: (id) => {
@@ -73,7 +93,25 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       showError: (e) => host.showError(e),
       log: this.log,
     });
-    this.chapters = new ReviewList({ make: (id) => this.makeBook(id) });
+    this.edits = new ReviewEdits({
+      open: async (id) => told(await reviews.open(id)),
+      edit: async (id, edit) => told(await reviews.edit(id, edit)),
+      renew: async (id) => told(await reviews.renew(id)),
+      changed: (review) => this.changed(review),
+      failed: (e, review) => this.notChanged(e, review),
+      gone: (e) => isGone(e) || hasMoved(e),
+    });
+    this.chapters = new ReviewList({
+      edits: this.edits,
+      make: (id) => this.makeBook(id),
+      models: () => books.models(),
+      sportOf: (tour) => host.sportOf(tour),
+      changeSport: (id, tours, sport) => this.changeSport(id, tours, sport),
+      check: () => {
+        const id = this.shownId();
+        if (id !== null) host.checkTours(() => void this.act(() => this.open(id)));
+      },
+    });
     this.pages = new ReviewPages({
       turned: (work, at) => showHints({ work, at }),
       seen: () => undefined,
@@ -166,6 +204,46 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
     this.chapters.setBusy(why);
   }
 
+  /** Not before the list is stored as it is shown: the book is made from that. */
+  protected override async resume(id: string, plain: boolean): Promise<void> {
+    this.chapters.commit();
+    const { accounts } = this;
+    const isStored = await this.edits.stored(id);
+    if (accounts !== this.accounts) return;
+    if (isStored) await super.resume(id, plain);
+    // What went wrong stands there already, unless it was told before.
+    else if (document.getElementById("review-said")!.textContent === "") this.chapters.tell(t("reviews.list.unstored"), true);
+  }
+
+  /** The tours themselves are changed, so it is asked before; then the list is another one. */
+  private async changeSport(id: string, tours: string[], sport: Activity): Promise<void> {
+    const question = sportQuestion(tours.length, sport);
+    if (!(this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question))) return;
+    const { accounts } = this;
+    const isChanged = await this.page.changeSports(tours, sport);
+    if (isChanged && accounts === this.accounts) await this.edits.renew(id);
+  }
+
+  private notChanged(e: unknown, { entry }: OpenReview): void {
+    const text = this.page.describeError(e);
+    if (this.hasList() && this.shownId() === entry.id) {
+      this.chapters.tell(text, true);
+      return;
+    }
+    this.elsewhere = t("reviews.list.elsewhere", { title: reviewTitle(entry), text });
+    this.host.showMessage(this.elsewhere, "error");
+  }
+
+  /** Like `CalendarView.flush`: the changes of lists on their way, and what is being typed. */
+  flush(timeoutMs: number): Promise<FlushResult> {
+    this.chapters.commit();
+    return this.edits.flush(timeoutMs);
+  }
+
+  newEdits(): number {
+    return this.edits.newEdits();
+  }
+
   /** Without a model that judges photos none is asked. */
   private async makeBook(id: string): Promise<void> {
     const { accounts } = this;
@@ -177,9 +255,8 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
     if (accounts === this.accounts) await this.resume(id, plain);
   }
 
-  protected async read(id: string): Promise<OpenReview> {
-    const open = await reviews.open(id);
-    return { ...open, remarks: open.remarks.map(sentence) };
+  protected read(id: string): Promise<OpenReview> {
+    return this.edits.read(id);
   }
 
   protected progressOf({ stage, done, total }: RunningReview): string {
@@ -226,11 +303,15 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   }
 
   protected opened(_review: OpenReview, other: boolean): void {
+    // Who is back has seen it.
+    if (this.elsewhere !== "" && document.getElementById("message")!.textContent === this.elsewhere) this.host.showMessage("");
+    this.elsewhere = "";
     if (other) this.pdf.clear();
   }
 
   protected forget(id?: string): void {
     this.pdf.stop(id);
+    this.edits.forget(id);
     if (id !== undefined) return;
     this.accounts++;
     this.pages.forget();

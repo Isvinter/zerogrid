@@ -924,7 +924,16 @@ const booksView = new BooksView(creativeList, {
   labels: labelRun,
 });
 const calendarView = new CalendarView(creativeList, { ...workHost, describeError });
-const reviewView = new ReviewView(creativeList, { ...workHost, describeError });
+const reviewView = new ReviewView(creativeList, {
+  ...workHost,
+  describeError,
+  sportOf: (tour) => tours.item(tour)?.record.activity ?? null,
+  changeSports: async (ids, sport) => (await tours.changeSports(ids, sport)).changed.length > 0,
+  checkTours: (back) => {
+    shell.show("tours");
+    tours.checkFrom({ label: t("reviews.list.check.back"), back }).catch(showError);
+  },
+});
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
 /** A notice of the system; if the system refuses, nothing happens. */
@@ -1365,8 +1374,9 @@ const NOTE_SAVE_WAIT_MS = CLOSE_WAIT_MS;
 /** `newEdits()` when the window stayed open because of a failed save. */
 let warnedAt: number | null = null;
 
-/** All edits of notes, flights, names, texts of books and titles of calendars. */
-const newEdits = () => notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits() + calendarView.newEdits();
+/** All edits of notes, flights, names, texts of books, titles of calendars and words in the lists of reviews. */
+const newEdits = () =>
+  notes.newEdits() + flightLog.newEdits() + tours.newEdits() + booksView.newEdits() + calendarView.newEdits() + reviewView.newEdits();
 
 /** What failed counts most: it will not save itself. */
 function worst(results: FlushResult[]): FlushResult {
@@ -1384,7 +1394,7 @@ function flushNames(timeoutMs: number): Promise<FlushResult> {
 }
 
 /**
- * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, before the window
+ * Saves notes, flights, names, texts of books and changes of calendars and reviews, all at the same time, before the window
  * closes. If that fails, the window stays open once; the next try closes it,
  * unless there was a new edit, which may fail as well, or everything was saved
  * in between. Times typed for a flight but not set count like a failed save,
@@ -1397,7 +1407,7 @@ async function watchClose(): Promise<void> {
 }
 
 /**
- * Saves notes, flights, names, texts of books and changes of calendars, all at the same time, each waiting at most
+ * Saves notes, flights, names, texts of books and changes of calendars and reviews, all at the same time, each waiting at most
  * `timeoutMs`; also tells the flights whose typed times are not set. `result`
  * counts those times as a failed save, `unsaved` does not.
  */
@@ -1408,6 +1418,7 @@ async function flushAll(timeoutMs: number): Promise<{ result: FlushResult; unsav
     () => flushNames(timeoutMs),
     () => booksView.flush(timeoutMs),
     () => calendarView.flush(timeoutMs),
+    () => reviewView.flush(timeoutMs),
   ];
   // At the same time as the saves: all have the same limit.
   const checked = flightLog.unappliedTimes(timeoutMs).catch((e) => {

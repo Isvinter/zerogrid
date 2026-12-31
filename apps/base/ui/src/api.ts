@@ -2141,8 +2141,10 @@ export interface RunningReview {
   total: number;
 }
 
-/** What a day is; all but those of a tour or a flight are guessed from photos. */
-export type ReviewDayKind = { tour: Activity } | "flight" | "ski" | "mountains" | "climbing" | "bike" | "outdoors" | "away" | "home";
+/** What a day without a recording is: guessed from its photos, or as the user calls it. */
+export type GuessedDayKind = "ski" | "mountains" | "climbing" | "bike" | "outdoors" | "away" | "home";
+/** What a day is. */
+export type ReviewDayKind = { tour: Activity } | "flight" | GuessedDayKind;
 
 export interface ReviewDay {
   date: string;
@@ -2201,6 +2203,30 @@ export interface ReviewList {
   outdated: boolean;
 }
 
+/** Where a day of a list is: in a chapter, a recording in between, or a day in no chapter. */
+export type ReviewAt = { day: { chapter: string; date: string } } | { between: string } | { loose: string };
+
+/** One change of the list, see `review/edit.rs`. */
+export type ReviewEdit =
+  | { tick_chapter: { chapter: string; on: boolean } }
+  | { tick_day: { chapter: string; date: string; on: boolean } }
+  | { tick_between: boolean }
+  /** Empty: as proposed again. */
+  | { title: { chapter: string; title: string } }
+  | { keywords: { chapter: string; keywords: string } }
+  /** Only of a day nobody recorded. */
+  | { kind: { chapter: string; date: string; what: GuessedDayKind } }
+  /** `to` `null`: a chapter of its own. */
+  | { move: { from: ReviewAt; to: string | null } }
+  /** `chapter` takes all days of the next one in the list. */
+  | { join: { chapter: string } }
+  /** `from` is the first day of the new one. */
+  | { split: { chapter: string; from: string } }
+  | { leave_out_chapter: { chapter: string } }
+  | { leave_out: ReviewAt }
+  /** Its place in `left_out`. */
+  | { take_back: { at: number } };
+
 /** Its place in the list is the one for `reviewPageUrl`. */
 export interface ReviewPage {
   /** "Deckblatt" */
@@ -2240,6 +2266,10 @@ export const reviews = {
   compose: (asked: ReviewAsked) => invoke<string>("review_compose", { asked }),
   /** With a list it takes some seconds the first time, and if tours or photos changed since. */
   open: (id: string) => invoke<OpenReview>("review_open", { id }),
+  /** Answers all of it, as titles of other chapters can change too. */
+  edit: (id: string, edit: ReviewEdit) => invoke<OpenReview>("review_edit", { id, edit }),
+  /** Makes the list from what there is now; what the user changed stays. */
+  renew: (id: string) => invoke<OpenReview>("review_renew", { id }),
   /** The remarks of one, without gathering its list. */
   remarks: (id: string) => invoke<string[]>("review_remarks", { id }),
   /** Returns at once; `reviews:progress` and `reviews:changed` tell the rest. `plain`: no model is asked. */

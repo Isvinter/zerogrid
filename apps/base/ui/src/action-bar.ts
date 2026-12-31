@@ -81,7 +81,9 @@ function placeMenu(open: OpenMenu): void {
     return;
   }
   const above = anchor.top - box.height - 4;
-  open.element.style.top = `${above >= 0 ? above : anchor.bottom + 4}px`;
+  // A long one may have room on neither side: then it covers the anchor rather than leave the window.
+  const below = Math.max(4, Math.min(anchor.bottom + 4, innerHeight - box.height - 4));
+  open.element.style.top = `${above >= 0 ? above : below}px`;
   const left = open.fromStart ? anchor.left : anchor.right - box.width;
   open.element.style.left = `${Math.max(4, Math.min(left, innerWidth - box.width - 4))}px`;
 }
@@ -129,6 +131,8 @@ function menuKey(open: OpenMenu, e: KeyboardEvent): void {
   } else return;
   e.preventDefault();
   list[next]?.focus({ preventScroll: true });
+  // A long menu scrolls in itself.
+  list[next]?.scrollIntoView({ block: "nearest" });
 }
 
 /**

@@ -65,6 +65,8 @@ body.resizing :is(#map, #photo-hover) { pointer-events: none; }
 #recovery { border: 1px solid var(--warn-line); background: var(--warn-bg); }
 /* Menus and dialogs of the shared components stand out from what is below them. */
 .zg-menu, .zg-dialog { box-shadow: var(--shadow); }
+/* One with all chapters of a review may be higher than the window. */
+.zg-menu { max-height: calc(100vh - 8px); overflow-y: auto; }
 /* A picture of a message in full size: dark in every theme. */
 .messages-viewer { background: #060a0b; color: #e8ecea; }
 .messages-viewer header button { border-color: #4a5a56; background: #141d20; }
@@ -1014,19 +1016,79 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .review-source .check > span { min-width: 0; }
 .review-source .check input { flex: none; }
 .review-outdoor { color: var(--zg-muted); font-size: var(--zg-font-label); }
-/* The list of a review in place of the map. */
+/* The list of a review in place of the map: its head stays, the chapters below scroll. */
 #review-list {
-  flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: var(--zg-space-3); padding: var(--zg-space-4); overflow-y: auto;
-  border-radius: 0; background: var(--zg-ground); color: var(--zg-text);
+  flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 0; padding: 0; background: var(--zg-ground); color: var(--zg-text);
+  container-type: inline-size;
 }
-#review-list:focus-visible { outline: 2px solid var(--zg-accent); outline-offset: -2px; }
 #review-list[hidden], #review-list [hidden] { display: none; }
-#review-list > * { flex: none; width: 100%; max-width: 760px; margin: 0; }
-#review-list p { margin: 0; }
-.review-chapters { padding: 0; list-style: none; }
-.review-chapter { display: flex; flex-direction: column; gap: 2px; padding: var(--zg-space-3); overflow-wrap: anywhere; }
-.review-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--zg-space-2); }
-.review-count { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+#review-list :is(p, ul) { margin: 0; }
+/* As wide as the list below, whether that has a scroll bar or not. */
+.review-list-head, #review-list-body { padding: var(--zg-space-3) max(var(--zg-space-4), calc((100% - 820px) / 2)); }
+.review-list-head { flex: none; display: flex; flex-direction: column; gap: var(--zg-space-2); border-bottom: 1px solid var(--zg-line); background: var(--zg-surface); }
+.review-list-line { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-3); }
+.review-list-line > button { flex: none; }
+#review-list-title { overflow-wrap: anywhere; }
+#review-count { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+#review-list-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--zg-space-3); overflow-anchor: none; }
+#review-list-body > * { flex: none; }
+.review-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--zg-space-2); overflow-wrap: anywhere; }
+.review-notice > span { flex: 1 1 14em; }
+.review-chapters, .review-days { padding: 0; list-style: none; }
+.review-head { display: flex; align-items: center; gap: var(--zg-space-2); padding: var(--zg-space-2) var(--zg-space-2) var(--zg-space-2) var(--zg-space-1); }
+.review-head > input, .review-day > input { flex: none; width: 16px; height: 16px; margin: 0; }
+/* Without a tick the title stands as the others do. */
+#review-list .review-head > input[hidden] { display: block; visibility: hidden; }
+#review-list input[type="checkbox"]:not(:checked, :focus-visible) { outline: 1px solid var(--zg-muted); outline-offset: -1px; border-radius: 3px; }
+.review-head .zg-list-text { overflow-wrap: anywhere; }
+.review-fold, .review-title { min-height: 28px; border: 0; background: none; color: inherit; }
+.review-fold { flex: none; display: grid; place-items: center; width: 28px; padding: 0; color: var(--zg-muted); }
+.review-fold > svg { transition: transform 0.12s; }
+.review-fold[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.review-title { align-self: flex-start; padding: 2px var(--zg-space-1); text-align: left; }
+button.review-title { cursor: text; }
+button.review-title:hover { background: var(--zg-selected); }
+#review-list .review-title-field { width: 100%; margin: 0; min-height: 28px; padding: 2px 3px; font-size: 16px; font-weight: 700; }
+.review-head .zg-list-facts { padding: 0 var(--zg-space-1); }
+.review-body { display: flex; flex-direction: column; gap: var(--zg-space-2); padding: 0 var(--zg-space-2) var(--zg-space-2) 36px; }
+.review-keywords { display: flex; align-items: center; gap: var(--zg-space-2); }
+.review-keywords > input { flex: 1; min-width: 0; margin: 0; }
+.review-day {
+  display: grid; grid-template-columns: 20px 16px 7.5em minmax(0, 1fr) auto 5.5em 34px; align-items: center; gap: 0 var(--zg-space-2);
+  min-height: 34px; border-top: 1px solid var(--zg-line); font-variant-numeric: tabular-nums;
+}
+.review-grip { grid-column: 1; display: grid; place-items: center; align-self: stretch; color: var(--zg-muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.review-grip.off { visibility: hidden; }
+.review-day > input { grid-column: 2; }
+.review-when { grid-column: 3; }
+.review-name { grid-column: 4; overflow-wrap: anywhere; }
+.review-values { grid-column: 5; }
+.review-photos { grid-column: 6; text-align: right; }
+.review-day > button { grid-column: 7; }
+/* One on every line is much: it shows its edge when it is meant. */
+.review-day > .icon:not(:hover, :focus-visible, [aria-expanded="true"]) { border-color: transparent; background: none; }
+.review-day > button:not(.icon) { grid-column: 7; justify-self: end; }
+.review-day:has(> button:not(.icon)) { grid-template-columns: 0 0 7.5em minmax(0, 1fr) auto 5.5em auto; padding: var(--zg-space-1) 0; }
+:is(.review-when, .review-values, .review-photos) { color: var(--zg-muted); }
+:is(.review-day, .review-group)[data-dimmed] > :is(.review-when, .review-name, .review-values, .review-photos) { opacity: 0.55; }
+.review-group[data-dimmed] .review-day > :is(.review-when, .review-name, .review-values, .review-photos) { opacity: 0.55; }
+/* What is dragged, and the chapter that takes it. */
+.review-day[data-dragged] { background: var(--zg-selected); }
+.review-group[data-drop] { border-color: var(--zg-accent); background: var(--zg-selected); }
+.review-ghost {
+  position: fixed; top: 0; left: 0; z-index: 1000; max-width: 20em; padding: var(--zg-space-1) var(--zg-space-2); border: 1px solid var(--zg-accent);
+  border-radius: var(--zg-radius-tile); background: var(--zg-surface); color: var(--zg-text); box-shadow: var(--shadow); pointer-events: none;
+}
+body.review-dragging, body.review-dragging * { cursor: grabbing; user-select: none; -webkit-user-select: none; }
+/* Little room: what a day was and its values stand below its date. */
+@container (max-width: 620px) {
+  .review-day { grid-template-columns: 20px 16px minmax(0, 1fr) auto 34px; padding: var(--zg-space-1) 0; }
+  .review-day:has(> button:not(.icon)) { grid-template-columns: 0 0 minmax(0, 1fr) auto auto; }
+  .review-photos { grid-column: 4; grid-row: 1; }
+  .review-day > :is(.review-name, .review-values) { grid-column: 3 / 5; }
+  .review-day > button, .review-day > button:not(.icon) { grid-column: 5; grid-row: 1; }
+  .review-body { padding-left: var(--zg-space-2); }
+}
 /* The birthdays: what is new above, all that is there below. The suggested names go beyond the dialog's edge. */
 #days-dialog { width: 720px; max-height: calc(100% - 32px); overflow: visible; }
 #days-dialog p { margin: 0; }

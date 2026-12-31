@@ -1,0 +1,388 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const { ReviewEdits } = await import("../src/review-edits.ts");
+const { leaveOut, move, dayKey, tick } = await import("../src/review-list-logic.ts");
+
+/** A change that is always due. */
+const entitle = (chapter, title) => () => ({ title: { chapter, title } });
+
+const WAIT = 600;
+const day = (date) => ({ date, when: date, what: "outdoors", name: "Tag draußen", recorded: false, unrecorded: true, tours: [], values: "", until: null, goes_on: false, photos: 1, ticked: true });
+const chapter = (id, ...dates) => ({ id, kind: "group", title: `Titel ${id}`, own_title: false, keywords: "", ticked: true, when: "", values: "", photos: 1, days: dates.map(day) });
+const fresh = () => ({ chapters: [chapter("a", "2027-05-01", "2027-05-02"), chapter("b", "2027-06-01")], between: null, loose: [], left_out: [], hints: [], pages: 9, suspects: 0, outdated: false });
+
+/** What the core does with a change, as far as the tests need it. */
+function apply(list, edit) {
+  const [[what, e]] = Object.entries(edit);
+  const at = (id) => list.chapters.find((one) => one.id === id);
+  if (what === "tick_chapter") at(e.chapter).ticked = e.on;
+  if (what === "tick_day") at(e.chapter).days.find(({ date }) => date === e.date).ticked = e.on;
+  if (what === "keywords") at(e.chapter).keywords = e.keywords;
+  if (what === "title") Object.assign(at(e.chapter), { title: e.title || `Titel ${e.chapter}`, own_title: e.title !== "" });
+  if (what === "leave_out_chapter") list.chapters = list.chapters.filter(({ id }) => id !== e.chapter);
+  if (what === "move") {
+    const { chapter: from, date } = e.from.day;
+    const taken = at(from).days.find((one) => one.date === date);
+    at(from).days = at(from).days.filter((one) => one !== taken);
+    at(e.to).days.push(taken);
+  }
+}
+
+/** A core whose answers come when `answer` is called, in the order they were asked for. */
+async function rig(t) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stored = new Map([["r", fresh()]]);
+  const asked = [];
+  const shown = [];
+  const told = [];
+  const open = (id) => structuredClone({ entry: { id, title: id }, remarks: [], list: stored.get(id), made: null });
+  const later = (what, act) =>
+    new Promise((resolve, reject) => {
+      const answer = () => {
+        try { resolve(act()); } catch (e) { reject(e); }
+      };
+      asked.push({ what, answer, act, fail: reject });
+    });
+  const edits = new ReviewEdits(
+    {
+      open: (id) => later(`open ${id}`, () => open(id)),
+      edit: (id, edit) => later(JSON.stringify(edit), () => (apply(stored.get(id), edit), open(id))),
+      renew: (id) => later(`renew ${id}`, () => open(id)),
+      changed: (review) => shown.push(review.list),
+      failed: (e, review) => told.push(`${e.code} ${review.entry.id}`),
+      gone: (e) => e.code === "not_found",
+    },
+    WAIT,
+  );
+  const settle = async () => { for (let i = 0; i < 40; i++) await null; };
+  const answer = async (fail, isStored = false) => {
+    const next = asked.shift();
+    if (isStored) next.act();
+    if (fail) next.fail({ code: fail });
+    else next.answer();
+    await settle();
+  };
+  const rest = async (ms = WAIT) => { t.mock.timers.tick(ms); await settle(); };
+  const read = edits.read("r");
+  await settle();
+  await answer();
+  await read;
+  const click = (key, on) => edits.tick("r", key, on, tick(key, on));
+  return { edits, tick: click, stored, asked, shown, told, answer, settle, rest, waiting: () => asked.map(({ what }) => what), list: () => stored.get("r"), last: () => shown.at(-1) };
+}
+const code = (what) => JSON.stringify(what);
+const words = (r, chapter = 0) => r.last().chapters[chapter].keywords;
+
+test("quick clicks are stored one after the other, none is lost", async (t) => {
+  const r = await rig(t);
+  void r.tick("chapter a", false);
+  void r.tick(dayKey("a", "2027-05-01"), false);
+  void r.edits.send("r", move(dayKey("a", "2027-05-02"), "b"));
+  await r.settle();
+  assert.deepEqual(r.waiting(), [code({ tick_chapter: { chapter: "a", on: false } })]);
+  assert.equal(r.edits.busy("r"), true);
+  for (let i = 0; i < 3; i++) await r.answer();
+  assert.deepEqual(r.list().chapters.map(({ days }) => days.length), [1, 2]);
+  assert.deepEqual([r.list().chapters[0].ticked, r.list().chapters[0].days[0].ticked], [false, false]);
+  assert.equal(r.edits.busy("r"), false);
+  assert.deepEqual(r.told, []);
+});
+
+test("an answer does not take back a tick that is still on its way", async (t) => {
+  const r = await rig(t);
+  void r.tick("chapter a", false);
+  void r.tick("chapter b", false);
+  // Seen at once.
+  assert.deepEqual(r.last().chapters.map(({ ticked }) => ticked), [false, false]);
+  await r.settle();
+  await r.answer();
+  assert.deepEqual(r.last().chapters.map(({ ticked }) => ticked), [false, false]);
+  await r.answer();
+  assert.deepEqual(r.list().chapters.map(({ ticked }) => ticked), [false, false]);
+});
+
+test("off and on again ends as it was clicked last", async (t) => {
+  const r = await rig(t);
+  for (const on of [false, true, false]) void r.tick("chapter a", on);
+  await r.settle();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(r.last().chapters[0].ticked, false);
+    await r.answer();
+  }
+  assert.equal(r.list().chapters[0].ticked, false);
+  assert.equal(r.last().chapters[0].ticked, false);
+});
+
+test("a click on a day that is just being moved is for that day", async (t) => {
+  const r = await rig(t);
+  void r.edits.send("r", move(dayKey("a", "2027-05-02"), "b"));
+  void r.tick(dayKey("a", "2027-05-02"), false);
+  await r.settle();
+  await r.answer();
+  assert.deepEqual(r.waiting(), [code({ tick_day: { chapter: "b", date: "2027-05-02", on: false } })]);
+});
+
+test("a fault in the middle shows what is stored, and the rest goes on", async (t) => {
+  const r = await rig(t);
+  const first = r.tick("chapter a", false);
+  const second = r.tick("chapter b", false);
+  const third = r.edits.send("r", entitle("a", "Am Meer"));
+  await r.settle();
+  await r.answer();
+  await r.answer("storage");
+  assert.deepEqual(r.told, ["storage r"]);
+  assert.deepEqual(r.last().chapters.map(({ ticked }) => ticked), [false, true]);
+  await r.answer();
+  assert.deepEqual(await Promise.all([first, second, third]), ["made", "failed", "made"]);
+  assert.equal(r.last().chapters[0].title, "Am Meer");
+});
+
+test("if it is not there any more the list is read again", async (t) => {
+  const r = await rig(t);
+  const sent = r.edits.send("r", leaveOut("chapter b"));
+  await r.settle();
+  r.list().chapters.pop();
+  await r.answer("review_not_here");
+  assert.deepEqual(r.waiting(), ["open r"]);
+  await r.answer();
+  assert.equal(await sent, "failed");
+  assert.deepEqual(r.told, ["review_not_here r"]);
+  assert.equal(r.last().chapters.length, 1);
+});
+
+test("a change that was stored before the fault counts", async (t) => {
+  const r = await rig(t);
+  const sent = r.edits.send("r", leaveOut("chapter b"));
+  await r.settle();
+  await r.answer("io", true);
+  await r.answer();
+  assert.deepEqual([await sent, r.told, r.last().chapters.length], ["made", [], 1]);
+  const other = r.edits.send("r", entitle("a", "Am Meer"));
+  await r.settle();
+  await r.answer("io");
+  await r.answer();
+  assert.deepEqual([await other, r.told], ["failed", ["io r"]]);
+});
+
+test("what changes nothing is not asked for", async (t) => {
+  const r = await rig(t);
+  assert.equal(await r.edits.send("r", tick("chapter a", true)), "none");
+  assert.deepEqual([r.waiting(), r.told], [[], []]);
+});
+
+// --- keywords ------------------------------------------------------------------------
+
+test("keywords are stored after a rest, once", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "E");
+  await r.rest(WAIT - 1);
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest(WAIT - 1);
+  assert.deepEqual(r.waiting(), []);
+  await r.rest(1);
+  assert.deepEqual(r.waiting(), [code({ keywords: { chapter: "a", keywords: "Eis" } })]);
+  r.edits.commit("r");
+  await r.answer();
+  assert.deepEqual([r.waiting(), r.list().chapters[0].keywords], [[], "Eis"]);
+});
+
+test("leaving the field stores at once", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  r.edits.commit("r");
+  await r.settle();
+  assert.equal(r.waiting().length, 1);
+  await r.answer();
+  await r.rest();
+  assert.deepEqual(r.waiting(), []);
+});
+
+test("an answer does not bring back older words than those typed", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest();
+  r.edits.type("r", "keywords", "a", "Eis am Hafen");
+  await r.answer();
+  assert.equal(words(r), "Eis am Hafen");
+  void r.tick("chapter b", false);
+  // What was typed goes first.
+  await r.settle();
+  assert.deepEqual(r.waiting(), [code({ keywords: { chapter: "a", keywords: "Eis am Hafen" } })]);
+  await r.answer();
+  await r.answer();
+  assert.equal(r.list().chapters[0].keywords, "Eis am Hafen");
+  assert.equal(words(r), "Eis am Hafen");
+});
+
+test("words typed while the same ones are on their way are stored as they end", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest();
+  r.edits.type("r", "keywords", "a", "Eis!");
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.answer();
+  await r.rest();
+  assert.deepEqual([r.waiting(), r.list().chapters[0].keywords], [[], "Eis"]);
+  assert.equal(await r.edits.stored("r"), true);
+});
+
+test("words that could not be stored stay, and are tried again", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest();
+  await r.answer("storage");
+  assert.equal(words(r), "Eis");
+  assert.equal(r.edits.refused("r", "keywords", "a"), "Eis");
+  const stored = r.edits.stored("r");
+  await r.settle();
+  await r.answer();
+  assert.equal(await stored, true);
+  assert.deepEqual([r.list().chapters[0].keywords, r.edits.refused("r", "keywords", "a")], ["Eis", null]);
+});
+
+test("a title waits for the end of the typing, and Escape drops it", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "title", "a", "Am");
+  await r.rest(10 * WAIT);
+  assert.deepEqual(r.waiting(), []);
+  r.edits.drop("r", "title", "a");
+  r.edits.commit("r");
+  await r.settle();
+  assert.deepEqual(r.waiting(), []);
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.commit("r");
+  await r.settle();
+  assert.deepEqual(r.waiting(), [code({ title: { chapter: "a", title: "Am Meer" } })]);
+  await r.answer("storage");
+  assert.equal(r.edits.refused("r", "title", "a"), "Am Meer");
+});
+
+test("only a title that is another one, or not the user's own yet, is stored", async (t) => {
+  const r = await rig(t);
+  const typed = async (title) => {
+    r.edits.type("r", "title", "a", title);
+    r.edits.commit("r");
+    await r.settle();
+    const waiting = r.waiting();
+    if (waiting.length > 0) await r.answer();
+    return waiting;
+  };
+  const sent = (title) => [code({ title: { chapter: "a", title } })];
+  // Nothing typed: as proposed, which it is.
+  assert.deepEqual(await typed(""), []);
+  assert.deepEqual(await typed("Titel a"), sent("Titel a"));
+  assert.deepEqual(await typed("Titel a"), []);
+  assert.deepEqual(await typed(""), sent(""));
+  assert.equal(r.list().chapters[0].own_title, false);
+});
+
+test("words of a chapter that is gone wait for nothing", async (t) => {
+  const r = await rig(t);
+  void r.edits.send("r", leaveOut("chapter b"));
+  r.edits.type("r", "keywords", "b", "Eis");
+  await r.settle();
+  await r.answer();
+  await r.rest();
+  assert.deepEqual([r.waiting(), await r.edits.stored("r")], [[], true]);
+});
+
+// --- before the page closes, and other accounts -------------------------------------------
+
+test("closing stores what is typed and waits for it", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  const flushed = r.edits.flush(3000);
+  await r.settle();
+  await r.answer();
+  assert.equal(await flushed, "saved");
+  assert.equal(r.list().chapters[0].keywords, "Eis");
+});
+
+test("closing tells what could not be stored", async (t) => {
+  const r = await rig(t);
+  const before = r.edits.newEdits();
+  r.edits.type("r", "keywords", "a", "Eis");
+  assert.ok(r.edits.newEdits() > before);
+  const flushed = r.edits.flush(3000);
+  await r.settle();
+  await r.answer("storage");
+  assert.equal(await flushed, "failed");
+});
+
+test("trying the same words again is no new edit", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.commit("r");
+  await r.settle();
+  await r.answer("storage");
+  const before = r.edits.newEdits();
+  r.edits.type("r", "title", "a", "Am Meer");
+  assert.equal(r.edits.newEdits(), before);
+  r.edits.type("r", "title", "a", "Am See");
+  assert.ok(r.edits.newEdits() > before);
+});
+
+test("a title that was refused and is dropped shows the stored one", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.commit("r");
+  await r.settle();
+  await r.answer("storage");
+  assert.equal(r.last().chapters[0].title, "Am Meer");
+  r.edits.drop("r", "title", "a");
+  assert.equal(r.last().chapters[0].title, "Titel a");
+});
+
+test("closing does not wait for ever", async (t) => {
+  const r = await rig(t);
+  void r.tick("chapter a", false);
+  const flushed = r.edits.flush(3000);
+  await r.rest(3000);
+  assert.equal(await flushed, "timeout");
+});
+
+test("with another account nothing more is sent, and no answer counts", async (t) => {
+  const r = await rig(t);
+  const first = r.tick("chapter a", false);
+  const second = r.tick("chapter b", false);
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.settle();
+  const [seen, sent] = [r.shown.length, r.waiting().length];
+  r.edits.forget();
+  await r.answer();
+  await r.rest();
+  assert.deepEqual([r.waiting().length, r.shown.length, r.told], [sent - 1, seen, []]);
+  assert.deepEqual(await Promise.all([first, second]), ["gone", "gone"]);
+});
+
+test("that it is deleted is told by the page, not as a fault", async (t) => {
+  const r = await rig(t);
+  const sent = r.tick("chapter a", false);
+  await r.settle();
+  await r.answer("not_found");
+  assert.deepEqual([await sent, r.told], ["gone", []]);
+});
+
+test("a list whose book is being made is not changed", async (t) => {
+  const r = await rig(t);
+  const first = r.tick("chapter a", false);
+  const second = r.tick("chapter b", false);
+  await r.settle();
+  r.stored.set("r", null);
+  await r.answer("book_busy");
+  await r.answer();
+  assert.deepEqual([await first, await second, r.waiting()], ["failed", "none", []]);
+});
+
+test("putting it together anew waits for the changes before", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "keywords", "a", "Eis");
+  const renewed = r.edits.renew("r");
+  await r.settle();
+  assert.deepEqual(r.waiting(), [code({ keywords: { chapter: "a", keywords: "Eis" } })]);
+  await r.answer();
+  assert.deepEqual(r.waiting(), ["renew r"]);
+  await r.answer();
+  assert.equal(await renewed, "made");
+});

@@ -59,7 +59,7 @@ import {
   type TourItem,
 } from "./tour-filter";
 import { GpxFiles, ImportRun, ProgressLine, speakWith, stoppedLines } from "./tour-import-gpx";
-import { TourCheckView } from "./tour-check";
+import { TourCheckView, type CheckOrigin } from "./tour-check";
 import { toursKey } from "./tour-check-logic";
 import { changeSports, speakWith as speakOfSports, SportsForm, SportsTurn, tickedForSport } from "./tour-sports";
 
@@ -549,6 +549,12 @@ export class ToursPanel {
   async close(): Promise<void> {
     if (!(await this.commitName())) return;
     await this.select(null);
+  }
+
+  /** Shows "Touren prüfen" for who comes from another area; an open tour goes, unless its name cannot be saved. */
+  async checkFrom(origin: CheckOrigin): Promise<void> {
+    if (this.selectedId !== null) await this.close();
+    if (this.selectedId === null) await this.check.open(origin);
   }
 
   /**
