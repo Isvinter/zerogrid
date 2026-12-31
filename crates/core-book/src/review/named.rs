@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::home::{home, metres};
 use super::naming::Sort;
-use super::titles::{Towns, titles};
+use super::titles::{Stay, titles};
 use super::{Ground, Outline, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
 use PlaceKind::{Hut, Pass, Peak, Town};
 use map::Map;
@@ -48,12 +48,12 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
         .map(|photo| (photo.offer.id, photo))
         .collect();
     let mut named = Named::default();
-    let mut towns = Vec::new();
+    let mut stays = Vec::new();
     for day in outline.chapters.iter().flat_map(|chapter| &chapter.days) {
         let photos = day.photos.iter().filter_map(|id| photos.get(id).copied());
         let photos: Vec<&ReviewPhoto> = photos.collect();
         let sights = recordings.sights(day, &photos, &mut map);
-        towns.push(towns_of(&photos, &mut map));
+        stays.push(stay(&photos, &mut map));
         let mut places = [&sights.peaks[..], &sights.passes, &sights.huts].concat();
         for photo in photos {
             let wheels = match photo.from {
@@ -71,7 +71,7 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
         }
         named.days.push((day.date, places));
     }
-    named.titles = titles(&outline.chapters, &named.days, &towns);
+    named.titles = titles(&outline.chapters, &named.days, &stays);
     named
 }
 
@@ -121,18 +121,30 @@ fn town_at(at: [f64; 2], map: &mut Map) -> Option<Place> {
         .filter(|town| map.may_tell(town))
 }
 
-/// The towns of all photos of a day, also of those that a peak tells.
-fn towns_of(photos: &[&ReviewPhoto], map: &mut Map) -> Towns {
-    let places = photos.iter().filter_map(|photo| photo.place);
-    let places: Vec<_> = places.filter(|at| map.is_away(*at)).collect();
+/// The town of a day by all its photos, also those that a peak tells. From a flight people
+/// see towns they are not in.
+fn stay(photos: &[&ReviewPhoto], map: &mut Map) -> Stay {
+    let on_ground = photos.iter();
+    let on_ground = on_ground.filter(|photo| !matches!(photo.from, PhotoFrom::Flight(_)));
+    let places: Vec<_> = on_ground.filter_map(|photo| photo.place).collect();
+    if !places.iter().any(|at| map.is_away(*at)) {
+        return Stay::Unknown;
+    }
     let mut towns: Vec<(Place, usize)> = Vec::new();
-    for town in places.iter().filter_map(|at| town_at(*at, map)) {
+    for at in &places {
+        let Some(town) = town_at(*at, map).filter(|_| map.is_away(*at)) else {
+            continue;
+        };
         match towns.iter_mut().find(|(known, _)| same(known, &town)) {
             Some((_, photos)) => *photos += 1,
             None => towns.push((town, 1)),
         }
     }
-    (!places.is_empty()).then_some(towns)
+    let mut towns = towns.into_iter();
+    match towns.find(|(_, photos)| 2 * photos > places.len()) {
+        Some((town, _)) => Stay::In(town),
+        None => Stay::OnTheWay,
+    }
 }
 
 fn on_wheels(activity: Activity) -> bool {

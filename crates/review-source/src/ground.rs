@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::SourceError;
 use kept::{Kept, Tile};
-use languages::{has_several, name_of_hut, one_name};
+use languages::{may_have_several, name_of_hut, name_of_peak, name_of_town};
 use once::{SAME_HUT_M, each_once};
 
 mod kept;
@@ -137,7 +137,7 @@ impl Maps {
         let [north, west] = position(z, f64::from(x), f64::from(y));
         let [south, east] = position(z, f64::from(x) + 1.0, f64::from(y) + 1.0);
         let mut found = Vec::new();
-        let mut german = HashMap::new();
+        let mut towns = HashMap::new();
         for (covers, index) in &self.indexes {
             if covers[0] > east || covers[2] < west || covers[1] > north || covers[3] < south {
                 continue;
@@ -158,11 +158,11 @@ impl Maps {
                     let (Some(kind), Some(mut name)) = (kind, tidy(&hit.name)) else {
                         continue;
                     };
-                    if kind == PlaceKind::Town && has_several(&name) {
-                        let names = german
+                    if kind == PlaceKind::Town && may_have_several(&name) {
+                        let names: &HashMap<_, _> = towns
                             .entry(tile_at(SPOT_ZOOM, at))
-                            .or_insert_with_key(|tile| self.german_towns(*tile));
-                        name = one_name(&name, names.get(&name).map(String::as_str));
+                            .or_insert_with_key(|tile| self.names_of_towns(*tile));
+                        name = names.get(&name).cloned().unwrap_or(name);
                     }
                     found.push(Place {
                         name,
@@ -176,14 +176,22 @@ impl Maps {
         found
     }
 
-    /// What the map calls the settlements of a tile in German, by their names of all
-    /// languages, which are all the index has.
-    fn german_towns(&self, (z, x, y): Tile) -> HashMap<String, String> {
+    /// What settlements of a tile are called on a page, by their names of all languages,
+    /// which are all the index has.
+    fn names_of_towns(&self, (z, x, y): Tile) -> HashMap<String, String> {
         let layers = self.store.tiles(Layer::Basemap, z, x, y).into_iter();
         let layers = layers.filter_map(|tile| decode_layer(&tile, "place"));
         let names = layers.flat_map(|layer| layer.features).filter_map(|town| {
-            let name = |key| tidy(town.props.get(key)?.as_str()?);
-            Some((name("name")?, name("name_de")?))
+            let name = tidy(town.props.get("name")?.as_str()?)?;
+            if !may_have_several(&name) {
+                return None;
+            }
+            let german = town.props.get("name_de").and_then(Value::as_str);
+            let others = town.props.iter();
+            let others = others.filter(|(key, _)| key.starts_with("name"));
+            let others = others.filter_map(|(_, other)| other.as_str());
+            let one = name_of_town(&name, german, others);
+            Some((name, one))
         });
         names.collect()
     }
@@ -264,7 +272,7 @@ fn peak(props: &Map<String, Value>, at: [f64; 2]) -> Option<Place> {
     let mut names = ["name_de", "name"].into_iter();
     let name = names.find_map(|key| tidy(props.get(key)?.as_str()?))?;
     Some(Place {
-        name: one_name(&name, None),
+        name: name_of_peak(&name),
         kind,
         at,
         ele: height(props),

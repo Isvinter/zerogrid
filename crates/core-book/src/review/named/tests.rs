@@ -1,6 +1,7 @@
 mod near_home;
 mod reached;
 mod speed;
+mod stays;
 
 use std::cell::Cell;
 

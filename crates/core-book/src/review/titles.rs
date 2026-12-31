@@ -16,29 +16,38 @@ const SAME_M: f64 = 500.0;
 const LETTERS: usize = 40;
 /// More days have more to them than a peak or two.
 const DAYS_OF_PEAKS: usize = 4;
+/// Lower ones are roads over a hill, and are not what people tell of.
+const PASS_FROM_M: i32 = 1_000;
 /// Nobody is "In Am Beispiel".
 const ARTICLES: [&str; 20] = [
     "am", "an", "auf", "bei", "beim", "das", "dem", "den", "der", "die", "hinter", "im", "in",
     "ob", "unter", "unterm", "vor", "zu", "zum", "zur",
 ];
 
-/// The towns nearest to the photos of a day and how many photos each has; `None` if
-/// nobody knows where any was taken.
-pub(super) type Towns = Option<Vec<(Place, usize)>>;
+/// Where the photos of a day were taken, but for those of a flight.
+#[derive(Clone)]
+pub(super) enum Stay {
+    /// Nobody knows of any.
+    Unknown,
+    /// Most of them in no single town.
+    OnTheWay,
+    /// More than half of them nearest to this town.
+    In(Place),
+}
 
 /// One for each chapter, no two the same; the plain title where the map has no name.
-/// `days` and `towns` are those of all chapters, one after the other.
+/// `days` and `stays` are those of all chapters, one after the other.
 pub(super) fn titles(
     chapters: &[Chapter],
     days: &[(Date, Vec<Place>)],
-    towns: &[Towns],
+    stays: &[Stay],
 ) -> Vec<String> {
     let mut from = 0;
     let names = chapters.iter().map(|chapter| {
         let these = from..from + chapter.days.len();
         from = these.end;
         let days = days.get(these.clone()).unwrap_or_default();
-        name(chapter, days, towns.get(these).unwrap_or_default())
+        name(chapter, days, stays.get(these).unwrap_or_default())
     });
     let names: Vec<Option<String>> = names.collect();
     let titles = chapters.iter().zip(&names);
@@ -66,7 +75,7 @@ pub(super) fn titles(
     titles
 }
 
-fn name(chapter: &Chapter, days: &[(Date, Vec<Place>)], towns: &[Towns]) -> Option<String> {
+fn name(chapter: &Chapter, days: &[(Date, Vec<Place>)], stays: &[Stay]) -> Option<String> {
     if matches!(chapter.kind, ChapterKind::Month { .. }) {
         return None;
     }
@@ -76,7 +85,7 @@ fn name(chapter: &Chapter, days: &[(Date, Vec<Place>)], towns: &[Towns]) -> Opti
         &|| peaks(chapter, &days),
         &|| hut(&days),
         &|| passes(chapter, &days),
-        &|| town(chapter, towns),
+        &|| town(chapter, stays),
     ];
     let mut names = rules.iter().filter_map(|rule| rule());
     names.find(|name| name.chars().count() <= LETTERS)
@@ -85,8 +94,11 @@ fn name(chapter: &Chapter, days: &[(Date, Vec<Place>)], towns: &[Towns]) -> Opti
 /// A peak of more than half of the days, or what a group of a single day has only one of.
 fn clear(chapter: &Chapter, days: &[&[Place]]) -> Option<String> {
     if let (ChapterKind::Group, [places]) = (chapter.kind, days) {
-        let of = |kind| each(&[places], kind);
-        let found = [Peak, Pass, Hut].map(of);
+        let found = [
+            each(&[places], Peak),
+            high_passes(&[places]),
+            each(&[places], Hut),
+        ];
         let found = found.into_iter().find(|places| !places.is_empty())?;
         return only(found);
     }
@@ -119,7 +131,7 @@ fn passes(chapter: &Chapter, days: &[&[Place]]) -> Option<String> {
     if chapter.kind != ChapterKind::Journey || !mostly(chapter, Sort::on_wheels) {
         return None;
     }
-    let mut passes: Vec<_> = each(days, Pass).into_iter().enumerate().collect();
+    let mut passes: Vec<_> = high_passes(days).into_iter().enumerate().collect();
     passes.sort_by_key(|(_, (pass, _))| std::cmp::Reverse(pass.ele));
     passes.truncate(2);
     // In the order of time again.
@@ -128,28 +140,27 @@ fn passes(chapter: &Chapter, days: &[&[Place]]) -> Option<String> {
     joined(&passes.collect::<Vec<_>>())
 }
 
-/// "In Beispielort", if a journey was there on at least two days and half of those of
+/// "In Beispielort", if a journey stayed there on at least two days and half of those of
 /// which the place is known. On wheels people are somewhere else each day.
-fn town(chapter: &Chapter, days: &[Towns]) -> Option<String> {
+fn town(chapter: &Chapter, stays: &[Stay]) -> Option<String> {
     if chapter.kind != ChapterKind::Journey || mostly(chapter, Sort::on_wheels) {
         return None;
     }
-    let known: Vec<_> = days.iter().flatten().collect();
-    // With its days and photos.
-    let mut towns: Vec<(&Place, usize, usize)> = Vec::new();
-    for (town, photos) in known.iter().copied().flatten() {
-        match towns.iter_mut().find(|(known, ..)| same(known, town)) {
-            Some((_, on, all)) => {
-                *on += 1;
-                *all += photos;
-            }
-            None => towns.push((town, 1, *photos)),
+    let known = stays.iter().filter(|stay| !matches!(stay, Stay::Unknown));
+    let known = known.count();
+    let mut towns: Vec<(&Place, usize)> = Vec::new();
+    for stay in stays {
+        let Stay::In(town) = stay else {
+            continue;
+        };
+        match towns.iter_mut().find(|(known, _)| same(known, town)) {
+            Some((_, days)) => *days += 1,
+            None => towns.push((town, 1)),
         }
     }
-    towns.retain(|(_, on, _)| *on >= 2 && 2 * on >= known.len());
-    let most = towns.iter().map(|(_, on, photos)| (*on, *photos)).max()?;
-    towns.retain(|(_, on, photos)| (*on, *photos) == most);
-    let [(town, ..)] = towns[..] else {
+    towns.retain(|(_, days)| *days >= 2 && 2 * days >= known);
+    // Of two towns with half of the days each neither is the one.
+    let [(town, _)] = towns[..] else {
         return None;
     };
     let first = town.name.split(' ').next().unwrap_or_default();
@@ -163,6 +174,13 @@ fn mostly(chapter: &Chapter, sorts: impl Fn(Sort) -> bool) -> bool {
     let of_sorts = chapter.days.iter();
     let of_sorts = of_sorts.filter(|day| Sort::of(day.what).is_some_and(&sorts));
     2 * of_sorts.count() > chapter.days.len()
+}
+
+/// Those that a title may have.
+fn high_passes<'a>(days: &[&'a [Place]]) -> Vec<(&'a Place, usize)> {
+    let mut passes = each(days, Pass);
+    passes.retain(|(pass, _)| pass.ele.is_some_and(|ele| ele >= PASS_FROM_M));
+    passes
 }
 
 /// The places of a kind in the order of time, each once with the number of its days.

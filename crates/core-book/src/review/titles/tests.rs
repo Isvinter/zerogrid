@@ -23,21 +23,21 @@ fn high(kind: PlaceKind, name: &str, ele: Option<i32>) -> Place {
     }
 }
 
-/// A day of a kind with these places reached, and the towns of so many photos.
-struct Day(DayKind, Vec<Place>, Option<Vec<(&'static str, usize)>>);
+/// A day of a kind with these places reached, and where people were.
+struct Day(DayKind, Vec<Place>, Stay);
 
 fn day(what: DayKind, places: &[Place]) -> Day {
-    Day(what, places.to_vec(), None)
+    Day(what, places.to_vec(), Stay::Unknown)
 }
 
-fn in_towns(what: DayKind, towns: &[(&'static str, usize)]) -> Day {
-    Day(what, Vec::new(), Some(towns.to_vec()))
+fn in_town(what: DayKind, name: &str) -> Day {
+    Day(what, Vec::new(), Stay::In(place(Town, name)))
 }
 
 struct Made {
     chapter: Chapter,
     days: Vec<(Date, Vec<Place>)>,
-    towns: Vec<Option<Vec<(Place, usize)>>>,
+    stays: Vec<Stay>,
 }
 
 /// A chapter from the 1st of a month on.
@@ -59,13 +59,9 @@ fn chapter_in(month: u8, kind: ChapterKind, title: &str, days: Vec<Day>) -> Made
         ticked: true,
         days: outline_days.collect(),
     };
-    let towns = days.iter().map(|day| {
-        let towns = day.2.as_ref()?.iter();
-        Some(towns.map(|(name, n)| (place(Town, name), *n)).collect())
-    });
     Made {
         chapter,
-        towns: towns.collect(),
+        stays: days.iter().map(|day| day.2.clone()).collect(),
         days: dates.zip(days.iter().map(|day| day.1.clone())).collect(),
     }
 }
@@ -73,8 +69,8 @@ fn chapter_in(month: u8, kind: ChapterKind, title: &str, days: Vec<Day>) -> Made
 fn titles_of(made: Vec<Made>) -> Vec<String> {
     let chapters: Vec<Chapter> = made.iter().map(|made| made.chapter.clone()).collect();
     let days: Vec<_> = made.iter().flat_map(|made| made.days.clone()).collect();
-    let towns: Vec<_> = made.into_iter().flat_map(|made| made.towns).collect();
-    titles(&chapters, &days, &towns)
+    let stays: Vec<_> = made.into_iter().flat_map(|made| made.stays).collect();
+    titles(&chapters, &days, &stays)
 }
 
 fn title(kind: ChapterKind, days: Vec<Day>) -> String {
@@ -105,14 +101,32 @@ fn a_peak_of_more_than_half_of_the_days_names_a_chapter() {
 
 #[test]
 fn a_group_of_one_day_is_named_after_what_is_clear() {
-    let places = [Peak, Pass, Hut, Town].map(|kind| place(kind, &format!("{kind:?}")));
+    let places = [Peak, Pass, Hut, Town].map(|kind| high(kind, &format!("{kind:?}"), Some(1500)));
     assert_eq!(hikes(Group, &[&places]), "Peak");
     assert_eq!(hikes(Group, &[&places[1..]]), "Pass");
     assert_eq!(hikes(Group, &[&places[2..]]), "Hut");
     assert_eq!(hikes(Group, &[&places[3..]]), "Schlicht");
     assert_eq!(hikes(Group, &[&[]]), "Schlicht");
-    let two = [place(Pass, "Eins"), place(Pass, "Zwei"), place(Hut, "Drei")];
+    let pass = |name, ele| high(Pass, name, Some(ele));
+    let two = [pass("Eins", 1500), pass("Zwei", 1500), place(Hut, "Drei")];
     assert_eq!(hikes(Group, &[&two]), "Schlicht");
+}
+
+/// A road over a hill has a pass too, and nobody would call it one.
+#[test]
+fn a_low_pass_is_in_no_title() {
+    let pass = |name, ele| high(Pass, name, ele);
+    let of = |ele| hikes(Group, &[&[pass("Musterpass", ele), place(Hut, "Haus")]]);
+    assert_eq!(of(Some(1000)), "Musterpass");
+    assert_eq!(of(Some(999)), "Haus");
+    assert_eq!(of(None), "Haus");
+    let ride = |ele| {
+        let days = [pass("Beispieljoch", Some(1900)), pass("Musterpass", ele)];
+        title(Journey, vec![day(BIKE, &days), day(BIKE, &[])])
+    };
+    assert_eq!(ride(Some(1000)), "Beispieljoch und Musterpass");
+    assert_eq!(ride(Some(999)), "Beispieljoch");
+    assert_eq!(ride(None), "Beispieljoch");
 }
 
 #[test]
@@ -192,17 +206,17 @@ fn passes_name_a_journey_on_wheels() {
         of(vec![ride(&[]), ride(std::slice::from_ref(&a))]),
         "Beispieljoch"
     );
-    // One without a height counts as the lowest; one that was crossed twice is one.
-    let bare = place(Pass, "Scharte");
+    // One that was crossed twice is one.
+    let third = pass("Scharte", 1100);
     assert_eq!(
         of(vec![
-            ride(&[bare.clone(), a.clone()]),
+            ride(&[third.clone(), a.clone()]),
             ride(std::slice::from_ref(&b))
         ]),
         both
     );
     assert_eq!(
-        of(vec![ride(&[a.clone(), a.clone()]), ride(&[bare])]),
+        of(vec![ride(&[a.clone(), a.clone()]), ride(&[third])]),
         "Beispieljoch und Scharte"
     );
     // Not a group, and not on foot.
@@ -220,60 +234,34 @@ fn passes_name_a_journey_on_wheels() {
 
 #[test]
 fn a_town_names_a_journey() {
-    let away = |towns: &[(&'static str, usize)]| in_towns(DayKind::Away, towns);
-    let of = |days| title(Journey, days);
-    let (here, there) = ([("Beispielort", 3)], [("Dorf", 3)]);
-    assert_eq!(
-        of(vec![
-            away(&here),
-            away(&here),
-            away(&there),
-            away(&there),
-            away(&here)
-        ]),
-        "In Beispielort"
-    );
-    assert_eq!(
-        of(vec![away(&here), away(&here), away(&there), away(&[])]),
-        "In Beispielort"
-    );
-    assert_eq!(
-        of(vec![
-            away(&here),
-            away(&here),
-            away(&there),
-            away(&[]),
-            away(&[])
-        ]),
-        "Schlicht"
-    );
-    assert_eq!(of(vec![away(&here)]), "Schlicht");
+    let of = |days: Vec<Day>| title(Journey, days);
+    let here = || in_town(DayKind::Away, "Beispielort");
+    let there = || in_town(DayKind::Away, "Dorf");
+    let on_the_way = || Day(DayKind::Away, Vec::new(), Stay::OnTheWay);
+    let yes = "In Beispielort";
+    assert_eq!(of(vec![here(), here(), there(), there(), here()]), yes);
+    assert_eq!(of(vec![here(), here(), there(), on_the_way()]), yes);
+    let less = vec![here(), here(), there(), on_the_way(), on_the_way()];
+    assert_eq!(of(less), "Schlicht");
+    assert_eq!(of(vec![here()]), "Schlicht");
     // A day nobody knows the place of does not count.
     let unknown = || day(DayKind::Away, &[]);
     assert_eq!(
-        of(vec![
-            away(&here),
-            unknown(),
-            unknown(),
-            away(&here),
-            unknown()
-        ]),
-        "In Beispielort"
+        of(vec![here(), unknown(), unknown(), here(), unknown()]),
+        yes
     );
-    // Of two on as many days the one with more photos, if there is one.
-    let two = |n| [("Dorf", 2), ("Beispielort", n)];
-    assert_eq!(of(vec![away(&two(2)), away(&two(3))]), "In Beispielort");
-    assert_eq!(of(vec![away(&two(2)), away(&two(2))]), "Schlicht");
+    // Half of the days here, half there.
+    assert_eq!(of(vec![here(), here(), there(), there()]), "Schlicht");
     // Not a group, and not on wheels.
-    assert_eq!(title(Group, vec![away(&here), away(&here)]), "Schlicht");
-    let ride = || in_towns(BIKE, &here);
-    assert_eq!(of(vec![ride(), ride(), away(&here)]), "Schlicht");
+    assert_eq!(title(Group, vec![here(), here()]), "Schlicht");
+    let ride = || in_town(BIKE, "Beispielort");
+    assert_eq!(of(vec![ride(), ride(), here()]), "Schlicht");
 }
 
 #[test]
 fn a_town_nobody_can_be_in_names_nothing() {
     let of = |name| {
-        let day = || in_towns(DayKind::Away, &[(name, 3), ("Dorf", 1)]);
+        let day = || in_town(DayKind::Away, name);
         title(Journey, vec![day(), day()])
     };
     for name in [
@@ -318,7 +306,7 @@ fn no_two_chapters_have_the_same_name() {
     let days = || vec![day(HIKE, &[place(Peak, "Spitze")])];
     let one = |month| chapter_in(month, Group, "Schlicht", days());
     let town = |month| {
-        let days = [0, 1].map(|_| in_towns(DayKind::Away, &[("Beispielort", 3)]));
+        let days = [0, 1].map(|_| in_town(DayKind::Away, "Beispielort"));
         chapter_in(month, Journey, "Woanders", days.into())
     };
     assert_eq!(
