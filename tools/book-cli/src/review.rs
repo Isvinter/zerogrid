@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use core_book::review::{
     NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
-    ReviewRun, ReviewWriters, blank_pages, expected_pages, name_places, numbers, outline,
+    ReviewRun, ReviewWriters, blank_pages, coarse, expected_pages, name_places, numbers, outline,
     produce_review, review_page, review_pdf,
 };
 use core_book::{Halt, OnGone, Purpose};
@@ -36,7 +36,7 @@ const PAGE_DPI: f32 = 150.0;
 const REGIONS: &str = "regions";
 
 pub fn make(args: &ReviewArgs) -> Result<(), String> {
-    live::check_data(&args.data)?;
+    live::check_data(&args.data, "Jahresrückblick")?;
     tours::check(&args.data)?;
     let copy = live::resolved(&args.data)?;
     for place in [copy].into_iter().chain(live::links_of(&args.data)?) {
@@ -113,8 +113,25 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
         size_of(&pdf),
     ));
     say_all("Zu beachten:", &remarks);
+    let (photos, pages) = too_coarse(&review);
+    let photos = count(photos, "Foto", "Fotos");
+    say_all(
+        &format!("Zu grob für einen guten Druck (unter 150 dpi), {photos}:"),
+        &pages,
+    );
     times.tell();
     Ok(())
+}
+
+/// How many photos on the pages are too coarse for a print, and a line for each page with
+/// such.
+fn too_coarse(review: &Review) -> (usize, Vec<String>) {
+    let coarse = coarse(review);
+    let pages = coarse.chunk_by(|a, b| a.0 == b.0).map(|on_page| {
+        let dpi: Vec<String> = on_page.iter().map(|(_, dpi)| dpi.to_string()).collect();
+        format!("{}: {} dpi", review.page_name(on_page[0].0), dpi.join(", "))
+    });
+    (coarse.len(), pages.collect())
 }
 
 /// What the copy has of the year.

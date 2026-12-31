@@ -55,15 +55,17 @@ impl Live {
 
 /// Refuses `data` if it is the folder of Base, lies in it or holds it, or if
 /// something in it leads there. Only looks at names, links and numbers of
-/// files; opens and creates nothing.
-pub fn check_data(data: &Path) -> Result<(), String> {
+/// files; opens and creates nothing. `section`: of the documentation, which tells how to
+/// make a copy for this command.
+pub fn check_data(data: &Path, section: &str) -> Result<(), String> {
+    let at = format!("Abschnitt „{section}“");
     let place = data.canonicalize().map_err(|e| unresolved(data, &e))?;
     let folders = folders()?;
     if folders
         .iter()
         .any(|live| live.holds(&place) || live.lies_in(&place))
     {
-        return Err(refused(data));
+        return Err(refused(data, &at));
     }
     if !place.is_dir() {
         return Err(format!(
@@ -75,15 +77,21 @@ pub fn check_data(data: &Path) -> Result<(), String> {
         // The same folder mounted twice, or a database with two names.
         let same = |name: &str| same_file(&place.join(name), &live.place.join(name));
         if same("") || databases().any(|name| same(&name)) {
-            return Err(refused(data));
+            return Err(refused(data, &at));
         }
         let entries = place.read_dir().map_err(|e| unresolved(data, &e))?;
         for entry in entries {
             let entry = entry.map_err(|e| unresolved(data, &e))?.path();
             if entry.is_symlink() {
-                let target = entry.canonicalize().map_err(|e| unresolved(&entry, &e))?;
+                let target = entry.canonicalize().map_err(|e| match e.kind() {
+                    ErrorKind::NotFound => format!(
+                        "„{}“ ist ein Link, der ins Leere führt. Du kannst ihn in der Kopie löschen.",
+                        entry.display()
+                    ),
+                    _ => unresolved(&entry, &e),
+                })?;
                 if live.holds(&target) {
-                    return Err(refused(&entry));
+                    return Err(refused(&entry, &at));
                 }
                 let name = entry.file_name();
                 let shared = name.is_some_and(|name| SHARED.iter().any(|shared| name == *shared));
@@ -117,7 +125,7 @@ pub fn check_outside(path: &Path) -> Result<(), String> {
         live.holds(&place) || links.any(|link| place.starts_with(link))
     };
     match folders()?.iter().any(holds) {
-        true => Err(refused(path)),
+        true => Err(refused(path, "Abschnitte „Fotobuch“ und „Jahresrückblick“")),
         false => Ok(()),
     }
 }
@@ -146,10 +154,10 @@ pub fn links_of(folder: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(links)
 }
 
-fn refused(path: &Path) -> String {
+fn refused(path: &Path, at: &str) -> String {
     format!(
         "„{}“ gehört zum Datenordner von Base oder enthält ihn. Dieses Programm arbeitet nur \
-         mit einer Kopie; wie man sie macht, steht in docs/KOMMANDOZEILE.md, Abschnitt „Fotobuch“.",
+         mit einer Kopie; wie man sie macht, steht in docs/KOMMANDOZEILE.md, {at}.",
         path.display()
     )
 }

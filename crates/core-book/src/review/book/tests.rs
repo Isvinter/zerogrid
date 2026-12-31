@@ -1,4 +1,5 @@
 use super::*;
+use crate::review::coarse;
 use crate::review::testing::order;
 use crate::when::LocalTime;
 
@@ -331,4 +332,33 @@ fn a_review_is_stored_and_tells_nothing_private() {
         review.page_name(ReviewPage::Photos(1, 0)),
         "Kapitel 2, Fotoseite 1"
     );
+}
+
+#[test]
+fn photos_too_coarse_for_a_print_are_told_with_their_page() {
+    let mut review = sample(ReviewKind::Mixed);
+    assert_eq!(coarse(&review).len(), printed(&review));
+    for photo in review.photos.values_mut() {
+        (photo.width, photo.height) = (9 * photo.width, 9 * photo.height);
+    }
+    assert_eq!(coarse(&review), []);
+    // 157.5 mm of an upright one at 150 dpi are 930 pixels.
+    review.cover.photo = Some(review.add((1200, 1600)));
+    assert_eq!(coarse(&review), []);
+    let id = review.add((900, 1200));
+    review.cover.photo = Some(id);
+    let [(page, dpi)] = coarse(&review)[..] else {
+        panic!()
+    };
+    assert_eq!(page, ReviewPage::Cover);
+    assert!((130..150).contains(&dpi), "{dpi}");
+    // One that is only kept to change for is on no page.
+    review.cover.photo = None;
+    assert_eq!(coarse(&review), []);
+}
+
+fn printed(review: &Review) -> usize {
+    let pages = review.pages().into_iter();
+    let fields = pages.flat_map(|page| review.fields_on(page));
+    fields.filter(|(_, photo)| photo.is_some()).count()
 }

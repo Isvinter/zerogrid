@@ -78,7 +78,7 @@ pub use outline::{
     ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
-pub use render::{review_page, review_pdf};
+pub use render::{coarse, review_page, review_pdf};
 pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
 pub use story::{ReviewWriters, TextRun};

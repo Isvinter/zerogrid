@@ -90,7 +90,7 @@ fn run(command: Command) -> Result<(), String> {
             list,
             book,
         } => {
-            live::check_data(&data)?;
+            live::check_data(&data, "Fotobuch")?;
             tours::check(&data)?;
             if list {
                 let app = tours::open(&data, login.as_deref())?;

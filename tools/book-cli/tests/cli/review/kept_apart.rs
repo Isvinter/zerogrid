@@ -179,3 +179,47 @@ fn nothing_is_written_through_links_in_the_work_folder() {
     let run = |pdf: &str| home.review(&[&args[..], &["-o", pdf]].concat());
     links_are_refused(&home, "review-work.json", &["photos"], &run);
 }
+
+/// As one to a disk that is not there any more. It does no harm, but only the user knows
+/// that.
+#[test]
+fn a_link_of_the_copy_to_nowhere_is_told_as_such() {
+    let home = Home::new();
+    drop(open(&home.path("kopie")));
+    symlink(home.path("fort"), home.path("kopie/alt")).unwrap();
+    let o = home.review(&["--art", "outdoor", "--liste"]);
+    fails(&o, "kopie/alt“ ist ein Link, der ins Leere führt");
+    assert!(
+        stderr(&o).contains("in der Kopie löschen"),
+        "{}",
+        stderr(&o)
+    );
+    fails(
+        &home.run(&["tours", "--data", "kopie", "--list"]),
+        "ins Leere",
+    );
+    fs::remove_file(home.path("kopie/alt")).unwrap();
+    succeeds(&home.review(&["--art", "outdoor", "--liste"]));
+}
+
+#[test]
+fn who_is_refused_learns_where_it_stands_how_to_make_a_copy() {
+    let home = Home::new();
+    let live = live(&home.path("xdg"));
+    let of = |args: &[&str]| {
+        let o = home.run(&[args, &["--data", text(&live)]].concat());
+        fails(&o, REFUSED);
+        stderr(&o)
+    };
+    let told = of(&[
+        "rueckblick",
+        "--jahr",
+        "2025",
+        "--art",
+        "outdoor",
+        "--liste",
+    ]);
+    assert!(told.contains("Abschnitt „Jahresrückblick“"), "{told}");
+    let told = of(&["tours", "--list"]);
+    assert!(told.contains("Abschnitt „Fotobuch“"), "{told}");
+}

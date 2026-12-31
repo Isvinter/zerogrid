@@ -473,10 +473,18 @@ Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren S
 nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie noch in einen Fotoordner: PDF, Seiten
 und Arbeitsordner müssen woanders liegen. In der Kopie dürfen nur `media` und
 `regions` Links dorthin sein, wohin auch Links im Datenordner von Base führen; dort liest es nur. Alle anderen Links zu
-Daten von Base lehnt es ab, denn beim Öffnen räumt es in der Kopie auf.
+Daten von Base lehnt es ab, denn beim Öffnen räumt es in der Kopie auf. Einen Link, der ins Leere führt, nennt es auch;
+du kannst ihn in der Kopie löschen.
 
 Ein Foto, das an einer Tour oder einem Flug hängt, aber mehr als zwölf Stunden davor oder danach aufgenommen wurde, steht
-an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner.
+an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner. Von Fotos, die höchstens eine Minute
+auseinander liegen, steht nur das beste im Buch.
+
+**Zuhause.** Orte im Umkreis von 15 km um dein Zuhause nennt der Rückblick nicht, außer sie stehen in deinen
+Stichworten. Ohne installierte Karten kann ein Kapiteltext einen solchen Ort aus einer Notiz übernehmen. Wo dein Zuhause
+ist, schließt er aus den Anfängen der Touren und den Orten der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht
+eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch
+stehen.“ Sieh das PDF dann besonders gut an, bevor du es weitergibst.
 
 | Angabe | Wirkung |
 |---|---|
@@ -497,6 +505,11 @@ an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner.
 | `--text-modell gemma4:31b` | Modell, das die Kapiteltexte schreibt |
 | `--ohne-modell` | fragt kein Modell; die Texte bleiben schlicht |
 | `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
+
+Die Nummer eines Kapitels ist überall dieselbe: in `--liste`, in den Stichworten, in Meldungen und in den Namen der
+Dateien von `--seiten`. Kommt ein Kapitel nicht ins Buch, fehlt dort seine Nummer. Die Werte einer Tour über mehrere Tage
+stehen in `--liste` an ihrem ersten Tag, mit dem letzten dahinter: „180 km (bis 5. August)“. Sind Fotos für einen guten
+Druck zu grob, sagt das Programm am Ende, wie viele und auf welchen Seiten.
 
 Personen und Fotoordner nennt das Programm nie mit Namen oder Pfad. Die Person auf den meisten Fotos des Jahres hat die
 Nummer 1.

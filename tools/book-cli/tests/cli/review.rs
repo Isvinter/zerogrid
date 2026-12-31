@@ -197,6 +197,8 @@ fn a_year_becomes_a_review_of_each_kind() {
             &ready,
             "Zu beachten:",
             "Kein Modell hat die Fotos bewertet",
+            "Zu grob für einen guten Druck (unter 150 dpi), ",
+            "  Kapitel 1, ",
             "Gedauert hat es:",
             "  Zusammenstellen: ",
             "  Kopieren und Messen: ",

@@ -11,11 +11,13 @@ use typst::syntax::Source;
 use super::leaf::{Leaf, blank, leaf};
 use super::{Review, ReviewPage, blank_pages};
 use crate::BookError;
+use crate::calendar::frame;
 use crate::calendar::lettering::{LATO, clean};
 use crate::calendar::pictures::cut_out;
 use crate::picture::encode;
 use crate::render::{
-    PREVIEW_QUALITY, Purpose, Typeset, check_dpi, compile_with, forget_photos, named_source,
+    COARSE_DPI, PREVIEW_QUALITY, Purpose, Typeset, check_dpi, compile_with, forget_photos,
+    named_source,
 };
 
 const TEMPLATE: &str = include_str!("../typst/rueckblick.typ");
@@ -100,6 +102,20 @@ fn compose(data: &Data, mut files: HashMap<String, Vec<u8>>) -> Result<Typeset, 
     let source = SOURCE.clone();
     let source = source.ok_or_else(|| BookError::Typeset("there is no template".to_owned()))?;
     compile_with(&LATO, source, files)
+}
+
+/// Photos below 150 dpi on their pages, with their resolution, as
+/// [`crate::calendar::coarse`] tells them.
+pub fn coarse(review: &Review) -> Vec<(ReviewPage, u32)> {
+    let on_page = |page| {
+        let fields = review.fields_on(page).into_iter();
+        fields.filter_map(move |(field, id)| {
+            let photo = review.photos.get(&id?)?;
+            let dpi = frame(&photo.shot(id?), field).dpi.round() as u32;
+            (dpi < COARSE_DPI).then_some((page, dpi))
+        })
+    };
+    review.pages().into_iter().flat_map(on_page).collect()
 }
 
 /// An error with the page it is on, as the user knows it.
