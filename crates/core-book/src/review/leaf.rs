@@ -4,11 +4,12 @@
 use serde::Serialize;
 
 use super::book::PHOTOS_HEIGHT;
+use super::opener::opener;
 use super::render::on;
 use super::tables::{closing_page, numbers_page};
-use super::way::placed_way;
-use super::writing::{balanced, in_line, in_lines, size_of_line, values_in_lines};
-use super::{CoverPage, PhotoPage, Review, ReviewChapter, ReviewPage};
+use super::title::{Sizes, title};
+use super::writing::{balanced, in_line, in_lines, size_of_line};
+use super::{CoverPage, PhotoPage, Review, ReviewPage};
 use crate::BookError;
 use crate::calendar::colour::{hex, inks};
 use crate::calendar::fields::{HEIGHT, WIDTH};
@@ -19,6 +20,7 @@ use crate::calendar::pictures::{Picture, UNKNOWN};
 pub(super) const MARGIN: f32 = 12.0;
 /// The height of a capital letter, times the size.
 pub(super) const CAPITAL: f32 = 0.72;
+const WAY_THICKNESS: f32 = 0.7;
 
 /// A page as the template draws it: the photos, then areas, ways and lines.
 #[derive(Default, Serialize)]
@@ -84,19 +86,36 @@ impl Leaf {
         self.areas.push(Area { x, y, w, h, ink });
     }
 
-    /// Moves lines and areas up or down, so that above and below them is the same room.
+    /// Lines from a corner on.
+    pub(super) fn way(&mut self, (x, y): (f32, f32), lines: &[Vec<[f32; 2]>], ink: [u8; 3]) {
+        for line in lines {
+            let place = |[across, down]: &[f32; 2]| [x + across, y + down];
+            self.ways.push(Way {
+                points: line.iter().map(place).collect(),
+                thickness: WAY_THICKNESS,
+                ink: hex(ink),
+            });
+        }
+    }
+
+    /// Moves all but the photos up or down, so that above and below is the same room.
     pub(super) fn centre(&mut self) {
         let of_line = |line: &Line| {
             let sizes = line.parts.iter().map(|part| part.size);
             (line.y - CAPITAL * sizes.fold(0.0, f32::max), line.y)
         };
         let lines = self.lines.iter().map(of_line);
-        let spans = lines.chain(self.areas.iter().map(|area| (area.y, area.y + area.h)));
+        let points = self.ways.iter().flat_map(|way| &way.points);
+        let spans = lines
+            .chain(self.areas.iter().map(|area| (area.y, area.y + area.h)))
+            .chain(points.map(|[_, y]| (*y, *y)));
         let ends = spans.reduce(|all, one| (all.0.min(one.0), all.1.max(one.1)));
         let Some((top, bottom)) = ends else { return };
         let by = (HEIGHT - top - bottom) / 2.0;
         self.lines.iter_mut().for_each(|line| line.y += by);
         self.areas.iter_mut().for_each(|area| area.y += by);
+        let points = self.ways.iter_mut().flat_map(|way| &mut way.points);
+        points.for_each(|[_, y]| *y += by);
     }
 }
 
@@ -119,7 +138,8 @@ pub(super) fn leaf(review: &Review, page: ReviewPage, bleed: f32) -> Result<Leaf
         ReviewPage::Opener(chapter) => opener(&review.chapters[chapter], photo),
         ReviewPage::Photos(chapter, page) => {
             let chapter = &review.chapters[chapter];
-            let title = (chapter.month && page == 0).then_some(&*chapter.title);
+            let is_first = chapter.with_photos().next() == Some(page);
+            let title = (chapter.month && is_first).then_some(&*chapter.title);
             strip(&chapter.pages[page], title, chapter.colour)
         }
         ReviewPage::Closing => closing_page(&review.closing),
@@ -137,12 +157,15 @@ pub(super) fn leaf(review: &Review, page: ReviewPage, bleed: f32) -> Result<Leaf
 
 // The cover.
 /// Of the title in one line, and if it is too long for that in several.
-const TITLE: (f32, f32) = (34.0, 10.0);
-const TITLE_LINES: [f32; 12] = [
-    16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0,
-];
+const TITLE: Sizes = Sizes {
+    one: (34.0, 10.0),
+    lines: &[
+        16.0, 15.0, 14.0, 13.0, 12.0, 11.0, 10.0, 9.0, 8.0, 7.0, 6.0, 5.0,
+    ],
+    whole: 10.0,
+    pitch: 1.15,
+};
 const TITLE_HEIGHT: f32 = 90.0;
-const TITLE_PITCH: f32 = 1.15;
 /// Of the line below it, which stays clearly smaller than the title.
 const BELOW: (f32, f32) = (8.0, 4.5);
 const BELOW_LINES: [f32; 3] = [4.5, 4.0, 3.6];
@@ -158,37 +181,23 @@ const MIDDLE: f32 = 100.0;
 fn cover(cover: &CoverPage, photo: f32) -> Leaf {
     let ink = inks(cover.colour);
     let w = WIDTH - photo - 2.0 * MARGIN;
-    let fit = |text: &str, bold, one: (f32, f32), lines: &[f32], h, pitch| {
-        let text = clean(text);
-        match size_of_line(&text, bold, one, w) {
-            Some(size) => Fitted {
-                size,
-                lines: Vec::from_iter((!text.is_empty()).then_some(text)),
-                cut_off: false,
-            },
-            None => balanced(&text, bold, w, in_lines(&text, bold, lines, (w, h), pitch)),
+    let title = title(&clean(&cover.title), &TITLE, (w, TITLE_HEIGHT));
+    let most = BELOW.0.min(BELOW_SHARE * title.size).max(BELOW.1);
+    let below = clean(&cover.below);
+    let below = match size_of_line(&below, false, (most, BELOW.1), w) {
+        Some(size) => Fitted {
+            size,
+            lines: Vec::from_iter((!below.is_empty()).then_some(below)),
+            cut_off: false,
+        },
+        None => {
+            let room = (w, BELOW_HEIGHT);
+            let lines = in_lines(&below, false, &BELOW_LINES, room, BELOW_PITCH);
+            balanced(&below, false, w, lines)
         }
     };
-    let title = fit(
-        &cover.title,
-        true,
-        TITLE,
-        &TITLE_LINES,
-        TITLE_HEIGHT,
-        TITLE_PITCH,
-    );
-    let most = BELOW.0.min(BELOW_SHARE * title.size).max(BELOW.1);
-    let sizes = (most, BELOW.1);
-    let below = fit(
-        &cover.below,
-        false,
-        sizes,
-        &BELOW_LINES,
-        BELOW_HEIGHT,
-        BELOW_PITCH,
-    );
 
-    let (of_title, of_below) = (height(&title, TITLE_PITCH), height(&below, BELOW_PITCH));
+    let (of_title, of_below) = (height(&title, TITLE.pitch), height(&below, BELOW_PITCH));
     let gap = match of_title > 0.0 && of_below > 0.0 {
         true => BELOW_TITLE,
         false => 0.0,
@@ -207,127 +216,17 @@ fn cover(cover: &CoverPage, photo: f32) -> Leaf {
             );
         }
     };
-    add(&title, TITLE_PITCH, top, true, ink.white);
+    add(&title, TITLE.pitch, top, true, ink.white);
     add(&below, BELOW_PITCH, top + of_title + gap, false, ink.soft);
     leaf
 }
 
 /// From the top of the first line to the last baseline.
-fn height(text: &Fitted, pitch: f32) -> f32 {
+pub(super) fn height(text: &Fitted, pitch: f32) -> f32 {
     match text.lines.len() {
         0 => 0.0,
         lines => text.size * (CAPITAL + (lines - 1) as f32 * pitch),
     }
-}
-
-// The beginning of a chapter.
-/// Where the title begins, without a photo further down, and where all ends.
-const TOP: f32 = 34.0;
-const TOP_ALONE: f32 = 58.0;
-const BOTTOM: f32 = HEIGHT - 20.0;
-const CHAPTER: (f32, f32) = (9.0, 7.5);
-const CHAPTER_LINES: [f32; 8] = [9.0, 8.5, 8.0, 7.5, 7.0, 6.5, 6.0, 5.0];
-const CHAPTER_HEIGHT: f32 = 32.0;
-const CHAPTER_PITCH: f32 = 1.15;
-const WHEN: (f32, f32) = (4.8, 3.6);
-const TEXT: [f32; 4] = [4.2, 4.0, 3.8, 3.6];
-const TEXT_PITCH: f32 = 1.5;
-const VALUES: (f32, f32) = (4.4, 4.0);
-const VALUES_PITCH: f32 = 1.4;
-/// Below the title, below the time, and around the values.
-const BELOW_CHAPTER: f32 = 5.5;
-const BELOW_WHEN: f32 = 9.0;
-const BESIDE_VALUES: f32 = 9.0;
-/// The most room for the way, and what it is drawn with.
-const WAY: (f32, f32) = (60.0, 42.0);
-const WAY_THICKNESS: f32 = 0.7;
-/// It becomes smaller by this part of its height, down to one of them.
-const WAY_STEPS: usize = 5;
-/// The room of the text where there is no photo.
-const ALONE: f32 = 150.0;
-
-/// Title, time, text, values and way, right of the photo.
-fn opener(chapter: &ReviewChapter, photo: f32) -> Leaf {
-    let ink = inks(chapter.colour);
-    let (x, w, top) = match photo > 0.0 {
-        true => (photo + MARGIN, WIDTH - photo - 2.0 * MARGIN, TOP),
-        false => ((WIDTH - ALONE) / 2.0, ALONE, TOP_ALONE),
-    };
-    let mut leaf = Leaf::of(chapter.colour);
-    let look = |size, bold, ink| Look { size, bold, ink };
-
-    let title = clean(&chapter.title);
-    let title = match size_of_line(&title, true, CHAPTER, w) {
-        Some(size) => in_lines(&title, true, &[size], (w, CHAPTER_HEIGHT), CHAPTER_PITCH),
-        None => {
-            let room = (w, CHAPTER_HEIGHT);
-            let lines = in_lines(&title, true, &CHAPTER_LINES, room, CHAPTER_PITCH);
-            balanced(&title, true, w, lines)
-        }
-    };
-    for (at, line) in title.lines.iter().enumerate() {
-        let y = top + title.size * (CAPITAL + at as f32 * CHAPTER_PITCH);
-        leaf.write((x, y), 0.0, line, look(title.size, true, ink.white));
-    }
-    let mut y = top + height(&title, CHAPTER_PITCH);
-
-    let (when, size) = in_line(&clean(&chapter.when), false, WHEN, w);
-    if !when.is_empty() {
-        y += BELOW_CHAPTER + CAPITAL * size;
-        leaf.write((x, y), 0.0, &when, look(size, false, ink.soft));
-    }
-
-    let values = clean(&chapter.values);
-    let (values, size) = match size_of_line(&values, true, VALUES, w) {
-        _ if values.is_empty() => (Vec::new(), VALUES.0),
-        Some(size) => (vec![values], size),
-        None => (values_in_lines(&values, true, VALUES.1, w), VALUES.1),
-    };
-    let of_values = match values.len() {
-        0 => 0.0,
-        lines => size * (CAPITAL + (lines - 1) as f32 * VALUES_PITCH) + BESIDE_VALUES,
-    };
-
-    // The way stands at the bottom, and the text has what is left between. Before a
-    // word is lost, the way becomes smaller.
-    y += BELOW_WHEN;
-    let text = clean(&chapter.text);
-    let fit = |way_height: f32| {
-        let (way, tall) = placed_way(&chapter.way, (WAY.0.min(w), way_height));
-        let top = BOTTOM - tall;
-        let end = if way.is_empty() {
-            top
-        } else {
-            top - BESIDE_VALUES
-        };
-        let room = (w, end - of_values - y);
-        (way, top, in_lines(&text, false, &TEXT, room, TEXT_PITCH))
-    };
-    let steps = (1..WAY_STEPS).map(|step| WAY.1 * (1.0 - step as f32 / WAY_STEPS as f32));
-    let (way, top, text) = steps.fold(fit(WAY.1), |best, height| match best.2.cut_off {
-        true => fit(height),
-        false => best,
-    });
-    for line in way {
-        let place = |[across, down]: &[f32; 2]| [x + across, top + down];
-        leaf.ways.push(Way {
-            points: line.iter().map(place).collect(),
-            thickness: WAY_THICKNESS,
-            ink: hex(ink.white),
-        });
-    }
-    for (at, line) in text.lines.iter().enumerate() {
-        let y = y + text.size * (CAPITAL + at as f32 * TEXT_PITCH);
-        leaf.write((x, y), 0.0, line, look(text.size, false, ink.white));
-    }
-    if !text.lines.is_empty() {
-        y += height(&text, TEXT_PITCH) + BESIDE_VALUES;
-    }
-    for (at, line) in values.iter().enumerate() {
-        let y = y + size * (CAPITAL + at as f32 * VALUES_PITCH);
-        leaf.write((x, y), 0.0, line, look(size, true, ink.white));
-    }
-    leaf
 }
 
 // The strip below photos.

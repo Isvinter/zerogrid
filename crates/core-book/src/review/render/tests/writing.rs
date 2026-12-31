@@ -215,3 +215,73 @@ fn half_a_page_of_records_is_in_the_middle() {
     between.months.push(between.months[0].clone());
     ends(&review);
 }
+
+#[test]
+fn many_rows_stay_on_the_page() {
+    let mut review = sample(ReviewKind::Outdoor);
+    let row = review.numbers.rows[0].clone();
+    review.numbers.rows = vec![row; 12];
+    let line = review.closing.most[0].clone();
+    review.closing.most = vec![line; 10];
+    let between = review.closing.between.as_mut().unwrap();
+    between.months = [between.months.clone(), between.months.clone()].concat();
+    check_all(&review);
+}
+
+#[test]
+fn a_column_without_records_has_no_heading() {
+    let mut review = sample(ReviewKind::Outdoor);
+    for line in &mut review.closing.most {
+        line.up = None;
+    }
+    let dir = folder(&review);
+    let t = set(&review, &[ReviewPage::Closing], 0, dir.path(), DPI, 0.0).unwrap();
+    let text = all_text(&t, 0);
+    assert!(text.contains("Weiteste Tour") && !text.contains("Höhenmeter"));
+}
+
+#[test]
+fn a_bare_chapter_is_in_the_middle_of_its_page() {
+    let mut review = sample(ReviewKind::Outdoor);
+    let spans = |review: &Review| {
+        let page = ReviewPage::Opener(2);
+        let dir = folder(review);
+        let t = set(review, &[page], 0, dir.path(), DPI, 0.0).unwrap();
+        check(&t, 0, page);
+        texts(&t, 0)
+            .into_iter()
+            .map(|(_, at)| at)
+            .collect::<Vec<_>>()
+    };
+    let [[left, top, right, bottom]] = spans(&review)[..] else {
+        panic!("only a title");
+    };
+    assert!((left + right - 297.0).abs() < 1.0, "{left} {right}");
+    assert!((top + bottom - 210.0).abs() < 5.0, "{top} {bottom}");
+    // With a time and a way below it.
+    review.chapters[2].when = "3. August".into();
+    review.chapters[2].way = review.chapters[0].way.clone();
+    let both = spans(&review);
+    assert!(both.iter().all(|at| (at[0] + at[2] - 297.0).abs() < 1.0));
+    assert!(both[0][1] < top - 10.0);
+    // With a text it begins further up, on the left.
+    review.chapters[2].text = "Zwei Tage am Fels.".into();
+    assert!(spans(&review)[0][0] < 80.0);
+}
+
+#[test]
+fn a_month_keeps_its_name_without_its_first_page() {
+    let mut review = sample(ReviewKind::Mixed);
+    review.chapters[3].pages[0].photos = vec![None; 3];
+    let dir = folder(&review);
+    let t = set(
+        &review,
+        &[ReviewPage::Photos(3, 1)],
+        0,
+        dir.path(),
+        DPI,
+        0.0,
+    )
+    .unwrap();
+    assert!(all_text(&t, 0).contains("September"));
+}

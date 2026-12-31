@@ -11,10 +11,11 @@ use core_track::Activity;
 use time::{Date, Month};
 use uuid::Uuid;
 
-use super::german::{ascent, climbed, count, duration, height, kilometres, line, way};
+use super::covered::unrecorded_days;
+use super::german::{ascent, climb, count, distance, duration, height, kilometres, line};
 use super::{
-    Best, BetweenBars, ClosingPage, DayKind, MonthBar, MostLine, NumbersPage, Outline, OutlineDay,
-    ReviewFlight, ReviewInput, ReviewTour, SportLine, Standing,
+    Best, BetweenBars, ClosingPage, MonthBar, MostLine, NumbersPage, Outline, ReviewFlight,
+    ReviewInput, ReviewTour, SportLine, Standing,
 };
 use crate::texts::{day_and_month, month_name};
 
@@ -26,9 +27,11 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
     let recorded = Recorded::all(input);
     let (tours, flights) = (recorded.of_tours(), recorded.of_flights());
     let days = recorded.days();
-    if days == 0 {
+    if days.is_empty() {
         return NumbersPage::default();
     }
+    // A day is told once, also if there was more on it than its recording.
+    let unrecorded = unrecorded_days(outline, input);
     let figure = |value: Option<String>, what: &str| Some((value?, what.to_owned()));
     let counted = |n: usize, one: &str, many: &str| {
         let told = count(n, one, many)?;
@@ -38,7 +41,7 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
     let figures = if recorded.tours.is_empty() {
         vec![
             counted(recorded.flights.len(), "Flug", "Flüge"),
-            counted(days, "Flugtag", "Flugtage"),
+            counted(days.len(), "Flugtag", "Flugtage"),
         ]
     } else {
         vec![
@@ -48,8 +51,8 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
                 "Touren aufgezeichnet",
             ),
             figure(kilometres(tours.sums.distance_m), "Kilometer aufgezeichnet"),
-            figure(climbed(tours.sums.ascent_m), "Höhenmeter aufgezeichnet"),
-            counted(days, "Tag aufgezeichnet", "Tage aufgezeichnet"),
+            figure(climb(tours.sums.ascent_m), "Höhenmeter aufgezeichnet"),
+            counted(days.len(), "Tag aufgezeichnet", "Tage aufgezeichnet"),
         ]
     };
     let mut rows = sports(&recorded, &tours);
@@ -58,7 +61,7 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
         photo: None,
         figures: figures.into_iter().flatten().collect(),
         rows,
-        unrecorded: match unrecorded(outline) {
+        unrecorded: match unrecorded.difference(&days).count() {
             0 => String::new(),
             1 => "Dazu kommt 1 Tag draußen ohne Aufzeichnung.".to_owned(),
             n => format!("Dazu kommen {n} Tage draußen ohne Aufzeichnung."),
@@ -89,7 +92,7 @@ pub fn day_values(input: &ReviewInput, tours: &[Uuid], flights: &[Uuid]) -> Stri
             None => counted,
         }
     });
-    line([way(sums.distance_m), ascent(sums.ascent_m), flights])
+    line([distance(sums.distance_m), ascent(sums.ascent_m), flights])
 }
 
 /// The same for a chapter, with how many tours they are.
@@ -153,7 +156,7 @@ impl<'a> Recorded<'a> {
 
     /// Days with a recording. One belongs to the day it begins, over midnight as well;
     /// only one of more than a day has further ones, those with points.
-    fn days(&self) -> usize {
+    fn days(&self) -> BTreeSet<Date> {
         let mut days: BTreeSet<Date> = BTreeSet::new();
         for tour in &self.tours {
             days.insert(tour.start.date());
@@ -167,7 +170,7 @@ impl<'a> Recorded<'a> {
             }
         }
         days.extend(self.flights.iter().map(|flight| flight.start.date()));
-        days.len()
+        days
     }
 }
 
@@ -178,24 +181,6 @@ fn everything() -> Query {
         previous: None,
         bars: Vec::new(),
         metric: Metric::Distance,
-    }
-}
-
-/// How many days outdoors nothing recorded. Those not ticked count, as they were.
-fn unrecorded(outline: &Outline) -> usize {
-    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
-    let days = days.filter(|day| is_unrecorded(day)).map(|day| day.date);
-    days.collect::<BTreeSet<Date>>().len()
-}
-
-fn is_unrecorded(day: &OutlineDay) -> bool {
-    match day.what {
-        DayKind::Ski
-        | DayKind::Mountains
-        | DayKind::Climbing
-        | DayKind::Bike
-        | DayKind::Outdoors => true,
-        DayKind::Tour(_) | DayKind::Flight | DayKind::Away | DayKind::Home => false,
     }
 }
 
@@ -225,7 +210,7 @@ fn sports(recorded: &Recorded, tours: &TourStatistics) -> Vec<SportLine> {
         let line = SportLine {
             name: name.to_owned(),
             count: count(counts.remove(name).unwrap_or(0), "Tour", "Touren").unwrap_or_default(),
-            far: way(sport.distance_m).unwrap_or_default(),
+            far: distance(sport.distance_m).unwrap_or_default(),
             up: ascent(sport.ascent_m).unwrap_or_default(),
         };
         if [&line.count, &line.far, &line.up]
@@ -267,7 +252,7 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
     let sums = between.of_tours().sums;
     let total = line([
         between.count_tours(),
-        way(sums.distance_m),
+        distance(sums.distance_m),
         between.count_flights(),
     ]);
     if total.is_empty() {
@@ -288,7 +273,7 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
             };
             (month, of_month.of_tours().sums.distance_m)
         })
-        .filter(|(_, metres)| way(*metres).is_some())
+        .filter(|(_, metres)| distance(*metres).is_some())
         .collect();
     let longest = ways.values().copied().fold(0.0, f64::max);
     let ends = ways.keys().next().zip(ways.keys().next_back());
@@ -298,7 +283,7 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
         let name = Month::try_from(month.rem_euclid(12) as u8 + 1).map_or("", month_name);
         MonthBar {
             name: name.to_owned(),
-            value: way(metres).unwrap_or_default(),
+            value: distance(metres).unwrap_or_default(),
             share: (metres / longest) as f32,
         }
     };
@@ -324,7 +309,7 @@ fn records(recorded: &Recorded) -> (Vec<MostLine>, Vec<(String, Best)>) {
     let of_sport = |name: &str, activity: Option<Activity>| {
         let line = MostLine {
             name: name.to_owned(),
-            far: best(RecordKind::LongestTour, activity, way),
+            far: best(RecordKind::LongestTour, activity, distance),
             up: best(RecordKind::MostAscent, activity, ascent),
         };
         (line.far.is_some() || line.up.is_some()).then_some(line)

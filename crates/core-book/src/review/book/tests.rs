@@ -91,7 +91,7 @@ pub(in crate::review) fn closing_page() -> ClosingPage {
     ];
     let month = |(name, km): (&str, f32)| MonthBar {
         name: name.into(),
-        value: crate::review::german::way(f64::from(km) * 1000.0).unwrap_or_default(),
+        value: crate::review::german::distance(f64::from(km) * 1000.0).unwrap_or_default(),
         share: km / 124.0,
     };
     let line = |name: &str, far: &str, up: &str| MostLine {
@@ -226,6 +226,28 @@ fn there_is_no_page_without_content() {
     assert_eq!(review.pages(), [ReviewPage::Cover, ReviewPage::Closing]);
     review.closing.others.clear();
     assert_eq!(review.pages(), [ReviewPage::Cover]);
+    // Nor does a sum without bars.
+    review.closing.between = Some(BetweenBars {
+        total: "1 Flug".into(),
+        months: Vec::new(),
+    });
+    assert_eq!(review.pages(), [ReviewPage::Cover]);
+}
+
+#[test]
+fn a_page_that_lost_its_photos_is_left_out() {
+    let mut review = sample(ReviewKind::Family);
+    review.chapters.drain(..3);
+    review.chapters[0].pages[0].photos = vec![None, None];
+    let left = ReviewPage::Photos(0, 1);
+    assert_eq!(review.pages(), [ReviewPage::Cover, left]);
+    assert_eq!(review.page_name(left), "Kapitel 1, Fotoseite 1");
+    assert_eq!(blank_pages(&review), 2);
+    // One of several may be missing.
+    let two = review.page(Cut::Halves);
+    review.chapters[0].pages[0] = two;
+    review.chapters[0].pages[0].photos[0] = None;
+    assert_eq!(review.pages().len(), 3);
 }
 
 #[test]

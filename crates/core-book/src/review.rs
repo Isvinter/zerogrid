@@ -19,6 +19,7 @@ mod named;
 mod naming;
 mod nouns;
 mod numbers;
+mod opener;
 mod orders;
 mod outdoor;
 mod outline;
@@ -36,6 +37,7 @@ mod telling;
 #[cfg(test)]
 mod testing;
 mod texts;
+mod title;
 mod titles;
 mod way;
 mod words;

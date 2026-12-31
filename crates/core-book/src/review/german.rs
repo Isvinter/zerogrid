@@ -37,18 +37,18 @@ pub(super) fn kilometres(m: f64) -> Option<String> {
 }
 
 /// "12,3 km"
-pub(super) fn way(m: f64) -> Option<String> {
+pub(super) fn distance(m: f64) -> Option<String> {
     Some(format!("{} km", kilometres(m)?))
 }
 
-/// To ten metres, without its unit.
-pub(super) fn climbed(m: f64) -> Option<String> {
-    Some(grouped(10 * rounded(m / 10.0)?))
+/// "1.234", to be followed by what it is.
+pub(super) fn climb(m: f64) -> Option<String> {
+    Some(grouped(rounded(m)?))
 }
 
-/// "1.230 Hm"
+/// "1.234 Hm"
 pub(super) fn ascent(m: f64) -> Option<String> {
-    Some(format!("{} Hm", climbed(m)?))
+    Some(format!("{} Hm", climb(m)?))
 }
 
 /// Above the sea: "3.012 m".
@@ -100,9 +100,9 @@ mod tests {
             (1_234_400.0, "1.234 km"),
             (f64::NAN, ""),
         ] {
-            assert_eq!(told(way(m)), expected, "{m}");
+            assert_eq!(told(distance(m)), expected, "{m}");
         }
-        for (m, expected) in [(4.9, ""), (5.0, "10 Hm"), (1_234_567.0, "1.234.570 Hm")] {
+        for (m, expected) in [(0.4, ""), (0.5, "1 Hm"), (1_234_567.4, "1.234.567 Hm")] {
             assert_eq!(told(ascent(m)), expected, "{m}");
         }
         assert_eq!(told(height(3012.4)), "3.012 m");
@@ -129,8 +129,8 @@ mod tests {
 
     #[test]
     fn a_line_has_what_there_is() {
-        assert_eq!(line([way(0.0), ascent(0.0)]), "");
-        let values = [way(5000.0), None, ascent(100.0)];
+        assert_eq!(line([distance(0.0), ascent(0.0)]), "");
+        let values = [distance(5000.0), None, ascent(100.0)];
         assert_eq!(line(values), "5,0 km · 100 Hm");
     }
 }

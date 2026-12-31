@@ -4,7 +4,7 @@
 use super::leaf::{CAPITAL, Leaf, Look, MARGIN};
 use super::writing::in_line;
 use super::{Best, BetweenBars, ClosingPage, NumbersPage};
-use crate::calendar::fields::WIDTH;
+use crate::calendar::fields::{HEIGHT, WIDTH};
 use crate::calendar::lettering::clean;
 
 /// The light ground, and what is written and drawn on it.
@@ -54,6 +54,14 @@ fn put(leaf: &mut Leaf, (at, anchor): ((f32, f32), f32), w: f32, style: Style, t
 
 /// Of the first baseline, before all goes to the middle.
 const FIRST_LINE: f32 = 40.0;
+/// From there to the last baseline is no more than this, so that nothing leaves the page.
+const MOST_ROOM: f32 = HEIGHT - 2.0 * (MARGIN + 6.0);
+
+/// From one of so many rows to the next: `pitch`, or less if they would need more than
+/// `room` mm.
+fn closer(pitch: f32, room: f32, rows: usize) -> f32 {
+    pitch.min(room / rows.saturating_sub(1).max(1) as f32)
+}
 
 // The year in numbers.
 /// Where the text beside the photo begins, and how wide it is.
@@ -96,11 +104,13 @@ pub(super) fn numbers_page(page: &NumbersPage, photo: f32) -> Leaf {
         }
     }
     y += TO_LABEL + TO_TABLE;
+    let room = FIRST_LINE + MOST_ROOM - TO_SENTENCE - y;
+    let pitch = closer(ROW_PITCH, room, page.rows.len());
     for (at, row) in page.rows.iter().enumerate() {
         if at > 0 {
-            y += ROW_PITCH;
+            y += pitch;
             // In the middle between two rows of capitals.
-            let middle = y - (ROW_PITCH + CAPITAL * PLAIN.sizes.0) / 2.0;
+            let middle = y - (pitch + CAPITAL * PLAIN.sizes.0) / 2.0;
             leaf.area([x, middle, w, RULE_HEIGHT], RULE);
         }
         write(&mut leaf, (x, y), 40.0, STRONG, &row.name);
@@ -140,10 +150,8 @@ const RECORDS: f32 = 66.0;
 const RECORDS_ALONE: f32 = 57.0;
 const RECORD_PITCH: f32 = 17.0;
 const TO_DATE: f32 = 5.4;
-/// What is more between the sports and the other records, and how far above these the
-/// rule is, in the middle between them.
+/// What is more between the sports and the other records.
 const TO_OTHERS: f32 = 5.0;
-const RULE_ABOVE: f32 = 9.7;
 
 pub(super) fn closing_page(page: &ClosingPage) -> Leaf {
     let mut leaf = Leaf::of(GROUND);
@@ -164,8 +172,10 @@ pub(super) fn closing_page(page: &ClosingPage) -> Leaf {
 fn bars(leaf: &mut Leaf, x: f32, between: &BetweenBars) {
     write(leaf, (x, FIRST_LINE), HALF, HEADING, "Dazwischen");
     write(leaf, (x, SECOND_LINE), HALF, QUIET, &between.total);
+    let room = FIRST_LINE + MOST_ROOM - BARS;
+    let pitch = closer(BAR_PITCH, room, between.months.len());
     for (at, month) in between.months.iter().enumerate() {
-        let middle = BARS + at as f32 * BAR_PITCH;
+        let middle = BARS + at as f32 * pitch;
         let y = middle + CAPITAL * PLAIN.sizes.0 / 2.0;
         write(leaf, (x, y), BAR_START - 2.0, PLAIN, &month.name);
         if month.value.is_empty() {
@@ -201,15 +211,24 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
     let mut y = RECORDS_ALONE;
     if !page.most.is_empty() {
         y = RECORDS;
-        write(leaf, (x + FAR, SECOND_LINE), COLUMN, SMALL, "Weiteste Tour");
-        write(
-            leaf,
-            (x + UP, SECOND_LINE),
-            COLUMN,
-            SMALL,
-            "Meiste Höhenmeter",
-        );
+        let columns = [
+            (
+                FAR,
+                "Weiteste Tour",
+                page.most.iter().any(|m| m.far.is_some()),
+            ),
+            (
+                UP,
+                "Meiste Höhenmeter",
+                page.most.iter().any(|m| m.up.is_some()),
+            ),
+        ];
+        for (column, name, _) in columns.into_iter().filter(|(.., is_there)| *is_there) {
+            write(leaf, (x + column, SECOND_LINE), COLUMN, SMALL, name);
+        }
     }
+    let room = FIRST_LINE + MOST_ROOM - TO_OTHERS - TO_DATE - y;
+    let pitch = closer(RECORD_PITCH, room, page.most.len() + page.others.len());
     for line in &page.most {
         write(leaf, (x, y), FAR - 3.0, PLAIN, &line.name);
         for (column, best) in [(FAR, &line.far), (UP, &line.up)] {
@@ -217,15 +236,17 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
                 record(leaf, (x + column, y), best);
             }
         }
-        y += RECORD_PITCH;
+        y += pitch;
     }
     if !(page.most.is_empty() || page.others.is_empty()) {
         y += TO_OTHERS;
-        leaf.area([x, y - RULE_ABOVE, HALF, RULE_HEIGHT], RULE);
+        // In the middle between a date and the next record.
+        let above = (pitch + TO_OTHERS - TO_DATE + CAPITAL * RECORD.sizes.0) / 2.0;
+        leaf.area([x, y - above, HALF, RULE_HEIGHT], RULE);
     }
     for (told, best) in &page.others {
         write(leaf, (x, y), FAR - 3.0, PLAIN, told);
         record(leaf, (x + FAR, y), best);
-        y += RECORD_PITCH;
+        y += pitch;
     }
 }

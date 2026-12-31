@@ -38,7 +38,13 @@ pub fn way_of(lines: &[Vec<[f64; 2]>]) -> Vec<Vec<[f32; 2]>> {
 /// The way in mm, as large as it fits into a room of this width and height, and how high
 /// it is; from the left upper corner of what it covers.
 pub(super) fn placed_way(way: &[Vec<[f32; 2]>], (w, h): (f32, f32)) -> (Vec<Vec<[f32; 2]>>, f32) {
-    let [low, high] = ends(way);
+    // It may be from a file.
+    let finite = |line: &Vec<[f32; 2]>| -> Vec<[f32; 2]> {
+        let points = line.iter().filter(|at| at.iter().all(|v| v.is_finite()));
+        points.copied().collect()
+    };
+    let way: Vec<Vec<[f32; 2]>> = way.iter().map(finite).collect();
+    let [low, high] = ends(&way);
     let (wide, tall) = (high[0] - low[0], high[1] - low[1]);
     let scale = (w / wide).min(h / tall);
     if !(scale.is_finite() && scale > 0.0) {
@@ -94,6 +100,17 @@ mod tests {
         // Straight to the north: as high as the room.
         let north = way_of(&[vec![[48.0, 11.0], [49.0, 11.0]]]);
         assert_eq!(placed_way(&north, (60.0, 42.0)).1, 42.0);
+    }
+
+    #[test]
+    fn points_that_are_nowhere_are_left_out() {
+        let sound = vec![vec![[0.0, 0.0], [0.5, 0.2], [1.0, 0.4]]];
+        let mut way = sound.clone();
+        way[0].insert(1, [f32::NAN, 0.1]);
+        way[0].insert(2, [0.3, f32::INFINITY]);
+        way.push(vec![[f32::NEG_INFINITY, 0.0], [0.7, 0.3]]);
+        let room = (60.0, 42.0);
+        assert_eq!(placed_way(&way, room), placed_way(&sound, room));
     }
 
     #[test]

@@ -158,7 +158,19 @@ impl NumbersPage {
 
 impl ClosingPage {
     pub fn is_empty(&self) -> bool {
-        self.between.is_none() && self.most.is_empty() && self.others.is_empty()
+        // A sum alone is not worth a page.
+        let between = self.between.as_ref();
+        let bars = between.is_some_and(|between| !between.months.is_empty());
+        !bars && self.most.is_empty() && self.others.is_empty()
+    }
+}
+
+impl ReviewChapter {
+    /// Which of its pages have a photo; the others are left out.
+    pub(super) fn with_photos(&self) -> impl Iterator<Item = usize> {
+        let pages = self.pages.iter().enumerate();
+        let pages = pages.filter(|(_, page)| page.photos.iter().any(Option::is_some));
+        pages.map(|(at, _)| at)
     }
 }
 
@@ -175,7 +187,8 @@ impl Review {
             if !chapter.month {
                 pages.push(ReviewPage::Opener(at));
             }
-            pages.extend((0..chapter.pages.len()).map(|page| ReviewPage::Photos(at, page)));
+            let photos = chapter.with_photos();
+            pages.extend(photos.map(|page| ReviewPage::Photos(at, page)));
         }
         if counts && !self.closing.is_empty() {
             pages.push(ReviewPage::Closing);
@@ -190,7 +203,10 @@ impl Review {
             ReviewPage::Numbers => "Das Jahr in Zahlen".to_owned(),
             ReviewPage::Opener(chapter) => format!("Kapitel {}, Anfang", chapter + 1),
             ReviewPage::Photos(chapter, page) => {
-                format!("Kapitel {}, Fotoseite {}", chapter + 1, page + 1)
+                // As one counts them in the book.
+                let of = self.chapters.get(chapter);
+                let before = of.map_or(page, |of| of.with_photos().filter(|at| *at < page).count());
+                format!("Kapitel {}, Fotoseite {}", chapter + 1, before + 1)
             }
             ReviewPage::Closing => "Schlussseite".to_owned(),
         }

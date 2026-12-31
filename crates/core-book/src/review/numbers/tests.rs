@@ -2,7 +2,7 @@ use core_track::SectionValues;
 
 use super::*;
 use crate::review::testing::{at, at_home, date, flight, km, outlined, tour, views};
-use crate::review::{Chapter, ChapterKind, ReviewKind};
+use crate::review::{Chapter, ChapterKind, DayKind, OutlineDay, ReviewKind};
 
 const HOUR: i64 = 60;
 
@@ -116,13 +116,13 @@ fn the_numbers_are_those_of_the_statistics() {
     let figures_of_year = [
         ("3", "Touren aufgezeichnet"),
         ("1.255", "Kilometer aufgezeichnet"),
-        ("2.220", "Höhenmeter aufgezeichnet"),
+        ("2.215", "Höhenmeter aufgezeichnet"),
         ("2", "Tage aufgezeichnet"),
     ];
     assert_eq!(figures(&page), figures_of_year);
     let sports = [
-        ["Radfahren", "2 Touren", "1.240 km", "900 Hm"],
-        ["Wandern", "1 Tour", "15,0 km", "1.310 Hm"],
+        ["Radfahren", "2 Touren", "1.240 km", "904 Hm"],
+        ["Wandern", "1 Tour", "15,0 km", "1.311 Hm"],
     ];
     assert_eq!(rows(&page), sports);
     assert_eq!(page.unrecorded, "");
@@ -146,15 +146,13 @@ fn what_is_nothing_is_not_told() {
     outline.between = vec![Uuid::from_u128(1), Uuid::from_u128(2)];
     assert!(numbers(&input, &outline).is_empty());
     assert!(closing(&input, &outline).is_empty());
-    input.tours[0] = ridden(1, date(5, 1), &[(Activity::Hike, 0.01, 2.0)]);
+    input.tours[0] = ridden(1, date(5, 1), &[(Activity::Hike, 0.01, 0.4)]);
     let page = numbers(&input, &outline);
     let one = [("1", "Tour aufgezeichnet"), ("1", "Tag aufgezeichnet")];
     assert_eq!(figures(&page), one);
     assert_eq!(rows(&page), [["Wandern", "1 Tour", "", ""]]);
-    let page = closing(&input, &outline);
-    assert_eq!((page.most.len(), page.others.len()), (0, 0));
-    let between = page.between.unwrap();
-    assert_eq!((&*between.total, between.months.len()), ("1 Tour", 0));
+    // Neither a bar nor a record.
+    assert!(closing(&input, &outline).is_empty());
 }
 
 #[test]
@@ -213,6 +211,27 @@ fn days_outdoors_without_a_recording_are_counted_once() {
         told(&several),
         "Dazu kommen 5 Tage draußen ohne Aufzeichnung."
     );
+}
+
+#[test]
+fn a_day_with_a_recording_is_not_told_again() {
+    let climbing = |day: u8| views(u128::from(day) * 100, date(2, day), 4, "Klettern", km(60.0));
+    let mut input = at_home();
+    input.photos.extend((10..=12).flat_map(climbing));
+    let told = |input: &ReviewInput| {
+        let page = numbers(input, &outlined(input, ReviewKind::Outdoor));
+        let days = page.figures.last().map(|(days, _)| days.clone());
+        (days.unwrap_or_default(), page.unrecorded)
+    };
+    // A hike near by on the day in the middle.
+    let mut hike = ridden(1, date(2, 11), &[(Activity::Hike, 9.0, 300.0)]);
+    hike.line = tour(1, Activity::Hike, date(2, 11), [km(60.0), km(61.0)]).line;
+    input.tours.push(hike);
+    let more = "Dazu kommen 2 Tage draußen ohne Aufzeichnung.".to_owned();
+    assert_eq!(told(&input), ("1".to_owned(), more.clone()));
+    // Also if it was far from there.
+    input.tours[0].line = tour(1, Activity::Hike, date(2, 11), [km(0.0), km(1.0)]).line;
+    assert_eq!(told(&input), ("1".to_owned(), more));
 }
 
 #[test]
@@ -324,12 +343,12 @@ fn the_values_of_days_and_chapters() {
     );
     let ids = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect::<Vec<_>>();
     let day = |tours: &[u128], flights: &[u128]| day_values(&input, &ids(tours), &ids(flights));
-    assert_eq!(day(&[1], &[]), "42,0 km · 1.230 Hm");
-    assert_eq!(day(&[1], &[9]), "42,0 km · 1.230 Hm · 1 Flug, 0:48 h");
+    assert_eq!(day(&[1], &[]), "42,0 km · 1.234 Hm");
+    assert_eq!(day(&[1], &[9]), "42,0 km · 1.234 Hm · 1 Flug, 0:48 h");
     assert_eq!(day(&[3], &[]), "");
     assert_eq!(day(&[], &[]), "");
     let chapter = chapter_values(&input, &ids(&[1, 2, 3]), &[]);
-    assert_eq!(chapter, "2 Touren · 102 km · 1.230 Hm");
+    assert_eq!(chapter, "2 Touren · 102 km · 1.234 Hm");
     assert_eq!(chapter_values(&input, &ids(&[3]), &[]), "");
     assert_eq!(chapter_values(&input, &[], &ids(&[9])), "1 Flug, 0:48 h");
 }
