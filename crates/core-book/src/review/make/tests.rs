@@ -23,6 +23,7 @@ mod missing;
 mod pages;
 mod stopped;
 mod told;
+mod values;
 
 /// Keeps the fixed rules, whatever the chapter.
 const TOLD: &str = "Früh ging es los, und an jedem dieser Tage war der Weg ein anderer. \

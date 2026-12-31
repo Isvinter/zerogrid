@@ -2,6 +2,7 @@
 //! database under a running Base. All paths are compared as they really are,
 //! without links; one that cannot be resolved is refused.
 
+use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -12,6 +13,9 @@ pub const DATABASE: &str = "outdoor.sqlite";
 pub const LIBRARY: &str = "photos.sqlite";
 /// What SQLite writes beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+/// What opening a copy tidies and writes, beside the databases. All else, such as maps
+/// and photos, is only read.
+const WRITTEN: [&str; 2] = ["photo-previews", "photo-faces"];
 const FOLDER: &str = "de.zeibig.zerogrid.base";
 /// Names another folder for Base, see its `main.rs`.
 const OWN_FOLDER: &str = "OUTDOOR_DATA_DIR";
@@ -70,11 +74,8 @@ pub fn check_data(data: &Path) -> Result<(), String> {
     }
     for live in folders {
         // The same folder mounted twice, or a database with two names.
-        let databases = [DATABASE, LIBRARY].into_iter();
-        let mut files = databases
-            .flat_map(|name| BESIDE.map(|beside| PathBuf::from(format!("{name}{beside}"))));
-        let same = |name: &Path| same_file(&place.join(name), &live.place.join(name));
-        if same(Path::new("")) || files.any(|name| same(&name)) {
+        let same = |name: &str| same_file(&place.join(name), &live.place.join(name));
+        if same("") || databases().any(|name| same(&name)) {
             return Err(refused(data));
         }
         let entries = place.read_dir().map_err(|e| unresolved(data, &e))?;
@@ -85,10 +86,31 @@ pub fn check_data(data: &Path) -> Result<(), String> {
                 if live.holds(&target) {
                     return Err(refused(&entry));
                 }
+                let written = entry.file_name().is_some_and(is_written);
+                let mut links = live.links.iter();
+                if written && links.any(|l| target.starts_with(l) || l.starts_with(&target)) {
+                    return Err(format!(
+                        "„{}“ ist ein Link zu etwas, das zum Datenordner von Base gehört, und dieses \
+                         Programm würde dort schreiben. Mache in der Kopie einen eigenen Ordner oder \
+                         eine eigene Datei daraus.",
+                        entry.display()
+                    ));
+                }
             }
         }
     }
     Ok(())
+}
+
+/// Whether opening a data folder may change what has this name in it.
+fn is_written(name: &OsStr) -> bool {
+    databases().any(|database| name == database.as_str()) || WRITTEN.iter().any(|w| name == *w)
+}
+
+/// The names of the databases and of what lies beside them.
+fn databases() -> impl Iterator<Item = String> {
+    let names = [DATABASE, LIBRARY].into_iter();
+    names.flat_map(|name| BESIDE.map(|beside| format!("{name}{beside}")))
 }
 
 /// Refuses a folder or file in the folder of Base, or where a link in that leads; it

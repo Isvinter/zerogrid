@@ -520,6 +520,75 @@ fn nothing_is_written_where_links_of_the_folder_of_base_lead() {
     succeeds(&home.run(&[&book[..], &["-o", "platte/a.pdf"]].concat()));
 }
 
+/// As `cp -r` copies a folder with links. Opening a copy tidies the previews.
+#[test]
+fn a_copy_whose_previews_are_those_of_base_is_refused() {
+    let home = Home::new();
+    let live = live(&home.path("xdg"));
+    drop(open(&home.path("kopie")));
+    fs::remove_dir(home.path("kopie/media")).unwrap();
+    fs::remove_dir(live.join("media")).unwrap();
+    let written = ["photo-previews", "photo-faces"];
+    for name in [&written[..], &["media", "regions", "flights"]].concat() {
+        let place = home.path("platte").join(name);
+        fs::create_dir_all(place.join("new")).unwrap();
+        fs::write(place.join("new/a.jpg"), "of the running Base").unwrap();
+        symlink(place, live.join(name)).unwrap();
+    }
+    let platte = home.path("platte");
+    let before = snapshot(&platte);
+    let review = "rueckblick --data kopie --jahr 2025 --art outdoor --liste";
+    let review: Vec<&str> = review.split(' ').collect();
+    for name in written {
+        // To the same place, into it, or to what it lies in.
+        for target in [
+            platte.join(name),
+            platte.join(name).join("new"),
+            platte.clone(),
+        ] {
+            let link = home.path("kopie").join(name);
+            symlink(&target, &link).unwrap();
+            for command in [&["tours", "--data", "kopie", "--list"][..], &review] {
+                let o = home.run(command);
+                fails(&o, REFUSED);
+                assert!(stderr(&o).contains(name), "{}", stderr(&o));
+            }
+            assert_eq!(snapshot(&platte), before, "{name}");
+            fs::remove_file(link).unwrap();
+        }
+    }
+    // What is only read may be shared, as it can be large.
+    for name in ["media", "regions", "flights"] {
+        let link = home.path("kopie").join(name);
+        let _ = fs::remove_dir(&link);
+        symlink(platte.join(name), link).unwrap();
+    }
+    succeeds(&home.run(&review));
+    assert_eq!(snapshot(&platte), before);
+}
+
+/// The library of Base lies on another disk, and that of the copy is a link to it.
+#[test]
+fn a_copy_whose_library_is_that_of_base_is_refused() {
+    let home = Home::new();
+    let live = live(&home.path("xdg"));
+    drop(open(&home.path("kopie")));
+    let platte = home.path("platte");
+    fs::create_dir(&platte).unwrap();
+    for name in ["photos.sqlite", "photos.sqlite-wal"] {
+        fs::write(platte.join(name), "of the running Base").unwrap();
+        let _ = fs::remove_file(live.join(name));
+        symlink(platte.join(name), live.join(name)).unwrap();
+        let link = home.path("kopie").join(name);
+        let _ = fs::remove_file(&link);
+        symlink(platte.join(name), &link).unwrap();
+        let before = snapshot(&platte);
+        fails(&home.run(&["tours", "--data", "kopie", "--list"]), REFUSED);
+        assert_eq!(snapshot(&platte), before, "{name}");
+        fs::remove_file(link).unwrap();
+    }
+}
+
 #[test]
 fn a_folder_without_a_database_stays_as_it_is() {
     let home = Home::new();

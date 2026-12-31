@@ -1,5 +1,7 @@
 //! What a review has on its pages, whoever helped with it.
 
+use std::collections::HashSet;
+
 use super::*;
 use crate::review::ReviewChapter;
 
@@ -106,10 +108,24 @@ fn a_chapter_has_its_days_values_and_way() {
     assert_eq!(bike.values, "4 Touren · 240 km · 2.000 Hm");
     assert_eq!(bike.way.len(), 4);
     assert!(!bike.pages.is_empty());
+    // Each day has 60 km, which stand on the first page that speaks of it.
+    let mut told = HashSet::new();
     for page in &bike.pages {
-        assert!(page.values.contains("km"), "{}", page.values);
-        assert!(page.date.ends_with("August"), "{}", page.date);
+        let date = page.date.strip_suffix(" August").unwrap();
+        let days: Vec<u32> = date
+            .split(" – ")
+            .map(|day| day.trim_end_matches('.').parse().unwrap())
+            .collect();
+        let new = (days[0]..=days[days.len() - 1])
+            .filter(|day| told.insert(*day))
+            .count();
+        let km = format!("{} km", 60 * new);
+        match new {
+            0 => assert_eq!(page.values, "", "{date}"),
+            _ => assert!(page.values.contains(&km), "{date}: {}", page.values),
+        }
     }
+    assert_eq!(told, HashSet::from([3, 4, 5, 6]));
     // Nothing was recorded on ski and with the family.
     for other in review.chapters.iter().filter(|c| c.when != bike.when) {
         assert!(other.way.is_empty() && other.values.is_empty());

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 
 use core_track::Activity;
+use time::Date;
 use uuid::Uuid;
 
 use super::super::naming::Sort;
@@ -62,6 +63,9 @@ impl Source<'_> {
 
     fn chapter(&self, chapter: &Chapter, planned: &PlannedChapter, text: String) -> ReviewChapter {
         let days: Vec<&OutlineDay> = ticked(chapter).collect();
+        let month = matches!(chapter.kind, ChapterKind::Month { .. });
+        // Of a month only its photos are shown.
+        let mut untold = if month { Vec::new() } else { days.clone() };
         let pages = planned.pages.iter().filter(|page| !page.photos.is_empty());
         ReviewChapter {
             title: chapter.title.clone(),
@@ -71,20 +75,36 @@ impl Source<'_> {
             colour: [0; 3],
             opener: planned.opener,
             way: self.way(chapter, &days),
-            pages: pages.map(|page| self.page(page, &days)).collect(),
-            month: matches!(chapter.kind, ChapterKind::Month { .. }),
+            pages: pages
+                .map(|page| self.page(page, &days, &mut untold))
+                .collect(),
+            month,
         }
     }
 
-    fn page(&self, page: &PlannedPage, days: &[&OutlineDay]) -> PhotoPage {
+    /// Its values are those of all days from its first to its last one, also of those
+    /// without a photo on it, for so its date is read. `untold` are the days whose values
+    /// stand on no page before; those of this one are taken out.
+    fn page(
+        &self,
+        page: &PlannedPage,
+        days: &[&OutlineDay],
+        untold: &mut Vec<&OutlineDay>,
+    ) -> PhotoPage {
         let shown = |day: &&&OutlineDay| page.photos.iter().any(|id| day.photos.contains(id));
-        let days: Vec<&OutlineDay> = days.iter().filter(shown).copied().collect();
+        let shown: Vec<Date> = days.iter().filter(shown).map(|day| day.date).collect();
+        let ends = shown.iter().min().zip(shown.iter().max());
+        let within = |day: &OutlineDay| {
+            ends.is_some_and(|(first, last)| (*first..=*last).contains(&day.date))
+        };
+        let (told, rest): (Vec<&OutlineDay>, _) = untold.iter().partition(|day| within(day));
+        *untold = rest;
         PhotoPage {
             cut: page.cut,
             photos: page.photos.iter().copied().map(Some).collect(),
-            date: days_line(days.iter().map(|day| day.date)),
+            date: days_line(shown),
             place: self.place(&page.photos),
-            values: self.values(&days, day_values),
+            values: self.values(&told, day_values),
         }
     }
 

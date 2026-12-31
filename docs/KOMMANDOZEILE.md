@@ -460,7 +460,8 @@ lehnt er ab.
 
 Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die Kopie deshalb
 nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie noch in einen Fotoordner: PDF, Seiten
-und Arbeitsordner müssen woanders liegen.
+und Arbeitsordner müssen woanders liegen. Eine Kopie, deren Datenbanken, `photo-previews` oder `photo-faces` Links zu
+den Daten von Base sind, lehnt es ab.
 
 | Angabe | Wirkung |
 |---|---|
