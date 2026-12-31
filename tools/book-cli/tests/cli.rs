@@ -520,26 +520,42 @@ fn nothing_is_written_where_links_of_the_folder_of_base_lead() {
     succeeds(&home.run(&[&book[..], &["-o", "platte/a.pdf"]].concat()));
 }
 
-/// As `cp -r` copies a folder with links. Opening a copy tidies the previews.
+/// As `cp -r` copies a folder with links. Opening a copy tidies many of its folders.
 #[test]
-fn a_copy_whose_previews_are_those_of_base_is_refused() {
+fn a_copy_may_share_only_media_and_maps_with_base() {
     let home = Home::new();
     let live = live(&home.path("xdg"));
     drop(open(&home.path("kopie")));
     fs::remove_dir(home.path("kopie/media")).unwrap();
     fs::remove_dir(live.join("media")).unwrap();
-    let written = ["photo-previews", "photo-faces"];
-    for name in [&written[..], &["media", "regions", "flights"]].concat() {
+    let shared = ["media", "regions"];
+    let own = [
+        "photo-previews",
+        "photo-faces",
+        "flights",
+        "outbox",
+        "sync",
+        "of a later Base",
+    ];
+    for name in [&own[..], &shared].concat() {
         let place = home.path("platte").join(name);
         fs::create_dir_all(place.join("new")).unwrap();
         fs::write(place.join("new/a.jpg"), "of the running Base").unwrap();
         symlink(place, live.join(name)).unwrap();
     }
     let platte = home.path("platte");
+    // What a Base is writing just now; to another program they are leftovers.
+    let tour = "01a2ca74-e131-746a-9443-a0b48a16c480";
+    for half in [
+        format!("flights/{tour}.igc.{}.part", tour.replace('-', "")),
+        format!("outbox/{tour}.zip.part"),
+    ] {
+        fs::write(platte.join(half), "half").unwrap();
+    }
     let before = snapshot(&platte);
     let review = "rueckblick --data kopie --jahr 2025 --art outdoor --liste";
     let review: Vec<&str> = review.split(' ').collect();
-    for name in written {
+    for name in own {
         // To the same place, into it, or to what it lies in.
         for target in [
             platte.join(name),
@@ -558,7 +574,7 @@ fn a_copy_whose_previews_are_those_of_base_is_refused() {
         }
     }
     // What is only read may be shared, as it can be large.
-    for name in ["media", "regions", "flights"] {
+    for name in shared {
         let link = home.path("kopie").join(name);
         let _ = fs::remove_dir(&link);
         symlink(platte.join(name), link).unwrap();

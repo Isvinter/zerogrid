@@ -157,3 +157,30 @@ fn of_two_recordings_with_a_photo_that_which_fits_has_it() {
         assert_eq!(of(&input, sorted(both)[0]).from, PhotoFrom::Tour(tour));
     }
 }
+
+/// But one on a tour that is not in the review is of none: that may be the right one.
+#[test]
+fn a_photo_on_a_wrong_recording_is_of_that_which_ran_meanwhile() {
+    let s = Setup::new();
+    let june = s.walk("2026-06-10T08:00:00Z", 60);
+    let may = s.walk("2026-05-10T08:00:00Z", 60);
+    let other_year = s.walk("2025-06-10T08:00:00Z", 60);
+    let taken = "2026:05:10 10:30:00";
+    let near = Some(beside(HERE, 100.0));
+    let far = Some(beside(HERE, 25_000.0));
+    let meanwhile = s.attach(june, "a", &says(taken, near));
+    let elsewhere = s.attach(june, "b", &says(taken, far));
+    let later = s.attach(june, "c", &says("2026:05:10 15:00:00", near));
+    let time = Some(utc("2026-05-10T08:30:00Z"));
+    let not_in_it = s.attach_as(
+        other_year,
+        "d",
+        &says(taken, near),
+        MediaSource::Library,
+        time,
+    );
+    let input = s.gather(&of_2026());
+    let from = [meanwhile, elsewhere, later, not_in_it].map(|id| of(&input, id).from);
+    let none = PhotoFrom::None;
+    assert_eq!(from, [PhotoFrom::Tour(may), none, none, none]);
+}

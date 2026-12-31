@@ -2,7 +2,6 @@
 //! database under a running Base. All paths are compared as they really are,
 //! without links; one that cannot be resolved is refused.
 
-use std::ffi::OsStr;
 use std::fs::Metadata;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -13,9 +12,9 @@ pub const DATABASE: &str = "outdoor.sqlite";
 pub const LIBRARY: &str = "photos.sqlite";
 /// What SQLite writes beside a database.
 const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
-/// What opening a copy tidies and writes, beside the databases. All else, such as maps
-/// and photos, is only read.
-const WRITTEN: [&str; 2] = ["photo-previews", "photo-faces"];
+/// What a copy may share with Base, as it is only read and can be large. In other
+/// folders opening the copy deletes what it takes for leftovers.
+const SHARED: [&str; 2] = ["media", "regions"];
 const FOLDER: &str = "de.zeibig.zerogrid.base";
 /// Names another folder for Base, see its `main.rs`.
 const OWN_FOLDER: &str = "OUTDOOR_DATA_DIR";
@@ -86,12 +85,13 @@ pub fn check_data(data: &Path) -> Result<(), String> {
                 if live.holds(&target) {
                     return Err(refused(&entry));
                 }
-                let written = entry.file_name().is_some_and(is_written);
+                let name = entry.file_name();
+                let shared = name.is_some_and(|name| SHARED.iter().any(|shared| name == *shared));
                 let mut links = live.links.iter();
-                if written && links.any(|l| target.starts_with(l) || l.starts_with(&target)) {
+                if !shared && links.any(|l| target.starts_with(l) || l.starts_with(&target)) {
                     return Err(format!(
                         "„{}“ ist ein Link zu etwas, das zum Datenordner von Base gehört, und dieses \
-                         Programm würde dort schreiben. Mache in der Kopie einen eigenen Ordner oder \
+                         Programm könnte dort etwas ändern. Mache in der Kopie einen eigenen Ordner oder \
                          eine eigene Datei daraus.",
                         entry.display()
                     ));
@@ -100,11 +100,6 @@ pub fn check_data(data: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// Whether opening a data folder may change what has this name in it.
-fn is_written(name: &OsStr) -> bool {
-    databases().any(|database| name == database.as_str()) || WRITTEN.iter().any(|w| name == *w)
 }
 
 /// The names of the databases and of what lies beside them.

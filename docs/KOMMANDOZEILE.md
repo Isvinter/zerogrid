@@ -460,11 +460,12 @@ lehnt er ab.
 
 Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die Kopie deshalb
 nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie noch in einen Fotoordner: PDF, Seiten
-und Arbeitsordner müssen woanders liegen. Eine Kopie, deren Datenbanken, `photo-previews` oder `photo-faces` Links zu
-den Daten von Base sind, lehnt es ab.
+und Arbeitsordner müssen woanders liegen. In der Kopie dürfen nur `media` und
+`regions` Links dorthin sein, wohin auch Links im Datenordner von Base führen; dort liest es nur. Alle anderen Links zu
+Daten von Base lehnt es ab, denn beim Öffnen räumt es in der Kopie auf.
 
 Ein Foto, das an einer Tour oder einem Flug hängt, aber mehr als zwölf Stunden davor oder danach aufgenommen wurde, steht
-an seinem eigenen Tag und nicht bei der Tour.
+an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner.
 
 | Angabe | Wirkung |
 |---|---|

@@ -164,11 +164,12 @@ pub fn chosen(
             missing.files += usize::from(photo.attached);
             continue;
         };
-        let from = match photo.taken {
-            // Where the user put it, also if that is not in the review.
-            _ if photo.attached => put_on.map_or(PhotoFrom::None, |way| way.from),
-            Some(taken) => taken_on(ways, taken, photo.place),
-            None => PhotoFrom::None,
+        // What the user put on a recording that is not in the review stays with that.
+        let is_free = !photo.attached || !photo.on.is_empty();
+        let from = match (put_on, photo.taken) {
+            (Some(way), _) => way.from,
+            (None, Some(taken)) if is_free => taken_on(ways, taken, photo.place),
+            (None, _) => PhotoFrom::None,
         };
         let print = photo.print.as_ref();
         let label = photo.label.as_ref();
