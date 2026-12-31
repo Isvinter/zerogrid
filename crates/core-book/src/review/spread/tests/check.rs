@@ -13,6 +13,13 @@ pub(super) fn check(sample: &Sample, plan: &PlannedPages) {
     let once: HashSet<&Uuid> = standing.iter().collect();
     assert_eq!(once.len(), standing.len(), "twice");
     let known: HashMap<Uuid, &Known> = sample.known.iter().map(|k| (k.offer.id, k)).collect();
+    let spare = plan.chapters.iter().flat_map(|c| &c.spare);
+    assert!(
+        standing
+            .iter()
+            .chain(spare)
+            .all(|id| may_be_printed(known[id]))
+    );
     for (at, (planned, chapter)) in plan
         .chapters
         .iter()
@@ -35,7 +42,7 @@ pub(super) fn check(sample: &Sample, plan: &PlannedPages) {
         let usable = |day: &&OutlineDay| {
             day.photos
                 .iter()
-                .any(|id| known.contains_key(id) && !once.contains(id))
+                .any(|id| known.get(id).is_some_and(|k| may_be_printed(k)) && !once.contains(id))
         };
         let missing = days
             .iter()
@@ -65,10 +72,18 @@ pub(super) fn check(sample: &Sample, plan: &PlannedPages) {
     }
 }
 
+/// Whether a photo may be printed at all, by what a model said of it.
+pub(super) fn may_be_printed(known: &Known) -> bool {
+    let mark = known
+        .mark
+        .is_none_or(|judged| judged.mark >= 3.0 && judged.kind != Kind::Unsuitable);
+    mark && known.measured.width > 0
+}
+
 /// The photos that could stand somewhere, but do not.
 fn left_over(sample: &Sample, plan: &PlannedPages) -> HashSet<Uuid> {
     let mut left: HashSet<Uuid> = sample.lists().into_iter().flatten().collect();
-    let of_use = |known: &&Known| known.measured.width > 0;
+    let of_use = |known: &&Known| may_be_printed(known);
     let of_use: HashSet<Uuid> = sample
         .known
         .iter()

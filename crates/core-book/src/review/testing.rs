@@ -291,10 +291,10 @@ pub fn known(photo: &ReviewPhoto) -> Known {
             print: chance,
             middle: 0.5,
         },
-        mark: Some(Judgement {
-            mark: 4.0 + (chance >> 8) as f32 % 50.0 / 10.0,
-            kind: Kind::Landscape,
-        }),
+        mark: Some(Judgement::new(
+            4.0 + (chance >> 8) as f32 % 50.0 / 10.0,
+            Kind::Landscape,
+        )),
     }
 }
 

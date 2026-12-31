@@ -23,6 +23,7 @@ mod missing;
 mod pages;
 mod stopped;
 mod told;
+mod unfit;
 mod values;
 
 /// Keeps the fixed rules, whatever the chapter.
@@ -238,10 +239,7 @@ impl Judge for Model {
         self.answer()?;
         self.judged.borrow_mut().push(jpeg.to_vec());
         let sum: u32 = jpeg.iter().map(|byte| u32::from(*byte)).sum();
-        Ok(Judgement {
-            mark: 4.0 + (sum % 6) as f32,
-            kind: Kind::Other,
-        })
+        Ok(Judgement::new(4.0 + (sum % 6) as f32, Kind::Other))
     }
 }
 

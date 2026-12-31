@@ -1,13 +1,13 @@
 //! What there is to choose from, and how much each photo is worth.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use uuid::Uuid;
 
 use super::super::extent::{SIDES, days, good_photos, has_opener, side};
 use super::super::home::metres;
-use super::super::words::usable;
+use super::super::words::{folded, shows_paper, usable};
 use super::super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto};
 use crate::calendar::{
     Known, Scale, Shot, close, has_clock, has_people, is_view, printable, same_time,
@@ -18,6 +18,12 @@ use crate::when::LocalTime;
 /// The mark from which on a photo is good; one below only stands for a day that would
 /// be missing.
 const GOOD: f32 = 4.0;
+/// A photo below this mark is not printed at all, even if its day is missing then: a
+/// finger, or nothing but dark.
+const HOPELESS: f32 = 3.0;
+/// Of those no model judged so many are taken for hopeless, the least sharp ones: one of
+/// this number.
+const BLURRED: usize = 20;
 /// So much further goes the scale of the marks, which begins at 1. A photo no model judged
 /// has one by how it was measured among those of its chapter: another camera may be softer
 /// as a whole.
@@ -37,6 +43,11 @@ const ODDS: f32 = 0.1;
 /// Photos so near to each other are of one place.
 const PLACE_M: f64 = 1_000.0;
 const HOURS_MS: u64 = 2 * 60 * 60 * 1000;
+/// Photos this close in time are of one series if so many of ten of their words are the
+/// same. Fewer than three words say too little.
+const SAME_WORDS_MS: u64 = 15 * 60 * 1000;
+const OF_TEN_WORDS: usize = 6;
+const LEAST_WORDS: usize = 3;
 
 pub(super) struct Supply<'a> {
     /// In the order of time, then of their ids; of each series the best only.
@@ -64,6 +75,9 @@ pub(super) struct Photo<'a> {
     /// What the strip below it says.
     strip: Option<&'a str>,
     at: Option<[f64; 2]>,
+    /// Whether there is a page, a sign or a map on it: nothing for a large field.
+    pub paper: bool,
+    words: BTreeSet<String>,
 }
 
 impl Photo<'_> {
@@ -83,6 +97,17 @@ impl Photo<'_> {
     /// The same for a few hours: what they show may well be of one kind.
     pub fn same_hours(&self, other: &Photo) -> bool {
         self.have_clocks(other) && self.taken.0.abs_diff(other.taken.0) <= HOURS_MS
+    }
+
+    /// Whether both seem to show the same, by what a model saw on them.
+    pub fn same_words(&self, other: &Photo) -> bool {
+        let near = self.taken.0.abs_diff(other.taken.0) <= SAME_WORDS_MS;
+        if !near || !self.have_clocks(other) {
+            return false;
+        }
+        let common = self.words.intersection(&other.words).count();
+        let all = self.words.len() + other.words.len() - common;
+        common >= LEAST_WORDS && 10 * common >= OF_TEN_WORDS * all
     }
 
     fn have_clocks(&self, other: &Photo) -> bool {
@@ -116,7 +141,7 @@ impl<'a> Supply<'a> {
         order: &ReviewOrder,
     ) -> Supply<'a> {
         let input = input.photos.iter().map(|photo| (photo.offer.id, photo));
-        let input: HashMap<Uuid, &ReviewPhoto> = input.collect();
+        let mut input: HashMap<Uuid, &ReviewPhoto> = input.collect();
         // Where each photo belongs; only what is there and listed counts.
         let mut places = HashMap::new();
         for (at, (chapter, list)) in outline.chapters.iter().zip(lists).enumerate() {
@@ -138,7 +163,11 @@ impl<'a> Supply<'a> {
             })
             .map(|known| (known.offer.id, known))
             .collect();
-        let known: Vec<&Known> = known.into_values().collect();
+        let mut known: Vec<&Known> = known.into_values().collect();
+        // They make no pages either.
+        let hopeless = hopeless(&known);
+        known.retain(|known| !hopeless.contains(&known.offer.id));
+        input.retain(|id, _| !hopeless.contains(id));
 
         let scale = Scale::new(&known);
         let mut sharpnesses = vec![Vec::new(); outline.chapters.len()];
@@ -172,10 +201,13 @@ impl<'a> Supply<'a> {
                 chosen,
                 strip: named.strip.get(&offer.id).map(String::as_str),
                 at: input[&offer.id].place,
+                paper: shows_paper(input[&offer.id]),
+                words: input[&offer.id].words.iter().map(|w| folded(w)).collect(),
             }
         };
         let photos: Vec<Photo> = known.iter().map(photo).collect();
-        let mut photos = one_of_each_series(&known, photos);
+        let begins: Vec<bool> = outline.chapters.iter().map(has_opener).collect();
+        let mut photos = one_of_each_series(&known, photos, &begins);
         // The day first: a tour over midnight belongs to the one it began.
         photos.sort_by_key(|photo| (photo.chapter, photo.day, photo.taken, photo.shot.id));
         Supply {
@@ -185,7 +217,7 @@ impl<'a> Supply<'a> {
                 .iter()
                 .map(|chapter| good_photos(chapter, &input))
                 .collect(),
-            begins: outline.chapters.iter().map(has_opener).collect(),
+            begins,
         }
     }
 
@@ -227,13 +259,43 @@ fn weight(known: &Known, quality: f32, people: bool, chosen: bool, order: &Revie
     (share * who + (1.0 - share) * quality.clamp(0.0, 1.0) - odds).max(0.0)
 }
 
-/// Leaves out each photo that is much the same as a better one of its series. Better is
-/// what can be printed well, then what weighs more. `photos` are as `known`, in the order
-/// of their ids.
-fn one_of_each_series<'a>(known: &[&Known], photos: Vec<Photo<'a>>) -> Vec<Photo<'a>> {
-    let in_series = |a: usize, b: usize| {
+/// Those that are not to be printed whatever else there is.
+fn hopeless(known: &[&Known]) -> HashSet<Uuid> {
+    let mark = |known: &Known| known.mark.map(|judged| judged.mark);
+    let mark = |known: &Known| mark(known).filter(|mark| mark.is_finite());
+    let (judged, mut others): (Vec<&Known>, Vec<&Known>) =
+        known.iter().partition(|known| mark(known).is_some());
+    let bad = |known: &&Known| mark(known).is_some_and(|mark| mark < HOPELESS);
+    others.sort_by(|a, b| {
+        let sharp = |known: &Known| sharpness(&known.measured);
+        sharp(a)
+            .total_cmp(&sharp(b))
+            .then(a.offer.id.cmp(&b.offer.id))
+    });
+    others.truncate(others.len() / BLURRED);
+    let unsuitable = known.iter().copied().filter(|known| known.is_unsuitable());
+    let hopeless = judged
+        .into_iter()
+        .filter(bad)
+        .chain(others)
+        .chain(unsuitable);
+    hopeless.map(|known| known.offer.id).collect()
+}
+
+/// Leaves out each photo that is much the same as a better one of its series, or has the
+/// same words. Better is what can be printed well, then what weighs more. So also no large
+/// photo is on a page once more. `photos` are as `known`, in the order of their ids.
+///
+/// If a chapter that `begins` with a photo has no other one for a page at all, a second one
+/// with the same words stays.
+fn one_of_each_series<'a>(
+    known: &[&Known],
+    photos: Vec<Photo<'a>>,
+    begins: &[bool],
+) -> Vec<Photo<'a>> {
+    let alike = |a: usize, b: usize| {
         let alike = known[a].measured.alike(&known[b].measured);
-        alike && same_time(photos[a].taken, photos[b].taken)
+        a == b || alike && same_time(photos[a].taken, photos[b].taken)
     };
     let printable: Vec<u8> = photos.iter().map(|photo| printable(&photo.shot)).collect();
     let mut best_first: Vec<usize> = (0..photos.len()).collect();
@@ -246,10 +308,21 @@ fn one_of_each_series<'a>(known: &[&Known], photos: Vec<Photo<'a>>) -> Vec<Photo
             .then(photos[a].taken.cmp(&photos[b].taken))
     });
     let mut stand: Vec<usize> = Vec::new();
-    for photo in best_first {
-        if !stand.iter().any(|&better| in_series(photo, better)) {
+    for &photo in &best_first {
+        let of_series =
+            |&better: &usize| alike(photo, better) || photos[photo].same_words(&photos[better]);
+        if !stand.iter().any(of_series) {
             stand.push(photo);
         }
+    }
+    for chapter in (0..begins.len()).filter(|&chapter| begins[chapter]) {
+        let of_chapter = |photo: &&usize| photos[**photo].chapter == chapter;
+        if stand.iter().filter(of_chapter).count() != 1 {
+            continue;
+        }
+        let mut others = best_first.iter().filter(of_chapter);
+        let second = others.find(|&&photo| !stand.iter().any(|&better| alike(photo, better)));
+        stand.extend(second);
     }
     let stand: HashSet<usize> = stand.into_iter().collect();
     let photos = photos.into_iter().enumerate();

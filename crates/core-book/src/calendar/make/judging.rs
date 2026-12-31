@@ -66,12 +66,25 @@ fn in_order(mut photos: Vec<&Known>, wanted: &Wanted) -> Vec<Uuid> {
     photos.into_iter().map(|photo| photo.offer.id).collect()
 }
 
-/// Has the photos `asked` judged and gives `known` their marks. Each as if it were
-/// alone on its day: of a burst all are judged, for a face can be better on another
-/// one than the sharpest.
+/// Has the photos `asked` judged and gives `known` their marks.
 pub(crate) fn judge_known(
     judge: Option<&dyn Judge>,
     known: &mut [Known],
+    asked: &[Uuid],
+    copies: &Path,
+    done: &mut Done,
+    run: &Run,
+) -> Result<Vec<String>, Halt> {
+    let remarks = judge_photos(judge, known, asked, copies, done, run)?;
+    give_marks(known, asked, done);
+    Ok(remarks)
+}
+
+/// Has the photos `asked` judged, each as if it were alone on its day: of a burst all are
+/// judged, for a face can be better on another one than the sharpest.
+pub(super) fn judge_photos(
+    judge: Option<&dyn Judge>,
+    known: &[Known],
     asked: &[Uuid],
     copies: &Path,
     done: &mut Done,
@@ -83,15 +96,20 @@ pub(crate) fn judge_known(
         Some(vec![(photo_of(&known.offer), known.measured)])
     };
     let days: Vec<Vec<(Photo, Measured)>> = asked.iter().filter_map(alone).collect();
-    let remarks = judge_all(judge, &days, copies, done, run)?;
-    // A run for another order may have left other marks: they would make this one
-    // another.
+    judge_all(judge, &days, copies, done, run)
+}
+
+/// Gives `known` the marks of the photos `asked`. A run for another order may have left
+/// other marks, which would make this one another. But whoever found a photo unsuitable,
+/// it is.
+pub(super) fn give_marks(known: &mut [Known], asked: &[Uuid], done: &Done) {
     let asked: HashSet<&Uuid> = asked.iter().collect();
     for known in known {
-        let mark = done.marks.get(&known.offer.id).copied().flatten();
-        known.mark = mark.filter(|_| asked.contains(&known.offer.id));
+        known.mark = done.marks.get(&known.offer.id).copied().flatten();
+        if !asked.contains(&known.offer.id) && !known.is_unsuitable() {
+            known.mark = None;
+        }
     }
-    Ok(remarks)
 }
 
 #[cfg(test)]

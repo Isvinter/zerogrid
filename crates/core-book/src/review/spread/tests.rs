@@ -7,16 +7,18 @@ use super::*;
 use crate::calendar::fields::fields_in;
 use crate::calendar::{Shot, frame};
 use crate::describe::Shows;
+use crate::model::Kind;
 use crate::select::Judgement;
 use ChapterKind::{Group, Journey, Month};
 use DayKind::{Away, Home, Mountains};
-use check::check;
+use check::{check, may_be_printed};
 
 mod check;
 mod days;
 mod extent;
 mod large;
 mod pages;
+mod unfit;
 
 const EMMA: Uuid = Uuid::from_u128(1 << 100);
 const OMA: Uuid = Uuid::from_u128(2 << 100);
@@ -136,7 +138,7 @@ fn a_poor_photo_stands_only_for_a_day_that_would_be_missing() {
     for number in 0..16 {
         // The last day has nothing else.
         let mark = if number % 4 == 0 || number >= 12 {
-            2.0 + number as f32 / 100.0
+            3.0 + number as f32 / 100.0
         } else {
             6.0
         };
@@ -338,7 +340,9 @@ fn any_year_keeps_the_rules() {
         let plan = plan(&sample);
         check(&sample, &plan);
         for (planned, chapter) in plan.chapters.iter().zip(&sample.outline.chapters) {
-            let photos: usize = chapter.days.iter().map(|day| day.photos.len()).sum();
+            let photos = chapter.days.iter().flat_map(|day| &day.photos);
+            let photos = photos.map(|id| &sample.known[id.as_u128() as usize - 1]);
+            let photos = photos.filter(|known| may_be_printed(known)).count();
             let opener = !matches!(chapter.kind, Month { .. });
             assert_eq!(planned.opener.is_some(), opener && photos > 0);
             assert_eq!(planned.pages.is_empty(), photos <= usize::from(opener));

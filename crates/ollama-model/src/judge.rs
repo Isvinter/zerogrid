@@ -18,8 +18,9 @@ const MARK_STEPS: [&str; 5] = [
     "gut: klares Motiv und angenehmes Licht",
     "herausragend: klares Motiv, gutes Licht, stimmiger Aufbau",
 ];
+/// With other answers [`core_book::JUDGE_VERSION`] goes up.
 const KIND_QUESTION: &str = "Was zeigt das Foto vor allem?";
-const KINDS: [(Kind, &str, &str); 5] = [
+const KINDS: [(Kind, &str, &str); 6] = [
     (
         Kind::Landscape,
         "Landschaft",
@@ -40,6 +41,12 @@ const KINDS: [(Kind, &str, &str); 5] = [
         "Detail",
         "Etwas aus der Nähe: Pflanze, Essen, Ausrüstung, Schild",
     ),
+    (
+        Kind::Unsuitable,
+        "Ungeeignet",
+        "Bildschirmfoto, abfotografierte Buchseite, Karte oder Urkunde, Werbung, Nacktheit \
+         oder Intimes, Hautausschlag oder Wunde aus der Nähe; gehört in kein Fotobuch",
+    ),
     (Kind::Other, "Sonstiges", "Nichts davon"),
 ];
 const NO_MARK: Fault = Fault::Useless("it has no mark from 1 to 9");
@@ -58,7 +65,7 @@ impl Judge for Ordinary {
     fn judge(&self, jpeg: &[u8]) -> Result<Judgement, ModelError> {
         let judged = self.mark(jpeg).and_then(|mark| {
             let kind = self.kind(jpeg)?;
-            Ok(Judgement { mark, kind })
+            Ok(Judgement::new(mark, kind))
         });
         self.0.settle(judged)
     }
@@ -204,7 +211,7 @@ impl Decider {
             return Err(NO_MARK);
         }
         let kind = kind_of(&answers.kind.choice)?;
-        Ok(Judgement { mark, kind })
+        Ok(Judgement::new(mark, kind))
     }
 }
 
@@ -356,6 +363,7 @@ mod tests {
                 "Menschen",
                 "Unterkunft",
                 "Detail",
+                "Ungeeignet",
                 "Sonstiges"
             ])
         );
@@ -390,7 +398,24 @@ mod tests {
         assert_eq!(questions["mark"]["type"], "score");
         assert_eq!(questions["mark"]["criteria"].as_array().unwrap().len(), 5);
         assert_eq!(questions["kind"]["type"], "choice");
-        assert_eq!(questions["kind"]["criteria"].as_object().unwrap().len(), 5);
+        assert_eq!(questions["kind"]["criteria"].as_object().unwrap().len(), 6);
+        assert_eq!(questions["kind"]["criteria"]["Ungeeignet"], UNSUITABLE);
+    }
+
+    const UNSUITABLE: &str = "Bildschirmfoto, abfotografierte Buchseite, Karte oder Urkunde, \
+        Werbung, Nacktheit oder Intimes, Hautausschlag oder Wunde aus der Nähe; gehört in kein \
+        Fotobuch";
+
+    #[test]
+    fn both_can_say_that_a_photo_is_unsuitable() {
+        let server = ordinary(says("8"), says(r#"{"art": "Ungeeignet"}"#));
+        let j = judge(&server).unwrap();
+        assert_eq!(j, Judgement::new(8.0, Kind::Unsuitable));
+        let asked = &server.sent("/v1/chat/completions")[1]["messages"][0]["content"][0]["text"];
+        let line = format!("- Ungeeignet: {UNSUITABLE}\n- Sonstiges: Nichts davon\n");
+        assert!(asked.as_str().unwrap().contains(&line), "{asked}");
+        let j = judge(&decider(json!(3.0), "Ungeeignet")).unwrap();
+        assert_eq!(j.kind, Kind::Unsuitable);
     }
 
     #[test]

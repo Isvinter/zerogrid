@@ -71,7 +71,14 @@ pub fn spread(
     let left: Vec<Vec<usize>> = (0..outline.chapters.len())
         .map(|chapter| {
             let photos = supply.of_chapter(chapter);
-            photos.filter(|&photo| !large.has(photo)).collect()
+            let photos: Vec<usize> = photos.filter(|&photo| !large.has(photo)).collect();
+            // Both are there if one was to be the opener.
+            let is_second = |photo: usize| {
+                let mut better = photos.iter().filter(|&&a| supply.better(a, photo).is_lt());
+                better.any(|&better| supply.photos[better].same_words(&supply.photos[photo]))
+            };
+            let once = photos.iter().copied().filter(|&photo| !is_second(photo));
+            once.collect()
         })
         .collect();
     let stocks: Vec<Stock> = left

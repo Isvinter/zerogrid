@@ -1,6 +1,5 @@
 //! What a model does for a book. How one is asked is up to other crates.
 
-use std::collections::btree_map::Entry;
 use std::fmt;
 use std::path::Path;
 
@@ -19,8 +18,15 @@ pub enum Kind {
     People,
     Lodging,
     Detail,
+    /// No photo for a book: a screenshot, a page, somebody naked. It is in none, whatever
+    /// its mark.
+    Unsuitable,
     Other,
 }
+
+/// Goes up when a model is asked for something about a photo that it was not before. What
+/// was judged by an older question is judged again; until then the old mark holds.
+pub const JUDGE_VERSION: u32 = 1;
 
 /// Why a model gave nothing that can be used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -68,7 +74,7 @@ impl fmt::Debug for Proof {
 }
 
 /// Judges the photos that can be chosen, one after the other, by their copies
-/// in `copies`, unless `done` has their marks. Tells the progress before the
+/// in `copies`, unless `done` has their marks by the question of today. Tells the progress before the
 /// first and after each how many of all are done, but not of those a judge that
 /// is gone leaves. Returns what went wrong, in words for the user.
 pub(crate) fn judge_all(
@@ -79,6 +85,7 @@ pub(crate) fn judge_all(
     run: &Run,
 ) -> Result<Vec<String>, Halt> {
     let photos: Vec<Uuid> = days.iter().flat_map(|day| standing(day)).collect();
+    let is_old = |mark: &Judgement| mark.version < JUDGE_VERSION;
     let mut gone = false;
     let mut unreadable = 0;
     if let Some(judge) = judge
@@ -86,7 +93,11 @@ pub(crate) fn judge_all(
     {
         (run.progress)(Stage::Judge, 0, photos.len());
         for (i, &id) in photos.iter().enumerate() {
-            if let Entry::Vacant(new) = done.marks.entry(id) {
+            if done
+                .marks
+                .get(&id)
+                .is_none_or(|mark| mark.as_ref().is_some_and(is_old))
+            {
                 run.go_on()?;
                 if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
                     let mark = match judge.judge(&jpeg) {
@@ -98,7 +109,7 @@ pub(crate) fn judge_all(
                             break;
                         }
                     };
-                    new.insert(mark);
+                    done.marks.insert(id, mark);
                     (run.keep)(done)?;
                 } else {
                     unreadable += 1;
@@ -109,7 +120,8 @@ pub(crate) fn judge_all(
     }
     let marks = || photos.iter().map(|id| done.marks.get(id));
     let failed = marks().filter(|mark| matches!(mark, Some(None))).count();
-    let missing = marks().filter(Option::is_none).count();
+    let missing = marks().filter(|mark| mark.is_none_or(|mark| mark.as_ref().is_some_and(is_old)));
+    let missing = missing.count();
     let unasked = if gone { missing - unreadable } else { 0 };
     let mut problems = Vec::new();
     if failed > 0 {
@@ -174,10 +186,7 @@ mod tests {
     }
 
     fn good(mark: f32) -> Result<Judgement, ModelError> {
-        Ok(Judgement {
-            mark,
-            kind: Kind::Landscape,
-        })
+        Ok(Judgement::new(mark, Kind::Landscape))
     }
 
     fn bad() -> Result<Judgement, ModelError> {
@@ -336,5 +345,36 @@ mod tests {
         let progress = |_, _, _| panic!("nothing to tell");
         let (marks, problems) = judged(&judge, &[Vec::new()], dir.path(), &progress);
         assert!(marks.is_empty() && problems.is_empty());
+    }
+
+    #[test]
+    fn what_was_judged_by_an_older_question_is_judged_again() {
+        let days = [day(1, 4)];
+        let dir = copies(&days);
+        let id = Uuid::from_u128;
+        // As stored before there was a version.
+        let old: Judgement = serde_json::from_str(r#"{"mark":7.5,"kind":"Other"}"#).unwrap();
+        assert_eq!((old.mark, old.kind, old.version), (7.5, Kind::Other, 0));
+        let mut done = Done::default();
+        let today = Judgement::new(5.0, Kind::People);
+        done.marks
+            .extend([(id(1), Some(old)), (id(2), Some(today)), (id(3), Some(old))]);
+        done.marks.insert(id(4), None);
+        let run = Run::to_the_end();
+        let mut judge = |answers: Vec<_>| {
+            let judge = Played::new(answers);
+            let problems = judge_all(Some(&judge), &days, dir.path(), &mut done, &run).unwrap();
+            (done.marks.clone(), problems, judge.calls.get())
+        };
+
+        // Until it is judged again, the old mark holds.
+        let (marks, problems, _) = judge(vec![gone()]);
+        assert_eq!(marks[&id(1)], Some(old));
+        assert!(problems.iter().any(|p| p.contains("2 Fotos sind ohne")));
+        let unfit = Judgement::new(8.0, Kind::Unsuitable);
+        let (marks, _, calls) = judge(vec![Ok(unfit), good(6.0)]);
+        assert_eq!((marks[&id(1)], marks[&id(2)]), (Some(unfit), Some(today)));
+        assert_eq!((marks[&id(3)].unwrap().mark, calls), (6.0, 2));
+        assert_eq!(judge(Vec::new()).2, 0);
     }
 }

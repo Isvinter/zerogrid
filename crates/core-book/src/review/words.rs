@@ -1,11 +1,11 @@
 //! What the words tell that a model found for a photo.
 
-use std::collections::{BTreeSet, HashMap};
-
-use core_search::normalize;
+use std::collections::HashMap;
 
 use super::{DayKind, ReviewPhoto};
 use crate::describe::Shows;
+pub(super) use crate::describe::folded;
+use crate::describe::{fits, is_private};
 
 /// How much a photo speaks for a day outdoors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,6 +91,8 @@ const THINGS: [&str; 5] = [MAPS, SIGNS, PAGES, SCREENS, PAPERS];
 /// People hold them on many a photo, also beside a map or a sign, so they are a screen only
 /// beside what is on one.
 const PHONES: &str = "smartphone* handy handys mobiltelefon* tablet tablets";
+/// On a page as on a sign, so it is no thing of its own.
+const LETTERED: &str = "beschriftung*";
 /// One of them is enough.
 const SURE: &str = "screenshot* bildschirmfoto* bildschirmaufnahme* hohenprofil*";
 /// What is photographed of a hired car, by its parts. Tyres and lamps are on bicycles as
@@ -183,27 +185,44 @@ impl Sense {
 }
 
 /// Whether a photo may be of use on a page, as far as is known before anybody looks at
-/// it. A sign somewhere in a view does no harm.
+/// it.
 pub(super) fn usable(photo: &ReviewPhoto) -> bool {
-    let is_paper = |word: &String| {
-        let lists = || [SURE].into_iter().chain(FIGURES).chain(THINGS);
-        let paper = |part| lists().any(|words| fits(part, words));
-        folded(word).split(' ').any(paper)
-    };
+    photo.offer.shows != Some(Shows::Other) && !is_unsuitable(photo)
+}
+
+/// Whether its words tell that a photo is none for a book. A sign somewhere in a view does
+/// no harm.
+pub(super) fn is_unsuitable(photo: &ReviewPhoto) -> bool {
+    // Each once, for there are many photos.
+    let words: Vec<String> = photo.words.iter().map(|word| folded(word)).collect();
     let of_paper = match photo.offer.shows {
-        Some(Shows::Other) => true,
         // The most important word is the first.
-        Some(Shows::Detail) => photo.words.iter().any(is_paper),
-        _ => photo.words.first().is_some_and(is_paper),
+        Some(Shows::Detail) => words.iter().any(|word| is_paper(word)),
+        _ => words.first().is_some_and(|word| is_paper(word)),
     };
-    !of_paper && !is_record(photo)
+    of_paper || tell_of_record(&words) || is_private(&words)
+}
+
+/// Whether there is a page, a sign, a map or a screen on it, wherever.
+pub(super) fn shows_paper(photo: &ReviewPhoto) -> bool {
+    photo.words.iter().any(|word| is_paper(&folded(word)))
+}
+
+fn is_paper(folded: &str) -> bool {
+    let lists = || [SURE, LETTERED].into_iter().chain(FIGURES).chain(THINGS);
+    let paper = |part| lists().any(|words| fits(part, words));
+    folded.split(' ').any(paper)
 }
 
 /// Whether the words together tell that somebody only kept something in mind: a
 /// screenshot, a page, or the scratches of a hired car. Whatever else is on it, a picture
 /// of a tour is no photo of one.
 pub(super) fn is_record(photo: &ReviewPhoto) -> bool {
-    let words: BTreeSet<String> = photo.words.iter().map(|word| folded(word)).collect();
+    let words: Vec<String> = photo.words.iter().map(|word| folded(word)).collect();
+    tell_of_record(&words)
+}
+
+fn tell_of_record(words: &[String]) -> bool {
     let parts = || words.iter().flat_map(|word| word.split(' '));
     let has = |list: &str| parts().any(|part| fits(part, list));
     let count = |lists: &[&str]| lists.iter().filter(|list| has(list)).count();
@@ -211,23 +230,6 @@ pub(super) fn is_record(photo: &ReviewPhoto) -> bool {
     // With its screen it is one thing.
     let phone = has(PHONES) && !has(SCREENS) && (figures > 0 || has(PAGES));
     has(SURE) || count(&THINGS) + figures + usize::from(phone) >= 2 || count(&CAR) >= 2
-}
-
-/// "E-Bike" as "ebike", "Gipfelhütte" as "gipfelhutte".
-pub(super) fn folded(word: &str) -> String {
-    normalize(&word.replace('-', ""))
-}
-
-fn fits(word: &str, patterns: &str) -> bool {
-    patterns.split(' ').any(|pattern| {
-        if let Some(end) = pattern.strip_prefix('*') {
-            word.ends_with(end)
-        } else if let Some(start) = pattern.strip_suffix('*') {
-            word.starts_with(start)
-        } else {
-            word == pattern
-        }
-    })
 }
 
 #[cfg(test)]

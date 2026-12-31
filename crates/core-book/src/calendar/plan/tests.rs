@@ -57,7 +57,7 @@ fn of(persons: &[Uuid], number: usize, taken: crate::LocalTime) -> Known {
 fn marked(mark: f32, photo: Known) -> Known {
     let kind = Kind::Other;
     Known {
-        mark: Some(Judgement { mark, kind }),
+        mark: Some(Judgement::new(mark, kind)),
         ..photo
     }
 }
@@ -509,5 +509,29 @@ fn a_plan_tells_nothing_private() {
     assert!(told.contains("borrowed: true"));
     for private in ["from", "taken", "private-"] {
         assert!(!told.contains(private), "{private}");
+    }
+}
+
+#[test]
+fn an_unsuitable_photo_is_nowhere() {
+    // The only photo of March, and the best of all others.
+    let mut known: Vec<Known> = (0..24)
+        .map(|i| of(&[], i, at(2027, 1 + (i % 2) as u8, 1 + i as u8, 600)))
+        .map(|photo| marked(5.0, photo))
+        .collect();
+    known.push(of(&[EMMA], 24, at(2027, 3, 3, 600)));
+    known.push(of(&[EMMA], 25, at(2027, 1, 30, 600)));
+    for photo in &mut known[24..] {
+        photo.mark = Some(Judgement::new(9.0, Kind::Unsuitable));
+    }
+    let wanted = wanted(&[EMMA]);
+    let plan = planned(&known, &wanted);
+    let spare = plan.sheets.iter().flat_map(|sheet| &sheet.spare);
+    let named: Vec<Uuid> = standing(&plan).into_iter().chain(spare.copied()).collect();
+    assert!(named.len() > 12);
+    let offers: Vec<Offer> = known.iter().map(|known| known.offer.clone()).collect();
+    let weights = weights(&known, &shortlist(&offers, &wanted), &wanted);
+    for photo in &known[24..] {
+        assert!(!named.contains(&photo.offer.id) && !weights.contains_key(&photo.offer.id));
     }
 }

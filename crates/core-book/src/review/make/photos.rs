@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use super::super::extent::days;
 use super::super::spread::review_weights;
-use super::super::words::usable;
+use super::super::words::{is_unsuitable, usable};
 use super::super::{PlannedPages, ReviewInput, ReviewPhoto, shortlist_review, spread};
 use super::{ReviewDone, ReviewRun, Source};
 use crate::BookError;
@@ -74,8 +74,12 @@ impl Source<'_> {
         let chapters = self.outline.chapters.iter();
         let wanted = chapters.flat_map(days).flat_map(|day| &day.photos);
         let wanted: HashSet<Uuid> = wanted.copied().collect();
-        let wanted = |photo: &&ReviewPhoto| wanted.contains(&photo.offer.id) && usable(photo);
-        let photos: Vec<&ReviewPhoto> = self.input.photos.iter().filter(wanted).collect();
+        let photos = self.input.photos.iter();
+        let mut photos: Vec<&ReviewPhoto> = photos
+            .filter(|photo| wanted.contains(&photo.offer.id))
+            .collect();
+        let mut unsuitable = photos.iter().filter(|photo| is_unsuitable(photo)).count();
+        photos.retain(|photo| usable(photo));
         let offers: Vec<Offer> = photos.iter().map(|photo| photo.offer.clone()).collect();
         // Those left, as the lists see them; at the end those that can be had.
         let mut left = ReviewInput {
@@ -106,6 +110,8 @@ impl Source<'_> {
         let mut remarks: Vec<String> = photos_missing(missing).into_iter().collect();
         let asked = in_turns(&lists);
         remarks.extend(judge_known(judge, &mut known, &asked, &copies, done, run)?);
+        unsuitable += known.iter().filter(|known| known.is_unsuitable()).count();
+        remarks.extend(photos_unsuitable(unsuitable));
         if judge.is_none() && known.iter().any(|known| known.mark.is_none()) {
             let told = "Kein Modell hat die Fotos bewertet: Schärfe und Licht haben entschieden.";
             remarks.push(told.to_owned());
@@ -164,6 +170,17 @@ fn in_turns(lists: &[Vec<Uuid>]) -> Vec<Uuid> {
     let mut seen = HashSet::new();
     let photos = (0..longest).flat_map(|at| lists.iter().filter_map(move |list| list.get(at)));
     photos.copied().filter(|id| seen.insert(*id)).collect()
+}
+
+fn photos_unsuitable(count: usize) -> Option<String> {
+    let photos = match count {
+        0 => return None,
+        1 => "1 Foto ist ungeeignet und bleibt".to_owned(),
+        n => format!("{n} Fotos sind ungeeignet und bleiben"),
+    };
+    Some(format!(
+        "{photos} draußen (Bildschirmfotos, Buchseiten, Intimes)."
+    ))
 }
 
 fn photos_missing(count: usize) -> Option<String> {

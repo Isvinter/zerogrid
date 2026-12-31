@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, make};
-use crate::model::{Judge, judge_all};
+use crate::model::{Judge, Kind, judge_all};
 use crate::picture::{Measured, copy_all};
 use crate::select::{Amount, Judgement, Picked, pick, ranks};
 use crate::source::{Photo, Source, days};
@@ -205,8 +205,11 @@ pub fn picked(source: &Source, amount: Amount, done: &Done) -> Vec<Picked> {
     let marks = done.judgements();
     let ranks = ranks(&marks);
     let ranked = |(photo, measured): (Photo, Measured)| {
-        let ranked = marks.get(&photo.id).zip(ranks.get(&photo.id));
-        let ranked = ranked.map(|(judgement, rank)| (judgement.kind, *rank));
+        let ranked = marks.get(&photo.id).and_then(|judged| match judged.kind {
+            // It has no rank, but must be known as such.
+            Kind::Unsuitable => Some((judged.kind, 0.0)),
+            kind => Some((kind, *ranks.get(&photo.id)?)),
+        });
         (photo, measured, ranked)
     };
     measured_days(source, done)
@@ -225,7 +228,7 @@ mod tests {
 
     use super::*;
     use crate::book::tests::{DAY, HOUR, note};
-    use crate::model::{Kind, ModelError, Writer};
+    use crate::model::{ModelError, Writer};
     use crate::picture::tests::needs_ffmpeg;
     use crate::when::LocalTime;
 
@@ -395,10 +398,7 @@ mod tests {
             if photo == 1 {
                 return Err(ModelError::Answer("secret words".into()));
             }
-            Ok(Judgement {
-                mark: 3.3 + photo as f32,
-                kind: Kind::Landscape,
-            })
+            Ok(Judgement::new(3.3 + photo as f32, Kind::Landscape))
         }
     }
 
@@ -899,5 +899,37 @@ mod tests {
         assert_eq!(told.into_inner().unwrap(), expected);
         assert_eq!(made.unwrap().book.title.edited.as_deref(), Some("Sommer"));
         assert!(!done.titled);
+    }
+
+    #[test]
+    fn the_marks_of_unsuitable_photos_do_not_count_for_the_others() {
+        let files = Files::new();
+        let mut done = Done::default();
+        for photo in &files.source.photos {
+            let measured = Measured {
+                width: 4000,
+                height: 3000,
+                sharpness: 1.0,
+                exposure: 1.0,
+                print: (photo.id.as_u128() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                middle: 0.5,
+            };
+            done.measured.insert(photo.id, measured);
+        }
+        let id = Uuid::from_u128;
+        let mut mark = |photo, mark, kind| {
+            let judged = Judgement::new(mark, kind);
+            done.marks.insert(id(photo), Some(judged));
+        };
+        mark(1, 5.0, Kind::Landscape);
+        mark(2, 9.0, Kind::Unsuitable);
+        mark(3, 6.0, Kind::Landscape);
+        mark(4, 9.0, Kind::Unsuitable);
+        mark(5, 9.0, Kind::Unsuitable);
+        let picked = picked(&files.source, Amount::Many, &done);
+        let scores = picked[0].chosen.iter();
+        let scores: Vec<_> = scores.map(|r| (r.photo.id.as_u128(), r.score)).collect();
+        assert_eq!(scores, [(1, 0.0), (3, 1.0)]);
+        assert!(picked[1].chosen.is_empty() && picked[1].spare.is_empty());
     }
 }

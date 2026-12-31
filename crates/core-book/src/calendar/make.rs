@@ -19,7 +19,7 @@ pub(crate) use self::judging::judge_known;
 pub(crate) use self::named::named_photos;
 pub(super) use self::tidy::tidy_copies;
 
-use self::judging::to_judge;
+use self::judging::{give_marks, judge_photos, to_judge};
 use super::plan::weights;
 use super::{
     CALENDAR_VERSION, Calendar, CalendarPhoto, CoverSheet, Holidays, Known, MonthSheet, Offer,
@@ -124,10 +124,23 @@ fn produce_once(
     let mut remarks: Vec<String> = photos_missing(missing).into_iter().collect();
 
     let asked = to_judge(&known, &lists, &wanted);
-    remarks.extend(judge_known(judge, &mut known, &asked, &copies, done, run)?);
+    // What the calendar would name without a mark is judged as well, only to find out
+    // whether it is unsuitable: then another photo takes its place.
+    let mut seen = asked.clone();
+    let (plan, problems) = loop {
+        let problems = judge_photos(judge, &known, &seen, &copies, done, run)?;
+        give_marks(&mut known, &asked, done);
+        run.go_on()?;
+        let plan = plan(&known, &lists, &wanted);
+        let unseen: BTreeSet<Uuid> = plan.named().filter(|id| !seen.contains(id)).collect();
+        if judge.is_none() || unseen.is_empty() {
+            break (plan, problems);
+        }
+        seen.extend(unseen);
+    };
+    remarks.extend(problems);
 
-    run.go_on()?;
-    let photos = chosen_photos(&known, &lists, &wanted, &copies)?;
+    let photos = chosen_photos(plan, &known, &lists, &wanted, &copies)?;
     if !photos.damaged.is_empty() {
         return Ok(Produced::Damaged(photos.damaged));
     }
@@ -146,12 +159,12 @@ struct Chosen {
 }
 
 fn chosen_photos(
+    plan: Plan,
     known: &[Known],
     lists: &[Vec<Uuid>; 12],
     wanted: &Wanted,
     copies: &Path,
 ) -> Result<Chosen, BookError> {
-    let plan = plan(known, lists, wanted);
     let on_sheets = plan.sheets.iter().flat_map(|sheet| &sheet.photos);
     let on_pages: HashSet<Uuid> = on_sheets.map(|photo| photo.id).chain(plan.cover).collect();
     // One beside the pages is there for the sheets that have it as a spare one

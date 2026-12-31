@@ -92,7 +92,8 @@ impl Large {
     }
 
     /// The best photo for a field; `field_of` also says what else speaks against it. As
-    /// an opener any of its chapter, else only one that chapter can spare.
+    /// an opener any of its chapter, else only one that chapter can spare. Never one with a
+    /// page, a sign or a map.
     fn best(
         &self,
         supply: &Supply,
@@ -104,11 +105,15 @@ impl Large {
             .collect();
         let mut best: Option<(usize, f32)> = None;
         for (at, photo) in supply.photos.iter().enumerate() {
-            if self.has(at) || opener_of.is_some_and(|chapter| chapter != photo.chapter) {
+            if self.has(at)
+                || photo.paper
+                || opener_of.is_some_and(|chapter| chapter != photo.chapter)
+            {
                 continue;
             }
             let left = &left[photo.chapter];
-            if opener_of.is_none() && left.photos <= left.needed {
+            let can_spare = left.photos > left.needed && left.fit > left.needed - 1;
+            if opener_of.is_none() && !can_spare {
                 continue;
             }
             let (field, mut cost) = field_of(photo);
@@ -142,6 +147,7 @@ impl Large {
         let begins = supply.begins[chapter] && self.openers[chapter].is_none();
         let mut left = Left {
             photos: 0,
+            fit: 0,
             good: 0,
             of_day: Vec::new(),
             needed: 1 + usize::from(begins),
@@ -149,6 +155,7 @@ impl Large {
         for at in supply.of_chapter(chapter).filter(|&at| !self.has(at)) {
             let photo = &supply.photos[at];
             left.photos += 1;
+            left.fit += usize::from(!photo.paper);
             left.good += usize::from(photo.is_good());
             left.of_day.resize(left.of_day.len().max(photo.day + 1), 0);
             left.of_day[photo.day] += 1;
@@ -160,6 +167,8 @@ impl Large {
 /// What nobody took yet of a chapter.
 struct Left {
     photos: usize,
+    /// How many of them could be the opener.
+    fit: usize,
     good: usize,
     /// How many photos each of its days has.
     of_day: Vec<usize>,

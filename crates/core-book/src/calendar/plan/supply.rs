@@ -98,6 +98,7 @@ impl Supply {
         let mut known: Vec<&Known> = known
             .iter()
             .filter(|known| known.measured.width > 0 && known.measured.height > 0)
+            .filter(|known| !known.is_unsuitable())
             .collect();
         known.sort_by_key(|known| known.offer.id);
 

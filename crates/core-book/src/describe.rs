@@ -8,8 +8,11 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::model::ModelError;
 
+mod private;
 mod search;
 
+pub use private::tell_of_private;
+pub(crate) use private::{fits, folded, is_private};
 pub use search::Search;
 
 /// Goes up when descriptions of before are no longer good enough.

@@ -17,6 +17,7 @@ pub(crate) use self::score::cuts;
 use self::supply::Supply;
 pub(crate) use self::supply::{Scale, close, has_people, is_view, printable, same_time};
 use super::{Cut, Offer, Shot, Wanted, arrange};
+use crate::model::Kind;
 use crate::picture::Measured;
 use crate::select::Judgement;
 
@@ -27,6 +28,13 @@ pub struct Known {
     pub measured: Measured,
     /// `None`: no model judged it.
     pub mark: Option<Judgement>,
+}
+
+impl Known {
+    /// Whether a model found that it is no photo for a calendar or a book.
+    pub(crate) fn is_unsuitable(&self) -> bool {
+        self.mark.is_some_and(|mark| mark.kind == Kind::Unsuitable)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -60,6 +68,18 @@ pub struct PlannedSheet {
 pub struct Plan {
     pub cover: Option<Uuid>,
     pub sheets: [PlannedSheet; 12],
+}
+
+impl Plan {
+    /// All photos in it, also those to exchange others for.
+    pub(super) fn named(&self) -> impl Iterator<Item = Uuid> {
+        let sheets = self.sheets.iter();
+        let photos = sheets.flat_map(|sheet| {
+            let photos = sheet.photos.iter().map(|photo| photo.id);
+            photos.chain(sheet.spare.iter().copied())
+        });
+        photos.chain(self.cover)
+    }
 }
 
 /// The most photos kept beside a sheet.

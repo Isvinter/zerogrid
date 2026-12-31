@@ -198,6 +198,20 @@ fn label() -> core_storage::PhotoLabel {
 }
 
 #[test]
+fn a_private_photo_is_not_offered() {
+    let s = Setup::new();
+    let private = s.of_tour("private", Some("2026-05-01T12:00:00Z"));
+    let child = s.of_tour("child", Some("2026-05-02T12:00:00Z"));
+    let words = super::super::find::tests::label;
+    let app = &s.place.app;
+    app.set_photo_label(private, &words(&["Körper", "Haut", "Piercing"]))
+        .unwrap();
+    app.set_photo_label(child, &words(&["Kind", "Badewanne"]))
+        .unwrap();
+    assert_eq!(ids(&all(&s)), [child]);
+}
+
+#[test]
 fn only_sure_persons_with_a_name_count_and_all_faces() {
     let s = Setup::new();
     let photo = s.of_tour("people", Some("2026-05-01T12:00:00Z"));

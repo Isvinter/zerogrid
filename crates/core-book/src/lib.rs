@@ -32,14 +32,15 @@ pub use book::{
 };
 pub use checks::QUOTE_CHARS;
 pub use describe::{
-    DESCRIBE_VERSION, Describer, Description, Search, Shows, UnknownShows, tidy_description,
+    DESCRIBE_VERSION, Describer, Description, Search, Shows, UnknownShows, tell_of_private,
+    tidy_description,
 };
 pub use edit::{Edit, EditError, add_photo, apply, texts_on};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
 pub use folder::{from_folder, offset_of, other_formats};
 pub use layout::{layouts, relayout};
-pub use model::{Judge, Kind, ModelError, Proof, Prover, Writer};
+pub use model::{JUDGE_VERSION, Judge, Kind, ModelError, Proof, Prover, Writer};
 pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model, thumb};
 pub use render::{
     Purpose, Typeset, forget_photos, map_place, part_key, preview, too_coarse, typeset,

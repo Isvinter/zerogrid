@@ -214,10 +214,7 @@ fn a_run_from_before_goes_on_and_the_order_does_not_matter() {
     let whole = whole.unwrap();
     // One that did not know of them had all judged.
     for (n, offer) in (1..).zip(&files.offers) {
-        let mark = Judgement {
-            mark: n as f32,
-            kind: Kind::Other,
-        };
+        let mark = Judgement::new(n as f32, Kind::Other);
         done.marks.entry(offer.id).or_insert(Some(mark));
     }
     let model = Model::default();
