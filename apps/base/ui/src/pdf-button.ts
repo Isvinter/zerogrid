@@ -1,8 +1,9 @@
-/** "Als PDF speichern …" on the page of a book or a calendar: the button, its menu and what became of it. */
+/** "Als PDF speichern …" on the page of a book, a calendar or a review: the button, its menu and what became of it. */
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import type { SavedPdf } from "./api";
 import { PdfSaving, type PdfBook, type PdfSavingHost, type PdfState } from "./book-work";
 import { coarseLines, defaultPath, pdfError } from "./books-logic";
+import type { Many } from "./creative-list";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 
@@ -13,6 +14,14 @@ export interface PdfButtonHost {
   choose(name: string): Promise<string | null>;
   showMessage(text: string): void;
   showError(e: unknown): void;
+}
+
+/** What is told of the two kinds of PDF beside their names; empty: nothing. */
+export interface PdfNotes {
+  /** Above the two in the menu. */
+  before(): string;
+  /** Once one is saved. */
+  after(print: boolean): string;
 }
 
 export class PdfButton {
@@ -26,13 +35,12 @@ export class PdfButton {
   private readonly title: HTMLElement;
   protected readonly said: HTMLElement;
 
-  /** `about`: what is told above the two kinds of PDF, and with one to look at. */
   constructor(
-    private readonly many: "books" | "calendars",
+    private readonly many: Many,
     private readonly host: PdfButtonHost,
     steps: Pick<PdfSavingHost, "drawing" | "ready" | "write">,
     fileName: (title: string) => string,
-    private readonly about: string = "",
+    private readonly notes: PdfNotes = { before: () => "", after: () => "" },
   ) {
     const el = <T extends HTMLElement>(name: string) => document.getElementById(`${many.slice(0, -1)}-${name}`) as T;
     this.button = el<HTMLButtonElement>("pdf");
@@ -81,7 +89,8 @@ export class PdfButton {
       { id: "screen", label: t(`${this.many}.pdf.screen`), run: begin(false) },
       { id: "print", label: t(`${this.many}.pdf.print`), run: begin(true) },
     ];
-    const head = this.about === "" ? undefined : make("p", "zg-menu-note", this.about);
+    const note = this.notes.before();
+    const head = note === "" ? undefined : make("p", "zg-menu-note", note);
     // Below: above it would cover the title.
     openMenu(this.button, items, undefined, { around: [this.button], head });
   }
@@ -111,7 +120,8 @@ export class PdfButton {
     this.clear();
     this.savedOf = id;
     const said: HTMLElement[] = [make("p", "", t("books.pdf.saved", { n: pages }))];
-    if (!print && this.about !== "") said.push(make("p", "", this.about));
+    const note = this.notes.after(print);
+    if (note !== "") said.push(make("p", "", note));
     if (print && coarse.length > 0) {
       const list = make("ul");
       list.append(...coarseLines(coarse).map((line) => make("li", "", line)));

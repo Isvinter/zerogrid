@@ -11,13 +11,14 @@ import {
   isCommandError,
   people,
   photoFolders,
+  reviews,
   type AccountDevice,
   type AccountInfo,
   type AccountOverview,
   type Unlocked,
   type Unsynced,
 } from "./api";
-import { calendarsNote, claimQuestion, forgottenNote, speakWith } from "./account-logic";
+import { calendarsNote, claimQuestion, forgottenNote, reviewsNote, speakWith } from "./account-logic";
 import { currentLocale, t, type MessageKey } from "./i18n";
 
 speakWith(t);
@@ -764,6 +765,12 @@ export class AccountPanel {
     } catch (e) {
       api.log("error", `calendars: ${isCommandError(e) ? e.code : String(e)}`);
     }
+    let ofReviews = 0;
+    try {
+      ofReviews = await reviews.ofAccount();
+    } catch (e) {
+      api.log("error", `reviews: ${isCommandError(e) ? e.code : String(e)}`);
+    }
     // Closed, or opened again, meanwhile; or the account went.
     if (opened !== this.removeOpened || this.overview?.current?.user_id !== current.user_id) return;
     $("account-remove-unsynced").textContent = warning;
@@ -775,6 +782,8 @@ export class AccountPanel {
     const note = calendarsNote(ofCalendars);
     $("account-remove-calendars").textContent = note;
     $("account-remove-calendars").hidden = note === "";
+    $("account-remove-reviews").textContent = reviewsNote(ofReviews);
+    $("account-remove-reviews").hidden = ofReviews === 0;
     $("account-remove-folders").textContent = forgottenNote(folders, persons);
     $("account-remove-folders").hidden = folders + persons === 0;
     this.renderRemove();
@@ -819,7 +828,7 @@ export class AccountPanel {
       if (opened === this.removeOpened) this.closeRemove();
     } catch (e) {
       // The account is gone and the dialog with it.
-      if (isCommandError(e) && ["books_left", "calendars_left", "library_left"].includes(e.code)) this.host.removedWith(e);
+      if (isCommandError(e) && ["books_left", "calendars_left", "reviews_left", "library_left"].includes(e.code)) this.host.removedWith(e);
       else if (opened === this.removeOpened) {
         this.sayRemove(accountErrorText(e), true);
         field.focus();

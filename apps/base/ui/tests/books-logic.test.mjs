@@ -172,7 +172,9 @@ test("of the regions that hold the way, the one that fills most of the map count
 test("what went wrong with a PDF is told without the words of the core", () => {
   assert.equal(pdfError({ code: "not_found", message: "x" }), null);
   assert.equal(pdfError({ code: "not_signed_in", message: "x" }), null);
-  assert.deepEqual(pdfError({ code: "exists", message: "x" }), { code: "exists", message: "x" });
+  for (const code of ["exists", "calendar_pages", "review_pages", "review_damaged", "review_newer"]) {
+    assert.deepEqual(pdfError({ code, message: "x" }), { code, message: "x" });
+  }
   // Others show their text to the user, so they become the one of the PDF; the log needs no folder.
   assert.deepEqual(pdfError({ code: "io", message: 'the PDF: denied at path "/home/x"' }), { code: "book_pdf", message: "io: the PDF: denied" });
   assert.deepEqual(pdfError(new Error("no dialog")), { code: "book_pdf", message: "Error: no dialog" });

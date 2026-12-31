@@ -374,6 +374,7 @@ fn main() -> ExitCode {
             reviews::commands::review_set_outdoor,
             reviews::commands::review_compose,
             reviews::commands::review_open,
+            reviews::commands::review_remarks,
             reviews::commands::review_edit,
             reviews::commands::review_renew,
             reviews::commands::review_create,

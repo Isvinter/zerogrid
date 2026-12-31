@@ -171,6 +171,21 @@ fn only_a_year_at_most_and_a_short_title_are_taken() {
 }
 
 #[test]
+fn why_one_waits_is_told_without_gathering() {
+    let year = Year::new();
+    let (id, reviews) = (year.composed(), year.reviews());
+    let told = vec!["Ollama antwortet nicht.".to_owned()];
+    let stage = ReviewStage::Book(Progress::Unfinished(core_book::Why::ModelGone));
+    reviews.store.set_stage(id, stage, told.clone()).unwrap();
+    reviews.forget_gathered();
+    assert_eq!(reviews.remarks(year.scope(), id).unwrap(), told);
+    assert!(reviews.gathered.of(year.scope(), id).is_none());
+    for (scope, wanted) in [(KIM, "not_found"), (Scope::Nobody, "not_signed_in")] {
+        assert_eq!(code(reviews.remarks(scope, id)), wanted);
+    }
+}
+
+#[test]
 fn what_cannot_be_read_is_told() {
     let year = Year::new();
     let id = year.composed();

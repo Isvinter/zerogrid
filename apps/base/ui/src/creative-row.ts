@@ -1,6 +1,7 @@
-/** The row of a photo book or a photo calendar in the list of "Kreativ", and its progress. */
+/** The row of a photo book, a photo calendar or a review in the list of "Kreativ", and its progress. */
 import { closeMenu, openMenu, type BarAction } from "./action-bar";
 import type { BookKind, RunningWork } from "./books-logic";
+import type { Many, One } from "./creative-list";
 import type { WorkEntry } from "./creative-work";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -48,8 +49,8 @@ export function menuOf(more: HTMLElement, items: () => BarAction[], label = t("a
 }
 
 export interface WorkRow {
-  one: "book" | "calendar";
-  many: "books" | "calendars";
+  one: One;
+  many: Many;
   entry: WorkEntry;
   kind: BookKind;
   title: string;

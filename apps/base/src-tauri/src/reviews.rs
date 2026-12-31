@@ -230,6 +230,12 @@ impl Reviews {
         self.store.review(id).map_err(failed)
     }
 
+    /// What the core told of it, the reason why it waits first. Unlike opening it this
+    /// gathers nothing.
+    fn remarks(&self, scope: Scope, id: Uuid) -> CommandResult<Vec<String>> {
+        Ok(self.state(scope, id)?.remarks)
+    }
+
     /// A new draft with the list of a finished one, which stays as it is. Its photos need
     /// not be judged again.
     fn change_list(&self, scope: Scope, id: Uuid, free_space: FreeSpace) -> CommandResult<Uuid> {

@@ -39,6 +39,8 @@ const PARENTS = {
   "creative-book": "creative",
   "creative-calendar-new": "creative",
   "creative-calendar": "creative",
+  "creative-review-new": "creative",
+  "creative-review": "creative",
 } as const satisfies Record<string, ViewName>;
 
 export type Section = keyof typeof PARENTS;

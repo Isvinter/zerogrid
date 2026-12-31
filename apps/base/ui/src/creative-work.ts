@@ -1,21 +1,22 @@
 /**
- * What photo books and photo calendars have in common on the page: their rows in
+ * What photo books, photo calendars and reviews have in common on the page: their rows in
  * the list of "Kreativ", the page of one with its progress or the reason why it
  * waits, going on, deleting, and the word when one is done. The core makes them, one
- * at a time, whatever area is in sight. `books-view.ts` and `calendar-view.ts` add the rest.
+ * at a time, whatever area is in sight. `books-view.ts`, `calendar-view.ts` and
+ * `review-view.ts` add the rest.
  */
 import { closeMenu, type BarAction } from "./action-bar";
-import type { BookEntry } from "./api";
-import { haltText, kindOf, newerRunning, workOf, type RunningWork } from "./books-logic";
-import type { CreativeList, Listed } from "./creative-list";
+import type { BookEntry, ReviewStage } from "./api";
+import { haltText, kindOf, newerRunning, workOf, type BookKind, type RunningWork } from "./books-logic";
+import type { CreativeList, Listed, Many, One } from "./creative-list";
 import { menuOf, ProgressBox, workRow } from "./creative-row";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import type { MessageAction } from "./incoming";
 import { parentOf, type Section } from "./shell";
 
-/** What both kinds of entries have. */
-export type WorkEntry = Pick<BookEntry, "id" | "title" | "cover" | "stage" | "created_ms" | "unread">;
+/** What the entries of all kinds have. */
+export type WorkEntry = Pick<BookEntry, "id" | "title" | "cover" | "created_ms" | "unread"> & { stage: ReviewStage };
 export interface OpenWork<E> {
   entry: E;
   remarks: string[];
@@ -49,7 +50,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   /** For the self-test only: answers questions instead of the dialog. */
   autoConfirm: ((question: string) => boolean) | null = null;
 
-  /** The one of the page "Fotobuch" or "Fotokalender". */
+  /** The one of the page "Fotobuch", "Fotokalender" or "Rückblick". */
   protected shown: O | null = null;
   /** Counts the openings: only the newest one counts. */
   protected opens = 0;
@@ -72,12 +73,13 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   /** Counts the changes of finished ones. */
   private changes = 0;
   private section: Section | null = null;
-  readonly many: "books" | "calendars";
+  readonly many: Many;
+  readonly beginsAnytime: boolean = false;
   private readonly inRow: ProgressBox;
   private readonly onPage: ProgressBox;
 
   protected constructor(
-    readonly one: "book" | "calendar",
+    readonly one: One,
     private readonly ownPage: Section,
     private readonly newPage: Section,
     private readonly core: WorkCore<E, R>,
@@ -94,7 +96,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     list.add(this);
   }
 
-  // --- what only books or only calendars have ---------------------------------------
+  // --- what each kind has of its own --------------------------------------------------
 
   protected abstract read(id: string): Promise<O>;
   /** What is told of the progress. */
@@ -103,7 +105,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   protected abstract titleOf(entry: E): string;
   /** The title that was ordered, if any. */
   protected abstract orderedTitle(open: O): string;
-  protected abstract factsOf(entry: E): string;
+  protected abstract factsOf(entry: E, kind: BookKind): string;
   protected abstract coverUrl(id: string, key: string): string;
   /** What "⋯" offers besides deleting. */
   protected abstract actions(open: O): BarAction[];
@@ -145,7 +147,12 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
 
   /** The pages of a finished one are in sight, in place of the map. */
   hasPages(): boolean {
-    return this.host.current() === this.ownPage && this.shown !== null && kindOf(this.shown.entry, this.running) === "finished";
+    return this.host.current() === this.ownPage && this.shownKind() === "finished";
+  }
+
+  /** What can be done with the one of the page; `null`: there is none. */
+  protected shownKind(): BookKind | null {
+    return this.shown === null ? null : kindOf(this.shown.entry, this.running);
   }
 
   /** A change is stored, and this is what came of it. */
@@ -273,8 +280,8 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     }
     const entry = this.entries?.find((e) => e.id === id);
     if (entry?.stage === "finished") this.finished(id);
-    // Stopped: the user knows.
-    if (!entry || entry.stage === "stopped" || entry.stage === null) return;
+    // Stopped: the user knows. A draft was not begun.
+    if (!entry || entry.stage === "stopped" || entry.stage === "draft" || entry.stage === null) return;
     // In the list its row says why it waits.
     if (entry.stage !== "finished" && this.host.current() === "creative") return;
     const text =
@@ -303,8 +310,8 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   }
 
   /** Goes on with one; `plain`: without asking a model. */
-  private resume(id: string, plain: boolean): void {
-    void this.act(async () => {
+  protected resume(id: string, plain: boolean): Promise<void> {
+    return this.act(async () => {
       await this.core.resume(id, plain);
       this.awaited = id;
       await this.refresh();
@@ -313,7 +320,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   }
 
   private resumeShown(plain: boolean): void {
-    if (this.shown) this.resume(this.shown.entry.id, plain);
+    if (this.shown) void this.resume(this.shown.entry.id, plain);
   }
 
   private async remove(entry: E): Promise<void> {
@@ -360,12 +367,12 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
       entry,
       kind,
       title: this.titleOf(entry),
-      facts: this.factsOf(entry),
+      facts: this.factsOf(entry, kind),
       cover: seen ? this.coverUrl(entry.id, entry.cover!) : null,
       reason: kind === "halted" ? haltText(entry.stage, this.reasons.get(id) ?? [], this.many) : "",
       progress: this.inRow.el,
       open: () => void this.act(() => this.open(id)),
-      resume: (plain) => this.resume(id, plain),
+      resume: (plain) => void this.resume(id, plain),
       deletion: this.deletion(entry),
     });
   }
@@ -402,7 +409,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     // Until it is finished, the one that was ordered.
     const ordered = entry.stage === "finished" ? "" : entry.title || this.orderedTitle(this.shown);
     this.at("title").textContent = ordered || this.titleOf(entry);
-    const facts = this.factsOf(entry);
+    const facts = this.factsOf(entry, kindOf(entry, this.running));
     this.at("facts").textContent = facts;
     this.at("facts").hidden = facts === "";
   }

@@ -165,6 +165,12 @@ pub async fn review_open(handle: AppHandle, id: Uuid) -> CommandResult<OpenRevie
     gathering(handle, move |reviews, from| reviews.open(from, id)).await
 }
 
+/// The remarks of a review, for the list of all: at once, as its own list is not gathered.
+#[tauri::command]
+pub async fn review_remarks(handle: AppHandle, id: Uuid) -> CommandResult<Vec<String>> {
+    with_reviews(handle, move |reviews, scope| reviews.remarks(scope, id)).await
+}
+
 /// Changes the list and gives the review back. If it is refused, nothing changed:
 /// `review_not_here` for what is not in the list any more, `review_recorded` for the kind
 /// of a recorded day, `review_only_day`, `review_month`, `review_too_long` with `most`,

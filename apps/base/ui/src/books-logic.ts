@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { Bbox, BookCheck, BookEntry, BookModels, BookPart, BookStage, Line, RunningBook, RunningCalendar } from "./api";
+import type { Bbox, BookCheck, BookEntry, BookModels, BookPart, Line, ReviewStage, RunningBook, RunningCalendar, RunningReview } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -39,7 +39,7 @@ export function progressText(stage: string, done: number, total: number): string
   }
 }
 
-/** The file name offered for a book or a calendar, without signs some file system refuses. */
+/** The file name offered for a PDF, without signs some file system refuses. */
 export function defaultPath(title: string): string {
   const name = Array.from(title.replace(/[\p{C}/\\:*?"<>|]+/gu, " ").replace(/\s+/g, " "))
     .slice(0, MAX_NAME)
@@ -138,32 +138,34 @@ export function modelsToStore(known: BookModels, edit: ModelsEdit): Record<"addr
   return { address: addressToStore(edit.address ?? known.address), judge: model("judge"), writer: model("writer") };
 }
 
-/** How far a book or a calendar is that is being made. */
-export type RunningWork = RunningBook | RunningCalendar;
+/** How far the one is that is being made. */
+export type RunningWork = RunningBook | RunningCalendar | RunningReview;
 /** Which one that is. */
-export const workOf = (running: RunningWork): string => ("book" in running ? running.book : running.calendar);
+export const workOf = (running: RunningWork): string =>
+  "book" in running ? running.book : "calendar" in running ? running.calendar : running.review;
 
 /** How far a book is: `seen` if it was told while `read` was still being read, and is of the same book. */
 export function newerRunning<R extends RunningWork>(read: R | null, seen: R | null, toldSince: boolean): R | null {
   return toldSince && read !== null && seen !== null && workOf(read) === workOf(seen) ? seen : read;
 }
 
-export type BookKind = "running" | "finished" | "halted" | "newer" | "unreadable";
+/** `draft`: a review of which there is only the list. */
+export type BookKind = "running" | "finished" | "draft" | "halted" | "newer" | "unreadable";
 
-/** What can be done with a book or a calendar; one that is `newer` or unreadable cannot be opened. */
-export function kindOf(entry: Pick<BookEntry, "id" | "stage" | "unread">, running: RunningWork | null): BookKind {
+/** What can be done with a book, a calendar or a review; one that is `newer` or unreadable cannot be opened. */
+export function kindOf(entry: Pick<BookEntry, "id" | "unread"> & { stage: ReviewStage }, running: RunningWork | null): BookKind {
   if (running !== null && workOf(running) === entry.id) return "running";
   if (entry.unread === "newer") return "newer";
   if (entry.stage === null || entry.unread !== null) return "unreadable";
-  return entry.stage === "finished" ? "finished" : "halted";
+  return entry.stage === "finished" || entry.stage === "draft" ? entry.stage : "halted";
 }
 
 /** The title of a book, or what stands for it. */
 export const bookTitle = ({ title, stage }: Pick<BookEntry, "title" | "stage">): string =>
   title || say(stage === "finished" ? "books.no_title" : "books.untitled");
 
-/** Why a book or a calendar waits; `remarks` are those of the core, the reason first. */
-export function haltText(stage: BookStage, remarks: string[], works: "books" | "calendars" = "books"): string {
+/** Why one waits; `remarks` are those of the core, the reason first. */
+export function haltText(stage: ReviewStage, remarks: string[], works: "books" | "calendars" | "reviews" = "books"): string {
   if (stage === "stopped") return say("books.halted.stopped");
   return remarks[0] ?? say(stage === "model_gone" ? "books.halted.model_gone" : `${works}.halted.failed`);
 }
@@ -257,14 +259,14 @@ export function coarseLines(coarse: [string, number][]): string[] {
   });
 }
 
-/** The error says that the book or the calendar is deleted, or its account closed. */
+/** The error says that the book, the calendar or the review is deleted, or its account closed. */
 export function isGone(e: unknown): boolean {
   const { code } = codeOf(e);
   return code === "not_found" || code === "not_signed_in";
 }
 
 /** What went wrong with a PDF whose own text says enough. */
-const PDF_ERRORS = ["exists", "in_data_folder", "book_pages", "book_damaged", "book_newer", "calendar_pages", "calendar_damaged", "calendar_newer"];
+const PDF_ERRORS = ["exists", "in_data_folder", ...["book", "calendar", "review"].flatMap((one) => [`${one}_pages`, `${one}_damaged`, `${one}_newer`])];
 
 /**
  * What to tell of an error while a PDF is saved; `null`: nothing. All codes it

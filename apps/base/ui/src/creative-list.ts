@@ -1,6 +1,6 @@
 /**
- * The list of the area "Kreativ": photo books and photo calendars together, the
- * newest first. It also knows which one is being made: there is only one at a
+ * The list of the area "Kreativ": photo books, photo calendars and reviews together,
+ * the newest first. It also knows which one is being made: there is only one at a
  * time, so nothing else can begin meanwhile.
  */
 import { newestFirst } from "./calendar-logic";
@@ -8,16 +8,22 @@ import { t } from "./i18n";
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-/** Books or calendars, as the list needs them. */
+/** The kinds there are; the ids of the page and the texts begin with them. */
+export type One = "book" | "calendar" | "review";
+export type Many = `${One}s`;
+
+/** One kind, as the list needs it. */
 export interface Listed {
-  readonly one: "book" | "calendar";
-  readonly many: "books" | "calendars";
+  readonly one: One;
+  readonly many: Many;
   /** Those there are; `null`: not read yet. */
   listed(): { id: string; created_ms: number | null }[] | null;
-  /** The row of one of them; `data-book` or `data-calendar` has its id. */
+  /** The row of one of them; `data-book`, `data-calendar` or `data-review` has its id. */
   rowOf(id: string): HTMLLIElement;
   /** One of them is being made. */
   isMaking(): boolean;
+  /** A new one can begin meanwhile: at first there is only its list. */
+  readonly beginsAnytime: boolean;
 }
 
 export class CreativeList {
@@ -44,7 +50,8 @@ export class CreativeList {
   /** Something began to be made, or ended. */
   madeChanged(): void {
     const why = this.whyBusy();
-    for (const { many } of this.kinds) {
+    for (const { many, beginsAnytime } of this.kinds) {
+      if (beginsAnytime) continue;
       const begin = $<HTMLButtonElement>(`${many}-new`);
       begin.disabled = why !== "";
       begin.title = why;
@@ -62,7 +69,7 @@ export class CreativeList {
     $("books-empty").hidden = works.length > 0 || this.kinds.some((kind) => kind.listed() === null);
     $("books-list").replaceChildren(...works.map(({ kind, id }) => kind.rowOf(id)));
     if (!focused || !row) return;
-    const one = row.dataset.book === undefined ? "calendar" : "book";
+    const one = this.kinds.find((kind) => row.dataset[kind.one] !== undefined)?.one ?? "book";
     // "Fortsetzen" and "Abbrechen" go with what they did: then the row itself.
     const again = document.getElementById(focused.id) ?? document.getElementById(`${one}-row-${row.dataset[one]}`) ?? $(`${one}s-new`);
     again.focus({ preventScroll: true });

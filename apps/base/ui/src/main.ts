@@ -52,6 +52,8 @@ import { beginOf } from "./tour-filter";
 import { StatsView } from "./stats-view";
 import { BooksView } from "./books-view";
 import { CalendarView } from "./calendar-view";
+import { sentence } from "./review-logic";
+import { ReviewView } from "./review-view";
 import { CreativeList } from "./creative-list";
 import { BookSettings } from "./book-settings";
 import type { WorkHost } from "./creative-work";
@@ -132,6 +134,7 @@ const shell = new Shell(
     packPage.setActive(section === "plan-pack");
     booksView.setActive(section);
     calendarView.setActive(section);
+    reviewView.setActive(section);
     // whisper-cli may have been installed while Base runs.
     if (area === "tours" || area === "settings") speech.refresh().catch(showError);
     // The state of the server is read when it comes into sight (up to 5 s if it is away),
@@ -154,7 +157,7 @@ const shell = new Shell(
 /**
  * In "Nachrichten" the conversation takes the place of the map, unless a
  * message or a person is looked at on it or a place to send is chosen; in
- * "Kreativ" an open book or calendar does, in "Fotos" the photos. What goes is hidden
+ * "Kreativ" an open book, calendar or review does, in "Fotos" the photos. What goes is hidden
  * first, so that the other never has only part of the height.
  */
 function arrangeMain(): void {
@@ -162,11 +165,12 @@ function arrangeMain(): void {
   const onMap = messagePreview.shown() || pointPick.shown() || liveMap.shown();
   airspacePopup.hide();
   const photosOpen = shell.current() === "photos";
-  const covered = (open && !onMap) || booksView.hasPages() || calendarView.hasPages() || photosOpen;
+  const covered = (open && !onMap) || booksView.hasPages() || calendarView.hasPages() || reviewView.covers() || photosOpen;
   if (covered) $("map-wrap").hidden = true;
   messagesView.setActive(open, onMap);
   booksView.arrange();
   calendarView.arrange();
+  reviewView.arrange();
   libraryView.setActive(photosOpen);
   if (!covered) $("map-wrap").hidden = false;
 }
@@ -250,7 +254,7 @@ function describeError(e: unknown): string {
     const known = key in errorKeys;
     api.log("error", `${e.code}: ${e.message}`);
     // These say all there is; the core's text would add nothing for the user.
-    if (PLAIN_ERRORS.has(e.code)) return t(key);
+    if (PLAIN_ERRORS.has(e.code)) return [t(key), ...(e.reasons ?? []).map(sentence)].join(" ");
     return `${known ? t(key) : t("error.unknown")} (${e.message})`;
   }
   api.log("error", String(e));
@@ -301,6 +305,20 @@ const PLAIN_ERRORS = new Set<string>([
   "calendar_no_proposal",
   "calendar_photo",
   "calendar_photo_gone",
+  "reviews_left",
+  "review_nothing",
+  "review_too_long",
+  "review_period",
+  "review_not_here",
+  "review_recorded",
+  "review_only_day",
+  "review_month",
+  "review_finished",
+  "review_no_space",
+  "review_damaged",
+  "review_newer",
+  "review_pages",
+  "account_changed",
   "days_damaged",
   "days_newer",
   "day_text",
@@ -374,6 +392,20 @@ const errorKeys: Partial<Record<MessageKey, true>> = {
   "error.calendar_no_proposal": true,
   "error.calendar_photo": true,
   "error.calendar_photo_gone": true,
+  "error.reviews_left": true,
+  "error.review_nothing": true,
+  "error.review_too_long": true,
+  "error.review_period": true,
+  "error.review_not_here": true,
+  "error.review_recorded": true,
+  "error.review_only_day": true,
+  "error.review_month": true,
+  "error.review_finished": true,
+  "error.review_no_space": true,
+  "error.review_damaged": true,
+  "error.review_newer": true,
+  "error.review_pages": true,
+  "error.account_changed": true,
   "error.days_damaged": true,
   "error.days_newer": true,
   "error.day_text": true,
@@ -857,7 +889,7 @@ const gear = new GearView({
   showMessage: (text) => showMessage(text),
   confirm: (text) => ask(text, { kind: "warning" }),
 });
-/** What both books and calendars need of the page. */
+/** What books, calendars and reviews need of the page. */
 const workHost: WorkHost = {
   show: (section) => shell.show(section),
   current: () => shell.current(),
@@ -877,10 +909,11 @@ const workHost: WorkHost = {
   confirm: (text) => ask(text, { kind: "warning" }),
   arrange: arrangeMain,
 };
-/** Books and calendars in one list; one at a time is made. */
+/** Books, calendars and reviews in one list; one at a time is made. */
 const creativeList = new CreativeList((made) => {
   shell.setBadge("creative", made !== null, made === null ? "" : t(`${made.many}.badge`));
   booksView.setMaking(made !== null);
+  reviewView.setBusy(creativeList.whyBusy());
 });
 const booksView = new BooksView(creativeList, {
   ...workHost,
@@ -891,6 +924,7 @@ const booksView = new BooksView(creativeList, {
   labels: labelRun,
 });
 const calendarView = new CalendarView(creativeList, { ...workHost, describeError });
+const reviewView = new ReviewView(creativeList, { ...workHost, describeError });
 /** Whether the system refused notices in this session: then it is not asked again. */
 let noticesRefused = false;
 /** A notice of the system; if the system refuses, nothing happens. */
@@ -1225,6 +1259,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   packPage.reset();
   booksView.reset();
   calendarView.reset();
+  reviewView.reset();
   labelRun.reset();
   foldersPage.reset();
   peopleSettings.reset();
@@ -1246,7 +1281,7 @@ async function accountChanged(overview: AccountOverview): Promise<void> {
   }
   // The tours of the new account may still need their values; the run reports with `stats:changed`.
   api.refreshTourValues().catch(showError);
-  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh(), calendarView.refresh()]);
+  await Promise.all([stats.refresh(), gear.refresh(), messagesView.refresh(), booksView.refresh(), calendarView.refresh(), reviewView.refresh()]);
 }
 
 /** How often the accounts are read at start before the sign-in page says it failed. */
@@ -1276,6 +1311,7 @@ async function loadAccounts(): Promise<void> {
       void livePeople.refresh();
       booksView.refresh().catch(showError);
       calendarView.refresh().catch(showError);
+      reviewView.refresh().catch(showError);
       return;
     } catch (e) {
       if (read >= ACCOUNT_READS) {
@@ -1443,6 +1479,8 @@ async function start(): Promise<void> {
   await events.onBooksChanged(() => void booksView.refresh().catch(showError));
   await events.onCalendarsProgress((running) => calendarView.progress(running));
   await events.onCalendarsChanged(() => void calendarView.refresh().catch(showError));
+  await events.onReviewsProgress((running) => reviewView.progress(running));
+  await events.onReviewsChanged(() => void reviewView.refresh().catch(showError));
   await events.onFolderReading((told) => {
     foldersPage.told(told);
     libraryView.told(told);

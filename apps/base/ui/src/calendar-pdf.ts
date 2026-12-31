@@ -21,7 +21,9 @@ export class CalendarPdf extends PdfButton {
       // Something may have been changed while the file was chosen.
       write: async ({ id }: { id: string }, print: boolean, path: string) => ((await this.isStored(id)) ? core.pdf(id, print, path) : null),
     };
-    super("calendars", calendars, steps, (title) => t("calendars.file", { title: title || t("calendars.no_title") }), t("calendars.pdf.home"));
+    const home = t("calendars.pdf.home");
+    const notes = { before: () => home, after: (print: boolean) => (print ? "" : home) };
+    super("calendars", calendars, steps, (title) => t("calendars.file", { title: title || t("calendars.no_title") }), notes);
   }
 
   override clear(): void {
