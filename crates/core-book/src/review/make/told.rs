@@ -33,9 +33,15 @@ impl Source<'_> {
             texts,
             facts: told_from,
         } = done;
-        for (chapter, key) in &facts {
-            if told_from.insert(*chapter, *key) != Some(*key) {
-                texts.remove(chapter);
+        for chapter in self.chapters().filter(|chapter| is_told(chapter)) {
+            let key = facts.get(&chapter.id).copied();
+            let before = match key {
+                Some(key) => told_from.insert(chapter.id, key),
+                None => told_from.remove(&chapter.id),
+            };
+            // One that has nothing to tell any more stays plain.
+            if key.is_none() || key != before {
+                texts.remove(&chapter.id);
             }
         }
         let keep = |texts: &ChapterTexts| {
@@ -111,7 +117,7 @@ impl Source<'_> {
         for chapter in self.chapters() {
             let (these, rest) = places.split_at(chapter.days.len().min(places.len()));
             places = rest;
-            if !chapter.ticked || matches!(chapter.kind, ChapterKind::Month { .. }) {
+            if !is_told(chapter) {
                 continue;
             }
             let facts = chapter_facts(&Telling::of(chapter, these, &things));
@@ -126,6 +132,11 @@ impl Source<'_> {
     fn chapters(&self) -> impl Iterator<Item = &Chapter> {
         self.outline.chapters.iter()
     }
+}
+
+/// Whether it is in the review and has a text.
+fn is_told(chapter: &Chapter) -> bool {
+    chapter.ticked && !matches!(chapter.kind, ChapterKind::Month { .. })
 }
 
 fn chapters_plain(count: usize) -> Option<String> {

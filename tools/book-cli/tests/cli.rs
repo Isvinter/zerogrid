@@ -490,6 +490,36 @@ fn nothing_is_written_into_the_folder_of_base() {
     assert!(!home.path("buch.pdf").exists());
 }
 
+/// `media` of Base may lie on another disk.
+#[test]
+fn nothing_is_written_where_links_of_the_folder_of_base_lead() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let live = live(&home.path("xdg"));
+    let media = home.path("platte/media");
+    fs::create_dir_all(&media).unwrap();
+    fs::remove_dir(live.join("media")).unwrap();
+    symlink(&media, live.join("media")).unwrap();
+    // As a program leaves it that locks a folder.
+    symlink("nowhere", live.join("lock")).unwrap();
+    drop(open(&home.path("kopie")));
+    let book = ["folder", text(&folder)];
+    let calendar = ["calendar", text(&folder), "--begin", "2028-01", "--plain"];
+    let review = "rueckblick --data kopie --jahr 2025 --art outdoor --ohne-modell";
+    let review: Vec<&str> = review.split(' ').collect();
+    for command in [&book[..], &calendar, &review] {
+        let inside = [command, &["-o", "platte/media/a.pdf"]].concat();
+        fails(&home.run(&inside), REFUSED);
+    }
+    for command in [&calendar[..], &review] {
+        let inside = [command, &["-o", "a.pdf", "--work", "platte/media/neu"]].concat();
+        fails(&home.run(&inside), REFUSED);
+    }
+    assert!(snapshot(&media).is_empty());
+    succeeds(&home.run(&[&book[..], &["-o", "platte/a.pdf"]].concat()));
+}
+
 #[test]
 fn a_folder_without_a_database_stays_as_it_is() {
     let home = Home::new();

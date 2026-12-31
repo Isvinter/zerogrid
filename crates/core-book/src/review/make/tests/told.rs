@@ -123,3 +123,33 @@ fn a_chapter_whose_facts_changed_is_told_anew() {
     assert_eq!(texts(&made.unwrap().0), [TOLD; 3]);
     assert_eq!(model.asked(), [0; 3]);
 }
+
+#[test]
+fn a_chapter_with_nothing_left_to_tell_is_plain_again() {
+    needs_ffmpeg!();
+    let mut files = Files::year(1);
+    // On ski nothing was seen but that.
+    for photo in &mut files.input.photos {
+        if photo.words.iter().any(|word| word == "Skitour") {
+            photo.words.truncate(1);
+        }
+    }
+    let kind = ReviewKind::Mixed;
+    let mut outline = outlined(&files.input, kind);
+    let (model, mut done) = (Model::new(), ReviewDone::default());
+    let mut make = |outline: &Outline| {
+        let run = to_the_end();
+        let made = files.make("made", &order(kind), outline, &model.all(), &mut done, &run);
+        made.unwrap()
+    };
+    let first = make(&outline);
+    assert_eq!(texts(&first.0)[1..], [TOLD; 2]);
+    assert_ne!(texts(&first.0)[0], TOLD);
+    outline.chapters[0].keywords = "Emmas erste Skitage".into();
+    assert_eq!(texts(&make(&outline).0), [TOLD; 3]);
+    outline.chapters[0].keywords.clear();
+    assert!(make(&outline) == first);
+    // Nothing of it waits for another time.
+    let id = outline.chapters[0].id;
+    assert!(!done.texts.contains_key(&id) && !done.facts.contains_key(&id));
+}

@@ -122,6 +122,30 @@ fn nothing_is_written_into_the_copy() {
     }
 }
 
+/// A copy keeps the links of the folder, and `media` may lie on another disk.
+#[test]
+fn nothing_is_written_where_links_of_the_copy_lead() {
+    needs_ffmpeg();
+    let home = Home::new();
+    year(&home);
+    fs::create_dir(home.path("platte")).unwrap();
+    let media = home.path("platte/media");
+    fs::rename(home.path("kopie/media"), &media).unwrap();
+    symlink(&media, home.path("kopie/media")).unwrap();
+    let args = ["--art", "outdoor", "--ohne-modell"];
+    for more in [
+        &["-o", "platte/media/a.pdf"][..],
+        &["-o", "a.pdf", "--work", "platte/media/neu"],
+        &["-o", "a.pdf", "--seiten", "platte/media"],
+    ] {
+        let o = home.review(&[&args[..], more].concat());
+        fails(&o, "liegt in der Kopie des Datenordners");
+        assert!(snapshot(&media).is_empty(), "{more:?}");
+    }
+    // Beside it there is room.
+    succeeds(&home.review(&[&args[..], &["-o", "platte/a.pdf"]].concat()));
+}
+
 #[test]
 fn photo_folders_of_others_are_kept_apart_too() {
     needs_ffmpeg();

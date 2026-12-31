@@ -39,12 +39,14 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     live::check_data(&args.data)?;
     tours::check(&args.data)?;
     let copy = live::resolved(&args.data)?;
-    if let Some(path) = written_into(&copy, args)? {
-        return Err(format!(
-            "„{}“ liegt in der Kopie des Datenordners. Darin schreibt dieses Programm nichts, nimm \
-             einen anderen Ordner.",
-            path.display()
-        ));
+    for place in [copy].into_iter().chain(live::links_of(&args.data)?) {
+        if let Some(path) = written_into(&place, args)? {
+            return Err(format!(
+                "„{}“ liegt in der Kopie des Datenordners. Darin schreibt dieses Programm nichts, \
+                 nimm einen anderen Ordner.",
+                path.display()
+            ));
+        }
     }
     let keywords = args.stichworte.as_deref().map(keywords::read).transpose()?;
     if args.liste {

@@ -23,6 +23,8 @@ struct Live {
     /// Where its name and those of the folders above it stand, each of which
     /// may be a link to somewhere else.
     names: Vec<PathBuf>,
+    /// Where links in it lead: what is there is its own as well.
+    links: Vec<PathBuf>,
 }
 
 impl Live {
@@ -35,6 +37,7 @@ impl Live {
         Ok(Live {
             place: resolved(path)?,
             names,
+            links: links_of(path)?,
         })
     }
 
@@ -88,13 +91,42 @@ pub fn check_data(data: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a folder or file in the folder of Base; it need not exist.
+/// Refuses a folder or file in the folder of Base, or where a link in that leads; it
+/// need not exist.
 pub fn check_outside(path: &Path) -> Result<(), String> {
     let place = resolved(path)?;
-    match folders()?.iter().any(|live| live.holds(&place)) {
+    let holds = |live: &Live| {
+        let mut links = live.links.iter();
+        live.holds(&place) || links.any(|link| place.starts_with(link))
+    };
+    match folders()?.iter().any(holds) {
         true => Err(refused(path)),
         false => Ok(()),
     }
+}
+
+/// Where the links lead that lie directly in `folder`, which need not exist. One to
+/// nowhere leads to no data.
+pub fn links_of(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match folder.read_dir() {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(unresolved(folder, &e)),
+    };
+    let mut links = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| unresolved(folder, &e))?.path();
+        if entry.is_symlink() {
+            match entry.canonicalize() {
+                Ok(place) => links.push(place),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(unresolved(&entry, &e)),
+            }
+        }
+    }
+    Ok(links)
 }
 
 fn refused(path: &Path) -> String {
