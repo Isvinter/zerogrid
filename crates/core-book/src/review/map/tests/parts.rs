@@ -76,7 +76,8 @@ fn a_window_without_a_name_is_none() {
         let dir = Path::new("/nowhere");
         map_page(kind, &input, outline, named, &NoGround, dir).unwrap()
     };
-    // The next one takes its place, and its five days are told of.
+    // The next one takes its place, and its five days are told of; no plain name brings
+    // back a chapter that is not in the book.
     let page = draw(&outline, &Named::default());
     assert!(
         page.as_ref()
@@ -134,4 +135,115 @@ fn over_all_each_tile_is_asked_for_once() {
         asked.dedup();
         assert_eq!(asked.len(), all, "{side}");
     }
+}
+
+/// At home and by a far journey without a photo.
+fn unseen(months: [u8; 2], sports: &[Activity]) -> ReviewInput {
+    let mut input = at_home();
+    for day in 1..=9 {
+        let place = beside(HOME, 20.0, 0.0);
+        input
+            .tours
+            .push(hike(u128::from(day), date(4, day), place, 9.0));
+    }
+    for (number, sport) in sports.iter().enumerate() {
+        let month = if number == 0 { months[0] } else { months[1] };
+        let place = beside(NORTH, number as f64, 0.0);
+        let ends = [place, beside(place, 0.0, 8.0)];
+        let day = date(month, 1 + number as u8);
+        input
+            .tours
+            .push(tour(100 + number as u128, *sport, day, ends));
+    }
+    input
+}
+
+fn window_names(input: &ReviewInput, outline: &Outline) -> Vec<String> {
+    let (kind, dir) = (ReviewKind::Outdoor, Path::new("/nowhere"));
+    let page = map_page(kind, input, outline, &Named::default(), &NoGround, dir);
+    let page = page.unwrap().unwrap();
+    check(&page);
+    let names = page.insets.iter().map(|(_, view)| view.name.clone());
+    names.collect()
+}
+
+/// The chapters without those of the far journey, as if it had none.
+fn without_far(input: &ReviewInput) -> Outline {
+    let mut outline = outlined(input, ReviewKind::Outdoor);
+    let is_near = |day: &crate::review::OutlineDay| day.date.month() == time::Month::April;
+    outline
+        .chapters
+        .retain(|chapter| chapter.days.iter().all(is_near));
+    outline
+}
+
+#[test]
+fn a_far_journey_without_a_chapter_is_named_after_sport_and_time() {
+    use Activity::{Bike, Flight, Hike, Longboard, Mtb, Other, SkiTour};
+    for (months, sports, name) in [
+        ([5, 5], &[Hike, Hike][..], "Wandern im Mai"),
+        ([6, 7], &[Bike, Mtb, Bike], "Radfahren im Juni und Juli"),
+        ([2, 2], &[SkiTour, SkiTour, Hike], "Skitouren im Februar"),
+        (
+            [9, 12],
+            &[Bike, Bike],
+            "Radfahren von September bis Dezember",
+        ),
+        ([7, 7], &[Longboard], "Longboard im Juli"),
+        ([7, 7], &[Flight], "Fliegen im Juli"),
+        // Neither of the two is the one, and "Sonstiges" is no title.
+        (
+            [9, 12],
+            &[Hike, Bike],
+            "Unterwegs von September bis Dezember",
+        ),
+        ([7, 7], &[Other], "Unterwegs im Juli"),
+    ] {
+        let input = unseen(months, sports);
+        let names = window_names(&input, &without_far(&input));
+        assert_eq!(names, [name]);
+    }
+}
+
+#[test]
+fn a_plain_name_is_there_once() {
+    let mut input = unseen([8, 8], &[Activity::Hike; 3]);
+    for day in 11..=12 {
+        input
+            .tours
+            .push(hike(200 + u128::from(day), date(8, day), WEST, 9.0));
+    }
+    let outline = without_far(&input);
+    let names = window_names(&input, &outline);
+    assert_eq!(names, ["Wandern im August", "Wandern, 11. – 12. August"]);
+}
+
+#[test]
+fn a_long_credit_moves_all_else_up() {
+    let mut input = far_away();
+    let photos = views(1, date(2, 3), 5, "Ski", beside(HOME, -40.0, 0.0));
+    input.photos.extend(photos);
+    let kind = ReviewKind::Mixed;
+    let outline = outlined(&input, kind);
+    let dir = tempfile::tempdir().unwrap();
+    let mut ground = Drawn::new(256, |_: [f64; 2]| Some(100.0));
+    ground.credit = "© Amt für Karten und Höhen · ".repeat(100);
+    let page = map_page(
+        kind,
+        &input,
+        &outline,
+        &Named::default(),
+        &ground,
+        dir.path(),
+    );
+    let page = page.unwrap().unwrap();
+    check(&page);
+    let credit = crate::review::credit::lines(page.credit.as_deref().unwrap());
+    let room = crate::review::credit::room_of(&credit).unwrap();
+    assert!(room.y < 200.0);
+    let windows = page.insets.iter().map(|(place, _)| place);
+    let mut windows = windows.chain(page.legend.iter().map(|(place, _)| place));
+    assert!(windows.all(|place| !overlap(place, &room)));
+    let mut labels = page.main.labels.iter();
+    assert!(labels.all(|(at, name)| !overlap(&around(*at, width(name, false) * LABEL), &room)));
 }

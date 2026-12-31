@@ -193,7 +193,7 @@ fn lit(right: f32, down: f32) -> [u8; 3] {
     })
 }
 
-/// Heights spread over the pixels they are nearest to. Only one tile is held at a time.
+/// Heights spread over the pixels they are nearest to.
 struct Raster {
     /// For each pixel, row by row, weighted heights and the weights.
     sums: Vec<[f32; 2]>,

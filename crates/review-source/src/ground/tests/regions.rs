@@ -224,3 +224,22 @@ fn the_credit_names_each_once_without_markup() {
     let none = data_with(vec![Region::default()]);
     assert_eq!(Maps::open(none.path()).unwrap().credit(), None);
 }
+
+#[test]
+fn signs_written_as_words_or_numbers_are_signs_in_the_credit() {
+    let data = data_with(vec![Region::default()]);
+    let file = data.path().join("regions/a/manifest.json");
+    let manifest = fs::read_to_string(&file).unwrap();
+    let lines = r#""attribution":["&#169; &quot;Amt&quot; f&uuml;r H&#xF6;hen&nbsp;&amp;&nbsp;Wege",
+        "&copy; O&#39;Karte &ndash; A&amp;lt;B", "R&D; & Co &unknown; &#xFFFFFFFF; &#0; &"]"#;
+    let manifest = manifest.replace(r#""attribution":[]"#, lines);
+    fs::write(&file, manifest).unwrap();
+    let credit = Maps::open(data.path()).unwrap().credit().unwrap();
+    // What is no sign stays as it is.
+    let told = [
+        "© \"Amt\" für Höhen & Wege",
+        "© O'Karte – A&lt;B",
+        "R&D; & Co &unknown; &#xFFFFFFFF; &#0; &",
+    ];
+    assert_eq!(credit, told.join(" · "));
+}

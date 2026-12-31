@@ -18,7 +18,7 @@ use super::numbers::sport_name;
 use super::parts::{Parts, parts};
 use super::relief::{Asked, relief};
 use super::sheets::legend_size;
-use super::{Ground, Named, Outline, ReviewInput, ReviewKind};
+use super::{Ground, Named, Outline, ReviewInput, ReviewKind, credit};
 use crate::BookError;
 use crate::calendar::fields::{HEIGHT, WIDTH};
 use crate::picture::{encode, write_whole};
@@ -110,9 +110,12 @@ pub fn map_page(
     };
     let (area, on_main) = main;
     let on_main: Vec<&Mark> = on_main.iter().map(|at| &marks[*at]).collect();
+    let credit = ground.credit();
+    let of_credit = credit::lines(credit.as_deref().unwrap_or_default());
     let set = |told: &Told| {
         let boxes = windows.iter().map(|_| WINDOW).chain(told.size());
-        arranged(&area, &on_main, &boxes.collect::<Vec<_>>())
+        let lift = credit::lift(&of_credit);
+        arranged(&area, &on_main, &boxes.collect::<Vec<_>>(), lift)
     };
     // A line of a window may cross the page and add its sport to the legend, which then
     // takes more room; with that all may move a little.
@@ -129,7 +132,8 @@ pub fn map_page(
         (view, places) = set(&told);
     }
     let legend = places.split_off(windows.len()).pop();
-    let boxes = legend.iter().chain(&places).copied().collect();
+    let boxes = legend.iter().chain(&places).copied();
+    let boxes = boxes.chain(credit::room_of(&of_credit)).collect();
     let mut sheets = vec![Sheet::new(&marks, view, PAGE, ON_PAGE, boxes)];
     sheets.extend(windows);
     label(&names, &mut sheets);
@@ -152,8 +156,13 @@ pub fn map_page(
         insets: places.into_iter().zip(views).collect(),
         legend: legend.map(|place| (place, told.sports)),
         elsewhere: told.elsewhere,
-        credit: ground.credit(),
+        credit,
     }))
+}
+
+/// The sport a line of this colour is of.
+pub(super) fn sport_of(ink: [u8; 3]) -> Option<Activity> {
+    SPORTS.into_iter().find(|sport| ink_of(*sport) == ink)
 }
 
 /// What the legend says.

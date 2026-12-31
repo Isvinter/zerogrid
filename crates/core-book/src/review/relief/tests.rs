@@ -9,6 +9,7 @@ pub(in crate::review) struct Drawn<F> {
     side: u32,
     height: F,
     asked: RefCell<Vec<(u8, u32, u32)>>,
+    pub(in crate::review) credit: String,
 }
 
 impl<F: Fn([f64; 2]) -> Option<f32>> Drawn<F> {
@@ -18,6 +19,7 @@ impl<F: Fn([f64; 2]) -> Option<f32>> Drawn<F> {
             side,
             height,
             asked: RefCell::new(Vec::new()),
+            credit: "© Beispielkarte · Höhen: Beispiel & Söhne".into(),
         }
     }
 
@@ -48,7 +50,7 @@ impl<F: Fn([f64; 2]) -> Option<f32>> Ground for Drawn<F> {
     }
 
     fn credit(&self) -> Option<String> {
-        Some("© Beispielkarte · Höhen: Beispiel & Söhne".into())
+        Some(self.credit.clone())
     }
 }
 

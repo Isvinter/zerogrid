@@ -8,6 +8,7 @@ mod chapter_text;
 mod colours;
 mod corners;
 mod covered;
+mod credit;
 mod extent;
 mod facts;
 mod german;

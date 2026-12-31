@@ -165,7 +165,9 @@ fn town(chapter: &Chapter, stays: &[Stay]) -> Option<String> {
     };
     let first = town.name.split(' ').next().unwrap_or_default();
     let article = town.name != first && ARTICLES.contains(&first.to_lowercase().as_str());
-    let odd = article || town.name.contains(['(', '[']);
+    // Two names for one town, or a part of it, belong on a sign.
+    let is_double = [" - ", " / "].iter().any(|sign| town.name.contains(sign));
+    let odd = article || is_double || town.name.contains(['(', '[']);
     (!odd).then(|| format!("In {}", town.name))
 }
 

@@ -1,16 +1,19 @@
 //! Which part of the world gets the page and which a window. An empty ground with a few
 //! dots tells nothing, so heights or a line have to be there.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use core_track::Activity;
 use time::Date;
 
 use super::areas::{Area, ROOM, areas};
 use super::corners::FINEST;
 use super::labels::{Name, Sheet};
-use super::map::{IN_WINDOW, ON_WINDOW, WINDOW_ROOM};
+use super::map::{IN_WINDOW, ON_WINDOW, WINDOW_ROOM, sport_of};
 use super::marks::Mark;
+use super::naming::{season, span};
 use super::net::View;
+use super::numbers::sport_name;
 use super::relief::{Asked, has_heights};
 use super::{Chapter, Outline};
 use crate::calendar::lettering::clean;
@@ -54,13 +57,16 @@ pub(super) fn parts(
         return None;
     }
     let main = groups.remove(highest.unwrap_or(0));
-    let mut windows = Vec::new();
+    let mut windows: Vec<Sheet> = Vec::new();
     for group in &groups {
         if windows.len() == WINDOWS {
             break;
         }
         if tells(marks, &group.1) || is_high(group) {
-            windows.extend(window(marks, group, outline, names));
+            let title = title(marks, &group.1, outline, |title| {
+                windows.iter().any(|window| window.is_called(title))
+            });
+            windows.extend(window(marks, &group.0, title, names));
         }
     }
     Some(Parts { main, windows })
@@ -83,14 +89,12 @@ fn tells(marks: &[Mark], some: &[usize]) -> bool {
 /// `None` if nothing says what is there.
 fn window(
     marks: &[Mark],
-    (area, some): &(Area, Vec<usize>),
-    outline: &Outline,
+    area: &Area,
+    title: Option<String>,
     names: &mut Vec<Name>,
 ) -> Option<Sheet> {
     let mut sheet = Sheet::new(marks, in_window(area), WINDOW_ROOM, ON_WINDOW, Vec::new());
-    let days = some.iter().flat_map(|at| &marks[*at].days);
-    let title = main_title(outline, &days.copied().collect());
-    if let Some(title) = title.filter(|title| !title.is_empty()) {
+    if let Some(title) = title {
         let same = names.iter().position(|name| name.text == title);
         // Said once: best by a label, as that stands where it was.
         let same = same.map(|at| names.remove(at));
@@ -126,4 +130,55 @@ fn main_title(outline: &Outline, days: &BTreeSet<Date>) -> Option<String> {
     // Of equal ones the first.
     let most = chapters.rev().max_by_key(|(count, _)| *count)?;
     Some(clean(&most.1.title))
+}
+
+/// That of a chapter, or a plain one if days were only recorded and are in none. No other
+/// window has it.
+fn title(
+    marks: &[Mark],
+    some: &[usize],
+    outline: &Outline,
+    is_there: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let some = some.iter().map(|at| &marks[*at]);
+    let days = some.clone().flat_map(|mark| &mark.days).copied().collect();
+    let title = main_title(outline, &days).filter(|title| !title.is_empty());
+    if title.is_some() {
+        return title;
+    }
+    let chapters = outline.chapters.iter();
+    let told: BTreeSet<Date> = chapters.flat_map(|c| &c.days).map(|day| day.date).collect();
+    let mut sports: BTreeMap<Date, BTreeSet<&str>> = BTreeMap::new();
+    for mark in some.filter(|mark| !mark.is_dot) {
+        // "Sonstiges" would be no title.
+        let sport = sport_of(mark.ink).filter(|sport| *sport != Activity::Other);
+        for day in mark.days.iter().filter(|day| !told.contains(day)) {
+            sports
+                .entry(*day)
+                .or_default()
+                .insert(sport.map_or("", sport_name));
+        }
+    }
+    let (first, last) = (*sports.keys().next()?, *sports.keys().next_back()?);
+    let is_main = |sport: &&&str| {
+        let days = sports.values().filter(|sports| sports.contains(**sport));
+        2 * days.count() > sports.len()
+    };
+    let mut main = sports
+        .values()
+        .flatten()
+        .filter(is_main)
+        .collect::<BTreeSet<_>>()
+        .into_iter();
+    // Of two on most of the days neither is the one.
+    let sport = match (main.next(), main.next()) {
+        (Some(sport), None) if !sport.is_empty() => *sport,
+        _ => "Unterwegs",
+    };
+    let title = format!("{sport} {}", season(first, last));
+    let is_twice = is_there(&title) || outline.chapters.iter().any(|c| c.title == title);
+    Some(match is_twice {
+        true => format!("{sport}, {}", span(first, last)),
+        false => title,
+    })
 }

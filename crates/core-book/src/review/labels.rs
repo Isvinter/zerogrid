@@ -271,6 +271,10 @@ impl Sheet {
         COST_LINE * lines as f32 + COST_DOT * dots.count() as f32
     }
 
+    pub(super) fn is_called(&self, name: &str) -> bool {
+        self.name == name
+    }
+
     /// Whether anything says what is there.
     pub(super) fn is_named(&self) -> bool {
         !self.name.is_empty() || !self.labels.is_empty()

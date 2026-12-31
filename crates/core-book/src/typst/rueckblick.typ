@@ -85,7 +85,7 @@
       )
     }
     for line in it.names { name-on-map(line) }
-    if it.credit != none { name-on-map(it.credit, seam: 0.4mm) }
+    for line in it.credit { name-on-map(line, seam: 0.4mm) }
     if it.framed {
       place(rect(width: 100%, height: 100%, stroke: 1.6mm + white))
     }

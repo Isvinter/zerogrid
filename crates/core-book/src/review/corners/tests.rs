@@ -26,7 +26,7 @@ fn set(marks: &[Mark], boxes: &[(f32, f32)]) -> (View, Vec<Rect>) {
         let of = Area::of(mark).0;
         (w, n, e, s) = (w.min(of[0]), n.min(of[1]), e.max(of[2]), s.max(of[3]));
     }
-    arranged(&Area([w, n, e, s]), &marks, boxes)
+    arranged(&Area([w, n, e, s]), &marks, boxes, 0.0)
 }
 
 #[test]

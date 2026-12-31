@@ -268,12 +268,14 @@ fn a_town_nobody_can_be_in_names_nothing() {
         "Am Beispiel",
         "Im Muster",
         "Dorf (Muster)",
+        "Dorf - Muster",
+        "Dorf / Village",
         "Der Winkel",
         "An der Au",
     ] {
         assert_eq!(of(name), "Schlicht", "{name}");
     }
-    for name in ["Bad Beispiel", "Amberg", "Imst", "Derendorf"] {
+    for name in ["Bad Beispiel", "Amberg", "Imst", "Derendorf", "Muster-Dorf"] {
         assert_eq!(of(name), format!("In {name}"));
     }
 }

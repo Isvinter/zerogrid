@@ -28,8 +28,14 @@ const COST_ASIDE: f64 = 0.1;
 /// The best corner of equal ones is the first: right or left, and lower or upper.
 const CORNERS: [(bool, bool); 4] = [(true, true), (true, false), (false, true), (false, false)];
 
-/// The map of an area on the page, and where `boxes` of these sizes stand on it.
-pub(super) fn arranged(area: &Area, marks: &[&Mark], boxes: &[(f32, f32)]) -> (View, Vec<Rect>) {
+/// The map of an area on the page, and where `boxes` of these sizes stand on it, the lower
+/// ones so much higher than usual.
+pub(super) fn arranged(
+    area: &Area,
+    marks: &[&Mark],
+    boxes: &[(f32, f32)],
+    lift: f32,
+) -> (View, Vec<Rect>) {
     let fit = area.scale_for(ROOM).max(FINEST);
     let view = |scale: f64, aside: (f64, f64)| {
         let mm = View::per_metre(&View {
@@ -58,7 +64,7 @@ pub(super) fn arranged(area: &Area, marks: &[&Mark], boxes: &[(f32, f32)]) -> (V
         for x in [0.0, -1.0, 1.0] {
             for y in [0.0, -1.0, 1.0] {
                 let view = view(scale, (x, y));
-                let (hidden, places) = in_corners(&drawn, &view, boxes);
+                let (hidden, places) = in_corners(&drawn, &view, boxes, lift);
                 let hidden = match hidden {
                     0 => 0.0,
                     some => COST_HIDDEN + 100.0 * some as f64 / drawn.len() as f64,
@@ -110,12 +116,17 @@ fn drawn_on(view: &View, marks: &[&Mark], area: &Area) -> Vec<[f64; 2]> {
 
 /// Each box in a corner of its own, so that the least of what is drawn is hidden, and how
 /// much that is.
-fn in_corners(drawn: &[[f64; 2]], view: &View, boxes: &[(f32, f32)]) -> (usize, Vec<Rect>) {
+fn in_corners(
+    drawn: &[[f64; 2]],
+    view: &View,
+    boxes: &[(f32, f32)],
+    lift: f32,
+) -> (usize, Vec<Rect>) {
     let drawn: Vec<[f32; 2]> = drawn.iter().map(|at| view.place(*at)).collect();
     let choices: Vec<Vec<(usize, Rect)>> = boxes
         .iter()
         .map(|size| {
-            let corners = CORNERS.iter().map(|corner| in_corner(*corner, *size));
+            let corners = CORNERS.iter().map(|corner| in_corner(*corner, *size, lift));
             let hidden = |place: &Rect| drawn.iter().filter(|at| within(**at, place, FREE)).count();
             corners.map(|place| (hidden(&place), place)).collect()
         })
@@ -146,10 +157,14 @@ fn try_all(choices: &[Vec<(usize, Rect)>], taken: &mut Vec<usize>, best: &mut (u
     }
 }
 
-fn in_corner((right, lower): (bool, bool), (w, h): (f32, f32)) -> Rect {
+fn in_corner((right, lower): (bool, bool), (w, h): (f32, f32), lift: f32) -> Rect {
     Rect {
         x: if right { WIDTH - EDGE - w } else { EDGE },
-        y: if lower { HEIGHT - EDGE - h } else { EDGE },
+        y: if lower {
+            HEIGHT - EDGE - lift - h
+        } else {
+            EDGE
+        },
         w,
         h,
     }
