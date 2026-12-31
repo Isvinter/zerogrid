@@ -1,7 +1,7 @@
 //! Makes a review from its outline, so that it can be stopped at any time and go on
 //! later from what is finished.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -9,9 +9,10 @@ use std::sync::atomic::AtomicBool;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::taken::still_there;
 use super::{
-    Chapter, ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewWriters,
-    choose_review_colours, map_page, name_places,
+    ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewWriters,
+    choose_review_colours, entitled, map_page, name_places, taken,
 };
 use crate::BookError;
 use crate::model::Judge;
@@ -71,10 +72,10 @@ pub struct ReviewHelpers<'a> {
 /// it, so that after a [`Halt`] the same call goes on. The same `done` gives the same
 /// review, down to the bytes of its PDF.
 ///
-/// Only chapters and days with a tick are in it. A title of a chapter that is not the
-/// one [`outline`](super::outline) gives it is the user's own and stays; all others get
-/// the name of their places. The id of the review is nil: whoever stores it gives it
-/// one. Also returns what the user should know of it, in German, without names and paths.
+/// Only chapters and days with a tick are in it, and nothing of what is left out or not in
+/// `input` any more. A title of the user's own stays; all others get the name of their
+/// places. The id of the review is nil: whoever stores it gives it one. Also returns what
+/// the user should know of it, in German, without names and paths.
 ///
 /// The folder `photos` must be there: that of a deleted review must not come back.
 #[allow(clippy::too_many_arguments)]
@@ -89,15 +90,13 @@ pub fn produce_review(
     run: &ReviewRun,
 ) -> Result<(Review, Vec<String>), Halt> {
     go_on(run.stop)?;
-    let named = name_places(input, outline, ground);
-    let titles = titles(order, outline, input, &named);
-    let mut entitled = outline.clone();
-    for (chapter, title) in entitled.chapters.iter_mut().zip(titles) {
-        chapter.title = title;
-    }
+    let input = &taken(input, outline);
+    let outline = still_there(outline, input);
+    let named = name_places(input, &outline, ground);
+    let outline = &entitled(outline, &named);
     let source = Source {
         order,
-        outline: &entitled,
+        outline,
         input,
         named: &named,
         dir,
@@ -107,7 +106,7 @@ pub fn produce_review(
     remarks.extend(chosen.remarks);
 
     go_on(run.stop)?;
-    let map = map_page(order.kind, input, &entitled, &named, ground, dir)?;
+    let map = map_page(order.kind, input, outline, &named, ground, dir)?;
     go_on(run.stop)?;
     let (texts, problems) = source.texts(&helpers.writers, done, run)?;
     remarks.extend(problems);
@@ -124,23 +123,6 @@ struct Source<'a> {
     input: &'a ReviewInput,
     named: &'a Named,
     dir: &'a Path,
-}
-
-/// For each chapter its title.
-fn titles(
-    order: &ReviewOrder,
-    outline: &Outline,
-    input: &ReviewInput,
-    named: &Named,
-) -> Vec<String> {
-    let given = super::outline(input, order).chapters.into_iter();
-    let given: HashMap<Uuid, String> = given.map(|chapter| (chapter.id, chapter.title)).collect();
-    let chapters = outline.chapters.iter().zip(&named.titles);
-    let title = |(chapter, name): (&Chapter, &String)| match given.get(&chapter.id) {
-        Some(title) if *title != chapter.title => chapter.title.clone(),
-        _ => name.clone(),
-    };
-    chapters.map(title).collect()
 }
 
 #[cfg(test)]

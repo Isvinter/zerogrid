@@ -74,14 +74,14 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
     }
 }
 
-/// The recordings without pages by month, and the most on one tour. The highest point
-/// is told as the strip of its day tells it, if it was on a peak in `named`.
+/// The recordings without pages by month, if they are ticked, and the most on one tour. The
+/// highest point is told as the strip of its day tells it, if it was on a peak in `named`.
 pub fn closing(input: &ReviewInput, outline: &Outline, named: &Named) -> ClosingPage {
-    let between = Recorded::some(input, &outline.between, &outline.between);
+    let between = || Recorded::some(input, &outline.between, &outline.between);
     let peaks = reached(input, outline, named);
     let (most, others) = records(&Recorded::all(input), named, &peaks);
     ClosingPage {
-        between: bars(&between),
+        between: outline.between_ticked.then(between).as_ref().and_then(bars),
         most,
         others,
     }

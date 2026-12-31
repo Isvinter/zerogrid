@@ -5,7 +5,7 @@ use super::*;
 use crate::calendar::Cut;
 use crate::review::ReviewTour;
 use crate::review::testing::at;
-use crate::review::{ChapterKind, DayKind, Named, OUTLINE_VERSION, OutlineDay, PlannedChapter};
+use crate::review::{Chapter, ChapterKind, DayKind, Named, OutlineDay, PlannedChapter};
 use crate::review::{PlannedPage, PlannedPages};
 
 /// Date and values of each page of a chapter from 30 January to 4 February, in which on
@@ -52,15 +52,13 @@ fn review(
         title: "Geheimtitel".into(),
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days: days.to_vec(),
     };
     input.tours.iter_mut().for_each(change);
     let outline = Outline {
-        version: OUTLINE_VERSION,
         chapters: vec![chapter],
-        between: Vec::new(),
-        loose: Vec::new(),
-        hints: Vec::new(),
+        ..outlined(&ReviewInput::default(), ReviewKind::Outdoor)
     };
     let pages = pages.iter().map(|days| PlannedPage {
         cut: Cut::of(days.len())[0],

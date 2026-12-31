@@ -10,8 +10,10 @@ mod company;
 mod corners;
 mod covered;
 mod credit;
+mod edit;
 mod extent;
 mod facts;
+mod fingerprint;
 mod german;
 mod groups;
 mod home;
@@ -39,12 +41,14 @@ mod presence;
 mod proof;
 mod relief;
 mod render;
+mod renewed;
 mod sheets;
 mod shortlist;
 mod sights;
 mod spread;
 mod story;
 mod tables;
+mod taken;
 mod telling;
 #[cfg(test)]
 mod testing;
@@ -63,6 +67,8 @@ pub use book::{
 pub use chapter_text::{ChapterText, ChapterTexts, Reading};
 pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;
+pub use edit::{At, OutlineEdit, OutlineEditError, apply_outline};
+pub use fingerprint::fingerprint;
 pub use german::days_line;
 pub use input::{
     Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing,
@@ -70,17 +76,19 @@ pub use input::{
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};
-pub use named::{Named, name_places};
+pub use named::{Named, entitled, name_places};
 pub use nouns::day_name;
 pub use numbers::{chapter_values, closing, day_values, numbers, until};
 pub use outline::{
-    Chapter, ChapterKind, DayKind, Extent, OUTLINE_VERSION, Outline, OutlineDay, ReviewKind,
-    ReviewOrder, outline,
+    Chapter, ChapterKind, DayKind, Extent, LeftOut, OUTLINE_VERSION, Outline, OutlineDay,
+    ReviewKind, ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
 pub use render::{coarse, review_page, review_pdf};
+pub use renewed::renewed;
 pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
 pub use story::{ReviewWriters, TextRun};
+pub use taken::taken;
 pub use texts::{ChapterSource, write_review};
 pub use way::way_of;

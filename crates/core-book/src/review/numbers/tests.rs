@@ -69,6 +69,7 @@ fn with_days(days: &[(u8, DayKind)]) -> Outline {
         title: String::new(),
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days: days.iter().map(day).collect(),
     };
     Outline {

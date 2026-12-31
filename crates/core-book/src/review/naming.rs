@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use core_track::Activity;
 use time::{Date, Month};
 
-use super::pieces::{Draft, main_piece};
+use super::pieces::{Draft, Piece, main_piece, midnight};
 use super::{ChapterKind, DayKind};
 use crate::texts::{day_and_month, full_date, month_name};
 
@@ -55,6 +55,23 @@ pub(super) fn titles(drafts: &[Draft]) -> Vec<String> {
     }
     number(&mut titles);
     titles
+}
+
+/// Of a chapter of which no more is known than what its days are called.
+pub(super) fn plain_title(kind: ChapterKind, days: &[(Date, DayKind)]) -> String {
+    let pieces = days.iter().map(|&(date, what)| Piece {
+        date,
+        what,
+        recording: None,
+        start: midnight(date),
+        end: midnight(date),
+        ran: None,
+        begin: None,
+        finish: None,
+        photos: Vec::new(),
+        in_mountains: what == DayKind::Mountains,
+    });
+    title(&Draft::new(kind, pieces), false)
 }
 
 /// `exact`: with its days instead of its months, or with its year.

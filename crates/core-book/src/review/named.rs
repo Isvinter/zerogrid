@@ -80,6 +80,17 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
     named
 }
 
+/// The outline with the names from the map as titles, but for those of the user. It is to be
+/// shown and printed, not to be stored: a name would stay after its day has gone.
+pub fn entitled(mut outline: Outline, named: &Named) -> Outline {
+    for (chapter, title) in outline.chapters.iter_mut().zip(&named.titles) {
+        if !chapter.own_title {
+            chapter.title.clone_from(title);
+        }
+    }
+    outline
+}
+
 fn near_home(home: Option<[f64; 2]>, ground: &dyn Ground) -> Vec<String> {
     let places = home.map(|home| ground.places(home, AROUND_HOME_M));
     let mut names = Vec::new();

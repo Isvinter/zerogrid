@@ -227,6 +227,7 @@ fn name_days(input: &ReviewInput, places: Vec<Place>) -> [Option<String>; 2] {
         title: "Schlicht".into(),
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days: vec![day(1, vec![Uuid::from_u128(1)]), day(2, Vec::new())],
     }];
     let named = name_places(input, &outline, &drawn(places));

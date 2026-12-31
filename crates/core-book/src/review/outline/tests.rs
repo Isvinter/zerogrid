@@ -10,55 +10,7 @@ use crate::review::testing::*;
 use crate::review::{PhotoFrom, Standing};
 use crate::when::LocalTime;
 
-const EMMA: Uuid = Uuid::from_u128(1 << 100);
-const OMA: Uuid = Uuid::from_u128(2 << 100);
 const KINDS: [ReviewKind; 3] = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
-
-/// A year with something of everything.
-fn full() -> ReviewInput {
-    let mut input = at_home();
-    let mut id = 1;
-    let mut add = |activity, month, day, places, photos| {
-        add_tour(
-            &mut input,
-            tour(id, activity, date(month, day), places),
-            photos,
-        );
-        id += 1;
-    };
-    // To the sea and back, rounds after work, two days in the mountains.
-    add(Activity::Bike, 8, 3, [HOME, km(80.0)], 3);
-    add(Activity::Bike, 8, 4, [km(80.0), km(170.0)], 5);
-    add(Activity::Bike, 8, 6, [km(170.0), HOME], 0);
-    for day in 1..=20 {
-        add(Activity::Bike, 5, day, [HOME, HOME], 0);
-    }
-    for day in [2, 9, 16, 23] {
-        add(Activity::Hike, 9, day, [km(60.0); 2], 4);
-    }
-    // A single day, and one that was recorded.
-    let photos = views(55_000, date(11, 10), 4, "Berg", km(70.0));
-    input.photos.extend(photos);
-    let photos = views(56_000, date(9, 9), 3, "Berg", km(60.0));
-    input.photos.extend(photos);
-    let hike = input.photos.last_mut().unwrap();
-    hike.offer.persons = vec![EMMA, OMA];
-    for (i, day) in (0..).zip([5, 6, 12, 20]) {
-        let photos = views(50_000 + 100 * i, date(2, day), 6, "Skitour", km(170.0));
-        input.photos.extend(photos);
-    }
-    for day in 1..=9 {
-        let id = 60_000 + 100 * u128::from(day);
-        input.photos.extend(people(id, date(12, day), 2, HOME));
-    }
-    for day in 10..=12 {
-        let id = 60_000 + 100 * u128::from(day);
-        input.photos.extend(people(id, date(4, day), 5, km(400.0)));
-    }
-    let flight = flight(500, date(7, 1), km(50.0));
-    input.flights.push(flight);
-    input
-}
 
 #[test]
 fn an_empty_year_is_an_empty_outline() {
@@ -274,6 +226,29 @@ fn chapters_keep_their_id_and_an_outline_can_be_stored() {
     let order = order(ReviewKind::Mixed);
     let json = serde_json::to_string(&order).unwrap();
     assert!(serde_json::from_str::<ReviewOrder>(&json).unwrap() == order);
+}
+
+#[test]
+fn a_list_from_before_it_could_be_changed_is_read() {
+    let mut outline = outlined(&full(), ReviewKind::Mixed);
+    // Only a new list has to have these.
+    outline.between_days.clear();
+    let mut json = serde_json::to_value(&outline).unwrap();
+    let list = json.as_object_mut().unwrap();
+    for field in [
+        "between_ticked",
+        "left_out",
+        "emptied",
+        "between_days",
+        "changed",
+    ] {
+        assert!(list.remove(field).is_some(), "{field}");
+    }
+    for chapter in list["chapters"].as_array_mut().unwrap() {
+        let chapter = chapter.as_object_mut().unwrap();
+        assert!(chapter.remove("own_title").is_some());
+    }
+    assert!(serde_json::from_value::<Outline>(json).unwrap() == outline);
 }
 
 #[test]

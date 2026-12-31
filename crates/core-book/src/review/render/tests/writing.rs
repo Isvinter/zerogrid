@@ -209,7 +209,7 @@ fn half_a_page_of_records_is_in_the_middle() {
     review.closing.most.clear();
     review.closing.others.clear();
     let (left, text) = ends(&review);
-    assert!(left > 90.0 && !text.contains("Meiste"), "{left}");
+    assert!(left > 90.0 && !text.contains("Höhepunkte"), "{left}");
     // Thirteen months, if it begins in the middle of one.
     let between: &mut BetweenBars = review.closing.between.as_mut().unwrap();
     between.months.push(between.months[0].clone());
@@ -226,6 +226,20 @@ fn many_rows_stay_on_the_page() {
     let between = review.closing.between.as_mut().unwrap();
     between.months = [between.months.clone(), between.months.clone()].concat();
     check_all(&review);
+}
+
+#[test]
+fn the_records_are_called_the_same_whatever_they_are() {
+    let mut review = sample(ReviewKind::Outdoor);
+    for sports in [true, false] {
+        if !sports {
+            review.closing.most.clear();
+        }
+        let dir = folder(&review);
+        let t = set(&review, &[ReviewPage::Closing], 0, dir.path(), DPI, 0.0).unwrap();
+        let text = all_text(&t, 0);
+        assert!(text.contains("Höhepunkte") && !text.contains("Das Meiste"));
+    }
 }
 
 #[test]

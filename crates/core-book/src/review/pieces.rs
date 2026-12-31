@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use core_track::Activity;
 use time::Date;
@@ -11,7 +12,7 @@ use super::home::is_away;
 use super::outdoor::outdoor_days;
 use super::words::usable;
 use super::{
-    ChapterKind, DayKind, LinePoint, PhotoFrom, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto,
+    ChapterKind, DayKind, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewKind, ReviewPhoto,
     ReviewTour, Standing,
 };
 use crate::calendar::{same_burst, shows_people};
@@ -160,12 +161,11 @@ pub(super) fn of_family(photo: &ReviewPhoto) -> bool {
 }
 
 /// Everything of the period, in the order of time, whatever a review takes of it.
-pub(super) fn pieces<'a>(
-    input: &'a ReviewInput,
-    order: &ReviewOrder,
+pub(super) fn pieces(
+    input: &ReviewInput,
+    period: RangeInclusive<Date>,
     home: Option<[f64; 2]>,
-) -> Vec<Piece<'a>> {
-    let period = order.from..=order.to;
+) -> Vec<Piece<'_>> {
     let in_period = |time: LocalTime| period.contains(&time.date());
     let mut photos: Vec<_> = input.photos.iter().collect();
     photos.retain(|photo| in_period(photo.offer.taken));
@@ -186,26 +186,16 @@ pub(super) fn pieces<'a>(
         .iter()
         .filter(|tour| tour.standing != Standing::LeftOut);
     for tour in tours.filter(|tour| in_period(tour.start)) {
-        let whole = Piece {
-            in_mountains: tour.activity == Activity::Hike && ascent(tour) >= MOUNTAIN_ASCENT_M,
-            ..recording(
-                tour.id,
-                DayKind::Tour(tour.activity),
-                (tour.start, tour.end),
-            )
-        };
         let photos = recorded.remove(&tour.id).unwrap_or_default();
-        pieces.extend(by_day(whole, &tour.line, photos));
+        pieces.extend(of_tour(tour, photos));
     }
     for flight in input
         .flights
         .iter()
         .filter(|flight| in_period(flight.start))
     {
-        let id = flight.values.id;
-        let whole = recording(id, DayKind::Flight, (flight.start, flight.end));
-        let photos = recorded.remove(&id).unwrap_or_default();
-        pieces.extend(by_day(whole, &flight.line, photos));
+        let photos = recorded.remove(&flight.values.id).unwrap_or_default();
+        pieces.extend(of_flight(flight, photos));
     }
     for (date, what, ids) in outdoor_days(input, home) {
         let Some(photos) = free.get_mut(&date) else {
@@ -227,6 +217,38 @@ pub(super) fn pieces<'a>(
     pieces.retain(|piece: &Piece| period.contains(&piece.date));
     pieces.sort_by_key(|piece| (piece.date, piece.start, piece.recording, piece.what.rank()));
     pieces
+}
+
+/// A tour or flight with all its photos, by day; empty if there is none with this id.
+pub(super) fn of_recording(input: &ReviewInput, id: Uuid) -> Vec<Piece<'_>> {
+    let photos = |from: PhotoFrom| {
+        let photos = input.photos.iter().filter(|photo| photo.from == from);
+        let mut photos: Vec<&ReviewPhoto> = photos.collect();
+        photos.sort_by_key(|photo| in_time(photo));
+        photos
+    };
+    if let Some(tour) = input.tours.iter().find(|tour| tour.id == id) {
+        return of_tour(tour, photos(PhotoFrom::Tour(id)));
+    }
+    let flight = input.flights.iter().find(|flight| flight.values.id == id);
+    flight.map_or(Vec::new(), |flight| {
+        of_flight(flight, photos(PhotoFrom::Flight(id)))
+    })
+}
+
+fn of_tour<'a>(tour: &ReviewTour, photos: Vec<&'a ReviewPhoto>) -> Vec<Piece<'a>> {
+    let what = DayKind::Tour(tour.activity);
+    let whole = Piece {
+        in_mountains: tour.activity == Activity::Hike && ascent(tour) >= MOUNTAIN_ASCENT_M,
+        ..recording(tour.id, what, (tour.start, tour.end))
+    };
+    by_day(whole, &tour.line, photos)
+}
+
+fn of_flight<'a>(flight: &ReviewFlight, photos: Vec<&'a ReviewPhoto>) -> Vec<Piece<'a>> {
+    let times = (flight.start, flight.end);
+    let whole = recording(flight.values.id, DayKind::Flight, times);
+    by_day(whole, &flight.line, photos)
 }
 
 fn ascent(tour: &ReviewTour) -> f64 {

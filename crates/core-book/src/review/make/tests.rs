@@ -19,6 +19,7 @@ use crate::review::{
 use crate::select::Judgement;
 use crate::store::PHOTOS;
 
+mod left_out;
 mod missing;
 mod pages;
 mod placed;

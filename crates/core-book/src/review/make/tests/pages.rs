@@ -189,6 +189,7 @@ fn a_title_of_the_user_stays() {
     let mut outline = outlined(&files.input, kind);
     let others: Vec<String> = outline.chapters.iter().map(|c| c.title.clone()).collect();
     outline.chapters[1].title = "Emmas Reise".into();
+    outline.chapters[1].own_title = true;
     let mut done = ReviewDone::default();
     let model = Model::new();
     let run = to_the_end();

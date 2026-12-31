@@ -75,6 +75,7 @@ fn year(dice: &mut Dice) -> (ReviewInput, Outline, Named) {
             title: "Eine Überschrift ".repeat(1 + dice.below(5)),
             keywords: String::new(),
             ticked: true,
+            own_title: false,
             days: vec![of_day],
         });
     }

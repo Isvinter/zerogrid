@@ -52,6 +52,7 @@ impl Made {
                 title: "Geheimtitel".into(),
                 keywords: String::new(),
                 ticked: true,
+                own_title: false,
                 days: Vec::new(),
             },
             input: at_home(),

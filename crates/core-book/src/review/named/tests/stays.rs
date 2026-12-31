@@ -37,6 +37,7 @@ pub fn journey(days: &[&[([f64; 2], usize)]], from: PhotoFrom, places: Vec<Place
         title: "Schlicht".into(),
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days: made,
     }];
     name_places(&input, &outline, &drawn(places))
