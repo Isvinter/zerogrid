@@ -9,14 +9,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use core_book::review::{Ground, Heights, Place, PlaceKind};
 use core_maps::mvt::{Geometry, decode_layer};
 use core_maps::{Layer, RegionStore};
-use core_search::{Category, Kind, POSTCODE_SUBTYPE, SearchIndex};
+use core_search::{Category, Kind, POSTCODE_SUBTYPE, SearchIndex, normalize};
 use core_track::geo::haversine_m;
 use serde_json::{Map, Value};
 
 use crate::SourceError;
 
-/// The zoom whose tiles have every peak.
-const PEAK_ZOOM: u8 = 14;
+/// The zoom whose tiles have every peak and hut.
+const SPOT_ZOOM: u8 = 14;
 /// Entries of a search index are read by the tiles of this zoom, some 25 km wide.
 const ENTRY_ZOOM: u8 = 10;
 /// Nothing is looked for further away.
@@ -25,9 +25,11 @@ const FARTHEST_M: f64 = 20_000.0;
 const M_PER_DEG: f64 = 110_000.0;
 /// Things of one name this near are one: neighbouring regions are of different days.
 const SAME_NAME_M: f64 = 100.0;
+/// Of a hut one has the house and another the entrance, and not quite the same name.
+const SAME_HUT_M: f64 = 200.0;
 /// And so near whatever their names.
 const SAME_SPOT_M: f64 = 10.0;
-/// Of peaks and of entries, some 20 MB each.
+/// Of what the tiles have and of entries, some 20 MB each.
 const PLACES_KEPT: usize = 200_000;
 /// 64 MB.
 const HEIGHTS_KEPT: usize = 16 << 20;
@@ -41,14 +43,15 @@ pub struct Maps {
     store: RegionStore,
     /// With what each region covers: west, south, east, north.
     indexes: Vec<([f64; 4], Mutex<SearchIndex>)>,
-    peaks: Kept<Vec<Place>>,
+    /// Peaks, passes and huts of the tiles.
+    spots: Kept<Vec<Place>>,
+    /// Huts and settlements of the indexes.
     entries: Kept<Vec<Place>>,
     heights: Kept<Option<Heights>>,
 }
 
 impl Maps {
-    /// The maps of a data folder. A region without a search index has no huts and
-    /// settlements.
+    /// The maps of a data folder. A region without a search index has no settlements.
     pub fn open(data_dir: &Path) -> Result<Maps, SourceError> {
         let store = RegionStore::open(&data_dir.join("regions"))
             .map_err(|error| SourceError::Maps(error.code()))?;
@@ -61,17 +64,31 @@ impl Maps {
         Ok(Maps {
             indexes: indexes.collect(),
             store,
-            peaks: Kept::new(PLACES_KEPT),
+            spots: Kept::new(PLACES_KEPT),
             entries: Kept::new(PLACES_KEPT),
             heights: Kept::new(HEIGHTS_KEPT),
         })
     }
 
-    /// Peaks and passes of a tile, also those on its edge.
-    fn peaks_of(&self, (z, x, y): Tile) -> Vec<Place> {
+    /// Peaks, passes and huts of a tile, also those on its edge. The search index takes a
+    /// hut that is also a restaurant for just that.
+    fn spots_of(&self, tile: Tile) -> Vec<Place> {
+        let mut found = self.points_of(Layer::Basemap, "mountain_peak", tile, peak);
+        found.extend(self.points_of(Layer::Outdoor, "poi", tile, hut));
+        found
+    }
+
+    /// What `read` makes of the properties and places of the points of a layer.
+    fn points_of(
+        &self,
+        archive: Layer,
+        name: &str,
+        (z, x, y): Tile,
+        read: fn(&Map<String, Value>, [f64; 2]) -> Option<Place>,
+    ) -> Vec<Place> {
         let mut found = Vec::new();
-        for tile in self.store.tiles(Layer::Basemap, z, x, y) {
-            let Some(layer) = decode_layer(&tile, "mountain_peak") else {
+        for tile in self.store.tiles(archive, z, x, y) {
+            let Some(layer) = decode_layer(&tile, name) else {
                 continue;
             };
             let part = |value: i32| f64::from(value) / f64::from(layer.extent);
@@ -86,7 +103,7 @@ impl Maps {
                     continue;
                 }
                 let at = position(z, f64::from(x) + right, f64::from(y) + down);
-                found.extend(peak(&feature.props, at));
+                found.extend(read(&feature.props, at));
             }
         }
         found
@@ -131,12 +148,12 @@ impl Ground for Maps {
         }
         let within_m = within_m.min(FARTHEST_M);
         let weight = |places: &Vec<Place>| places.len() + 1;
-        let peaks = tiles_around(PEAK_ZOOM, at, within_m).into_iter();
-        let peaks = peaks.map(|tile| self.peaks.get(tile, weight, || self.peaks_of(tile)));
+        let spots = tiles_around(SPOT_ZOOM, at, within_m).into_iter();
+        let spots = spots.map(|tile| self.spots.get(tile, weight, || self.spots_of(tile)));
         let entries = tiles_around(ENTRY_ZOOM, at, within_m).into_iter();
         let entries = entries.map(|tile| self.entries.get(tile, weight, || self.entries_of(tile)));
         let mut near: Vec<(f64, Place)> = Vec::new();
-        for places in peaks.chain(entries) {
+        for places in spots.chain(entries) {
             for place in places.iter() {
                 let away = metres(at, place.at);
                 if away <= within_m {
@@ -164,22 +181,38 @@ impl Ground for Maps {
 /// What a feature of the layer of peaks is, if it is a peak or a pass with a name.
 fn peak(props: &Map<String, Value>, at: [f64; 2]) -> Option<Place> {
     let kind = match props.get("class")?.as_str()? {
-        "peak" => PlaceKind::Peak,
+        "peak" | "volcano" => PlaceKind::Peak,
         "saddle" => PlaceKind::Pass,
         _ => return None,
     };
     let mut names = ["name_de", "name"].into_iter();
     let name = names.find_map(|key| tidy(props.get(key)?.as_str()?))?;
-    let ele = props.get("ele").and_then(Value::as_f64);
-    // Of the earth, from the Dead Sea to Mount Everest.
-    let ele = ele.filter(|ele| (-450.0..8_900.0).contains(ele));
-    let ele = ele.map(|ele| ele.round() as i32);
     Some(Place {
         name,
         kind,
         at,
-        ele,
+        ele: height(props),
     })
+}
+
+/// What a feature of the points for outdoors is, if it is a hut with a name.
+fn hut(props: &Map<String, Value>, at: [f64; 2]) -> Option<Place> {
+    let ("alpine_hut" | "wilderness_hut") = props.get("kind")?.as_str()? else {
+        return None;
+    };
+    Some(Place {
+        name: tidy(props.get("name")?.as_str()?)?,
+        kind: PlaceKind::Hut,
+        at,
+        ele: height(props),
+    })
+}
+
+fn height(props: &Map<String, Value>) -> Option<i32> {
+    let ele = props.get("ele")?.as_f64()?;
+    // Of the earth, from the Dead Sea to Mount Everest.
+    let known = (-450.0..8_900.0).contains(&ele);
+    known.then(|| ele.round() as i32)
 }
 
 /// What an entry of the search index is, if it is a hut or a settlement.
@@ -199,15 +232,21 @@ fn tidy(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// `near`, the nearest first, without what is there twice.
+/// `near`, the nearest first, without what is there twice. The place is that of the
+/// nearer one, the name that of the one with a height.
 fn each_once(near: Vec<(f64, Place)>) -> Vec<Place> {
     let mut kept: Vec<(f64, Place)> = Vec::new();
     for (away, place) in near {
         // What is the same is about as far away.
         let before = kept.iter_mut().rev();
-        let mut before = before.take_while(|(other, _)| away - other <= SAME_NAME_M);
+        let mut before = before.take_while(|(other, _)| away - other <= SAME_HUT_M);
         match before.find(|(_, other)| same(other, &place)) {
-            Some((_, other)) => other.ele = other.ele.or(place.ele),
+            Some((_, other)) => {
+                if other.ele.is_none() && place.ele.is_some() {
+                    other.name = place.name;
+                    other.ele = place.ele;
+                }
+            }
             None => kept.push((away, place)),
         }
     }
@@ -215,8 +254,28 @@ fn each_once(near: Vec<(f64, Place)>) -> Vec<Place> {
 }
 
 fn same(a: &Place, b: &Place) -> bool {
+    if a.kind != b.kind {
+        return false;
+    }
     let apart = metres(a.at, b.at);
-    a.kind == b.kind && (apart <= SAME_SPOT_M || (a.name == b.name && apart <= SAME_NAME_M))
+    let of_one_name = match a.kind {
+        PlaceKind::Hut => apart <= SAME_HUT_M && alike(&a.name, &b.name),
+        _ => apart <= SAME_NAME_M && a.name == b.name,
+    };
+    apart <= SAME_SPOT_M || of_one_name
+}
+
+/// Whether two names are the same but for how they are written, or one has more to it,
+/// as the name in another language.
+fn alike(a: &str, b: &str) -> bool {
+    let letters = |name: &str| {
+        let name = name.to_lowercase().replace('ä', "ae");
+        let name = name.replace('ö', "oe").replace('ü', "ue");
+        normalize(&name).replace(' ', "")
+    };
+    let (one, other) = (letters(a), letters(b));
+    let within = |short: &str, long: &str| !short.is_empty() && long.contains(short);
+    a == b || within(&one, &other) || within(&other, &one)
 }
 
 fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {

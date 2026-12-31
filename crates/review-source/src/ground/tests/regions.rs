@@ -97,6 +97,7 @@ fn damaged_regions_do_not_hide_the_whole_ones() {
     let tile = peaks_tile(&[([2048, 2048], &props)]);
     let damaged = Region {
         basemap: vec![(14, TILE.0, TILE.1, tile[..tile.len() / 2].to_vec())],
+        outdoor: vec![(14, TILE.0, TILE.1, b"no tile".to_vec())],
         dem: vec![(3, 4, 2, b"no picture".to_vec())],
         entries: Vec::new(),
     };

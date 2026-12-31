@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+mod huts;
 mod keeping;
 mod regions;
 
@@ -162,6 +163,7 @@ type Tiles = Vec<(u8, u32, u32, Vec<u8>)>;
 #[derive(Default)]
 struct Region {
     basemap: Tiles,
+    outdoor: Tiles,
     dem: Tiles,
     entries: Vec<Entry>,
 }
@@ -183,6 +185,7 @@ fn data_with(regions: Vec<Region>) -> TempDir {
         fs::create_dir_all(&dir).unwrap();
         for (name, tile_type, tiles) in [
             ("basemap.pmtiles", TileType::Mvt, region.basemap),
+            ("outdoor.pmtiles", TileType::Mvt, region.outdoor),
             ("dem.pmtiles", TileType::Png, region.dem),
         ] {
             let bounds = [-180.0, -85.0, 180.0, 85.0];
@@ -194,7 +197,13 @@ fn data_with(regions: Vec<Region>) -> TempDir {
             writer.add(entry).unwrap();
         }
         writer.finish().unwrap();
-        let files = ["basemap.pmtiles", "dem.pmtiles", "search.sqlite"].map(|name| {
+        let files = [
+            "basemap.pmtiles",
+            "outdoor.pmtiles",
+            "dem.pmtiles",
+            "search.sqlite",
+        ];
+        let files = files.map(|name| {
             let size = fs::metadata(dir.join(name)).unwrap().len();
             let sum = "0".repeat(64);
             format!(r#"{{"name":"{name}","size":{size},"sha256":"{sum}"}}"#)
@@ -286,6 +295,15 @@ fn peaks_and_passes_have_name_kind_place_and_height() {
     let [lat, lon] = found[1].at;
     let there = spot([2048, 2148]);
     assert!((lat - there[0]).abs() < 1e-9 && (lon - there[1]).abs() < 1e-9);
+}
+
+#[test]
+fn a_volcano_is_a_peak() {
+    let props: &[(&str, Is)] = &[("class", Text("volcano")), ("name", Text("Feuerberg"))];
+    let data = data_with(vec![Region::peaks(&[([2048, 2048], props)])]);
+    let found = around(&Maps::open(data.path()).unwrap(), 500.0);
+    assert_eq!(names(&found), ["Feuerberg"]);
+    assert_eq!(found[0].kind, PlaceKind::Peak);
 }
 
 #[test]
