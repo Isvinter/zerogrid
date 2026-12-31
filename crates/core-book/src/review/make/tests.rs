@@ -13,7 +13,9 @@ use crate::picture::tests::needs_ffmpeg;
 use crate::render::Purpose;
 use crate::review::telling::testing::Made;
 use crate::review::testing::{add_tour, at_home, date, km, order, outlined, people, tour, views};
-use crate::review::{ChapterText, NoGround, ReviewKind, ReviewPage, review_pdf};
+use crate::review::{
+    ChapterText, Heights, NoGround, Place, Reading, ReviewKind, ReviewPage, review_pdf,
+};
 use crate::select::Judgement;
 use crate::store::PHOTOS;
 
@@ -49,6 +51,25 @@ fn drawn(number: usize) -> RgbImage {
 struct Files {
     dir: TempDir,
     input: ReviewInput,
+    ground: Box<dyn Ground>,
+}
+
+/// Slopes everywhere, and no names.
+struct Hills;
+
+impl Ground for Hills {
+    fn places(&self, _: [f64; 2], _: f64) -> Vec<Place> {
+        Vec::new()
+    }
+
+    fn heights(&self, _: u8, _: u32, _: u32) -> Option<Heights> {
+        let side = 256;
+        let metres = (0..side * side).map(|i| 500.0 + 4.0 * (i % side % 100) as f32);
+        Some(Heights {
+            side,
+            metres: metres.collect(),
+        })
+    }
 }
 
 impl Files {
@@ -58,29 +79,39 @@ impl Files {
             photo.offer.file = dir.path().join(format!("private-{number}.png"));
             drawn(number).save(&photo.offer.file).unwrap();
         }
-        Files { dir, input }
+        let ground = Box::new(NoGround);
+        Files { dir, input, ground }
     }
 
     /// Three days on ski in February, three with the family in June, four by bike in
-    /// August with so many photos each, and in October the family at home.
+    /// August with so many photos each, and in October the family at home. Each of the
+    /// journeys has something to tell of.
     fn year(of_day: u128) -> Files {
         let mut input = at_home();
         for day in 3..=6 {
             let way = [km(100.0 + f64::from(day)), km(101.0 + f64::from(day))];
             let tour = tour(day.into(), Activity::Bike, date(8, day), way);
-            add_tour(&mut input, Made::with_values(tour, 60_000.0, 500.0), of_day);
+            let mut tour = Made::with_values(tour, 60_000.0, 500.0);
+            tour.notes.push("Gegenwind bis zum Abend".into());
+            add_tour(&mut input, tour, of_day);
         }
         input.photos.extend(people(5_000, date(10, 3), 4, km(1.0)));
-        for week in 0..3 {
-            let ski = views(
+        for (week, (snowy, sunny)) in
+            (0..).zip([("See", "Burg"), ("Schneefeld", "Strand"), ("Alm", "Kirche")])
+        {
+            let mut ski = views(
                 6_000 + 10 * week,
                 date(2, 2 + 7 * week as u8),
                 3,
                 "Skitour",
                 km(90.0),
             );
+            let day = date(6, 10 + week as u8);
+            let mut away = people(7_000 + 10 * week, day, 2, km(150.0));
+            // Something to tell of; a chapter without it is not written.
+            ski.iter_mut().for_each(|p| p.words.push(snowy.into()));
+            away.iter_mut().for_each(|p| p.words.push(sunny.into()));
             input.photos.extend(ski);
-            let away = people(7_000 + 10 * week, date(6, 10 + week as u8), 2, km(150.0));
             input.photos.extend(away);
         }
         Files::of(input)
@@ -106,7 +137,7 @@ impl Files {
             order,
             outline,
             &self.input,
-            &NoGround,
+            &*self.ground,
             &dir,
             helpers,
             done,
@@ -246,7 +277,10 @@ fn texts(review: &Review) -> Vec<&str> {
 #[test]
 fn debug_of_what_is_done_shows_nothing_private() {
     let mut done = ReviewDone::default();
-    let text = ChapterText::Draft("Geheimtext".into());
+    let text = ChapterText::Draft {
+        text: "Geheimtext".into(),
+        reading: Reading::default(),
+    };
     done.texts.insert(Uuid::from_u128(1), text);
     done.photos
         .unreadable

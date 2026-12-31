@@ -8,6 +8,7 @@ mod course;
 mod going_on;
 mod gone;
 mod proving;
+mod stopped;
 mod writing;
 
 const FACTS: &str = "\
@@ -126,10 +127,18 @@ struct Outcome {
 /// By chapter, whether there is a `d`raft or a `f`inished text.
 fn stages(done: &ChapterTexts) -> String {
     let stage = |text: &ChapterText| match text {
-        ChapterText::Draft(_) => 'd',
+        ChapterText::Draft { .. } => 'd',
         ChapterText::Finished { .. } => 'f',
     };
     done.values().map(stage).collect()
+}
+
+/// One nobody has begun to read.
+fn draft(text: &str) -> ChapterText {
+    ChapterText::Draft {
+        text: text.to_owned(),
+        reading: Reading::default(),
+    }
 }
 
 fn finished(text: Option<&str>, proved: bool) -> ChapterText {

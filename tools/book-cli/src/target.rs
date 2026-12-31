@@ -96,21 +96,21 @@ fn there_already(pdf: &Path) -> String {
     )
 }
 
-/// What of a PDF and of folders would be written into the folder `photos`, wherever
-/// links lead; `photos` is without any.
+/// What of a PDF and of folders would be written into the folder `place`, wherever
+/// links lead; `place` is without any.
 pub fn inside<'a>(
-    photos: &Path,
+    place: &Path,
     pdf: Option<&'a Path>,
     folders: &[&'a Option<PathBuf>],
 ) -> Result<Option<&'a Path>, String> {
     // The name of the PDF is written, even if there is a link of this name.
     if let Some(pdf) = pdf
-        && live::name_place(pdf)?.starts_with(photos)
+        && live::name_place(pdf)?.starts_with(place)
     {
         return Ok(Some(pdf));
     }
     for folder in folders.iter().copied().flatten() {
-        if live::resolved(folder)?.starts_with(photos) {
+        if live::resolved(folder)?.starts_with(place) {
             return Ok(Some(folder));
         }
     }

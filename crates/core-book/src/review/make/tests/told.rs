@@ -54,7 +54,10 @@ fn without_a_prover_no_text_of_a_model_is_printed() {
             .for_each(|kept| *kept = text.clone());
         done
     };
-    let draft = ChapterText::Draft(TOLD.into());
+    let draft = ChapterText::Draft {
+        text: TOLD.into(),
+        reading: Reading::default(),
+    };
     let finished = ChapterText::Finished {
         text: Some(TOLD.into()),
         proved: false,

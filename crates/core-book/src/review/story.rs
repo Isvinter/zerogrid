@@ -6,9 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use uuid::Uuid;
 
-use super::chapter_text::{ChapterText, ChapterTexts};
+use super::chapter_text::{ChapterText, ChapterTexts, Reading};
 use super::orders::{again_order, example_sentences, first_order, next_order};
-use super::proof::{Finding, Findings, Proved};
+use super::proof::{Finding, Findings, Proved, key_of};
 use crate::BookError;
 use crate::checks::ChapterRules;
 use crate::model::{ModelError, Proof, Prover, Writer};
@@ -34,8 +34,8 @@ pub struct TextRun<'a> {
     /// Hears how many steps of all are done: with a prover two for each
     /// chapter, written and checked, else one.
     pub progress: &'a dyn Fn(Stage, usize, usize),
-    /// Called after each text that is written, and each that is finished. If it
-    /// fails, the work stops.
+    /// Called after each text that is written, each sentence that is read and each
+    /// text that is finished. If it fails, the work stops.
     pub keep: &'a dyn Fn(&ChapterTexts) -> Result<(), BookError>,
     /// Read before each request to a model.
     pub stop: &'a AtomicBool,
@@ -125,12 +125,10 @@ struct Draft<'a> {
     /// What its text may rest on, as both models see it.
     known: String,
     order: String,
-    /// What was written of it in a run before, to be read now. That is the last
-    /// text: a better one of an earlier turn is forgotten.
+    /// What was written of it in a run before, to be read now.
     begun: Option<Vec<String>>,
-    findings: Findings,
-    /// The sentences that stand, of the best text so far.
-    best: Vec<String>,
+    /// Its turn is the one it is in, its best text the best so far.
+    reading: Reading,
 }
 
 /// What came of one turn of the writer.
@@ -147,10 +145,26 @@ impl<'a> Draft<'a> {
         Draft {
             subject,
             order: first_order(&known),
+            reading: Reading {
+                known: key_of(&known),
+                turn: 1,
+                ..Reading::default()
+            },
             known,
             begun: None,
-            findings: Findings::default(),
-            best: Vec::new(),
+        }
+    }
+
+    /// Takes over what a run before has of it.
+    fn go_on_with(&mut self, kept: &ChapterText, examples: &[String]) {
+        // The facts may be others by now.
+        let rest = kept.text().map(|text| self.rules(examples).rest(text));
+        self.begun = rest.filter(|rest| !rest.is_empty());
+        if let ChapterText::Draft { reading, .. } = kept
+            && self.begun.is_some()
+            && reading.known == self.reading.known
+        {
+            self.reading = reading.clone();
         }
     }
 
@@ -181,20 +195,27 @@ impl Course<'_> {
         }
     }
 
-    fn drafted(&mut self, draft: &Draft, sentences: &[String]) -> Result<(), BookError> {
-        let text = ChapterText::Draft(sentences.join(" "));
-        self.done.insert(draft.subject.id, text);
+    fn drafted(
+        &mut self,
+        subject: &Subject,
+        sentences: &[String],
+        reading: Reading,
+    ) -> Result<(), BookError> {
+        let text = sentences.join(" ");
+        let text = ChapterText::Draft { text, reading };
+        self.done.insert(subject.id, text);
         (self.run.keep)(self.done)
     }
 
     fn has_draft(&self, draft: &Draft) -> bool {
         let there = self.done.get(&draft.subject.id);
-        matches!(there, Some(ChapterText::Draft(_)))
+        matches!(there, Some(ChapterText::Draft { .. }))
     }
 
     /// Nothing better will come of it.
     fn finish(&mut self, draft: &Draft) -> Result<(), BookError> {
-        let text = (!draft.best.is_empty()).then(|| draft.best.join(" "));
+        let best = &draft.reading.best;
+        let text = (!best.is_empty()).then(|| best.join(" "));
         let proved = self.proves;
         let text = ChapterText::Finished { text, proved };
         self.done.insert(draft.subject.id, text);
@@ -203,8 +224,9 @@ impl Course<'_> {
 
     /// Something better may come of it another time.
     fn leave(&mut self, draft: &Draft) {
-        if !draft.best.is_empty() {
-            self.parts.insert(draft.subject.id, draft.best.join(" "));
+        let best = &draft.reading.best;
+        if !best.is_empty() {
+            self.parts.insert(draft.subject.id, best.join(" "));
         }
     }
 }
@@ -227,11 +249,10 @@ impl Desk<'_> {
                 continue;
             }
             // Without a prover a draft is written anew: one may have refused it.
-            let begun = kept.filter(|_| proves).and_then(ChapterText::text);
             let mut draft = Draft::of(subject);
-            // The facts may be others by now.
-            let rest = begun.map(|text| draft.rules(&self.examples).rest(text));
-            draft.begun = rest.filter(|rest| !rest.is_empty());
+            if let Some(kept) = kept.filter(|_| proves) {
+                draft.go_on_with(kept, &self.examples);
+            }
             if draft.begun.is_some() || self.writers.writer.is_some() {
                 drafts.push(draft);
             }
@@ -248,9 +269,10 @@ impl Desk<'_> {
         if !drafts.is_empty() || self.writers.writer.is_some() && finished > 0 {
             (self.run.progress)(Stage::Texts, course.seen, course.all);
         }
-        for turn in 1..=TURNS {
-            let written = self.write_turn(drafts, turn == 1, &mut course)?;
-            drafts = self.prove_turn(written, turn == TURNS, &mut course)?;
+        // One that a run before had begun may be some turns ahead of the others.
+        while !drafts.is_empty() {
+            let written = self.write_turn(drafts, &mut course)?;
+            drafts = self.prove_turn(written, &mut course)?;
         }
         Ok(course.parts)
     }
@@ -259,13 +281,12 @@ impl Desk<'_> {
     fn write_turn<'d>(
         &self,
         drafts: Vec<Draft<'d>>,
-        first: bool,
         course: &mut Course,
     ) -> Result<Vec<(Draft<'d>, Vec<String>)>, Halt> {
         let mut written = Vec::new();
         for mut draft in drafts {
             let begun = draft.begun.take();
-            let new = begun.is_none();
+            let first = begun.is_none() && draft.reading.turn == 1;
             let text = match begun {
                 Some(sentences) => Written::Sentences(sentences),
                 None => self.text(&draft)?,
@@ -278,13 +299,13 @@ impl Desk<'_> {
                 Written::Sentences(sentences) if course.proves => {
                     // Also one finished without a prover: once this one has begun to
                     // read, it must not be printed as it is.
-                    course.drafted(&draft, &sentences)?;
-                    course.step(usize::from(first && new));
+                    course.drafted(draft.subject, &sentences, draft.reading.clone())?;
+                    course.step(usize::from(first));
                     written.push((draft, sentences));
                     continue;
                 }
                 Written::Sentences(sentences) => {
-                    draft.best = sentences;
+                    draft.reading.best = sentences;
                     course.finish(&draft)?;
                 }
                 // Somebody may read what is there another time.
@@ -301,24 +322,38 @@ impl Desk<'_> {
     fn prove_turn<'d>(
         &self,
         written: Vec<(Draft<'d>, Vec<String>)>,
-        last: bool,
         course: &mut Course,
     ) -> Result<Vec<Draft<'d>>, Halt> {
         let mut again = Vec::new();
         for (mut draft, sentences) in written {
             let read = |facts: &str, sentence: &str| self.read(facts, sentence);
-            let Proved { stand, failed } = draft.findings.prove(&draft.known, &sentences, read)?;
+            let turn = draft.reading.turn;
+            let before = Reading {
+                findings: Findings::default(),
+                ..draft.reading.clone()
+            };
+            let keep = |findings: &Findings| {
+                let findings = findings.clone();
+                let reading = Reading {
+                    findings,
+                    ..before.clone()
+                };
+                Ok(course.drafted(draft.subject, &sentences, reading)?)
+            };
+            let findings = &mut draft.reading.findings;
+            let Proved { stand, failed } = findings.prove(&draft.known, &sentences, read, keep)?;
             let whole = stand.len() == sentences.len();
-            if whole || length(&stand) >= length(&draft.best) {
-                draft.best = stand;
+            if whole || length(&stand) >= length(&draft.reading.best) {
+                draft.reading.best = stand;
             }
             if !whole && self.prover_gone.get() {
                 course.leave(&draft);
-            } else if whole || failed.is_empty() || last {
+            } else if whole || failed.is_empty() || turn >= TURNS {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
                 draft.order = next_order(&draft.known, &sentences, &failed);
+                draft.reading.turn += 1;
                 again.push(draft);
             }
         }

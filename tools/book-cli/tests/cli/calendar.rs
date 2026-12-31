@@ -372,3 +372,36 @@ fn a_calendar_keeps_away_from_the_folder_of_base() {
     fails(&home.calendar(&live.join("media"), &args), REFUSED);
     assert_eq!(snapshot(&live), before);
 }
+
+#[test]
+fn a_calendar_is_not_written_through_links_in_its_work_folder() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = year_folder(&home);
+    let args = ["--plain", "--work", "arbeit"];
+    let run = |pdf: &str| home.calendar(&folder, &[&args[..], &["-o", pdf]].concat());
+    links_are_refused(&home, "work.json", &["photos", "faces"], &run);
+}
+
+#[test]
+fn a_photo_the_model_failed_at_is_judged_again() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = year_folder(&home);
+    let run = |server: &Server, pdf: &str| {
+        let address = server.address();
+        let args = ["--work", "arbeit", "--ollama", &address, "-o", pdf];
+        succeeds(&home.calendar(&folder, &args));
+        let marks = home.json("arbeit/work.json")["marks"]["gemma4:31b"].clone();
+        marks
+            .as_object()
+            .unwrap()
+            .values()
+            .filter(|mark| !mark.is_null())
+            .count()
+    };
+    let useless = Server::ollama(sees(), |_| says("Nein.").into());
+    assert_eq!(run(&useless, "a.pdf"), 0);
+    let good = Server::ollama(sees(), super::review::reviews);
+    assert_eq!(run(&good, "b.pdf"), 13);
+}

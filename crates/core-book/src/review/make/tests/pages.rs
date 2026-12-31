@@ -29,7 +29,8 @@ fn a_review_of_each_kind_is_made_without_a_model() {
         let counts = kind != ReviewKind::Family;
         assert_eq!(pages.contains(&ReviewPage::Numbers), counts);
         assert_eq!(pages.contains(&ReviewPage::Closing), counts);
-        assert!(pages.contains(&ReviewPage::Map));
+        // Without heights there is only one with lines, and a family book draws none.
+        assert_eq!(pages.contains(&ReviewPage::Map), counts);
         let openers = pages
             .iter()
             .filter(|page| matches!(page, ReviewPage::Opener(_)));
@@ -61,6 +62,20 @@ fn a_review_of_each_kind_is_made_without_a_model() {
             assert!(photo.months.iter().all(|at| *at < review.chapters.len()));
             assert!(photo.weight > 0.0 && !photo.tones.is_empty());
         }
+        assert!(files.pdf("made", &review).starts_with(b"%PDF"));
+    }
+}
+
+#[test]
+fn with_heights_each_kind_has_a_map() {
+    needs_ffmpeg!();
+    let mut files = Files::year(1);
+    files.ground = Box::new(Hills);
+    for kind in [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed] {
+        let (review, _) = files.of_kind(kind, &NOBODY);
+        assert!(review.pages().contains(&ReviewPage::Map));
+        let relief = review.map.as_ref().unwrap().main.relief.clone().unwrap();
+        assert!(files.folder("made").join(relief).exists());
         assert!(files.pdf("made", &review).starts_with(b"%PDF"));
     }
 }

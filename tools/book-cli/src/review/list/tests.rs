@@ -109,6 +109,7 @@ fn listed(kind: ReviewKind) -> Vec<String> {
         outline: &outline,
         titles: &titles,
         input: &input,
+        pages: Some(40),
         persons: &persons(&input),
         folders: &[120, 1],
         remarks: &["2 Touren fallen auf".to_owned()],
@@ -119,7 +120,10 @@ fn listed(kind: ReviewKind) -> Vec<String> {
 #[test]
 fn chapters_days_persons_and_folders_are_listed() {
     let lines = listed(ReviewKind::Mixed);
-    assert!(lines[0].starts_with("Rückblick 2030 · Gemischt · 3 Kapitel · etwa "));
+    assert_eq!(
+        lines[0],
+        "Rückblick 2030 · Gemischt · 3 Kapitel · etwa 40 Seiten"
+    );
     let expected = "
 1  Auf Ski im Januar   10. – 24. Januar                       60 Fotos
      10. Januar        Skitag             ohne Aufzeichnung   20 Fotos

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use core_book::review::{
     Chapter, ChapterKind, DayKind, Outline, OutlineDay, ReviewInput, ReviewKind, ReviewOrder,
-    chapter_values, closing, day_name, day_values, days_line, expected_pages,
+    chapter_values, closing, day_name, day_values, days_line,
 };
 use uuid::Uuid;
 
@@ -30,6 +30,8 @@ pub struct List<'a> {
     /// One for each chapter.
     pub titles: &'a [String],
     pub input: &'a ReviewInput,
+    /// How many it is likely to have; `None` if there is nothing for a review.
+    pub pages: Option<usize>,
     /// How many photos each has, see [`persons`].
     pub persons: &'a [(Uuid, usize)],
     /// How many photos each folder has, in the order of their numbers.
@@ -46,14 +48,12 @@ impl List<'_> {
             ReviewKind::Mixed => "Gemischt",
         };
         let mut lines = vec![format!(
-            "Rückblick {} · {kind} · {} · etwa {}",
+            "Rückblick {} · {kind} · {}{}",
             order.from.year(),
             count(outline.chapters.len(), "Kapitel", "Kapitel"),
-            count(
-                expected_pages(self.input, outline, order),
-                "Seite",
-                "Seiten"
-            ),
+            self.pages
+                .map(|pages| format!(" · etwa {}", count(pages, "Seite", "Seiten")))
+                .unwrap_or_default(),
         )];
         let mut rows = Vec::new();
         for ((chapter, title), number) in outline.chapters.iter().zip(self.titles).zip(1..) {

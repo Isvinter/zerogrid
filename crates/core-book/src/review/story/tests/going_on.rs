@@ -68,10 +68,7 @@ fn begun(text: &ChapterText) -> ChapterTexts {
 fn a_draft_is_read_and_not_written_again() {
     let good = text(&[START, PEAK, END]);
     // A text that nobody has read is one, too.
-    for kept in [
-        ChapterText::Draft(good.clone()),
-        finished(Some(&good), false),
-    ] {
+    for kept in [draft(&good), finished(Some(&good), false)] {
         let models = Models::new(Vec::new(), &no_rain);
         let mut done = begun(&kept);
         let outcome = play(&[subject(1)], &models, true, OnGone::Stop, &mut done).unwrap();
@@ -96,7 +93,7 @@ fn a_draft_that_fails_goes_back_to_the_writer() {
 fn a_draft_keeps_the_rules_of_the_facts_of_today() {
     let models = Models::new(Vec::new(), &no_rain);
     let old = text(&[START, &END.replace("300", "310")]);
-    let mut done = begun(&ChapterText::Draft(old));
+    let mut done = begun(&draft(&old));
     let outcome = play(&[subject(1)], &models, true, OnGone::Stop, &mut done).unwrap();
     assert_eq!(outcome.texts, [START]);
 }
@@ -132,7 +129,7 @@ fn unwritten(models: Option<&Models>, done: &mut ChapterTexts) -> (Vec<String>, 
 
 #[test]
 fn a_draft_needs_no_writer_but_a_prover() {
-    let kept = begun(&ChapterText::Draft(text(&[START, RAIN, END])));
+    let kept = begun(&draft(&text(&[START, RAIN, END])));
     let models = Models::new(Vec::new(), &no_rain);
     let mut done = kept.clone();
     let (texts, problems) = unwritten(Some(&models), &mut done);
@@ -149,7 +146,7 @@ fn a_draft_needs_no_writer_but_a_prover() {
 
 #[test]
 fn useless_answers_leave_the_draft_that_is_there() {
-    let kept = begun(&ChapterText::Draft(text(&[START, RAIN, END])));
+    let kept = begun(&draft(&text(&[START, RAIN, END])));
     let models = Models::new(vec![broken(), broken()], &no_rain);
     let mut done = kept.clone();
     let outcome = play(&[subject(1)], &models, false, OnGone::Stop, &mut done).unwrap();
@@ -192,7 +189,7 @@ fn a_refused_sentence_is_in_no_later_book() {
 #[test]
 fn what_is_kept_is_read_back_and_tells_nothing() {
     let done = ChapterTexts::from([
-        (Uuid::from_u128(1), ChapterText::Draft("secret".into())),
+        (Uuid::from_u128(1), draft("secret")),
         (Uuid::from_u128(2), finished(Some("secret"), true)),
         (Uuid::from_u128(3), finished(None, false)),
     ]);

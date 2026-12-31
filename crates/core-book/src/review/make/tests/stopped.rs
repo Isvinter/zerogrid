@@ -43,8 +43,8 @@ fn stopped_anywhere_and_resumed_it_is_the_same_pdf() {
     let pdf = files.pdf("whole", &whole);
     let in_one_go = model.asked();
     assert_eq!(in_one_go, [13, 2, 4]);
-    // 13 photos, 13 marks, two drafts, two proofs.
-    let all = 30;
+    // 13 photos, 13 marks, two drafts, four sentences, two texts.
+    let all = 34;
     for units in 1..all {
         let folder = format!("stopped-{units}");
         let (model, mut done) = (Model::new(), ReviewDone::default());

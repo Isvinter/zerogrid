@@ -5,18 +5,18 @@ mod list;
 mod work;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use core_book::review::{
     NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
-    ReviewRun, ReviewWriters, blank_pages, name_places, numbers, outline, produce_review,
-    review_page, review_pdf,
+    ReviewRun, ReviewWriters, blank_pages, expected_pages, name_places, numbers, outline,
+    produce_review, review_page, review_pdf,
 };
 use core_book::{Halt, OnGone, Purpose};
 use core_storage::Scope;
-use photo_library::{Folder, Library};
+use photo_library::Library;
 use review_source::{Asked, Maps, SourceError, gather};
 use time::{Date, Month};
 use uuid::Uuid;
@@ -32,13 +32,20 @@ use crate::target::{self, Target, not_written, size_of};
 use crate::{check_tools, live, say, say_all, tours, zone};
 
 const PAGE_DPI: f32 = 150.0;
-/// The photo folders in a data folder, and its maps.
-const LIBRARY: &str = "photos.sqlite";
+/// The maps in a data folder.
 const REGIONS: &str = "regions";
 
 pub fn make(args: &ReviewArgs) -> Result<(), String> {
     live::check_data(&args.data)?;
     tours::check(&args.data)?;
+    let copy = live::resolved(&args.data)?;
+    if let Some(path) = written_into(&copy, args)? {
+        return Err(format!(
+            "„{}“ liegt in der Kopie des Datenordners. Darin schreibt dieses Programm nichts, nimm \
+             einen anderen Ordner.",
+            path.display()
+        ));
+    }
     let keywords = args.stichworte.as_deref().map(keywords::read).transpose()?;
     if args.liste {
         let mut year = Year::read(args)?;
@@ -130,7 +137,7 @@ impl Year {
         // missing.
         let elsewhere = tempfile::tempdir()
             .map_err(|e| format!("Ein vorläufiger Ordner lässt sich nicht anlegen: {e}"))?;
-        let has_library = args.data.join(LIBRARY).is_file();
+        let has_library = args.data.join(live::LIBRARY).is_file();
         let of_library = if has_library {
             &args.data
         } else {
@@ -143,7 +150,10 @@ impl Year {
             Scope::Nobody => return Err(source(SourceError::NotSignedIn)),
         };
         let folders = library.folders(owner).map_err(|e| source(e.into()))?;
-        keep_apart(args, &folders)?;
+        keep_apart(
+            args,
+            &library.places_of_all().map_err(|e| source(e.into()))?,
+        )?;
         let ends = [(Month::January, 1), (Month::December, 31)]
             .map(|(month, day)| Date::from_calendar_date(args.jahr, month, day));
         let [Ok(from), Ok(to)] = ends else {
@@ -188,7 +198,8 @@ impl Year {
         let mut of_source = input.problems.clone();
         if !has_library {
             of_source.push(format!(
-                "In der Kopie fehlt {LIBRARY}: Fotos aus den Fotoordnern sind nicht dabei"
+                "In der Kopie fehlt {}: Fotos aus den Fotoordnern sind nicht dabei",
+                live::LIBRARY
             ));
         }
         // The folder itself is made by the opening of the copy.
@@ -228,6 +239,8 @@ impl Year {
             outline: &self.outline,
             titles: &name_places(&self.input, &self.outline, &self.maps).titles,
             input: &self.input,
+            pages: (!self.is_empty())
+                .then(|| expected_pages(&self.input, &self.outline, &self.order)),
             persons: &self.persons,
             folders: &self.folders,
             remarks: &self.remarks(),
@@ -238,14 +251,19 @@ impl Year {
 
 const LISTED: &str = "Welche es gibt, zeigt --liste.";
 
-/// Refuses to write into a folder with photos, wherever links lead. Which folder that is
-/// is not told.
-fn keep_apart(args: &ReviewArgs, folders: &[Folder]) -> Result<(), String> {
+/// What would be written into the folder `place`, wherever links lead.
+fn written_into<'a>(place: &Path, args: &'a ReviewArgs) -> Result<Option<&'a Path>, String> {
+    let folders = [&args.seiten, &args.work];
+    target::inside(place, args.output.as_deref(), &folders)
+}
+
+/// Refuses to write into a folder with photos, whoever they belong to. Which folder that
+/// is is not told.
+fn keep_apart(args: &ReviewArgs, folders: &[PathBuf]) -> Result<(), String> {
     for folder in folders {
         // One that is not to be found is nowhere to write into.
-        let photos = live::resolved(&folder.path).unwrap_or_else(|_| folder.path.clone());
-        let written = [&args.seiten, &args.work];
-        if let Some(path) = target::inside(&photos, args.output.as_deref(), &written)? {
+        let photos = live::resolved(folder).unwrap_or_else(|_| folder.clone());
+        if let Some(path) = written_into(&photos, args)? {
             return Err(format!(
                 "„{}“ liegt in einem Ordner mit Fotos. Darin ändert dieses Programm nichts, nimm \
                  einen anderen Ordner.",

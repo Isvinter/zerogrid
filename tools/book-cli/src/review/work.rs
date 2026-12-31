@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
-use core_book::review::{ChapterTexts, ReviewDone};
+use core_book::review::{ChapterText, ChapterTexts, ReviewDone};
 use core_book::{BookError, PHOTOS};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -66,8 +66,8 @@ impl Work {
         Ok(work)
     }
 
-    /// What is finished, with the marks and texts of these models only. A photo that
-    /// could not be read is tried again: its folder may be connected by now.
+    /// What is finished, with the marks and texts of these models only. What failed is
+    /// tried again: a folder may be connected by now, and a model answer better.
     pub fn done(&self) -> ReviewDone {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let names = self.names.as_ref();
@@ -75,7 +75,8 @@ impl Work {
         photos.unreadable.clear();
         let texts = names.and_then(Names::of_texts);
         let texts = texts.and_then(|names| state.texts.get(&names));
-        let Texts { texts, facts } = texts.cloned().unwrap_or_default();
+        let Texts { mut texts, facts } = texts.cloned().unwrap_or_default();
+        texts.retain(|_, text| !matches!(text, ChapterText::Finished { text: None, .. }));
         ReviewDone {
             photos,
             texts,

@@ -53,7 +53,9 @@ impl Folder {
     /// Makes a folder in it, if it is not there yet.
     pub fn make(&self, name: &str) -> Result<(), String> {
         let folder = self.path.join(name);
-        std::fs::create_dir_all(&folder).map_err(|e| not_written(&folder, &e))
+        refuse_link(&folder)?;
+        std::fs::create_dir_all(&folder).map_err(|e| not_written(&folder, &e))?;
+        refuse_links_in(&folder)
     }
 
     /// Writes a file whole or not at all, for the user's eyes only. Nothing in
@@ -75,6 +77,7 @@ fn state_in<S: Default + DeserializeOwned>(folder: &Path, name: &str) -> Result<
     if is_new(folder) {
         return Ok(S::default());
     }
+    refuse_links_in(folder)?;
     let state = folder.join(name);
     let Ok(json) = std::fs::read(&state) else {
         return Err(format!(
@@ -90,6 +93,26 @@ fn state_in<S: Default + DeserializeOwned>(folder: &Path, name: &str) -> Result<
     })
 }
 
+/// What is written into a work folder must stay in it, and a link may lead to the photos
+/// themselves. The work folder as a whole may be one: where it is was looked at.
+fn refuse_link(path: &Path) -> Result<(), String> {
+    match path.is_symlink() {
+        true => Err(format!(
+            "„{}“ ist ein Link. In einem Arbeitsordner darf keiner sein, nimm einen neuen Ordner.",
+            path.display()
+        )),
+        false => Ok(()),
+    }
+}
+
+fn refuse_links_in(folder: &Path) -> Result<(), String> {
+    let unread = |e| format!("„{}“ lässt sich nicht lesen: {e}", folder.display());
+    for entry in folder.read_dir().map_err(unread)? {
+        refuse_link(&entry.map_err(unread)?.path())?;
+    }
+    Ok(())
+}
+
 /// What is finished of the photos.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Judged {
@@ -99,11 +122,14 @@ pub struct Judged {
 }
 
 impl Judged {
-    /// With the marks of this model only.
+    /// With the marks of this model only. A photo it failed at is judged again: it need
+    /// not fail the next time.
     pub fn done(&self, model: Option<&str>) -> Done {
         let marks = model.and_then(|name| self.marks.get(name));
+        let mut marks = marks.cloned().unwrap_or_default();
+        marks.retain(|_, mark| mark.is_some());
         Done {
-            marks: marks.cloned().unwrap_or_default(),
+            marks,
             ..self.photos.clone()
         }
     }

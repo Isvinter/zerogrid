@@ -58,7 +58,7 @@ pub use book::{
     Best, BetweenBars, ClosingPage, CoverPage, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,
 };
-pub use chapter_text::{ChapterText, ChapterTexts};
+pub use chapter_text::{ChapterText, ChapterTexts, Reading};
 pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;
 pub use german::days_line;

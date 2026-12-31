@@ -252,6 +252,35 @@ fn live(folder: &Path) -> PathBuf {
     live
 }
 
+/// Runs `run`, which works in the folder "arbeit", and again with a link in place of
+/// what is in there: its file `state`, each of its `folders`, or something in these.
+fn links_are_refused(home: &Home, state: &str, folders: &[&str], run: &dyn Fn(&str) -> Output) {
+    succeeds(&run("a.pdf"));
+    let away = home.path("woanders");
+    fs::create_dir(&away).unwrap();
+    let refused = |what: &str| {
+        let before = snapshot(&away);
+        fails(&run("b.pdf"), "ist ein Link");
+        assert_eq!(snapshot(&away), before, "{what}");
+        assert!(!home.path("b.pdf").exists());
+    };
+    for name in [&[state], folders].concat() {
+        let (inside, outside) = (home.path("arbeit").join(name), away.join(name));
+        fs::rename(&inside, &outside).unwrap();
+        symlink(&outside, &inside).unwrap();
+        refused(name);
+        fs::remove_file(&inside).unwrap();
+        fs::rename(&outside, &inside).unwrap();
+    }
+    for name in folders {
+        let link = home.path("arbeit").join(name).join("link");
+        symlink(away.join("neu"), &link).unwrap();
+        refused(name);
+        fs::remove_file(link).unwrap();
+    }
+    succeeds(&run("b.pdf"));
+}
+
 #[test]
 fn a_folder_becomes_a_pdf() {
     needs_ffmpeg();

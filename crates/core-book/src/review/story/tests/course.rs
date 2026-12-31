@@ -12,7 +12,8 @@ fn a_true_text_is_printed_as_it_is() {
     );
     assert!(outcome.problems.is_empty());
     assert_eq!(outcome.steps, [(0, 2), (1, 2), (2, 2)]);
-    assert_eq!(outcome.kept, ["d", "f"]);
+    // Written, three sentences read, finished.
+    assert_eq!(outcome.kept, ["d", "d", "d", "d", "f"]);
     assert_eq!(models.course(), "wppp");
     let order = &models.orders()[0];
     assert!(order.contains("Mit dem Rad im August") && order.ends_with(FACTS));
@@ -36,7 +37,15 @@ fn all_chapters_are_written_before_the_first_is_read() {
     );
     assert_eq!(
         outcome.kept,
-        ["d", "dd", "ddd", "dfd", "dfd", "dfd", "ffd", "fff"]
+        [
+            &["d", "dd", "ddd"][..],
+            &["ddd"; 6],
+            // The second is finished, the third read, two are written anew and read.
+            &["dfd"; 7],
+            &["ffd"; 2],
+            &["fff"],
+        ]
+        .concat()
     );
     let steps: Vec<(usize, usize)> = (0..=6).map(|i| (i, 6)).collect();
     assert_eq!(outcome.steps, steps);

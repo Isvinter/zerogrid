@@ -394,8 +394,9 @@ Wer das ist, weiß das Programm nicht. Eine Person muss auf mindestens drei Foto
 
 **Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die gefundenen Gesichter und die Noten jedes Modells im
 genannten Ordner. Ein zweiter Aufruf mit demselben Ordner sucht, kopiert und fragt nur, was noch fehlt, auch mit
-anderen Personen oder einem anderen Beginn. Der Ordner muss neu, leer oder von einem früheren Aufruf sein. Er enthält
-Fotos und Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
+anderen Personen oder einem anderen Beginn. Fotos, die das Modell nicht bewerten konnte, versucht er noch einmal. Der
+Ordner muss neu, leer oder von einem früheren Aufruf sein, und Links darf er nicht enthalten. Er enthält Fotos und
+Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
 
 Ohne `--work` liegen die Kopien der Fotos in einem vorläufigen Ordner, den das Programm am Ende löscht. Brichst du es
 mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-…`, und du kannst ihn löschen.
@@ -458,7 +459,8 @@ lehnt er ab.
    ```
 
 Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die Kopie deshalb
-nicht in Base zurück; sie ist kein Backup.
+nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie noch in einen Fotoordner: PDF, Seiten
+und Arbeitsordner müssen woanders liegen.
 
 | Angabe | Wirkung |
 |---|---|
@@ -495,6 +497,7 @@ ein Monat sind, haben keinen Text:
 Modell aus `--foto-modell` nur bewerten, steht ein schlichter Satz da, und das Programm sagt, bei wie vielen Kapiteln.
 
 **Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die Noten und die Texte jedes Modells im genannten Ordner.
-Ein zweiter Aufruf kopiert und fragt nur, was noch fehlt, auch mit anderen Angaben. Texte entstehen neu, wenn sich an
-ihrem Kapitel etwas geändert hat. Ohne `--work` liegen die Kopien in einem vorläufigen Ordner `/tmp/zerogrid-rueckblick-…`,
+Ein zweiter Aufruf kopiert und fragt nur, was noch fehlt, auch mit anderen Angaben. Fotos und Texte, an denen das Modell
+gescheitert ist, versucht er noch einmal. Texte entstehen neu, wenn sich an ihrem Kapitel etwas geändert hat. Der
+Ordner muss neu, leer oder von einem früheren Rückblick sein, und Links darf er nicht enthalten. Ohne `--work` liegen die Kopien in einem vorläufigen Ordner `/tmp/zerogrid-rueckblick-…`,
 den das Programm am Ende löscht; nach Strg+C bleibt er liegen, und du kannst ihn löschen.

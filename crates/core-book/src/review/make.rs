@@ -49,8 +49,8 @@ impl fmt::Debug for ReviewDone {
 pub struct ReviewRun<'a> {
     /// Hears how many of all are done, those from before included.
     pub progress: &'a (dyn Fn(Stage, usize, usize) + Sync),
-    /// Called after each photo, mark and text, never twice at a time but from several
-    /// threads. If it fails, the work stops.
+    /// Called after each photo, mark and text and each sentence that was read, never
+    /// twice at a time but from several threads. If it fails, the work stops.
     pub keep: &'a (dyn Fn(&ReviewDone) -> Result<(), BookError> + Sync),
     /// Read before each photo and each request to a model.
     pub stop: &'a AtomicBool,

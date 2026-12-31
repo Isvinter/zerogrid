@@ -8,6 +8,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 pub const DATABASE: &str = "outdoor.sqlite";
+/// The photo folders and persons.
+pub const LIBRARY: &str = "photos.sqlite";
+/// What SQLite writes beside a database.
+const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 const FOLDER: &str = "de.zeibig.zerogrid.base";
 /// Names another folder for Base, see its `main.rs`.
 const OWN_FOLDER: &str = "OUTDOOR_DATA_DIR";
@@ -63,10 +67,12 @@ pub fn check_data(data: &Path) -> Result<(), String> {
     }
     for live in folders {
         // The same folder mounted twice, or a database with two names.
-        for name in ["", DATABASE] {
-            if same_file(&place.join(name), &live.place.join(name)) {
-                return Err(refused(data));
-            }
+        let databases = [DATABASE, LIBRARY].into_iter();
+        let mut files = databases
+            .flat_map(|name| BESIDE.map(|beside| PathBuf::from(format!("{name}{beside}"))));
+        let same = |name: &Path| same_file(&place.join(name), &live.place.join(name));
+        if same(Path::new("")) || files.any(|name| same(&name)) {
+            return Err(refused(data));
         }
         let entries = place.read_dir().map_err(|e| unresolved(data, &e))?;
         for entry in entries {
