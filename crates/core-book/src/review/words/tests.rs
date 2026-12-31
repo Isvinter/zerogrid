@@ -8,7 +8,7 @@ fn of(words: &[&str]) -> Sense {
 
 fn meaning(words: &[&str]) -> Meaning {
     let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
-    Dictionary::default().meaning(&words)
+    Dictionary::default().meaning(&words).unwrap()
 }
 
 #[test]
@@ -122,7 +122,8 @@ fn pictures_of_a_screen_and_of_a_hired_car_are_no_use() {
         let mut photo = photo(1, at(date(5, 1), 600), None);
         photo.offer.shows = Some(shows);
         photo.words = words.split(' ').map(str::to_owned).collect();
-        (usable(&photo), is_record(&photo))
+        let is_record = Dictionary::default().meaning(&photo.words).is_none();
+        (usable(&photo), is_record)
     };
     for shows in Shows::ALL {
         for words in [

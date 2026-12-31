@@ -35,6 +35,15 @@ fn is_of_it(times: &[&str], place: Option<[f64; 2]>) -> Vec<bool> {
         .collect()
 }
 
+fn north([lat, lon]: [f64; 2], metres: f64) -> [f64; 2] {
+    [lat + metres / M_PER_DEG, lon]
+}
+
+/// Where a walk is after so many hours.
+fn after(hours: f64) -> [f64; 2] {
+    north(HERE, hours * 4_000.0)
+}
+
 #[test]
 fn without_a_place_a_photo_fits_15_minutes_around() {
     let times = ["09:44:59", "09:45:00", "11:00:00", "12:15:00", "12:15:01"];
@@ -44,8 +53,37 @@ fn without_a_place_a_photo_fits_15_minutes_around() {
 #[test]
 fn near_the_line_it_fits_90_minutes_around() {
     let times = ["08:29:59", "08:30:00", "11:00:00", "13:30:00", "13:30:01"];
-    let near = Some(beside(HERE, 100.0));
-    assert_eq!(is_of_it(&times, near), [false, true, true, true, false]);
+    // Where the tour was at 11 o'clock, and where it began and ended.
+    let [begin, middle, end] = [0.0, 1.0, 2.0].map(|hours| Some(beside(after(hours), 100.0)));
+    let of_it = |place| is_of_it(&times, place);
+    assert_eq!(of_it(begin), [false, true, false, false, false]);
+    assert_eq!(of_it(middle), [false, false, true, false, false]);
+    assert_eq!(of_it(end), [false, false, false, true, false]);
+}
+
+/// Who rides from the front door passes the garden, but is not in it an hour later.
+#[test]
+fn a_photo_at_home_during_a_round_is_not_of_it() {
+    let s = Setup::new();
+    let start = utc("2026-06-10T08:00:00Z");
+    let mut points = section(start, HERE, &[(20.0, 60)]);
+    let mut back = points.clone();
+    back.reverse();
+    for (point, n) in back.iter_mut().zip(1..) {
+        point.time_ms = Some(start + 60 * MINUTE + n * 10_000);
+    }
+    points.extend(back);
+    let ride = PhotoFrom::Tour(s.import(Activity::Bike, points));
+    let (home, turn) = (Some(beside(HERE, 100.0)), Some(north(HERE, 20_000.0)));
+    let times = [
+        ("a.jpg", at("10:01:00"), home),
+        ("b.jpg", at("11:00:00"), home),
+        ("c.jpg", at("11:00:00"), turn),
+        ("d.jpg", at("11:59:00"), home),
+        ("e.jpg", at("12:30:00"), home),
+    ];
+    let from = s.from(&photos(&times));
+    assert_eq!(from, [ride, PhotoFrom::None, ride, ride, ride]);
 }
 
 #[test]
@@ -53,7 +91,7 @@ fn near_the_line_is_1200_metres() {
     for (metres, fits) in [(1195.0, true), (-1195.0, true), (1205.0, false)] {
         let place = Some(beside(HERE, metres));
         // Farther away it is not of it, though it was taken meanwhile.
-        let times = ["10:30:00", "09:00:00"];
+        let times = ["10:00:00", "09:00:00"];
         assert_eq!(is_of_it(&times, place), [fits, fits], "{metres}");
     }
 }

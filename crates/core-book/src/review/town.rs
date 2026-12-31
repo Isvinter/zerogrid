@@ -15,8 +15,18 @@ const SEA: &str = "meer meere meerblick meeresblick* meeresbucht* meeresufer mit
     nordsee* ostsee* kuste* steilkuste* felskuste* felsenkuste* hafen hafenstadt* \
     hafenpromenade* hafenbecken hafenmauer* hafenviertel fischerhafen yachthafen \
     fischerdorf* strand strande strandpromenade* sandstrand* kiesstrand* felsstrand* \
-    bucht buchten felsbucht* felsenbucht* boot boote bootsfahrt* fischerboot* segelboot* \
-    motorboot* ausflugsboot*";
+    meeresstrand*";
+/// They are on lakes, too.
+const WATER: &str = "bucht buchten felsbucht* felsenbucht* boot boote bootsfahrt* \
+    fischerboot* segelboot* motorboot* ruderboot* ausflugsboot*";
+/// In a village there is one of them, in a town there are several.
+const BUILDINGS: [&str; 5] = [
+    "strasse strassen",
+    "hauser",
+    "gebaude",
+    "kirche kirchen",
+    "burg burgen",
+];
 
 /// Who walks there.
 const WALK: &str = "wanderer wanderin wanderinnen wandern wanderung* wanderweg* \
@@ -40,6 +50,10 @@ pub(super) enum Mostly {
 #[derive(Clone, Copy, Default)]
 struct Sight {
     town: bool,
+    sea: bool,
+    water: bool,
+    /// A bit for each.
+    buildings: u8,
     walk: bool,
     way: bool,
     beside: bool,
@@ -50,7 +64,11 @@ impl Sight {
         let word = folded(word);
         let has = |list| word.split(' ').any(|part| fits(part, list));
         Sight {
-            town: has(TOWN) || has(SEA),
+            town: has(TOWN),
+            sea: has(SEA),
+            water: has(WATER),
+            buildings: (BUILDINGS.iter().zip(0..))
+                .fold(0, |all, (list, bit)| all | u8::from(has(list)) << bit),
             walk: has(WALK),
             way: has(WAY),
             beside: has(BESIDE),
@@ -60,6 +78,9 @@ impl Sight {
     fn and(self, other: Sight) -> Sight {
         Sight {
             town: self.town || other.town,
+            sea: self.sea || other.sea,
+            water: self.water || other.water,
+            buildings: self.buildings | other.buildings,
             walk: self.walk || other.walk,
             way: self.way || other.way,
             beside: self.beside || other.beside,
@@ -74,7 +95,8 @@ pub(super) struct Sights<'a>(HashMap<&'a str, Sight>);
 impl<'a> Sights<'a> {
     /// By the words of each photo of the day.
     pub fn mostly(&mut self, photos: impl IntoIterator<Item = &'a [String]>) -> Mostly {
-        let (mut all, mut town, mut walk) = (0, 0, 0);
+        let (mut all, mut town, mut water, mut walk) = (0, 0, 0, 0);
+        let mut at_sea = false;
         for words in photos {
             let seen = words.iter().map(|word| {
                 let known = self.0.entry(word);
@@ -82,8 +104,14 @@ impl<'a> Sights<'a> {
             });
             let seen = seen.fold(Sight::default(), Sight::and);
             all += 1;
-            town += usize::from(seen.town);
+            let is_town = seen.town || seen.sea || seen.buildings.count_ones() >= 2;
+            town += usize::from(is_town);
+            water += usize::from(seen.water && !is_town);
+            at_sea |= seen.sea;
             walk += usize::from(seen.walk || (seen.way && seen.beside));
+        }
+        if at_sea {
+            town += water;
         }
         match all > 0 && 2 * town >= all {
             true if 3 * walk >= all => Mostly::Walk,

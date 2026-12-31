@@ -249,6 +249,38 @@ fn a_day_in_the_mountains_may_have_a_lake_and_a_village() {
 }
 
 #[test]
+fn a_boat_is_of_the_sea_only_if_the_sea_is_there() {
+    let lake = [
+        "Bergsee, Boot, Berg",
+        "Ruderboot, Boot, Berg",
+        "Bucht, Gipfel",
+        "Berg",
+    ];
+    assert_eq!(kind_of(&lake), Some(DayKind::Mountains));
+    // One photo of the day tells which water it is.
+    let sea = [&lake[..], &["Meer"]].concat();
+    assert_eq!(kind_of(&sea), None);
+    assert_eq!(kind_of(&["Boot, Berg", "Hafen, Berg", "Berg"]), None);
+}
+
+#[test]
+fn two_words_of_buildings_are_a_town() {
+    let town = [
+        "Straße, Häuser, Berg",
+        "Kirche, Gebäude, Berg",
+        "Burg, Straßen, Berg",
+    ];
+    assert_eq!(kind_of(&town), None);
+    let one = [
+        "Kirche, Berg",
+        "Burg, Berg",
+        "Häuser, Haus, Berg",
+        "Kirche, Kirchen, Berg",
+    ];
+    assert_eq!(kind_of(&one), Some(DayKind::Mountains));
+}
+
+#[test]
 fn words_that_only_sound_like_town_or_sea_are_neither() {
     for word in [
         "Zeltplatz",

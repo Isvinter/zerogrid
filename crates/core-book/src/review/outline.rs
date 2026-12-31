@@ -14,7 +14,7 @@ use super::groups::groups;
 use super::home::home;
 use super::journeys::journeys;
 use super::naming::titles;
-use super::pieces::{Draft, Piece, good, in_time, main_piece, of_family, pieces};
+use super::pieces::{Draft, Piece, has_good, in_time, main_piece, of_family, pieces};
 use super::presence::Presence;
 use super::{ReviewInput, ReviewPhoto, Standing};
 
@@ -164,16 +164,18 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     let pieces = pieces(input, order, home);
     let mut loose = loose(&pieces, input, home);
     let presence = Presence::of(input, home);
-    let mut company = Company::of(&pieces, order);
+    let mut company = Company::of(&pieces, order, home);
     let (mut drafts, mut rest) = journeys(pieces, &presence, home, order.kind, &mut company);
     if order.kind != ReviewKind::Family {
+        let tours = input.tours.iter();
+        let noted = tours.filter(|tour| tour.notes.iter().any(|note| !note.trim().is_empty()));
+        let noted = noted.map(|tour| tour.id).collect();
         let room = MOST_CHAPTERS.saturating_sub(drafts.len());
-        let (groups, others) = groups(rest, room);
+        let (groups, others) = groups(rest, room, &noted);
         drafts.extend(groups);
         rest = others;
     }
     if order.kind != ReviewKind::Outdoor {
-        rest = company.on_days(rest);
         drafts.extend(months(&rest, home));
     }
     // Journeys stay before groups and months of the same day.
@@ -195,7 +197,7 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         version: OUTLINE_VERSION,
         between: recordings(&rest, &mut told),
         loose,
-        hints: hints(input, company.hint(), chapters.is_empty()),
+        hints: hints(input, company.hints(), chapters.is_empty()),
         chapters,
     }
 }
@@ -224,7 +226,7 @@ fn months<'a>(rest: &[Piece<'a>], home: Option<[f64; 2]>) -> Vec<Draft<'a>> {
         .into_iter()
         .map(|((year, month), pieces)| Draft::new(ChapterKind::Month { year, month }, pieces));
     months
-        .filter(|month| good(month.photos()) >= PHOTOS_OF_MONTH)
+        .filter(|month| has_good(month.photos(), PHOTOS_OF_MONTH))
         .collect()
 }
 
@@ -302,7 +304,7 @@ fn id_of(kind: ChapterKind, days: &[OutlineDay]) -> Uuid {
 }
 
 /// What the user should know, without anything private.
-fn hints(input: &ReviewInput, alone: Option<String>, nothing: bool) -> Vec<String> {
+fn hints(input: &ReviewInput, missing: Vec<String>, nothing: bool) -> Vec<String> {
     let left_out = input
         .tours
         .iter()
@@ -323,10 +325,8 @@ fn hints(input: &ReviewInput, alone: Option<String>, nothing: bool) -> Vec<Strin
         .map(|told| format!("{told}. Tage draußen ohne Aufzeichnung fehlen deshalb vielleicht"));
     let nothing =
         nothing.then(|| "In diesem Zeitraum gibt es nicht genug für ein Kapitel".to_owned());
-    [left_out, unlabelled, alone, nothing]
-        .into_iter()
-        .flatten()
-        .collect()
+    let first = [left_out, unlabelled].into_iter().flatten();
+    first.chain(missing).chain(nothing).collect()
 }
 
 /// Without days, title and the line below, which are private.

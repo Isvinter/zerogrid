@@ -320,7 +320,7 @@ fn a_thousand_tours_and_forty_thousand_photos_take_no_time() {
     for kind in KINDS {
         let start = Instant::now();
         let outline = outlined(&input, kind);
-        let limit = if cfg!(debug_assertions) { 60 } else { 2 };
+        let limit = if cfg!(debug_assertions) { 20 } else { 2 };
         let took = start.elapsed();
         assert!(took < Duration::from_secs(limit), "{kind:?}: {took:?}");
         assert!(!outline.chapters.is_empty());

@@ -4,6 +4,7 @@ use core_app::{App, AppError, TourPath};
 use core_book::review::{LinePoint, PhotoFrom, thinned};
 use core_book::{LocalTime, offset_of};
 use core_track::Track;
+use core_track::geo::haversine_m;
 use uuid::Uuid;
 
 use crate::folders::Folders;
@@ -12,10 +13,10 @@ const MINUTE_MS: i64 = 60_000;
 /// How long before the begin or after the end a photo was taken at most, if it does
 /// not say where.
 const UNPLACED_MS: i64 = 15 * MINUTE_MS;
-/// The same for one near the line. It covers countries where the clock differs by an
-/// hour.
+/// The same for one near the begin or the end of the line. It covers countries where the
+/// clock differs by an hour.
 pub const PLACED_MS: i64 = 90 * MINUTE_MS;
-/// How far from the line that is at most.
+/// How far from the line that is at most, and one taken on it from where it was then.
 pub const NEAR_M: f64 = 1200.0;
 
 /// How long before or after a recording one was taken that somebody put on it, at most.
@@ -124,7 +125,12 @@ impl Way {
             (before.max(after).max(0), end.0.saturating_sub(begin.0))
         });
         let nearest = away.min().filter(|(away, _)| *away <= most)?;
-        let is_near = |[lat, lon]: [f64; 2]| self.path.is_near(lat, lon, NEAR_M);
+        // Not from the whole line: on a round it is home that is near it.
+        let utc = (taken.0).saturating_sub(i64::from(self.offset_min) * MINUTE_MS);
+        let is_near = |[lat, lon]: [f64; 2]| {
+            let then = self.path.position_at(utc);
+            then.is_some_and(|then| haversine_m(lat, lon, then.0, then.1) <= NEAR_M)
+        };
         place.is_none_or(is_near).then_some(nearest)
     }
 }

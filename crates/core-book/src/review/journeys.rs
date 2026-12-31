@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::company::Company;
 use super::home::metres;
-use super::pieces::{Draft, Piece, good, main_piece, midnight};
+use super::pieces::{Draft, Piece, has_good, main_piece, midnight};
 use super::presence::Presence;
 use super::{ChapterKind, DayKind, ReviewKind};
 use crate::calendar::has_clock;
@@ -51,12 +51,11 @@ pub(super) fn journeys<'a>(
             _ => rest.push(piece),
         }
     }
+    rest = company.on_days(rest);
     let mut journeys = Vec::new();
     for pieces in found {
-        if !company.on_journey(&pieces) {
-            // Its days are in no month either.
-            continue;
-        }
+        let (pieces, others) = company.on_journey(pieces);
+        rest.extend(others);
         let taken = pieces.iter().cloned().filter_map(|mut piece| {
             if piece.what == DayKind::Home {
                 piece.what = DayKind::Away;
@@ -64,7 +63,7 @@ pub(super) fn journeys<'a>(
             piece.for_kind(kind)
         });
         let journey = Draft::new(ChapterKind::Journey, taken);
-        if journey.days.len() >= DAYS && good(journey.photos()) >= PHOTOS {
+        if journey.days.len() >= DAYS && has_good(journey.photos(), PHOTOS) {
             journeys.push(journey);
         } else {
             rest.extend(pieces);

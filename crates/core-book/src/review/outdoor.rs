@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::home::{is_away, metres};
 use super::pieces::in_time;
 use super::town::{Mostly, Sights};
-use super::words::{Dictionary, Meaning, NO_MEANING, Sense, is_record};
+use super::words::{Dictionary, Meaning, NO_MEANING, Sense};
 use super::{DayKind, PhotoFrom, ReviewInput, ReviewPhoto};
 use crate::calendar::has_clock;
 
@@ -30,14 +30,11 @@ pub(super) fn outdoor_days(
     let mut dictionary = Dictionary::default();
     let mut sights = Sights::default();
     for photo in free {
-        let is_record = is_record(photo);
+        let means = dictionary.meaning(&photo.words);
         let heard = Heard {
             photo,
-            means: match is_record {
-                true => NO_MEANING,
-                false => dictionary.meaning(&photo.words),
-            },
-            is_record,
+            means: means.unwrap_or(NO_MEANING),
+            is_record: means.is_none(),
             away: photo.place.map(|place| is_away(home, place)),
         };
         days.entry(photo.offer.taken.date())

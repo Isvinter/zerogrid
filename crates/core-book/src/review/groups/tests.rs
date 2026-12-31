@@ -207,3 +207,80 @@ fn a_day_with_only_screenshots_is_none_of_a_group() {
     }
     assert!(outdoor(&input).chapters.is_empty());
 }
+
+/// One hike with so many good photos and these notes.
+fn hike(photos: u128, notes: &[&str]) -> ReviewInput {
+    let mut input = rounds(Hike, &[(0, photos)]);
+    input.tours[0].notes = notes.iter().map(|note| (*note).to_owned()).collect();
+    input
+}
+
+/// A flight on a day of the year with so many photos, in the afternoon.
+fn add_flight(input: &mut ReviewInput, id: u128, day: i64, photos: u128) {
+    let day = date(1, 1) + Duration::days(day);
+    let flight = flight(id, day, HOME);
+    let mut views = views(id * 100, day, photos, "Himmel", HOME);
+    for photo in &mut views {
+        photo.offer.taken.0 += 4 * 3_600_000;
+    }
+    let of = PhotoFrom::Flight(flight.values.id);
+    input.photos.extend(from(views, of));
+    input.flights.push(flight);
+}
+
+#[test]
+fn a_day_with_a_note_needs_four_good_photos() {
+    let chapters = |photos, notes: &[&str]| outdoor(&hike(photos, notes)).chapters.len();
+    assert_eq!(chapters(4, &["Schön war es"]), 1);
+    assert_eq!(chapters(3, &["Schön war es"]), 0);
+    assert_eq!(chapters(9, &[]), 0);
+    assert_eq!(chapters(9, &[" "]), 0);
+    // Of two days one has it.
+    let mut input = rounds(Hike, &[(0, 2), (9, 2)]);
+    input.tours[1].notes = vec!["Schön war es".into()];
+    assert_eq!(outdoor(&input).chapters[0].days.len(), 2);
+}
+
+#[test]
+fn a_hike_with_a_flight_is_one_day_of_four_good_photos() {
+    for (of_hike, of_flight, found) in [(4, 0, true), (2, 2, true), (0, 4, true), (2, 1, false)] {
+        let mut input = hike(of_hike, &[]);
+        add_flight(&mut input, 50, 0, of_flight);
+        let outline = outdoor(&input);
+        assert_eq!(
+            outline.chapters.len(),
+            usize::from(found),
+            "{of_hike} {of_flight}"
+        );
+        if let Some(chapter) = outline.chapters.first() {
+            assert_eq!(chapter.days.len(), 1);
+            assert_eq!(numbers(&chapter.days[0].tours), [1]);
+            assert_eq!(numbers(&chapter.days[0].flights), [50]);
+            assert_eq!(chapter.days[0].photos.len(), 4);
+            assert!(outline.between.is_empty());
+        } else {
+            assert_eq!(numbers(&outline.between), [1, 50]);
+        }
+    }
+    // On another day it says nothing.
+    let mut input = hike(9, &[]);
+    add_flight(&mut input, 50, 1, 0);
+    assert!(outdoor(&input).chapters.is_empty());
+}
+
+#[test]
+fn a_group_takes_the_flight_or_the_hike_of_its_days_that_is_in_none() {
+    let mut input = rounds(Hike, &[(0, 2), (9, 2), (12, 2)]);
+    add_flight(&mut input, 50, 9, 1);
+    let outline = outdoor(&input);
+    assert_eq!(outline.chapters.len(), 1);
+    assert_eq!(numbers(&outline.chapters[0].days[1].flights), [50]);
+    assert_eq!(outline.chapters[0].days[1].photos.len(), 3);
+    // Three days of flying are a group of their own.
+    add_flight(&mut input, 51, 10, 1);
+    add_flight(&mut input, 52, 11, 1);
+    let outline = outdoor(&input);
+    assert_eq!(outline.chapters.len(), 2);
+    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    assert_eq!(numbers(days.flat_map(|day| &day.flights)), [50, 51, 52]);
+}

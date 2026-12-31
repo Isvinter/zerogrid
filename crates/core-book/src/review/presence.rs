@@ -48,15 +48,16 @@ impl Presence {
                     false => presence.at_home.push(time),
                 }
             }
-            let timed = line
-                .iter()
-                .filter_map(|point| Some((point.time?, point.at)));
+            let timed = line.iter().filter_map(|point| {
+                let time = point.time?;
+                Some((day_of(start, end, time), time, point.at))
+            });
             let timed: Vec<_> = timed.collect();
-            for day in timed.chunk_by(|a, b| day_of(start, end, a.0) == day_of(start, end, b.0)) {
-                let away = |(_, at): &&(LocalTime, [f64; 2])| is_away(home, *at);
-                let ends = [day.iter().find(away), day.iter().rfind(away)];
-                for (time, _) in ends.into_iter().flatten() {
-                    presence.add_away(day_of(start, end, *time), *time);
+            for of_day in timed.chunk_by(|a, b| a.0 == b.0) {
+                let away = |(_, _, at): &&(Date, LocalTime, [f64; 2])| is_away(home, *at);
+                let ends = [of_day.iter().find(away), of_day.iter().rfind(away)];
+                for (day, time, _) in ends.into_iter().flatten() {
+                    presence.add_away(*day, *time);
                 }
             }
         }

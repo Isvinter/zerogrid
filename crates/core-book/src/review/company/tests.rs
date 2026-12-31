@@ -5,8 +5,11 @@ use uuid::Uuid;
 use crate::review::testing::*;
 use crate::review::{ChapterKind, DayKind, Outline, PhotoFrom, ReviewInput, ReviewKind, outline};
 
+const UNKNOWN: &str = "1 Unternehmung ohne bekannte Person fehlt im Familienbuch";
 const EMMA: Uuid = Uuid::from_u128(1 << 100);
 const OMA: Uuid = Uuid::from_u128(2 << 100);
+mod cases;
+
 const ONE: &str = "1 Unternehmung mit nur einer bekannten Person fehlt im Familienbuch";
 
 /// Puts them on the photos with these numbers.
@@ -103,16 +106,17 @@ fn a_chosen_one_on_three_photos_is_enough_for_a_journey() {
     assert_eq!(chapters(&input, &[]), 0);
     assert_eq!(chapters(&input, &[OMA]), 0);
     assert_eq!(chapters(&input, &[OMA, EMMA]), 1);
-    // Two photos of the chosen one are too few, whoever else nobody knows is there.
+    // Two photos of the chosen one are too few, whoever nobody knows is there.
     let mut few = ride();
     meet(&mut few, [100, 200], &[EMMA]);
     few.photos.extend(people(400, date(8, 4), 4, km(250.0)));
     assert_eq!(chapters(&few, &[EMMA]), 0);
-    // For a single day it does not hold.
+    // It holds for a single day as well.
     let mut day = named();
     add_tour(&mut day, tour(1, Hike, date(8, 3), [km(60.0); 2]), 4);
     meet(&mut day, 100..=103, &[EMMA]);
-    assert_eq!(chapters(&day, &[EMMA]), 0);
+    assert_eq!(chapters(&day, &[EMMA]), 1);
+    assert_eq!(chapters(&day, &[OMA]), 0);
 }
 
 #[test]
@@ -165,7 +169,7 @@ fn one_alone_in_town_or_at_home_is_family() {
 }
 
 #[test]
-fn as_long_as_nobody_is_named_all_is_as_it_was() {
+fn as_long_as_not_two_are_named_all_is_as_it_was() {
     let mut input = at_home();
     for day in [3, 4] {
         let mut photos = people(100 * u128::from(day), date(8, day), 4, km(200.0));
@@ -177,15 +181,16 @@ fn as_long_as_nobody_is_named_all_is_as_it_was() {
     let outline = family(&input);
     assert_eq!(outline.chapters[0].kind, ChapterKind::Journey);
     assert!(outline.hints.is_empty());
-    // One is named, elsewhere: strangers are no family, but nor is it "only one".
+    // One is named, elsewhere, and then another.
     input.photos.extend(people(900, date(2, 1), 1, HOME));
     meet(&mut input, [900], &[EMMA]);
     let outline = family(&input);
+    assert_eq!(outline.chapters.len(), 1);
+    assert!(outline.hints.is_empty());
+    meet(&mut input, [900], &[OMA]);
+    let outline = family(&input);
     assert!(outline.chapters.is_empty());
-    assert_eq!(
-        outline.hints,
-        ["In diesem Zeitraum gibt es nicht genug für ein Kapitel"]
-    );
+    assert_eq!(outline.hints[0], UNKNOWN);
 }
 
 #[test]
@@ -197,7 +202,7 @@ fn a_name_outside_the_period_changes_nothing() {
     }
     input.photos.extend(photos);
     input.photos.extend(people(900, date(2, 1), 1, HOME));
-    meet(&mut input, [900], &[EMMA]);
+    meet(&mut input, [900], &[EMMA, OMA]);
     let mut order = order(ReviewKind::Family);
     assert!(outline(&input, &order).chapters.is_empty());
     order.from = date(3, 1);

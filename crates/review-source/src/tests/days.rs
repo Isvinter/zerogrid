@@ -149,7 +149,7 @@ fn photos_of_a_folder_near_its_line_say_the_clock_too() {
         // From another visit on that day.
         ("b.jpg", near("2026:06:10 18:00:00", Some("+05:45"), there)),
         ("c.jpg", near("2026:06:10 10:00:00", None, there)),
-        ("d.jpg", near("2026:06:10 10:15:00", Some("+05:45"), there)),
+        ("d.jpg", near("2026:06:10 09:50:00", Some("+05:45"), there)),
     ];
     let from = s.from(&photos);
     let (tour, none) = (PhotoFrom::Tour(tour), PhotoFrom::None);

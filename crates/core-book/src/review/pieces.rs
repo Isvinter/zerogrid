@@ -30,6 +30,8 @@ pub(super) struct Piece<'a> {
     pub recording: Option<Uuid>,
     pub start: LocalTime,
     pub end: LocalTime,
+    /// Of a recording begin and end, over all its days, if they are known.
+    pub ran: Option<(LocalTime, LocalTime)>,
     /// Where it began and ended, if anybody knows.
     pub begin: Option<[f64; 2]>,
     pub finish: Option<[f64; 2]>,
@@ -76,6 +78,12 @@ impl Piece<'_> {
         place.map_or(self.what.is_guessed(), |place| is_away(home, place))
     }
 
+    /// Whether a photo was taken on it, not only shortly before or after.
+    pub fn is_during(&self, photo: &ReviewPhoto) -> bool {
+        self.ran
+            .is_none_or(|(start, end)| (start..=end).contains(&photo.offer.taken))
+    }
+
     /// With the photos a review of this kind takes; `None` if nothing is left. A book for
     /// the family tells of no recording without them.
     pub fn for_kind(mut self, kind: ReviewKind) -> Option<Self> {
@@ -114,18 +122,32 @@ pub(super) fn in_time(photo: &ReviewPhoto) -> (LocalTime, Uuid) {
 
 /// How many photos are of use, one of each burst.
 pub(super) fn good<'a>(photos: impl IntoIterator<Item = &'a ReviewPhoto>) -> usize {
-    let photos = photos.into_iter().filter(|photo| usable(photo));
-    let mut times: Vec<LocalTime> = photos.map(|photo| photo.offer.taken).collect();
-    times.sort_unstable();
+    bursts(photos).count()
+}
+
+/// Whether there are so many of them. It looks at no more photos than it needs.
+pub(super) fn has_good<'a>(
+    photos: impl IntoIterator<Item = &'a ReviewPhoto>,
+    least: usize,
+) -> bool {
+    bursts(photos).take(least).count() >= least
+}
+
+/// The first photo of use of each burst.
+fn bursts<'a>(
+    photos: impl IntoIterator<Item = &'a ReviewPhoto>,
+) -> impl Iterator<Item = &'a ReviewPhoto> {
+    let mut photos: Vec<&ReviewPhoto> = photos.into_iter().collect();
+    photos.sort_unstable_by_key(|photo| photo.offer.taken);
     let mut began = None;
-    let mut bursts = 0;
-    for taken in times {
-        if !began.is_some_and(|began| same_burst(began, taken)) {
+    photos.into_iter().filter(move |photo| {
+        let taken = photo.offer.taken;
+        let is_next = !began.is_some_and(|began| same_burst(began, taken)) && usable(photo);
+        if is_next {
             began = Some(taken);
-            bursts += 1;
         }
-    }
-    bursts
+        is_next
+    })
 }
 
 /// Whether a photo is one for the family: with somebody on it, and from a tour or
@@ -220,6 +242,7 @@ fn recording<'a>(id: Uuid, what: DayKind, (start, end): (LocalTime, LocalTime)) 
         recording: Some(id),
         start,
         end,
+        ran: (start < end).then_some((start, end)),
         begin: None,
         finish: None,
         photos: Vec::new(),
@@ -310,7 +333,11 @@ fn ends(photos: &[&ReviewPhoto]) -> Ends {
     (first, places.next_back().or(first))
 }
 
-fn of_photos<'a>(date: Date, what: DayKind, photos: Vec<&'a ReviewPhoto>) -> Option<Piece<'a>> {
+pub(super) fn of_photos<'a>(
+    date: Date,
+    what: DayKind,
+    photos: Vec<&'a ReviewPhoto>,
+) -> Option<Piece<'a>> {
     let (first, last) = (photos.first()?, photos.last()?);
     let (begin, finish) = ends(&photos);
     Some(Piece {
@@ -319,6 +346,7 @@ fn of_photos<'a>(date: Date, what: DayKind, photos: Vec<&'a ReviewPhoto>) -> Opt
         recording: None,
         start: first.offer.taken,
         end: last.offer.taken,
+        ran: None,
         begin,
         finish,
         in_mountains: what == DayKind::Mountains,
@@ -328,7 +356,7 @@ fn of_photos<'a>(date: Date, what: DayKind, photos: Vec<&'a ReviewPhoto>) -> Opt
 
 /// The photos of a day that were taken away from home, and the others. Those without a
 /// place are away if all others are.
-fn apart(
+pub(super) fn apart(
     photos: Vec<&ReviewPhoto>,
     home: Option<[f64; 2]>,
 ) -> (Vec<&ReviewPhoto>, Vec<&ReviewPhoto>) {

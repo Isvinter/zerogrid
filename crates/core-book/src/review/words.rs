@@ -124,20 +124,22 @@ pub(super) const NO_MEANING: Meaning = Meaning {
 
 /// Many photos have the same words, so each is looked up once.
 #[derive(Default)]
-pub(super) struct Dictionary<'a>(HashMap<&'a str, Meaning>);
+pub(super) struct Dictionary<'a>(HashMap<&'a str, (Meaning, Kept)>);
 
 impl<'a> Dictionary<'a> {
-    pub fn meaning(&mut self, words: &'a [String]) -> Meaning {
+    /// What the words of a photo mean; `None` if it is a record, which means nothing.
+    pub fn meaning(&mut self, words: &'a [String]) -> Option<Meaning> {
         let found = words.iter().map(|word| {
             let known = self.0.entry(word);
             *known.or_insert_with(|| {
-                folded(word)
-                    .split(' ')
-                    .map(meaning_of)
-                    .fold(NO_MEANING, both)
+                let word = folded(word);
+                let meaning = word.split(' ').map(meaning_of).fold(NO_MEANING, both);
+                (meaning, Kept::of(&word))
             })
         });
-        found.fold(NO_MEANING, both)
+        let none = (NO_MEANING, Kept::default());
+        let (meaning, kept) = found.fold(none, |all, one| (both(all.0, one.0), all.1.and(one.1)));
+        (!kept.is_record()).then_some(meaning)
     }
 }
 
@@ -214,22 +216,65 @@ fn is_paper(folded: &str) -> bool {
     folded.split(' ').any(paper)
 }
 
-/// Whether the words together tell that somebody only kept something in mind: a
-/// screenshot, a page, or the scratches of a hired car. Whatever else is on it, a picture
-/// of a tour is no photo of one.
-pub(super) fn is_record(photo: &ReviewPhoto) -> bool {
-    let words: Vec<String> = photo.words.iter().map(|word| folded(word)).collect();
-    tell_of_record(&words)
+/// Of which of the lists for records a word is, or the words of a photo together.
+#[derive(Clone, Copy, Default)]
+struct Kept {
+    sure: bool,
+    phone: bool,
+    /// A bit for each row.
+    figures: u8,
+    things: u8,
+    car: u8,
+}
+
+/// The rows of [`THINGS`] a phone needs or is one with.
+const OF_PAGES: u8 = 1 << 2;
+const OF_SCREENS: u8 = 1 << 3;
+
+impl Kept {
+    /// Of a word that is [`folded`].
+    fn of(word: &str) -> Kept {
+        let has = |list: &str| word.split(' ').any(|part| fits(part, list));
+        let rows = |lists: &[&str]| {
+            let rows = lists.iter().zip(0..);
+            rows.fold(0, |all, (list, row)| all | u8::from(has(list)) << row)
+        };
+        Kept {
+            sure: has(SURE),
+            phone: has(PHONES),
+            figures: rows(&FIGURES),
+            things: rows(&THINGS),
+            car: rows(&CAR),
+        }
+    }
+
+    fn and(self, other: Kept) -> Kept {
+        Kept {
+            sure: self.sure || other.sure,
+            phone: self.phone || other.phone,
+            figures: self.figures | other.figures,
+            things: self.things | other.things,
+            car: self.car | other.car,
+        }
+    }
+
+    /// Whether the words together tell that somebody only kept something in mind: a
+    /// screenshot, a page, or the scratches of a hired car. Whatever else is on it, a picture
+    /// of a tour is no photo of one.
+    fn is_record(self) -> bool {
+        let figures = self.figures.count_ones();
+        // With its screen it is one thing.
+        let phone = self.phone
+            && self.things & OF_SCREENS == 0
+            && (figures > 0 || self.things & OF_PAGES != 0);
+        let things = self.things.count_ones() + figures + u32::from(phone);
+        self.sure || things >= 2 || self.car.count_ones() >= 2
+    }
 }
 
 fn tell_of_record(words: &[String]) -> bool {
-    let parts = || words.iter().flat_map(|word| word.split(' '));
-    let has = |list: &str| parts().any(|part| fits(part, list));
-    let count = |lists: &[&str]| lists.iter().filter(|list| has(list)).count();
-    let figures = count(&FIGURES);
-    // With its screen it is one thing.
-    let phone = has(PHONES) && !has(SCREENS) && (figures > 0 || has(PAGES));
-    has(SURE) || count(&THINGS) + figures + usize::from(phone) >= 2 || count(&CAR) >= 2
+    let kept = words.iter().map(|word| Kept::of(word));
+    kept.fold(Kept::default(), Kept::and).is_record()
 }
 
 #[cfg(test)]
