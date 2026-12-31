@@ -34,6 +34,15 @@ fn state(year: &Year, calendar: Uuid) -> (Progress, Vec<String>) {
     (state.stage, state.remarks)
 }
 
+/// The same of one that no model helped with, without the remark that tells so.
+fn without_a_model(year: &Year, calendar: Uuid) -> (Progress, Vec<String>) {
+    let (stage, mut remarks) = state(year, calendar);
+    let all = remarks.len();
+    remarks.retain(|remark| !remark.contains("hat niemand geprüft"));
+    assert_eq!(remarks.len() + 1, all, "{remarks:?}");
+    (stage, remarks)
+}
+
 #[test]
 fn a_calendar_is_made_and_listed() {
     needs_ffmpeg!();
@@ -186,7 +195,7 @@ fn a_model_that_goes_silent_leaves_it_for_later() {
     assert_eq!(stage, Unfinished(Why::ModelGone));
     assert_eq!(remarks, ["Ollama antwortet nicht."]);
     year.run(&begin_again(&year, started.calendar), &PLAIN);
-    assert_eq!(state(&year, started.calendar), (Finished, vec![]));
+    assert_eq!(without_a_model(&year, started.calendar), (Finished, vec![]));
 }
 
 #[test]
@@ -212,7 +221,7 @@ fn a_disk_that_goes_leaves_the_photos_of_the_others() {
         ..PLAIN
     };
     year.run(&started, &how);
-    let (stage, remarks) = state(&year, started.calendar);
+    let (stage, remarks) = without_a_model(&year, started.calendar);
     assert_eq!(stage, Finished);
     // How many of them were copied before depends on the threads.
     assert_eq!(remarks.len(), 1);
@@ -221,7 +230,7 @@ fn a_disk_that_goes_leaves_the_photos_of_the_others() {
     // Away from the begin, it is told that way.
     let started = begin(&year);
     year.run(&started, &PLAIN);
-    let (stage, remarks) = state(&year, started.calendar);
+    let (stage, remarks) = without_a_model(&year, started.calendar);
     let told = ["Ein Fotoordner ist nicht angeschlossen. Seine Fotos fehlen."];
     assert_eq!(
         (stage, &remarks[..]),
@@ -273,7 +282,7 @@ fn remarks_survive_an_end_while_it_is_stored() {
     year.run(&started, &how);
     let (_, remarks) = state(&year, id);
     let noted = noted.into_inner().unwrap();
-    assert_eq!((noted.len(), &noted), (1, &remarks));
+    assert_eq!((noted.len(), &noted), (2, &remarks));
 
     let store = &year.calendars().store;
     let calendar = store.calendar(id).unwrap();
@@ -297,7 +306,7 @@ fn a_list_of_birthdays_that_cannot_be_read_is_told() {
     fs::write(&list, b"{").unwrap();
     year.run(&started, &PLAIN);
     assert_eq!(
-        state(&year, started.calendar),
+        without_a_model(&year, started.calendar),
         (Finished, vec![NO_DAYS.to_owned()])
     );
     assert_eq!(fs::read(&list).unwrap(), b"{");

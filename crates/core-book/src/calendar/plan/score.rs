@@ -95,7 +95,7 @@ const _: () = assert!(EMPTY_AT_HOME > 3.0 * ALIKE);
 const _: () = assert!(HARMED > 2.0 * ALIKE && HARMED < NO_COVER && NO_COVER < EMPTY);
 
 /// The cuts that differ by more than a mirror; those cost the same.
-fn cuts(count: usize) -> &'static [Cut] {
+pub(crate) fn cuts(count: usize) -> &'static [Cut] {
     match count {
         2 => &[Cut::Halves, Cut::WideLeft],
         3 => &[Cut::TwoRight, Cut::ThreeTall],

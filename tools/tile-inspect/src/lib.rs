@@ -1,6 +1,4 @@
-//! Reads vector tiles of a PMTiles archive for inspection and tests.
-
-pub mod mvt;
+//! Finds the vector tiles of a PMTiles archive for inspection and tests.
 
 /// Range of tile columns and rows `(x0, y0, x1, y1)`, inclusive, that cover
 /// the box west, south, east, north (degrees) at `zoom` in Web Mercator.

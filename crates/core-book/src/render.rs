@@ -6,6 +6,7 @@
 
 mod axis;
 mod fonts;
+mod hyphens;
 mod pages;
 mod route;
 mod table;
@@ -30,8 +31,10 @@ use crate::picture::{MAX_THREADS, Measured, cut, dpi_of, encode};
 use crate::templates::{Part, Spot, cover_places, spots};
 use fonts::clean;
 pub(crate) use fonts::{Fonts, is_printable};
+pub(crate) use hyphens::syllables;
 use pages::{COVER, Cut, Data, Item, What, cover, name_of_day, spread};
 use route::MAP;
+pub(crate) use route::{is_plain_name, way};
 pub use world::forget_photos;
 use world::{DATA_NAME, TEMPLATE_SOURCE, compile, refused};
 pub(crate) use world::{compile_with, named_source};

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tileLabels, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
+const { canMove, changes, counter, cropNote, cropPosition, cropToStart, cropWaits, editError, failureLine, goneLine, hasEmoji, hasText, inOrder, isPrinted, isThere, leftOutPartOf, moveCrop, offerNotes, partOf, placeName, placeOf, quotesLost, setText, speakWith, spotLabel, textEdited, textOf, textPlace, tileLabels, tilesOf, typedText, typedWish, wishStays, writeError, writeLock } =
   await import("../src/book-edit-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
@@ -217,6 +217,25 @@ test("a search leaves out photos, but not their order", () => {
   assert.equal(ids(true, new Set(["d", "x", "b", "a"])), "dab");
   assert.equal(ids(false, new Set()), "");
   assert.equal(ids(false, null), "abcd");
+});
+test("what is unfit for a book is shown only when a search finds it", () => {
+  const candidate = (photo, unfit) => ({ photo, used: false, taken: null, in_book: true, unfit });
+  const found = { photos: [candidate("a", false), candidate("b", true), candidate("c", true)], gone: 0 };
+  const ids = (hits) => tilesOf(found, false, hits).map(({ photo }) => photo).join("");
+  assert.equal(ids(null), "a");
+  assert.equal(ids(new Set(["a", "c"])), "ac");
+});
+test("if nobody can tell what is unfit, that is said, and not that there is no other photo", () => {
+  const candidate = (used, unfit) => ({ photo: "a", used, taken: null, in_book: true, unfit });
+  const notes = (photos, more, cover = false, hits = null) => offerNotes({ photos, gone: 0, unread: null, ...more }, cover, hits);
+  const [none, hint, unread] = ["books.photo.none", "books.photo.used.hint", "books.photo.unread"].map((key) => de[key]);
+  assert.deepEqual(notes([], {}), { note: none, rest: "" });
+  assert.deepEqual(notes([candidate(false, true)], {}), { note: none, rest: "" });
+  assert.deepEqual(notes([candidate(false, true)], { unread: "book_damaged" }), { note: "", rest: unread });
+  assert.deepEqual(notes([candidate(true, false)], { unread: "book_damaged", gone: 1 }), { note: hint, rest: `${unread} 1 Foto gibt es nicht mehr.` });
+  assert.deepEqual(notes([candidate(true, false)], {}, true), { note: "", rest: "" });
+  // A search shows what it finds, whatever it is.
+  assert.deepEqual(notes([candidate(false, true)], { unread: "book_damaged" }, false, new Set(["a"])), { note: "", rest: "" });
 });
 test("the labels of the photos to choose from are counted among themselves", () => {
   const labels = (all, labelled, unlabelled) => tileLabels(all, { found: Array(labelled), unlabelled });

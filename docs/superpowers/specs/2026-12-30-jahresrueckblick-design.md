@@ -218,7 +218,7 @@ Jeder Kapitelanfang bekommt zwei bis vier Sätze. In der Probe schrieb muse lebe
 den Fakten, klang aber steif. Deshalb in Schritten:
 
 1. **Fakten** aus Base: Tage, Orte, Werte, was auf den Fotos vorkommt, dazu Notizen der Touren und die Stichworte.
-2. **Das Schreibmodell** (Vorgabe muse) schreibt daraus.
+2. **Das Schreibmodell** (Vorgabe gemma4:31b, nach Versuchen mit echten Jahren; muse bleibt wählbar) schreibt daraus.
 3. **Feste Regeln** im Programm prüfen Zahlen, Namen und Länge, wie schon beim Fotobuch.
 4. **Das Bewertungsmodell** (Vorgabe gemma) prüft jeden Satz: Steht das in den Fakten? Ein Satz, der durchfällt, geht mit dem Grund
    zurück, höchstens zweimal.

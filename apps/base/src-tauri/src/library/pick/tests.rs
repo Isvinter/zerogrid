@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,26 @@ fn a_month_is_that_the_clock_showed() {
     assert_eq!(ids(1), [(january, true), (of_folder, false)]);
     assert_eq!(ids(12), [(december, true)]);
     assert!(ids(5).is_empty());
+}
+
+#[test]
+fn what_is_none_for_a_calendar_is_found_only_by_looking_for_it() {
+    let s = Setup::new();
+    let private = s.of_tour("private", Some("2026-05-01T12:00:00Z"));
+    let child = s.of_tour("child", Some("2026-05-02T12:00:00Z"));
+    let words = crate::library::find::tests::label;
+    let app = &s.place.app;
+    let label = words(&["Buchseite", "Text"]);
+    app.set_photo_label(private, &label).unwrap();
+    let label = words(&["Kind", "Badewanne"]);
+    app.set_photo_label(child, &label).unwrap();
+    let month = of_month(&s, 5, &BTreeSet::new()).photos;
+    let ids: Vec<Uuid> = month.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [child]);
+    let known = BTreeSet::from([private, child]);
+    let out = s.place.photos.out_of(app, None, &known, &west()).unwrap();
+    assert_eq!(out, HashSet::from([private]));
+    assert!(found(&s, private).unwrap().is_some());
 }
 
 #[test]

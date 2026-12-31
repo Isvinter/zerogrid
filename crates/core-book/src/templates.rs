@@ -4,6 +4,7 @@
 //! A spread is put together from a template for each of its pages, so every
 //! photo is on one page: in a glued book the fold would swallow a part of it.
 
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::book::{Book, Choice, Laid};
@@ -17,7 +18,7 @@ pub(crate) const CAPTION: f32 = 11.0;
 /// The most characters of a text that is one line below the heading.
 pub(crate) const SHORT_TEXT: usize = 60;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: f32,
     pub y: f32,

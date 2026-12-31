@@ -15,6 +15,7 @@ tours = ["dep:core-app"]
 core-app = { workspace = true, optional = true }
 core-gpx.workspace = true
 core-search.workspace = true
+core-stats.workspace = true
 core-track.workspace = true
 image.workspace = true
 moxcms.workspace = true

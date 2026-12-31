@@ -14,7 +14,8 @@ const BESIDE: f32 = 0.25;
 /// How far down in the field the middle of the faces is: a little above its
 /// centre.
 const LEVEL: f32 = 0.45;
-/// The upper edge of the page, in mm, that the binding or its holes take.
+/// The upper edge of the page, in mm, that the binding or its holes take. On pages
+/// that are bound elsewhere it keeps faces away from where the sheet is cut.
 const BINDING: f32 = 10.0;
 /// By how many pixels air may be missing. A part begins at a whole pixel, so
 /// half of one is lost at times; the rest is for rounding.
@@ -28,7 +29,7 @@ const SMALL: f32 = 0.4;
 // lines below the constants keep them so.
 /// For each face that is cut or missing, but for those of strangers: more than
 /// all else on a sheet.
-pub(super) const HARMED: f32 = 80.0;
+pub(crate) const HARMED: f32 = 80.0;
 /// For a selfie in a narrow field, where the face would fill all of it. More
 /// than another photo can lose by leaving the wide field to it, however much
 /// heavier it is.
@@ -119,8 +120,46 @@ pub fn frame(shot: &Shot, field: Rect) -> Framed {
 /// Without enough photos the last fields stay empty; photos without a field are
 /// left out.
 pub fn arrange(shots: &[Shot], cut: Cut) -> (Vec<usize>, f32) {
-    let fields = fields(cut);
+    arrange_in(shots, &fields(cut))
+}
+
+/// The same for the `fields` of any page, the largest first: at most 4 of them.
+pub(crate) fn arrange_in(shots: &[Shot], fields: &[Rect]) -> (Vec<usize>, f32) {
+    let fields = &fields[..fields.len().min(MOST)];
     let count = shots.len().min(fields.len());
+    let costs = costs(&shots[..count], fields);
+    let mut best = ([0, 1, 2, 3], f32::INFINITY);
+    try_orders(&costs, count, 0, &mut [0, 1, 2, 3], &mut best);
+    let (order, cost) = best;
+    (order[..count].to_vec(), cost)
+}
+
+/// [`arrange_in`], but photos in fields of the same size stand in the order they come in
+/// as long as that costs no more.
+pub(crate) fn arrange_in_order(shots: &[Shot], fields: &[Rect]) -> Vec<usize> {
+    let (mut order, _) = arrange_in(shots, fields);
+    let costs = costs(&shots[..order.len()], fields);
+    let same = |a: f32, b: f32| (a - b).abs() < 0.01;
+    // Each exchange puts two in order, so it ends.
+    loop {
+        let pairs = (0..order.len()).flat_map(|b| (0..b).map(move |a| (a, b)));
+        let mut pairs = pairs.filter(|&(a, b)| {
+            let (one, other) = (&fields[a], &fields[b]);
+            order[a] > order[b] && same(one.w, other.w) && same(one.h, other.h)
+        });
+        let next = pairs.find(|&(a, b)| {
+            let now = costs[a][order[a]] + costs[b][order[b]];
+            costs[a][order[b]] + costs[b][order[a]] < now + EQUAL
+        });
+        let Some((a, b)) = next else {
+            return order;
+        };
+        order.swap(a, b);
+    }
+}
+
+/// What each of `shots` costs in each field: by field, then by photo.
+fn costs(shots: &[Shot], fields: &[Rect]) -> [[f32; MOST]; MOST] {
     let area = |field: &Rect| field.w * field.h;
     let sheet: f32 = fields.iter().map(area).sum();
     let one_is_largest = fields.iter().any(|field| area(field) < area(&fields[0]));
@@ -128,24 +167,19 @@ pub fn arrange(shots: &[Shot], cut: Cut) -> (Vec<usize>, f32) {
         true => 0.0,
         false => shot.weight.clamp(0.0, 1.0),
     };
-    let shots = &shots[..count];
     let heaviest = shots.iter().map(weight).fold(0.0, f32::max);
 
-    // By field, then by photo.
     let mut costs = [[0.0; MOST]; MOST];
     for (at, shot) in shots.iter().enumerate() {
         let faces = faces_of(shot);
-        for (costs, field) in costs.iter_mut().zip(&fields[..count]) {
+        for (costs, field) in costs.iter_mut().zip(&fields[..shots.len()]) {
             costs[at] = cost(shot, &faces, *field, area(field) / sheet);
         }
         if one_is_largest {
             costs[0][at] += LIGHTER * (heaviest - weight(shot));
         }
     }
-    let mut best = ([0, 1, 2, 3], f32::INFINITY);
-    try_orders(&costs, count, 0, &mut [0, 1, 2, 3], &mut best);
-    let (order, cost) = best;
-    (order[..count].to_vec(), cost)
+    costs
 }
 
 /// Tries all orders that begin as `order` does up to `from`; the given one

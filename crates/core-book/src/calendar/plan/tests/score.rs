@@ -50,7 +50,7 @@ fn with_few_marks_only_what_is_measured_counts() {
 #[test]
 fn a_model_can_be_the_only_one_to_see_people() {
     let photo = |number, kind| Known {
-        mark: Some(Judgement { mark: 5.0, kind }),
+        mark: Some(Judgement::new(5.0, kind)),
         ..known(offer(number, at(2027, 5, number as u8, 600)))
     };
     let known = [

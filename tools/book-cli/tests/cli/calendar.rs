@@ -6,7 +6,7 @@ const BEGIN: [&str; 4] = ["--begin", "2028-01", "--land", "bayern"];
 
 /// A photo for each month of 2027 but February, three for August, and one
 /// without a date.
-fn year_folder(home: &Home) -> PathBuf {
+pub fn year_folder(home: &Home) -> PathBuf {
     let dir = home.path("Familie");
     fs::create_dir(&dir).unwrap();
     let days = [1, 3, 4, 5, 6, 7, 8, 8, 8, 9, 10, 11, 12];
@@ -19,13 +19,9 @@ fn year_folder(home: &Home) -> PathBuf {
 }
 
 impl Home {
-    fn calendar(&self, folder: &Path, more: &[&str]) -> Output {
+    pub fn calendar(&self, folder: &Path, more: &[&str]) -> Output {
         let args = [&["calendar", text(folder)][..], &BEGIN, more].concat();
         self.run(&args)
-    }
-
-    fn json(&self, file: &str) -> Json {
-        serde_json::from_slice(&fs::read(self.path(file)).unwrap()).unwrap()
     }
 }
 
@@ -375,4 +371,14 @@ fn a_calendar_keeps_away_from_the_folder_of_base() {
     let args = ["-o", "a.pdf", "--plain"];
     fails(&home.calendar(&live.join("media"), &args), REFUSED);
     assert_eq!(snapshot(&live), before);
+}
+
+#[test]
+fn a_calendar_is_not_written_through_links_in_its_work_folder() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = year_folder(&home);
+    let args = ["--plain", "--work", "arbeit"];
+    let run = |pdf: &str| home.calendar(&folder, &[&args[..], &["-o", pdf]].concat());
+    links_are_refused(&home, "work.json", &["photos", "faces"], &run);
 }

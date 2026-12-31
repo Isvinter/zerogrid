@@ -1,5 +1,7 @@
 //! What a page can choose from.
 
+use core_book::{Judgement, Kind};
+
 use super::*;
 
 #[test]
@@ -62,6 +64,52 @@ fn a_page_can_choose_from_what_was_kept_and_the_whole_month() {
     year.edit(id, put(0, 0, july));
     let now = year.candidates(id, Some(0));
     assert!(ids(&now["kept"]).contains(&july.to_string()));
+}
+
+#[test]
+fn what_is_none_for_a_calendar_is_not_offered_again() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.made();
+    let more = [1, 2, 3, 4].map(|day| {
+        let time = format!("2024-01-0{day}T12:0{day}:00Z");
+        year.s.of_tour(&format!("more-{day}"), Some(&time))
+    });
+    let offered = || {
+        let all = year.candidates(id, Some(0));
+        let (kept, month) = (ids(&all["kept"]), ids(&all["month"]));
+        kept.union(&month).cloned().collect::<BTreeSet<String>>()
+    };
+    let before = offered();
+    assert!(more.iter().all(|photo| before.contains(&photo.to_string())));
+
+    let store = &year.calendars().store;
+    let standing = on(&year.opened(id), 1)[0].as_str().unwrap().to_owned();
+    let mut done = store.done(id).unwrap();
+    let unfit = Judgement::new(9.0, Kind::Unsuitable);
+    done.marks.insert(more[0], Some(unfit));
+    done.marks.insert(more[1], None);
+    // What stands on a page can be exchanged all the same.
+    done.marks.insert(standing.parse().unwrap(), None);
+    store.keep(id, &done).unwrap();
+    let words = crate::library::find::tests::label;
+    let app = &year.s.place.app;
+    let label = words(&["Mann", "Nacktheit"]);
+    app.set_photo_label(more[2], &label).unwrap();
+    let now = offered();
+    let gone: BTreeSet<String> = before.difference(&now).cloned().collect();
+    // Nor in a copy of it.
+    let copy = year.calendars().copy(year.scope(), id, "Für Oma", &MUCH);
+    let copy = json_of(copy.unwrap())["entry"]["id"]
+        .as_str()
+        .unwrap()
+        .parse();
+    let copied = year.candidates(copy.unwrap(), Some(0));
+    let copied = &ids(&copied["kept"]) | &ids(&copied["month"]);
+    assert_eq!(copied, now);
+    let expected = more[..3].iter().map(Uuid::to_string);
+    assert_eq!(gone, expected.collect::<BTreeSet<String>>());
+    assert!(now.contains(&standing));
 }
 
 #[test]
@@ -130,5 +178,21 @@ fn candidates_are_only_for_the_account() {
     let broken = Photos::open(&place.dir.join("nowhere"));
     let of = calendars.candidates((&place.app, &broken, &west()), &own, id, Some(0));
     let of = json_of(of.unwrap());
-    assert!(of["unread"].is_string() && !ids(&of["kept"]).is_empty());
+    // But only what stands on a page: nobody can tell which of the others are none for it.
+    let calendar = calendars.store.calendar(id).unwrap();
+    let all_stand = |kept: &BTreeSet<String>| {
+        let mut kept = kept.iter();
+        kept.all(|id| calendar.place_of(id.parse().unwrap()).is_some())
+    };
+    let kept = ids(&of["kept"]);
+    assert!(of["unread"].is_string() && !kept.is_empty() && all_stand(&kept));
+    let of = calendars.candidates((&place.app, &broken, &west()), &own, id, None);
+    let of = json_of(of.unwrap());
+    let kept = ids(&of["kept"]);
+    assert!(of["unread"].is_string() && kept.len() >= 12 && all_stand(&kept));
+    assert!(kept.len() < calendar.photos.len());
+    // Nor without the marks.
+    fs::write(calendars.store.folder(id).join("done.json"), "{").unwrap();
+    let of = year.candidates(id, None);
+    assert!(of["unread"].is_string() && ids(&of["kept"]) == kept);
 }

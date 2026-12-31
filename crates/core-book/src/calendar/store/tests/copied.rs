@@ -1,12 +1,15 @@
 //! A second calendar out of one.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io;
 
 use super::steps::{changeable, copies, copy_of};
 use super::*;
 use crate::calendar::edit::tests::sample;
 use crate::calendar::{CalendarEdit, Period};
+use crate::model::Kind;
+use crate::select::Judgement;
 
 const ROOM: fn(u64) -> bool = |_| true;
 
@@ -146,4 +149,36 @@ fn what_cannot_be_copied_is_told_and_leaves_nothing() {
     let damaged = calendars.copy(id, new_title(), &ROOM);
     assert!(matches!(damaged, Err(StoreError::Damaged)));
     assert_eq!(names(&place.file("")), before);
+}
+
+#[test]
+fn a_copy_knows_what_was_kept_out() {
+    let place = Place::new();
+    let calendars = &place.calendars;
+    let id = changeable(&place, None);
+    let [unfit, refused, fit] = [71, 72, 73].map(Uuid::from_u128);
+    let mark = |kind| Some(Judgement::new(8.0, kind));
+    let done = Done {
+        marks: BTreeMap::from([
+            (unfit, mark(Kind::Unsuitable)),
+            (refused, None),
+            (fit, mark(Kind::People)),
+        ]),
+        title: Some("Bei Oma".to_owned()),
+        ..Done::default()
+    };
+    calendars.keep(id, &done).unwrap();
+    let copy = calendars.copy(id, new_title(), &ROOM).unwrap();
+    let known = calendars.done(copy).unwrap();
+    assert!(known.is_out(unfit) && known.is_out(refused) && !known.is_out(fit));
+    assert_eq!(known, done.of_photos());
+    // If nobody can tell, the copy says so as well.
+    cut(&place.of(id, DONE));
+    assert!(calendars.done(id).is_err());
+    let copy = calendars.copy(id, new_title(), &ROOM).unwrap();
+    assert!(calendars.done(copy).is_err());
+    // Without any it is copied without.
+    fs::remove_file(place.of(id, DONE)).unwrap();
+    let copy = calendars.copy(id, new_title(), &ROOM).unwrap();
+    assert_eq!(calendars.done(copy).unwrap(), Done::default());
 }

@@ -209,6 +209,8 @@ pub struct Candidates {
     pub(super) photos: Vec<Candidate>,
     /// How many more there were that day which are not in Base any more.
     pub(super) gone: usize,
+    /// Why nobody can tell which are none for a book; then all not in use are unfit.
+    pub(super) unread: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -219,6 +221,8 @@ pub(super) struct Candidate {
     pub(super) taken: Option<LocalTime>,
     /// Whether the book has a copy; else its tour has it.
     pub(super) in_book: bool,
+    /// None for a book by its mark or its words, and not in use: only for who looks for it.
+    pub(super) unfit: bool,
 }
 
 /// In millimetres.

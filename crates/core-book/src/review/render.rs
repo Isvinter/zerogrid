@@ -1,0 +1,127 @@
+//! Sets the pages of a review, in the way of the calendar: all is reckoned here, the
+//! template only draws it.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::LazyLock;
+
+use serde::Serialize;
+use typst::syntax::Source;
+
+use super::leaf::{Leaf, blank, leaf};
+use super::{Review, ReviewPage, blank_pages};
+use crate::BookError;
+use crate::calendar::frame;
+use crate::calendar::lettering::{LATO, clean};
+use crate::calendar::pictures::cut_out;
+use crate::picture::encode;
+use crate::render::{
+    COARSE_DPI, PREVIEW_QUALITY, Purpose, Typeset, check_dpi, compile_with, forget_photos,
+    named_source,
+};
+
+const TEMPLATE: &str = include_str!("../typst/rueckblick.typ");
+const DATA_NAME: &str = "review.json";
+
+/// Read once, not for every page.
+static SOURCE: LazyLock<Option<Source>> =
+    LazyLock::new(|| named_source("rueckblick.typ", TEMPLATE).ok());
+
+/// What the template gets.
+#[derive(Serialize)]
+struct Data {
+    title: String,
+    bleed: f32,
+    pages: Vec<Leaf>,
+}
+
+/// The review as a PDF. `dir` is its folder, with the copies in `photos`
+/// (`<id>.jpg`). A print has [`blank_pages`] at its end. The same review always gives
+/// the same bytes.
+pub fn review_pdf(review: &Review, dir: &Path, purpose: Purpose) -> Result<Vec<u8>, BookError> {
+    // The pages go with the closure, else their photos would stay.
+    let made = whole(review, dir, purpose).and_then(|set| set.pdf());
+    // Also after a failure.
+    forget_photos();
+    made
+}
+
+fn whole(review: &Review, dir: &Path, purpose: Purpose) -> Result<Typeset, BookError> {
+    let (dpi, bleed) = purpose.dpi_and_bleed();
+    let blanks = match purpose {
+        Purpose::Screen => 0,
+        Purpose::Print => blank_pages(review),
+    };
+    set(review, &review.pages(), blanks, dir, dpi, bleed)
+}
+
+/// A page as JPEG, as it is in the PDF for the screen. `dir` is as in [`review_pdf`].
+pub fn review_page(
+    review: &Review,
+    dir: &Path,
+    page: ReviewPage,
+    dpi: f32,
+) -> Result<Vec<u8>, BookError> {
+    check_dpi(dpi)?;
+    let set = set(review, &[page], 0, dir, dpi, 0.0)?;
+    encode(&set.picture(0, dpi)?, PREVIEW_QUALITY)
+}
+
+fn set(
+    review: &Review,
+    pages: &[ReviewPage],
+    blanks: usize,
+    dir: &Path,
+    dpi: f32,
+    bleed: f32,
+) -> Result<Typeset, BookError> {
+    let mut leaves = Vec::new();
+    for page in pages {
+        leaves.push(leaf(review, *page, bleed)?);
+    }
+    let on_pages = pages.iter().zip(&mut leaves);
+    let photos = on_pages.flat_map(|(page, leaf)| leaf.photos.iter_mut().map(move |p| (*page, p)));
+    let mut files = cut_out(photos.collect(), dir, dpi, |page, why| {
+        on(review, page, why)
+    })?;
+    for map in leaves.iter_mut().flat_map(|leaf| &mut leaf.maps) {
+        map.take_relief(dir, &mut files);
+    }
+    leaves.extend((0..blanks).map(|_| blank(review.cover.colour)));
+    let data = Data {
+        title: clean(&review.cover.title),
+        bleed,
+        pages: leaves,
+    };
+    compose(&data, files)
+}
+
+fn compose(data: &Data, mut files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
+    let data = serde_json::to_vec(data).map_err(|e| BookError::Typeset(e.to_string()))?;
+    files.insert(DATA_NAME.to_owned(), data);
+    let source = SOURCE.clone();
+    let source = source.ok_or_else(|| BookError::Typeset("there is no template".to_owned()))?;
+    compile_with(&LATO, source, files)
+}
+
+/// Photos below 150 dpi on their pages, with their resolution, as
+/// [`crate::calendar::coarse`] tells them.
+pub fn coarse(review: &Review) -> Vec<(ReviewPage, u32)> {
+    let on_page = |page| {
+        let fields = review.fields_on(page).into_iter();
+        fields.filter_map(move |(field, id)| {
+            let photo = review.photos.get(&id?)?;
+            let dpi = frame(&photo.shot(id?), field).dpi.round() as u32;
+            (dpi < COARSE_DPI).then_some((page, dpi))
+        })
+    };
+    review.pages().into_iter().flat_map(on_page).collect()
+}
+
+/// An error with the page it is on, as the user knows it.
+pub(super) fn on(review: &Review, page: ReviewPage, why: &str) -> BookError {
+    BookError::Picture(format!("{}: {why}", review.page_name(page)))
+}
+
+#[cfg(test)]
+mod tests;

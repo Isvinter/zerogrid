@@ -8,8 +8,11 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::model::ModelError;
 
+mod private;
 mod search;
 
+pub use private::is_no_photo;
+pub(crate) use private::{fits, folded, tell_of_no_photo};
 pub use search::Search;
 
 /// Goes up when descriptions of before are no longer good enough.

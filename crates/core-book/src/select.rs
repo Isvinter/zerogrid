@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::model::Kind;
+use crate::model::{JUDGE_VERSION, Kind};
 use crate::picture::Measured;
 use crate::source::Photo;
 
@@ -23,7 +23,7 @@ const PEOPLE: f32 = 0.4;
 /// kind has this many.
 const RARE_RANK: f32 = 0.2;
 const FREQUENT: usize = 3;
-/// All kinds; of equally frequent ones the first counts.
+/// All kinds a book has; of equally frequent ones the first counts.
 const KINDS: [Kind; 5] = [
     Kind::Landscape,
     Kind::People,
@@ -57,6 +57,25 @@ pub struct Judgement {
     /// The expected mark, from 1 to 9.
     pub mark: f32,
     pub kind: Kind,
+    /// The [`JUDGE_VERSION`] it was asked with; before there was one, none was stored.
+    #[serde(default)]
+    pub version: u32,
+}
+
+impl Judgement {
+    /// By the question of today.
+    pub fn new(mark: f32, kind: Kind) -> Judgement {
+        Judgement {
+            mark,
+            kind,
+            version: JUDGE_VERSION,
+        }
+    }
+
+    /// Whether it answers the question of today. An older one had no unsuitable photos.
+    pub fn is_current(&self) -> bool {
+        self.version >= JUDGE_VERSION
+    }
 }
 
 /// The kind of a photo and the rank of its mark, from 0 to 1.
@@ -90,11 +109,14 @@ pub fn standing(photos: &[(Photo, Measured)]) -> Vec<Uuid> {
 }
 
 /// The place of each mark among all of the book, from 0 to 1; equal marks
-/// share theirs. A single mark stands in the middle, and one that is no number
-/// has no place.
+/// share theirs. An unsuitable photo has none. A single mark stands in the middle, and one
+/// that is no number has no place.
 pub fn ranks(marks: &HashMap<Uuid, Judgement>) -> HashMap<Uuid, f32> {
     let marks = || {
-        let marks = marks.iter().map(|(&id, judgement)| (id, judgement.mark));
+        let marks = marks
+            .iter()
+            .filter(|(_, judged)| judged.kind != Kind::Unsuitable);
+        let marks = marks.map(|(&id, judgement)| (id, judgement.mark));
         marks.filter(|(_, mark)| !mark.is_nan())
     };
     let mut sorted: Vec<f32> = marks().map(|(_, mark)| mark).collect();
@@ -115,8 +137,10 @@ pub fn ranks(marks: &HashMap<Uuid, Judgement>) -> HashMap<Uuid, f32> {
 /// photos that are nearly the same only the sharpest can be chosen. The rest
 /// is spread over the time from the first to the last photo; what has no time
 /// only gets the places left over. Last, kinds that are missing get a place.
+/// What is unsuitable is not even among the rest.
 pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) -> Picked {
     photos.sort_by(|(a, ..), (b, ..)| in_order(a, b));
+    leave_out_unsuitable(&mut photos);
     let seen: Vec<(&Photo, &Measured)> = photos.iter().map(|(p, m, _)| (p, m)).collect();
     let standing = representatives(&seen);
     let sharpnesses: Vec<f32> = standing.iter().map(|&i| sharpness(&photos[i].1)).collect();
@@ -192,6 +216,21 @@ pub fn pick(mut photos: Vec<(Photo, Measured, Option<Ranked>)>, amount: Amount) 
     picked
 }
 
+/// If the photo that stands for a burst is unsuitable, the others are as well: they are much
+/// the same, and nobody judged them.
+fn leave_out_unsuitable(photos: &mut Vec<(Photo, Measured, Option<Ranked>)>) {
+    let is_unfit = |i: usize| matches!(photos[i].2, Some((Kind::Unsuitable, _)));
+    let seen: Vec<(&Photo, &Measured)> = photos.iter().map(|(p, m, _)| (p, m)).collect();
+    let mut stay: Vec<bool> = (0..photos.len()).map(|i| !is_unfit(i)).collect();
+    for burst in bursts(&seen) {
+        if sharpest(&seen, &burst).is_some_and(is_unfit) {
+            burst.into_iter().for_each(|i| stay[i] = false);
+        }
+    }
+    let mut stay = stay.into_iter();
+    photos.retain(|_| stay.next().unwrap_or(true));
+}
+
 /// The photo for the title: the best chosen one that is not upright, else the
 /// best chosen one. One with a mark comes before one without.
 pub fn cover(days: &[Picked]) -> Option<Uuid> {
@@ -216,11 +255,29 @@ fn in_order(a: &Photo, b: &Photo) -> Ordering {
     (a.taken.is_none(), a.taken, &a.file).cmp(&(b.taken.is_none(), b.taken, &b.file))
 }
 
-/// The photos that stand for their groups, as places in `photos`, which are in
-/// the order of time. A group is a chain of photos much the same, each taken
-/// at most `BURST_MS` after the one before; its sharpest stands for it, of
-/// equally sharp ones the first.
+/// The photos that stand for their bursts, as places in `photos`, which are in
+/// the order of time.
 fn representatives(photos: &[(&Photo, &Measured)]) -> Vec<usize> {
+    let bursts = bursts(photos).into_iter();
+    let mut standing: Vec<usize> = bursts
+        .filter_map(|burst| sharpest(photos, &burst))
+        .collect();
+    standing.sort_unstable();
+    standing
+}
+
+/// The sharpest of a burst stands for it, of equally sharp ones the first.
+fn sharpest(photos: &[(&Photo, &Measured)], burst: &[usize]) -> Option<usize> {
+    burst.iter().copied().min_by(|&a, &b| {
+        sharpness(photos[b].1)
+            .total_cmp(&sharpness(photos[a].1))
+            .then_with(|| a.cmp(&b))
+    })
+}
+
+/// Chains of photos much the same, each taken at most `BURST_MS` after the one
+/// before.
+fn bursts(photos: &[(&Photo, &Measured)]) -> Vec<Vec<usize>> {
     let follows = |last: usize, next: usize| {
         let ((a, seen), (b, now)) = (photos[last], photos[next]);
         let near = a
@@ -240,18 +297,7 @@ fn representatives(photos: &[(&Photo, &Measured)]) -> Vec<usize> {
             None => groups.push(vec![next]),
         }
     }
-    let mut standing: Vec<usize> = groups
-        .into_iter()
-        .filter_map(|group| {
-            group.into_iter().min_by(|&a, &b| {
-                sharpness(photos[b].1)
-                    .total_cmp(&sharpness(photos[a].1))
-                    .then_with(|| a.cmp(&b))
-            })
-        })
-        .collect();
-    standing.sort_unstable();
-    standing
+    groups
 }
 
 /// The sharpness, with no number as the least of all.
@@ -545,7 +591,7 @@ mod tests {
         let id = |i: usize| Uuid::from_u128(i as u128);
         let kind = Kind::Other;
         let judged = marks.iter().enumerate();
-        let judged = judged.map(|(i, &mark)| (id(i), Judgement { mark, kind }));
+        let judged = judged.map(|(i, &mark)| (id(i), Judgement::new(mark, kind)));
         let ranks = ranks(&judged.collect());
         (0..marks.len())
             .map(|i| ranks.get(&id(i)).copied())
@@ -1121,5 +1167,40 @@ mod tests {
         let (a, b) = (pick(day(), Amount::Normal), pick(shuffled, Amount::Normal));
         assert_eq!(ids(&a.chosen), ids(&b.chosen));
         assert_eq!(ids(&a.spare), ids(&b.spare));
+    }
+
+    #[test]
+    fn what_is_unsuitable_is_neither_chosen_nor_kept_to_change_for() {
+        let unfit = |input| of_kind(input, Kind::Unsuitable, 1.0);
+        let photos = vec![
+            marked(shot(1, Some(0), 1.0), 0.1),
+            unfit(shot(2, Some(HOUR), 1.0)),
+            // Not judged, but much the same as the sharper one that was.
+            same_view(shot(3, Some(2 * HOUR), 1.0), 7),
+            unfit(same_view(shot(4, Some(2 * HOUR + SECOND), 2.0), 7)),
+            marked(shot(5, Some(3 * HOUR), 1.0), 0.2),
+            unfit(shot(6, None, 1.0)),
+        ];
+        for amount in [Amount::Short, Amount::Many] {
+            let picked = pick(photos.clone(), amount);
+            assert_eq!(ids(&picked.chosen), [1, 5]);
+            assert!(picked.spare.is_empty());
+        }
+        let picked = pick(photos[1..2].to_vec(), Amount::Many);
+        assert!(picked.chosen.is_empty() && picked.spare.is_empty());
+    }
+
+    #[test]
+    fn an_unsuitable_photo_beside_a_better_one_goes_alone() {
+        let photos = vec![
+            marked(shot(1, Some(0), 2.0), 0.5),
+            of_kind(
+                same_view(shot(2, Some(SECOND), 1.0), 1),
+                Kind::Unsuitable,
+                1.0,
+            ),
+        ];
+        let picked = pick(photos, Amount::Many);
+        assert_eq!((ids(&picked.chosen), picked.spare.len()), (vec![1], 0));
     }
 }

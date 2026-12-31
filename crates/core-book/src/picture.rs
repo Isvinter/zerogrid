@@ -97,18 +97,24 @@ impl Default for Crop {
 pub fn copy_for_book(source: &Path, target: &Path) -> Result<Measured, BookError> {
     let image = read_upright(source)?;
     let bytes = encode(&image, COPY_QUALITY)?;
+    write_whole(target, &bytes)
+        .map_err(|e| BookError::Io(format!("the copy of a photo cannot be written: {e}")))?;
+    Ok(measure(&image))
+}
+
+/// Writes the whole file or leaves the old one.
+pub(crate) fn write_whole(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let part = part_of(target);
-    std::fs::File::create(&part)
+    let written = std::fs::File::create(&part)
         .and_then(|mut file| {
-            file.write_all(&bytes)?;
+            file.write_all(bytes)?;
             file.sync_all()
         })
-        .and_then(|()| std::fs::rename(&part, target))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            BookError::Io(format!("the copy of a photo cannot be written: {e}"))
-        })?;
-    Ok(measure(&image))
+        .and_then(|()| std::fs::rename(&part, target));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
 }
 
 /// The pixels of `source`, upright, made smaller and in sRGB.
@@ -439,7 +445,7 @@ impl Copying<'_> {
 }
 
 /// The name of its file; a source that was read back does not know it.
-fn name_of(photo: &Photo) -> String {
+pub(crate) fn name_of(photo: &Photo) -> String {
     let name = photo.file.file_name().map(|name| name.to_string_lossy());
     name.map_or_else(|| "Foto".to_owned(), |name| name.into_owned())
 }
@@ -571,6 +577,11 @@ pub(crate) fn read_whole_copy(copy: &Path, size: (u32, u32)) -> Result<RgbImage,
         return Err(picture_error("the copy of a photo has another size"));
     }
     Ok(image)
+}
+
+/// Whether these bytes are a complete JPEG that can be drawn.
+pub(crate) fn is_jpeg(bytes: &[u8]) -> bool {
+    is_whole(bytes) && decode(bytes).is_ok()
 }
 
 pub(crate) fn bytes_of(copy: &Path) -> Result<Vec<u8>, BookError> {

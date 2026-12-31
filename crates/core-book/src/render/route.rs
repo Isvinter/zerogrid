@@ -76,13 +76,13 @@ pub(super) fn track(line: &[Vec<[f64; 2]>], place: Rect) -> Option<Item> {
 
 /// Whether it is the name of a file and no path, which could lead out of the
 /// folder of the book.
-fn is_plain_name(name: &str) -> bool {
+pub(crate) fn is_plain_name(name: &str) -> bool {
     Path::new(name).file_name() == Some(OsStr::new(name))
 }
 
 /// The line of a track in millimetres from the corner of `room`: as large as
 /// it fits, in the middle, north up, and with its angles as they are.
-pub(super) fn way(line: &[Vec<[f64; 2]>], room: &Rect) -> Vec<Vec<[f32; 2]>> {
+pub(crate) fn way(line: &[Vec<[f64; 2]>], room: &Rect) -> Vec<Vec<[f32; 2]>> {
     let points = || line.iter().flatten().copied();
     let Some([origin, _]) = points().next() else {
         return Vec::new();

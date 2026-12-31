@@ -1,32 +1,33 @@
 //! Makes a calendar from the photos there are, so that it can be stopped at any
 //! time and go on later from what is finished.
 
+mod copying;
 mod doubles;
 mod judging;
+mod named;
 mod tidy;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub(crate) use self::copying::{Copied, copy_listed, forget_damaged};
+pub(crate) use self::judging::judge_known;
+pub(crate) use self::named::named_photos;
 pub(super) use self::tidy::tidy_copies;
 
-use self::doubles::{Looks, doubles, leave_out};
-use self::judging::to_judge;
-use super::colour::tones_of;
-use super::plan::weights;
+use self::judging::{give_marks, judge_photos, to_judge};
+use super::plan::{kept_out, weights};
 use super::{
     CALENDAR_VERSION, Calendar, CalendarPhoto, CoverSheet, Holidays, Known, MonthSheet, Offer,
     OwnDay, Page, Plan, PlannedSheet, Wanted, choose_colours, plan, shortlist,
 };
 use crate::BookError;
-use crate::model::{Judge, judge_all};
-use crate::picture::{Measured, copy_all, read_whole_copy};
-use crate::render::on_threads;
-use crate::source::Photo;
+use crate::kept_out::{KeptOut, unchecked};
+use crate::model::Judge;
 use crate::store::PHOTOS;
 use crate::work::{Done, Halt, Run};
 
@@ -86,15 +87,7 @@ pub fn produce_calendar(
             Produced::Calendar(calendar, remarks) => return Ok((*calendar, remarks)),
             Produced::Damaged(photos) => photos,
         };
-        for id in damaged {
-            done.measured.remove(&id);
-            // The model may have seen what is left of the photo.
-            done.marks.remove(&id);
-            if !made_again.insert(id) {
-                let told = "its copy cannot be read".to_owned();
-                done.unreadable.insert(id, told);
-            }
-        }
+        forget_damaged(damaged, &mut made_again, done);
         (run.keep)(done)?;
     }
 }
@@ -119,7 +112,8 @@ fn produce_once(
         persons: order.persons.clone(),
     };
     let copies = dir.join(PHOTOS);
-    let copied = match copy_listed(offers, &wanted, &copies, done, run)? {
+    let list = |left: &[Offer]| shortlist(left, &wanted);
+    let copied = match copy_listed(offers, list, &copies, done, run)? {
         Ok(copied) => copied,
         Err(damaged) => return Ok(Produced::Damaged(damaged)),
     };
@@ -131,120 +125,38 @@ fn produce_once(
     let mut remarks: Vec<String> = photos_missing(missing).into_iter().collect();
 
     let asked = to_judge(&known, &lists, &wanted);
-    // Each as if it were alone on its day: of a burst all are judged, for a
-    // face can be better on another one than the sharpest.
-    let by_id: HashMap<Uuid, &Known> = known.iter().map(|k| (k.offer.id, k)).collect();
-    let alone = |id: &Uuid| {
-        let known = by_id.get(id)?;
-        Some(vec![(photo_of(&known.offer), known.measured)])
+    // What the calendar would name without a mark is judged as well, only to find out
+    // whether it is unsuitable: then another photo takes its place.
+    let mut seen = asked.clone();
+    let plan = loop {
+        let unreadable = judge_photos(judge, &known, &seen, &copies, done, run)?;
+        if !unreadable.is_empty() {
+            return Ok(Produced::Damaged(unreadable));
+        }
+        give_marks(&mut known, &asked, done);
+        run.go_on()?;
+        let plan = plan(&known, &lists, &wanted);
+        let unseen: BTreeSet<Uuid> = plan.named().filter(|id| !seen.contains(id)).collect();
+        if judge.is_none() || unseen.is_empty() {
+            break plan;
+        }
+        seen.extend(unseen);
     };
-    let days: Vec<Vec<(Photo, Measured)>> = asked.iter().filter_map(alone).collect();
-    remarks.extend(judge_all(judge, &days, &copies, done, run)?);
-    // A run for another order may have left other marks: they would make this
-    // calendar another one.
-    let asked: HashSet<Uuid> = asked.into_iter().collect();
-    for known in &mut known {
-        let mark = done.marks.get(&known.offer.id).copied().flatten();
-        known.mark = mark.filter(|_| asked.contains(&known.offer.id));
+    let mut out = KeptOut::default();
+    for photo in kept_out(&known, |_, _| false) {
+        out.count(done.marks.get(&photo).copied());
     }
+    remarks.extend(out.sentences());
 
-    run.go_on()?;
-    let photos = chosen_photos(&known, &lists, &wanted, &copies)?;
+    let photos = chosen_photos(plan, &known, &lists, &wanted, &copies)?;
     if !photos.damaged.is_empty() {
         return Ok(Produced::Damaged(photos.damaged));
     }
     run.go_on()?;
     let calendar = filled(order, own, photos);
+    remarks.extend(nobody_checked(&calendar, &known, done));
     remarks.extend(pages_empty(&calendar));
     Ok(Produced::Calendar(Box::new(calendar), remarks))
-}
-
-/// What the plan is made from.
-struct Copied {
-    lists: [Vec<Uuid>; 12],
-    /// All photos of the lists.
-    known: Vec<Known>,
-    /// How many of all photos cannot be had.
-    missing: usize,
-}
-
-/// Lists the photos worth a closer look and copies them. Some may be gone or
-/// broken, or show what another one shows; then others take their places, so
-/// that no sheet stays empty if there are photos for it. The error inside: these
-/// copies are not as they were made.
-fn copy_listed(
-    offers: &[Offer],
-    wanted: &Wanted,
-    copies: &Path,
-    done: &mut Done,
-    run: &Run,
-) -> Result<Result<Copied, Vec<Uuid>>, Halt> {
-    let mut left = offers.to_vec();
-    let mut looks = Looks::new(copies, run);
-    // Not what `done` says: a run that goes on must take the same way.
-    let mut tried: HashSet<Uuid> = HashSet::new();
-    let mut missing = 0;
-    loop {
-        let lists = shortlist(&left, wanted);
-        let ids: HashSet<Uuid> = lists.iter().flatten().copied().collect();
-        let listed = left.iter().filter(|offer| ids.contains(&offer.id));
-        // In the order of their ids, each once.
-        let listed: BTreeMap<Uuid, &Offer> = listed.map(|offer| (offer.id, offer)).collect();
-        let before = tried.len();
-        let new = lists.iter().flatten().filter(|id| tried.insert(**id));
-        let new = new.filter_map(|id| listed.get(id).copied());
-        let photos: Vec<Photo> = new.map(photo_of).collect();
-        // The user sees one row of photos, however often the lists are made.
-        let progress = |stage, n, all| (run.progress)(stage, before + n, before + all);
-        let counting = Run {
-            progress: &progress,
-            ..*run
-        };
-        copy_all(&photos, copies, done, &counting)?;
-        let all_there = photos.iter().all(|p| done.measured.contains_key(&p.id));
-        let known = listed.into_values().filter_map(|offer| {
-            Some(Known {
-                offer: offer.clone(),
-                measured: *done.measured.get(&offer.id)?,
-                mark: None,
-            })
-        });
-        let known: Vec<Known> = known.collect();
-        let pairs = doubles(&known, &mut looks)?;
-        let damaged = looks.damaged();
-        if !damaged.is_empty() {
-            return Ok(Err(damaged));
-        }
-        if all_there && pairs.is_empty() {
-            return Ok(Ok(Copied {
-                lists,
-                known,
-                missing,
-            }));
-        }
-        leave_out(&pairs, &mut left);
-        if all_there {
-            continue;
-        }
-        let before = left.len();
-        // Perhaps a whole folder is not connected any more. That is found out
-        // here at once, not by trying to copy all it had.
-        left.retain(|offer| {
-            let can_be_tried = || !tried.contains(&offer.id) && offer.file.is_file();
-            done.measured.contains_key(&offer.id) || can_be_tried()
-        });
-        missing += before - left.len();
-    }
-}
-
-fn photo_of(offer: &Offer) -> Photo {
-    Photo {
-        id: offer.id,
-        file: offer.file.clone(),
-        tour: None,
-        taken: Some(offer.taken),
-        place: None,
-    }
 }
 
 /// The plan, and all photos it names.
@@ -256,12 +168,12 @@ struct Chosen {
 }
 
 fn chosen_photos(
+    plan: Plan,
     known: &[Known],
     lists: &[Vec<Uuid>; 12],
     wanted: &Wanted,
     copies: &Path,
 ) -> Result<Chosen, BookError> {
-    let plan = plan(known, lists, wanted);
     let on_sheets = plan.sheets.iter().flat_map(|sheet| &sheet.photos);
     let on_pages: HashSet<Uuid> = on_sheets.map(|photo| photo.id).chain(plan.cover).collect();
     // One beside the pages is there for the sheets that have it as a spare one
@@ -280,38 +192,12 @@ fn chosen_photos(
         named.filter(|(known, sheets)| on_pages.contains(&known.offer.id) || !sheets.is_empty());
     let named: Vec<(&Known, Vec<usize>)> = named.collect();
     let weights = weights(known, lists, wanted);
-    let photos = on_threads(&named, |(known, months)| {
-        let (offer, measured) = (&known.offer, &known.measured);
-        let copy = copies.join(format!("{}.jpg", offer.id));
-        let copy = match read_whole_copy(&copy, (measured.width, measured.height)) {
-            Err(BookError::Picture(_)) => return Ok(Err(offer.id)),
-            copy => copy?,
-        };
-        let photo = CalendarPhoto {
-            taken: Some(offer.taken),
-            width: measured.width,
-            height: measured.height,
-            middle: measured.middle,
-            faces: offer.faces.clone(),
-            weight: weights.get(&offer.id).copied().unwrap_or(0.0),
-            crop: None,
-            months: months.clone(),
-            tones: tones_of(&copy),
-        };
-        Ok(Ok((offer.id, photo)))
-    })?;
-    let mut chosen = Chosen {
+    let (photos, damaged) = named_photos(&named, &weights, copies)?;
+    Ok(Chosen {
         plan,
-        photos: BTreeMap::new(),
-        damaged: Vec::new(),
-    };
-    for photo in photos {
-        match photo {
-            Ok((id, photo)) => drop(chosen.photos.insert(id, photo)),
-            Err(id) => chosen.damaged.push(id),
-        }
-    }
-    Ok(chosen)
+        photos,
+        damaged,
+    })
 }
 
 fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Chosen) -> Calendar {
@@ -350,6 +236,17 @@ fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Ch
     };
     choose_colours(&mut calendar);
     calendar
+}
+
+/// Tells of the photos on the pages that no model saw and that have no label.
+fn nobody_checked(calendar: &Calendar, known: &[Known], done: &Done) -> Option<String> {
+    let on_sheets = calendar.sheets.iter().flat_map(|sheet| &sheet.photos);
+    let on_pages = on_sheets.chain([&calendar.cover.photo]).flatten();
+    let on_pages: HashSet<&Uuid> = on_pages.collect();
+    let photos = known.iter().map(|known| &known.offer);
+    let photos = photos.filter(|offer| on_pages.contains(&offer.id));
+    let photos = photos.filter(|offer| offer.shows.is_none() && !done.is_checked(offer.id));
+    unchecked(photos.count()).map(|told| format!("{told}."))
 }
 
 /// Without their names: there may be many, and the names say nothing to the

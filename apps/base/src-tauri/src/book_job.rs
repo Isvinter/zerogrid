@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use core_app::{App, MediaKind};
 use core_book::{
     Book, BookError, Done, Helpers, OnGone, PHOTOS, Problem, Produced, Progress, Run, Source,
-    Store, StoreError, Why, from_tours, notes_left_out, produce, words,
+    Store, StoreError, Why, from_tours, notes_left_out, produce, unchecked, words,
 };
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -142,6 +142,7 @@ fn make(work: &Work) -> Result<(), Halted> {
     )?;
     (work.tell)(PAGES, 0, 1);
     let mut remarks = lacks(&source, &produced);
+    remarks.extend(unchecked(produced.unchecked).map(|told| format!("{told}.")));
     if produced.book.spreads.is_empty() {
         remarks.insert(0, NOTHING_FOR_BOOK.to_owned());
         return Err(Halted {
@@ -224,7 +225,8 @@ fn lacks(source: &Source, produced: &Produced) -> Vec<String> {
         .map(|p| words::unreadable_plain(p));
     let notes = notes_left_out(source, &produced.book);
     let notes = words::notes_missing(notes, produced.quotes_written);
-    let all = problems.chain(unreadable).chain(notes);
+    let kept_out = produced.kept_out.iter().cloned();
+    let all = problems.chain(unreadable).chain(kept_out).chain(notes);
     all.map(|line| format!("{line}.")).collect()
 }
 
@@ -239,10 +241,11 @@ pub fn offset_min(ms: i64) -> i32 {
 mod tests {
     use std::path::Path;
     use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
 
     use core_book::Progress::{Finished, Unfinished};
     use core_storage::Scope;
-    use ollama_model::server::sees;
+    use ollama_model::server::{says, sees};
 
     use super::*;
     use crate::book_models::tests::{helpful, helpful_until, ollama, settings};
@@ -253,6 +256,15 @@ mod tests {
 
     fn whisper() -> Option<PathBuf> {
         Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake-whisper.sh"))
+    }
+
+    /// The remarks of a book that no model helped with, but for the one that tells so.
+    fn others(place: &Place, book: Uuid) -> Vec<String> {
+        let mut remarks = place.remarks(book);
+        let all = remarks.len();
+        remarks.retain(|remark| !remark.contains("hat niemand geprüft"));
+        assert_eq!(remarks.len() + 1, all, "{remarks:?}");
+        remarks
     }
 
     fn texts(place: &Place) -> Vec<Option<String>> {
@@ -374,6 +386,61 @@ mod tests {
     }
 
     #[test]
+    fn it_is_told_how_many_photos_nobody_checked() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let server = ollama(vec![("m", sees())], helpful_until(2));
+        let started = place.begin(MINE);
+        let how = How {
+            models: Some(&settings(server.address())),
+            ..PLAIN
+        };
+        place.run(&started, &how);
+        assert_eq!(place.stage(started.book), Unfinished(Why::ModelGone));
+        // The user does without: one of the two was seen before.
+        let again = place.books.begin_again(MINE, started.book).unwrap();
+        place.run(&again, &PLAIN);
+        assert_eq!(place.stage(started.book), Finished);
+        let told = "1 Foto hat niemand geprüft: Sieh nach, ob etwas dabei ist, das nicht \
+                    hineingehört.";
+        assert_eq!(place.remarks(started.book), [told]);
+    }
+
+    #[test]
+    fn a_photo_the_model_refuses_is_not_in_the_book_and_told() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let refusals = AtomicUsize::new(0);
+        let server = ollama(vec![("m", sees())], move |request| {
+            let of_kind = request.body["response_format"].is_object();
+            match of_kind && refusals.fetch_add(1, Ordering::SeqCst) == 0 {
+                true => says("Dabei helfe ich nicht.").into(),
+                false => helpful(request),
+            }
+        });
+        let started = place.begin(MINE);
+        let how = How {
+            models: Some(&settings(server.address())),
+            ..PLAIN
+        };
+        place.run(&started, &how);
+        assert_eq!(place.stage(started.book), Finished);
+        let store = place.books.store();
+        let marks = store.done(started.book).unwrap().marks;
+        let refused: Vec<_> = marks.iter().filter(|(_, mark)| mark.is_none()).collect();
+        assert_eq!((refused.len(), marks.len()), (1, 2));
+        let photos = store.book(started.book).unwrap().photos;
+        assert!(photos.len() == 1 && !photos.contains_key(refused[0].0));
+        let told = "1 Foto konnte das Modell nicht beurteilen, es bleibt draußen.";
+        let remarks = place.remarks(started.book);
+        assert!(remarks.iter().any(|remark| remark == told), "{remarks:?}");
+    }
+
+    #[test]
     fn missing_voice_notes_become_text_first() {
         if !ffmpeg_available() {
             return;
@@ -395,7 +462,7 @@ mod tests {
         assert_eq!(source.notes.len(), 1);
         assert_eq!(seen.lock().unwrap()[..2], ["speech", "photos"]);
         assert_eq!(place.stage(started.book), Finished);
-        assert!(place.remarks(started.book).is_empty());
+        assert!(others(&place, started.book).is_empty());
     }
 
     /// The texts of the notes in the source of a finished book.
@@ -482,7 +549,7 @@ mod tests {
         };
         place.run(&late, &PLAIN);
         assert_eq!(place.stage(id), Finished);
-        assert!(place.remarks(id).is_empty());
+        assert!(others(&place, id).is_empty());
     }
 
     #[test]
@@ -501,12 +568,8 @@ mod tests {
             let started = place.begin(MINE);
             place.run(&started, &How { speech, ..PLAIN });
             assert_eq!(place.stage(started.book), Finished);
-            let state = place.books.store().state(started.book).unwrap();
-            assert_eq!(state.remarks.len(), 1, "{:?}", state.remarks);
-            assert_eq!(
-                state.remarks[0],
-                format!("2 Sprachnotizen haben noch keinen Text und fehlen im Buch: {why}.")
-            );
+            let told = format!("2 Sprachnotizen haben noch keinen Text und fehlen im Buch: {why}.");
+            assert_eq!(others(&place, started.book), [told]);
         }
         assert_eq!(texts(&place), [None, None]);
     }
@@ -557,7 +620,7 @@ mod tests {
         let started = place.begin(MINE);
         place.run(&started, &PLAIN);
         assert_eq!(place.stage(started.book), Finished);
-        let remarks = place.remarks(started.book);
+        let remarks = others(&place, started.book);
         assert_eq!(remarks.len(), 1);
         let told = "Dieses Foto lässt sich nicht lesen.";
         assert!(remarks[0].ends_with(told), "{remarks:?}");

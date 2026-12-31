@@ -7,6 +7,10 @@ mod server;
 
 #[path = "cli/calendar.rs"]
 mod calendar;
+#[path = "cli/review.rs"]
+mod review;
+#[path = "cli/unfit.rs"]
+mod unfit;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,7 +27,7 @@ use core_app::{App, AppListener, MediaInput, MediaKind, MediaSource, RecordingSt
 use core_location::{Fix, SourceStatus};
 use core_storage::{AccountRow, Storage};
 use exif::experimental::Writer;
-use exif::{Field, In, Tag, Value};
+use exif::{Field, In, Rational, Tag, Value};
 use image::RgbImage;
 use image::codecs::jpeg::JpegEncoder;
 use serde_json::{Value as Json, json};
@@ -72,6 +76,10 @@ impl Home {
     fn run(&self, args: &[&str]) -> Output {
         self.command().args(args).output().unwrap()
     }
+
+    fn json(&self, file: &str) -> Json {
+        serde_json::from_slice(&fs::read(self.path(file)).unwrap()).unwrap()
+    }
 }
 
 fn text(path: &Path) -> &str {
@@ -112,6 +120,11 @@ fn needs_ffmpeg() {
 
 /// A photo of 1200 x 900 with a pattern of its own, taken at `time`.
 fn photo(file: &Path, seed: u32, time: Option<&str>) {
+    photo_at(file, seed, time, None);
+}
+
+/// The same, taken at a place in the north and east.
+fn photo_at(file: &Path, seed: u32, time: Option<&str>, place: Option<[f64; 2]>) {
     let picture = RgbImage::from_fn(1200, 900, |x, y| {
         let cell = (x / 100 * (seed * 7 + 3) + y / 100 * (seed * 5 + 1)) % 11;
         // The pattern comes again after 11, the photo must not.
@@ -122,14 +135,34 @@ fn photo(file: &Path, seed: u32, time: Option<&str>) {
     JpegEncoder::new_with_quality(&mut jpeg, 90)
         .encode_image(&picture)
         .unwrap();
-    if let Some(time) = time {
-        let field = Field {
-            tag: Tag::DateTimeOriginal,
-            ifd_num: In::PRIMARY,
-            value: Value::Ascii(vec![time.as_bytes().to_vec()]),
+    let text = |tag, text: &str| Field {
+        tag,
+        ifd_num: In::PRIMARY,
+        value: Value::Ascii(vec![text.as_bytes().to_vec()]),
+    };
+    let degrees = |tag, value: f64| {
+        let whole = Rational {
+            num: (value * 1e7).round() as u32,
+            denom: 10_000_000,
         };
+        let none = Rational { num: 0, denom: 1 };
+        Field {
+            tag,
+            ifd_num: In::PRIMARY,
+            value: Value::Rational(vec![whole, none, none]),
+        }
+    };
+    let mut fields = Vec::new();
+    fields.extend(time.map(|time| text(Tag::DateTimeOriginal, time)));
+    if let Some([lat, lon]) = place {
+        fields.push(text(Tag::GPSLatitudeRef, "N"));
+        fields.push(degrees(Tag::GPSLatitude, lat));
+        fields.push(text(Tag::GPSLongitudeRef, "E"));
+        fields.push(degrees(Tag::GPSLongitude, lon));
+    }
+    if !fields.is_empty() {
         let mut writer = Writer::new();
-        writer.push_field(&field);
+        fields.iter().for_each(|field| writer.push_field(field));
         let mut tiff = Cursor::new(Vec::new());
         writer.write(&mut tiff, false).unwrap();
         let tiff = tiff.into_inner();
@@ -157,7 +190,8 @@ fn photo_folder(home: &Home) -> PathBuf {
     let dir = home.path("Sommer");
     fs::create_dir(&dir).unwrap();
     for i in 0..5 {
-        let time = format!("2013:07:13 08:{:02}:00", i * 10 + 5);
+        // They look much alike, and are no series of each other for that.
+        let time = format!("2013:07:13 08:{:02}:00", i * 11 + 5);
         photo(&dir.join(format!("{i}.jpg")), i, Some(&time));
     }
     fs::write(dir.join("walk.gpx"), gpx("Up")).unwrap();
@@ -219,6 +253,35 @@ fn live(folder: &Path) -> PathBuf {
     fs::create_dir_all(live.join("media")).unwrap();
     fs::write(live.join("outdoor.sqlite"), "of the running Base").unwrap();
     live
+}
+
+/// Runs `run`, which works in the folder "arbeit", and again with a link in place of
+/// what is in there: its file `state`, each of its `folders`, or something in these.
+fn links_are_refused(home: &Home, state: &str, folders: &[&str], run: &dyn Fn(&str) -> Output) {
+    succeeds(&run("a.pdf"));
+    let away = home.path("woanders");
+    fs::create_dir(&away).unwrap();
+    let refused = |what: &str| {
+        let before = snapshot(&away);
+        fails(&run("b.pdf"), "ist ein Link");
+        assert_eq!(snapshot(&away), before, "{what}");
+        assert!(!home.path("b.pdf").exists());
+    };
+    for name in [&[state], folders].concat() {
+        let (inside, outside) = (home.path("arbeit").join(name), away.join(name));
+        fs::rename(&inside, &outside).unwrap();
+        symlink(&outside, &inside).unwrap();
+        refused(name);
+        fs::remove_file(&inside).unwrap();
+        fs::rename(&outside, &inside).unwrap();
+    }
+    for name in folders {
+        let link = home.path("arbeit").join(name).join("link");
+        symlink(away.join("neu"), &link).unwrap();
+        refused(name);
+        fs::remove_file(link).unwrap();
+    }
+    succeeds(&run("b.pdf"));
 }
 
 #[test]
@@ -428,6 +491,121 @@ fn nothing_is_written_into_the_folder_of_base() {
     fails(&o, REFUSED);
     assert_eq!(snapshot(&live), before);
     assert!(!home.path("buch.pdf").exists());
+}
+
+/// `media` of Base may lie on another disk.
+#[test]
+fn nothing_is_written_where_links_of_the_folder_of_base_lead() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let live = live(&home.path("xdg"));
+    let media = home.path("platte/media");
+    fs::create_dir_all(&media).unwrap();
+    fs::remove_dir(live.join("media")).unwrap();
+    symlink(&media, live.join("media")).unwrap();
+    // As a program leaves it that locks a folder.
+    symlink("nowhere", live.join("lock")).unwrap();
+    drop(open(&home.path("kopie")));
+    let book = ["folder", text(&folder)];
+    let calendar = ["calendar", text(&folder), "--begin", "2028-01", "--plain"];
+    let review = "rueckblick --data kopie --jahr 2025 --art outdoor --ohne-modell";
+    let review: Vec<&str> = review.split(' ').collect();
+    for command in [&book[..], &calendar, &review] {
+        let inside = [command, &["-o", "platte/media/a.pdf"]].concat();
+        fails(&home.run(&inside), REFUSED);
+    }
+    for command in [&calendar[..], &review] {
+        let inside = [command, &["-o", "a.pdf", "--work", "platte/media/neu"]].concat();
+        fails(&home.run(&inside), REFUSED);
+    }
+    assert!(snapshot(&media).is_empty());
+    succeeds(&home.run(&[&book[..], &["-o", "platte/a.pdf"]].concat()));
+}
+
+/// As `cp -r` copies a folder with links. Opening a copy tidies many of its folders.
+#[test]
+fn a_copy_may_share_only_media_and_maps_with_base() {
+    let home = Home::new();
+    let live = live(&home.path("xdg"));
+    drop(open(&home.path("kopie")));
+    fs::remove_dir(home.path("kopie/media")).unwrap();
+    fs::remove_dir(live.join("media")).unwrap();
+    let shared = ["media", "regions"];
+    let own = [
+        "photo-previews",
+        "photo-faces",
+        "flights",
+        "outbox",
+        "sync",
+        "of a later Base",
+    ];
+    for name in [&own[..], &shared].concat() {
+        let place = home.path("platte").join(name);
+        fs::create_dir_all(place.join("new")).unwrap();
+        fs::write(place.join("new/a.jpg"), "of the running Base").unwrap();
+        symlink(place, live.join(name)).unwrap();
+    }
+    let platte = home.path("platte");
+    // What a Base is writing just now; to another program they are leftovers.
+    let tour = "01a2ca74-e131-746a-9443-a0b48a16c480";
+    for half in [
+        format!("flights/{tour}.igc.{}.part", tour.replace('-', "")),
+        format!("outbox/{tour}.zip.part"),
+    ] {
+        fs::write(platte.join(half), "half").unwrap();
+    }
+    let before = snapshot(&platte);
+    let review = "rueckblick --data kopie --jahr 2025 --art outdoor --liste";
+    let review: Vec<&str> = review.split(' ').collect();
+    for name in own {
+        // To the same place, into it, or to what it lies in.
+        for target in [
+            platte.join(name),
+            platte.join(name).join("new"),
+            platte.clone(),
+        ] {
+            let link = home.path("kopie").join(name);
+            symlink(&target, &link).unwrap();
+            for command in [&["tours", "--data", "kopie", "--list"][..], &review] {
+                let o = home.run(command);
+                fails(&o, REFUSED);
+                assert!(stderr(&o).contains(name), "{}", stderr(&o));
+            }
+            assert_eq!(snapshot(&platte), before, "{name}");
+            fs::remove_file(link).unwrap();
+        }
+    }
+    // What is only read may be shared, as it can be large.
+    for name in shared {
+        let link = home.path("kopie").join(name);
+        let _ = fs::remove_dir(&link);
+        symlink(platte.join(name), link).unwrap();
+    }
+    succeeds(&home.run(&review));
+    assert_eq!(snapshot(&platte), before);
+}
+
+/// The library of Base lies on another disk, and that of the copy is a link to it.
+#[test]
+fn a_copy_whose_library_is_that_of_base_is_refused() {
+    let home = Home::new();
+    let live = live(&home.path("xdg"));
+    drop(open(&home.path("kopie")));
+    let platte = home.path("platte");
+    fs::create_dir(&platte).unwrap();
+    for name in ["photos.sqlite", "photos.sqlite-wal"] {
+        fs::write(platte.join(name), "of the running Base").unwrap();
+        let _ = fs::remove_file(live.join(name));
+        symlink(platte.join(name), live.join(name)).unwrap();
+        let link = home.path("kopie").join(name);
+        let _ = fs::remove_file(&link);
+        symlink(platte.join(name), &link).unwrap();
+        let before = snapshot(&platte);
+        fails(&home.run(&["tours", "--data", "kopie", "--list"]), REFUSED);
+        assert_eq!(snapshot(&platte), before, "{name}");
+        fs::remove_file(link).unwrap();
+    }
 }
 
 #[test]
@@ -838,13 +1016,14 @@ fn a_wrong_call_is_explained_in_german() {
         &["folder", "--help"],
         &["tours", "-h"],
         &["calendar", "-h"],
+        &["rueckblick", "-h"],
     ] {
         let o = home.run(args);
         succeeds(&o);
         let out = stdout(&o);
         assert!(out.contains("Aufruf:"), "{out}");
         assert!(
-            ["models", "--judge-model", "--plain"]
+            ["models", "--judge-model", "--plain", "--ohne-modell"]
                 .iter()
                 .any(|part| out.contains(part)),
             "{out}"
@@ -1090,7 +1269,7 @@ fn the_marks_decide_and_are_kept() {
 }
 
 #[test]
-fn a_photo_without_a_mark_is_kept_without_one() {
+fn a_photo_without_a_mark_is_not_in_the_book() {
     needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
@@ -1099,7 +1278,7 @@ fn a_photo_without_a_mark_is_kept_without_one() {
     succeeds(&o);
     let told = stdout(&o);
     assert!(
-        told.contains("1 Foto konnte das Modell nicht bewerten."),
+        told.contains("1 Foto konnte das Modell nicht beurteilen, es bleibt draußen"),
         "{told}"
     );
     let photo = &home.kept("judgements.json")[1];
@@ -1107,7 +1286,10 @@ fn a_photo_without_a_mark_is_kept_without_one() {
         (&photo["mark"], &photo["kind"], &photo["rank"]),
         (&Json::Null, &Json::Null, &Json::Null)
     );
-    assert_eq!(photo["chosen"], true);
+    assert_eq!(photo["chosen"], false);
+    let book = home.kept("book.json");
+    assert_eq!(book["photos"].as_object().unwrap().len(), 4);
+    assert!(book["photos"].get(photo["id"].as_str().unwrap()).is_none());
 }
 
 #[test]
@@ -1273,35 +1455,6 @@ fn only_an_ollama_on_this_computer_is_asked() {
     );
     let o = home.run(&["models", "--ollama", "http://example.org"]);
     fails(&o, "auf diesem Rechner");
-}
-
-#[test]
-fn when_the_model_fails_on_the_way_there_is_a_book() {
-    needs_ffmpeg();
-    let home = Home::new();
-    let folder = photo_folder(&home);
-    let (answer, asked) = (answers([5; 5]), AtomicUsize::new(0));
-    // Two photos are judged, then the model is gone.
-    let server = Server::ollama(sees(), move |request| {
-        match asked.fetch_add(1, Ordering::SeqCst) {
-            0..4 => answer(request),
-            _ => status(404),
-        }
-    });
-    let o = home.with_model(&folder, &server, &["--model", "a"]);
-    assert!(o.status.success(), "{}", stderr(&o));
-    let text = stdout(&o);
-    let (_, plain) = text.split_once("schlicht").unwrap();
-    for part in [
-        "3 Fotos sind ohne Bewertung geblieben.",
-        "5 Fotos sind ohne Unterschrift geblieben",
-        "1 Tagestext ist schlicht geblieben",
-    ] {
-        assert!(plain.contains(part), "{part}: {text}");
-    }
-    assert!(home.path("buch.pdf").is_file());
-    // Each of the three parts asked once more.
-    assert_eq!(server.sent(CHAT).len(), 7);
 }
 
 #[test]

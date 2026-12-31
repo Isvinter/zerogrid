@@ -925,3 +925,18 @@ fn every_change_is_noticed_and_looking_is_none() {
     f.library.delete_of(USER.unwrap()).unwrap();
     changed("account");
 }
+
+#[test]
+fn the_places_of_all_owners_are_told_with_and_without_links() {
+    let f = Fixture::new();
+    assert_eq!(f.library.places_of_all().unwrap(), Vec::<PathBuf>::new());
+    let (real, link) = (f.path("real"), f.dir.path().join("link"));
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    f.library.add_folder(None, &link).unwrap();
+    f.folder(Some(Uuid::from_u128(1)), "other");
+    let mut expected = vec![real, link, f.path("other")];
+    expected.sort();
+    let mut places = f.library.places_of_all().unwrap();
+    places.sort();
+    assert_eq!(places, expected);
+}

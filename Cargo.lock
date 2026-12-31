@@ -673,9 +673,11 @@ dependencies = [
  "photo-library",
  "picture-tools",
  "rayon",
+ "review-source",
  "serde",
  "serde_json",
  "tempfile",
+ "time",
  "uuid",
 ]
 
@@ -1295,6 +1297,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-search",
+ "core-stats",
  "core-track",
  "image",
  "kamadak-exif",
@@ -5841,6 +5844,31 @@ dependencies = [
  "tiny-skia",
  "usvg",
  "zune-jpeg",
+]
+
+[[package]]
+name = "review-source"
+version = "0.1.0"
+dependencies = [
+ "core-app",
+ "core-book",
+ "core-gpx",
+ "core-location",
+ "core-maps",
+ "core-search",
+ "core-stats",
+ "core-storage",
+ "core-track",
+ "face-prints",
+ "kamadak-exif",
+ "photo-library",
+ "png",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
 ]
 
 [[package]]

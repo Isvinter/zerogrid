@@ -1758,6 +1758,7 @@ export const de = {
   "books.photo.used": "im Buch",
   "books.photo.used.named": "{photo}, schon im Buch",
   "books.photo.used.hint": "Ist ein Foto schon im Buch, tauschen die beiden ihre Plätze.",
+  "books.photo.unread": "Nicht alle Fotos lassen sich gerade lesen.",
   "books.photo.gone": "{n} Fotos gibt es nicht mehr.",
   "books.photo.gone.one": "1 Foto gibt es nicht mehr.",
 
@@ -1955,7 +1956,7 @@ export const de = {
   "calendars.photo.none.cover": "Im Kalender gibt es kein anderes Foto. Die Suche findet auch die übrigen.",
   "calendars.photo.away": "Nicht angeschlossen: {names}. Fotos von dort fehlen hier.",
   "calendars.photo.away.unnamed": "Ein Fotoordner ist nicht angeschlossen. Seine Fotos fehlen hier.",
-  "calendars.photo.unread": "Die Fotos dieses Monats lassen sich gerade nicht lesen.",
+  "calendars.photo.unread": "Nicht alle Fotos lassen sich gerade lesen.",
   "calendars.photo.search.failed": "Die Suche geht gerade nicht.",
 
   "calendars.copy": "Kopieren …",

@@ -1,7 +1,7 @@
 //! Makes a book from its source, so that it can be stopped at any time and go
 //! on later from what is finished.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,8 +10,10 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, make};
-use crate::model::{Judge, judge_all};
-use crate::picture::{Measured, copy_all};
+use crate::calendar::same_time;
+use crate::kept_out::KeptOut;
+use crate::model::{Judge, Kind, judge_all};
+use crate::picture::{Measured, copy_all, name_of};
 use crate::select::{Amount, Judgement, Picked, pick, ranks};
 use crate::source::{Photo, Source, days};
 use crate::write::{DayTexts, Writers, write};
@@ -24,6 +26,9 @@ pub struct Done {
     /// Photos that are not in the book, each with its file name and why.
     pub unreadable: BTreeMap<Uuid, String>,
     pub marks: BTreeMap<Uuid, Option<Judgement>>,
+    /// Photos without a mark here that a model found fit nevertheless.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub checked: BTreeSet<Uuid>,
     pub captions: BTreeMap<Uuid, Option<String>>,
     /// By the place of the day in [`days`].
     pub days: BTreeMap<usize, DayTexts>,
@@ -33,6 +38,30 @@ pub struct Done {
 }
 
 impl Done {
+    /// Whether a model found this photo unsuitable or gave no answer for it.
+    pub fn is_out(&self, photo: Uuid) -> bool {
+        let mark = self.marks.get(&photo);
+        mark.is_some_and(|mark| mark.is_none_or(|mark| mark.kind == Kind::Unsuitable))
+    }
+
+    /// Whether a model was asked if this photo is one for a book, whatever it said.
+    pub(crate) fn is_checked(&self, photo: Uuid) -> bool {
+        let mark = self.marks.get(&photo);
+        let is_marked = mark.is_some_and(|mark| mark.is_none_or(|mark| mark.is_current()));
+        is_marked || self.checked.contains(&photo)
+    }
+
+    /// Without texts: those depend on more than the photos.
+    pub fn of_photos(&self) -> Done {
+        Done {
+            measured: self.measured.clone(),
+            unreadable: self.unreadable.clone(),
+            marks: self.marks.clone(),
+            checked: self.checked.clone(),
+            ..Done::default()
+        }
+    }
+
     /// The marks of the photos that can be in the book.
     pub fn judgements(&self) -> HashMap<Uuid, Judgement> {
         let marks = self.marks.iter();
@@ -54,7 +83,7 @@ pub enum Stage {
 /// What to do once a model is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnGone {
-    /// Finish the book; what is missing stays plain.
+    /// Finish it with plain texts. While photos are judged it halts all the same.
     Plain,
     /// Stop with [`Halt::Gone`], to go on later.
     Stop,
@@ -82,6 +111,12 @@ pub struct Produced {
     pub book: Book,
     /// The photos that could not be read.
     pub unreadable: Vec<String>,
+    /// How many photos are kept out as they are none for a book, in words for the user and
+    /// without a full stop.
+    pub kept_out: Vec<String>,
+    /// How many photos in the book no model saw and no words tell of; [`crate::unchecked`]
+    /// has the words for it.
+    pub unchecked: usize,
     /// What a model should have done but did not, in words for the user.
     pub plain: Vec<String>,
     /// Whether a model wrote any quote.
@@ -106,15 +141,27 @@ impl From<BookError> for Halt {
 impl Run<'_> {
     /// An error if the user wants to stop.
     pub(crate) fn go_on(&self) -> Result<(), Halt> {
-        match self.stop.load(Ordering::Relaxed) {
-            true => Err(Halt::Stopped),
-            false => Ok(()),
-        }
+        go_on(self.stop)
     }
 
     /// An error if the work must not go on without the model.
     pub(crate) fn model_gone(&self) -> Result<(), Halt> {
-        match self.on_gone {
+        self.on_gone.model_gone()
+    }
+}
+
+/// An error if the user wants to stop.
+pub(crate) fn go_on(stop: &AtomicBool) -> Result<(), Halt> {
+    match stop.load(Ordering::Relaxed) {
+        true => Err(Halt::Stopped),
+        false => Ok(()),
+    }
+}
+
+impl OnGone {
+    /// An error if the work must not go on without the model.
+    pub(crate) fn model_gone(self) -> Result<(), Halt> {
+        match self {
             OnGone::Plain => Ok(()),
             OnGone::Stop => Err(Halt::Gone),
         }
@@ -149,12 +196,27 @@ pub fn produce(
     run: &Run,
 ) -> Result<Produced, Halt> {
     copy_all(&source.photos, copies, done, run)?;
-    let days = measured_days(source, done);
-    let mut plain = judge_all(helpers.judge, &days, copies, done, run)?;
+    loop {
+        let days = measured_days(source, done);
+        let unreadable = judge_all(helpers.judge, &days, copies, done, run)?;
+        if unreadable.is_empty() {
+            break;
+        }
+        // Then another photo may stand for its burst.
+        for photo in source.photos.iter().filter(|p| unreadable.contains(&p.id)) {
+            done.measured.remove(&photo.id);
+            let told = format!("{}: its copy cannot be read", name_of(photo));
+            done.unreadable.insert(photo.id, told);
+        }
+    }
     let picked = picked(source, amount, done);
+    let mut out = KeptOut::default();
+    for photo in kept_out(source, done) {
+        out.count(done.marks.get(&photo).copied());
+    }
     let title = title.map(|title| title.trim().to_owned());
     let title = title.filter(|title| !title.is_empty());
-    let (texts, problems) = write(
+    let (texts, plain) = write(
         source,
         &picked,
         copies,
@@ -163,14 +225,22 @@ pub fn produce(
         done,
         run,
     )?;
-    plain.extend(problems);
     let mut book = make(source, &picked, amount, &texts);
     book.title.edited = title;
+    let in_book: HashSet<Uuid> = book
+        .days
+        .iter()
+        .flat_map(|day| day.photos.clone())
+        .collect();
+    let is_checked = |photo: &Uuid| done.is_checked(*photo) || source.checked.contains(photo);
+    let unchecked = in_book.iter().filter(|photo| !is_checked(photo)).count();
     let unreadable = source.photos.iter();
     let unreadable = unreadable.filter_map(|photo| done.unreadable.get(&photo.id).cloned());
     Ok(Produced {
         book,
         unreadable: unreadable.collect(),
+        kept_out: out.german(),
+        unchecked,
         plain,
         quotes_written: texts.days.iter().any(|day| day.quote.is_some()),
     })
@@ -188,17 +258,48 @@ fn measured_days(source: &Source, done: &Done) -> Vec<Vec<(Photo, Measured)>> {
         .collect()
 }
 
+/// The photos of `source` that are none for a book by the marks there are, with all that show
+/// much the same: neither chosen nor to be put in by hand.
+pub fn kept_out(source: &Source, done: &Done) -> HashSet<Uuid> {
+    let picked = picked(source, Amount::Normal, done);
+    let left = picked
+        .iter()
+        .flat_map(|day| day.chosen.iter().chain(&day.spare));
+    let left: HashSet<Uuid> = left.map(|rated| rated.photo.id).collect();
+    let photos = source.photos.iter().map(|photo| photo.id);
+    let photos = photos.filter(|id| done.measured.contains_key(id) && !left.contains(id));
+    photos.collect()
+}
+
+/// Whether two photos show much the same within the minutes of a series, as for a calendar:
+/// what keeps the one out is most likely on the other as well.
+fn same_shortly((a, seen): &(Photo, Measured), (b, other): &(Photo, Measured)) -> bool {
+    let times = a.taken.zip(b.taken);
+    let same = || times.is_some_and(|(a, b)| same_time(a, b)) && seen.alike(other);
+    a.id == b.id || same()
+}
+
 /// The photos of each day of `source`, chosen by the marks there are.
 pub fn picked(source: &Source, amount: Amount, done: &Done) -> Vec<Picked> {
     let marks = done.judgements();
     let ranks = ranks(&marks);
+    let days = measured_days(source, done);
+    // A model that gave no answer may have refused one as the photo is unsuitable.
+    let all = days.iter().flatten();
+    let out = all.clone().filter(|(photo, _)| done.is_out(photo.id));
+    let out: Vec<&(Photo, Measured)> = out.collect();
+    let goes_with = all.filter(|photo| out.iter().any(|out| same_shortly(photo, out)));
+    let out: HashSet<Uuid> = goes_with.map(|(photo, _)| photo.id).collect();
     let ranked = |(photo, measured): (Photo, Measured)| {
-        let ranked = marks.get(&photo.id).zip(ranks.get(&photo.id));
-        let ranked = ranked.map(|(judgement, rank)| (judgement.kind, *rank));
+        let ranked = match done.marks.get(&photo.id) {
+            // It has no rank, but must be known as such.
+            _ if out.contains(&photo.id) => Some((Kind::Unsuitable, 0.0)),
+            Some(Some(judged)) => ranks.get(&photo.id).map(|rank| (judged.kind, *rank)),
+            _ => None,
+        };
         (photo, measured, ranked)
     };
-    measured_days(source, done)
-        .into_iter()
+    days.into_iter()
         .map(|day| pick(day.into_iter().map(ranked).collect(), amount))
         .collect()
 }
@@ -213,7 +314,7 @@ mod tests {
 
     use super::*;
     use crate::book::tests::{DAY, HOUR, note};
-    use crate::model::{Kind, ModelError, Writer};
+    use crate::model::{ModelError, Writer};
     use crate::picture::tests::needs_ffmpeg;
     use crate::when::LocalTime;
 
@@ -320,11 +421,12 @@ mod tests {
         }
     }
 
-    /// Answers the same to the same, judges the second photo never and writes
-    /// no good text for the second day.
+    /// Answers the same to the same and writes no good text for the second day.
     #[derive(Default)]
     struct Model<'a> {
         asked: RefCell<Vec<String>>,
+        /// The photos it says nothing about, by their places.
+        refuses: Vec<usize>,
         /// Gone after so many answers.
         answers: Cell<Option<usize>>,
         /// Set while it is asked for something with these words.
@@ -380,13 +482,10 @@ mod tests {
         fn judge(&self, jpeg: &[u8]) -> Result<Judgement, ModelError> {
             let photo = seen(jpeg);
             self.ask(format!("judge {photo}"))?;
-            if photo == 1 {
+            if self.refuses.contains(&photo) {
                 return Err(ModelError::Answer("secret words".into()));
             }
-            Ok(Judgement {
-                mark: 3.3 + photo as f32,
-                kind: Kind::Landscape,
-            })
+            Ok(Judgement::new(3.3 + photo as f32, Kind::Landscape))
         }
     }
 
@@ -486,6 +585,7 @@ mod tests {
         assert_eq!(without_id(a.book), without_id(b.book));
         assert_eq!(a.unreadable, b.unreadable);
         assert_eq!(a.plain, b.plain);
+        assert_eq!(a.kept_out, b.kept_out);
         assert_eq!(a.quotes_written, b.quotes_written);
     }
 
@@ -500,17 +600,13 @@ mod tests {
         assert_eq!((done.measured.len(), done.unreadable.len()), (5, 1));
         assert_eq!((done.marks.len(), done.captions.len()), (5, 5));
         assert_eq!((done.days.len(), done.titled), (2, true));
-        let second = Uuid::from_u128(2);
-        assert_eq!(
-            (done.marks[&second], &done.captions[&second]),
-            (None, &None)
-        );
+        assert_eq!(done.captions[&Uuid::from_u128(2)], None);
         assert_eq!(made.book.title.shown(), "Am See");
         assert_eq!(made.unreadable, ["broken.jpg: it cannot be decoded"]);
+        assert!(made.kept_out.is_empty());
         assert_eq!(
             made.plain,
             [
-                "1 Foto konnte das Modell nicht bewerten.",
                 "1 Foto ist ohne Unterschrift geblieben: Das Modell schrieb nichts Brauchbares.",
                 "1 Tagestext ist schlicht geblieben: Das Modell schrieb nichts Brauchbares.",
             ]
@@ -737,7 +833,7 @@ mod tests {
         );
         let produced = made.unwrap();
         assert_eq!(
-            produced.plain[2..],
+            produced.plain[1..],
             [
                 "2 Tagestexte sind schlicht geblieben: Das Modell antwortet nicht mehr.",
                 "An einem Tag ist keine Notiz geglättet: Das Modell antwortet nicht mehr.",
@@ -767,12 +863,129 @@ mod tests {
         assert!(matches!(made, Err(Halt::Gone)));
         let made = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
         assert!(!made.book.spreads.is_empty());
-        assert_eq!(made.plain, ["1 Foto konnte das Modell nicht bewerten."]);
+        assert!(made.plain.is_empty() && made.kept_out.is_empty());
 
         // What was written stays.
         let (whole, _, mut done) = in_one_go(&files);
         let made = go_on(&files, "whole", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
         same(made, whole);
+    }
+
+    /// It may well say nothing about just those that are none for a book.
+    #[test]
+    fn what_the_model_refuses_to_judge_is_in_no_book() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let model = Model {
+            refuses: vec![0, 3],
+            ..Model::default()
+        };
+        let id = |photo: u128| Uuid::from_u128(photo);
+        let mut done = Done::default();
+        let helpers = model.helpers();
+        let made = go_on(&files, "copies", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        let there: Vec<Uuid> = made.book.photos.keys().copied().collect();
+        assert_eq!(there, [id(2), id(3), id(5)]);
+        assert!(made.book.cover.shown().is_some_and(|c| there.contains(&c)));
+        let told = "2 Fotos konnte das Modell nicht beurteilen, sie bleiben draußen";
+        assert_eq!(made.kept_out, [told]);
+        let out = kept_out(&files.source, &done);
+        assert_eq!(out, HashSet::from([id(1), id(4)]));
+        // Nor afterwards, if nobody is asked any more.
+        let again = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        assert_eq!(again.book.photos.len(), 3);
+        assert_eq!(again.kept_out, [told]);
+    }
+
+    #[test]
+    fn it_is_counted_how_many_photos_nobody_checked() {
+        needs_ffmpeg!();
+        let mut files = Files::new();
+        let id = |photo: u128| Uuid::from_u128(photo);
+        let count = |files: &Files, copies: &str, helpers: &Helpers, mut done: Done| {
+            let made = go_on(files, copies, helpers, &mut done, 0, OnGone::Stop);
+            (made.unwrap().unchecked, done)
+        };
+        let (all, done) = count(&files, "copies", &NOBODY, Done::default());
+        assert_eq!(all, 5);
+        // The words of one tell what is on it.
+        files.source.checked = BTreeSet::from([id(2)]);
+        assert_eq!(count(&files, "copies", &NOBODY, done.clone()).0, 4);
+        // One is judged, one refused and one known to be fit.
+        let mut some = done.clone();
+        let mark = Judgement::new(6.0, Kind::Landscape);
+        some.marks = BTreeMap::from([(id(1), Some(mark)), (id(3), None)]);
+        some.checked = BTreeSet::from([id(4)]);
+        assert_eq!(count(&files, "copies", &NOBODY, some).0, 1);
+        // Of an older question, which had no unsuitable ones yet.
+        let mut old = done.clone();
+        let mark = Judgement { version: 0, ..mark };
+        old.marks = BTreeMap::from([(id(1), Some(mark))]);
+        assert_eq!(count(&files, "copies", &NOBODY, old).0, 4);
+        let model = Model::default();
+        assert_eq!(count(&files, "copies", &model.helpers(), done).0, 0);
+    }
+
+    #[test]
+    fn what_shows_the_same_minutes_later_goes_with_an_unsuitable_photo() {
+        const MINUTE: i64 = HOUR / 60;
+        let at = [
+            Some(-8 * MINUTE),
+            Some(MINUTE),
+            Some(10 * MINUTE),
+            Some(13 * MINUTE),
+            None,
+            Some(5 * MINUTE),
+        ];
+        // The first is of the day before, and the last one shows something else.
+        let photos = at.iter().zip(1_u128..).map(|(at, i)| Photo {
+            id: Uuid::from_u128(i),
+            file: format!("{i}.jpg").into(),
+            tour: None,
+            taken: at.map(|at| LocalTime(DAY + at)),
+            place: None,
+        });
+        let source = Source {
+            photos: photos.collect(),
+            ..Source::default()
+        };
+        let mut done = Done::default();
+        for photo in &source.photos {
+            let print = u64::from(photo.id.as_u128() == 6) * u64::MAX;
+            let measured = Measured {
+                width: 4000,
+                height: 3000,
+                sharpness: 1.0,
+                exposure: 1.0,
+                print,
+                middle: Default::default(),
+            };
+            done.measured.insert(photo.id, measured);
+            let mark = Judgement::new(6.0, Kind::Landscape);
+            done.marks.insert(photo.id, Some(mark));
+        }
+        assert!(kept_out(&source, &done).is_empty());
+        for mark in [None, Some(Judgement::new(9.0, Kind::Unsuitable))] {
+            done.marks.insert(Uuid::from_u128(2), mark);
+            let out = kept_out(&source, &done);
+            assert_eq!(out, HashSet::from([1, 2, 3].map(Uuid::from_u128)));
+        }
+    }
+
+    #[test]
+    fn a_copy_the_judge_cannot_be_shown_is_told_as_unreadable() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let mut done = Done::default();
+        let copied = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop);
+        assert_eq!(copied.unwrap().book.photos.len(), 5);
+        let copy = format!("{}.jpg", Uuid::from_u128(2));
+        std::fs::write(files.copies("copies").join(copy), "half").unwrap();
+        let model = Model::default();
+        let helpers = model.helpers();
+        let made = go_on(&files, "copies", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        assert_eq!(made.unreadable, ["2.png: its copy cannot be read"]);
+        assert_eq!((made.book.photos.len(), done.marks.len()), (4, 4));
     }
 
     #[test]
@@ -887,5 +1100,37 @@ mod tests {
         assert_eq!(told.into_inner().unwrap(), expected);
         assert_eq!(made.unwrap().book.title.edited.as_deref(), Some("Sommer"));
         assert!(!done.titled);
+    }
+
+    #[test]
+    fn the_marks_of_unsuitable_photos_do_not_count_for_the_others() {
+        let files = Files::new();
+        let mut done = Done::default();
+        for photo in &files.source.photos {
+            let measured = Measured {
+                width: 4000,
+                height: 3000,
+                sharpness: 1.0,
+                exposure: 1.0,
+                print: (photo.id.as_u128() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+                middle: 0.5,
+            };
+            done.measured.insert(photo.id, measured);
+        }
+        let id = Uuid::from_u128;
+        let mut mark = |photo, mark, kind| {
+            let judged = Judgement::new(mark, kind);
+            done.marks.insert(id(photo), Some(judged));
+        };
+        mark(1, 5.0, Kind::Landscape);
+        mark(2, 9.0, Kind::Unsuitable);
+        mark(3, 6.0, Kind::Landscape);
+        mark(4, 9.0, Kind::Unsuitable);
+        mark(5, 9.0, Kind::Unsuitable);
+        let picked = picked(&files.source, Amount::Many, &done);
+        let scores = picked[0].chosen.iter();
+        let scores: Vec<_> = scores.map(|r| (r.photo.id.as_u128(), r.score)).collect();
+        assert_eq!(scores, [(1, 0.0), (3, 1.0)]);
+        assert!(picked[1].chosen.is_empty() && picked[1].spare.is_empty());
     }
 }

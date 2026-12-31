@@ -27,7 +27,7 @@ use crate::fetch::Fetcher;
 use crate::manifest::{
     Catalog, CatalogEntry, Layer, ROUTING_FILE, RegionManifest, RoutingInfo, SEARCH_FILE,
 };
-use crate::pmtiles::Archive;
+use crate::pmtiles::{Archive, TileType};
 
 const MANIFEST: &str = "manifest.json";
 const STAGING: &str = ".staging";
@@ -85,6 +85,23 @@ pub struct RoutingTiles {
 struct Region {
     info: InstalledRegion,
     archives: Vec<(Layer, Archive)>,
+}
+
+impl Region {
+    fn tile(
+        &self,
+        layer: Layer,
+        z: u8,
+        x: u32,
+        y: u32,
+    ) -> Result<Option<(TileType, Vec<u8>)>, MapsError> {
+        for (_, archive) in self.archives.iter().filter(|(l, _)| *l == layer) {
+            if let Some(data) = archive.tile(z, x, y)? {
+                return Ok(Some((archive.header().tile_type, data)));
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// The regions installed in one directory.
@@ -474,16 +491,42 @@ impl RegionStore {
             if !intersects(&region.info.manifest.bbox, &bounds) {
                 continue;
             }
-            for (_, archive) in region.archives.iter().filter(|(l, _)| *l == layer) {
-                if let Some(data) = archive.tile(z, x, y)? {
-                    return Ok(Some(Tile {
-                        data,
-                        mime: archive.header().tile_type.mime(),
-                    }));
-                }
+            if let Some((tile_type, data)) = region.tile(layer, z, x, y)? {
+                let mime = tile_type.mime();
+                return Ok(Some(Tile { data, mime }));
             }
         }
         Ok(None)
+    }
+
+    /// The tile of every installed region that has it, for reading what is on it: at
+    /// the border of a region a tile may hold less than that of its neighbour. A region
+    /// whose tile cannot be read is left out.
+    pub fn tiles(&self, layer: Layer, z: u8, x: u32, y: u32) -> Vec<Vec<u8>> {
+        let tiles = self.typed_tiles(layer, z, x, y).into_iter();
+        tiles.map(|(_, data)| data).collect()
+    }
+
+    /// The elevations of exactly this tile, from the first installed region whose tile
+    /// can be read.
+    pub fn dem_tile(&self, z: u8, x: u32, y: u32) -> Option<DemTile> {
+        let tiles = self.typed_tiles(Layer::Dem, z, x, y).into_iter();
+        tiles
+            .filter_map(|(tile_type, data)| decode_dem_tile(tile_type, &data).ok())
+            .next()
+    }
+
+    fn typed_tiles(&self, layer: Layer, z: u8, x: u32, y: u32) -> Vec<(TileType, Vec<u8>)> {
+        let Some(bounds) = tile_bounds(z, x, y) else {
+            return Vec::new();
+        };
+        let regions = self.regions.read().unwrap_or_else(PoisonError::into_inner);
+        regions
+            .values()
+            .filter(|region| region.info.enabled)
+            .filter(|region| intersects(&region.info.manifest.bbox, &bounds))
+            .filter_map(|region| region.tile(layer, z, x, y).ok().flatten())
+            .collect()
     }
 }
 

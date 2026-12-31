@@ -1,6 +1,6 @@
 //! Which model does what for a book, checked before any work.
 
-use core_book::{Judge, Writer, Writers};
+use core_book::{Judge, Prover, Writer, Writers};
 use ollama_model::{DEFAULT_ADDRESS, Lack, Ollama, OllamaError};
 
 use crate::cli::ModelArgs;
@@ -91,6 +91,36 @@ pub fn calendar_judge(name: &str, address: Option<&str>) -> Result<Box<dyn Judge
         judge.map_err(|e| refused(e, Some("--model")))
     });
     judge.map_err(|why| format!("{why} Ohne ein Modell geht es mit --plain."))
+}
+
+/// The models of a review.
+pub struct ReviewModels {
+    pub judge: Box<dyn Judge>,
+    /// Who writes the chapters and who reads them against the facts; `None` if the model
+    /// of the photos, which is to read them, can only decide.
+    pub texts: Option<(Box<dyn Writer>, Box<dyn Prover>)>,
+}
+
+/// The model `photos` also reads what `texts` writes.
+pub fn of_review(photos: &str, texts: &str, address: Option<&str>) -> Result<ReviewModels, String> {
+    let models = connect(address).and_then(|ollama| {
+        let of_photos = |e| refused(e, Some("--foto-modell"));
+        let judge = ollama.judge(photos).map_err(of_photos)?;
+        let prover = match ollama.prover(photos) {
+            Err(OllamaError::Cannot { .. }) => None,
+            prover => Some(prover.map_err(of_photos)?),
+        };
+        let texts = prover.map(|prover| {
+            let writer = ollama.writer(texts, false, TEMPERATURE);
+            let writer = writer.map_err(|e| refused(e, Some("--text-modell")))?;
+            Ok::<_, String>((writer, prover))
+        });
+        Ok(ReviewModels {
+            judge,
+            texts: texts.transpose()?,
+        })
+    });
+    models.map_err(|why| format!("{why} Ohne ein Modell geht es mit --ohne-modell."))
 }
 
 fn connect(address: Option<&str>) -> Result<Ollama, String> {

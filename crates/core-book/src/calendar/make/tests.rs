@@ -20,6 +20,7 @@ use crate::work::{OnGone, Stage};
 mod doubles;
 mod missing;
 mod stopped;
+mod unfit;
 
 const EMMA: Uuid = Uuid::from_u128(1 << 100);
 const FACE: [f32; 4] = [0.4, 0.3, 0.2, 0.25];
@@ -143,10 +144,7 @@ impl Judge for Model {
         }
         self.asked.borrow_mut().push(jpeg.to_vec());
         let sum: u32 = jpeg.iter().map(|byte| u32::from(*byte)).sum();
-        Ok(Judgement {
-            mark: 1.0 + (sum % 9) as f32,
-            kind: Kind::Other,
-        })
+        Ok(Judgement::new(1.0 + (sum % 9) as f32, Kind::Other))
     }
 }
 
@@ -270,8 +268,13 @@ fn all_copied(folder: &str) -> (Files, Done) {
     (files, done)
 }
 
+/// All that a calendar names.
+fn named(calendar: &Calendar) -> Vec<Uuid> {
+    calendar.photos.keys().copied().collect()
+}
+
 #[test]
-fn a_model_is_asked_at_most_150_times() {
+fn a_model_is_asked_150_times_and_for_what_a_calendar_would_name() {
     let (files, mut done) = all_copied("copies");
     let model = Model::default();
     let told = Mutex::new(Vec::new());
@@ -281,19 +284,20 @@ fn a_model_is_asked_at_most_150_times() {
     };
     let made = files.make("copies", Some(&model), &mut done, &run);
     let whole = made.unwrap();
-    assert_eq!(model.asked().len(), 150);
+    // Those that are to win a place by their marks, then those that got one without.
+    let asked = model.asked().len();
+    assert!((151..=250).contains(&asked), "{asked}");
+    assert!(named(&whole.0).iter().all(|id| done.marks.contains_key(id)));
     let told = told.into_inner().unwrap();
     // 25 for each of the twelve sheets.
     let photos = (1..=300).map(|n| (Stage::Photos, n, 300));
     let judged = (0..=150).map(|n| (Stage::Judge, n, 150));
-    assert_eq!(told, photos.chain(judged).collect::<Vec<_>>());
+    let expected: Vec<_> = photos.chain(judged).collect();
+    assert_eq!(told[..expected.len()], expected);
 
     // Marks a run for another order left of other photos do not count.
     for offer in &files.offers {
-        let mark = Judgement {
-            mark: 9.0,
-            kind: Kind::People,
-        };
+        let mark = Judgement::new(9.0, Kind::People);
         done.marks.entry(offer.id).or_insert(Some(mark));
     }
     let model = Model::default();

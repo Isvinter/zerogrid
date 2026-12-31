@@ -9,7 +9,7 @@ use typst::text::{FontInstance, FontVariant, FontVariations, is_default_ignorabl
 use super::colour::hex;
 use crate::render::Fonts;
 
-pub(super) static LATO: LazyLock<Fonts> = LazyLock::new(|| {
+pub(crate) static LATO: LazyLock<Fonts> = LazyLock::new(|| {
     Fonts::of(&[
         include_bytes!("../../fonts/Lato-Regular.ttf"),
         include_bytes!("../../fonts/Lato-Bold.ttf"),
@@ -29,30 +29,30 @@ static FACES: LazyLock<[Option<FontInstance>; 2]> = LazyLock::new(|| {
 
 /// A line of text on a page, in millimetres.
 #[derive(Serialize)]
-pub(super) struct Line {
-    pub(super) x: f32,
+pub(crate) struct Line {
+    pub(crate) x: f32,
     /// Of the baseline.
-    pub(super) y: f32,
+    pub(crate) y: f32,
     /// Which part of the line is at `x`: 0 its start, 0.5 its middle, 1 its
     /// end.
-    pub(super) anchor: f32,
-    pub(super) parts: Vec<Part>,
+    pub(crate) anchor: f32,
+    pub(crate) parts: Vec<Part>,
 }
 
 /// A piece of a line in one look.
 #[derive(Serialize)]
-pub(super) struct Part {
-    pub(super) text: String,
-    pub(super) size: f32,
-    pub(super) bold: bool,
+pub(crate) struct Part {
+    pub(crate) text: String,
+    pub(crate) size: f32,
+    pub(crate) bold: bool,
     /// As "#rrggbb".
-    pub(super) ink: String,
+    pub(crate) ink: String,
     /// What is left free before it.
-    pub(super) gap: f32,
+    pub(crate) gap: f32,
 }
 
 impl Part {
-    pub(super) fn new(text: impl Into<String>, size: f32, bold: bool, ink: [u8; 3]) -> Part {
+    pub(crate) fn new(text: impl Into<String>, size: f32, bold: bool, ink: [u8; 3]) -> Part {
         Part {
             text: text.into(),
             size,
@@ -65,7 +65,7 @@ impl Part {
 
 /// How wide a text is, for a size of 1. Without what kerning takes away, so a
 /// line on paper is a trifle narrower.
-pub(super) fn width(text: &str, bold: bool) -> f32 {
+pub(crate) fn width(text: &str, bold: bool) -> f32 {
     let Some(face) = &FACES[usize::from(bold)] else {
         return 0.0;
     };
@@ -77,7 +77,7 @@ pub(super) fn width(text: &str, bold: bool) -> f32 {
 }
 
 /// A text as it can be printed, as [`Fonts::clean`] says.
-pub(super) fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     let text = LATO.clean(text, false);
     // Also those the font knows: a text of nothing else would look empty.
     text.replace(is_default_ignorable, "").trim().to_owned()
@@ -92,11 +92,11 @@ pub(super) fn printable(text: &str) -> Option<String> {
 }
 
 /// A text in lines of one size.
-pub(super) struct Fitted {
-    pub(super) size: f32,
-    pub(super) lines: Vec<String>,
+pub(crate) struct Fitted {
+    pub(crate) size: f32,
+    pub(crate) lines: Vec<String>,
     /// Whether not all of it is there, so that it ends in "…".
-    pub(super) cut_off: bool,
+    pub(crate) cut_off: bool,
 }
 
 /// Breaks a text into lines for a room `w` x `h` mm, at the first of `sizes` at
@@ -139,7 +139,7 @@ pub(super) fn fitted(
 
 /// The words in lines at most `most` wide, for a size of 1. `None` if a word is
 /// wider and may not be broken.
-fn broken(text: &str, bold: bool, most: f32, within_words: bool) -> Option<Vec<String>> {
+pub(crate) fn broken(text: &str, bold: bool, most: f32, within_words: bool) -> Option<Vec<String>> {
     let fits = |text: &str| width(text, bold) <= most;
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {

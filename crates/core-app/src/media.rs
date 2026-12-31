@@ -228,6 +228,12 @@ impl App {
         self.shared.data_dir.join(MEDIA_DIR)
     }
 
+    /// The photos and notes of a track, by time; those without one last. Quick, as
+    /// nothing of the track itself is read, unlike with [`App::track_detail`].
+    pub fn track_media(&self, track: Uuid) -> Result<Vec<MediaRecord>, AppError> {
+        Ok(self.shared.inner().storage.list_media(track)?)
+    }
+
     /// The file of a medium, for the app to serve; `None` if the medium is
     /// unknown, deleted or has no file (a voice note whose audio is gone). Only
     /// ever a file directly in `media/`, whatever the record says.

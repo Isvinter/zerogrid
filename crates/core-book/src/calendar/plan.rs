@@ -2,6 +2,7 @@
 
 mod improve;
 mod moments;
+mod out;
 mod score;
 mod supply;
 mod year;
@@ -12,10 +13,14 @@ use std::fmt;
 use uuid::Uuid;
 
 use self::improve::best_year;
+pub(crate) use self::out::kept_out;
+pub use self::out::shown_as_out;
 pub(super) use self::score::ALIKE;
+pub(crate) use self::score::cuts;
 use self::supply::Supply;
-pub(super) use self::supply::{close, is_view};
+pub(crate) use self::supply::{Scale, close, has_people, is_view, printable, same_time};
 use super::{Cut, Offer, Shot, Wanted, arrange};
+use crate::model::Kind;
 use crate::picture::Measured;
 use crate::select::Judgement;
 
@@ -26,6 +31,15 @@ pub struct Known {
     pub measured: Measured,
     /// `None`: no model judged it.
     pub mark: Option<Judgement>,
+    /// Whether a model was asked and gave no answer that can be used.
+    pub refused: bool,
+}
+
+impl Known {
+    /// Whether a model found that it is none for a calendar or a book, or would not say.
+    pub(crate) fn is_out(&self) -> bool {
+        self.refused || self.mark.is_some_and(|mark| mark.kind == Kind::Unsuitable)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +73,18 @@ pub struct PlannedSheet {
 pub struct Plan {
     pub cover: Option<Uuid>,
     pub sheets: [PlannedSheet; 12],
+}
+
+impl Plan {
+    /// All photos in it, also those to exchange others for.
+    pub(super) fn named(&self) -> impl Iterator<Item = Uuid> {
+        let sheets = self.sheets.iter();
+        let photos = sheets.flat_map(|sheet| {
+            let photos = sheet.photos.iter().map(|photo| photo.id);
+            photos.chain(sheet.spare.iter().copied())
+        });
+        photos.chain(self.cover)
+    }
 }
 
 /// The most photos kept beside a sheet.
@@ -119,7 +145,7 @@ pub(super) fn weights(
 }
 
 /// `cut` as in a mirror, if it has a large field on one side.
-fn mirrored(cut: Cut) -> Cut {
+pub(crate) fn mirrored(cut: Cut) -> Cut {
     let others = Cut::of(cut.count()).iter().copied();
     let mut others = others.filter(|&other| other != cut && other.alike(cut));
     others.next().unwrap_or(cut)

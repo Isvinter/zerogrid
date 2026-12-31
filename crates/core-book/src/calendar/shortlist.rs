@@ -75,8 +75,13 @@ impl Wanted {
 }
 
 /// Whether more than the day is known of when a photo was taken.
-pub(super) fn has_clock(taken: LocalTime) -> bool {
+pub(crate) fn has_clock(taken: LocalTime) -> bool {
     taken.0.rem_euclid(DAY_MS) != 0
+}
+
+/// Whether what was taken then belongs to the burst that `began` before.
+pub(crate) fn same_burst(began: LocalTime, taken: LocalTime) -> bool {
+    has_clock(began) && has_clock(taken) && taken.0.saturating_sub(began.0) <= BURST_MS
 }
 
 /// The month, from 0 to 11, of each of the twelve sheets.
@@ -172,8 +177,7 @@ impl Year {
             day_of(began) == day_of(offer.taken)
         });
         let burst = numbered(&mut self.burst, offer.taken, |began| {
-            let clocks = has_clock(began) && has_clock(offer.taken);
-            clocks && offer.taken.0.saturating_sub(began.0) <= BURST_MS
+            same_burst(began, offer.taken)
         });
         let class = Class::of(offer, wanted);
         let counting = offer.persons.iter();

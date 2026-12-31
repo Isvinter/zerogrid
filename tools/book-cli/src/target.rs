@@ -9,15 +9,14 @@ use crate::live;
 /// Where the PDF goes, checked before any work is done.
 pub struct Target {
     pub pdf: PathBuf,
-    /// What is made, "buch" or "kalender".
+    /// What is made, such as "buch".
     what: &'static str,
     folder: PathBuf,
     force: bool,
 }
 
 impl Target {
-    /// `what` is made, "buch" or "kalender"; `new`: folders that must be new or
-    /// empty.
+    /// `what` is made, such as "buch"; `new`: folders that must be new or empty.
     pub fn check(
         what: &'static str,
         pdf: Option<&Path>,
@@ -95,6 +94,27 @@ fn there_already(pdf: &Path) -> String {
         "„{}“ gibt es schon. Mit --force wird es ersetzt.",
         pdf.display()
     )
+}
+
+/// What of a PDF and of folders would be written into the folder `place`, wherever
+/// links lead; `place` is without any.
+pub fn inside<'a>(
+    place: &Path,
+    pdf: Option<&'a Path>,
+    folders: &[&'a Option<PathBuf>],
+) -> Result<Option<&'a Path>, String> {
+    // The name of the PDF is written, even if there is a link of this name.
+    if let Some(pdf) = pdf
+        && live::name_place(pdf)?.starts_with(place)
+    {
+        return Ok(Some(pdf));
+    }
+    for folder in folders.iter().copied().flatten() {
+        if live::resolved(folder)?.starts_with(place) {
+            return Ok(Some(folder));
+        }
+    }
+    Ok(None)
 }
 
 /// Whether a folder is empty, or not there yet.

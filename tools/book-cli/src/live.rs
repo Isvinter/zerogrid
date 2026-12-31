@@ -8,6 +8,13 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 pub const DATABASE: &str = "outdoor.sqlite";
+/// The photo folders and persons.
+pub const LIBRARY: &str = "photos.sqlite";
+/// What SQLite writes beside a database.
+const BESIDE: [&str; 4] = ["", "-wal", "-shm", "-journal"];
+/// What a copy may share with Base, as it is only read and can be large. In other
+/// folders opening the copy deletes what it takes for leftovers.
+const SHARED: [&str; 2] = ["media", "regions"];
 const FOLDER: &str = "de.zeibig.zerogrid.base";
 /// Names another folder for Base, see its `main.rs`.
 const OWN_FOLDER: &str = "OUTDOOR_DATA_DIR";
@@ -19,6 +26,8 @@ struct Live {
     /// Where its name and those of the folders above it stand, each of which
     /// may be a link to somewhere else.
     names: Vec<PathBuf>,
+    /// Where links in it lead: what is there is its own as well.
+    links: Vec<PathBuf>,
 }
 
 impl Live {
@@ -31,6 +40,7 @@ impl Live {
         Ok(Live {
             place: resolved(path)?,
             names,
+            links: links_of(path)?,
         })
     }
 
@@ -45,15 +55,17 @@ impl Live {
 
 /// Refuses `data` if it is the folder of Base, lies in it or holds it, or if
 /// something in it leads there. Only looks at names, links and numbers of
-/// files; opens and creates nothing.
-pub fn check_data(data: &Path) -> Result<(), String> {
+/// files; opens and creates nothing. `section`: of the documentation, which tells how to
+/// make a copy for this command.
+pub fn check_data(data: &Path, section: &str) -> Result<(), String> {
+    let at = format!("Abschnitt „{section}“");
     let place = data.canonicalize().map_err(|e| unresolved(data, &e))?;
     let folders = folders()?;
     if folders
         .iter()
         .any(|live| live.holds(&place) || live.lies_in(&place))
     {
-        return Err(refused(data));
+        return Err(refused(data, &at));
     }
     if !place.is_dir() {
         return Err(format!(
@@ -63,18 +75,34 @@ pub fn check_data(data: &Path) -> Result<(), String> {
     }
     for live in folders {
         // The same folder mounted twice, or a database with two names.
-        for name in ["", DATABASE] {
-            if same_file(&place.join(name), &live.place.join(name)) {
-                return Err(refused(data));
-            }
+        let same = |name: &str| same_file(&place.join(name), &live.place.join(name));
+        if same("") || databases().any(|name| same(&name)) {
+            return Err(refused(data, &at));
         }
         let entries = place.read_dir().map_err(|e| unresolved(data, &e))?;
         for entry in entries {
             let entry = entry.map_err(|e| unresolved(data, &e))?.path();
             if entry.is_symlink() {
-                let target = entry.canonicalize().map_err(|e| unresolved(&entry, &e))?;
+                let target = entry.canonicalize().map_err(|e| match e.kind() {
+                    ErrorKind::NotFound => format!(
+                        "„{}“ ist ein Link, der ins Leere führt. Du kannst ihn in der Kopie löschen.",
+                        entry.display()
+                    ),
+                    _ => unresolved(&entry, &e),
+                })?;
                 if live.holds(&target) {
-                    return Err(refused(&entry));
+                    return Err(refused(&entry, &at));
+                }
+                let name = entry.file_name();
+                let shared = name.is_some_and(|name| SHARED.iter().any(|shared| name == *shared));
+                let mut links = live.links.iter();
+                if !shared && links.any(|l| target.starts_with(l) || l.starts_with(&target)) {
+                    return Err(format!(
+                        "„{}“ ist ein Link zu etwas, das zum Datenordner von Base gehört, und dieses \
+                         Programm könnte dort etwas ändern. Mache in der Kopie einen eigenen Ordner oder \
+                         eine eigene Datei daraus.",
+                        entry.display()
+                    ));
                 }
             }
         }
@@ -82,19 +110,54 @@ pub fn check_data(data: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Refuses a folder or file in the folder of Base; it need not exist.
+/// The names of the databases and of what lies beside them.
+fn databases() -> impl Iterator<Item = String> {
+    let names = [DATABASE, LIBRARY].into_iter();
+    names.flat_map(|name| BESIDE.map(|beside| format!("{name}{beside}")))
+}
+
+/// Refuses a folder or file in the folder of Base, or where a link in that leads; it
+/// need not exist.
 pub fn check_outside(path: &Path) -> Result<(), String> {
     let place = resolved(path)?;
-    match folders()?.iter().any(|live| live.holds(&place)) {
-        true => Err(refused(path)),
+    let holds = |live: &Live| {
+        let mut links = live.links.iter();
+        live.holds(&place) || links.any(|link| place.starts_with(link))
+    };
+    match folders()?.iter().any(holds) {
+        true => Err(refused(path, "Abschnitte „Fotobuch“ und „Jahresrückblick“")),
         false => Ok(()),
     }
 }
 
-fn refused(path: &Path) -> String {
+/// Where the links lead that lie directly in `folder`, which need not exist. One to
+/// nowhere leads to no data.
+pub fn links_of(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let entries = match folder.read_dir() {
+        Ok(entries) => entries,
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(unresolved(folder, &e)),
+    };
+    let mut links = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| unresolved(folder, &e))?.path();
+        if entry.is_symlink() {
+            match entry.canonicalize() {
+                Ok(place) => links.push(place),
+                Err(e) if e.kind() == ErrorKind::NotFound => {}
+                Err(e) => return Err(unresolved(&entry, &e)),
+            }
+        }
+    }
+    Ok(links)
+}
+
+fn refused(path: &Path, at: &str) -> String {
     format!(
         "„{}“ gehört zum Datenordner von Base oder enthält ihn. Dieses Programm arbeitet nur \
-         mit einer Kopie; wie man sie macht, steht in docs/KOMMANDOZEILE.md, Abschnitt „Fotobuch“.",
+         mit einer Kopie; wie man sie macht, steht in docs/KOMMANDOZEILE.md, {at}.",
         path.display()
     )
 }

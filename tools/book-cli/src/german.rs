@@ -1,6 +1,8 @@
 //! The errors and problems of core-book and ollama-model, in German.
 
-use core_book::{BookError, Problem};
+use std::path::Path;
+
+use core_book::{BookError, Done, Problem};
 use ollama_model::{Lack, OllamaError};
 
 /// What the user types to see the models, and the help.
@@ -60,6 +62,59 @@ pub fn ollama(error: OllamaError) -> String {
                                   zeigt: journalctl -u ollama -n 50 --no-pager"
             .to_owned(),
     }
+}
+
+/// What did not come to its end, as the model that judges the photos is gone.
+pub struct NoAnswer<'a> {
+    /// Such as "das Buch".
+    pub what: &'a str,
+    /// The folder what is done was kept in, if the user named one.
+    pub kept: Option<&'a Path>,
+    /// How one is named.
+    pub keep: &'a str,
+    /// How to call the program for no model to be asked, such as " mit --plain".
+    pub without: &'a str,
+}
+
+pub fn no_answer(told: &NoAnswer) -> String {
+    let NoAnswer {
+        what,
+        kept,
+        keep,
+        without,
+    } = told;
+    let on = match kept {
+        Some(folder) => format!(
+            "Was fertig ist, bleibt in „{}“, und derselbe Aufruf macht damit weiter.",
+            folder.display()
+        ),
+        None => format!(
+            "Derselbe Aufruf fängt von vorn an; mit {keep} <ORDNER> bleibt beim nächsten Mal, was \
+             fertig ist."
+        ),
+    };
+    format!(
+        "Das Modell antwortet nicht mehr, deshalb ist {what} noch nicht fertig. {on} Ohne ein \
+         Modell geht es{without}."
+    )
+}
+
+/// What to tell if there is no photo, as the model gave no answer for any; `None` else.
+/// `keep`: how the folder is named that it is kept in, if there is one.
+pub fn nothing_judged(photos: usize, done: &Done, keep: Option<&str>) -> Option<String> {
+    let refused = done.marks.values().filter(|mark| mark.is_none()).count();
+    if photos > 0 || refused == 0 {
+        return None;
+    }
+    let mut told = match refused == done.marks.len() {
+        true => "Das Modell hat zu keinem der Fotos eine brauchbare Antwort gegeben.",
+        false => "Kein Foto ist übrig. Zu einigen hat das Modell keine brauchbare Antwort gegeben.",
+    }
+    .to_owned();
+    if let Some(keep) = keep {
+        told += &format!(" Mit einem neuen Ordner für {keep} beginnt alles von vorn.");
+    }
+    Some(told)
 }
 
 /// There is nothing for a book, perhaps because of `problems`, told in German.

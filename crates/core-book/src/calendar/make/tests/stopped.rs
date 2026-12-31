@@ -89,7 +89,7 @@ fn nothing_is_copied_twice() {
 }
 
 #[test]
-fn when_the_model_goes_it_stops_or_goes_on_without() {
+fn when_the_model_goes_it_stops_and_can_be_finished_without() {
     needs_ffmpeg!();
     let files = Files::with(&[(1, 3), (2, 3)]);
     let model = Model::gone_after(2);
@@ -105,10 +105,8 @@ fn when_the_model_goes_it_stops_or_goes_on_without() {
     assert!(standing(&calendar).len() >= 3);
     assert_eq!(plain, done);
 
-    // Whoever does not want to be asked is told.
+    // Nobody else goes on by itself: which photos are none for a calendar is not known.
     let (model, mut done) = (Model::gone_after(2), Done::default());
     let made = files.make("copies", Some(&model), &mut done, &Run::to_the_end());
-    let (_, remarks) = made.unwrap();
-    let told = "Das Modell antwortet nicht mehr. 4 Fotos sind ohne Bewertung geblieben.";
-    assert!(remarks.contains(&told.to_owned()), "{remarks:?}");
+    assert!(matches!(made, Err(Halt::Gone)));
 }

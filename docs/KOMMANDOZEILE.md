@@ -221,7 +221,7 @@ Beide Aufrufe kennen diese Angaben:
 | `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
 | `--force` | ersetzt ein PDF, das es schon gibt |
 | `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
-| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu oder leer sein |
+| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu, leer oder von einem abgebrochenen Aufruf sein: Dann macht derselbe Aufruf dort weiter und nimmt nur Fotos neu vor, deren Datei sich geändert hat |
 | `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
 
 Dazu kommen die Angaben unter „Mit einem Modell“.
@@ -229,6 +229,14 @@ Dazu kommen die Angaben unter „Mit einem Modell“.
 Am Ende nennt das Programm die Seitenzahl, was nicht im Buch ist und welche Fotos für einen guten Druck
 zu grob sind. Ein Foto, das sich nicht lesen lässt, hält das Buch nicht auf. Geht etwas schief, steht der
 Grund hinter „Fehler:“, und es entsteht kein PDF.
+
+**Was draußen bleibt.** Fotos, deren Stichworte in Base von Nacktem, Unterwäsche, Wunden oder Ähnlichem sprechen,
+und Fotos von Buchseiten kommen nie ins Buch. Mit einem Modell bleiben auch die draußen, die es für ungeeignet
+hält, etwa Bildschirmfotos, und die, zu denen es keine brauchbare Antwort gibt; ebenso alles, was kurz davor oder
+danach fast dasselbe zeigt. Wer mit `--keep` oder `--work` ohne Modell weitermacht, bekommt sie auch nicht zurück; erst
+ein neuer Ordner beginnt von vorn. Das gilt auch für Kalender und Rückblick, und am Ende steht da, wie viele es
+sind. Ohne Modell kann das Programm nur nach den Stichworten gehen. Es sagt dann, wie viele Fotos ohne Stichworte
+niemand geprüft hat: **Sieh sie dir an, bevor du etwas weitergibst.**
 
 ### Mit einem Modell
 
@@ -312,7 +320,10 @@ einer Seite. Die Notizen selbst ändert das Programm nie.
 Es prüft **nicht**, ob Orte, Namen, Wetter und Gründe stimmen und ob ein Foto wirklich zeigt, was darunter
 steht. Das kann ein Modell erfinden, und dann steht es so im Buch.
 
-Was auch beim zweiten Versuch nicht passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem.
+Was auch beim zweiten Versuch nicht passt, bleibt schlicht. Fällt Ollama aus, während es schreibt, entsteht das
+Buch trotzdem. Fällt es aus, während es Fotos bewertet, hört das Programm auf: Niemand wüsste, was von den übrigen
+nicht ins Buch gehört. Mit `--keep` bleibt, was fertig ist, und derselbe Aufruf macht damit weiter. Kalender und
+Rückblick halten es genauso, mit `--work`.
 Am Ende steht, was schlicht geblieben ist und warum. Der Anfang kann etwas dauern, weil Ollama das Modell
 erst lädt; so lange steht „0 von …“ da.
 
@@ -332,12 +343,12 @@ ein Modell bewertet hat. Darin steht zu jedem Foto:
 | `id` | Kennung; so heißt auch die Kopie im Unterordner `photos` |
 | `file` | Name der Datei |
 | `mark` | Note von 1 (unbrauchbar) bis 9 (herausragend) |
-| `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other` |
+| `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other`, `Unsuitable` (ungeeignet) |
 | `rank` | Platz im ganzen Buch, von 0 (schlechteste Note) bis 1 (beste) |
 | `chosen` | ob es im Buch ist |
 
 Ohne Note steht `null` da: Von fast gleichen Fotos kurz nacheinander wird nur das schärfste bewertet, und
-manchmal gibt das Modell keine brauchbare Antwort. Verschiedene Modelle sind verschieden streng; vergleiche
+manchmal gibt das Modell keine brauchbare Antwort; dann ist das Foto nicht im Buch. Verschiedene Modelle sind verschieden streng; vergleiche
 deshalb eher `rank` als `mark`. Die Unterschriften und Texte stehen in `book.json`.
 
 ## Fotokalender
@@ -394,8 +405,9 @@ Wer das ist, weiß das Programm nicht. Eine Person muss auf mindestens drei Foto
 
 **Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die gefundenen Gesichter und die Noten jedes Modells im
 genannten Ordner. Ein zweiter Aufruf mit demselben Ordner sucht, kopiert und fragt nur, was noch fehlt, auch mit
-anderen Personen oder einem anderen Beginn. Der Ordner muss neu, leer oder von einem früheren Aufruf sein. Er enthält
-Fotos und Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
+anderen Personen oder einem anderen Beginn. Fotos, die das Modell nicht bewerten konnte, versucht er noch einmal. Der
+Ordner muss neu, leer oder von einem früheren Aufruf sein, und Links darf er nicht enthalten. Er enthält Fotos und
+Gesichtsabdrücke: Lösche ihn, wenn der Kalender fertig ist.
 
 Ohne `--work` liegen die Kopien der Fotos in einem vorläufigen Ordner, den das Programm am Ende löscht. Brichst du es
 mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-…`, und du kannst ihn löschen.
@@ -418,3 +430,105 @@ mit Strg+C ab, bleibt dieser Ordner liegen: Er heißt `/tmp/zerogrid-kalender-�
 | `kind` | `{"birthday": {"born": 2025}}`: Geburtstag, im Kalender „Emma wird 3“; `{"birthday": {}}`: ohne Geburtsjahr, „Geburtstag Opa“; `"yearly"`: jedes Jahr; `{"once": 2028}`: nur in diesem Jahr |
 
 Ein Tag am 29. Februar steht in anderen Jahren am 28.
+
+## Jahresrückblick
+
+`book-cli rueckblick` macht aus den Touren, Flügen und Fotos eines Jahres ein Buch als PDF, A4 quer: Deckblatt, das Jahr
+in Zahlen, eine Karte, Kapitel mit Fotos und ein Schluss. Auch dieser Befehl braucht `ffmpeg` (siehe
+[Fotobuch](#fotobuch)) und arbeitet nur mit einer **Kopie** des Datenordners. Den Ordner, mit dem Base selbst arbeitet,
+lehnt er ab.
+
+1. Base beenden. Sonst kann die Kopie unvollständig sein.
+2. Den Datenordner kopieren, so weit der Rückblick ihn braucht: Datenbank, Fotoordner und Personen, Karten, Fotos der
+   Touren. Die Karten können viele Gigabyte haben. Den Block als Ganzes einfügen; der Ordner `~/base-kopie` darf vorher
+   nicht da sein, sonst passiert nichts:
+
+   ```sh
+   mkdir ~/base-kopie &&
+   cp ~/.local/share/de.zeibig.zerogrid.base/outdoor.sqlite* ~/base-kopie/ &&
+   cp ~/.local/share/de.zeibig.zerogrid.base/photos.sqlite* ~/base-kopie/ &&
+   cp -r ~/.local/share/de.zeibig.zerogrid.base/media ~/base-kopie/ &&
+   cp -r ~/.local/share/de.zeibig.zerogrid.base/regions ~/base-kopie/
+   ```
+
+   Ohne `photos.sqlite` fehlen die Fotos aus den Fotoordnern, ohne `regions` die Namen von Orten und das Relief; das
+   Programm sagt es. Die Fotos aus den Fotoordnern liest es dort, wo sie liegen, und ändert sie nicht.
+3. Base darf jetzt wieder laufen. Die Gliederung ansehen; das dauert nicht lange und fragt kein Modell:
+
+   ```sh
+   cargo run --release -p book-cli -- rueckblick --data ~/base-kopie --jahr 2025 --art gemischt --liste
+   ```
+4. Den Rückblick machen:
+
+   ```sh
+   cargo run --release -p book-cli -- rueckblick --data ~/base-kopie --jahr 2025 --art gemischt --work ~/rueckblick-arbeit -o ~/Schreibtisch/rueckblick.pdf
+   ```
+5. Wenn du die Kopie und den Arbeitsordner nicht mehr brauchst, löschen. Der Befehl fragt nicht nach:
+
+   ```sh
+   rm -r ~/base-kopie ~/rueckblick-arbeit
+   ```
+
+Das Programm kann die Datenbanken **der Kopie** beim Öffnen auf einen neueren Stand bringen. Spiele die Kopie deshalb
+nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie noch in einen Fotoordner: PDF, Seiten
+und Arbeitsordner müssen woanders liegen. In der Kopie dürfen nur `media` und
+`regions` Links dorthin sein, wohin auch Links im Datenordner von Base führen; dort liest es nur. Alle anderen Links zu
+Daten von Base lehnt es ab, denn beim Öffnen räumt es in der Kopie auf. Einen Link, der ins Leere führt, nennt es auch;
+du kannst ihn in der Kopie löschen.
+
+Ein Foto, das an einer Tour oder einem Flug hängt, aber mehr als zwölf Stunden davor oder danach aufgenommen wurde, steht
+an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner. Von Fotos, die höchstens eine Minute
+auseinander liegen, steht nur das beste im Buch.
+
+**Zuhause.** Dörfer und Städte im Umkreis von 15 km um dein Zuhause nennt der Rückblick nicht, außer sie stehen in
+deinen Stichworten. Weiler, Stadtteile, Gipfel und Hütten in der Nähe kann ein Kapiteltext aus einer Notiz übernehmen,
+ohne installierte Karten auch Dörfer und Städte. Bist du in dem Jahr umgezogen, kann noch der alte Ort als Zuhause
+gelten; dann steht der neue im Buch. Wo dein Zuhause
+ist, schließt er aus den Anfängen der Touren und den Orten der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht
+eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch
+stehen.“ Sieh das PDF dann besonders gut an, bevor du es weitergibst.
+
+| Angabe | Wirkung |
+|---|---|
+| `--art outdoor` | was hineinkommt: `outdoor`, `familie` (ohne Zahlen) oder `gemischt` |
+| `--umfang knapp` | etwa 20 Seiten; `normal` etwa 40, `ausfuehrlich` etwa 60; ohne Angabe `normal` |
+| `--titel "Unser Jahr"` | Titel auf dem Deckblatt; ohne Angabe das Jahr |
+| `--darunter "Berge und Meer"` | Zeile unter dem Titel; ohne Angabe „Unterwegs“ |
+| `--person 1` | Fotos dieser Person gehen vor; mehrmals möglich, die Nummern zeigt `--liste` |
+| `--ordner-outdoor 2` | alle Fotos dieses Fotoordners zählen als draußen; mehrmals möglich, die Nummern zeigt `--liste` |
+| `--stichworte ~/stichworte.txt` | was in den Kapiteltexten vorkommen soll, siehe unten |
+| `--liste` | zeigt nur die Gliederung und die Nummern, schreibt kein PDF |
+| `--login alex` | Konto, dessen Touren und Fotos gemeint sind; nur nötig, wenn das Programm danach fragt |
+| `--druck` | 3 mm Beschnitt und Fotos bis 300 dpi, am Ende leere Seiten bis zum Vielfachen von vier |
+| `--seiten ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
+| `--work ~/rueckblick-arbeit` | behält, was fertig ist; ein zweiter Aufruf macht damit weiter |
+| `--force` | ersetzt ein PDF, das es schon gibt |
+| `--foto-modell gemma4:31b` | Modell, das die Fotos bewertet und die Texte prüft |
+| `--text-modell gemma4:31b` | Modell, das die Kapiteltexte schreibt |
+| `--ohne-modell` | fragt kein Modell; die Texte bleiben schlicht |
+| `--ollama http://127.0.0.1:11434` | Adresse von Ollama auf diesem Rechner; nur nötig, wenn es woanders lauscht |
+
+Die Nummer eines Kapitels ist überall dieselbe: in `--liste`, in den Stichworten, in Meldungen und in den Namen der
+Dateien von `--seiten`. Kommt ein Kapitel nicht ins Buch, fehlt dort seine Nummer. Die Werte einer Tour über mehrere Tage
+stehen in `--liste` an ihrem ersten Tag, mit dem letzten dahinter: „180 km (bis 5. August)“. Sind Fotos für einen guten
+Druck zu grob, sagt das Programm am Ende, wie viele und auf welchen Seiten.
+
+Personen und Fotoordner nennt das Programm nie mit Namen oder Pfad. Die Person auf den meisten Fotos des Jahres hat die
+Nummer 1.
+
+**Stichworte** stehen in einer Textdatei, je Zeile die Nummer eines Kapitels aus `--liste` und ein Text. Kapitel, die
+ein Monat sind, haben keinen Text:
+
+```text
+1: Emmas erste Skitage
+2: Gegenwind am zweiten Tag, Zelt vergessen
+```
+
+**Texte.** Jeden Kapiteltext prüft ein zweiter Durchgang gegen die Tatsachen. Besteht er nicht, oder kann das
+Modell aus `--foto-modell` nur bewerten, steht ein schlichter Satz da, und das Programm sagt, bei wie vielen Kapiteln.
+
+**Weitermachen.** Mit `--work` bleiben die Kopien der Fotos, die Noten und die Texte jedes Modells im genannten Ordner.
+Ein zweiter Aufruf kopiert und fragt nur, was noch fehlt, auch mit anderen Angaben. Fotos und Texte, an denen das Modell
+gescheitert ist, versucht er noch einmal. Texte entstehen neu, wenn sich an ihrem Kapitel etwas geändert hat. Der
+Ordner muss neu, leer oder von einem früheren Rückblick sein, und Links darf er nicht enthalten. Ohne `--work` liegen die Kopien in einem vorläufigen Ordner `/tmp/zerogrid-rueckblick-…`,
+den das Programm am Ende löscht; nach Strg+C bleibt er liegen, und du kannst ihn löschen.

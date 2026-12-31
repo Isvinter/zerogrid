@@ -288,7 +288,8 @@ fn persons_and_faces_show_nothing_private_in_logs() {
         face(0.123),
         LibraryError::BadName
     );
-    for word in ["Emma", "0.123", "7, 7", "112"] {
+    // The last one is how a picture begins; "112" alone may be part of an id.
+    for word in ["Emma", "0.123", "7, 7", "112, 105"] {
         assert!(!text.contains(word), "{word}");
     }
 }

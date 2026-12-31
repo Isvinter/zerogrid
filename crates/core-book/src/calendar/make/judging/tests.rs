@@ -19,6 +19,7 @@ fn known(number: usize, month: u8) -> Known {
             middle: 0.5,
         },
         mark: None,
+        refused: false,
     }
 }
 

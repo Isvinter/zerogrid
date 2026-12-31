@@ -531,3 +531,38 @@ fn photos_around_a_time_are_those_of_tours_and_flights() {
     db.delete_track(flight, 300).unwrap();
     assert!(around(&db, hike).is_empty());
 }
+
+#[test]
+fn a_tour_begins_at_its_first_point() {
+    let mut db = db();
+    let segment = |lats: &[f64]| Segment {
+        points: lats.iter().map(|lat| TrackPoint::new(*lat, 11.0)).collect(),
+        activity: None,
+        reason: SegmentReason::default(),
+    };
+    let mut add = |activity, segments| {
+        let track = Track {
+            name: None,
+            activity: Some(activity),
+            segments,
+        };
+        db.import_track(&track, activity, &TourValues::empty(), 99)
+            .unwrap()
+    };
+    let one = add(
+        Activity::Hike,
+        vec![segment(&[]), segment(&[48.5, 48.1]), segment(&[47.0])],
+    );
+    let other = add(Activity::Bike, vec![segment(&[49.0])]);
+    add(Activity::Hike, vec![segment(&[])]);
+    add(Activity::Hike, vec![]);
+    add(Activity::Flight, vec![segment(&[46.0])]);
+    let gone = add(Activity::Hike, vec![segment(&[45.0])]);
+    db.delete_track(gone, 100).unwrap();
+
+    let mut begins = db.tour_begins().unwrap();
+    begins.sort_by(|a, b| a.1[0].total_cmp(&b.1[0]));
+    assert_eq!(begins, [(one, [48.5, 11.0]), (other, [49.0, 11.0])]);
+    db.set_scope(Scope::Owner(kim()));
+    assert!(db.tour_begins().unwrap().is_empty());
+}

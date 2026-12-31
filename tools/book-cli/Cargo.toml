@@ -1,6 +1,6 @@
 [package]
 name = "book-cli"
-description = "CLI: a photo book as PDF from a folder or from stored tours, or a photo calendar"
+description = "CLI: a photo book as PDF from a folder or from stored tours, a photo calendar or the review of a year"
 version.workspace = true
 edition.workspace = true
 # As core-book: Typst needs it.
@@ -12,6 +12,7 @@ clap.workspace = true
 core-app.workspace = true
 core-book = { workspace = true, features = ["tours"] }
 core-location.workspace = true
+core-storage.workspace = true
 core-track.workspace = true
 face-prints.workspace = true
 # pnm: what ffmpeg gives without loss.
@@ -21,15 +22,16 @@ ollama-model.workspace = true
 photo-library.workspace = true
 picture-tools.workspace = true
 rayon.workspace = true
+review-source.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+time.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 # The played Ollama of ollama-model, which the tests include by its path.
 base64.workspace = true
-core-storage.workspace = true
 kamadak-exif.workspace = true
 
 [lints]

@@ -330,6 +330,16 @@ impl Library {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Where the folders of all owners are, as they were named and without links. For
+    /// who writes something and must keep away from all photos.
+    pub fn places_of_all(&self) -> Result<Vec<PathBuf>, LibraryError> {
+        let conn = self.conn();
+        let mut stmt =
+            conn.prepare("SELECT path FROM folders UNION SELECT real_path FROM folders")?;
+        let rows = stmt.query_map([], |row| Ok(path_of(&row.get::<_, Vec<u8>>(0)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Fails with `NoFolder` if it is not there, and with `Nested` if it is in
     /// a folder of this owner, contains one or is one, also through a link.
     pub fn add_folder(&self, owner: Owner, path: &Path) -> Result<Uuid, LibraryError> {

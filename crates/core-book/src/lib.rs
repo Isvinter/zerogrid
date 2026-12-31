@@ -10,10 +10,12 @@ pub mod exif;
 pub mod facts;
 pub mod folder;
 mod folders;
+mod kept_out;
 pub mod layout;
 pub mod model;
 pub mod picture;
 pub mod render;
+pub mod review;
 pub mod select;
 pub mod source;
 pub mod store;
@@ -31,14 +33,16 @@ pub use book::{
 };
 pub use checks::QUOTE_CHARS;
 pub use describe::{
-    DESCRIBE_VERSION, Describer, Description, Search, Shows, UnknownShows, tidy_description,
+    DESCRIBE_VERSION, Describer, Description, Search, Shows, UnknownShows, is_no_photo,
+    tidy_description,
 };
 pub use edit::{Edit, EditError, add_photo, apply, texts_on};
 pub use exif::{Taken, read_place, read_taken};
 pub use facts::{Facts, facts};
-pub use folder::{from_folder, other_formats};
+pub use folder::{from_folder, offset_of, other_formats};
+pub use kept_out::unchecked;
 pub use layout::{layouts, relayout};
-pub use model::{Judge, Kind, ModelError, Writer};
+pub use model::{JUDGE_VERSION, Judge, Kind, ModelError, Proof, Prover, Writer};
 pub use picture::{Crop, Measured, copy_for_book, cut, dpi_of, for_model, thumb};
 pub use render::{
     Purpose, Typeset, forget_photos, map_place, part_key, preview, too_coarse, typeset,
@@ -50,7 +54,7 @@ pub use templates::{Part, Rect, Spot, Template, spots, spots_of_part};
 #[cfg(feature = "tours")]
 pub use tours::from_tours;
 pub use when::LocalTime;
-pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, picked, produce};
+pub use work::{Done, Halt, Helpers, OnGone, Produced, Run, Stage, kept_out, picked, produce};
 pub use write::{DayTexts, Texts, WISH_CHARS, Which, Writers, rewrite};
 
 /// Why no book could be made.

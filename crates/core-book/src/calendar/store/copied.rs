@@ -6,17 +6,18 @@ use std::path::Path;
 
 use uuid::Uuid;
 
-use super::{CALENDAR, CalendarState, Calendars, PROPOSAL, STATE};
+use super::{CALENDAR, CalendarState, Calendars, DONE, PROPOSAL, STATE};
 use crate::calendar::Calendar;
 use crate::folders::{alone, sync_dir};
 use crate::store::{PHOTOS, Progress, StoreError, now_ms};
+use crate::work::Done;
 
 /// Gives a file a second name.
 type Link<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 impl Calendars {
-    /// A calendar of the same owner with all changes and what it was made as, but
-    /// without the steps. Its photos take no room twice where the disk can do that:
+    /// A calendar of the same owner with all changes, what it was made as and what is
+    /// known of the photos, but without the steps. Its photos take no room twice where the disk can do that:
     /// nothing ever writes into a copy, it is only replaced or removed. Else
     /// `has_room` is asked for so many bytes, and [`StoreError::NoSpace`] if not.
     pub fn copy(
@@ -64,6 +65,18 @@ impl Calendars {
                     ..calendar.clone()
                 };
                 self.folders.write(new, CALENDAR, &calendar)?;
+                match self.done(id) {
+                    // Else the copy would offer again what this one was made without.
+                    Ok(done) if done != Done::default() => {
+                        self.folders.write(new, DONE, &done.of_photos())?;
+                    }
+                    Ok(_) => {}
+                    // It cannot be read there either, so nothing is offered without a word.
+                    // The calendar itself does not need it.
+                    Err(_) => {
+                        let _ = fs::copy(self.folder(id).join(DONE), new.join(DONE));
+                    }
+                }
                 let state = CalendarState {
                     counted_from_ms: Some(state.counted_from_ms()),
                     created_ms: now_ms(),

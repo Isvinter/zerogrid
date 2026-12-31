@@ -1,11 +1,13 @@
 //! What the user changes in a finished calendar, and the photos there are for that.
 
+use std::collections::BTreeSet;
+
 use core_app::App;
 use core_book::calendar::{
-    CalendarEdit, CalendarEditError, CalendarState, FoundPhoto, NewPhoto, Page,
+    CalendarEdit, CalendarEditError, CalendarState, FoundPhoto, NewPhoto, Page, shown_as_out,
 };
 use core_book::when::LocalTime;
-use core_book::{BookError, StoreError};
+use core_book::{BookError, Done, StoreError};
 use core_storage::Scope;
 use jiff::tz::TimeZone;
 use serde::Serialize;
@@ -170,25 +172,55 @@ impl Calendars {
                 sheet.is_none_or(is_for) || calendar.place_of(*photo).is_some_and(stands)
             })
         };
-        let kept = calendar.photos.iter().filter(|(photo, _)| is_kept(photo));
+        // What is none for a calendar is not offered again, unless it is on a page. The
+        // calendar may be older than the question, and the words younger than it.
+        let known: BTreeSet<Uuid> = calendar.photos.keys().copied().collect();
+        let done = self.store.done(id).map_err(CommandError::from);
+        let out = photos.out_of(app, state.owner, &known, zone);
+        let (done, out, unsure) = match (done, out) {
+            (Ok(done), Ok(mut out)) => {
+                out.extend(known.iter().filter(|photo| done.is_out(**photo)));
+                (done, out, None)
+            }
+            // Nobody can tell which are none for it, so none is offered.
+            (Err(error), _) | (_, Err(error)) => (
+                Done::default(),
+                known.iter().copied().collect(),
+                Some(error.code),
+            ),
+        };
+        let is_offered = |photo: &Uuid| !out.contains(photo) || calendar.place_of(*photo).is_some();
+        let kept = calendar
+            .photos
+            .iter()
+            .filter(|(photo, _)| is_kept(photo) && is_offered(photo));
         let kept = kept.map(|(photo, known)| candidate(*photo, known.taken, copy(*photo)));
         let mut kept: Vec<Candidate> = kept.collect();
         kept.sort_by_key(|one| (one.taken.is_none(), one.taken.map(|taken| taken.0)));
 
-        let of_month = sheet.map(|sheet| {
+        let of_month = sheet.filter(|_| unsure.is_none()).map(|sheet| {
             let of = (state.owner, &state.asked.sources, &state.asked.period);
             let month = calendar.month(sheet).1;
-            let known = calendar.photos.keys().copied().collect();
+            // With those it was made without, to know them again.
+            let without = done.marks.keys().filter(|photo| done.is_out(**photo));
+            let known = known.iter().chain(without).copied().collect();
             photos.of_month(app, of, &known, month, zone, state.counted_from_ms())
         });
         let of_month = of_month.unwrap_or_else(|| Ok(OfMonth::default()));
         self.state(scope(), id)?;
         let (of_month, unread) = match of_month {
-            Ok(of_month) => (of_month, None),
+            Ok(of_month) => (of_month, unsure),
             Err(error) => (OfMonth::default(), Some(error.code)),
         };
+        let taken: Vec<_> = of_month
+            .photos
+            .iter()
+            .map(|(hit, at)| (hit.id, *at))
+            .collect();
+        let without = shown_as_out(&done, &taken);
         let others = of_month.photos.into_iter();
-        let others = others.filter(|(hit, _)| !is_kept(&hit.id));
+        let others = others
+            .filter(|(Hit { id, .. }, _)| !is_kept(id) && is_offered(id) && !without.contains(id));
         let month = others.map(|(Hit { id, tour }, taken)| {
             let picture = match calendar.photos.contains_key(&id) {
                 true => copy(id),

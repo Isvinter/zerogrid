@@ -233,3 +233,34 @@ fn a_wrong_number_of_photos_or_weight_is_no_trouble() {
     assert_eq!(cost(0.0, -3.0), cost(0.0, 0.0));
     assert_eq!(cost(f32::NAN, 0.6), cost(0.0, 0.6));
 }
+
+#[test]
+fn photos_are_arranged_on_a_page_of_any_height() {
+    use crate::calendar::fields::fields_in;
+
+    let shots = [
+        weighing(0.4, shot(TALL, &[])),
+        weighing(0.9, shot(WIDE, &[[0.4, 0.3, 0.1, 0.2]])),
+        weighing(0.5, shot(WIDE, &[])),
+        weighing(0.6, shot(TALL, &[[0.2, 0.1, 0.3, 0.3]])),
+    ];
+    for count in 1..=4 {
+        for cut in Cut::of(count) {
+            let of_sheet = arrange_in(&shots[..count], &fields_in(*cut, 168.0, 1.2));
+            assert_eq!(of_sheet, arrange(&shots[..count], *cut), "{cut:?}");
+            let (mut order, cost) = arrange_in(&shots[..count], &fields_in(*cut, 186.0, 1.6));
+            order.sort_unstable();
+            assert!(order.into_iter().eq(0..count), "{cut:?}");
+            assert!(cost.is_finite(), "{cut:?}");
+        }
+    }
+    // A portrait loses less, the higher the page is.
+    let tall = [shot(TALL, &[]), shot(TALL, &[])];
+    let halves = |height| arrange_in(&tall, &fields_in(Cut::Halves, height, 1.6)).1;
+    assert!(halves(186.0) < halves(168.0));
+    // No more fields than a sheet has.
+    let fields = [fields_in(Cut::Four, 186.0, 1.6), fields(Cut::Four)].concat();
+    let many: Vec<Shot> = shots.iter().chain(&shots).cloned().collect();
+    assert_eq!(arrange_in(&many, &fields).0.len(), 4);
+    assert_eq!(arrange_in(&shots, &[]), (vec![], 0.0));
+}
