@@ -13,12 +13,15 @@ use photo_library::{Library, LibraryError};
 use time::Date;
 use uuid::Uuid;
 
+pub use ground::Maps;
+
 use folders::Folders;
 use missing::Missing;
 use people::People;
 use tours::Reader;
 
 mod folders;
+mod ground;
 mod missing;
 mod people;
 mod photos;
@@ -65,6 +68,9 @@ pub enum SourceError {
     App(#[source] AppError),
     #[error("the photo folders cannot be read")]
     Library(#[from] LibraryError),
+    /// With [`core_maps::MapsError::code`]; the error itself names a path.
+    #[error("the installed maps cannot be read ({0})")]
+    Maps(&'static str),
 }
 
 /// Everything of the period. `zone` gives the computer's offset in minutes at a UTC

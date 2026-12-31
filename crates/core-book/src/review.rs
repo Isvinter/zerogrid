@@ -9,6 +9,7 @@ mod naming;
 mod outdoor;
 mod outline;
 mod pieces;
+mod places;
 mod presence;
 #[cfg(test)]
 mod testing;
@@ -21,3 +22,4 @@ pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, OUTLINE_VERSION, Outline, OutlineDay, ReviewKind,
     ReviewOrder, outline,
 };
+pub use places::{Ground, Heights, NoGround, Place, PlaceKind};

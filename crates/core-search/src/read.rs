@@ -308,6 +308,27 @@ impl SearchIndex {
         self.nearest_in_category(category, near, Some(max_m), limit)
     }
 
+    /// All entries of a kind and category, `None` being those without one, between west,
+    /// south, east and north in degrees. In no particular order.
+    pub fn in_box(
+        &self,
+        kind: Kind,
+        category: Option<Category>,
+        [west, south, east, north]: [f64; 4],
+    ) -> Result<Vec<Hit>, SearchError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT kind, category, subtype, name, town, lat, lon, id
+             FROM entry WHERE category IS ?1 AND lat BETWEEN ?2 AND ?3
+               AND lon BETWEEN ?4 AND ?5 AND kind = ?6",
+        )?;
+        let category = category.map(Category::code);
+        let rows = stmt.query_map(
+            params![category, south, north, west, east, kind.code()],
+            |row| hit(row, None),
+        )?;
+        rows.map(|raw| finish_hit(raw?)).collect()
+    }
+
     fn nearest_in_category(
         &self,
         category: Category,

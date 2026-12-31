@@ -7,8 +7,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use core_maps::Archive;
+use core_maps::mvt::{Geometry, decode};
 use serde_json::{Value, json};
-use tile_inspect::mvt::{Geometry, decode};
 use tile_inspect::tile_range;
 
 #[derive(Parser)]

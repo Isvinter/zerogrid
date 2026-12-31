@@ -10,10 +10,13 @@ publish.workspace = true
 [dependencies]
 core-app.workspace = true
 core-book.workspace = true
+core-maps.workspace = true
+core-search.workspace = true
 core-stats.workspace = true
 core-storage.workspace = true
 core-track.workspace = true
 photo-library.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 time.workspace = true
 uuid.workspace = true
@@ -23,6 +26,7 @@ core-gpx.workspace = true
 core-location.workspace = true
 face-prints.workspace = true
 kamadak-exif.workspace = true
+png.workspace = true
 rusqlite.workspace = true
 tempfile.workspace = true
 

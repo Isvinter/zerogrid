@@ -5,6 +5,7 @@ mod dem;
 mod error;
 mod fetch;
 mod manifest;
+pub mod mvt;
 mod pmtiles;
 mod sources;
 mod store;

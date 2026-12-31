@@ -113,6 +113,18 @@ fn elevation_between_pixels_is_interpolated() {
 }
 
 #[test]
+fn a_whole_tile_is_that_of_its_zoom_only() {
+    let store = synthetic_store("whole-tile");
+    let tile = store.dem_tile(Z, X, Y).unwrap();
+    assert_eq!((tile.size, tile.heights.len()), (SIZE, SIZE * SIZE));
+    let stored = f64::from(tile.heights[2 * SIZE + 3]);
+    assert!((stored - terrain(3.5, 2.5)).abs() < 0.02, "{stored}");
+    assert_eq!(store.dem_tile(5, X >> 7, Y >> 7).unwrap().heights[0], 500.0);
+    assert!(store.dem_tile(Z - 1, X >> 1, Y >> 1).is_none());
+    assert!(store.dem_tile(Z, X + 1, Y).is_none());
+}
+
+#[test]
 fn elevation_outside_the_installed_regions_is_unknown() {
     let store = synthetic_store("outside");
     assert_eq!(store.elevation(48.5, 12.5).unwrap(), None);
