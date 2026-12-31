@@ -360,16 +360,13 @@ fn the_highest_point_is_the_peak_it_was_on() {
     assert_eq!(of_height(2868), "2.868 m, 3. August, Hochspitz");
     assert_eq!(of_height(2821), "2.821 m, 3. August, Hochspitz");
     assert_eq!(of_height(2881), "2.881 m, 3. August, Hochspitz");
-    assert_eq!(of_height(2882), recorded);
     assert_eq!(of_height(2820), recorded);
-    // A hut, one without a height, and one of another day.
+    // A hut, and one without a height.
     let others = vec![
         peak("Hütte", PlaceKind::Hut, Some(2850)),
         peak("Hochspitz", PlaceKind::Peak, None),
     ];
     assert_eq!(told(day, others), recorded);
-    let far = vec![peak("Hochspitz", PlaceKind::Peak, Some(2868))];
-    assert_eq!(told(date(8, 4), far), recorded);
     // Of a tour of two days the day of the peak.
     let mut long = input.clone();
     long.tours[0].end = at(date(8, 4), 600);
@@ -383,9 +380,58 @@ fn the_highest_point_is_the_peak_it_was_on() {
     let page = closing(&long, &nothing(), &named);
     assert_eq!(page.others[0].1.date, "4. August, Hochspitz");
     // Of several the highest, as the strips tell its height too.
-    let several = [("Vorspitz", 2830), ("Hochspitz", 2868), ("Ferner", 3100)];
+    let several = [("Vorspitz", 2830), ("Hochspitz", 2868)];
     let several = several.map(|(name, ele)| peak(name, PlaceKind::Peak, Some(ele)));
     assert_eq!(told(day, several.to_vec()), "2.868 m, 3. August, Hochspitz");
+}
+
+/// Its strip tells of it, though nobody recorded how high it was.
+#[test]
+fn a_peak_of_a_day_without_a_recording_can_be_the_highest_point() {
+    let mut high = ridden(3, date(8, 3), &[(Activity::Hike, 9.0, 1500.0)]);
+    high.values.sections[0].max_ele_m = Some(2821.4);
+    let mut input = of(vec![high], vec![]);
+    let peak = |ele| Place {
+        name: "Hochspitz".into(),
+        kind: PlaceKind::Peak,
+        at: km(100.0),
+        ele,
+    };
+    let told = |input: &ReviewInput, outline: &Outline, ele| {
+        let named = Named {
+            days: vec![(date(8, 9), vec![peak(ele)])],
+            ..Named::default()
+        };
+        let best = closing(input, outline, &named).others.into_iter().next();
+        best.map(|(_, best)| format!("{}, {}", best.value, best.date))
+    };
+    let on_peak = Some("3.084 m, 9. August, Hochspitz".to_owned());
+    let recorded = Some("2.821 m, 3. August".to_owned());
+    let nothing = nothing();
+    assert_eq!(told(&input, &nothing, Some(3084)), on_peak);
+    assert_eq!(told(&input, &nothing, Some(2500)), recorded);
+    assert_eq!(told(&input, &nothing, None), recorded);
+    // A day that is not in the book has no strip.
+    let mut unticked = with_days(&[(9, DayKind::Mountains)]);
+    unticked.chapters[0].days[0].ticked = true;
+    unticked.chapters[0].days[0].date = date(8, 9);
+    assert_eq!(told(&input, &unticked, Some(3084)), on_peak);
+    unticked.chapters[0].days[0].ticked = false;
+    assert_eq!(told(&input, &unticked, Some(3084)), recorded);
+    unticked.chapters[0].days[0].ticked = true;
+    unticked.chapters[0].ticked = false;
+    assert_eq!(told(&input, &unticked, Some(3084)), recorded);
+    // Perhaps a car was there.
+    let mut drive = ridden(4, date(8, 9), &[(Activity::Hike, 9.0, 0.0)]);
+    for standing in [Standing::LeftOut, Standing::PartlyCar] {
+        drive.standing = standing;
+        input.tours.push(drive.clone());
+        assert_eq!(told(&input, &nothing, Some(3084)), recorded);
+        input.tours.pop();
+    }
+    // Without any recording there is still the peak.
+    input.tours.clear();
+    assert_eq!(told(&input, &nothing, Some(3084)), on_peak);
 }
 
 #[test]
@@ -472,4 +518,21 @@ fn a_whole_year_adds_up_with_its_outline() {
             .total,
         "1 Tour · 42 km"
     );
+}
+
+#[test]
+fn a_tour_of_several_days_goes_on_until_its_last_one() {
+    let mut long = ridden(1, date(8, 3), &[(Activity::Bike, 180.0, 1500.0)]);
+    long.end = at(date(8, 5), 900);
+    let short = ridden(2, date(8, 3), &[(Activity::Bike, 9.0, 0.0)]);
+    let mut input = of(vec![long, short], vec![]);
+    let told = |input: &ReviewInput, ids: &[u128]| {
+        let ids: Vec<Uuid> = ids.iter().copied().map(Uuid::from_u128).collect();
+        until(input, &ids)
+    };
+    assert_eq!(told(&input, &[1, 2]), Some(date(8, 5)));
+    assert_eq!(told(&input, &[2]), None);
+    // It is in no sum.
+    input.tours[0].standing = Standing::PartlyCar;
+    assert_eq!(told(&input, &[1, 2]), None);
 }

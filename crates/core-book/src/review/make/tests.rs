@@ -21,6 +21,7 @@ use crate::store::PHOTOS;
 
 mod missing;
 mod pages;
+mod placed;
 mod stopped;
 mod told;
 mod unfit;

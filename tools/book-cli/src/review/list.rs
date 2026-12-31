@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use core_book::review::{
     Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, ReviewInput, ReviewKind,
-    ReviewOrder, chapter_values, closing, day_name, day_values, days_line,
+    ReviewOrder, chapter_values, closing, day_name, day_values, days_line, until,
 };
 use uuid::Uuid;
 
@@ -108,6 +108,12 @@ impl List<'_> {
         let values = match !recorded && outdoors && nothing_here {
             true => "ohne Aufzeichnung".to_owned(),
             false => self.values(day_values(self.input, &day.tours, &day.flights)),
+        };
+        // Else it would seem to be what was done on this day.
+        let until = until(self.input, &day.tours).filter(|_| !values.is_empty());
+        let values = match until {
+            Some(last) => format!("{values} (bis {})", days_line([last])),
+            None => values,
         };
         vec![
             format!("     {}", days_line([day.date])),

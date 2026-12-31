@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::calendar::Cut;
+use crate::review::ReviewTour;
+use crate::review::testing::at;
 use crate::review::{ChapterKind, DayKind, Named, OUTLINE_VERSION, OutlineDay, PlannedChapter};
 use crate::review::{PlannedPage, PlannedPages};
 
@@ -10,6 +12,18 @@ use crate::review::{PlannedPage, PlannedPages};
 /// each day but 2 February so many kilometres were ridden as its number says. `pages`
 /// are the days whose photos lie on each.
 fn told(kind: ChapterKind, unticked: &[u8], pages: &[&[u8]]) -> Vec<(String, String)> {
+    let review = review(kind, unticked, pages, |_| {});
+    let pages = review.chapters[0].pages.iter();
+    pages.map(|p| (p.date.clone(), p.values.clone())).collect()
+}
+
+/// With tours that `change` made others.
+fn review(
+    kind: ChapterKind,
+    unticked: &[u8],
+    pages: &[&[u8]],
+    change: impl Fn(&mut ReviewTour),
+) -> Review {
     let mut input = ReviewInput::default();
     let photo = |day: u8| Uuid::from_u128(1_000 + u128::from(day));
     let days = [30, 31, 1, 2, 3, 4].map(|day: u8| {
@@ -40,6 +54,7 @@ fn told(kind: ChapterKind, unticked: &[u8], pages: &[&[u8]]) -> Vec<(String, Str
         ticked: true,
         days: days.to_vec(),
     };
+    input.tours.iter_mut().for_each(change);
     let outline = Outline {
         version: OUTLINE_VERSION,
         chapters: vec![chapter],
@@ -67,9 +82,7 @@ fn told(kind: ChapterKind, unticked: &[u8], pages: &[&[u8]]) -> Vec<(String, Str
         named: &Named::default(),
         dir: Path::new(""),
     };
-    let review = source.filled(plan, BTreeMap::new(), None, Vec::new());
-    let pages = review.chapters[0].pages.iter();
-    pages.map(|p| (p.date.clone(), p.values.clone())).collect()
+    source.filled(plan, BTreeMap::new(), None, Vec::new())
 }
 
 #[track_caller]
@@ -122,4 +135,29 @@ fn a_month_has_no_values() {
     };
     let pages = told(month, &[], &[&[1, 3], &[4]]);
     assert_told(&pages, &[("1. – 3. Februar", ""), ("4. Februar", "")]);
+}
+
+/// The tour that begins on the 30th goes on until 1 February.
+fn long(pages: &[&[u8]]) -> Review {
+    review(JOURNEY, &[31, 1], pages, |tour| {
+        if tour.start.date() == date(1, 30) {
+            tour.end = at(date(2, 1), 600);
+        }
+    })
+}
+
+#[test]
+fn a_tour_of_several_days_has_its_values_where_all_of_them_are() {
+    let told = |pages: &[&[u8]]| -> Vec<(String, String)> {
+        let review = long(pages);
+        // At the beginning of the chapter it counts in any case.
+        assert_eq!(review.chapters[0].values, "3 Touren · 37 km");
+        let pages = review.chapters[0].pages.iter();
+        pages.map(|p| (p.date.clone(), p.values.clone())).collect()
+    };
+    let expected = [("30. Januar", ""), ("3. Februar", "3 km")];
+    assert_told(&told(&[&[30], &[3]]), &expected);
+    // The first page has not used it up.
+    let expected = [("30. Januar", ""), ("30. Januar – 3. Februar", "33 km")];
+    assert_told(&told(&[&[30], &[30, 3]]), &expected);
 }

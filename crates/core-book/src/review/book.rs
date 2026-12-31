@@ -117,6 +117,10 @@ pub struct Best {
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReviewChapter {
+    /// Its number in the outline, from 1 on, by which the user knows it: not every
+    /// chapter of that is in the book. 0 in a review that was stored without.
+    #[serde(default)]
+    pub number: usize,
     pub title: String,
     pub when: String,
     pub text: String,
@@ -203,18 +207,30 @@ impl Review {
         pages
     }
 
+    /// What the user calls a chapter, which counts from 0 here.
+    pub fn number_of(&self, chapter: usize) -> usize {
+        let known = self.chapters.get(chapter).map(|chapter| chapter.number);
+        known.filter(|number| *number > 0).unwrap_or(chapter + 1)
+    }
+
     /// What the user calls a page, without anything private.
     pub fn page_name(&self, page: ReviewPage) -> String {
         match page {
             ReviewPage::Cover => "Deckblatt".to_owned(),
             ReviewPage::Numbers => "Das Jahr in Zahlen".to_owned(),
             ReviewPage::Map => "Das Jahr auf der Karte".to_owned(),
-            ReviewPage::Opener(chapter) => format!("Kapitel {}, Anfang", chapter + 1),
+            ReviewPage::Opener(chapter) => {
+                format!("Kapitel {}, Anfang", self.number_of(chapter))
+            }
             ReviewPage::Photos(chapter, page) => {
                 // As one counts them in the book.
                 let of = self.chapters.get(chapter);
                 let before = of.map_or(page, |of| of.with_photos().filter(|at| *at < page).count());
-                format!("Kapitel {}, Fotoseite {}", chapter + 1, before + 1)
+                format!(
+                    "Kapitel {}, Fotoseite {}",
+                    self.number_of(chapter),
+                    before + 1
+                )
             }
             ReviewPage::Closing => "Schlussseite".to_owned(),
         }

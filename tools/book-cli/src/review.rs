@@ -380,8 +380,10 @@ fn write_pages(review: &Review, work: &Path, folder: &Path) -> Result<(), String
             ReviewPage::Cover => "deckblatt".to_owned(),
             ReviewPage::Numbers => "zahlen".to_owned(),
             ReviewPage::Map => "karte".to_owned(),
-            ReviewPage::Opener(chapter) => format!("kapitel-{}", chapter + 1),
-            ReviewPage::Photos(chapter, _) => format!("kapitel-{}-fotos", chapter + 1),
+            ReviewPage::Opener(chapter) => format!("kapitel-{}", review.number_of(chapter)),
+            ReviewPage::Photos(chapter, _) => {
+                format!("kapitel-{}-fotos", review.number_of(chapter))
+            }
             ReviewPage::Closing => "schluss".to_owned(),
         };
         let jpeg = review_page(review, work, page, PAGE_DPI).map_err(german::error)?;

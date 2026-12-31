@@ -142,6 +142,7 @@ pub(in crate::review) fn sample(kind: ReviewKind) -> Review {
     review.cover.photo = Some(review.add(WIDE));
     review.numbers.photo = Some(review.add(TALL));
     let journey = ReviewChapter {
+        number: 0,
         title: "Mit dem Rad ans Meer".into(),
         when: "3. – 8. August".into(),
         text: "Sechs Tage am Fluss entlang bis dorthin, wo er aufhört. Am zweiten Tag kam \

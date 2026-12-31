@@ -76,7 +76,7 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
 }
 
 /// "Beispielspitze, 2.104 m". Only peaks and passes have their height told.
-fn told(place: &Place) -> String {
+pub(super) fn told(place: &Place) -> String {
     match (place.kind, place.ele) {
         (Peak | Pass, Some(ele @ 1000..)) => {
             format!("{}, {}.{:03} m", place.name, ele / 1000, ele % 1000)

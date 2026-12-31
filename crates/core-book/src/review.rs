@@ -71,7 +71,7 @@ pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};
 pub use named::{Named, name_places};
 pub use nouns::day_name;
-pub use numbers::{chapter_values, closing, day_values, numbers};
+pub use numbers::{chapter_values, closing, day_values, numbers, until};
 pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, OUTLINE_VERSION, Outline, OutlineDay, ReviewKind,
     ReviewOrder, outline,

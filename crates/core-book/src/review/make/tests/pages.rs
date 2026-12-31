@@ -167,6 +167,8 @@ fn what_has_no_tick_is_not_in_it() {
     let made = files.make("made", &order(kind), &outline, &NOBODY, &mut done, &run);
     let (review, _) = made.unwrap();
     assert_eq!(review.chapters.len(), 1);
+    // As the outline counts, by which the user gives its keywords.
+    assert_eq!(review.page_name(ReviewPage::Opener(0)), "Kapitel 3, Anfang");
     assert_eq!(review.chapters[0].when, "4. – 6. August");
     assert_eq!(review.chapters[0].way.len(), 3);
     assert!(!review.chapters[0].pages.is_empty());

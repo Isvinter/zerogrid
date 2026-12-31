@@ -19,6 +19,7 @@ use crate::work::{Done, Halt, OnGone, Stage, go_on};
 
 mod filled;
 mod photos;
+mod placed;
 mod told;
 
 /// What is finished of a review. What is in here is not done again.

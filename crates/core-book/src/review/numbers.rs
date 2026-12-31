@@ -12,12 +12,17 @@ use time::{Date, Month};
 use uuid::Uuid;
 
 use super::covered::unrecorded_days;
-use super::german::{ascent, climb, count, distance, duration, height, kilometres, line};
+use super::german::{ascent, climb, count, distance, duration, kilometres, line};
+use super::telling::{is_long, last_day};
 use super::{
-    Best, BetweenBars, ClosingPage, MonthBar, MostLine, Named, NumbersPage, Outline, PlaceKind,
-    ReviewFlight, ReviewInput, ReviewTour, SportLine, Standing,
+    Best, BetweenBars, ClosingPage, MonthBar, MostLine, Named, NumbersPage, Outline, ReviewFlight,
+    ReviewInput, ReviewTour, SportLine, Standing,
 };
 use crate::texts::{day_and_month, month_name};
+
+mod highest;
+
+use highest::{Peak, highest_point, reached};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -69,14 +74,12 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
     }
 }
 
-/// A peak was reached if a tour came so near to its height, in metres.
-const BELOW_PEAK_M: f64 = 60.0;
-
 /// The recordings without pages by month, and the most on one tour. The highest point
 /// is told as the strip of its day tells it, if it was on a peak in `named`.
 pub fn closing(input: &ReviewInput, outline: &Outline, named: &Named) -> ClosingPage {
     let between = Recorded::some(input, &outline.between, &outline.between);
-    let (most, others) = records(&Recorded::all(input), named);
+    let peaks = reached(input, outline, named);
+    let (most, others) = records(&Recorded::all(input), named, &peaks);
     ClosingPage {
         between: bars(&between),
         most,
@@ -99,7 +102,14 @@ pub fn day_values(input: &ReviewInput, tours: &[Uuid], flights: &[Uuid]) -> Stri
     line([distance(sums.distance_m), ascent(sums.ascent_m), flights])
 }
 
-/// The same for a chapter, with how many tours they are.
+/// The last day of those of these tours that count and took more than one; `None` if none
+/// did.
+pub fn until(input: &ReviewInput, tours: &[Uuid]) -> Option<Date> {
+    let recorded = Recorded::some(input, tours, &[]).tours.into_iter();
+    recorded.filter(|tour| is_long(tour)).map(last_day).max()
+}
+
+/// As [`day_values`] for a chapter, with how many tours they are.
 pub fn chapter_values(input: &ReviewInput, tours: &[Uuid], flights: &[Uuid]) -> String {
     let counted = Recorded::some(input, tours, flights).count_tours();
     let values = day_values(input, tours, flights);
@@ -300,7 +310,11 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
 
 /// The longest tour and the most ascent of each sport; then the highest point and the
 /// longest flight.
-fn records(recorded: &Recorded, named: &Named) -> (Vec<MostLine>, Vec<(String, Best)>) {
+fn records(
+    recorded: &Recorded,
+    named: &Named,
+    peaks: &[Peak],
+) -> (Vec<MostLine>, Vec<(String, Best)>) {
     let tours = recorded.of_tours();
     let best = |kind: RecordKind, activity: Option<Activity>, told: fn(f64) -> Option<String>| {
         let mut records = tours.records.iter();
@@ -340,52 +354,11 @@ fn records(recorded: &Recorded, named: &Named) -> (Vec<MostLine>, Vec<(String, B
             date: day_and_month(flight.start.date()),
         })
     });
-    let highest = highest_point(recorded, named);
+    let highest = highest_point(recorded, named, peaks);
     let others = [("Höchster Punkt", highest), ("Längster Flug", longest)];
     let others = others.into_iter();
     let others = others.filter_map(|(name, best)| Some((name.to_owned(), best?)));
     (most, others.collect())
-}
-
-/// The greatest height of all tours. A tour on a peak has that of the peak, so that no
-/// strip tells of a higher one.
-fn highest_point(recorded: &Recorded, named: &Named) -> Option<Best> {
-    let of_tour = |tour: &&ReviewTour| {
-        let alone = Recorded {
-            tours: vec![*tour],
-            flights: Vec::new(),
-        };
-        let records = alone.of_tours().records;
-        let mut records = records.iter();
-        let highest = records.find(|record| record.kind == RecordKind::HighestPoint)?;
-        let peak = peak_of(tour, highest.value, named);
-        let peak = peak.map(|(day, name, metres)| (metres, day, Some(name)));
-        Some(peak.unwrap_or((highest.value, tour.start.date(), None)))
-    };
-    let all = recorded.tours.iter().filter_map(of_tour);
-    // Of equal ones the first day.
-    let (metres, day, name) = all.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
-    let day = day_and_month(day);
-    Some(Best {
-        value: height(metres)?,
-        date: name.map_or(day.clone(), |name| format!("{day}, {name}")),
-    })
-}
-
-/// The highest peak on the days of a tour that its highest point can have been on, with
-/// its day and height.
-fn peak_of<'a>(tour: &ReviewTour, highest: f64, named: &'a Named) -> Option<(Date, &'a str, f64)> {
-    let days = tour.start.date()..=tour.end.date();
-    let places = named.days.iter().filter(|(day, _)| days.contains(day));
-    let peaks = places.flat_map(|(day, places)| places.iter().map(|place| (*day, place)));
-    let peaks = peaks.filter(|(_, place)| place.kind == PlaceKind::Peak);
-    // Rounded, as both are printed.
-    let highest = highest.round();
-    let near = highest..=highest + BELOW_PEAK_M;
-    let peaks =
-        peaks.filter_map(|(day, peak)| Some((day, peak.name.as_str(), f64::from(peak.ele?))));
-    let peaks = peaks.filter(|(.., metres)| near.contains(metres));
-    peaks.max_by(|(.., a), (.., b)| a.total_cmp(b))
 }
 
 #[cfg(test)]
