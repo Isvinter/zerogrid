@@ -194,11 +194,7 @@ fn tour(id: Uuid, track: Track, offsets: &[(LocalTime, i32)], zone: &dyn Fn(i64)
 /// A track is in the zone of the first photo that was taken on one of its days
 /// and says its offset, else in that of the computer. `offsets` are what the
 /// photos say, in the order of time.
-pub(crate) fn offset_of(
-    track: &Track,
-    offsets: &[(LocalTime, i32)],
-    zone: &dyn Fn(i64) -> i32,
-) -> i32 {
+pub fn offset_of(track: &Track, offsets: &[(LocalTime, i32)], zone: &dyn Fn(i64) -> i32) -> i32 {
     let times = || {
         track
             .segments

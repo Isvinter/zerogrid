@@ -626,3 +626,27 @@ fn media_path_resolves_files_in_the_media_folder_only() {
     app.delete_media(added).unwrap();
     assert_eq!(app.media_path(added), None, "deleted");
 }
+
+#[test]
+fn the_media_of_a_track_come_by_time() {
+    let app = open("track-media");
+    let track = finished_track(&app);
+    let add = |input| app.add_track_media(track, None, input).unwrap().record.id;
+    let late = add(library_input(
+        media_file(&app, "late.jpg"),
+        Some(T0 + 9_000),
+        Some((47.5, 11.5)),
+    ));
+    let early = add(library_input(
+        media_file(&app, "early.jpg"),
+        Some(T0 + 1_000),
+        None,
+    ));
+    let gone = add(text_input("gone"));
+    app.delete_media(gone).unwrap();
+    let media = app.track_media(track).unwrap();
+    let ids: Vec<Uuid> = media.iter().map(|medium| medium.id).collect();
+    assert_eq!(ids, [early, late]);
+    assert_eq!((media[1].lat, media[1].lon), (Some(47.5), Some(11.5)));
+    assert!(app.track_media(Uuid::now_v7()).unwrap().is_empty());
+}

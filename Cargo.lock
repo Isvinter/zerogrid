@@ -1295,6 +1295,7 @@ dependencies = [
  "core-gpx",
  "core-location",
  "core-search",
+ "core-stats",
  "core-track",
  "image",
  "kamadak-exif",
@@ -5841,6 +5842,27 @@ dependencies = [
  "tiny-skia",
  "usvg",
  "zune-jpeg",
+]
+
+[[package]]
+name = "review-source"
+version = "0.1.0"
+dependencies = [
+ "core-app",
+ "core-book",
+ "core-gpx",
+ "core-location",
+ "core-stats",
+ "core-storage",
+ "core-track",
+ "face-prints",
+ "kamadak-exif",
+ "photo-library",
+ "rusqlite",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "uuid",
 ]
 
 [[package]]

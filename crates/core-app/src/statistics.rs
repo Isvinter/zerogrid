@@ -66,6 +66,17 @@ impl App {
         Ok(core_stats::flight_statistics(&flights, before, query))
     }
 
+    /// The tours as [`App::tour_statistics`] counts them, without energy: for sums
+    /// over a choice of them.
+    pub fn tour_inputs(&self) -> Result<Vec<TourInput>, AppError> {
+        Ok(counted_tours(&self.shared.inner().storage, None)?.0)
+    }
+
+    /// The flights as [`App::flight_statistics`] counts them, without the start value.
+    pub fn flight_inputs(&self) -> Result<Vec<FlightInput>, AppError> {
+        Ok(counted_flights(&self.shared.inner().storage)?)
+    }
+
     pub fn statistics_extent(&self) -> Result<StatisticsExtent, AppError> {
         let mut inner = self.shared.inner();
         let before = before(&mut inner.storage)?;

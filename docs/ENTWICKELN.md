@@ -150,6 +150,7 @@ Abweichung geprüft.
 | `crates/core-app` | Anwendungsdienste; einzige Schnittstelle für Oberflächen |
 | `crates/picture-tools` | Fotos mit ffmpeg lesen: Format erkennen, aufrecht drehen, HEIC-Kacheln zusammensetzen |
 | `crates/core-book` | Fotobuch und Fotokalender: Quelle (Ordner; Touren mit Feature `tours`), Auswahl der Fotos, Aufteilung, Satz mit Typst; braucht Rust 1.92, `core-app` kennt es nicht |
+| `crates/review-source` | Was in einen Jahresrückblick kommt: Touren, Flüge, Fotos und Personen eines Kontos aus `core-app` und `photo-library`, als reine Daten für `core_book::review`; ändert nichts |
 | `crates/ollama-model` | Fotos bewerten und Texte schreiben mit Ollama auf diesem Rechner; Feature `test-server`: ein gespieltes Ollama für Tests und die Selbsttests der Fotobücher, Fotos und Fotokalender |
 | `apps/base/src-tauri` | Tauri-Hülle: Commands und Events, keine Fachlogik |
 | `apps/base/ui` | Frontend (TypeScript, MapLibre GL JS), nur Darstellung |

@@ -687,3 +687,75 @@ fn statistics_read_no_points() {
 
     assert_eq!(tours(&app).statistics.sums.energy_kcal, before);
 }
+
+#[test]
+fn the_inputs_are_those_the_statistics_count() {
+    let dir = temp_dir("stats-inputs");
+    let app = open(&dir);
+    import_tour(&app, "First", "2026-01-15T08", 3);
+    let waits = import_tour(&app, "Waits", "2026-01-16T08", 6);
+    let theirs = import_tour(&app, "Theirs", "2026-01-17T08", 9);
+    import_tour(&app, "Last", "2026-01-18T08", 12);
+    let change = |sql: &str, id: Uuid| raw(&dir).execute(sql, [id]).unwrap();
+    change(
+        "UPDATE tracks SET sections_json = NULL WHERE id = ?1",
+        waits,
+    );
+    change(
+        "UPDATE tracks SET taken_from = 'Kim', counts = 0 WHERE id = ?1",
+        theirs,
+    );
+    let flown = import_igc(&app, "gaggle.igc");
+    import_igc(&app, "sky-no-takeoff.igc");
+    let by_hand = hand("2026-11-08", None, Some(600));
+    let by_hand = app.add_flight(by_hand).unwrap();
+
+    let inputs = app.tour_inputs().unwrap();
+    let shown = tours(&app).statistics;
+    assert_eq!(shown.sums.tours, 2);
+    assert_eq!(core_stats::tour_statistics(&inputs, &everything()), shown);
+
+    let inputs = app.flight_inputs().unwrap();
+    let mut ids: Vec<Uuid> = inputs.iter().map(|flight| flight.id).collect();
+    ids.sort_unstable();
+    let mut counted = [flown, by_hand];
+    counted.sort_unstable();
+    assert_eq!(ids, counted);
+    let shown = flights(&app);
+    let before = shown.before.clone().unwrap_or(Before {
+        flights: 0,
+        minutes: None,
+    });
+    let again = core_stats::flight_statistics(&inputs, before, &everything());
+    assert_eq!(again, shown);
+}
+
+/// With a body there are energies in the statistics, but not in these.
+#[test]
+fn the_inputs_have_no_energy() {
+    let dir = temp_dir("stats-inputs-energy");
+    let app = open(&dir);
+    app.save_body(&fields(70.0), DAY_ONE).unwrap();
+    import_hike(&app);
+    assert!(tours(&app).statistics.sums.energy_kcal.is_some());
+    let inputs = app.tour_inputs().unwrap();
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs[0].energy_kcal.is_empty());
+}
+
+#[test]
+fn the_inputs_are_those_of_the_account() {
+    let (app, _dir) = two_accounts("inputs-account");
+    import_tour(&app, "Alex", "2026-01-15T08", 3);
+    app.add_flight(hand("2026-11-08", None, Some(600))).unwrap();
+    let counts = || {
+        let (tours, flights) = (app.tour_inputs(), app.flight_inputs());
+        (tours.unwrap().len(), flights.unwrap().len())
+    };
+    assert_eq!(counts(), (1, 1));
+    switch(&app, kim());
+    assert_eq!(counts(), (0, 0));
+    switch(&app, alex());
+    app.lock().unwrap();
+    assert_eq!(counts(), (0, 0));
+}

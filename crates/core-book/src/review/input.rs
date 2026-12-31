@@ -1,0 +1,175 @@
+//! What a review is made of, gathered by the caller.
+
+use std::fmt;
+
+use core_stats::{FlightInput, TourInput};
+use core_track::Activity;
+use uuid::Uuid;
+
+use crate::calendar::Offer;
+use crate::when::LocalTime;
+
+/// The most points of a line: enough for a map on a page.
+const LINE_POINTS: usize = 2000;
+
+/// A tour that begins in the period, as a whole.
+#[derive(Clone, PartialEq)]
+pub struct ReviewTour {
+    pub id: Uuid,
+    pub activity: Activity,
+    pub start: LocalTime,
+    pub end: LocalTime,
+    /// As [`thinned`] makes it; empty while its points are not on this computer.
+    pub line: Vec<LinePoint>,
+    /// As the statistics count it, without energy.
+    pub values: TourInput,
+    /// What the user wrote or said on it, in the order of time.
+    pub notes: Vec<String>,
+    pub standing: Standing,
+}
+
+/// A point of a recording. The times are those of a clock on the spot.
+#[derive(Clone, Copy, PartialEq)]
+pub struct LinePoint {
+    pub at: [f64; 2],
+    /// Metres above sea level, as recorded.
+    pub ele: Option<f32>,
+    pub time: Option<LocalTime>,
+}
+
+/// How far a tour counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    Counts,
+    /// In the book, but in no sum and no record.
+    PartlyCar,
+    /// A drive, or a sport that does not fit: on no page.
+    LeftOut,
+}
+
+/// A flight that counts and begins in the period.
+#[derive(Clone, PartialEq)]
+pub struct ReviewFlight {
+    /// Midnight, as `end`, if only the day is known.
+    pub start: LocalTime,
+    pub end: LocalTime,
+    /// As of a tour; empty for a flight entered by hand.
+    pub line: Vec<LinePoint>,
+    pub values: FlightInput,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct ReviewPhoto {
+    pub offer: Offer,
+    pub place: Option<[f64; 2]>,
+    /// What a model said of it; empty if none has.
+    pub words: Vec<String>,
+    pub sentence: String,
+    pub from: PhotoFrom,
+    /// It is in a folder the user marked so.
+    pub always_outdoor: bool,
+}
+
+/// Which recording of the same [`ReviewInput`] it was taken on, never one that is
+/// [`Standing::LeftOut`]. `None`: on none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoFrom {
+    Tour(Uuid),
+    Flight(Uuid),
+    None,
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct ReviewInput {
+    /// These three in the order of time.
+    pub tours: Vec<ReviewTour>,
+    pub flights: Vec<ReviewFlight>,
+    /// Each content once.
+    pub photos: Vec<ReviewPhoto>,
+    /// How many of the photos no model has described.
+    pub unlabelled: usize,
+    /// What is missing, in German, for the user.
+    pub problems: Vec<String>,
+}
+
+/// At most 2000 points of a line, evenly spread, with its highest and both ends.
+pub fn thinned(line: Vec<LinePoint>) -> Vec<LinePoint> {
+    if line.len() <= LINE_POINTS {
+        return line;
+    }
+    let height = |at: &usize| line[*at].ele.filter(|ele| ele.is_finite());
+    let highest = (0..line.len())
+        .filter(|at| height(at).is_some())
+        .max_by(|a, b| height(a).partial_cmp(&height(b)).unwrap_or(a.cmp(b)));
+    // One is left for the highest.
+    let (last, steps) = (line.len() - 1, LINE_POINTS - 2);
+    let mut kept: Vec<usize> = (0..=steps).map(|step| step * last / steps).collect();
+    kept.extend(highest);
+    kept.sort_unstable();
+    kept.dedup();
+    kept.into_iter().map(|at| line[at]).collect()
+}
+
+/// Without place, height and time, which are private.
+impl fmt::Debug for LinePoint {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("LinePoint")
+            .field("has_ele", &self.ele.is_some())
+            .field("has_time", &self.time.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Without line, times, name and notes, which are private.
+impl fmt::Debug for ReviewTour {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("ReviewTour")
+            .field("id", &self.id)
+            .field("activity", &self.activity)
+            .field("line", &self.line.len())
+            .field("sections", &self.values.sections.len())
+            .field("notes", &self.notes.len())
+            .field("standing", &self.standing)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Without line, times and site, which are private.
+impl fmt::Debug for ReviewFlight {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("ReviewFlight")
+            .field("id", &self.values.id)
+            .field("line", &self.line.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Without place and what it shows, which are private.
+impl fmt::Debug for ReviewPhoto {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("ReviewPhoto")
+            .field("offer", &self.offer)
+            .field("has_place", &self.place.is_some())
+            .field("words", &self.words.len())
+            .field("sentence_chars", &self.sentence.chars().count())
+            .field("from", &self.from)
+            .field("always_outdoor", &self.always_outdoor)
+            .finish()
+    }
+}
+
+/// How much there is of each.
+impl fmt::Debug for ReviewInput {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("ReviewInput")
+            .field("tours", &self.tours.len())
+            .field("flights", &self.flights.len())
+            .field("photos", &self.photos.len())
+            .field("unlabelled", &self.unlabelled)
+            .field("problems", &self.problems.len())
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests;

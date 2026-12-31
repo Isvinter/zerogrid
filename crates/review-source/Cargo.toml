@@ -1,0 +1,30 @@
+[package]
+name = "review-source"
+description = "What the review of a year is made of: from the tours, flights and photos of an account"
+version.workspace = true
+edition.workspace = true
+# As core-book: Typst needs it.
+rust-version = "1.92"
+publish.workspace = true
+
+[dependencies]
+core-app.workspace = true
+core-book.workspace = true
+core-stats.workspace = true
+core-storage.workspace = true
+core-track.workspace = true
+photo-library.workspace = true
+thiserror.workspace = true
+time.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+core-gpx.workspace = true
+core-location.workspace = true
+face-prints.workspace = true
+kamadak-exif.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true
