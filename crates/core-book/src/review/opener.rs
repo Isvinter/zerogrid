@@ -3,7 +3,7 @@
 use super::ReviewChapter;
 use super::leaf::{CAPITAL, Leaf, Look, MARGIN, height};
 use super::title::{Sizes, title};
-use super::way::placed_way;
+use super::way::{WAY, placed_way};
 use super::writing::{in_line, in_lines, size_of_line, values_in_lines};
 use crate::calendar::colour::inks;
 use crate::calendar::fields::{HEIGHT, WIDTH};
@@ -29,9 +29,7 @@ const VALUES_PITCH: f32 = 1.4;
 const BELOW_CHAPTER: f32 = 5.5;
 const BELOW_WHEN: f32 = 9.0;
 const BESIDE_VALUES: f32 = 9.0;
-/// The most room for the way, and what it is drawn with.
-pub(super) const WAY: (f32, f32) = (60.0, 42.0);
-/// It becomes smaller by this part of its height, down to one of them.
+/// The way becomes smaller by this part of its height, down to one of them.
 const WAY_STEPS: usize = 5;
 /// The room of the text where there is no photo.
 const ALONE: f32 = 150.0;

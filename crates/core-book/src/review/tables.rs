@@ -247,7 +247,25 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
     for (told, best) in &page.others {
         write(leaf, (x, y), FAR - 3.0, PLAIN, told);
         // With the name of a peak behind the date, over both columns.
-        record(leaf, (x + FAR, y), HALF - FAR, best);
+        let w = HALF - FAR;
+        let date = with_name(&best.date, w).to_owned();
+        let value = best.value.clone();
+        record(leaf, (x + FAR, y), w, &Best { value, date });
         y += pitch;
+    }
+}
+
+/// "25. Februar, Hochspitz" as it is, but without the name if less than half of it has
+/// room.
+fn with_name(date: &str, w: f32) -> &str {
+    let Some((day, name)) = date.split_once(", ") else {
+        return date;
+    };
+    let whole = clean(date);
+    let (written, _) = in_line(&whole, SMALL.bold, SMALL.sizes, w);
+    let lost = whole.chars().count() - written.trim_end_matches('…').chars().count();
+    match 2 * lost > name.chars().count() {
+        true => day,
+        false => date,
     }
 }

@@ -285,3 +285,25 @@ fn a_month_keeps_its_name_without_its_first_page() {
     .unwrap();
     assert!(all_text(&t, 0).contains("September"));
 }
+
+#[test]
+fn the_name_of_a_peak_is_told_only_if_it_can_be_read() {
+    let mut review = sample(ReviewKind::Outdoor);
+    let mut told = |date: &str| {
+        review.closing.others[0].1.date = date.into();
+        let dir = folder(&review);
+        let t = set(&review, &[ReviewPage::Closing], 0, dir.path(), DPI, 0.0).unwrap();
+        check(&t, 0, ReviewPage::Closing);
+        all_text(&t, 0)
+    };
+    let whole = "24. September, Südliche Hochspitz";
+    assert!(told(whole).contains(whole));
+    // Most of it is there.
+    let long = told("24. September, Südöstliche Hintere Hochspitz am Langen Grat über dem See");
+    assert!(long.contains("24. September, Südöstliche Hintere") && long.contains('…'));
+    // One word is not enough.
+    let word = "Überhochspitzenkammgratscharte".repeat(2);
+    let useless = told(&format!("24. September, Südöstliche {word}"));
+    assert!(useless.contains("24. September"));
+    assert!(!useless.contains("September,") && !useless.contains('…'));
+}

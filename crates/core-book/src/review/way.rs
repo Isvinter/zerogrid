@@ -1,6 +1,5 @@
 //! The way of a journey as a line without a map.
 
-use super::opener::WAY;
 use crate::render::way;
 use crate::templates::Rect;
 
@@ -13,10 +12,15 @@ const ROOM: Rect = Rect {
     h: 100.0,
 };
 
+/// The most room for it on a page, in mm.
+pub(super) const WAY: (f32, f32) = (60.0, 42.0);
+
 /// Gaps longer than this part of the way that was recorded leave nothing of its shape.
 const MOST_GAPS: f32 = 0.5;
-/// A smaller piece on a page is a dot, in mm, and the part of the drawing larger ones
-/// have to cover.
+/// Pieces so near to each other look like one, in mm on the page.
+const JOINED: f32 = 1.0;
+/// A piece as small as this is a dot, in mm, and the part of the drawing larger ones
+/// have to cover together.
 const LEAST_PIECE: f32 = 3.0;
 const LEAST_COVERED: f32 = 0.6;
 
@@ -47,22 +51,49 @@ pub fn way_of(lines: &[Vec<[f64; 2]>]) -> Vec<Vec<[f32; 2]>> {
     }
 }
 
-/// Whether the pieces of a way, in mm on the page, are more than strokes far apart.
+/// Whether the pieces of a way, in mm on the page, are more than strokes or knots far
+/// apart.
 fn shows_shape(pieces: &[Vec<[f32; 2]>]) -> bool {
     let far = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
     let steps = pieces.iter().flat_map(|piece| piece.windows(2));
     let recorded: f32 = steps.map(|step| far(step[0], step[1])).sum();
-    let gaps = pieces.iter().zip(pieces.iter().skip(1));
-    let gaps = gaps.filter_map(|(one, next)| Some(far(*one.last()?, *next.first()?)));
-    let size = |pieces: &[Vec<[f32; 2]>]| {
-        let [low, high] = ends(pieces);
-        far(low, high)
+    let mut gaps = 0.0;
+    // From the least to the most of each piece, with what goes on from it.
+    let mut joined: Vec<[[f32; 2]; 2]> = Vec::new();
+    let mut end: Option<[f32; 2]> = None;
+    for piece in pieces {
+        let (Some(first), Some(last)) = (piece.first(), piece.last()) else {
+            continue;
+        };
+        let gap = end.map_or(0.0, |end| far(end, *first));
+        gaps += gap;
+        end = Some(*last);
+        let of_piece = ends(std::slice::from_ref(piece));
+        match joined.last_mut() {
+            Some(before) if gap <= JOINED => *before = ends(&[before.to_vec(), of_piece.to_vec()]),
+            _ => joined.push(of_piece),
+        }
+    }
+    joined.retain(|[low, high]| far(*low, *high) > LEAST_PIECE);
+    // Together, as several rounds at one place cover it only once.
+    let along = |axis: usize| {
+        let spans = joined.iter().map(|[low, high]| [low[axis], high[axis]]);
+        covered(spans.collect())
     };
-    // As far as a piece reaches: to and fro on the spot covers little.
-    let reach = |piece: &Vec<[f32; 2]>| size(std::slice::from_ref(piece));
-    let covered = pieces.iter().map(reach).filter(|mm| *mm > LEAST_PIECE);
-    gaps.sum::<f32>() <= MOST_GAPS * recorded
-        && covered.sum::<f32>() >= LEAST_COVERED * size(pieces)
+    let [low, high] = ends(pieces);
+    gaps <= MOST_GAPS * recorded && along(0).hypot(along(1)) >= LEAST_COVERED * far(low, high)
+}
+
+/// How much spans from one value to another cover together.
+fn covered(mut spans: Vec<[f32; 2]>) -> f32 {
+    spans.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let mut sum = 0.0;
+    let mut to = f32::NEG_INFINITY;
+    for [from, end] in spans {
+        sum += (end - from.max(to)).max(0.0);
+        to = to.max(end);
+    }
+    sum
 }
 
 /// The way in mm, as large as it fits into a room of this width and height, and how high
@@ -174,13 +205,40 @@ mod tests {
         };
         assert!(way_of(&[to_and_fro(48.0), to_and_fro(48.8)]).is_empty());
         assert_eq!(way_of(&[to_and_fro(48.0), to_and_fro(48.15)]).len(), 2);
-        // Many pieces nobody could see as a line; connected they are one way.
+        // Many pieces nobody could see as a line, with a gap behind each.
         let pieces = |n: i32, step: f64| -> Vec<(f64, f64)> {
             let from = |at: i32| 48.0 + step * f64::from(at);
             (0..n).map(|at| (from(at), from(at) + 0.01)).collect()
         };
-        assert!(way_of(&days(&pieces(20, 0.0149))).is_empty());
+        assert!(way_of(&days(&pieces(12, 0.0148))).is_empty());
         assert_eq!(way_of(&days(&pieces(8, 0.0149))).len(), 8);
+    }
+
+    #[test]
+    fn rounds_at_two_places_far_apart_are_not_drawn() {
+        // 16 km across, from its southern end back to there.
+        let round = |south: f64| -> Vec<[f64; 2]> {
+            let turn = |at: i32| (f64::from(at) * 18.0).to_radians().sin_cos();
+            let points = (0..=20).map(|at| {
+                let (across, up) = turn(at);
+                [south + 0.072 * (1.0 - up), 11.0 + 0.108 * across]
+            });
+            points.collect()
+        };
+        for (here, there) in [(5, 5), (9, 1)] {
+            let rounds = [vec![round(48.0); here], vec![round(49.44); there]].concat();
+            assert!(way_of(&rounds).is_empty(), "{here} {there}");
+        }
+        // At one place they are the whole drawing.
+        assert_eq!(way_of(&vec![round(48.0); 5]).len(), 5);
+    }
+
+    #[test]
+    fn many_short_recordings_without_a_gap_are_one_way() {
+        // Seven days with four each, 500 km.
+        let at = |number: i32| 48.0 + 4.5 * f64::from(number) / 28.0;
+        let all: Vec<(f64, f64)> = (0..28).map(|n| (at(n), at(n + 1))).collect();
+        assert_eq!(way_of(&days(&all)).len(), 28);
     }
 
     #[test]

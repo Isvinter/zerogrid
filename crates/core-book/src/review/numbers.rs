@@ -302,14 +302,10 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
 /// longest flight.
 fn records(recorded: &Recorded, named: &Named) -> (Vec<MostLine>, Vec<(String, Best)>) {
     let tours = recorded.of_tours();
-    let holder = |kind: RecordKind, activity: Option<Activity>| {
+    let best = |kind: RecordKind, activity: Option<Activity>, told: fn(f64) -> Option<String>| {
         let mut records = tours.records.iter();
         let record = records.find(|r| r.kind == kind && r.activity == activity)?;
         let tour = recorded.tours.iter().find(|tour| tour.id == record.tour)?;
-        Some((record, *tour))
-    };
-    let best = |kind: RecordKind, activity: Option<Activity>, told: fn(f64) -> Option<String>| {
-        let (record, tour) = holder(kind, activity)?;
         Some(Best {
             value: told(record.value)?,
             date: day_and_month(tour.start.date()),
@@ -344,19 +340,36 @@ fn records(recorded: &Recorded, named: &Named) -> (Vec<MostLine>, Vec<(String, B
             date: day_and_month(flight.start.date()),
         })
     });
-    let peak = holder(RecordKind::HighestPoint, None)
-        .and_then(|(record, tour)| peak_of(tour, record.value, named));
-    let highest = match peak {
-        Some((day, name, metres)) => height(metres).map(|value| Best {
-            value,
-            date: format!("{}, {name}", day_and_month(day)),
-        }),
-        None => best(RecordKind::HighestPoint, None, height),
-    };
+    let highest = highest_point(recorded, named);
     let others = [("Höchster Punkt", highest), ("Längster Flug", longest)];
     let others = others.into_iter();
     let others = others.filter_map(|(name, best)| Some((name.to_owned(), best?)));
     (most, others.collect())
+}
+
+/// The greatest height of all tours. A tour on a peak has that of the peak, so that no
+/// strip tells of a higher one.
+fn highest_point(recorded: &Recorded, named: &Named) -> Option<Best> {
+    let of_tour = |tour: &&ReviewTour| {
+        let alone = Recorded {
+            tours: vec![*tour],
+            flights: Vec::new(),
+        };
+        let records = alone.of_tours().records;
+        let mut records = records.iter();
+        let highest = records.find(|record| record.kind == RecordKind::HighestPoint)?;
+        let peak = peak_of(tour, highest.value, named);
+        let peak = peak.map(|(day, name, metres)| (metres, day, Some(name)));
+        Some(peak.unwrap_or((highest.value, tour.start.date(), None)))
+    };
+    let all = recorded.tours.iter().filter_map(of_tour);
+    // Of equal ones the first day.
+    let (metres, day, name) = all.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))?;
+    let day = day_and_month(day);
+    Some(Best {
+        value: height(metres)?,
+        date: name.map_or(day.clone(), |name| format!("{day}, {name}")),
+    })
 }
 
 /// The highest peak on the days of a tour that its highest point can have been on, with

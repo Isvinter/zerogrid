@@ -389,6 +389,38 @@ fn the_highest_point_is_the_peak_it_was_on() {
 }
 
 #[test]
+fn no_peak_that_was_reached_is_higher_than_the_highest_point() {
+    let up_to = |id, day, metres| {
+        let mut tour = ridden(id, day, &[(Activity::Hike, 9.0, 1500.0)]);
+        tour.values.sections[0].max_ele_m = Some(metres);
+        tour
+    };
+    // The lower recording was on the higher peak.
+    let higher = up_to(1, date(8, 3), 2821.0);
+    let lower = up_to(2, date(9, 6), 2815.0);
+    let mut input = of(vec![higher, lower], vec![]);
+    let peak = |ele| Place {
+        name: "Hochspitz".into(),
+        kind: PlaceKind::Peak,
+        at: km(100.0),
+        ele: Some(ele),
+    };
+    let told = |input: &ReviewInput, ele| {
+        let named = Named {
+            days: vec![(date(9, 6), vec![peak(ele)])],
+            ..Named::default()
+        };
+        let best = &closing(input, &nothing(), &named).others[0].1;
+        format!("{}, {}", best.value, best.date)
+    };
+    assert_eq!(told(&input, 2868), "2.868 m, 6. September, Hochspitz");
+    assert_eq!(told(&input, 2818), "2.821 m, 3. August");
+    // One that does not count holds no record.
+    input.tours[1].standing = Standing::PartlyCar;
+    assert_eq!(told(&input, 2868), "2.821 m, 3. August");
+}
+
+#[test]
 fn the_values_of_days_and_chapters() {
     let partly = ReviewTour {
         standing: Standing::PartlyCar,
