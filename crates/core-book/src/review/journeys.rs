@@ -118,7 +118,14 @@ enum Link {
 fn links(days: &[Away], presence: &Presence) -> Vec<Link> {
     let pairs = days.windows(2);
     let mut links: Vec<Link> = pairs.map(|two| two[0].link(&two[1], presence)).collect();
-    // What there is on days between two rides does not matter.
+    // One recording goes on, whatever there is on days without a point of it.
+    let mut first: HashMap<Uuid, usize> = HashMap::new();
+    for (at, day) in days.iter().enumerate() {
+        for id in &day.long {
+            links[*first.entry(*id).or_insert(at)..at].fill(Link::Sure);
+        }
+    }
+    // Nor does it matter what there is between two rides.
     let rides: Vec<usize> = (0..days.len())
         .filter(|at| days[*at].ride.is_some())
         .collect();
@@ -221,9 +228,6 @@ impl Away {
     }
 
     fn link(&self, next: &Away, presence: &Presence) -> Link {
-        if self.long.iter().any(|id| next.long.contains(id)) {
-            return Link::Sure;
-        }
         if self.days_to(next) > NEXT_DAYS
             || !(self.ends && next.begins)
             || presence.at_home_between(self.last, next.first)

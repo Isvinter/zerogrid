@@ -163,3 +163,31 @@ fn a_day_the_user_calls_something_else_counts_as_that() {
     outline.chapters[0].days[0].what = DayKind::Away;
     assert!(unrecorded_days(&outline, &input).is_empty());
 }
+
+#[test]
+fn a_tour_over_a_night_covers_both_its_dates() {
+    let mut night = tour(9, Activity::Hike, date(2, 9), [km(70.0); 2]);
+    (night.start, night.end) = (at(date(2, 9), 14 * 60), at(day(), 10 * 60));
+    (night.line[0].time, night.line[1].time) = (Some(night.start), Some(night.end));
+    let mut photos = mountains(70.0);
+    for photo in &mut photos {
+        photo.offer.taken = at(day(), 0);
+    }
+    assert!(!is_unrecorded(photos.clone(), Some(night.clone())));
+    // Each date with its own points.
+    night.line[1].at = km(200.0);
+    assert!(is_unrecorded(photos.clone(), Some(night.clone())));
+    // Without times nobody knows which are whose.
+    for point in &mut night.line {
+        point.time = None;
+    }
+    assert!(!is_unrecorded(photos, Some(night)));
+}
+
+#[test]
+fn a_round_from_the_front_door_does_not_cover_a_day_away() {
+    let skis = || views(1, day(), 8, "Skitour", km(20.0));
+    assert!(is_unrecorded(skis(), Some(ski_tour(0.0))));
+    assert!(is_unrecorded(skis(), Some(ski_tour(14.9))));
+    assert!(!is_unrecorded(skis(), Some(ski_tour(15.1))));
+}

@@ -565,3 +565,17 @@ fn a_recording_that_knows_only_its_day_proves_nothing_of_the_night() {
     input.tours.push(round);
     assert_eq!(journeys(&outdoor(&input)), [[3, 5]]);
 }
+
+#[test]
+fn a_photo_on_a_day_without_a_point_does_not_tear_a_recording() {
+    let mut input = hikes(&[(3, 50.0)]);
+    let long = &mut input.tours[0];
+    long.end = at(date(8, 7), 960);
+    long.line[1].time = Some(long.end);
+    let of = PhotoFrom::Tour(long.id);
+    let last = views(700, date(8, 7), 2, "Himmel", km(50.0));
+    input.photos.extend(from(last, of));
+    assert_eq!(journeys(&outdoor(&input)), [[3, 7]]);
+    input.photos.push(seen(5, 700, 50.0));
+    assert_eq!(journeys(&outdoor(&input)), [[3, 7]]);
+}

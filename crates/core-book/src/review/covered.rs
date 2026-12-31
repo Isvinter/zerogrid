@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::home::{home, is_away, metres};
 use super::outdoor::outdoor_days;
 use super::outline::day;
-use super::pieces::{Piece, day_of};
+use super::pieces::Piece;
 use super::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, Standing};
 use crate::when::LocalTime;
 
@@ -106,30 +106,33 @@ impl<'a> Recordings<'a> {
             };
             match photos.is_empty() {
                 true => is_away(self.home, *first) || is_away(self.home, *last),
-                false => {
-                    let came_near = |photo: &_| places.iter().any(|at| near(*photo, *at));
-                    photos.iter().any(came_near)
-                }
+                false => photos.iter().any(|photo| {
+                    let mut near = places.iter().filter(|at| near(*photo, **at));
+                    // A round from the front door is nothing of a day away.
+                    let away = is_away(self.home, *photo);
+                    near.any(|at| !away || is_away(self.home, *at))
+                }),
             }
         })
     }
 }
 
 impl Recording<'_> {
+    /// By the calendar, also if it is one day in the book.
     fn is_on(&self, date: Date) -> bool {
-        (self.start.date()..=day_of(self.start, self.end, self.end)).contains(&date)
+        (self.start.date()..=self.end.date()).contains(&date)
     }
 
     /// Where it was on that day; without a line as far as its photos tell.
     fn places(&self, date: Date, input: &ReviewInput) -> Vec<[f64; 2]> {
-        let on_day = |time: LocalTime| day_of(self.start, self.end, time) == date;
         if !self.line.is_empty() {
             let points = self.line.iter();
-            let points = points.filter(|point| on_day(point.time.unwrap_or(self.start)));
+            let points = points.filter(|point| point.time.is_none_or(|time| time.date() == date));
             return points.map(|point| point.at).collect();
         }
         let photos = input.photos.iter();
-        let photos = photos.filter(|photo| photo.from == self.of && on_day(photo.offer.taken));
+        let photos =
+            photos.filter(|photo| photo.from == self.of && photo.offer.taken.date() == date);
         photos.filter_map(|photo| photo.place).collect()
     }
 }
