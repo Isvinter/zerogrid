@@ -14,8 +14,8 @@ use crate::Asked;
 use crate::folders::Folders;
 use crate::missing::Missing;
 use crate::people::People;
-use crate::tours::{Attached, midnight};
-use crate::way::{OnWay, taken_on};
+use crate::tours::Attached;
+use crate::way::{OnWay, midnight, taken_on};
 
 /// A content, wherever it is. Without `Debug`: it is private.
 pub struct Found {
@@ -29,7 +29,8 @@ pub struct Found {
     day: Option<LocalTime>,
     place: Option<[f64; 2]>,
     label: Option<Description>,
-    from: PhotoFrom,
+    /// Where the user put it, of what is in the review.
+    on: Vec<PhotoFrom>,
     always_outdoor: bool,
     /// Whether it is of a tour or a flight.
     attached: bool,
@@ -68,7 +69,7 @@ pub fn merged(
             day: photo.day,
             place: photo.place,
             label,
-            from: photo.from,
+            on: Vec::from_iter(Some(photo.from).filter(|from| *from != PhotoFrom::None)),
             always_outdoor: false,
             attached: true,
         };
@@ -95,7 +96,7 @@ pub fn merged(
             day: time(true).map(midnight),
             place: photo.place,
             label: photo.label.clone().map(of_library),
-            from: PhotoFrom::None,
+            on: Vec::new(),
             always_outdoor: (photo.folders.iter()).any(|id| asked.always_outdoor.contains(id)),
             attached: false,
         };
@@ -124,7 +125,19 @@ impl Found {
         };
         self.place = self.place.or(other.place);
         self.label = self.label.take().or(other.label);
+        self.on.extend(other.on);
         self.always_outdoor |= other.always_outdoor;
+    }
+
+    /// That one of `on` it can be of: a photo can hang on a recording of another month.
+    fn put_on<'w>(&self, ways: &'w [OnWay]) -> Option<&'w OnWay> {
+        let fits = |way: &&OnWay| match (self.taken, self.day) {
+            (Some(taken), _) => way.may_have(taken),
+            (None, Some(day)) => way.may_have_day(day),
+            (None, None) => true,
+        };
+        let mut on = self.on.iter();
+        on.find_map(|from| ways.iter().filter(|way| way.from == *from).find(fits))
     }
 }
 
@@ -145,6 +158,7 @@ pub fn chosen(
         if !asked.has(taken.date()) {
             continue;
         }
+        let put_on = photo.put_on(ways);
         let Some(file) = photo.file else {
             // Of a folder it was told that it is not connected.
             missing.files += usize::from(photo.attached);
@@ -152,7 +166,7 @@ pub fn chosen(
         };
         let from = match photo.taken {
             // Where the user put it, also if that is not in the review.
-            _ if photo.attached => photo.from,
+            _ if photo.attached => put_on.map_or(PhotoFrom::None, |way| way.from),
             Some(taken) => taken_on(ways, taken, photo.place),
             None => PhotoFrom::None,
         };
@@ -168,7 +182,8 @@ pub fn chosen(
                 people: label.map_or(0, |label| label.people),
                 shows: label.map(|label| label.shows),
             },
-            place: photo.place,
+            // A place far away would be told as one of the recording.
+            place: (photo.place).filter(|at| put_on.is_none_or(|way| way.may_be_at(*at))),
             from,
             always_outdoor: photo.always_outdoor,
             words: label.map_or_else(Vec::new, |label| label.words.clone()),

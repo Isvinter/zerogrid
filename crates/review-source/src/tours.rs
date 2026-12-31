@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 use crate::folders::Folders;
 use crate::missing::Missing;
-use crate::way::{OnWay, Way};
+use crate::way::{DAY_MS, OnWay, Way, midnight};
 use crate::{Asked, SourceError};
 
 /// Without `Debug`: it is private.
@@ -63,12 +63,6 @@ pub struct Reader<'a> {
     pub asked: &'a Asked,
     pub zone: &'a dyn Fn(i64) -> i32,
     pub folders: &'a Folders,
-}
-
-/// Midnight of the day of `time`.
-pub fn midnight(time: LocalTime) -> LocalTime {
-    const DAY_MS: i64 = 24 * 3_600_000;
-    LocalTime(time.0 - time.0.rem_euclid(DAY_MS))
 }
 
 fn midnight_of(day: Date) -> LocalTime {
@@ -181,7 +175,8 @@ impl Reader<'_> {
         });
         if from != PhotoFrom::None {
             missing.voice += recording.voice;
-            recorded.ways.push(OnWay { from, way });
+            let whole = (start, end);
+            recorded.ways.push(OnWay { from, whole, way });
         }
     }
 
@@ -233,7 +228,9 @@ impl Reader<'_> {
                 line: std::mem::take(&mut way.line),
                 values,
             });
-            recorded.ways.push(OnWay { from, way });
+            let next_day = LocalTime(start.0 + DAY_MS);
+            let whole = (start, if way.spans.is_empty() { next_day } else { end });
+            recorded.ways.push(OnWay { from, whole, way });
         }
         Ok(())
     }

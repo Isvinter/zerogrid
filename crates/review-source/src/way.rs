@@ -18,6 +18,13 @@ pub const PLACED_MS: i64 = 90 * MINUTE_MS;
 /// How far from the line that is at most.
 pub const NEAR_M: f64 = 1200.0;
 
+/// How long before or after a recording one was taken that somebody put on it, at most.
+/// It covers clocks of other countries, but not another day.
+const OWN_MS: i64 = 12 * 60 * MINUTE_MS;
+pub const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+/// How far from the line that is at most; else its place is wrong.
+const OWN_M: f64 = 20_000.0;
+
 /// Without `Debug`: it is private.
 pub struct Way {
     path: TourPath,
@@ -33,6 +40,9 @@ pub struct Way {
 /// A way that photos can have been taken on.
 pub struct OnWay {
     pub from: PhotoFrom,
+    /// Begin and end with all pauses; from midnight to midnight if only the day is
+    /// known.
+    pub whole: (LocalTime, LocalTime),
     pub way: Way,
 }
 
@@ -119,6 +129,33 @@ impl Way {
     }
 }
 
+impl OnWay {
+    /// Whether one that somebody put on it can be of it.
+    pub fn may_have(&self, taken: LocalTime) -> bool {
+        let (begin, end) = self.whole;
+        (begin.0.saturating_sub(OWN_MS)..=end.0.saturating_add(OWN_MS)).contains(&taken.0)
+    }
+
+    /// The same if only its day is known, as midnight: that may be the next one too.
+    pub fn may_have_day(&self, day: LocalTime) -> bool {
+        let (begin, end) = self.whole;
+        // The midnight a day ends at is not of the next one.
+        let last = LocalTime(end.0.saturating_sub(1).max(begin.0));
+        let first = midnight(begin).0.saturating_sub(DAY_MS);
+        (first..=midnight(last).0.saturating_add(DAY_MS)).contains(&day.0)
+    }
+
+    /// Whether one of it can have been taken there. Without a line nobody knows.
+    pub fn may_be_at(&self, [lat, lon]: [f64; 2]) -> bool {
+        self.way.path.span().is_none() || self.way.path.is_near(lat, lon, OWN_M)
+    }
+}
+
+/// Midnight of the day of `time`.
+pub fn midnight(time: LocalTime) -> LocalTime {
+    LocalTime(time.0 - time.0.rem_euclid(DAY_MS))
+}
+
 /// Whether a photo with this time and offset was taken about between two UTC times.
 pub fn is_clock_of((taken, offset_min): (LocalTime, i32), (begin, end): (i64, i64)) -> bool {
     let utc = taken.0.saturating_sub(i64::from(offset_min) * MINUTE_MS);
@@ -141,7 +178,7 @@ pub fn taken_on(ways: &[OnWay], taken: LocalTime, place: Option<[f64; 2]>) -> Ph
         PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => id,
         PhotoFrom::None => Uuid::nil(),
     };
-    let near = ways.iter().filter_map(|OnWay { from, way }| {
+    let near = ways.iter().filter_map(|OnWay { from, way, .. }| {
         let (away, length) = way.distance(taken, place)?;
         Some((away, length, id(*from), *from))
     });

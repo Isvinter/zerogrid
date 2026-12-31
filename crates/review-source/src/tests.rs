@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod days;
+mod elsewhere;
 mod matching;
 mod people;
 mod sources;

@@ -463,6 +463,9 @@ nicht in Base zurück; sie ist kein Backup. Sonst schreibt es weder in die Kopie
 und Arbeitsordner müssen woanders liegen. Eine Kopie, deren Datenbanken, `photo-previews` oder `photo-faces` Links zu
 den Daten von Base sind, lehnt es ab.
 
+Ein Foto, das an einer Tour oder einem Flug hängt, aber mehr als zwölf Stunden davor oder danach aufgenommen wurde, steht
+an seinem eigenen Tag und nicht bei der Tour.
+
 | Angabe | Wirkung |
 |---|---|
 | `--art outdoor` | was hineinkommt: `outdoor`, `familie` (ohne Zahlen) oder `gemischt` |
