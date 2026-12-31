@@ -46,9 +46,13 @@ pub struct CommandError {
     /// With `too_many_attempts`: seconds until the next try.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
-    /// With `book_too_long` and `calendar_too_long`: the most characters there may be.
+    /// With `book_too_long`, `calendar_too_long` and `review_too_long`: the most
+    /// characters there may be.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most: Option<usize>,
+    /// With `review_nothing`: what may be the reason, in German for the user.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
 }
 
 impl From<AppError> for CommandError {
@@ -286,6 +290,7 @@ impl CommandError {
             claim: None,
             retry_after_s: None,
             most: None,
+            reasons: Vec::new(),
         }
     }
 

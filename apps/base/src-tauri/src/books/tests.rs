@@ -18,6 +18,7 @@ use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
 use crate::pdf_file::Target;
 use crate::photo_labels::PhotoLabels;
+use crate::reviews::Reviews;
 use crate::whisper::{self, WhisperConfig};
 
 pub(crate) const KIM: Scope = Scope::Owner(Uuid::from_u128(0xb2));
@@ -46,6 +47,7 @@ pub(crate) struct Place {
     pub app: App,
     pub books: Books,
     pub calendars: Calendars,
+    pub reviews: Reviews,
     pub labels: PhotoLabels,
     pub photos: Photos,
     pub tour: Uuid,
@@ -91,6 +93,7 @@ impl Place {
         books.rest_after_text(Duration::ZERO);
         Place {
             calendars: Calendars::new(&dir, books.making().clone()),
+            reviews: Reviews::new(&dir, books.making().clone()),
             books,
             labels: PhotoLabels::default(),
             photos: Photos::open(&dir),
@@ -105,6 +108,7 @@ impl Place {
         Belongings {
             books: &self.books,
             calendars: &self.calendars,
+            reviews: &self.reviews,
             labels: &self.labels,
             photos: &self.photos,
         }

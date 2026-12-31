@@ -151,7 +151,7 @@ fn stopped_as_when_base_quits_it_goes_on_from_there() {
         let id = started.calendar;
         assert_eq!(state(&year, id), (Unfinished(Why::Stopped), vec![]));
         assert!(year.calendars().open(MINE, id).unwrap().made.is_none());
-        let kept = crate::calendars::copied(&year.calendars().store.folder(id));
+        let kept = crate::making::copied(&year.calendars().store.folder(id));
         assert_eq!(kept > 0, reached > 0, "{at} {reached}");
 
         // As after a new start, where nothing is in memory.

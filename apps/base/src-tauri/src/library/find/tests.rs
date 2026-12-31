@@ -164,7 +164,7 @@ impl Setup {
 
 /// A picture of its own for each content: its corner has another colour, or two of
 /// them would be the same photo for a calendar.
-fn picture(path: &Path, content: &str) {
+pub(crate) fn picture(path: &Path, content: &str) {
     let mut drawn = image::open(fixture("a.jpg")).unwrap().to_rgb8();
     let mut hasher = DefaultHasher::new();
     content.hash(&mut hasher);

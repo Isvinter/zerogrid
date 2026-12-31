@@ -38,6 +38,7 @@ use crate::error::{Claim, CommandError, CommandResult};
 use crate::faces;
 use crate::library::{self, Photos};
 use crate::photo_labels::PhotoLabels;
+use crate::reviews::Reviews;
 use crate::selftest::SELFTEST_SYNC_ENV;
 use crate::share::blocking;
 use crate::transfer::Transfer;
@@ -238,6 +239,7 @@ fn switch<T>(
 pub(crate) struct Belongings<'a> {
     pub books: &'a Books,
     pub calendars: &'a Calendars,
+    pub reviews: &'a Reviews,
     pub labels: &'a PhotoLabels,
     pub photos: &'a Photos,
 }
@@ -260,6 +262,7 @@ pub(crate) fn switch_with_books<T>(
     let Belongings {
         books,
         calendars,
+        reviews,
         labels,
         photos,
     } = with;
@@ -276,6 +279,7 @@ pub(crate) fn switch_with_books<T>(
             labels.stop();
             photos.stop();
             photos.forget_found();
+            reviews.forget_gathered();
             photos.faces.close();
             // Before anybody can read or change them for the new account.
             photos.claim(accounts.scope());
@@ -302,6 +306,7 @@ fn change_account<T>(
     let with = Belongings {
         books: &books,
         calendars: &handle.state::<Calendars>(),
+        reviews: &handle.state::<Reviews>(),
         labels: &handle.state::<PhotoLabels>(),
         photos: &handle.state::<Photos>(),
     };

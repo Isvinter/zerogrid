@@ -33,6 +33,7 @@ mod photo_labels;
 mod photo_selftest;
 mod pictures;
 mod publish;
+mod reviews;
 mod selftest;
 mod share;
 mod stats;
@@ -179,6 +180,7 @@ fn main() -> ExitCode {
             app.manage(made);
             app.manage(tour_photos);
             let calendars = calendars::Calendars::new(&dir, books.making().clone());
+            app.manage(reviews::Reviews::new(&dir, books.making().clone()));
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
             app.manage(people);
@@ -352,6 +354,13 @@ fn main() -> ExitCode {
             calendars::commands::calendar_copy,
             calendars::commands::calendar_candidates,
             calendars::commands::calendars_of_account,
+            reviews::commands::reviews_overview,
+            reviews::commands::review_form,
+            reviews::commands::review_set_outdoor,
+            reviews::commands::review_compose,
+            reviews::commands::review_open,
+            reviews::commands::review_edit,
+            reviews::commands::review_renew,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,

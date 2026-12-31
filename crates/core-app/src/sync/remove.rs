@@ -20,7 +20,7 @@ use crate::accounts::address_in;
 use crate::farewell::{self, Farewell};
 use crate::flights::files;
 use crate::media::remove_media_files_named;
-use crate::{App, AppError, tour_check};
+use crate::{App, AppError, outdoor_folders, tour_check};
 
 impl App {
     /// Removes the open account with everything it owns from this device and signs the device out
@@ -85,10 +85,16 @@ impl App {
     }
 }
 
-/// Removes the rows of `user`, and what it said about its tours with them.
+/// Removes the rows of `user`, and what it said about its tours and photo folders with
+/// them.
 fn purge(storage: &mut Storage, user: Uuid) -> Result<(Vec<String>, Vec<Uuid>), StorageError> {
     let purged = storage.transaction(|storage| {
-        if let Some(key) = tour_check::settings_key(Scope::Owner(user)) {
+        let scope = Scope::Owner(user);
+        let keys = [
+            tour_check::settings_key(scope),
+            outdoor_folders::settings_key(scope),
+        ];
+        for key in keys.into_iter().flatten() {
             storage.delete_setting(&key)?;
         }
         storage.purge_owner(user)
