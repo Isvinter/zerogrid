@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use crate::templates::Rect;
 
 /// Of a sheet, in mm.
-pub(super) const WIDTH: f32 = 297.0;
-pub(super) const HEIGHT: f32 = 210.0;
+pub(crate) const WIDTH: f32 = 297.0;
+pub(crate) const HEIGHT: f32 = 210.0;
 /// Of the part with the photos; the strip is below it.
 pub(super) const PHOTOS: f32 = 168.0;
 /// Between two photos of a sheet.

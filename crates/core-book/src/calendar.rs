@@ -1,16 +1,17 @@
 //! A wall calendar of twelve months, with its photos, holidays and birthdays.
 
-mod bleed;
+pub(crate) mod bleed;
 mod book;
-mod colour;
+pub(crate) mod colour;
 mod days;
 mod edit;
 pub(crate) mod fields;
 pub(crate) mod frame;
 mod holidays;
-mod lettering;
+pub(crate) mod lettering;
 mod make;
 mod own_days;
+pub(crate) mod pictures;
 mod plan;
 mod render;
 mod shortlist;

@@ -11,12 +11,12 @@ use crate::templates::Rect;
 const APART: f32 = 3.0;
 
 /// A photo on a page.
-pub(super) struct Shown {
+pub(crate) struct Shown {
     /// The field and what of the bleed is beside it, in mm on the page.
-    pub(super) place: Rect,
+    pub(crate) place: Rect,
     /// What of the photo is there: left, top, width and height in pixels. It
     /// may go beyond the photo, but only in the bleed.
-    pub(super) part: [i64; 4],
+    pub(crate) part: [i64; 4],
 }
 
 /// Shows in `field` what [`frame`] or the user chose, and around it more of the
@@ -25,7 +25,7 @@ pub(super) struct Shown {
 /// Where the photo has nothing more, it is enlarged by the least possible, so a
 /// little less of it is in the field. If that would move a face too near to an
 /// edge, the picture stays as it is, and the part goes beyond the photo.
-pub(super) fn shown(shot: &Shot, crop: Option<Crop>, field: Rect, bleed: f32) -> Shown {
+pub(crate) fn shown(shot: &Shot, crop: Option<Crop>, field: Rect, bleed: f32) -> Shown {
     let crop = crop.unwrap_or_else(|| frame(shot, field).crop);
     let [x, y, w, h] = window(shot.width, shot.height, field.w, field.h, crop);
     let at_edge = |is: bool| if is { bleed } else { 0.0 };

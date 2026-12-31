@@ -10,7 +10,7 @@ use crate::picture::read_copy;
 
 /// For a sheet without a photo, or without a colour that differs from the one
 /// before.
-pub(super) const ANTHRACITE: [u8; 3] = [0x2b, 0x2e, 0x33];
+pub(crate) const ANTHRACITE: [u8; 3] = [0x2b, 0x2e, 0x33];
 /// Sundays, holidays and dots.
 const WARM: [u8; 3] = [0xff, 0xc2, 0x7a];
 /// How much of white there is in the ink for all that is less important.
@@ -183,7 +183,7 @@ pub(super) fn choose_colours_of(calendar: &mut Calendar, some: &[Page]) {
 
 /// Of the `choices` of each page, the best first and anthracite last, those that
 /// cost least together; of equal ways the one with the better first pages.
-fn best_together(choices: &[Vec<[u8; 3]>]) -> Vec<[u8; 3]> {
+pub(crate) fn best_together(choices: &[Vec<[u8; 3]>]) -> Vec<[u8; 3]> {
     // From the last page to the first: for each choice what it costs with the
     // pages behind it, and the choice there.
     let mut ways: Vec<Vec<(u32, usize)>> = Vec::new();
@@ -230,10 +230,11 @@ fn best_together(choices: &[Vec<[u8; 3]>]) -> Vec<[u8; 3]> {
 /// first, then their weaker tints, and last anthracite.
 pub fn colours_of(calendar: &Calendar, page: Page) -> Vec<[u8; 3]> {
     let photos = calendar.photos_on(page);
-    let tones: Vec<[u8; 3]> = photos
-        .into_iter()
-        .flat_map(|(_, p)| p.tones.clone())
-        .collect();
+    colours_from(photos.flat_map(|(_, photo)| photo.tones.clone()))
+}
+
+/// The same out of these tones, the most important first.
+pub(crate) fn colours_from(tones: impl IntoIterator<Item = [u8; 3]>) -> Vec<[u8; 3]> {
     let (strong, weak): (Vec<_>, Vec<_>) =
         tones.into_iter().partition(|tone| strength(*tone) >= FAINT);
     let mut colours: Vec<[u8; 3]> = Vec::new();
@@ -247,7 +248,7 @@ pub fn colours_of(calendar: &Calendar, page: Page) -> Vec<[u8; 3]> {
 }
 
 /// Whether two colours of strips are clearly different.
-fn apart(a: [u8; 3], b: [u8; 3]) -> bool {
+pub(crate) fn apart(a: [u8; 3], b: [u8; 3]) -> bool {
     match (hue_of_strip(a), hue_of_strip(b)) {
         (Some(a), Some(b)) => between(a, b) >= ALIKE,
         (None, None) => false,
@@ -310,14 +311,14 @@ fn hsv(colour: [u8; 3]) -> (f32, f32, f32) {
 }
 
 /// What is written with on a strip.
-pub(super) struct Inks {
-    pub(super) white: [u8; 3],
+pub(crate) struct Inks {
+    pub(crate) white: [u8; 3],
     /// Paler, without transparency, as not every print shop takes that.
-    pub(super) soft: [u8; 3],
+    pub(crate) soft: [u8; 3],
     pub(super) warm: [u8; 3],
 }
 
-pub(super) fn inks(colour: [u8; 3]) -> Inks {
+pub(crate) fn inks(colour: [u8; 3]) -> Inks {
     let soft = |part: u8| (255.0 * SOFT + f32::from(part) * (1.0 - SOFT)).round() as u8;
     Inks {
         white: [255; 3],
@@ -327,7 +328,7 @@ pub(super) fn inks(colour: [u8; 3]) -> Inks {
 }
 
 /// As "#rrggbb".
-pub(super) fn hex([r, g, b]: [u8; 3]) -> String {
+pub(crate) fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02x}{g:02x}{b:02x}")
 }
 

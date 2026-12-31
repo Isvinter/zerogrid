@@ -1,0 +1,360 @@
+use core_track::SectionValues;
+
+use super::*;
+use crate::review::testing::{at, at_home, date, flight, km, outlined, tour, views};
+use crate::review::{Chapter, ChapterKind, ReviewKind};
+
+const HOUR: i64 = 60;
+
+fn section(activity: Activity, km: f64, ascent_m: f64) -> SectionValues {
+    SectionValues {
+        activity,
+        rest: false,
+        start_ms: None,
+        distance_m: km * 1000.0,
+        ascent_m,
+        descent_m: ascent_m,
+        dem_ascent_m: None,
+        dem_descent_m: None,
+        total_time_s: 3600.0,
+        moving_time_s: 3000.0,
+        max_speed_mps: 5.0,
+        max_ele_m: None,
+        energy: None,
+        dem_energy: None,
+    }
+}
+
+/// A tour with a section of each of these.
+fn ridden(id: u128, day: Date, sections: &[(Activity, f64, f64)]) -> ReviewTour {
+    let mut tour = tour(id, sections[0].0, day, [km(0.0), km(1.0)]);
+    let sections = sections
+        .iter()
+        .map(|(what, km, up)| section(*what, *km, *up));
+    tour.values.sections = sections.collect();
+    tour
+}
+
+fn flown(id: u128, day: Date, minutes: Option<u32>) -> ReviewFlight {
+    let mut flight = flight(id, day, km(30.0));
+    flight.values.duration_s = minutes.map(|minutes| minutes * 60);
+    flight
+}
+
+fn of(tours: Vec<ReviewTour>, flights: Vec<ReviewFlight>) -> ReviewInput {
+    ReviewInput {
+        tours,
+        flights,
+        ..ReviewInput::default()
+    }
+}
+
+fn nothing() -> Outline {
+    outlined(&ReviewInput::default(), ReviewKind::Outdoor)
+}
+
+/// All in one chapter.
+fn with_days(days: &[(u8, DayKind)]) -> Outline {
+    let day = |(day, what): &(u8, DayKind)| OutlineDay {
+        date: date(2, *day),
+        what: *what,
+        tours: Vec::new(),
+        flights: Vec::new(),
+        photos: Vec::new(),
+        ticked: false,
+    };
+    let chapter = Chapter {
+        id: Uuid::nil(),
+        kind: ChapterKind::Group,
+        title: String::new(),
+        keywords: String::new(),
+        ticked: true,
+        days: days.iter().map(day).collect(),
+    };
+    Outline {
+        chapters: vec![chapter],
+        ..nothing()
+    }
+}
+
+fn figures(page: &NumbersPage) -> Vec<(&str, &str)> {
+    let figures = page.figures.iter();
+    figures
+        .map(|(value, what)| (value.as_str(), what.as_str()))
+        .collect()
+}
+
+fn rows(page: &NumbersPage) -> Vec<[&str; 4]> {
+    let rows = page.rows.iter();
+    rows.map(|row| [&*row.name, &*row.count, &*row.far, &*row.up])
+        .collect()
+}
+
+#[test]
+fn the_numbers_are_those_of_the_statistics() {
+    use Activity::{Bike, Hike};
+    let partly = ReviewTour {
+        standing: Standing::PartlyCar,
+        ..ridden(4, date(5, 4), &[(Bike, 500.0, 5000.0)])
+    };
+    let left_out = ReviewTour {
+        standing: Standing::LeftOut,
+        ..ridden(5, date(5, 5), &[(Bike, 900.0, 9000.0)])
+    };
+    let counted = vec![
+        ridden(1, date(5, 1), &[(Bike, 1200.4, 804.0), (Hike, 3.0, 400.0)]),
+        ridden(2, date(5, 1), &[(Bike, 40.0, 100.0)]),
+        ridden(3, date(5, 3), &[(Hike, 12.0, 911.0)]),
+    ];
+    let inputs: Vec<TourInput> = counted.iter().map(|tour| tour.values.clone()).collect();
+    let expected = tour_statistics(&inputs, &everything());
+    let input = of([counted, vec![partly, left_out]].concat(), vec![]);
+    let page = numbers(&input, &nothing());
+    assert_eq!(expected.sums.tours, 3);
+    assert_eq!(expected.sums.distance_m, 1_255_400.0);
+    assert_eq!(expected.sums.ascent_m, 2215.0);
+    let figures_of_year = [
+        ("3", "Touren aufgezeichnet"),
+        ("1.255", "Kilometer aufgezeichnet"),
+        ("2.220", "Höhenmeter aufgezeichnet"),
+        ("2", "Tage aufgezeichnet"),
+    ];
+    assert_eq!(figures(&page), figures_of_year);
+    let sports = [
+        ["Radfahren", "2 Touren", "1.240 km", "900 Hm"],
+        ["Wandern", "1 Tour", "15,0 km", "1.310 Hm"],
+    ];
+    assert_eq!(rows(&page), sports);
+    assert_eq!(page.unrecorded, "");
+}
+
+#[test]
+fn what_is_nothing_is_not_told() {
+    assert!(numbers(&ReviewInput::default(), &nothing()).is_empty());
+    assert!(closing(&ReviewInput::default(), &nothing()).is_empty());
+    // Days alone make no page of numbers.
+    let days = with_days(&[(1, DayKind::Ski)]);
+    assert!(numbers(&ReviewInput::default(), &days).is_empty());
+    // A tour without a value, one that does not count, and one on the spot.
+    let bare = tour(1, Activity::Bike, date(5, 1), [km(0.0); 2]);
+    let partly = ReviewTour {
+        standing: Standing::PartlyCar,
+        ..ridden(2, date(5, 1), &[(Activity::Bike, 9.0, 90.0)])
+    };
+    let mut input = of(vec![bare, partly], vec![]);
+    let mut outline = nothing();
+    outline.between = vec![Uuid::from_u128(1), Uuid::from_u128(2)];
+    assert!(numbers(&input, &outline).is_empty());
+    assert!(closing(&input, &outline).is_empty());
+    input.tours[0] = ridden(1, date(5, 1), &[(Activity::Hike, 0.01, 2.0)]);
+    let page = numbers(&input, &outline);
+    let one = [("1", "Tour aufgezeichnet"), ("1", "Tag aufgezeichnet")];
+    assert_eq!(figures(&page), one);
+    assert_eq!(rows(&page), [["Wandern", "1 Tour", "", ""]]);
+    let page = closing(&input, &outline);
+    assert_eq!((page.most.len(), page.others.len()), (0, 0));
+    let between = page.between.unwrap();
+    assert_eq!((&*between.total, between.months.len()), ("1 Tour", 0));
+}
+
+#[test]
+fn a_year_of_flights_has_its_own_numbers() {
+    let flights = vec![
+        flown(1, date(6, 1), Some(12)),
+        flown(2, date(6, 1), Some(63)),
+        flown(3, date(6, 9), Some(5)),
+    ];
+    let mut input = of(vec![], flights);
+    let page = numbers(&input, &nothing());
+    assert_eq!(figures(&page), [("3", "Flüge"), ("2", "Flugtage")]);
+    assert_eq!(rows(&page), [["Fliegen", "3 Flüge", "1:20 h", ""]]);
+    let page = closing(&input, &nothing());
+    assert!(page.between.is_none() && page.most.is_empty());
+    let [(name, best)] = &page.others[..] else {
+        panic!("{page:?}");
+    };
+    let told = [&**name, &*best.value, &*best.date];
+    assert_eq!(told, ["Längster Flug", "1:03 h", "1. Juni"]);
+    // One nobody timed.
+    input.flights.push(flown(4, date(6, 9), None));
+    assert_eq!(rows(&numbers(&input, &nothing()))[0][2], "über 1:20 h");
+    // Beside a tour they are a row, and their days count.
+    input.tours = vec![ridden(5, date(7, 1), &[(Activity::Hike, 10.0, 0.0)])];
+    let page = numbers(&input, &nothing());
+    assert_eq!(figures(&page).last(), Some(&("3", "Tage aufgezeichnet")));
+    assert_eq!(rows(&page)[1][0..2], ["Fliegen", "4 Flüge"]);
+}
+
+#[test]
+fn days_outdoors_without_a_recording_are_counted_once() {
+    let input = of(
+        vec![ridden(1, date(5, 1), &[(Activity::Bike, 10.0, 0.0)])],
+        vec![],
+    );
+    let told = |days: &[(u8, DayKind)]| numbers(&input, &with_days(days)).unrecorded;
+    let bike = DayKind::Tour(Activity::Bike);
+    let none = [
+        (1, bike),
+        (2, DayKind::Flight),
+        (3, DayKind::Away),
+        (4, DayKind::Home),
+    ];
+    assert_eq!(told(&none), "");
+    let one = [(1, DayKind::Ski), (1, DayKind::Outdoors), (2, bike)];
+    assert_eq!(told(&one), "Dazu kommt 1 Tag draußen ohne Aufzeichnung.");
+    let several = [
+        (1, DayKind::Ski),
+        (2, DayKind::Mountains),
+        (3, DayKind::Climbing),
+        (4, DayKind::Bike),
+        (5, DayKind::Outdoors),
+    ];
+    assert_eq!(
+        told(&several),
+        "Dazu kommen 5 Tage draußen ohne Aufzeichnung."
+    );
+}
+
+#[test]
+fn a_recording_over_midnight_is_one_day_and_a_long_one_each_with_points() {
+    let mut night = ridden(1, date(5, 1), &[(Activity::Hike, 10.0, 0.0)]);
+    night.end = at(date(5, 2), 6 * HOUR);
+    night.line[1].time = Some(night.end);
+    let days = |tour: &ReviewTour| {
+        let page = numbers(&of(vec![tour.clone()], vec![]), &nothing());
+        page.figures.last().unwrap().0.clone()
+    };
+    assert_eq!(days(&night), "1");
+    let mut long = night;
+    long.end = at(date(5, 9), 6 * HOUR);
+    long.line[1].time = Some(long.end);
+    assert_eq!(days(&long), "2");
+}
+
+#[test]
+fn between_has_a_bar_for_each_month() {
+    use Activity::Bike;
+    let tours = vec![
+        ridden(1, date(3, 1), &[(Bike, 10.0, 0.0)]),
+        ridden(2, date(3, 31), &[(Bike, 30.0, 0.0)]),
+        ridden(3, date(5, 1), &[(Bike, 80.0, 0.0)]),
+        // In a chapter.
+        ridden(4, date(6, 1), &[(Bike, 500.0, 0.0)]),
+    ];
+    let mut outline = nothing();
+    outline.between = [1, 2, 3, 9].map(Uuid::from_u128).to_vec();
+    let input = of(tours, vec![flown(9, date(8, 1), Some(20))]);
+    let between = closing(&input, &outline).between.unwrap();
+    assert_eq!(between.total, "3 Touren · 120 km · 1 Flug");
+    let bars = between.months.iter();
+    let bars: Vec<_> = bars
+        .map(|bar| (&*bar.name, &*bar.value, bar.share))
+        .collect();
+    let expected = [
+        ("März", "40,0 km", 0.5),
+        ("April", "", 0.0),
+        ("Mai", "80,0 km", 1.0),
+    ];
+    assert_eq!(bars, expected);
+    // From one year to the next.
+    let mut input = input;
+    input.tours[2].start = at(date(1, 5).replace_year(2031).unwrap(), 600);
+    let between = closing(&input, &outline).between.unwrap();
+    let names: Vec<&str> = between.months.iter().map(|bar| &*bar.name).collect();
+    assert_eq!(names.len(), 11);
+    assert_eq!(
+        (names[0], names[9], names[10]),
+        ("März", "Dezember", "Januar")
+    );
+}
+
+#[test]
+fn the_most_is_told_for_each_sport_with_its_day() {
+    use Activity::{Bike, Hike, Other};
+    let mut high = ridden(3, date(8, 3), &[(Hike, 9.0, 1500.0)]);
+    high.values.sections[0].max_ele_m = Some(3012.4);
+    let mut input = of(
+        vec![
+            ridden(1, date(5, 1), &[(Bike, 84.3, 100.0)]),
+            ridden(2, date(5, 2), &[(Bike, 60.0, 700.0)]),
+            high,
+            ridden(4, date(8, 4), &[(Other, 200.0, 0.0)]),
+        ],
+        vec![],
+    );
+    let told = |input: &ReviewInput| -> Vec<String> {
+        let best = |best: Option<Best>| match best {
+            Some(best) => format!("{}, {}", best.value, best.date),
+            None => "-".to_owned(),
+        };
+        let page = closing(input, &nothing());
+        let lines = page.most.into_iter();
+        let lines = lines.map(|l| format!("{}: {}; {}", l.name, best(l.far), best(l.up)));
+        let others = page.others.into_iter();
+        let others = others.map(|(name, record)| format!("{name}: {}", best(Some(record))));
+        lines.chain(others).collect()
+    };
+    let expected = [
+        "Radfahren: 84,3 km, 1. Mai; 700 Hm, 2. Mai",
+        "Wandern: 9,0 km, 3. August; 1.500 Hm, 3. August",
+        "Höchster Punkt: 3.012 m, 3. August",
+    ];
+    assert_eq!(told(&input), expected);
+    // What does not count holds no record.
+    input.tours[0].standing = Standing::PartlyCar;
+    assert!(told(&input)[0].starts_with("Radfahren: 60,0 km, 2. Mai"));
+    // Only tours nobody gave a sport.
+    input.tours.drain(..3);
+    assert_eq!(told(&input), ["Alle Touren: 200 km, 4. August; -"]);
+}
+
+#[test]
+fn the_values_of_days_and_chapters() {
+    let partly = ReviewTour {
+        standing: Standing::PartlyCar,
+        ..ridden(3, date(5, 3), &[(Activity::Bike, 70.0, 0.0)])
+    };
+    let input = of(
+        vec![
+            ridden(1, date(5, 1), &[(Activity::Bike, 42.0, 1234.0)]),
+            ridden(2, date(5, 2), &[(Activity::Bike, 60.0, 0.0)]),
+            partly,
+        ],
+        vec![flown(9, date(5, 1), Some(48))],
+    );
+    let ids = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect::<Vec<_>>();
+    let day = |tours: &[u128], flights: &[u128]| day_values(&input, &ids(tours), &ids(flights));
+    assert_eq!(day(&[1], &[]), "42,0 km · 1.230 Hm");
+    assert_eq!(day(&[1], &[9]), "42,0 km · 1.230 Hm · 1 Flug, 0:48 h");
+    assert_eq!(day(&[3], &[]), "");
+    assert_eq!(day(&[], &[]), "");
+    let chapter = chapter_values(&input, &ids(&[1, 2, 3]), &[]);
+    assert_eq!(chapter, "2 Touren · 102 km · 1.230 Hm");
+    assert_eq!(chapter_values(&input, &ids(&[3]), &[]), "");
+    assert_eq!(chapter_values(&input, &[], &ids(&[9])), "1 Flug, 0:48 h");
+}
+
+#[test]
+fn a_whole_year_adds_up_with_its_outline() {
+    let mut input = of(
+        vec![ridden(1, date(5, 1), &[(Activity::Bike, 42.0, 0.0)])],
+        vec![],
+    );
+    for day in [10, 11, 12] {
+        input.photos.extend(views(
+            u128::from(day) * 100,
+            date(2, day),
+            4,
+            "Skitour",
+            km(60.0),
+        ));
+    }
+    input.photos.extend(at_home().photos);
+    let outline = outlined(&input, ReviewKind::Outdoor);
+    let told = numbers(&input, &outline).unrecorded;
+    assert_eq!(told, "Dazu kommen 3 Tage draußen ohne Aufzeichnung.");
+    assert_eq!(
+        closing(&input, &outline).between.unwrap().total,
+        "1 Tour · 42,0 km"
+    );
+}

@@ -32,6 +32,7 @@ use fonts::clean;
 pub(crate) use fonts::{Fonts, is_printable};
 use pages::{COVER, Cut, Data, Item, What, cover, name_of_day, spread};
 use route::MAP;
+pub(crate) use route::way;
 pub use world::forget_photos;
 use world::{DATA_NAME, TEMPLATE_SOURCE, compile, refused};
 pub(crate) use world::{compile_with, named_source};

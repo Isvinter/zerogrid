@@ -2,18 +2,23 @@
 //! Places are always latitude and longitude here.
 
 mod along;
+mod book;
 mod chapter_text;
+mod colours;
 mod covered;
 mod extent;
 mod facts;
 mod figures;
+mod german;
 mod groups;
 mod home;
 mod input;
 mod journeys;
+mod leaf;
 mod named;
 mod naming;
 mod nouns;
+mod numbers;
 mod orders;
 mod outdoor;
 mod outline;
@@ -22,28 +27,41 @@ mod places;
 mod plain;
 mod presence;
 mod proof;
+mod render;
 mod shortlist;
 mod spread;
 mod story;
+mod tables;
 mod telling;
 #[cfg(test)]
 mod testing;
 mod texts;
 mod titles;
+mod way;
 mod words;
+mod writing;
 
+pub use book::{
+    Best, BetweenBars, ClosingPage, CoverPage, MonthBar, MostLine, NumbersPage, PhotoPage,
+    REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,
+};
 pub use chapter_text::{ChapterText, ChapterTexts};
+pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;
+pub use german::days_line;
 pub use input::{
     LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
 };
 pub use named::{Named, name_places};
+pub use numbers::{chapter_values, closing, day_values, numbers};
 pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, OUTLINE_VERSION, Outline, OutlineDay, ReviewKind,
     ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
+pub use render::{review_page, review_pdf};
 pub use shortlist::shortlist_review;
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
 pub use story::{ReviewWriters, TextRun};
 pub use texts::write_review;
+pub use way::way_of;

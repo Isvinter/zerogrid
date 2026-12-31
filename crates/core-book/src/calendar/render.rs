@@ -9,19 +9,17 @@ use serde::Serialize;
 use typst::syntax::Source;
 use typst::utils::hash128;
 
-use super::bleed::{Shown, shown};
 use super::colour::{Inks, hex, inks};
 use super::fields::WIDTH;
 use super::lettering::{Fitted, LATO, Line, Part, clean, fitted};
+use super::pictures::{Picture, UNKNOWN, cut_out};
 use super::strip::strip;
 use super::{Calendar, Page, page_fields};
 use crate::BookError;
-use crate::picture::{cut_part, encode};
+use crate::picture::encode;
 use crate::render::{
     PREVIEW_QUALITY, Purpose, Typeset, check_dpi, compile_with, forget_photos, named_source,
-    on_threads,
 };
-use crate::store::PHOTOS;
 use crate::templates::Rect;
 
 const TEMPLATE: &str = include_str!("../typst/kalender.typ");
@@ -72,23 +70,6 @@ struct Leaf {
     /// The middles of the dots below days.
     dots: Vec<[f32; 2]>,
     warm: String,
-}
-
-/// A photo on a page, cut to its place.
-#[derive(Serialize)]
-struct Picture {
-    /// Its name for the template.
-    file: String,
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    /// What it is cut from, in the folder of the calendar.
-    from: String,
-    /// How large that is, in pixels.
-    size: (u32, u32),
-    /// Which pixels of it.
-    part: [i64; 4],
 }
 
 /// The calendar as a PDF: the cover and a page for each month. `dir` is its
@@ -143,27 +124,16 @@ fn set(
         leaves.push(leaf(calendar, *page, bleed)?);
     }
     let on_pages = pages.iter().zip(&mut leaves);
-    let photos = on_pages.flat_map(|(page, leaf)| leaf.photos.iter_mut().map(move |p| (page, p)));
-    let mut cuts = Vec::new();
-    for (at, (page, photo)) in photos.enumerate() {
-        photo.file = format!("{at}.jpg");
-        cuts.push((*page, &*photo));
-    }
-    let files = on_threads(&cuts, |(page, photo)| {
-        let (copy, place) = (dir.join(&photo.from), (photo.w, photo.h));
-        let jpeg = cut_part(&copy, photo.size, photo.part, place, dpi);
-        let jpeg = jpeg.map_err(|error| match error {
-            BookError::Picture(why) | BookError::Io(why) => on(calendar, *page, &why),
-            other => other,
-        })?;
-        Ok((photo.file.clone(), jpeg))
+    let photos = on_pages.flat_map(|(page, leaf)| leaf.photos.iter_mut().map(move |p| (*page, p)));
+    let files = cut_out(photos.collect(), dir, dpi, |page, why| {
+        on(calendar, page, why)
     })?;
     let data = Data {
         title: clean(&calendar.title),
         bleed,
         pages: leaves,
     };
-    compose(&data, files.into_iter().collect())
+    compose(&data, files)
 }
 
 fn compose(data: &Data, mut files: HashMap<String, Vec<u8>>) -> Result<Typeset, BookError> {
@@ -196,20 +166,8 @@ fn leaf(calendar: &Calendar, page: Page, bleed: f32) -> Result<Leaf, BookError> 
         // An empty one has the colour of the page.
         let Some(id) = id else { continue };
         let photo = calendar.photos.get(&id);
-        let photo = photo.filter(|photo| photo.width > 0 && photo.height > 0);
-        let photo = photo.ok_or_else(|| on(calendar, page, "there is nothing known of a photo"))?;
-        let Shown { place, part } = shown(&photo.shot(id), photo.crop, field, bleed);
-        let Rect { x, y, w, h } = place;
-        photos.push(Picture {
-            file: String::new(),
-            x,
-            y,
-            w,
-            h,
-            from: format!("{PHOTOS}/{id}.jpg"),
-            size: (photo.width, photo.height),
-            part,
-        });
+        let photo = photo.and_then(|photo| Picture::of(id, photo, field, bleed));
+        photos.push(photo.ok_or_else(|| on(calendar, page, UNKNOWN))?);
     }
     Ok(Leaf {
         colour: hex(colour),
