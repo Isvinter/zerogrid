@@ -3,6 +3,12 @@
 
 use serde_json::{Map, Number, Value};
 
+/// The most a decoded layer takes up, about: each feature has copies of its properties,
+/// and a small tile that is damaged could have them many times.
+const MOST_BYTES: usize = 64 << 20;
+/// What a property takes up beside its text.
+const PROP_BYTES: usize = 64;
+
 /// The extent of a layer that names none.
 const DEFAULT_EXTENT: u32 = 4096;
 
@@ -207,9 +213,14 @@ fn layer(data: &[u8]) -> Layer {
             (_, wire) => r.skip(wire),
         }
     }
+    let sizes: Vec<usize> = values
+        .iter()
+        .map(|value: &Value| value.as_str().map_or(0, str::len) + PROP_BYTES)
+        .collect();
+    let mut left = MOST_BYTES;
     let features = raw
         .into_iter()
-        .map(|data| {
+        .map_while(|data| {
             let mut f = Reader::new(data);
             let (mut tags, mut geometry) = (Vec::new(), Geometry::Unknown);
             let mut points = Vec::new();
@@ -228,9 +239,13 @@ fn layer(data: &[u8]) -> Layer {
                     (_, wire) => f.skip(wire),
                 }
             }
+            let tags = tags.as_chunks::<2>().0;
+            let copies = tags
+                .iter()
+                .filter_map(|[k, v]| Some(keys.get(*k as usize)?.len() + sizes.get(*v as usize)?));
+            let size = copies.sum::<usize>() + size_of::<Feature>() + size_of_val(&points[..]);
+            left = left.checked_sub(size)?;
             let props = tags
-                .as_chunks::<2>()
-                .0
                 .iter()
                 .filter_map(|[k, v]| {
                     let key = keys.get(*k as usize)?;
@@ -238,11 +253,11 @@ fn layer(data: &[u8]) -> Layer {
                     Some((key.clone(), value.clone()))
                 })
                 .collect();
-            Feature {
+            Some(Feature {
                 geometry,
                 props,
                 points,
-            }
+            })
         })
         .collect();
     Layer {
@@ -265,7 +280,8 @@ fn encoded(tile: &[u8]) -> Vec<&[u8]> {
     layers
 }
 
-/// All layers of an uncompressed tile; damaged parts are skipped.
+/// All layers of an uncompressed tile; damaged parts are skipped, and so is what is more
+/// than any map has.
 pub fn decode(tile: &[u8]) -> Vec<Layer> {
     encoded(tile).into_iter().map(layer).collect()
 }

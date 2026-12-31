@@ -1,10 +1,9 @@
 //! Peaks, passes, huts, settlements and heights from the installed maps. They are only
 //! read, and what cannot be read is as if it were not installed.
 
-use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use core_book::review::{Ground, Heights, Place, PlaceKind};
 use core_maps::mvt::{Geometry, decode_layer};
@@ -14,6 +13,9 @@ use core_track::geo::haversine_m;
 use serde_json::{Map, Value};
 
 use crate::SourceError;
+use kept::{Kept, Tile};
+
+mod kept;
 
 /// The zoom whose tiles have every peak and hut.
 const SPOT_ZOOM: u8 = 14;
@@ -29,10 +31,11 @@ const SAME_NAME_M: f64 = 100.0;
 const SAME_HUT_M: f64 = 200.0;
 /// And so near whatever their names.
 const SAME_SPOT_M: f64 = 10.0;
-/// Of what the tiles have and of entries, some 20 MB each.
-const PLACES_KEPT: usize = 200_000;
-/// 64 MB.
-const HEIGHTS_KEPT: usize = 16 << 20;
+/// How many bytes are kept of what the tiles have, and of entries.
+const PLACES_KEPT: usize = 32 << 20;
+const HEIGHTS_KEPT: usize = 64 << 20;
+/// The letters of a name, about.
+const NAME_BYTES: usize = 40;
 
 /// How words in the names of huts end, as [`normalize`] writes them.
 const HUT_WORDS: [&str; 6] = [
@@ -46,15 +49,13 @@ const HUT_WORDS: [&str; 6] = [
 /// A restaurant with such a name is a hut where the ground is so high.
 const HUTS_FROM_M: f32 = 1_000.0;
 
-/// Zoom, column and row.
-type Tile = (u8, u32, u32);
-
 /// The maps that are installed and switched on, as they are when it is opened. What was
 /// read stays in memory while it lives.
 pub struct Maps {
     store: RegionStore,
     /// With what each region covers: west, south, east, north.
     indexes: Vec<([f64; 4], Mutex<SearchIndex>)>,
+    unread: usize,
     /// Peaks, passes and huts of the tiles.
     spots: Kept<Vec<Place>>,
     /// Huts and settlements of the indexes.
@@ -68,18 +69,28 @@ impl Maps {
         let store = RegionStore::open(&data_dir.join("regions"))
             .map_err(|error| SourceError::Maps(error.code()))?;
         let regions = store.installed();
-        let indexes = store.search_sources().into_iter().filter_map(|source| {
+        let sources = store.search_sources();
+        let all = sources.len();
+        let indexes = sources.into_iter().filter_map(|source| {
             let region = regions.iter().find(|r| r.manifest.id == source.region)?;
             let index = SearchIndex::open(&source.path?).ok()?;
             Some((region.manifest.bbox, Mutex::new(index)))
         });
+        let indexes: Vec<_> = indexes.collect();
         Ok(Maps {
-            indexes: indexes.collect(),
+            unread: all - indexes.len(),
+            indexes,
             store,
             spots: Kept::new(PLACES_KEPT),
             entries: Kept::new(PLACES_KEPT),
             heights: Kept::new(HEIGHTS_KEPT),
         })
+    }
+
+    /// How many regions have no search index that can be read: there settlements have no
+    /// name.
+    pub fn unread_regions(&self) -> usize {
+        self.unread
     }
 
     /// Peaks, passes and huts of a tile, also those on its edge. The search index takes a
@@ -105,17 +116,18 @@ impl Maps {
             };
             let part = |value: i32| f64::from(value) / f64::from(layer.extent);
             for feature in &layer.features {
-                let (Geometry::Point, Some(point)) = (feature.geometry, feature.points.first())
-                else {
-                    continue;
-                };
-                let [right, down] = point.map(part);
-                // The buffer around a tile is the matter of its neighbour.
-                if !(0.0..=1.0).contains(&right) || !(0.0..=1.0).contains(&down) {
+                if feature.geometry != Geometry::Point {
                     continue;
                 }
-                let at = position(z, f64::from(x) + right, f64::from(y) + down);
-                found.extend(read(&feature.props, at));
+                for point in &feature.points {
+                    let [right, down] = point.map(part);
+                    // The buffer around a tile is the matter of its neighbour.
+                    if !(0.0..=1.0).contains(&right) || !(0.0..=1.0).contains(&down) {
+                        continue;
+                    }
+                    let at = position(z, f64::from(x) + right, f64::from(y) + down);
+                    found.extend(read(&feature.props, at));
+                }
             }
         }
         found
@@ -179,26 +191,34 @@ impl Ground for Maps {
             return Vec::new();
         }
         let within_m = within_m.min(FARTHEST_M);
-        let weight = |places: &Vec<Place>| places.len() + 1;
-        let spots = tiles_around(SPOT_ZOOM, at, within_m).into_iter();
-        let spots = spots.map(|tile| self.spots.get(tile, weight, || self.spots_of(tile)));
-        let entries = tiles_around(ENTRY_ZOOM, at, within_m).into_iter();
-        let entries = entries.map(|tile| self.entries.get(tile, weight, || self.entries_of(tile)));
+        // What is beyond may be the same as something within and know its name.
+        let beyond_m = within_m + SAME_HUT_M;
+        let bytes = |places: &Vec<Place>| places.len() * (size_of::<Place>() + NAME_BYTES);
+        let spots = tiles_around(SPOT_ZOOM, at, beyond_m).into_iter();
+        let spots = spots.map(|tile| self.spots.get(tile, bytes, || self.spots_of(tile)));
+        let entries = tiles_around(ENTRY_ZOOM, at, beyond_m).into_iter();
+        let entries = entries.map(|tile| self.entries.get(tile, bytes, || self.entries_of(tile)));
         let mut near: Vec<(f64, Place)> = Vec::new();
         for places in spots.chain(entries) {
             for place in places.iter() {
                 let away = metres(at, place.at);
-                if away <= within_m {
+                if away <= beyond_m {
                     near.push((away, place.clone()));
                 }
             }
         }
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        each_once(near)
+        let near = each_once(near).into_iter();
+        near.take_while(|(away, _)| *away <= within_m)
+            .map(|(_, place)| place)
+            .collect()
     }
 
     fn heights(&self, z: u8, x: u32, y: u32) -> Option<Heights> {
-        let weight = |heights: &Option<Heights>| 1 + heights.as_ref().map_or(0, |h| h.metres.len());
+        let bytes = |heights: &Option<Heights>| {
+            let metres = heights.as_ref().map_or(0, |heights| heights.metres.len());
+            metres * size_of::<f32>()
+        };
         let read = || {
             let tile = self.store.dem_tile(z, x, y)?;
             Some(Heights {
@@ -206,7 +226,7 @@ impl Ground for Maps {
                 metres: tile.heights,
             })
         };
-        self.heights.get((z, x, y), weight, read).as_ref().clone()
+        self.heights.get((z, x, y), bytes, read).as_ref().clone()
     }
 }
 
@@ -266,7 +286,7 @@ fn tidy(name: &str) -> Option<String> {
 
 /// `near`, the nearest first, without what is there twice. The place is that of the
 /// nearer one, the name that of the one with a height.
-fn each_once(near: Vec<(f64, Place)>) -> Vec<Place> {
+fn each_once(near: Vec<(f64, Place)>) -> Vec<(f64, Place)> {
     let mut kept: Vec<(f64, Place)> = Vec::new();
     for (away, place) in near {
         // What is the same is about as far away.
@@ -282,7 +302,7 @@ fn each_once(near: Vec<(f64, Place)>) -> Vec<Place> {
             None => kept.push((away, place)),
         }
     }
-    kept.into_iter().map(|(_, place)| place).collect()
+    kept
 }
 
 fn same(a: &Place, b: &Place) -> bool {
@@ -297,17 +317,21 @@ fn same(a: &Place, b: &Place) -> bool {
     apart <= SAME_SPOT_M || of_one_name
 }
 
-/// Whether two names are the same but for how they are written, or one has more to it,
-/// as the name in another language.
+/// Whether two names are the same but for how they are written, or one has more words to
+/// it, as the name in another language.
 fn alike(a: &str, b: &str) -> bool {
-    let letters = |name: &str| {
+    let words = |name: &str| {
         let name = name.to_lowercase().replace('ä', "ae");
         let name = name.replace('ö', "oe").replace('ü', "ue");
-        normalize(&name).replace(' ', "")
+        format!(" {} ", normalize(&name))
     };
-    let (one, other) = (letters(a), letters(b));
-    let within = |short: &str, long: &str| !short.is_empty() && long.contains(short);
-    a == b || within(&one, &other) || within(&other, &one)
+    let (one, other) = (words(a), words(b));
+    let none = |name: &str| name.trim().is_empty();
+    if none(&one) || none(&other) {
+        return a == b;
+    }
+    let whole = |name: &str| name.replace(' ', "");
+    one.contains(&other) || other.contains(&one) || whole(&one) == whole(&other)
 }
 
 fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -345,45 +369,6 @@ fn tiles_around(zoom: u8, [lat, lon]: [f64; 2], within_m: f64) -> Vec<Tile> {
         }
     }
     tiles
-}
-
-/// What was read of tiles, up to a weight; then it starts anew.
-struct Kept<T> {
-    most: usize,
-    /// And how much they weigh.
-    held: Mutex<(HashMap<Tile, Arc<T>>, usize)>,
-}
-
-impl<T> Kept<T> {
-    fn new(most: usize) -> Self {
-        Kept {
-            most,
-            held: Mutex::new((HashMap::new(), 0)),
-        }
-    }
-
-    fn get(&self, tile: Tile, weight: impl Fn(&T) -> usize, read: impl FnOnce() -> T) -> Arc<T> {
-        let held = || self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(known) = held().0.get(&tile) {
-            return Arc::clone(known);
-        }
-        // Others may ask meanwhile; at worst a tile is read twice.
-        let new = Arc::new(read());
-        let weight = weight(&new);
-        if weight > self.most {
-            return new;
-        }
-        let mut held = held();
-        let (tiles, all) = &mut *held;
-        if *all + weight > self.most {
-            tiles.clear();
-            *all = 0;
-        }
-        if tiles.insert(tile, Arc::clone(&new)).is_none() {
-            *all += weight;
-        }
-        new
-    }
 }
 
 #[cfg(test)]

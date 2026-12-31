@@ -80,12 +80,16 @@ fn a_region_that_is_switched_off_does_not_count() {
     region.dem = vec![(3, 4, 2, heights_png(4, |_, _| 700.0))];
     let data = data_with(vec![region]);
     let store = RegionStore::open(&data.path().join("regions")).unwrap();
-    assert_eq!(around(&Maps::open(data.path()).unwrap(), 100.0).len(), 2);
+    let maps = Maps::open(data.path()).unwrap();
+    assert_eq!(around(&maps, 100.0).len(), 2);
+    assert_eq!(maps.unread_regions(), 0);
+    fs::write(data.path().join("regions/a/search.sqlite"), "no index").unwrap();
 
     store.set_enabled("a", false).unwrap();
     let maps = Maps::open(data.path()).unwrap();
     assert!(around(&maps, 100.0).is_empty());
     assert!(maps.heights(3, 4, 2).is_none());
+    assert_eq!(maps.unread_regions(), 0);
 }
 
 #[test]
@@ -105,6 +109,7 @@ fn damaged_regions_do_not_hide_the_whole_ones() {
     fs::write(data.path().join("regions/a/search.sqlite"), "no index").unwrap();
     let maps = Maps::open(data.path()).unwrap();
     assert_eq!(names(&around(&maps, 100.0)), ["Spitze", "Hütte"]);
+    assert_eq!(maps.unread_regions(), 1);
     assert_eq!(maps.heights(3, 4, 2).unwrap().metres, [700.0; 4]);
 }
 

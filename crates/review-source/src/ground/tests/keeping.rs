@@ -3,11 +3,13 @@
 use std::cell::Cell;
 
 use super::*;
+use crate::ground::kept::TILE_BYTES;
 
 #[test]
 fn a_tile_is_read_once_up_to_a_bound() {
     let reads = Cell::new(0);
-    let kept = Kept::new(10);
+    // Room for two and ten bytes of what they hold.
+    let kept = Kept::new(2 * TILE_BYTES + 10);
     let get = |x: u32, weight: usize| {
         let read = || {
             reads.set(reads.get() + 1);
@@ -24,8 +26,19 @@ fn a_tile_is_read_once_up_to_a_bound() {
     assert_eq!(get(3, 1), 3);
     assert_eq!((get(3, 1), get(1, 4)), (3, 4));
     // Heavier than all that may be kept.
-    assert_eq!((get(4, 11), get(4, 11)), (5, 6));
+    let all = TILE_BYTES + 11;
+    assert_eq!((get(4, all), get(4, all)), (5, 6));
     assert_eq!(get(3, 1), 6);
+}
+
+/// There are many where no map is.
+#[test]
+fn tiles_without_anything_take_room_too() {
+    let kept: Kept<()> = Kept::new(3 * TILE_BYTES);
+    for x in 0..100 {
+        kept.get((14, x, 0), |()| 0, || ());
+        assert!(kept.held.lock().unwrap().0.len() <= 3);
+    }
 }
 
 /// The archives are empty meanwhile.

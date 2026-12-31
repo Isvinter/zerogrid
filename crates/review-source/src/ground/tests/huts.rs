@@ -74,8 +74,9 @@ fn a_hut_of_map_and_index_is_there_once() {
     let here = spot([2048, 2048]);
     for name in [
         "Müller-Hütte - Rifugio Esempio",
-        "Müllerhütte",
+        "Müller Hütte",
         "MUELLER HUETTE",
+        "Muellerhuette Rifugio esempio",
         "Rifugio Esempio",
     ] {
         let near = region(&[drawn(190.0, &long)], vec![hut(name, here)]);
@@ -86,7 +87,7 @@ fn a_hut_of_map_and_index_is_there_once() {
     // It stays where the nearer one is, so that it is as near as was asked for.
     let data = data_with(vec![region(
         &[drawn(190.0, &long)],
-        vec![hut("Müllerhütte", here)],
+        vec![hut("Müller Hütte", here)],
     )]);
     let found = around(&Maps::open(data.path()).unwrap(), 500.0);
     assert!(metres(found[0].at, here) < 1.0);
@@ -107,6 +108,9 @@ fn two_huts_stay_two() {
     let apart = region(&[drawn(210.0, &props)], vec![hut("Obere Hütte", here)]);
     let both = owned(&[("Obere Hütte", None), ("Obere Hütte", Some(1900))]);
     assert_eq!(told(apart), both);
+    // The word of one is only a part of a word of the other.
+    let part = region(&[drawn(60.0, &props)], vec![hut("Obere Hüttenalm", here)]);
+    assert_eq!(told(part).len(), 2);
     // Names without a letter are like no other.
     let odd = region(&[drawn(60.0, &props)], vec![hut("+++", here)]);
     let both = owned(&[("+++", None), ("Obere Hütte", Some(1900))]);
@@ -149,4 +153,25 @@ fn a_restaurant_with_the_name_of_a_hut_is_one_high_up() {
     // How high the ground is there is not what the hut says of itself.
     let hut = restaurant("Musterhütte", "amenity=restaurant", Some(2000.0));
     assert_eq!(hut, owned(&[("Musterhütte", None)]));
+}
+
+/// Whether a hut is asked for from near or from far, it is called the same.
+#[test]
+fn the_radius_does_not_change_a_name() {
+    let props = [
+        ("kind", Text("alpine_hut")),
+        ("name", Text("Musterhütte am See")),
+        ("ele", Whole(1900)),
+    ];
+    let here = spot([2048, 2048]);
+    let entries = vec![hut("Musterhütte", north(here, 90.0))];
+    let data = data_with(vec![region(&[drawn(110.0, &props)], entries)]);
+    let maps = Maps::open(data.path()).unwrap();
+    // One of the two is within 100 m, the other is not.
+    for within_m in [100.0, 120.0, 500.0] {
+        let found = around(&maps, within_m);
+        assert_eq!(names(&found), ["Musterhütte am See"], "{within_m}");
+        assert_eq!(found[0].ele, Some(1900));
+    }
+    assert!(around(&maps, 89.0).is_empty());
 }

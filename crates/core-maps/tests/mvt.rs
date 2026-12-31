@@ -210,3 +210,25 @@ fn a_damaged_tile_never_panics() {
         }
     }
 }
+
+/// Each feature has a copy of its properties, so a small tile could fill the memory.
+#[test]
+fn what_a_layer_takes_up_is_bounded() {
+    let long = "x".repeat(1 << 20);
+    let mut layer = Vec::new();
+    field(&mut layer, 1, b"spots");
+    for _ in 0..200 {
+        let spot = feature(&[0, 0], 1, &[command(1, 1), zigzag(3), zigzag(4)]);
+        field(&mut layer, 2, &spot);
+    }
+    field(&mut layer, 3, b"name");
+    let mut value = Vec::new();
+    field(&mut value, 1, long.as_bytes());
+    field(&mut layer, 4, &value);
+    let mut tile = Vec::new();
+    field(&mut tile, 3, &layer);
+    let features = decode(&tile).remove(0).features;
+    assert!((20..=64).contains(&features.len()), "{}", features.len());
+    assert!(features.iter().all(|f| f.props["name"] == json!(long)));
+    assert!(features.iter().all(|f| f.points == [[3, 4]]));
+}

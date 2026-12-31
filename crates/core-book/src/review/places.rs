@@ -6,7 +6,7 @@ pub trait Ground {
     /// Peaks, passes, huts and settlements within `within_m`, the nearest first.
     fn places(&self, at: [f64; 2], within_m: f64) -> Vec<Place>;
     /// Heights in metres of a tile of the web mercator grid, row by row; `None` where
-    /// there is no model.
+    /// there is no model. Each call copies them: who needs them again keeps them.
     fn heights(&self, z: u8, x: u32, y: u32) -> Option<Heights>;
 }
 
