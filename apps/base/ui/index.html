@@ -136,7 +136,18 @@
           <div class="row">
             <button id="flight-add" type="button" data-i18n="flights.add"></button>
             <button id="track-import" class="primary" data-i18n="tours.import"></button>
+            <button id="tour-list-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
           </div>
+          <form id="tour-sports" novalidate hidden>
+            <label class="stacked">
+              <span id="tour-sports-title"></span>
+              <select id="tour-sports-activity" autocomplete="off"></select>
+            </label>
+            <div class="row">
+              <button id="tour-sports-cancel" type="button" data-i18n="tours.sports.cancel"></button>
+              <button id="tour-sports-save" type="submit" class="primary" data-i18n="tours.sports.save"></button>
+            </div>
+          </form>
           <form id="flight-new" novalidate hidden>
             <div class="fields">
               <label class="stacked">
@@ -190,6 +201,24 @@
             </form>
           </div>
           <ul id="track-list" class="zg-list" role="listbox" tabindex="-1"></ul>
+        </section>
+
+        <!-- "Touren prüfen", in place of the list; an open tour covers it. -->
+        <section id="tour-check" aria-labelledby="tour-check-title" hidden>
+          <header class="tour-head">
+            <button id="tour-check-back" class="zg-back" type="button" data-i18n="tours.back"></button>
+            <h2 id="tour-check-title" tabindex="-1" data-i18n="tours.check.title"></h2>
+          </header>
+          <div id="tour-check-body">
+            <div id="tour-check-groups"></div>
+            <p id="tour-check-note" hidden></p>
+            <div id="tour-check-found" role="status">
+              <p id="tour-check-nothing" hidden></p>
+              <p id="tour-check-checked" hidden></p>
+              <p id="tour-check-waiting" hidden></p>
+            </div>
+            <button id="tour-check-again" type="button" data-i18n="tours.check.again" hidden></button>
+          </div>
         </section>
 
         <section id="track-detail" hidden>

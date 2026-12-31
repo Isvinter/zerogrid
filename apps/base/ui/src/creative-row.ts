@@ -33,10 +33,10 @@ export class ProgressBox {
 }
 
 /** Makes `more` a "⋯" button; no `items`: it does nothing. */
-export function menuOf(more: HTMLElement, items: () => BarAction[]): void {
+export function menuOf(more: HTMLElement, items: () => BarAction[], label = t("action.more")): void {
   more.innerHTML = icon("more", 18);
-  more.title = t("action.more");
-  more.setAttribute("aria-label", t("action.more"));
+  more.title = label;
+  more.setAttribute("aria-label", label);
   more.addEventListener("click", () => {
     if (more.getAttribute("aria-expanded") === "true") {
       closeMenu(more);

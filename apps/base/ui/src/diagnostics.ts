@@ -72,6 +72,9 @@
  *  - OUTDOOR_SELFTEST_TOUR_PHOTOS=1: import many GPX files, and the photos of a photo
  *    folder in the tours and flights they were taken on, report, exit, see
  *    tour-photos-selftest.ts.
+ *  - OUTDOOR_SELFTEST_TOUR_CHECK=1: "Touren prüfen" and the sport of many tours at
+ *    once, with invented tours stored with the wrong sport, report, exit, see
+ *    tour-check-selftest.ts.
  *  - OUTDOOR_SELFTEST_FLIGHTMAP=<folder>: the flight map (`fixtures`): airspace hint,
  *    drawing and popup, planning before the popup, the automatic switch to the flight map
  *    for flights, then the 3D replay of a flight with real mouse, wheel and keyboard events
@@ -116,6 +119,7 @@ import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
 import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import { tourCheckSelfTest } from "./tour-check-selftest";
 import { tourPhotosSelfTest, type TourPhotosSetup } from "./tour-photos-selftest";
 import type { CalendarView } from "./calendar-view";
 import type { PeopleSettings } from "./people-settings";
@@ -6290,6 +6294,7 @@ export async function runDiagnostics(
   if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
   const tourFiles = await invoke<TourPhotosSetup | null>("selftest_tour_photos");
   if (tourFiles) return tourPhotosSelfTest({ view, tours: toursPanel, folders }, tourFiles);
+  if (await invoke<boolean>("selftest_tour_check")) return tourCheckSelfTest(toursPanel);
   const flightMap = await invoke<string | null>("selftest_flightmap");
   if (flightMap) return flightMapSelfTest({ view, tours: toursPanel, regions, airspace, replay, dir: flightMap });
   const transfer = await invoke<string | null>("selftest_transfer");

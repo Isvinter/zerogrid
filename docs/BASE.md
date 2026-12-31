@@ -179,6 +179,27 @@ gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ih
   Geräte, die Statistik zieht nach. Ein Name oder eine Notiz, die gerade getippt wird, wird
   vorher gespeichert. Sind die Punkte einer abgeglichenen Tour noch nicht auf diesem Rechner,
   sind beide Auswahlen gesperrt, bis der Abgleich sie geholt hat. Flüge haben keine Auswahl.
+- **Sportart mehrerer Touren:** Hake die Touren in der Liste an und wähle „⋯ → Sportart ändern …“ neben
+  „Importieren …“. Danach wählst du die Sportart und klickst auf „Ändern“. Bis dahin kannst du noch Haken setzen und
+  wegnehmen, die Zahl über der Auswahl zählt mit. Angehakte Touren, die der Filter gerade ausblendet, bleiben, wie sie
+  sind, Flüge auch. Die Meldungszeile sagt, wie viele Touren geändert sind und ob welche nicht gingen. Der Abgleich
+  bringt die neue Sportart nach Trail wie bei einer einzelnen Tour.
+- **Touren prüfen:** „⋯ → Touren prüfen …“ neben „Importieren …“ sucht Touren, deren Tempo nicht zu ihrer Sportart
+  passt. **Ohne deinen Klick ändert Base nichts.** Ein Klick auf eine Zeile öffnet die Tour, „‹“ führt zurück.
+  - **Vielleicht Longboard:** flach und gleichmäßig gerollt. Dafür braucht Base unter „Longboard seit“ den Tag, seit
+    dem du Longboard fährst; Touren davor schlägt es nicht vor. Fährst du Longboard, trag das Datum zuerst ein: Ohne
+    Datum stehen Longboard-Touren, die als Wandern gespeichert sind, angehakt unter „Vielleicht Rad“.
+  - **Vielleicht Rad:** als Wandern gespeichert, aber zu schnell dafür.
+  - **Vielleicht Auto:** mindestens die Hälfte der Strecke schneller als 60 km/h, ohne dass es richtig bergab ging. Gehört
+    die Fahrt nicht in deine Touren, öffne sie und lösche sie mit „⋯ → Löschen“.
+  - **Ein Stück mit dem Auto?** Nur ein kleinerer Teil war so schnell, etwa die Heimfahrt. Base schneidet Touren nicht:
+    Das Stück bleibt in der Tour und zählt mit.
+  - **Ändern:** Der Knopf über einer Gruppe, etwa „22 zu Longboard ändern“, ändert alle angehakten Touren darunter. Nimm
+    vorher den Haken weg, wo der Vorschlag nicht stimmt. Longboard-Touren, die als Rad gespeichert sind, haben am Anfang
+    keinen Haken. Der Abgleich bringt die Änderungen nach Trail.
+  - **Stimmt so:** Die Tour bleibt, wie sie ist, und Base zeigt sie hier nie wieder. Das merkt sich Base nur auf diesem
+    Rechner.
+  - Sind die Punkte einer Tour noch nicht auf diesem Rechner, prüft Base sie nicht und sagt unten, wie viele es sind.
 - **Fotos:** Die Fotos der offenen Tour stehen im Reiter „Fotos (n)“ als Raster und im
   Filmstreifen über der Karte, die aller angezeigten Touren als Pins auf der Karte. Ein Klick auf
   ein Foto im Raster oder im Filmstreifen öffnet dieselbe große Fotoansicht; das offene Foto ist

@@ -1,7 +1,7 @@
 //! What the pilot enters: flights without a track, the fields of all flights
 //! and the starting value of the log.
 
-use core_storage::{FlightFields, FlightRow, HandTime, Launch, Scope, Storage, StorageError};
+use core_storage::{FlightFields, FlightRow, HandTime, Launch, Storage, StorageError};
 use core_track::{Activity, Track};
 use serde::{Deserialize, Serialize};
 use time::{Date, Month};
@@ -10,10 +10,10 @@ use uuid::Uuid;
 use super::flight_values;
 use super::same::settled;
 use crate::app::now_ms;
-use crate::{App, AppError};
+use crate::{App, AppError, account_setting};
 
 /// Settings key holding the [`StartValue`] as JSON for the entries without
-/// owner; an account's key adds `:` and its id, see [`start_value_key`].
+/// owner; an account's key adds its id, see [`account_setting::key`].
 const START_VALUE_KEY: &str = "flight_start_value";
 const MAX_START_FLIGHTS: u32 = 100_000;
 const MAX_START_MINUTES: u32 = 6_000_000;
@@ -91,7 +91,8 @@ impl App {
         let json = serde_json::to_string(&value)
             .map_err(|e| StorageError::Invalid(format!("starting value: {e}")))?;
         let mut inner = self.shared.inner();
-        let key = start_value_key(inner.storage.scope()).ok_or(StorageError::NoOwner)?;
+        let key = account_setting::key(START_VALUE_KEY, inner.storage.scope())
+            .ok_or(StorageError::NoOwner)?;
         Ok(inner.storage.set_setting(&key, &json, now_ms())?)
     }
 }
@@ -132,51 +133,13 @@ fn change_row(storage: &mut Storage, id: Uuid, change: FlightChange) -> Result<(
 /// if every flight on the device is the account's (at least one): it is
 /// that pilot's. Otherwise it stays where it is.
 pub(crate) fn start_value(storage: &mut Storage) -> Result<StartValue, StorageError> {
-    let Some(key) = start_value_key(storage.scope()) else {
-        return Ok(StartValue::default());
-    };
-    let json = match storage.setting(&key)? {
-        Some(json) => Some(json),
-        None => take_over_start_value(storage, &key)?,
-    };
+    let owners = Storage::flight_owners_of_all_owners;
+    let json = account_setting::read(storage, START_VALUE_KEY, owners)?;
     let Some(json) = json else {
         return Ok(StartValue::default());
     };
     serde_json::from_str(&json)
         .map_err(|e| StorageError::Corrupt(format!("starting value of the flight log: {e}")))
-}
-
-/// The settings key of the start value of `scope`; `None` signed out.
-fn start_value_key(scope: Scope) -> Option<String> {
-    match scope {
-        Scope::Unowned => Some(START_VALUE_KEY.to_owned()),
-        Scope::Owner(user) => Some(format!("{START_VALUE_KEY}:{}", user.simple())),
-        Scope::Nobody => None,
-    }
-}
-
-/// Moves the start value without owner to `key`, the account's, if all
-/// flights on the device are the account's; the moved value, if any.
-fn take_over_start_value(storage: &mut Storage, key: &str) -> Result<Option<String>, StorageError> {
-    let Scope::Owner(user) = storage.scope() else {
-        return Ok(None);
-    };
-    let moved = storage.transaction(|storage| {
-        if storage.setting(key)?.is_some() {
-            return Ok(None);
-        }
-        let Some(old) = storage.setting(START_VALUE_KEY)? else {
-            return Ok(None);
-        };
-        let owners = storage.flight_owners_of_all_owners()?;
-        if owners.is_empty() || owners.iter().any(|owner| *owner != Some(user)) {
-            return Ok(None);
-        }
-        storage.set_setting(key, &old, now_ms())?;
-        storage.delete_setting(START_VALUE_KEY)?;
-        Ok::<_, StorageError>(Some(old))
-    });
-    moved.map_err(|aborted| aborted.error)
 }
 
 /// Fields of a new flight: from the file, else (always for the launch) from
@@ -233,7 +196,7 @@ fn filled(text: &str) -> Option<String> {
 }
 
 fn check_hand(hand: &HandTime) -> Result<(), AppError> {
-    if !is_date(&hand.date) {
+    if day_of(&hand.date).is_none() {
         return Err(AppError::FlightInvalid("no such date"));
     }
     match hand.duration_s {
@@ -245,20 +208,17 @@ fn check_hand(hand: &HandTime) -> Result<(), AppError> {
     }
 }
 
-/// Whether `text` is `YYYY-MM-DD` and names a day that exists.
-fn is_date(text: &str) -> bool {
+/// The day `text` names as `YYYY-MM-DD`, if it exists.
+pub(crate) fn day_of(text: &str) -> Option<Date> {
     let number = |digits: &str| -> Option<u16> {
         let only_digits = digits.bytes().all(|b| b.is_ascii_digit());
         only_digits.then(|| digits.parse().ok()).flatten()
     };
-    let parse = || {
-        let [year, month, day] = text.split('-').collect::<Vec<_>>().try_into().ok()?;
-        if [year, month, day].map(str::len) != [4, 2, 2] {
-            return None;
-        }
-        let month = Month::try_from(u8::try_from(number(month)?).ok()?).ok()?;
-        let day = u8::try_from(number(day)?).ok()?;
-        Date::from_calendar_date(i32::from(number(year)?), month, day).ok()
-    };
-    parse().is_some()
+    let [year, month, day] = text.split('-').collect::<Vec<_>>().try_into().ok()?;
+    if [year, month, day].map(str::len) != [4, 2, 2] {
+        return None;
+    }
+    let month = Month::try_from(u8::try_from(number(month)?).ok()?).ok()?;
+    let day = u8::try_from(number(day)?).ok()?;
+    Date::from_calendar_date(i32::from(number(year)?), month, day).ok()
 }

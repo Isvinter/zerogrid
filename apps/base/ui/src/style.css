@@ -107,6 +107,10 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #track-list { flex: 1 0 0; min-height: 160px; overflow-y: auto; }
 #track-list input[type="checkbox"] { flex: none; width: 13px; height: 13px; margin: 0; }
 #track-list input[type="checkbox"]:disabled { opacity: 1; cursor: default; }
+/* An empty box has an edge of its own that is not seen on a light row. WebKitGTK draws no border or shadow at it. */
+:is(#track-list, #tour-check) input[type="checkbox"]:not(:checked, :focus-visible) {
+  outline: 1px solid var(--muted); outline-offset: -1px; border-radius: 3px;
+}
 /* As far right as with a box. */
 #track-list .no-track .zg-list-head { padding-left: calc(2 * var(--zg-space-3) + 13px); }
 #track-list :is(.zg-list-title, .zg-list-facts) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -129,8 +133,30 @@ input[type="text"], input[type="password"] { width: 100%; margin-bottom: 8px; }
 #flight-start { margin-top: 8px; }
 #flight-start input { width: 90px; flex: none; margin: 0; }
 input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--danger); }
-#flight-new { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
-#flight-new .row { margin: 8px 0 0; }
+:is(#flight-new, #tour-sports) { border: 1px solid var(--line); border-radius: var(--zg-radius-tile); padding: 7px 9px; margin-bottom: 8px; }
+:is(#flight-new, #tour-sports) .row { margin: 8px 0 0; }
+/* "Touren prüfen": its title and "‹" stay, the groups scroll below them. */
+#tour-check { flex: 1 0 auto; display: flex; flex-direction: column; gap: 8px; }
+#tour-check[hidden] { display: none; }
+#tour-check-title { margin: 0; color: var(--text); font-size: 17px; font-weight: 700; letter-spacing: normal; text-transform: none; }
+#tour-check-title:focus { outline: none; }
+#tour-check-body { flex: 1 0 0; min-height: 160px; overflow-y: auto; }
+.tour-check-group { margin-bottom: 14px; }
+.tour-check-group h3 { margin: 0 0 6px; font-size: 14px; }
+.tour-check-group > .primary { margin-bottom: 8px; }
+.tour-check-since { margin-bottom: 8px; }
+.tour-check-since label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tour-check-since label span { color: var(--muted); }
+.tour-check-since .zg-form-error { margin-top: 4px; }
+#tour-check-note, #tour-check-found p { margin: 0 0 8px; color: var(--muted); }
+#tour-check .zg-list-row { cursor: pointer; }
+#tour-check .zg-list-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#tour-check .zg-list-row input { flex: none; width: 13px; height: 13px; margin: 0; }
+#tour-check .zg-list-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* What is odd about the tour, and "Stimmt so"; a long line wraps beside the button. */
+#tour-check .zg-list-progress { display: flex; align-items: center; gap: 8px; margin-top: -6px; }
+#tour-check .zg-list-progress span { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; text-wrap: balance; }
+#tour-check .zg-list-progress button { flex: none; }
 /* Two in a row, also where the second one is hidden. */
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 8px; margin-bottom: 8px; }
 .fields[hidden] { display: none; }

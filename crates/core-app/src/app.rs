@@ -513,6 +513,44 @@ impl Inner {
         Ok(Some(self.storage.track(id)?))
     }
 
+    /// The track whose activity is to be changed: not the one being recorded,
+    /// a flight, or one whose points are not here.
+    pub(crate) fn changeable_track(&self, id: Uuid) -> Result<Track, AppError> {
+        if self.recording_track() == Some(id) {
+            return Err(AppError::RecordingActive);
+        }
+        if self.storage.track(id)?.activity == Activity::Flight {
+            return Err(AppError::FlightActivity);
+        }
+        not_without_points(&self.storage, id)?;
+        Ok(self.storage.load_track(id)?)
+    }
+
+    /// Gives all sections of `track` but rests, and the track itself, the
+    /// activity and the statistics that go with it: all of it or nothing.
+    pub(crate) fn give_activity(
+        &mut self,
+        id: Uuid,
+        mut track: Track,
+        activity: Activity,
+    ) -> Result<(), AppError> {
+        let now = now_ms();
+        let changed = self.storage.transaction(|storage| {
+            for (seq, segment) in track.segments.iter_mut().enumerate() {
+                if segment.is_rest() || segment.activity == Some(activity) {
+                    continue;
+                }
+                storage.set_segment_activity(id, seq, activity, now)?;
+                segment.activity = Some(activity);
+            }
+            // Rest sections keep theirs; without sections the track takes it all the same.
+            track.activity = Some(activity);
+            let values = tour_values(&track);
+            storage.set_track_activity(id, first_activity(&track), &values, now)
+        });
+        changed.map_err(|aborted| aborted.error.into())
+    }
+
     /// Stores the statistics of a track, the sum of its sections, and the activity
     /// of its first section as that of the track.
     fn store_stats(&mut self, id: Uuid, track: &Track, now: i64) -> Result<(), AppError> {
@@ -983,26 +1021,8 @@ impl App {
     ) -> Result<TrackRecord, AppError> {
         no_flight(activity)?;
         let mut inner = self.shared.inner();
-        if inner.recording_track() == Some(id) {
-            return Err(AppError::RecordingActive);
-        }
-        if inner.storage.track(id)?.activity == Activity::Flight {
-            return Err(AppError::FlightActivity);
-        }
-        not_without_points(&inner.storage, id)?;
-        let mut track = inner.storage.load_track(id)?;
-        let now = now_ms();
-        for seq in 0..track.segments.len() {
-            let segment = &track.segments[seq];
-            if segment.is_rest() || segment.activity == Some(activity) {
-                continue;
-            }
-            inner.storage.set_segment_activity(id, seq, activity, now)?;
-            track.segments[seq].activity = Some(activity);
-        }
-        // Rest sections keep theirs; without sections the track takes it all the same.
-        track.activity = Some(activity);
-        inner.store_stats(id, &track, now)?;
+        let track = inner.changeable_track(id)?;
+        inner.give_activity(id, track, activity)?;
         self.shared.changed_locally();
         Ok(inner.storage.track(id)?)
     }

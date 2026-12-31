@@ -11,7 +11,8 @@
 
 use std::fs;
 
-use core_storage::Scope;
+use core_storage::{Scope, Storage, StorageError};
+use uuid::Uuid;
 
 use super::files::SYNC_DIR;
 use super::message_files;
@@ -19,7 +20,7 @@ use crate::accounts::address_in;
 use crate::farewell::{self, Farewell};
 use crate::flights::files;
 use crate::media::remove_media_files_named;
-use crate::{App, AppError};
+use crate::{App, AppError, tour_check};
 
 impl App {
     /// Removes the open account with everything it owns from this device and signs the device out
@@ -61,7 +62,7 @@ impl App {
                 return Err(AppError::RecordingActive);
             }
             let tracks = inner.storage.list_tracks()?;
-            let (media, recordings) = inner.storage.purge_owner(user)?;
+            let (media, recordings) = purge(&mut inner.storage, user)?;
             let scope = match inner.storage.list_accounts()?.is_empty() {
                 true => Scope::Unowned,
                 false => Scope::Nobody,
@@ -82,6 +83,17 @@ impl App {
         remove_partial_downloads(&data_dir.join(SYNC_DIR));
         Ok(())
     }
+}
+
+/// Removes the rows of `user`, and what it said about its tours with them.
+fn purge(storage: &mut Storage, user: Uuid) -> Result<(Vec<String>, Vec<Uuid>), StorageError> {
+    let purged = storage.transaction(|storage| {
+        if let Some(key) = tour_check::settings_key(Scope::Owner(user)) {
+            storage.delete_setting(&key)?;
+        }
+        storage.purge_owner(user)
+    });
+    purged.map_err(|aborted| aborted.error)
 }
 
 /// Deletes the files of downloads not yet complete: `.part` files and their copies.

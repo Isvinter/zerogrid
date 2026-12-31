@@ -692,6 +692,33 @@ fn migration_13_adds_the_columns_and_keeps_tours() {
 }
 
 #[test]
+fn finished_tours_are_named_whatever_is_wrong_with_them() {
+    let path = temp_db("finished-tours");
+    let mut db = Storage::open(&path).unwrap();
+    let mut add = |activity, state| db.create_track(None, activity, state, 1).unwrap();
+    let fine = add(Activity::Hike, TrackState::Finished);
+    let damaged = add(Activity::Hike, TrackState::Finished);
+    let gone = add(Activity::Hike, TrackState::Finished);
+    add(Activity::Flight, TrackState::Finished);
+    add(Activity::Hike, TrackState::Recording);
+    db.delete_track(gone, 2).unwrap();
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE tracks SET stats_json = '{' WHERE id = ?1",
+            [damaged],
+        )
+        .unwrap();
+    assert!(db.list_tracks().is_err());
+
+    let mut ids = db.finished_tours().unwrap();
+    ids.sort();
+    assert_eq!(ids, [fine, damaged]);
+    db.set_scope(Scope::Nobody);
+    assert!(db.finished_tours().unwrap().is_empty());
+}
+
+#[test]
 fn import_stores_sections_with_the_stats() {
     let mut db = Storage::open_in_memory().unwrap();
     let track = two_segment_track();

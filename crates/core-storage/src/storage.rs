@@ -620,6 +620,17 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// The finished tours (no flights), whatever else is wrong with their rows.
+    pub fn finished_tours(&self) -> Result<Vec<Uuid>, StorageError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT id FROM tracks
+             WHERE deleted_at IS NULL AND state = 'finished' AND activity <> 'flight' AND {}",
+            self.scope.owns("owner")
+        ))?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The number of sections of each finished track that is not deleted,
     /// rests included; what [`TourSections::fits`] wants.
     pub fn segment_counts(&self) -> Result<HashMap<Uuid, usize>, StorageError> {

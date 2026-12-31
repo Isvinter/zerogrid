@@ -38,6 +38,8 @@ mod share;
 mod stats;
 mod sync;
 mod tiles;
+mod tour_check;
+mod tour_check_selftest;
 mod tour_photos_selftest;
 mod tours;
 mod transfer;
@@ -71,6 +73,7 @@ fn main() -> ExitCode {
         .and_then(|()| people_selftest::check_folder())
         .and_then(|()| calendar_selftest::check_folder())
         .and_then(|()| tour_photos_selftest::check_folder())
+        .and_then(|()| tour_check_selftest::check_folder())
     {
         println!("{}", serde_json::json!({ "ok": false, "error": reason }));
         return ExitCode::FAILURE;
@@ -149,8 +152,10 @@ fn main() -> ExitCode {
             commands::selftest_flightmap_region(&dir)?;
             commands::selftest_publish_region(&dir)?;
             book_selftest::selftest_books_region(&dir)?;
+            tour_check_selftest::selftest_tour_check_region(&dir)?;
             let core = App::open(&dir.join("outdoor.sqlite"), listener.clone())?;
             selftest::quick_sync_for_selftest(&core);
+            tour_check_selftest::start(&core)?;
             viewer.refresh(&core);
             let mut books = books::Books::new(&dir);
             books.claim(viewer.scope());
@@ -395,6 +400,10 @@ fn main() -> ExitCode {
             body::body_save,
             body::body_give_password,
             tours::track_set_extra_load,
+            tour_check::tours_check,
+            tour_check::tours_longboard_since,
+            tour_check::tours_fine,
+            tour_check::tours_set_activity,
             whisper::whisper_status,
             whisper::whisper_download_model,
             whisper::whisper_cancel,
@@ -499,6 +508,7 @@ fn main() -> ExitCode {
             calendar_selftest::selftest_calendar_do,
             tour_photos_selftest::selftest_tour_photos,
             tour_photos_selftest::selftest_tour_photos_do,
+            tour_check_selftest::selftest_tour_check,
             selftest::selftest_server_user,
             selftest::selftest_focus,
             selftest::selftest_lose_message_file,

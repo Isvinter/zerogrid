@@ -29,7 +29,7 @@ pub(crate) use import::{
     apply_recording, create_flight, data_of, import_flight_in, read_flight, read_original,
 };
 pub use logbook::{FlightChange, StartValue};
-pub(crate) use logbook::{edited, start_value};
+pub(crate) use logbook::{day_of, edited, start_value};
 pub(crate) use same::{next_readable, settled, without_recording};
 
 /// The id of the flight a recording gets when it becomes a flight of its own.

@@ -132,6 +132,39 @@ export interface AddedPhotos {
   failed: string[];
 }
 
+/** What the pace of a recording looks like, where that does not fit its sport. */
+export type Hint = "longboard" | "bike" | "car" | "partly_car";
+
+/** A tour whose pace does not fit its sport. */
+export interface Suspect {
+  id: string;
+  hint: Hint;
+  /** The one it is stored with. */
+  activity: Activity;
+  distance_m: number;
+  median_kmh: number;
+  /** Way of the stretches that only a car explains. */
+  car_m: number;
+}
+
+export interface TourCheck {
+  /** Newest first. */
+  suspects: Suspect[];
+  /** The day of the first longboard tour, `YYYY-MM-DD`; without it none is looked for. */
+  longboard_since: string | null;
+  /** Tours that were judged, and those marked as fine. */
+  checked: number;
+  /** Tours whose points are not on this computer or that cannot be read. */
+  waiting: number;
+}
+
+/** What became of the tours that were to have another sport. */
+export interface SportsChanged {
+  /** Those that have it now, also if they had it before. */
+  changed: string[];
+  failed: number;
+}
+
 export type ImportMode = "default" | "replace_track" | "recreate";
 
 /** What came of a GPX file. */
@@ -1304,6 +1337,16 @@ export const api = {
   bodyGivePassword: (password: string) => invoke<BodyState>("body_give_password", { password }),
   trackSetSectionActivity: (id: string, index: number, activity: Activity) =>
     invoke<TrackDetail>("track_set_section_activity", { id, index, activity }),
+  /** Judges the pace of all tours; changes nothing. `account`, here and in the next three, as in `trackImportGpx`. */
+  toursCheck: (account: string | null) => invoke<TourCheck>("tours_check", { account }),
+  /** `day`: `YYYY-MM-DD`; `null`: there are no longboard tours. */
+  toursLongboardSince: (day: string | null, account: string | null) =>
+    invoke<void>("tours_longboard_since", { day, account }),
+  /** These tours are no suspects any more. */
+  toursFine: (ids: string[], account: string | null) => invoke<void>("tours_fine", { ids, account }),
+  /** Like `trackSetActivity` for many tours; one that cannot be changed is counted, and the others go on. */
+  toursSetActivity: (ids: string[], activity: Activity, account: string | null) =>
+    invoke<SportsChanged>("tours_set_activity", { ids, activity, account }),
   /** Whether a tour taken over from a message counts in statistics and records. */
   trackSetCounts: (track: string, counts: boolean) => invoke<void>("track_set_counts", { track, counts }),
   trackDelete: (id: string) => invoke<void>("track_delete", { id }),
