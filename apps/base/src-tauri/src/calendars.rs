@@ -32,6 +32,7 @@ use self::check::LastModels;
 use self::forms::{CalendarsOverview, OpenCalendar, PresetView, RunningCalendar};
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::following::Following;
 use crate::library::notes::Notes;
 use crate::making::{FreeSpace, Making, Step, What, busy, copied, is_short_of_room};
 use crate::page_pictures::Pages;

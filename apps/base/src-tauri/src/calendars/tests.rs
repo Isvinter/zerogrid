@@ -88,7 +88,7 @@ fn switch<T>(
 
 fn remove(place: &Place, accounts: &Accounts, password: &str) -> CommandResult<Removed> {
     switch(place, accounts, |app| {
-        remove_account(app, &place.calendars, &place.photos, password)
+        remove_account(app, place.belongings(), password)
     })
 }
 
@@ -138,7 +138,7 @@ fn a_sign_in_asks_before_it_takes_calendars_over() {
     ];
     for (add, wanted) in adds {
         let place = Place::new();
-        let ask = |claim| ask_to_take_over(&place.app, &place.calendars, &place.photos, claim);
+        let ask = |claim| ask_to_take_over(&place.app, place.belongings(), claim);
         place.app.set_account_server("http://base.invalid").unwrap();
         // Those of others are nothing to be told of.
         add_calendar(&place, KIM);
@@ -177,7 +177,7 @@ fn calendars_are_asked_for_though_the_folders_are_meant_for_somebody() {
     // As a sign-in leaves it that could not take them over.
     let noted = format!("{{\"claim_for\":\"{ALEX}\"}}");
     fs::write(place.dir.join("photos-pending.json"), noted).unwrap();
-    let asked = ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
+    let asked = ask_to_take_over(&place.app, place.belongings(), false);
     assert_eq!(asked.unwrap_err().claim.unwrap().calendars, 1);
 }
 
@@ -195,7 +195,7 @@ fn both_questions_tell_of_a_list_that_cannot_be_read() {
         assert_eq!(place.calendars.count(OF_ALEX), unread(0));
         assert_eq!(place.calendars.count(KIM), count(0, 0));
         // Before a sign-in, also if there is nothing else.
-        let ask = || ask_to_take_over(&place.app, &place.calendars, &place.photos, false);
+        let ask = || ask_to_take_over(&place.app, place.belongings(), false);
         ask().unwrap();
         fs::write(file("preset.json".to_owned()), bytes).unwrap();
         let claim = ask().unwrap_err().claim.unwrap();

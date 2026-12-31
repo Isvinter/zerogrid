@@ -1,5 +1,5 @@
-//! The pictures of pages and photos that the `book` and the `calendar` scheme
-//! serve: only to their account, and never kept by the page.
+//! The pictures of pages and photos that the `book`, the `calendar` and the `review`
+//! scheme serve: only to their account, and never kept by the page.
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -25,7 +25,7 @@ static SHRINKING: Slots = Slots::new(4);
 /// `None`: there is no such picture; `Some(None)`: it cannot be drawn.
 pub type Found = Option<Option<Vec<u8>>>;
 
-/// A book or a calendar, the key of the page and the width of the picture.
+/// A book, a calendar or a review, the key of the page and the width of the picture.
 type Key = (Uuid, String, u32);
 
 /// The pictures drawn last, the latest at the end.

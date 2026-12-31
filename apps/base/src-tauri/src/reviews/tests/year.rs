@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use core_app::MediaInput;
+use core_book::Progress;
 use core_book::review::{Extent, OutlineEdit, ReviewAsked, ReviewKind, ReviewOrder};
 use core_storage::{MediaKind, MediaSource};
 use photo_library::Label;
@@ -11,9 +12,26 @@ use time::{Date, Month};
 
 use super::super::forms::ListForm;
 use super::super::gathered::Sources;
+use super::super::job::{Work, run};
 use super::*;
-use crate::books::owner_of;
+use crate::book_models::ModelSettings;
 use crate::library::find::tests::{Setup, label, picture, west};
+
+/// There is room on the disk.
+pub(in crate::reviews) const MUCH: fn(&Path) -> std::io::Result<u64> = |_| Ok(u64::MAX);
+
+/// How a run goes.
+#[derive(Clone, Copy)]
+pub(in crate::reviews) struct How<'a> {
+    pub models: Option<&'a ModelSettings>,
+    /// Hears each step, before the next.
+    pub tell: &'a (dyn Fn(&'static str, usize, usize) + Sync),
+}
+
+pub(in crate::reviews) const PLAIN: How = How {
+    models: None,
+    tell: &|_, _, _| {},
+};
 
 pub(in crate::reviews) struct Year {
     pub s: Setup,
@@ -181,5 +199,39 @@ impl Year {
     pub fn edit(&self, id: Uuid, edit: OutlineEdit) -> CommandResult<ListForm> {
         let edited = self.reviews().edit(&self.sources(), id, edit);
         edited.map(|open| open.list.unwrap())
+    }
+
+    pub fn begin(&self, id: Uuid) -> Started {
+        self.reviews().begin(self.scope(), id, &MUCH).unwrap()
+    }
+
+    /// As the thread of a review does it.
+    pub fn run(&self, started: &Started, how: &How) {
+        run(&Work {
+            reviews: self.reviews(),
+            from: self.sources(),
+            review: started.review,
+            stop: &started.stop,
+            models: how.models,
+            tell: &|stage, done, total| {
+                self.reviews().progress(stage, done, total);
+                (how.tell)(stage, done, total);
+            },
+        });
+        self.reviews().end();
+    }
+
+    pub fn state(&self, id: Uuid) -> (ReviewStage, Vec<String>) {
+        let state = self.reviews().store.state(id).unwrap();
+        (state.stage, state.remarks)
+    }
+
+    /// With its book, made without a model.
+    pub fn made(&self) -> Uuid {
+        let id = self.composed();
+        self.run(&self.begin(id), &PLAIN);
+        let (stage, remarks) = self.state(id);
+        assert_eq!(stage, ReviewStage::Book(Progress::Finished), "{remarks:?}");
+        id
     }
 }

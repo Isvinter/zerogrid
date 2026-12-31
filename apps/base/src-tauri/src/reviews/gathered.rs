@@ -270,4 +270,8 @@ impl Kept {
     pub fn forget(&self) {
         *self.memory() = None;
     }
+
+    pub fn forget_one(&self, review: Uuid) {
+        self.memory().take_if(|kept| kept.review == review);
+    }
 }

@@ -19,6 +19,8 @@ pub struct Claim {
     pub own_days: usize,
     /// Whether that list cannot be read; it would stay without an account.
     pub days_unread: bool,
+    /// Reviews of a year; as the folders.
+    pub reviews: usize,
 }
 
 impl From<OwnedCounts> for Claim {
@@ -30,6 +32,7 @@ impl From<OwnedCounts> for Claim {
             calendars: 0,
             own_days: 0,
             days_unread: false,
+            reviews: 0,
         }
     }
 }
@@ -403,7 +406,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false, "reviews": 0 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

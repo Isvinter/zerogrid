@@ -349,10 +349,8 @@ fn persons_go_with_an_account_that_is_removed() {
     let mine = setup.photos_of(1, &[1])[0];
     setup.name(&[mine], &[], "Emma");
     let theirs = setup.library().person_named(None, "Oma").unwrap();
-    let photos = setup.photos();
     setup.switch(|app| {
-        let removed =
-            crate::account::remove_account(app, &setup.place.calendars, photos, PASSWORD)?;
+        let removed = crate::account::remove_account(app, setup.place.belongings(), PASSWORD)?;
         removed.folders.unwrap();
         Ok(())
     });

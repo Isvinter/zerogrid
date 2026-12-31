@@ -11,21 +11,14 @@ use uuid::Uuid;
 
 use super::forms::{self, OpenReview};
 use super::gathered::{Gathered, Sources};
-use super::{Reviews, account_changed, checked, failed, not_found, refused};
+use super::{Reviews, account_changed, checked, failed, not_found, nothing, refused};
 use crate::books::owner_of;
-use crate::error::{CommandError, CommandResult};
+use crate::error::CommandResult;
 use crate::making::busy;
 
 /// Of an outline that was just made.
 fn is_empty(outline: &Outline) -> bool {
     outline.chapters.is_empty() && outline.between.is_empty() && outline.loose.is_empty()
-}
-
-fn nothing(reasons: Vec<String>) -> CommandError {
-    CommandError {
-        reasons,
-        ..CommandError::new("review_nothing", "there is nothing for a review")
-    }
 }
 
 impl Reviews {

@@ -1,4 +1,4 @@
-//! The PDF of a book or a calendar, where the user wants it.
+//! The PDF of a book, a calendar or a review, where the user wants it.
 
 use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;

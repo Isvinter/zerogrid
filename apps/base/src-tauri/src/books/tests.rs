@@ -335,7 +335,7 @@ fn removing_the_account_removes_its_books() {
     let running = place.books.begin_again(accounts.scope(), mine.book);
     let remove = |password: &str| {
         let wait = Duration::from_secs(1);
-        let remove = |app: &App| remove_account(app, &place.calendars, &place.photos, password);
+        let remove = |app: &App| remove_account(app, place.belongings(), password);
         let user = switch_with_books(&accounts, &place.app, place.belongings(), wait, remove)
             .0?
             .user;
