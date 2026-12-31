@@ -75,12 +75,14 @@ const SENSES: [(Sense, &str); 6] = [
 /// They are in a city and at school as well.
 const PERHAPS: &str = "rucksack* wald* fernglas trinkflasche* wiese*";
 
-/// Maps, pages, signs and screens.
+/// Maps, pages, signs, screens and papers.
 const PAPER: &str = "karte karten *karte *karten stadtplan* fahrplan* lageplan* \
     buch bucher buchseite* buchcover zeitung* zeitschrift* dokument* text texte \
     notiz* zettel brief formular* tabelle* diagramm* *rechnung quittung* schild \
     schilder *schild *schilder wegweiser* infotafel* *bildschirm screenshot* monitor \
-    informationstafel* hinweistafel* schautafel* anzeigetafel* bildschirm* display";
+    informationstafel* hinweistafel* schautafel* anzeigetafel* bildschirm* display \
+    gedenktafel* kassenbon* kassenzettel* kassenbeleg* beleg belege urkunde* ausweis* \
+    personalausweis* reisepass* fuhrerschein* vertrag* scan scans";
 
 /// What the words of a photo tell together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

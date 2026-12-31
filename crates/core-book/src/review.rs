@@ -2,6 +2,7 @@
 //! Places are always latitude and longitude here.
 
 mod along;
+mod extent;
 mod groups;
 mod home;
 mod input;
@@ -13,6 +14,8 @@ mod outline;
 mod pieces;
 mod places;
 mod presence;
+mod shortlist;
+mod spread;
 #[cfg(test)]
 mod testing;
 mod titles;
@@ -27,3 +30,5 @@ pub use outline::{
     ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
+pub use shortlist::shortlist_review;
+pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};

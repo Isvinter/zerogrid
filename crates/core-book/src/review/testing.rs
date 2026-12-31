@@ -1,5 +1,6 @@
 //! Made-up years for the tests.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use core_stats::{FlightInput, TourInput};
@@ -8,11 +9,15 @@ use time::{Date, Month};
 use uuid::Uuid;
 
 use super::{
-    Chapter, Extent, LinePoint, Outline, PhotoFrom, ReviewFlight, ReviewInput, ReviewKind,
-    ReviewOrder, ReviewPhoto, ReviewTour, Standing, outline,
+    Chapter, ChapterKind, DayKind, Extent, LinePoint, Named, Outline, OutlineDay, PhotoFrom,
+    PlannedPages, ReviewFlight, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto, ReviewTour,
+    Standing, outline, shortlist_review, spread,
 };
-use crate::calendar::Offer;
+use crate::calendar::{Known, Offer};
 use crate::describe::Shows;
+use crate::model::Kind;
+use crate::picture::Measured;
+use crate::select::Judgement;
 use crate::when::LocalTime;
 
 /// The middle of one of the fields [`home`](super::home::home) counts in.
@@ -174,4 +179,129 @@ pub fn numbers<'a>(ids: impl IntoIterator<Item = &'a Uuid>) -> Vec<u128> {
     let mut numbers: Vec<u128> = ids.into_iter().map(Uuid::as_u128).collect();
     numbers.sort_unstable();
     numbers
+}
+
+/// A review by hand: chapters of days with so many photos each, all known.
+pub struct Sample {
+    pub input: ReviewInput,
+    pub outline: Outline,
+    pub order: ReviewOrder,
+    pub known: Vec<Known>,
+}
+
+impl Sample {
+    pub fn new(kind: ReviewKind, extent: Extent) -> Sample {
+        let tour = tour(1, Activity::Hike, date(1, 1), [HOME; 2]);
+        Sample {
+            input: ReviewInput {
+                tours: vec![tour],
+                ..ReviewInput::default()
+            },
+            outline: outlined(&ReviewInput::default(), kind),
+            order: ReviewOrder {
+                extent,
+                ..order(kind)
+            },
+            known: Vec::new(),
+        }
+    }
+
+    /// Adds a chapter and says which it is. The photos of a day are 20 minutes apart
+    /// from 8:00 on and at one place, each day at another; no two are alike, the marks
+    /// go from 4 to 9.
+    pub fn chapter(&mut self, kind: ChapterKind, days: &[(Date, DayKind, usize)]) -> usize {
+        let days = days.iter().map(|&(date, what, photos)| {
+            let photos = (0..photos).map(|i| {
+                let number = self.known.len();
+                let place = km(50.0 + 5.0 * f64::from(date.ordinal()));
+                let taken = at(date, 480 + 20 * i as i64);
+                let photo = photo(number as u128 + 1, taken, Some(place));
+                self.known.push(known(&photo));
+                self.input.photos.push(photo);
+                self.known[number].offer.id
+            });
+            OutlineDay {
+                date,
+                what,
+                tours: Vec::new(),
+                flights: Vec::new(),
+                photos: photos.collect(),
+                ticked: true,
+            }
+        });
+        let days = days.collect();
+        self.outline.chapters.push(Chapter {
+            id: Uuid::from_u128(self.outline.chapters.len() as u128),
+            kind,
+            title: "Geheimtitel".into(),
+            keywords: String::new(),
+            ticked: true,
+            days,
+        });
+        self.outline.chapters.len() - 1
+    }
+
+    /// Changes a photo, by its number from 0 on, where it is offered and where it is
+    /// known.
+    pub fn change(&mut self, number: usize, change: impl Fn(&mut Known)) {
+        change(&mut self.known[number]);
+        self.input.photos[number].offer = self.known[number].offer.clone();
+    }
+
+    pub fn lists(&self) -> Vec<Vec<Uuid>> {
+        shortlist_review(&self.input, &self.outline, &self.order)
+    }
+
+    /// As the caller does it: only what is listed is known.
+    pub fn planned(&self, named: &Named) -> PlannedPages {
+        let lists = self.lists();
+        let listed: HashSet<&Uuid> = lists.iter().flatten().collect();
+        let known = self.known.iter();
+        let known: Vec<Known> = known
+            .filter(|known| listed.contains(&known.offer.id))
+            .cloned()
+            .collect();
+        spread(
+            &known,
+            &lists,
+            &self.input,
+            &self.outline,
+            named,
+            &self.order,
+        )
+    }
+}
+
+/// So many days in a row, each with so many photos.
+pub fn row(first: Date, days: i64, what: DayKind, photos: usize) -> Vec<(Date, DayKind, usize)> {
+    let day = |i| (first + time::Duration::days(i), what, photos);
+    (0..days).map(day).collect()
+}
+
+/// Of 4:3, like no other.
+pub fn known(photo: &ReviewPhoto) -> Known {
+    let chance = mixed(photo.offer.id.as_u128() as u64);
+    Known {
+        offer: photo.offer.clone(),
+        measured: Measured {
+            width: 3600,
+            height: 2700,
+            sharpness: 100.0 + (chance % 100) as f32,
+            exposure: 1.0,
+            print: chance,
+            middle: 0.5,
+        },
+        mark: Some(Judgement {
+            mark: 4.0 + (chance >> 8) as f32 % 50.0 / 10.0,
+            kind: Kind::Landscape,
+        }),
+    }
+}
+
+/// Numbers that look like chance, but are the same each time.
+pub fn mixed(number: u64) -> u64 {
+    let mut x = number.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }

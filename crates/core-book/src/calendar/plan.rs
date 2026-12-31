@@ -13,8 +13,9 @@ use uuid::Uuid;
 
 use self::improve::best_year;
 pub(super) use self::score::ALIKE;
+pub(crate) use self::score::cuts;
 use self::supply::Supply;
-pub(super) use self::supply::{close, is_view};
+pub(crate) use self::supply::{Scale, close, has_people, is_view, printable, same_time};
 use super::{Cut, Offer, Shot, Wanted, arrange};
 use crate::picture::Measured;
 use crate::select::Judgement;
@@ -119,7 +120,7 @@ pub(super) fn weights(
 }
 
 /// `cut` as in a mirror, if it has a large field on one side.
-fn mirrored(cut: Cut) -> Cut {
+pub(crate) fn mirrored(cut: Cut) -> Cut {
     let others = Cut::of(cut.count()).iter().copied();
     let mut others = others.filter(|&other| other != cut && other.alike(cut));
     others.next().unwrap_or(cut)

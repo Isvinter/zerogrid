@@ -30,6 +30,7 @@ pub use holidays::{Holidays, Land, Regional, easter, holidays};
 pub use make::{COVER_CHARS, CalendarOrder, produce_calendar};
 pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
+pub(crate) use plan::{Scale, close, cuts, has_people, is_view, mirrored, printable, same_time};
 pub use render::{calendar_page, calendar_pdf, cut_off, page_key, title_places};
 pub use shortlist::{Offer, Wanted, shortlist, shows_people};
 pub(crate) use shortlist::{has_clock, same_burst};

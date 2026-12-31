@@ -91,7 +91,8 @@ fn maps_pages_signs_and_screens_are_no_use() {
         usable(&photo)
     };
     for word in "Landkarte Wanderkarte Buchseite Schild Straßenschild Wegweiser Bildschirm \
-        Computerbildschirm Screenshot Infotafel Zeitung Offenes-Buch"
+        Computerbildschirm Screenshot Infotafel Zeitung Offenes-Buch \
+        Dokument Rechnung Kassenbon Kassenzettel Quittung Reisepass Urkunde Bildschirmfoto"
         .split_whitespace()
         .map(|word| word.replace("Offenes-", "Offenes "))
     {

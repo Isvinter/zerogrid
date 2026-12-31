@@ -156,19 +156,52 @@ fn persons(known: &[&Known], wanted: &Wanted) -> Vec<Uuid> {
     persons.into_iter().map(|(person, _)| person).collect()
 }
 
-/// Weighs the photos, each against all others.
-fn rate(known: &[&Known], persons: &[Uuid], wanted: &Wanted) -> Vec<Photo> {
-    let sharpnesses: Vec<f32> = known.iter().map(|k| sharpness(&k.measured)).collect();
-    let marks: HashMap<Uuid, Judgement> = known
-        .iter()
-        .filter_map(|known| Some((known.offer.id, known.mark?)))
-        .collect();
-    let mut ranks = ranks(&marks);
-    if (ranks.len() as f32) < JUDGED * known.len() as f32 {
-        ranks.clear();
+/// What a photo is weighed against: all others.
+pub(crate) struct Scale {
+    /// Empty if too few photos have a mark.
+    ranks: HashMap<Uuid, f32>,
+    /// In the order of the photos.
+    sharpnesses: Vec<f32>,
+}
+
+impl Scale {
+    pub fn new(known: &[&Known]) -> Scale {
+        let marks: HashMap<Uuid, Judgement> = known
+            .iter()
+            .filter_map(|known| Some((known.offer.id, known.mark?)))
+            .collect();
+        let mut ranks = ranks(&marks);
+        if (ranks.len() as f32) < JUDGED * known.len() as f32 {
+            ranks.clear();
+        }
+        Scale {
+            ranks,
+            sharpnesses: known.iter().map(|k| sharpness(&k.measured)).collect(),
+        }
     }
 
-    let views = known.iter().zip(&sharpnesses);
+    /// How good a photo is, from 0 to 1, whoever is on it.
+    pub fn quality(&self, known: &Known) -> f32 {
+        let seen = self.seen(known);
+        match self.ranks.is_empty() {
+            true => seen,
+            false => {
+                let rank = self.ranks.get(&known.offer.id);
+                MARK * rank.unwrap_or(&UNJUDGED) + (1.0 - MARK) * seen
+            }
+        }
+    }
+
+    /// The same as far as it was measured.
+    fn seen(&self, known: &Known) -> f32 {
+        score(&known.measured, &self.sharpnesses)
+    }
+}
+
+/// Weighs the photos, each against all others.
+fn rate(known: &[&Known], persons: &[Uuid], wanted: &Wanted) -> Vec<Photo> {
+    let scale = Scale::new(known);
+    let views = known.iter().zip(&scale.sharpnesses);
     let views = views.filter(|(known, _)| !has_people(known) && is_view(known));
     let views: Vec<f32> = views.map(|(_, &sharpness)| sharpness).collect();
 
@@ -188,16 +221,12 @@ fn rate(known: &[&Known], persons: &[Uuid], wanted: &Wanted) -> Vec<Photo> {
         } else {
             KNOWN
         };
-        let rank = ranks.get(&offer.id).copied();
-        let seen = score(measured, &sharpnesses);
-        let quality = match ranks.is_empty() {
-            true => seen,
-            false => MARK * rank.unwrap_or(UNJUDGED) + (1.0 - MARK) * seen,
-        };
-        let fine_view = match rank {
+        let quality = scale.quality(known);
+        let measured_fine = || scale.seen(known).min(score(measured, &views)) >= FINE;
+        let fine_view = match scale.ranks.get(&offer.id) {
             _ if people || !view => 0.0,
-            Some(rank) if rank >= FINE => 1.0,
-            None if ranks.is_empty() && seen.min(score(measured, &views)) >= FINE => MEASURED,
+            Some(&rank) if rank >= FINE => 1.0,
+            None if scale.ranks.is_empty() && measured_fine() => MEASURED,
             _ => 0.0,
         };
         let date = offer.taken.date();
@@ -223,12 +252,12 @@ fn rate(known: &[&Known], persons: &[Uuid], wanted: &Wanted) -> Vec<Photo> {
     known.iter().map(photo).collect()
 }
 
-fn has_people(known: &Known) -> bool {
+pub(crate) fn has_people(known: &Known) -> bool {
     shows_people(&known.offer) || known.mark.is_some_and(|mark| mark.kind == Kind::People)
 }
 
 /// Whether it shows a view, or nobody looked at it yet.
-pub(in crate::calendar) fn is_view(known: &Known) -> bool {
+pub(crate) fn is_view(known: &Known) -> bool {
     match known.offer.shows {
         Some(shows) => matches!(shows, Shows::Landscape | Shows::Building),
         None => known.mark.is_none_or(|mark| mark.kind == Kind::Landscape),
@@ -281,7 +310,7 @@ fn rare_persons(photos: &[Photo]) -> u64 {
 
 /// How well it can be printed in one of the usual fields: 3 with all faces whole
 /// and fine enough, 2 or 1 with only the first or the second.
-fn printable(shot: &Shot) -> u8 {
+pub(crate) fn printable(shot: &Shot) -> u8 {
     let in_field = |&cut: &Cut| {
         let framed = frame(shot, fields(cut)[0]);
         2 * u8::from(framed.harmed == 0) + u8::from(framed.dpi >= DPI)
@@ -290,7 +319,7 @@ fn printable(shot: &Shot) -> u8 {
 }
 
 /// Whether two photos may be of one series by when they were taken.
-fn same_time(a: LocalTime, b: LocalTime) -> bool {
+pub(crate) fn same_time(a: LocalTime, b: LocalTime) -> bool {
     match has_clock(a) && has_clock(b) {
         true => close(a.0, b.0),
         false => a.date() == b.date(),
@@ -298,6 +327,6 @@ fn same_time(a: LocalTime, b: LocalTime) -> bool {
 }
 
 /// Whether two times are of the same moment.
-pub(in crate::calendar) fn close(a: i64, b: i64) -> bool {
+pub(crate) fn close(a: i64, b: i64) -> bool {
     a.abs_diff(b) <= SERIES_MS
 }
