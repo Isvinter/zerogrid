@@ -1,9 +1,10 @@
 //! Days in a row away from home.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use core_track::Activity;
 use time::Date;
+use uuid::Uuid;
 
 use super::home::metres;
 use super::pieces::{Draft, Piece, good, main_piece, midnight};
@@ -24,7 +25,7 @@ const IN_A_ROW: usize = 3;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 /// Who is away from then on, or before that, was away overnight.
 const EVENING_MS: i64 = 21 * HOUR_MS;
-const MORNING_MS: i64 = 7 * HOUR_MS;
+const MORNING_MS: i64 = 5 * HOUR_MS;
 /// What a journey needs to be a chapter: days, and good photos.
 const DAYS: usize = 2;
 const PHOTOS: usize = 4;
@@ -73,9 +74,22 @@ fn spans(pieces: &[Piece], presence: &Presence, home: Option<[f64; 2]>) -> Vec<(
     for piece in pieces.iter().filter(|piece| !piece.at_home(home)) {
         dates.entry(piece.date).or_default().push(piece.clone());
     }
-    let days = dates.into_iter();
-    let days = days.map(|(date, pieces)| Away::of(date, &pieces, presence, home));
-    let days: Vec<Away> = days.filter(|day| day.begins || day.ends).collect();
+    // A recording has a piece for each of its days.
+    let mut times: HashMap<Uuid, usize> = HashMap::new();
+    for id in pieces.iter().filter_map(|piece| piece.recording) {
+        *times.entry(id).or_default() += 1;
+    }
+    let long_of = |pieces: &[Piece]| {
+        let ids = pieces.iter().filter_map(|piece| piece.recording);
+        ids.filter(|id| times.get(id).is_some_and(|times| *times > 1))
+            .collect()
+    };
+    let days = dates.into_iter().map(|(date, pieces)| Away {
+        long: long_of(&pieces),
+        ..Away::of(date, &pieces, presence, home)
+    });
+    let days = days.filter(|day| day.begins || day.ends || !day.long.is_empty());
+    let days: Vec<Away> = days.collect();
     let links = links(&days, presence);
     let mut spans = Vec::new();
     let mut first = None;
@@ -137,6 +151,8 @@ struct Away {
     /// Whether it is known to have done so far from home.
     begins_far: bool,
     ends_far: bool,
+    /// The recordings of that day that are of other days as well.
+    long: Vec<Uuid>,
     /// Where a day by bike did.
     ride: Option<([f64; 2], [f64; 2])>,
     /// When somebody was there at first and at last, the whole day if nobody knows.
@@ -161,7 +177,7 @@ impl Away {
         let telling = || {
             let telling = pieces.iter().filter(|piece| match anywhere {
                 true => piece.begin.is_some(),
-                false => piece.is_guessed(),
+                false => piece.what.is_guessed(),
             });
             telling.filter(|piece| !by_bike || is_ride(piece))
         };
@@ -179,6 +195,7 @@ impl Away {
         let after = |ms: i64| LocalTime(midnight(date).0 + ms);
         Away {
             date,
+            long: Vec::new(),
             begins: first.is_some_and(|piece| piece.begins_away(home)),
             ends: last.is_some_and(|piece| piece.ends_away(home)),
             begins_far: far(begin),
@@ -204,6 +221,9 @@ impl Away {
     }
 
     fn link(&self, next: &Away, presence: &Presence) -> Link {
+        if self.long.iter().any(|id| next.long.contains(id)) {
+            return Link::Sure;
+        }
         if self.days_to(next) > NEXT_DAYS
             || !(self.ends && next.begins)
             || presence.at_home_between(self.last, next.first)

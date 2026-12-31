@@ -2,6 +2,7 @@
 //! Places are always latitude and longitude here.
 
 mod along;
+mod covered;
 mod extent;
 mod groups;
 mod home;
@@ -21,6 +22,7 @@ mod testing;
 mod titles;
 mod words;
 
+pub use covered::unrecorded_days;
 pub use input::{
     LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
 };

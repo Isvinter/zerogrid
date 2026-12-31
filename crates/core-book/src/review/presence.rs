@@ -1,6 +1,7 @@
 //! When somebody is known to have been away from home, and when at home.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::RangeInclusive;
 
 use time::Date;
 use uuid::Uuid;
@@ -31,12 +32,16 @@ impl Presence {
             .flights
             .iter()
             .map(|f| (f.values.id, f.start, f.end, &f.line));
-        let mut with_line: HashSet<Uuid> = HashSet::new();
+        let mut told: HashMap<Uuid, RangeInclusive<LocalTime>> = HashMap::new();
         for (id, start, end, line) in tours.chain(flights) {
             let (Some(first), Some(last)) = (line.first(), line.last()) else {
                 continue;
             };
-            with_line.insert(id);
+            // Midnight means that only the day is known.
+            if !(has_clock(start) && has_clock(end)) {
+                continue;
+            }
+            told.insert(id, start..=end);
             for (time, at) in [(start, first.at), (end, last.at)] {
                 match is_away(home, at) {
                     true => presence.add_away(day_of(start, end, time), time),
@@ -62,11 +67,12 @@ impl Presence {
             let Some(place) = photo.place.filter(|_| has_clock(taken)) else {
                 continue;
             };
-            // Its line tells it better, and of which day it is.
+            // As long as it runs its line tells it better, and of which day it is.
             let told = match photo.from {
-                PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => with_line.contains(&id),
-                PhotoFrom::None => false,
+                PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => told.get(&id),
+                PhotoFrom::None => None,
             };
+            let told = told.is_some_and(|times| times.contains(&taken));
             match is_away(home, place) {
                 true if told => {}
                 true => presence.add_away(taken.date(), taken),

@@ -131,11 +131,11 @@ fn three_days_near_home_are_none() {
 }
 
 #[test]
-fn a_night_away_is_proved_from_21_to_7() {
+fn a_night_away_is_proved_from_21_to_5() {
     assert_eq!(two_hikes(4, &[seen(3, 21 * 60, 50.0)]), [[3, 4]]);
     assert!(two_hikes(4, &[seen(3, 21 * 60 - 1, 50.0)]).is_empty());
-    assert_eq!(two_hikes(4, &[seen(4, 7 * 60 - 1, 50.0)]), [[3, 4]]);
-    assert!(two_hikes(4, &[seen(4, 7 * 60, 50.0)]).is_empty());
+    assert_eq!(two_hikes(4, &[seen(4, 5 * 60 - 1, 50.0)]), [[3, 4]]);
+    assert!(two_hikes(4, &[seen(4, 5 * 60, 50.0)]).is_empty());
     assert_eq!(two_hikes(5, &[seen(3, 22 * 60, 50.0)]), [[3, 5]]);
     // A recording proves it as well.
     let mut input = hikes(&[(3, 50.0), (4, 50.0)]);
@@ -494,4 +494,74 @@ fn days_known_only_by_their_words_are_a_journey_if_they_are_three() {
     let home = photo(1, at(date(2, 4), 1200), Some(HOME));
     three.photos.push(home);
     assert!(journeys(&outdoor(&three)).is_empty());
+}
+
+#[test]
+fn a_recording_over_two_days_is_a_journey_wherever_it_is() {
+    let long = |line: bool| {
+        let mut input = hikes(&[(3, 50.0)]);
+        input.tours[0].end = at(date(8, 4), 960);
+        input.tours[0].line[1].time = Some(at(date(8, 4), 960));
+        if !line {
+            input.tours[0].line.clear();
+        }
+        let second = views(400, date(8, 4), 2, "Himmel", km(50.0));
+        let of = PhotoFrom::Tour(input.tours[0].id);
+        input.photos.extend(from(second, of));
+        input
+    };
+    assert_eq!(journeys(&outdoor(&long(true))), [[3, 4]]);
+    // Somebody else at home does not matter, nor a day without a point.
+    let mut input = long(true);
+    input.photos.push(seen(3, 1300, 0.0));
+    assert_eq!(journeys(&outdoor(&input)), [[3, 4]]);
+    input.tours[0].end = at(date(8, 8), 960);
+    input.tours[0].line[1].time = Some(at(date(8, 8), 960));
+    for photo in &mut input.photos {
+        if photo.offer.id.as_u128() / 100 == 4 {
+            photo.offer.taken = at(date(8, 8), 600 + (photo.offer.id.as_u128() % 2) as i64 * 10);
+        }
+    }
+    assert_eq!(journeys(&outdoor(&input)), [[3, 8]]);
+    let mut nowhere = long(false);
+    for photo in &mut nowhere.photos {
+        if photo.from != PhotoFrom::None {
+            photo.place = None;
+        }
+    }
+    assert_eq!(journeys(&outdoor(&nowhere)), [[3, 4]]);
+    // Who forgot to stop it at home was on none.
+    let mut at_home = long(true);
+    for point in &mut at_home.tours[0].line {
+        point.at = HOME;
+    }
+    assert!(journeys(&outdoor(&at_home)).is_empty());
+}
+
+#[test]
+fn a_photo_long_after_its_tour_proves_the_night() {
+    let evening = |minute| {
+        let mut late = seen(3, minute, 50.0);
+        late.from = PhotoFrom::Tour(Uuid::from_u128(3));
+        two_hikes(4, &[late])
+    };
+    assert_eq!(evening(22 * 60), [[3, 4]]);
+    assert!(evening(20 * 60).is_empty());
+}
+
+#[test]
+fn a_recording_that_knows_only_its_day_proves_nothing_of_the_night() {
+    let mut input = hikes(&[(3, 50.0), (4, 50.0)]);
+    let second = &mut input.tours[1];
+    (second.start, second.end) = (at(date(8, 4), 0), at(date(8, 4), 0));
+    for point in &mut second.line {
+        point.time = None;
+    }
+    assert!(journeys(&outdoor(&input)).is_empty());
+    // Neither that somebody was at home.
+    let mut input = hikes(&[(3, 200.0), (5, 200.0)]);
+    let mut round = tour(50, Hike, date(8, 4), [HOME, HOME]);
+    (round.start, round.end) = (at(date(8, 4), 0), at(date(8, 4), 0));
+    input.tours.push(round);
+    assert_eq!(journeys(&outdoor(&input)), [[3, 5]]);
 }

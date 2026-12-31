@@ -141,6 +141,9 @@ fn a_lift_in_the_snow_is_skiing_and_in_summer_it_is_not() {
     assert_eq!(found(photos.clone())[0].1, DayKind::Mountains);
     photos[0].words.push("Neuschnee".into());
     assert_eq!(found(photos.clone())[0].1, DayKind::Ski);
+    photos[0].words = vec!["Skihelm".into()];
+    assert_eq!(found(photos.clone())[0].1, DayKind::Ski);
+    assert!(found(views(1, day(), 5, "Skihelm", km(50.0))).is_empty());
     // Not by snow at home.
     photos[0].words = vec!["Berg".into()];
     photos.push(photo(11, at(day(), 1200), Some(HOME)));

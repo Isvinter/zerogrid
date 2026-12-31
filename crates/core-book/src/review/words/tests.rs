@@ -33,7 +33,7 @@ fn words_tell_what_was_done() {
         ),
         (
             Outdoors,
-            "Zelt Zeltplatz Schnee Fels Felsen Wanderweg Schlitten Kajak Kanu Skianzug Tiefschnee Neuschnee Pulverschnee Igluzelt Sandsteinfelsen",
+            "Zelt Zeltplatz Schnee Fels Felsen Wanderweg Schlitten Kajak Kanu Tiefschnee Neuschnee Pulverschnee Igluzelt Sandsteinfelsen",
         ),
     ] {
         for word in words.split(' ') {
@@ -46,7 +46,7 @@ fn words_tell_what_was_done() {
 fn words_that_only_look_alike_tell_nothing() {
     let words = "Skizze Skizzenbuch Skisprungschanze Bergwerk Bergbau Seilbahn Weinberg \
         Klettergerüst Kletterpflanze Kletterhalle Schneebesen Schneekugel Kanüle Radio Radieschen \
-        Riesenrad Motorrad Festzelt Bierzelt Partyzelt Zeltfest Skipper Skiff Skinny Skin Skink \
+        Riesenrad Motorrad Festzelt Oktoberfestzelt Hochzeitszelt Bierzeltgarnitur Bierzelt Partyzelt Zeltfest Skipper Skiff Skinny Skin Skink \
         Skihalle Schneeglöckchen Bergamotte Wanderzirkus Alpenveilchen Wanderausstellung Felsenkeller Wasserski \
         Husky Whisky Haus Himmel Mann";
     for word in words.split_whitespace() {
@@ -78,6 +78,10 @@ fn a_lift_is_a_sign_of_skiing_only_beside_others() {
     }
     for word in ["Schnee", "Neuschnee", "Schneeschuhe"] {
         assert_eq!(says(word), (false, true), "{word}");
+    }
+    // What is worn in the snow is one of snow, but makes nobody a skier.
+    for word in ["Skihelm", "Skianzug", "Skibrille"] {
+        assert_eq!((of(&[word]), says(word)), (Sense::Perhaps, (false, true)));
     }
     assert_eq!(says("Schneeglöckchen"), (false, false));
 }

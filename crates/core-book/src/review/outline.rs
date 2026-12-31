@@ -1,6 +1,6 @@
 //! What a review has in it, as the user sees and changes it before the book is made.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
 use core_track::Activity;
@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use time::Date;
 use uuid::Uuid;
 
+use super::covered::loose;
 use super::groups::groups;
 use super::home::home;
 use super::journeys::journeys;
-use super::naming::{Sort, titles};
+use super::naming::titles;
 use super::pieces::{Draft, Piece, good, in_time, main_piece, of_family, pieces};
 use super::presence::Presence;
 use super::{ReviewInput, ReviewPhoto, Standing};
@@ -140,6 +141,15 @@ impl DayKind {
             DayKind::Home => 8,
         }
     }
+
+    pub(super) fn is_recorded(self) -> bool {
+        matches!(self, DayKind::Tour(_) | DayKind::Flight)
+    }
+
+    /// Whether only photos tell that it was a day outdoors.
+    pub(super) fn is_guessed(self) -> bool {
+        !self.is_recorded() && !matches!(self, DayKind::Away | DayKind::Home)
+    }
 }
 
 /// The chapters of a review. The same input gives the same outline, in whatever
@@ -147,7 +157,7 @@ impl DayKind {
 pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     let home = home(input);
     let pieces = pieces(input, order, home);
-    let mut loose = loose(&pieces);
+    let mut loose = loose(&pieces, input, home);
     let presence = Presence::of(input, home);
     let (mut drafts, mut rest) = journeys(pieces, &presence, home, order.kind);
     if order.kind != ReviewKind::Family {
@@ -193,7 +203,7 @@ fn months<'a>(rest: &[Piece<'a>], home: Option<[f64; 2]>) -> Vec<Draft<'a>> {
             continue;
         }
         // The recording itself is not in the month.
-        if piece.is_recorded() {
+        if piece.what.is_recorded() {
             piece.what = match piece.begins_away(home) || piece.ends_away(home) {
                 true => DayKind::Away,
                 false => DayKind::Home,
@@ -221,20 +231,6 @@ fn recordings<'p>(
     ids.filter(|id| told.insert(*id)).collect()
 }
 
-/// The days outdoors without a recording of their kind.
-fn loose(pieces: &[Piece]) -> Vec<OutlineDay> {
-    let sort = |piece: &Piece| (piece.date, Sort::of(piece.what));
-    let recorded = pieces.iter().filter(|piece| piece.is_recorded());
-    let recorded: BTreeSet<_> = recorded.map(sort).collect();
-    let days = pieces.iter().filter(|piece| piece.is_guessed());
-    let days = days.filter(|piece| !recorded.contains(&sort(piece)));
-    let days = days.map(|piece| OutlineDay {
-        ticked: false,
-        ..day(piece.date, std::slice::from_ref(piece), &mut HashSet::new())
-    });
-    days.collect()
-}
-
 fn chapter(draft: &Draft, title: String, told: &mut HashSet<Uuid>) -> Chapter {
     let days: Vec<OutlineDay> = draft
         .days
@@ -251,7 +247,7 @@ fn chapter(draft: &Draft, title: String, told: &mut HashSet<Uuid>) -> Chapter {
     }
 }
 
-fn day(date: Date, pieces: &[Piece], told: &mut HashSet<Uuid>) -> OutlineDay {
+pub(super) fn day(date: Date, pieces: &[Piece], told: &mut HashSet<Uuid>) -> OutlineDay {
     let mut photos: Vec<&ReviewPhoto> = pieces.iter().flat_map(|p| &p.photos).copied().collect();
     photos.sort_by_key(|photo| in_time(photo));
     let mut recorded = |flights: bool| {

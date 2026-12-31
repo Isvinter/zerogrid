@@ -22,21 +22,17 @@ const ALIKE: &str = "bergwerk* bergbau* bergmann* bergleute bergbahn* bergstrass
     bergkirche bergamott* gipfeltreffen klettergerust* kletterpflanze* kletterrose* \
     kletterhalle* kletterturm* kletterwand* kletternetz* kletterwald* kletterpark* \
     kletterspinne* schneebesen schneekugel* schneewittchen schneeglockchen* zeltfest* \
-    festzelt* bierzelt* partyzelt* zirkuszelt* wanderausstellung* wanderdune* wanderzirkus* \
+    wanderausstellung* wanderdune* wanderzirkus* \
     felsenkeller felsenkirche";
 
 /// They are there in summer, too.
 const LIFTS: &str = "piste pisten sessellift* skilift*";
-const SNOW: &str = "schnee* tiefschnee* neuschnee* pulverschnee*";
+/// What is worn there tells of snow as well, but alone of nothing: it is in shops, too.
+const SNOW: &str = "schnee* tiefschnee* neuschnee* pulverschnee* \
+    skianzug* skijacke* skihose* skimutze* skihandschuh* skihelm* skibrille* skiunterwasche";
 
 /// The first that fits counts.
-const SENSES: [(Sense, &str); 6] = [
-    // What is worn in the snow makes nobody a skier.
-    (
-        Sense::Outdoors(DayKind::Outdoors),
-        "skianzug* skijacke* skihose* skimutze* skihandschuh* skihelm* skibrille* \
-            skiunterwasche",
-    ),
+const SENSES: [(Sense, &str); 5] = [
     (
         Sense::Outdoors(DayKind::Ski),
         "ski skis skier* skifahr* skitour* skihochtour* skipiste* skigebiet* skistock* \
@@ -132,21 +128,24 @@ fn both(a: Meaning, b: Meaning) -> Meaning {
 }
 
 fn meaning_of(word: &str) -> Meaning {
-    if fits(word, ALIKE) {
+    if fits(word, ALIKE) || is_festive(word) {
         return NO_MEANING;
     }
-    let lift = fits(word, LIFTS);
+    let (lift, snow) = (fits(word, LIFTS), fits(word, SNOW));
     let mut senses = SENSES.iter();
     let sense = match senses.find(|(_, words)| fits(word, words)) {
         Some((sense, _)) => *sense,
-        None if lift || fits(word, PERHAPS) => Sense::Perhaps,
+        None if lift || snow || fits(word, PERHAPS) => Sense::Perhaps,
         None => Sense::Nothing,
     };
-    Meaning {
-        sense,
-        lift,
-        snow: fits(word, SNOW),
-    }
+    Meaning { sense, lift, snow }
+}
+
+/// "Oktoberfestzelt": nobody sleeps in it.
+fn is_festive(word: &str) -> bool {
+    let occasions = ["fest", "hochzeit", "bier", "party", "zirkus"];
+    let tent = word.split_once("zelt");
+    tent.is_some_and(|(what, _)| occasions.iter().any(|occasion| what.contains(occasion)))
 }
 
 impl Sense {

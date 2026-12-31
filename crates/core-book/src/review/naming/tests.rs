@@ -167,6 +167,18 @@ fn a_mix_of_what_is_done_in_the_mountains_is_told_so() {
     assert_eq!(named(mixed, true), "In den Bergen im Februar");
     let mixed = ["Skitour", "Berg", "Fahrrad"];
     assert_eq!(named(mixed, true), "Unterwegs im Februar");
+    // A walk on flat ground is nothing of the mountains.
+    let mixed = |ascent_m| {
+        let mut input = at_home();
+        let mut hike = tour(1, Hike, date(2, 1), [km(200.0); 2]);
+        hike.values.sections = vec![climbing(ascent_m)];
+        add_tour(&mut input, hike, 3);
+        let skis = views(200, date(2, 2), 3, "Skitour", km(200.0));
+        input.photos.extend(skis);
+        titles_of(&outlined(&input, ReviewKind::Outdoor)).join(", ")
+    };
+    assert_eq!(mixed(500.0), "In den Bergen im Februar");
+    assert_eq!(mixed(499.0), "Unterwegs im Februar");
     let skis = ["Skitour", "Skitour", "Berg"];
     assert_eq!(named(skis, false), "Auf Ski im Februar");
 }

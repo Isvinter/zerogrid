@@ -89,8 +89,12 @@ fn what(draft: &Draft) -> &'static str {
     for sort in days.iter().filter_map(|piece| Sort::of(piece.what)) {
         *sorts.entry(sort).or_default() += 1;
     }
-    let of_mountains = [Sort::Ski, Sort::Climbing, Sort::OnFoot].map(|sort| sorts.get(&sort));
-    let of_mountains = of_mountains.into_iter().flatten().sum();
+    let of_mountains = days.iter().filter(|piece| match Sort::of(piece.what) {
+        Some(Sort::Ski | Sort::Climbing) => true,
+        Some(Sort::OnFoot) => piece.in_mountains,
+        _ => false,
+    });
+    let of_mountains = of_mountains.count();
     let sort = sorts
         .into_iter()
         .find(|(_, n)| mostly(*n))

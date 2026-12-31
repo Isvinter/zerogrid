@@ -73,16 +73,7 @@ impl Piece<'_> {
 
     /// A day outdoors is away, if only its words say so.
     fn away_at(&self, place: Option<[f64; 2]>, home: Option<[f64; 2]>) -> bool {
-        place.map_or(self.is_guessed(), |place| is_away(home, place))
-    }
-
-    pub fn is_recorded(&self) -> bool {
-        matches!(self.what, DayKind::Tour(_) | DayKind::Flight)
-    }
-
-    /// Whether only photos tell that it was a day outdoors.
-    pub fn is_guessed(&self) -> bool {
-        !self.is_recorded() && !matches!(self.what, DayKind::Away | DayKind::Home)
+        place.map_or(self.what.is_guessed(), |place| is_away(home, place))
     }
 
     /// With the photos a review of this kind takes; `None` if nothing is left. A book for
@@ -95,7 +86,7 @@ impl Piece<'_> {
         if others || kind == ReviewKind::Family {
             self.photos.retain(|photo| of_family(photo));
         }
-        let stays = self.is_recorded() && kind != ReviewKind::Family;
+        let stays = self.what.is_recorded() && kind != ReviewKind::Family;
         (stays || !self.photos.is_empty()).then_some(self)
     }
 
