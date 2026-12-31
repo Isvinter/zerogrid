@@ -20,7 +20,7 @@ mod map;
 mod sights;
 
 /// A photo is told by a town so near, and by what else its day has.
-const TOWN_M: f64 = 5_000.0;
+pub(super) const TOWN_M: f64 = 5_000.0;
 /// By a peak or a pass only so near if it was taken on wheels.
 const ON_WHEELS_M: f64 = 2_000.0;
 /// Something of one name this near is the same.

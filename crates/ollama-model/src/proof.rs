@@ -97,7 +97,7 @@ impl Reader {
 
 /// Whether a field only says in words that nothing is missing or wrong.
 fn nothing(said: &str) -> bool {
-    const NOTHING: [&str; 11] = [
+    const NOTHING: [&str; 17] = [
         "",
         "nichts",
         "keine",
@@ -109,6 +109,12 @@ fn nothing(said: &str) -> bool {
         "alles steht da",
         "kein fehler",
         "keine fehler",
+        "kein sprachfehler",
+        "keine sprachfehler",
+        "fehlerfrei",
+        "in ordnung",
+        "korrekt",
+        "ok",
     ];
     let bare = said.trim_matches(|c: char| !c.is_alphanumeric());
     NOTHING.contains(&&*bare.to_lowercase())
@@ -203,7 +209,16 @@ mod tests {
         let both = format!("{told} Der Regen");
         assert!(of(plural, "Der Regen", false) == Proof::Fails(both));
         assert!(of("keine", "", true) == Proof::Stands);
-        assert!(of("Kein Fehler.", "", true) == Proof::Stands);
+        for fine in [
+            "Kein Fehler.",
+            "Keine Sprachfehler",
+            "fehlerfrei",
+            "In Ordnung.",
+            "korrekt",
+            "OK",
+        ] {
+            assert!(of(fine, "", true) == Proof::Stands, "{fine}");
+        }
         assert!(of("-", "Der Regen", false) == Proof::Fails("Der Regen".into()));
     }
 

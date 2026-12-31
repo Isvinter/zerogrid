@@ -4,7 +4,6 @@
 use std::collections::{HashMap, HashSet};
 
 use super::ReviewPhoto;
-use super::words::folded;
 
 /// Forms of one word are joined by a stroke.
 const TOLD: &str = "\
@@ -49,19 +48,29 @@ const TOLD: &str = "\
     Zahnradbahn Zug Dampflok Dampflokomotive Straßenbahn Oldtimer Wohnmobil Traktor \
     Heißluftballon/Heißluftballons Segelflugzeug Hubschrauber";
 
+/// A ladder with these names is one to climb. A bare "Leiter" may also be the head of
+/// something, so it needs one of [`ROCK`] beside it.
+const LADDERS: [&str; 3] = ["Holzleiter", "Eisenleiter", "Trittleiter"];
+const LADDER: &str = "Leiter";
+const ROCK: [&str; 4] = ["Fels", "Felswand", "Klettersteig", "Klettern"];
+
 /// The words that may be told, and on how many photos of the whole year each is.
 pub(super) struct Sights {
-    /// By the word as [`folded`] makes it.
-    known: HashMap<String, usize>,
+    /// By the word as [`key`] makes it, and how it is told.
+    known: HashMap<String, (usize, &'static str)>,
     photos: HashMap<usize, usize>,
 }
 
 impl Sights {
     pub fn of(photos: &[ReviewPhoto]) -> Self {
         let words = TOLD.split_whitespace().enumerate();
-        let known = words.flat_map(|(at, forms)| forms.split('/').map(move |w| (folded(w), at)));
+        let known = words.flat_map(|(at, forms)| forms.split('/').map(move |w| (key(w), (at, w))));
+        let mut known: HashMap<String, (usize, &str)> = known.collect();
+        if let Some(ladder) = known.get(&key(LADDER)).copied() {
+            known.extend(LADDERS.map(|word| (key(word), ladder)));
+        }
         let mut sights = Sights {
-            known: known.collect(),
+            known,
             photos: HashMap::new(),
         };
         for photo in photos {
@@ -73,10 +82,12 @@ impl Sights {
     }
 
     /// What of a photo may be told, each once: which it is, and the word for it.
-    pub fn on<'a>(&self, photo: &'a ReviewPhoto) -> Vec<(usize, &'a str)> {
+    pub fn on(&self, photo: &ReviewPhoto) -> Vec<(usize, &'static str)> {
         let mut seen = HashSet::new();
-        let words = photo.words.iter();
-        let words = words.filter_map(|word| Some((*self.known.get(&folded(word))?, &**word)));
+        let words: Vec<String> = photo.words.iter().map(|word| key(word)).collect();
+        let rock = ROCK.iter().any(|rock| words.contains(&key(rock)));
+        let words = words.iter().filter(|word| rock || **word != key(LADDER));
+        let words = words.filter_map(|word| self.known.get(word).copied());
         words.filter(|(sight, _)| seen.insert(*sight)).collect()
     }
 
@@ -84,6 +95,13 @@ impl Sights {
     pub fn times(&self, sight: usize) -> usize {
         self.photos.get(&sight).copied().unwrap_or(0)
     }
+}
+
+/// "Kühe," as "kühe". Umlauts stay: "Bar" is no "Bär".
+fn key(word: &str) -> String {
+    let word = word.to_lowercase().replace('ß', "ss");
+    let bare = word.chars().filter(|c| c.is_alphanumeric() || *c == ' ');
+    bare.collect::<String>().trim().to_owned()
 }
 
 #[cfg(test)]
@@ -107,7 +125,7 @@ mod tests {
             "Kühe",
             "kühe",
             "Zelt",
-            "Leiter",
+            "Eisenleiter",
             "Eis",
             "Fähre",
         ] {
@@ -137,9 +155,45 @@ mod tests {
     }
 
     #[test]
+    fn the_word_is_told_as_it_is_in_the_list() {
+        let sights = Sights::of(&[]);
+        let told = |words: &[&str]| -> Vec<String> {
+            let photo = with(words);
+            let told = sights.on(&photo);
+            told.into_iter().map(|(_, word)| word.to_owned()).collect()
+        };
+        assert_eq!(told(&["kühe,", " MILCHSTRASSE."]), ["Kühe", "Milchstraße"]);
+        assert_eq!(told(&["Bär"]), ["Bär"]);
+        for other in ["Bar", "Kuhe", "Hohle", "Mowe"] {
+            assert!(told(&[other]).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_ladder_is_one_to_climb() {
+        let sights = Sights::of(&[]);
+        let told = |words: &[&str]| -> Vec<String> {
+            let photo = with(words);
+            let told = sights.on(&photo);
+            told.into_iter().map(|(_, word)| word.to_owned()).collect()
+        };
+        for word in ["Holzleiter", "Eisenleiter", "Trittleiter"] {
+            assert_eq!(told(&[word]), ["Leiter"], "{word}");
+        }
+        // It may also be the head of something.
+        assert!(told(&["Leiter", "Mann"]).is_empty());
+        for rock in ["Fels", "Felswand", "Klettersteig", "Klettern"] {
+            for words in [["Leiter", rock], [rock, "Leiter"]] {
+                assert!(told(&words).iter().any(|w| w == "Leiter"), "{words:?}");
+            }
+        }
+        assert_eq!(told(&["Holzleiter", "Leiter", "Fels"]), ["Leiter"]);
+    }
+
+    #[test]
     fn every_word_is_there_once() {
         let words: Vec<&str> = TOLD.split([' ', '/']).filter(|w| !w.is_empty()).collect();
-        let folded: HashSet<String> = words.iter().map(|word| folded(word)).collect();
+        let folded: HashSet<String> = words.iter().map(|word| key(word)).collect();
         assert_eq!(folded.len(), words.len());
         assert!(TOLD.split_whitespace().count() >= 230);
     }

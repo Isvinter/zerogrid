@@ -100,6 +100,54 @@ fn different_days_are_only_days_on_the_way() {
 }
 
 #[test]
+fn what_most_days_were_is_told() {
+    // So many by bike, then so many on ski.
+    let of = |bike: u8, ski: u8| {
+        let mut made = days(DayKind::Bike, bike);
+        for day in 1..=ski {
+            made.day(date(3, day), DayKind::Ski);
+        }
+        plain(&made)
+    };
+    assert_eq!(
+        of(8, 1),
+        "Neun Tage unterwegs, meist mit dem Rad, im Februar und März."
+    );
+    let quarter = "Vier Tage unterwegs, meist mit dem Rad, im Februar und März.";
+    assert_eq!(of(3, 1), quarter);
+    assert_eq!(of(5, 2), "Sieben Tage unterwegs im Februar und März.");
+    // Nothing is mostly on the way.
+    let mut made = days(DayKind::Away, 3);
+    made.day(date(2, 9), DayKind::Ski);
+    assert_eq!(plain(&made), "Vier Tage unterwegs im Februar.");
+}
+
+#[test]
+fn a_long_tour_counts_with_all_its_days() {
+    let mut made = days(DayKind::Ski, 3);
+    made.day(date(2, 4), DayKind::Tour(Activity::Bike)).tour(of(
+        1,
+        Activity::Bike,
+        4,
+        60_000.0,
+        900.0,
+    ));
+    made.input.tours[0].end = at(date(2, 12), 900);
+    let told = plain(&made);
+    let start = "Zwölf Tage unterwegs, meist mit dem Rad, im Februar.";
+    assert!(told.starts_with(start), "{told}");
+}
+
+#[test]
+fn a_tour_that_was_left_out_does_not_name_the_days() {
+    let mut made = days(DayKind::Tour(Activity::Hike), 2);
+    made.chapter.days[1].what = DayKind::Tour(Activity::Bike);
+    made.tour(of(9, Activity::Bike, 2, 9_000.0, 0.0));
+    made.input.tours[2].standing = Standing::LeftOut;
+    assert!(plain(&made).starts_with("Zwei Tage zu Fuß im Februar"));
+}
+
+#[test]
 fn flights_are_told_by_number_and_time() {
     let of = |id, day| {
         let mut flight = flight(id, date(5, day), km(100.0));
@@ -208,10 +256,10 @@ fn a_guessed_day_without_a_tour_may_have_the_highest_point() {
 
 #[test]
 fn a_low_highest_point_is_not_worth_it() {
-    let mut made = heights(499.0, Standing::LeftOut);
+    let mut made = heights(999.0, Standing::LeftOut);
     assert!(!plain(&made).contains("Punkt"));
-    made = heights(500.0, Standing::LeftOut);
-    assert!(plain(&made).contains("Punkt: 500 m."));
+    made = heights(1_000.0, Standing::LeftOut);
+    assert!(plain(&made).contains("Punkt: 1.000 m."));
 }
 
 #[test]

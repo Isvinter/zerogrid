@@ -4,8 +4,11 @@ use super::*;
 use crate::review::telling::testing::{Made, hut, pass, peak, town};
 use crate::review::testing::{HOME, at, date, flight, km, photo, tour};
 use crate::review::{
-    ChapterKind, DayKind, LinePoint, ReviewKind, ReviewPhoto, ReviewTour, Standing,
+    ChapterKind, DayKind, LinePoint, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing,
 };
+
+mod days;
+mod towns;
 
 const AWAY: f64 = 100.0;
 const BIKE: DayKind = DayKind::Tour(Activity::Bike);
@@ -44,6 +47,15 @@ fn seen(id: u128, day: time::Date, count: u128, words: &[&str]) -> Vec<ReviewPho
     (0..count).map(photo).collect()
 }
 
+/// Photos of a tour, taken so far from home.
+fn on(tour: u128, mut photos: Vec<ReviewPhoto>, places: &[f64]) -> Vec<ReviewPhoto> {
+    for (photo, place) in photos.iter_mut().zip(places) {
+        photo.from = PhotoFrom::Tour(uuid::Uuid::from_u128(tour));
+        photo.place = Some(km(*place));
+    }
+    photos
+}
+
 /// A journey of days in a row from the first of May on, each with a town.
 fn journey(days: u8) -> Made {
     let mut made = Made::new(ChapterKind::Journey);
@@ -64,7 +76,11 @@ fn a_journey_is_told_from_what_made_it_special() {
             town("Musterstadt", km(AWAY)),
             town("Beispielau", km(AWAY + 9.0)),
         ])
-        .photos(seen(100, date(5, 1), 2, &["Fluss", "Zelt", "Himmel"]));
+        .photos(on(
+            1,
+            seen(100, date(5, 1), 2, &["Fluss", "Zelt", "Himmel"]),
+            &[AWAY, AWAY + 9.0],
+        ));
     made.day(date(5, 2), BIKE)
         .tour(noted(ride(2, 2, 50_000.0, 1_900.0), "Kette gerissen"))
         .places(vec![
@@ -87,76 +103,10 @@ fn a_journey_is_told_from_what_made_it_special() {
             "Stichworte: <notiz>Gegenwind, Eis b</notiz>",
             "1. Mai: mit dem Rad; Orte: Musterstadt bis Beispielau; zu sehen: Fluss, Zelt",
             "2. Mai: mit dem Rad; Pass Beispieljoch, 2.758 m; Hütte: Musterhütte; \
-             die meisten Höhenmeter des Kapitels; <notiz>Kette gerissen</notiz>",
-            "3. Mai: mit dem Rad; die weiteste Strecke des Kapitels",
-            "7. Mai (vier Tage später): unterwegs; Gipfel Beispielkogel; bei Musterdorf",
+             <notiz>Kette gerissen</notiz>",
+            "7. Mai (fünf Tage später): unterwegs; Gipfel Beispielkogel; bei Musterdorf",
         ]
     );
-}
-
-#[test]
-fn days_of_their_own_say_how_far_apart_they_are() {
-    let mut made = Made::new(ChapterKind::Group);
-    let ski = DayKind::Tour(Activity::SkiTour);
-    for (month, day) in [(2, 1), (2, 2), (2, 4), (2, 11), (2, 21), (3, 7), (3, 20)] {
-        made.day(date(month, day), ski)
-            .places(vec![town("Musterstadt", km(AWAY))]);
-    }
-    let told = facts(&made);
-    assert_eq!(told[0], "Zeit: 1. Februar bis 20. März, 7 einzelne Tage");
-    assert_eq!(told[1], "Vor allem: Skitour");
-    let starts: Vec<String> = days(&made)
-        .iter()
-        .map(|line| line.split(':').next().unwrap().to_owned())
-        .collect();
-    assert_eq!(
-        starts,
-        [
-            "1. Februar",
-            "2. Februar",
-            "4. Februar (zwei Tage später)",
-            "11. Februar (eine Woche später)",
-            "21. Februar (gut eine Woche später)",
-            "7. März (zwei Wochen später)",
-        ]
-    );
-}
-
-#[test]
-fn how_much_later_is_from_the_day_that_is_told_before() {
-    let mut made = Made::new(ChapterKind::Group);
-    made.day(date(2, 1), DayKind::Ski)
-        .places(vec![town("Musterstadt", km(AWAY))]);
-    made.day(date(2, 6), DayKind::Ski);
-    made.day(date(2, 8), DayKind::Ski)
-        .places(vec![town("Musterstadt", km(AWAY))]);
-    assert_eq!(
-        days(&made)[1],
-        "8. Februar (eine Woche später): auf Ski; bei Musterstadt"
-    );
-    made.places.last_mut().unwrap().0 = date(6, 8);
-    made.chapter.days.last_mut().unwrap().date = date(6, 8);
-    assert_eq!(days(&made)[1], "8. Juni: auf Ski; bei Musterstadt");
-}
-
-#[test]
-fn how_long_a_journey_took_is_said_in_words() {
-    for (days, told) in [
-        (2, "zwei Tage"),
-        (5, "fünf Tage"),
-        (6, "knapp eine Woche"),
-        (7, "eine Woche"),
-        (10, "gut eine Woche"),
-        (11, "11 Tage"),
-        (13, "knapp zwei Wochen"),
-        (14, "zwei Wochen"),
-        (17, "gut zwei Wochen"),
-        (18, "18 Tage"),
-        (21, "drei Wochen"),
-    ] {
-        let facts = facts(&journey(days));
-        assert_eq!(facts[1], format!("Dauer: {told}"));
-    }
 }
 
 #[test]
@@ -180,6 +130,20 @@ fn the_six_most_telling_days_are_told_in_their_order() {
         told,
         ["1. Mai", "2. Mai", "3. Mai", "5. Mai", "7. Mai", "9. Mai"]
     );
+}
+
+#[test]
+fn a_note_alone_is_enough() {
+    let mut made = Made::new(ChapterKind::Group);
+    made.day(date(5, 1), BIKE)
+        .tour(noted(ride(1, 1, 9e3, 90.0), "Kette gerissen"));
+    assert_eq!(
+        days(&made),
+        ["1. Mai: mit dem Rad; <notiz>Kette gerissen</notiz>"]
+    );
+    // But not one that says nothing.
+    made.input.tours[0].notes = vec!["Notiz".into()];
+    assert_eq!(made.told(chapter_facts), "");
 }
 
 #[test]
@@ -222,120 +186,29 @@ fn who_has_nothing_to_tell_is_not_asked() {
     }
     // The longest way alone is nothing.
     assert_eq!(made.told(chapter_facts), "");
+    // One thing alone is not enough, two are, also on one day.
     made.places(vec![town("Musterstadt", km(AWAY))]);
     assert_eq!(made.told(chapter_facts), "");
     made.places[1].1 = vec![town("Musterstadt", km(AWAY))];
     assert_eq!(days(&made).len(), 2);
-    // What the user added is there to be told.
     made.places[1].1.clear();
+    made.places(vec![
+        town("Musterstadt", km(AWAY)),
+        hut("Musterhütte", km(AWAY)),
+    ]);
+    assert_eq!(days(&made).len(), 1);
+    made.places(vec![hut("Musterhütte", km(AWAY))]);
+    assert_eq!(made.told(chapter_facts), "");
+    made.photos(seen(100, date(5, 4), 2, &["See"]));
+    assert_eq!(days(&made).len(), 1);
+    made.chapter.days[3].photos.clear();
+    assert_eq!(made.told(chapter_facts), "");
+    // What the user added is there to be told.
+    made.places(Vec::new());
     made.chapter.keywords = "Eis am Hafen".into();
     assert!(facts(&made).contains(&"Stichworte: <notiz>Eis am Hafen</notiz>".to_owned()));
     made.chapter.keywords = " <notiz> ".into();
     assert_eq!(made.told(chapter_facts), "");
-}
-
-#[test]
-fn the_most_of_a_chapter_needs_three_days_and_no_tie() {
-    let most = |tours: &[(f64, f64)]| {
-        let mut made = journey(tours.len() as u8 + 1);
-        for (at, (far, up)) in tours.iter().enumerate() {
-            let tour = ride(at as u128 + 1, at as u8 + 1, *far, *up);
-            made.chapter.days[at].tours.push(tour.id);
-            made.input.tours.push(tour);
-        }
-        made
-    };
-    let count = |made: &Made| facts(made).join("\n").matches("des Kapitels").count();
-    let three = [(9e3, 400.0), (8e3, 500.0), (7e3, 100.0)];
-    assert_eq!(count(&most(&three)), 2);
-    assert_eq!(count(&most(&three[..2])), 0);
-    assert_eq!(count(&most(&[(9e3, 300.0), (9e3, 200.0), (7e3, 100.0)])), 0);
-    // Not in a book for the family.
-    let mut made = most(&three);
-    made.kind = ReviewKind::Family;
-    assert_eq!(count(&made), 0);
-    // What does not count leaves only two.
-    let mut made = most(&three);
-    made.input.tours[2].standing = Standing::PartlyCar;
-    assert_eq!(count(&made), 0);
-    // A tour of several days is not one day's.
-    let mut made = most(&[(9e3, 400.0), (8e3, 500.0), (7e3, 100.0), (6e3, 90.0)]);
-    made.input.tours[3].end = at(date(5, 5), 900);
-    assert_eq!(count(&made), 0);
-}
-
-#[test]
-fn what_was_reached_by_car_is_not_told() {
-    for standing in [Standing::PartlyCar, Standing::LeftOut] {
-        let mut made = journey(3);
-        made.tour(ReviewTour {
-            standing,
-            ..noted(ride(1, 3, 9e4, 1_900.0), "Umgedreht")
-        });
-        made.places(vec![
-            peak("Beispielkogel", km(AWAY), Some(2410)),
-            pass("Beispieljoch", km(AWAY), Some(2292)),
-            town("Musterstadt", km(AWAY)),
-        ]);
-        let told = facts(&made).join("\n");
-        assert!(
-            !told.contains("Beispielkogel") && !told.contains("Beispieljoch"),
-            "{told}"
-        );
-        // Of one that is left out nothing is told, not even the note.
-        let is_told = standing == Standing::PartlyCar;
-        assert_eq!(told.contains("Musterstadt"), is_told, "{told}");
-        assert_eq!(told.contains("Umgedreht"), is_told, "{told}");
-    }
-}
-
-#[test]
-fn a_tour_of_several_days_says_so() {
-    let mut made = journey(3);
-    let mut long = noted(ride(1, 1, 200_000.0, 900.0), "Zelt vergessen");
-    long.end = at(date(5, 3), 900);
-    made.chapter.days[0].tours.push(long.id);
-    made.input.tours.push(long);
-    assert_eq!(
-        days(&made),
-        [
-            "1. Mai: mit dem Rad bis 3. Mai; Orte: Beispielort 1; \
-             Notiz von der Tour vom 1. bis 3. Mai: <notiz>Zelt vergessen</notiz>",
-            "2. Mai: mit dem Rad; Orte: Beispielort 2",
-            "3. Mai: mit dem Rad; Orte: Beispielort 3",
-        ]
-    );
-    // Only over midnight, it is of its first day.
-    made.input.tours[0].end = at(date(5, 2), 60);
-    assert!(days(&made)[0].starts_with("1. Mai: mit dem Rad; "));
-    assert!(days(&made)[0].ends_with("; <notiz>Zelt vergessen</notiz>"));
-}
-
-#[test]
-fn a_group_may_be_one_tour_or_one_day() {
-    let mut made = Made::new(ChapterKind::Group);
-    made.chapter.keywords = "Eis".into();
-    made.day(date(5, 1), BIKE).tour(ride(1, 1, 9e3, 90.0));
-    assert_eq!(facts(&made)[0], "Zeit: 1. Mai, ein Tag");
-    made.input.tours[0].end = at(date(5, 3), 900);
-    made.day(date(5, 3), BIKE);
-    assert_eq!(facts(&made)[0], "Zeit: 1. bis 3. Mai, eine Tour");
-}
-
-#[test]
-fn a_day_may_have_several_things() {
-    let mut made = journey(2);
-    made.tour(ride(1, 2, 9e3, 90.0))
-        .tour(tour(2, Activity::Hike, date(5, 2), [km(AWAY); 2]))
-        .flight(flight(3, date(5, 2), km(AWAY)))
-        .flight(flight(4, date(5, 2), km(AWAY)));
-    let told = "2. Mai: mit dem Rad, Wanderung, mit dem Gleitschirm; Orte: Beispielort 2";
-    assert_eq!(days(&made)[1], told);
-    // Of as many days the first counts first, and three are enough.
-    made.chapter.days[0].ticked = false;
-    made.chapter.keywords = "Eis".into();
-    let all = "Vor allem: mit dem Rad; auch: Wanderung, mit dem Gleitschirm";
-    assert_eq!(facts(&made)[2], all);
 }
 
 #[test]

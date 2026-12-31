@@ -55,6 +55,19 @@ fn a_note_with_an_order_stays_material() {
 }
 
 #[test]
+fn worn_phrases_are_forbidden() {
+    let order = first_order("");
+    for phrase in [
+        "beginnend bei",
+        "beginnend mit",
+        "ging es weiter",
+        "im Zentrum",
+    ] {
+        assert_eq!(order.matches(&format!("„{phrase}“")).count(), 1, "{phrase}");
+    }
+}
+
+#[test]
 fn the_examples_keep_their_own_rules() {
     let order = first_order("");
     let facts: Vec<&str> = examples(&order, "Fakten: ").collect();

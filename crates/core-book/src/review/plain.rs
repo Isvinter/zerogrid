@@ -20,13 +20,8 @@ pub(super) fn plain_text(telling: &Telling) -> String {
     let mut text = if one_day {
         one_day_of(telling)
     } else {
-        let way = spent(telling.days.iter().map(|day| day.what));
-        let parts = [
-            &number(telling.dates().len()),
-            "Tage",
-            way,
-            &season(first, last),
-        ];
+        let days = format!("{} Tage", number(telling.dates().len()));
+        let parts = [days, spent(telling.kinds()), season(first, last)];
         let parts = parts.into_iter().filter(|part| !part.is_empty());
         parts.collect::<Vec<_>>().join(" ")
     };

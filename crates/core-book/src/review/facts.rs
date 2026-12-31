@@ -7,15 +7,15 @@ use time::Date;
 
 use super::german::{height, period};
 use super::nouns::{doing, number};
-use super::telling::{Telling, TellingDay, is_long, last_day};
-use super::{ChapterKind, DayKind, Place, PlaceKind, ReviewTour};
+use super::telling::{Telling, TellingDay, Towns, is_long, last_day};
+use super::{ChapterKind, DayKind, PlaceKind, ReviewTour};
 use crate::texts::day_and_month;
 use crate::write::{MARKS, cut, one_line, says_something, without_marks};
 
 /// Of more a text would be a list.
 const DAYS: usize = 6;
-/// Fewer have nothing to choose from.
-const LEAST_DAYS: usize = 2;
+/// So many places and words are enough for a text, and so is one note.
+const LEAST_THINGS: usize = 2;
 /// Of a day.
 const PLACES: usize = 4;
 const WORDS: usize = 3;
@@ -35,16 +35,20 @@ pub(super) fn chapter_facts(telling: &Telling) -> String {
     let days = day_lines(telling);
     let keywords = cut(&clean(telling.keywords), NOTE_CHARS);
     let has_keywords = says_something(&keywords);
-    if !has_keywords && days.iter().filter(|day| day.is_special()).count() < LEAST_DAYS {
+    let things = days.iter().map(|day| day.places.len() + day.seen.len());
+    let has_notes = days.iter().any(|day| !day.notes.is_empty());
+    if !has_keywords && !has_notes && things.sum::<usize>() < LEAST_THINGS {
         return String::new();
     }
     let how = match telling.kind {
-        ChapterKind::Journey => "eine Reise".to_owned(),
-        _ if first == last => "ein Tag".to_owned(),
-        _ if telling.is_one_tour() => "eine Tour".to_owned(),
-        _ => format!("{} einzelne Tage", telling.days.len()),
+        ChapterKind::Journey => ", eine Reise".to_owned(),
+        _ if first == last => ", ein Tag".to_owned(),
+        _ if telling.is_one_tour() => ", eine Tour".to_owned(),
+        // Nobody would count its days as single ones.
+        _ if telling.tours().into_iter().any(is_long) => String::new(),
+        _ => format!(", {} einzelne Tage", telling.days.len()),
     };
-    let mut facts = vec![format!("Zeit: {}, {how}", period(first, last))];
+    let mut facts = vec![format!("Zeit: {}{how}", period(first, last))];
     if telling.kind == ChapterKind::Journey {
         let days = (last - first).whole_days() + 1;
         facts.push(format!("Dauer: {}", span(days.unsigned_abs() as usize)));
@@ -119,6 +123,8 @@ fn kinds(day: &TellingDay) -> Vec<DayKind> {
 /// A day, by its parts.
 struct Line {
     date: Date,
+    /// The last day of all tours until then.
+    ends: Date,
     doing: Vec<String>,
     places: Vec<String>,
     most: Vec<&'static str>,
@@ -134,6 +140,7 @@ impl Line {
         !(self.places.is_empty() && self.seen.is_empty() && self.notes.is_empty())
     }
 
+    /// `before` is the day until which the line before told.
     fn told(&self, before: Option<Date>) -> String {
         let later = before.and_then(|before| later((self.date - before).whole_days()));
         let later = later.map(|later| format!(" ({later})")).unwrap_or_default();
@@ -152,6 +159,7 @@ fn day_lines(telling: &Telling) -> Vec<Line> {
     let mut seen = seen(telling);
     let (farthest, steepest) = telling.most();
     let mut told = BTreeSet::new();
+    let mut ends = Date::MIN;
     let days = telling.days.iter().enumerate();
     let lines = days.map(|(at, day)| {
         let has = |kind, least| {
@@ -160,12 +168,15 @@ fn day_lines(telling: &Telling) -> Vec<Line> {
         };
         let seen = seen.remove(&at).unwrap_or_default();
         let notes = notes(day, &mut told);
+        let tours = day.tours.iter().map(|tour| last_day(tour));
+        ends = tours.fold(ends.max(day.date), Date::max);
         let steepest = steepest == Some(at);
         let mut most = Vec::new();
         most.extend((farthest == Some(at)).then_some("die weiteste Strecke des Kapitels"));
         most.extend(steepest.then_some("die meisten Höhenmeter des Kapitels"));
         Line {
             date: day.date,
+            ends,
             doing: ways(day),
             places: places(day),
             weight: 9 * usize::from(!notes.is_empty())
@@ -188,7 +199,7 @@ fn chosen(mut lines: Vec<Line>) -> Vec<String> {
     lines.sort_by_key(|line| std::cmp::Reverse(line.weight));
     lines.truncate(DAYS);
     lines.sort_by_key(|line| line.date);
-    let before = lines.iter().map(|line| Some(line.date));
+    let before = lines.iter().map(|line| Some(line.ends));
     let before = [None].into_iter().chain(before);
     lines
         .iter()
@@ -238,18 +249,14 @@ fn places(day: &TellingDay) -> Vec<String> {
             PlaceKind::Town => None,
         });
     }
-    let towns = day.places.iter().filter(|p| p.kind == PlaceKind::Town);
-    let towns: Vec<&&Place> = towns.collect();
-    let recorded = matches!(day.what, DayKind::Tour(_));
-    told.extend(match (&towns[..], recorded) {
-        ([], _) => None,
-        ([first, ..], false) => Some(format!("bei {}", short(&first.name))),
-        ([only], true) => Some(format!("Orte: {}", short(&only.name))),
-        ([first, .., last], true) => Some(format!(
+    told.extend(match day.towns {
+        Towns::Way(from, to) => Some(format!(
             "Orte: {} bis {}",
-            short(&first.name),
-            short(&last.name)
+            short(&from.name),
+            short(&to.name)
         )),
+        Towns::At(town) => Some(format!("bei {}", short(&town.name))),
+        Towns::None => None,
     });
     told.truncate(PLACES);
     told

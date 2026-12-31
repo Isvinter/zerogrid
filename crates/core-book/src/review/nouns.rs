@@ -89,10 +89,28 @@ pub(super) fn doing(what: DayKind) -> Option<&'static str> {
     })
 }
 
+const ON_THE_WAY: &str = "unterwegs";
+
 /// How days of all these kinds were spent, to go behind "Tage"; empty if there is nothing
-/// to say.
-pub(super) fn spent(kinds: impl IntoIterator<Item = DayKind>) -> &'static str {
-    let mut ways = kinds.into_iter().map(|what| match what {
+/// to say. "unterwegs, meist mit dem Rad," if most were of one kind.
+pub(super) fn spent(kinds: impl IntoIterator<Item = DayKind>) -> String {
+    let ways: Vec<&str> = kinds.into_iter().map(way).collect();
+    let times = |way: &str| ways.iter().filter(|other| **other == way).count();
+    let Some(most) = ways.iter().copied().max_by_key(|way| times(way)) else {
+        return String::new();
+    };
+    match times(most) {
+        all if all == ways.len() => most.to_owned(),
+        // Three quarters.
+        n if 4 * n >= 3 * ways.len() && !["", ON_THE_WAY].contains(&most) => {
+            format!("{ON_THE_WAY}, meist {most},")
+        }
+        _ => ON_THE_WAY.to_owned(),
+    }
+}
+
+fn way(what: DayKind) -> &'static str {
+    match what {
         DayKind::Ski | DayKind::Tour(Activity::SkiTour) => "auf Ski",
         DayKind::Bike | DayKind::Tour(Activity::Bike | Activity::Mtb) => "mit dem Rad",
         DayKind::Tour(Activity::Longboard) => "mit dem Longboard",
@@ -101,13 +119,8 @@ pub(super) fn spent(kinds: impl IntoIterator<Item = DayKind>) -> &'static str {
         DayKind::Mountains => "in den Bergen",
         DayKind::Climbing => "beim Klettern oder auf Hochtour",
         DayKind::Outdoors => "draußen",
-        DayKind::Away | DayKind::Tour(Activity::Other) => "unterwegs",
+        DayKind::Away | DayKind::Tour(Activity::Other) => ON_THE_WAY,
         DayKind::Home => "",
-    });
-    let first = ways.next().unwrap_or_default();
-    match ways.all(|way| way == first) {
-        true => first,
-        false => "unterwegs",
     }
 }
 

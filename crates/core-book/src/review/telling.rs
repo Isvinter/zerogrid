@@ -2,15 +2,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use core_stats::{
-    Before, Metric, Query, RecordKind, Sums, TourStatistics, flight_statistics, tour_statistics,
-};
+use core_stats::{Before, Metric, Query, Sums, TourStatistics, flight_statistics, tour_statistics};
 use core_track::Activity;
 use time::Date;
 use uuid::Uuid;
 
-use super::along::highest;
-use super::german::height;
 use super::home::{home, is_away, metres};
 use super::nouns::{Noun, of_day, of_tour};
 use super::pieces::day_of;
@@ -20,17 +16,14 @@ use super::{
     Chapter, ChapterKind, DayKind, OutlineDay, Place, PlaceKind, ReviewFlight, ReviewInput,
     ReviewKind, ReviewPhoto, ReviewTour, Standing,
 };
-use crate::write::{one_line, without_marks};
 
+mod highest;
 #[cfg(test)]
 pub(super) mod testing;
+mod towns;
 
-/// How near the highest point of a recording has to be to what it is called by.
-const HIGHEST_M: f64 = 150.0;
-/// And how far its height may be off.
-const HEIGHT_OFF_M: f64 = 60.0;
-/// Lower ones are nothing to tell.
-const HIGH_M: i32 = 500;
+pub(super) use towns::Towns;
+
 /// The most of a chapter is one of at least so many days, and not of a flat land.
 const DAYS_OF_MOST: usize = 3;
 const MUCH_ASCENT_M: f64 = 300.0;
@@ -73,6 +66,8 @@ pub(super) struct Telling<'a> {
     pub days: Vec<TellingDay<'a>>,
     pub sights: &'a Sights,
     pub has_values: bool,
+    /// Whether every tour of its days counts.
+    all_count: bool,
 }
 
 pub(super) struct TellingDay<'a> {
@@ -81,8 +76,9 @@ pub(super) struct TellingDay<'a> {
     /// Those that begin on it.
     pub tours: Vec<&'a ReviewTour>,
     pub flights: Vec<&'a ReviewFlight>,
-    /// Without peaks and passes if it was perhaps a car that got there.
+    /// Without towns, and without peaks and passes if it was perhaps a car that got there.
     pub places: Vec<&'a Place>,
+    pub towns: Towns<'a>,
     /// Of use on a page, and not known to be taken near home.
     pub photos: Vec<&'a ReviewPhoto>,
     /// Whether a tour of a day before goes on.
@@ -97,23 +93,6 @@ pub(super) enum Share {
     Tours,
     /// Not everything was recorded, or not everything counts.
     Part,
-}
-
-pub(super) struct Highest<'a> {
-    pub name: Option<&'a str>,
-    pub ele: i32,
-    /// Whether nobody can have been higher.
-    pub sure: bool,
-}
-
-impl Highest<'_> {
-    /// "Höchster Punkt: Beispielspitze, 2.104 m"
-    pub fn told(&self) -> String {
-        let known = if self.sure { "" } else { "bekannter " };
-        let name = self.name.map(|name| one_line(&without_marks(name)) + ", ");
-        let ele = height(self.ele.into()).unwrap_or_default();
-        format!("Höchster {known}Punkt: {}{ele}", name.unwrap_or_default())
-    }
 }
 
 impl<'a> Telling<'a> {
@@ -131,23 +110,31 @@ impl<'a> Telling<'a> {
             let places = places.get(i).filter(|(date, _)| *date == day.date);
             let places = places.map_or(&[][..], |(_, places)| places);
             let mut before = days.iter().flat_map(|before| &before.tours);
-            let goes_on = before.any(|tour| last_day(tour) >= day.date);
-            let mut told = TellingDay::of(day, places, goes_on, things);
-            let on_it = |tour: &&&ReviewTour| {
+            let goes_on = before.find(|tour| last_day(tour) >= day.date).copied();
+            let on_it = |tour: &&ReviewTour| {
                 (tour.start.date()..=last_day(tour)).contains(&day.date)
                     || day.tours.contains(&tour.id)
             };
-            let on_it = all.iter().filter(on_it);
-            let counts = on_it
-                .into_iter()
-                .all(|tour| tour.standing == Standing::Counts);
+            let mut on_it: Vec<&ReviewTour> = all.iter().copied().filter(on_it).collect();
+            let counts = on_it.iter().all(|tour| tour.standing == Standing::Counts);
+            on_it.retain(|tour| tour.standing != Standing::LeftOut);
+            let mut told = TellingDay::of(day, places, goes_on, &on_it, things);
             if let Some(day) = told.as_mut().filter(|_| !counts) {
                 let high = [PlaceKind::Peak, PlaceKind::Pass];
                 day.places.retain(|place| !high.contains(&place.kind));
             }
             days.extend(told);
         }
+        let ticked = chapter.days.iter().filter(|day| day.ticked);
+        let mut tours = ticked.flat_map(|day| &day.tours);
+        let counts = |id| {
+            things
+                .tours
+                .get(id)
+                .is_none_or(|t| t.standing == Standing::Counts)
+        };
         Telling {
+            all_count: tours.all(counts),
             kind: chapter.kind,
             keywords: &chapter.keywords,
             days,
@@ -172,6 +159,19 @@ impl<'a> Telling<'a> {
             dates.extend(days.take_while(|day| *day <= last_day(tour)));
         }
         dates
+    }
+
+    /// What each of [`dates`](Self::dates) is called by.
+    pub fn kinds(&self) -> Vec<DayKind> {
+        let tours = self.tours();
+        let kind = |date: Date| {
+            let day = self.days.iter().find(|day| day.date == date);
+            let on_it = |tour: &&&ReviewTour| (tour.start.date()..=last_day(tour)).contains(&date);
+            let tour = || tours.iter().find(on_it);
+            day.map(|day| day.what)
+                .or_else(|| Some(DayKind::Tour(tour()?.activity)))
+        };
+        self.dates().into_iter().filter_map(kind).collect()
     }
 
     /// The first day and the last; `None` if there is nothing to tell.
@@ -211,14 +211,17 @@ impl<'a> Telling<'a> {
     }
 
     /// The days with the longest way and with the most ascent, by their number. `None` for
-    /// two alike, and beside a tour of several days: which of them had it, nobody knows.
+    /// two alike, if one day is not known, and beside a tour of several days: which of them
+    /// had it, nobody knows.
     pub fn most(&self) -> (Option<usize>, Option<usize>) {
         let days = self.days.iter().enumerate();
         let sums: Vec<_> = days
             .filter_map(|(at, day)| Some((at, day.sums()?)))
             .collect();
         let long = self.tours().into_iter().any(is_long);
-        if !self.has_values || long || sums.len() < DAYS_OF_MOST {
+        let known = self.all_count && self.days.iter().all(TellingDay::is_known);
+        let flown = !self.flights().is_empty();
+        if !self.has_values || long || !known || flown || sums.len() < DAYS_OF_MOST {
             return (None, None);
         }
         let most = |value: fn(&Sums) -> f64, least: f64| {
@@ -237,68 +240,59 @@ impl<'a> Telling<'a> {
     pub fn in_the_air(&self) -> Option<u64> {
         in_the_air(&self.flights()).filter(|_| self.has_values)
     }
-
-    /// The highest point, if a recording has one. Not beside a flight: that was higher.
-    pub fn highest(&self) -> Option<Highest<'a>> {
-        let tours = self.tours();
-        let flown = !self.flights().is_empty() || !self.has_values;
-        if flown || tours.iter().any(|t| t.activity == Activity::Flight) {
-            return None;
-        }
-        let mut records = statistics(&tours).records.into_iter();
-        let record = records.find(|r| r.kind == RecordKind::HighestPoint)?;
-        let places = self.days.iter().flat_map(|day| day.places.iter().copied());
-        let places = places.filter(|p| matches!(p.kind, PlaceKind::Peak | PlaceKind::Pass));
-        let places: Vec<(&Place, i32)> = places.filter_map(|p| Some((p, p.ele?))).collect();
-
-        let tour = tours.iter().find(|tour| tour.id == record.tour)?;
-        let top = highest(&tour.line).map(|point| point.at);
-        let away = |place: &Place| top.map_or(f64::INFINITY, |top| metres(top, place.at));
-        let off = |ele: i32| (f64::from(ele) - record.value).abs();
-        let there = places.iter();
-        let there = there.filter(|(p, ele)| away(p) <= HIGHEST_M && off(*ele) <= HEIGHT_OFF_M);
-        let there = there.min_by(|a, b| away(a.0).total_cmp(&away(b.0)));
-        let recorded = there.map_or((None, record.value.round() as i32), |(place, ele)| {
-            (Some(&*place.name), *ele)
-        });
-        // On another day somebody may have stood higher.
-        let known = places.iter().map(|(place, ele)| (Some(&*place.name), *ele));
-        let (name, ele) = known.fold(recorded, |most, one| match one.1 > most.1 {
-            true => one,
-            false => most,
-        });
-        let sure = self.days.iter().all(TellingDay::is_known);
-        (ele >= HIGH_M).then_some(Highest { name, ele, sure })
-    }
 }
 
 impl<'a> TellingDay<'a> {
     /// `None` if all that was done on it is left out.
+    /// `goes_on` is a tour of a day before that does, `on_it` are all tours of that day.
     fn of(
         day: &OutlineDay,
         places: &'a [Place],
-        goes_on: bool,
+        goes_on: Option<&ReviewTour>,
+        on_it: &[&ReviewTour],
         things: &Things<'a>,
     ) -> Option<Self> {
         let tours = day.tours.iter().filter_map(|id| things.tours.get(id));
         let mut tours: Vec<&ReviewTour> = tours.copied().collect();
-        let listed = tours.len();
+        let left_out = tours.iter().filter(|t| t.standing == Standing::LeftOut);
+        let left_out: Vec<Activity> = left_out.map(|tour| tour.activity).collect();
         tours.retain(|tour| tour.standing != Standing::LeftOut);
         let flights = day.flights.iter().filter_map(|id| things.flights.get(id));
         let photos = day.photos.iter().filter_map(|id| things.photos.get(id));
         let away = |photo: &ReviewPhoto| photo.place.is_none_or(|at| is_away(things.home, at));
-        let photos = photos.filter(|photo| usable(photo) && away(photo));
-        let left_out = listed > tours.len() && tours.is_empty();
+        let photos: Vec<&ReviewPhoto> = photos.copied().filter(|photo| away(photo)).collect();
+        let (towns, places): (Vec<&Place>, Vec<&Place>) = places
+            .iter()
+            .partition(|place| place.kind == PlaceKind::Town);
+        // What was left out does not name the day.
+        let others = tours
+            .iter()
+            .copied()
+            .chain(goes_on)
+            .map(|tour| tour.activity);
+        let others: Vec<Activity> = others.collect();
+        let what = match day.what {
+            DayKind::Tour(of) if left_out.contains(&of) && !others.contains(&of) => {
+                match (&tours[..], &day.flights[..]) {
+                    ([], [_, ..]) => DayKind::Flight,
+                    _ => others.first().map_or(day.what, |of| DayKind::Tour(*of)),
+                }
+            }
+            what => what,
+        };
+        let only_left_out = !left_out.is_empty() && tours.is_empty();
+        let recorded = matches!(what, DayKind::Tour(_));
         let day = TellingDay {
             date: day.date,
-            what: day.what,
+            what,
+            towns: Towns::of(&towns, if recorded { on_it } else { &[] }, &photos),
             tours,
             flights: flights.copied().collect(),
-            places: places.iter().collect(),
-            photos: photos.copied().collect(),
-            goes_on,
+            places,
+            photos: photos.into_iter().filter(|photo| usable(photo)).collect(),
+            goes_on: goes_on.is_some(),
         };
-        let nothing = left_out && day.flights.is_empty() && !goes_on && !day.is_guessed();
+        let nothing = only_left_out && day.flights.is_empty() && !day.goes_on && !day.is_guessed();
         (!nothing).then_some(day)
     }
 

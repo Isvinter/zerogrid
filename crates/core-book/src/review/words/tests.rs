@@ -130,7 +130,9 @@ fn pictures_of_a_screen_and_of_a_hired_car_are_no_use() {
             "Fahrradtour Bildschirmfoto",
             "Berg Route Höhenprofil",
             "Radtour Smartphone Statistik",
-            "Fahrradtour Diagramm Tabelle",
+            "Radtour Handy Webseite",
+            "Auto Kratzer Stoßstange",
+            "Mann Smartphone Bildschirm Karte",
             "Berg Display Karte",
             "Mann Webseite Chat",
             "Berg Dokument Karte",
@@ -150,6 +152,15 @@ fn pictures_of_a_screen_and_of_a_hired_car_are_no_use() {
             "Berg Auto Nummernschild",
             "Berg Fahrrad Felge",
             "Schloss Chateau Statue",
+            "Berg Diagramm Tabelle",
+            "Mann Chat Chatverlauf",
+            "Frau Webseite Internetseite",
+            "Auto Nummernschild Kennzeichen",
+            "Fahrrad Felge Radkappe",
+            "Auto Türgriff Autotür",
+            "Auto Motorhaube Kotflügel",
+            "Mann Smartphone Karte Berg",
+            "Frau Handy Wegweiser",
         ] {
             assert_eq!(shown(shows, words), (true, false), "{shows:?} {words}");
         }

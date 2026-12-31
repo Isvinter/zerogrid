@@ -81,19 +81,27 @@ const SCREENS: &str = "*bildschirm bildschirm* monitor display displays";
 const PAPERS: &str = "fahrplan* dokument* notiz* zettel brief formular* *rechnung quittung* \
     kassenbon* kassenzettel* kassenbeleg* beleg belege urkunde* ausweis* personalausweis* \
     reisepass* fuhrerschein* vertrag* scan scans";
-/// Here each word counts.
-const FIGURES: &str = "statistik* diagramm* tabelle* webseite* website* internetseite* chat \
-    chats chatverlauf* chatnachricht*";
+/// Here each row counts.
+const FIGURES: [&str; 3] = [
+    "statistik* diagramm* tabelle*",
+    "webseite* website* internetseite*",
+    "chat chats chatverlauf* chatnachricht*",
+];
 const THINGS: [&str; 5] = [MAPS, SIGNS, PAGES, SCREENS, PAPERS];
-/// People hold them on many a photo, so alone they tell nothing; beside others they are a
-/// screen.
+/// People hold them on many a photo, also beside a map or a sign, so they are a screen only
+/// beside what is on one.
 const PHONES: &str = "smartphone* handy handys mobiltelefon* tablet tablets";
 /// One of them is enough.
 const SURE: &str = "screenshot* bildschirmfoto* bildschirmaufnahme* hohenprofil*";
-/// What is photographed of a hired car. Tyres and lamps are on bicycles as well.
-const CAR: &str = "nummernschild* kennzeichen autokennzeichen* kfzkennzeichen* karosserie* \
-    turgriff* autotur* felge felgen alufelge* radkappe* radkasten stossstange* kotflugel* \
-    motorhaube* aussenspiegel* kratzer lackschaden* delle dellen";
+/// What is photographed of a hired car, by its parts. Tyres and lamps are on bicycles as
+/// well.
+const CAR: [&str; 5] = [
+    "nummernschild* kennzeichen autokennzeichen* kfzkennzeichen*",
+    "felge felgen alufelge* radkappe* radkasten",
+    "turgriff* autotur*",
+    "karosserie* stossstange* kotflugel* motorhaube* aussenspiegel*",
+    "kratzer lackschaden* delle dellen",
+];
 
 /// What the words of a photo tell together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +186,8 @@ impl Sense {
 /// it. A sign somewhere in a view does no harm.
 pub(super) fn usable(photo: &ReviewPhoto) -> bool {
     let is_paper = |word: &String| {
-        let paper = |part| [SURE, FIGURES].iter().chain(&THINGS).any(|w| fits(part, w));
+        let lists = || [SURE].into_iter().chain(FIGURES).chain(THINGS);
+        let paper = |part| lists().any(|words| fits(part, words));
         folded(word).split(' ').any(paper)
     };
     let of_paper = match photo.offer.shows {
@@ -197,11 +206,11 @@ pub(super) fn is_record(photo: &ReviewPhoto) -> bool {
     let words: BTreeSet<String> = photo.words.iter().map(|word| folded(word)).collect();
     let parts = || words.iter().flat_map(|word| word.split(' '));
     let has = |list: &str| parts().any(|part| fits(part, list));
-    let count = |list: &str| parts().filter(|part| fits(part, list)).count();
-    let things = THINGS.iter().filter(|list| has(list)).count();
-    // A screen counts once, too.
-    let phone = has(PHONES) && !has(SCREENS);
-    has(SURE) || things + usize::from(phone) + count(FIGURES) >= 2 || count(CAR) >= 2
+    let count = |lists: &[&str]| lists.iter().filter(|list| has(list)).count();
+    let figures = count(&FIGURES);
+    // With its screen it is one thing.
+    let phone = has(PHONES) && !has(SCREENS) && (figures > 0 || has(PAGES));
+    has(SURE) || count(&THINGS) + figures + usize::from(phone) >= 2 || count(&CAR) >= 2
 }
 
 /// "E-Bike" as "ebike", "Gipfelhütte" as "gipfelhutte".

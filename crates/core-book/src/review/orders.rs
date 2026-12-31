@@ -12,7 +12,7 @@ Schreibe den kurzen Text, mit dem ein Kapitel in einem gedruckten Jahresbuch beg
 - 2 bis 4 Sätze, zusammen 20 bis 50 Wörter, eine Zeile. Geben die Fakten wenig her, genügt ein Satz.
 - Erzähle, zähle nicht auf: Wähle die zwei oder drei Dinge, die diese Tage besonders machen, und lass den Rest weg. Höchstens zwei Namen von Orten, Gipfeln, Pässen oder Hütten in einem Satz.
 - Lebendig, aber schlicht: kurze Sätze, treffende Verben, abwechselnde Satzanfänge. Kein „am nächsten Tag“ von Satz zu Satz.
-- Keine Floskeln wie „standen im Zeichen“, „gehörte dazu“, „auf dem Programm“, „schloss sich an“, „krönender Abschluss“.
+- Keine Floskeln wie „standen im Zeichen“, „gehörte dazu“, „auf dem Programm“, „schloss sich an“, „krönender Abschluss“, „beginnend bei“, „beginnend mit“, „ging es weiter“, „im Zentrum“.
 - Dinge aus „zu sehen“ stehen einfach in der Landschaft. Sage nicht, dass sie zu sehen oder auf Fotos waren, und lass sie nichts tun, was nicht dasteht.
 - Nimm nur, was in den Fakten steht. Wetter, Licht, Übernachtung, Begegnung, Grund und Gefühl kommen nicht dazu. Lieber kurz als erfunden.
 - Die Reihenfolge bleibt die der Fakten.
