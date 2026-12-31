@@ -172,7 +172,7 @@ impl Books {
                 _ => None,
             })
             .collect();
-        let done = self.store.done(id).unwrap_or_default();
+        let done = self.store.done(id)?;
         let mut out: HashSet<Uuid> = book.photos.keys().copied().collect();
         out.retain(|photo| done.is_out(*photo));
         out.extend(self.out_by_words(app, id)?);

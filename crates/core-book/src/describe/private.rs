@@ -5,10 +5,11 @@ use core_search::normalize;
 /// One of them is enough. Umlauts are written both ways.
 const PRIVATE: &str = "nacktheit nackt nackte nackter nackten nacktes halbnackt* nacktbild* \
     nacktfoto* nacktaufnahme* akt aktfoto* aktbild* aktaufnahme* erotik erotisch* porno* \
-    intim* genital* geschlechtsteil* geschlechtsorgan* penis vagina vulva hoden hodensack \
+    intim* genital* geschlechtsteil* geschlechtsorgan* penis* vagina vulva hoden hodensack \
     scham schamhaar* schambereich* schamlippe* bruste brueste busen brustwarze* \
-    po gesass gesaess *unterwasche *unterwaesche unterhose* slip slips bh bhs tanga tangas \
-    dessous lingerie *behaarung korperhaar* koerperhaar* achselhaar* \
+    gesass gesaess *unterwasche *unterwaesche unterhose* slip slips bh bhs tanga tangas \
+    boxershort* bustenhalter* buestenhalter* \
+    dessous lingerie *behaarung korperhaar* koerperhaar* achselhaar* brusthaar* \
     hautausschlag* ausschlag ausschlage hautrotung* hautroetung* hautkrankheit* ekzem* \
     neurodermitis wunde wunden schurfwunde* schuerfwunde* schnittwunde* platzwunde* \
     brandwunde* *narbe *narben";
@@ -16,6 +17,11 @@ const PRIVATE: &str = "nacktheit nackt nackte nackter nackten nacktes halbnackt*
 const HARMLESS: &str = "skiunterwasche skiunterwaesche grasnarbe grasnarben";
 /// They mean a close look at somebody, unless there is a face. Hair is none.
 const SKIN: &str = "haut korper koerper korperteil* koerperteil*";
+/// It is a river as well, so another of these words must be there.
+const BUTTOCKS: &str = "po";
+const BODY: &str = "haut korper koerper korperteil* koerperteil* bauch rucken ruecken brust hufte \
+    huefte huften hueften taille hintern bein beine schenkel oberschenkel hand hande haende \
+    unterhemd* strumpfhose* windel windeln";
 const FACE: &str = "gesicht* auge augen nase nasen mund lacheln laecheln portrat* portraet* \
     selfie* bart brille brillen";
 
@@ -40,7 +46,8 @@ pub(crate) fn tell_of_no_photo(words: &[String]) -> bool {
     let has = |list: &str| parts().any(|part| fits(part, list));
     let is_private = |part| fits(part, PRIVATE) && !fits(part, HARMLESS);
     let is_page = || has(BOOK) && has(LETTERS) && !has(SOMEBODY) && !has(FACE);
-    parts().any(is_private) || (has(SKIN) && !has(FACE)) || is_page()
+    let is_naked = || has(BUTTOCKS) && has(BODY);
+    parts().any(is_private) || is_naked() || (has(SKIN) && !has(FACE)) || is_page()
 }
 
 /// "E-Bike" as "ebike", "Gipfelhütte" as "gipfelhutte".
@@ -101,7 +108,14 @@ mod tests {
             "Brueste, Gesicht",
             "Busen, Frau",
             "Brustwarze",
-            "Po, Kind",
+            "Po, Kind, Haut",
+            "Po, Unterhemd",
+            "Hände, Po, Lächeln",
+            "Penisse",
+            "Büstenhalter, Stuhl",
+            "Buestenhalter",
+            "Boxershorts",
+            "Mann, Brusthaar",
             "Gesäß",
             "Gesaess",
             "Scham",
@@ -164,6 +178,8 @@ mod tests {
             "Aktivurlaub, Berg",
             "Slipanlage, Boot",
             "Post, Polen",
+            "Po, Fluss, Brücke",
+            "Po, Kind, Gesicht, Ufer",
         ] {
             assert!(!told(words), "{words}");
         }

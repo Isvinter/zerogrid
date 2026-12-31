@@ -1,7 +1,7 @@
 //! Makes a book from its source, so that it can be stopped at any time and go
 //! on later from what is finished.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, make};
+use crate::calendar::same_time;
 use crate::kept_out::KeptOut;
 use crate::model::{Judge, Kind, judge_all};
 use crate::picture::{Measured, copy_all, name_of};
@@ -25,6 +26,9 @@ pub struct Done {
     /// Photos that are not in the book, each with its file name and why.
     pub unreadable: BTreeMap<Uuid, String>,
     pub marks: BTreeMap<Uuid, Option<Judgement>>,
+    /// Photos without a mark here that a model found fit nevertheless.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub checked: BTreeSet<Uuid>,
     pub captions: BTreeMap<Uuid, Option<String>>,
     /// By the place of the day in [`days`].
     pub days: BTreeMap<usize, DayTexts>,
@@ -40,12 +44,18 @@ impl Done {
         mark.is_some_and(|mark| mark.is_none_or(|mark| mark.kind == Kind::Unsuitable))
     }
 
+    /// Whether a model saw this photo, whatever it said.
+    pub(crate) fn is_checked(&self, photo: Uuid) -> bool {
+        self.marks.contains_key(&photo) || self.checked.contains(&photo)
+    }
+
     /// Without texts: those depend on more than the photos.
     pub fn of_photos(&self) -> Done {
         Done {
             measured: self.measured.clone(),
             unreadable: self.unreadable.clone(),
             marks: self.marks.clone(),
+            checked: self.checked.clone(),
             ..Done::default()
         }
     }
@@ -102,6 +112,9 @@ pub struct Produced {
     /// How many photos are kept out as they are none for a book, in words for the user and
     /// without a full stop.
     pub kept_out: Vec<String>,
+    /// How many photos in the book no model saw and no words tell of; [`crate::unchecked`]
+    /// has the words for it.
+    pub unchecked: usize,
     /// What a model should have done but did not, in words for the user.
     pub plain: Vec<String>,
     /// Whether a model wrote any quote.
@@ -212,12 +225,20 @@ pub fn produce(
     )?;
     let mut book = make(source, &picked, amount, &texts);
     book.title.edited = title;
+    let in_book: HashSet<Uuid> = book
+        .days
+        .iter()
+        .flat_map(|day| day.photos.clone())
+        .collect();
+    let is_checked = |photo: &Uuid| done.is_checked(*photo) || source.checked.contains(photo);
+    let unchecked = in_book.iter().filter(|photo| !is_checked(photo)).count();
     let unreadable = source.photos.iter();
     let unreadable = unreadable.filter_map(|photo| done.unreadable.get(&photo.id).cloned());
     Ok(Produced {
         book,
         unreadable: unreadable.collect(),
         kept_out: out.german(),
+        unchecked,
         plain,
         quotes_written: texts.days.iter().any(|day| day.quote.is_some()),
     })
@@ -248,25 +269,35 @@ pub fn kept_out(source: &Source, done: &Done) -> HashSet<Uuid> {
     photos.collect()
 }
 
+/// Whether two photos show much the same within the minutes of a series, as for a calendar:
+/// what keeps the one out is most likely on the other as well.
+fn same_shortly((a, seen): &(Photo, Measured), (b, other): &(Photo, Measured)) -> bool {
+    let times = a.taken.zip(b.taken);
+    let same = || times.is_some_and(|(a, b)| same_time(a, b)) && seen.alike(other);
+    a.id == b.id || same()
+}
+
 /// The photos of each day of `source`, chosen by the marks there are.
 pub fn picked(source: &Source, amount: Amount, done: &Done) -> Vec<Picked> {
     let marks = done.judgements();
     let ranks = ranks(&marks);
+    let days = measured_days(source, done);
+    // A model that gave no answer may have refused one as the photo is unsuitable.
+    let all = days.iter().flatten();
+    let out = all.clone().filter(|(photo, _)| done.is_out(photo.id));
+    let out: Vec<&(Photo, Measured)> = out.collect();
+    let goes_with = all.filter(|photo| out.iter().any(|out| same_shortly(photo, out)));
+    let out: HashSet<Uuid> = goes_with.map(|(photo, _)| photo.id).collect();
     let ranked = |(photo, measured): (Photo, Measured)| {
         let ranked = match done.marks.get(&photo.id) {
-            None => None,
-            // It has no rank, but must be known as such. A model that gave no answer may
-            // have refused one for that very reason.
-            Some(None) => Some((Kind::Unsuitable, 0.0)),
-            Some(Some(judged)) => match judged.kind {
-                Kind::Unsuitable => Some((Kind::Unsuitable, 0.0)),
-                kind => ranks.get(&photo.id).map(|rank| (kind, *rank)),
-            },
+            // It has no rank, but must be known as such.
+            _ if out.contains(&photo.id) => Some((Kind::Unsuitable, 0.0)),
+            Some(Some(judged)) => ranks.get(&photo.id).map(|rank| (judged.kind, *rank)),
+            _ => None,
         };
         (photo, measured, ranked)
     };
-    measured_days(source, done)
-        .into_iter()
+    days.into_iter()
         .map(|day| pick(day.into_iter().map(ranked).collect(), amount))
         .collect()
 }
@@ -862,6 +893,76 @@ mod tests {
         let again = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
         assert_eq!(again.book.photos.len(), 3);
         assert_eq!(again.kept_out, [told]);
+    }
+
+    #[test]
+    fn it_is_counted_how_many_photos_nobody_checked() {
+        needs_ffmpeg!();
+        let mut files = Files::new();
+        let id = |photo: u128| Uuid::from_u128(photo);
+        let count = |files: &Files, copies: &str, helpers: &Helpers, mut done: Done| {
+            let made = go_on(files, copies, helpers, &mut done, 0, OnGone::Stop);
+            (made.unwrap().unchecked, done)
+        };
+        let (all, done) = count(&files, "copies", &NOBODY, Done::default());
+        assert_eq!(all, 5);
+        // The words of one tell what is on it.
+        files.source.checked = BTreeSet::from([id(2)]);
+        assert_eq!(count(&files, "copies", &NOBODY, done.clone()).0, 4);
+        // One is judged, one refused and one known to be fit.
+        let mut some = done.clone();
+        let mark = Judgement::new(6.0, Kind::Landscape);
+        some.marks = BTreeMap::from([(id(1), Some(mark)), (id(3), None)]);
+        some.checked = BTreeSet::from([id(4)]);
+        assert_eq!(count(&files, "copies", &NOBODY, some).0, 1);
+        let model = Model::default();
+        assert_eq!(count(&files, "copies", &model.helpers(), done).0, 0);
+    }
+
+    #[test]
+    fn what_shows_the_same_minutes_later_goes_with_an_unsuitable_photo() {
+        const MINUTE: i64 = HOUR / 60;
+        let at = [
+            Some(-8 * MINUTE),
+            Some(MINUTE),
+            Some(10 * MINUTE),
+            Some(13 * MINUTE),
+            None,
+            Some(5 * MINUTE),
+        ];
+        // The first is of the day before, and the last one shows something else.
+        let photos = at.iter().zip(1_u128..).map(|(at, i)| Photo {
+            id: Uuid::from_u128(i),
+            file: format!("{i}.jpg").into(),
+            tour: None,
+            taken: at.map(|at| LocalTime(DAY + at)),
+            place: None,
+        });
+        let source = Source {
+            photos: photos.collect(),
+            ..Source::default()
+        };
+        let mut done = Done::default();
+        for photo in &source.photos {
+            let print = u64::from(photo.id.as_u128() == 6) * u64::MAX;
+            let measured = Measured {
+                width: 4000,
+                height: 3000,
+                sharpness: 1.0,
+                exposure: 1.0,
+                print,
+                middle: Default::default(),
+            };
+            done.measured.insert(photo.id, measured);
+            let mark = Judgement::new(6.0, Kind::Landscape);
+            done.marks.insert(photo.id, Some(mark));
+        }
+        assert!(kept_out(&source, &done).is_empty());
+        for mark in [None, Some(Judgement::new(9.0, Kind::Unsuitable))] {
+            done.marks.insert(Uuid::from_u128(2), mark);
+            let out = kept_out(&source, &done);
+            assert_eq!(out, HashSet::from([1, 2, 3].map(Uuid::from_u128)));
+        }
     }
 
     #[test]

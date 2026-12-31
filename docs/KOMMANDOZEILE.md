@@ -221,7 +221,7 @@ Beide Aufrufe kennen diese Angaben:
 | `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
 | `--force` | ersetzt ein PDF, das es schon gibt |
 | `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
-| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu, leer oder von einem abgebrochenen Aufruf sein: Dann macht derselbe Aufruf dort weiter |
+| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu, leer oder von einem abgebrochenen Aufruf sein: Dann macht derselbe Aufruf dort weiter und nimmt nur Fotos neu vor, deren Datei sich geändert hat |
 | `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
 
 Dazu kommen die Angaben unter „Mit einem Modell“.
@@ -233,9 +233,10 @@ Grund hinter „Fehler:“, und es entsteht kein PDF.
 **Was draußen bleibt.** Fotos, deren Stichworte in Base von Nacktem, Unterwäsche, Wunden oder Ähnlichem sprechen,
 und Fotos von Buchseiten kommen nie ins Buch. Mit einem Modell bleiben auch die draußen, die es für ungeeignet
 hält, etwa Bildschirmfotos, und die, zu denen es keine brauchbare Antwort gibt; ebenso alles, was kurz davor oder
-danach fast dasselbe zeigt. Das gilt auch für Kalender und Rückblick, und am Ende steht da, wie viele es sind. Ohne
-Modell kann das Programm nur nach den Stichworten gehen. Es sagt dann, wie viele Fotos niemand geprüft hat:
-**Sieh sie dir an, bevor du etwas weitergibst.**
+danach fast dasselbe zeigt. Wer mit `--keep` oder `--work` ohne Modell weitermacht, bekommt sie auch nicht zurück; erst
+ein neuer Ordner beginnt von vorn. Das gilt auch für Kalender und Rückblick, und am Ende steht da, wie viele es
+sind. Ohne Modell kann das Programm nur nach den Stichworten gehen. Es sagt dann, wie viele Fotos ohne Stichworte
+niemand geprüft hat: **Sieh sie dir an, bevor du etwas weitergibst.**
 
 ### Mit einem Modell
 

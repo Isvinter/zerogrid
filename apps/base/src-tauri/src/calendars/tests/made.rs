@@ -46,7 +46,8 @@ fn an_open_calendar_tells_all_the_page_needs() {
     assert_eq!(entry["cover"], open["made"]["pages"][0]["key"]);
     assert_eq!(open["asked"]["period"], json!("all"));
     assert_eq!(open["asked"]["order"]["first"], json!([2028, 1]));
-    assert_eq!(open["remarks"], json!([]));
+    let remarks = open["remarks"].as_array().unwrap();
+    assert!(remarks.len() == 1 && remarks[0].as_str().unwrap().contains("hat niemand geprüft"));
     let made = &open["made"];
     assert_eq!(
         (&made["below"], &made["title_cut_off"]),

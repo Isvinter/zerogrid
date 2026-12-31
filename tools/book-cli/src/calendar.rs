@@ -14,7 +14,7 @@ use core_book::calendar::{
     coarse, no_room, produce_calendar, year_title,
 };
 use core_book::{
-    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, from_folder, other_formats, unchecked,
+    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, from_folder, other_formats,
 };
 use face_prints::{Model, ModelError};
 use photo_library::print_of;
@@ -102,9 +102,6 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
         &mut times,
     )?;
     remarks.extend(left_out);
-    if judge.is_none() {
-        remarks.extend(nobody_checked(&calendar));
-    }
     if calendar.photos.is_empty() {
         return Err(nothing_for("ist kein Foto zu gebrauchen", &remarks));
     }
@@ -317,7 +314,7 @@ fn produced(
     let folder = &work.folder.path;
     let made = produce_calendar(order, own, offers, folder, judge, &mut done, &run);
     listener.end(times);
-    let made = made.map_err(|halt| match halt {
+    let (calendar, mut remarks) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Der Kalender ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {
@@ -327,16 +324,10 @@ fn produced(
             without: " mit --plain",
         }),
     })?;
-    Ok(made)
-}
-
-/// Tells of the printed photos: no words tell what is on those of a folder, and no model
-/// judged any.
-fn nobody_checked(calendar: &Calendar) -> Option<String> {
-    let sheets = calendar.sheets.iter().flat_map(|sheet| &sheet.photos);
-    let photos = sheets.chain([&calendar.cover.photo]).flatten();
-    let photos: BTreeSet<&Uuid> = photos.collect();
-    unchecked(photos.len()).map(|told| format!("{told}."))
+    let keep = work.folder.named().map(|_| "--work");
+    let nothing = german::nothing_judged(calendar.photos.len(), &done, keep);
+    remarks.splice(0..0, nothing);
+    Ok((calendar, remarks))
 }
 
 /// As "00-deckblatt.jpg" and "01-2028-01.jpg", so that they lie in order.

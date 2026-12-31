@@ -1,7 +1,7 @@
 //! The folder a calendar or a review is made in, and what a run leaves there for the
 //! next one.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -133,26 +133,40 @@ pub struct Judged {
 
 impl Judged {
     /// With the marks of this model only. A photo it failed at is judged again: it need
-    /// not fail the next time. Without a model nothing is known but which photos are to be
-    /// kept out.
+    /// not fail the next time. Without a model no mark counts, but what any model found
+    /// unsuitable or gave no answer for stays out, and it is known what a model saw.
     pub fn done(&self, model: Option<&str>) -> Done {
-        let marks = match model {
+        let mut done = self.photos.clone();
+        match model {
             Some(name) => {
-                let mut marks = self.marks.get(name).cloned().unwrap_or_default();
-                marks.retain(|_, mark| mark.is_some());
-                marks
+                done.marks = self.marks.get(name).cloned().unwrap_or_default();
+                done.marks.retain(|_, mark| mark.is_some());
             }
-            None => self.kept_out(),
-        };
-        Done {
-            marks,
-            ..self.photos.clone()
+            None => {
+                let marks = || self.marks.values().flatten();
+                let is_out = |mark: &Option<Judgement>| {
+                    mark.is_none_or(|mark| mark.kind == Kind::Unsuitable)
+                };
+                done.marks.extend(marks().filter(|(_, mark)| is_out(mark)));
+                done.checked = marks().map(|(id, _)| *id).collect();
+            }
+        }
+        done
+    }
+
+    /// As if this photo had never been there.
+    pub fn forget(&mut self, photo: Uuid) {
+        self.photos.measured.remove(&photo);
+        self.photos.unreadable.remove(&photo);
+        for marks in self.marks.values_mut() {
+            marks.remove(&photo);
         }
     }
 
     pub fn keep(&mut self, model: Option<&str>, done: &Done) {
         self.photos = Done {
             marks: BTreeMap::new(),
+            checked: BTreeSet::new(),
             ..done.clone()
         };
         if let Some(model) = model {
@@ -161,20 +175,5 @@ impl Judged {
             before.retain(|_, mark| mark.is_none());
             before.extend(done.marks.iter().map(|(id, mark)| (*id, *mark)));
         }
-    }
-
-    /// What any model found unsuitable or gave no answer for. If one failed at most photos,
-    /// that says nothing about any of them.
-    fn kept_out(&self) -> BTreeMap<Uuid, Option<Judgement>> {
-        let mut out = BTreeMap::new();
-        for marks in self.marks.values() {
-            let failed = marks.values().filter(|mark| mark.is_none()).count();
-            let failures_tell = 2 * failed < marks.len();
-            out.extend(marks.iter().filter(|(_, mark)| match mark {
-                Some(mark) => mark.kind == Kind::Unsuitable,
-                None => failures_tell,
-            }));
-        }
-        out
     }
 }

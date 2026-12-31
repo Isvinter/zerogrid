@@ -124,9 +124,10 @@ fn what_the_model_refuses_to_judge_is_in_no_review() {
     assert!(remarks.contains(&told), "{remarks:?}");
     tells_nothing_private(&remarks);
     assert_eq!(made(&files, Some(&judge), &mut done), (review, remarks));
-    // Nor if nobody is asked any more.
-    let (review, _) = made(&files, None, &mut done);
+    // Nor if nobody is asked any more. The photos have labels, but that is told all the same.
+    let (review, remarks) = made(&files, None, &mut done);
     assert!(refused.iter().all(|id| !review.photos.contains_key(id)));
+    assert!(remarks.contains(&told), "{remarks:?}");
 }
 
 #[test]
@@ -145,6 +146,10 @@ fn without_a_model_it_is_told_how_many_photos_nobody_checked() {
     }
     let (review, remarks) = made(&files, None, &mut ReviewDone::default());
     assert!(!review.photos.is_empty() && nobody(&remarks), "{remarks:?}");
+    // Unless it is known that a model found them fit.
+    let mut done = ReviewDone::default();
+    done.photos.checked = review.photos.keys().copied().collect();
+    assert!(!nobody(&made(&files, None, &mut done).1));
     let judge = Refusing(Vec::new());
     let (_, remarks) = made(&files, Some(&judge), &mut ReviewDone::default());
     assert!(!nobody(&remarks), "{remarks:?}");

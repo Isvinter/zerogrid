@@ -108,16 +108,84 @@ fn a_photo_the_model_failed_at_is_judged_again() {
         "13 Fotos konnte das Modell nicht beurteilen, sie bleiben draußen",
     );
     assert_eq!(marks, 0);
-    // A model that says nothing about any photo says nothing about them.
-    let args = ["--work", "arbeit", "--plain", "-o", "plain.pdf"];
-    let o = home.calendar(&folder, &args);
-    succeeds(&o);
-    assert!(stdout(&o).contains("Fotos hat niemand geprüft"));
+    let none = "Das Modell hat zu keinem der Fotos eine brauchbare Antwort gegeben. Mit einem \
+                neuen Ordner für --work beginnt alles von vorn.";
+    fails(&o, none);
+    // It may have refused them for what is on them: without a model they stay out.
+    let plain = |pdf: &str| {
+        let args = ["--work", "arbeit", "--plain", "-o", pdf];
+        home.calendar(&folder, &args)
+    };
+    let o = plain("plain.pdf");
+    fails(&o, none);
+    fails(&o, "13 Fotos konnte das Modell nicht beurteilen");
     let good = Server::ollama(sees(), review::reviews);
     let (marks, o) = run(&good, "b.pdf");
     succeeds(&o);
     assert_eq!(marks, 13);
     assert!(!stdout(&o).contains("niemand"));
+    // Their marks do not count without it, but it did look at them.
+    let o = plain("plain.pdf");
+    succeeds(&o);
+    assert!(!stdout(&o).contains("niemand"), "{}", stdout(&o));
+}
+
+/// However many it refused.
+#[test]
+fn what_a_model_refused_stays_out_of_a_finished_calendar_without_it() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = year_folder(&home);
+    let kinds = AtomicUsize::new(0);
+    let server = Server::ollama(sees(), move |request| {
+        let of_kind = request.body.to_string().contains("Antworte als JSON");
+        match of_kind && kinds.fetch_add(1, Ordering::SeqCst) < 7 {
+            true => says("Dabei helfe ich nicht.").into(),
+            false => review::reviews(request),
+        }
+    });
+    let address = server.address();
+    let work = ["--work", "arbeit"];
+    let with_model = ["--ollama", address.as_str(), "-o", "a.pdf"];
+    succeeds(&home.calendar(&folder, &[&work[..], &with_model].concat()));
+    let o = home.calendar(&folder, &[&work[..], &["--plain", "-o", "b.pdf"]].concat());
+    succeeds(&o);
+    let marks = home.json("arbeit/work.json")["marks"]["gemma4:31b"].clone();
+    let marks = marks.as_object().unwrap();
+    let refused = marks.iter().filter(|(_, mark)| mark.is_null());
+    let refused: Vec<&String> = refused.map(|(id, _)| id).collect();
+    assert_eq!(refused.len(), 7);
+    let calendar = home.json("arbeit/calendar.json");
+    let photos = calendar["photos"].as_object().unwrap();
+    assert!(!photos.is_empty() && refused.iter().all(|id| !photos.contains_key(*id)));
+    let told = stdout(&o);
+    assert!(told.contains("7 Fotos konnte das Modell nicht beurteilen"));
+    assert!(!told.contains("niemand"), "{told}");
+}
+
+/// A file may be another one by now, though its name is the same.
+#[test]
+fn a_photo_that_was_changed_is_judged_and_copied_again() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let args = ["--model", "a"];
+    fails(
+        &home.with_model(&folder, &answers_until(4), &args),
+        "antwortet nicht mehr",
+    );
+    let copies = snapshot(&home.path("kept/photos"));
+    // Two were judged; the first of them is another picture now, of the same time.
+    let marks = home.kept("book-work.json")["judged"]["marks"]["a"].clone();
+    assert_eq!(marks.as_object().unwrap().len(), 2);
+    photo(&folder.join("0.jpg"), 9, Some("2013:07:13 08:05:00"));
+    let server = ollama();
+    succeeds(&home.with_model(&folder, &server, &args));
+    let judged = server.sent(CHAT).into_iter().filter(judges).count();
+    assert_eq!(judged, 8);
+    let now = snapshot(&home.path("kept/photos"));
+    let others = copies.iter().filter(|(path, copy)| now[*path].0 != copy.0);
+    assert_eq!(others.count(), 1);
 }
 
 /// The third photo is refused, the fifth is unsuitable, then the model is gone.

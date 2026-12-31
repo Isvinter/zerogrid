@@ -7,7 +7,7 @@ use core_book::calendar::{
     CalendarEdit, CalendarEditError, CalendarState, FoundPhoto, NewPhoto, Page, shown_as_out,
 };
 use core_book::when::LocalTime;
-use core_book::{BookError, StoreError};
+use core_book::{BookError, Done, StoreError};
 use core_storage::Scope;
 use jiff::tz::TimeZone;
 use serde::Serialize;
@@ -174,12 +174,21 @@ impl Calendars {
         };
         // What is none for a calendar is not offered again, unless it is on a page. The
         // calendar may be older than the question, and the words younger than it.
-        let done = self.store.done(id).unwrap_or_default();
         let known: BTreeSet<Uuid> = calendar.photos.keys().copied().collect();
-        let mut out = photos
-            .out_of(app, state.owner, &known, zone)
-            .unwrap_or_default();
-        out.extend(known.iter().filter(|photo| done.is_out(**photo)));
+        let done = self.store.done(id).map_err(CommandError::from);
+        let out = photos.out_of(app, state.owner, &known, zone);
+        let (done, out, unsure) = match (done, out) {
+            (Ok(done), Ok(mut out)) => {
+                out.extend(known.iter().filter(|photo| done.is_out(**photo)));
+                (done, out, None)
+            }
+            // Nobody can tell which are none for it, so none is offered.
+            (Err(error), _) | (_, Err(error)) => (
+                Done::default(),
+                known.iter().copied().collect(),
+                Some(error.code),
+            ),
+        };
         let is_offered = |photo: &Uuid| !out.contains(photo) || calendar.place_of(*photo).is_some();
         let kept = calendar
             .photos
@@ -189,7 +198,7 @@ impl Calendars {
         let mut kept: Vec<Candidate> = kept.collect();
         kept.sort_by_key(|one| (one.taken.is_none(), one.taken.map(|taken| taken.0)));
 
-        let of_month = sheet.map(|sheet| {
+        let of_month = sheet.filter(|_| unsure.is_none()).map(|sheet| {
             let of = (state.owner, &state.asked.sources, &state.asked.period);
             let month = calendar.month(sheet).1;
             // With those it was made without, to know them again.
@@ -200,7 +209,7 @@ impl Calendars {
         let of_month = of_month.unwrap_or_else(|| Ok(OfMonth::default()));
         self.state(scope(), id)?;
         let (of_month, unread) = match of_month {
-            Ok(of_month) => (of_month, None),
+            Ok(of_month) => (of_month, unsure),
             Err(error) => (OfMonth::default(), Some(error.code)),
         };
         let taken: Vec<_> = of_month

@@ -26,7 +26,7 @@ use super::{
     OwnDay, Page, Plan, PlannedSheet, Wanted, choose_colours, plan, shortlist,
 };
 use crate::BookError;
-use crate::kept_out::KeptOut;
+use crate::kept_out::{KeptOut, unchecked};
 use crate::model::Judge;
 use crate::store::PHOTOS;
 use crate::work::{Done, Halt, Run};
@@ -154,6 +154,7 @@ fn produce_once(
     }
     run.go_on()?;
     let calendar = filled(order, own, photos);
+    remarks.extend(nobody_checked(&calendar, &known, done));
     remarks.extend(pages_empty(&calendar));
     Ok(Produced::Calendar(Box::new(calendar), remarks))
 }
@@ -235,6 +236,17 @@ fn filled(order: &CalendarOrder, own: &[OwnDay], Chosen { plan, photos, .. }: Ch
     };
     choose_colours(&mut calendar);
     calendar
+}
+
+/// Tells of the photos on the pages that no model saw and that have no label.
+fn nobody_checked(calendar: &Calendar, known: &[Known], done: &Done) -> Option<String> {
+    let on_sheets = calendar.sheets.iter().flat_map(|sheet| &sheet.photos);
+    let on_pages = on_sheets.chain([&calendar.cover.photo]).flatten();
+    let on_pages: HashSet<&Uuid> = on_pages.collect();
+    let photos = known.iter().map(|known| &known.offer);
+    let photos = photos.filter(|offer| on_pages.contains(&offer.id));
+    let photos = photos.filter(|offer| offer.shows.is_none() && !done.is_checked(offer.id));
+    unchecked(photos.count()).map(|told| format!("{told}."))
 }
 
 /// Without their names: there may be many, and the names say nothing to the

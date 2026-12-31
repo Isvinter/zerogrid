@@ -1,16 +1,17 @@
 //! Makes the PDF of a photo book.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
+use std::time::UNIX_EPOCH;
 
 use core_book::{
-    Amount, Book, BookError, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run,
+    Amount, BookError, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Photo, Produced, Purpose, Run,
     Source, Stage, days, notes_left_out, picked, produce, ranks, too_coarse, typeset, unchecked,
     words,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::cli::BookArgs;
@@ -29,8 +30,42 @@ const STATE: &str = "book-work.json";
 pub struct Place {
     target: Target,
     folder: Folder,
-    /// What a call that did not come to its end left there.
+    state: State,
+}
+
+/// What a call that did not come to its end left in the folder to keep.
+#[derive(Default, Serialize, Deserialize)]
+struct State {
     judged: Judged,
+    /// The files of the photos: a photo is known by the name of its file only.
+    files: BTreeMap<Uuid, Seen>,
+}
+
+/// How large a file was, and when it was changed, in nanoseconds since 1970.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct Seen(u64, u64);
+
+impl Seen {
+    fn of(file: &Path) -> Option<Seen> {
+        let about = file.metadata().ok()?;
+        let changed = about.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(Seen(about.len(), changed.as_nanos() as u64))
+    }
+}
+
+impl State {
+    /// Forgets what is known of the photos whose files are others now.
+    fn renew(&mut self, photos: &[Photo]) {
+        for photo in photos {
+            // One that is not there now cannot be copied again either.
+            let Some(now) = Seen::of(&photo.file) else {
+                continue;
+            };
+            if self.files.insert(photo.id, now) != Some(now) {
+                self.judged.forget(photo.id);
+            }
+        }
+    }
 }
 
 impl Place {
@@ -46,11 +81,11 @@ impl Place {
                 ));
             }
         }
-        let (folder, judged) = Folder::open(book.keep.as_deref(), "buch", STATE)?;
+        let (folder, state) = Folder::open(book.keep.as_deref(), "buch", STATE)?;
         Ok(Place {
             target,
             folder,
-            judged,
+            state,
         })
     }
 }
@@ -70,19 +105,21 @@ pub fn make_book(
     let Place {
         target,
         folder,
-        mut judged,
+        mut state,
     } = place;
     folder.make(PHOTOS)?;
+    state.renew(&source.photos);
     // From now on it is one that can be gone on with.
-    let state = folder.write(STATE, &judged);
-    state.map_err(|e| not_written(&folder.path.join(STATE), &e))?;
+    let written = folder.write(STATE, &state);
+    written.map_err(|e| not_written(&folder.path.join(STATE), &e))?;
     let Produced {
         book,
         unreadable,
         kept_out,
+        unchecked: nobody_saw,
         plain,
         quotes_written,
-    } = arrange(source, args, models, &folder, &mut judged)?;
+    } = arrange(source, args, models, &folder, &mut state)?;
     let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
     problems.extend(unreadable.iter().map(|photo| words::unreadable(photo)));
     problems.extend(kept_out);
@@ -125,9 +162,10 @@ pub fn make_book(
     ));
     say_all("Nicht alles kam vom Modell, der Rest ist schlicht:", &plain);
     say_all("Nicht alles ist im Buch:", &problems);
-    if models.judge.is_none() {
-        say_all("Zu beachten:", &nobody_checked(source, &book));
-    }
+    say_all(
+        "Zu beachten:",
+        &unchecked(nobody_saw).into_iter().collect::<Vec<_>>(),
+    );
     let coarse = too_coarse(&book).into_iter();
     let coarse = coarse.map(|(day, dpi)| format!("{day}: {dpi} dpi"));
     say_all(
@@ -138,14 +176,6 @@ pub fn make_book(
         say(&format!("Hinweis vom Satz: {warning}"));
     }
     Ok(())
-}
-
-/// Tells of the printed photos that no words tell of; no model judged any.
-fn nobody_checked(source: &Source, book: &Book) -> Vec<String> {
-    let days = book.days.iter().flat_map(|day| &day.photos);
-    let photos: HashSet<&Uuid> = days.collect();
-    let photos = photos.into_iter().filter(|id| !source.checked.contains(id));
-    unchecked(photos.count()).into_iter().collect()
 }
 
 fn keep_json(file: &Path, content: &impl Serialize) -> Result<(), String> {
@@ -174,7 +204,7 @@ fn arrange(
     args: &BookArgs,
     models: &Models,
     folder: &Folder,
-    before: &mut Judged,
+    before: &mut State,
 ) -> Result<Produced, String> {
     let progress = Progress::of_this_terminal();
     let (judges, any) = (models.judge.is_some(), models.any());
@@ -200,7 +230,7 @@ fn arrange(
         .as_ref()
         .or(args.models.model.as_ref());
     let name = name.map(String::as_str);
-    let mut done = before.done(name).of_photos();
+    let mut done = before.judged.done(name).of_photos();
     done.unreadable.clear();
     let before = Mutex::new(before);
     let so_far = Mutex::new(done.clone());
@@ -233,7 +263,7 @@ fn arrange(
             keep: &|done| {
                 *lock() = done.clone();
                 let mut before = before.lock().unwrap_or_else(PoisonError::into_inner);
-                before.keep(name, &done.of_photos());
+                before.judged.keep(name, &done.of_photos());
                 let written = folder.write(STATE, &**before);
                 written.map_err(|e| BookError::Io(e.to_string()))
             },
@@ -245,7 +275,7 @@ fn arrange(
     if let Some(why) = not_kept.into_inner() {
         return Err(why);
     }
-    let produced = made.map_err(|halt| match halt {
+    let mut produced = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Das Buch ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {
@@ -257,6 +287,9 @@ fn arrange(
     })?;
     tell_loading();
     keep_judged(&done)?;
+    let keep = args.keep.as_ref().map(|_| "--keep");
+    let nothing = german::nothing_judged(produced.book.photos.len(), &done, keep);
+    produced.kept_out.splice(0..0, nothing);
     Ok(produced)
 }
 

@@ -1,6 +1,9 @@
 //! What is none for a calendar, or could not be judged.
 
+use std::collections::BTreeSet;
+
 use super::*;
+use crate::Shows;
 
 /// Finds every third photo unsuitable, and all others the better the darker.
 struct Strict;
@@ -69,6 +72,31 @@ fn what_the_model_refuses_to_judge_is_in_no_calendar() {
     let plain = files.make("copies", None, &mut done, &run).unwrap();
     let is_refused = |id: &Uuid| done.marks.get(id) == Some(&None);
     assert!(!named(&plain.0).iter().any(is_refused));
+}
+
+#[test]
+fn it_is_told_how_many_photos_nobody_checked() {
+    needs_ffmpeg!();
+    let mut files = Files::with(&[(1, 2), (2, 2)]);
+    let run = Run::to_the_end();
+    let told = |files: &Files, judge, done: &mut Done| {
+        let (calendar, remarks) = files.make("copies", judge, done, &run).unwrap();
+        let mut told = remarks.into_iter().filter(|r| r.contains("niemand"));
+        (told.next(), calendar.photos.len())
+    };
+    let mut done = Done::default();
+    let all =
+        Some("4 Fotos hat niemand geprüft: Sieh nach, ob etwas dabei ist, das nicht hineingehört.");
+    assert_eq!(told(&files, None, &mut done), (all.map(str::to_owned), 4));
+    // One has a label, one was found fit, one is refused.
+    files.offers[0].shows = Some(Shows::Landscape);
+    done.checked = BTreeSet::from([files.offers[1].id]);
+    done.marks.insert(files.offers[2].id, None);
+    let (one, there) = told(&files, None, &mut done.clone());
+    assert!(one.unwrap().starts_with("1 Foto hat niemand geprüft"));
+    assert_eq!(there, 3);
+    done.checked.clear();
+    assert_eq!(told(&files, Some(&Model::default()), &mut done).0, None);
 }
 
 #[test]

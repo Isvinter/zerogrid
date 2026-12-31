@@ -169,5 +169,21 @@ fn candidates_are_only_for_the_account() {
     let broken = Photos::open(&place.dir.join("nowhere"));
     let of = calendars.candidates((&place.app, &broken, &west()), &own, id, Some(0));
     let of = json_of(of.unwrap());
-    assert!(of["unread"].is_string() && !ids(&of["kept"]).is_empty());
+    // But only what stands on a page: nobody can tell which of the others are none for it.
+    let calendar = calendars.store.calendar(id).unwrap();
+    let all_stand = |kept: &BTreeSet<String>| {
+        let mut kept = kept.iter();
+        kept.all(|id| calendar.place_of(id.parse().unwrap()).is_some())
+    };
+    let kept = ids(&of["kept"]);
+    assert!(of["unread"].is_string() && !kept.is_empty() && all_stand(&kept));
+    let of = calendars.candidates((&place.app, &broken, &west()), &own, id, None);
+    let of = json_of(of.unwrap());
+    let kept = ids(&of["kept"]);
+    assert!(of["unread"].is_string() && kept.len() >= 12 && all_stand(&kept));
+    assert!(kept.len() < calendar.photos.len());
+    // Nor without the marks.
+    fs::write(calendars.store.folder(id).join("done.json"), "{").unwrap();
+    let of = year.candidates(id, None);
+    assert!(of["unread"].is_string() && ids(&of["kept"]) == kept);
 }

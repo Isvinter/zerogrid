@@ -290,6 +290,9 @@ fn what_is_none_for_a_book_is_only_for_who_looks_for_it() {
     assert!(all.iter().any(|p| p.photo == unsuitable && p.unfit));
     made.edit(replace(photo, unsuitable)).unwrap();
     assert!(made.shown().contains(&unsuitable));
+    // Without the marks nobody can tell.
+    std::fs::write(made.folder().join("done.json"), "{").unwrap();
+    assert!(made.candidates(Some(0), unsuitable).is_err());
 }
 
 #[test]

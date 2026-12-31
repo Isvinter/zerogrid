@@ -17,7 +17,8 @@ use crate::when::LocalTime;
 
 /// Reads the tours `ids` with their photos and notes; a flight among them is an
 /// error. A photo that is none for a book by its words is left out, and so is one taken on a
-/// day its tour has no point on, unless `other_days`. `zone` gives the computer's offset in minutes at a UTC time.
+/// day its tour has no point on, unless `other_days`. `zone` gives the computer's offset in
+/// minutes at a UTC time.
 pub fn from_tours(
     app: &App,
     ids: &[Uuid],

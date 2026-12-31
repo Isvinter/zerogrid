@@ -722,8 +722,9 @@ geprüft wird, steht unter [Fotobuch in KOMMANDOZEILE.md](KOMMANDOZEILE.md#mit-e
 
 **Was draußen bleibt:** Fotos, die das Modell für ungeeignet hält (Bildschirmfotos, Buchseiten, Intimes) oder
 nicht beurteilen kann, kommen nicht ins Buch, ebenso solche, deren Stichworte von Privatem sprechen. „Anderes
-Foto“ bietet sie nicht an; nur die Suche dort findet sie noch. Ohne Modell bleiben allein die Stichworte: Sieh
-die Fotos dann selbst durch. Für [Kalender](#fotokalender) gilt dasselbe.
+Foto“ bietet sie nicht an; nur die Suche dort findet sie noch. Ohne Modell bleiben allein die Stichworte.
+Base sagt dann, wie viele Fotos niemand geprüft hat: Sieh sie selbst durch. Für [Kalender](#fotokalender)
+gilt dasselbe.
 
 **Welche Modelle:** Base nimmt von selbst `gemma4:31b` zum Bewerten und `muse-glimmer-1.5` zum
 Schreiben, sonst ein anderes passendes, das in Ollama da ist. Holen kann man sie im Terminal, einmalig

@@ -135,7 +135,7 @@ impl Source<'_> {
 
         let plan = spread(&known, &lists, &left, self.outline, self.named, self.order);
         let weights = review_weights(&known, &lists, &left, self.outline, self.named, self.order);
-        remarks.extend(nobody_checked(&plan, &known, &left));
+        remarks.extend(nobody_checked(&plan, &left, done));
         let (photos, damaged) = self.known_photos(&plan, &known, &lists, &weights)?;
         Ok(match damaged.is_empty() {
             true => Ok(Chosen {
@@ -181,14 +181,12 @@ fn in_turns(lists: &[Vec<Uuid>]) -> Vec<Uuid> {
     photos.copied().filter(|id| seen.insert(*id)).collect()
 }
 
-/// Tells of the printed photos that neither a model judged nor any words tell of.
-fn nobody_checked(plan: &PlannedPages, known: &[Known], input: &ReviewInput) -> Option<String> {
-    let unmarked = known.iter().filter(|known| known.mark.is_none());
-    let unmarked: HashSet<Uuid> = unmarked.map(|known| known.offer.id).collect();
+/// Tells of the printed photos that no model saw and no words tell of.
+fn nobody_checked(plan: &PlannedPages, input: &ReviewInput, done: &Done) -> Option<String> {
     let printed: HashSet<Uuid> = printed(plan).copied().collect();
     let photos = input.photos.iter().filter(|photo| {
         let says_nothing = photo.words.is_empty() && photo.offer.shows.is_none();
-        says_nothing && printed.contains(&photo.offer.id) && unmarked.contains(&photo.offer.id)
+        says_nothing && printed.contains(&photo.offer.id) && !done.is_checked(photo.offer.id)
     });
     unchecked(photos.count()).map(|told| format!("{told}."))
 }

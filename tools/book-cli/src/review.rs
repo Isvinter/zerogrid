@@ -356,7 +356,7 @@ fn produced(
         &run,
     );
     listener.end(times);
-    made.map_err(|halt| match halt {
+    let (review, mut remarks) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Der Rückblick ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {
@@ -365,7 +365,11 @@ fn produced(
             keep: "--work",
             without: " mit --ohne-modell",
         }),
-    })
+    })?;
+    let keep = work.folder.named().map(|_| "--work");
+    let nothing = german::nothing_judged(review.photos.len(), &done.photos, keep);
+    remarks.splice(0..0, nothing);
+    Ok((review, remarks))
 }
 
 /// As "01-deckblatt.jpg" and "05-kapitel-1-fotos.jpg", so that they lie in order.

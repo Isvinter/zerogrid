@@ -190,7 +190,8 @@ fn photo_folder(home: &Home) -> PathBuf {
     let dir = home.path("Sommer");
     fs::create_dir(&dir).unwrap();
     for i in 0..5 {
-        let time = format!("2013:07:13 08:{:02}:00", i * 10 + 5);
+        // They look much alike, and are no series of each other for that.
+        let time = format!("2013:07:13 08:{:02}:00", i * 11 + 5);
         photo(&dir.join(format!("{i}.jpg")), i, Some(&time));
     }
     fs::write(dir.join("walk.gpx"), gpx("Up")).unwrap();

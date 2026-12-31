@@ -167,6 +167,18 @@ fn what_a_model_failed_at_is_asked_for_again() {
         marks.len() == 12 && marks.values().all(Json::is_null),
         "{state}"
     );
+    // There are the ways, but none of the photos, with it and without it.
+    let none = "Das Modell hat zu keinem der Fotos eine brauchbare Antwort gegeben";
+    assert!(told.contains(none), "{told}");
+    let args = ["--art", "outdoor", "--work", "arbeit", "--ohne-modell"];
+    let o = home.review(&[&args[..], &["-o", "plain.pdf"]].concat());
+    succeeds(&o);
+    let told = stdout(&o);
+    for part in [none, "12 Fotos konnte das Modell nicht beurteilen"] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    let photos = home.json("arbeit/review.json")["photos"].clone();
+    assert!(photos.as_object().unwrap().is_empty() && !told.contains("niemand"));
 
     let good = Server::ollama(sees(), reviews);
     let (told, marks, _) = run(&good, "b.pdf");
