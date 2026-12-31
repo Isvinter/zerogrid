@@ -10,7 +10,7 @@ use super::supply::{Photo, Supply};
 /// How many photos ten pages have.
 const ON_TEN_PAGES: usize = 24;
 /// So many on each page if a chapter has more days than photos.
-const FOR_DAYS: usize = 3;
+const DAYS_ON_PAGE: usize = 3;
 
 // All in the unit of the weight of a photo, which is from 0 to 1.
 /// For each photo its day has already.
@@ -24,9 +24,9 @@ const MOMENT: f32 = 0.3;
 /// The photos for so many `pages` by side, among those `left` of a chapter; in the order
 /// of time.
 ///
-/// Every day has one before others have more; the `opener` counts for its day. One that
+/// Every day has one before others have a third; the `opener` counts for its day. One that
 /// is not good only stands for a day that has nothing else, or if there is nothing else
-/// at all.
+/// at all. If there are more days than places, each side fills its own first.
 pub(super) fn choose(
     supply: &Supply,
     left: &[usize],
@@ -45,30 +45,52 @@ pub(super) fn choose(
         good(a).cmp(&good(b)).then(supply.better(a, b))
     });
     // The best of each day that has none yet.
-    let mut days: BTreeSet<usize> = opener.iter().map(|&at| photo(at).day).collect();
-    let mut chosen = best_first.clone();
-    chosen.retain(|&at| days.insert(photo(at).day));
-    let quota = pages.map(|pages| (ON_TEN_PAGES * pages).div_ceil(10));
+    let mut with_photos: BTreeSet<usize> = opener.iter().map(|&at| photo(at).day).collect();
+    let mut days = best_first.clone();
+    days.retain(|&at| with_photos.insert(photo(at).day));
+    let on_side = |photos: &[usize], side: usize| {
+        let photos = photos.iter().filter(|&&at| photo(at).side == side);
+        photos.count()
+    };
+    let quota: [usize; SIDES] = std::array::from_fn(|side| {
+        let usual = (ON_TEN_PAGES * pages[side]).div_ceil(10);
+        usual.max(on_side(&days, side).min(DAYS_ON_PAGE * pages[side]))
+    });
     let most = quota.iter().sum::<usize>();
-    let most = most.max(chosen.len().min(FOR_DAYS * all_pages));
-    chosen.truncate(most);
+    let most = most.max(days.len().min(DAYS_ON_PAGE * all_pages));
 
+    let mut chosen: Vec<usize> = Vec::new();
+    days.retain(|&at| {
+        let has_room = on_side(&chosen, photo(at).side) < quota[photo(at).side];
+        if has_room {
+            chosen.push(at);
+        }
+        !has_room
+    });
+    // From now on `days` are those that are missing.
+    let mut days = days.into_iter();
     while chosen.len() < most {
-        let of_side = |side| chosen.iter().filter(|&&at| photo(at).side == side).count();
-        let has_room: [bool; SIDES] = std::array::from_fn(|side| of_side(side) < quota[side]);
+        let has_room: [bool; SIDES] =
+            std::array::from_fn(|side| on_side(&chosen, side) < quota[side]);
         let mut next: Option<(usize, f32)> = None;
         for &at in left {
             if chosen.contains(&at) || !photo(at).is_good() || !has_room[photo(at).side] {
                 continue;
             }
             let standing = chosen.iter().chain(&opener).map(|&other| photo(other));
+            let of_day = standing.clone().filter(|other| other.same_day(photo(at)));
+            if days.len() > 0 && of_day.count() >= 2 {
+                continue;
+            }
             let gain = gain(photo(at), standing, large.all().map(photo));
             if next.is_none_or(|(_, most)| gain > most) {
                 next = Some((at, gain));
             }
         }
-        let Some((at, _)) = next else { break };
-        chosen.push(at);
+        match next.map(|(at, _)| at).or_else(|| days.next()) {
+            Some(at) => chosen.push(at),
+            None => break,
+        }
     }
     if chosen.is_empty() {
         chosen.extend(best_first.first());

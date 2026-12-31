@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::home::{is_away, metres};
 use super::pieces::in_time;
-use super::words::{Dictionary, Meaning, Sense};
+use super::words::{Dictionary, Meaning, NO_MEANING, Sense, is_record};
 use super::{DayKind, PhotoFrom, ReviewInput, ReviewPhoto};
 use crate::calendar::has_clock;
 
@@ -28,9 +28,14 @@ pub(super) fn outdoor_days(
     let free = input.photos.iter().filter(|p| p.from == PhotoFrom::None);
     let mut dictionary = Dictionary::default();
     for photo in free {
+        let is_record = is_record(photo);
         let heard = Heard {
             photo,
-            means: dictionary.meaning(&photo.words),
+            means: match is_record {
+                true => NO_MEANING,
+                false => dictionary.meaning(&photo.words),
+            },
+            is_record,
             away: photo.place.map(|place| is_away(home, place)),
         };
         days.entry(photo.offer.taken.date())
@@ -49,6 +54,8 @@ pub(super) fn outdoor_days(
 struct Heard<'a> {
     photo: &'a ReviewPhoto,
     means: Meaning,
+    /// It tells nothing of the day, whatever its words are.
+    is_record: bool,
     /// `None`: nobody knows where it was taken.
     away: Option<bool>,
 }
@@ -81,8 +88,10 @@ fn day_outdoors(photos: &[Heard]) -> Option<(DayKind, Vec<Uuid>)> {
         false => Vec::new(),
     };
     let there = There::of(&made_by);
-    let makes_it =
-        |heard: &Heard| heard.photo.always_outdoor || (!made_by.is_empty() && heard.counts());
+    let makes_it = |heard: &Heard| {
+        let marked = heard.photo.always_outdoor && !heard.is_record;
+        marked || (!made_by.is_empty() && heard.counts())
+    };
     let kinds = photos.iter().filter(|heard| makes_it(heard));
     let kinds = kinds.filter_map(|heard| match heard.means.sense {
         Sense::Outdoors(kind) => Some(kind),

@@ -1,6 +1,6 @@
 //! What the words tell that a model found for a photo.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use core_search::normalize;
 
@@ -71,14 +71,29 @@ const SENSES: [(Sense, &str); 5] = [
 /// They are in a city and at school as well.
 const PERHAPS: &str = "rucksack* wald* fernglas trinkflasche* wiese*";
 
-/// Maps, pages, signs, screens and papers.
-const PAPER: &str = "karte karten *karte *karten stadtplan* fahrplan* lageplan* \
-    buch bucher buchseite* buchcover zeitung* zeitschrift* dokument* text texte \
-    notiz* zettel brief formular* tabelle* diagramm* *rechnung quittung* schild \
-    schilder *schild *schilder wegweiser* infotafel* *bildschirm screenshot* monitor \
-    informationstafel* hinweistafel* schautafel* anzeigetafel* bildschirm* display \
-    gedenktafel* kassenbon* kassenzettel* kassenbeleg* beleg belege urkunde* ausweis* \
-    personalausweis* reisepass* fuhrerschein* vertrag* scan scans";
+/// What shows a screen or a page and nothing else, by what it is. Of one row two words
+/// say the same, so they count once.
+const MAPS: &str = "karte karten *karte *karten kartenausschnitt* stadtplan* lageplan*";
+const SIGNS: &str = "schild schilder *schild *schilder wegweiser* infotafel* \
+    informationstafel* hinweistafel* schautafel* anzeigetafel* gedenktafel*";
+const PAGES: &str = "buch bucher buchseite* buchcover zeitung* zeitschrift* text texte";
+const SCREENS: &str = "*bildschirm bildschirm* monitor display displays";
+const PAPERS: &str = "fahrplan* dokument* notiz* zettel brief formular* *rechnung quittung* \
+    kassenbon* kassenzettel* kassenbeleg* beleg belege urkunde* ausweis* personalausweis* \
+    reisepass* fuhrerschein* vertrag* scan scans";
+/// Here each word counts.
+const FIGURES: &str = "statistik* diagramm* tabelle* webseite* website* internetseite* chat \
+    chats chatverlauf* chatnachricht*";
+const THINGS: [&str; 5] = [MAPS, SIGNS, PAGES, SCREENS, PAPERS];
+/// People hold them on many a photo, so alone they tell nothing; beside others they are a
+/// screen.
+const PHONES: &str = "smartphone* handy handys mobiltelefon* tablet tablets";
+/// One of them is enough.
+const SURE: &str = "screenshot* bildschirmfoto* bildschirmaufnahme* hohenprofil*";
+/// What is photographed of a hired car. Tyres and lamps are on bicycles as well.
+const CAR: &str = "nummernschild* kennzeichen autokennzeichen* kfzkennzeichen* karosserie* \
+    turgriff* autotur* felge felgen alufelge* radkappe* radkasten stossstange* kotflugel* \
+    motorhaube* aussenspiegel* kratzer lackschaden* delle dellen";
 
 /// What is not repeated from a photo; for a doubtful word it is no loss.
 const PEOPLE: &str = "person* mensch* leute mann manner* frau frauen kind kinder kindern \
@@ -104,7 +119,7 @@ pub(super) struct Meaning {
     pub snow: bool,
 }
 
-const NO_MEANING: Meaning = Meaning {
+pub(super) const NO_MEANING: Meaning = Meaning {
     sense: Sense::Nothing,
     lift: false,
     snow: false,
@@ -175,13 +190,31 @@ impl Sense {
 /// Whether a photo may be of use on a page, as far as is known before anybody looks at
 /// it. A sign somewhere in a view does no harm.
 pub(super) fn usable(photo: &ReviewPhoto) -> bool {
-    let is_paper = |word: &String| folded(word).split(' ').any(|part| fits(part, PAPER));
-    match photo.offer.shows {
-        Some(Shows::Other) => false,
+    let is_paper = |word: &String| {
+        let paper = |part| [SURE, FIGURES].iter().chain(&THINGS).any(|w| fits(part, w));
+        folded(word).split(' ').any(paper)
+    };
+    let of_paper = match photo.offer.shows {
+        Some(Shows::Other) => true,
         // The most important word is the first.
-        Some(Shows::Detail) => !photo.words.iter().any(is_paper),
-        _ => !photo.words.first().is_some_and(is_paper),
-    }
+        Some(Shows::Detail) => photo.words.iter().any(is_paper),
+        _ => photo.words.first().is_some_and(is_paper),
+    };
+    !of_paper && !is_record(photo)
+}
+
+/// Whether the words together tell that somebody only kept something in mind: a
+/// screenshot, a page, or the scratches of a hired car. Whatever else is on it, a picture
+/// of a tour is no photo of one.
+pub(super) fn is_record(photo: &ReviewPhoto) -> bool {
+    let words: BTreeSet<String> = photo.words.iter().map(|word| folded(word)).collect();
+    let parts = || words.iter().flat_map(|word| word.split(' '));
+    let has = |list: &str| parts().any(|part| fits(part, list));
+    let count = |list: &str| parts().filter(|part| fits(part, list)).count();
+    let things = THINGS.iter().filter(|list| has(list)).count();
+    // A screen counts once, too.
+    let phone = has(PHONES) && !has(SCREENS);
+    has(SURE) || things + usize::from(phone) + count(FIGURES) >= 2 || count(CAR) >= 2
 }
 
 /// Whether a word may stand in the facts of a chapter: nobody is told of whom only a

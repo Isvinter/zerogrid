@@ -103,14 +103,56 @@ fn maps_pages_signs_and_screens_are_no_use() {
         let word = word.as_str();
         assert!(!shown(Some(Shows::Detail), &["Hand", word]), "{word}");
         assert!(!shown(Some(Shows::Landscape), &[word, "Berg"]), "{word}");
-        // Somewhere in a view it does no harm.
-        assert!(shown(Some(Shows::Landscape), &["Berg", word]), "{word}");
+        // Somewhere in a view it does no harm, but for those that are surely none.
+        let sure = ["Screenshot", "Bildschirmfoto"].contains(&word);
+        let seen = shown(Some(Shows::Landscape), &["Berg", word]);
+        assert_eq!(seen, !sure, "{word}");
     }
     assert!(!shown(Some(Shows::Other), &["Berg"]));
     assert!(shown(None, &[]));
     for shows in Shows::ALL {
         let good = shows != Shows::Other;
         assert_eq!(shown(Some(shows), &["Schildkröte"]), good, "{shows:?}");
+    }
+}
+
+#[test]
+fn pictures_of_a_screen_and_of_a_hired_car_are_no_use() {
+    let shown = |shows, words: &str| {
+        let mut photo = photo(1, at(date(5, 1), 600), None);
+        photo.offer.shows = Some(shows);
+        photo.words = words.split(' ').map(str::to_owned).collect();
+        (usable(&photo), is_record(&photo))
+    };
+    for shows in Shows::ALL {
+        for words in [
+            "Fahrradtour Berg Screenshot",
+            "Fahrradtour Bildschirmfoto",
+            "Berg Route Höhenprofil",
+            "Radtour Smartphone Statistik",
+            "Fahrradtour Diagramm Tabelle",
+            "Berg Display Karte",
+            "Mann Webseite Chat",
+            "Berg Dokument Karte",
+            "Auto Karosserie Nummernschild",
+            "Auto Türgriff Felge",
+        ] {
+            assert_eq!(shown(shows, words), (false, true), "{shows:?} {words}");
+        }
+    }
+    // One thing alone, also by two names, may well be somewhere in a view.
+    for shows in [Shows::Landscape, Shows::People] {
+        for words in [
+            "Mann Smartphone Berg",
+            "Frau Berg Smartphone Bildschirm",
+            "Berg Wegweiser Schild",
+            "Kind Buch Bilderbuch Bücher",
+            "Berg Auto Nummernschild",
+            "Berg Fahrrad Felge",
+            "Schloss Chateau Statue",
+        ] {
+            assert_eq!(shown(shows, words), (true, false), "{shows:?} {words}");
+        }
     }
 }
 

@@ -125,6 +125,24 @@ fn the_cover_does_not_take_the_only_photo_of_a_day() {
 }
 
 #[test]
+fn rather_an_upright_cover_than_a_day_without_its_photo() {
+    let mut sample = sample(ReviewKind::Outdoor);
+    let mut days = row(date(2, 2), 3, Mountains, 10);
+    days[1].2 = 1;
+    sample.chapter(Journey, &days);
+    sample.order.persons = vec![EMMA];
+    for number in [4, 10] {
+        sample.change(number, |known| known.offer.persons = vec![EMMA]);
+        mark(&mut sample, number, if number == 10 { 9.0 } else { 5.0 });
+    }
+    upright(&mut sample, 4);
+    assert_eq!(plan(&sample).cover, id(4));
+    // But not one without anybody chosen.
+    sample.change(4, |known| known.offer.persons.clear());
+    assert_eq!(plan(&sample).cover, id(10));
+}
+
+#[test]
 fn the_page_with_the_numbers_needs_something_to_count() {
     let mut sample = middling();
     assert!(plan(&sample).numbers.is_some());

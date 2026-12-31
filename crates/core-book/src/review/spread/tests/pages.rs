@@ -187,3 +187,26 @@ fn the_best_day_does_not_take_all_pages() {
     let first = photos.iter().filter(|id| id.as_u128() <= 120).count();
     assert!((2..=5).contains(&first), "{first} of {}", photos.len());
 }
+
+#[test]
+fn photos_in_fields_of_one_size_are_in_the_order_of_time() {
+    for seed in 0..10 {
+        let mut sample = rich(Extent::Normal);
+        for number in 0..sample.known.len() {
+            if mixed(1000 * seed + number as u64).is_multiple_of(3) {
+                sample.change(number, |known| {
+                    (known.measured.width, known.measured.height) = (2700, 3600);
+                });
+            }
+        }
+        for page in plan(&sample).chapters.iter().flat_map(|c| &c.pages) {
+            let same = match page.cut {
+                Cut::One => continue,
+                Cut::Halves | Cut::ThreeTall | Cut::Four => &page.photos[..],
+                _ => &page.photos[1..],
+            };
+            // They are numbered in the order of time.
+            assert!(same.is_sorted(), "{:?}", page.cut);
+        }
+    }
+}

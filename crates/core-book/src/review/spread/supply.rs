@@ -12,13 +12,15 @@ use super::super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewP
 use crate::calendar::{
     Known, Scale, Shot, close, has_clock, has_people, is_view, printable, same_time,
 };
+use crate::select::{score, sharpness};
 use crate::when::LocalTime;
 
 /// The mark from which on a photo is good; one below only stands for a day that would
 /// be missing.
 const GOOD: f32 = 4.0;
-/// So much further goes the scale of the marks, which begins at 1. It gives one to
-/// photos no model judged.
+/// So much further goes the scale of the marks, which begins at 1. A photo no model judged
+/// has one by how it was measured among those of its chapter: another camera may be softer
+/// as a whole.
 const MARKS: f32 = 8.0;
 
 // How much of the weight of a photo is who is on it; the rest is how good it is.
@@ -139,6 +141,10 @@ impl<'a> Supply<'a> {
         let known: Vec<&Known> = known.into_values().collect();
 
         let scale = Scale::new(&known);
+        let mut sharpnesses = vec![Vec::new(); outline.chapters.len()];
+        for known in &known {
+            sharpnesses[places[&known.offer.id].0].push(sharpness(&known.measured));
+        }
         let photo = |known: &&Known| {
             let (offer, measured) = (&known.offer, &known.measured);
             let (chapter, day, side) = places[&offer.id];
@@ -157,7 +163,7 @@ impl<'a> Supply<'a> {
                 },
                 mark: mark
                     .filter(|mark| mark.is_finite())
-                    .unwrap_or(1.0 + MARKS * quality),
+                    .unwrap_or_else(|| 1.0 + MARKS * score(measured, &sharpnesses[chapter])),
                 taken: offer.taken,
                 chapter,
                 day,

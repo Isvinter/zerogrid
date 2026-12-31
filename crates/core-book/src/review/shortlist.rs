@@ -56,7 +56,10 @@ fn wished(
     };
     let stocks: Vec<Stock> = outline.chapters.iter().map(stock).collect();
     let pages = photo_pages(&stocks, openers, counts(input, order), order);
-    let pages = pages.into_iter().map(|pages| pages.iter().sum::<usize>());
+    let pages = pages
+        .pages
+        .into_iter()
+        .map(|pages| pages.iter().sum::<usize>());
     pages.map(|pages| pages.max(1)).collect()
 }
 

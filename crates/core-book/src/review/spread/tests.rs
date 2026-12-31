@@ -10,7 +10,10 @@ use crate::describe::Shows;
 use crate::select::Judgement;
 use ChapterKind::{Group, Journey, Month};
 use DayKind::{Away, Home, Mountains};
+use check::check;
 
+mod check;
+mod days;
 mod extent;
 mod large;
 mod pages;
@@ -50,61 +53,6 @@ fn length(sample: &Sample, plan: &PlannedPages) -> usize {
     let openers = plan.chapters.iter().filter(|c| c.opener.is_some()).count();
     let pages: usize = plan.chapters.iter().map(|c| c.pages.len()).sum();
     2 + 2 * usize::from(counted) + openers + pages
-}
-
-/// Everything that holds for each review.
-fn check(sample: &Sample, plan: &PlannedPages) {
-    assert_eq!(plan.chapters.len(), sample.outline.chapters.len());
-    let standing = standing(plan);
-    let once: HashSet<&Uuid> = standing.iter().collect();
-    assert_eq!(once.len(), standing.len(), "twice");
-    let known: HashMap<Uuid, &Known> = sample.known.iter().map(|k| (k.offer.id, k)).collect();
-    for (at, (planned, chapter)) in plan
-        .chapters
-        .iter()
-        .zip(&sample.outline.chapters)
-        .enumerate()
-    {
-        let ticked = |day: &&OutlineDay| chapter.ticked && day.ticked;
-        let days: Vec<&OutlineDay> = chapter.days.iter().filter(ticked).collect();
-        let day_of = |id: &Uuid| days.iter().position(|day| day.photos.contains(id));
-        let photos: Vec<Uuid> = planned
-            .opener
-            .into_iter()
-            .chain(on_pages(planned))
-            .collect();
-        // Every day comes before one has a third.
-        let mut counts = vec![0; days.len()];
-        for photo in &photos {
-            counts[day_of(photo).expect("of another chapter or day")] += 1;
-        }
-        let usable = |day: &&OutlineDay| {
-            day.photos
-                .iter()
-                .any(|id| known.contains_key(id) && !once.contains(id))
-        };
-        let missing = days
-            .iter()
-            .zip(&counts)
-            .any(|(day, n)| *n == 0 && usable(day));
-        assert!(
-            !missing || counts.iter().all(|n| *n <= 2),
-            "chapter {at}: {counts:?}"
-        );
-        assert!(planned.spare.len() <= 12);
-        for spare in &planned.spare {
-            assert!(!once.contains(spare) && day_of(spare).is_some());
-        }
-        // In the order of time.
-        let mut before = None;
-        for page in &planned.pages {
-            assert_eq!(page.photos.len(), page.cut.count());
-            let times = page.photos.iter().map(|id| known[id].offer.taken);
-            let (first, last) = (times.clone().min(), times.max());
-            assert!(before <= first, "chapter {at}");
-            before = last;
-        }
-    }
 }
 
 /// Six chapters with more photos than there is room for.

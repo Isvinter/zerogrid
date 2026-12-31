@@ -1,20 +1,22 @@
 //! Which photos a review shows, and how they share its pages.
 
+mod balance;
 mod choice;
 mod large;
 mod partition;
 mod supply;
 
+use std::collections::BTreeMap;
+
 use uuid::Uuid;
 
-use self::choice::choose;
+use self::balance::Balance;
 use self::large::Large;
-use self::partition::partition;
 use self::supply::Supply;
 use super::extent::{SIDES, Stock, counts, photo_pages};
-use super::{Named, Outline, ReviewInput, ReviewOrder};
+use super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder};
 use crate::calendar::fields::fields_in;
-use crate::calendar::frame::arrange_in;
+use crate::calendar::frame::arrange_in_order;
 use crate::calendar::{Cut, Known, Shot, mirrored};
 use crate::templates::Rect;
 
@@ -66,48 +68,47 @@ pub fn spread(
     let supply = Supply::new(known, lists, input, outline, named, order);
     let counts = counts(input, order);
     let large = Large::choose(&supply, counts);
-    let left = |chapter: usize| {
-        let photos = supply.of_chapter(chapter);
-        photos.filter(|&photo| !large.has(photo))
-    };
-    let stocks: Vec<Stock> = (0..outline.chapters.len())
-        .map(|chapter| Stock {
-            good: supply.good[chapter],
-            left: stock(&supply, left(chapter)),
+    let left: Vec<Vec<usize>> = (0..outline.chapters.len())
+        .map(|chapter| {
+            let photos = supply.of_chapter(chapter);
+            photos.filter(|&photo| !large.has(photo)).collect()
         })
         .collect();
+    let stocks: Vec<Stock> = left
+        .iter()
+        .enumerate()
+        .map(|(chapter, left)| stock(&supply, chapter, left, large.openers[chapter]))
+        .collect();
     let openers = large.openers.iter().flatten().count();
-    let pages = photo_pages(&stocks, openers, counts, order);
+    let balance = Balance {
+        supply: &supply,
+        large: &large,
+        left: &left,
+        stocks: &stocks,
+        mixed: order.kind == ReviewKind::Mixed,
+    };
+    let laid = balance.lay(photo_pages(&stocks, openers, counts, order));
 
     // Every other page with a large field on one side is turned around.
     let mut cuts: Vec<Cut> = Vec::new();
-    let mut before = None;
-    let chapters = pages.iter().enumerate().map(|(chapter, pages)| {
-        let opener = large.openers[chapter];
-        if opener.is_some() {
-            before = None;
-        }
-        let left: Vec<usize> = left(chapter).collect();
-        let chosen = choose(&supply, &left, &large, opener, pages);
-        let most = pages.iter().sum();
-        let mut from = 0;
-        let mut planned = Vec::new();
-        for (cut, count) in partition(&supply, &chosen, most, before) {
-            let photos = &chosen[from..from + count];
-            from += count;
-            before = Some(cut);
+    let chapters = laid.iter().enumerate().map(|(chapter, laid)| {
+        let mut photos = &laid.chosen[..];
+        let mut pages = Vec::new();
+        for &(cut, count) in &laid.pages {
+            let (on_page, rest) = photos.split_at(count);
+            photos = rest;
             let turned = cuts.iter().filter(|&&other| other == cut).count() % 2 == 1;
             cuts.push(cut);
             let cut = if turned { mirrored(cut) } else { cut };
-            planned.push(page(&supply, photos, cut));
+            pages.push(page(&supply, on_page, cut));
         }
-        let mut spare = left;
-        spare.retain(|photo| !chosen.contains(photo) && supply.photos[*photo].is_good());
+        let mut spare = left[chapter].clone();
+        spare.retain(|photo| !laid.chosen.contains(photo) && supply.photos[*photo].is_good());
         spare.sort_by(|&a, &b| supply.better(a, b));
         spare.truncate(SPARE);
         PlannedChapter {
-            opener: opener.map(|photo| supply.id(photo)),
-            pages: planned,
+            opener: large.openers[chapter].map(|photo| supply.id(photo)),
+            pages,
             spare: spare.into_iter().map(|photo| supply.id(photo)).collect(),
         }
     });
@@ -119,26 +120,33 @@ pub fn spread(
     }
 }
 
-/// How many of the photos left of a chapter are good, by side; one if there are only
-/// others, as they are better than no page.
-fn stock(supply: &Supply, left: impl Iterator<Item = usize>) -> [usize; SIDES] {
+/// What the photos `left` of a chapter do for: a weak one stands for a day that has no good
+/// one and is not on the opener. If there are only others, one is better than no page.
+fn stock(supply: &Supply, chapter: usize, left: &[usize], opener: Option<usize>) -> Stock {
     let mut count = [0; SIDES];
-    let mut other = None;
-    for photo in left {
-        let photo = &supply.photos[photo];
-        match photo.is_good() {
-            true => count[photo.side] += 1,
-            false => other = other.or(Some(photo.side)),
+    let of_opener = opener.map(|photo| supply.photos[photo].day);
+    let mut days = BTreeMap::new();
+    for photo in left.iter().map(|&photo| &supply.photos[photo]) {
+        count[photo.side] += usize::from(photo.is_good());
+        if of_opener != Some(photo.day) {
+            let (_, has_good) = days.entry(photo.day).or_insert((photo.side, false));
+            *has_good |= photo.is_good();
         }
     }
-    if let Some(side) = other.filter(|_| count == [0; SIDES]) {
-        count[side] = 1;
+    for (side, has_good) in days.values() {
+        count[*side] += usize::from(!has_good);
     }
-    count
+    if let Some(&first) = left.first().filter(|_| count == [0; SIDES]) {
+        count[supply.photos[first].side] = 1;
+    }
+    Stock {
+        good: supply.good[chapter],
+        left: count,
+    }
 }
 
 fn page(supply: &Supply, photos: &[usize], cut: Cut) -> PlannedPage {
-    let (order, _) = arrange_in(&shots(supply, photos), &fields_of(cut));
+    let order = arrange_in_order(&shots(supply, photos), &fields_of(cut));
     let ids = order.into_iter().map(|at| supply.id(photos[at]));
     PlannedPage {
         cut,

@@ -2,7 +2,7 @@
 //! at the beginning of each chapter.
 
 use super::supply::{Photo, Supply};
-use crate::calendar::frame::arrange_in;
+use crate::calendar::frame::{HARMED, arrange_in};
 use crate::calendar::{cover_field, frame};
 use crate::templates::Rect;
 
@@ -16,13 +16,15 @@ const OPENER_UPRIGHT: f32 = 150.0;
 /// For the weight of a photo.
 const WORTH: f32 = 6.0;
 /// For one that is not good.
-const POOR: f32 = 15.0;
+const POOR: f32 = 17.0;
 /// For the cover: nobody on it whom the user chose, and a photo that leaves half of the
 /// page to the title.
-const NOBODY: f32 = 20.0;
-const UPRIGHT: f32 = 10.0;
-/// For one that would be missing on the pages: the only one of its day, or one of the
-/// last good ones of its chapter.
+const NOBODY: f32 = 18.0;
+const UPRIGHT: f32 = 8.0;
+/// For the only one of its day, which would be missing on the pages: only if no other
+/// one does, but rather than one that is weak or shows nobody chosen.
+const ONLY: f32 = 15.0;
+/// For one of the last good ones of its chapter.
 const LAST: f32 = 3.0;
 /// For the share of the photo that is cut away, beside what `arrange_in` takes: there is
 /// no other field for it to change to.
@@ -30,6 +32,11 @@ const LOST: f32 = 2.0;
 /// If another one of these shows the same moment, or the same hours.
 const MOMENT: f32 = 3.0;
 const HOURS: f32 = 1.5;
+
+const _: () = assert!(ONLY > UPRIGHT + WORTH && ONLY < POOR && POOR < NOBODY);
+const _: () = assert!(
+    HARMED > WORTH + POOR + NOBODY + UPRIGHT + ONLY + LAST + LOST + MOMENT && MOMENT > HOURS
+);
 
 /// As places in the supply.
 pub(super) struct Large {
@@ -110,7 +117,10 @@ impl Large {
             if !photo.is_good() {
                 cost += POOR;
             }
-            if opener_of.is_none() && (left.good <= left.needed || left.of_day[photo.day] == 1) {
+            if opener_of.is_none() && left.of_day[photo.day] == 1 {
+                cost += ONLY;
+            }
+            if opener_of.is_none() && left.good <= left.needed {
                 cost += LAST;
             }
             let others = || self.all().map(|other| &supply.photos[other]);

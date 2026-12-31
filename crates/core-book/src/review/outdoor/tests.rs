@@ -150,3 +150,21 @@ fn a_lift_in_the_snow_is_skiing_and_in_summer_it_is_not() {
     photos[4].words = vec!["Schnee".into()];
     assert_eq!(found(photos)[0].1, DayKind::Mountains);
 }
+
+#[test]
+fn screenshots_of_a_tour_make_no_day_outdoors() {
+    let shots = |word: &str| {
+        let mut photos = views(1, day(), 7, "Fahrradtour", km(50.0));
+        for photo in &mut photos {
+            photo.words.push(word.into());
+        }
+        photos
+    };
+    assert_eq!(found(shots("Sonne"))[0].1, DayKind::Bike);
+    assert!(found(shots("Höhenprofil")).is_empty());
+    let mut marked = shots("Screenshot");
+    for photo in &mut marked {
+        photo.always_outdoor = true;
+    }
+    assert!(found(marked).is_empty());
+}

@@ -195,3 +195,15 @@ fn a_recorded_tour_gives_its_day_the_name() {
     assert_eq!(titles_of(&outline), ["Skitouren im Januar"]);
     assert_eq!(outline.chapters[0].days[0].photos.len(), 10);
 }
+
+#[test]
+fn a_day_with_only_screenshots_is_none_of_a_group() {
+    let mut input = rounds(Hike, &[(0, 2), (9, 2), (12, 7)]);
+    assert_eq!(outdoor(&input).chapters[0].days.len(), 3);
+    for photo in input.photos.iter_mut().rev().take(7) {
+        photo.words = ["Fahrradtour", "Smartphone", "Statistik"]
+            .map(str::to_owned)
+            .into();
+    }
+    assert!(outdoor(&input).chapters.is_empty());
+}
