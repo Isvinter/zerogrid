@@ -7,7 +7,7 @@ use std::path::Path;
 
 use core_app::{App, PhotoRange};
 use core_book::{
-    Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError,
+    Book, Done, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError,
     WISH_CHARS, Which, add_photo, apply, copy_for_book, days, is_no_photo, kept_out, rewrite,
     spots, texts_on,
 };
@@ -172,10 +172,16 @@ impl Books {
                 _ => None,
             })
             .collect();
-        let done = self.store.done(id)?;
+        let known = self.store.done(id).map_err(CommandError::from);
+        let known = known.and_then(|done| Ok((done, self.out_by_words(app, id)?)));
+        let (done, by_words, unread) = match known {
+            Ok((done, by_words)) => (done, by_words, None),
+            // Nobody can tell which are none for a book, so all may be.
+            Err(error) => (Done::default(), Vec::new(), Some(error.code)),
+        };
         let mut out: HashSet<Uuid> = book.photos.keys().copied().collect();
         out.retain(|photo| done.is_out(*photo));
-        out.extend(self.out_by_words(app, id)?);
+        out.extend(by_words);
         let (of_book, of_tours) = match spread {
             Some(spread) => {
                 let day = day_of(&book, spread, photo)?;
@@ -189,6 +195,10 @@ impl Books {
             }
             None => return Err(EditError::NotHere.into()),
         };
+        let is_unfit = |photo: &Uuid| {
+            let is_out = unread.is_some() || out.contains(photo);
+            is_out && !seen.contains(photo)
+        };
         let mut photos: Vec<Candidate> = of_book
             .into_iter()
             .filter(|other| *other != photo)
@@ -197,7 +207,7 @@ impl Books {
                 used: seen.contains(&photo),
                 taken: book.photos.get(&photo).and_then(|p| p.taken),
                 in_book: true,
-                unfit: out.contains(&photo) && !seen.contains(&photo),
+                unfit: is_unfit(&photo),
             })
             .collect();
         // What could not be read then is told in the remarks of the book.
@@ -213,13 +223,17 @@ impl Books {
                     used: false,
                     taken: new.taken,
                     in_book: false,
-                    unfit: out.contains(&new.id),
+                    unfit: is_unfit(&new.id),
                 }),
                 false => gone += 1,
             }
         }
         photos.sort_by_key(|p| (p.used, p.taken.is_none(), p.taken));
-        Ok(Candidates { photos, gone })
+        Ok(Candidates {
+            photos,
+            gone,
+            unread,
+        })
     }
 
     /// Another text from the model for a place of a book; stores nothing, and

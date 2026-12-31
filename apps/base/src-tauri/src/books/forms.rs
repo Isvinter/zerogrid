@@ -209,6 +209,8 @@ pub struct Candidates {
     pub(super) photos: Vec<Candidate>,
     /// How many more there were that day which are not in Base any more.
     pub(super) gone: usize,
+    /// Why nobody can tell which are none for a book; then all not in use are unfit.
+    pub(super) unread: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]

@@ -1756,6 +1756,8 @@ export interface BookCandidates {
   photos: BookCandidate[];
   /** How many more there were that day which are not in Base any more. */
   gone: number;
+  /** Why nobody can tell which are unfit; then all are that the book does not show. */
+  unread: string | null;
 }
 
 export interface BookCandidate {

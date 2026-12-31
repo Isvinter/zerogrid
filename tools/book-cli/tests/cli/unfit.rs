@@ -239,3 +239,48 @@ fn what_a_model_kept_out_stays_out_without_it() {
     fails(&o, "antwortet nicht mehr");
     plain("d.pdf");
 }
+
+#[test]
+fn a_photo_that_was_changed_and_cannot_be_read_is_not_printed_as_it_was() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = photo_folder(&home);
+    let args = ["--model", "a"];
+    fails(
+        &home.with_model(&folder, &answers_until(4), &args),
+        "antwortet nicht mehr",
+    );
+    fs::write(folder.join("1.jpg"), "no picture").unwrap();
+    let o = home.with_model(&folder, &ollama(), &args);
+    succeeds(&o);
+    let book = home.kept("book.json");
+    assert_eq!(book["photos"].as_object().unwrap().len(), 4);
+    assert!(stdout(&o).contains("1.jpg"), "{}", stdout(&o));
+}
+
+/// Then the model was not asked yet whether a photo is one for a book at all.
+#[test]
+fn what_was_judged_by_an_older_question_counts_as_not_checked() {
+    needs_ffmpeg();
+    let home = Home::new();
+    let folder = year_folder(&home);
+    let server = Server::ollama(sees(), review::reviews);
+    let address = server.address();
+    let work = ["--work", "arbeit"];
+    let with_model = ["--ollama", address.as_str(), "-o", "a.pdf"];
+    succeeds(&home.calendar(&folder, &[&work[..], &with_model].concat()));
+    let plain = |pdf: &str| {
+        let o = home.calendar(&folder, &[&work[..], &["--plain", "-o", pdf]].concat());
+        succeeds(&o);
+        stdout(&o)
+    };
+    assert!(!plain("b.pdf").contains("niemand"));
+    let mut state = home.json("arbeit/work.json");
+    let marks = state["marks"]["gemma4:31b"].as_object_mut().unwrap();
+    for mark in marks.values_mut() {
+        mark.as_object_mut().unwrap().remove("version").unwrap();
+    }
+    fs::write(home.path("arbeit/work.json"), state.to_string()).unwrap();
+    let told = plain("c.pdf");
+    assert!(told.contains("13 Fotos hat niemand geprüft"), "{told}");
+}

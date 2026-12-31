@@ -98,6 +98,15 @@ fn what_is_none_for_a_calendar_is_not_offered_again() {
     app.set_photo_label(more[2], &label).unwrap();
     let now = offered();
     let gone: BTreeSet<String> = before.difference(&now).cloned().collect();
+    // Nor in a copy of it.
+    let copy = year.calendars().copy(year.scope(), id, "Für Oma", &MUCH);
+    let copy = json_of(copy.unwrap())["entry"]["id"]
+        .as_str()
+        .unwrap()
+        .parse();
+    let copied = year.candidates(copy.unwrap(), Some(0));
+    let copied = &ids(&copied["kept"]) | &ids(&copied["month"]);
+    assert_eq!(copied, now);
     let expected = more[..3].iter().map(Uuid::to_string);
     assert_eq!(gone, expected.collect::<BTreeSet<String>>());
     assert!(now.contains(&standing));

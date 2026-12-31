@@ -97,7 +97,7 @@ pub(crate) fn judge_all(
         let is_known = match done.marks.get(&id) {
             None => false,
             Some(None) => true,
-            Some(Some(mark)) => mark.version >= JUDGE_VERSION,
+            Some(Some(mark)) => mark.is_current(),
         };
         if !is_known {
             run.go_on()?;

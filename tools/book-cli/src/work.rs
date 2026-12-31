@@ -148,7 +148,10 @@ impl Judged {
                     mark.is_none_or(|mark| mark.kind == Kind::Unsuitable)
                 };
                 done.marks.extend(marks().filter(|(_, mark)| is_out(mark)));
-                done.checked = marks().map(|(id, _)| *id).collect();
+                let is_checked =
+                    |mark: &Option<Judgement>| mark.is_none_or(|mark| mark.is_current());
+                let checked = marks().filter(|(_, mark)| is_checked(mark));
+                done.checked = checked.map(|(id, _)| *id).collect();
             }
         }
         done

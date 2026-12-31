@@ -1758,6 +1758,7 @@ export const de = {
   "books.photo.used": "im Buch",
   "books.photo.used.named": "{photo}, schon im Buch",
   "books.photo.used.hint": "Ist ein Foto schon im Buch, tauschen die beiden ihre Plätze.",
+  "books.photo.unread": "Nicht alle Fotos lassen sich gerade lesen.",
   "books.photo.gone": "{n} Fotos gibt es nicht mehr.",
   "books.photo.gone.one": "1 Foto gibt es nicht mehr.",
 

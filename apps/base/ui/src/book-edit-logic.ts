@@ -415,6 +415,17 @@ export function tileLabels(all: number, labelled: Pick<FoundPhotos, "found" | "u
   return { all, unlabelled: all - n, can: labelled.unlabelled > 0, searchable: n > 0 || named };
 }
 
+/** What stands above the photos to choose from, and below them. `hits`: only these are shown. */
+export function offerNotes(offer: BookCandidates, cover: boolean, hits: ReadonlySet<string> | null): { note: string; rest: string } {
+  const unread = offer.unread !== null && hits === null ? say("books.photo.unread") : "";
+  const swaps = !cover && tilesOf(offer, cover, hits).some(({ used }) => used);
+  const none = hits === null && unread === "" && tilesOf(offer, cover).length === 0;
+  return {
+    note: none ? say("books.photo.none") : swaps ? say("books.photo.used.hint") : "",
+    rest: [unread, goneLine(offer.gone)].filter((line) => line !== "").join(" "),
+  };
+}
+
 export function goneLine(gone: number): string {
   if (gone === 0) return "";
   return gone === 1 ? say("books.photo.gone.one") : say("books.photo.gone", { n: gone });

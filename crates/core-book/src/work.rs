@@ -44,9 +44,11 @@ impl Done {
         mark.is_some_and(|mark| mark.is_none_or(|mark| mark.kind == Kind::Unsuitable))
     }
 
-    /// Whether a model saw this photo, whatever it said.
+    /// Whether a model was asked if this photo is one for a book, whatever it said.
     pub(crate) fn is_checked(&self, photo: Uuid) -> bool {
-        self.marks.contains_key(&photo) || self.checked.contains(&photo)
+        let mark = self.marks.get(&photo);
+        let is_marked = mark.is_some_and(|mark| mark.is_none_or(|mark| mark.is_current()));
+        is_marked || self.checked.contains(&photo)
     }
 
     /// Without texts: those depend on more than the photos.
@@ -915,6 +917,11 @@ mod tests {
         some.marks = BTreeMap::from([(id(1), Some(mark)), (id(3), None)]);
         some.checked = BTreeSet::from([id(4)]);
         assert_eq!(count(&files, "copies", &NOBODY, some).0, 1);
+        // Of an older question, which had no unsuitable ones yet.
+        let mut old = done.clone();
+        let mark = Judgement { version: 0, ..mark };
+        old.marks = BTreeMap::from([(id(1), Some(mark))]);
+        assert_eq!(count(&files, "copies", &NOBODY, old).0, 4);
         let model = Model::default();
         assert_eq!(count(&files, "copies", &model.helpers(), done).0, 0);
     }

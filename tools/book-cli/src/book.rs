@@ -1,6 +1,7 @@
 //! Makes the PDF of a photo book.
 
 use std::collections::{BTreeMap, HashSet};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, OnceLock, PoisonError};
@@ -54,17 +55,30 @@ impl Seen {
 }
 
 impl State {
-    /// Forgets what is known of the photos whose files are others now.
-    fn renew(&mut self, photos: &[Photo]) {
+    /// Forgets what is known of the photos whose files are others now, and removes their
+    /// copies: one from before does if a photo cannot be copied.
+    fn renew(&mut self, photos: &[Photo], copies: &Path) -> Result<(), String> {
         for photo in photos {
-            // One that is not there now cannot be copied again either.
+            // Its disk may not be connected; then what there is still holds.
             let Some(now) = Seen::of(&photo.file) else {
                 continue;
             };
-            if self.files.insert(photo.id, now) != Some(now) {
+            if self.files.get(&photo.id) != Some(&now) {
+                let copy = copies.join(format!("{}.jpg", photo.id));
+                match std::fs::remove_file(&copy) {
+                    Err(e) if e.kind() != ErrorKind::NotFound => {
+                        return Err(format!(
+                            "„{}“ lässt sich nicht löschen: {e}",
+                            copy.display()
+                        ));
+                    }
+                    _ => {}
+                }
                 self.judged.forget(photo.id);
+                self.files.insert(photo.id, now);
             }
         }
+        Ok(())
     }
 }
 
@@ -108,7 +122,7 @@ pub fn make_book(
         mut state,
     } = place;
     folder.make(PHOTOS)?;
-    state.renew(&source.photos);
+    state.renew(&source.photos, &folder.path.join(PHOTOS))?;
     // From now on it is one that can be gone on with.
     let written = folder.write(STATE, &state);
     written.map_err(|e| not_written(&folder.path.join(STATE), &e))?;
@@ -316,4 +330,48 @@ fn judged(source: &Source, amount: Amount, done: &Done) -> Vec<JudgedPhoto> {
             chosen: chosen.contains(&photo.id),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use core_book::Judgement;
+
+    use super::*;
+
+    #[test]
+    fn a_copy_goes_only_if_its_photo_is_another_one_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = Photo {
+            id: Uuid::from_u128(1),
+            file: dir.path().join("a.jpg"),
+            tour: None,
+            taken: None,
+            place: None,
+        };
+        let copy = dir.path().join(format!("{}.jpg", photo.id));
+        let photos = [photo.clone()];
+        let mut state = State::default();
+        let mark = Judgement::new(5.0, Kind::Detail);
+        let done = Done {
+            marks: BTreeMap::from([(photo.id, Some(mark))]),
+            ..Done::default()
+        };
+        std::fs::write(&photo.file, "first").unwrap();
+        state.renew(&photos, dir.path()).unwrap();
+        state.judged.keep(Some("m"), &done);
+        std::fs::write(&copy, "copy").unwrap();
+        let mut is_known = || {
+            state.renew(&photos, dir.path()).unwrap();
+            (state.judged.done(Some("m")).marks.len(), copy.exists())
+        };
+        assert_eq!(is_known(), (1, true));
+        // Its disk is not connected, and then it is again.
+        let away = dir.path().join("away.jpg");
+        std::fs::rename(&photo.file, &away).unwrap();
+        assert_eq!(is_known(), (1, true));
+        std::fs::rename(&away, &photo.file).unwrap();
+        assert_eq!(is_known(), (1, true));
+        std::fs::write(&photo.file, "another one").unwrap();
+        assert_eq!(is_known(), (0, false));
+    }
 }

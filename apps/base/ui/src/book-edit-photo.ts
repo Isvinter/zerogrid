@@ -1,6 +1,6 @@
 /** A chosen photo of a book in the side bar: another one, leaving it out, moving it within its place. */
 import { bookPhotoUrl, books, mediaUrl, people, photoSearch, type BookCandidate, type BookCandidates, type BookEdit, type OpenBook } from "./api";
-import { cropNote, goneLine, photoName, photoPlace, photoTime, tileLabels, tilesOf, type Place } from "./book-edit-logic";
+import { cropNote, offerNotes, photoName, photoPlace, photoTime, tileLabels, tilesOf, type Place } from "./book-edit-logic";
 import type { BookSpots } from "./book-spots";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
@@ -219,12 +219,11 @@ export class BookPhotoPanel {
 
   private render({ book, cover, candidates }: Offer): void {
     const photos = tilesOf(candidates, cover, this.hits);
-    const { gone } = candidates;
-    const swaps = !cover && photos.some(({ used }) => used);
-    this.note.textContent = tilesOf(candidates, cover).length === 0 ? t("books.photo.none") : swaps ? t("books.photo.used.hint") : "";
-    this.note.hidden = this.note.textContent === "";
-    this.gone.textContent = goneLine(gone);
-    this.gone.hidden = gone === 0;
+    const { note, rest } = offerNotes(candidates, cover, this.hits);
+    this.note.textContent = note;
+    this.note.hidden = note === "";
+    this.gone.textContent = rest;
+    this.gone.hidden = rest === "";
     this.renderFinder();
     const focused = document.activeElement;
     const inside = this.tiles.contains(focused);

@@ -286,13 +286,20 @@ fn what_is_none_for_a_book_is_only_for_who_looks_for_it() {
     let offered = offered();
     assert!(unused(&offered).is_empty() && offered.contains(&used));
     // Found by a search, it can be put in all the same.
-    let all = made.candidates(Some(0), photo).unwrap().photos;
+    let all = made.candidates(Some(0), photo).unwrap();
+    assert_eq!(all.unread, None);
+    let all = all.photos;
     assert!(all.iter().any(|p| p.photo == unsuitable && p.unfit));
     made.edit(replace(photo, unsuitable)).unwrap();
     assert!(made.shown().contains(&unsuitable));
-    // Without the marks nobody can tell.
+    // Without the marks nobody can tell, so all others are only for who looks for them.
     std::fs::write(made.folder().join("done.json"), "{").unwrap();
-    assert!(made.candidates(Some(0), unsuitable).is_err());
+    let found = made.candidates(Some(0), unsuitable).unwrap();
+    assert!(found.unread.is_some() && found.photos.iter().any(|p| p.unfit));
+    assert!(found.photos.iter().all(|p| p.unfit != p.used));
+    let on_cover = made.book().cover.shown().unwrap();
+    let found = made.candidates(None, on_cover).unwrap();
+    assert!(found.unread.is_some() && found.photos.iter().all(|p| p.unfit != p.used));
 }
 
 #[test]

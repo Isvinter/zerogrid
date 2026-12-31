@@ -71,6 +71,11 @@ impl Judgement {
             version: JUDGE_VERSION,
         }
     }
+
+    /// Whether it answers the question of today. An older one had no unsuitable photos.
+    pub fn is_current(&self) -> bool {
+        self.version >= JUDGE_VERSION
+    }
 }
 
 /// The kind of a photo and the rank of its mark, from 0 to 1.
