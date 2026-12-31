@@ -234,6 +234,27 @@ impl Storage {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Where each tour begins, latitude and longitude, in no order; without flights and
+    /// those that are deleted or have no points here. Reads one point of each.
+    pub fn tour_begins(&self) -> Result<Vec<(Uuid, [f64; 2])>, StorageError> {
+        // Not in another order: else it would go through all points.
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT t.id, p.lat, p.lon
+             FROM tracks t CROSS JOIN track_points p
+                 ON p.segment_id = (SELECT s.id FROM track_segments s
+                                    WHERE s.track_id = t.id AND EXISTS
+                                        (SELECT 1 FROM track_points q WHERE q.segment_id = s.id)
+                                    ORDER BY s.seq LIMIT 1)
+                 AND p.seq = (SELECT MIN(q.seq) FROM track_points q
+                              WHERE q.segment_id = p.segment_id)
+             WHERE t.deleted_at IS NULL AND t.state = 'finished' AND t.activity <> 'flight'
+                 AND {}",
+            self.scope.owns("t.owner")
+        ))?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?])))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// The photos that were deleted, alone or with their tour, those of flights too. One
     /// that is neither here nor among the living was never here, or is not any more, as
     /// after an older backup was restored: that says nothing of it.

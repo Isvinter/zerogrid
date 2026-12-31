@@ -111,6 +111,12 @@ fn nothing_private_is_in_the_debug_output() {
             from: PhotoFrom::Tour(tour),
             always_outdoor: true,
         }],
+        around: vec![Been {
+            day: time.date(),
+            at: [47.5, 11.5],
+            begin: true,
+            within: false,
+        }],
         unlabelled: 4,
         problems: vec!["Geheimproblem".into()],
     };
@@ -119,6 +125,7 @@ fn nothing_private_is_in_the_debug_output() {
         format!("{:?}", input.tours),
         format!("{:?}", input.flights),
         format!("{:?}", input.photos),
+        format!("{:?}", input.around),
         format!("{:?}", input.tours[0].line),
     ];
     for told in &told {

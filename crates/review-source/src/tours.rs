@@ -318,7 +318,7 @@ impl Recorded {
 
 /// Begin and end in UTC, as they were stored with a tour; `None` for one without times.
 /// The begin is that of its points: if they are not here yet, its sections know it.
-fn stored_times(track: &TrackRecord) -> Option<(i64, i64)> {
+pub fn stored_times(track: &TrackRecord) -> Option<(i64, i64)> {
     let sections = track.sections.iter().flat_map(|all| &all.sections);
     let sections = sections.filter_map(|section| {
         let start = section.start_ms.filter(|ms| *ms > 0)?;

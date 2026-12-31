@@ -65,7 +65,8 @@ pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;
 pub use german::days_line;
 pub use input::{
-    LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing, thinned,
+    Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing,
+    thinned,
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};

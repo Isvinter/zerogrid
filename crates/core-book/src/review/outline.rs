@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::company::Company;
 use super::covered::loose;
 use super::groups::groups;
-use super::home::home;
+use super::home::{home, is_unsure};
 use super::journeys::journeys;
 use super::naming::titles;
 use super::pieces::{Draft, Piece, has_good, in_time, main_piece, of_family, pieces};
@@ -325,7 +325,12 @@ fn hints(input: &ReviewInput, missing: Vec<String>, nothing: bool) -> Vec<String
         .map(|told| format!("{told}. Tage draußen ohne Aufzeichnung fehlen deshalb vielleicht"));
     let nothing =
         nothing.then(|| "In diesem Zeitraum gibt es nicht genug für ein Kapitel".to_owned());
-    let first = [left_out, unlabelled].into_iter().flatten();
+    // Without a name: whoever reads it may stand beside the user.
+    let unsure = is_unsure(input).then(|| {
+        "Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch stehen."
+            .to_owned()
+    });
+    let first = [left_out, unlabelled, unsure].into_iter().flatten();
     first.chain(missing).chain(nothing).collect()
 }
 

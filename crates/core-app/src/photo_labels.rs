@@ -180,4 +180,11 @@ impl App {
         let heads = self.shared.inner().storage.tour_heads(&tours)?;
         Ok(heads.into_iter().map(|head| (head.id, head)).collect())
     }
+
+    /// Where each tour of the open account begins, latitude and longitude; without those
+    /// that have no points here. Quick, as no line is read.
+    pub fn tour_begins(&self) -> Result<HashMap<Uuid, [f64; 2]>, AppError> {
+        let begins = self.shared.inner().storage.tour_begins()?;
+        Ok(begins.into_iter().collect())
+    }
 }

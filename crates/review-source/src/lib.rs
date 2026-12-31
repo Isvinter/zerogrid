@@ -20,6 +20,7 @@ use missing::Missing;
 use people::People;
 use tours::Reader;
 
+mod around;
 mod folders;
 mod ground;
 mod missing;
@@ -112,6 +113,7 @@ fn gather_while(
         folders: &folders,
     };
     let recorded = reader.read(&of_tours, &mut missing)?;
+    let around = reader.around(&recorded.tours)?;
     let found = photos::merged(recorded.photos, labels, &folders, library, owner, asked)?;
     let photos = photos::chosen(found, &recorded.ways, &people, asked, &mut missing);
     missing.folders = folders.away(asked);
@@ -126,6 +128,7 @@ fn gather_while(
         tours: recorded.tours,
         flights: recorded.flights,
         photos,
+        around,
         problems: missing.told(),
     })
 }

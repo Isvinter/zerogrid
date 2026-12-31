@@ -4,6 +4,7 @@ use std::fmt;
 
 use core_stats::{FlightInput, TourInput};
 use core_track::Activity;
+use time::Date;
 use uuid::Uuid;
 
 use crate::calendar::Offer;
@@ -86,10 +87,24 @@ pub struct ReviewInput {
     pub flights: Vec<ReviewFlight>,
     /// Each content once.
     pub photos: Vec<ReviewPhoto>,
+    /// Where somebody was from a year before to a year after, but for what is above: only
+    /// by this one knows where home is.
+    pub around: Vec<Been>,
     /// How many of the photos no model has described.
     pub unlabelled: usize,
     /// What is missing, in German, for the user.
     pub problems: Vec<String>,
+}
+
+/// A place where a tour began or a photo was taken.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Been {
+    pub day: Date,
+    pub at: [f64; 2],
+    /// Whether a tour began there.
+    pub begin: bool,
+    /// Whether the day is one of the period.
+    pub within: bool,
 }
 
 /// At most 2000 points of a line, evenly spread, with its highest and both ends.
@@ -116,6 +131,16 @@ impl fmt::Debug for LinePoint {
         f.debug_struct("LinePoint")
             .field("has_ele", &self.ele.is_some())
             .field("has_time", &self.time.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Without day and place, which are private.
+impl fmt::Debug for Been {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Been")
+            .field("begin", &self.begin)
+            .field("within", &self.within)
             .finish_non_exhaustive()
     }
 }
@@ -165,6 +190,7 @@ impl fmt::Debug for ReviewInput {
             .field("tours", &self.tours.len())
             .field("flights", &self.flights.len())
             .field("photos", &self.photos.len())
+            .field("around", &self.around.len())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())
             .finish()

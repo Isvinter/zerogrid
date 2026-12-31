@@ -443,3 +443,26 @@ fn a_journey_to_a_city_below_hills_is_not_in_the_mountains() {
         .collect();
     assert_eq!(days, [DayKind::Away, DayKind::Mountains, DayKind::Away]);
 }
+
+#[test]
+fn who_may_find_the_places_near_home_in_the_book_is_told_so() {
+    let told = "Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch \
+        stehen.";
+    let mut input = at_home();
+    let sure = outlined(&input, ReviewKind::Mixed).hints;
+    assert!(sure.iter().all(|hint| hint != told));
+    for day in 1..=20 {
+        let id = 1_000 + u128::from(day);
+        input
+            .photos
+            .push(photo(id, at(date(8, day), 600), Some(km(300.0))));
+    }
+    for kind in [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed] {
+        let hints = outlined(&input, kind).hints;
+        assert_eq!(
+            hints.iter().filter(|hint| **hint == told).count(),
+            1,
+            "{hints:?}"
+        );
+    }
+}
