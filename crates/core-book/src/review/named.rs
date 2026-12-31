@@ -8,7 +8,7 @@ use core_track::Activity;
 use time::Date;
 use uuid::Uuid;
 
-use super::home::{home, metres};
+use super::home::{AROUND_HOME_M, home, metres};
 use super::naming::Sort;
 use super::titles::{Stay, titles};
 use super::{Ground, Outline, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
@@ -26,7 +26,8 @@ const ON_WHEELS_M: f64 = 2_000.0;
 /// Something of one name this near is the same.
 const SAME_M: f64 = 500.0;
 
-/// What the map says of an [`Outline`]. Nothing in it is within 15 km of home.
+/// What the map says of an [`Outline`]. Nothing in it is within 15 km of home but what
+/// `near_home` has, and that is never shown.
 #[derive(Clone, Default, PartialEq)]
 pub struct Named {
     /// By photo, what the strip below it says; without those nobody knows a name for.
@@ -36,12 +37,15 @@ pub struct Named {
     pub days: Vec<(Date, Vec<Place>)>,
     /// For each chapter a title: a name if one is clear, else the one it has.
     pub titles: Vec<String>,
+    /// The settlements within 15 km of home, which no text of a model may say.
+    pub near_home: Vec<String>,
 }
 
 /// Finds the names. The same input gives the same names.
 pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) -> Named {
     let recordings = Recordings::of(input);
-    let mut map = Map::new(ground, home(input));
+    let home = home(input);
+    let mut map = Map::new(ground, home);
     let photos: HashMap<Uuid, &ReviewPhoto> = input
         .photos
         .iter()
@@ -72,7 +76,19 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
         named.days.push((day.date, places));
     }
     named.titles = titles(&outline.chapters, &named.days, &stays);
+    named.near_home = near_home(home, ground);
     named
+}
+
+fn near_home(home: Option<[f64; 2]>, ground: &dyn Ground) -> Vec<String> {
+    let places = home.map(|home| ground.places(home, AROUND_HOME_M));
+    let mut names = Vec::new();
+    for place in places.into_iter().flatten().filter(|p| p.kind == Town) {
+        if !names.contains(&place.name) {
+            names.push(place.name);
+        }
+    }
+    names
 }
 
 /// "Beispielspitze, 2.104 m". Only peaks and passes have their height told.

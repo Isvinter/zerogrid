@@ -15,9 +15,11 @@ Einmal lag sogar der Beispielkogel am Weg. \
 Am Ende waren 300 Kehren geschafft, und am Hafen gab es Eis.";
 
 fn rules(known: &str) -> ChapterRules<'_> {
+    static NOTHING: Unsaid = Unsaid::nothing();
     ChapterRules {
         known,
         examples: &[],
+        unsaid: &NOTHING,
     }
 }
 
@@ -304,6 +306,17 @@ fn a_worn_phrase_is_named_however_it_is_bent() {
         ("Zwei Tage am Meer schlossen sich an.", "schloss sich an"),
         ("Dann schloß sich eine Radtour an.", "schloss sich an"),
         (
+            "Im Mai schloss sich eine Radtour an, danach war Rast.",
+            "schloss sich an",
+        ),
+        (
+            "Im Mai schloss sich eine Radtour an und später das Meer.",
+            "schloss sich an",
+        ),
+        ("Im Zentrum der Tage lag der See.", "im Zentrum"),
+        ("Der See stand im Zentrum von allem.", "im Zentrum"),
+        ("Im Zentrum des Interesses lag der See.", "im Zentrum"),
+        (
             "Den krönenden Abschluss gab das Meer.",
             "krönender Abschluss",
         ),
@@ -343,6 +356,14 @@ fn what_only_sounds_worn_is_fine() {
         "Einmal lag der Gipfel am Weg, und wieder ging es weiter.",
         "Das Schloss lag an der Straße.",
         "Die Tür schloss sich.",
+        "Die Tür schloss sich an dem Abend von allein.",
+        "Der Kreis schloss sich an der Küste.",
+        "Im Zentrum von Musterstadt gab es Eis.",
+        "Rast war im Zentrum der Altstadt.",
+        "Im Zentrum der Stadt lag Schnee.",
+        "Im Zentrum des Beispieltals lag Schnee.",
+        "Mit beginnender Nacht war der Hafen da.",
+        "Es war früh im beginnenden Herbst.",
         "Am Weg stand ein Zeichen.",
         "Der Abschluss war das Meer.",
         "Es ging wieder in den Schnee, und das Wetter hielt weiter.",

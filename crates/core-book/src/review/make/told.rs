@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::super::facts::chapter_facts;
 use super::super::telling::{Telling, Things};
+use super::super::texts::unsaid;
 use super::super::{
     Chapter, ChapterKind, ChapterSource, ChapterText, ChapterTexts, ReviewWriters, TextRun,
     write_review,
@@ -122,7 +123,12 @@ impl Source<'_> {
             }
             let facts = chapter_facts(&Telling::of(chapter, these, &things));
             if !facts.trim().is_empty() {
-                let told = format!("{}\n{facts}", chapter.title);
+                // A text from before these were known may say them.
+                let unsaid = unsaid(self.named, chapter, these);
+                let mut told = format!("{}\n{facts}", chapter.title);
+                for name in unsaid.all_in(&facts) {
+                    told.push_str(&format!("\nohne {name}"));
+                }
                 keys.insert(chapter.id, Uuid::new_v5(&FACTS_NAMESPACE, told.as_bytes()));
             }
         }

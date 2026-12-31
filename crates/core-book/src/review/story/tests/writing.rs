@@ -86,6 +86,7 @@ fn the_examples_keep_their_own_rules() {
         let rules = ChapterRules {
             known,
             examples: &[],
+            unsaid: &Unsaid::nothing(),
         };
         assert!(rules.whole(text).is_ok(), "{:?}", rules.whole(text));
         assert_eq!(worn(text), None);
@@ -122,6 +123,23 @@ fn a_worn_phrase_is_better_than_no_text() {
     let outcome = play(&[subject(1)], &models, false, OnGone::Plain, &mut done).unwrap();
     assert_eq!(outcome.texts, [dull.as_str()]);
     assert_eq!(models.course(), "www");
+}
+
+/// Else the writer would hear of it only once it has written it again.
+#[test]
+fn a_worn_phrase_is_named_with_a_false_sentence() {
+    let dull = text(&[START, WORN, RAIN]);
+    let good = text(&[START, PEAK, END]);
+    let mut answers = vec![Ok(dull); 3];
+    answers.push(Ok(good.clone()));
+    let models = Models::new(answers, &no_rain);
+    assert_eq!(told(&models).texts, [good]);
+    assert_eq!(models.course(), "wwwpppwpp");
+    let order = &models.orders()[3];
+    assert!(
+        order.contains("Der Regen steht") && order.contains(NAMED),
+        "{order}"
+    );
 }
 
 #[test]

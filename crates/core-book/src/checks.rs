@@ -11,8 +11,10 @@ use crate::render::is_printable;
 
 mod chapter;
 mod names;
+mod unsaid;
 
 pub(crate) use chapter::{ChapterRules, refers_back, split, without, worn};
+pub(crate) use unsaid::Unsaid;
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;

@@ -153,3 +153,52 @@ fn a_chapter_with_nothing_left_to_tell_is_plain_again() {
     let id = outline.chapters[0].id;
     assert!(!done.texts.contains_key(&id) && !done.facts.contains_key(&id));
 }
+
+/// One settlement near home, and nothing else.
+struct Heimdorf;
+
+impl Ground for Heimdorf {
+    fn places(&self, at: [f64; 2], within_m: f64) -> Vec<Place> {
+        let town = Place {
+            name: "Heimdorf".into(),
+            kind: crate::review::PlaceKind::Town,
+            at: km(1.0),
+            ele: None,
+        };
+        let away = crate::review::home::metres(at, town.at);
+        (away <= within_m).then_some(town).into_iter().collect()
+    }
+
+    fn heights(&self, _: u8, _: u32, _: u32) -> Option<Heights> {
+        None
+    }
+}
+
+/// It may say the name that a note of its chapter has.
+#[test]
+fn a_text_from_before_the_maps_were_there_is_told_anew() {
+    needs_ffmpeg!();
+    let mut files = Files::year(1);
+    files.input.tours[0].notes = vec!["Mit dem Zug nach Heimdorf".into()];
+    let kind = ReviewKind::Mixed;
+    let outline = outlined(&files.input, kind);
+    let mut done = ReviewDone::default();
+    let mut asked = |files: &Files| {
+        let (model, run) = (Model::new(), to_the_end());
+        let made = files.make(
+            "made",
+            &order(kind),
+            &outline,
+            &model.all(),
+            &mut done,
+            &run,
+        );
+        made.unwrap();
+        model.asked()
+    };
+    assert_eq!(asked(&files), [23, 3, 6]);
+    files.ground = Box::new(Heimdorf);
+    // Only the chapter with that note.
+    assert_eq!(asked(&files), [0, 1, 2]);
+    assert_eq!(asked(&files), [0; 3]);
+}

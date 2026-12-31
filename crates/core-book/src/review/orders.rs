@@ -1,6 +1,6 @@
 //! What the writer of the chapters is told, in German.
 
-use crate::checks::split;
+use crate::checks::{split, worn};
 use crate::write::{cut, examples, one_line, without_marks};
 
 /// So much of a refused text is shown to its writer.
@@ -49,6 +49,10 @@ pub(super) fn next_order(known: &str, sentences: &[String], failed: &[(String, S
          Schreibe den ganzen Text neu. Was stimmt, darf so bleiben. Was nicht in den Fakten \
          steht, lass weg, und erfinde nichts anderes dafür. Sprachfehler verbessere.",
     );
+    // Else it would come back, and with it the text once more.
+    if let Some(phrases) = worn(&sentences.join(" ")) {
+        order.push_str(&format!(" {phrases}"));
+    }
     order
 }
 

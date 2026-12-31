@@ -8,7 +8,7 @@ use super::ReviewInput;
 
 /// The side of the fields places are counted in, in degrees.
 const FIELD: f64 = 0.02;
-const AROUND_HOME_M: f64 = 15_000.0;
+pub(super) const AROUND_HOME_M: f64 = 15_000.0;
 
 /// The middle of the field where most tours begin and most days have photos; of
 /// equal ones the furthest south, then west. It is reckoned each time, never stored

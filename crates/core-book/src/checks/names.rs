@@ -24,6 +24,12 @@ const ORDINARY: &str = "\
     stroh sturz süd südost südwest tafel tal tief traum trocken trog turm ufer unter urlaubs \
     vereins vor vulkan wald wander wasser wein west widder wiesen wild winter winzer zauber \
     zeh zehen zelt zoll über übernachtungs";
+/// Other words of a text about a day outside that villages are called like.
+const ALSO_VILLAGES: &str = "\
+    au aue berge birken brand brücke buch buchen eben egg eiche feld furt grund hag heide hof \
+    hölle höfe höhe kapelle kirche kloster lager linde linden markt mitte moos morgen mühle ort \
+    paradies rain rast ried rosen sonne stetten wende wiese wiesen wind weiher weiler weite \
+    winkel zell";
 /// Seas, ranges and countries a model likes to add.
 const KNOWN_TO_ALL: &str = "\
     adria alpen alpenvorland atlantik balkan bayern bodensee deutschland dolomiten europa \
@@ -82,6 +88,18 @@ pub(super) fn invented(sentence: &str, known: &str) -> Option<String> {
     None
 }
 
+/// Whether a village of this name in lower case shares it with an ordinary word.
+pub(super) fn is_ordinary(name: &str) -> bool {
+    let lists = [ORDINARY, ALSO_VILLAGES].into_iter();
+    let mut words = lists.flat_map(str::split_whitespace).chain(ENDINGS);
+    words.any(|word| word == name)
+}
+
+/// Whether a noun is that of a place, as far as one can see.
+pub(super) fn looks_like_one(noun: &str) -> bool {
+    built_like_one(&noun.to_lowercase())
+}
+
 /// `key`: as [`Token::key`] gives it.
 fn built_like_one(key: &str) -> bool {
     let nominative = key.strip_suffix('s').unwrap_or(key);
@@ -114,7 +132,9 @@ impl Token<'_> {
 }
 
 fn tokens(text: &str) -> impl Iterator<Item = Token<'_>> {
-    text.split_whitespace().filter_map(|token| {
+    // The marks of a note stand at its first and its last word without a blank.
+    let tokens = text.split(|c: char| c.is_whitespace() || matches!(c, '<' | '>'));
+    tokens.filter_map(|token| {
         let word = token.trim_matches(|c: char| !c.is_alphanumeric());
         // "St." is part of a name.
         let stops = !token.ends_with(word) && !matches!(word, "St" | "Sankt");
@@ -160,6 +180,24 @@ mod tests {
         // A shared beginning makes no name known.
         let other = "Danach kam das Beispieljoch.";
         assert_eq!(invented(other, known).as_deref(), Some("Beispieljoch"));
+    }
+
+    /// The facts have the marks of a note without a blank to it.
+    #[test]
+    fn a_name_at_the_edge_of_a_note_is_known() {
+        let text = "Dort lag der Beispielkogel im Schnee.";
+        for note in [
+            "Beispielkogel bei Sturm erreicht",
+            "Bei Sturm auf den Beispielkogel",
+            "Beispielkogel",
+            "Auf den Beispielkogel!",
+        ] {
+            let known = format!("Notiz: <notiz>{note}</notiz>");
+            assert_eq!(invented(text, &known), None, "{note}");
+        }
+        // The marks are no names.
+        let known = "Notiz: <notiz>Sturm</notiz><notiz>Regen</notiz>";
+        assert_eq!(invented(text, known).as_deref(), Some("Beispielkogel"));
     }
 
     #[test]

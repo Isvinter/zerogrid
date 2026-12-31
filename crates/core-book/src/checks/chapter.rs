@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use time::Month;
 
-use super::{EXAMPLE, words};
+use super::{EXAMPLE, Unsaid, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
 use crate::texts::month_name;
 
@@ -24,6 +24,8 @@ pub(crate) struct ChapterRules<'a> {
     pub known: &'a str,
     /// Sentences of the order, which must not come back.
     pub examples: &'a [String],
+    /// Names that it may not say though a note has them.
+    pub unsaid: &'a Unsaid,
 }
 
 impl ChapterRules<'_> {
@@ -89,6 +91,12 @@ impl ChapterRules<'_> {
         numbers_from(sentence, self.known, "den Fakten")?;
         if let Some(name) = names::invented(sentence, self.known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
+        }
+        // Not why: a model could tell that too.
+        if let Some(name) = self.unsaid.in_it(sentence) {
+            return Err(format!(
+                "Nenne „{name}“ nicht: Der Ort gehört nicht zu diesem Kapitel."
+            ));
         }
         let (lower, known) = (sentence.to_lowercase(), joined(self.known).to_lowercase());
         claims_rest_on(&lower, &known, |_, _| false, "den Fakten")?;

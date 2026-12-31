@@ -240,3 +240,66 @@ fn a_book_for_the_family_tells_no_values() {
         "{texts:?}"
     );
 }
+
+/// Writes these one after the other.
+struct Answers(RefCell<Vec<String>>, RefCell<Vec<String>>);
+
+impl Writer for Answers {
+    fn write(&self, order: &str, _: Option<&[u8]>) -> Result<String, ModelError> {
+        self.1.borrow_mut().push(order.to_owned());
+        Ok(self.0.borrow_mut().remove(0))
+    }
+}
+
+#[test]
+fn no_model_tells_where_the_user_lives() {
+    let mut input = year();
+    // The journey alone.
+    input
+        .photos
+        .retain(|photo| photo.offer.taken.date().month() as u8 == 8);
+    input.tours[3].notes = vec!["Mit dem Zug nach Heimdorf zurück".into()];
+    let mut outline = outlined(&input, ReviewKind::Outdoor);
+    assert_eq!(outline.chapters.len(), 1);
+    let start = "Im August ging es mit dem Rad los, und an jedem Tag war der Weg ein anderer.";
+    let home = "Am Ende ging es mit dem Zug nach Heimdorf zurück.";
+    let other = "Am Ende ging es mit dem Zug zurück.";
+    let written = |outline: &Outline, near_home: &[&str], at: Option<&str>| {
+        let mut named = name_places(&input, outline, &NoGround);
+        named.near_home = near_home.iter().map(|name| (*name).to_owned()).collect();
+        let town = at.map(|name| crate::review::telling::testing::town(name, km(105.0)));
+        named.days[3].1.extend(town);
+        let source = ChapterSource {
+            kind: ReviewKind::Outdoor,
+            outline,
+            input: &input,
+            named: &named,
+            titles: &[],
+        };
+        let answers = [home, other].map(|end| format!("{start} {end}"));
+        let pen = Answers(RefCell::new(answers.into()), RefCell::default());
+        let eye = Eye(RefCell::default());
+        let writers = ReviewWriters {
+            writer: Some(&pen),
+            prover: Some(&eye),
+        };
+        let (texts, ..) = told_with(&source, &writers);
+        (texts[0].clone(), pen.1.into_inner())
+    };
+    let (text, orders) = written(&outline, &["Heimdorf"], None);
+    assert_eq!(text, format!("{start} {other}"));
+    // The note stays as it is, and the writer hears what was wrong but not why.
+    assert!(orders[0].contains("<notiz>Mit dem Zug nach Heimdorf zurück</notiz>"));
+    let reason = "Nenne „Heimdorf“ nicht: Der Ort gehört nicht zu diesem Kapitel.";
+    assert!(orders[1].contains(reason), "{}", orders[1]);
+
+    let as_it_is = format!("{start} {home}");
+    assert_eq!(written(&outline, &[], None).0, as_it_is);
+    // There is one of that name on the way, or the user wants it.
+    assert_eq!(
+        written(&outline, &["Heimdorf"], Some("Heimdorf")).0,
+        as_it_is
+    );
+    outline.chapters[0].keywords = "Zug nach Heimdorf".into();
+    assert_eq!(written(&outline, &["Heimdorf"], None).0, as_it_is);
+}

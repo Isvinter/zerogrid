@@ -10,7 +10,7 @@ use super::chapter_text::{ChapterText, ChapterTexts, Reading};
 use super::orders::{example_sentences, first_order, next_order};
 use super::proof::{Findings, Proved, key_of};
 use crate::BookError;
-use crate::checks::ChapterRules;
+use crate::checks::{ChapterRules, Unsaid};
 use crate::model::{Prover, Writer};
 use crate::work::{Halt, OnGone, Stage};
 use crate::write::{Missing, one_line, without_marks};
@@ -48,6 +48,7 @@ pub(super) struct Subject {
     pub facts: String,
     /// What is printed if nobody writes.
     pub plain: String,
+    pub unsaid: Unsaid,
 }
 
 impl Subject {
@@ -170,6 +171,7 @@ impl<'a> Draft<'a> {
         ChapterRules {
             known: &self.known,
             examples,
+            unsaid: &self.subject.unsaid,
         }
     }
 }

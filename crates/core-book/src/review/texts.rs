@@ -1,12 +1,16 @@
 //! The texts of all chapters of a review.
 
+use time::Date;
+
 use super::facts::chapter_facts;
 use super::plain::plain_text;
 use super::story::{Subject, write_all};
 use super::telling::{Telling, Things};
 use super::{
-    ChapterKind, ChapterTexts, Named, Outline, ReviewInput, ReviewKind, ReviewWriters, TextRun,
+    Chapter, ChapterKind, ChapterTexts, Named, Outline, Place, ReviewInput, ReviewKind,
+    ReviewWriters, TextRun,
 };
+use crate::checks::Unsaid;
 use crate::work::Halt;
 
 /// What the chapters are told from.
@@ -47,6 +51,7 @@ pub fn write_review(
             title: title.unwrap_or(&chapter.title).clone(),
             facts: chapter_facts(&telling),
             plain: plain_text(&telling),
+            unsaid: unsaid(source.named, chapter, these),
         });
         at.push(i);
     }
@@ -56,6 +61,15 @@ pub fn write_review(
         texts[i] = text;
     }
     Ok((texts, problems))
+}
+
+/// The settlements near home that the text of a chapter with these places may not say.
+/// Nobody else learns of them, as a book tells nothing of where its owner lives.
+pub(super) fn unsaid(named: &Named, chapter: &Chapter, these: &[(Date, Vec<Place>)]) -> Unsaid {
+    let places = these.iter().flat_map(|(_, places)| places);
+    let mut allowed: Vec<&str> = places.map(|place| place.name.as_str()).collect();
+    allowed.push(&chapter.keywords);
+    Unsaid::of(&named.near_home, &allowed.join("\n"))
 }
 
 #[cfg(test)]

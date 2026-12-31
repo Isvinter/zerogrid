@@ -66,3 +66,24 @@ fn a_journey_is_not_called_after_a_town_near_home() {
     assert_eq!(of(15.1), "In Beispielort");
     assert_eq!(of(14.9), "Schlicht");
 }
+
+/// A model could repeat them from a note.
+#[test]
+fn the_settlements_near_home_are_known_so_that_no_text_says_them() {
+    let mut input = at_home();
+    add_tour(&mut input, hike(1, date(5, 3), km(100.0), 2100.0), 12);
+    let map = vec![
+        place(Town, "Heimdorf", km(1.0), None),
+        place(Town, "Nebendorf", km(14.0), None),
+        place(Town, "Heimdorf", km(3.0), None),
+        place(Town, "Ferndorf", km(16.0), None),
+        place(Hut, "Haushütte", km(2.0), None),
+    ];
+    assert_eq!(named(&input, map).near_home, ["Heimdorf", "Nebendorf"]);
+    let outline = outlined(&input, ReviewKind::Outdoor);
+    assert!(
+        name_places(&input, &outline, &NoGround)
+            .near_home
+            .is_empty()
+    );
+}
