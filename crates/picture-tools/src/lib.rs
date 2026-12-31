@@ -369,11 +369,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn asking_for_the_tiles_ends_too() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let ffprobe = dir.path().join("ffprobe");
-        std::fs::write(&ffprobe, "#!/bin/sh\nexec sleep 9\n").unwrap();
-        std::fs::set_permissions(&ffprobe, PermissionsExt::from_mode(0o755)).unwrap();
+        // Written by a program of its own: a file open for writing cannot be started, and
+        // the programs of other tests would inherit it from here for a moment.
+        let script = r#"printf '#!/bin/sh\nexec sleep 9\n' > "$1" && chmod 755 "$1""#;
+        let mut shell = Command::new("sh");
+        let written = shell.args(["-c", script, "sh"]).arg(&ffprobe).status();
+        assert!(written.unwrap().success());
         let tools = Tools {
             ffprobe: ffprobe.to_str().unwrap(),
             ..TOOLS
