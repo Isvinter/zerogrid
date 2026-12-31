@@ -1,0 +1,311 @@
+//! What days are made of: recordings with their photos, and photos without one.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use core_track::Activity;
+use time::Date;
+use uuid::Uuid;
+
+use super::home::is_away;
+use super::outdoor::outdoor_days;
+use super::words::usable;
+use super::{
+    ChapterKind, DayKind, LinePoint, PhotoFrom, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto,
+    ReviewTour, Standing,
+};
+use crate::calendar::{same_burst, shows_people};
+use crate::when::LocalTime;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// A hike with so much ascent is one in the mountains.
+const MOUNTAIN_ASCENT_M: f64 = 500.0;
+
+/// What belongs together on one day.
+#[derive(Clone)]
+pub(super) struct Piece<'a> {
+    pub date: Date,
+    pub what: DayKind,
+    /// The tour or flight. Of one over several days only the first has it.
+    pub recording: Option<Uuid>,
+    pub start: LocalTime,
+    pub end: LocalTime,
+    /// Where it began and ended, if anybody knows.
+    pub begin: Option<[f64; 2]>,
+    pub finish: Option<[f64; 2]>,
+    /// In the order of time.
+    pub photos: Vec<&'a ReviewPhoto>,
+    pub in_mountains: bool,
+}
+
+/// A chapter as long as nobody has named it.
+pub(super) struct Draft<'a> {
+    pub kind: ChapterKind,
+    pub days: BTreeMap<Date, Vec<Piece<'a>>>,
+}
+
+impl<'a> Draft<'a> {
+    pub fn new(kind: ChapterKind, pieces: impl IntoIterator<Item = Piece<'a>>) -> Draft<'a> {
+        let mut days: BTreeMap<Date, Vec<Piece>> = BTreeMap::new();
+        for piece in pieces {
+            days.entry(piece.date).or_default().push(piece);
+        }
+        Draft { kind, days }
+    }
+
+    pub fn photos(&self) -> impl Iterator<Item = &'a ReviewPhoto> {
+        self.days
+            .values()
+            .flatten()
+            .flat_map(|p| &p.photos)
+            .copied()
+    }
+}
+
+impl Piece<'_> {
+    pub fn begins_away(&self, home: Option<[f64; 2]>) -> bool {
+        self.away_at(self.begin, home)
+    }
+
+    pub fn ends_away(&self, home: Option<[f64; 2]>) -> bool {
+        self.away_at(self.finish, home)
+    }
+
+    /// A day outdoors is away, if only its words say so.
+    fn away_at(&self, place: Option<[f64; 2]>, home: Option<[f64; 2]>) -> bool {
+        let guessed = !matches!(
+            self.what,
+            DayKind::Tour(_) | DayKind::Flight | DayKind::Away | DayKind::Home
+        );
+        place.map_or(guessed, |place| is_away(home, place))
+    }
+
+    /// Whether it is known to have begun and ended there.
+    pub fn at_home(&self, home: Option<[f64; 2]>) -> bool {
+        let there = |place: Option<_>| place.is_some_and(|place| !is_away(home, place));
+        there(self.begin) && there(self.finish)
+    }
+}
+
+/// The piece a day is named after: of equal ones one that was recorded, then the
+/// longest.
+pub(super) fn main_piece<'p, 'a>(pieces: &'p [Piece<'a>]) -> Option<&'p Piece<'a>> {
+    let length = |piece: &Piece| piece.end.0.saturating_sub(piece.start.0);
+    pieces.iter().min_by_key(|piece| {
+        let guessed = piece.recording.is_none();
+        (piece.what.rank(), guessed, Reverse(length(piece)))
+    })
+}
+
+/// The order of photos everywhere here.
+pub(super) fn in_time(photo: &ReviewPhoto) -> (LocalTime, Uuid) {
+    (photo.offer.taken, photo.offer.id)
+}
+
+/// How many photos are of use, one of each burst.
+pub(super) fn good<'a>(photos: impl IntoIterator<Item = &'a ReviewPhoto>) -> usize {
+    let photos = photos.into_iter().filter(|photo| usable(photo));
+    let mut times: Vec<LocalTime> = photos.map(|photo| photo.offer.taken).collect();
+    times.sort_unstable();
+    let mut began = None;
+    let mut bursts = 0;
+    for taken in times {
+        if !began.is_some_and(|began| same_burst(began, taken)) {
+            began = Some(taken);
+            bursts += 1;
+        }
+    }
+    bursts
+}
+
+/// Whether a photo is one for the family: with somebody on it, and from a tour or
+/// flight only with somebody who is known.
+pub(super) fn of_family(photo: &ReviewPhoto) -> bool {
+    match photo.from {
+        PhotoFrom::None => shows_people(&photo.offer),
+        PhotoFrom::Tour(_) | PhotoFrom::Flight(_) => !photo.offer.persons.is_empty(),
+    }
+}
+
+/// Everything of the period that may be in a review of this kind, in the order of time.
+pub(super) fn pieces<'a>(
+    input: &'a ReviewInput,
+    order: &ReviewOrder,
+    home: Option<[f64; 2]>,
+) -> Vec<Piece<'a>> {
+    let in_period = |time: LocalTime| (order.from..=order.to).contains(&time.date());
+    let mut photos: Vec<_> = input.photos.iter().collect();
+    photos.retain(|photo| in_period(photo.offer.taken));
+    photos.sort_by_key(|photo| in_time(photo));
+    let mut recorded: HashMap<Uuid, Vec<&ReviewPhoto>> = HashMap::new();
+    let mut free: BTreeMap<Date, Vec<&ReviewPhoto>> = BTreeMap::new();
+    for photo in photos {
+        match photo.from {
+            PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => recorded.entry(id).or_default(),
+            PhotoFrom::None => free.entry(photo.offer.taken.date()).or_default(),
+        }
+        .push(photo);
+    }
+
+    let mut pieces = Vec::new();
+    let tours = input
+        .tours
+        .iter()
+        .filter(|tour| tour.standing != Standing::LeftOut);
+    for tour in tours.filter(|tour| in_period(tour.start)) {
+        let whole = Piece {
+            in_mountains: tour.activity == Activity::Hike && ascent(tour) >= MOUNTAIN_ASCENT_M,
+            ..recording(
+                tour.id,
+                DayKind::Tour(tour.activity),
+                (tour.start, tour.end),
+            )
+        };
+        let photos = recorded.remove(&tour.id).unwrap_or_default();
+        pieces.extend(by_day(whole, &tour.line, photos));
+    }
+    for flight in input
+        .flights
+        .iter()
+        .filter(|flight| in_period(flight.start))
+    {
+        let id = flight.values.id;
+        let whole = recording(id, DayKind::Flight, (flight.start, flight.end));
+        let photos = recorded.remove(&id).unwrap_or_default();
+        pieces.extend(by_day(whole, &flight.line, photos));
+    }
+    for (date, what, ids) in outdoor_days(input, home) {
+        let Some(photos) = free.get_mut(&date) else {
+            continue;
+        };
+        let ids: HashSet<Uuid> = ids.into_iter().collect();
+        let (outdoors, others) = photos
+            .iter()
+            .partition(|photo| ids.contains(&photo.offer.id));
+        *photos = others;
+        pieces.extend(of_photos(date, what, outdoors));
+    }
+    if order.kind != ReviewKind::Outdoor {
+        for (date, photos) in free {
+            let (away, at_home) = apart(photos, home);
+            pieces.extend(of_photos(date, DayKind::Away, away));
+            pieces.extend(of_photos(date, DayKind::Home, at_home));
+        }
+    }
+    for piece in &mut pieces {
+        let all = match piece.what {
+            DayKind::Away | DayKind::Home => false,
+            _ => order.kind != ReviewKind::Family,
+        };
+        piece.photos.retain(|photo| all || of_family(photo));
+    }
+    pieces.retain(|piece| {
+        let counts = piece.recording.is_some() && order.kind != ReviewKind::Family;
+        counts || !piece.photos.is_empty()
+    });
+    pieces.sort_by_key(|piece| (piece.date, piece.start, piece.recording, piece.what.rank()));
+    pieces
+}
+
+fn ascent(tour: &ReviewTour) -> f64 {
+    let sections = tour.values.sections.iter();
+    let ascents = sections.map(|section| section.dem_ascent_m.unwrap_or(section.ascent_m));
+    ascents.sum()
+}
+
+fn recording<'a>(id: Uuid, what: DayKind, (start, end): (LocalTime, LocalTime)) -> Piece<'a> {
+    Piece {
+        date: start.date(),
+        what,
+        recording: Some(id),
+        start,
+        end,
+        begin: None,
+        finish: None,
+        photos: Vec::new(),
+        in_mountains: false,
+    }
+}
+
+/// A recording is on the day it begins, over midnight as well. Only one of more than a
+/// day is taken apart: each further day has the photos of that day, if there are any.
+fn by_day<'a>(
+    whole: Piece<'a>,
+    line: &[LinePoint],
+    photos: Vec<&'a ReviewPhoto>,
+) -> Vec<Piece<'a>> {
+    if whole.end.0.saturating_sub(whole.start.0) <= DAY_MS {
+        let ends = (line.first().map(|p| p.at), line.last().map(|p| p.at));
+        return vec![with(whole, ends, photos)];
+    }
+    let mut days: BTreeMap<Date, Vec<&ReviewPhoto>> = BTreeMap::new();
+    days.entry(whole.date).or_default();
+    for photo in photos {
+        // One from before the begin is none of a day of its own.
+        let date = photo.offer.taken.date().max(whole.date);
+        days.entry(date).or_default().push(photo);
+    }
+    let days = days.into_iter().map(|(date, photos)| {
+        let on_day = |point: &&LinePoint| point.time.is_some_and(|time| time.date() == date);
+        let mut points = line.iter().filter(on_day).map(|point| point.at);
+        let begin = points.next();
+        let first = date == whole.date;
+        let day = Piece {
+            date,
+            recording: whole.recording.filter(|_| first),
+            ..whole.clone()
+        };
+        with(day, (begin, points.next_back().or(begin)), photos)
+    });
+    days.collect()
+}
+
+type Ends = (Option<[f64; 2]>, Option<[f64; 2]>);
+
+/// Without a line the photos tell where it was.
+fn with<'a>(piece: Piece<'a>, line: Ends, photos: Vec<&'a ReviewPhoto>) -> Piece<'a> {
+    let ends = ends(&photos);
+    Piece {
+        begin: line.0.or(ends.0),
+        finish: line.1.or(ends.1),
+        photos,
+        ..piece
+    }
+}
+
+/// Where the first and the last of the photos were taken that know it.
+fn ends(photos: &[&ReviewPhoto]) -> Ends {
+    let mut places = photos.iter().filter_map(|photo| photo.place);
+    let first = places.next();
+    (first, places.next_back().or(first))
+}
+
+fn of_photos<'a>(date: Date, what: DayKind, photos: Vec<&'a ReviewPhoto>) -> Option<Piece<'a>> {
+    let (first, last) = (photos.first()?, photos.last()?);
+    let (begin, finish) = ends(&photos);
+    Some(Piece {
+        date,
+        what,
+        recording: None,
+        start: first.offer.taken,
+        end: last.offer.taken,
+        begin,
+        finish,
+        in_mountains: what == DayKind::Mountains,
+        photos,
+    })
+}
+
+/// The photos of a day that were taken away from home, and the others. Those without a
+/// place are away if all others are.
+fn apart(
+    photos: Vec<&ReviewPhoto>,
+    home: Option<[f64; 2]>,
+) -> (Vec<&ReviewPhoto>, Vec<&ReviewPhoto>) {
+    let away = |photo: &ReviewPhoto| photo.place.map(|place| is_away(home, place));
+    let known: Vec<bool> = photos.iter().filter_map(|photo| away(photo)).collect();
+    let all_away = !known.is_empty() && known.iter().all(|away| *away);
+    photos
+        .into_iter()
+        .partition(|photo| away(photo).unwrap_or(all_away))
+}

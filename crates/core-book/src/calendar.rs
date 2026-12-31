@@ -32,6 +32,7 @@ pub use own_days::{DAY_CHARS, DayError, MOST_DAYS, Preset};
 pub use plan::{Known, Plan, PlannedPhoto, PlannedSheet, plan};
 pub use render::{calendar_page, calendar_pdf, cut_off, page_key, title_places};
 pub use shortlist::{Offer, Wanted, shortlist, shows_people};
+pub(crate) use shortlist::{has_clock, same_burst};
 pub use store::{
     Again, Asked, CalendarEntry, CalendarState, Calendars, FoundPhoto, NewPhoto, Period, Sources,
 };

@@ -193,11 +193,11 @@ pub(crate) fn month_name(month: Month) -> &'static str {
     }
 }
 
-fn day_and_month(date: Date) -> String {
+pub(crate) fn day_and_month(date: Date) -> String {
     format!("{}. {}", date.day(), month_name(date.month()))
 }
 
-fn full_date(date: Date) -> String {
+pub(crate) fn full_date(date: Date) -> String {
     format!("{} {}", day_and_month(date), date.year())
 }
 
