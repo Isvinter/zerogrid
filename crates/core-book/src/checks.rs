@@ -13,7 +13,7 @@ mod chapter;
 mod names;
 mod unsaid;
 
-pub(crate) use chapter::{ChapterRules, refers_back, split, without, worn};
+pub(crate) use chapter::{ChapterRules, Left, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
 
 // Also in the orders to the models.

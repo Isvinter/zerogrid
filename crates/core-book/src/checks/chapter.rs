@@ -60,9 +60,9 @@ impl ChapterRules<'_> {
 
     /// What is left of a text without the sentences against the rules, those
     /// that refer to them, and those beyond the limits.
-    pub fn rest(&self, text: &str) -> Vec<String> {
+    pub fn rest(&self, text: &str) -> Left {
         let Ok(text) = german(text) else {
-            return Vec::new();
+            return Left::default();
         };
         let (mut sentences, mut length, mut named) = (0, 0, BTreeSet::new());
         without(&split(&text), |_, sentence| {
@@ -231,21 +231,46 @@ fn in_quotation(text: &str) -> bool {
     })
 }
 
+/// What is left of a text.
+#[derive(Debug, Default)]
+pub(crate) struct Left {
+    pub sentences: Vec<String>,
+    /// Whether the first sentence is gone.
+    pub headless: bool,
+}
+
+impl Left {
+    /// All of a text.
+    pub fn whole(sentences: Vec<String>) -> Left {
+        Left {
+            sentences,
+            headless: false,
+        }
+    }
+
+    /// Nothing if it is a single sentence from further on: it tells how something ended
+    /// that nobody has begun.
+    pub fn with_a_beginning(self) -> Left {
+        match self.headless && self.sentences.len() == 1 {
+            true => Left::default(),
+            false => self,
+        }
+    }
+}
+
 /// The sentences that `stays` keeps, told their places. One that refers to a
 /// sentence that goes, goes with it.
-pub(crate) fn without(
-    sentences: &[String],
-    mut stays: impl FnMut(usize, &str) -> bool,
-) -> Vec<String> {
+pub(crate) fn without(sentences: &[String], mut stays: impl FnMut(usize, &str) -> bool) -> Left {
     let mut gone = false;
-    let mut kept = Vec::new();
+    let mut left = Left::default();
     for (i, sentence) in sentences.iter().enumerate() {
         gone = gone && refers_back(sentence) || !stays(i, sentence);
         if !gone {
-            kept.push(sentence.clone());
+            left.sentences.push(sentence.clone());
         }
+        left.headless |= gone && i == 0;
     }
-    kept
+    left
 }
 
 /// Whether a sentence only makes sense after the one before. In doubt it does:

@@ -202,7 +202,7 @@ fn an_example_does_not_come_back() {
         ..rules(FACTS)
     };
     assert_eq!(rules.whole(GOOD), Err(EXAMPLE.into()));
-    assert_eq!(rules.rest(GOOD).len(), 2);
+    assert_eq!(rules.rest(GOOD).sentences.len(), 2);
 }
 
 #[test]
@@ -211,7 +211,8 @@ fn what_refers_to_a_sentence_goes_with_it() {
         "Es ging los. Oben war Rast. Dort gab es Tee. Kurz darauf ging es heim. Der Tag war lang.",
     );
     let kept = without(&sentences, |i, _| i != 1);
-    assert_eq!(kept, ["Es ging los.", "Der Tag war lang."]);
+    assert_eq!(kept.sentences, ["Es ging los.", "Der Tag war lang."]);
+    assert!(!kept.headless);
     let mut asked = Vec::new();
     without(&sentences, |i, _| {
         asked.push(i);
@@ -268,13 +269,30 @@ fn what_refers_to_a_sentence_goes_with_it() {
 }
 
 #[test]
+fn a_single_sentence_from_further_on_is_nothing() {
+    let sentences = split("Es ging los. Bald kam der Gipfel. Der Tag war lang.");
+    for (gone, headless, left) in [
+        (&[][..], false, 3),
+        (&[0], true, 2),
+        (&[1], false, 2),
+        (&[1, 2], false, 1),
+        (&[0, 1], true, 0),
+        (&[0, 2], true, 0),
+    ] {
+        let kept = without(&sentences, |i, _| !gone.contains(&i));
+        assert_eq!(kept.headless, headless, "{gone:?}");
+        assert_eq!(kept.with_a_beginning().sentences.len(), left, "{gone:?}");
+    }
+}
+
+#[test]
 fn the_rest_of_a_text_keeps_the_rules() {
     // The invented peak goes, and what was there with it.
     let text = "Im August ging es mit dem Rad los. Bald kam der Musterkogel. Dort war Rast. \
                 Nach 300 Kehren gab es Eis. Es blieben 6 Tage. Am Hafen war Gegenwind.";
     let rest = rules(FACTS).rest(text);
     assert_eq!(
-        rest,
+        rest.sentences,
         [
             "Im August ging es mit dem Rad los.",
             "Nach 300 Kehren gab es Eis.",
@@ -282,9 +300,10 @@ fn the_rest_of_a_text_keeps_the_rules() {
         ]
     );
     let long = format!("{GOOD} Es ging {}.", vec!["weiter"; 40].join(" "));
-    assert_eq!(rules(FACTS).rest(&long).join(" "), GOOD);
-    assert!(rules(FACTS).rest("The end of the year is here.").is_empty());
-    assert!(rules(FACTS).rest(" ").is_empty());
+    assert_eq!(rules(FACTS).rest(&long).sentences.join(" "), GOOD);
+    for nothing in ["The end of the year is here.", " "] {
+        assert!(rules(FACTS).rest(nothing).sentences.is_empty());
+    }
 }
 
 #[test]
@@ -340,7 +359,10 @@ fn a_worn_phrase_is_named_however_it_is_bent() {
         }
         // What is left of a text keeps it.
         let text = format!("Es war nicht weit. {sentence}");
-        assert_eq!(rules(sentence).rest(&text).last().unwrap(), sentence);
+        assert_eq!(
+            rules(sentence).rest(&text).sentences.last().unwrap(),
+            sentence
+        );
     }
     let two = "Beginnend am Hafen, stand der See im Zentrum.";
     let both = "Schreibe ohne die Floskeln „beginnend“ und „im Zentrum“.";

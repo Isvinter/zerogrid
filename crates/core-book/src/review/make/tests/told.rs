@@ -61,6 +61,7 @@ fn without_a_prover_no_text_of_a_model_is_printed() {
     let finished = ChapterText::Finished {
         text: Some(TOLD.into()),
         proved: false,
+        headless: false,
     };
     for text in [draft, finished] {
         let mut done = unproved(text);

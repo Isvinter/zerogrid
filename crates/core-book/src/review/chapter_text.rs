@@ -23,6 +23,9 @@ pub enum ChapterText {
         text: Option<String>,
         /// Whether a model read it against the facts.
         proved: bool,
+        /// Whether the first sentence of the model is gone.
+        #[serde(default)]
+        headless: bool,
     },
 }
 
@@ -33,6 +36,10 @@ pub struct Reading {
     pub(super) known: Uuid,
     /// How often the chapter was written, this text included.
     pub(super) turn: usize,
+    /// Whether the first sentence of the model is gone from the text of this turn. That
+    /// counts with other facts, too.
+    #[serde(default)]
+    pub(super) headless: bool,
     /// What stands of the best text of the turns before.
     pub(super) best: Vec<String>,
     pub(super) findings: Findings,
@@ -43,7 +50,7 @@ impl fmt::Debug for ChapterText {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             ChapterText::Draft { .. } => f.write_str("Draft"),
-            ChapterText::Finished { text, proved } => f
+            ChapterText::Finished { text, proved, .. } => f
                 .debug_struct("Finished")
                 .field("written", &text.is_some())
                 .field("proved", proved)
@@ -57,7 +64,14 @@ impl ChapterText {
     pub(super) fn is_over(&self, proves: bool) -> bool {
         match self {
             ChapterText::Draft { .. } => false,
-            ChapterText::Finished { text, proved } => *proved || !proves || text.is_none(),
+            ChapterText::Finished { text, proved, .. } => *proved || !proves || text.is_none(),
+        }
+    }
+
+    pub(super) fn is_headless(&self) -> bool {
+        match self {
+            ChapterText::Draft { reading, .. } => reading.headless,
+            ChapterText::Finished { headless, .. } => *headless,
         }
     }
 

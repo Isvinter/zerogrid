@@ -5,6 +5,7 @@ use std::sync::atomic::Ordering;
 use super::*;
 use crate::model::{ModelError, Proof};
 
+mod beginning;
 mod course;
 mod going_on;
 mod gone;
@@ -147,6 +148,7 @@ fn finished(text: Option<&str>, proved: bool) -> ChapterText {
     ChapterText::Finished {
         text: text.map(str::to_owned),
         proved,
+        headless: false,
     }
 }
 

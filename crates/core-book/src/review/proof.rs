@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::checks::{refers_back, without};
+use crate::checks::{Left, refers_back, without};
 use crate::write::{cut, one_line, without_marks};
 
 /// So much of a reason goes back to the writer.
@@ -47,7 +47,7 @@ pub(super) fn key_of(text: &str) -> Uuid {
 /// What was found of one text.
 pub(super) struct Proved {
     /// Those that rest on the facts, without any that refers to another.
-    pub stand: Vec<String>,
+    pub stand: Left,
     /// Each sentence that fails, and why.
     pub failed: Vec<(String, String)>,
 }

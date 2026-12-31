@@ -10,7 +10,7 @@ use super::chapter_text::{ChapterText, ChapterTexts, Reading};
 use super::orders::{example_sentences, first_order, next_order};
 use super::proof::{Findings, Proved, key_of};
 use crate::BookError;
-use crate::checks::{ChapterRules, Unsaid};
+use crate::checks::{ChapterRules, Left, Unsaid};
 use crate::model::{Prover, Writer};
 use crate::work::{Halt, OnGone, Stage};
 use crate::write::{Missing, one_line, without_marks};
@@ -125,14 +125,14 @@ struct Draft<'a> {
     known: String,
     order: String,
     /// What was written of it in a run before, to be read now.
-    begun: Option<Vec<String>>,
+    begun: Option<Left>,
     /// Its turn is the one it is in, its best text the best so far.
     reading: Reading,
 }
 
 /// What came of one turn of the writer.
 enum Written {
-    Sentences(Vec<String>),
+    Sentences(Left),
     Useless,
     Gone,
 }
@@ -157,8 +157,12 @@ impl<'a> Draft<'a> {
     /// Takes over what a run before has of it.
     fn go_on_with(&mut self, kept: &ChapterText, examples: &[String]) {
         // The facts may be others by now.
-        let rest = kept.text().map(|text| self.rules(examples).rest(text));
-        self.begun = rest.filter(|rest| !rest.is_empty());
+        let rest = kept.text().map(|text| {
+            let mut rest = self.rules(examples).rest(text);
+            rest.headless |= kept.is_headless();
+            rest.with_a_beginning()
+        });
+        self.begun = rest.filter(|rest| !rest.sentences.is_empty());
         if let ChapterText::Draft { reading, .. } = kept
             && self.begun.is_some()
             && reading.known == self.reading.known
@@ -216,8 +220,12 @@ impl Course<'_> {
     fn finish(&mut self, draft: &Draft) -> Result<(), BookError> {
         let best = &draft.reading.best;
         let text = (!best.is_empty()).then(|| best.join(" "));
-        let proved = self.proves;
-        let text = ChapterText::Finished { text, proved };
+        let text = ChapterText::Finished {
+            text,
+            proved: self.proves,
+            // Only of use to somebody who reads it later.
+            headless: !self.proves && draft.reading.headless,
+        };
         self.done.insert(draft.subject.id, text);
         (self.run.keep)(self.done)
     }
@@ -288,15 +296,18 @@ impl Desk<'_> {
             let begun = draft.begun.take();
             let first = begun.is_none() && draft.reading.turn == 1;
             let text = match begun {
-                Some(sentences) => Written::Sentences(sentences),
+                Some(left) => Written::Sentences(left),
                 None => self.text(&draft)?,
             };
+            if let Written::Sentences(left) = &text {
+                draft.reading.headless = left.headless;
+            }
             match text {
                 Written::Gone => {
                     course.leave(&draft);
                     continue;
                 }
-                Written::Sentences(sentences) if course.proves => {
+                Written::Sentences(Left { sentences, .. }) if course.proves => {
                     // Also one finished without a prover: once this one has begun to
                     // read, it must not be printed as it is.
                     course.drafted(draft.subject, &sentences, draft.reading.clone())?;
@@ -304,7 +315,7 @@ impl Desk<'_> {
                     written.push((draft, sentences));
                     continue;
                 }
-                Written::Sentences(sentences) => {
+                Written::Sentences(Left { sentences, .. }) => {
                     draft.reading.best = sentences;
                     course.finish(&draft)?;
                 }
@@ -341,9 +352,11 @@ impl Desk<'_> {
                 Ok(course.drafted(draft.subject, &sentences, reading)?)
             };
             let findings = &mut draft.reading.findings;
-            let Proved { stand, failed } = findings.prove(&draft.known, &sentences, read, keep)?;
-            let whole = stand.len() == sentences.len();
-            let stand = with_a_beginning(stand, &sentences.join(" "));
+            let Proved { mut stand, failed } =
+                findings.prove(&draft.known, &sentences, read, keep)?;
+            let whole = stand.sentences.len() == sentences.len();
+            stand.headless |= draft.reading.headless;
+            let stand = stand.with_a_beginning().sentences;
             if whole || length(&stand) >= length(&draft.reading.best) {
                 draft.reading.best = stand;
             }
@@ -363,15 +376,6 @@ impl Desk<'_> {
             again.drain(..).for_each(|draft| course.leave(&draft));
         }
         Ok(again)
-    }
-}
-
-/// What is left of a text, or nothing if that is a single sentence from further on: it
-/// tells how something ended that nobody has begun.
-fn with_a_beginning(left: Vec<String>, text: &str) -> Vec<String> {
-    match &left[..] {
-        [one] if !text.trim_start().starts_with(one.as_str()) => Vec::new(),
-        _ => left,
     }
 }
 

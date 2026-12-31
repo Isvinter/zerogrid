@@ -2,8 +2,8 @@
 
 use super::super::orders::again_order;
 use super::super::proof::Finding;
-use super::{Desk, Draft, Written, length, with_a_beginning};
-use crate::checks::worn;
+use super::{Desk, Draft, Written, length};
+use crate::checks::{Left, worn};
 use crate::model::{ModelError, Proof};
 use crate::work::{Halt, go_on};
 
@@ -23,7 +23,7 @@ impl Desk<'_> {
         };
         let rules = draft.rules(&self.examples);
         let mut order = draft.order.clone();
-        let (mut rest, mut dull) = (Vec::new(), None);
+        let (mut rest, mut dull) = (Left::default(), None);
         for tries in 0..TRIES_OF_DULL {
             if self.writer_gone.get() || tries >= TRIES && dull.is_none() {
                 break;
@@ -35,12 +35,12 @@ impl Desk<'_> {
                     let wrong = whole.as_ref().err().cloned();
                     match whole {
                         Ok(sentences) if phrases.is_none() => {
-                            return Ok(Written::Sentences(sentences));
+                            return Ok(Written::Sentences(Left::whole(sentences)));
                         }
-                        Ok(sentences) => dull = Some(sentences),
+                        Ok(sentences) => dull = Some(Left::whole(sentences)),
                         Err(_) => {
-                            let left = with_a_beginning(rules.rest(&text), &text);
-                            if length(&left) >= length(&rest) {
+                            let left = rules.rest(&text).with_a_beginning();
+                            if length(&left.sentences) >= length(&rest.sentences) {
                                 rest = left;
                             }
                         }
@@ -52,9 +52,9 @@ impl Desk<'_> {
                 Err(ModelError::Gone(_)) => self.writer_gone.set(true),
             }
         }
-        let there = dull.or(Some(rest).filter(|rest| !rest.is_empty()));
-        if let Some(sentences) = there {
-            return Ok(Written::Sentences(sentences));
+        let there = dull.or(Some(rest).filter(|rest| !rest.sentences.is_empty()));
+        if let Some(left) = there {
+            return Ok(Written::Sentences(left));
         }
         if self.writer_gone.get() {
             self.run.on_gone.model_gone()?;
