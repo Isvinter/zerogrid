@@ -77,7 +77,7 @@ pub enum OutlineEdit {
 pub enum OutlineEditError { NotHere, Recorded, TooLong { most: usize }, OnlyDay }
 pub fn apply_outline(outline: &mut Outline, input: &ReviewInput, edit: OutlineEdit) -> Result<(), OutlineEditError>;
 /// `old` with the days there are now: what the user changed stays as far as its days exist.
-pub fn renewed(old: &Outline, fresh: Outline) -> Outline;
+pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline;
 /// The input without what was left out. Where home is does not change by it.
 pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput;
 /// Another one as soon as anything a list or a book is made from is another.
