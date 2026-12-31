@@ -88,3 +88,55 @@ fn a_day_without_a_recording_is_told_by_its_first_town() {
     );
     assert_eq!(days(&made), ["1. Mai: unterwegs; bei Musterstadt"]);
 }
+
+/// The line of a day of its own with these towns and photos, both by how far from home.
+fn alone(what: DayKind, towns: &[f64], photos: &[(PhotoFrom, f64)]) -> Made {
+    let mut made = Made::new(ChapterKind::Group);
+    made.chapter.keywords = "Eis".into();
+    let there = TOWNS.iter().filter(|(_, far)| towns.contains(far));
+    made.day(date(5, 1), what)
+        .places(there.map(|(name, far)| town(name, km(*far))).collect());
+    let photos = photos
+        .iter()
+        .zip(100..)
+        .map(|((from, far), id)| ReviewPhoto {
+            from: *from,
+            ..photo(id, at(date(5, 1), 600), Some(km(*far)))
+        });
+    made.photos(photos.collect());
+    made
+}
+
+#[test]
+fn a_flight_is_told_only_where_it_was() {
+    let of = |towns: &[f64], photos: &[(PhotoFrom, f64)], far: f64| {
+        let mut made = alone(DayKind::Flight, towns, photos);
+        made.flight(flight(9, date(5, 1), km(far)));
+        days(&made).pop()
+    };
+    // The evening in a city, far from the flight.
+    let evening = [(PhotoFrom::None, AWAY + 87.0)];
+    assert_eq!(of(&[AWAY + 87.0], &evening, AWAY), None);
+    let near = Some("1. Mai: mit dem Gleitschirm; bei Musterstadt".to_owned());
+    assert_eq!(of(&[AWAY], &[(PhotoFrom::None, AWAY)], AWAY + 4.0), near);
+    // By a photo from it, also if the line is not near or there is none.
+    let by = PhotoFrom::Flight(uuid::Uuid::from_u128(9));
+    let both = [evening[0], (by, AWAY + 1.0)];
+    assert_eq!(of(&[AWAY, AWAY + 87.0], &both, AWAY + 30.0), near);
+}
+
+#[test]
+fn a_day_in_the_mountains_is_told_only_where_all_of_it_was() {
+    let of = |towns: &[f64], photos: &[f64]| {
+        let photos: Vec<_> = photos.iter().map(|far| (PhotoFrom::None, *far)).collect();
+        days(&alone(DayKind::Mountains, towns, &photos)).pop()
+    };
+    let (there, city) = (AWAY, AWAY + 87.0);
+    let near = Some("1. Mai: in den Bergen; bei Musterstadt".to_owned());
+    assert_eq!(of(&[there], &[there, there + 4.0]), near);
+    // The morning in a city, then the mountains, where no town is near.
+    assert_eq!(of(&[city], &[city, there]), None);
+    assert_eq!(of(&[there, city], &[city, there]), None);
+    // Nor if some of it was at home.
+    assert_eq!(of(&[there], &[0.0, there]), None);
+}

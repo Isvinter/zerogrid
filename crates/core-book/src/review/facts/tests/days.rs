@@ -34,10 +34,12 @@ fn days_of_their_own_say_how_far_apart_they_are() {
 fn how_much_later_is_from_the_day_that_is_told_before() {
     let mut made = Made::new(ChapterKind::Group);
     made.day(date(2, 1), DayKind::Ski)
-        .places(vec![town("Musterstadt", km(AWAY))]);
+        .places(vec![town("Musterstadt", km(AWAY))])
+        .photos(seen(100, date(2, 1), 1, &[]));
     made.day(date(2, 6), DayKind::Ski);
     made.day(date(2, 8), DayKind::Ski)
-        .places(vec![town("Musterstadt", km(AWAY))]);
+        .places(vec![town("Musterstadt", km(AWAY))])
+        .photos(seen(200, date(2, 8), 1, &[]));
     assert_eq!(
         days(&made)[1],
         "8. Februar (eine Woche später): auf Ski; bei Musterstadt"

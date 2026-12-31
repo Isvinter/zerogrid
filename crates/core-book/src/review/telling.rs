@@ -259,8 +259,9 @@ impl<'a> TellingDay<'a> {
         tours.retain(|tour| tour.standing != Standing::LeftOut);
         let flights = day.flights.iter().filter_map(|id| things.flights.get(id));
         let photos = day.photos.iter().filter_map(|id| things.photos.get(id));
-        let away = |photo: &ReviewPhoto| photo.place.is_none_or(|at| is_away(things.home, at));
-        let photos: Vec<&ReviewPhoto> = photos.copied().filter(|photo| away(photo)).collect();
+        let all_photos: Vec<&ReviewPhoto> = photos.copied().collect();
+        let away = |photo: &&ReviewPhoto| photo.place.is_none_or(|at| is_away(things.home, at));
+        let photos: Vec<&ReviewPhoto> = all_photos.iter().copied().filter(away).collect();
         let (towns, places): (Vec<&Place>, Vec<&Place>) = places
             .iter()
             .partition(|place| place.kind == PlaceKind::Town);
@@ -281,13 +282,20 @@ impl<'a> TellingDay<'a> {
             what => what,
         };
         let only_left_out = !left_out.is_empty() && tours.is_empty();
-        let recorded = matches!(what, DayKind::Tour(_));
+        let flights: Vec<&ReviewFlight> = flights.copied().collect();
+        let towns = match what {
+            DayKind::Tour(_) => Towns::of_tours(&towns, on_it, &photos),
+            DayKind::Flight => Towns::of_flights(&towns, &flights, &photos),
+            // Each of its towns was on the way.
+            DayKind::Away | DayKind::Home => Towns::at(towns.first().copied()),
+            _ => Towns::of_photos(&towns, &all_photos),
+        };
         let day = TellingDay {
             date: day.date,
             what,
-            towns: Towns::of(&towns, if recorded { on_it } else { &[] }, &photos),
+            towns,
             tours,
-            flights: flights.copied().collect(),
+            flights,
             places,
             photos: photos.into_iter().filter(|photo| usable(photo)).collect(),
             goes_on: goes_on.is_some(),

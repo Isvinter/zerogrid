@@ -3,7 +3,7 @@
 use uuid::Uuid;
 
 use super::super::named::TOWN_M;
-use super::super::{PhotoFrom, Place, ReviewPhoto, ReviewTour, Standing};
+use super::super::{LinePoint, PhotoFrom, Place, ReviewFlight, ReviewPhoto, ReviewTour, Standing};
 use super::metres;
 
 pub(in crate::review) enum Towns<'a> {
@@ -14,9 +14,9 @@ pub(in crate::review) enum Towns<'a> {
 }
 
 impl<'a> Towns<'a> {
-    /// `towns` are all of a day, `tours` those that were on it, and `photos` its photos in
-    /// the order of time.
-    pub fn of(towns: &[&'a Place], tours: &[&ReviewTour], photos: &[&ReviewPhoto]) -> Self {
+    /// Of a day called by a tour. `towns` are all of a day, `tours` those that were on it,
+    /// and `photos` its photos in the order of time.
+    pub fn of_tours(towns: &[&'a Place], tours: &[&ReviewTour], photos: &[&ReviewPhoto]) -> Self {
         let near = |at: [f64; 2]| {
             let near = towns.iter().map(|town| (metres(at, town.at), *town));
             let near = near.filter(|(away, _)| *away <= TOWN_M);
@@ -47,12 +47,47 @@ impl<'a> Towns<'a> {
             return Towns::Way(from, to);
         }
         // In the evening somebody may have been far from the tour.
-        let on_it = |town: &&&Place| {
-            let mut points = tours.iter().flat_map(|tour| &tour.line);
-            tours.is_empty() || points.any(|point| metres(point.at, town.at) <= TOWN_M)
-        };
+        let on_it =
+            |town: &&&Place| tours.is_empty() || tours.iter().any(|tour| is_on(&tour.line, town));
         let first = ways.first().map(|(_, from, _)| *from);
         let first = first.or_else(|| towns.iter().find(on_it).copied());
-        first.map_or(Towns::None, Towns::At)
+        Self::at(first)
     }
+
+    /// Of a day called by its flights: the evening may have been far from them.
+    pub fn of_flights(
+        towns: &[&'a Place],
+        flights: &[&ReviewFlight],
+        photos: &[&ReviewPhoto],
+    ) -> Self {
+        let from_it = photos.iter();
+        let from_it = from_it.filter(|photo| matches!(photo.from, PhotoFrom::Flight(_)));
+        let seen: Vec<[f64; 2]> = from_it.filter_map(|photo| photo.place).collect();
+        let near = |town: &&&Place| {
+            seen.iter().any(|at| is_near(*at, town))
+                || flights.iter().any(|flight| is_on(&flight.line, town))
+        };
+        Self::at(towns.iter().find(near).copied())
+    }
+
+    /// Of a day called by what its photos show. Which of them do is not known here, so all
+    /// have to be near the town, also those at home.
+    pub fn of_photos(towns: &[&'a Place], photos: &[&ReviewPhoto]) -> Self {
+        let taken: Vec<[f64; 2]> = photos.iter().filter_map(|photo| photo.place).collect();
+        let near = |town: &&&Place| taken.iter().all(|at| is_near(*at, town));
+        let town = towns.iter().find(near).filter(|_| !taken.is_empty());
+        Self::at(town.copied())
+    }
+
+    pub fn at(town: Option<&'a Place>) -> Self {
+        town.map_or(Towns::None, Towns::At)
+    }
+}
+
+fn is_near(at: [f64; 2], town: &Place) -> bool {
+    metres(at, town.at) <= TOWN_M
+}
+
+fn is_on(line: &[LinePoint], town: &Place) -> bool {
+    line.iter().any(|point| is_near(point.at, town))
 }
