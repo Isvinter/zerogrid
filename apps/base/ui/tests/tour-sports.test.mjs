@@ -43,6 +43,7 @@ test("what became of the tours, one and many", () => {
 test("the title names one tour or many", () => {
   assert.equal(sportsTitle(5), "Sportart von 5 Touren");
   assert.equal(sportsTitle(1), "Sportart von 1 Tour");
+  assert.equal(sportsTitle(0), "Erst Touren in der Liste anhaken");
 });
 
 /** A page whose core answers `store`; `seen.steps` has what happened, in its order. */
@@ -190,8 +191,8 @@ class Fake {
   }
 }
 
-/** The form with the tours `ticked`, beside the form of a flight. */
-function formOf(ticked, change) {
+/** The form with the tours `ticked` of those in the list, beside the form of a flight. */
+function formOf(ticked, change, list = [...ticked]) {
   const parts = {};
   const el = (id) => (parts[id] ??= new Fake());
   globalThis.document = { getElementById: el, activeElement: null, body: new Fake() };
@@ -199,7 +200,12 @@ function formOf(ticked, change) {
   // The focus is where the form put it.
   el("tour-sports").contains = () => true;
   const forms = new ListForms(el("track-import"));
-  const form = new SportsForm(["bike", "hike"], { ticked: () => ticked, change, forms });
+  const form = new SportsForm(["bike", "hike"], {
+    ticked: () => list.filter((id) => ticked.includes(id)),
+    knows: (id) => list.includes(id),
+    change,
+    forms,
+  });
   const flight = { main: el("flight-save"), opener: el("flight-add"), typed: false, saving: null, open: false };
   flight.busy = () => flight.saving;
   flight.giveWay = () => {
@@ -217,7 +223,9 @@ function formOf(ticked, change) {
     flight.open = true;
     forms.opened(flight);
   };
-  return { el, form, forms, flight, primaries, pick, openFlight };
+  /** What the title says, and whether "Ändern" can be pressed. */
+  const says = () => [el("tour-sports-title").textContent, !el("tour-sports-save").disabled];
+  return { el, form, forms, flight, primaries, pick, openFlight, says };
 }
 
 test("the form gives all its tours to the core, and is locked until the answer", async () => {
@@ -237,6 +245,90 @@ test("the form gives all its tours to the core, and is locked until the answer",
   await settle();
   assert.equal(el("tour-sports").hidden, true);
   assert.equal(document.activeElement, el("tour-list-more"));
+});
+
+test("the open form follows the ticks, and changes the tours ticked now", async () => {
+  const [ticked, asked] = [["a", "b", "c"], []];
+  const { el, form, pick, says } = formOf(ticked, async (...given) => (asked.push(given), { changed: given[0], failed: 0 }), ["a", "b", "c", "d"]);
+  form.entry().run();
+  assert.deepEqual(says(), ["Sportart von 3 Touren", false]);
+  pick("bike");
+  ticked.splice(0, 2);
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 1 Tour", true]);
+  ticked.push("d");
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 2 Touren", true]);
+  // Not told of this one: it looks once more before it sends.
+  ticked.push("a");
+  el("tour-sports").send("submit");
+  await settle();
+  assert.deepEqual(asked, [[["a", "c", "d"], "bike"]]);
+  assert.equal(el("tour-sports").hidden, true);
+});
+
+test("tours the filter hides are not changed, those gone from the list are told of", async () => {
+  // The host leaves hidden tours out of `ticked`; the list has them all the same.
+  const [ticked, list, asked] = [["a", "hidden", "gone"], ["a", "hidden", "gone"], []];
+  const { el, form, pick, says } = formOf(ticked, async (...given) => (asked.push(given), { changed: ["a"], failed: 1 }), list);
+  form.entry().run();
+  pick("bike");
+  ticked.splice(1, 1);
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 2 Touren", true]);
+  // Deleted elsewhere: its tick goes with it.
+  ticked.pop();
+  list.pop();
+  form.follow();
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 2 Touren", true]);
+  el("tour-sports").send("submit");
+  await settle();
+  assert.deepEqual(asked, [[["a", "gone"], "bike"]]);
+});
+
+test("without a tour left nothing can be changed, until one is ticked again", async () => {
+  const [ticked, asked] = [["a"], []];
+  const { el, form, pick, says } = formOf(ticked, async (...given) => (asked.push(given), { changed: given[0], failed: 0 }));
+  form.entry().run();
+  pick("bike");
+  ticked.pop();
+  form.follow();
+  assert.deepEqual([says(), el("tour-sports").hidden], [["Erst Touren in der Liste anhaken", false], false]);
+  el("tour-sports").send("submit");
+  el("tour-sports").send("keydown", { key: "Enter", target: el("tour-sports-activity") });
+  assert.deepEqual(asked, []);
+  ticked.push("a");
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 1 Tour", true]);
+  el("tour-sports").send("submit");
+  await settle();
+  assert.deepEqual(asked, [[["a"], "bike"]]);
+});
+
+test("ticks do not touch a change that runs; one that came to nothing follows them", async () => {
+  const [ticked, answer] = [["a", "b"], later()];
+  const { el, form, pick, says } = formOf(ticked, () => answer.promise);
+  form.entry().run();
+  pick("bike");
+  el("tour-sports").send("submit");
+  ticked.pop();
+  form.follow();
+  assert.deepEqual(says(), ["Sportart von 2 Touren", false]);
+  answer.resolve({ changed: [], failed: 0 });
+  await settle();
+  assert.deepEqual([says(), el("tour-sports").hidden], [["Sportart von 1 Tour", true], false]);
+});
+
+test("a closed form does not follow the ticks", () => {
+  const { form, el } = formOf(["a"], () => assert.fail("not asked for"));
+  form.follow();
+  assert.equal(el("tour-sports-title").textContent, undefined);
+  form.entry().run();
+  // Another account is open.
+  form.reset();
+  form.follow();
+  assert.deepEqual([el("tour-sports").hidden, el("tour-sports-save").disabled], [true, true]);
 });
 
 test("a held key does not press what gets the focus", () => {

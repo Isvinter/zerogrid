@@ -9,7 +9,7 @@ import { visible } from "./action-bar";
 import { currentLocale, t } from "./i18n";
 import { ListReads } from "./list-reads";
 import { CheckGroup } from "./tour-check-group";
-import { checkedLine, ClickedAway, dateNote, Gone, groups, HINTS, keepTicks, speakWith, SPORT_OF, waitingLine, type Group } from "./tour-check-logic";
+import { checkedLine, ClickedAway, dateNote, Gone, groups, HINTS, keepTicks, speakWith, SPORT_OF, tickKey, waitingLine, type Group } from "./tour-check-logic";
 import { SinceField } from "./tour-check-since";
 import { hasMoved } from "./tour-sports";
 
@@ -62,7 +62,7 @@ export class TourCheckView {
   private answer: Answer | null = null;
   /** Whether the last check failed. */
   private failed = false;
-  /** The ticks the user set or took away. */
+  /** The ticks the user set or took away, by `tickKey`. */
   private readonly ticks = new Map<string, boolean>();
   private readonly gone = new Gone();
   private readonly away = new ClickedAway();
@@ -96,7 +96,7 @@ export class TourCheckView {
         tour: (id) => host.tour(id),
         open: (id) => this.openTour(id),
         tick: (id, on) => {
-          this.ticks.set(id, on);
+          this.ticks.set(tickKey({ hint, id }), on);
           this.draw();
         },
         fine: (id) => void this.fine(id),
@@ -298,6 +298,7 @@ export class TourCheckView {
     if (sport === undefined || ids.length === 0 || this.changing.has(hint)) return;
     const { person } = this;
     const check = this.oneCheck();
+    this.away.gone(performance.now());
     this.changing.add(hint);
     this.draw();
     const { changed } = await this.host.changeSports(ids, sport);

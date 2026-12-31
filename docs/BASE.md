@@ -180,9 +180,10 @@ gelöscht, die du später wieder importiert hast, vergisst Base die Namen auf ih
   vorher gespeichert. Sind die Punkte einer abgeglichenen Tour noch nicht auf diesem Rechner,
   sind beide Auswahlen gesperrt, bis der Abgleich sie geholt hat. Flüge haben keine Auswahl.
 - **Sportart mehrerer Touren:** Hake die Touren in der Liste an und wähle „⋯ → Sportart ändern …“ neben
-  „Importieren …“. Danach wählst du die Sportart und klickst auf „Ändern“. Angehakte Touren, die der Filter gerade
-  ausblendet, bleiben, wie sie sind, Flüge auch. Die Meldungszeile sagt, wie viele Touren geändert sind und ob welche
-  nicht gingen. Der Abgleich bringt die neue Sportart nach Trail wie bei einer einzelnen Tour.
+  „Importieren …“. Danach wählst du die Sportart und klickst auf „Ändern“. Bis dahin kannst du noch Haken setzen und
+  wegnehmen, die Zahl über der Auswahl zählt mit. Angehakte Touren, die der Filter gerade ausblendet, bleiben, wie sie
+  sind, Flüge auch. Die Meldungszeile sagt, wie viele Touren geändert sind und ob welche nicht gingen. Der Abgleich
+  bringt die neue Sportart nach Trail wie bei einer einzelnen Tour.
 - **Touren prüfen:** „⋯ → Touren prüfen …“ neben „Importieren …“ sucht Touren, deren Tempo nicht zu ihrer Sportart
   passt. **Ohne deinen Klick ändert Base nichts.** Ein Klick auf eine Zeile öffnet die Tour, „‹“ führt zurück.
   - **Vielleicht Longboard:** flach und gleichmäßig gerollt. Dafür braucht Base unter „Longboard seit“ den Tag, seit

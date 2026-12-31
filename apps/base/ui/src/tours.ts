@@ -354,6 +354,7 @@ export class ToursPanel {
   private storingLoad: { id: string; grams: number | null } | null = null;
   private readonly sportsForm = new SportsForm(ACTIVITIES, {
     ticked: () => tickedForSport(this.items, this.ticked, (item) => this.fits(item)),
+    knows: (id) => this.knows(id),
     change: (ids, activity) => this.changeSports(ids, activity),
     forms: this.forms,
   });
@@ -1756,6 +1757,7 @@ export class ToursPanel {
   /** The list and the total, with the filters as they are. */
   private renderList(): void {
     this.renderTotal();
+    this.sportsForm.follow();
     const list = $("track-list");
     // A new list must not move what the user is on: the place in it and the row or tick that has the focus.
     const scroll = list.scrollTop;
@@ -1829,6 +1831,7 @@ export class ToursPanel {
           this.untick(id);
         }
         tick.style.accentColor = this.colorOf(id) ?? "";
+        this.sportsForm.follow();
         await this.showOnMap();
       }),
     );

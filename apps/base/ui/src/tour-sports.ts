@@ -26,8 +26,9 @@ export function tickedForSport(items: TourItem[], ticked: ReadonlySet<string>, f
 
 const oneOrMany = (count: number) => (count === 1 ? "one" : "many");
 
-/** "Sportart von 5 Touren" */
+/** "Sportart von 5 Touren"; without any it says what to do. */
 export function sportsTitle(count: number): string {
+  if (count === 0) return say("tours.sports.none");
   return say(`tours.sports.title.${oneOrMany(count)}`, { count });
 }
 
@@ -134,6 +135,8 @@ export async function changeSports(ids: string[], activity: Activity, host: Spor
 export interface SportsFormHost {
   /** The ticked tours whose sport can be changed now. */
   ticked(): string[];
+  /** Whether the list has the tour, hidden or not. */
+  knows(id: string): boolean;
   change(ids: string[], activity: Activity): Promise<SportsChanged>;
   forms: ListForms;
 }
@@ -150,7 +153,7 @@ export class SportsForm implements ListForm {
   private readonly choice = $<HTMLSelectElement>("tour-sports-activity");
   private readonly cancel = $<HTMLButtonElement>("tour-sports-cancel");
   readonly main = $<HTMLButtonElement>("tour-sports-save");
-  /** The tours it was opened with. */
+  /** The tours it is for, see `follow`. */
   private ids: string[] = [];
   /** The change under way; the form is locked meanwhile. */
   private running: object | null = null;
@@ -200,21 +203,32 @@ export class SportsForm implements ListForm {
     this.hide();
   }
 
+  /**
+   * The ticks or the list changed: the form is for the tours ticked now. One
+   * that is gone from the list has no tick to take away: it stays, and counts
+   * as failed. Nothing happens while a change runs.
+   */
+  follow(): void {
+    if (this.running || this.form.hidden) return;
+    this.ids = [...this.host.ticked(), ...this.ids.filter((id) => !this.host.knows(id))];
+    $("tour-sports-title").textContent = sportsTitle(this.ids.length);
+    this.lock();
+  }
+
   private open(ids: string[]): void {
     if (this.running || this.host.forms.blocked(this) !== null) return;
     this.ids = ids;
-    $("tour-sports-title").textContent = sportsTitle(ids.length);
     this.choice.value = "";
-    this.lock();
     this.form.hidden = false;
+    this.follow();
     this.host.forms.opened(this);
     this.choice.focus();
   }
 
-  /** "Ändern" waits for a sport, and everything for a change under way. */
+  /** "Ändern" waits for a tour and a sport, and everything for a change under way. */
   private lock(): void {
     this.choice.disabled = this.cancel.disabled = this.running !== null;
-    this.main.disabled = this.running !== null || this.choice.value === "";
+    this.main.disabled = this.running !== null || this.ids.length === 0 || this.choice.value === "";
     this.host.forms.show();
   }
 
@@ -236,14 +250,16 @@ export class SportsForm implements ListForm {
 
   private async confirm(): Promise<void> {
     const activity = this.choice.value as Activity | "";
-    if (this.running || this.form.hidden || activity === "") return;
+    this.follow();
+    if (this.running || this.form.hidden || this.ids.length === 0 || activity === "") return;
     const run = (this.running = {});
     this.lock();
     const { changed, failed } = await this.host.change(this.ids, activity);
     // Closed meanwhile, for another account.
     if (this.running !== run) return;
     this.running = null;
-    this.lock();
+    // The ticks may have changed meanwhile.
+    this.follow();
     if (changed.length + failed > 0) this.close();
     // It did not come to it, and the message line says why: the choice stays for another try.
     else if (this.hasFocus()) this.choice.focus();

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const logic = await import("../src/tour-check-logic.ts");
-const { changeText, checkedLine, ClickedAway, dateNote, dayGiven, Gone, groups, groupTitle, keepTicks, kilometres, rowFacts, speakWith, toursKey, waitingLine } = logic;
+const { changeText, checkedLine, ClickedAway, dateNote, dayGiven, Gone, groups, groupTitle, keepTicks, kilometres, rowFacts, speakWith, tickKey, toursKey, waitingLine } = logic;
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith(
@@ -38,13 +38,20 @@ test("ticks are set from the start, except for longboard tours stored as rides",
 });
 
 test("what the user ticked or took away stays, also for a tour that was gone meanwhile", () => {
-  const before = new Map([["a", false], ["b", true]]);
+  const before = new Map([["longboard", "a", false], ["longboard", "b", true]].map(([hint, id, on]) => [tickKey({ hint, id }), on]));
   const [a, b, c] = [suspect("a", "longboard"), suspect("b", "longboard", "bike"), suspect("c", "longboard", "bike")];
   assert.deepEqual([...keepTicks(before, [a, b, c])], ["a", "c"]);
   assert.deepEqual([...keepTicks(before, [c])], ["c"]);
   assert.deepEqual([...keepTicks(before, [a, b, c])], ["a", "c"]);
-  // As a tour of another group as well.
-  assert.deepEqual([...keepTicks(before, [suspect("a", "bike")])], ["a"]);
+});
+
+test("a tour that comes to another group has the tick of that group", () => {
+  // Unticked as a ride, before the date of the longboard was given; and the other way round.
+  const before = new Map([[tickKey({ hint: "bike", id: "a" }), false], [tickKey({ hint: "bike", id: "b" }), true]]);
+  const [a, b] = [suspect("a", "longboard"), suspect("b", "longboard", "bike")];
+  assert.deepEqual([...keepTicks(before, [a, b])], ["b"]);
+  // Back again, it is as the user left it.
+  assert.deepEqual([...keepTicks(before, [suspect("a", "bike"), b])], ["a", "b"]);
 });
 
 test("a row says its sport and what is odd about it", () => {

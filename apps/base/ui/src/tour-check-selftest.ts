@@ -153,6 +153,9 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
   });
 
   await run("date_moves_them_to_longboard", async () => {
+    // No ride: that says nothing of the group it goes to.
+    click(box(rowOf("bike", BOARDS_AS_WALKS[0]!)));
+    const untouched = changeOf("bike").textContent === t("tours.check.change.bike.count", { count: 4 });
     click(since());
     since().focus();
     // On the way to the year there are others.
@@ -164,6 +167,7 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
     await checked(COUNT);
     return allTrue(
       {
+        untouched,
         waits,
         stored: same(days, [SINCE]) && (await api.toursCheck(null)).longboard_since === SINCE,
         boards: same(names("longboard"), [BOARD_AS_RIDE, ...BOARDS_AS_WALKS]),
@@ -197,6 +201,8 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
     click(box(rowOf("bike", BIKES[1]!)));
     const one = same(ticked("bike"), [BIKES[0]]) && changeOf("bike").textContent === t("tours.check.change.bike.count", { count: 1 });
     click(changeOf("longboard"));
+    // The second click of a double click counts for nothing, whatever it meets: here the last tick of the other group.
+    box(rowOf("bike", BIKES[0]!)).dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     await until("the changed rows gone", () => same(names("longboard"), [BOARD_AS_RIDE]));
     await until("what became of them", () => text("message") === t("tours.sports.changed.many", { count: 3, activity: t("activity.longboard") }));
     await checked(COUNT);
@@ -234,12 +240,17 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
     await openCheck(COUNT);
     const [row, next] = rowsOf("bike") as [HTMLElement, HTMLElement];
     const button = fineIn(row);
+    // Room below, however low the window is: with a row less the view must not scroll back, or the next one is not where this one was.
+    const room = document.createElement("div");
+    room.style.height = `${$("tour-check-body").clientHeight}px`;
+    $("tour-check-body").append(room);
     button.scrollIntoView({ block: "center" });
     const { left, top, width, height } = button.getBoundingClientRect();
     const [x, y] = [left + width / 2, top + height / 2];
     const hit = clickAt(x, y, 1) === button;
     // The next row has moved there: else the second click would prove nothing.
     const moved = clickAt(x, y, 2) === fineIn(next);
+    room.remove();
     await untilCore("the first one stored", async () => !(await api.toursCheck(null)).suspects.some(({ id }) => id === row.dataset.id));
     await checked(COUNT);
     const left_over = (await api.toursCheck(null)).suspects.map(({ id }) => tours.item(id)!.record.name);
@@ -272,18 +283,23 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
     const before = await sports();
     click($("tour-check-back"));
     await until("the list", () => seen("tours"));
-    for (const name of WALKS) {
-      const { id } = (await api.tracksList()).find((track) => track.name === name)!;
-      click(listItem("track-list", id)!.querySelector<HTMLElement>(TICKED)!);
-      await until("the tick", () => listItem("track-list", id)!.querySelector<HTMLInputElement>(TICKED)!.checked);
-    }
+    const records = await api.tracksList();
+    const tick = async (name: string, on: boolean) => {
+      const its = () => listItem("track-list", records.find((track) => track.name === name)!.id)!.querySelector<HTMLInputElement>(TICKED)!;
+      click(its());
+      await until("the tick", () => its().checked === on);
+    };
+    for (const name of [...WALKS, BOARD_AS_RIDE]) await tick(name, true);
     const entry = await inMenu("sports");
-    const label = !entry.disabled && entry.textContent === t("tours.sports.menu", { count: 2 });
+    const label = !entry.disabled && entry.textContent === t("tours.sports.menu", { count: 3 });
     click(entry);
     await until("the form", () => seen("tour-sports"));
     const save = $<HTMLButtonElement>("tour-sports-save");
-    const asks = text("tour-sports-title") === t("tours.sports.title.many", { count: 2 }) && save.disabled;
+    const asks = text("tour-sports-title") === t("tours.sports.title.many", { count: 3 }) && save.disabled;
     choose("tour-sports-activity", "mtb");
+    // The list stays usable below the form: what has no tick any more is not changed.
+    await tick(BOARD_AS_RIDE, false);
+    const follows = text("tour-sports-title") === t("tours.sports.title.many", { count: 2 }) && !save.disabled;
     click(save);
     await until("what became of them", () => text("message") === t("tours.sports.changed.many", { count: 2, activity: t("activity.mtb") }));
     await until("the form closed", () => !seen("tour-sports"));
@@ -291,7 +307,7 @@ async function steps(run: Run, tours: ToursPanel): Promise<void> {
     await until("them in the list", () => same(listed(), WALKS));
     choose("tour-kind", "all");
     const now = await sports();
-    return allTrue({ label, asks, changed: have(now, WALKS, "mtb"), others_not: Object.keys(now).every((name) => WALKS.includes(name) || now[name] === before[name]) }, { now });
+    return allTrue({ label, asks, follows, changed: have(now, WALKS, "mtb"), others_not: Object.keys(now).every((name) => WALKS.includes(name) || now[name] === before[name]) }, { now });
   });
 
   await run("statistics_count_the_new_sport", async () => {

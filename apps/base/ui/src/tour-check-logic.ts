@@ -53,13 +53,16 @@ export function groups({ suspects }: Pick<TourCheck, "suspects">, untouched: Rea
   }).filter(({ hint, rows }) => hint === "longboard" || rows.length > 0);
 }
 
+/** A tick answers the question of its group: in another one the tour begins anew. */
+export const tickKey = ({ hint, id }: Pick<Suspect, "hint" | "id">): string => `${hint} ${id}`;
+
 /**
  * The tours without a tick after a check. `before` has what the user ticked
- * (`true`) or took away; the others have one from the start, except for
- * longboard tours stored as rides: somebody chose that sport.
+ * (`true`) or took away, by `tickKey`; the others have one from the start,
+ * except for longboard tours stored as rides: somebody chose that sport.
  */
 export function keepTicks(before: ReadonlyMap<string, boolean>, after: Suspect[]): Set<string> {
-  const ticked = ({ id, hint, activity }: Suspect) => before.get(id) ?? !(hint === "longboard" && activity === "bike");
+  const ticked = (suspect: Suspect) => before.get(tickKey(suspect)) ?? !(suspect.hint === "longboard" && suspect.activity === "bike");
   return new Set(after.filter((suspect) => !ticked(suspect)).map(({ id }) => id));
 }
 
