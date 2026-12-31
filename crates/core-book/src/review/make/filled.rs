@@ -56,7 +56,7 @@ impl Source<'_> {
             numbers,
             map,
             chapters: chapters.collect(),
-            closing: closing(self.input, self.outline),
+            closing: closing(self.input, self.outline, self.named),
             photos,
         }
     }
@@ -132,7 +132,7 @@ impl Source<'_> {
         told(self.input, &of(|day| &day.tours), &of(|day| &day.flights))
     }
 
-    /// The lines of a journey most days of which were by bike.
+    /// The lines of a journey most days of which were by bike, in the order of time.
     fn way(&self, chapter: &Chapter, days: &[&OutlineDay]) -> Vec<Vec<[f32; 2]>> {
         let by_bike = |day: &&&OutlineDay| Sort::of(day.what) == Some(Sort::Bike);
         let by_bike = days.iter().filter(by_bike).count();
@@ -144,7 +144,11 @@ impl Source<'_> {
             let is_bike = matches!(tour.activity, Activity::Bike | Activity::Mtb);
             is_bike && tour.standing != Standing::LeftOut && of_days.contains(&&tour.id)
         });
-        let lines = tours.map(|tour| tour.line.iter().map(|point| point.at).collect());
+        let mut tours: Vec<_> = tours.collect();
+        tours.sort_by_key(|tour| tour.start);
+        let lines = tours
+            .iter()
+            .map(|tour| tour.line.iter().map(|point| point.at).collect());
         way_of(&lines.collect::<Vec<_>>())
     }
 }

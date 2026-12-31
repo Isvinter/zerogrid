@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use core_book::review::{
-    Chapter, ChapterKind, DayKind, Outline, OutlineDay, ReviewInput, ReviewKind, ReviewOrder,
-    chapter_values, closing, day_name, day_values, days_line,
+    Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, ReviewInput, ReviewKind,
+    ReviewOrder, chapter_values, closing, day_name, day_values, days_line,
 };
 use uuid::Uuid;
 
@@ -130,7 +130,7 @@ impl List<'_> {
         if self.order.kind == ReviewKind::Family {
             return Vec::new();
         }
-        let between = closing(self.input, self.outline).between;
+        let between = closing(self.input, self.outline, &Named::default()).between;
         let between = between.map(|between| format!("Dazwischen: {}", between.total));
         let loose = match self.outline.loose.len() {
             0 => None,

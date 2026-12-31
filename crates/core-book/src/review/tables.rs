@@ -204,9 +204,9 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
         false => "Das Meiste auf einer Tour",
     };
     write(leaf, (x, FIRST_LINE), HALF, HEADING, heading);
-    let record = |leaf: &mut Leaf, (x, y): (f32, f32), best: &Best| {
-        write(leaf, (x, y), COLUMN, RECORD, &best.value);
-        write(leaf, (x, y + TO_DATE), COLUMN, SMALL, &best.date);
+    let record = |leaf: &mut Leaf, (x, y): (f32, f32), w: f32, best: &Best| {
+        write(leaf, (x, y), w, RECORD, &best.value);
+        write(leaf, (x, y + TO_DATE), w, SMALL, &best.date);
     };
     let mut y = RECORDS_ALONE;
     if !page.most.is_empty() {
@@ -233,7 +233,7 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
         write(leaf, (x, y), FAR - 3.0, PLAIN, &line.name);
         for (column, best) in [(FAR, &line.far), (UP, &line.up)] {
             if let Some(best) = best {
-                record(leaf, (x + column, y), best);
+                record(leaf, (x + column, y), COLUMN, best);
             }
         }
         y += pitch;
@@ -246,7 +246,8 @@ fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
     }
     for (told, best) in &page.others {
         write(leaf, (x, y), FAR - 3.0, PLAIN, told);
-        record(leaf, (x + FAR, y), best);
+        // With the name of a peak behind the date, over both columns.
+        record(leaf, (x + FAR, y), HALF - FAR, best);
         y += pitch;
     }
 }

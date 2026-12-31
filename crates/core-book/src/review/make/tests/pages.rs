@@ -132,6 +132,12 @@ fn a_chapter_has_its_days_values_and_way() {
         assert!(other.pages.iter().all(|page| page.values.is_empty()));
     }
 
+    // The way is in the order of time, whatever that of the input.
+    let mut files = files;
+    files.input.tours.reverse();
+    let (turned, _) = files.of_kind(ReviewKind::Mixed, &NOBODY);
+    assert!(by_bike(&turned).way == bike.way);
+
     // A book for the family counts nothing.
     let (review, _) = files.of_kind(ReviewKind::Family, &NOBODY);
     for chapter in &review.chapters {

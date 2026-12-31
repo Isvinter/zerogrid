@@ -30,7 +30,7 @@ const BELOW_CHAPTER: f32 = 5.5;
 const BELOW_WHEN: f32 = 9.0;
 const BESIDE_VALUES: f32 = 9.0;
 /// The most room for the way, and what it is drawn with.
-const WAY: (f32, f32) = (60.0, 42.0);
+pub(super) const WAY: (f32, f32) = (60.0, 42.0);
 /// It becomes smaller by this part of its height, down to one of them.
 const WAY_STEPS: usize = 5;
 /// The room of the text where there is no photo.

@@ -2,7 +2,7 @@ use core_track::SectionValues;
 
 use super::*;
 use crate::review::testing::{at, at_home, date, flight, km, outlined, tour, views};
-use crate::review::{Chapter, ChapterKind, DayKind, OutlineDay, ReviewKind};
+use crate::review::{Chapter, ChapterKind, DayKind, OutlineDay, Place, PlaceKind, ReviewKind};
 
 const HOUR: i64 = 60;
 
@@ -131,7 +131,7 @@ fn the_numbers_are_those_of_the_statistics() {
 #[test]
 fn what_is_nothing_is_not_told() {
     assert!(numbers(&ReviewInput::default(), &nothing()).is_empty());
-    assert!(closing(&ReviewInput::default(), &nothing()).is_empty());
+    assert!(closing(&ReviewInput::default(), &nothing(), &Named::default()).is_empty());
     // Days alone make no page of numbers.
     let days = with_days(&[(1, DayKind::Ski)]);
     assert!(numbers(&ReviewInput::default(), &days).is_empty());
@@ -145,14 +145,14 @@ fn what_is_nothing_is_not_told() {
     let mut outline = nothing();
     outline.between = vec![Uuid::from_u128(1), Uuid::from_u128(2)];
     assert!(numbers(&input, &outline).is_empty());
-    assert!(closing(&input, &outline).is_empty());
+    assert!(closing(&input, &outline, &Named::default()).is_empty());
     input.tours[0] = ridden(1, date(5, 1), &[(Activity::Hike, 0.01, 0.4)]);
     let page = numbers(&input, &outline);
     let one = [("1", "Tour aufgezeichnet"), ("1", "Tag aufgezeichnet")];
     assert_eq!(figures(&page), one);
     assert_eq!(rows(&page), [["Wandern", "1 Tour", "", ""]]);
     // Neither a bar nor a record.
-    assert!(closing(&input, &outline).is_empty());
+    assert!(closing(&input, &outline, &Named::default()).is_empty());
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn a_year_of_flights_has_its_own_numbers() {
     let page = numbers(&input, &nothing());
     assert_eq!(figures(&page), [("3", "Flüge"), ("2", "Flugtage")]);
     assert_eq!(rows(&page), [["Fliegen", "3 Flüge", "1:20 h", ""]]);
-    let page = closing(&input, &nothing());
+    let page = closing(&input, &nothing(), &Named::default());
     assert!(page.between.is_none() && page.most.is_empty());
     let [(name, best)] = &page.others[..] else {
         panic!("{page:?}");
@@ -263,7 +263,9 @@ fn between_has_a_bar_for_each_month() {
     let mut outline = nothing();
     outline.between = [1, 2, 3, 9].map(Uuid::from_u128).to_vec();
     let input = of(tours, vec![flown(9, date(8, 1), Some(20))]);
-    let between = closing(&input, &outline).between.unwrap();
+    let between = closing(&input, &outline, &Named::default())
+        .between
+        .unwrap();
     assert_eq!(between.total, "3 Touren · 120 km · 1 Flug");
     let bars = between.months.iter();
     let bars: Vec<_> = bars
@@ -278,7 +280,9 @@ fn between_has_a_bar_for_each_month() {
     // From one year to the next.
     let mut input = input;
     input.tours[2].start = at(date(1, 5).replace_year(2031).unwrap(), 600);
-    let between = closing(&input, &outline).between.unwrap();
+    let between = closing(&input, &outline, &Named::default())
+        .between
+        .unwrap();
     let names: Vec<&str> = between.months.iter().map(|bar| &*bar.name).collect();
     assert_eq!(names.len(), 11);
     assert_eq!(
@@ -306,7 +310,7 @@ fn the_most_is_told_for_each_sport_with_its_day() {
             Some(best) => format!("{}, {}", best.value, best.date),
             None => "-".to_owned(),
         };
-        let page = closing(input, &nothing());
+        let page = closing(input, &nothing(), &Named::default());
         let lines = page.most.into_iter();
         let lines = lines.map(|l| format!("{}: {}; {}", l.name, best(l.far), best(l.up)));
         let others = page.others.into_iter();
@@ -325,6 +329,63 @@ fn the_most_is_told_for_each_sport_with_its_day() {
     // Only tours nobody gave a sport.
     input.tours.drain(..3);
     assert_eq!(told(&input), ["Alle Touren: 200 km, 4. August; -"]);
+}
+
+#[test]
+fn the_highest_point_is_the_peak_it_was_on() {
+    let mut high = ridden(3, date(8, 3), &[(Activity::Hike, 9.0, 1500.0)]);
+    high.values.sections[0].max_ele_m = Some(2821.4);
+    let input = of(vec![high], vec![]);
+    let peak = |name: &str, kind, ele| Place {
+        name: name.into(),
+        kind,
+        at: km(100.0),
+        ele,
+    };
+    let told = |day, places: Vec<Place>| {
+        let named = Named {
+            days: vec![(day, places)],
+            ..Named::default()
+        };
+        let page = closing(&input, &nothing(), &named);
+        // Nothing else changes.
+        assert_eq!(page.most[0].up.as_ref().unwrap().date, "3. August");
+        let (name, best) = &page.others[0];
+        assert_eq!(name, "Höchster Punkt");
+        format!("{}, {}", best.value, best.date)
+    };
+    let day = date(8, 3);
+    let of_height = |ele| told(day, vec![peak("Hochspitz", PlaceKind::Peak, Some(ele))]);
+    let recorded = "2.821 m, 3. August";
+    assert_eq!(of_height(2868), "2.868 m, 3. August, Hochspitz");
+    assert_eq!(of_height(2821), "2.821 m, 3. August, Hochspitz");
+    assert_eq!(of_height(2881), "2.881 m, 3. August, Hochspitz");
+    assert_eq!(of_height(2882), recorded);
+    assert_eq!(of_height(2820), recorded);
+    // A hut, one without a height, and one of another day.
+    let others = vec![
+        peak("Hütte", PlaceKind::Hut, Some(2850)),
+        peak("Hochspitz", PlaceKind::Peak, None),
+    ];
+    assert_eq!(told(day, others), recorded);
+    let far = vec![peak("Hochspitz", PlaceKind::Peak, Some(2868))];
+    assert_eq!(told(date(8, 4), far), recorded);
+    // Of a tour of two days the day of the peak.
+    let mut long = input.clone();
+    long.tours[0].end = at(date(8, 4), 600);
+    let named = Named {
+        days: vec![(
+            date(8, 4),
+            vec![peak("Hochspitz", PlaceKind::Peak, Some(2868))],
+        )],
+        ..Named::default()
+    };
+    let page = closing(&long, &nothing(), &named);
+    assert_eq!(page.others[0].1.date, "4. August, Hochspitz");
+    // Of several the highest, as the strips tell its height too.
+    let several = [("Vorspitz", 2830), ("Hochspitz", 2868), ("Ferner", 3100)];
+    let several = several.map(|(name, ele)| peak(name, PlaceKind::Peak, Some(ele)));
+    assert_eq!(told(day, several.to_vec()), "2.868 m, 3. August, Hochspitz");
 }
 
 #[test]
@@ -373,7 +434,10 @@ fn a_whole_year_adds_up_with_its_outline() {
     let told = numbers(&input, &outline).unrecorded;
     assert_eq!(told, "Dazu kommen 3 Tage draußen ohne Aufzeichnung.");
     assert_eq!(
-        closing(&input, &outline).between.unwrap().total,
+        closing(&input, &outline, &Named::default())
+            .between
+            .unwrap()
+            .total,
         "1 Tour · 42 km"
     );
 }

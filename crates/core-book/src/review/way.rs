@@ -1,5 +1,6 @@
 //! The way of a journey as a line without a map.
 
+use super::opener::WAY;
 use crate::render::way;
 use crate::templates::Rect;
 
@@ -12,8 +13,16 @@ const ROOM: Rect = Rect {
     h: 100.0,
 };
 
-/// The lines of the tours of a journey, `[latitude, longitude]`, from 0 to 1 of the
-/// larger side of all of them, north up. It tells the shape, not the place.
+/// Gaps longer than this part of the way that was recorded leave nothing of its shape.
+const MOST_GAPS: f32 = 0.5;
+/// A smaller piece on a page is a dot, in mm, and the part of the drawing larger ones
+/// have to cover.
+const LEAST_PIECE: f32 = 3.0;
+const LEAST_COVERED: f32 = 0.6;
+
+/// The lines of the tours of a journey in the order of time, `[latitude, longitude]`,
+/// from 0 to 1 of the larger side of all of them, north up. It tells the shape, not the
+/// place. None if too little of the journey was recorded to see its shape.
 pub fn way_of(lines: &[Vec<[f64; 2]>]) -> Vec<Vec<[f32; 2]>> {
     let lines: Vec<Vec<[f64; 2]>> = lines
         .iter()
@@ -30,9 +39,30 @@ pub fn way_of(lines: &[Vec<[f64; 2]>]) -> Vec<Vec<[f32; 2]>> {
     }
     let share = |[x, y]: [f32; 2]| [(x - low[0]) / side, (y - low[1]) / side];
     let drawn = drawn.into_iter().filter(|line| line.len() > 1);
-    drawn
-        .map(|line| line.into_iter().map(share).collect())
-        .collect()
+    let shares = drawn.map(|line| line.into_iter().map(share).collect());
+    let shares: Vec<Vec<[f32; 2]>> = shares.collect();
+    match shows_shape(&placed_way(&shares, WAY).0) {
+        true => shares,
+        false => Vec::new(),
+    }
+}
+
+/// Whether the pieces of a way, in mm on the page, are more than strokes far apart.
+fn shows_shape(pieces: &[Vec<[f32; 2]>]) -> bool {
+    let far = |a: [f32; 2], b: [f32; 2]| (b[0] - a[0]).hypot(b[1] - a[1]);
+    let steps = pieces.iter().flat_map(|piece| piece.windows(2));
+    let recorded: f32 = steps.map(|step| far(step[0], step[1])).sum();
+    let gaps = pieces.iter().zip(pieces.iter().skip(1));
+    let gaps = gaps.filter_map(|(one, next)| Some(far(*one.last()?, *next.first()?)));
+    let size = |pieces: &[Vec<[f32; 2]>]| {
+        let [low, high] = ends(pieces);
+        far(low, high)
+    };
+    // As far as a piece reaches: to and fro on the spot covers little.
+    let reach = |piece: &Vec<[f32; 2]>| size(std::slice::from_ref(piece));
+    let covered = pieces.iter().map(reach).filter(|mm| *mm > LEAST_PIECE);
+    gaps.sum::<f32>() <= MOST_GAPS * recorded
+        && covered.sum::<f32>() >= LEAST_COVERED * size(pieces)
 }
 
 /// The way in mm, as large as it fits into a room of this width and height, and how high
@@ -111,6 +141,46 @@ mod tests {
         way.push(vec![[f32::NEG_INFINITY, 0.0], [0.7, 0.3]]);
         let room = (60.0, 42.0);
         assert_eq!(placed_way(&way, room), placed_way(&sound, room));
+    }
+
+    /// Days on the way to the north, each from one degree to the other.
+    fn days(ends: &[(f64, f64)]) -> Vec<Vec<[f64; 2]>> {
+        let day = |(from, to): &(f64, f64)| vec![[*from, 11.0], [*to, 11.0]];
+        ends.iter().map(day).collect()
+    }
+
+    #[test]
+    fn a_way_is_only_drawn_where_it_was_recorded() {
+        // Every day, then with a small gap, which stays one.
+        assert_eq!(way_of(&days(&[(48.0, 49.0), (49.0, 50.0)])).len(), 2);
+        let small = way_of(&days(&[(48.0, 49.0), (49.9, 51.0), (51.0, 52.0)]));
+        assert_eq!(small.len(), 3);
+        assert!(small[1][0][1] < small[0][1][1] - 0.2);
+        // Three days of a long journey.
+        assert!(way_of(&days(&[(48.0, 48.2), (50.0, 50.2), (53.0, 53.2)])).is_empty());
+        // The gaps are more than half of the way, and just not.
+        assert!(way_of(&days(&[(48.0, 49.0), (50.1, 51.1)])).is_empty());
+        assert_eq!(way_of(&days(&[(48.0, 49.0), (49.9, 50.9)])).len(), 2);
+        // Back at the beginning the next day, there is no gap in the order of time.
+        assert_eq!(way_of(&days(&[(48.0, 49.0), (49.0, 48.0)])).len(), 2);
+    }
+
+    #[test]
+    fn a_long_way_in_small_places_is_not_drawn() {
+        // To and fro ten times at both ends: the gap is short beside that.
+        let to_and_fro = |south: f64| -> Vec<[f64; 2]> {
+            let points = (0..=20).map(|at| [south + 0.1 * f64::from(at % 2), 11.0]);
+            points.collect()
+        };
+        assert!(way_of(&[to_and_fro(48.0), to_and_fro(48.8)]).is_empty());
+        assert_eq!(way_of(&[to_and_fro(48.0), to_and_fro(48.15)]).len(), 2);
+        // Many pieces nobody could see as a line; connected they are one way.
+        let pieces = |n: i32, step: f64| -> Vec<(f64, f64)> {
+            let from = |at: i32| 48.0 + step * f64::from(at);
+            (0..n).map(|at| (from(at), from(at) + 0.01)).collect()
+        };
+        assert!(way_of(&days(&pieces(20, 0.0149))).is_empty());
+        assert_eq!(way_of(&days(&pieces(8, 0.0149))).len(), 8);
     }
 
     #[test]

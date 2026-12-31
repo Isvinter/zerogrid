@@ -14,8 +14,8 @@ use uuid::Uuid;
 use super::covered::unrecorded_days;
 use super::german::{ascent, climb, count, distance, duration, height, kilometres, line};
 use super::{
-    Best, BetweenBars, ClosingPage, MonthBar, MostLine, NumbersPage, Outline, ReviewFlight,
-    ReviewInput, ReviewTour, SportLine, Standing,
+    Best, BetweenBars, ClosingPage, MonthBar, MostLine, Named, NumbersPage, Outline, PlaceKind,
+    ReviewFlight, ReviewInput, ReviewTour, SportLine, Standing,
 };
 use crate::texts::{day_and_month, month_name};
 
@@ -69,10 +69,14 @@ pub fn numbers(input: &ReviewInput, outline: &Outline) -> NumbersPage {
     }
 }
 
-/// The recordings without pages by month, and the most on one tour.
-pub fn closing(input: &ReviewInput, outline: &Outline) -> ClosingPage {
+/// A peak was reached if a tour came so near to its height, in metres.
+const BELOW_PEAK_M: f64 = 60.0;
+
+/// The recordings without pages by month, and the most on one tour. The highest point
+/// is told as the strip of its day tells it, if it was on a peak in `named`.
+pub fn closing(input: &ReviewInput, outline: &Outline, named: &Named) -> ClosingPage {
     let between = Recorded::some(input, &outline.between, &outline.between);
-    let (most, others) = records(&Recorded::all(input));
+    let (most, others) = records(&Recorded::all(input), named);
     ClosingPage {
         between: bars(&between),
         most,
@@ -296,12 +300,16 @@ fn bars(between: &Recorded) -> Option<BetweenBars> {
 
 /// The longest tour and the most ascent of each sport; then the highest point and the
 /// longest flight.
-fn records(recorded: &Recorded) -> (Vec<MostLine>, Vec<(String, Best)>) {
+fn records(recorded: &Recorded, named: &Named) -> (Vec<MostLine>, Vec<(String, Best)>) {
     let tours = recorded.of_tours();
-    let best = |kind: RecordKind, activity: Option<Activity>, told: fn(f64) -> Option<String>| {
+    let holder = |kind: RecordKind, activity: Option<Activity>| {
         let mut records = tours.records.iter();
         let record = records.find(|r| r.kind == kind && r.activity == activity)?;
         let tour = recorded.tours.iter().find(|tour| tour.id == record.tour)?;
+        Some((record, *tour))
+    };
+    let best = |kind: RecordKind, activity: Option<Activity>, told: fn(f64) -> Option<String>| {
+        let (record, tour) = holder(kind, activity)?;
         Some(Best {
             value: told(record.value)?,
             date: day_and_month(tour.start.date()),
@@ -336,11 +344,35 @@ fn records(recorded: &Recorded) -> (Vec<MostLine>, Vec<(String, Best)>) {
             date: day_and_month(flight.start.date()),
         })
     });
-    let highest = best(RecordKind::HighestPoint, None, height);
+    let peak = holder(RecordKind::HighestPoint, None)
+        .and_then(|(record, tour)| peak_of(tour, record.value, named));
+    let highest = match peak {
+        Some((day, name, metres)) => height(metres).map(|value| Best {
+            value,
+            date: format!("{}, {name}", day_and_month(day)),
+        }),
+        None => best(RecordKind::HighestPoint, None, height),
+    };
     let others = [("Höchster Punkt", highest), ("Längster Flug", longest)];
     let others = others.into_iter();
     let others = others.filter_map(|(name, best)| Some((name.to_owned(), best?)));
     (most, others.collect())
+}
+
+/// The highest peak on the days of a tour that its highest point can have been on, with
+/// its day and height.
+fn peak_of<'a>(tour: &ReviewTour, highest: f64, named: &'a Named) -> Option<(Date, &'a str, f64)> {
+    let days = tour.start.date()..=tour.end.date();
+    let places = named.days.iter().filter(|(day, _)| days.contains(day));
+    let peaks = places.flat_map(|(day, places)| places.iter().map(|place| (*day, place)));
+    let peaks = peaks.filter(|(_, place)| place.kind == PlaceKind::Peak);
+    // Rounded, as both are printed.
+    let highest = highest.round();
+    let near = highest..=highest + BELOW_PEAK_M;
+    let peaks =
+        peaks.filter_map(|(day, peak)| Some((day, peak.name.as_str(), f64::from(peak.ele?))));
+    let peaks = peaks.filter(|(.., metres)| near.contains(metres));
+    peaks.max_by(|(.., a), (.., b)| a.total_cmp(b))
 }
 
 #[cfg(test)]
