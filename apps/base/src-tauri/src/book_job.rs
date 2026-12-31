@@ -224,7 +224,8 @@ fn lacks(source: &Source, produced: &Produced) -> Vec<String> {
         .map(|p| words::unreadable_plain(p));
     let notes = notes_left_out(source, &produced.book);
     let notes = words::notes_missing(notes, produced.quotes_written);
-    let all = problems.chain(unreadable).chain(notes);
+    let kept_out = produced.kept_out.iter().cloned();
+    let all = problems.chain(unreadable).chain(kept_out).chain(notes);
     all.map(|line| format!("{line}.")).collect()
 }
 
@@ -239,10 +240,11 @@ pub fn offset_min(ms: i64) -> i32 {
 mod tests {
     use std::path::Path;
     use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
 
     use core_book::Progress::{Finished, Unfinished};
     use core_storage::Scope;
-    use ollama_model::server::sees;
+    use ollama_model::server::{says, sees};
 
     use super::*;
     use crate::book_models::tests::{helpful, helpful_until, ollama, settings};
@@ -371,6 +373,38 @@ mod tests {
         assert_eq!(place.stage(started.book), Finished);
         let done = place.books.store().done(started.book).unwrap();
         assert_eq!(done.marks, marks);
+    }
+
+    #[test]
+    fn a_photo_the_model_refuses_is_not_in_the_book_and_told() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let place = Place::new();
+        let refusals = AtomicUsize::new(0);
+        let server = ollama(vec![("m", sees())], move |request| {
+            let of_kind = request.body["response_format"].is_object();
+            match of_kind && refusals.fetch_add(1, Ordering::SeqCst) == 0 {
+                true => says("Dabei helfe ich nicht.").into(),
+                false => helpful(request),
+            }
+        });
+        let started = place.begin(MINE);
+        let how = How {
+            models: Some(&settings(server.address())),
+            ..PLAIN
+        };
+        place.run(&started, &how);
+        assert_eq!(place.stage(started.book), Finished);
+        let store = place.books.store();
+        let marks = store.done(started.book).unwrap().marks;
+        let refused: Vec<_> = marks.iter().filter(|(_, mark)| mark.is_none()).collect();
+        assert_eq!((refused.len(), marks.len()), (1, 2));
+        let photos = store.book(started.book).unwrap().photos;
+        assert!(photos.len() == 1 && !photos.contains_key(refused[0].0));
+        let told = "1 Foto konnte das Modell nicht beurteilen, es bleibt draußen.";
+        let remarks = place.remarks(started.book);
+        assert!(remarks.iter().any(|remark| remark == told), "{remarks:?}");
     }
 
     #[test]

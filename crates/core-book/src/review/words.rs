@@ -1,11 +1,13 @@
 //! What the words tell that a model found for a photo.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::{DayKind, ReviewPhoto};
+use crate::calendar::has_clock;
 use crate::describe::Shows;
 pub(super) use crate::describe::folded;
-use crate::describe::{fits, is_private};
+use crate::describe::{fits, tell_of_no_photo};
+use crate::when::LocalTime;
 
 /// How much a photo speaks for a day outdoors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +107,12 @@ const CAR: [&str; 5] = [
     "kratzer lackschaden* delle dellen",
 ];
 
+/// Photos this close in time are of one series if so many of ten of their words are the
+/// same. Fewer than three words say too little.
+const SAME_WORDS_MS: u64 = 15 * 60 * 1000;
+const OF_TEN_WORDS: usize = 6;
+const LEAST_WORDS: usize = 3;
+
 /// What the words of a photo tell together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Meaning {
@@ -202,7 +210,30 @@ pub(super) fn is_unsuitable(photo: &ReviewPhoto) -> bool {
         Some(Shows::Detail) => words.iter().any(|word| is_paper(word)),
         _ => words.first().is_some_and(|word| is_paper(word)),
     };
-    of_paper || tell_of_record(&words) || is_private(&words)
+    of_paper || tell_of_record(&words) || tell_of_no_photo(&words)
+}
+
+/// The words of a photo, each once.
+pub(super) fn words_of(photo: &ReviewPhoto) -> BTreeSet<String> {
+    photo.words.iter().map(|word| folded(word)).collect()
+}
+
+/// Whether two photos were taken so close in time that their words can tell whether they
+/// show the same.
+pub(super) fn may_be_same(a: LocalTime, b: LocalTime) -> bool {
+    has_clock(a) && has_clock(b) && a.0.abs_diff(b.0) <= SAME_WORDS_MS
+}
+
+/// Whether two photos seem to show the same, by what a model saw on them.
+pub(super) fn seem_same(a: &ReviewPhoto, b: &ReviewPhoto) -> bool {
+    may_be_same(a.offer.taken, b.offer.taken) && same_words(&words_of(a), &words_of(b))
+}
+
+/// The same for the words of two of one time.
+pub(super) fn same_words(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    let common = a.intersection(b).count();
+    let all = a.len() + b.len() - common;
+    common >= LEAST_WORDS && 10 * common >= OF_TEN_WORDS * all
 }
 
 /// Whether there is a page, a sign, a map or a screen on it, wherever.

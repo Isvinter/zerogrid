@@ -66,7 +66,8 @@ fn in_order(mut photos: Vec<&Known>, wanted: &Wanted) -> Vec<Uuid> {
     photos.into_iter().map(|photo| photo.offer.id).collect()
 }
 
-/// Has the photos `asked` judged and gives `known` their marks.
+/// Has the photos `asked` judged and gives `known` their marks. Returns those whose copies
+/// cannot be read.
 pub(crate) fn judge_known(
     judge: Option<&dyn Judge>,
     known: &mut [Known],
@@ -74,14 +75,15 @@ pub(crate) fn judge_known(
     copies: &Path,
     done: &mut Done,
     run: &Run,
-) -> Result<Vec<String>, Halt> {
-    let remarks = judge_photos(judge, known, asked, copies, done, run)?;
+) -> Result<Vec<Uuid>, Halt> {
+    let unreadable = judge_photos(judge, known, asked, copies, done, run)?;
     give_marks(known, asked, done);
-    Ok(remarks)
+    Ok(unreadable)
 }
 
 /// Has the photos `asked` judged, each as if it were alone on its day: of a burst all are
-/// judged, for a face can be better on another one than the sharpest.
+/// judged, for a face can be better on another one than the sharpest. Returns those whose
+/// copies cannot be read.
 pub(super) fn judge_photos(
     judge: Option<&dyn Judge>,
     known: &[Known],
@@ -89,7 +91,7 @@ pub(super) fn judge_photos(
     copies: &Path,
     done: &mut Done,
     run: &Run,
-) -> Result<Vec<String>, Halt> {
+) -> Result<Vec<Uuid>, Halt> {
     let by_id: HashMap<Uuid, &Known> = known.iter().map(|k| (k.offer.id, k)).collect();
     let alone = |id: &Uuid| {
         let known = by_id.get(id)?;
@@ -100,13 +102,14 @@ pub(super) fn judge_photos(
 }
 
 /// Gives `known` the marks of the photos `asked`. A run for another order may have left
-/// other marks, which would make this one another. But whoever found a photo unsuitable,
-/// it is.
+/// other marks, which would make this one another. But whoever found a photo unsuitable or
+/// would not say what it is, it is kept out.
 pub(super) fn give_marks(known: &mut [Known], asked: &[Uuid], done: &Done) {
     let asked: HashSet<&Uuid> = asked.iter().collect();
     for known in known {
-        known.mark = done.marks.get(&known.offer.id).copied().flatten();
-        if !asked.contains(&known.offer.id) && !known.is_unsuitable() {
+        let said = done.marks.get(&known.offer.id).copied();
+        (known.mark, known.refused) = (said.flatten(), said == Some(None));
+        if !asked.contains(&known.offer.id) && !known.is_out() {
             known.mark = None;
         }
     }

@@ -25,7 +25,7 @@ pub enum Kind {
 }
 
 /// Goes up when a model is asked for something about a photo that it was not before. What
-/// was judged by an older question is judged again; until then the old mark holds.
+/// was judged by an older question is judged again.
 pub const JUDGE_VERSION: u32 = 1;
 
 /// Why a model gave nothing that can be used.
@@ -73,92 +73,76 @@ impl fmt::Debug for Proof {
     }
 }
 
-/// Judges the photos that can be chosen, one after the other, by their copies
-/// in `copies`, unless `done` has their marks by the question of today. Tells the progress before the
-/// first and after each how many of all are done, but not of those a judge that
-/// is gone leaves. Returns what went wrong, in words for the user.
+/// Judges the photos that can be chosen, one after the other, by their copies in `copies`,
+/// unless `done` has what a judge said to the question of today. `None` is noted for one it
+/// gave no answer for that can be used: that one goes nowhere. Tells the progress before the
+/// first and after each. If the judge is gone, the work halts, for nobody would know which
+/// photos are none for a book. Returns those whose copies cannot be read.
 pub(crate) fn judge_all(
     judge: Option<&dyn Judge>,
     days: &[Vec<(Photo, Measured)>],
     copies: &Path,
     done: &mut Done,
     run: &Run,
-) -> Result<Vec<String>, Halt> {
+) -> Result<Vec<Uuid>, Halt> {
+    let mut unreadable = Vec::new();
+    let Some(judge) = judge else {
+        return Ok(unreadable);
+    };
     let photos: Vec<Uuid> = days.iter().flat_map(|day| standing(day)).collect();
-    let is_old = |mark: &Judgement| mark.version < JUDGE_VERSION;
-    let mut gone = false;
-    let mut unreadable = 0;
-    if let Some(judge) = judge
-        && !photos.is_empty()
-    {
+    if !photos.is_empty() {
         (run.progress)(Stage::Judge, 0, photos.len());
-        for (i, &id) in photos.iter().enumerate() {
-            if done
-                .marks
-                .get(&id)
-                .is_none_or(|mark| mark.as_ref().is_some_and(is_old))
-            {
-                run.go_on()?;
-                if let Ok(jpeg) = for_model(&copies.join(format!("{id}.jpg"))) {
+    }
+    for (i, &id) in photos.iter().enumerate() {
+        let is_known = match done.marks.get(&id) {
+            None => false,
+            Some(None) => true,
+            Some(Some(mark)) => mark.version >= JUDGE_VERSION,
+        };
+        if !is_known {
+            run.go_on()?;
+            match for_model(&copies.join(format!("{id}.jpg"))) {
+                Ok(jpeg) => {
                     let mark = match judge.judge(&jpeg) {
-                        Ok(judgement) => Some(judgement).filter(|j| (1.0..=9.0).contains(&j.mark)),
+                        Ok(judgement) => valid(judgement),
                         Err(ModelError::Answer(_)) => None,
-                        Err(ModelError::Gone(_)) => {
-                            run.model_gone()?;
-                            gone = true;
-                            break;
-                        }
+                        Err(ModelError::Gone(_)) => return Err(Halt::Gone),
                     };
                     done.marks.insert(id, mark);
                     (run.keep)(done)?;
-                } else {
-                    unreadable += 1;
                 }
+                Err(_) => unreadable.push(id),
             }
-            (run.progress)(Stage::Judge, i + 1, photos.len());
         }
+        (run.progress)(Stage::Judge, i + 1, photos.len());
     }
-    let marks = || photos.iter().map(|id| done.marks.get(id));
-    let failed = marks().filter(|mark| matches!(mark, Some(None))).count();
-    let missing = marks().filter(|mark| mark.is_none_or(|mark| mark.as_ref().is_some_and(is_old)));
-    let missing = missing.count();
-    let unasked = if gone { missing - unreadable } else { 0 };
-    let mut problems = Vec::new();
-    if failed > 0 {
-        let photos = if failed == 1 { "Foto" } else { "Fotos" };
-        problems.push(format!(
-            "{failed} {photos} konnte das Modell nicht bewerten."
-        ));
+    Ok(unreadable)
+}
+
+/// An unsuitable photo is that without a mark as well.
+fn valid(judgement: Judgement) -> Option<Judgement> {
+    let has_mark = (1.0..=9.0).contains(&judgement.mark);
+    match judgement.kind {
+        _ if has_mark => Some(judgement),
+        Kind::Unsuitable => Some(Judgement {
+            mark: 1.0,
+            ..judgement
+        }),
+        _ => None,
     }
-    let left = |n| match n {
-        1 => "1 Foto ist ohne Bewertung geblieben".to_owned(),
-        n => format!("{n} Fotos sind ohne Bewertung geblieben"),
-    };
-    if unreadable > 0 {
-        problems.push(format!(
-            "{}: Die Kopie ließ sich nicht lesen.",
-            left(unreadable)
-        ));
-    }
-    if unasked > 0 {
-        problems.push(format!(
-            "Das Modell antwortet nicht mehr. {}.",
-            left(unasked)
-        ));
-    }
-    Ok(problems)
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
 
     use image::RgbImage;
 
     use super::*;
     use crate::when::LocalTime;
+    use crate::work::OnGone;
 
     const HOUR: i64 = 3_600_000;
 
@@ -230,59 +214,63 @@ mod tests {
         dir
     }
 
-    /// Everything in one go: the marks and what went wrong.
+    /// Everything in one go: what is noted, and whose copies cannot be read.
     fn judged(
         judge: &Played,
         days: &[Vec<(Photo, Measured)>],
         copies: &Path,
         progress: &(dyn Fn(Stage, usize, usize) + Sync),
-    ) -> (HashMap<Uuid, Judgement>, Vec<String>) {
+    ) -> (BTreeMap<Uuid, Option<Judgement>>, Vec<Uuid>) {
         let mut done = Done::default();
         let run = Run {
             progress,
             ..Run::to_the_end()
         };
-        let problems = judge_all(Some(judge), days, copies, &mut done, &run).unwrap();
-        let marks = done.marks.into_iter();
-        (
-            marks.filter_map(|(id, mark)| Some((id, mark?))).collect(),
-            problems,
-        )
+        let unreadable = judge_all(Some(judge), days, copies, &mut done, &run).unwrap();
+        (done.marks, unreadable)
     }
 
+    /// Whatever is to come of a model that is gone while it writes.
     #[test]
-    fn once_the_judge_is_gone_it_is_not_asked_again() {
+    fn once_the_judge_is_gone_the_work_halts() {
         let days = [day(1, 2), day(11, 3)];
         let dir = copies(&days);
-        let judge = Played::new(vec![good(7.0), good(6.0), gone()]);
-        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
-        let calls = judge.calls.get();
-        assert_eq!((calls, marks.len(), problems.len()), (3, 2, 1));
-        assert_eq!(marks[&Uuid::from_u128(1)].mark, 7.0);
-        assert_eq!(marks[&Uuid::from_u128(2)].mark, 6.0);
-        assert_eq!(
-            problems,
-            ["Das Modell antwortet nicht mehr. 3 Fotos sind ohne Bewertung geblieben."]
-        );
+        for on_gone in [OnGone::Plain, OnGone::Stop] {
+            let judge = Played::new(vec![good(7.0), bad(), gone()]);
+            let mut done = Done::default();
+            let run = Run {
+                on_gone,
+                ..Run::to_the_end()
+            };
+            let halt = judge_all(Some(&judge), &days, dir.path(), &mut done, &run);
+            assert!(matches!(halt, Err(Halt::Gone)), "{halt:?}");
+            assert_eq!(judge.calls.get(), 3);
+            let marks: Vec<_> = done.marks.into_values().collect();
+            assert_eq!(marks, [good(7.0).ok(), None]);
+        }
     }
 
     #[test]
-    fn photos_that_cannot_be_judged_are_only_counted_by_the_cause() {
+    fn a_photo_without_an_answer_is_noted_and_one_without_a_copy_is_told() {
         let days = [day(1, 5)];
         let dir = copies(&days);
-        // This one has no copy: nobody is asked, and it is not the fault of the model.
-        let missing = dir.path().join(format!("{}.jpg", Uuid::from_u128(2)));
-        std::fs::remove_file(missing).unwrap();
+        // Nobody is asked about this one: it is not the fault of the model.
+        let missing = Uuid::from_u128(2);
+        std::fs::remove_file(dir.path().join(format!("{missing}.jpg"))).unwrap();
         let judge = Played::new(vec![good(7.0), bad(), good(6.0), bad()]);
         let seen = Mutex::new(Vec::new());
         let progress = |_, done, all| seen.lock().unwrap().push((done, all));
-        let (marks, problems) = judged(&judge, &days, dir.path(), &progress);
-        assert_eq!((judge.calls.get(), marks.len()), (4, 2));
+        let (marks, unreadable) = judged(&judge, &days, dir.path(), &progress);
+        assert_eq!((judge.calls.get(), unreadable), (4, vec![missing]));
+        let marks: Vec<_> = marks.into_iter().collect();
+        let id = Uuid::from_u128;
         assert_eq!(
-            problems,
+            marks,
             [
-                "2 Fotos konnte das Modell nicht bewerten.",
-                "1 Foto ist ohne Bewertung geblieben: Die Kopie ließ sich nicht lesen.",
+                (id(1), good(7.0).ok()),
+                (id(3), None),
+                (id(4), good(6.0).ok()),
+                (id(5), None)
             ]
         );
         assert_eq!(
@@ -292,32 +280,22 @@ mod tests {
     }
 
     #[test]
-    fn a_mark_off_the_scale_is_none() {
+    fn a_mark_off_the_scale_is_none_but_unsuitable_is_unsuitable() {
         let days = [day(1, 7)];
         let dir = copies(&days);
         let marks = [f32::NAN, 0.99, 1.0, 9.0, 9.01, f32::INFINITY, -5.0];
-        let judge = Played::new(marks.map(good).into());
-        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
-        let mut kept: Vec<Uuid> = marks.into_keys().collect();
-        kept.sort_unstable();
-        assert_eq!(kept, [Uuid::from_u128(3), Uuid::from_u128(4)]);
-        assert_eq!(problems, ["5 Fotos konnte das Modell nicht bewerten."]);
-    }
-
-    #[test]
-    fn what_failed_before_the_judge_was_gone_is_told_too() {
-        let days = [day(1, 3)];
-        let dir = copies(&days);
-        let judge = Played::new(vec![bad(), good(5.0), gone()]);
-        let (marks, problems) = judged(&judge, &days, dir.path(), &|_, _, _| {});
-        assert_eq!(marks.len(), 1);
-        assert_eq!(
-            problems,
-            [
-                "1 Foto konnte das Modell nicht bewerten.",
-                "Das Modell antwortet nicht mehr. 1 Foto ist ohne Bewertung geblieben.",
-            ]
-        );
+        let judged = |kind| {
+            let answers = marks.map(|mark| Ok(Judgement::new(mark, kind)));
+            let judge = Played::new(answers.into());
+            let (marks, _) = judged(&judge, &days, dir.path(), &|_, _, _| {});
+            let marks = marks.into_values().map(|mark| Some(mark?.mark));
+            marks.collect::<Vec<_>>()
+        };
+        let one = Some(1.0);
+        let of_view = judged(Kind::Landscape);
+        assert_eq!(of_view, [None, None, one, Some(9.0), None, None, None]);
+        let unfit = judged(Kind::Unsuitable);
+        assert_eq!(unfit, [one, one, one, Some(9.0), one, one, one]);
     }
 
     #[test]
@@ -332,9 +310,8 @@ mod tests {
         let judge = Played::new(vec![good(7.0)]);
         let seen = Mutex::new(Vec::new());
         let progress = |_, done, all| seen.lock().unwrap().push((done, all));
-        let (marks, problems) = judged(&judge, &days, dir.path(), &progress);
+        let (marks, _) = judged(&judge, &days, dir.path(), &progress);
         assert_eq!(marks.keys().collect::<Vec<_>>(), [&Uuid::from_u128(2)]);
-        assert!(problems.is_empty());
         assert_eq!(*seen.lock().unwrap(), [(0, 1), (1, 1)]);
     }
 
@@ -343,8 +320,8 @@ mod tests {
         let judge = Played::new(Vec::new());
         let dir = tempfile::tempdir().unwrap();
         let progress = |_, _, _| panic!("nothing to tell");
-        let (marks, problems) = judged(&judge, &[Vec::new()], dir.path(), &progress);
-        assert!(marks.is_empty() && problems.is_empty());
+        let (marks, unreadable) = judged(&judge, &[Vec::new()], dir.path(), &progress);
+        assert!(marks.is_empty() && unreadable.is_empty());
     }
 
     #[test]
@@ -363,14 +340,14 @@ mod tests {
         let run = Run::to_the_end();
         let mut judge = |answers: Vec<_>| {
             let judge = Played::new(answers);
-            let problems = judge_all(Some(&judge), &days, dir.path(), &mut done, &run).unwrap();
-            (done.marks.clone(), problems, judge.calls.get())
+            let made = judge_all(Some(&judge), &days, dir.path(), &mut done, &run);
+            (done.marks.clone(), made, judge.calls.get())
         };
 
-        // Until it is judged again, the old mark holds.
-        let (marks, problems, _) = judge(vec![gone()]);
+        // Without an answer it is still to be asked about.
+        let (marks, made, _) = judge(vec![gone()]);
         assert_eq!(marks[&id(1)], Some(old));
-        assert!(problems.iter().any(|p| p.contains("2 Fotos sind ohne")));
+        assert!(matches!(made, Err(Halt::Gone)));
         let unfit = Judgement::new(8.0, Kind::Unsuitable);
         let (marks, _, calls) = judge(vec![Ok(unfit), good(6.0)]);
         assert_eq!((marks[&id(1)], marks[&id(2)]), (Some(unfit), Some(today)));

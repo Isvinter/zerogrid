@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use uuid::Uuid;
 
-use super::Known;
+use super::{Known, kept_out};
 use crate::calendar::shortlist::{has_clock, months, shows_people};
 use crate::calendar::{Cut, Shot, Wanted, fields, frame};
 use crate::describe::Shows;
@@ -95,10 +95,11 @@ impl Photo {
 
 impl Supply {
     pub fn new(known: &[Known], lists: &[Vec<Uuid>; 12], wanted: &Wanted) -> Supply {
+        let out = kept_out(known, |_, _| false);
         let mut known: Vec<&Known> = known
             .iter()
             .filter(|known| known.measured.width > 0 && known.measured.height > 0)
-            .filter(|known| !known.is_unsuitable())
+            .filter(|known| !out.contains(&known.offer.id))
             .collect();
         known.sort_by_key(|known| known.offer.id);
 

@@ -1,7 +1,7 @@
 //! Makes a book from its source, so that it can be stopped at any time and go
 //! on later from what is finished.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,8 +10,9 @@ use uuid::Uuid;
 
 use crate::BookError;
 use crate::book::{Book, make};
+use crate::kept_out::KeptOut;
 use crate::model::{Judge, Kind, judge_all};
-use crate::picture::{Measured, copy_all};
+use crate::picture::{Measured, copy_all, name_of};
 use crate::select::{Amount, Judgement, Picked, pick, ranks};
 use crate::source::{Photo, Source, days};
 use crate::write::{DayTexts, Writers, write};
@@ -33,6 +34,22 @@ pub struct Done {
 }
 
 impl Done {
+    /// Whether a model found this photo unsuitable or gave no answer for it.
+    pub fn is_out(&self, photo: Uuid) -> bool {
+        let mark = self.marks.get(&photo);
+        mark.is_some_and(|mark| mark.is_none_or(|mark| mark.kind == Kind::Unsuitable))
+    }
+
+    /// Without texts: those depend on more than the photos.
+    pub fn of_photos(&self) -> Done {
+        Done {
+            measured: self.measured.clone(),
+            unreadable: self.unreadable.clone(),
+            marks: self.marks.clone(),
+            ..Done::default()
+        }
+    }
+
     /// The marks of the photos that can be in the book.
     pub fn judgements(&self) -> HashMap<Uuid, Judgement> {
         let marks = self.marks.iter();
@@ -54,7 +71,7 @@ pub enum Stage {
 /// What to do once a model is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnGone {
-    /// Finish the book; what is missing stays plain.
+    /// Finish it with plain texts. While photos are judged it halts all the same.
     Plain,
     /// Stop with [`Halt::Gone`], to go on later.
     Stop,
@@ -82,6 +99,9 @@ pub struct Produced {
     pub book: Book,
     /// The photos that could not be read.
     pub unreadable: Vec<String>,
+    /// How many photos are kept out as they are none for a book, in words for the user and
+    /// without a full stop.
+    pub kept_out: Vec<String>,
     /// What a model should have done but did not, in words for the user.
     pub plain: Vec<String>,
     /// Whether a model wrote any quote.
@@ -161,12 +181,27 @@ pub fn produce(
     run: &Run,
 ) -> Result<Produced, Halt> {
     copy_all(&source.photos, copies, done, run)?;
-    let days = measured_days(source, done);
-    let mut plain = judge_all(helpers.judge, &days, copies, done, run)?;
+    loop {
+        let days = measured_days(source, done);
+        let unreadable = judge_all(helpers.judge, &days, copies, done, run)?;
+        if unreadable.is_empty() {
+            break;
+        }
+        // Then another photo may stand for its burst.
+        for photo in source.photos.iter().filter(|p| unreadable.contains(&p.id)) {
+            done.measured.remove(&photo.id);
+            let told = format!("{}: its copy cannot be read", name_of(photo));
+            done.unreadable.insert(photo.id, told);
+        }
+    }
     let picked = picked(source, amount, done);
+    let mut out = KeptOut::default();
+    for photo in kept_out(source, done) {
+        out.count(done.marks.get(&photo).copied());
+    }
     let title = title.map(|title| title.trim().to_owned());
     let title = title.filter(|title| !title.is_empty());
-    let (texts, problems) = write(
+    let (texts, plain) = write(
         source,
         &picked,
         copies,
@@ -175,7 +210,6 @@ pub fn produce(
         done,
         run,
     )?;
-    plain.extend(problems);
     let mut book = make(source, &picked, amount, &texts);
     book.title.edited = title;
     let unreadable = source.photos.iter();
@@ -183,6 +217,7 @@ pub fn produce(
     Ok(Produced {
         book,
         unreadable: unreadable.collect(),
+        kept_out: out.german(),
         plain,
         quotes_written: texts.days.iter().any(|day| day.quote.is_some()),
     })
@@ -200,16 +235,34 @@ fn measured_days(source: &Source, done: &Done) -> Vec<Vec<(Photo, Measured)>> {
         .collect()
 }
 
+/// The photos of `source` that are none for a book by the marks there are, with all that show
+/// much the same: neither chosen nor to be put in by hand.
+pub fn kept_out(source: &Source, done: &Done) -> HashSet<Uuid> {
+    let picked = picked(source, Amount::Normal, done);
+    let left = picked
+        .iter()
+        .flat_map(|day| day.chosen.iter().chain(&day.spare));
+    let left: HashSet<Uuid> = left.map(|rated| rated.photo.id).collect();
+    let photos = source.photos.iter().map(|photo| photo.id);
+    let photos = photos.filter(|id| done.measured.contains_key(id) && !left.contains(id));
+    photos.collect()
+}
+
 /// The photos of each day of `source`, chosen by the marks there are.
 pub fn picked(source: &Source, amount: Amount, done: &Done) -> Vec<Picked> {
     let marks = done.judgements();
     let ranks = ranks(&marks);
     let ranked = |(photo, measured): (Photo, Measured)| {
-        let ranked = marks.get(&photo.id).and_then(|judged| match judged.kind {
-            // It has no rank, but must be known as such.
-            Kind::Unsuitable => Some((judged.kind, 0.0)),
-            kind => Some((kind, *ranks.get(&photo.id)?)),
-        });
+        let ranked = match done.marks.get(&photo.id) {
+            None => None,
+            // It has no rank, but must be known as such. A model that gave no answer may
+            // have refused one for that very reason.
+            Some(None) => Some((Kind::Unsuitable, 0.0)),
+            Some(Some(judged)) => match judged.kind {
+                Kind::Unsuitable => Some((Kind::Unsuitable, 0.0)),
+                kind => ranks.get(&photo.id).map(|rank| (kind, *rank)),
+            },
+        };
         (photo, measured, ranked)
     };
     measured_days(source, done)
@@ -335,11 +388,12 @@ mod tests {
         }
     }
 
-    /// Answers the same to the same, judges the second photo never and writes
-    /// no good text for the second day.
+    /// Answers the same to the same and writes no good text for the second day.
     #[derive(Default)]
     struct Model<'a> {
         asked: RefCell<Vec<String>>,
+        /// The photos it says nothing about, by their places.
+        refuses: Vec<usize>,
         /// Gone after so many answers.
         answers: Cell<Option<usize>>,
         /// Set while it is asked for something with these words.
@@ -395,7 +449,7 @@ mod tests {
         fn judge(&self, jpeg: &[u8]) -> Result<Judgement, ModelError> {
             let photo = seen(jpeg);
             self.ask(format!("judge {photo}"))?;
-            if photo == 1 {
+            if self.refuses.contains(&photo) {
                 return Err(ModelError::Answer("secret words".into()));
             }
             Ok(Judgement::new(3.3 + photo as f32, Kind::Landscape))
@@ -498,6 +552,7 @@ mod tests {
         assert_eq!(without_id(a.book), without_id(b.book));
         assert_eq!(a.unreadable, b.unreadable);
         assert_eq!(a.plain, b.plain);
+        assert_eq!(a.kept_out, b.kept_out);
         assert_eq!(a.quotes_written, b.quotes_written);
     }
 
@@ -512,17 +567,13 @@ mod tests {
         assert_eq!((done.measured.len(), done.unreadable.len()), (5, 1));
         assert_eq!((done.marks.len(), done.captions.len()), (5, 5));
         assert_eq!((done.days.len(), done.titled), (2, true));
-        let second = Uuid::from_u128(2);
-        assert_eq!(
-            (done.marks[&second], &done.captions[&second]),
-            (None, &None)
-        );
+        assert_eq!(done.captions[&Uuid::from_u128(2)], None);
         assert_eq!(made.book.title.shown(), "Am See");
         assert_eq!(made.unreadable, ["broken.jpg: it cannot be decoded"]);
+        assert!(made.kept_out.is_empty());
         assert_eq!(
             made.plain,
             [
-                "1 Foto konnte das Modell nicht bewerten.",
                 "1 Foto ist ohne Unterschrift geblieben: Das Modell schrieb nichts Brauchbares.",
                 "1 Tagestext ist schlicht geblieben: Das Modell schrieb nichts Brauchbares.",
             ]
@@ -749,7 +800,7 @@ mod tests {
         );
         let produced = made.unwrap();
         assert_eq!(
-            produced.plain[2..],
+            produced.plain[1..],
             [
                 "2 Tagestexte sind schlicht geblieben: Das Modell antwortet nicht mehr.",
                 "An einem Tag ist keine Notiz geglättet: Das Modell antwortet nicht mehr.",
@@ -779,12 +830,54 @@ mod tests {
         assert!(matches!(made, Err(Halt::Gone)));
         let made = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
         assert!(!made.book.spreads.is_empty());
-        assert_eq!(made.plain, ["1 Foto konnte das Modell nicht bewerten."]);
+        assert!(made.plain.is_empty() && made.kept_out.is_empty());
 
         // What was written stays.
         let (whole, _, mut done) = in_one_go(&files);
         let made = go_on(&files, "whole", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
         same(made, whole);
+    }
+
+    /// It may well say nothing about just those that are none for a book.
+    #[test]
+    fn what_the_model_refuses_to_judge_is_in_no_book() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let model = Model {
+            refuses: vec![0, 3],
+            ..Model::default()
+        };
+        let id = |photo: u128| Uuid::from_u128(photo);
+        let mut done = Done::default();
+        let helpers = model.helpers();
+        let made = go_on(&files, "copies", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        let there: Vec<Uuid> = made.book.photos.keys().copied().collect();
+        assert_eq!(there, [id(2), id(3), id(5)]);
+        assert!(made.book.cover.shown().is_some_and(|c| there.contains(&c)));
+        let told = "2 Fotos konnte das Modell nicht beurteilen, sie bleiben draußen";
+        assert_eq!(made.kept_out, [told]);
+        let out = kept_out(&files.source, &done);
+        assert_eq!(out, HashSet::from([id(1), id(4)]));
+        // Nor afterwards, if nobody is asked any more.
+        let again = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop).unwrap();
+        assert_eq!(again.book.photos.len(), 3);
+        assert_eq!(again.kept_out, [told]);
+    }
+
+    #[test]
+    fn a_copy_the_judge_cannot_be_shown_is_told_as_unreadable() {
+        needs_ffmpeg!();
+        let files = Files::new();
+        let mut done = Done::default();
+        let copied = go_on(&files, "copies", &NOBODY, &mut done, 0, OnGone::Stop);
+        assert_eq!(copied.unwrap().book.photos.len(), 5);
+        let copy = format!("{}.jpg", Uuid::from_u128(2));
+        std::fs::write(files.copies("copies").join(copy), "half").unwrap();
+        let model = Model::default();
+        let helpers = model.helpers();
+        let made = go_on(&files, "copies", &helpers, &mut done, 0, OnGone::Stop).unwrap();
+        assert_eq!(made.unreadable, ["2.png: its copy cannot be read"]);
+        assert_eq!((made.book.photos.len(), done.marks.len()), (4, 4));
     }
 
     #[test]

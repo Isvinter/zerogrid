@@ -9,6 +9,8 @@ mod server;
 mod calendar;
 #[path = "cli/review.rs"]
 mod review;
+#[path = "cli/unfit.rs"]
+mod unfit;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -1266,7 +1268,7 @@ fn the_marks_decide_and_are_kept() {
 }
 
 #[test]
-fn a_photo_without_a_mark_is_kept_without_one() {
+fn a_photo_without_a_mark_is_not_in_the_book() {
     needs_ffmpeg();
     let home = Home::new();
     let folder = photo_folder(&home);
@@ -1275,7 +1277,7 @@ fn a_photo_without_a_mark_is_kept_without_one() {
     succeeds(&o);
     let told = stdout(&o);
     assert!(
-        told.contains("1 Foto konnte das Modell nicht bewerten."),
+        told.contains("1 Foto konnte das Modell nicht beurteilen, es bleibt draußen"),
         "{told}"
     );
     let photo = &home.kept("judgements.json")[1];
@@ -1283,7 +1285,10 @@ fn a_photo_without_a_mark_is_kept_without_one() {
         (&photo["mark"], &photo["kind"], &photo["rank"]),
         (&Json::Null, &Json::Null, &Json::Null)
     );
-    assert_eq!(photo["chosen"], true);
+    assert_eq!(photo["chosen"], false);
+    let book = home.kept("book.json");
+    assert_eq!(book["photos"].as_object().unwrap().len(), 4);
+    assert!(book["photos"].get(photo["id"].as_str().unwrap()).is_none());
 }
 
 #[test]
@@ -1449,35 +1454,6 @@ fn only_an_ollama_on_this_computer_is_asked() {
     );
     let o = home.run(&["models", "--ollama", "http://example.org"]);
     fails(&o, "auf diesem Rechner");
-}
-
-#[test]
-fn when_the_model_fails_on_the_way_there_is_a_book() {
-    needs_ffmpeg();
-    let home = Home::new();
-    let folder = photo_folder(&home);
-    let (answer, asked) = (answers([5; 5]), AtomicUsize::new(0));
-    // Two photos are judged, then the model is gone.
-    let server = Server::ollama(sees(), move |request| {
-        match asked.fetch_add(1, Ordering::SeqCst) {
-            0..4 => answer(request),
-            _ => status(404),
-        }
-    });
-    let o = home.with_model(&folder, &server, &["--model", "a"]);
-    assert!(o.status.success(), "{}", stderr(&o));
-    let text = stdout(&o);
-    let (_, plain) = text.split_once("schlicht").unwrap();
-    for part in [
-        "3 Fotos sind ohne Bewertung geblieben.",
-        "5 Fotos sind ohne Unterschrift geblieben",
-        "1 Tagestext ist schlicht geblieben",
-    ] {
-        assert!(plain.contains(part), "{part}: {text}");
-    }
-    assert!(home.path("buch.pdf").is_file());
-    // Each of the three parts asked once more.
-    assert_eq!(server.sent(CHAT).len(), 7);
 }
 
 #[test]

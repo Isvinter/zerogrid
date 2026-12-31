@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use core_book::{Done, Judgement};
+use core_book::{Done, Judgement, Kind};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tempfile::{NamedTempFile, TempDir};
@@ -50,12 +50,22 @@ impl Folder {
         Ok((folder, state))
     }
 
+    /// Where it is, if the user named it: then what is in it stays.
+    pub fn named(&self) -> Option<&Path> {
+        self.temporary.is_none().then_some(&*self.path)
+    }
+
     /// Makes a folder in it, if it is not there yet.
     pub fn make(&self, name: &str) -> Result<(), String> {
         let folder = self.path.join(name);
         refuse_link(&folder)?;
         std::fs::create_dir_all(&folder).map_err(|e| not_written(&folder, &e))?;
         refuse_links_in(&folder)
+    }
+
+    /// Takes a file away that [`Folder::write`] wrote, if it can be done.
+    pub fn forget(&self, name: &str) {
+        let _ = std::fs::remove_file(self.path.join(name));
     }
 
     /// Writes a file whole or not at all, for the user's eyes only. Nothing in
@@ -123,11 +133,17 @@ pub struct Judged {
 
 impl Judged {
     /// With the marks of this model only. A photo it failed at is judged again: it need
-    /// not fail the next time.
+    /// not fail the next time. Without a model nothing is known but which photos are to be
+    /// kept out.
     pub fn done(&self, model: Option<&str>) -> Done {
-        let marks = model.and_then(|name| self.marks.get(name));
-        let mut marks = marks.cloned().unwrap_or_default();
-        marks.retain(|_, mark| mark.is_some());
+        let marks = match model {
+            Some(name) => {
+                let mut marks = self.marks.get(name).cloned().unwrap_or_default();
+                marks.retain(|_, mark| mark.is_some());
+                marks
+            }
+            None => self.kept_out(),
+        };
         Done {
             marks,
             ..self.photos.clone()
@@ -140,7 +156,25 @@ impl Judged {
             ..done.clone()
         };
         if let Some(model) = model {
-            self.marks.insert(model.to_owned(), done.marks.clone());
+            let before = self.marks.entry(model.to_owned()).or_default();
+            // Until it is judged again, it is still known as one the model failed at.
+            before.retain(|_, mark| mark.is_none());
+            before.extend(done.marks.iter().map(|(id, mark)| (*id, *mark)));
         }
+    }
+
+    /// What any model found unsuitable or gave no answer for. If one failed at most photos,
+    /// that says nothing about any of them.
+    fn kept_out(&self) -> BTreeMap<Uuid, Option<Judgement>> {
+        let mut out = BTreeMap::new();
+        for marks in self.marks.values() {
+            let failed = marks.values().filter(|mark| mark.is_none()).count();
+            let failures_tell = 2 * failed < marks.len();
+            out.extend(marks.iter().filter(|(_, mark)| match mark {
+                Some(mark) => mark.kind == Kind::Unsuitable,
+                None => failures_tell,
+            }));
+        }
+        out
     }
 }

@@ -1,5 +1,7 @@
 //! What a page can choose from.
 
+use core_book::{Judgement, Kind};
+
 use super::*;
 
 #[test]
@@ -62,6 +64,43 @@ fn a_page_can_choose_from_what_was_kept_and_the_whole_month() {
     year.edit(id, put(0, 0, july));
     let now = year.candidates(id, Some(0));
     assert!(ids(&now["kept"]).contains(&july.to_string()));
+}
+
+#[test]
+fn what_is_none_for_a_calendar_is_not_offered_again() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.made();
+    let more = [1, 2, 3, 4].map(|day| {
+        let time = format!("2024-01-0{day}T12:0{day}:00Z");
+        year.s.of_tour(&format!("more-{day}"), Some(&time))
+    });
+    let offered = || {
+        let all = year.candidates(id, Some(0));
+        let (kept, month) = (ids(&all["kept"]), ids(&all["month"]));
+        kept.union(&month).cloned().collect::<BTreeSet<String>>()
+    };
+    let before = offered();
+    assert!(more.iter().all(|photo| before.contains(&photo.to_string())));
+
+    let store = &year.calendars().store;
+    let standing = on(&year.opened(id), 1)[0].as_str().unwrap().to_owned();
+    let mut done = store.done(id).unwrap();
+    let unfit = Judgement::new(9.0, Kind::Unsuitable);
+    done.marks.insert(more[0], Some(unfit));
+    done.marks.insert(more[1], None);
+    // What stands on a page can be exchanged all the same.
+    done.marks.insert(standing.parse().unwrap(), None);
+    store.keep(id, &done).unwrap();
+    let words = crate::library::find::tests::label;
+    let app = &year.s.place.app;
+    let label = words(&["Mann", "Nacktheit"]);
+    app.set_photo_label(more[2], &label).unwrap();
+    let now = offered();
+    let gone: BTreeSet<String> = before.difference(&now).cloned().collect();
+    let expected = more[..3].iter().map(Uuid::to_string);
+    assert_eq!(gone, expected.collect::<BTreeSet<String>>());
+    assert!(now.contains(&standing));
 }
 
 #[test]

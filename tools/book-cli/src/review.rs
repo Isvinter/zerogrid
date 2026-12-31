@@ -24,7 +24,7 @@ use uuid::Uuid;
 use self::list::List;
 use self::work::{Names, Work};
 use crate::cli::ReviewArgs;
-use crate::german::{self, count};
+use crate::german::{self, NoAnswer, count};
 use crate::models::{self, ReviewModels};
 use crate::progress::Progress;
 use crate::steps::{Listener, Times};
@@ -358,7 +358,13 @@ fn produced(
     listener.end(times);
     made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
-        Halt::Stopped | Halt::Gone => "Der Rückblick ist nicht fertig geworden.".to_owned(),
+        Halt::Stopped => "Der Rückblick ist nicht fertig geworden.".to_owned(),
+        Halt::Gone => german::no_answer(&NoAnswer {
+            what: "der Rückblick",
+            kept: work.folder.named(),
+            keep: "--work",
+            without: " mit --ohne-modell",
+        }),
     })
 }
 

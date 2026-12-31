@@ -18,6 +18,10 @@ pub struct Source {
     pub notes: Vec<Note>,
     /// What could not be read, to tell the user.
     pub problems: Vec<Problem>,
+    /// Photos whose words tell that nothing on them is private; those of a folder have no
+    /// words.
+    #[serde(default)]
+    pub checked: BTreeSet<Uuid>,
 }
 
 /// Something of the source that is not in the book.
@@ -27,6 +31,8 @@ pub enum Problem {
     MissingFiles(usize),
     /// So many photos of days their tour was not on.
     OtherDays(usize),
+    /// So many photos that are none for a book by their words.
+    Unsuitable(usize),
     /// So many voice notes without a text.
     NoTranscript(usize),
     /// The points of the tour with this name are not on this computer.
@@ -45,6 +51,15 @@ impl Problem {
             }
             Problem::OtherDays(1) => "1 Foto ist von einem anderen Tag".to_owned(),
             Problem::OtherDays(n) => format!("{n} Fotos sind von anderen Tagen"),
+            Problem::Unsuitable(1) => {
+                "1 Foto zeigt nach seinen Stichworten Privates oder eine Buchseite und bleibt \
+                 draußen"
+                    .to_owned()
+            }
+            Problem::Unsuitable(n) => format!(
+                "{n} Fotos zeigen nach ihren Stichworten Privates oder eine Buchseite und \
+                 bleiben draußen"
+            ),
             Problem::NoTranscript(1) => {
                 "1 Sprachnotiz hat noch keinen Text und fehlt im Buch".to_owned()
             }
@@ -298,10 +313,12 @@ mod tests {
             problems: vec![
                 Problem::MissingFiles(1),
                 Problem::OtherDays(2),
+                Problem::Unsuitable(2),
                 Problem::NoTranscript(3),
                 Problem::NoTrack("Am See".into()),
                 Problem::Other("a.gpx: kaputt".into()),
             ],
+            checked: BTreeSet::from([Uuid::nil()]),
         };
         source.photos[0].place = Some([20.0 + 1.0 / 3.0, 0.1]);
         let point = &mut source.tours[0].track.segments[0].points[0];

@@ -1,5 +1,7 @@
 //! The errors and problems of core-book and ollama-model, in German.
 
+use std::path::Path;
+
 use core_book::{BookError, Problem};
 use ollama_model::{Lack, OllamaError};
 
@@ -60,6 +62,41 @@ pub fn ollama(error: OllamaError) -> String {
                                   zeigt: journalctl -u ollama -n 50 --no-pager"
             .to_owned(),
     }
+}
+
+/// What did not come to its end, as the model that judges the photos is gone.
+pub struct NoAnswer<'a> {
+    /// Such as "das Buch".
+    pub what: &'a str,
+    /// The folder what is done was kept in, if the user named one.
+    pub kept: Option<&'a Path>,
+    /// How one is named.
+    pub keep: &'a str,
+    /// How to call the program for no model to be asked, such as " mit --plain".
+    pub without: &'a str,
+}
+
+pub fn no_answer(told: &NoAnswer) -> String {
+    let NoAnswer {
+        what,
+        kept,
+        keep,
+        without,
+    } = told;
+    let on = match kept {
+        Some(folder) => format!(
+            "Was fertig ist, bleibt in „{}“, und derselbe Aufruf macht damit weiter.",
+            folder.display()
+        ),
+        None => format!(
+            "Derselbe Aufruf fängt von vorn an; mit {keep} <ORDNER> bleibt beim nächsten Mal, was \
+             fertig ist."
+        ),
+    };
+    format!(
+        "Das Modell antwortet nicht mehr, deshalb ist {what} noch nicht fertig. {on} Ohne ein \
+         Modell geht es{without}."
+    )
 }
 
 /// There is nothing for a book, perhaps because of `problems`, told in German.

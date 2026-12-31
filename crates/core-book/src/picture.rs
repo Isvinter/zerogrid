@@ -445,7 +445,7 @@ impl Copying<'_> {
 }
 
 /// The name of its file; a source that was read back does not know it.
-fn name_of(photo: &Photo) -> String {
+pub(crate) fn name_of(photo: &Photo) -> String {
     let name = photo.file.file_name().map(|name| name.to_string_lossy());
     name.map_or_else(|| "Foto".to_owned(), |name| name.into_owned())
 }

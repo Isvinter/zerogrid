@@ -2,6 +2,7 @@
 
 mod improve;
 mod moments;
+mod out;
 mod score;
 mod supply;
 mod year;
@@ -12,6 +13,8 @@ use std::fmt;
 use uuid::Uuid;
 
 use self::improve::best_year;
+pub(crate) use self::out::kept_out;
+pub use self::out::shown_as_out;
 pub(super) use self::score::ALIKE;
 pub(crate) use self::score::cuts;
 use self::supply::Supply;
@@ -28,12 +31,14 @@ pub struct Known {
     pub measured: Measured,
     /// `None`: no model judged it.
     pub mark: Option<Judgement>,
+    /// Whether a model was asked and gave no answer that can be used.
+    pub refused: bool,
 }
 
 impl Known {
-    /// Whether a model found that it is no photo for a calendar or a book.
-    pub(crate) fn is_unsuitable(&self) -> bool {
-        self.mark.is_some_and(|mark| mark.kind == Kind::Unsuitable)
+    /// Whether a model found that it is none for a calendar or a book, or would not say.
+    pub(crate) fn is_out(&self) -> bool {
+        self.refused || self.mark.is_some_and(|mark| mark.kind == Kind::Unsuitable)
     }
 }
 

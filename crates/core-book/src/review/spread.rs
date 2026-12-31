@@ -13,6 +13,7 @@ use uuid::Uuid;
 use self::balance::Balance;
 use self::large::Large;
 use self::supply::Supply;
+pub(super) use self::supply::none_for_a_book;
 use super::extent::{SIDES, Stock, counts, photo_pages};
 use super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder};
 use crate::calendar::fields::fields_in;

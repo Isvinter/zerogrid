@@ -6,7 +6,7 @@ const BEGIN: [&str; 4] = ["--begin", "2028-01", "--land", "bayern"];
 
 /// A photo for each month of 2027 but February, three for August, and one
 /// without a date.
-fn year_folder(home: &Home) -> PathBuf {
+pub fn year_folder(home: &Home) -> PathBuf {
     let dir = home.path("Familie");
     fs::create_dir(&dir).unwrap();
     let days = [1, 3, 4, 5, 6, 7, 8, 8, 8, 9, 10, 11, 12];
@@ -19,7 +19,7 @@ fn year_folder(home: &Home) -> PathBuf {
 }
 
 impl Home {
-    fn calendar(&self, folder: &Path, more: &[&str]) -> Output {
+    pub fn calendar(&self, folder: &Path, more: &[&str]) -> Output {
         let args = [&["calendar", text(folder)][..], &BEGIN, more].concat();
         self.run(&args)
     }
@@ -381,27 +381,4 @@ fn a_calendar_is_not_written_through_links_in_its_work_folder() {
     let args = ["--plain", "--work", "arbeit"];
     let run = |pdf: &str| home.calendar(&folder, &[&args[..], &["-o", pdf]].concat());
     links_are_refused(&home, "work.json", &["photos", "faces"], &run);
-}
-
-#[test]
-fn a_photo_the_model_failed_at_is_judged_again() {
-    needs_ffmpeg();
-    let home = Home::new();
-    let folder = year_folder(&home);
-    let run = |server: &Server, pdf: &str| {
-        let address = server.address();
-        let args = ["--work", "arbeit", "--ollama", &address, "-o", pdf];
-        succeeds(&home.calendar(&folder, &args));
-        let marks = home.json("arbeit/work.json")["marks"]["gemma4:31b"].clone();
-        marks
-            .as_object()
-            .unwrap()
-            .values()
-            .filter(|mark| !mark.is_null())
-            .count()
-    };
-    let useless = Server::ollama(sees(), |_| says("Nein.").into());
-    assert_eq!(run(&useless, "a.pdf"), 0);
-    let good = Server::ollama(sees(), super::review::reviews);
-    assert_eq!(run(&good, "b.pdf"), 13);
 }

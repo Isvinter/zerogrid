@@ -44,6 +44,7 @@ fn known(offer: Offer) -> Known {
             middle: 0.5,
         },
         mark: None,
+        refused: false,
     }
 }
 
@@ -524,11 +525,20 @@ fn an_unsuitable_photo_is_nowhere() {
     for photo in &mut known[24..] {
         photo.mark = Some(Judgement::new(9.0, Kind::Unsuitable));
     }
+    // Refused by the model, and one of a minute later much like it that nobody saw.
+    known.push(of(&[EMMA], 26, at(2027, 4, 3, 600)));
+    known[26].refused = true;
+    known.push(of(&[EMMA], 27, at(2027, 4, 3, 601)));
+    known[27].measured.print = known[26].measured.print ^ 1;
+    // Much like it as well, but of another day.
+    known.push(marked(5.0, of(&[EMMA], 28, at(2027, 5, 3, 600))));
+    known[28].measured.print = known[26].measured.print;
     let wanted = wanted(&[EMMA]);
     let plan = planned(&known, &wanted);
     let spare = plan.sheets.iter().flat_map(|sheet| &sheet.spare);
     let named: Vec<Uuid> = standing(&plan).into_iter().chain(spare.copied()).collect();
-    assert!(named.len() > 12);
+    assert!(named.len() > 12 && named.contains(&known[28].offer.id));
+    known.pop();
     let offers: Vec<Offer> = known.iter().map(|known| known.offer.clone()).collect();
     let weights = weights(&known, &shortlist(&offers, &wanted), &wanted);
     for photo in &known[24..] {

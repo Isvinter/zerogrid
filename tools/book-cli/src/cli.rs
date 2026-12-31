@@ -131,7 +131,7 @@ pub struct BookArgs {
     /// Schreibt auch jede Seite als Bild in diesen neuen oder leeren Ordner
     #[arg(long, value_name = "ORDNER")]
     pub png: Option<PathBuf>,
-    /// Behält book.json, die Kopien der Fotos und die Noten eines Modells in diesem neuen oder leeren Ordner
+    /// Behält book.json, die Kopien der Fotos und die Noten eines Modells in diesem neuen oder leeren Ordner; bricht der Aufruf ab, macht derselbe damit weiter
     #[arg(long, value_name = "ORDNER")]
     pub keep: Option<PathBuf>,
     /// Titel des Buchs statt des vorgeschlagenen

@@ -20,12 +20,13 @@ pub(crate) use self::named::named_photos;
 pub(super) use self::tidy::tidy_copies;
 
 use self::judging::{give_marks, judge_photos, to_judge};
-use super::plan::weights;
+use super::plan::{kept_out, weights};
 use super::{
     CALENDAR_VERSION, Calendar, CalendarPhoto, CoverSheet, Holidays, Known, MonthSheet, Offer,
     OwnDay, Page, Plan, PlannedSheet, Wanted, choose_colours, plan, shortlist,
 };
 use crate::BookError;
+use crate::kept_out::KeptOut;
 use crate::model::Judge;
 use crate::store::PHOTOS;
 use crate::work::{Done, Halt, Run};
@@ -127,18 +128,25 @@ fn produce_once(
     // What the calendar would name without a mark is judged as well, only to find out
     // whether it is unsuitable: then another photo takes its place.
     let mut seen = asked.clone();
-    let (plan, problems) = loop {
-        let problems = judge_photos(judge, &known, &seen, &copies, done, run)?;
+    let plan = loop {
+        let unreadable = judge_photos(judge, &known, &seen, &copies, done, run)?;
+        if !unreadable.is_empty() {
+            return Ok(Produced::Damaged(unreadable));
+        }
         give_marks(&mut known, &asked, done);
         run.go_on()?;
         let plan = plan(&known, &lists, &wanted);
         let unseen: BTreeSet<Uuid> = plan.named().filter(|id| !seen.contains(id)).collect();
         if judge.is_none() || unseen.is_empty() {
-            break (plan, problems);
+            break plan;
         }
         seen.extend(unseen);
     };
-    remarks.extend(problems);
+    let mut out = KeptOut::default();
+    for photo in kept_out(&known, |_, _| false) {
+        out.count(done.marks.get(&photo).copied());
+    }
+    remarks.extend(out.sentences());
 
     let photos = chosen_photos(plan, &known, &lists, &wanted, &copies)?;
     if !photos.damaged.is_empty() {

@@ -221,7 +221,7 @@ Beide Aufrufe kennen diese Angaben:
 | `--print` | zum Drucken: 3 mm Beschnitt, Fotos bis 300 dpi |
 | `--force` | ersetzt ein PDF, das es schon gibt |
 | `--png ~/seiten` | schreibt jede Seite auch als Bild; der Ordner muss neu oder leer sein |
-| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu oder leer sein |
+| `--keep ~/buch` | behält `book.json`, im Unterordner `photos` die verkleinerten Kopien der Fotos und, wenn ein Modell bewertet hat, `judgements.json`; der Ordner muss neu, leer oder von einem abgebrochenen Aufruf sein: Dann macht derselbe Aufruf dort weiter |
 | `--other-days` | nur bei `tours`: nimmt auch Fotos von Tagen mit, an denen die Tour nicht war |
 
 Dazu kommen die Angaben unter „Mit einem Modell“.
@@ -229,6 +229,13 @@ Dazu kommen die Angaben unter „Mit einem Modell“.
 Am Ende nennt das Programm die Seitenzahl, was nicht im Buch ist und welche Fotos für einen guten Druck
 zu grob sind. Ein Foto, das sich nicht lesen lässt, hält das Buch nicht auf. Geht etwas schief, steht der
 Grund hinter „Fehler:“, und es entsteht kein PDF.
+
+**Was draußen bleibt.** Fotos, deren Stichworte in Base von Nacktem, Unterwäsche, Wunden oder Ähnlichem sprechen,
+und Fotos von Buchseiten kommen nie ins Buch. Mit einem Modell bleiben auch die draußen, die es für ungeeignet
+hält, etwa Bildschirmfotos, und die, zu denen es keine brauchbare Antwort gibt; ebenso alles, was kurz davor oder
+danach fast dasselbe zeigt. Das gilt auch für Kalender und Rückblick, und am Ende steht da, wie viele es sind. Ohne
+Modell kann das Programm nur nach den Stichworten gehen. Es sagt dann, wie viele Fotos niemand geprüft hat:
+**Sieh sie dir an, bevor du etwas weitergibst.**
 
 ### Mit einem Modell
 
@@ -312,7 +319,10 @@ einer Seite. Die Notizen selbst ändert das Programm nie.
 Es prüft **nicht**, ob Orte, Namen, Wetter und Gründe stimmen und ob ein Foto wirklich zeigt, was darunter
 steht. Das kann ein Modell erfinden, und dann steht es so im Buch.
 
-Was auch beim zweiten Versuch nicht passt, bleibt schlicht. Fällt Ollama aus, entsteht das Buch trotzdem.
+Was auch beim zweiten Versuch nicht passt, bleibt schlicht. Fällt Ollama aus, während es schreibt, entsteht das
+Buch trotzdem. Fällt es aus, während es Fotos bewertet, hört das Programm auf: Niemand wüsste, was von den übrigen
+nicht ins Buch gehört. Mit `--keep` bleibt, was fertig ist, und derselbe Aufruf macht damit weiter. Kalender und
+Rückblick halten es genauso, mit `--work`.
 Am Ende steht, was schlicht geblieben ist und warum. Der Anfang kann etwas dauern, weil Ollama das Modell
 erst lädt; so lange steht „0 von …“ da.
 
@@ -332,12 +342,12 @@ ein Modell bewertet hat. Darin steht zu jedem Foto:
 | `id` | Kennung; so heißt auch die Kopie im Unterordner `photos` |
 | `file` | Name der Datei |
 | `mark` | Note von 1 (unbrauchbar) bis 9 (herausragend) |
-| `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other` |
+| `kind` | was es zeigt: `Landscape`, `People`, `Lodging` (Unterkunft), `Detail`, `Other`, `Unsuitable` (ungeeignet) |
 | `rank` | Platz im ganzen Buch, von 0 (schlechteste Note) bis 1 (beste) |
 | `chosen` | ob es im Buch ist |
 
 Ohne Note steht `null` da: Von fast gleichen Fotos kurz nacheinander wird nur das schärfste bewertet, und
-manchmal gibt das Modell keine brauchbare Antwort. Verschiedene Modelle sind verschieden streng; vergleiche
+manchmal gibt das Modell keine brauchbare Antwort; dann ist das Foto nicht im Buch. Verschiedene Modelle sind verschieden streng; vergleiche
 deshalb eher `rank` als `mark`. Die Unterschriften und Texte stehen in `book.json`.
 
 ## Fotokalender

@@ -1,0 +1,286 @@
+//! Makes the PDF of a photo book.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, Once, OnceLock, PoisonError};
+
+use core_book::{
+    Amount, Book, BookError, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run,
+    Source, Stage, days, notes_left_out, picked, produce, ranks, too_coarse, typeset, unchecked,
+    words,
+};
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::cli::BookArgs;
+use crate::german::{self, NoAnswer, count};
+use crate::models::Models;
+use crate::progress::Progress;
+use crate::target::{Target, is_new, not_written, size_of};
+use crate::work::{Folder, Judged};
+use crate::{live, say, say_all, steps};
+
+const PNG_DPI: f32 = 100.0;
+/// In the folder to keep, until there is a book.
+const STATE: &str = "book-work.json";
+
+/// Where a book goes, checked before any work is done.
+pub struct Place {
+    target: Target,
+    folder: Folder,
+    /// What a call that did not come to its end left there.
+    judged: Judged,
+}
+
+impl Place {
+    pub fn check(book: &BookArgs) -> Result<Place, String> {
+        let target = Target::check("buch", book.output.as_deref(), book.force, &[&book.png])?;
+        if let Some(keep) = &book.keep {
+            live::check_outside(keep)?;
+            // One of a book that is finished is not for another one.
+            if !is_new(keep) && !keep.join(STATE).is_file() {
+                return Err(format!(
+                    "„{}“ muss ein neuer oder leerer Ordner sein.",
+                    keep.display()
+                ));
+            }
+        }
+        let (folder, judged) = Folder::open(book.keep.as_deref(), "buch", STATE)?;
+        Ok(Place {
+            target,
+            folder,
+            judged,
+        })
+    }
+}
+
+pub fn make_book(
+    source: &Source,
+    args: &BookArgs,
+    models: &Models,
+    place: Place,
+) -> Result<(), String> {
+    say(&format!(
+        "Gefunden: {}, {}, {}",
+        count(source.tours.len(), "Tour", "Touren"),
+        count(source.photos.len(), "Foto", "Fotos"),
+        count(source.notes.len(), "Notiz", "Notizen"),
+    ));
+    let Place {
+        target,
+        folder,
+        mut judged,
+    } = place;
+    folder.make(PHOTOS)?;
+    // From now on it is one that can be gone on with.
+    let state = folder.write(STATE, &judged);
+    state.map_err(|e| not_written(&folder.path.join(STATE), &e))?;
+    let Produced {
+        book,
+        unreadable,
+        kept_out,
+        plain,
+        quotes_written,
+    } = arrange(source, args, models, &folder, &mut judged)?;
+    let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
+    problems.extend(unreadable.iter().map(|photo| words::unreadable(photo)));
+    problems.extend(kept_out);
+    problems.extend(words::notes_missing(
+        notes_left_out(source, &book),
+        quotes_written,
+    ));
+    if book.spreads.is_empty() {
+        return Err(german::nothing(&problems));
+    }
+    // Before anything else can fail: the models took long.
+    if let Some(dir) = &args.keep {
+        keep_json(&dir.join("book.json"), &book)?;
+    }
+
+    say("Setze die Seiten …");
+    let purpose = match args.print {
+        true => Purpose::Print,
+        false => Purpose::Screen,
+    };
+    let pages = typeset(&book, &folder.path, purpose).map_err(german::error)?;
+    let pdf = pages.pdf().map_err(german::error)?;
+    if let Some(dir) = &args.png {
+        std::fs::create_dir_all(dir).map_err(|e| not_written(dir, &e))?;
+        let digits = pages.pages().to_string().len().max(2);
+        for page in 0..pages.pages() {
+            let png = pages.png(page, PNG_DPI).map_err(german::error)?;
+            let file = dir.join(format!("seite-{:0digits$}.png", page + 1));
+            std::fs::write(&file, png).map_err(|e| not_written(&file, &e))?;
+        }
+    }
+    target.write(&pdf)?;
+    folder.forget(STATE);
+
+    say(&format!(
+        "Fertig: {} ({}, {})",
+        target.pdf.display(),
+        count(pages.pages(), "Seite", "Seiten"),
+        size_of(&pdf),
+    ));
+    say_all("Nicht alles kam vom Modell, der Rest ist schlicht:", &plain);
+    say_all("Nicht alles ist im Buch:", &problems);
+    if models.judge.is_none() {
+        say_all("Zu beachten:", &nobody_checked(source, &book));
+    }
+    let coarse = too_coarse(&book).into_iter();
+    let coarse = coarse.map(|(day, dpi)| format!("{day}: {dpi} dpi"));
+    say_all(
+        "Zu grob für einen guten Druck (unter 150 dpi):",
+        &coarse.collect::<Vec<_>>(),
+    );
+    for warning in pages.warnings() {
+        say(&format!("Hinweis vom Satz: {warning}"));
+    }
+    Ok(())
+}
+
+/// Tells of the printed photos that no words tell of; no model judged any.
+fn nobody_checked(source: &Source, book: &Book) -> Vec<String> {
+    let days = book.days.iter().flat_map(|day| &day.photos);
+    let photos: HashSet<&Uuid> = days.collect();
+    let photos = photos.into_iter().filter(|id| !source.checked.contains(id));
+    unchecked(photos.count()).into_iter().collect()
+}
+
+fn keep_json(file: &Path, content: &impl Serialize) -> Result<(), String> {
+    let json = serde_json::to_vec_pretty(content)
+        .map_err(|e| format!("„{}“ lässt sich nicht schreiben: {e}", file.display()))?;
+    std::fs::write(file, json).map_err(|e| not_written(file, &e))
+}
+
+/// What `judgements.json` says of a photo, to compare models by it.
+#[derive(Serialize)]
+struct JudgedPhoto {
+    id: Uuid,
+    /// Only the name: where the photos are is nobody's business.
+    file: String,
+    mark: Option<f32>,
+    kind: Option<Kind>,
+    /// The place of the mark among all of the book, from 0 to 1.
+    rank: Option<f32>,
+    chosen: bool,
+}
+
+/// Makes the book with its photos in `folder`. What a model judged is kept
+/// before the writing starts, and each mark for a call that goes on.
+fn arrange(
+    source: &Source,
+    args: &BookArgs,
+    models: &Models,
+    folder: &Folder,
+    before: &mut Judged,
+) -> Result<Produced, String> {
+    let progress = Progress::of_this_terminal();
+    let (judges, any) = (models.judge.is_some(), models.any());
+    let keep_judged = |done: &Done| match &args.keep {
+        Some(dir) if judges => {
+            let judged = judged(source, args.amount.into(), done);
+            keep_json(&dir.join("judgements.json"), &judged)
+        }
+        _ => Ok(()),
+    };
+    let loading = Once::new();
+    let tell_loading = || {
+        loading.call_once(|| {
+            if any {
+                steps::tell_loading();
+            }
+        });
+    };
+    // Who judges.
+    let name = args
+        .models
+        .judge_model
+        .as_ref()
+        .or(args.models.model.as_ref());
+    let name = name.map(String::as_str);
+    let mut done = before.done(name).of_photos();
+    done.unreadable.clear();
+    let before = Mutex::new(before);
+    let so_far = Mutex::new(done.clone());
+    let lock = || so_far.lock().unwrap_or_else(PoisonError::into_inner);
+    let (stop, not_kept) = (AtomicBool::new(false), OnceLock::new());
+    let made = produce(
+        source,
+        args.amount.into(),
+        args.title.clone(),
+        &folder.path.join(PHOTOS),
+        &Helpers {
+            judge: models.judge.as_deref(),
+            writers: models.writers(),
+        },
+        &mut done,
+        &Run {
+            progress: &|stage, n, all| {
+                if stage != Stage::Photos {
+                    tell_loading();
+                }
+                if n == 0 && matches!(stage, Stage::Captions | Stage::Texts) {
+                    // Writing takes long and would be lost if the end could not be kept either.
+                    if let Err(why) = keep_judged(&lock()) {
+                        let _ = not_kept.set(why);
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
+                progress.show(steps::name_of(stage), n, all);
+            },
+            keep: &|done| {
+                *lock() = done.clone();
+                let mut before = before.lock().unwrap_or_else(PoisonError::into_inner);
+                before.keep(name, &done.of_photos());
+                let written = folder.write(STATE, &**before);
+                written.map_err(|e| BookError::Io(e.to_string()))
+            },
+            stop: &stop,
+            on_gone: OnGone::Plain,
+        },
+    );
+    progress.end();
+    if let Some(why) = not_kept.into_inner() {
+        return Err(why);
+    }
+    let produced = made.map_err(|halt| match halt {
+        Halt::Failed(error) => german::error(error),
+        Halt::Stopped => "Das Buch ist nicht fertig geworden.".to_owned(),
+        Halt::Gone => german::no_answer(&NoAnswer {
+            what: "das Buch",
+            kept: args.keep.as_deref(),
+            keep: "--keep",
+            without: ", wenn du --model und --judge-model weglässt",
+        }),
+    })?;
+    tell_loading();
+    keep_judged(&done)?;
+    Ok(produced)
+}
+
+/// Every photo that has a copy, with what the judge said of it.
+fn judged(source: &Source, amount: Amount, done: &Done) -> Vec<JudgedPhoto> {
+    let marks = done.judgements();
+    let ranks = ranks(&marks);
+    let picked = picked(source, amount, done);
+    let chosen = picked.iter().flat_map(|day| &day.chosen);
+    let chosen: HashSet<Uuid> = chosen.map(|rated| rated.photo.id).collect();
+    let photos = days(source).into_iter().flat_map(|day| day.photos);
+    photos
+        .filter(|photo| done.measured.contains_key(&photo.id))
+        .map(|photo| JudgedPhoto {
+            id: photo.id,
+            file: photo
+                .file
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            mark: marks.get(&photo.id).map(|judgement| judgement.mark),
+            kind: marks.get(&photo.id).map(|judgement| judgement.kind),
+            rank: ranks.get(&photo.id).copied(),
+            chosen: chosen.contains(&photo.id),
+        })
+        .collect()
+}

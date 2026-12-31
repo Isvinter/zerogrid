@@ -43,6 +43,44 @@ fn what_is_unsuitable_is_nowhere_whatever_its_mark() {
     assert!(named.len() > 15 && unfit.iter().all(|n| !named.contains(n)));
 }
 
+/// The best of all, and the only ones with somebody whom the user chose: they would be the
+/// cover.
+#[test]
+fn what_shows_the_same_as_an_unsuitable_or_a_refused_one_goes_with_it() {
+    let sofa = "Sofa Decke Kissen Lampe";
+    for (minutes, alike, same_words, stays) in [
+        (1, true, false, false),
+        (10, true, false, false),
+        (12, true, false, true),
+        (12, false, true, false),
+        (16, false, true, true),
+        (1, false, false, true),
+    ] {
+        for refused in [false, true] {
+            let mut sample = pair(minutes, sofa, if same_words { sofa } else { "Kind" });
+            sample.order.persons = vec![EMMA];
+            sample.change(6, |known| {
+                known.mark = (!refused).then(|| Judgement::new(9.0, Kind::Unsuitable));
+                known.refused = refused;
+            });
+            let print = sample.known[6].measured.print;
+            sample.change(7, |known| {
+                known.mark = Some(Judgement::new(9.0, Kind::Landscape));
+                known.offer.persons = vec![EMMA];
+                if alike {
+                    known.measured.print = print ^ 1;
+                }
+            });
+            let plan = plan(&sample);
+            let named = named(&plan);
+            let case = format!("{minutes} {alike} {same_words} {refused}");
+            assert!(!named.contains(&6), "{case}");
+            assert_eq!(named.contains(&7), stays, "{case}");
+            assert_eq!(on_large(&plan).contains(&7), stays, "{case}");
+        }
+    }
+}
+
 #[test]
 fn a_hopeless_photo_is_not_printed_even_for_its_day() {
     for (mark, is_there) in [(1.0, false), (2.99, false), (3.0, true)] {
@@ -110,6 +148,25 @@ fn without_a_model_the_most_blurred_are_not_printed() {
     assert!(standing(&plan).contains(&sample.known[15].offer.id));
 }
 
+/// Another camera may be softer as a whole.
+#[test]
+fn without_a_model_no_chapter_goes_because_of_its_camera() {
+    let mut sample = sample(ReviewKind::Family);
+    for (month, days) in [(2, 1), (5, 20)] {
+        sample.chapter(Journey, &row(date(month, 1), days, Away, 10));
+    }
+    for number in 0..210 {
+        sample.change(number, |known| {
+            known.mark = None;
+            known.measured.sharpness = if number < 10 { 1.0 } else { 100.0 } + number as f32;
+        });
+    }
+    let named = named(&plan(&sample));
+    assert!(named.iter().filter(|n| **n < 10).count() >= 4);
+    // Of the others ten are left out.
+    assert!(!named.iter().any(|n| (10..20).contains(n)));
+}
+
 /// Two photos so many minutes apart, among those of other days, with these words.
 fn pair(minutes: i64, a: &str, b: &str) -> Sample {
     let mut sample = sample(ReviewKind::Family);
@@ -174,7 +231,7 @@ fn a_chapter_without_others_has_a_second_one_of_a_series_but_not_beside_the_firs
 #[test]
 fn what_shows_a_page_a_sign_or_a_map_is_never_large() {
     for shown in [
-        "Felswand Berg Buch Beschriftung Himmel",
+        "Felswand Berg Beschriftung Himmel",
         "Berg Wegweiser Himmel",
         "Berg Wanderkarte Hand",
         "Turm Beschriftung",

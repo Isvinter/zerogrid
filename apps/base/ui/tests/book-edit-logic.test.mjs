@@ -218,6 +218,13 @@ test("a search leaves out photos, but not their order", () => {
   assert.equal(ids(false, new Set()), "");
   assert.equal(ids(false, null), "abcd");
 });
+test("what is unfit for a book is shown only when a search finds it", () => {
+  const candidate = (photo, unfit) => ({ photo, used: false, taken: null, in_book: true, unfit });
+  const found = { photos: [candidate("a", false), candidate("b", true), candidate("c", true)], gone: 0 };
+  const ids = (hits) => tilesOf(found, false, hits).map(({ photo }) => photo).join("");
+  assert.equal(ids(null), "a");
+  assert.equal(ids(new Set(["a", "c"])), "ac");
+});
 test("the labels of the photos to choose from are counted among themselves", () => {
   const labels = (all, labelled, unlabelled) => tileLabels(all, { found: Array(labelled), unlabelled });
   assert.deepEqual(labels(8, 5, 3), { all: 8, unlabelled: 3, can: true, searchable: true });

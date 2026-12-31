@@ -7,10 +7,10 @@ use uuid::Uuid;
 
 use super::super::extent::{SIDES, days, good_photos, has_opener, side};
 use super::super::home::metres;
-use super::super::words::{folded, shows_paper, usable};
+use super::super::words::{may_be_same, same_words, seem_same, shows_paper, usable, words_of};
 use super::super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto};
 use crate::calendar::{
-    Known, Scale, Shot, close, has_clock, has_people, is_view, printable, same_time,
+    Known, Scale, Shot, close, has_clock, has_people, is_view, kept_out, printable, same_time,
 };
 use crate::select::{score, sharpness};
 use crate::when::LocalTime;
@@ -21,8 +21,9 @@ const GOOD: f32 = 4.0;
 /// A photo below this mark is not printed at all, even if its day is missing then: a
 /// finger, or nothing but dark.
 const HOPELESS: f32 = 3.0;
-/// Of those no model judged so many are taken for hopeless, the least sharp ones: one of
-/// this number.
+/// Of those of a chapter that no model judged so many are taken for hopeless, the least
+/// sharp ones: one of this number. Of all together it would be those of the softer camera,
+/// and with them a whole journey.
 const BLURRED: usize = 20;
 /// So much further goes the scale of the marks, which begins at 1. A photo no model judged
 /// has one by how it was measured among those of its chapter: another camera may be softer
@@ -43,11 +44,6 @@ const ODDS: f32 = 0.1;
 /// Photos so near to each other are of one place.
 const PLACE_M: f64 = 1_000.0;
 const HOURS_MS: u64 = 2 * 60 * 60 * 1000;
-/// Photos this close in time are of one series if so many of ten of their words are the
-/// same. Fewer than three words say too little.
-const SAME_WORDS_MS: u64 = 15 * 60 * 1000;
-const OF_TEN_WORDS: usize = 6;
-const LEAST_WORDS: usize = 3;
 
 pub(super) struct Supply<'a> {
     /// In the order of time, then of their ids; of each series the best only.
@@ -101,13 +97,7 @@ impl Photo<'_> {
 
     /// Whether both seem to show the same, by what a model saw on them.
     pub fn same_words(&self, other: &Photo) -> bool {
-        let near = self.taken.0.abs_diff(other.taken.0) <= SAME_WORDS_MS;
-        if !near || !self.have_clocks(other) {
-            return false;
-        }
-        let common = self.words.intersection(&other.words).count();
-        let all = self.words.len() + other.words.len() - common;
-        common >= LEAST_WORDS && 10 * common >= OF_TEN_WORDS * all
+        may_be_same(self.taken, other.taken) && same_words(&self.words, &other.words)
     }
 
     fn have_clocks(&self, other: &Photo) -> bool {
@@ -152,8 +142,10 @@ impl<'a> Supply<'a> {
                 }
             }
         }
+        let out = none_for_a_book(known, &input);
         let known: BTreeMap<Uuid, &Known> = known
             .iter()
+            .filter(|known| !out.contains(&known.offer.id))
             .filter(|known| known.measured.width > 0 && known.measured.height > 0)
             .filter(|known| places.contains_key(&known.offer.id))
             .filter(|known| {
@@ -165,9 +157,9 @@ impl<'a> Supply<'a> {
             .collect();
         let mut known: Vec<&Known> = known.into_values().collect();
         // They make no pages either.
-        let hopeless = hopeless(&known);
+        let hopeless = hopeless(&known, |known| places[&known.offer.id].0);
         known.retain(|known| !hopeless.contains(&known.offer.id));
-        input.retain(|id, _| !hopeless.contains(id));
+        input.retain(|id, _| !hopeless.contains(id) && !out.contains(id));
 
         let scale = Scale::new(&known);
         let mut sharpnesses = vec![Vec::new(); outline.chapters.len()];
@@ -202,7 +194,7 @@ impl<'a> Supply<'a> {
                 strip: named.strip.get(&offer.id).map(String::as_str),
                 at: input[&offer.id].place,
                 paper: shows_paper(input[&offer.id]),
-                words: input[&offer.id].words.iter().map(|w| folded(w)).collect(),
+                words: words_of(input[&offer.id]),
             }
         };
         let photos: Vec<Photo> = known.iter().map(photo).collect();
@@ -259,27 +251,41 @@ fn weight(known: &Known, quality: f32, people: bool, chosen: bool, order: &Revie
     (share * who + (1.0 - share) * quality.clamp(0.0, 1.0) - odds).max(0.0)
 }
 
-/// Those that are not to be printed whatever else there is.
-fn hopeless(known: &[&Known]) -> HashSet<Uuid> {
+/// What is none for a book, with all that shows much the same or has the same words.
+pub(in super::super) fn none_for_a_book(
+    known: &[Known],
+    input: &HashMap<Uuid, &ReviewPhoto>,
+) -> HashSet<Uuid> {
+    let of = |known: &Known| input.get(&known.offer.id).copied();
+    kept_out(known, |a, b| {
+        let both = of(a).zip(of(b));
+        both.is_some_and(|(a, b)| seem_same(a, b))
+    })
+}
+
+/// Those too bad to be printed whatever else there is.
+fn hopeless(known: &[&Known], chapter: impl Fn(&Known) -> usize) -> HashSet<Uuid> {
     let mark = |known: &Known| known.mark.map(|judged| judged.mark);
     let mark = |known: &Known| mark(known).filter(|mark| mark.is_finite());
-    let (judged, mut others): (Vec<&Known>, Vec<&Known>) =
-        known.iter().partition(|known| mark(known).is_some());
-    let bad = |known: &&Known| mark(known).is_some_and(|mark| mark < HOPELESS);
-    others.sort_by(|a, b| {
-        let sharp = |known: &Known| sharpness(&known.measured);
-        sharp(a)
-            .total_cmp(&sharp(b))
-            .then(a.offer.id.cmp(&b.offer.id))
-    });
-    others.truncate(others.len() / BLURRED);
-    let unsuitable = known.iter().copied().filter(|known| known.is_unsuitable());
-    let hopeless = judged
-        .into_iter()
-        .filter(bad)
-        .chain(others)
-        .chain(unsuitable);
-    hopeless.map(|known| known.offer.id).collect()
+    let bad = known
+        .iter()
+        .filter(|known| mark(known).is_some_and(|mark| mark < HOPELESS));
+    let mut hopeless: HashSet<Uuid> = bad.map(|known| known.offer.id).collect();
+    let mut others: BTreeMap<usize, Vec<&Known>> = BTreeMap::new();
+    for known in known.iter().filter(|known| mark(known).is_none()) {
+        others.entry(chapter(known)).or_default().push(known);
+    }
+    for mut others in others.into_values() {
+        others.sort_by(|a, b| {
+            let sharp = |known: &Known| sharpness(&known.measured);
+            sharp(a)
+                .total_cmp(&sharp(b))
+                .then(a.offer.id.cmp(&b.offer.id))
+        });
+        others.truncate(others.len() / BLURRED);
+        hopeless.extend(others.iter().map(|known| known.offer.id));
+    }
+    hopeless
 }
 
 /// Leaves out each photo that is much the same as a better one of its series, or has the

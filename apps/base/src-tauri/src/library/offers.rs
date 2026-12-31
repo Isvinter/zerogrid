@@ -9,7 +9,7 @@ use std::ops::RangeInclusive;
 
 use core_app::App;
 use core_book::calendar::{Offer, Period, Sources};
-use core_book::tell_of_private;
+use core_book::is_no_photo;
 use core_book::when::LocalTime;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -34,8 +34,9 @@ pub struct Offers {
 
 impl Photos {
     /// Those with a date in the period, each content once, with the persons that are
-    /// on it for sure, as far as is known by now; without the private ones. Opens no photo. `now_ms`: from when
-    /// a number of months is counted back. `busy` if the account changed meanwhile.
+    /// on it for sure, as far as is known by now; without those that are none for any
+    /// book. Opens no photo. `now_ms`: from when a number of months is counted back.
+    /// `busy` if the account changed meanwhile.
     pub fn offers(
         &self,
         app: &App,
@@ -81,7 +82,7 @@ impl Photos {
             };
             let Some(file) = file else { continue };
             let label = photo.label.as_ref();
-            if label.is_some_and(|label| tell_of_private(&label.words)) {
+            if label.is_some_and(|label| is_no_photo(&label.words)) {
                 continue;
             }
             let print = photo.print.iter();

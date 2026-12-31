@@ -2,6 +2,7 @@
 //! folder of Base, a calendar from a folder, or the review of a year from such a copy.
 //! Photos and tours are only read.
 
+mod book;
 mod calendar;
 mod cli;
 mod german;
@@ -15,29 +16,16 @@ mod tours;
 mod work;
 mod zone;
 
-use std::collections::HashSet;
 use std::io::Write;
-use std::path::Path;
 use std::process::{Command as Program, ExitCode};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, Once, OnceLock, PoisonError};
 
-use core_book::{
-    Amount, Done, Halt, Helpers, Kind, OnGone, PHOTOS, Produced, Purpose, Run, Source, Stage, days,
-    from_folder, notes_left_out, picked, produce, ranks, too_coarse, typeset, words,
-};
+use core_book::from_folder;
 use picture_tools::TOOLS;
-use serde::Serialize;
-use uuid::Uuid;
 
-use crate::cli::{BookArgs, Command};
-use crate::german::count;
+use crate::book::{Place, make_book};
+use crate::cli::Command;
 use crate::models::Models;
-use crate::progress::Progress;
-use crate::target::{Target, not_written, size_of};
 use crate::zone::Zone;
-
-const PNG_DPI: f32 = 100.0;
 
 fn main() -> ExitCode {
     let command = match cli::parse() {
@@ -79,12 +67,12 @@ fn run(command: Command) -> Result<(), String> {
     match command {
         Command::Folder { folder, book } => {
             live::check_outside(&folder)?;
-            let target = book_target(&book)?;
+            let place = Place::check(&book)?;
             check_tools()?;
             let models = Models::check(&book.models)?;
             let zone = zone();
             let source = from_folder(&folder, &|ms| zone.offset_min(ms)).map_err(german::error)?;
-            make_book(&source, &book, &models, &target)
+            make_book(&source, &book, &models, place)
         }
         Command::Calendar(args) => calendar::make(&args),
         Command::Review(args) => review::make(&args),
@@ -114,13 +102,13 @@ fn run(command: Command) -> Result<(), String> {
             if wanted.is_empty() {
                 return Err("Es fehlt --tour <id oder name>. Alle Touren zeigt --list.".to_owned());
             }
-            let target = book_target(&book)?;
+            let place = Place::check(&book)?;
             check_tools()?;
             let models = Models::check(&book.models)?;
             let app = tours::open(&data, login.as_deref())?;
             let source = tours::read(&app, &wanted, other_days, &zone())?;
             drop(app);
-            make_book(&source, &book, &models, &target)
+            make_book(&source, &book, &models, place)
         }
     }
 }
@@ -146,213 +134,4 @@ fn check_tools() -> Result<(), String> {
                 .to_owned(),
         ),
     }
-}
-
-fn book_target(book: &BookArgs) -> Result<Target, String> {
-    Target::check(
-        "buch",
-        book.output.as_deref(),
-        book.force,
-        &[&book.keep, &book.png],
-    )
-}
-
-fn make_book(
-    source: &Source,
-    args: &BookArgs,
-    models: &Models,
-    target: &Target,
-) -> Result<(), String> {
-    say(&format!(
-        "Gefunden: {}, {}, {}",
-        count(source.tours.len(), "Tour", "Touren"),
-        count(source.photos.len(), "Foto", "Fotos"),
-        count(source.notes.len(), "Notiz", "Notizen"),
-    ));
-    // The folder of the book; gone at the end, unless it is to be kept.
-    let temporary;
-    let folder = match &args.keep {
-        Some(dir) => dir.as_path(),
-        None => {
-            temporary = tempfile::tempdir()
-                .map_err(|e| format!("Ein Ordner für die Kopien lässt sich nicht anlegen: {e}"))?;
-            temporary.path()
-        }
-    };
-    let copies = folder.join(PHOTOS);
-    std::fs::create_dir_all(&copies).map_err(|e| not_written(&copies, &e))?;
-    let Produced {
-        book,
-        unreadable,
-        plain,
-        quotes_written,
-    } = arrange(source, args, models, &copies)?;
-    let mut problems: Vec<String> = source.problems.iter().map(german::problem).collect();
-    problems.extend(unreadable.iter().map(|photo| words::unreadable(photo)));
-    problems.extend(words::notes_missing(
-        notes_left_out(source, &book),
-        quotes_written,
-    ));
-    if book.spreads.is_empty() {
-        return Err(german::nothing(&problems));
-    }
-    // Before anything else can fail: the models took long.
-    if let Some(dir) = &args.keep {
-        keep_json(&dir.join("book.json"), &book)?;
-    }
-
-    say("Setze die Seiten …");
-    let purpose = match args.print {
-        true => Purpose::Print,
-        false => Purpose::Screen,
-    };
-    let pages = typeset(&book, folder, purpose).map_err(german::error)?;
-    let pdf = pages.pdf().map_err(german::error)?;
-    if let Some(dir) = &args.png {
-        std::fs::create_dir_all(dir).map_err(|e| not_written(dir, &e))?;
-        let digits = pages.pages().to_string().len().max(2);
-        for page in 0..pages.pages() {
-            let png = pages.png(page, PNG_DPI).map_err(german::error)?;
-            let file = dir.join(format!("seite-{:0digits$}.png", page + 1));
-            std::fs::write(&file, png).map_err(|e| not_written(&file, &e))?;
-        }
-    }
-    target.write(&pdf)?;
-
-    say(&format!(
-        "Fertig: {} ({}, {})",
-        target.pdf.display(),
-        count(pages.pages(), "Seite", "Seiten"),
-        size_of(&pdf),
-    ));
-    say_all("Nicht alles kam vom Modell, der Rest ist schlicht:", &plain);
-    say_all("Nicht alles ist im Buch:", &problems);
-    let coarse = too_coarse(&book).into_iter();
-    let coarse = coarse.map(|(day, dpi)| format!("{day}: {dpi} dpi"));
-    say_all(
-        "Zu grob für einen guten Druck (unter 150 dpi):",
-        &coarse.collect::<Vec<_>>(),
-    );
-    for warning in pages.warnings() {
-        say(&format!("Hinweis vom Satz: {warning}"));
-    }
-    Ok(())
-}
-
-fn keep_json(file: &Path, content: &impl Serialize) -> Result<(), String> {
-    let json = serde_json::to_vec_pretty(content)
-        .map_err(|e| format!("„{}“ lässt sich nicht schreiben: {e}", file.display()))?;
-    std::fs::write(file, json).map_err(|e| not_written(file, &e))
-}
-
-/// What `judgements.json` says of a photo, to compare models by it.
-#[derive(Serialize)]
-struct Judged {
-    id: Uuid,
-    /// Only the name: where the photos are is nobody's business.
-    file: String,
-    mark: Option<f32>,
-    kind: Option<Kind>,
-    /// The place of the mark among all of the book, from 0 to 1.
-    rank: Option<f32>,
-    chosen: bool,
-}
-
-/// Makes the book with its photos in `copies`. What a model judged is kept
-/// before the writing starts.
-fn arrange(
-    source: &Source,
-    args: &BookArgs,
-    models: &Models,
-    copies: &Path,
-) -> Result<Produced, String> {
-    let progress = Progress::of_this_terminal();
-    let (judges, any) = (models.judge.is_some(), models.any());
-    let keep_judged = |done: &Done| match &args.keep {
-        Some(dir) if judges => {
-            let judged = judged(source, args.amount.into(), done);
-            keep_json(&dir.join("judgements.json"), &judged)
-        }
-        _ => Ok(()),
-    };
-    let loading = Once::new();
-    let tell_loading = || {
-        loading.call_once(|| {
-            if any {
-                steps::tell_loading();
-            }
-        });
-    };
-    let so_far = Mutex::new(Done::default());
-    let lock = || so_far.lock().unwrap_or_else(PoisonError::into_inner);
-    let (stop, not_kept) = (AtomicBool::new(false), OnceLock::new());
-    let mut done = Done::default();
-    let made = produce(
-        source,
-        args.amount.into(),
-        args.title.clone(),
-        copies,
-        &Helpers {
-            judge: models.judge.as_deref(),
-            writers: models.writers(),
-        },
-        &mut done,
-        &Run {
-            progress: &|stage, n, all| {
-                if stage != Stage::Photos {
-                    tell_loading();
-                }
-                if n == 0 && matches!(stage, Stage::Captions | Stage::Texts) {
-                    // Writing takes long and would be lost if the end could not be kept either.
-                    if let Err(why) = keep_judged(&lock()) {
-                        let _ = not_kept.set(why);
-                        stop.store(true, Ordering::Relaxed);
-                    }
-                }
-                progress.show(steps::name_of(stage), n, all);
-            },
-            keep: &|done| {
-                *lock() = done.clone();
-                Ok(())
-            },
-            stop: &stop,
-            on_gone: OnGone::Plain,
-        },
-    );
-    progress.end();
-    if let Some(why) = not_kept.into_inner() {
-        return Err(why);
-    }
-    let produced = made.map_err(|halt| match halt {
-        Halt::Failed(error) => german::error(error),
-        Halt::Stopped | Halt::Gone => "Das Buch ist nicht fertig geworden.".to_owned(),
-    })?;
-    tell_loading();
-    keep_judged(&done)?;
-    Ok(produced)
-}
-
-/// Every photo that has a copy, with what the judge said of it.
-fn judged(source: &Source, amount: Amount, done: &Done) -> Vec<Judged> {
-    let marks = done.judgements();
-    let ranks = ranks(&marks);
-    let picked = picked(source, amount, done);
-    let chosen = picked.iter().flat_map(|day| &day.chosen);
-    let chosen: HashSet<Uuid> = chosen.map(|rated| rated.photo.id).collect();
-    let photos = days(source).into_iter().flat_map(|day| day.photos);
-    photos
-        .filter(|photo| done.measured.contains_key(&photo.id))
-        .map(|photo| Judged {
-            id: photo.id,
-            file: photo
-                .file
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            mark: marks.get(&photo.id).map(|judgement| judgement.mark),
-            kind: marks.get(&photo.id).map(|judgement| judgement.kind),
-            rank: ranks.get(&photo.id).copied(),
-            chosen: chosen.contains(&photo.id),
-        })
-        .collect()
 }

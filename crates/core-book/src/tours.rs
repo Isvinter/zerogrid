@@ -1,22 +1,23 @@
 //! Tours stored by the apps as the source of a book.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use core_app::{App, AppError, MediaDetail, MediaKind, MediaSource};
+use core_app::{App, AppError, MediaDetail, MediaKind, MediaSource, PhotoRange};
 use core_track::{Activity, StatsParams, compute_section_stats};
 use picture_tools::metadata::read_exif;
 use time::Date;
 use uuid::Uuid;
 
 use crate::BookError;
+use crate::describe::is_no_photo;
 use crate::exif::{Taken, place, taken};
 use crate::folder::offset_of;
 use crate::source::{Note, Photo, Problem, Source, Tour};
 use crate::when::LocalTime;
 
 /// Reads the tours `ids` with their photos and notes; a flight among them is an
-/// error. A photo taken on a day its tour has no point on is left out, unless
-/// `other_days`. `zone` gives the computer's offset in minutes at a UTC time.
+/// error. A photo that is none for a book by its words is left out, and so is one taken on a
+/// day its tour has no point on, unless `other_days`. `zone` gives the computer's offset in minutes at a UTC time.
 pub fn from_tours(
     app: &App,
     ids: &[Uuid],
@@ -45,6 +46,7 @@ pub fn from_tours(
 #[derive(Default)]
 struct LeftOut {
     missing: usize,
+    unsuitable: usize,
     other_days: usize,
     voice: usize,
 }
@@ -53,11 +55,12 @@ impl LeftOut {
     fn problems(&self) -> impl Iterator<Item = Problem> {
         [
             Problem::MissingFiles(self.missing),
+            Problem::Unsuitable(self.unsuitable),
             Problem::OtherDays(self.other_days),
             Problem::NoTranscript(self.voice),
         ]
         .into_iter()
-        .zip([self.missing, self.other_days, self.voice])
+        .zip([self.missing, self.unsuitable, self.other_days, self.voice])
         .filter_map(|(problem, n)| (n > 0).then_some(problem))
     }
 }
@@ -82,10 +85,22 @@ fn read_tour(
         source.problems.push(Problem::NoTrack(name.to_owned()));
     }
 
+    let labels = app.photos_within(PhotoRange::Tours(&[id]));
+    let labels = labels.map_err(failed)?.into_iter();
+    let words: HashMap<Uuid, Vec<String>> = labels
+        .filter_map(|photo| Some((photo.media, photo.label?.words)))
+        .collect();
     let mut photos = Vec::new();
     for medium in &detail.media {
         if medium.record.kind != MediaKind::Photo {
             continue;
+        }
+        if let Some(words) = words.get(&medium.record.id) {
+            if is_no_photo(words) {
+                left_out.unsuitable += 1;
+                continue;
+            }
+            source.checked.insert(medium.record.id);
         }
         match app.media_path(medium.record.id).filter(|f| f.is_file()) {
             Some(file) => {
@@ -169,7 +184,8 @@ mod tests {
     use std::sync::Arc;
 
     use core_app::{
-        AppListener, FlightImport, FlightMode, MediaInput, MediaKind, MediaSource, RecordingStatus,
+        AppListener, FlightImport, FlightMode, MediaInput, MediaKind, MediaSource, PhotoLabel,
+        RecordingStatus,
     };
     use core_location::{Fix, SourceStatus};
     use core_track::Activity;
@@ -333,6 +349,37 @@ mod tests {
             rows.contains(&("Höchster Punkt".into(), "1200 m".into())),
             "{rows:?}"
         );
+    }
+
+    #[test]
+    fn a_photo_that_is_none_by_its_words_is_left_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = open(dir.path());
+        let tour = morning(&app);
+        let photos = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]
+            .map(|name| library(&app, tour, name, "2013:07:13 09:30:00"));
+        for (photo, words) in photos.iter().zip([
+            ["Mann", "Nacktheit"],
+            ["Buchseite", "Text"],
+            ["Hütte", "Wiese"],
+        ]) {
+            let label = PhotoLabel {
+                kind: "people".into(),
+                people: 1,
+                words: words.map(str::to_owned).into(),
+                sentence: String::new(),
+                model: "m".into(),
+                version: 1,
+                made_at_ms: 0,
+            };
+            assert!(app.set_photo_label(*photo, &label).unwrap());
+        }
+        let source = from_tours(&app, &[tour], false, &zone).unwrap();
+        let there: Vec<Uuid> = source.photos.iter().map(|photo| photo.id).collect();
+        assert_eq!(there, photos[2..]);
+        assert_eq!(source.problems, [Problem::Unsuitable(2)]);
+        assert!(source.problems[0].german().starts_with("2 Fotos zeigen"));
+        assert_eq!(source.checked, BTreeSet::from([photos[2]]));
     }
 
     #[test]

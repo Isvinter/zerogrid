@@ -169,11 +169,13 @@ fn pictures_of_a_screen_and_of_a_hired_car_are_no_use() {
 }
 
 #[test]
-fn what_is_private_is_no_use() {
+fn what_is_private_or_a_page_is_no_use() {
     let mut photo = photo(1, at(date(5, 1), 600), None);
     for shows in [None, Some(Shows::People), Some(Shows::Landscape)] {
         photo.offer.shows = shows;
         photo.words = ["Körper", "Haut", "Piercing"].map(str::to_owned).into();
+        assert!(!usable(&photo));
+        photo.words = ["Tisch", "Buch", "Schrift"].map(str::to_owned).into();
         assert!(!usable(&photo));
         photo.words = ["Kind", "Badewanne"].map(str::to_owned).into();
         assert!(usable(&photo));

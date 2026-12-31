@@ -1,32 +1,46 @@
-//! Which photos are nobody's business but the user's, by the words a model found for them.
+//! Which photos are none for a book, by the words a model found for them.
 
 use core_search::normalize;
 
 /// One of them is enough. Umlauts are written both ways.
-const PRIVATE: &str = "nacktheit nackt nackte nackter nackten nacktes nacktbild* nacktfoto* \
-    nacktaufnahme* penis vagina vulva hoden hodensack genital* geschlechtsteil* \
-    geschlechtsorgan* intimbereich* intimzone* schamhaar* schambereich* schamlippe* \
-    unterwasche unterwaesche dessous behaarung korperbehaarung* koerperbehaarung* \
-    korperhaar* koerperhaar* hautausschlag* ausschlag ausschlage wunde wunden schurfwunde* \
-    schuerfwunde* schnittwunde* platzwunde* brandwunde* narbe narben";
-/// They mean a close look at somebody, unless there is a face.
+const PRIVATE: &str = "nacktheit nackt nackte nackter nackten nacktes halbnackt* nacktbild* \
+    nacktfoto* nacktaufnahme* akt aktfoto* aktbild* aktaufnahme* erotik erotisch* porno* \
+    intim* genital* geschlechtsteil* geschlechtsorgan* penis vagina vulva hoden hodensack \
+    scham schamhaar* schambereich* schamlippe* bruste brueste busen brustwarze* \
+    po gesass gesaess *unterwasche *unterwaesche unterhose* slip slips bh bhs tanga tangas \
+    dessous lingerie *behaarung korperhaar* koerperhaar* achselhaar* \
+    hautausschlag* ausschlag ausschlage hautrotung* hautroetung* hautkrankheit* ekzem* \
+    neurodermitis wunde wunden schurfwunde* schuerfwunde* schnittwunde* platzwunde* \
+    brandwunde* *narbe *narben";
+/// They only end like one of these.
+const HARMLESS: &str = "skiunterwasche skiunterwaesche grasnarbe grasnarben";
+/// They mean a close look at somebody, unless there is a face. Hair is none.
 const SKIN: &str = "haut korper koerper korperteil* koerperteil*";
-const FACE: &str = "gesicht* auge augen haar haare nase nasen";
+const FACE: &str = "gesicht* auge augen nase nasen mund lacheln laecheln portrat* portraet* \
+    selfie* bart brille brillen";
 
-/// Whether the words of a photo tell of somebody naked or of a wound. It then stands in no
-/// calendar and no review, whatever else is on it. A child in the bath tub is no such photo.
-pub fn tell_of_private(words: &[String]) -> bool {
+/// Together they mean that a page was photographed, unless somebody reads it.
+const BOOK: &str = "buch bucher buecher buchseite*";
+const LETTERS: &str = "beschriftung* text texte seite seiten schrift";
+const SOMEBODY: &str = "mensch menschen person personen leute familie* gruppe *gruppe mann \
+    manner maenner frau frauen kind kinder kleinkind* baby babys junge jungen madchen maedchen \
+    eltern grosseltern vater mutter oma opa";
+
+/// Whether a photo is none for any book, by the words a model found for it, whatever else is
+/// on it: it tells of somebody naked or of a wound, or is the page of a book. A child in the
+/// bath tub is no such photo.
+pub fn is_no_photo(words: &[String]) -> bool {
     let words: Vec<String> = words.iter().map(|word| folded(word)).collect();
-    is_private(&words)
+    tell_of_no_photo(&words)
 }
 
 /// The same for words that are [`folded`].
-pub(crate) fn is_private(words: &[String]) -> bool {
-    let has = |list: &str| {
-        let mut parts = words.iter().flat_map(|word| word.split(' '));
-        parts.any(|part| fits(part, list))
-    };
-    has(PRIVATE) || (has(SKIN) && !has(FACE))
+pub(crate) fn tell_of_no_photo(words: &[String]) -> bool {
+    let parts = || words.iter().flat_map(|word| word.split(' '));
+    let has = |list: &str| parts().any(|part| fits(part, list));
+    let is_private = |part| fits(part, PRIVATE) && !fits(part, HARMLESS);
+    let is_page = || has(BOOK) && has(LETTERS) && !has(SOMEBODY) && !has(FACE);
+    parts().any(is_private) || (has(SKIN) && !has(FACE)) || is_page()
 }
 
 /// "E-Bike" as "ebike", "Gipfelhütte" as "gipfelhutte".
@@ -53,7 +67,7 @@ mod tests {
 
     fn told(words: &str) -> bool {
         let words: Vec<String> = words.split(", ").map(str::to_owned).collect();
-        tell_of_private(&words)
+        is_no_photo(&words)
     }
 
     #[test]
@@ -81,6 +95,38 @@ mod tests {
             "Körper",
             "Körperteil, Nahaufnahme",
             "Körperteile",
+            "Körper, Haut, Haare",
+            "Mann, Haut, blonde Haare",
+            "Brüste",
+            "Brueste, Gesicht",
+            "Busen, Frau",
+            "Brustwarze",
+            "Po, Kind",
+            "Gesäß",
+            "Gesaess",
+            "Scham",
+            "Intimrasur",
+            "Akt, Schwarzweiß",
+            "Aktfoto",
+            "Erotik",
+            "Pornografie",
+            "Mann, halbnackt",
+            "Unterhose, Boden",
+            "Slip",
+            "BH, Stuhl",
+            "Tanga",
+            "Lingerie, Laden",
+            "Herrenunterwäsche",
+            "Damenunterwaesche",
+            "Brustbehaarung, Gesicht",
+            "Achselhaare",
+            "Ekzem, Arm",
+            "Hautrötung",
+            "Hautroetung",
+            "Hautkrankheit",
+            "Neurodermitis",
+            "Operationsnarbe",
+            "Operationsnarben, Knie",
         ] {
             assert!(told(words), "{words}");
         }
@@ -93,7 +139,15 @@ mod tests {
             "Kind, Badewanne, Wasser",
             "Baby, Haut, Gesicht",
             "Frau, Körper, Augen",
-            "Mann, Haut, blonde Haare",
+            "Frau, Haut, Lächeln",
+            "Frau, Haut, Laecheln",
+            "Körper, Porträt",
+            "Körper, Portraet",
+            "Haut, Selfie",
+            "Mann, Körper, Bart",
+            "Mann, Haut, Brille",
+            "Kind, Haut, Mund",
+            "Mann, Bart, Haare",
             "Mädchen, Körper, Nase",
             "Kind, Strand, Badehose",
             "Himmelskörper, Mond",
@@ -104,6 +158,39 @@ mod tests {
             "Nacktschnecke, Wiese",
             "Eichel, Wald",
             "Skiunterwäsche, Laden",
+            "Skiunterwaesche",
+            "Grasnarbe, Wiese",
+            "Poster, Wand",
+            "Aktivurlaub, Berg",
+            "Slipanlage, Boot",
+            "Post, Polen",
+        ] {
+            assert!(!told(words), "{words}");
+        }
+    }
+
+    #[test]
+    fn the_page_of_a_book_is_no_photo_but_somebody_who_reads_is() {
+        for words in [
+            "Buch, Beschriftung",
+            "Tisch, Buchseite, Text",
+            "Buch, Seite, Papier",
+            "Schrift, Buecher",
+            "Hand, Buch, Text",
+        ] {
+            assert!(told(words), "{words}");
+        }
+        for words in [
+            "",
+            "Buch",
+            "Buchseite",
+            "Beschriftung, Berg",
+            "Buche, Text",
+            "Kind, Buch, Text",
+            "Buchseite, Schrift, Oma",
+            "Frau, Buch, Seite",
+            "Familie, Bücher, Beschriftung",
+            "Lächeln, Buch, Text",
         ] {
             assert!(!told(words), "{words}");
         }

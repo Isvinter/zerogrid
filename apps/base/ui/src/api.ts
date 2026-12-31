@@ -1765,6 +1765,8 @@ export interface BookCandidate {
   taken: number | null;
   /** The book has a copy; else the tour has it. */
   in_book: boolean;
+  /** Unsuitable for a book, as the model or its words tell: shown only when a search finds it. */
+  unfit: boolean;
 }
 
 export interface OpenBook {

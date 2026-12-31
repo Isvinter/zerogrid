@@ -397,10 +397,10 @@ export function cropNote(moving: boolean, can: boolean, seen: boolean): string {
   return can || !seen ? "" : say("books.photo.crop.lock");
 }
 
-/** The photos to choose from, or of those only `hits`. The unused ones come first; for the cover those seen in the book. */
+/** The photos to choose from, but none that is unfit, or only `hits`, whatever they are. The unused ones come first; for the cover those seen in the book. */
 export function tilesOf({ photos }: BookCandidates, cover: boolean, hits: ReadonlySet<string> | null = null): BookCandidate[] {
   const ordered = cover ? [...photos.filter(({ used }) => used), ...photos.filter(({ used }) => !used)] : photos;
-  return hits === null ? ordered : ordered.filter(({ photo }) => hits.has(photo));
+  return ordered.filter(({ photo, unfit }) => (hits === null ? !unfit : hits.has(photo)));
 }
 
 /**

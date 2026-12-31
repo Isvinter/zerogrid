@@ -104,8 +104,8 @@ pub fn standing(photos: &[(Photo, Measured)]) -> Vec<Uuid> {
 }
 
 /// The place of each mark among all of the book, from 0 to 1; equal marks
-/// share theirs. An unsuitable photo has none. A single mark stands in the middle, and one that is no number
-/// has no place.
+/// share theirs. An unsuitable photo has none. A single mark stands in the middle, and one
+/// that is no number has no place.
 pub fn ranks(marks: &HashMap<Uuid, Judgement>) -> HashMap<Uuid, f32> {
     let marks = || {
         let marks = marks

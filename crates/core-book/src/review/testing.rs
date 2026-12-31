@@ -295,6 +295,7 @@ pub fn known(photo: &ReviewPhoto) -> Known {
             4.0 + (chance >> 8) as f32 % 50.0 / 10.0,
             Kind::Landscape,
         )),
+        refused: false,
     }
 }
 

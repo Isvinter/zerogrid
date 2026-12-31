@@ -1,14 +1,15 @@
 //! Changing a finished book: the edits of the page, the photos that can take
 //! the place of another one, and texts written anew.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs::File;
 use std::path::Path;
 
-use core_app::App;
+use core_app::{App, PhotoRange};
 use core_book::{
     Book, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError,
-    WISH_CHARS, Which, add_photo, apply, copy_for_book, days, rewrite, spots, texts_on,
+    WISH_CHARS, Which, add_photo, apply, copy_for_book, days, is_no_photo, kept_out, rewrite,
+    spots, texts_on,
 };
 use core_storage::Scope;
 use tempfile::TempPath;
@@ -110,7 +111,7 @@ impl Books {
             return Ok(None);
         }
         let day = day_of(book, spread, photo)?;
-        let mut of_day = self.source_photos(id, day).into_iter();
+        let mut of_day = photos_of(&self.source(id).unwrap_or_default(), day).into_iter();
         let mut photo = of_day.find(|p| p.id == with).ok_or(EditError::NotHere)?;
         photo.file = app
             .media_path(with)
@@ -140,15 +141,16 @@ impl Books {
             .ok()
     }
 
-    /// The photos of a day of the tours, as they were when the book was made;
-    /// none if that cannot be read: the book has its own copies.
-    fn source_photos(&self, id: Uuid, day: usize) -> Vec<Photo> {
-        let source = self.source(id).unwrap_or_default();
-        let mut days = days(&source);
-        match day < days.len() {
-            true => days.swap_remove(day).photos,
-            false => Vec::new(),
-        }
+    /// The photos of its tours whose words tell that they are none for a book. They may have
+    /// got these after it was made.
+    fn out_by_words(&self, app: &App, id: Uuid) -> CommandResult<Vec<Uuid>> {
+        let tours = self.store.state(id)?.order.tours;
+        let photos = app.photos_within(PhotoRange::Tours(&tours))?.into_iter();
+        let out = photos.filter(|photo| {
+            let label = photo.label.as_ref();
+            label.is_some_and(|label| is_no_photo(&label.words))
+        });
+        Ok(out.map(|photo| photo.media).collect())
     }
 
     /// What can stand in the place of `photo`, shown on `spread` or, without
@@ -170,10 +172,16 @@ impl Books {
                 _ => None,
             })
             .collect();
+        let done = self.store.done(id).unwrap_or_default();
+        let mut out: HashSet<Uuid> = book.photos.keys().copied().collect();
+        out.retain(|photo| done.is_out(*photo));
+        out.extend(self.out_by_words(app, id)?);
         let (of_book, of_tours) = match spread {
             Some(spread) => {
                 let day = day_of(&book, spread, photo)?;
-                (book.days[day].photos.clone(), self.source_photos(id, day))
+                let source = self.source(id).unwrap_or_default();
+                out.extend(kept_out(&source, &done));
+                (book.days[day].photos.clone(), photos_of(&source, day))
             }
             None if *book.cover.shown() == Some(photo) => {
                 let days = book.days.iter();
@@ -189,10 +197,11 @@ impl Books {
                 used: seen.contains(&photo),
                 taken: book.photos.get(&photo).and_then(|p| p.taken),
                 in_book: true,
+                unfit: out.contains(&photo) && !seen.contains(&photo),
             })
             .collect();
         // What could not be read then is told in the remarks of the book.
-        let unreadable = self.store.done(id).unwrap_or_default().unreadable;
+        let unreadable = done.unreadable;
         let mut gone = 0;
         for new in of_tours {
             if book.photos.contains_key(&new.id) || unreadable.contains_key(&new.id) {
@@ -204,6 +213,7 @@ impl Books {
                     used: false,
                     taken: new.taken,
                     in_book: false,
+                    unfit: out.contains(&new.id),
                 }),
                 false => gone += 1,
             }
@@ -263,6 +273,15 @@ impl Books {
         text.map_err(|e| match e {
             ModelError::Gone(why) | ModelError::Answer(why) => CommandError::new("model_gone", why),
         })
+    }
+}
+
+/// The photos of a day of the tours, as they were when the book was made.
+fn photos_of(source: &Source, day: usize) -> Vec<Photo> {
+    let mut days = days(source);
+    match day < days.len() {
+        true => days.swap_remove(day).photos,
+        false => Vec::new(),
     }
 }
 

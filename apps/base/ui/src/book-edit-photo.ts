@@ -221,7 +221,7 @@ export class BookPhotoPanel {
     const photos = tilesOf(candidates, cover, this.hits);
     const { gone } = candidates;
     const swaps = !cover && photos.some(({ used }) => used);
-    this.note.textContent = candidates.photos.length === 0 ? t("books.photo.none") : swaps ? t("books.photo.used.hint") : "";
+    this.note.textContent = tilesOf(candidates, cover).length === 0 ? t("books.photo.none") : swaps ? t("books.photo.used.hint") : "";
     this.note.hidden = this.note.textContent === "";
     this.gone.textContent = goneLine(gone);
     this.gone.hidden = gone === 0;

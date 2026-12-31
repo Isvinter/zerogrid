@@ -219,6 +219,8 @@ pub(super) struct Candidate {
     pub(super) taken: Option<LocalTime>,
     /// Whether the book has a copy; else its tour has it.
     pub(super) in_book: bool,
+    /// None for a book by its mark or its words, and not in use: only for who looks for it.
+    pub(super) unfit: bool,
 }
 
 /// In millimetres.

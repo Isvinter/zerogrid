@@ -58,14 +58,19 @@ fn kind_of(name: &str) -> Result<Kind, Fault> {
         .ok_or(Fault::Useless("it has no known kind"))
 }
 
-/// A model that writes and is asked for a digit and then for the kind.
+/// Just of these photos a model may refuse to say how good they are. It need not.
+fn unsuitable() -> Judgement {
+    Judgement::new(1.0, Kind::Unsuitable)
+}
+
+/// A model that writes and is asked for the kind and then for a digit.
 pub(crate) struct Ordinary(pub Chat);
 
 impl Judge for Ordinary {
     fn judge(&self, jpeg: &[u8]) -> Result<Judgement, ModelError> {
-        let judged = self.mark(jpeg).and_then(|mark| {
-            let kind = self.kind(jpeg)?;
-            Ok(Judgement::new(mark, kind))
+        let judged = self.kind(jpeg).and_then(|kind| match kind {
+            Kind::Unsuitable => Ok(unsuitable()),
+            kind => Ok(Judgement::new(self.mark(jpeg)?, kind)),
         });
         self.0.settle(judged)
     }
@@ -168,13 +173,10 @@ struct Decided {
 
 #[derive(Deserialize)]
 struct Answers {
-    mark: Score,
+    /// Read only if it is needed.
+    #[serde(default)]
+    mark: Value,
     kind: Choice,
-}
-
-#[derive(Deserialize)]
-struct Score {
-    score: f64,
 }
 
 #[derive(Deserialize)]
@@ -206,11 +208,14 @@ impl Decider {
             },
         });
         let Decided { answers } = self.0.post("/v1/systemone", &body)?;
-        let mark = (1.0 + 2.0 * answers.mark.score) as f32;
+        let kind = kind_of(&answers.kind.choice)?;
+        if kind == Kind::Unsuitable {
+            return Ok(unsuitable());
+        }
+        let mark = (1.0 + 2.0 * answers.mark["score"].as_f64().ok_or(NO_MARK)?) as f32;
         if !(1.0..=9.0).contains(&mark) {
             return Err(NO_MARK);
         }
-        let kind = kind_of(&answers.kind.choice)?;
         Ok(Judgement::new(mark, kind))
     }
 }
@@ -331,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ordinary_model_is_asked_for_a_digit_and_then_for_the_kind() {
+    fn an_ordinary_model_is_asked_for_the_kind_and_then_for_a_digit() {
         let server = ordinary(says("7"), hut());
         judge(&server).unwrap();
         let sent = server.sent("/v1/chat/completions");
@@ -346,16 +351,17 @@ mod tests {
                 "data:image/jpeg;base64,anBlZw=="
             );
         }
+        // First what it shows: that alone can keep a photo out.
         assert_eq!(
-            sent[0]["messages"][0]["content"][0]["text"],
+            sent[1]["messages"][0]["content"][0]["text"],
             "Wie gut eignet sich dieses Foto für ein gedrucktes Tourenbuch? 1 = unbrauchbar, \
              5 = durchschnittlich, 9 = herausragend. Antworte nur mit einer Ziffer von 1 bis 9."
         );
-        assert_eq!(sent[0]["max_tokens"], 3);
-        assert_eq!(sent[0]["logprobs"], true);
-        assert_eq!(sent[0]["top_logprobs"], 20);
-        assert_eq!(sent[1]["response_format"]["type"], "json_schema");
-        let schema = &sent[1]["response_format"]["json_schema"]["schema"];
+        assert_eq!(sent[1]["max_tokens"], 3);
+        assert_eq!(sent[1]["logprobs"], true);
+        assert_eq!(sent[1]["top_logprobs"], 20);
+        assert_eq!(sent[0]["response_format"]["type"], "json_schema");
+        let schema = &sent[0]["response_format"]["json_schema"]["schema"];
         assert_eq!(
             schema["properties"]["art"]["enum"],
             json!([
@@ -410,12 +416,34 @@ mod tests {
     fn both_can_say_that_a_photo_is_unsuitable() {
         let server = ordinary(says("8"), says(r#"{"art": "Ungeeignet"}"#));
         let j = judge(&server).unwrap();
-        assert_eq!(j, Judgement::new(8.0, Kind::Unsuitable));
-        let asked = &server.sent("/v1/chat/completions")[1]["messages"][0]["content"][0]["text"];
+        assert_eq!(j.kind, Kind::Unsuitable);
+        let asked = &server.sent("/v1/chat/completions")[0]["messages"][0]["content"][0]["text"];
         let line = format!("- Ungeeignet: {UNSUITABLE}\n- Sonstiges: Nichts davon\n");
         assert!(asked.as_str().unwrap().contains(&line), "{asked}");
         let j = judge(&decider(json!(3.0), "Ungeeignet")).unwrap();
         assert_eq!(j.kind, Kind::Unsuitable);
+    }
+
+    /// A model may well say nothing more of just these pictures.
+    #[test]
+    fn an_unsuitable_photo_needs_no_mark() {
+        let unfit = says(r#"{"art": "Ungeeignet"}"#);
+        let lowest = Judgement::new(1.0, Kind::Unsuitable);
+        for mark in [says("Dazu sage ich nichts."), says(""), says("9")] {
+            let server = ordinary(mark, unfit.clone());
+            assert_eq!(judge(&server).unwrap(), lowest);
+            assert_eq!(server.sent("/v1/chat/completions").len(), 1);
+        }
+        for mark in [json!(null), json!("keine"), json!(-3.0), json!(40.0)] {
+            let j = judge(&decider(mark.clone(), "Ungeeignet"));
+            assert_eq!(j.unwrap(), lowest, "{mark}");
+            let e = judge(&decider(mark.clone(), "Landschaft"));
+            assert!(matches!(e, Err(ModelError::Answer(_))), "{mark}");
+        }
+        let nothing = json!({"answers": {"kind": {"choice": "Ungeeignet"}}});
+        let show = json!({"capabilities": ["decision", "vision"]});
+        let server = Server::ollama(show, move |_| nothing.clone().into());
+        assert_eq!(judge(&server).unwrap(), lowest);
     }
 
     #[test]

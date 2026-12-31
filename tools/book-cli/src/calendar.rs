@@ -14,7 +14,7 @@ use core_book::calendar::{
     coarse, no_room, produce_calendar, year_title,
 };
 use core_book::{
-    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, from_folder, other_formats,
+    BookError, Halt, Judge, LocalTime, OnGone, Purpose, Run, from_folder, other_formats, unchecked,
 };
 use face_prints::{Model, ModelError};
 use photo_library::print_of;
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use self::faces::People;
 use self::work::Work;
 use crate::cli::CalendarArgs;
-use crate::german::{self, count};
+use crate::german::{self, NoAnswer, count};
 use crate::progress::Progress;
 use crate::steps::{Listener, Times};
 use crate::target::{self, Target, not_written, size_of};
@@ -102,6 +102,9 @@ pub fn make(args: &CalendarArgs) -> Result<(), String> {
         &mut times,
     )?;
     remarks.extend(left_out);
+    if judge.is_none() {
+        remarks.extend(nobody_checked(&calendar));
+    }
     if calendar.photos.is_empty() {
         return Err(nothing_for("ist kein Foto zu gebrauchen", &remarks));
     }
@@ -316,9 +319,24 @@ fn produced(
     listener.end(times);
     let made = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
-        Halt::Stopped | Halt::Gone => "Der Kalender ist nicht fertig geworden.".to_owned(),
+        Halt::Stopped => "Der Kalender ist nicht fertig geworden.".to_owned(),
+        Halt::Gone => german::no_answer(&NoAnswer {
+            what: "der Kalender",
+            kept: work.folder.named(),
+            keep: "--work",
+            without: " mit --plain",
+        }),
     })?;
     Ok(made)
+}
+
+/// Tells of the printed photos: no words tell what is on those of a folder, and no model
+/// judged any.
+fn nobody_checked(calendar: &Calendar) -> Option<String> {
+    let sheets = calendar.sheets.iter().flat_map(|sheet| &sheet.photos);
+    let photos = sheets.chain([&calendar.cover.photo]).flatten();
+    let photos: BTreeSet<&Uuid> = photos.collect();
+    unchecked(photos.len()).map(|told| format!("{told}."))
 }
 
 /// As "00-deckblatt.jpg" and "01-2028-01.jpg", so that they lie in order.

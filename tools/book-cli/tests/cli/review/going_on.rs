@@ -178,3 +178,35 @@ fn what_a_model_failed_at_is_asked_for_again() {
     let asked = good.sent(CHAT).len();
     assert_eq!(run(&good, "c.pdf").2, asked);
 }
+
+#[test]
+fn when_the_model_goes_while_it_judges_the_same_call_goes_on() {
+    needs_ffmpeg();
+    let home = Home::new();
+    year(&home);
+    let asked = AtomicUsize::new(0);
+    let gone = Server::ollama(sees(), move |request| {
+        match asked.fetch_add(1, Ordering::SeqCst) {
+            0..6 => reviews(request),
+            _ => status(404),
+        }
+    });
+    let run = |server: &Server, more: &[&str]| {
+        let address = server.address();
+        let args = ["--art", "outdoor", "--ollama", &address, "-o", "a.pdf"];
+        home.review(&[&args[..], more].concat())
+    };
+    let work = ["--work", "arbeit"];
+    let o = run(&gone, &work);
+    fails(
+        &o,
+        "bleibt in „arbeit“, und derselbe Aufruf macht damit weiter",
+    );
+    fails(&o, "Ohne ein Modell geht es mit --ohne-modell.");
+    fails(&run(&gone, &[]), "mit --work <ORDNER>");
+    assert!(!home.path("a.pdf").exists());
+    let good = Server::ollama(sees(), reviews);
+    succeeds(&run(&good, &work));
+    let marks = good.sent(CHAT).iter().filter(|sent| judges(sent)).count();
+    assert_eq!(marks, 24 - 6);
+}

@@ -64,6 +64,7 @@ pub(crate) fn copy_listed<L: AsRef<[Vec<Uuid>]>>(
                 offer: offer.clone(),
                 measured: *done.measured.get(&offer.id)?,
                 mark: None,
+                refused: false,
             })
         });
         let known: Vec<Known> = known.collect();

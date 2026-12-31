@@ -91,8 +91,23 @@ fn when_a_model_goes_it_stops_or_goes_on_without() {
         let made = go_on(&files, "gone", &Model::new(), &mut done, 0);
         assert_eq!(texts(&made.unwrap().0), [TOLD, TOLD]);
 
-        // Whoever does not want to be asked is told.
+        // Whoever does not want to be asked is told, but nobody goes on without the marks.
         let model = Model::gone_after(answers);
+        if answers == 2 {
+            let kind = ReviewKind::Outdoor;
+            let outline = outlined(&files.input, kind);
+            let (mut done, run) = (ReviewDone::default(), to_the_end());
+            let made = files.make(
+                "plain",
+                &order(kind),
+                &outline,
+                &model.all(),
+                &mut done,
+                &run,
+            );
+            assert!(matches!(made, Err(Halt::Gone)));
+            continue;
+        }
         let (review, remarks) = files.of_kind(ReviewKind::Outdoor, &model.all());
         assert!(texts(&review).iter().any(|text| *text != TOLD));
         assert!(

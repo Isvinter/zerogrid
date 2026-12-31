@@ -25,6 +25,7 @@ fn photo(number: usize) -> Known {
             middle: 0.5,
         },
         mark: None,
+        refused: false,
     }
 }
 
