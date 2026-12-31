@@ -1,6 +1,7 @@
 //! What a model does for a book. How one is asked is up to other crates.
 
 use std::collections::btree_map::Entry;
+use std::fmt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -40,6 +41,30 @@ pub trait Judge {
 /// Writes a text as ordered, perhaps about a photo.
 pub trait Writer {
     fn write(&self, order: &str, jpeg: Option<&[u8]>) -> Result<String, ModelError>;
+}
+
+/// Says whether a sentence rests on the facts, and on nothing else.
+pub trait Prover {
+    /// `sentence` alone; what it refers to stands in `facts`, too.
+    fn proves(&self, facts: &str, sentence: &str) -> Result<Proof, ModelError>;
+}
+
+/// What a [`Prover`] finds.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Proof {
+    Stands,
+    /// In German: what is not in the facts.
+    Fails(String),
+}
+
+/// Without the reason, which may repeat a note.
+impl fmt::Debug for Proof {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Proof::Stands => "Stands",
+            Proof::Fails(_) => "Fails",
+        })
+    }
 }
 
 /// Judges the photos that can be chosen, one after the other, by their copies

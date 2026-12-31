@@ -9,12 +9,20 @@ use unicode_normalization::UnicodeNormalization;
 use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
+mod chapter;
+mod names;
+
+pub(crate) use chapter::{
+    CHAPTER_SENTENCES, CHAPTER_WORDS, ChapterRules, refers_back, split, without,
+};
+
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;
 pub(crate) const CAPTION_CHARS: usize = 80;
 pub(crate) const DAY_CHARS: usize = 420;
 pub(crate) const DAY_NUMBERS: usize = 3;
 pub(crate) const TITLE_CHARS: usize = 40;
+pub(crate) const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
 /// The most characters of a quote, also of a note that is printed as it is.
 pub const QUOTE_CHARS: usize = 160;
 const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;
@@ -180,23 +188,8 @@ pub(crate) fn day_text(
     numbers_from(&text, known, "den Angaben")?;
 
     let lower = text.to_lowercase();
-    for word in words(&lower) {
-        if ["foto", "fotos"].iter().any(|end| word.ends_with(end))
-            || word.starts_with("foto") && !word.starts_with("fotovoltaik")
-            || [
-                "bild",
-                "bilds",
-                "bildes",
-                "bilde",
-                "bilder",
-                "bildern",
-                "aufnahme",
-                "aufnahmen",
-            ]
-            .contains(&word)
-        {
-            return Err("Schreibe über den Tag, nicht über Fotos oder Bilder.".into());
-        }
+    if of_photos(&lower) {
+        return Err("Schreibe über den Tag, nicht über Fotos oder Bilder.".into());
     }
     // Also a gentle way has a steepest part.
     let steepest = facts.rows.iter().any(|(label, _)| label == STEEPEST);
@@ -212,6 +205,25 @@ pub(crate) fn day_text(
         "den Notizen",
     )?;
     Ok(text)
+}
+
+/// Whether a text in lower case speaks of the photos beside it.
+fn of_photos(text: &str) -> bool {
+    const PICTURES: [&str; 8] = [
+        "bild",
+        "bilds",
+        "bildes",
+        "bilde",
+        "bilder",
+        "bildern",
+        "aufnahme",
+        "aufnahmen",
+    ];
+    words(text).any(|word| {
+        ["foto", "fotos"].iter().any(|end| word.ends_with(end))
+            || word.starts_with("foto") && !word.starts_with("fotovoltaik")
+            || PICTURES.contains(&word)
+    })
 }
 
 pub(crate) fn quote(text: &str, note: &str) -> Result<String, String> {
@@ -564,14 +576,20 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
-/// How many sentences a text has. A dot after a day of a month or after a
-/// common abbreviation ends none.
 fn sentences(text: &str) -> usize {
-    let mut count = 0;
+    pieces(text).len()
+}
+
+/// The sentences of a text. A dot after a day of a month or after a common
+/// abbreviation ends none.
+fn pieces(text: &str) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut piece: Vec<&str> = Vec::new();
     let mut open = false;
     let mut tokens = text.split_whitespace().peekable();
     while let Some(token) = tokens.next() {
         open |= token.contains(char::is_alphanumeric);
+        piece.push(token);
         let token = token.trim_end_matches(['"', '“', '”', '‘', '’', '«', '»', ')']);
         if !open || !token.ends_with(['.', '!', '?', '…']) {
             continue;
@@ -596,10 +614,13 @@ fn sentences(text: &str) -> usize {
         if tokens.peek().is_some() && (day || letter || short) {
             continue;
         }
-        count += 1;
+        pieces.push(std::mem::take(&mut piece).join(" "));
         open = false;
     }
-    count + usize::from(open)
+    if open {
+        pieces.push(piece.join(" "));
+    }
+    pieces
 }
 
 /// The text without what a model puts around it, if it can be printed as one

@@ -106,15 +106,27 @@ impl From<BookError> for Halt {
 impl Run<'_> {
     /// An error if the user wants to stop.
     pub(crate) fn go_on(&self) -> Result<(), Halt> {
-        match self.stop.load(Ordering::Relaxed) {
-            true => Err(Halt::Stopped),
-            false => Ok(()),
-        }
+        go_on(self.stop)
     }
 
     /// An error if the work must not go on without the model.
     pub(crate) fn model_gone(&self) -> Result<(), Halt> {
-        match self.on_gone {
+        self.on_gone.model_gone()
+    }
+}
+
+/// An error if the user wants to stop.
+pub(crate) fn go_on(stop: &AtomicBool) -> Result<(), Halt> {
+    match stop.load(Ordering::Relaxed) {
+        true => Err(Halt::Stopped),
+        false => Ok(()),
+    }
+}
+
+impl OnGone {
+    /// An error if the work must not go on without the model.
+    pub(crate) fn model_gone(self) -> Result<(), Halt> {
+        match self {
             OnGone::Plain => Ok(()),
             OnGone::Stop => Err(Halt::Gone),
         }

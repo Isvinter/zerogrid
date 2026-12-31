@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::checks::{
-    self, CAPTION_CHARS, CAPTION_WORDS, DAY_CHARS, DAY_NUMBERS, QUOTE_CHARS, TITLE_CHARS,
+    self, CAPTION_CHARS, CAPTION_WORDS, DAY_CHARS, DAY_NUMBERS, EXAMPLE, QUOTE_CHARS, TITLE_CHARS,
 };
 use crate::facts::{Facts, STEEPEST, facts};
 use crate::model::{ModelError, Writer};
@@ -245,9 +245,9 @@ fn tried<E>(
 
 /// How many texts of a sort were not written, by the cause.
 #[derive(Default)]
-struct Missing {
-    useless: usize,
-    unasked: usize,
+pub(crate) struct Missing {
+    pub useless: usize,
+    pub unasked: usize,
 }
 
 impl Missing {
@@ -260,7 +260,7 @@ impl Missing {
     }
 
     /// Sentences for the user; `what` says it for so many.
-    fn tell(&self, what: impl Fn(usize) -> String) -> impl Iterator<Item = String> {
+    pub(crate) fn tell(&self, what: impl Fn(usize) -> String) -> impl Iterator<Item = String> {
         [
             (self.useless, "Das Modell schrieb nichts Brauchbares."),
             (self.unasked, "Das Modell antwortet nicht mehr."),
@@ -575,10 +575,8 @@ fn check_title(text: &str, known: &str, written: &str) -> Result<String, String>
     no_example(text, &title_rules(), "Titel: ")
 }
 
-const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
-
 /// What stands behind `label` in the examples of an order.
-fn examples<'a>(order: &'a str, label: &str) -> impl Iterator<Item = &'a str> {
+pub(crate) fn examples<'a>(order: &'a str, label: &str) -> impl Iterator<Item = &'a str> {
     order.lines().filter_map(move |l| l.strip_prefix(label))
 }
 
@@ -621,7 +619,7 @@ fn notes_of(day: &Day) -> Vec<(usize, String)> {
 }
 
 /// At most so many characters, up to the end of a word.
-fn cut(text: &str, most: usize) -> String {
+pub(crate) fn cut(text: &str, most: usize) -> String {
     let Some((end, _)) = text.char_indices().nth(most) else {
         return text.to_owned();
     };
@@ -630,13 +628,13 @@ fn cut(text: &str, most: usize) -> String {
     format!("{} …", start[..whole].trim_end())
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     words.join(" ")
 }
 
 /// So that no material can end a note or begin one.
-fn without_marks(text: &str) -> String {
+pub(crate) fn without_marks(text: &str) -> String {
     text.replace(['<', '>'], " ")
 }
 

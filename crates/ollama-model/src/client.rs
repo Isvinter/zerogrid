@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use core_book::{Describer, Judge, ModelError, Writer};
+use core_book::{Describer, Judge, ModelError, Prover, Writer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use ureq::{Agent, Body};
 
 use crate::describer::Labeller;
 use crate::judge::{Decider, Ordinary};
+use crate::proof::Reader;
 use crate::writer::Author;
 
 /// Where Ollama listens by itself.
@@ -198,6 +199,19 @@ impl Ollama {
         Ok(Box::new(Labeller {
             chat: self.chat(model),
             model: model.to_string(),
+            level: about.level(),
+        }))
+    }
+
+    /// For one that writes, also if it always thinks. It is sent no photos.
+    pub fn prover(&self, model: &str) -> Result<Box<dyn Prover>, OllamaError> {
+        let model = plain(model)?;
+        let about = self.about(model)?;
+        if !about.can("completion") {
+            return Err(cannot(model, Lack::Writing));
+        }
+        Ok(Box::new(Reader {
+            chat: self.chat(model),
             level: about.level(),
         }))
     }

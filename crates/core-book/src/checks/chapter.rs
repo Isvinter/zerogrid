@@ -1,0 +1,218 @@
+//! The rules for the text of a chapter in the review of a year. What only
+//! sounds invented is left to a [`crate::model::Prover`].
+
+use std::collections::BTreeSet;
+use std::ops::RangeInclusive;
+
+use super::{EXAMPLE, words};
+use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
+
+pub(crate) const CHAPTER_WORDS: RangeInclusive<usize> = 25..=60;
+pub(crate) const CHAPTER_SENTENCES: RangeInclusive<usize> = 2..=4;
+pub(crate) const CHAPTER_NUMBERS: usize = 1;
+
+/// The rules for one chapter.
+pub(crate) struct ChapterRules<'a> {
+    /// All that its text may rest on, notes included.
+    pub known: &'a str,
+    /// Whether a note speaks of "ich" or "wir".
+    pub speaks: bool,
+    /// Sentences of the order, which must not come back.
+    pub examples: &'a [String],
+}
+
+impl ChapterRules<'_> {
+    /// The sentences of a text that keeps all rules, else every reason against it.
+    pub fn whole(&self, text: &str) -> Result<Vec<String>, String> {
+        let text = german(text)?;
+        let sentences = split(&text);
+        let mut reasons = Vec::new();
+        if !CHAPTER_WORDS.contains(&count(&text)) {
+            let (least, most) = CHAPTER_WORDS.into_inner();
+            reasons.push(format!("Schreibe {least} bis {most} Wörter."));
+        }
+        if !CHAPTER_SENTENCES.contains(&sentences.len()) {
+            let (least, most) = CHAPTER_SENTENCES.into_inner();
+            reasons.push(format!("Schreibe {least} bis {most} Sätze."));
+        }
+        if numbers(&text).len() > CHAPTER_NUMBERS {
+            reasons.push("Nenne höchstens eine Zahl.".into());
+        }
+        for sentence in &sentences {
+            if let Err(reason) = self.sentence(sentence)
+                && !reasons.contains(&reason)
+            {
+                reasons.push(reason);
+            }
+        }
+        match reasons.is_empty() {
+            true => Ok(sentences),
+            false => Err(reasons.join(" ")),
+        }
+    }
+
+    /// What is left of a text without the sentences against the rules, those
+    /// that refer to them, and those beyond the limits.
+    pub fn rest(&self, text: &str) -> Vec<String> {
+        let Ok(text) = german(text) else {
+            return Vec::new();
+        };
+        let (mut sentences, mut length, mut named) = (0, 0, BTreeSet::new());
+        without(&split(&text), |_, sentence| {
+            let all: BTreeSet<String> = named.union(&numbers(sentence)).cloned().collect();
+            let stays = sentences < *CHAPTER_SENTENCES.end()
+                && length + count(sentence) <= *CHAPTER_WORDS.end()
+                && all.len() <= CHAPTER_NUMBERS
+                && self.sentence(sentence).is_ok();
+            if stays {
+                sentences += 1;
+                length += count(sentence);
+                named = all;
+            }
+            stays
+        })
+    }
+
+    /// What one sentence may not say, wherever it stands.
+    fn sentence(&self, sentence: &str) -> Result<(), String> {
+        const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
+                          wir uns unser unsere unserem unseren unserer unseres";
+        if self.examples.iter().any(|example| same(example, sentence)) {
+            return Err(EXAMPLE.into());
+        }
+        numbers_from(sentence, self.known, "den Fakten")?;
+        if let Some(name) = names::invented(sentence, self.known) {
+            return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
+        }
+        let (lower, known) = (sentence.to_lowercase(), joined(self.known).to_lowercase());
+        claims_rest_on(&lower, &known, |_, _| false, "den Fakten")?;
+        let noted: BTreeSet<&str> = words(&known).filter_map(feeling).collect();
+        if let Some(feeling) = words(&lower)
+            .filter_map(feeling)
+            .find(|feeling| !noted.contains(feeling))
+        {
+            return Err(format!(
+                "Schreibe nichts von „{feeling}“: Davon steht nichts in den Fakten."
+            ));
+        }
+        if of_photos(&lower) {
+            return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
+        }
+        if !self.speaks && words(&lower).any(|word| WE.split_whitespace().any(|w| w == word)) {
+            return Err("Schreibe ohne „ich“ und „wir“: Keine Notiz spricht so.".into());
+        }
+        Ok(())
+    }
+}
+
+/// A feeling that a word in lower case names, beyond those of [`super::claim`].
+fn feeling(word: &str) -> Option<&'static str> {
+    const STARTS: [(&str, &str); 20] = [
+        ("freude", "Freude"),
+        ("freuen", "Freude"),
+        ("freut", "Freude"),
+        ("gefreut", "Freude"),
+        ("spaß", "Spaß"),
+        ("genieß", "Genuss"),
+        ("genoss", "Genuss"),
+        ("genuss", "Genuss"),
+        ("zufrieden", "Zufriedenheit"),
+        ("gemütlich", "Gemütlichkeit"),
+        ("angst", "Angst"),
+        ("ängst", "Angst"),
+        ("laune", "Laune"),
+        ("lachen", "Lachen"),
+        ("lacht", "Lachen"),
+        ("gelacht", "Lachen"),
+        ("dankbar", "Dankbarkeit"),
+        ("erleichter", "Erleichterung"),
+        ("enttäusch", "Enttäuschung"),
+        ("aufgeregt", "Aufregung"),
+    ];
+    if word.starts_with("genossenschaft") {
+        return None;
+    }
+    let start = STARTS.iter().find(|(stem, _)| word.starts_with(stem));
+    start.map(|(_, feeling)| *feeling)
+}
+
+/// The text without what a model puts around it, if it is German.
+fn german(text: &str) -> Result<String, String> {
+    const COMMON: &str = "der die das den dem ein eine einen einem einer es und im am auf mit zu \
+                          zum zur war ist nach von vor bis nicht sich";
+    let text = clean(text)?;
+    let lower = text.to_lowercase();
+    let common = |word: &&str| COMMON.split_whitespace().any(|w| w == *word);
+    match words(&lower).filter(common).count() {
+        0..2 => Err("Schreibe auf Deutsch.".into()),
+        _ => Ok(text),
+    }
+}
+
+fn count(text: &str) -> usize {
+    let words = text.split_whitespace();
+    words.filter(|w| w.contains(char::is_alphanumeric)).count()
+}
+
+/// The sentences of a text on one line. What is said within quotation marks
+/// stays together.
+pub(crate) fn split(text: &str) -> Vec<String> {
+    let mut sentences: Vec<String> = Vec::new();
+    for piece in pieces(text) {
+        // As after „Kommt!“ in „Kommt!“ rief jemand.
+        let first = piece.chars().find(|c| c.is_alphanumeric());
+        let goes_on = first.is_some_and(char::is_lowercase);
+        match sentences.last_mut() {
+            Some(last) if goes_on || in_quotation(last) => {
+                last.push(' ');
+                last.push_str(&piece);
+            }
+            _ => sentences.push(piece),
+        }
+    }
+    sentences
+}
+
+/// Whether a quotation begins in the text and does not end there.
+fn in_quotation(text: &str) -> bool {
+    let of = |mark: char| text.matches(mark).count();
+    of('„') > of('“') + of('”') || of('"') % 2 == 1 || of('»') != of('«')
+}
+
+/// The sentences that `stays` keeps, told their places. One that refers to a
+/// sentence that goes, goes with it.
+pub(crate) fn without(
+    sentences: &[String],
+    mut stays: impl FnMut(usize, &str) -> bool,
+) -> Vec<String> {
+    let mut gone = false;
+    let mut kept = Vec::new();
+    for (i, sentence) in sentences.iter().enumerate() {
+        gone = gone && refers_back(sentence) || !stays(i, sentence);
+        if !gone {
+            kept.push(sentence.clone());
+        }
+    }
+    kept
+}
+
+/// Whether a sentence only makes sense after the one before. "Es" does not
+/// count: mostly it stands for nothing, as in "Es ging los".
+pub(crate) fn refers_back(sentence: &str) -> bool {
+    const FIRST: &str = "\
+        aber also anschließend auch außerdem beide beides da dabei dadurch dafür dagegen daher \
+        dahin dahinter damit daneben dann daran darauf daraufhin daraus darin darum darunter \
+        davor dazu denn dennoch deren derselbe deshalb dessen dies diese diesem diesen dieser \
+        dieses doch er erst hier ihm ihn ihr ihre ihren jene jener jenes nachher schließlich \
+        sein seine seinen sie so sonst trotzdem und vorher zudem zuvor";
+    /// Also a little later, as in "Eine Woche später".
+    const EARLY: &str = "\
+        danach darauf davon dort dorthin folgenden gleichen nächsten selben später";
+    let is = |list: &str, word: &str| list.split_whitespace().any(|w| w == word);
+    let lower = sentence.to_lowercase();
+    words(&lower).next().is_some_and(|word| is(FIRST, word))
+        || words(&lower).take(4).any(|word| is(EARLY, word))
+}
+
+#[cfg(test)]
+mod tests;

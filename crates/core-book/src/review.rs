@@ -15,8 +15,12 @@ mod outline;
 mod pieces;
 mod places;
 mod presence;
+mod proof;
 mod shortlist;
 mod spread;
+// Until `write_review` calls it.
+#[cfg_attr(not(test), expect(dead_code))]
+mod story;
 #[cfg(test)]
 mod testing;
 mod titles;
@@ -34,3 +38,4 @@ pub use outline::{
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
 pub use shortlist::shortlist_review;
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
+pub use story::{ChapterTexts, ReviewWriters, TextRun};

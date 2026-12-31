@@ -5,6 +5,7 @@
 mod client;
 mod describer;
 mod judge;
+mod proof;
 #[cfg(any(test, feature = "test-server"))]
 pub mod server;
 mod suggest;
