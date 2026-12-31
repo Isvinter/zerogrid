@@ -38,8 +38,8 @@ fn pairs(place: impl Fn(usize) -> Option<[f64; 2]>) -> Sample {
             known.mark = known.mark.map(|judged| Judgement { mark, ..judged });
         });
     }
-    for number in 0..6 {
-        sample.input.photos[number].place = place(number);
+    for (number, photo) in sample.input.photos.iter_mut().take(6).enumerate() {
+        photo.place = place(number);
     }
     sample
 }
