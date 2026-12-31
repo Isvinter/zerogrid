@@ -57,14 +57,12 @@ fn near_the_line_it_fits_90_minutes_around() {
     let [begin, middle, end] = [0.0, 1.0, 2.0].map(|hours| Some(beside(after(hours), 100.0)));
     let of_it = |place| is_of_it(&times, place);
     assert_eq!(of_it(begin), [false, true, false, false, false]);
-    assert_eq!(of_it(middle), [false, false, true, false, false]);
+    assert_eq!(of_it(middle), [false, true, true, true, false]);
     assert_eq!(of_it(end), [false, false, false, true, false]);
 }
 
-/// Who rides from the front door passes the garden, but is not in it an hour later.
-#[test]
-fn a_photo_at_home_during_a_round_is_not_of_it() {
-    let s = Setup::new();
+/// By bike 20 km to the north and back, from 10 to 12 o'clock.
+fn round(s: &Setup) -> PhotoFrom {
     let start = utc("2026-06-10T08:00:00Z");
     let mut points = section(start, HERE, &[(20.0, 60)]);
     let mut back = points.clone();
@@ -73,7 +71,14 @@ fn a_photo_at_home_during_a_round_is_not_of_it() {
         point.time_ms = Some(start + 60 * MINUTE + n * 10_000);
     }
     points.extend(back);
-    let ride = PhotoFrom::Tour(s.import(Activity::Bike, points));
+    PhotoFrom::Tour(s.import(Activity::Bike, points))
+}
+
+/// Who rides from the front door passes the garden, but is not in it an hour later.
+#[test]
+fn a_photo_at_home_during_a_round_is_not_of_it() {
+    let s = Setup::new();
+    let ride = round(&s);
     let (home, turn) = (Some(beside(HERE, 100.0)), Some(north(HERE, 20_000.0)));
     let times = [
         ("a.jpg", at("10:01:00"), home),
@@ -81,9 +86,28 @@ fn a_photo_at_home_during_a_round_is_not_of_it() {
         ("c.jpg", at("11:00:00"), turn),
         ("d.jpg", at("11:59:00"), home),
         ("e.jpg", at("12:30:00"), home),
+        // The rider is just 1.2 km away 15 minutes before or after it, and then is not.
+        ("f.jpg", at("10:18:00"), home),
+        ("g.jpg", at("10:19:00"), home),
+        ("h.jpg", at("11:41:00"), home),
+        ("i.jpg", at("11:42:00"), home),
     ];
     let from = s.from(&photos(&times));
-    assert_eq!(from, [ride, PhotoFrom::None, ride, ride, ride]);
+    let none = PhotoFrom::None;
+    assert_eq!(from, [ride, none, ride, ride, ride, ride, none, none, ride]);
+}
+
+/// Half way out at 10:30, by a clock that is right, 6 minutes off, or an hour.
+#[test]
+fn on_the_way_a_wrong_clock_does_no_harm() {
+    let s = Setup::new();
+    let ride = round(&s);
+    let place = Some(beside(north(HERE, 10_000.0), 100.0));
+    let times = ["10:30:00", "10:24:00", "10:36:00", "09:30:00", "11:30:00"];
+    let names = ["a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg"];
+    let taken = names.into_iter().zip(times);
+    let taken: Vec<_> = taken.map(|(name, time)| (name, at(time), place)).collect();
+    assert_eq!(s.from(&photos(&taken)), [ride; 5]);
 }
 
 #[test]

@@ -13,10 +13,10 @@ const MINUTE_MS: i64 = 60_000;
 /// How long before the begin or after the end a photo was taken at most, if it does
 /// not say where.
 const UNPLACED_MS: i64 = 15 * MINUTE_MS;
-/// The same for one near the begin or the end of the line. It covers countries where the
-/// clock differs by an hour.
+/// The same for one near the line. It covers countries where the clock differs by an
+/// hour.
 pub const PLACED_MS: i64 = 90 * MINUTE_MS;
-/// How far from the line that is at most, and one taken on it from where it was then.
+/// How far from the line that is at most.
 pub const NEAR_M: f64 = 1200.0;
 
 /// How long before or after a recording one was taken that somebody put on it, at most.
@@ -125,11 +125,18 @@ impl Way {
             (before.max(after).max(0), end.0.saturating_sub(begin.0))
         });
         let nearest = away.min().filter(|(away, _)| *away <= most)?;
-        // Not from the whole line: on a round it is home that is near it.
         let utc = (taken.0).saturating_sub(i64::from(self.offset_min) * MINUTE_MS);
         let is_near = |[lat, lon]: [f64; 2]| {
-            let then = self.path.position_at(utc);
-            then.is_some_and(|then| haversine_m(lat, lon, then.0, then.1) <= NEAR_M)
+            let was_there = |ms: i64| {
+                let then = self.path.position_at(ms);
+                then.is_some_and(|then| haversine_m(lat, lon, then.0, then.1) <= NEAR_M)
+            };
+            // The ends of a round are at home, where others take photos meanwhile. Elsewhere
+            // a clock may be wrong.
+            let at_an_end = was_there(i64::MIN) || was_there(i64::MAX);
+            let around = [-UNPLACED_MS, 0, UNPLACED_MS];
+            let in_time = || around.iter().any(|by| was_there(utc.saturating_add(*by)));
+            self.path.is_near(lat, lon, NEAR_M) && (!at_an_end || in_time())
         };
         place.is_none_or(is_near).then_some(nearest)
     }

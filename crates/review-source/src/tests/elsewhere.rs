@@ -166,8 +166,7 @@ fn a_photo_on_a_wrong_recording_is_of_that_which_ran_meanwhile() {
     let may = s.walk("2026-05-10T08:00:00Z", 60);
     let other_year = s.walk("2025-06-10T08:00:00Z", 60);
     let taken = "2026:05:10 10:30:00";
-    // Where the tour was half an hour after its begin.
-    let near = Some(beside([HERE[0] + 2_000.0 / M_PER_DEG, HERE[1]], 100.0));
+    let near = Some(beside(HERE, 100.0));
     let far = Some(beside(HERE, 25_000.0));
     let meanwhile = s.attach(june, "a", &says(taken, near));
     let elsewhere = s.attach(june, "b", &says(taken, far));
