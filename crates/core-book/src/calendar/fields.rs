@@ -9,7 +9,7 @@ pub(super) const WIDTH: f32 = 297.0;
 pub(super) const HEIGHT: f32 = 210.0;
 /// Of the part with the photos; the strip is below it.
 pub(super) const PHOTOS: f32 = 168.0;
-/// Between two photos.
+/// Between two photos of a sheet.
 const GAP: f32 = 1.2;
 
 /// How a sheet is cut into fields. Left and right say where the narrower ones
@@ -72,61 +72,79 @@ impl Cut {
 /// In mm on the page, the largest first, the others from top to bottom and
 /// from left to right.
 pub fn fields(cut: Cut) -> Vec<Rect> {
+    fields_in(cut, PHOTOS, GAP)
+}
+
+/// The same for photos `height` mm high as a whole, with `gap` mm between two; as
+/// wide as the page.
+pub(crate) fn fields_in(cut: Cut, height: f32, gap: f32) -> Vec<Rect> {
+    let room = Room { height, gap };
     match cut {
-        Cut::One => grid(1, 1),
-        Cut::Halves => grid(2, 1),
-        Cut::WideLeft => large_and(1, 0.60, true),
-        Cut::WideRight => large_and(1, 0.60, false),
-        Cut::TwoRight => large_and(2, 0.62, true),
-        Cut::TwoLeft => large_and(2, 0.62, false),
-        Cut::ThreeTall => grid(3, 1),
-        Cut::ThreeRight => large_and(3, 0.67, true),
-        Cut::ThreeLeft => large_and(3, 0.67, false),
-        Cut::Four => grid(2, 2),
+        Cut::One => room.grid(1, 1),
+        Cut::Halves => room.grid(2, 1),
+        Cut::WideLeft => room.large_and(1, 0.60, true),
+        Cut::WideRight => room.large_and(1, 0.60, false),
+        Cut::TwoRight => room.large_and(2, 0.62, true),
+        Cut::TwoLeft => room.large_and(2, 0.62, false),
+        Cut::ThreeTall => room.grid(3, 1),
+        Cut::ThreeRight => room.large_and(3, 0.67, true),
+        Cut::ThreeLeft => room.large_and(3, 0.67, false),
+        Cut::Four => room.grid(2, 2),
     }
 }
 
-/// All of the same size.
-fn grid(columns: usize, rows: usize) -> Vec<Rect> {
-    let (w, h) = (nth_part(WIDTH, columns), nth_part(PHOTOS, rows));
-    (0..rows)
-        .flat_map(|row| (0..columns).map(move |column| (row as f32, column as f32)))
-        .map(|(row, column)| Rect {
-            x: column * (w + GAP),
-            y: row * (h + GAP),
-            w,
+/// What the photos of a page share.
+struct Room {
+    height: f32,
+    gap: f32,
+}
+
+impl Room {
+    /// All of the same size.
+    fn grid(&self, columns: usize, rows: usize) -> Vec<Rect> {
+        let (w, h) = (
+            self.nth_part(WIDTH, columns),
+            self.nth_part(self.height, rows),
+        );
+        (0..rows)
+            .flat_map(|row| (0..columns).map(move |column| (row as f32, column as f32)))
+            .map(|(row, column)| Rect {
+                x: column * (w + self.gap),
+                y: row * (h + self.gap),
+                w,
+                h,
+            })
+            .collect()
+    }
+
+    /// A large one with `share` of the width, and beside it `rows` smaller ones.
+    fn large_and(&self, rows: usize, share: f32, large_left: bool) -> Vec<Rect> {
+        let large = (WIDTH - self.gap) * share;
+        let small = WIDTH - self.gap - large;
+        let h = self.nth_part(self.height, rows);
+        let (large_x, small_x) = match large_left {
+            true => (0.0, large + self.gap),
+            false => (small + self.gap, 0.0),
+        };
+        let mut fields = vec![Rect {
+            x: large_x,
+            y: 0.0,
+            w: large,
+            h: self.height,
+        }];
+        fields.extend((0..rows).map(|row| Rect {
+            x: small_x,
+            y: row as f32 * (h + self.gap),
+            w: small,
             h,
-        })
-        .collect()
-}
+        }));
+        fields
+    }
 
-/// A large one with `share` of the width, and beside it `rows` smaller ones.
-fn large_and(rows: usize, share: f32, large_left: bool) -> Vec<Rect> {
-    let large = (WIDTH - GAP) * share;
-    let small = WIDTH - GAP - large;
-    let h = nth_part(PHOTOS, rows);
-    let (large_x, small_x) = match large_left {
-        true => (0.0, large + GAP),
-        false => (small + GAP, 0.0),
-    };
-    let mut fields = vec![Rect {
-        x: large_x,
-        y: 0.0,
-        w: large,
-        h: PHOTOS,
-    }];
-    fields.extend((0..rows).map(|row| Rect {
-        x: small_x,
-        y: row as f32 * (h + GAP),
-        w: small,
-        h,
-    }));
-    fields
-}
-
-/// The side of one of `count` photos beside each other.
-fn nth_part(whole: f32, count: usize) -> f32 {
-    (whole - GAP * (count as f32 - 1.0)) / count as f32
+    /// The side of one of `count` photos beside each other.
+    fn nth_part(&self, whole: f32, count: usize) -> f32 {
+        (whole - self.gap * (count as f32 - 1.0)) / count as f32
+    }
 }
 
 /// Of the photo on the cover: on the left, over the whole height.
@@ -240,6 +258,31 @@ mod tests {
         assert_eq!(cover_field(false).w, 205.0);
         assert_eq!(cover_field(true).h, 210.0);
         assert_eq!((cover_field(false).x, cover_field(false).y), (0.0, 0.0));
+    }
+
+    #[test]
+    fn photos_of_another_height_and_gap_fill_their_page_as_well() {
+        for cut in ALL {
+            assert_eq!(fields_in(cut, 168.0, 1.2), fields(cut), "{cut:?}");
+            let fields = fields_in(cut, 186.0, 1.6);
+            assert_eq!(fields.len(), cut.count(), "{cut:?}");
+            let end = |side: fn(&Rect) -> f32| fields.iter().map(side).fold(0.0, f32::max);
+            assert!(near(end(|f| f.x + f.w), 297.0), "{cut:?}");
+            assert!(near(end(|f| f.y + f.h), 186.0), "{cut:?}");
+            // All that no photo covers is the gaps, which may cross.
+            let photos: f32 = fields.iter().map(|f| f.w * f.h).sum();
+            let small = fields.last().unwrap().w;
+            let gaps = match cut {
+                Cut::One => 0.0,
+                Cut::Halves | Cut::WideLeft | Cut::WideRight => 186.0 * 1.6,
+                Cut::ThreeTall => 2.0 * 186.0 * 1.6,
+                Cut::TwoRight | Cut::TwoLeft => (186.0 + small) * 1.6,
+                Cut::ThreeRight | Cut::ThreeLeft => (186.0 + 2.0 * small) * 1.6,
+                Cut::Four => (186.0 + 297.0 - 1.6) * 1.6,
+            };
+            assert!((photos + gaps - 297.0 * 186.0).abs() < 0.5, "{cut:?}");
+        }
+        assert!(near(fields_in(Cut::ThreeRight, 186.0, 1.6)[1].h, 60.933));
     }
 
     #[test]

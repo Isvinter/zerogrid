@@ -14,7 +14,8 @@ const BESIDE: f32 = 0.25;
 /// How far down in the field the middle of the faces is: a little above its
 /// centre.
 const LEVEL: f32 = 0.45;
-/// The upper edge of the page, in mm, that the binding or its holes take.
+/// The upper edge of the page, in mm, that the binding or its holes take. On pages
+/// that are bound elsewhere it keeps faces away from where the sheet is cut.
 const BINDING: f32 = 10.0;
 /// By how many pixels air may be missing. A part begins at a whole pixel, so
 /// half of one is lost at times; the rest is for rounding.
@@ -119,7 +120,12 @@ pub fn frame(shot: &Shot, field: Rect) -> Framed {
 /// Without enough photos the last fields stay empty; photos without a field are
 /// left out.
 pub fn arrange(shots: &[Shot], cut: Cut) -> (Vec<usize>, f32) {
-    let fields = fields(cut);
+    arrange_in(shots, &fields(cut))
+}
+
+/// The same for the `fields` of any page, the largest first: at most 4 of them.
+pub(crate) fn arrange_in(shots: &[Shot], fields: &[Rect]) -> (Vec<usize>, f32) {
+    let fields = &fields[..fields.len().min(MOST)];
     let count = shots.len().min(fields.len());
     let area = |field: &Rect| field.w * field.h;
     let sheet: f32 = fields.iter().map(area).sum();
