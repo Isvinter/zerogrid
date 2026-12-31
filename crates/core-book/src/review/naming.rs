@@ -35,6 +35,10 @@ impl Sort {
             DayKind::Away | DayKind::Home => return None,
         })
     }
+
+    pub fn on_wheels(self) -> bool {
+        matches!(self, Sort::Bike | Sort::Longboard)
+    }
 }
 
 /// One for each chapter, no two of them the same.

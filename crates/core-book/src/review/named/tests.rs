@@ -1,4 +1,5 @@
 mod near_home;
+mod reached;
 mod speed;
 
 use std::cell::Cell;
@@ -7,12 +8,15 @@ use core_track::Activity;
 
 use super::*;
 use crate::review::testing::*;
-use crate::review::{Heights, NoGround, PhotoFrom, ReviewKind, ReviewTour};
+use crate::review::{DayKind, Heights, LinePoint, NoGround, PhotoFrom, ReviewKind, ReviewTour};
 
 /// A made-up map that counts how often it is asked.
 struct Drawn {
     places: Vec<Place>,
+    /// How high it is where; `None`: it has no heights.
+    ground: Option<fn([f64; 2]) -> f32>,
     asked: Cell<usize>,
+    asked_heights: Cell<usize>,
 }
 
 impl Ground for Drawn {
@@ -24,15 +28,30 @@ impl Ground for Drawn {
         near
     }
 
-    fn heights(&self, _: u8, _: u32, _: u32) -> Option<Heights> {
-        None
+    fn heights(&self, z: u8, x: u32, y: u32) -> Option<Heights> {
+        const SIDE: u32 = 256;
+        self.asked_heights.set(self.asked_heights.get() + 1);
+        let ground = self.ground?;
+        let all = f64::from(1u32 << z);
+        let pixel = |tile: u32, at: u32| f64::from(tile) + (f64::from(at) + 0.5) / f64::from(SIDE);
+        let metres = (0..SIDE * SIDE).map(|i| {
+            let (x, y) = (pixel(x, i % SIDE), pixel(y, i / SIDE));
+            let lat = std::f64::consts::PI * (1.0 - 2.0 * y / all);
+            ground([lat.sinh().atan().to_degrees(), x / all * 360.0 - 180.0])
+        });
+        Some(Heights {
+            side: SIDE,
+            metres: metres.collect(),
+        })
     }
 }
 
 fn drawn(places: Vec<Place>) -> Drawn {
     Drawn {
         places,
+        ground: None,
         asked: Cell::new(0),
+        asked_heights: Cell::new(0),
     }
 }
 
@@ -84,8 +103,12 @@ fn one_hike(top: [f64; 2], ele: f32) -> ReviewInput {
 }
 
 fn named(input: &ReviewInput, places: Vec<Place>) -> Named {
+    named_on(input, &drawn(places))
+}
+
+fn named_on(input: &ReviewInput, ground: &Drawn) -> Named {
     let outline = outlined(input, ReviewKind::Outdoor);
-    let named = name_places(input, &outline, &drawn(places));
+    let named = name_places(input, &outline, ground);
     assert_eq!(named.titles.len(), outline.chapters.len());
     let days = outline.chapters.iter().flat_map(dates);
     assert!(days.eq(named.days.iter().map(|(date, _)| *date)));
@@ -112,10 +135,6 @@ fn a_peak_is_at_the_highest_point() {
     let spitze = |metres, ele| vec![peak("Beispielspitze", beside(TOP, metres), ele)];
     let yes = Some("Beispielspitze, 2.104 m".to_owned());
     assert_eq!(told(2100.0, spitze(0.0, 2104)), yes);
-    assert_eq!(told(2100.0, spitze(149.5, 2104)), yes);
-    assert_eq!(told(2100.0, spitze(150.5, 2104)), None);
-    assert_eq!(told(2044.0, spitze(0.0, 2104)), yes);
-    assert_eq!(told(2043.0, spitze(0.0, 2104)), None);
     // Not one that was only passed.
     assert_eq!(told(2100.0, spitze(1_000.0, 1010)), None);
 }
@@ -132,7 +151,7 @@ fn a_peak_without_a_height_has_only_its_name() {
 fn of_two_peaks_the_clearly_higher_one_counts() {
     let two = |a: Option<i32>, b: Option<i32>| {
         let first = place(Peak, "Erster", beside(TOP, 20.0), a);
-        let second = place(Peak, "Zweiter", beside(TOP, -100.0), b);
+        let second = place(Peak, "Zweiter", beside(TOP, -70.0), b);
         told(2100.0, vec![first, second])
     };
     assert_eq!(two(Some(2070), Some(2100)), Some("Zweiter, 2.100 m".into()));
@@ -239,45 +258,6 @@ fn a_photo_far_from_the_peak_has_its_own_place() {
     assert_eq!(strip(&named, 100), Some("Dorf"));
     assert_eq!(strip(&named, 101), Some("Beispielspitze, 2.104 m"));
     assert_eq!(strip(&named, 102), Some("Beispielspitze, 2.104 m"));
-}
-
-/// Days without a recording: 12 photos of skiing, the first of them on the peak.
-fn ski_day(on_peak: usize, metres: f64) -> Named {
-    let mut input = at_home();
-    let valley = beside(TOP, 3_000.0);
-    let mut photos = views(100, date(2, 5), 12, "Skitour", valley);
-    for photo in &mut photos[..on_peak] {
-        photo.place = Some(beside(TOP, metres));
-    }
-    photos[11].place = None;
-    input.photos.extend(photos);
-    named(&input, vec![peak("Beispielspitze", TOP, 2104)])
-}
-
-#[test]
-fn without_a_recording_two_photos_tell_the_peak() {
-    let yes = Some("Beispielspitze, 2.104 m");
-    assert_eq!(strip(&ski_day(2, 149.5), 100), yes);
-    assert_eq!(strip(&ski_day(2, 149.5), 105), yes);
-    assert_eq!(strip(&ski_day(1, 0.0), 100), None);
-    assert_eq!(strip(&ski_day(2, 150.5), 100), None);
-    // Nobody knows where this one was.
-    assert_eq!(strip(&ski_day(2, 0.0), 111), None);
-}
-
-/// So it is with a recording that knows no heights.
-#[test]
-fn photos_tell_the_peak_of_a_tour_without_heights() {
-    let mut input = one_hike(TOP, 2100.0);
-    let map = || vec![peak("Beispielspitze", TOP, 2104)];
-    input.tours[0].line.iter_mut().for_each(|p| p.ele = None);
-    assert!(strip(&named(&input, map()), 100).is_some());
-    // With heights they say that it was lower.
-    input.tours[0]
-        .line
-        .iter_mut()
-        .for_each(|p| p.ele = Some(900.0));
-    assert_eq!(strip(&named(&input, map()), 100), None);
 }
 
 /// Who flies over a peak was not on it.

@@ -1,6 +1,7 @@
 //! Peaks, passes, huts, settlements and heights from the installed maps. They are only
 //! read, and what cannot be read is as if it were not installed.
 
+use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -14,8 +15,12 @@ use serde_json::{Map, Value};
 
 use crate::SourceError;
 use kept::{Kept, Tile};
+use languages::{has_several, name_of_hut, one_name};
+use once::{SAME_HUT_M, each_once};
 
 mod kept;
+mod languages;
+mod once;
 
 /// The zoom whose tiles have every peak and hut.
 const SPOT_ZOOM: u8 = 14;
@@ -25,12 +30,6 @@ const ENTRY_ZOOM: u8 = 10;
 const FARTHEST_M: f64 = 20_000.0;
 /// Rounded down, so that what is near is never left out.
 const M_PER_DEG: f64 = 110_000.0;
-/// Things of one name this near are one: neighbouring regions are of different days.
-const SAME_NAME_M: f64 = 100.0;
-/// Of a hut one has the house and another the entrance, and not quite the same name.
-const SAME_HUT_M: f64 = 200.0;
-/// And so near whatever their names.
-const SAME_SPOT_M: f64 = 10.0;
 /// How many bytes are kept of what the tiles have, and of entries.
 const PLACES_KEPT: usize = 32 << 20;
 const HEIGHTS_KEPT: usize = 64 << 20;
@@ -138,6 +137,7 @@ impl Maps {
         let [north, west] = position(z, f64::from(x), f64::from(y));
         let [south, east] = position(z, f64::from(x) + 1.0, f64::from(y) + 1.0);
         let mut found = Vec::new();
+        let mut german = HashMap::new();
         for (covers, index) in &self.indexes {
             if covers[0] > east || covers[2] < west || covers[1] > north || covers[3] < south {
                 continue;
@@ -155,9 +155,15 @@ impl Maps {
                         Some("amenity=restaurant") => self.is_hut(&hit.name, at),
                         subtype => entry_kind(hit.kind, subtype),
                     };
-                    let (Some(kind), Some(name)) = (kind, tidy(&hit.name)) else {
+                    let (Some(kind), Some(mut name)) = (kind, tidy(&hit.name)) else {
                         continue;
                     };
+                    if kind == PlaceKind::Town && has_several(&name) {
+                        let names = german
+                            .entry(tile_at(SPOT_ZOOM, at))
+                            .or_insert_with_key(|tile| self.german_towns(*tile));
+                        name = one_name(&name, names.get(&name).map(String::as_str));
+                    }
                     found.push(Place {
                         name,
                         kind,
@@ -168,6 +174,18 @@ impl Maps {
             }
         }
         found
+    }
+
+    /// What the map calls the settlements of a tile in German, by their names of all
+    /// languages, which are all the index has.
+    fn german_towns(&self, (z, x, y): Tile) -> HashMap<String, String> {
+        let layers = self.store.tiles(Layer::Basemap, z, x, y).into_iter();
+        let layers = layers.filter_map(|tile| decode_layer(&tile, "place"));
+        let names = layers.flat_map(|layer| layer.features).filter_map(|town| {
+            let name = |key| tidy(town.props.get(key)?.as_str()?);
+            Some((name("name")?, name("name_de")?))
+        });
+        names.collect()
     }
 
     /// Whether a restaurant is a hut: the index says of a hut with a kitchen only that it
@@ -210,7 +228,13 @@ impl Ground for Maps {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         let near = each_once(near).into_iter();
         near.take_while(|(away, _)| *away <= within_m)
-            .map(|(_, place)| place)
+            .map(|(_, mut place)| {
+                // Only now: by all its names a hut is known to be the same.
+                if place.kind == PlaceKind::Hut {
+                    place.name = name_of_hut(&place.name);
+                }
+                place
+            })
             .collect()
     }
 
@@ -240,7 +264,7 @@ fn peak(props: &Map<String, Value>, at: [f64; 2]) -> Option<Place> {
     let mut names = ["name_de", "name"].into_iter();
     let name = names.find_map(|key| tidy(props.get(key)?.as_str()?))?;
     Some(Place {
-        name,
+        name: one_name(&name, None),
         kind,
         at,
         ele: height(props),
@@ -284,56 +308,6 @@ fn tidy(name: &str) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// `near`, the nearest first, without what is there twice. The place is that of the
-/// nearer one, the name that of the one with a height.
-fn each_once(near: Vec<(f64, Place)>) -> Vec<(f64, Place)> {
-    let mut kept: Vec<(f64, Place)> = Vec::new();
-    for (away, place) in near {
-        // What is the same is about as far away.
-        let before = kept.iter_mut().rev();
-        let mut before = before.take_while(|(other, _)| away - other <= SAME_HUT_M);
-        match before.find(|(_, other)| same(other, &place)) {
-            Some((_, other)) => {
-                if other.ele.is_none() && place.ele.is_some() {
-                    other.name = place.name;
-                    other.ele = place.ele;
-                }
-            }
-            None => kept.push((away, place)),
-        }
-    }
-    kept
-}
-
-fn same(a: &Place, b: &Place) -> bool {
-    if a.kind != b.kind {
-        return false;
-    }
-    let apart = metres(a.at, b.at);
-    let of_one_name = match a.kind {
-        PlaceKind::Hut => apart <= SAME_HUT_M && alike(&a.name, &b.name),
-        _ => apart <= SAME_NAME_M && a.name == b.name,
-    };
-    apart <= SAME_SPOT_M || of_one_name
-}
-
-/// Whether two names are the same but for how they are written, or one has more words to
-/// it, as the name in another language.
-fn alike(a: &str, b: &str) -> bool {
-    let words = |name: &str| {
-        let name = name.to_lowercase().replace('ä', "ae");
-        let name = name.replace('ö', "oe").replace('ü', "ue");
-        format!(" {} ", normalize(&name))
-    };
-    let (one, other) = (words(a), words(b));
-    let none = |name: &str| name.trim().is_empty();
-    if none(&one) || none(&other) {
-        return a == b;
-    }
-    let whole = |name: &str| name.replace(' ', "");
-    one.contains(&other) || other.contains(&one) || whole(&one) == whole(&other)
-}
-
 fn metres(a: [f64; 2], b: [f64; 2]) -> f64 {
     haversine_m(a[0], a[1], b[0], b[1])
 }
@@ -343,6 +317,15 @@ fn position(zoom: u8, x: f64, y: f64) -> [f64; 2] {
     let side = f64::from(1u32 << zoom);
     let lat = (PI * (1.0 - 2.0 * y / side)).sinh().atan().to_degrees();
     [lat, x / side * 360.0 - 180.0]
+}
+
+/// The tile of a zoom a place is on.
+fn tile_at(zoom: u8, [lat, lon]: [f64; 2]) -> Tile {
+    let side = f64::from(1u32 << zoom);
+    let lat = lat.clamp(-85.06, 85.06).to_radians();
+    let y = (1.0 - lat.tan().asinh() / PI) / 2.0 * side;
+    let part = |value: f64| value.clamp(0.0, side - 1.0) as u32;
+    (zoom, part((lon + 180.0) / 360.0 * side), part(y))
 }
 
 /// All tiles of a zoom that something within `within_m` can be on, also beyond the

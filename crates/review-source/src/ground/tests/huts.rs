@@ -70,7 +70,7 @@ fn a_hut_of_map_and_index_is_there_once() {
         ("name", Text("Müller-Hütte - Rifugio Esempio")),
         ("ele", Whole(2306)),
     ];
-    let once = owned(&[("Müller-Hütte - Rifugio Esempio", Some(2306))]);
+    let once = owned(&[("Müller-Hütte", Some(2306))]);
     let here = spot([2048, 2048]);
     for name in [
         "Müller-Hütte - Rifugio Esempio",

@@ -33,18 +33,32 @@ fn height(point: &LinePoint) -> Option<f32> {
 
 /// How many metres a line comes by a place.
 pub(super) fn distance(line: &[LinePoint], place: [f64; 2]) -> f64 {
-    let points = line.iter().map(|point| flat(place, point.at));
+    let flat = plan(place);
+    let points = line.iter().map(|point| flat(point.at));
     let nearest = points.clone().map(|[x, y]| x.hypot(y));
     let nearest = nearest.fold(f64::INFINITY, f64::min);
     let pairs = points.clone().zip(points.skip(1));
     pairs.map(|(a, b)| between(a, b)).fold(nearest, f64::min)
 }
 
+/// Which point of a line is nearest to a place, the first of equal ones.
+pub(super) fn nearest(line: &[LinePoint], place: [f64; 2]) -> Option<usize> {
+    let flat = plan(place);
+    let away = line.iter().map(|point| {
+        let [x, y] = flat(point.at);
+        x.hypot(y)
+    });
+    let nearest = away.enumerate().min_by(|a, b| a.1.total_cmp(&b.1));
+    nearest.map(|(at, _)| at)
+}
+
 /// East and north of a place in metres, as on a plan; that does for what is near.
-fn flat(place: [f64; 2], at: [f64; 2]) -> [f64; 2] {
-    let east = (at[1] - place[1] + 540.0).rem_euclid(360.0) - 180.0;
+fn plan(place: [f64; 2]) -> impl Fn([f64; 2]) -> [f64; 2] {
     let shrunk = place[0].to_radians().cos();
-    [east * shrunk * M_PER_DEG, (at[0] - place[0]) * M_PER_DEG]
+    move |at| {
+        let east = (at[1] - place[1] + 540.0).rem_euclid(360.0) - 180.0;
+        [east * shrunk * M_PER_DEG, (at[0] - place[0]) * M_PER_DEG]
+    }
 }
 
 /// How far the way from `a` to `b` is from the origin.
@@ -59,18 +73,18 @@ fn between(a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] + way[0] * part).hypot(a[1] + way[1] * part)
 }
 
-/// Whether the line is locally highest where it comes by a place: from there it falls on
-/// both sides, or on one if it begins or ends there.
-pub(super) fn is_crest(line: &[LinePoint], place: [f64; 2]) -> bool {
+/// How high the line is where it comes by a place, if it is locally highest there: it
+/// falls on both sides, or on one if it begins or ends there.
+pub(super) fn crest(line: &[LinePoint], place: [f64; 2]) -> Option<f32> {
+    let flat = plan(place);
     let known = line.iter().filter_map(|point| {
-        let [x, y] = flat(place, point.at);
+        let [x, y] = flat(point.at);
         Some((x.hypot(y), height(point)?))
     });
     let known: Vec<(f64, f32)> = known.collect();
     let nearest = (0..known.len()).min_by(|a, b| known[*a].0.total_cmp(&known[*b].0));
-    let Some(nearest) = nearest else {
-        return false;
-    };
+    // Further away the heights are those of somewhere else.
+    let nearest = nearest.filter(|nearest| known[*nearest].0 <= KNOWN_WAY_M)?;
     let near = |at: &usize| known[*at].0 <= CREST_WITHIN_M;
     let before = (0..nearest).rev().take_while(near);
     let after = (nearest + 1..known.len()).take_while(near);
@@ -85,7 +99,8 @@ pub(super) fn is_crest(line: &[LinePoint], place: [f64; 2]) -> bool {
         falls(height, known[..crest].iter().rev()),
         falls(height, known[crest + 1..].iter()),
     ];
-    !sides.contains(&Some(false)) && sides.contains(&Some(true))
+    let is_crest = !sides.contains(&Some(false)) && sides.contains(&Some(true));
+    is_crest.then_some(height)
 }
 
 /// Whether a line falls from a height before it rises above it; `None` if it does
