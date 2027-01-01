@@ -75,8 +75,8 @@ export class RowsPlace {
 
   /** The part of a row, or what of it can take the focus. */
   focus(key: string, part: string): boolean {
-    // A title the core did not take is in its field.
-    const names = [part, ...(part === "title" ? ["field"] : []), "more", "back", "fold"];
+    // A title the core did not take is in its field, and a picture may be folded away.
+    const names = [part, ...(part === "title" ? ["field"] : part.startsWith("photo ") ? ["photos"] : []), "more", "back", "fold"];
     const parts = names.map((name) => (name === "" ? null : this.element(key, name)));
     const target = parts.find((one) => visible(one));
     target?.focus({ preventScroll: true });

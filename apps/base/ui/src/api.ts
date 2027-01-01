@@ -2164,6 +2164,8 @@ export interface ReviewDay {
   /** A tour goes on that began on a day before. */
   goes_on: boolean;
   photos: number;
+  /** Another one whenever these are other photos; empty without any. */
+  photos_key: string;
   ticked: boolean;
 }
 
@@ -2205,6 +2207,17 @@ export interface ReviewList {
 
 /** Where a day of a list is: in a chapter, a recording in between, or a day in no chapter. */
 export type ReviewAt = { day: { chapter: string; date: string } } | { between: string } | { loose: string };
+
+/** A row with photos; `left_out`: its place there. */
+export type ReviewRow = ReviewAt | { left_out: number };
+
+/** A photo of a row. */
+export interface DayPhoto extends LibraryHit {
+  /** "2027-08-03" */
+  day: string;
+  /** "14:05"; `null` if only the day is known. */
+  clock: string | null;
+}
 
 /** One change of the list, see `review/edit.rs`. */
 export type ReviewEdit =
@@ -2266,6 +2279,8 @@ export const reviews = {
   compose: (asked: ReviewAsked) => invoke<string>("review_compose", { asked }),
   /** With a list it takes some seconds the first time, and if tours or photos changed since. */
   open: (id: string) => invoke<OpenReview>("review_open", { id }),
+  /** Those of a row that are there, in the order of time. */
+  dayPhotos: (id: string, at: ReviewRow) => invoke<DayPhoto[]>("review_day_photos", { id, at }),
   /** Answers all of it, as titles of other chapters can change too. */
   edit: (id: string, edit: ReviewEdit) => invoke<OpenReview>("review_edit", { id, edit }),
   /** Makes the list from what there is now; what the user changed stays. */

@@ -12,15 +12,15 @@ const LOST: &str = "Ein Kapitel mit eigenem Titel oder Stichworten ist weggefall
 
 impl Year {
     /// Takes the disk with the photos of the days outdoors off.
-    fn unplug(&self) {
+    pub(super) fn unplug(&self) {
         fs::rename(&self.path, self.path.with_file_name("away")).unwrap();
     }
 
-    fn plug_in(&self) {
+    pub(super) fn plug_in(&self) {
         fs::rename(self.path.with_file_name("away"), &self.path).unwrap();
     }
 
-    fn read_folders(&self) {
+    pub(super) fn read_folders(&self) {
         crate::library::tests::read_all(&self.s.place, &self.s.accounts);
     }
 

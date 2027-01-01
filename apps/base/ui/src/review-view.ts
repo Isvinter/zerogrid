@@ -112,6 +112,12 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       edits: this.edits,
       make: (id) => this.makeBook(id),
       models: () => books.models(),
+      photos: (id, at) => reviews.dayPhotos(id, at),
+      photosFailed: (e) => {
+        const text = host.describeError(e);
+        // The page hears of the other account, or that the review is gone, by itself.
+        if (!isGone(e) && !hasMoved(e)) this.chapters.tell(text, true);
+      },
       sportOf: (tour) => host.sportOf(tour),
       changeSport: (id, tours, sport) => this.changeSport(id, tours, sport),
       check: () => {

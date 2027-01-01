@@ -197,6 +197,81 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     return allTrue({ first, back: same(dates(back), wanted), titles: same(titles, [OWN_TITLE, ...PROPOSED.slice(1)]), focus: focused() !== "" }, { titles, now: dates(back) });
   });
 
+  await run("photos_of_a_day_unfolded", async () => {
+    // With photos of its tour, and with some of the folder.
+    const [sea, peak] = [on(june, "06-15"), on(june, "06-08")];
+    const photos = (key: string) => part(key, "photos");
+    const isUnfolded = (key: string) => photos(key).getAttribute("aria-expanded") === "true";
+    const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-pictures > button")];
+    const isLoaded = (picture: HTMLImageElement | null) => picture !== null && picture.complete && picture.naturalWidth > 0;
+    /** As many as its line says, each with its picture. They load once they are in sight. */
+    const loaded = async (key: string) => {
+      const count = Number.parseInt(photos(key).textContent!, 10);
+      await until("the small pictures", () => pictures(key).length === count, SHOWN_MS);
+      for (const picture of pictures(key)) {
+        picture.scrollIntoView({ block: "nearest" });
+        await until("a small picture", () => isLoaded(picture.querySelector("img")), SHOWN_MS);
+      }
+      return pictures(key);
+    };
+    enterOn(photos(sea));
+    const own = await loaded(sea);
+    photos(peak).scrollIntoView({ block: "center" });
+    const top = photos(peak).getBoundingClientRect().top;
+    click(photos(peak));
+    // The line that was clicked stays, whoever has the focus.
+    const held = Math.abs(photos(peak).getBoundingClientRect().top - top) < 1;
+    const ofFolder = await loaded(peak);
+    const both = isUnfolded(sea) && own.length === 4 && ofFolder.length === 3 && focused() === `${sea} photos`;
+
+    // They stay while the list changes, also where the day is dragged to.
+    await list.change(() => click(part(sea, "tick")));
+    await list.change(() => click(part(sea, "tick")));
+    const same_ones = pictures(sea).every((picture, i) => picture === own[i]);
+    await list.change(() => {
+      const day = new Held(peak);
+      day.over(part(chapterKey(summer), "title"));
+      day.release();
+    });
+    const along = (await loaded(on(summer, "06-08"))).length === 3;
+    await list.change(() => inMenu(on(summer, "06-08"), "move", `to-${june}`));
+    const stays = same_ones && along && (await loaded(peak)).length === 3 && isUnfolded(sea);
+
+    const large = () => document.querySelector<HTMLElement>("#review-list .library-photo");
+    /** The photo of this small picture is there in full. */
+    const isLarge = (at: number) => {
+      const picture = large()?.querySelector<HTMLImageElement>(".library-photo-picture img") ?? null;
+      const id = own[at]!.dataset.part!.split(" ")[1]!.slice(1);
+      return isLoaded(picture) && picture!.src.includes(id) && !picture!.src.includes("thumb");
+    };
+    click(own[1]!);
+    await until("the photo in large", () => isLarge(1), SHOWN_MS);
+    const taken = large()!.querySelector("header strong")!.textContent!.startsWith(`15. Juni ${year}`) && !takes(part(sea, "tick"));
+    pressKey("ArrowRight");
+    await until("the next one", () => isLarge(2), SHOWN_MS);
+    click($("review-photo-next"));
+    await until("the last one", () => isLarge(3), SHOWN_MS);
+    const last = button("review-photo-next").disabled && !button("review-photo-prev").disabled;
+    pressKey("Escape");
+    const back = large() === null && document.activeElement === own[3] && takes(own[3]!);
+    pressKey("Home");
+    enterOn(document.activeElement as HTMLElement);
+    await until("the first one", () => isLarge(0), SHOWN_MS);
+    click($("review-photo-close"));
+    const closed = back && large() === null && document.activeElement === own[0];
+
+    click(photos(sea));
+    photos(peak).focus();
+    pressKey(" ");
+    const folded = !isUnfolded(sea) && !isUnfolded(peak) && all("#review-list .review-pictures").length === 0;
+    // Who leaves the review finds them folded.
+    click(photos(sea));
+    await loaded(sea);
+    await openView("tours");
+    list = await openList(view, id());
+    return allTrue({ held, both, stays, taken, last, closed, folded, left: !isUnfolded(sea) });
+  });
+
   await run("split_joined_and_a_chapter_of_its_own", async () => {
     const split = await list.change(() => inMenu(on(june, "06-15"), "split"));
     const two = split.chapters.length === 6 && same([daysOf(split, june), dates(split)[3]], [["06-08"], ["06-15", "06-29"]]);

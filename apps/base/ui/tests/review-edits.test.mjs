@@ -87,6 +87,29 @@ async function rig(t) {
 const code = (what) => JSON.stringify(what);
 const words = (r, chapter = 0) => r.last().chapters[chapter].keywords;
 
+test("what is asked of the list waits for the changes before it, and for nobody who left", async (t) => {
+  const r = await rig(t);
+  const dates = (now) => now.chapters[0].days.map(({ date }) => date).join(" ");
+  const change = r.edits.send("r", leaveOut(dayKey("a", "2027-05-01")));
+  const asked = r.edits.ask("r", (now) => Promise.resolve(dates(now)));
+  await r.settle();
+  assert.equal(r.waiting().length, 1);
+  await r.answer();
+  assert.deepEqual([await change, await asked], ["made", "2027-05-02"]);
+  // There is nothing to ask about, or it cannot be answered: what comes after it goes on.
+  assert.equal(await r.edits.ask("r", () => null), null);
+  await assert.rejects(r.edits.ask("r", () => Promise.reject({ code: "io" })), { code: "io" });
+  // It is no change that closing would wait for.
+  let over;
+  const long = r.edits.ask("r", () => new Promise((resolve) => (over = resolve)));
+  await r.settle();
+  assert.equal(await r.edits.stored("r"), true);
+  const next = r.edits.ask("r", (now) => Promise.resolve(dates(now)));
+  r.edits.forget("r");
+  over("late");
+  assert.deepEqual([await long, await next], ["late", null]);
+});
+
 test("quick clicks are stored one after the other, none is lost", async (t) => {
   const r = await rig(t);
   void r.tick("chapter a", false);

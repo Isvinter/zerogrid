@@ -1904,6 +1904,8 @@ export const de = {
   "reviews.list.pages.many": "etwa {n} Seiten",
   "reviews.list.photos.one": "{n} Foto",
   "reviews.list.photos.many": "{n} Fotos",
+  "reviews.list.photos.of": "{photos} vom {day}, {name}",
+  "reviews.list.photo": "Foto {n} von {all}, {taken}",
   "reviews.list.between": "Dazwischen",
   "reviews.list.between.note": "Diese Aufzeichnungen haben keine eigenen Seiten. Am Ende des Buchs stehen sie als Balken je Monat, solange hier ein Haken ist.",
   "reviews.list.loose": "Weitere Tage",

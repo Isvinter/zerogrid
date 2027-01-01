@@ -103,6 +103,14 @@ export class ReviewEdits {
     });
   }
 
+  /** Asks the core for something of the list as it has it then; `null`: there is nothing to ask for, or nobody waits for it. */
+  ask<T>(id: string, ask: (now: ReviewList) => Promise<T> | null): Promise<T | null> {
+    return this.after(id, false, async (isOpen) => {
+      const now = isOpen() ? this.last.get(id)?.list : null;
+      return now ? ask(now) : null;
+    });
+  }
+
   send(id: string, step: Step): Promise<Sent> {
     this.commit(id);
     return this.change(id, step);

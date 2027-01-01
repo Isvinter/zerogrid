@@ -2,6 +2,7 @@
 //! are told in words where it shows them.
 
 mod list;
+mod photos;
 mod sources;
 
 use std::fmt;
@@ -16,6 +17,8 @@ use uuid::Uuid;
 #[cfg(test)]
 pub(super) use self::list::DayForm;
 pub(super) use self::list::{ListForm, list};
+pub(super) use self::photos::photos_at;
+pub use self::photos::{DayPhoto, RowAt};
 pub use self::sources::ReviewForm;
 use crate::making::{Step, code_of, code_of_unread};
 

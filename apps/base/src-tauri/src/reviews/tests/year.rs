@@ -35,7 +35,7 @@ pub(in crate::reviews) const PLAIN: How = How {
 
 pub(in crate::reviews) struct Year {
     pub s: Setup,
-    zone: jiff::tz::TimeZone,
+    pub zone: jiff::tz::TimeZone,
     /// The photo folder of the days outdoors, which is ticked as such.
     pub outdoor: Uuid,
     pub path: PathBuf,
