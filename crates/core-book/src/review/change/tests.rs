@@ -2,6 +2,7 @@
 //! is refused are in the parts.
 
 mod pages;
+mod random;
 mod refused;
 mod stored;
 

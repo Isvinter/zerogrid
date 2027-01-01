@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::back::{gives_colour, is_as_proposed};
 use super::pages::{on_page, set_anew, with_fields};
+use crate::calendar::choice::OnPage;
 use crate::review::colours::Coloured;
 use crate::review::told::tell;
 use crate::review::{Review, ReviewPage, ReviewTold};
@@ -45,19 +46,22 @@ pub(super) fn renew_chapter(
     chapter: usize,
     has_moved: bool,
 ) {
-    let sorted = |review: &Review, page| {
-        let mut photos = on_page(review, ReviewPage::Photos(chapter, page));
+    let sorted = |photos: &OnPage| {
+        let mut photos = photos.clone();
         photos.sort_unstable();
         photos
     };
     let mut is_new = Vec::new();
     for page in 0..new.chapters[chapter].pages.len() {
-        let (before, now) = (sorted(old, page), sorted(new, page));
-        is_new.push(before.iter().flatten().ne(now.iter().flatten()));
-        // One that is as it was made has the cut of then.
-        let is_as_made =
-            || is_as_proposed(new, proposed, ReviewPage::Photos(chapter, page)) == Some(true);
-        if before != now && !new.chapters[chapter].pages[page].cut_picked && !is_as_made() {
+        let at = ReviewPage::Photos(chapter, page);
+        let (before, now) = (on_page(old, at), on_page(new, at));
+        // One that is as it was made has the cut of then, and also the place: of two that
+        // are as good that depends on the order.
+        let is_as_made = before != now && is_as_proposed(new, proposed, at) == Some(true);
+        let (before, now) = (sorted(&before), sorted(&now));
+        let has_others = before.iter().flatten().ne(now.iter().flatten());
+        is_new.push(has_others || is_as_made);
+        if before != now && !new.chapters[chapter].pages[page].cut_picked && !is_as_made {
             set_anew(new, chapter, page);
         }
     }

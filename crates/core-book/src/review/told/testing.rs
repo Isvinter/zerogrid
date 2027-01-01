@@ -119,7 +119,9 @@ pub fn finished(kind: ReviewKind) -> Finished {
         &[&[(2, 1), (2, 2)], &[(9, 1)], &[(16, 1), (16, 2)]],
     );
     year.review.cover.photo = Some(of_day(8, 5, 3));
-    year.review.numbers.photo = Some(of_day(2, 20, 3));
+    // A book for the family has no such page.
+    let counts = kind != ReviewKind::Family;
+    year.review.numbers.photo = counts.then(|| of_day(2, 20, 3));
     year.told = told_of(&year.review, &year.outline, &year.input, &year.named);
     for chapter in 0..year.review.chapters.len() {
         tell(&mut year.review, &year.told, chapter, |_| true);

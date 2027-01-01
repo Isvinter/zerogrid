@@ -339,6 +339,18 @@ fn a_whole_page_goes_back_to_what_was_made() {
     assert!(book.review == book.proposed);
 }
 
+/// Of two places that are as good the first is told, so the order counts.
+#[test]
+fn a_page_that_goes_back_has_the_place_of_then() {
+    let mut book = book();
+    assert_eq!(book.below(0, 0)[1], "Dorf 10");
+    let page = &mut book.review.chapters[0].pages[0];
+    page.photos.swap(0, 1);
+    page.place = "Kogel 12, 2.000 m".into();
+    book.change(back(Photos(0, 0)));
+    assert!(book.review == book.proposed);
+}
+
 #[test]
 fn whoever_came_for_a_photo_goes_home_for_it() {
     let mut book = book();
