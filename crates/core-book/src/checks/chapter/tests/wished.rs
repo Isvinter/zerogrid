@@ -165,6 +165,7 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         // What it hangs on.
         ("Die 5 Hütten, die bitte nicht erwähnen", FIVE),
         ("Dass es 5 Hütten gab, soll nicht im Text stehen", FIVE),
+        ("Dass es 5 Hütten gab, geht die Leser nichts an", FIVE),
         ("Es gab 5 Hütten. Das bitte weglassen.", FIVE),
         ("Wie müde alle waren, muss niemand wissen", TIRED),
         // Left out in other words.
@@ -178,6 +179,7 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         ("Alle waren müde. Aber das behalten wir für uns.", TIRED),
         ("Die Gruppe würde ich lassen", GROUP),
         ("Die 5 Hütten sind erfunden", FIVE),
+        ("Kappe die 5 Hütten", FIVE),
         ("Ersetze das Musterjoch durch den Beispielkogel", JOCH),
         ("Waren es wirklich 5 Hütten?", FIVE),
         ("Niemand war müde", TIRED),
@@ -190,6 +192,8 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         // Numbers of an order.
         ("Schreibe 5 kurze, knappe Sätze", FIVE),
         ("In 2-5 Sätzen bitte", FIVE),
+        ("Die 5 Sätze reichen", FIVE),
+        ("Lieber 5 kurze, lebendige Sätze", FIVE),
         ("Fünf Zeilen reichen", FIVE),
         ("nur 7 Wörter", SEVEN),
         ("Nenne 5 Hütten", FIVE),
@@ -259,3 +263,26 @@ fn a_reason_says_what_is_wrong() {
 }
 
 const START: &str = "Im August ging es los.";
+
+/// The ways to say it that a model may find, once it knows that it may not say "wir".
+#[test]
+fn an_evening_that_a_wish_tells_passes_in_many_words() {
+    let rules = ChapterRules {
+        wish: "Schreib, dass wir am letzten Abend in der Wirtschaft 'Zum Goldenen Anker' saßen.",
+        ..rules(FACTS)
+    };
+    for good in [
+        "Der letzte Abend klang in der Wirtschaft „Zum Goldenen Anker“ aus.",
+        "Am letzten Abend saßen alle in der Wirtschaft „Zum Goldenen Anker“.",
+        "Zum Schluss ging es in die Wirtschaft 'Zum Goldenen Anker'.",
+        "Und am letzten Abend stand das Rad vor der Wirtschaft “Zum Goldenen Anker”.",
+        "Am letzten Abend wartete der »Goldene Anker«, eine Wirtschaft am Hafen.",
+    ] {
+        assert_eq!(rules.sentence(good), Ok(()), "{good}");
+        let text = GOOD.replace("Einmal lag sogar der Beispielkogel am Weg.", good);
+        assert!(rules.whole(&text).is_ok(), "{:?}", rules.whole(&text));
+    }
+    let we = "Am letzten Abend saßen wir in der Wirtschaft „Zum Goldenen Anker“.";
+    let reason = rules.sentence(we).unwrap_err();
+    assert!(reason.contains("„der Abend klang in … aus“"), "{reason}");
+}

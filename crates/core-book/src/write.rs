@@ -25,7 +25,7 @@ mod again;
 mod wish;
 
 pub use again::{WISH_CHARS, Which, rewrite};
-pub(crate) use wish::Wish;
+pub(crate) use wish::{Wish, without_quotes};
 
 /// How often a text is asked for before it stays plain.
 const TRIES: usize = 2;

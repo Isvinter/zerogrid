@@ -1,21 +1,26 @@
 //! The text of one chapter of a finished review, written again.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::sync::atomic::AtomicBool;
 
 use uuid::Uuid;
 
 use super::facts::keywords_in;
-use super::orders::{again_told, own_for_the_prover, wish_for_the_prover};
+use super::orders::{LACKS_THE_WISH, again_told, own_for_the_prover, wish_for_the_prover};
 use super::story::{Subject, write_all};
 use super::texts::unsaid_but;
 use super::{ChapterTexts, ChapterTold, ReviewWriters, TextRun};
-use crate::checks::{same, split};
+use crate::checks::{has_some, news_of, same, shared, split};
 use crate::work::{Halt, OnGone};
 use crate::write::{Wish, one_line, without_marks};
 
 /// So many words at the start of two texts make them begin alike.
 const BEGINNING: usize = 2;
+/// A text that has more than so many of a hundred words as they stand in the one of now is
+/// nearly that one. Twelve that a model wrote without a wish had 0 to 27 (four of them), 52 to
+/// 60 (three) and 72 to 90 (five); those with 90 had only a few other words.
+const MOST_SHARED: usize = 50;
 
 /// What a chapter is told from a second time.
 pub struct Rewriting<'a> {
@@ -55,17 +60,37 @@ pub fn rewrite_chapter(
     writers: &ReviewWriters,
     stop: &AtomicBool,
 ) -> Result<Option<String>, Halt> {
+    Ok(rewrite_chapter_in_steps(of, writers, stop)?.0)
+}
+
+/// One step on the way to a text of [`rewrite_chapter`]. It is private, so it has no `Debug`.
+pub struct Attempt {
+    /// Whether the prover read this of the answer before, else it is an answer of the writer.
+    pub read: bool,
+    pub text: String,
+    /// What was said against it, in German.
+    pub against: Vec<String>,
+}
+
+/// [`rewrite_chapter`] with all that was tried, for those who want to see how it works.
+pub fn rewrite_chapter_in_steps(
+    of: &Rewriting,
+    writers: &ReviewWriters,
+    stop: &AtomicBool,
+) -> Result<(Option<String>, Vec<Attempt>), Halt> {
     // What nobody reads is no proposal.
     if writers.writer.is_none() || writers.prover.is_none() {
-        return Ok(None);
+        return Ok((None, Vec::new()));
     }
     let Rewriting {
         told, near_home, ..
     } = of;
-    let again = Again {
+    let mut again = Again {
         now: one_line(&without_marks(of.now)),
         is_own: of.own,
         wish: Wish::of(of.wish),
+        news: Vec::new(),
+        attempts: RefCell::default(),
     };
     let says_something = !(again.own().is_empty() && again.wish.is_empty());
     // What is too little for a text may be enough together with the words of the user.
@@ -73,6 +98,7 @@ pub fn rewrite_chapter(
         true => &told.plain,
         false => &told.facts,
     };
+    again.news = news_of(again.wish.said(), facts, &again.now);
     let places = told.days.iter().flat_map(|day| &day.places);
     let unsaid = unsaid_but(near_home, places, keywords_in(facts));
     let subject = Subject {
@@ -90,9 +116,12 @@ pub fn rewrite_chapter(
         on_gone: OnGone::Stop,
     };
     let mut done = ChapterTexts::new();
-    write_all(&[subject], writers, &mut done, &run)?;
+    let subjects = [subject];
+    write_all(&subjects, writers, &mut done, &run)?;
     let text = done.values().find_map(|text| text.text());
-    Ok(text.map(str::to_owned))
+    let attempts = subjects.into_iter().filter_map(|subject| subject.again);
+    let attempts = attempts.flat_map(|again| again.attempts.into_inner());
+    Ok((text.map(str::to_owned), attempts.collect()))
 }
 
 /// What there is beside the facts when a chapter is not written for the first time.
@@ -101,6 +130,9 @@ pub(super) struct Again {
     now: String,
     is_own: bool,
     pub wish: Wish,
+    /// Words that show that a text has what the wish tells, empty if it tells nothing.
+    news: Vec<String>,
+    attempts: RefCell<Vec<Attempt>>,
 }
 
 impl Again {
@@ -130,9 +162,42 @@ impl Again {
         self.wish.not_repeated(text).err()
     }
 
-    /// What to do better if nobody wished for anything and a text begins like that of now.
-    /// That is dull, but not wrong.
-    pub fn begins_alike(&self, text: &str) -> Option<String> {
+    pub fn has_wished(&self, text: &str) -> bool {
+        has_some(text, &self.news)
+    }
+
+    /// What to do better in a text that breaks no rule but is not what was asked for: it has
+    /// nothing of what the wish tells, or without a wish is nearly the text of now.
+    pub fn falls_short(&self, text: &str) -> Vec<String> {
+        let lacks = (!self.has_wished(text)).then(|| LACKS_THE_WISH.to_owned());
+        let same = (self.shares(text) > MOST_SHARED).then(|| {
+            "Das ist fast der Text von vorher: Erzähle es mit anderen Sätzen und anderen \
+             Verben."
+                .to_owned()
+        });
+        let all = [lacks, same, self.begins_alike(text)];
+        all.into_iter().flatten().collect()
+    }
+
+    /// So many of a hundred words are those of now. With a wish that is no matter.
+    pub fn shares(&self, text: &str) -> usize {
+        match self.wish.is_empty() {
+            true => shared(text, &self.now),
+            false => 0,
+        }
+    }
+
+    pub fn tried(&self, read: bool, text: &str, against: Vec<String>) {
+        let text = text.to_owned();
+        let attempt = Attempt {
+            read,
+            text,
+            against,
+        };
+        self.attempts.borrow_mut().push(attempt);
+    }
+
+    fn begins_alike(&self, text: &str) -> Option<String> {
         let beginning = |text: &str| {
             let words = text.split_whitespace().take(BEGINNING);
             words.collect::<Vec<_>>().join(" ")

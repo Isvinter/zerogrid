@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
+use super::another::{WITHOUT_WE, is_us, speaks_of_us};
 use super::margins::{margins, margins_typed};
 use super::wished::{Told, is_order};
 use super::{EXAMPLE, ORDERED, REPEATED, Unsaid, words};
@@ -146,9 +147,13 @@ impl ChapterRules<'_> {
         }
         let said = format!("{told}\n{asked}").to_lowercase();
         if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
-            return Err(format!(
-                "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
-            ));
+            let reason = "Der Text sagt, was war, nicht, wer es war.";
+            // Else the writer would leave out all that was told with it.
+            let how = match is_us(word) && speaks_of_us(&told) {
+                true => format!(" {WITHOUT_WE}"),
+                false => String::new(),
+            };
+            return Err(format!("Schreibe ohne „{word}“: {reason}{how}"));
         }
         Ok(())
     }
@@ -157,10 +162,8 @@ impl ChapterRules<'_> {
 /// Whether a word tells of somebody who was there, but not of whom. A group may be told if
 /// the user `said` something of it.
 fn speaks(word: &str, said: &str) -> bool {
-    const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
-                      wir uns unser unsere unserem unseren unserer unseres man";
     let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
-    WE.split_whitespace().any(|we| we == word) || is_group(word) && !words(said).any(is_group)
+    is_us(word) || is_group(word) && !words(said).any(is_group)
 }
 
 /// A feeling that a word in lower case names, beyond those of [`super::claim`].

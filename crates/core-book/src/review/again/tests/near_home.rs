@@ -33,7 +33,7 @@ fn beside(
         ..of(&told, now, wish)
     };
     let always = text(&[PEAK, AWAY, END]);
-    let models = Models::new(vec![Ok(always.clone()), Ok(always)], &no_rain);
+    let models = Models::new(vec![Ok(always); 6], &no_rain);
     let text = run(&of, &models).unwrap();
     let says = text.as_ref().is_some_and(|text| text.contains("Heimdorf"));
     if !says {

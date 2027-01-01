@@ -2,7 +2,7 @@
 
 use uuid::Uuid;
 
-use super::{ChapterText, Reading};
+use super::{ChapterText, Reading, length};
 use crate::checks::{ChapterRules, Left, Unsaid};
 use crate::review::again::Again;
 use crate::review::orders::first_order;
@@ -35,6 +35,14 @@ impl Subject {
     /// The text that is there if the user wrote it, else empty.
     pub fn own(&self) -> &str {
         self.again.as_ref().map_or("", Again::own)
+    }
+
+    /// What a text is worth beside another: first that it has what the wish tells, if it tells
+    /// something, then its length.
+    pub fn worth(&self, sentences: &[String]) -> (bool, usize) {
+        let again = self.again.as_ref();
+        let has_wished = again.is_none_or(|again| again.has_wished(&sentences.join(" ")));
+        (has_wished, length(sentences))
     }
 
     /// The sentences of a text, unless it is none beside the one that is there already:

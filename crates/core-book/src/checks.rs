@@ -9,14 +9,17 @@ use unicode_normalization::UnicodeNormalization;
 use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
+mod another;
 mod chapter;
 mod margins;
 mod names;
 mod unsaid;
 mod wished;
 
+pub(crate) use another::{WITHOUT_WE, has_some, news_of, shared, speaks_of_us};
 pub(crate) use chapter::{ChapterRules, Left, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
+pub(crate) use wished::{is_about_its_length, tells};
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;

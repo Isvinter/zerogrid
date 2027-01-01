@@ -64,7 +64,7 @@ mod way;
 mod words;
 mod writing;
 
-pub use again::{Rewriting, rewrite_chapter};
+pub use again::{Attempt, Rewriting, rewrite_chapter, rewrite_chapter_in_steps};
 pub use book::{
     Best, BetweenBars, ClosingPage, CoverPage, MadeAs, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,

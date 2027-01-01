@@ -56,6 +56,8 @@ fn a_wish_falls_into_what_it_tells_and_what_it_asks_for() {
         ("", &[][..]),
         ("kürzer", &[]),
         ("Kürzer, fröhlicher und ohne Regen", &[]),
+        ("Der Text ist langweilig", &["+Der Text ist langweilig"]),
+        ("höchstens 2 Sätze", &["+höchstens Sätze"]),
         ("Paul war dabei", &["Paul war dabei"]),
         (
             "Erwähne, dass Paul dabei war",

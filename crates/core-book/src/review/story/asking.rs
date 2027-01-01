@@ -2,7 +2,7 @@
 
 use super::super::orders::again_order;
 use super::super::proof::Finding;
-use super::{Desk, Draft, Written, length};
+use super::{Desk, Draft, Written};
 use crate::checks::{Left, worn};
 use crate::model::{ModelError, Proof};
 use crate::work::{Halt, go_on};
@@ -17,8 +17,8 @@ const READS: usize = 2;
 impl Desk<'_> {
     /// Has a chapter written until it keeps the fixed rules and has no worn phrase. Else
     /// a text that has one, and only if there is none, what is left of the better one.
-    /// Written again, it has to be another text, and to begin in another way counts as
-    /// being without such a phrase.
+    /// Written again, it has to be another text, and that it does not fall short of what was
+    /// asked for counts as being without such a phrase.
     pub(super) fn text(&self, draft: &Draft) -> Result<Written, Halt> {
         let Some(writer) = self.writers.writer else {
             return Ok(Written::Gone);
@@ -27,8 +27,17 @@ impl Desk<'_> {
         let again = draft.subject.again.as_ref();
         let mut order = draft.order.clone();
         let (mut rest, mut dull) = (Left::default(), None);
+        // How far the dull one is from what was asked for, the lost wish first.
+        let mut least = (true, usize::MAX, usize::MAX);
+        let tried = |text: &str, against: &[String]| {
+            if let Some(again) = again {
+                again.tried(false, text, against.to_vec());
+            }
+        };
         for tries in 0..TRIES_OF_DULL {
-            if self.writer_gone.get() || tries >= TRIES && dull.is_none() {
+            // What is left of a text may have lost the wish.
+            let lacks = again.is_some() && !draft.subject.worth(&rest.sentences).0;
+            if self.writer_gone.get() || tries >= TRIES && dull.is_none() && !lacks {
                 break;
             }
             go_on(self.run.stop)?;
@@ -37,26 +46,40 @@ impl Desk<'_> {
                     let whole = rules.whole(&text);
                     let whole = whole.and_then(|sentences| draft.subject.if_new(sentences));
                     let wrong = whole.as_ref().err().cloned();
-                    let alike = again.and_then(|again| again.begins_alike(&text));
-                    let phrases: Vec<String> = worn(&text).into_iter().chain(alike).collect();
+                    // Without what a model puts around it.
+                    let bare = whole.as_ref().map_or(text.clone(), |all| all.join(" "));
+                    let short = again.map_or(Vec::new(), |again| again.falls_short(&bare));
+                    let phrases: Vec<String> = worn(&text).into_iter().chain(short).collect();
+                    let lacks = again.is_some_and(|again| !again.has_wished(&bare));
+                    let shares = again.map_or(0, |again| again.shares(&bare));
+                    let far = (lacks, phrases.len(), shares);
+                    let reasons: Vec<String> = wrong.into_iter().chain(phrases).collect();
+                    tried(&text, &reasons);
                     match whole {
-                        Ok(sentences) if phrases.is_empty() => {
+                        Ok(sentences) if reasons.is_empty() => {
                             return Ok(Written::Sentences(Left::whole(sentences)));
                         }
-                        Ok(sentences) => dull = Some(Left::whole(sentences)),
+                        Ok(sentences) => {
+                            if far <= least {
+                                (least, dull) = (far, Some(Left::whole(sentences)));
+                            }
+                        }
                         Err(_) => {
                             let mut left = rules.rest(&text).with_a_beginning();
                             left.sentences =
                                 draft.subject.if_new(left.sentences).unwrap_or_default();
-                            if length(&left.sentences) >= length(&rest.sentences) {
+                            let worth = |left: &Left| draft.subject.worth(&left.sentences);
+                            if worth(&left) >= worth(&rest) {
                                 rest = left;
                             }
                         }
                     }
-                    let reasons: Vec<String> = wrong.into_iter().chain(phrases).collect();
                     order = again_order(&draft.order, Some((&text, &reasons.join(" "))));
                 }
-                Err(ModelError::Answer(_)) => order = again_order(&draft.order, None),
+                Err(ModelError::Answer(_)) => {
+                    tried("", &["Die Antwort war nicht zu lesen.".to_owned()]);
+                    order = again_order(&draft.order, None);
+                }
                 Err(ModelError::Gone(_)) => self.writer_gone.set(true),
             }
         }
@@ -64,7 +87,12 @@ impl Desk<'_> {
             // Somebody waits for this one text, and is to know why it does not come.
             self.run.on_gone.model_gone()?;
         }
-        let there = dull.or(Some(rest).filter(|rest| !rest.sentences.is_empty()));
+        let rest = Some(rest).filter(|rest| !rest.sentences.is_empty());
+        let has_wished = |left: &Left| draft.subject.worth(&left.sentences).0;
+        let there = match (dull, rest) {
+            (Some(dull), Some(rest)) if !has_wished(&dull) && has_wished(&rest) => Some(rest),
+            (dull, rest) => dull.or(rest),
+        };
         if let Some(left) = there {
             return Ok(Written::Sentences(left));
         }

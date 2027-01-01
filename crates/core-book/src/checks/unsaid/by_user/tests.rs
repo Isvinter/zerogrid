@@ -124,8 +124,8 @@ fn a_wish_in_unknown_words_releases_no_place() {
     for wish in [
         "Heimdorf",
         "los ging es in heimdorf",
-        "Tilge Heimdorf",
-        "Tilge den Anfang in Heimdorf",
+        "Kappe Heimdorf",
+        "Kappe den Anfang in Heimdorf",
         "Heimdorf und Musterau sind zwei Dörfer",
     ] {
         assert!(!may("", "", wish), "{wish}");
@@ -148,6 +148,7 @@ fn an_ordinary_word_of_the_user_releases_no_place() {
         "Der Berg war steil",
         "Erwähne den Berg",
         "Auf den Berg ging es mit Wind",
+        "Es ging weiter zwischen Berg und Meer",
         "berg",
     ] {
         assert!(!may(said, ""), "{said}");

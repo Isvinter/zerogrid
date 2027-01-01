@@ -7,7 +7,7 @@ fn the_text_that_is_there_is_not_given_again() {
     let told = told();
     let now = text(&[START, PEAK, END]);
     let same = format!(" {} ", now.to_uppercase().trim_end_matches('.'));
-    let other = text(&[PEAK, END, "Danach ging es heim."]);
+    let other = text(&["Gegenwind gab es, und im Hafen dann das Eis.", PEAK, RAIN]);
     for wish in [None, Some("etwas lebendiger")] {
         let of_it = of(&told, &now, wish);
         let answer = again(&of_it, &[&same, &other], |_, _| true);
@@ -24,7 +24,7 @@ fn the_text_that_is_there_is_not_given_again() {
 fn what_is_left_after_reading_must_be_new() {
     let told = told();
     let now = text(&[START, PEAK, END]);
-    let bad = text(&[PEAK, RAIN, END]);
+    let bad = text(&[PEAK, RAIN, &RAIN.replace("leiser", "starker")]);
     let answer = again(&of(&told, &now, None), &[&*bad; 3], honest);
     assert_eq!(answer.text, None);
     let answer = again(
@@ -32,7 +32,7 @@ fn what_is_left_after_reading_must_be_new() {
         &[&*bad; 3],
         honest,
     );
-    assert_eq!(answer.text, Some(text(&[PEAK, END])));
+    assert_eq!(answer.text.as_deref(), Some(PEAK));
     // A short one that is new counts more than a long one that is not.
     let new = "Gegenwind gab es, und im Hafen dann das Eis.";
     let short = text(&[new, RAIN]);

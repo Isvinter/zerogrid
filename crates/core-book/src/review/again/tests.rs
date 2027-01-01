@@ -8,10 +8,12 @@ use crate::review::story::testing::*;
 use crate::review::telling::testing::town;
 use crate::review::testing::date;
 
+mod alike;
 mod asked;
 mod ended;
 mod near_home;
 mod own;
+mod wanted;
 
 const PAN: &str = "Paul buk am Musterjoch 7 Pfannkuchen für alle.";
 const WISH: &str = "Paul hat uns am Musterjoch 7 Pfannkuchen gebacken";
@@ -169,7 +171,7 @@ fn the_wish_itself_is_no_text() {
     let told = told();
     let wish = "Mit dem Rad ging es im August ans Meer und zurück.";
     let of_it = of(&told, PLAIN, Some(wish));
-    let good = text(&[START, END]);
+    let good = text(&[START, "Am Ende lag das Meer da, und zurück ging es auch."]);
     let answer = again(&of_it, &[&wish.to_uppercase(), &good], |_, _| true);
     assert_eq!(answer.text, Some(good.clone()));
     assert!(
@@ -177,14 +179,14 @@ fn the_wish_itself_is_no_text() {
         "{}",
         answer.orders[1]
     );
-    let answer = again(&of_it, &[wish, wish], |_, _| true);
+    let answer = again(&of_it, &[wish; 3], |_, _| true);
     assert_eq!((answer.text, answer.read.len()), (None, 0));
 
     // An order that came back among other sentences falls, though it stands in the wish.
     let wish = "Erwähne den Wind nicht. Schreib mehr vom Eis.";
     let bad = text(&[START, "Erwähne den Wind nicht.", END]);
     let answer = again(&of(&told, PLAIN, Some(wish)), &[&*bad; 2], |_, _| true);
-    assert_eq!(answer.text, Some(good));
+    assert_eq!(answer.text, Some(text(&[START, END])));
 }
 
 #[test]
@@ -210,7 +212,7 @@ fn a_wish_can_be_one_for_a_shorter_text() {
 fn the_tone_stays() {
     let told = told();
     let bad = text(&[START, "Wir hatten alle viel Glück mit dem Wind.", END]);
-    let wish = Some("Wir hatten Glück mit dem Wind, schreib wir");
+    let wish = Some("Schreib immer wir und nicht so steif");
     let answer = again(&of(&told, PLAIN, wish), &[&*bad; 2], |_, _| true);
     assert_eq!(answer.text, Some(text(&[START, END])));
     // Who was there is told if it is wished for.

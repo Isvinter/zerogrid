@@ -88,6 +88,16 @@ impl Told {
     }
 }
 
+/// Whether a wish tells anything of what was.
+pub(crate) fn tells(wish: &str) -> bool {
+    !Told::of(wish).told.is_empty()
+}
+
+/// Whether a wish may be one for a shorter text.
+pub(crate) fn is_about_its_length(wish: &str) -> bool {
+    has_start(wish, OF_ITS_LENGTH) || has_start(wish, LENGTHS) || has(wish, "weniger")
+}
+
 /// The sentences of a wish, each with whether it or one that refers to it leaves something
 /// out.
 pub(super) fn told_apart(wish: &str) -> Vec<(String, bool)> {
@@ -232,6 +242,7 @@ fn kind_of(clause: &str, wishes: bool) -> Kind {
     let asks = more
         || is(ORDERS, &first)
         || has(clause, ASKING)
+        || has_start(clause, LENGTHS)
         || all.last().is_some_and(|last| is(TO_ORDER, last))
         || wishes && is(HANGING, &first);
     if asks { Kind::Asks } else { Kind::Tells }

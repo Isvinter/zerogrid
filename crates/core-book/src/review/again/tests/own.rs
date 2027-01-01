@@ -24,7 +24,10 @@ fn what_the_user_wrote_may_be_told_again() {
     assert_eq!(answer.text.as_deref(), Some(START));
     assert!(!answer.read.contains(&PAN.to_owned()));
     // Also without a wish, and its number is not too much beside one of the facts.
-    let other = text(&[PEAK, PAN, "Und 300 Kehren waren es bis zum Eis."]);
+    let other = text(&[
+        "Zum Beispielkogel gab es 7 Pfannkuchen von Paul, gebacken am Musterjoch.",
+        "Und 300 Kehren waren es bis zum Eis.",
+    ]);
     let answer = again(&of_own(&told, &now, None), &[&other], honest);
     assert_eq!(answer.text, Some(other));
 }

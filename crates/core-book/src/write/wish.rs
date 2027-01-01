@@ -9,8 +9,7 @@ pub(crate) struct Wish(String);
 
 impl Wish {
     pub fn of(wish: Option<&str>) -> Self {
-        let quotes = ['„', '“', '”', '‟', '«', '»', '"'];
-        let wish = one_line(&without_marks(wish.unwrap_or_default())).replace(quotes, "'");
+        let wish = without_quotes(&one_line(&without_marks(wish.unwrap_or_default())));
         let says = wish.contains(char::is_alphanumeric);
         Wish(if says { wish } else { String::new() })
     }
@@ -47,4 +46,9 @@ impl Wish {
     pub fn with(&self, known: &str) -> String {
         format!("{known}\n{}", self.0)
     }
+}
+
+/// So that a text cannot end the quotation it stands in.
+pub(crate) fn without_quotes(text: &str) -> String {
+    text.replace(['„', '“', '”', '‟', '«', '»', '"'], "'")
 }

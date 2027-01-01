@@ -12,8 +12,8 @@ pub const TO_ORDER: &str =
     "betonen erwähnen hervorheben kürzen nennen schreiben streichen weglassen";
 /// Other words of somebody who wants something of a text.
 pub const ASKING: &str = "\
-    bitte gern gerne hätte klingen klingt könntest möchte möchten soll sollen sollte sollten will \
-    wirken wirkt wäre wünsche";
+    bitte gern gerne hätte kapitel klingen klingt könntest möchte möchten soll sollen sollte \
+    sollten text texte vorschlag will wirken wirkt wäre wünsche";
 /// What they want stands behind these: "Ich möchte, dass es fröhlich ist".
 pub const WISHING: &str = "hätte möchte möchten soll sollte will wäre wünsche";
 /// What a clause begins with that hangs on the one before. It may also begin with others: what

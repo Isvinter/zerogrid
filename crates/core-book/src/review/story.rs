@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
 use super::chapter_text::{ChapterText, ChapterTexts, Reading};
-use super::orders::{example_sentences, next_order};
+use super::orders::{LACKS_THE_WISH, example_sentences, next_order};
 use super::proof::{Findings, Proved};
 use crate::BookError;
 use crate::checks::Left;
@@ -287,20 +287,31 @@ impl Desk<'_> {
             let Proved { mut stand, failed } =
                 findings.prove(&draft.known_to_all, &sentences, read, keep)?;
             let whole = stand.sentences.len() == sentences.len();
+            if let Some(again) = &draft.subject.again {
+                let against = failed.iter().map(|(what, why)| format!("„{what}“ {why}"));
+                again.tried(true, &sentences.join(" "), against.collect());
+            }
             stand.headless |= draft.reading.headless;
             let stand = draft.subject.if_new(stand.with_a_beginning().sentences);
             let stand = stand.unwrap_or_default();
-            if whole || length(&stand) >= length(&draft.reading.best) {
+            let (new, best) = [&stand, &draft.reading.best]
+                .map(|text| draft.subject.worth(text))
+                .into();
+            let has_wished = new.0;
+            if whole && new.0 >= best.0 || new >= best {
                 draft.reading.best = stand;
             }
+            // One round more for a wish that got lost: it is what the user waits for.
+            let good = (whole || failed.is_empty()) && (has_wished || turn > 1);
             if !whole && self.prover_gone.get() {
                 course.leave(&draft);
-            } else if whole || failed.is_empty() || turn >= TURNS {
+            } else if good || turn >= TURNS {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
-                let (own, wish) = (draft.subject.own(), draft.subject.wish());
-                draft.order = next_order(&draft.first, own, wish, &sentences, &failed);
+                let of_user = [draft.subject.own(), draft.subject.wish()];
+                let lacks = (!has_wished).then_some(LACKS_THE_WISH);
+                draft.order = next_order(&draft.first, of_user, &sentences, &failed, lacks);
                 draft.reading.turn += 1;
                 again.push(draft);
             }
