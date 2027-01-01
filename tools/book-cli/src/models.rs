@@ -3,7 +3,7 @@
 use core_book::{Judge, Prover, Writer, Writers};
 use ollama_model::{DEFAULT_ADDRESS, Lack, Ollama, OllamaError};
 
-use crate::cli::ModelArgs;
+use crate::cli::{ModelArgs, ReviewModelArgs};
 use crate::german::{self, MODELS};
 
 /// Keeps a text close to its notes, without always saying the same.
@@ -93,34 +93,48 @@ pub fn calendar_judge(name: &str, address: Option<&str>) -> Result<Box<dyn Judge
     judge.map_err(|why| format!("{why} Ohne ein Modell geht es mit --plain."))
 }
 
+/// Who writes the chapters of a review and who reads them against the facts.
+pub type Texts = (Box<dyn Writer>, Box<dyn Prover>);
+
 /// The models of a review.
 pub struct ReviewModels {
     pub judge: Box<dyn Judge>,
-    /// Who writes the chapters and who reads them against the facts; `None` if the model
-    /// of the photos, which is to read them, can only decide.
-    pub texts: Option<(Box<dyn Writer>, Box<dyn Prover>)>,
+    /// `None` if the model of the photos, which is to read the texts, can only decide.
+    pub texts: Option<Texts>,
 }
 
-/// The model `photos` also reads what `texts` writes.
-pub fn of_review(photos: &str, texts: &str, address: Option<&str>) -> Result<ReviewModels, String> {
-    let models = connect(address).and_then(|ollama| {
-        let of_photos = |e| refused(e, Some("--foto-modell"));
-        let judge = ollama.judge(photos).map_err(of_photos)?;
-        let prover = match ollama.prover(photos) {
-            Err(OllamaError::Cannot { .. }) => None,
-            prover => Some(prover.map_err(of_photos)?),
-        };
-        let texts = prover.map(|prover| {
-            let writer = ollama.writer(texts, false, TEMPERATURE);
-            let writer = writer.map_err(|e| refused(e, Some("--text-modell")))?;
-            Ok::<_, String>((writer, prover))
-        });
+/// The model of the photos also reads what that of the texts writes.
+pub fn of_review(args: &ReviewModelArgs) -> Result<ReviewModels, String> {
+    let models = connect(args.ollama.as_deref()).and_then(|ollama| {
+        let judge = ollama.judge(&args.foto_modell);
         Ok(ReviewModels {
-            judge,
-            texts: texts.transpose()?,
+            judge: judge.map_err(|e| refused(e, Some("--foto-modell")))?,
+            texts: texts_of(&ollama, args)?,
         })
     });
     models.map_err(|why| format!("{why} Ohne ein Modell geht es mit --ohne-modell."))
+}
+
+/// The models for a text alone.
+pub fn of_review_text(args: &ReviewModelArgs) -> Result<Texts, String> {
+    let texts = texts_of(&connect(args.ollama.as_deref())?, args)?;
+    texts.ok_or_else(|| {
+        format!(
+            "Das Modell „{}“ kann nur bewerten und keinen Text prüfen. Nimm für --foto-modell ein \
+             anderes. Welche passen, zeigt: {MODELS}",
+            args.foto_modell
+        )
+    })
+}
+
+fn texts_of(ollama: &Ollama, args: &ReviewModelArgs) -> Result<Option<Texts>, String> {
+    let prover = match ollama.prover(&args.foto_modell) {
+        Err(OllamaError::Cannot { .. }) => return Ok(None),
+        prover => prover.map_err(|e| refused(e, Some("--foto-modell")))?,
+    };
+    let writer = ollama.writer(&args.text_modell, false, TEMPERATURE);
+    let writer = writer.map_err(|e| refused(e, Some("--text-modell")))?;
+    Ok(Some((writer, prover)))
 }
 
 fn connect(address: Option<&str>) -> Result<Ollama, String> {

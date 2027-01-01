@@ -74,8 +74,13 @@ impl Folder {
         if self.temporary.is_some() {
             return Ok(());
         }
+        self.write_bytes(name, &serde_json::to_vec(content)?)
+    }
+
+    /// As [`Folder::write`], whatever becomes of the folder.
+    pub fn write_bytes(&self, name: &str, content: &[u8]) -> std::io::Result<()> {
         let mut file = NamedTempFile::new_in(&self.path)?;
-        file.write_all(&serde_json::to_vec(content)?)?;
+        file.write_all(content)?;
         file.persist(self.path.join(name))?;
         Ok(())
     }

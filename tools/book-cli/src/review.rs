@@ -2,7 +2,10 @@
 
 mod keywords;
 mod list;
+mod text;
 mod work;
+
+pub use text::rewrite;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -12,7 +15,7 @@ use std::time::Instant;
 use core_book::review::{
     NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
     ReviewRun, ReviewWriters, blank_pages, coarse, expected_pages, name_places, numbers, outline,
-    produce_review, review_page, review_pdf,
+    produce_review, review_page, review_pdf, told_anew,
 };
 use core_book::{Halt, OnGone, Purpose};
 use core_storage::Scope;
@@ -22,7 +25,7 @@ use time::{Date, Month};
 use uuid::Uuid;
 
 use self::list::List;
-use self::work::{Names, Work};
+use self::work::{Names, REVIEW, TOLD, Work};
 use crate::cli::ReviewArgs;
 use crate::german::{self, NoAnswer, count};
 use crate::models::{self, ReviewModels};
@@ -60,8 +63,7 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     let target = Target::check("rueckblick", output, args.force, &[&args.seiten])?;
     args.work.as_deref().map_or(Ok(()), live::check_outside)?;
     check_tools()?;
-    let models = (!args.ohne_modell)
-        .then(|| models::of_review(&args.foto_modell, &args.text_modell, args.ollama.as_deref()));
+    let models = (!args.ohne_modell).then(|| models::of_review(&args.modelle));
     let models = models.transpose()?;
     let mut times = Times::default();
     let since = Instant::now();
@@ -81,8 +83,11 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     ));
 
     let names = models.as_ref().map(|models| Names {
-        photos: args.foto_modell.clone(),
-        texts: models.texts.is_some().then(|| args.text_modell.clone()),
+        photos: args.modelle.foto_modell.clone(),
+        texts: models
+            .texts
+            .is_some()
+            .then(|| args.modelle.text_modell.clone()),
     });
     let work = Work::open(args.work.as_deref(), names)?;
     let (review, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
@@ -91,8 +96,11 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
         return Err(nothing_for(args.jahr, &remarks));
     }
     // Before anything else can fail: the models took long.
-    let written = work.folder.write("review.json", &review);
-    written.map_err(|e| not_written(&work.folder.path.join("review.json"), &e))?;
+    work.keep_made(REVIEW, &review)?;
+    if work.folder.named().is_some() {
+        let told = told_anew(&review, &year.outline, &year.input, &year.maps);
+        work.keep_made(TOLD, &told)?;
+    }
 
     say("Setze die Seiten …");
     let since = Instant::now();

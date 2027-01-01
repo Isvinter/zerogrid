@@ -12,7 +12,7 @@ use crate::german;
 
 mod review;
 
-pub use review::ReviewArgs;
+pub use review::{ReviewArgs, ReviewModelArgs, ReviewTextArgs};
 
 const HELP: &str = "{about}\n\nAufruf: {usage}\n\n{all-args}";
 const HEADING: &str = "Angaben";
@@ -26,6 +26,7 @@ const HEADING: &str = "Angaben";
         book-cli tours --data <KOPIE> --list\n        \
         book-cli calendar <ORDNER> --begin <JAHR-MONAT> -o <KALENDER.PDF>\n        \
         book-cli rueckblick --data <KOPIE> --jahr <JAHR> --art <ART> -o <RUECKBLICK.PDF>\n        \
+        book-cli rueckblick-text --work <ORDNER> --kapitel <NUMMER>\n        \
         book-cli models",
     help_template = HELP,
     subcommand_help_heading = "Befehle",
@@ -98,6 +99,14 @@ pub enum Command {
         next_help_heading = HEADING
     )]
     Review(ReviewArgs),
+    /// Schreibt den Text eines Kapitels zur Probe neu; am Rückblick ändert sich nichts
+    #[command(
+        name = "rueckblick-text",
+        override_usage = "book-cli rueckblick-text --work <ORDNER> --kapitel <NUMMER> [ANGABEN]",
+        help_template = HELP,
+        next_help_heading = HEADING
+    )]
+    ReviewText(ReviewTextArgs),
     /// Zeigt die Modelle in Ollama: Name, Größe und was sie für ein Buch können
     #[command(
         override_usage = "book-cli models [ANGABEN]",
@@ -293,11 +302,11 @@ fn explained(error: &clap::Error) -> String {
         ErrorKind::InvalidSubcommand => {
             let command = named(ContextKind::InvalidSubcommand).unwrap_or_default();
             format!(
-                "Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“, „calendar“, „rueckblick“ und „models“."
+                "Den Befehl „{command}“ gibt es nicht, nur „folder“, „tours“, „calendar“, „rueckblick“, „rueckblick-text“ und „models“."
             )
         }
         ErrorKind::MissingSubcommand | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
-            "Es fehlt der Befehl: „folder“, „tours“, „calendar“, „rueckblick“ oder „models“."
+            "Es fehlt der Befehl: „folder“, „tours“, „calendar“, „rueckblick“, „rueckblick-text“ oder „models“."
                 .to_owned()
         }
         ErrorKind::MissingRequiredArgument => format!("Es fehlt: {argument}."),
