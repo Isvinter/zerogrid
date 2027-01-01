@@ -119,9 +119,11 @@ import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
 import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import { reviewSelfTest, reviewSetup } from "./review-selftest";
 import { tourCheckSelfTest } from "./tour-check-selftest";
 import { tourPhotosSelfTest, type TourPhotosSetup } from "./tour-photos-selftest";
 import type { CalendarView } from "./calendar-view";
+import type { ReviewView } from "./review-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
 import type { FoldersPage } from "./folders-view";
@@ -6264,6 +6266,7 @@ export async function runDiagnostics(
   library: LibraryView,
   people: PeopleSettings,
   calendarView: CalendarView,
+  reviewView: ReviewView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6294,6 +6297,8 @@ export async function runDiagnostics(
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const madeCalendar = await calendarSetup();
   if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
+  const madeYear = await reviewSetup();
+  if (madeYear) return reviewSelfTest(reviewView, toursPanel, madeYear);
   const tourFiles = await invoke<TourPhotosSetup | null>("selftest_tour_photos");
   if (tourFiles) return tourPhotosSelfTest({ view, tours: toursPanel, folders }, tourFiles);
   if (await invoke<boolean>("selftest_tour_check")) return tourCheckSelfTest(toursPanel);

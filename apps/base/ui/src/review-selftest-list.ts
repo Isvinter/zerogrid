@@ -1,0 +1,307 @@
+/**
+ * The steps of the review self-test in which a list is changed, see `review-selftest.ts`:
+ * after each change the page shows what the core has then. What they leave is what the
+ * book is made from: a chapter with a title of its own, one with keywords and a tour that
+ * was in between, one without its tick, and a day with a chapter of its own.
+ */
+import { api, reviews, type ReviewList } from "./api";
+import { click, menuItem, seen } from "./books-selftest";
+import { button, enterOn, hasFocus, instead, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
+import { deleteInMenu, gate, openTour, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
+import { t } from "./i18n";
+import { $, all, typeInto } from "./messages-selftest-tools";
+import { allTrue, same } from "./photo-selftest-tools";
+import { chapterKey, dayKey, sportQuestion, suspectsText } from "./review-list-logic";
+import { focused, Held, inMenu, isDragging, isSaid, openList, part, rests, row, target, type ListInSight, type ReviewTools } from "./review-selftest-tools";
+
+/** The chapters Base proposes for the invented year, in the order of time (`review_selftest.rs`). */
+export const PROPOSED = [
+  "Auf Ski im Februar",
+  "Mit dem Rad im April",
+  "In den Bergen im Juni",
+  "Mit dem Rad im August und September",
+  "Klettern und Hochtouren im September",
+];
+export const OWN_TITLE = "Auf Schnee";
+const LONGEST_TITLE = 80;
+
+const daysOf = (list: ReviewList, chapter: string) => list.chapters.find(({ id }) => id === chapter)?.days.map(({ date }) => date.slice(5)) ?? [];
+const dates = (list: ReviewList) => list.chapters.map(({ id }) => daysOf(list, id));
+const fold = (key: string) => click(part(key, "fold"));
+
+/** A click there would reach it. */
+function takes(el: HTMLElement): boolean {
+  el.scrollIntoView({ block: "nearest" });
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return el.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+}
+
+/** Goes through the menus of a row with the keys alone. */
+async function byKeys(key: string, ...actions: string[]): Promise<void> {
+  enterOn(part(key, "more"));
+  for (const action of actions) {
+    await until("the menu", () => menuItem(action) !== null);
+    for (let i = 0; document.activeElement !== menuItem(action); i++) {
+      if (i > 20) throw new Error("the arrows do not reach the entry");
+      pressKey("ArrowDown");
+    }
+    pressKey("Enter");
+  }
+}
+
+export async function listSteps({ run, view, tours, setup, questions, answer }: ReviewTools, id: () => string): Promise<void> {
+  const { year } = setup;
+  const [animal, chalk] = setup.texts.map(([word]) => word) as [string, string];
+  const tour = (name: string) => setup.tours.find((one) => one.name === name)!.id;
+  let list: ListInSight;
+  let [ski, april, june, summer, climb] = ["", "", "", "", ""];
+  const on = (chapter: string, day: string) => dayKey(chapter, `${year}-${day}`);
+
+  await run("list_as_the_core_has_it", async () => {
+    list = await openList(view, id());
+    const proposed = await list.list();
+    [ski, april, june, summer, climb] = proposed.chapters.map((chapter) => chapter.id) as [string, string, string, string, string];
+    const titles = same(
+      proposed.chapters.map(({ title }) => title),
+      PROPOSED,
+    );
+    // What has no pages is closed at first.
+    const closed = all("#review-list-body .review-day").length === 16;
+    for (const key of ["between", "loose"]) fold(key);
+    await list.drawn();
+    const opened = all("#review-list-body .review-day").length === 16 + 4 + 1;
+    const suspects = text("review-suspects").startsWith(suspectsText(1)) && seen("review-suspects") && !seen("review-outdated");
+    const alone = seen("review-list") && !seen("review-pane") && !seen("review-plain") && seen("review-make");
+    return allTrue({ titles, closed, opened, suspects, alone }, { chapters: proposed.chapters.map(({ title }) => title) });
+  });
+
+  await run("renamed_and_a_title_refused", async () => {
+    const key = chapterKey(ski);
+    const field = () => part<HTMLInputElement>(key, "field");
+    const title = async () => (await list.list()).chapters[0]!;
+    const rename = async (typed: string, how = () => click(part(key, "title"))) => {
+      how();
+      await until("the field for the title", () => document.activeElement === field());
+      typeInto(field(), typed);
+      pressKey("Enter");
+    };
+    await list.change(() => rename(OWN_TITLE));
+    const named = same([(await title()).title, (await title()).own_title, focused()], [OWN_TITLE, true, `${key} title`]);
+    // The field takes no more than there is room for, so the core is asked with more.
+    const most = field().maxLength;
+    field().maxLength = 200;
+    await rename("x".repeat(LONGEST_TITLE + 1));
+    field().maxLength = most;
+    await until("why the title is refused", () => isSaid(t("error.review_too_long")), SHOWN_MS);
+    const stays = field().value.length === LONGEST_TITLE + 1 && field().getAttribute("aria-invalid") === "true" && document.activeElement === field();
+    const refused = most === LONGEST_TITLE && stays && (await title()).title === OWN_TITLE;
+    pressKey("Escape");
+    await list.drawn();
+    const dropped = part(key, "title").textContent === OWN_TITLE && focused() === `${key} title`;
+    // Without a title Base proposes one again.
+    await list.change(() => rename(""));
+    const proposed = (await title()).title === PROPOSED[0] && !(await title()).own_title;
+    await list.change(() => rename(OWN_TITLE, () => void inMenu(key, "rename")));
+    return allTrue({ named, refused, dropped, proposed, again: (await title()).title === OWN_TITLE });
+  });
+
+  await run("keywords_typed_while_a_change_runs", async () => {
+    const words = (chapter: string) => part<HTMLInputElement>(chapterKey(chapter), "keywords");
+    const stored = async (chapter: string) => (await list.list()).chapters.find((one) => one.id === chapter)!;
+    const held = gate();
+    const { edit } = reviews;
+    const typed = await instead(reviews, { edit: (...change) => held.opened.then(() => edit(...change)) }, async () => {
+      click(part(chapterKey(summer), "tick"));
+      const at_once = !part<HTMLInputElement>(chapterKey(summer), "tick").checked && row(chapterKey(summer))!.hasAttribute("data-dimmed");
+      click(words(june));
+      typeInto(words(june), animal);
+      const waits = (await stored(summer)).ticked;
+      held.open();
+      // Nothing that comes back touches the words, until they are stored themselves.
+      let kept = true;
+      for (let on_its_way = true; on_its_way; await sleep(20)) {
+        kept &&= document.activeElement === words(june) && words(june).value === animal;
+        const now = await list.list();
+        on_its_way = now.chapters[3]!.ticked || now.chapters[2]!.keywords !== animal;
+      }
+      // And on, at the end of the words.
+      document.execCommand("insertText", false, " am Joch");
+      return at_once && waits && kept;
+    });
+    await untilCore("the keywords", async () => (await stored(june)).keywords === `${animal} am Joch`);
+    await list.drawn();
+    // Nobody waits until they are stored.
+    typeInto(words(climb), chalk);
+    await openView("tours");
+    const gone = !seen("review-list");
+    await untilCore("the last words", async () => (await stored(climb)).keywords === chalk);
+    list = await openList(view, id());
+    return allTrue({ typed, gone, back: words(climb).value === chalk });
+  });
+
+  await run("days_dragged_into_other_chapters", async () => {
+    const body = $("review-list-body");
+    const before = JSON.stringify(dates(await list.list()));
+    let seen_on_the_way = false;
+    const moved = await list.change(() => {
+      const held = new Held(on(climb, "09-14"));
+      held.over(part(chapterKey(summer), "title"));
+      seen_on_the_way = target() === summer && isDragging();
+      held.release();
+    });
+    const into = same([daysOf(moved, summer), daysOf(moved, climb)], [["08-04", "08-18", "09-01", "09-14"], ["09-21", "09-28"]]);
+    const over = target() === null && !isDragging();
+    // Esc, and letting go where no other chapter is.
+    const held = new Held(on(june, "06-08"));
+    held.over(part(chapterKey(summer), "title"));
+    const begun = target() === summer;
+    pressKey("Escape");
+    const ended = begun && !isDragging();
+    held.release();
+    const own = new Held(on(june, "06-08"));
+    own.over(part(chapterKey(june), "title"));
+    const nowhere = isDragging() && target() === null;
+    own.release();
+    await sleep(NO_MS);
+    const unmoved = same(dates(await list.list()), dates(moved));
+    // To a chapter that is out of sight: the list goes on as long as the mouse rests near its edge.
+    body.scrollTop = 0;
+    await sleep(100);
+    const { left, width, bottom } = body.getBoundingClientRect();
+    const head = part(chapterKey(climb), "title");
+    const hidden = head.getBoundingClientRect().top > bottom;
+    const scrolled = await list.change(async () => {
+      const first = new Held(on(ski, "02-10"));
+      first.to(left + width / 2, bottom - 8);
+      await until("the chapter below", () => head.getBoundingClientRect().bottom < bottom - 60);
+      first.over(head);
+      await until("that it would take the day", () => target() === climb);
+      first.release();
+    });
+    const far = hidden && body.scrollTop > 0 && daysOf(scrolled, climb).join() === "02-10,09-21,09-28";
+    return allTrue({ seen_on_the_way, into, over, ended, nowhere, unmoved, hidden, far }, { before, now: dates(scrolled) });
+  });
+
+  await run("days_moved_with_the_keyboard", async () => {
+    await list.change(() => byKeys(on(climb, "02-10"), "move", `to-${ski}`));
+    const first = hasFocus() && focused() !== "";
+    const back = await list.change(() => byKeys(on(summer, "09-14"), "move", `to-${climb}`));
+    const wanted = [
+      ["02-10", "02-11", "02-12", "02-13"],
+      ["04-07", "04-14", "04-28"],
+      ["06-08", "06-15", "06-29"],
+      ["08-04", "08-18", "09-01"],
+      ["09-14", "09-21", "09-28"],
+    ];
+    const titles = back.chapters.map(({ title }) => title);
+    return allTrue({ first, back: same(dates(back), wanted), titles: same(titles, [OWN_TITLE, ...PROPOSED.slice(1)]), focus: focused() !== "" }, { titles, now: dates(back) });
+  });
+
+  await run("split_joined_and_a_chapter_of_its_own", async () => {
+    const split = await list.change(() => inMenu(on(june, "06-15"), "split"));
+    const two = split.chapters.length === 6 && same([daysOf(split, june), dates(split)[3]], [["06-08"], ["06-15", "06-29"]]);
+    const joined = await list.change(() => inMenu(chapterKey(june), "join"));
+    const one = joined.chapters.length === 5 && daysOf(joined, june).length === 3 && joined.chapters[2]!.keywords.startsWith(animal);
+    const own = await list.change(() => inMenu(on(april, "04-28"), "move", "to-own"));
+    const alone = same(dates(own)[2], ["04-28"]);
+    const back = await list.change(() => inMenu(on(own.chapters[2]!.id, "04-28"), "move", `to-${april}`));
+    return allTrue({ two, one, alone, back: same(dates(back), dates(joined)) }, { split: dates(split), own: dates(own) });
+  });
+
+  await run("left_out_and_taken_back", async () => {
+    const before = await list.list();
+    const without = await list.change(() => inMenu(chapterKey(april), "leave_out"));
+    await until("where it went", () => isSaid(t("reviews.list.left_out"), false));
+    const out = without.chapters.length === 4 && without.left_out.length === 3 && row(chapterKey(april)) === null;
+    fold("left");
+    for (const day of ["04-07", "04-14", "04-28"]) {
+      const back = () => part(`left ${april} ${year}-${day} 0`, "back");
+      await list.change(() => (day === "04-14" ? enterOn(back()) : click(back())));
+    }
+    const again = same((await list.list()).chapters, before.chapters) && row("left") === null;
+    // One of the recordings in between is not to count, another one gets pages.
+    const fewer = await list.change(() => inMenu(`recording ${tour("Moosweg")}`, "leave_out"));
+    const counted = fewer.between!.recordings.length === 3 && fewer.between!.values.startsWith("3 ") && fewer.left_out.length === 1;
+    const more = await list.change(() => inMenu(`recording ${tour("Uferweg")}`, "move", `to-${june}`));
+    const taken = daysOf(more, june).join() === "06-08,06-15,06-29,07-06" && more.chapters[2]!.values.startsWith("2 Touren");
+    const last = await list.change(() => inMenu(`loose ${year}-10-19`, "move", "to-own"));
+    const own = last.chapters.length === 6 && last.loose.length === 0 && dates(last)[5]?.join() === "10-19" && last.chapters[5]!.days[0]!.ticked;
+    return allTrue({ out, again, counted, taken, own }, { between: fewer.between!.values, june: more.chapters[2]!.values });
+  });
+
+  await run("ticks_kinds_and_sports", async () => {
+    const off = await list.change(() => click(part("between", "tick")));
+    const between = off.between!.ticked === false;
+    await list.change(() => click(part("between", "tick")));
+    const day = await list.change(() => click(part(on(climb, "09-28"), "tick")));
+    const ticked = day.chapters[4]!.days.map((one) => one.ticked).join() === "true,true,false" && day.chapters[4]!.ticked;
+    const autumn = day.chapters[5]!.id;
+    const named = await list.change(() => inMenu(on(autumn, "10-19"), "kind", "kind-mountains"));
+    const kind = named.chapters[5]!.days[0]!.what === "mountains";
+    // The tours themselves are changed, so it is asked before.
+    const wood = tour("Waldweg");
+    const asked = questions.length;
+    const ride = () => inMenu(`recording ${wood}`, "sport", "sport-bike");
+    answer(false);
+    await ride();
+    await until("the question", () => questions.length === asked + 1);
+    await sleep(NO_MS);
+    const sport = async () => (await api.tracksList()).find((one) => one.id === wood)!.activity;
+    const kept = (await sport()) === "hike";
+    answer(true);
+    await ride();
+    await untilCore("the list with another sport", async () => (await list.list()).between!.recordings.some(({ name }) => name === "Radtour"));
+    const changed = await list.drawn();
+    answer(false);
+    const recording = changed.between!.recordings.find((one) => one.id === wood)!;
+    const rides = (await sport()) === "bike" && recording.name === "Radtour";
+    return allTrue({ between, ticked, kind, kept, rides, question: questions.at(-1) === sportQuestion(1, "bike", ["Waldweg"]) });
+  });
+
+  await run("tours_checked_and_back", async () => {
+    click($("review-check"));
+    await until("the tours that stand out", () => seen("tour-check") && text("tour-check-groups").includes("Feldrunde"), SHOWN_MS);
+    const label = $("tour-check-back").getAttribute("aria-label") === t("reviews.list.check.back") && !seen("review-list");
+    click($("tour-check-back"));
+    await until("the list", () => seen("review-list") && view.shownId() === id(), SHOWN_MS);
+    await list.drawn();
+    return allTrue({ label, focus: hasFocus() });
+  });
+
+  await run("tour_deleted_and_list_renewed", async () => {
+    const before = await list.list();
+    const wood = tour("Waldweg");
+    await openView("tours");
+    await openTour(wood);
+    tours.autoConfirm = () => true;
+    deleteInMenu();
+    await untilCore("the tour to be gone", async () => !(await api.tracksList()).some((one) => one.id === wood));
+    tours.autoConfirm = null;
+    list = await openList(view, id());
+    await until("that something changed", () => seen("review-outdated"));
+    const told = text("review-outdated").includes(t("reviews.list.outdated")) && (await list.list()).outdated;
+    // What was just typed goes before the new list, and until that is there the rows take nothing.
+    const held = gate();
+    const { renew } = reviews;
+    const words = "Regen und Kuchen";
+    const key = chapterKey(summer);
+    const waits = await instead(reviews, { renew: (one) => held.opened.then(() => renew(one)) }, async () => {
+      typeInto(part<HTMLInputElement>(key, "keywords"), words);
+      click($("review-renew"));
+      await until("that the list is put together anew", () => text("review-make-why") === t("reviews.list.renewing"));
+      const covered = (["tick", "title", "keywords", "more"] as const).every((name) => !takes(part(key, name)));
+      await untilCore("the words", async () => (await list.list()).chapters[3]!.keywords === words);
+      const still = rests() && button("review-make").disabled && (await list.list()).outdated;
+      held.open();
+      await untilCore("the new list", async () => !(await list.list()).outdated);
+      return covered && still;
+    });
+    const now = await list.drawn();
+    const over = !seen("review-outdated") && !seen("review-lost") && takes(part(key, "tick")) && hasFocus();
+    // All the user did is there still.
+    const chapters = before.chapters.map((one) => (one.id === summer ? { ...one, keywords: words } : one));
+    const kept = same(now.chapters, chapters) && same(now.left_out, before.left_out);
+    const left = now.between!.recordings.map((one) => one.id);
+    return allTrue({ told, waits, over, kept, gone: same(left, [tour("Quellweg")]) });
+  });
+}

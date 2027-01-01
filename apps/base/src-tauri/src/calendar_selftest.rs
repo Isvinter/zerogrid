@@ -264,7 +264,8 @@ fn size_of_pages(pdf: &[u8]) -> Option<[f64; 2]> {
     Some([right - left, bottom - top].map(|points| (points * 25.4 / 72.0 * 10.0).round() / 10.0))
 }
 
-fn read_pdf(file: &Path) -> Result<Value, String> {
+/// Its pages, their size in millimetres, and its words.
+pub(crate) fn read_pdf(file: &Path) -> Result<Value, String> {
     let bytes = fs::read(file).map_err(|e| format!("the PDF: {:?}", e.kind()))?;
     let read = Command::new("pdftotext").arg(file).arg("-").output();
     let read = read.map_err(|e| format!("pdftotext: {:?}", e.kind()))?;

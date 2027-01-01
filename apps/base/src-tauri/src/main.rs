@@ -34,6 +34,7 @@ mod photo_labels;
 mod photo_selftest;
 mod pictures;
 mod publish;
+mod review_selftest;
 mod reviews;
 mod selftest;
 mod share;
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
         .and_then(|()| library_selftest::check_folder())
         .and_then(|()| people_selftest::check_folder())
         .and_then(|()| calendar_selftest::check_folder())
+        .and_then(|()| review_selftest::check_folder())
         .and_then(|()| tour_photos_selftest::check_folder())
         .and_then(|()| tour_check_selftest::check_folder())
     {
@@ -177,6 +179,7 @@ fn main() -> ExitCode {
             let (of_folders, folders) = library_selftest::start(&core, &books)?;
             let (of_people, people) = people_selftest::start(&core, &books)?;
             let (of_calendar, made) = calendar_selftest::start(&core, &books)?;
+            let (of_review, year) = review_selftest::start(&core, &books)?;
             let (of_tours, tour_photos) = tour_photos_selftest::start(&books)?;
             app.manage(if library_selftest::is_on() {
                 of_folders
@@ -184,6 +187,8 @@ fn main() -> ExitCode {
                 of_people
             } else if calendar_selftest::is_on() {
                 of_calendar
+            } else if review_selftest::is_on() {
+                of_review
             } else if tour_photos_selftest::is_on() {
                 of_tours
             } else {
@@ -191,6 +196,7 @@ fn main() -> ExitCode {
             });
             app.manage(folders);
             app.manage(made);
+            app.manage(year);
             app.manage(tour_photos);
             let calendars = calendars::Calendars::new(&dir, books.making().clone());
             let reviews = reviews::Reviews::new(&dir, books.making().clone());
@@ -538,6 +544,8 @@ fn main() -> ExitCode {
             people_selftest::selftest_people_do,
             calendar_selftest::selftest_calendar,
             calendar_selftest::selftest_calendar_do,
+            review_selftest::selftest_review,
+            review_selftest::selftest_review_do,
             tour_photos_selftest::selftest_tour_photos,
             tour_photos_selftest::selftest_tour_photos_do,
             tour_check_selftest::selftest_tour_check,

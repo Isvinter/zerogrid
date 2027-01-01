@@ -138,6 +138,7 @@ export class GroupRow {
   private readonly body = make("div", "review-body");
   private readonly note = make("p", "gear-note");
   private readonly words = part(textInput(""), "keywords");
+  private readonly wordsLine = this.keywordsLine();
   private readonly list = make("ul", "review-days");
   private readonly days = new Map<string, DayRow>();
   private readonly isChapter: boolean;
@@ -165,7 +166,7 @@ export class GroupRow {
     const head = make("div", "review-head");
     head.append(this.fold, this.box, text, this.more);
     this.body.append(this.note);
-    if (this.isChapter) this.body.append(this.keywordsLine());
+    if (this.isChapter) this.body.append(this.wordsLine);
     this.body.append(this.list);
     this.el.append(head, this.body);
     this.titleKeys();
@@ -186,6 +187,7 @@ export class GroupRow {
     this.mark(this.words, refused.keywords);
     write(this.note, view.note);
     this.note.hidden = view.note === "";
+    this.wordsLine.hidden = view.keywords === null;
     // What is being typed is newer than the list. Without that the field is as the list, also
     // while it has the focus: joining chapters gives it the words of both.
     const words = (this.isChapter ? this.host.typed(this.key) : null) ?? view.keywords ?? "";

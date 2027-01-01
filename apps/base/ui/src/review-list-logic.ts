@@ -50,7 +50,7 @@ export interface GroupView {
   facts: string;
   /** `null`: it has no tick. */
   ticked: boolean | null;
-  /** `null`: only a chapter has some. */
+  /** `null`: it has none, as a month, which gets no text. */
   keywords: string | null;
   /** What to know of the group, once it is open. */
   note: string;
@@ -84,7 +84,7 @@ export function groupsOf(list: ReviewList): GroupView[] {
     title: chapter.title,
     facts: facts([chapter.when, chapter.values, photos(chapter.photos)]),
     ticked: chapter.ticked,
-    keywords: chapter.keywords,
+    keywords: isMonth(chapter) ? null : chapter.keywords,
     note: "",
     days: chapter.days.map((day) => dayView(dayKey(chapter.id, day.date), day, day.ticked)),
   }));

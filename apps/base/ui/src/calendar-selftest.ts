@@ -41,14 +41,13 @@ import {
   type Pdf,
 } from "./calendar-selftest-tools";
 import type { CalendarView } from "./calendar-view";
-import { errorCode, layoutProblems, openSection, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
+import { openSection, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all, typeInto } from "./messages-selftest-tools";
 import { act as ollama, allTrue, same, told } from "./photo-selftest-tools";
+import { reportSteps } from "./selftest-run";
 
 const UNCHANGED = "photos_tours_and_book_unchanged";
-/** Longer than any step takes: one that waits for an answer that never comes ends as well. */
-const STEP_MS = 600_000;
 /** A photo has the year in its name, those of the tour are of 2026. */
 const YEARS = ["2024", "2026"] as const;
 const MARCH = 3;
@@ -67,49 +66,11 @@ const person = (name: string) => all("#calendar-new-persons button").find((one) 
 const counted = () => until("the number of photos", () => /\d/.test(text("calendar-new-found")) && !button("calendar-new-create").disabled);
 
 export async function calendarSelfTest(view: CalendarView, setup: CalendarSelftestSetup): Promise<void> {
-  const report: Record<string, unknown> = {};
-  const layout = new Set<string>();
-  let failed = false;
-  const run: CalendarTools["run"] = async (name, check) => {
-    // Each step begins where the one before ended; whether Base changed a photo is asked in any case.
-    if (failed && name !== UNCHANGED) {
-      report[name] = "skipped";
-      return;
-    }
-    const late = sleep(STEP_MS).then(() => Promise.reject(new Error("it does not end")));
-    late.catch(() => undefined);
-    try {
-      report[name] = await Promise.race([check(), late]);
-    } catch (e) {
-      // Of others only the code, as they can name files.
-      report[name] = e instanceof Error ? e.message : errorCode(e);
-    }
-    failed ||= report[name] !== true;
-    layoutProblems().forEach((problem) => layout.add(`${name}: ${problem}`));
-  };
-  // Whatever the page asks for by http, for whom.
-  const asked = new Set<string>();
-  const watch = new PerformanceObserver((list) => {
-    for (const { name } of list.getEntries()) if (/^(https?|wss?):/.test(name)) asked.add(new URL(name).hostname);
-  });
-  watch.observe({ type: "resource", buffered: true });
-  try {
-    // Before anything is asked: only the played one is known.
-    const { address, problem } = await books.models();
-    if (address !== setup.ollama || problem !== null) throw new Error("the played Ollama does not answer");
+  await reportSteps(UNCHANGED, setup.ollama, async (run) => {
     const tools = { run, view, setup };
     if (setup.kept === null) await firstSteps(tools);
     else await restartSteps(tools, setup.kept);
-    const away = [...asked].filter((host) => !/^(127\.0\.0\.1|(\w+\.)?localhost)$/.test(host));
-    report.no_net = away.length === 0 || away;
-    report.layout = layout.size === 0 || [...layout];
-    report.ok = Object.values(report).every((value) => value === true);
-  } catch (e) {
-    report.ok = false;
-    report.error = e instanceof Error ? e.message : errorCode(e);
-  }
-  watch.disconnect();
-  await api.probeReport(report);
+  });
 }
 
 /** The tour with its photos and the persons, which Base only reads for a calendar. */

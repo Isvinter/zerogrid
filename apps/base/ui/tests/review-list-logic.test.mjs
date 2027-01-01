@@ -55,6 +55,10 @@ test("the rows stand as in the core, with a key each", () => {
   assert.deepEqual(groupsOf(list([])), []);
 });
 
+test("only a chapter that gets a text has keywords", () => {
+  assert.deepEqual(groupsOf(full()).map(({ keywords }) => keywords), ["", "Regen", null, null, null, null]);
+});
+
 test("a tour of several days says so on each of them", () => {
   const { days } = groupsOf(list([chapter("a", [tour(MAY[0], { until: "3. Mai" }), tour(MAY[1], { goes_on: true, tours: [] }), day(MAY[2])])]))[0];
   assert.deepEqual(days.map(({ lasts }) => lasts), ["bis 3. Mai", "geht weiter", ""]);
