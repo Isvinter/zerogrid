@@ -160,13 +160,14 @@ fn an_older_book_is_told_anew_for_it() {
     assert_eq!(year.files(id), before);
 }
 
-/// A town where the tours begin, which counts as home.
+/// A town where the tours begin, which counts as home. It is called as a word that is in the
+/// text: nothing else would object to that.
 struct AtHome;
 
 impl Ground for AtHome {
     fn places(&self, _: [f64; 2], _: f64) -> Vec<Named> {
         vec![Named {
-            name: "Musterdorf".into(),
+            name: "Weg".into(),
             kind: PlaceKind::Town,
             at: [10.0, 20.0],
             ele: None,
@@ -183,8 +184,8 @@ fn a_text_that_names_a_place_near_home_is_none() {
     needs_ffmpeg!();
     let year = Year::new();
     let id = year.made_with_a_word();
-    let text = "Im September standen in Musterdorf am Weg bald auch die Pilze.";
-    let server = year.use_model(writes(text));
+    let server = year.use_model(writes(WRITTEN));
+    let before = year.files(id);
     let (reviews, from) = (year.reviews(), year.sources());
     let books = &year.s.place.books;
     let gather = |scope: Scope, asked: &ReviewAsked| {
@@ -195,11 +196,10 @@ fn a_text_that_names_a_place_near_home_is_none() {
     assert_eq!(rewrite(None).unwrap(), None);
     assert!(!orders(&server).is_empty());
     // Unless the user wants it.
-    let wish = Some("Wir waren auch in Musterdorf");
-    assert_eq!(rewrite(wish).unwrap().as_deref(), Some(text));
-    for (_, bytes) in year.files(id) {
-        assert!(!String::from_utf8_lossy(&bytes).contains("Musterdorf"));
-    }
+    let wish = Some("Erzähle etwas vom Weg");
+    assert_eq!(rewrite(wish).unwrap().as_deref(), Some(WRITTEN));
+    // Nobody stored it.
+    assert_eq!(year.files(id), before);
 }
 
 #[test]

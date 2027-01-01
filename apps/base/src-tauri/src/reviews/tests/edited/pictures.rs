@@ -65,8 +65,11 @@ fn the_photos_of_a_book_are_there_for_its_account() {
     assert!(whole.status() == 200 && small.status() == 200);
     assert!(image::load_from_memory(whole.body()).is_ok());
     assert!(image::load_from_memory(small.body()).is_ok());
-    // Another one, as of a tour, is none of the book.
+    // Another one is none of the book, even if a copy of it lies there.
     let other = year.s.of_tour("other", None);
+    let copies = year.reviews().store.folder(id).join("photos");
+    let copy = |photo: &str| copies.join(format!("{photo}.jpg"));
+    fs::copy(copy(&photo), copy(&other.to_string())).unwrap();
     for path in [
         format!("{id}/photo/{other}"),
         format!("{id}/photo/../state.json"),
