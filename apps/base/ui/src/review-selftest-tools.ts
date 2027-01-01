@@ -2,11 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reviews, type OpenReview, type ReviewDay, type ReviewList } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
-import { shown, SHOWN_MS } from "./calendar-selftest-tools";
+import { MAKING_MS, shown, SHOWN_MS } from "./calendar-selftest-tools";
 import { openView, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all } from "./messages-selftest-tools";
-import type { Run } from "./photo-selftest-tools";
+import { act as ollama, told, type Run } from "./photo-selftest-tools";
 import { chapterKey, dayKey } from "./review-list-logic";
 import { partOf } from "./review-list-row";
 import { listFacts } from "./review-logic";
@@ -64,6 +64,22 @@ export interface ReviewTools {
   questions: string[];
   answer(yes: boolean): void;
 }
+
+/**
+ * Lets the played model wait as long as `check` takes, however fast Base is: a book that
+ * is begun there stands still at its first question, see `atTheModel`.
+ */
+export async function modelHeld<T>(check: () => Promise<T>): Promise<T> {
+  await ollama({ op: "hold_books", on: true });
+  try {
+    return await check();
+  } finally {
+    await ollama({ op: "hold_books", on: false });
+  }
+}
+
+/** The book that is being made waits for the held model: it goes no further. */
+export const atTheModel = () => untilCore("the question for the model", async () => (await told()).book_waits, MAKING_MS);
 
 // --- the list of "Kreativ" ------------------------------------------------------------
 

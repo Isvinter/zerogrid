@@ -11,7 +11,7 @@ import { t } from "./i18n";
 import { $ } from "./messages-selftest-tools";
 import { allTrue, same } from "./photo-selftest-tools";
 import { chapterKey } from "./review-list-logic";
-import { message, openList, part, rowOf, rows, toRow, type ReviewTools } from "./review-selftest-tools";
+import { atTheModel, message, modelHeld, openList, part, rowOf, rows, toRow, type ReviewTools } from "./review-selftest-tools";
 
 /** "Touren" stays in sight, and nothing is told. */
 async function nothingComes(): Promise<boolean> {
@@ -98,14 +98,17 @@ export async function makingSteps({ run, view }: ReviewTools, id: () => string, 
     await openList(view, id());
     const held = gate();
     const { models } = books;
-    const began = await instead(books, { models: () => held.opened.then(models) }, async () => {
+    const begin = async () => {
       click($("review-make"));
       await until("that it is about to begin", () => text("review-make-why") === t("reviews.list.begins"));
       await openView("tours");
       held.open();
       await untilCore("the run", async () => (await reviews.overview()).running?.review === id(), SHOWN_MS);
+      await atTheModel();
       return nothingComes();
-    });
+    };
+    // It must not be over before that was looked at: then its end is told.
+    const began = await modelHeld(() => instead(books, { models: () => held.opened.then(models) }, begin));
     const { title } = (await reviews.overview()).reviews.find((one) => one.id === id())!;
     await until("that it is finished", () => message().startsWith(t("reviews.finished", { title })), MAKING_MS);
     const still = seen("view-tours") && !seen("review-pane");

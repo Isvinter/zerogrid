@@ -5,11 +5,11 @@
 import { reviews, type MadeReview, type OpenReview } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
 import { button, MAKING_MS, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
-import { pressKey, sleep, text, until, untilCore } from "./diagnostics";
+import { pressKey, sleep, text, until } from "./diagnostics";
 import { t } from "./i18n";
 import { $ } from "./messages-selftest-tools";
-import { act as ollama, allTrue, same, told } from "./photo-selftest-tools";
-import { act, ListInSight, openList, part, rowOf, rows, toRow, type Pdf, type ReviewTools } from "./review-selftest-tools";
+import { allTrue, same } from "./photo-selftest-tools";
+import { act, atTheModel, ListInSight, modelHeld, openList, part, rowOf, rows, toRow, type Pdf, type ReviewTools } from "./review-selftest-tools";
 import { chapterKey } from "./review-list-logic";
 import { OWN_TITLE, PROPOSED } from "./review-selftest-list";
 import type { ReviewView } from "./review-view";
@@ -61,23 +61,24 @@ export async function bookSteps({ run, view, setup }: ReviewTools, id: () => str
 
   await run("made_alone_cancelled_and_resumed", async () => {
     list = await openList(view, id());
-    // The model is held: the review stands still at its first question.
-    await ollama({ op: "hold_books", on: true });
-    click($("review-make"));
-    await untilCore("the question for the model", async () => (await told()).book_waits, MAKING_MS);
-    await until("how far it is", () => seen("review-progress") && /\d/.test(text("review-progress")));
-    const hidden = !seen("review-list") && !seen("review-pane") && (await list.open()).list === null;
-    click($("rail-creative"));
-    await until("the list", () => rowOf(id())?.dataset.kind === "running");
-    const alone = button("books-new").disabled && button("calendars-new").disabled && text("creative-busy") === t("reviews.busy");
-    // A list can be put together and changed all the same, but there is no second book.
-    const free = !button("reviews-new").disabled;
-    await openList(view, other());
-    const waits = button("review-make").disabled && text("review-make-why") === t("reviews.busy");
-    click(await toRow(id()));
-    await until("its page", () => seen("review-cancel"));
-    click($("review-cancel"));
-    await ollama({ op: "hold_books", on: false });
+    const meanwhile = await modelHeld(async () => {
+      click($("review-make"));
+      await atTheModel();
+      await until("how far it is", () => seen("review-progress") && /\d/.test(text("review-progress")));
+      const hidden = !seen("review-list") && !seen("review-pane") && (await list.open()).list === null;
+      click($("rail-creative"));
+      await until("the list", () => rowOf(id())?.dataset.kind === "running");
+      const alone = button("books-new").disabled && button("calendars-new").disabled && text("creative-busy") === t("reviews.busy");
+      // A list can be put together and changed all the same, but there is no second book.
+      const free = !button("reviews-new").disabled;
+      await openList(view, other());
+      const waits = button("review-make").disabled && text("review-make-why") === t("reviews.busy");
+      click(await toRow(id()));
+      await until("its page", () => seen("review-cancel"));
+      click($("review-cancel"));
+      await until("word of the stop", () => text("review-progress").includes(t("books.stopping")));
+      return { hidden, alone, free, waits };
+    });
     await until("the halted review", () => seen("review-halted"), MAKING_MS);
     await until("its list", () => seen("review-list"), SHOWN_MS);
     const halted = (await list.open()).entry.stage === "stopped" && !seen("review-make") && text("review-reason") === t("books.halted.stopped");
@@ -91,7 +92,7 @@ export async function bookSteps({ run, view, setup }: ReviewTools, id: () => str
     await finished(view, id());
     const { entry, made, list: gone } = await list.open();
     const right = entry.stage === "finished" && gone === null && made!.pages.length === entry.pages && !seen("review-list");
-    return allTrue({ hidden, alone, free, waits, halted, off, right });
+    return allTrue({ ...meanwhile, halted, off, right });
   });
 
   await run("pages_turned", async () => {
