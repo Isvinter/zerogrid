@@ -436,7 +436,8 @@ Ein Tag am 29. Februar steht in anderen Jahren am 28.
 `book-cli rueckblick` macht aus den Touren, Flügen und Fotos eines Jahres ein Buch als PDF, A4 quer: Deckblatt, das Jahr
 in Zahlen, eine Karte, Kapitel mit Fotos und ein Schluss. Auch dieser Befehl braucht `ffmpeg` (siehe
 [Fotobuch](#fotobuch)) und arbeitet nur mit einer **Kopie** des Datenordners. Den Ordner, mit dem Base selbst arbeitet,
-lehnt er ab.
+lehnt er ab. Einfacher geht es in Base selbst: Dort steht vor dem Buch eine Liste, in der sich alles ändern lässt (siehe
+[Jahresrückblick in BASE.md](BASE.md#jahresrückblick)).
 
 1. Base beenden. Sonst kann die Kopie unvollständig sein.
 2. Den Datenordner kopieren, so weit der Rückblick ihn braucht: Datenbank, Fotoordner und Personen, Karten, Fotos der

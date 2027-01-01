@@ -82,7 +82,7 @@ Kartenstil, Hangneigung und Legende stehen im Menü **Kartenansicht** oben links
     100×). Beispiele liegen in `fixtures/gpx/real/`.
 - **Einstellungen → Spracherkennung** – zeigt, ob `whisper-cli` und das Sprachmodell da sind,
   lädt das Modell und stellt die Sprache ein (siehe [Touren](#touren)).
-- **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für Fotobücher und Fotokalender (siehe
+- **Einstellungen → Kreativ** – die Adresse von Ollama, die Modelle für Fotobücher, Fotokalender und Rückblicke (siehe
   [Kreativ](#kreativ)), „Alle Fotos einordnen“ (siehe
   [Fotos einordnen und finden](#fotos-einordnen-und-finden)) und die Liste der Geburtstage (siehe
   [Fotokalender](#fotokalender)).
@@ -99,7 +99,8 @@ Kartenregionen in `regions/`, Beschreibungen der in der App gebauten Regionen in
 `region-defs/`, das Protokoll des letzten Baus je Region in `region-build/<id>/build.log`,
 Fotos und Sprachnotizen in `media/`, die originalen IGC-Dateien der Flüge in `flights/`, das
 Sprachmodell und das Gesichtsmodell in `models/`, die Fotobücher in `books/`, die
-[Fotokalender](#fotokalender) und die Liste der Geburtstage in `calendars/`, alles über die
+[Fotokalender](#fotokalender) und die Liste der Geburtstage in `calendars/`, die
+[Jahresrückblicke](#jahresrückblick) in `reviews/`, alles über die
 [Fotoordner](#fotoordner) und die [Personen](#personen) in `photos.sqlite`, die kleinen Vorschauen der Fotos in
 `photo-previews/`, die kleinen Bilder der Gesichter in `photo-faces/`.
 
@@ -129,6 +130,10 @@ sicher behalten will, sichert den Datenordner und speichert es zusätzlich als P
 **Dasselbe gilt für Fotokalender und Geburtstage in `calendars/`:** Es gibt sie nur auf diesem Rechner. Jeder
 Kalender hat dort einen eigenen Ordner mit Kopien seiner Fotos. Auch hier hilft: den Datenordner sichern und den
 Kalender als PDF speichern.
+
+**Ebenso gibt es Jahresrückblicke nur in `reviews/` auf diesem Rechner:** je Rückblick ein Ordner mit der Liste, dem Buch
+und den Kopien seiner Fotos. Auch ein Entwurf ist Arbeit: Titel, Stichworte und alles, was in der Liste geändert wurde,
+stehen nur dort.
 
 **Was die Fotos zeigen, steht nur in der Datenbank auf diesem Rechner.** Der Abgleich nimmt auch das nicht
 mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
@@ -416,8 +421,8 @@ sich beim Einlesen wieder alles öffnen lässt.
 Beides fragt vorher und wartet, bis kein anderer Ordner mehr eingelesen wird; so lange ist der Knopf gesperrt.
 Liegt ein Foto noch in einem anderen Fotoordner oder in einer Tour, bleibt es dort
 eingeordnet. Fügst du einen entfernten Ordner wieder hinzu, müssen seine Fotos neu eingeordnet werden; bei
-vielen Fotos dauert das Stunden. Fertige [Fotokalender](#fotokalender) bleiben, wie sie sind: Sie haben eigene Kopien
-ihrer Fotos.
+vielen Fotos dauert das Stunden. Fertige [Fotokalender](#fotokalender) und [Jahresrückblicke](#jahresrückblick) bleiben,
+wie sie sind: Sie haben eigene Kopien ihrer Fotos.
 
 Fotoordner gelten nur auf diesem Rechner: Der Abgleich nimmt sie nicht mit. Mit Konten sieht jedes Konto nur
 seine eigenen Ordner (siehe [Konten in Base](SERVER.md#konten-in-base)).
@@ -480,7 +485,8 @@ anderen: „emma schnee“, „oma opa“. Das gilt unter „Alle Fotos“, in �
 
 **Alles vergessen:** **Einstellungen → Personen → „Alle Personendaten löschen“** entfernt nach einer Rückfrage alle
 Namen, Gesichter und Antworten deines Kontos und schaltet die Suche aus. Die Fotos und das Gesichtsmodell bleiben,
-ebenso fertige [Fotokalender](#fotokalender) mit ihren Kopien der Fotos; wer darauf ist, steht dort nicht. Zurücknehmen
+ebenso fertige [Fotokalender](#fotokalender) und [Jahresrückblicke](#jahresrückblick) mit ihren Kopien der Fotos; wer
+darauf ist, steht dort nicht, außer jemand hat es selbst in einen Titel oder in Stichworte geschrieben. Zurücknehmen
 lässt sich das nicht.
 
 **Gut zu wissen:**
@@ -656,8 +662,9 @@ Linien daneben. Ältere Bücher ohne diese Tabelle bleiben, wie sie sind; „⋯
 denselben Touren ein weiteres Buch mit ihr. Flüge kommen nicht hinein.
 Deine Fotos und Touren werden dabei nur gelesen.
 
-Auch **Fotokalender** entstehen hier, aus den Fotos der Touren und der Fotoordner: siehe
-[Fotokalender](#fotokalender).
+Auch **Fotokalender** entstehen hier, aus den Fotos der Touren und der Fotoordner (siehe
+[Fotokalender](#fotokalender)), und **Jahresrückblicke** aus den Touren, Flügen und Fotos eines Jahres (siehe
+[Jahresrückblick](#jahresrückblick)).
 
 **Ein Buch machen:**
 
@@ -668,8 +675,8 @@ Auch **Fotokalender** entstehen hier, aus den Fotos der Touren und der Fotoordne
 3. Wenn du willst: den Umfang wählen (je Tag höchstens 4, 8 oder 15 Fotos) und einen Titel eintippen.
    Beides kann bleiben, wie es ist.
 4. „Buch erstellen“ klicken. Das Buch entsteht im Hintergrund, du kannst weiterarbeiten; ein Punkt am
-   Symbol zeigt, dass es noch läuft. Es entsteht immer nur ein Buch oder
-   ein Kalender zur gleichen Zeit.
+   Symbol zeigt, dass es noch läuft. Es entsteht immer nur ein Buch, ein
+   Kalender oder ein Rückblick zur gleichen Zeit.
 
 Das fertige Buch liegt an Stelle der Karte. Blättern: mit den Pfeilen links und rechts, den
 Pfeiltasten, `Pos1` und `Ende`. „Nicht alles ist im Buch“ sagt, was fehlt und warum. Das gilt für das
@@ -723,8 +730,8 @@ geprüft wird, steht unter [Fotobuch in KOMMANDOZEILE.md](KOMMANDOZEILE.md#mit-e
 **Was draußen bleibt:** Fotos, die das Modell für ungeeignet hält (Bildschirmfotos, Buchseiten, Intimes) oder
 nicht beurteilen kann, kommen nicht ins Buch, ebenso solche, deren Stichworte von Privatem sprechen. „Anderes
 Foto“ bietet sie nicht an; nur die Suche dort findet sie noch. Ohne Modell bleiben allein die Stichworte.
-Base sagt dann, wie viele Fotos niemand geprüft hat: Sieh sie selbst durch. Für [Kalender](#fotokalender)
-gilt dasselbe.
+Base sagt dann, wie viele Fotos niemand geprüft hat: Sieh sie selbst durch. Für [Kalender](#fotokalender) und
+[Rückblicke](#jahresrückblick) gilt dasselbe.
 
 **Welche Modelle:** Base nimmt von selbst `gemma4:31b` zum Bewerten und `muse-glimmer-1.5` zum
 Schreiben, sonst ein anderes passendes, das in Ollama da ist. Holen kann man sie im Terminal, einmalig
@@ -734,6 +741,9 @@ und aus dem Netz:
 ollama pull gemma4:31b
 ollama pull muse-glimmer-1.5
 ```
+
+Die Texte eines [Rückblicks](#jahresrückblick) schreibt auch `gemma4:31b`, solange in den Einstellungen kein anderes
+gewählt ist: Es bleibt dort näher bei den Tatsachen.
 
 Andere wählt man unter **Einstellungen → Kreativ**; „Prüfen“ sagt, ob Ollama antwortet. Ohne Ollama
 heißt der Knopf „Ohne Texte erstellen“: Das Buch entsteht trotzdem, mit den Fotos nach Schärfe und
@@ -779,8 +789,8 @@ gelesen und bleiben, wo sie sind.
 - **Geburtstage:** „Bearbeiten …“ öffnet die Liste.
 
 Unten steht, wie viele Fotos es dafür gibt und für welche Monate es wenige sind. „Kalender erstellen“ beginnt. Der
-Kalender entsteht im Hintergrund und öffnet sich danach. Solange ein Kalender oder ein Buch entsteht, kann kein
-weiteres Werk beginnen. „Abbrechen“ hält an, ebenso das Beenden von Base oder ein Wechsel des Kontos. „Fortsetzen“
+Kalender entsteht im Hintergrund und öffnet sich danach. Solange ein Kalender, ein Buch oder ein Rückblick entsteht, kann
+kein weiteres Werk beginnen. „Abbrechen“ hält an, ebenso das Beenden von Base oder ein Wechsel des Kontos. „Fortsetzen“
 macht dort weiter. Antwortet das Modell nicht mehr, gibt es auch „Ohne Modell fertigstellen“.
 
 **Wie Base auswählt:** Auf ein Blatt kommen Fotos aus demselben Monat, gleich aus welchem Jahr. Gibt es für einen Monat
@@ -859,6 +869,143 @@ gedruckt. Ein Geburtstag mit solchen Zeichen fehlt ganz; das steht dann neben de
 fragt Base, ob die von vorher mitkommen. Der Abgleich nimmt sie nicht mit, sie gibt es nur auf diesem Rechner (siehe
 [Daten und Backup](#daten-und-backup)). „⋯ → Kalender löschen …“ löscht nach einer Rückfrage nur diesen Kalender. Wer
 sein Konto von diesem Rechner entfernt, löscht seine Kalender und Geburtstage mit. Der Dialog sagt, wie viele es sind.
+
+### Jahresrückblick
+
+Ein Jahresrückblick ist ein Buch über ein Jahr, in A4 quer: Deckblatt, das Jahr in Zahlen, das Jahr auf der Karte,
+Kapitel mit Fotos und einem kurzen Text, am Ende die Höhepunkte. Er entsteht aus den Touren, den Flügen und den
+[Fotoordnern](#fotoordner). Base liest sie nur; an Fotos und Flügen ändert sich nie etwas, an Touren nur mit „Sportart
+der Tour ändern …“ und nach einer Rückfrage.
+
+Vor dem Buch steht eine **Liste**: Sie zeigt, was hineinkommt, und dort lässt sich alles ändern. Erst „Buch erstellen“
+macht daraus das Buch.
+
+**Die drei Arten:**
+
+- **Outdoor:** Fotos von Touren und Flügen und von Tagen draußen ohne Aufzeichnung, mit Zahlen und Höhepunkten.
+- **Familie:** Fotos mit Menschen, zuerst die mit benannten [Personen](#personen). Kapitel sind Reisen und Monate.
+  Zahlen und Höhepunkte gibt es hier nicht; auf der Karte stehen nur die Tage der Reisen.
+- **Gemischt:** beides in einem Buch. Weder Draußen noch Familie bekommt dabei mehr als etwa zwei Drittel der
+  Fotoseiten.
+
+**So geht es:** In **Kreativ** auf „Neuer Rückblick“ klicken.
+
+- **Zeitraum:** „Ein Jahr“ oder „Von Tag zu Tag“, höchstens zwölf Monate. Im Januar und Februar ist das vergangene Jahr
+  vorgewählt, sonst das laufende.
+- **Quelle:** Touren, Flüge und die Fotoordner, jeder einzeln. „immer Outdoor“ neben einem Ordner heißt: Alle seine
+  Fotos zählen als draußen. Das merkt sich Base für die nächsten Rückblicke.
+- **Wer soll vorkommen?** Fotos mit den gewählten Personen gehen vor. Ist niemand gewählt, gelten alle gleich.
+- **Umfang:** „Knapp“ sind etwa 20 Seiten, „Normal“ 40, „Ausführlich“ 60, soweit das Jahr genug hergibt.
+- **Titel** und **Zeile darunter** stehen auf dem Deckblatt.
+
+„Zusammenstellen“ dauert je nach Zahl der Fotos ein paar Sekunden, fragt kein Modell und öffnet die Liste. Der Rückblick
+steht ab jetzt in „Kreativ“ als „Entwurf“.
+
+**Was in der Liste steht:**
+
+- **Kapitel** mit ihren Tagen: mehrere Tage hintereinander unterwegs sind eine Reise; einzelne Tage derselben Art, die
+  nicht weit auseinanderliegen, stehen zusammen. Bei Familie und Gemischt kommen Monate dazu.
+- **Tage ohne Aufzeichnung** errät Base aus den Fotos: Klingen mindestens drei davon nach draußen und sind sie nicht
+  rund um das Zuhause entstanden, steht dort etwa „Skitag“ oder „Tag in den Bergen“. Dafür müssen die Fotos
+  [eingeordnet](#fotos-einordnen-und-finden) sein; fehlt das, sagt es ein Hinweis über der Liste.
+- **„Dazwischen“** sind Aufzeichnungen ohne eigene Seiten, etwa kurze Runden nach Feierabend. Am Ende des Buchs stehen
+  sie als Balken je Monat.
+- **„Weitere Tage“** sind in keinem Kapitel und haben keine Seiten.
+
+**Die Liste ändern:** Alles wird sofort gespeichert und ist beim nächsten Start noch da.
+
+- **Der Haken** vor einem Kapitel oder einem Tag entscheidet, ob es dafür Seiten gibt. Ohne Haken zählt es in den Zahlen
+  und auf der Karte trotzdem mit. Der Haken bei „Dazwischen“ entscheidet, ob die Balken ins Buch kommen.
+- **Der Titel** eines Kapitels: anklicken, tippen, `Enter`. `Escape` lässt ihn, wie er war. Ein leeres Feld holt den
+  Vorschlag von Base zurück.
+- **Stichworte:** ein paar Worte, was war, etwa „Gegenwind am zweiten Tag, Eis mit Oma“. Mit ihnen wird der Text am
+  besten. Ein Monat hat keinen Text und deshalb auch kein Feld dafür.
+- **Einen Tag in ein anderes Kapitel bringen:** am Griff ziehen; am oberen und unteren Rand läuft die Liste mit,
+  `Escape` bricht ab. Ohne Maus: „⋯ → In ein anderes Kapitel …“. Dort gibt es auch „Eigenes Kapitel“. So kommt auch eine
+  Aufzeichnung aus „Dazwischen“ oder ein Tag aus „Weitere Tage“ zu eigenen Seiten.
+- **Verbinden und teilen:** „⋯ → Mit dem nächsten verbinden“ beim Kapitel, „⋯ → Kapitel ab hier teilen“ beim Tag. Mit
+  Monaten geht das nicht.
+- **„⋯ → Art ändern …“** berichtigt einen Tag ohne Aufzeichnung, nur für diesen Rückblick.
+- **„⋯ → Sportart der Tour ändern …“** fragt nach und ändert die Tour selbst, auch in „Touren“ und in der Statistik.
+- **„⋯ → Ganz weglassen“** nimmt etwas überall heraus, auch aus den Zahlen und von der Karte. Es steht dann ganz unten
+  unter „Weggelassen“ und kommt mit „Wieder aufnehmen“ zurück.
+
+**Touren, die auffallen:** Passt das Tempo einer Tour nicht zu ihrer Sportart, sagt es die Liste. Ganze Autofahrten und
+falsche Sportarten fehlen im Rückblick, bis das geklärt ist: „Prüfen …“ öffnet [Touren prüfen](#touren), „‹“ führt
+zurück zur Liste. Steckt nur ein Stück Autofahrt in einer Tour, bleibt sie mit ihren Fotos im Buch, aber ohne Werte.
+
+**Touren oder Fotos haben sich geändert:** Das steht dann über den Kapiteln, und „Neu zusammenstellen“ holt den neuen
+Stand. Eigene Titel, Stichworte und verschobene Tage bleiben, soweit es die Tage noch gibt. Währenddessen nimmt die
+Liste ein paar Sekunden nichts an. Gibt es ein Kapitel danach nicht mehr, für das gerade noch etwas getippt wurde, zeigt
+Base diese Worte zum Kopieren.
+
+**Das Buch erstellen:** „Buch erstellen“ beginnt, und Base arbeitet im Hintergrund weiter. Es entsteht immer nur ein
+Werk zur gleichen Zeit; Listen lassen sich so lange trotzdem ändern. „Abbrechen“, das Beenden von Base oder ein Wechsel
+des Kontos hält an, „Fortsetzen“ macht dort weiter. Solange es kein Buch gibt, bleibt auch die Liste eines angehaltenen
+Rückblicks änderbar. Auf dem Rechner, auf dem Base entwickelt wird, dauert ein Buch mit 40 Seiten und den vorgeschlagenen
+Modellen etwa acht Minuten; anderswo kann es deutlich länger sein.
+
+**Was die Modelle machen:** Ein Modell in Ollama bewertet höchstens rund 400 Fotos. Ein Modell schreibt zu jedem Kapitel
+zwei bis vier Sätze aus den Werten, dem, was auf den Fotos ist, den Notizen der Touren und den Stichworten, und das
+Modell für die Fotos prüft jeden Satz dagegen. Was die Prüfung nicht besteht, fällt weg; bleibt nichts übrig, steht ein
+schlichter Satz da, etwa „Vier Tage auf Ski im Februar.“ **Alles bleibt auf diesem Rechner.** Trotzdem gilt: die Texte
+vor dem Druck lesen.
+
+**Ohne Ollama** entsteht das Buch auch. Dann entscheiden Schärfe und Belichtung, und alle Texte bleiben schlicht. Das
+steht schon vor dem Erstellen unter „Buch erstellen“. Antwortet das Modell mittendrin nicht mehr, gibt es „Ohne Modell
+fertigstellen“.
+
+**Das fertige Buch** liegt an Stelle der Karte. Blättern: mit den Pfeilen links und rechts, den Pfeiltasten, `Pos1` und
+`Ende`. „Hinweise vom Erstellen“ sagt, was nicht ging und wie viele Fotos draußen blieben.
+
+**Die Zahlen** zählen nur, was aufgezeichnet wurde, und heißen deshalb „aufgezeichnet“. Wer erst im Lauf der Jahre mit
+dem Aufzeichnen begonnen hat, findet für ältere Jahre weniger, als wirklich war. Tage ohne Aufzeichnung stehen als
+eigener Satz darunter, ohne Kilometer.
+
+**PDF:** „Als PDF speichern …“ bietet zwei Arten an:
+
+- **Zum Ansehen und für zu Hause:** A4 ohne Beschnitt.
+- **Für die Druckerei:** Fotos mit bis zu 300 dpi und rundum 3 mm Beschnitt, die Seiten sind also 303 × 216 mm groß. Die
+  Zahl der Seiten ist durch vier teilbar; fehlende kommen leer in der Farbe des Deckblatts ans Ende, und Base sagt, wie
+  viele. Danach nennt es die Fotos, die für einen guten Druck zu grob sind (unter 150 dpi).
+
+**„⋯ → Liste ändern …“** legt zu einem fertigen Buch einen neuen Entwurf mit einer Kopie seiner Liste an. Das alte Buch
+bleibt, wie es ist. Kopien und Bewertungen der Fotos nimmt der Entwurf mit, das neue Buch ist deshalb viel schneller
+fertig.
+
+**Was noch nicht geht:**
+
+- Ein fertiges Buch selbst lässt sich nicht ändern: kein anderes Foto, kein anderer Ausschnitt, kein Text. Es geht nur
+  über die Liste und ein neues Buch.
+- Bei Familie und Gemischt bekommt ein Monat mit weniger als vier brauchbaren Fotos kein Kapitel.
+- Mehr als zwölf Monate in einem Buch, andere Formate als A4 quer und ein Rückblick in Trail oder Sky gibt es nicht.
+- Namen von Gipfeln, Pässen, Hütten und Orten und das Relief der Karte kommen nur aus installierten
+  [Kartenregionen](#offline-karten), nie aus dem Netz. Ohne sie stehen auf der Karte nur Linien und Punkte.
+
+**Das Zuhause:** Ein Buch wird auch verschenkt. Deshalb zeigt keine Karte darin genau, wo jemand wohnt:
+
+- Die Karte ist nie feiner als 1 : 500.000, und Linien und Punkte sind auf 500 m gerundet. Der Weg einer Reise steht nur
+  als Form ohne Karte da.
+- Dörfer und Städte im Umkreis von 15 km um das Zuhause nennt der Rückblick nicht, außer sie stehen in den Stichworten.
+  Namen aus Titeln und Notizen kann ein Text aber übernehmen, etwa den einer Hütte in der Nähe.
+- Wo das Zuhause ist, rechnet Base jedes Mal neu aus den Anfängen der Touren und den Orten der Fotos. Es speichert und
+  zeigt das nicht. Ist es nicht eindeutig, steht über der Liste: „Das Zuhause ließ sich nicht sicher erkennen; Orte in
+  seiner Nähe können im Buch stehen.“ Dann lohnt vor dem Weitergeben ein genauer Blick.
+
+**Private Fotos:** Was das Modell für ungeeignet hält (Bildschirmfotos, Buchseiten, Intimes) oder nicht beurteilen kann,
+kommt nicht ins Buch, ebenso Fotos, die beim [Einordnen](#fotos-einordnen-und-finden) als privat auffielen. Ohne Modell
+zählt allein das Einordnen. Fotos, die weder eingeordnet noch von einem Modell bewertet sind, hat niemand geprüft: Base
+nennt nach dem Erstellen ihre Zahl. **Dann das Buch vor dem Druck oder dem Weitergeben selbst durchsehen.**
+
+**Wer was sieht:** Ein Rückblick gehört zu dem Konto, in dem er gemacht wurde, und nur dort steht er in „Kreativ“. Er
+enthält nur Touren, Flüge, Fotoordner und Personen dieses Kontos. Bei der ersten Anmeldung fragt Base, ob die von vorher
+mitkommen. Der Abgleich nimmt Rückblicke nicht mit, es gibt sie nur auf diesem Rechner (siehe
+[Daten und Backup](#daten-und-backup)). Die Konten in Base trennen nur, was Base zeigt: Wer am selben Benutzerkonto des
+Rechners sitzt, kann die Dateien im Datenordner öffnen.
+
+**Löschen:** „⋯ → Rückblick löschen …“ löscht nach einer Rückfrage Liste und Buch, die Touren und Fotos bleiben. Wer
+sein Konto von diesem Rechner entfernt, löscht seine Rückblicke mit, auch die Entwürfe. Der Dialog sagt, wie viele es
+sind.
 
 ## Ausrüstung
 
