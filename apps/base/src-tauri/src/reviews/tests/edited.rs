@@ -6,6 +6,7 @@ mod pages;
 mod pictures;
 mod refused;
 mod rewritten;
+mod speed;
 
 use std::collections::BTreeSet;
 
