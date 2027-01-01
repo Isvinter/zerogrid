@@ -13,6 +13,7 @@ use crate::review::{
 
 mod away;
 mod kept;
+mod photos;
 mod told;
 mod without_values;
 

@@ -144,10 +144,14 @@ function seenList(): string {
 
 /** The same as the core has it. Which groups are open only the page knows. */
 function storedList(list: ReviewList): string {
-  const photos = (n: number) => (n === 0 ? "" : t(`reviews.list.photos.${n === 1 ? "one" : "many"}`, { n }));
+  const photos = ({ photos: all, photos_without: { length: out } }: ReviewDay) => {
+    const one = all === 1 ? "one" : "many";
+    if (out > 0) return t(`reviews.list.photos.some.${one}`, { n: all - out, all });
+    return all === 0 ? "" : t(`reviews.list.photos.${one}`, { n: all });
+  };
   const open = (key: string, days: unknown[]) => (row(key) !== null && isOpen(key) ? days : null);
   const chapters = list.chapters.map(({ id, title, ticked: on, keywords, days }) => {
-    const rowsOf = days.map((day) => [dayKey(id, day.date), day.ticked, day.when, day.name, day.values, photos(day.photos)]);
+    const rowsOf = days.map((day) => [dayKey(id, day.date), day.ticked, day.when, day.name, day.values, photos(day)]);
     return [chapterKey(id), title, on, keywords, open(chapterKey(id), rowsOf)];
   });
   const group = (key: string, days: ReviewDay[]) => (days.length === 0 ? [] : [[key, open(key, days.map(({ when }) => when))]]);

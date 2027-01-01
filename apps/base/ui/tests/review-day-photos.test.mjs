@@ -10,7 +10,7 @@ speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => Strin
 /** `photos`: their names, which are the key of the row too. */
 const day = (date, photos, more = {}) => ({
   date, when: `am ${date}`, what: "outdoors", name: "Tag draußen", recorded: false, unrecorded: true, tours: [], values: "", until: null, goes_on: false,
-  photos: photos.length, photos_key: photos, ticked: true, ...more,
+  photos: photos.length, photos_key: photos, photos_without: [], ticked: true, ...more,
 });
 const chapter = (id, ...days) => ({ id, kind: "group", title: id, own_title: false, keywords: "", ticked: true, when: "", values: "", photos: 0, days });
 const list = (chapters, more = {}) => ({ chapters, between: null, loose: [], left_out: [], hints: [], pages: 9, suspects: 0, outdated: false, ...more });
@@ -46,6 +46,17 @@ function page(shown, isOpen = () => true) {
     drawn: () => drawn,
   };
 }
+
+test("a photo that is taken out asks for none again", async () => {
+  const p = page(list([chapter("a", day(FIRST, "xyz"))]));
+  p.days.toggle(A);
+  await p.answer();
+  const shown = p.days.of(A);
+  p.change(list([chapter("a", day(FIRST, "xyz", { photos_without: ["y"] }))]));
+  assert.deepEqual(p.waiting(), []);
+  assert.equal(p.days.of(A), shown);
+  assert.equal(p.of(A), "xyz");
+});
 
 test("a day is unfolded, asked for once, and folded", async () => {
   const p = page(list([chapter("a", day(FIRST, "xyz"), day(SECOND, "u"))]));

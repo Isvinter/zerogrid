@@ -26,13 +26,15 @@ pub(super) use settled::settle;
 const MOST_OF_TITLE: usize = 80;
 const MOST_OF_KEYWORDS: usize = 300;
 
-/// Where a day is: in a chapter, a recording in between, or a loose day.
+/// Where a day is: in a chapter, a recording in between, a loose day, or what is at this
+/// place of [`Outline::left_out`]. That can only be taken back, and its photos out.
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum At {
     Day { chapter: Uuid, date: Date },
     Between(Uuid),
     Loose(Date),
+    LeftOut(usize),
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +86,12 @@ pub enum OutlineEdit {
     /// The one at this place of [`Outline::left_out`].
     TakeBack {
         at: usize,
+    },
+    /// Whether a photo of this day may be in the book.
+    Photo {
+        at: At,
+        photo: Uuid,
+        on: bool,
     },
 }
 
@@ -176,15 +184,40 @@ fn change(
         OutlineEdit::LeaveOut(at) => {
             let chapter = match at {
                 At::Day { chapter, .. } => Some(chapter),
-                At::Between(_) | At::Loose(_) => None,
+                At::Between(_) | At::Loose(_) | At::LeftOut(_) => None,
             };
             let days = remove(outline, input, at)?;
             let day = as_one(days).ok_or(OutlineEditError::NotHere)?;
             outline.left_out.push(LeftOut { day, chapter });
         }
         OutlineEdit::TakeBack { at } => take_back(outline, input, at)?,
+        OutlineEdit::Photo { at, photo, on } => {
+            if !has_photo(outline, input, at, photo) {
+                return Err(OutlineEditError::NotHere);
+            }
+            match on {
+                true => outline.without.remove(&photo),
+                false => outline.without.insert(photo),
+            };
+        }
     }
     Ok(())
+}
+
+fn has_photo(outline: &Outline, input: &ReviewInput, at: At, photo: Uuid) -> bool {
+    let has = |day: &OutlineDay| day.photos.contains(&photo);
+    let on = |days: &[OutlineDay], date| days.iter().any(|day| day.date == date && has(day));
+    match at {
+        At::Day { chapter, date } => {
+            let mut chapters = outline.chapters.iter();
+            chapters.any(|one| one.id == chapter && on(&one.days, date))
+        }
+        At::Loose(date) => on(&outline.loose, date),
+        At::Between(id) => {
+            outline.between.contains(&id) && days_in_between(outline, input, id).iter().any(has)
+        }
+        At::LeftOut(at) => outline.left_out.get(at).is_some_and(|left| has(&left.day)),
+    }
 }
 
 fn chapter_of(outline: &mut Outline, id: Uuid) -> Result<&mut Chapter, OutlineEditError> {
@@ -281,6 +314,7 @@ fn remove(
                 days
             })
         }
+        At::LeftOut(_) => None,
     };
     found.ok_or(OutlineEditError::NotHere)
 }
@@ -336,6 +370,7 @@ impl fmt::Debug for At {
             At::Day { .. } => "Day",
             At::Between(_) => "Between",
             At::Loose(_) => "Loose",
+            At::LeftOut(_) => "LeftOut",
         })
     }
 }
@@ -356,6 +391,7 @@ impl fmt::Debug for OutlineEdit {
             OutlineEdit::LeaveOutChapter { .. } => "LeaveOutChapter",
             OutlineEdit::LeaveOut(_) => "LeaveOut",
             OutlineEdit::TakeBack { .. } => "TakeBack",
+            OutlineEdit::Photo { .. } => "Photo",
         })
     }
 }

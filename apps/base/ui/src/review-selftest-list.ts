@@ -29,11 +29,11 @@ const daysOf = (list: ReviewList, chapter: string) => list.chapters.find(({ id }
 const dates = (list: ReviewList) => list.chapters.map(({ id }) => daysOf(list, id));
 const fold = (key: string) => click(part(key, "fold"));
 /** The small pictures of an unfolded day. */
-const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-pictures > button")];
+const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-picture > .library-tile")];
 
 /** As if the photos of this day were not there any more. */
 const withoutPhotos = (date: string, now: OpenReview): OpenReview => {
-  const days = (those: ReviewDay[]) => those.map((day) => (day.date === date ? { ...day, photos: 0, photos_key: "" } : day));
+  const days = (those: ReviewDay[]) => those.map((day) => (day.date === date ? { ...day, photos: 0, photos_key: "", photos_without: [] } : day));
   return { ...now, list: { ...now.list!, chapters: now.list!.chapters.map((chapter) => ({ ...chapter, days: days(chapter.days) })) } };
 };
 
@@ -332,6 +332,71 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     await openView("tours");
     list = await openList(view, id());
     return allTrue({ held, both, stays, taken, last, closed, follows, goes_along, folded, left: !isUnfolded(sea) });
+  });
+
+  await run("photos_taken_out_and_in_again", async () => {
+    const key = on(june, "06-15");
+    const count = () => part(key, "photos").textContent;
+    const facts = () => row(chapterKey(june))!.querySelector(".zg-list-facts")!.textContent!;
+    const all_in = facts();
+    const without = async () => (await list.list()).chapters[2]!.days.find(({ date }) => date === `${year}-06-15`)!.photos_without.length;
+    click(part(key, "photos"));
+    await until("the small pictures", () => pictures(key).length === 4, SHOWN_MS);
+    const own = pictures(key);
+    for (const picture of own) {
+      picture.scrollIntoView({ block: "nearest" });
+      await until("a small picture", () => picture.querySelector("img")?.naturalWidth! > 0, SHOWN_MS);
+    }
+    const images = own.map((picture) => picture.querySelector("img"));
+    let loads = 0;
+    for (const image of images) image!.addEventListener("load", () => loads++);
+    const corner = (at: number) => own[at]!.nextElementSibling as HTMLButtonElement;
+    const isSeen = (at: number) => getComputedStyle(corner(at)).visibility === "visible";
+    const isOut = (at: number) => own[at]!.parentElement!.hasAttribute("data-out") && own[at]!.getAttribute("aria-label")!.endsWith(", nicht im Buch");
+    own[0]!.focus();
+    const quiet = isSeen(0) && !isSeen(1) && !isOut(1);
+    // At its corner, which nobody hovers here: so it is seen by the focus. And with the key on the next one.
+    own[1]!.focus();
+    await list.change(() => click(corner(1)));
+    const mouse = isOut(1) && isSeen(1) && document.activeElement === own[1] && count() === "3 von 4 Fotos" && (await without()) === 1;
+    pressKey("ArrowRight");
+    await list.change(() => pressKey("Delete"));
+    const keys = isOut(2) && document.activeElement === own[2] && count() === "2 von 4 Fotos" && facts() !== all_in;
+    const stops = own.flatMap((picture) => [picture, picture.nextElementSibling as HTMLButtonElement]).filter(({ tabIndex }) => tabIndex === 0).length === 1;
+    // In large: the key, and the button below it.
+    pressKey("Enter");
+    const large = () => document.querySelector<HTMLElement>("#review-list .library-photo");
+    await until("the photo in large", () => large() !== null);
+    const taker = () => $("review-photo-take");
+    const told = () => large()!.querySelector("header")!.textContent!;
+    const tells = taker().textContent === t("reviews.list.photo.in") && told().startsWith("Foto 3 von 4, nicht im Buch");
+    await list.change(() => pressKey("Delete"));
+    const in_again = tells && taker().textContent === t("reviews.list.photo.out") && !told().includes("nicht im Buch") && large() !== null;
+    pressKey("ArrowLeft");
+    await list.change(() => click(taker()));
+    const both = in_again && told().startsWith("Foto 2 von 4") && !isOut(1) && !isOut(2);
+    await list.change(() => click(taker()));
+    // The list tells it as well, but below this view.
+    const note = () => large()!.querySelector<HTMLElement>(".zg-status")!;
+    const refused = { code: "review_not_here", message: "x" };
+    await instead(reviews, { edit: () => Promise.reject(refused) }, async () => {
+      pressKey("Delete");
+      await until("why not", () => !note().hidden);
+    });
+    const why = note().textContent === t("error.review_not_here") && told().startsWith("Foto 2 von 4, nicht im Buch");
+    pressKey("Escape");
+    const back = large() === null && document.activeElement === own[1] && isOut(1);
+    const same_ones = loads === 0 && pictures(key).every((picture) => images.includes(picture.querySelector("img")));
+    // It goes along with its day.
+    const moved = on(summer, "06-15");
+    await list.change(() => inMenu(key, "move", `to-${summer}`));
+    const along = pictures(moved)[1]?.parentElement?.hasAttribute("data-out") === true && part(moved, "photos").textContent === "3 von 4 Fotos";
+    await list.change(() => inMenu(moved, "move", `to-${june}`));
+    pictures(key)[1]!.focus();
+    await list.change(() => pressKey("Delete"));
+    const all_again = count() === "4 Fotos" && facts() === all_in && (await without()) === 0;
+    click(part(key, "photos"));
+    return allTrue({ quiet, mouse, keys, stops, both, why, back, along, all_again, same_ones });
   });
 
   await run("split_joined_and_a_chapter_of_its_own", async () => {

@@ -108,6 +108,9 @@ export const PHOTO_ICONS = {
   ),
 };
 
+/** Takes a photo out of the book of a year, and in again. */
+export const ICONS_OF_PHOTO = { out: PHOTO_ICONS.close, in: icon("plus", 16) };
+
 /** The states of a message: waiting for the server, not sent. */
 export const MESSAGE_ICONS = {
   pending: svg('<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>', 12),

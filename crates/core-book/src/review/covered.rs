@@ -9,7 +9,8 @@ use super::home::{home, is_away, metres};
 use super::outdoor::outdoor_days;
 use super::outline::day;
 use super::pieces::Piece;
-use super::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, Standing};
+use super::taken::without_photos;
+use super::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
 use crate::when::LocalTime;
 
 /// A recording so near to the photos of a day is one of that day.
@@ -18,13 +19,20 @@ const NEAR_M: f64 = 25_000.0;
 const NEAR_DEGREES: f64 = 0.23;
 
 /// The days outdoors in the chapters and in `loose` that no recording covers, whatever
-/// is ticked. A day the user calls something else counts as that.
+/// is ticked. A day the user calls something else counts as that. Photos that are not to be
+/// in the book tell nothing of it.
 pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date> {
+    let outline = &*without_photos(outline);
     let home = home(input);
-    let recordings = Recordings::of(input, home);
     let photos = input.photos.iter();
-    let known: HashMap<Uuid, _> = photos.map(|photo| (photo.offer.id, photo)).collect();
-    let found = outdoor_days(input, home).into_iter();
+    let photos = photos.filter(|photo| !outline.without.contains(&photo.offer.id));
+    let photos: Vec<&ReviewPhoto> = photos.collect();
+    let known: HashMap<Uuid, _> = photos
+        .iter()
+        .map(|photo| (photo.offer.id, *photo))
+        .collect();
+    let found = outdoor_days(photos.iter().copied(), home).into_iter();
+    let recordings = Recordings::of(input, photos, home);
     let found: BTreeMap<Date, Vec<Uuid>> = found.map(|(date, _, ids)| (date, ids)).collect();
     let chapters = outline.chapters.iter().flat_map(|chapter| &chapter.days);
     let days = chapters.chain(&outline.loose).filter(|day| {
@@ -49,7 +57,7 @@ pub(super) fn loose(
     input: &ReviewInput,
     home: Option<[f64; 2]>,
 ) -> Vec<OutlineDay> {
-    let recordings = Recordings::of(input, home);
+    let recordings = Recordings::of(input, input.photos.iter().collect(), home);
     let days = pieces.iter().filter(|piece| {
         let photos = piece.photos.iter().filter_map(|photo| photo.place);
         piece.what.is_guessed() && !recordings.cover(piece.date, &photos.collect::<Vec<_>>())
@@ -64,7 +72,8 @@ pub(super) fn loose(
 /// Those that are in the book.
 struct Recordings<'a> {
     all: Vec<Recording<'a>>,
-    input: &'a ReviewInput,
+    /// Those that tell where one without a line was.
+    photos: Vec<&'a ReviewPhoto>,
     home: Option<[f64; 2]>,
 }
 
@@ -76,7 +85,11 @@ struct Recording<'a> {
 }
 
 impl<'a> Recordings<'a> {
-    fn of(input: &'a ReviewInput, home: Option<[f64; 2]>) -> Recordings<'a> {
+    fn of(
+        input: &'a ReviewInput,
+        photos: Vec<&'a ReviewPhoto>,
+        home: Option<[f64; 2]>,
+    ) -> Recordings<'a> {
         let tours = input.tours.iter();
         let tours = tours.filter(|tour| tour.standing != Standing::LeftOut);
         let tours = tours.map(|tour| Recording {
@@ -93,7 +106,7 @@ impl<'a> Recordings<'a> {
         });
         Recordings {
             all: tours.chain(flights).collect(),
-            input,
+            photos,
             home,
         }
     }
@@ -104,7 +117,7 @@ impl<'a> Recordings<'a> {
     fn cover(&self, date: Date, photos: &[[f64; 2]]) -> bool {
         let mut that_day = self.all.iter().filter(|recording| recording.is_on(date));
         that_day.any(|recording| {
-            let places = recording.places(date, self.input);
+            let places = recording.places(date, &self.photos);
             let (Some(first), Some(last)) = (places.first(), places.last()) else {
                 return true;
             };
@@ -128,13 +141,13 @@ impl Recording<'_> {
     }
 
     /// Where it was on that day; without a line as far as its photos tell.
-    fn places(&self, date: Date, input: &ReviewInput) -> Vec<[f64; 2]> {
+    fn places(&self, date: Date, photos: &[&ReviewPhoto]) -> Vec<[f64; 2]> {
         if !self.line.is_empty() {
             let points = self.line.iter();
             let points = points.filter(|point| point.time.is_none_or(|time| time.date() == date));
             return points.map(|point| point.at).collect();
         }
-        let photos = input.photos.iter();
+        let photos = photos.iter();
         let photos =
             photos.filter(|photo| photo.from == self.of && photo.offer.taken.date() == date);
         photos.filter_map(|photo| photo.place).collect()

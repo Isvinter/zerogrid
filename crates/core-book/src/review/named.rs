@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::home::{AROUND_HOME_M, home, metres};
 use super::naming::Sort;
+use super::taken::without_photos;
 use super::titles::{Stay, titles};
 use super::{
     Chapter, Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto,
@@ -73,6 +74,7 @@ pub fn name_places_again(
     ground: &dyn Ground,
     known: &mut KnownNames,
 ) -> Named {
+    let outline = &*without_photos(outline);
     let days = || outline.chapters.iter().flat_map(|chapter| &chapter.days);
     let new: Vec<&OutlineDay> = days().filter(|day| known.day(day).is_none()).collect();
     if !new.is_empty() {

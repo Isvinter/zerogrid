@@ -65,6 +65,7 @@ fn a_draft_is_made_and_shown_with_all_there_is() {
             "goes_on": false,
             "photos": 3,
             "photos_key": september["days"][0]["photos_key"],
+            "photos_without": [],
             "ticked": true,
         })
     );

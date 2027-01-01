@@ -4,14 +4,14 @@ import assert from "node:assert/strict";
 const logic = await import("../src/review-list-logic.ts");
 const {
   KINDS, callKind, chapterKey, chapterOf, dayKey, focusAfter, groupsOf, heldRow, isClosedAtFirst, join, leaveOut, move, nextToJoin, offersOf, placeRows,
-  plainText, speakWith, split, sportQuestion, sportsOf, suspectsText, takeBack, targetsOf, tick, typedTitle, whereNow,
+  photosLabel, photosText, plainText, rowPhotos, speakWith, split, sportQuestion, sportsOf, suspectsText, takeBack, takePhoto, targetsOf, tick, typedTitle, whereNow,
 } = logic;
 const { de } = await import("../src/i18n/de.ts");
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
 
 const day = (date, more = {}) => ({
   date, when: `am ${date}`, what: "outdoors", name: "Tag draußen", recorded: false, unrecorded: true, tours: [], values: "ohne Aufzeichnung", until: null, goes_on: false, photos: 2,
-  ticked: true, ...more,
+  photos_key: `photos of ${date}`, photos_without: [], ticked: true, ...more,
 });
 const tour = (date, more = {}) => day(date, { what: { tour: "hike" }, name: "Wanderung", recorded: true, unrecorded: false, tours: [`t-${date}`], values: "4 km", ...more });
 const chapter = (id, days, more = {}) => ({
@@ -62,6 +62,14 @@ test("only a chapter that gets a text has keywords", () => {
 test("a tour of several days says so on each of them", () => {
   const { days } = groupsOf(list([chapter("a", [tour(MAY[0], { until: "3. Mai" }), tour(MAY[1], { goes_on: true, tours: [] }), day(MAY[2])])]))[0];
   assert.deepEqual(days.map(({ lasts }) => lasts), ["bis 3. Mai", "geht weiter", ""]);
+});
+
+test("a row says how many of its photos can be in the book", () => {
+  const of = (photos, ...without) => rowPhotos(day(MAY[0], { photos, photos_without: without }));
+  assert.deepEqual([of(0), of(1), of(12)], ["", "1 Foto", "12 Fotos"]);
+  assert.deepEqual([of(12, "x"), of(12, "x", "y"), of(1, "x"), of(2, "x", "y")], ["11 von 12 Fotos", "10 von 12 Fotos", "0 von 1 Foto", "0 von 2 Fotos"]);
+  assert.equal(photosLabel(day(MAY[0], { photos: 3, photos_without: ["x"] })), `2 von 3 Fotos vom am ${MAY[0]}, Tag draußen`);
+  assert.equal(photosText(1), "1 Foto");
 });
 
 // --- menus ----------------------------------------------------------------------------
@@ -368,4 +376,47 @@ test("rows are put in their order without moving the one with the focus", () => 
       if (before.includes(focus)) assert.equal(rows[focus].moved, 0, `${before} to ${after} moved ${focus}`);
     }
   }
+});
+
+// --- single photos ---------------------------------------------------------------------------
+
+test("a photo is taken out of each kind of row, and in again", () => {
+  const now = full();
+  for (const [key, at] of [
+    [dayKey("a", MAY[1]), { day: { chapter: "a", date: MAY[1] } }],
+    ["recording r", { between: "r" }],
+    ["loose 2027-07-20", { loose: "2027-07-20" }],
+    ["left - 2027-08-01 0", { left_out: 0 }],
+    ["left - 2027-08-01 t-2027-08-01", { left_out: 1 }],
+  ]) {
+    const out = { photo: { at, photo: "x", on: false } };
+    assert.deepEqual(takePhoto(key, "x", false)(now, now), out, key);
+    // It is in the book already.
+    assert.equal(takePhoto(key, "x", true)(now, now), null);
+  }
+  const without = list([chapter("a", [day(MAY[0], { photos_without: ["x"] })])]);
+  const [key, at] = [dayKey("a", MAY[0]), { day: { chapter: "a", date: MAY[0] } }];
+  assert.deepEqual(takePhoto(key, "x", true)(without, without), { photo: { at, photo: "x", on: true } });
+  assert.equal(takePhoto(key, "x", false)(without, without), null);
+  assert.equal(takePhoto("chapter a", "x", false)(now, now), null);
+});
+
+test("a photo is found where its day is by then", () => {
+  const [x, y] = [{ photos_key: "x" }, { photos_key: "y" }];
+  const clicked = list([chapter("a", [day(MAY[0], x), day(MAY[1])]), chapter("b", [day("2027-06-01")])]);
+  const moved = list([chapter("a", [day(MAY[1])]), chapter("b", [day(MAY[0], x), day("2027-06-01")])]);
+  const at = (step, now, before) => step(now, before)?.photo.at ?? null;
+  const step = takePhoto(dayKey("a", MAY[0]), "p", false);
+  assert.deepEqual(at(step, moved, clicked), { day: { chapter: "b", date: MAY[0] } });
+  const out = list([chapter("a", [day(MAY[1])])], { left_out: [{ ...day(MAY[0], x), chapter: "a" }] });
+  assert.deepEqual(at(step, out, clicked), { left_out: 0 });
+  assert.equal(at(step, list([]), clicked), null);
+  // Of two of one date the number changes with the first one.
+  const left = (...days) => list([], { left_out: days.map((of) => ({ ...day(MAY[0], of), chapter: null })) });
+  const second = takePhoto(`left - ${MAY[0]} 1`, "p", false);
+  assert.deepEqual(at(second, left(x, y), left(x, y)), { left_out: 1 });
+  assert.deepEqual(at(second, left(y), left(x, y)), { left_out: 0 });
+  // The day has more photos now, but is the same.
+  const more = list([chapter("a", [day(MAY[0], { photos_key: "z" })])]);
+  assert.deepEqual(at(step, more, clicked), { day: { chapter: "a", date: MAY[0] } });
 });

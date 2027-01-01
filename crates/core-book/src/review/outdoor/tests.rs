@@ -6,7 +6,7 @@ use crate::review::{PhotoFrom, ReviewPhoto};
 fn found(photos: Vec<ReviewPhoto>) -> Vec<(Date, DayKind, Vec<u128>)> {
     let mut input = at_home();
     input.photos.extend(photos);
-    let days = outdoor_days(&input, Some(HOME)).into_iter();
+    let days = outdoor_days(input.photos.iter(), Some(HOME)).into_iter();
     days.map(|(date, kind, photos)| (date, kind, numbers(&photos)))
         .collect()
 }

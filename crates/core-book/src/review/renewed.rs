@@ -1,6 +1,6 @@
 //! A changed list after the tours and photos have changed as well.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use time::Date;
 use uuid::Uuid;
@@ -92,6 +92,10 @@ pub fn renewed(old: &Outline, input: &ReviewInput, order: &ReviewOrder) -> Outli
     let left_out = next.left_out.iter_mut().map(|left| &mut left.day);
     let days = days.chain(&mut next.loose).chain(left_out);
     days.for_each(|day| in_time.sort(day));
+    let photos = input.photos.iter().map(|photo| photo.offer.id);
+    let photos = photos.chain(input.away.photos.iter().map(|photo| photo.id));
+    let photos: BTreeSet<Uuid> = photos.collect();
+    next.without.retain(|id| photos.contains(id));
     next.version = fresh.version;
     next.hints = fresh.hints;
     settle(&mut next);

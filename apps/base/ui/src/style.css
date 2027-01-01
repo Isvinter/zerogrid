@@ -1062,7 +1062,7 @@ button.review-title:hover { background: var(--zg-selected); }
 .review-keywords[hidden] { display: none; }
 .review-keywords > input { flex: 1; min-width: 0; margin: 0; }
 .review-day {
-  display: grid; grid-template-columns: 20px 16px 7.5em minmax(0, 1fr) auto 6.5em 34px; align-items: center; gap: 0 var(--zg-space-2);
+  display: grid; grid-template-columns: 20px 16px 7.5em minmax(0, 1fr) auto minmax(6.5em, max-content) 34px; align-items: center; gap: 0 var(--zg-space-2);
   min-height: 34px; border-top: 1px solid var(--zg-line); font-variant-numeric: tabular-nums;
 }
 .review-grip { grid-column: 1; display: grid; place-items: center; align-self: stretch; color: var(--zg-muted); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -1076,12 +1076,18 @@ button.review-title:hover { background: var(--zg-selected); }
 .review-photos > .review-fold:hover { background: var(--zg-selected); color: var(--zg-text); }
 /* The photos of a day, below its line from its date on. */
 .review-pictures { --tile: 96px; grid-column: 3 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding: var(--zg-space-1) 0 var(--zg-space-3); }
-.review-pictures > button { min-width: 0; min-height: 0; padding: 0; border: 0; }
+.review-picture { position: relative; }
+.review-picture > button { min-width: 0; min-height: 0; padding: 0; }
+.review-picture > .library-tile { border: 0; }
+/* Out of reach while it is out of sight: a tap there opens the photo. */
+.review-picture-take { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 26px; height: 26px; visibility: hidden; }
+.review-picture:is(:hover, :focus-within, [data-out]) > .review-picture-take { visibility: visible; }
+.review-picture[data-out] > .library-tile > * { opacity: 0.3; }
 .review-day > button { grid-column: 7; }
 /* One on every line is much: it shows its edge when it is meant. */
 .review-day > .icon:not(:hover, :focus-visible, [aria-expanded="true"]) { border-color: transparent; background: none; }
 .review-day > button:not(.icon) { grid-column: 7; justify-self: end; }
-.review-day:has(> button:not(.icon)) { grid-template-columns: 0 0 7.5em minmax(0, 1fr) auto 6.5em auto; padding: var(--zg-space-1) 0; }
+.review-day:has(> button:not(.icon)) { grid-template-columns: 0 0 7.5em minmax(0, 1fr) auto minmax(6.5em, max-content) auto; padding: var(--zg-space-1) 0; }
 :is(.review-when, .review-values, .review-photos) { color: var(--zg-muted); }
 :is(.review-day, .review-group)[data-dimmed] > :is(.review-when, .review-name, .review-values, .review-photos) { opacity: 0.55; }
 .review-group[data-dimmed] .review-day > :is(.review-when, .review-name, .review-values, .review-photos) { opacity: 0.55; }

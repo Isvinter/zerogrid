@@ -17,8 +17,8 @@ use uuid::Uuid;
 #[cfg(test)]
 pub(super) use self::list::DayForm;
 pub(super) use self::list::{ListForm, list};
+pub use self::photos::DayPhoto;
 pub(super) use self::photos::photos_at;
-pub use self::photos::{DayPhoto, RowAt};
 pub use self::sources::ReviewForm;
 use crate::making::{Step, code_of, code_of_unread};
 

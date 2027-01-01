@@ -11,6 +11,7 @@ use crate::review::{
 };
 
 mod away;
+mod photos;
 
 fn left_out(input: &ReviewInput, kind: ReviewKind, all: &[At]) -> Outline {
     let mut outline = outlined(input, kind);

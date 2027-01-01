@@ -8,7 +8,7 @@ import { button, make, textInput } from "./gear-form";
 import { t } from "./i18n";
 import { FOLD, GRIP, icon } from "./icons";
 import type { Unfolded } from "./review-day-photos";
-import { chapterOf, MOST_OF_KEYWORDS, MOST_OF_TITLE, photosLabel, photosText, placeRows, type DayView, type GroupView } from "./review-list-logic";
+import { chapterOf, MOST_OF_KEYWORDS, MOST_OF_TITLE, photosLabel, placeRows, rowPhotos, type DayView, type GroupView } from "./review-list-logic";
 import { DayPictures } from "./review-pictures";
 
 /** What the user does with a row, by its key. */
@@ -23,6 +23,8 @@ export interface RowHost {
   unfolded(key: string): Unfolded | null;
   /** Shows one of them large. */
   large(key: string, photo: DayPhoto): void;
+  /** Whether one of them may be in the book from now on. */
+  take(key: string, photo: DayPhoto, on: boolean): void;
   rename(key: string): void;
   /** The title is as it is to be, or, with Escape, as it was. */
   renamed(key: string, text: string | null): void;
@@ -154,7 +156,7 @@ export class DayRow {
   private showPhotos(day: ReviewDay): void {
     const unfolded = day.photos === 0 ? null : this.host.unfolded(this.key);
     const label = photosLabel(day);
-    write(this.count, photosText(day.photos));
+    write(this.count, rowPhotos(day));
     this.photos.hidden = day.photos === 0;
     attribute(this.photos, "aria-expanded", String(unfolded !== null));
     attribute(this.photos, "aria-label", label);
@@ -164,10 +166,13 @@ export class DayRow {
       return;
     }
     if (this.pictures === null) {
-      this.pictures = new DayPictures((photo) => this.host.large(this.key, photo));
+      this.pictures = new DayPictures({
+        open: (photo) => this.host.large(this.key, photo),
+        take: (photo, on) => this.host.take(this.key, photo, on),
+      });
       this.el.append(this.pictures.el);
     }
-    this.pictures.show(unfolded, day.photos, label);
+    this.pictures.show(unfolded, day, label);
   }
 }
 

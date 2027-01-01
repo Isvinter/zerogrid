@@ -1,6 +1,6 @@
 //! What a review has in it, as the user sees and changes it before the book is made.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use core_track::Activity;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,9 @@ pub struct Outline {
     /// that is taken back finds its chapter again.
     #[serde(default)]
     pub emptied: Vec<Chapter>,
+    /// Photos that are not to be in the book, wherever their day is.
+    #[serde(default)]
+    pub without: BTreeSet<Uuid>,
     /// Whether the user changed something.
     #[serde(default)]
     pub changed: bool,
@@ -252,6 +255,7 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         between_ticked: true,
         left_out: Vec::new(),
         emptied: Vec::new(),
+        without: BTreeSet::new(),
         changed: false,
     }
 }

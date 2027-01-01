@@ -9,6 +9,7 @@ mod away;
 mod chapters;
 mod days;
 mod dice;
+mod photos;
 
 // Chapters by their number.
 const SKI: usize = 0;
@@ -264,8 +265,19 @@ fn what_is_not_there_cannot_be_changed() {
         },
         OutlineEdit::LeaveOutChapter { chapter: nobody },
         OutlineEdit::TakeBack { at: 0 },
+        OutlineEdit::Photo {
+            at: day(chapter, there),
+            photo: nobody,
+            on,
+        },
     ];
-    for from in gone {
+    for from in gone.into_iter().chain([At::LeftOut(0)]) {
+        let photo = outline.chapters[SKI].days[0].photos[0];
+        edits.push(OutlineEdit::Photo {
+            at: from,
+            photo,
+            on,
+        });
         edits.push(OutlineEdit::Move { from, to: None });
         edits.push(OutlineEdit::LeaveOut(from));
     }
@@ -286,13 +298,18 @@ fn nothing_private_is_in_a_log() {
     let (chapter, date) = (Uuid::nil(), date(8, 3));
     let title = "Geheimtitel".to_owned();
     let told = format!(
-        "{:?} {:?} {:?}",
+        "{:?} {:?} {:?} {:?}",
         OutlineEdit::Title { chapter, title },
         OutlineEdit::Split {
             chapter,
             from: date
         },
         At::Loose(date),
+        OutlineEdit::Photo {
+            at: At::Loose(date),
+            photo: chapter,
+            on: false,
+        },
     );
-    assert_eq!(told, "Title Split Loose");
+    assert_eq!(told, "Title Split Loose Photo");
 }

@@ -924,8 +924,12 @@ steht ab jetzt in „Kreativ“ als „Entwurf“.
   `Escape` bricht ab. Ohne Maus: „⋯ → In ein anderes Kapitel …“. Dort gibt es auch „Eigenes Kapitel“. So kommt auch eine
   Aufzeichnung aus „Dazwischen“ oder ein Tag aus „Weitere Tage“ zu eigenen Seiten.
 - **Die Fotos eines Tages ansehen:** Ein Klick auf „12 Fotos“ klappt sie unter dem Tag als kleine Bilder auf, ein Klick
-  auf ein Bild zeigt es groß. Die Pfeiltasten blättern durch den Tag, `Escape` führt zurück. Das ändert nichts an der
-  Liste.
+  auf ein Bild zeigt es groß. Die Pfeiltasten blättern durch den Tag, `Escape` führt zurück.
+- **Ein einzelnes Foto nicht ins Buch nehmen:** Der Knopf oben rechts am kleinen Bild oder unter dem großen, oder `Entf`.
+  Das Bild wird blass und bleibt an seinem Platz, und in der Zeile steht „11 von 12 Fotos“. Derselbe Knopf und dieselbe
+  Taste nehmen es wieder auf. Der Tag bleibt mit seiner Tour und ihren Werten im Buch, auch wenn kein Foto übrig ist.
+  Das gilt nur für diesen Rückblick: Das Foto selbst bleibt, wo es ist. Was draußen ist, bleibt es auch, wenn der Tag
+  woanders hinkommt, und beim neuen Zusammenstellen.
 - **Verbinden und teilen:** „⋯ → Mit dem nächsten verbinden“ beim Kapitel, „⋯ → Kapitel ab hier teilen“ beim Tag. Mit
   Monaten geht das nicht.
 - **„⋯ → Art ändern …“** berichtigt einen Tag ohne Aufzeichnung, nur für diesen Rückblick.

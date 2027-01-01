@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use core_book::review::{
-    Outline, OutlineEdit, OutlineEditError, ReviewAsked, StoredOutline, apply_outline, outline,
+    At, Outline, OutlineEdit, OutlineEditError, ReviewAsked, StoredOutline, apply_outline, outline,
     renewed,
 };
 use core_book::{StoreError, Unread};
 use core_storage::Scope;
 use uuid::Uuid;
 
-use super::forms::{self, DayPhoto, OpenReview, RowAt};
+use super::forms::{self, DayPhoto, OpenReview};
 use super::gathered::{Gathered, Sources};
 use super::{Reviews, account_changed, checked, failed, not_found, nothing, refused};
 use crate::books::owner_of;
@@ -158,7 +158,7 @@ impl Reviews {
         &self,
         from: &Sources,
         id: Uuid,
-        row: RowAt,
+        row: At,
     ) -> CommandResult<Vec<DayPhoto>> {
         self.day_photos_while(from, id, row, || {})
     }
@@ -168,7 +168,7 @@ impl Reviews {
         &self,
         from: &Sources,
         id: Uuid,
-        row: RowAt,
+        row: At,
         meanwhile: impl FnOnce(),
     ) -> CommandResult<Vec<DayPhoto>> {
         let scope = from.scope();

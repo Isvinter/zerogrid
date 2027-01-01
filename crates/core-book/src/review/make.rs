@@ -72,11 +72,11 @@ pub struct ReviewHelpers<'a> {
 /// it, so that after a [`Halt`] the same call goes on. The same `done` gives the same
 /// review, down to the bytes of its PDF.
 ///
-/// Only chapters and days with a tick are in it, and nothing of what is left out, away for a
-/// while or not in `input` any more. A title of the user's own stays; all others get the
-/// name of their places. The id of the review is nil: whoever stores it gives it one. Also
-/// returns what is stored with it so that it can be changed, and what the user should know of
-/// it, in German, without names and paths.
+/// Only chapters and days with a tick are in it, and nothing of what is left out, taken out,
+/// away for a while or not in `input` any more. A title of the user's own stays; all others
+/// get the name of their places. The id of the review is nil: whoever stores it gives it
+/// one. Also returns what is stored with it so that it can be changed, and what the user
+/// should know of it, in German, without names and paths.
 ///
 /// The folder `photos` must be there: that of a deleted review must not come back.
 #[allow(clippy::too_many_arguments)]
@@ -145,8 +145,8 @@ struct Gathered {
 impl Gathered {
     fn from(outline: &Outline, input: &ReviewInput, ground: &dyn Ground) -> Gathered {
         let here = without_away(outline, input);
+        let outline = still_there(&here, input);
         let input = taken(input, &here);
-        let outline = still_there(&here, &input);
         let named = name_places(&input, &outline, ground);
         Gathered {
             outline: entitled(outline, &named),

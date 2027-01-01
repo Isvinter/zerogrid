@@ -7,12 +7,12 @@
 use std::path::Path;
 
 use core_app::App;
-use core_book::review::{OutlineEdit, ReviewAsked};
+use core_book::review::{At, OutlineEdit, ReviewAsked};
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview, RowAt};
+use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview};
 use super::gathered::Sources;
 use super::job::{self, Work};
 use super::{Reviews, Started};
@@ -177,7 +177,7 @@ pub async fn review_remarks(handle: AppHandle, id: Uuid) -> CommandResult<Vec<St
 pub async fn review_day_photos(
     handle: AppHandle,
     id: Uuid,
-    at: RowAt,
+    at: At,
 ) -> CommandResult<Vec<DayPhoto>> {
     gathering(handle, move |reviews, from| {
         reviews.day_photos(from, id, at)

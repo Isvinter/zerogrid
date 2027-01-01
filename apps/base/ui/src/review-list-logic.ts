@@ -61,8 +61,13 @@ const counted = (key: string, n: number): string => say(`${key}.${n === 1 ? "one
 const facts = (parts: string[]): string => parts.filter((part) => part !== "").join(" · ");
 /** "12 Fotos"; empty without any. */
 export const photosText = (n: number): string => (n === 0 ? "" : counted("reviews.list.photos", n));
+/** "11 von 12 Fotos" if some are not to be in the book. */
+export function rowPhotos({ photos, photos_without }: ReviewDay): string {
+  const n = photos - photos_without.length;
+  return n === photos ? photosText(photos) : say(`reviews.list.photos.some.${photos === 1 ? "one" : "many"}`, { n, all: photos });
+}
 /** What a screen reader says of the button that unfolds them. */
-export const photosLabel = ({ photos, when, name }: ReviewDay): string => say("reviews.list.photos.of", { photos: photosText(photos), day: when, name });
+export const photosLabel = (day: ReviewDay): string => say("reviews.list.photos.of", { photos: rowPhotos(day), day: day.when, name: day.name });
 
 function dayView(key: string, day: ReviewDay, ticked: boolean | null = null): DayView {
   const lasts = day.until !== null ? say("reviews.list.until", { day: day.until }) : day.goes_on ? say("reviews.list.goes_on") : "";
@@ -292,6 +297,22 @@ export const takeBack = (key: string): ListStep => (now, clicked) => {
   const numbered = numberedAs(key);
   const like = (list: ReviewList) => leftOut(list).filter((day) => numberedAs(day.key) === numbered).length;
   return at < 0 || (numbered !== undefined && like(now) !== like(clicked)) ? null : { take_back: { at } };
+};
+
+/** The row that has the photos one had in the list `clicked`: they go along with their day, wherever it is by now. */
+function withPhotosOf(now: ReviewList, key: string, clicked: ReviewList): string | null {
+  const of = dayOf(clicked, key)?.photos_key;
+  if (of === undefined || dayOf(now, key)?.photos_key === of) return whereNow(now, key, clicked);
+  const rows = groupsOf(now).flatMap(({ days }) => days);
+  return rows.find(({ day }) => day.photos_key === of)?.key ?? whereNow(now, key, clicked);
+}
+
+/** Whether a photo of a row may be in the book. */
+export const takePhoto = (key: string, photo: string, on: boolean): ListStep => (now, clicked) => {
+  const there = withPhotosOf(now, key, clicked);
+  const day = there === null ? null : dayOf(now, there);
+  if (day === null || day.photos_without.includes(photo) !== on) return null;
+  return { photo: { at: photosAt(now, there!)!.at, photo, on } };
 };
 
 // --- after a change ---------------------------------------------------------------------

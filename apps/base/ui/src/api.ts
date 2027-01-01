@@ -2166,6 +2166,8 @@ export interface ReviewDay {
   photos: number;
   /** Another one whenever these are other photos; empty without any. */
   photos_key: string;
+  /** Those of them that are not to be in the book. */
+  photos_without: string[];
   ticked: boolean;
 }
 
@@ -2238,7 +2240,9 @@ export type ReviewEdit =
   | { leave_out_chapter: { chapter: string } }
   | { leave_out: ReviewAt }
   /** Its place in `left_out`. */
-  | { take_back: { at: number } };
+  | { take_back: { at: number } }
+  /** Whether a photo of this row may be in the book. */
+  | { photo: { at: ReviewRow; photo: string; on: boolean } };
 
 /** Its place in the list is the one for `reviewPageUrl`. */
 export interface ReviewPage {

@@ -10,7 +10,7 @@ use super::home::{is_away, metres};
 use super::pieces::in_time;
 use super::town::{Mostly, Sights};
 use super::words::{Dictionary, Meaning, NO_MEANING, Sense};
-use super::{DayKind, PhotoFrom, ReviewInput, ReviewPhoto};
+use super::{DayKind, PhotoFrom, ReviewPhoto};
 use crate::calendar::has_clock;
 
 /// So many photos of a day have to sound like it.
@@ -21,12 +21,12 @@ const AROUND_M: f64 = 25_000.0;
 
 /// Days outdoors without a recording, each with its photos, both in the order of time.
 /// A day with a recording may be one as well: that hides only what was taken on it.
-pub(super) fn outdoor_days(
-    input: &ReviewInput,
+pub(super) fn outdoor_days<'a>(
+    photos: impl Iterator<Item = &'a ReviewPhoto>,
     home: Option<[f64; 2]>,
 ) -> Vec<(Date, DayKind, Vec<Uuid>)> {
     let mut days: BTreeMap<Date, Vec<Heard>> = BTreeMap::new();
-    let free = input.photos.iter().filter(|p| p.from == PhotoFrom::None);
+    let free = photos.filter(|p| p.from == PhotoFrom::None);
     let mut dictionary = Dictionary::default();
     let mut sights = Sights::default();
     for photo in free {
