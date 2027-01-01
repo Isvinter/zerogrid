@@ -60,6 +60,84 @@ fn what_is_none_for_a_calendar_is_found_only_by_looking_for_it() {
     assert!(found(&s, private).unwrap().is_some());
 }
 
+fn of_days(s: &Setup, known: &[Uuid], days: &[Uuid], done: &Done) -> OfDays {
+    let (known, days) = [known, days]
+        .map(|ids| ids.iter().copied().collect())
+        .into();
+    let (place, sources) = (&s.place, Sources::default());
+    let of = (None, &sources);
+    let asked = place
+        .photos
+        .of_days(&place.app, of, &known, &days, done, &west());
+    asked.unwrap()
+}
+
+#[test]
+fn photos_of_days_are_those_of_the_list_that_are_here() {
+    let s = Setup::new();
+    let [late, early] = [("b", "12"), ("a", "08")].map(|(name, hour)| {
+        let taken = format!("2026-05-01T{hour}:00:00Z");
+        s.of_tour(name, Some(&taken))
+    });
+    // Of the same day, but in no list.
+    s.of_tour("c", Some("2026-05-01T09:00:00Z"));
+    let (folder, path) = s.folder("a", &["IMG-20260502-1.jpg", "undated.jpg"]);
+    let [dated, undated] = ["IMG-20260502-1.jpg", "undated.jpg"].map(|name| s.id(&path.join(name)));
+    let days = [late, early, dated, undated, Uuid::now_v7()];
+    let ids = |of: &OfDays| -> Vec<Uuid> { of.photos.iter().map(|(hit, _)| hit.id).collect() };
+    let of = of_days(&s, &[], &days, &Done::default());
+    assert_eq!(ids(&of), [early, late, dated]);
+    assert!(of.out.is_empty() && of.away.is_empty());
+    let of_tours: Vec<bool> = of.photos.iter().map(|(hit, _)| hit.tour).collect();
+    assert_eq!(of_tours, [true, true, false]);
+
+    // Without its folder one cannot be read in.
+    fs::rename(&path, path.with_extension("away")).unwrap();
+    let of = of_days(&s, &[], &days, &Done::default());
+    assert_eq!((ids(&of), of.away), (vec![early, late], vec![folder]));
+}
+
+#[test]
+fn photos_of_days_have_the_ids_of_the_review() {
+    let s = Setup::new();
+    let (_, path) = s.folder("a", &["Oma.jpg"]);
+    let of_folder = s.id(&path.join("Oma.jpg"));
+    // The same one came to a tour since, and stands for both now.
+    let of_tour = s.of_tour("Oma.jpg", Some("2026-05-01T12:00:00Z"));
+    s.hand_over();
+    let of = of_days(&s, &[of_folder], &[of_folder], &Done::default());
+    let ids: Vec<Uuid> = of.photos.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [of_folder]);
+    // Also if only the list knows it, which has it by its old id.
+    let of = of_days(&s, &[], &[of_folder], &Done::default());
+    let ids: Vec<Uuid> = of.photos.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [of_tour]);
+}
+
+#[test]
+fn what_is_none_for_a_review_is_told_of_all_it_has_and_of_the_days() {
+    let s = Setup::new();
+    let photos = [1, 2, 3, 4, 5].map(|day| {
+        let taken = format!("2026-05-0{day}T12:00:00Z");
+        s.of_tour(&format!("{day}"), Some(&taken))
+    });
+    let [by_words, by_model, of_book, good, other] = photos;
+    let app = &s.place.app;
+    let words = crate::library::find::tests::label;
+    app.set_photo_label(by_words, &words(&["Mann", "Nacktheit"]))
+        .unwrap();
+    let mut done = Done::default();
+    for photo in [by_model, of_book, other] {
+        done.marks.insert(photo, None);
+    }
+    // One that is not in the library any more is known by its marks only.
+    let gone = Uuid::now_v7();
+    done.marks.insert(gone, None);
+    let of = of_days(&s, &[of_book, gone], &[by_words, by_model, good], &done);
+    assert_eq!(of.out, HashSet::from([by_words, by_model, of_book, gone]));
+    assert_eq!(of.photos.len(), 3);
+}
+
 #[test]
 fn debug_of_a_month_shows_no_time() {
     let s = Setup::new();
@@ -136,6 +214,11 @@ fn nobody_gets_the_photos_of_another_account() {
         .photos
         .of_month(&place.app, of, &BTreeSet::new(), 1, &west(), 0);
     assert_eq!(code(asked), "busy");
+    let (of, none, done) = ((kim, &sources), BTreeSet::new(), Done::default());
+    let asked = place
+        .photos
+        .of_days(&place.app, of, &none, &none, &done, &west());
+    assert_eq!(code(asked.map(|of| of.photos.len())), "busy");
 }
 
 /// `cargo test --release -p zerogrid-base forty_thousand -- --ignored --nocapture`.

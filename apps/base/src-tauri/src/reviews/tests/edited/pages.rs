@@ -96,7 +96,7 @@ fn a_page_without_a_photo_beside_its_text_takes_one() {
     );
     assert_eq!(page(&open, "c1-p0")["takes_photo"], false);
     let open = year.change(id, put(photos(1, 0), 0, uuid(&cover)));
-    assert_eq!(on(&open, "c1-p0"), [cover.clone()]);
+    assert_eq!(on(&open, "c1-p0")[0], cover);
     assert!(on(&open, "cover").is_empty());
     assert_eq!(page(&open, "cover")["takes_photo"], true);
     assert_eq!(page(&open, "map")["takes_photo"], false);

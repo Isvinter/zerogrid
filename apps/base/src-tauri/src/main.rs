@@ -392,6 +392,7 @@ fn main() -> ExitCode {
             reviews::commands::review_change,
             reviews::commands::review_undo,
             reviews::commands::review_copy,
+            reviews::commands::review_candidates,
             reviews::commands::review_pdf,
             reviews::commands::review_delete,
             reviews::commands::reviews_of_account,

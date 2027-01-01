@@ -7,11 +7,12 @@
 use std::path::Path;
 
 use core_app::App;
-use core_book::review::{At, OutlineEdit, ReviewAsked, ReviewEdit};
+use core_book::review::{At, OutlineEdit, ReviewAsked, ReviewEdit, ReviewPage};
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
+use super::candidates::Candidates;
 use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview};
 use super::gathered::Sources;
 use super::job::{self, Work};
@@ -275,6 +276,20 @@ pub async fn review_copy(handle: AppHandle, id: Uuid, title: String) -> CommandR
     let copy = copy.await?;
     changed(&handle);
     Ok(copy)
+}
+
+/// The photos a page of a finished review can have. Codes besides: `review_not_in_book`, also
+/// for a page that takes none, and `book_busy` as for `review_change`.
+#[tauri::command]
+pub async fn review_candidates(
+    handle: AppHandle,
+    id: Uuid,
+    page: ReviewPage,
+) -> CommandResult<Candidates> {
+    gathering(handle, move |reviews, from| {
+        reviews.candidates(from, id, page)
+    })
+    .await
 }
 
 /// Saves the review at `path`, to look at or for a printer, then with empty pages at its

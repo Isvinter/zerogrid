@@ -1,5 +1,6 @@
 //! Changing a finished review, taking that back and copying it, as the page asks for it.
 
+mod candidates;
 mod older;
 mod pages;
 mod pictures;

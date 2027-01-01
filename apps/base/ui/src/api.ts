@@ -2340,6 +2340,23 @@ export type ReviewChange =
   | { hide: { page: OptionalReviewPage; hidden: boolean } }
   | { as_proposed: { page: ReviewPageName } };
 
+/** As for a calendar. */
+export interface ReviewCandidate extends Omit<CalendarCandidate, "at"> {
+  /** Where it stands in the book: the two change places then. */
+  at: { page: ReviewPageName; field: number } | null;
+}
+
+export interface ReviewCandidates {
+  /** Those kept for this chapter or standing in it; for the cover and the page of numbers all of the book. */
+  kept: ReviewCandidate[];
+  /** The others of the days of the chapter. */
+  chapter: ReviewCandidate[];
+  /** The folders that are not connected: their photos are missing. */
+  away: string[];
+  /** A code: nobody can tell which photos are none for the book, so there are only those that stand in it. */
+  unread: string | null;
+}
+
 /** `list` and `made` are both `null` while the book is being made. */
 export interface OpenReview {
   entry: ReviewEntry;
@@ -2384,6 +2401,8 @@ export const reviews = {
   undo: (id: string) => invoke<OpenReview>("review_undo", { id }),
   /** Answers the copy. */
   copy: (id: string, title: string) => invoke<OpenReview>("review_copy", { id, title }),
+  /** For a page with a photo, or one that takes one. */
+  candidates: (id: string, page: ReviewPageName) => invoke<ReviewCandidates>("review_candidates", { id, page }),
   /** `print`: with bleed, photos in full and empty pages at the end, for a printer. */
   pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("review_pdf", { id, print, path }),
   delete: (id: string) => invoke<void>("review_delete", { id }),
@@ -2860,5 +2879,5 @@ export function calendarPhotoUrl(id: string, photo: string, thumb = false): stri
   return `${convertFileSrc("", "calendar")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
 }
 
-/** URL of a `CalendarCandidate.picture`. */
+/** URL of the `picture` of a candidate. */
 export const pictureUrl = ({ scheme, path }: CalendarCandidate["picture"]): string => `${convertFileSrc("", scheme)}${path}`;

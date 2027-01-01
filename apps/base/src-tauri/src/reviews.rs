@@ -7,6 +7,7 @@
 //! only given to its account.
 
 mod accounts;
+mod candidates;
 mod change;
 pub mod commands;
 mod forms;

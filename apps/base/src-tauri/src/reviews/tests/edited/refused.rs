@@ -144,7 +144,7 @@ fn only_a_finished_review_is_changed() {
 }
 
 /// Gives a review to another account.
-fn to_kim(year: &Year, id: Uuid) {
+pub(super) fn to_kim(year: &Year, id: Uuid) {
     let file = year.reviews().store.folder(id).join("state.json");
     let mut state: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
     state["owner"] = json!(owner_of(KIM).unwrap());
