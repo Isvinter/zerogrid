@@ -7,6 +7,8 @@ import type { Paged, PageKind, TextField } from "./page-kind";
 export interface PageTextsHost<K extends string> {
   /** Resolves to whether that changed the work. */
   store(at: number, key: K, text: string): Promise<boolean>;
+  /** Gets the focus from a field whose page goes. */
+  title: HTMLElement;
   /** The field got the focus, or lost it. */
   entered(key: K): void;
   left(): void;
@@ -19,7 +21,8 @@ export class PageTexts<M extends Paged, K extends string> {
   readonly boxes: Readonly<Record<K, HTMLElement>>;
   private readonly inputs = new Map<K, Input>();
   private readonly drafts: PageDrafts<K>;
-  private shown: { id: string; at: number } | null = null;
+  /** The work whose texts they are. */
+  private id: string | null = null;
   /** Counts what was typed. */
   private typed = 0;
 
@@ -30,7 +33,11 @@ export class PageTexts<M extends Paged, K extends string> {
     private readonly host: PageTextsHost<K>,
   ) {
     const keys = fields.map(({ key }) => key);
-    this.drafts = new PageDrafts(keys, { store: (at, key, text) => host.store(at, key, text), changed: () => this.fill() });
+    this.drafts = new PageDrafts(keys, {
+      store: (at, key, text) => host.store(at, key, text),
+      fill: (key, text) => this.fill(key, text),
+      letGo: () => this.letGo(),
+    });
     const boxes = fields.map((its) => [its.key, field(its.label, this.input(`${one}-edit-${its.key}`, its))]);
     this.boxes = Object.fromEntries(boxes) as Record<K, HTMLElement>;
   }
@@ -39,23 +46,21 @@ export class PageTexts<M extends Paged, K extends string> {
     return this.inputs.has(key as K);
   }
 
-  /** The work as it is now, and the page in sight; what is being typed stays. */
+  /** The work as it is now, and the page in sight; what is being typed stays, but nobody types on in another page. */
   show(id: string, made: M, at: number): void {
-    if (this.shown?.id !== id) this.forget();
-    this.shown = { id, at };
-    this.drafts.show(this.reading(made));
-    this.fill();
+    if (this.id !== id) this.forget();
+    this.id = id;
+    this.drafts.show(at, this.reading(made));
   }
 
   /** Only those the page has are in sight, and none while a place for a photo is chosen (`photo`). */
   render(photo: boolean): void {
-    for (const key of this.inputs.keys()) this.boxes[key].hidden = photo || this.text(key) === null;
+    for (const key of this.inputs.keys()) this.boxes[key].hidden = photo || this.drafts.text(key) === null;
   }
 
   /** A change was made, which is shown next. */
   follow(made: M, pageAfter: (at: number) => number | null): void {
     this.drafts.follow(pageAfter, this.reading(made));
-    if (this.shown !== null) this.shown.at = pageAfter(this.shown.at) ?? this.shown.at;
   }
 
   focus(key: K): void {
@@ -64,13 +69,13 @@ export class PageTexts<M extends Paged, K extends string> {
     input.select();
   }
 
-  /** Stores what was typed. */
-  commit(): void {
-    if (this.shown !== null) this.drafts.commit();
+  /** Stores what was typed; `again`: also what could not be stored before. */
+  commit(again = false): void {
+    this.drafts.commit(again ? "all" : null);
   }
 
   /** Waits for what is on its way: the text that is not stored then, if there is one. */
-  unstored(): Promise<K | null> {
+  unstored(): Promise<{ at: number; key: K } | null> {
     return this.drafts.unstored();
   }
 
@@ -80,7 +85,7 @@ export class PageTexts<M extends Paged, K extends string> {
 
   /** Nothing of the work stays. */
   forget(): void {
-    this.shown = null;
+    this.id = null;
     this.drafts.forget();
     for (const input of this.inputs.values()) input.value = "";
   }
@@ -89,16 +94,14 @@ export class PageTexts<M extends Paged, K extends string> {
     return (at, key) => this.kind.texts(made, at).find((one) => one.key === key)?.text ?? null;
   }
 
-  /** What the field of a text has to show; `null`: the page in sight has no such text. */
-  private text(key: K): string | null {
-    return this.shown === null ? null : this.drafts.text(this.shown.at, key);
+  private fill(key: K, text: string): void {
+    const input = this.inputs.get(key)!;
+    // The same once more would move the place where is typed.
+    if (input.value !== text) input.value = text;
   }
 
-  private fill(): void {
-    for (const [key, input] of this.inputs) {
-      const text = this.text(key);
-      if (text !== null && input.value !== text) input.value = text;
-    }
+  private letGo(): void {
+    if ([...this.inputs.values()].some((input) => input === document.activeElement)) this.host.title.focus({ preventScroll: true });
   }
 
   private input(id: string, { key, most, lines }: TextField<K>): Input {
@@ -108,7 +111,7 @@ export class PageTexts<M extends Paged, K extends string> {
     const el: HTMLElement = input;
     el.addEventListener("input", () => {
       this.typed++;
-      if (this.shown !== null) this.drafts.type(this.shown.at, key, input.value);
+      this.drafts.type(key, input.value);
     });
     el.addEventListener("focus", () => this.host.entered(key));
     el.addEventListener("blur", () => {
@@ -117,7 +120,7 @@ export class PageTexts<M extends Paged, K extends string> {
     });
     el.addEventListener("keydown", (e) => {
       // In a field of several lines it is for the next one.
-      if (e.key === "Enter" && lines === undefined && !e.isComposing && !e.repeat) this.commit();
+      if (e.key === "Enter" && lines === undefined && !e.isComposing && !e.repeat) this.drafts.commit("page");
     });
     return input;
   }

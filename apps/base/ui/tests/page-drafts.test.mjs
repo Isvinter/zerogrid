@@ -5,153 +5,278 @@ const { PageDrafts } = await import("../src/page-drafts.ts");
 
 const tick = async () => { for (let i = 0; i < 20; i++) await null; };
 
-/** A work of pages with their texts, and a core that answers when `answer` is called: `false` if it does not store a text. */
+/**
+ * A work of pages with their texts, its fields, and a core that answers when `answer` is
+ * called: `false` if it does not store a text. `keys` types on in the field that has the
+ * focus; that is lost only as the browser does it: what was typed is stored then.
+ */
 function rig(...pages) {
   const asked = [];
-  let work = pages.map((page) => ({ ...page }));
-  const read = (now) => (at, key) => now[at]?.[key] ?? null;
+  const fields = { title: "", text: "" };
+  let [work, at, focus] = [pages.map((page) => ({ ...page })), 0, null];
+  const read = (now) => (on, key) => now[on]?.[key] ?? null;
   const drafts = new PageDrafts(["title", "text"], {
-    store: (at, key, text) => new Promise((resolve) => asked.push({ at, key, text, resolve })),
-    changed: () => undefined,
+    store: (on, key, text) => new Promise((resolve) => asked.push({ at: on, key, text, resolve })),
+    fill: (key, text) => (fields[key] = text),
+    letGo: () => leave(),
   });
-  const show = (now) => drafts.show(read((work = now)));
-  show(work);
-  const answer = async (stored = true) => {
-    const { at, key, text, resolve } = asked.shift();
-    if (stored) show(work.map((page, i) => (i === at ? { ...page, [key]: text } : page)));
-    resolve(stored);
-    await tick();
+  const leave = () => {
+    if (focus === null) return;
+    focus = null;
+    drafts.commit();
   };
-  /** The pages are these after a change; `to`: where each is then. */
-  const become = (now, to) => drafts.follow((at) => to[at] ?? null, read((work = now)));
-  return { drafts, asked, show, answer, become, work: () => work, sent: () => asked.map(({ at, key, text }) => [at, key, text]) };
+  const show = (now, on = at) => drafts.show((at = on), read((work = now)));
+  show(work);
+  return {
+    drafts,
+    asked,
+    fields,
+    show,
+    leave,
+    /** As the editor does it: what was typed is stored before the other page comes. */
+    turn: (to) => (drafts.commit(), show(work, to)),
+    enter: (key) => (focus = key),
+    keys: (more) => focus !== null && drafts.type(focus, (fields[focus] += more)),
+    type: (key, text) => drafts.type(key, (fields[key] = text)),
+    answer: async (stored = true) => {
+      const { at: on, key, text, resolve } = asked.shift();
+      if (stored) show(work.map((page, i) => (i === on ? { ...page, [key]: text } : page)));
+      resolve(stored);
+      await tick();
+    },
+    /** The pages are these after a change; `to`: where each is then. */
+    become: (now, to) => {
+      drafts.follow((on) => to[on] ?? null, read((work = now)));
+      show(now, to[at] ?? Math.min(at, now.length - 1));
+    },
+    focus: () => focus,
+    texts: () => work.map(({ title, text }) => title ?? text),
+    sent: () => asked.map(({ at: on, key, text }) => [on, key, text]),
+  };
 }
 
 test("a field shows what the page says, and what is typed until that is stored", async () => {
-  const { drafts, answer, sent } = rig({ title: "Im Mai", text: "" });
-  assert.equal(drafts.text(0, "title"), "Im Mai");
-  drafts.type(0, "title", "Im Juni ");
-  assert.equal(drafts.text(0, "title"), "Im Juni ");
+  const { drafts, fields, type, answer, sent } = rig({ title: "Im Mai", text: "" });
+  assert.equal(fields.title, "Im Mai");
+  type("title", "Im Juni ");
+  assert.equal(drafts.text("title"), "Im Juni ");
   drafts.commit();
   assert.deepEqual(sent(), [[0, "title", "Im Juni"]]);
   // On its way the page has the old one still.
-  assert.equal(drafts.text(0, "title"), "Im Juni");
+  assert.equal(fields.title, "Im Juni");
   await answer();
-  assert.equal(drafts.text(0, "title"), "Im Juni");
+  assert.equal(fields.title, "Im Juni");
   assert.equal(await drafts.unstored(), null);
-  drafts.commit();
+  drafts.commit("all");
   assert.deepEqual(sent(), []);
 });
 
 test("a page without such a text has no field for it, and nothing can be typed there", () => {
-  const { drafts, sent } = rig({ title: "Im Mai" });
-  drafts.type(0, "text", "x");
+  const { drafts, type, sent } = rig({ title: "Im Mai" });
+  type("text", "x");
   drafts.commit();
-  assert.deepEqual([drafts.text(0, "text"), drafts.text(7, "title"), sent()], [null, null, []]);
+  assert.deepEqual([drafts.text("text"), sent()], [null, []]);
 });
 
 test("texts of two pages with the same name are not mixed up", async () => {
-  const { drafts, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" });
-  drafts.type(0, "title", "Am Meer");
-  drafts.commit();
-  assert.equal(drafts.text(1, "title"), "Im Juni");
-  drafts.type(1, "title", "In den Bergen");
-  drafts.commit();
+  const { fields, type, turn, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" });
+  type("title", "Am Meer");
+  turn(1);
+  assert.equal(fields.title, "Im Juni");
+  type("title", "In den Bergen");
+  turn(0);
+  assert.equal(fields.title, "Am Meer");
   assert.deepEqual(sent(), [[0, "title", "Am Meer"], [1, "title", "In den Bergen"]]);
   await answer();
   await answer();
-  assert.deepEqual([drafts.text(0, "title"), drafts.text(1, "title")], ["Am Meer", "In den Bergen"]);
+  turn(1);
+  assert.equal(fields.title, "In den Bergen");
 });
 
-test("a text that could not be stored is in its field again when its page is, and is tried once more", async () => {
-  const { drafts, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" });
-  drafts.type(0, "title", "Am Meer");
-  drafts.commit();
+test("who types on when another page comes does not type in the text of that page", async () => {
+  const { fields, enter, keys, show, turn, focus, leave, sent, texts, answer } = rig({ title: "Am Meer" }, { title: "Berg" });
+  enter("title");
+  keys(" und");
+  // The same page again takes nothing from who types.
+  show([{ title: "Am Meer" }, { title: "Berg" }]);
+  assert.deepEqual([focus(), fields.title], ["title", "Am Meer und"]);
+  turn(1);
+  keys(" hinauf");
+  assert.deepEqual([focus(), fields.title], [null, "Berg"]);
+  leave();
+  // What was typed for the page that is out of sight is stored there.
+  assert.deepEqual(sent(), [[0, "title", "Am Meer und"]]);
+  await answer();
+  assert.deepEqual(texts(), ["Am Meer und", "Berg"]);
+});
+
+test("who types on when the page is gone does not type in the text of the next one", async () => {
+  const { drafts, fields, enter, keys, become, focus, leave, sent } = rig({ title: "Am" }, { title: "Strand" });
+  enter("title");
+  keys(" H");
+  become([{ title: "Strand" }], [null, 0]);
+  keys("afen");
+  leave();
+  assert.deepEqual([focus(), fields.title, sent()], [null, "Strand", []]);
+  assert.equal(await drafts.unstored(), null);
+});
+
+test("who types on while the page gets another number types on there", async () => {
+  const { fields, enter, keys, turn, become, focus, leave, sent } = rig({ title: "Im Mai" }, { title: "Am" });
+  turn(1);
+  enter("title");
+  keys(" H");
+  become([{ title: "Im Mai" }, { title: "" }, { title: "Am" }], [0, 2]);
+  assert.deepEqual([focus(), fields.title], ["title", "Am H"]);
+  keys("afen");
+  leave();
+  assert.deepEqual(sent(), [[2, "title", "Am Hafen"]]);
+});
+
+test("a text that could not be stored is not sent with every turn, only when its page comes again", async () => {
+  const { drafts, fields, type, turn, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" }, { title: "Im Juli" });
+  type("title", "Am Meer");
+  turn(1);
   await answer(false);
-  assert.deepEqual([drafts.text(0, "title"), drafts.text(1, "title")], ["Am Meer", "Im Juni"]);
-  assert.equal(await drafts.unstored(), "title");
-  // Also if another page is in sight by then.
+  assert.deepEqual([fields.title, await drafts.unstored()], ["Im Juni", { at: 0, key: "title" }]);
+  // Another text goes without it.
+  type("title", "In den Bergen");
+  turn(2);
+  assert.deepEqual(sent(), [[1, "title", "In den Bergen"]]);
+  await answer();
+  turn(0);
+  assert.deepEqual([fields.title, sent()], ["Am Meer", [[0, "title", "Am Meer"]]]);
+  await answer(false);
+  // Here it is only sent again if it is asked for, or another one by then.
   drafts.commit();
+  assert.deepEqual([fields.title, sent()], ["Am Meer", []]);
+  drafts.commit("page");
   assert.deepEqual(sent(), [[0, "title", "Am Meer"]]);
+  await answer(false);
+  type("title", "Am Meere");
+  drafts.commit();
+  assert.deepEqual(sent(), [[0, "title", "Am Meere"]]);
   await answer();
   assert.equal(await drafts.unstored(), null);
+});
+
+test("before a PDF and when Base is closed every text is tried once more, wherever it is", async () => {
+  const { drafts, type, turn, answer, sent } = rig({ title: "Im Mai" }, { title: "Im Juni" });
+  type("title", "Am Meer");
+  turn(1);
+  await answer(false);
+  drafts.commit("page");
+  assert.deepEqual(sent(), []);
+  drafts.commit("all");
+  assert.deepEqual(sent(), [[0, "title", "Am Meer"]]);
+  await answer(false);
+  assert.deepEqual(await drafts.unstored(), { at: 0, key: "title" });
+  drafts.commit("all");
+  await answer();
+  assert.equal(await drafts.unstored(), null);
+});
+
+test("a text that could not be stored and is typed back is none any more", async () => {
+  const { drafts, type, answer, sent } = rig({ title: "Im Mai" });
+  type("title", "Am Meer");
+  drafts.commit();
+  await answer(false);
+  type("title", "Im Mai");
+  drafts.commit("all");
+  assert.deepEqual([sent(), await drafts.unstored()], [[], null]);
 });
 
 test("what is typed while an older text is on its way stays", async () => {
-  const { drafts, answer, sent } = rig({ title: "Im Mai" });
-  drafts.type(0, "title", "Am");
+  const { drafts, fields, type, answer, sent } = rig({ title: "Im Mai" });
+  type("title", "Am");
   drafts.commit();
-  drafts.type(0, "title", "Am Meer");
+  type("title", "Am Meer");
   await answer();
-  assert.equal(drafts.text(0, "title"), "Am Meer");
+  assert.equal(fields.title, "Am Meer");
   drafts.commit();
   assert.deepEqual(sent(), [[0, "title", "Am Meer"]]);
   // Two on their way: the answer to the first one is not the last word.
-  drafts.type(0, "title", "Am See");
+  type("title", "Am See");
   drafts.commit();
   await answer(false);
-  assert.equal(drafts.text(0, "title"), "Am See");
+  assert.equal(fields.title, "Am See");
   drafts.commit();
   assert.deepEqual(sent(), [[0, "title", "Am See"]]);
   await answer();
-  assert.equal(drafts.text(0, "title"), "Am See");
+  assert.equal(fields.title, "Am See");
   assert.equal(await drafts.unstored(), null);
+  // One that failed while the next was typed is no reason to keep that back.
+  type("title", "Am Fluss");
+  drafts.commit();
+  type("title", "Am Flusse");
+  await answer(false);
+  drafts.commit();
+  assert.deepEqual(sent(), [[0, "title", "Am Flusse"]]);
 });
 
 test("who waits for the texts waits for all of them", async () => {
-  const { drafts, answer } = rig({ title: "Im Mai", text: "Kurz." });
-  drafts.type(0, "text", "Länger.");
-  drafts.type(0, "title", "Am Meer");
+  const { drafts, type, answer } = rig({ title: "Im Mai", text: "Kurz." });
+  type("text", "Länger.");
+  type("title", "Am Meer");
   drafts.commit();
   let what;
-  void drafts.unstored().then((key) => (what = key));
+  void drafts.unstored().then((one) => (what = one));
   // The title first, whatever was typed first.
   await answer();
   assert.equal(what, undefined);
   await answer(false);
-  assert.equal(what, "text");
+  assert.deepEqual(what, { at: 0, key: "text" });
 });
 
 test("a text goes with its page when that moves, typed or on its way", async () => {
-  const { drafts, answer, sent, become } = rig({ title: "a" }, { text: "b" }, { text: "c" });
-  drafts.type(1, "text", "b typed");
-  drafts.type(2, "text", "c sent");
+  const { drafts, asked, fields, type, turn, sent, become } = rig({ title: "a" }, { text: "b" }, { text: "c" });
+  turn(2);
+  type("text", "c sent");
+  turn(1);
+  type("text", "b typed");
   drafts.commit();
-  drafts.type(1, "text", "b typed more");
+  type("text", "b typed more");
   // A page comes before them.
   become([{ title: "a" }, { text: "new" }, { text: "b" }, { text: "c" }], [0, 2, 3]);
-  assert.deepEqual([1, 2, 3].map((at) => drafts.text(at, "text")), ["new", "b typed more", "c sent"]);
+  assert.equal(fields.text, "b typed more");
   // The core stored both, where the pages are by now.
   become([{ title: "a" }, { text: "new" }, { text: "b typed" }, { text: "c sent" }], [0, 1, 2, 3]);
-  for (const _ of sent()) await answer(true);
-  assert.equal(drafts.text(3, "text"), "c sent");
+  for (const { resolve } of asked.splice(0)) resolve(true);
+  await tick();
   drafts.commit();
   assert.deepEqual(sent(), [[2, "text", "b typed more"]]);
+  turn(3);
+  assert.equal(fields.text, "c sent");
+  turn(1);
+  assert.equal(fields.text, "new");
 });
 
 test("the texts of a page that is gone go with it", async () => {
-  const { drafts, answer, sent, become } = rig({ title: "a" }, { text: "b" }, { text: "c" });
-  drafts.type(1, "text", "on its way");
+  const { drafts, fields, type, turn, answer, sent, become } = rig({ title: "a" }, { text: "b" }, { text: "c" });
+  turn(1);
+  type("text", "on its way");
   drafts.commit();
-  drafts.type(1, "text", "and typed");
+  type("text", "and typed");
   become([{ title: "a" }, { text: "c" }], [0, null, 1]);
-  assert.equal(drafts.text(1, "text"), "c");
+  assert.equal(fields.text, "c");
   await answer(false);
-  assert.equal(drafts.text(1, "text"), "c");
-  drafts.commit();
+  assert.equal(fields.text, "c");
+  drafts.commit("all");
   assert.deepEqual([sent(), await drafts.unstored()], [[], null]);
 });
 
 test("nothing stays for the next work", async () => {
-  const { drafts, answer, sent, show } = rig({ title: "Im Mai" });
-  drafts.type(0, "title", "Am Meer");
+  const { drafts, fields, type, enter, focus, answer, sent, show } = rig({ title: "Im Mai" });
+  enter("title");
+  type("title", "Am Meer");
   drafts.commit();
-  drafts.type(0, "title", "Am See");
+  type("title", "Am See");
   drafts.forget();
-  assert.equal(drafts.text(0, "title"), null);
+  assert.equal(drafts.text("title"), null);
+  // Its first page has the same number, but is another one.
   show([{ title: "Ein anderes" }]);
   await answer(false);
-  assert.equal(drafts.text(0, "title"), "Ein anderes");
-  drafts.commit();
+  assert.deepEqual([focus(), fields.title], [null, "Ein anderes"]);
+  drafts.commit("all");
   assert.deepEqual(sent(), []);
 });

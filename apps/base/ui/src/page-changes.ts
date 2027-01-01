@@ -33,7 +33,7 @@ export abstract class PageChanges<O extends Opened<M>, M extends Paged, E, K ext
   private readonly logic: Logic;
   /** What the changes on their way are meant for, each with the id of its work. */
   private waiting: { id: string; on: Meant }[] = [];
-  /** Counts the pages the user turned to: only who stays is led to what was taken back. */
+  /** Counts the pages the user turned to, and what was typed: only who does neither is led to another page. */
   private turns = 0;
   private leading = false;
 
@@ -46,7 +46,7 @@ export abstract class PageChanges<O extends Opened<M>, M extends Paged, E, K ext
   }
 
   protected abstract readonly texts: Texts<M>;
-  /** Ends what is being typed or moved, and stores it. */
+  /** Ends what is being typed or moved, and stores it, but not again what could not be stored: an undo is not for that. */
   protected abstract finish(): void;
   /** What is chosen is no longer: what was typed or moved is stored. `other`: another work comes into sight. */
   protected abstract leave(other: boolean): void;
@@ -74,7 +74,7 @@ export abstract class PageChanges<O extends Opened<M>, M extends Paged, E, K ext
     this.render();
   }
 
-  /** The user is elsewhere now. */
+  /** The user turned to another page, or types in this one: nothing asked for before leads away from it. */
   protected went(): void {
     if (!this.leading) this.turns++;
   }
@@ -132,7 +132,7 @@ export abstract class PageChanges<O extends Opened<M>, M extends Paged, E, K ext
   }
 
   /** The page in sight, the place that was changed, the chosen one and all that waits are where they are now. */
-  private follow({ before, after }: Changed<O>, on: Meant | null, wanted?: string): void {
+  follow({ before, after }: Changed<O>, on: Meant | null = null, wanted?: string): void {
     const [had, made] = [before.made, after.made];
     if (had === null || made === null) return;
     const { id } = after.entry;

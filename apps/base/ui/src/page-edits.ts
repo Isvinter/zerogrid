@@ -16,6 +16,8 @@ export interface PageEditsHost<O> {
   open(id: string): Promise<O>;
   /** The work as it is after a change. */
   changed(work: O): void;
+  /** The work was read again and is not as it was, which is shown next: what was meant for the one before is to go along. */
+  reread(changed: Changed<O>): void;
   /** A change of this work was not made; `reopened`: it was read again for that, and is told next. */
   failed(e: unknown, work: O, reopened: boolean): void;
   /** The error says that the work is deleted, or its account closed. */
@@ -82,7 +84,7 @@ export class PageEdits<O extends Opened> {
   read(id: string): Promise<O> {
     return this.after(id, async (isOpen) => {
       const work = await this.host.open(id);
-      if (isOpen()) this.last.set(id, work);
+      if (isOpen()) this.again(id, work);
       return work;
     }, false);
   }
@@ -135,12 +137,19 @@ export class PageEdits<O extends Opened> {
         this.line(id).failures++;
         this.host.failed(e, before, now !== null);
         if (now !== null) {
-          this.last.set(id, now);
+          this.again(id, now);
           this.host.changed(now);
         }
         return null;
       }
     });
+  }
+
+  /** The work was read again. */
+  private again(id: string, after: O): void {
+    const before = this.last.get(id);
+    this.last.set(id, after);
+    if (before !== undefined && !isSame(before, after)) this.host.reread({ before, after });
   }
 
   // --- what an undo is for -------------------------------------------------------------

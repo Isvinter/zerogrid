@@ -2,7 +2,8 @@
  * Changing the pages of a finished calendar or review: what is chosen on the page in
  * sight, and what the side bar offers for it. Nothing chosen: what goes for the whole
  * page. What the two differ in they hand in as `PageOwn`, as `calendar-edit.ts` does.
- * The pages themselves are `page-turner.ts`, the changes on their way `page-edits.ts`.
+ * What becomes of a change is in `page-changes.ts`; the pages themselves are
+ * `page-turner.ts`, the changes on their way `page-edits.ts`.
  */
 import type { Crop } from "./api";
 import { make } from "./gear-form";
@@ -57,6 +58,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     });
     this.texts = new PageTexts(one, kind, own.fields, {
       store: (at, key, text) => this.write(at, key, text),
+      title: host.title,
       entered: (key) => {
         if (this.chosen?.key !== key) this.take(key);
       },
@@ -88,6 +90,8 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     el.setAttribute("aria-label", t(kind.words.edit));
     el.append(...this.tools.parts, ...this.buttons.parts, this.said, this.photos.el);
     oneForEach(el);
+    // Typing in any field here, also in the search for a photo.
+    el.addEventListener("input", () => this.went());
     leaveOnEscape(
       () => this.open && this.chosen !== null,
       () => this.escape(),
@@ -114,20 +118,21 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
 
   /** The pages go out of sight. */
   close(): void {
+    this.commit();
     this.leave();
     this.open = false;
     this.went();
     this.photos.close();
   }
 
-  /** Stores what was typed or moved. */
+  /** Stores what was typed or moved before it may be too late: also a text that could not be stored the last time. */
   commit(): void {
-    this.texts.commit();
+    this.texts.commit(true);
     this.spots.tell();
   }
 
-  /** Stores what was typed or moved and waits for all changes of `id`: the text that is not stored then, or `change` if anything else was not. */
-  async unstored(id: string): Promise<K | "change" | null> {
+  /** Like `commit`, and waits for all changes of `id`: the text that is not stored then and its page, or `change` if anything else was not. */
+  async unstored(id: string): Promise<{ at: number; key: K } | "change" | null> {
     this.commit();
     const made = await this.host.edits.settled(id);
     const text = this.work?.entry.id === id ? await this.texts.unstored() : null;
@@ -185,11 +190,14 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
   }
 
   protected finish(): void {
-    this.commit();
+    this.texts.commit();
+    this.spots.tell();
     this.spots.stopMoving();
   }
 
   protected leave(other = false): void {
+    // What is not stored of the other one now is lost.
+    if (other) this.commit();
     this.finish();
     this.closePhotos();
     this.chosen = null;

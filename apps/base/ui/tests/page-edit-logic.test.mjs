@@ -7,7 +7,7 @@ const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")), () => "de");
 
-/** A page is named for good here: `id`. The core has no such name, a review finds its pages by what it knows of them. */
+/** `id`: its name that lasts, as Base sends one for each page of a review. */
 const page = (id, photos, more = {}) => ({
   id,
   name: `Seite ${id}`,
@@ -83,6 +83,27 @@ test("what is chosen goes with its page", () => {
   const both = more();
   both.pages[4] = page("2", ["y", null]);
   assert.deepEqual(followed(kind, usual(), both, { at: 3, key: "photo:e" }, "y"), { at: 4, key: "photo:y" });
+});
+
+test("two empty pages are told apart by their names, though they look the same", () => {
+  const { pages } = usual();
+  const two = book(...pages, page("n1", [null]), page("n2", [null]));
+  const one = book(...pages, page("n2", [null]));
+  assert.deepEqual(followed(kind, two, one, { at: 5, key: "empty:0" }), { at: 4, key: "empty:0" });
+  assert.equal(followed(kind, two, one, { at: 4, key: "empty:0" }), null);
+});
+
+test("the choice stays at its place when its photo changes places with one of another page, and follows it on its own", () => {
+  const swapped = usual();
+  swapped.pages[2] = page("1", ["e", "d"], { texts: { place: "Am Hafen" } });
+  swapped.pages[3] = page("2", ["c", null]);
+  const was = { at: 2, key: "photo:c" };
+  assert.deepEqual(followed(kind, usual(), swapped, was, "e"), { at: 2, key: "photo:e" });
+  // Also when that is taken back.
+  assert.deepEqual(followed(kind, usual(), swapped, was), { at: 2, key: "photo:e" });
+  const turned = usual();
+  turned.pages[2] = page("1", ["d", "c"], { texts: { place: "Am Hafen" } });
+  assert.deepEqual(followed(kind, usual(), turned, was), was);
 });
 
 test("all that waits goes with its page, once each", () => {

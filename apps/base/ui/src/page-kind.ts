@@ -79,7 +79,7 @@ export interface PageKind<M extends Paged, E, K extends string> {
   noOther(made: M, at: number): string;
   /** That a photo stands on page `on`, seen from page `at`: in the corner of its tile, and to be read out. */
   standsOn(made: M, on: number, at: number): { short: string; long: string };
-  /** Where a page is after a change; `null`: it is gone. */
+  /** Where a page is after a change; `null`: it is gone. A kind whose pages come and go knows them by a name that lasts: two empty ones look the same. */
   pageAfter(before: M, after: M, at: number): number | null;
   /**
    * What a change has changed beside photos, cuts and colours; `null`: nothing. Without
@@ -131,7 +131,8 @@ export interface PageTools<M> {
 /**
  * Makes a change of the page in sight. `edit` is asked for it when its turn comes, with
  * the place the page has by then; `null`: there is nothing to change. Resolves to
- * where the page is now, or to `null` if it was not made or the user turned to another.
+ * where the page is now, for who goes on from there. `null`: it was not made; or it
+ * was, but the page is gone with it, or the user turned to another one or types.
  */
 export type ChangePage<M, E> = (edit: (now: M, at: number) => E | null) => Promise<number | null>;
 
@@ -156,7 +157,7 @@ export interface PageEditHost<O extends Opened> {
   edits: PageEdits<O>;
   /** Where the panel stands. */
   el: HTMLElement;
-  /** Gets the focus when a button that had it goes. */
+  /** Gets the focus when a button that had it goes, or the page of a text that was being typed. */
   title: HTMLElement;
   /** Something is chosen, named so, and the rest of the side bar makes room for it; `null`: nothing. */
   chosen(name: string | null): void;

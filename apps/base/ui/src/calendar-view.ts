@@ -86,6 +86,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
     this.edits = new PageEdits<OpenCalendar>({
       open: calendars.open,
       changed: (calendar) => this.calendarChanged(calendar),
+      reread: (changed) => this.editor.follow(changed),
       failed: (e, calendar, reopened) => this.notChanged(e, calendar, reopened),
       gone: isGone,
       outdated: calendarKind.outdated,

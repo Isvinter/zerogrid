@@ -7,7 +7,7 @@ import { PdfButton, type PdfButtonHost } from "./pdf-button";
 
 export interface CalendarPdfHost extends PdfButtonHost {
   /** Stores what is typed and waits for all changes: a text that is not stored then, `change` for anything else, `null` for nothing. */
-  unstored(calendar: string): Promise<TitleField | "change" | null>;
+  unstored(calendar: string): Promise<{ key: TitleField } | "change" | null>;
 }
 
 export class CalendarPdf extends PdfButton {
@@ -47,7 +47,7 @@ export class CalendarPdf extends PdfButton {
   private async isStored(id: string): Promise<boolean> {
     const what = await this.calendars.unstored(id);
     if (what === null) return true;
-    const said = what === "change" ? t("calendars.pdf.unstored") : t("books.pdf.unstored", { what: t(`calendars.changed.${what}`) });
+    const said = what === "change" ? t("calendars.pdf.unstored") : t("books.pdf.unstored", { what: t(`calendars.changed.${what.key}`) });
     if (this.calendars.work()?.id !== id) {
       this.calendars.showMessage(said);
       return false;

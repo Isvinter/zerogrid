@@ -11,22 +11,29 @@ interface Draft<K extends string> {
   stored: string;
   /** How often it is on its way to the core: until it is there the work has an older one. */
   waiting: number;
+  /** This text could not be stored. */
+  failed: boolean;
 }
 
 /** The text the work has there; `null`: there is none of this key. */
 type Read<K extends string> = (at: number, key: K) => string | null;
 
+/** One field serves the texts of its key on all pages. */
 export interface DraftsHost<K extends string> {
   /** Resolves to whether that changed the work. */
   store(at: number, key: K, text: string): Promise<boolean>;
-  /** What a field has to show may be another text now. */
-  changed(): void;
+  /** The field is to have this text. */
+  fill(key: K, text: string): void;
+  /** Takes the focus from a field that has it, as a click beside it does. */
+  letGo(): void;
 }
 
 const isTyped = ({ text, stored }: Draft<string>): boolean => text !== stored;
 
 export class PageDrafts<K extends string> {
   private drafts: Draft<K>[] = [];
+  /** The page whose texts the fields have; `null`: none, or it is gone. */
+  private at: number | null = null;
   private read: Read<K> = () => null;
   /** Is over when no text is on its way any more. */
   private storing: Promise<unknown> = Promise.resolve();
@@ -40,46 +47,62 @@ export class PageDrafts<K extends string> {
     this.host = host;
   }
 
-  /** The work as it is now; what is being typed stays. */
-  show(read: Read<K>): void {
+  /** The work as it is now, and the page in sight; what is being typed stays. */
+  show(at: number, read: Read<K>): void {
+    const other = at !== this.at;
+    // Who types on would do so in the text of the page that comes now.
+    if (other) this.host.letGo();
+    this.at = at;
     this.read = read;
+    if (other) this.commit("page");
+    else this.fill();
   }
 
-  /** What a field has to show; `null`: the page has none. */
-  text(at: number, key: K): string | null {
-    return this.find(at, key)?.text ?? this.read(at, key);
+  /** What a field has to show; `null`: the page in sight has no such text. */
+  text(key: K): string | null {
+    return this.at === null ? null : (this.find(this.at, key)?.text ?? this.read(this.at, key));
   }
 
   /** The field has this now. */
-  type(at: number, key: K, text: string): void {
-    let draft = this.find(at, key);
+  type(key: K, text: string): void {
+    if (this.at === null) return;
+    let draft = this.find(this.at, key);
     if (draft === undefined) {
-      const stored = this.read(at, key);
+      const stored = this.read(this.at, key);
       if (stored === null || stored === text) return;
-      this.drafts.push((draft = { at, key, text, stored, waiting: 0 }));
+      this.drafts.push((draft = { at: this.at, key, text, stored, waiting: 0, failed: false }));
     }
     draft.text = text;
+    draft.failed = false;
     this.tidy();
   }
 
-  /** Stores what was typed. */
-  commit(): void {
+  /**
+   * Stores what was typed. What could not be stored before is not sent each time, as
+   * every fault is told and an undo would be meant for it: only with `again`, then
+   * that of the page in sight or all of it.
+   */
+  commit(again: "page" | "all" | null = null): void {
+    for (const draft of this.drafts) if (again === "all" || (again === "page" && draft.at === this.at)) draft.failed = false;
     for (const draft of this.typed()) {
+      if (draft.failed) continue;
       draft.text = draft.stored = draft.text.trim();
       this.storing = Promise.allSettled([this.storing, this.store(draft)]);
     }
-    this.host.changed();
+    this.fill();
   }
 
   /** Waits for what is on its way: the text that is not stored then, if there is one. */
-  async unstored(): Promise<K | null> {
+  async unstored(): Promise<{ at: number; key: K } | null> {
     await this.storing;
-    return this.typed()[0]?.key ?? null;
+    const [draft] = this.typed();
+    return draft === undefined ? null : { at: draft.at, key: draft.key };
   }
 
   /** The pages are others after a change, and this is the work then. `pageAfter` `null`: the page is gone, and its texts with it. */
   follow(pageAfter: (at: number) => number | null, read: Read<K>): void {
     this.read = read;
+    this.at = this.at === null ? null : pageAfter(this.at);
     this.drafts = this.drafts.flatMap((draft) => {
       const at = pageAfter(draft.at);
       // The same one: what is on its way finds it again.
@@ -90,6 +113,7 @@ export class PageDrafts<K extends string> {
   /** Nothing of the work stays. */
   forget(): void {
     this.drafts = [];
+    this.at = null;
     this.read = () => null;
   }
 
@@ -105,15 +129,24 @@ export class PageDrafts<K extends string> {
     this.drafts = this.drafts.filter((draft) => draft.waiting > 0 || isTyped(draft));
   }
 
+  private fill(): void {
+    for (const key of this.keys) {
+      const text = this.text(key);
+      if (text !== null) this.host.fill(key, text);
+    }
+  }
+
   private async store(draft: Draft<K>): Promise<void> {
     draft.waiting++;
     const changed = await this.host.store(draft.at, draft.key, draft.text);
     draft.waiting--;
     // A newer text is on its way.
     if (draft.waiting > 0) return;
-    // If it could not be stored the field keeps it, and it is tried again when that is left the next time.
-    if (!changed || isTyped(draft)) draft.stored = this.read(draft.at, draft.key) ?? draft.text;
+    const isNewer = isTyped(draft);
+    // If it could not be stored the field keeps it, see `commit`.
+    if (!changed || isNewer) draft.stored = this.read(draft.at, draft.key) ?? draft.text;
+    draft.failed = !changed && !isNewer;
     this.tidy();
-    this.host.changed();
+    this.fill();
   }
 }
