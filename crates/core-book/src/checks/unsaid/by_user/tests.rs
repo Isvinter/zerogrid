@@ -151,6 +151,8 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
         "Muss Heimdorf wirklich rein",
         // In two sentences.
         "Los ging es in Heimdorf. Das bitte nicht erwähnen.",
+        "Beginne in Heimdorf. Das bitte doch nicht.",
+        "Beginne in Heimdorf. Das doch nicht, lieber am Hafen.",
         "Heimdorf? Lieber nicht.",
         "In Heimdorf ging es los. Der Ort soll raus.",
         "Beginne in Heimdorf. Nein, erwähne Heimdorf doch nicht.",
@@ -211,6 +213,13 @@ fn an_ordinary_word_of_the_user_releases_no_place() {
         assert!(may(said, ""), "{said}");
         assert!(may("", said), "{said}");
     }
+    // A keyword names the village, and the wish does not mean it or wants it out.
+    let may = |wish: &str| {
+        let unsaid = Unsaid::of(&near_home, "Zug nach Berg").by_user(&near_home, "", wish);
+        unsaid.in_it("Mit dem Rad ging es nach Berg.").is_none()
+    };
+    assert!(may("Der Berg war steil") && may("Erwähne den Berg"));
+    assert!(!may("Los ging es in Berg. Das bitte weglassen."));
     // And one that is not wanted is still an ordinary word elsewhere.
     let unsaid = Unsaid::of(&near_home, "").by_user(&near_home, "", "Nichts von Berg");
     assert_eq!(unsaid.in_it("Der Berg lag im Schnee."), None);

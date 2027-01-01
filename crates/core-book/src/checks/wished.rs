@@ -56,8 +56,10 @@ impl Sentence {
     /// The clauses whose names may surely be told: they tell of them or order them, as
     /// "Beginne in Musterau" does.
     pub fn wanted(&self) -> impl Iterator<Item = &str> {
-        let wanted = self.clauses.iter().filter(|(kind, clause)| {
-            !self.leaves_out && (*kind == Kind::Tells || is_plain_order(clause))
+        let wanted = self.clauses.iter().filter(|(kind, clause)| match kind {
+            Kind::Tells => true,
+            Kind::Asks => is_plain_order(clause),
+            Kind::Silent => false,
         });
         wanted.map(|(_, clause)| clause.as_str())
     }

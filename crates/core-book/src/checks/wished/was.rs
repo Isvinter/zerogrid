@@ -4,6 +4,7 @@
 use super::lists::{is, starts};
 use super::{first, folded, words};
 use crate::checks::chapter::IN_T;
+use crate::checks::small::is_small;
 
 /// Past forms that do not end in "-te", without the ending of "gingen" and "wurden".
 const WAS: &str = "\
@@ -34,7 +35,7 @@ const NOT_PAST: &str = "\
 const BEFORE_OTHERS: &str = "\
     am auf aus bei beim durch für gegen im in ins mit nach ohne um unter vom von vor zu zum zur \
     etwas ganz mehr sehr so viele über";
-/// Behind these only if no noun follows: "das schmeckte allen", but "das bunte Zelt".
+/// Behind these only if no noun follows: "das schmeckte allen", but "das verrückte Zelt".
 const ARTICLES: &str = "das dem den der des die ein eine einem einen einer eines";
 
 /// What a participle stands with.
@@ -103,27 +104,25 @@ fn is_weak(all: &[&str], at: usize) -> bool {
         return false;
     };
     let adjective = word.trim_end_matches('n').trim_end_matches('e');
-    let Some(before) = at.checked_sub(1).map(|before| folded(all[before])) else {
+    let Some(typed) = at.checked_sub(1).map(|before| all[before]) else {
         return false;
     };
-    let noun_follows = all
-        .get(at + 1)
-        .is_some_and(|next| next.starts_with(char::is_uppercase));
+    let before = folded(typed);
+    let noun_follows = all.get(at + 1).is_some_and(|next| is_noun(next));
     stem.len() > 1
         && !is(NOT_PAST, &word)
         && !is(IN_T, adjective)
         && (!stem.ends_with('s') || starts(IN_STE, &word))
         && !is(BEFORE_OTHERS, &before)
-        && !(noun_follows && is(ARTICLES, &before))
+        // "Oma kochte Suppe" and "dann kochte Oma", but not "ein paar verrückte Lieder"
+        && !(noun_follows && (is(ARTICLES, &before) || !is_noun(typed) && !is_small(typed)))
 }
 
 fn is_participle(all: &[&str], at: usize) -> bool {
     let word = folded(all[at]);
     // "einen gemütlichen Ton"
     let bent = ["lichen", "igen", "samen", "baren", "ischen"];
-    let noun_follows = all
-        .get(at + 1)
-        .is_some_and(|next| next.starts_with(char::is_uppercase));
+    let noun_follows = all.get(at + 1).is_some_and(|next| is_noun(next));
     let in_en =
         word.ends_with("en") && !noun_follows && !bent.iter().any(|end| word.ends_with(end));
     let with_ge = |word: &str| word.len() > 5 && word.starts_with("ge");
@@ -135,4 +134,8 @@ fn is_participle(all: &[&str], at: usize) -> bool {
         && (has_ge && (word.ends_with('t') || in_en)
             || without_ge && word.ends_with('t')
             || is(IN_EN, &word))
+}
+
+fn is_noun(word: &str) -> bool {
+    word.starts_with(char::is_uppercase)
 }

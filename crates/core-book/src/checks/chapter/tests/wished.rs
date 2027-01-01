@@ -184,6 +184,7 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         ("Die Gruppe würde ich lassen", GROUP),
         ("Die 5 Hütten sind erfunden", FIVE),
         ("Kappe die 5 Hütten", FIVE),
+        ("Die 5 Hütten kannst du vergessen", FIVE),
         ("Ersetze das Musterjoch durch den Beispielkogel", JOCH),
         ("Waren es wirklich 5 Hütten?", FIVE),
         ("Niemand war müde", TIRED),

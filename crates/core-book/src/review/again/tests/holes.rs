@@ -34,6 +34,7 @@ fn a_text_with_a_hole_is_asked_for_again() {
             "{voriger}"
         );
         assert!(voriger.contains("keine Lücke"), "{voriger}");
+        assert!(!voriger.contains("nicht zu prüfen"), "{voriger}");
     }
 }
 
@@ -119,5 +120,8 @@ fn a_sentence_that_was_not_read_leaves_a_hole() {
     let made = run(&of(&told, PLAIN, None), &models).unwrap();
     assert_eq!(made.as_deref(), Some(GOOD));
     let order = &models.orders()[1];
-    assert!(order.contains(&format!("- „{THIRD}“ Einwand: ")), "{order}");
+    assert!(
+        order.contains(&format!("- „{THIRD}“ Einwand: „Er hängt an")),
+        "{order}"
+    );
 }
