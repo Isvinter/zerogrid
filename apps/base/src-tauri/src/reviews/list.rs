@@ -110,6 +110,7 @@ impl Reviews {
         let entry = entry.ok_or_else(not_found)?;
         // Tells also what is wrong with one that cannot be read.
         let state = self.store.state(id).map_err(failed)?;
+        let state = self.as_it_ended(id, state);
         let made = match (self.store.review(id), entry.unread) {
             (Err(StoreError::Gone), None) => None,
             // The list cannot be read, or the book is missing.
@@ -118,7 +119,7 @@ impl Reviews {
             (review, _) => Some(forms::made(&review.map_err(failed)?)),
         };
         Ok(OpenReview {
-            entry: entry.into(),
+            entry: self.entry_form(entry),
             asked: state.asked,
             remarks: state.remarks,
             list: None,

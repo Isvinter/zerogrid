@@ -411,3 +411,73 @@ fn what_fails_after_the_book_is_stored_keeps_the_remarks() {
     assert_eq!(year.state(id), (DONE, noted));
     assert!(year.reviews().store.review(id).unwrap() == book);
 }
+
+/// In place of the file the state is written to first.
+fn block_state(year: &Year, id: Uuid) -> std::path::PathBuf {
+    let part = format!("state.{}.part", std::process::id());
+    let part = year.reviews().store.folder(id).join(part);
+    fs::create_dir_all(part.join("x")).unwrap();
+    part
+}
+
+/// What the page is told of it: in the list, and as the reason.
+fn told(year: &Year, id: Uuid) -> (Option<&'static str>, Vec<String>) {
+    let overview = year.reviews().overview(year.scope());
+    let entry = overview.reviews.iter().find(|entry| entry.id == id);
+    let open = year.open(id);
+    assert_eq!(open.entry.stage, entry.unwrap().stage);
+    let remarks = year.reviews().remarks(year.scope(), id).unwrap();
+    assert_eq!(open.remarks, remarks);
+    (open.entry.stage, remarks)
+}
+
+/// The folder can be read but not written: nothing of the run is stored, and the user is
+/// told nevertheless.
+#[test]
+fn a_run_that_can_store_nothing_says_why_until_the_next_one() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.composed();
+    let part = block_state(&year, id);
+    year.run(&year.begin(id), &PLAIN);
+    assert_eq!(year.state(id), (ReviewStage::Draft, vec![]));
+    assert_eq!(told(&year, id), (Some("failed"), vec![NOT_WRITTEN.into()]));
+    assert!(year.open(id).list.is_some());
+
+    // Who stops it knows why it ended.
+    let started = year.begin(id);
+    started.stop.store(true, Ordering::SeqCst);
+    year.run(&started, &PLAIN);
+    assert_eq!(told(&year, id), (Some("draft"), vec![]));
+
+    fs::remove_dir_all(part).unwrap();
+    year.run(&year.begin(id), &PLAIN);
+    assert_eq!(told(&year, id).0, Some("finished"));
+}
+
+/// The same once the book is there: what the run said stays stored for the next one.
+#[test]
+fn a_book_that_cannot_be_noted_as_finished_is_told() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.composed();
+    let tell = |stage: &'static str, done: usize, _: usize| {
+        if (stage, done) == (PAGES, 0) {
+            block_state(&year, id);
+        }
+    };
+    year.run(
+        &year.begin(id),
+        &How {
+            tell: &tell,
+            ..PLAIN
+        },
+    );
+    let (stage, noted) = year.state(id);
+    assert!(stage == STOPPED_ONE && !noted.is_empty());
+    assert!(year.open(id).made.is_some());
+    assert_eq!(told(&year, id), (Some("failed"), vec![NOT_WRITTEN.into()]));
+    fs::remove_dir_all(block_state(&year, id)).unwrap();
+    year.run(&year.begin(id), &PLAIN);
+    assert_eq!(told(&year, id), (Some("finished"), noted));
+}

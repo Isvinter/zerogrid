@@ -16,20 +16,21 @@ mod pdf;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use core_book::review::{
-    Outline, OutlineEditError, Review, ReviewAsked, ReviewDone, ReviewKind, ReviewStage,
-    ReviewState, Reviews as Store,
+    Outline, OutlineEditError, Review, ReviewAsked, ReviewDone, ReviewEntry, ReviewKind,
+    ReviewStage, ReviewState, Reviews as Store,
 };
 use core_book::{Progress, StoreError};
 use core_storage::Scope;
 use time::Date;
 use uuid::Uuid;
 
-use self::forms::{ReviewsOverview, RunningReview};
+use self::forms::{EntryForm, ReviewsOverview, RunningReview};
 use self::gathered::Kept;
 use crate::books::owner_of;
 use crate::calendars::cover_text;
@@ -57,6 +58,9 @@ pub struct Reviews {
     making: Arc<Making>,
     gathered: Kept,
     pages: Pages,
+    /// Why the last runs of these ended, if that could not be stored: told until the next
+    /// one, or until Base ends.
+    unstored: Mutex<HashMap<Uuid, (ReviewStage, Vec<String>)>>,
 }
 
 /// A review whose book counts as being made until [`Reviews::end`].
@@ -163,7 +167,21 @@ impl Reviews {
             making,
             gathered: Kept::default(),
             pages: Pages::default(),
+            unstored: Mutex::default(),
         }
+    }
+
+    fn unstored(&self) -> MutexGuard<'_, HashMap<Uuid, (ReviewStage, Vec<String>)>> {
+        self.unstored.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// As its last run left it, also where that could not be stored.
+    fn as_it_ended(&self, id: Uuid, mut state: ReviewState) -> ReviewState {
+        if let Some((stage, remarks)) = self.unstored().get(&id) {
+            state.stage = *stage;
+            state.remarks.clone_from(remarks);
+        }
+        state
     }
 
     /// How many go with an account; none while nobody is signed in. Those that cannot be
@@ -200,6 +218,7 @@ impl Reviews {
         }
         // The run gathers for itself.
         self.gathered.forget_one(id);
+        self.unstored().remove(&id);
         let stop = free.begin(What::Review, id, state.owner);
         Ok(Started {
             review: id,
@@ -261,7 +280,9 @@ impl Reviews {
             return Err(busy());
         }
         self.gathered.forget_one(id);
-        self.store.delete(id).map_err(failed)
+        self.store.delete(id).map_err(failed)?;
+        self.unstored().remove(&id);
+        Ok(())
     }
 
     /// Another account is open: nothing of the last one stays in memory.
@@ -274,18 +295,24 @@ impl Reviews {
             return ReviewsOverview::default();
         };
         let running = self.making.of(What::Review, owner);
-        let reviews = self.store.list(owner);
+        let reviews = self.store.list(owner).into_iter();
         ReviewsOverview {
-            reviews: reviews.into_iter().map(Into::into).collect(),
+            reviews: reviews.map(|entry| self.entry_form(entry)).collect(),
             running: running.map(Into::into),
         }
+    }
+
+    fn entry_form(&self, mut entry: ReviewEntry) -> EntryForm {
+        let state = entry.state.take();
+        entry.state = state.map(|state| self.as_it_ended(entry.id, state));
+        entry.into()
     }
 
     fn state(&self, scope: Scope, review: Uuid) -> CommandResult<ReviewState> {
         let owner = owner_of(scope)?;
         let state = self.store.state(review).map_err(failed)?;
         match state.owner == owner {
-            true => Ok(state),
+            true => Ok(self.as_it_ended(review, state)),
             false => Err(not_found()),
         }
     }

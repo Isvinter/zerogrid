@@ -53,21 +53,28 @@ fn not_stored(error: StoreError) -> Halted {
 }
 
 /// Goes on with the review until it is finished or something halts it, and stores which
-/// of the two.
+/// of the two; what cannot be stored is kept as long as Base runs.
 pub fn run(work: &Work) {
     let Err(halted) = make(work) else {
         return;
     };
-    if work.store().review(work.review).is_ok() {
-        // It only needs to be noted as finished, with the remarks that are there.
-        return;
-    }
     let (progress, remarks) = halted.told(work.is_stopped());
     let stage = ReviewStage::Book(progress);
-    match work.store().set_stage(work.review, stage, remarks) {
-        // Deleted meanwhile.
-        Ok(()) | Err(StoreError::Gone) => {}
-        Err(e) => eprintln!("error: cannot store why a review is not finished: {e}"),
+    let has_book = work.store().review(work.review).is_ok();
+    // One with a book only needs to be noted as finished, with the remarks that are there.
+    if !has_book {
+        let noted = work.store().set_stage(work.review, stage, remarks.clone());
+        match noted {
+            // Or it was deleted meanwhile.
+            Ok(()) | Err(StoreError::Gone) => return,
+            Err(e) => eprintln!("error: cannot store why a review is not finished: {e}"),
+        }
+    }
+    // Who stopped it knows.
+    if progress != Progress::Unfinished(Why::Stopped) {
+        work.reviews
+            .unstored()
+            .insert(work.review, (stage, remarks));
     }
 }
 
