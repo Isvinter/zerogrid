@@ -371,18 +371,28 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const told = () => large()!.querySelector("header")!.textContent!;
     const tells = taker().textContent === t("reviews.list.photo.in") && told().startsWith("Foto 3 von 4, nicht im Buch");
     await list.change(() => pressKey("Delete"));
-    const in_again = tells && taker().textContent === t("reviews.list.photo.out") && !told().includes("nicht im Buch") && large() !== null;
+    const said = () => document.querySelector("#review-list > .unseen[role=status]")!.textContent;
+    const heard = said() === "Foto 3 von 4 ist wieder aufgenommen.";
+    const in_again = tells && heard && taker().textContent === t("reviews.list.photo.out") && !told().includes("nicht im Buch") && large() !== null;
     pressKey("ArrowLeft");
     await list.change(() => click(taker()));
     const both = in_again && told().startsWith("Foto 2 von 4") && !isOut(1) && !isOut(2);
     await list.change(() => click(taker()));
+    // The head tells that.
+    const not_twice = said() === "";
     // The list tells it as well, but below this view.
     const note = () => large()!.querySelector<HTMLElement>(".zg-status")!;
     const refused = { code: "review_not_here", message: "x" };
-    await instead(reviews, { edit: () => Promise.reject(refused) }, async () => {
+    let asked = 0;
+    await instead(reviews, { edit: () => (asked++, Promise.reject(refused)) }, async () => {
+      // Of a key that is held down only the first stroke counts.
+      taker().focus();
+      pressKey("Enter", true);
+      pressKey(" ", true);
       pressKey("Delete");
       await until("why not", () => !note().hidden);
     });
+    const once = asked === 1;
     const why = note().textContent === t("error.review_not_here") && told().startsWith("Foto 2 von 4, nicht im Buch");
     pressKey("Escape");
     const back = large() === null && document.activeElement === own[1] && isOut(1);
@@ -396,7 +406,7 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     await list.change(() => pressKey("Delete"));
     const all_again = count() === "4 Fotos" && facts() === all_in && (await without()) === 0;
     click(part(key, "photos"));
-    return allTrue({ quiet, mouse, keys, stops, both, why, back, along, all_again, same_ones });
+    return allTrue({ quiet, mouse, keys, stops, both, not_twice, once, why, back, along, all_again, same_ones });
   });
 
   await run("split_joined_and_a_chapter_of_its_own", async () => {

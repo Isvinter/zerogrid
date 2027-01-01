@@ -71,7 +71,7 @@ export class ReviewList {
     failed: (e) => this.host.photosFailed(e),
   });
   private readonly large: ReviewPhoto;
-  /** What a screen reader hears of a small picture that was taken out, or in again. */
+  /** What a screen reader hears of a photo that was taken out, or in again. */
   private readonly said = make("p", "unseen");
   private readonly menu: ListMenu;
   private readonly drag: DayDrag;
@@ -86,7 +86,8 @@ export class ReviewList {
     this.pane.append(this.head.el, this.body);
     this.large = new ReviewPhoto(this.pane, [this.head.el, this.body], {
       without: (day) => this.dayOf(this.unfolded.keyOf(day))?.photos_without ?? null,
-      take: (day, photo, on) => void this.change(logic.takePhoto(this.unfolded.keyOf(day)!, photo.id, on)),
+      // That it is out the head of the view says.
+      take: (day, photo, on) => this.take(this.unfolded.keyOf(day)!, photo, on, on),
       back: (day, photo, focus) => {
         if (!focus) return;
         const key = this.unfolded.keyOf(day);
@@ -319,12 +320,15 @@ export class ReviewList {
     });
   }
 
-  /** A small picture, which keeps the focus. */
-  private take(key: string, photo: DayPhoto, on: boolean): void {
+  /** `says`: nothing else tells a screen reader what came of it. */
+  private take(key: string, photo: DayPhoto, on: boolean, says = true): void {
     const named = pictureAt(photo, this.unfolded.of(key)?.photos ?? []);
     void this.send(async (id) => {
       const sent = await this.host.edits.send(id, logic.takePhoto(key, photo.id, on));
-      if (sent === "made") this.said.textContent = t(on ? "reviews.list.photo.was_taken_in" : "reviews.list.photo.was_taken_out", { photo: named });
+      if (sent !== "made") return;
+      const told = t(on ? "reviews.list.photo.was_taken_in" : "reviews.list.photo.was_taken_out", { photo: named });
+      // Empty in between: the same once more would not be read out.
+      this.said.textContent = says ? told : "";
     });
   }
 

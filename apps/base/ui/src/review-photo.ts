@@ -7,6 +7,7 @@ import { button, make } from "./gear-form";
 import { t } from "./i18n";
 import { LargePhoto, say } from "./large-photo";
 import { dateLine, neighbour } from "./library-logic";
+import { pressOnce } from "./people-cards";
 import type { Unfolded } from "./review-day-photos";
 import { typing } from "./photos";
 import { isTakeKey, pictureAt, pictureName, takeText } from "./review-pictures";
@@ -45,6 +46,7 @@ export class ReviewPhoto extends LargePhoto<DayPhoto> {
     this.taker.addEventListener("click", () => this.take());
     const foot = make("footer");
     foot.append(this.state, this.taker);
+    pressOnce(foot);
     this.el.append(this.note, foot);
     document.addEventListener("keydown", (e) => {
       if (!this.isOpen || !isTakeKey(e) || e.defaultPrevented || typing(e.target) || document.querySelector("dialog[open]")) return;
@@ -96,7 +98,8 @@ export class ReviewPhoto extends LargePhoto<DayPhoto> {
 
   private sayAt(hit: DayPhoto): void {
     const [at, isOut] = [pictureAt(hit, this.day?.photos ?? []), this.isOut(hit)];
-    // The head is read out whenever it changes, what stands below is not.
+    // The head is read out whenever it changes, what stands below is not. That a photo is in
+    // again it does not tell, so the list says that.
     say(this.at, isOut ? t("reviews.list.photo.named_out", { photo: at }) : at);
     this.state.textContent = isOut ? t("reviews.list.photo.is_out") : "";
     this.taker.textContent = takeText(isOut);
