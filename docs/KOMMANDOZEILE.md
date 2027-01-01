@@ -544,7 +544,8 @@ cargo run --release -p book-cli -- rueckblick-text --work ~/rueckblick-arbeit --
 ```
 
 Der Wunsch ist eine Textdatei mit höchstens 300 Zeichen und kann fehlen. Was er sagt, gilt als wahr, auch Namen, Orte
-und Zahlen; für eine bloße Anweisung wie „kürzer“ oder „mehr vom Essen“ darf das Modell nichts erfinden. `--foto-modell`,
-`--text-modell` und `--ollama` bedeuten dasselbe wie oben. Ohne die Kopie der Daten weiß dieser Befehl nicht, was nahe
-deinem Zuhause liegt: Ein Ort aus einer Notiz kann im Vorschlag stehen. Ein Arbeitsordner aus einer älteren Version
-braucht vorher noch einmal den Aufruf von `rueckblick`, mit dem er entstand.
+und Zahlen; für eine bloße Anweisung wie „kürzer“ oder „mehr vom Essen“ darf das Modell nichts erfinden. Als wahr gilt
+auch ein Kapiteltext, der von Hand geschrieben ist. `--foto-modell`, `--text-modell` und `--ollama` bedeuten dasselbe
+wie oben. Ohne die Kopie der Daten weiß dieser Befehl nicht, was nahe deinem Zuhause liegt: Ein Ort aus einer Notiz
+kann im Vorschlag stehen. Ein Arbeitsordner aus einer älteren Version braucht vorher noch einmal den Aufruf von
+`rueckblick`, mit dem er entstand.

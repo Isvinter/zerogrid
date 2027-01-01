@@ -50,6 +50,7 @@ pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
         told,
         title: chapter.shown_title(),
         now: chapter.shown_text(),
+        own: chapter.own_text.is_some(),
         wish: wish.as_deref(),
         near_home: &[],
     };
@@ -74,7 +75,7 @@ pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
         "{TEXTS}/kapitel-{number}{}.txt",
         of_wish.unwrap_or_default()
     );
-    // With a wish the plain text counts as well, if that is all there is.
+    // With words of the user the plain text counts as well, if that is all there is.
     let facts = match told.facts.is_empty() {
         true => &told.plain,
         false => &told.facts,

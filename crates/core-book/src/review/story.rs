@@ -299,7 +299,8 @@ impl Desk<'_> {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
-                draft.order = next_order(&draft.first, draft.subject.wish(), &sentences, &failed);
+                let (own, wish) = (draft.subject.own(), draft.subject.wish());
+                draft.order = next_order(&draft.first, own, wish, &sentences, &failed);
                 draft.reading.turn += 1;
                 again.push(draft);
             }

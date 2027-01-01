@@ -26,6 +26,7 @@ pub(crate) const DAY_NUMBERS: usize = 3;
 pub(crate) const TITLE_CHARS: usize = 40;
 pub(crate) const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
 pub(crate) const REPEATED: &str = "Das ist der Wunsch selbst: Schreibe den Text, den er meint.";
+const ORDERED: &str = "Das ist eine Anweisung und kein Text: Schreibe, was war.";
 /// The most characters of a quote, also of a note that is printed as it is.
 pub const QUOTE_CHARS: usize = 160;
 const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;

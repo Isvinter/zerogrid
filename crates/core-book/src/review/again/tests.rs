@@ -11,6 +11,7 @@ use crate::review::testing::date;
 mod asked;
 mod ended;
 mod near_home;
+mod own;
 
 const PAN: &str = "Paul buk am Musterjoch 7 Pfannkuchen für alle.";
 const WISH: &str = "Paul hat uns am Musterjoch 7 Pfannkuchen gebacken";
@@ -29,6 +30,7 @@ fn of<'a>(told: &'a ChapterTold, now: &'a str, wish: Option<&'a str>) -> Rewriti
         told,
         title: "Mit dem Rad im August",
         now,
+        own: false,
         wish,
         near_home: &[],
     }
@@ -247,11 +249,12 @@ fn nothing_private_is_shown() {
     let near_home = ["Heimdorf".to_owned()];
     let of = Rewriting {
         near_home: &near_home,
-        ..of(&told, START, Some(WISH))
+        own: true,
+        ..of(&told, PAN, Some(WISH))
     };
     assert_eq!(
         format!("{of:?}"),
         "Rewriting { told: ChapterTold { days: 0, recorded: 0, has_facts: true, .. }, \
-         has_text: true, has_wish: true, .. }"
+         has_text: true, own: true, has_wish: true, .. }"
     );
 }

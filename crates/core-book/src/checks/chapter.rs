@@ -1,14 +1,13 @@
 //! The rules for the text of a chapter in the review of a year. What only
 //! sounds invented is left to a [`crate::model::Prover`].
 
-use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use time::Month;
 
 use super::wished::is_order;
-use super::{EXAMPLE, REPEATED, Unsaid, words};
+use super::{EXAMPLE, ORDERED, REPEATED, Unsaid, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
 use crate::texts::month_name;
 
@@ -33,6 +32,9 @@ pub(crate) struct ChapterRules<'a> {
     /// What the user wants of it, in their own words; empty if nothing. What it says may be
     /// told as if it stood in the facts, also dates and more numbers. The tone stays.
     pub wish: &'a str,
+    /// What the user wrote for the chapter before; empty if nothing. It counts like a wish
+    /// but is none.
+    pub own: &'a str,
 }
 
 impl ChapterRules<'_> {
@@ -90,9 +92,14 @@ impl ChapterRules<'_> {
         })
     }
 
-    /// Those of the facts. What the user wants told is not too much.
+    /// All that is true because the user says it.
+    fn said(&self) -> String {
+        format!("{}\n{}", self.own, self.wish)
+    }
+
+    /// Those of the facts. What the user says is not too much.
     fn numbers(&self, text: &str) -> BTreeSet<String> {
-        &numbers(text) - &numbers(self.wish)
+        &numbers(text) - &numbers(&self.said())
     }
 
     /// What one sentence may not say, wherever it stands.
@@ -100,15 +107,15 @@ impl ChapterRules<'_> {
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
-        if !self.wish.is_empty() && is_order(sentence) {
-            return Err(REPEATED.into());
+        let says_something = !(self.own.is_empty() && self.wish.is_empty());
+        if says_something && is_order(sentence) {
+            let from_wish = !self.wish.is_empty();
+            return Err(if from_wish { REPEATED } else { ORDERED }.into());
         }
-        let known = match self.wish.is_empty() {
-            true => Cow::Borrowed(self.known),
-            false => Cow::Owned(format!("{}\n{}", self.known, self.wish)),
-        };
-        let wished = self.wish.to_lowercase();
-        if of_the_margin(&sentence.to_lowercase()) && !of_the_margin(&wished) {
+        let said = self.said();
+        let known = format!("{}\n{said}", self.known);
+        let said = said.to_lowercase();
+        if of_the_margin(&sentence.to_lowercase()) && !of_the_margin(&said) {
             return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
         }
         numbers_from(sentence, &known, "den Fakten")?;
@@ -135,7 +142,7 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        if let Some(word) = words(&lower).find(|word| speaks(word, &wished)) {
+        if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
             return Err(format!(
                 "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
             ));
@@ -145,12 +152,12 @@ impl ChapterRules<'_> {
 }
 
 /// Whether a word tells of somebody who was there, but not of whom. A group may be told if
-/// the user `wished` for it.
-fn speaks(word: &str, wished: &str) -> bool {
+/// the user `said` something of it.
+fn speaks(word: &str, said: &str) -> bool {
     const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
                       wir uns unser unsere unserem unseren unserer unseres man";
     let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
-    WE.split_whitespace().any(|we| we == word) || is_group(word) && !words(wished).any(is_group)
+    WE.split_whitespace().any(|we| we == word) || is_group(word) && !words(said).any(is_group)
 }
 
 /// Whether a text in lower case has a date or a way in it, as they are printed beside it.

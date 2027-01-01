@@ -31,6 +31,12 @@ fn what_is_wished_for_may_be_said() {
         assert_eq!(with(wish).rest(&text).sentences.len(), 3, "{said}");
         assert!(rules(FACTS).whole(&text).is_err(), "{said}");
         assert!(with("mehr vom Eis").whole(&text).is_err(), "{said}");
+        // So does what they wrote themselves, with any wish.
+        for (own, wish) in [(wish, ""), (wish, "mehr vom Eis")] {
+            let rules = ChapterRules { own, ..with(wish) };
+            assert!(rules.whole(&text).is_ok(), "{:?}", rules.whole(&text));
+            assert_eq!(rules.rest(&text).sentences.len(), 3, "{said}");
+        }
     }
     // Two of the facts are still one too much.
     let two = GOOD.replace("Einmal", "Nach 6 Tagen");
@@ -52,4 +58,20 @@ fn a_wish_may_be_short_but_no_order_is_a_text() {
     assert_eq!(short.rest(&order).sentences.len(), 3);
     // Without a wish nothing is told that the rules did not say before.
     assert!(rules(FACTS).whole(&order).is_ok());
+}
+
+/// Only a wish asks for less, and who wrote of themselves does not change the tone.
+#[test]
+fn an_own_text_is_no_wish() {
+    let rules = ChapterRules {
+        own: "Wir hatten Eis am Hafen und ein Foto davon.",
+        ..rules(FACTS)
+    };
+    let reason = rules.whole("Am Hafen gab es Eis.").unwrap_err();
+    assert!(reason.contains("12 bis 55 Wörter"), "{reason}");
+    for bad in ["Wir hatten das Eis.", "Ein Foto zeigt das Eis am Hafen."] {
+        let text = format!("{GOOD} {bad}");
+        assert!(rules.whole(&text).is_err(), "{bad}");
+        assert_eq!(rules.rest(&text).sentences.len(), 3, "{bad}");
+    }
 }

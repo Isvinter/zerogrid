@@ -32,6 +32,11 @@ impl Subject {
         self.again.as_ref().map_or("", |again| again.wish.said())
     }
 
+    /// The text that is there if the user wrote it, else empty.
+    pub fn own(&self) -> &str {
+        self.again.as_ref().map_or("", Again::own)
+    }
+
     /// The sentences of a text, unless it is none beside the one that is there already:
     /// then why.
     pub fn if_new(&self, sentences: Vec<String>) -> Result<Vec<String>, String> {
@@ -46,7 +51,7 @@ pub(super) struct Draft<'a> {
     /// The title and the facts, as the writer sees them.
     known: String,
     /// What its text may rest on, as it is read against: the same, and apart from it what
-    /// the user says in a wish.
+    /// the user says in an own text and in a wish.
     pub known_to_all: String,
     /// The order of its first turn.
     pub first: String,
@@ -104,6 +109,7 @@ impl<'a> Draft<'a> {
             examples,
             unsaid: &self.subject.unsaid,
             wish: self.subject.wish(),
+            own: self.subject.own(),
         }
     }
 }

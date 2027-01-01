@@ -6,11 +6,11 @@ use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
 use super::facts::keywords_in;
-use super::orders::{again_told, wish_for_the_prover};
+use super::orders::{again_told, own_for_the_prover, wish_for_the_prover};
 use super::story::{Subject, write_all};
 use super::texts::unsaid_but;
 use super::{ChapterTexts, ChapterTold, ReviewWriters, TextRun};
-use crate::checks::{asked_for, same, split};
+use crate::checks::{Unsaid, asked_for, same, split};
 use crate::work::{Halt, OnGone};
 use crate::write::{Wish, one_line, without_marks};
 
@@ -24,6 +24,9 @@ pub struct Rewriting<'a> {
     pub title: &'a str,
     /// The text that is printed now.
     pub now: &'a str,
+    /// Whether that is the user's own text, [`ReviewChapter::own_text`](super::ReviewChapter).
+    /// What it says is true then, as what a wish says. Else it proves nothing.
+    pub own: bool,
     /// What the user wants of the new one, at most [`WISH_CHARS`](crate::WISH_CHARS).
     pub wish: Option<&'a str>,
     /// The settlements near home, as [`Named::near_home`](super::Named::near_home).
@@ -36,13 +39,14 @@ impl fmt::Debug for Rewriting<'_> {
         f.debug_struct("Rewriting")
             .field("told", self.told)
             .field("has_text", &!self.now.is_empty())
+            .field("own", &self.own)
             .field("has_wish", &self.wish.is_some())
             .finish_non_exhaustive()
     }
 }
 
 /// Another text for a chapter of a finished review, written and read like the first, so that
-/// it rests on the facts of the chapter and on what the `wish` says. `None`: nothing passes,
+/// it rests on the facts of the chapter and on what the user says. `None`: nothing passes,
 /// there is nothing to tell, or one of the models is missing. Stores nothing. With a model
 /// that does not answer any more it ends with [`Halt::Gone`], with `stop`, which is read
 /// before each request, with [`Halt::Stopped`].
@@ -58,24 +62,30 @@ pub fn rewrite_chapter(
     let Rewriting {
         told, near_home, ..
     } = of;
-    let wish = Wish::of(of.wish);
+    let again = Again {
+        now: one_line(&without_marks(of.now)),
+        is_own: of.own,
+        wish: Wish::of(of.wish),
+    };
+    let says_something = !(again.own().is_empty() && again.wish.is_empty());
     // What is too little for a text may be enough together with the words of the user.
-    let facts = match told.facts.trim().is_empty() && !wish.is_empty() {
+    let facts = match told.facts.trim().is_empty() && says_something {
         true => &told.plain,
         false => &told.facts,
     };
     let places = told.days.iter().flat_map(|day| &day.places);
-    let own = [keywords_in(facts), &asked_for(wish.said())];
+    let own = [
+        keywords_in(facts),
+        &asked_for(again.wish.said()),
+        &again.own_but_what_is_to_go(near_home),
+    ];
     let subject = Subject {
         id: Uuid::nil(),
         title: of.title.to_owned(),
         facts: facts.clone(),
         plain: String::new(),
         unsaid: unsaid_but(near_home, places, &own),
-        again: Some(Again {
-            now: one_line(&without_marks(of.now)),
-            wish,
-        }),
+        again: Some(again),
     };
     let run = TextRun {
         progress: &|_, _, _| {},
@@ -93,17 +103,39 @@ pub fn rewrite_chapter(
 pub(super) struct Again {
     /// On one line, empty if there is none.
     now: String,
+    is_own: bool,
     pub wish: Wish,
 }
 
 impl Again {
+    /// The text of now if the user wrote it, else empty.
+    pub fn own(&self) -> &str {
+        if self.is_own { &self.now } else { "" }
+    }
+
     /// The end of the order.
     pub fn told(&self) -> String {
-        again_told(&self.now, &self.wish)
+        again_told(&self.now, self.is_own, &self.wish)
     }
 
     pub fn for_the_prover(&self) -> String {
-        wish_for_the_prover(&self.wish)
+        own_for_the_prover(self.own()) + &wish_for_the_prover(&self.wish)
+    }
+
+    /// The own text without the sentences that name a place `near_home` which the wish does
+    /// not want to be told any more.
+    fn own_but_what_is_to_go(&self, near_home: &[String]) -> String {
+        let wish = self.wish.said();
+        let not_asked_for = Unsaid::of(near_home, &asked_for(wish));
+        let to_go: Vec<String> = not_asked_for
+            .all_in(wish)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let to_go = Unsaid::of(&to_go, "");
+        let mut stays = split(self.own());
+        stays.retain(|sentence| to_go.in_it(sentence).is_none());
+        stays.join(" ")
     }
 
     /// Why these sentences are no other text, if they are none: they are that of now, only

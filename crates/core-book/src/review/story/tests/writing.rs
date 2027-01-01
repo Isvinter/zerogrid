@@ -88,6 +88,7 @@ fn the_examples_keep_their_own_rules() {
             examples: &[],
             unsaid: &Unsaid::nothing(),
             wish: "",
+            own: "",
         };
         assert!(rules.whole(text).is_ok(), "{:?}", rules.whole(text));
         assert_eq!(worn(text), None);

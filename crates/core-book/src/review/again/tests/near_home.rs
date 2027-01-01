@@ -6,6 +6,16 @@ const AWAY: &str = "In Heimdorf ging es los, und bald kam auch der Gegenwind daz
 
 /// What is told with this wish by a writer that always tells of home, which a note has.
 fn with(wish: Option<&str>, facts: &str, place: Option<&str>) -> Option<String> {
+    beside((PLAIN, false), wish, facts, place)
+}
+
+/// The same beside this text, which may be the user's own.
+fn beside(
+    (now, own): (&str, bool),
+    wish: Option<&str>,
+    facts: &str,
+    place: Option<&str>,
+) -> Option<String> {
     let place = place.map(|name| town(name, [48.0, 11.0]));
     let told = ChapterTold {
         facts: format!("{facts}\n5. August: <notiz>Früh los in Heimdorf</notiz>"),
@@ -19,7 +29,8 @@ fn with(wish: Option<&str>, facts: &str, place: Option<&str>) -> Option<String> 
     let near_home = ["Heimdorf am See".to_owned()];
     let of = Rewriting {
         near_home: &near_home,
-        ..of(&told, PLAIN, wish)
+        own,
+        ..of(&told, now, wish)
     };
     let always = text(&[PEAK, AWAY, END]);
     let models = Models::new(vec![Ok(always.clone()), Ok(always)], &no_rain);
@@ -61,4 +72,22 @@ fn what_the_user_says_of_it_may_be_told() {
     let facts = FACTS.replace("Gegenwind", "Abfahrt in Heimdorf, Gegenwind");
     assert_eq!(with(None, &facts, None), all);
     assert_eq!(with(None, FACTS, Some("Heimdorf")), all);
+}
+
+#[test]
+fn what_the_user_wrote_of_it_may_be_told_again() {
+    let (without, all) = (text(&[PEAK, END]), text(&[PEAK, AWAY, END]));
+    let now = text(&["Los ging es in Heimdorf bei Sonne.", PEAK, PAN]);
+    for wish in [None, Some("kürzer"), Some("Erwähne den Regen nicht")] {
+        let answer = beside((&now, true), wish, FACTS, None);
+        assert_eq!(answer.as_ref(), Some(&all), "{wish:?}");
+        // A model may have taken it from a note.
+        let answer = beside((&now, false), wish, FACTS, None);
+        assert_eq!(answer.as_ref(), Some(&without), "{wish:?}");
+    }
+    // What the user wants now counts more than what they wrote.
+    for wish in ["Erwähne Heimdorf nicht", "Kürzer, und ohne Heimdorf"] {
+        let answer = beside((&now, true), Some(wish), FACTS, None);
+        assert_eq!(answer.as_ref(), Some(&without), "{wish}");
+    }
 }

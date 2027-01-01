@@ -23,6 +23,7 @@ fn rules(known: &str) -> ChapterRules<'_> {
         examples: &[],
         unsaid: &NOTHING,
         wish: "",
+        own: "",
     }
 }
 

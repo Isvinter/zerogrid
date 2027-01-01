@@ -61,6 +61,8 @@ fn a_finished_folder_is_enough_for_another_text() {
     succeeds(&rewrite(&home, &[&of_ride[..], &wish, &model].concat()));
     let sent = server.sent(CHAT)[asked + 3].to_string();
     assert!(sent.contains("Erzähle, dass Paul dabei war"), "{sent}");
+    let own = "hat ihn selbst geschrieben";
+    assert!(!sent.contains(own), "{sent}");
     let file = home.path(&format!("arbeit/neue-texte/kapitel-{ride}-mit-paul.txt"));
     assert!(fs::read_to_string(file).unwrap().contains(NEW));
 
@@ -68,6 +70,19 @@ fn a_finished_folder_is_enough_for_another_text() {
     let mut now = snapshot(&home.path("arbeit"));
     now.retain(|path, _| !text(path).contains("neue-texte"));
     assert_eq!(now, before);
+
+    // A text of the user counts as true.
+    let mut changed = review.clone();
+    let mut all = changed["chapters"].as_array_mut().unwrap().iter_mut();
+    let chapter = all.find(|c| c["text"] == TOLD).unwrap();
+    chapter["own_text"] = "Oma gewann im Hafen beim Kartenspiel.".into();
+    fs::write(home.path("arbeit/review.json"), changed.to_string()).unwrap();
+    let asked = server.sent(CHAT).len();
+    succeeds(&rewrite(&home, &[&of_ride[..], &model].concat()));
+    let sent = server.sent(CHAT)[asked].to_string();
+    for part in ["Oma gewann im Hafen", own] {
+        assert!(sent.contains(part), "{part}: {sent}");
+    }
 
     fs::write(home.path("leer.txt"), " \n").unwrap();
     fs::write(home.path("lang.txt"), "Eis ".repeat(100)).unwrap();
