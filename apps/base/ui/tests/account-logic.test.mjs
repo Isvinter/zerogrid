@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { calendarsNote, claimQuestion, claimWhat, forgottenNote, speakWith } = await import("../src/account-logic.ts");
+const { calendarsNote, claimQuestion, claimWhat, forgottenNote, reviewsNote, speakWith } = await import("../src/account-logic.ts");
 const { de } = await import("../src/i18n/de.ts");
 
 speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")));
 
-const none = { tours: 0, routes: 0, flights: 0, gear: 0, modules: 0, folders: 0, persons: 0, calendars: 0, own_days: 0, days_unread: false };
+const none = { tours: 0, routes: 0, flights: 0, gear: 0, modules: 0, folders: 0, persons: 0, calendars: 0, own_days: 0, days_unread: false, reviews: 0 };
 
 test("what is taken over is counted, photo folders last", () => {
   assert.equal(claimWhat({ ...none, tours: 2 }), "2 Touren");
@@ -125,4 +125,20 @@ test("the removal names the calendars and the birthdays", () => {
   assert.equal(note(0, 6), "Die Geburtstagsliste mit 6 Einträgen wird gelöscht.");
   assert.equal(note(1, 6), "1 Fotokalender wird gelöscht. Es gibt ihn sonst nirgends. Die Geburtstagsliste mit 6 Einträgen wird gelöscht.");
   assert.equal(note(0, 0, true), "Die Geburtstagsliste lässt sich nicht lesen. Auch sie wird gelöscht.");
+});
+
+test("reviews go along by their number, and with the account", () => {
+  assert.equal(claimWhat({ ...none, calendars: 1, reviews: 1 }), "1 Fotokalender und 1 Rückblick");
+  assert.equal(claimWhat({ ...none, tours: 2, reviews: 3 }), "2 Touren und 3 Rückblicke");
+  assert.equal(
+    claimQuestion({ ...none, reviews: 1 }, "alex"),
+    "Der Rückblick auf diesem Rechner gehört künftig zum Konto ‚alex‘. Fortfahren?",
+  );
+  assert.equal(
+    claimQuestion({ ...none, reviews: 2 }, null),
+    "Auf diesem Rechner sind 2 Rückblicke. Sie gehören künftig zum Konto dieser Einladung. Fortfahren?",
+  );
+  assert.equal(reviewsNote(0), "");
+  assert.equal(reviewsNote(1), "1 Rückblick wird gelöscht. Es gibt ihn sonst nirgends.");
+  assert.equal(reviewsNote(2), "2 Rückblicke werden gelöscht. Es gibt sie sonst nirgends.");
 });

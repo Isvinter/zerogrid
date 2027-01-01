@@ -10041,6 +10041,7 @@ dependencies = [
  "picture-tools",
  "rayon",
  "region-builder",
+ "review-source",
  "rusqlite",
  "serde",
  "serde_json",
@@ -10051,6 +10052,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tempfile",
+ "time",
  "ureq",
  "uuid",
 ]

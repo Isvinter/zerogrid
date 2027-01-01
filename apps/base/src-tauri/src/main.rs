@@ -18,6 +18,7 @@ mod error;
 mod events;
 mod faces;
 mod flights;
+mod following;
 mod library;
 mod library_selftest;
 mod live;
@@ -33,6 +34,8 @@ mod photo_labels;
 mod photo_selftest;
 mod pictures;
 mod publish;
+mod review_selftest;
+mod reviews;
 mod selftest;
 mod share;
 mod stats;
@@ -51,6 +54,8 @@ use std::sync::Arc;
 
 use core_app::{App, ReceiverOptions};
 use tauri::Manager;
+
+use following::Following;
 
 /// Overrides the directory holding the database (default: the per-user app data directory).
 const DATA_DIR_ENV: &str = "OUTDOOR_DATA_DIR";
@@ -72,6 +77,7 @@ fn main() -> ExitCode {
         .and_then(|()| library_selftest::check_folder())
         .and_then(|()| people_selftest::check_folder())
         .and_then(|()| calendar_selftest::check_folder())
+        .and_then(|()| review_selftest::check_folder())
         .and_then(|()| tour_photos_selftest::check_folder())
         .and_then(|()| tour_check_selftest::check_folder())
     {
@@ -140,6 +146,16 @@ fn main() -> ExitCode {
                 });
             },
         )
+        .register_asynchronous_uri_scheme_protocol(
+            reviews::pages::SCHEME,
+            |context, request, responder| {
+                // As for the books.
+                let handle = context.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    responder.respond(reviews::pages::respond(&handle, &request));
+                });
+            },
+        )
         .on_window_event(close::on_window_event)
         .setup(|app| {
             let viewer = Arc::new(account::Viewer::new());
@@ -163,6 +179,7 @@ fn main() -> ExitCode {
             let (of_folders, folders) = library_selftest::start(&core, &books)?;
             let (of_people, people) = people_selftest::start(&core, &books)?;
             let (of_calendar, made) = calendar_selftest::start(&core, &books)?;
+            let (of_review, year) = review_selftest::start(&core, &books)?;
             let (of_tours, tour_photos) = tour_photos_selftest::start(&books)?;
             app.manage(if library_selftest::is_on() {
                 of_folders
@@ -170,6 +187,8 @@ fn main() -> ExitCode {
                 of_people
             } else if calendar_selftest::is_on() {
                 of_calendar
+            } else if review_selftest::is_on() {
+                of_review
             } else if tour_photos_selftest::is_on() {
                 of_tours
             } else {
@@ -177,14 +196,18 @@ fn main() -> ExitCode {
             });
             app.manage(folders);
             app.manage(made);
+            app.manage(year);
             app.manage(tour_photos);
             let calendars = calendars::Calendars::new(&dir, books.making().clone());
+            let reviews = reviews::Reviews::new(&dir, books.making().clone());
             app.manage(books);
             app.manage(people_selftest::open_photos(&dir, &people));
             app.manage(people);
             let accounts = account::Accounts::new(viewer);
             calendars.finish_pending(&core, &accounts);
+            reviews.finish_pending(&core, &accounts);
             app.manage(calendars);
+            app.manage(reviews);
             app.manage(core);
             app.manage(accounts);
             // After what its thread needs: tours may be read as soon as it is there.
@@ -352,6 +375,21 @@ fn main() -> ExitCode {
             calendars::commands::calendar_copy,
             calendars::commands::calendar_candidates,
             calendars::commands::calendars_of_account,
+            reviews::commands::reviews_overview,
+            reviews::commands::review_form,
+            reviews::commands::review_set_outdoor,
+            reviews::commands::review_compose,
+            reviews::commands::review_open,
+            reviews::commands::review_remarks,
+            reviews::commands::review_edit,
+            reviews::commands::review_renew,
+            reviews::commands::review_create,
+            reviews::commands::review_cancel,
+            reviews::commands::review_resume,
+            reviews::commands::review_change_list,
+            reviews::commands::review_pdf,
+            reviews::commands::review_delete,
+            reviews::commands::reviews_of_account,
             books::commands::book_models,
             books::commands::book_set_models,
             photo_labels::commands::photo_labels_start,
@@ -506,6 +544,8 @@ fn main() -> ExitCode {
             people_selftest::selftest_people_do,
             calendar_selftest::selftest_calendar,
             calendar_selftest::selftest_calendar_do,
+            review_selftest::selftest_review,
+            review_selftest::selftest_review_do,
             tour_photos_selftest::selftest_tour_photos,
             tour_photos_selftest::selftest_tour_photos_do,
             tour_check_selftest::selftest_tour_check,
@@ -556,8 +596,8 @@ fn main() -> ExitCode {
                     if let Some(server) = handle.try_state::<selftest::TestServer>() {
                         server.shutdown();
                     }
-                    // Not waited for: what is done of a book or a calendar is kept
-                    // already.
+                    // Not waited for: what is done of a book, a calendar or a review is
+                    // kept already.
                     if let Some(books) = handle.try_state::<books::Books>() {
                         books.making().stop();
                     }

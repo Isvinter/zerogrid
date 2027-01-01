@@ -1,5 +1,6 @@
-/** Leafing through a finished photo book or photo calendar, in place of the map. */
+/** Leafing through a finished photo book, photo calendar or review, in place of the map. */
 import { fitPart, pixelsWide, turned } from "./books-logic";
+import type { One } from "./creative-list";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
@@ -48,7 +49,7 @@ export class PageTurner<W> {
 
   /** `one`: what the ids of the elements begin with. */
   constructor(
-    private readonly one: "book" | "calendar",
+    private readonly one: One,
     private readonly leaves: Leaves<W>,
     private readonly host: TurnerHost<W>,
   ) {

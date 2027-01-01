@@ -17,6 +17,7 @@ mod guide;
 mod live;
 mod media;
 mod messages;
+mod outdoor_folders;
 mod pack;
 mod pack_list;
 mod package;

@@ -99,6 +99,7 @@ fn a_chapter_whose_facts_changed_is_told_anew() {
     outline.chapters[2].days[3].ticked = false;
     assert_eq!(asked(&outline), [0, 1, 2]);
     outline.chapters[0].title = "Schnee".into();
+    outline.chapters[0].own_title = true;
     assert_eq!(asked(&outline), [0, 1, 2]);
     // A chapter that is left out for a while keeps its text.
     outline.chapters[0].ticked = false;

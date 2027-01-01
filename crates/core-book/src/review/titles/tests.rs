@@ -57,6 +57,7 @@ fn chapter_in(month: u8, kind: ChapterKind, title: &str, days: Vec<Day>) -> Made
         title: title.to_owned(),
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days: outline_days.collect(),
     };
     Made {

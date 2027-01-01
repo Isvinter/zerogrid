@@ -119,9 +119,11 @@ import type { PhotosSelftestSetup } from "./photo-selftest-tools";
 import { librarySelfTest, type LibrarySelftestSetup } from "./library-selftest";
 import { peopleSelfTest, type PeopleSelftestSetup } from "./people-selftest";
 import { calendarSelfTest, calendarSetup } from "./calendar-selftest";
+import { reviewSelfTest, reviewSetup } from "./review-selftest";
 import { tourCheckSelfTest } from "./tour-check-selftest";
 import { tourPhotosSelfTest, type TourPhotosSetup } from "./tour-photos-selftest";
 import type { CalendarView } from "./calendar-view";
+import type { ReviewView } from "./review-view";
 import type { PeopleSettings } from "./people-settings";
 import type { LibraryView } from "./library-view";
 import type { FoldersPage } from "./folders-view";
@@ -1025,9 +1027,11 @@ export async function openSection(section: Section): Promise<void> {
       ? "books-new"
       : section === "creative-calendar-new"
         ? "calendars-new"
-        : area === "maps"
-          ? `maps-row-${section.slice("maps-".length)}`
-          : `settings-${section}`;
+        : section === "creative-review-new"
+          ? "reviews-new"
+          : area === "maps"
+            ? `maps-row-${section.slice("maps-".length)}`
+            : `settings-${section}`;
   clickElement(document.getElementById(row) as HTMLElement);
   await until(`section ${section}`, () => !(document.getElementById(`view-${section}`) as HTMLElement).hidden);
 }
@@ -3972,7 +3976,7 @@ async function shellSelfTest(view: MapView): Promise<void> {
 
     // One main action in accent per section and subpage ("Konto" needs an account and is left out).
     const sections: Section[] = [
-      "plan", "tours", "stats", "creative", "creative-new", "creative-calendar-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
+      "plan", "tours", "stats", "creative", "creative-new", "creative-calendar-new", "creative-review-new", "photos", "gear", "maps", "maps-regions", "maps-build", "maps-airspace",
       "settings", "connections", "body", "speech", "creative-models", "folders", "people", "advanced", "about",
     ];
     const primaries: Record<string, number> = {};
@@ -6262,6 +6266,7 @@ export async function runDiagnostics(
   library: LibraryView,
   people: PeopleSettings,
   calendarView: CalendarView,
+  reviewView: ReviewView,
 ): Promise<void> {
   if (await invoke<boolean>("startup_probe")) await startupProbe(view);
   if (await invoke<boolean>("selftest_shell")) return shellSelfTest(view);
@@ -6292,6 +6297,8 @@ export async function runDiagnostics(
   if (madePeople) return peopleSelfTest({ folders, library, settings: people, tours: toursPanel }, madePeople);
   const madeCalendar = await calendarSetup();
   if (madeCalendar) return calendarSelfTest(calendarView, madeCalendar);
+  const madeYear = await reviewSetup();
+  if (madeYear) return reviewSelfTest(reviewView, toursPanel, madeYear);
   const tourFiles = await invoke<TourPhotosSetup | null>("selftest_tour_photos");
   if (tourFiles) return tourPhotosSelfTest({ view, tours: toursPanel, folders }, tourFiles);
   if (await invoke<boolean>("selftest_tour_check")) return tourCheckSelfTest(toursPanel);

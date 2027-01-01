@@ -14,7 +14,7 @@ export function speakWith(texts: Say): void {
   say = texts;
 }
 
-const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders", "persons", "calendars", "own_days"] as const;
+const KINDS = ["tours", "routes", "flights", "gear", "modules", "folders", "persons", "calendars", "own_days", "reviews"] as const;
 
 /** "2 Touren und 1 Flug": what a first sign-in takes over; counts of 0 are left out. */
 export function claimWhat(claim: Claim): string {
@@ -67,3 +67,6 @@ export function calendarsNote({ calendars, own_days, days_unread }: Pick<Claim, 
   if (days_unread) parts.push(say("account.remove.days_unread"));
   return parts.join(" ");
 }
+
+/** What the removal of an account deletes of its reviews; empty without any. */
+export const reviewsNote = (n: number): string => (n === 0 ? "" : say(`account.remove.reviews.${n === 1 ? "one" : "many"}`, { n }));

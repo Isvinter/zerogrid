@@ -1,9 +1,13 @@
-//! Which models help with a book: what the user chose, what Ollama has, and
-//! what Base takes if nothing is chosen.
+//! Which models help with a book, a calendar or a review: what the user chose, what Ollama
+//! has, and what Base takes if nothing is chosen.
 
 use core_book::{Describer, Judge, Writer, Writers};
 use ollama_model::{DEFAULT_ADDRESS, Model, Ollama, OllamaError, suggest};
 use serde::{Deserialize, Serialize};
+
+pub use self::review::{ReviewModels, of_review};
+
+mod review;
 
 /// Low, else a caption sees things that are not on the photo.
 const CAPTION_TEMPERATURE: f32 = 0.2;
@@ -223,23 +227,32 @@ fn instead_of(chosen: Option<String>, used: &str) -> Option<String> {
 /// The one that judges the photos of a calendar, which needs no other, and what the
 /// user should know of the choice. Fails with words for the user, as [`Models::open`].
 pub fn judge(settings: &ModelSettings) -> Result<(Box<dyn Judge>, Option<String>), String> {
-    let of_calendar = |problem| match problem {
-        "ollama_old" => "Ollama ist zu alt für die Kalender.".to_owned(),
-        problem => words(problem).to_owned(),
-    };
-    let failed = |e: OllamaError| of_calendar(problem_of(&e));
+    let old = "Ollama ist zu alt für die Kalender.";
+    let failed = |e: OllamaError| words_for(problem_of(&e), old);
     let ollama = Ollama::at(settings.address()).map_err(failed)?;
     let state = ModelState::ask(Ok(&ollama), settings);
-    let Some(name) = state.used.judge else {
-        return Err(match state.problem {
-            Some("no_model" | "model_missing") | None => {
-                "In Ollama ist kein Modell, das Fotos bewerten kann.".to_owned()
-            }
-            Some(problem) => of_calendar(problem),
-        });
-    };
+    let name = judge_of(&state, old)?;
     let judge = ollama.judge(&name).map_err(failed)?;
     Ok((judge, instead_of(state.chosen.judge, &name)))
+}
+
+/// The name of the one that judges.
+fn judge_of(state: &ModelState, old: &str) -> Result<String, String> {
+    let missing = || match state.problem {
+        Some("no_model" | "model_missing") | None => {
+            "In Ollama ist kein Modell, das Fotos bewerten kann.".to_owned()
+        }
+        Some(problem) => words_for(problem, old),
+    };
+    state.used.judge.clone().ok_or_else(missing)
+}
+
+/// `old`: what to say if Ollama is too old for this.
+fn words_for(problem: &str, old: &str) -> String {
+    match problem {
+        "ollama_old" => old.to_owned(),
+        problem => words(problem).to_owned(),
+    }
 }
 
 /// The one that writes a single text, with the temperature of a caption or of the
@@ -361,7 +374,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn thinks() -> Value {
+    pub(super) fn thinks() -> Value {
         json!({"capabilities": ["completion", "vision"], "thinking": {"values": ["low"]}})
     }
 

@@ -413,6 +413,7 @@
         <div class="gear-bar">
           <button id="books-new" type="button" class="primary" data-i18n="books.new"></button>
           <button id="calendars-new" type="button" data-i18n="calendars.new"></button>
+          <button id="reviews-new" type="button" data-i18n="reviews.new"></button>
         </div>
         <p id="creative-busy" class="gear-note" hidden></p>
         <p id="books-empty" class="gear-empty" data-i18n="books.empty" hidden></p>
@@ -562,6 +563,87 @@
         <details id="calendar-remarks" class="book-remarks" hidden>
           <summary id="calendar-remarks-count"></summary>
           <ul id="calendar-remarks-list"></ul>
+        </details>
+      </div>
+
+      <div class="view" id="view-creative-review-new" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <form id="review-new-form" class="gear-form" novalidate>
+          <div class="gear-field">
+            <span id="review-new-period-label" class="gear-field-label" data-i18n="reviews.new.period"></span>
+            <div id="review-new-span" class="calendar-choices" role="radiogroup" aria-labelledby="review-new-period-label">
+              <label class="check"><input type="radio" name="review-span" value="year" /><span data-i18n="reviews.new.period.year"></span></label>
+              <label class="check"><input type="radio" name="review-span" value="days" /><span data-i18n="reviews.new.period.days"></span></label>
+            </div>
+            <select id="review-new-year" autocomplete="off"></select>
+            <div id="review-new-days" class="gear-field-line" hidden>
+              <input id="review-new-from" type="date" autocomplete="off" />
+              <span class="gear-unit" data-i18n="reviews.new.till"></span>
+              <input id="review-new-to" type="date" autocomplete="off" />
+            </div>
+          </div>
+          <div class="gear-field">
+            <span id="review-new-kind-label" class="gear-field-label" data-i18n="reviews.new.what"></span>
+            <div id="review-new-kind" class="calendar-choices" role="radiogroup" aria-labelledby="review-new-kind-label">
+              <label class="check"><input type="radio" name="review-kind" value="outdoor" /><span data-i18n="reviews.kind.outdoor"></span></label>
+              <label class="check"><input type="radio" name="review-kind" value="family" /><span data-i18n="reviews.kind.family"></span></label>
+              <label class="check"><input type="radio" name="review-kind" value="mixed" /><span data-i18n="reviews.kind.mixed"></span></label>
+            </div>
+          </div>
+          <div class="gear-field">
+            <span id="review-new-sources-label" class="gear-field-label" data-i18n="reviews.new.sources"></span>
+            <div id="review-new-sources" role="group" aria-labelledby="review-new-sources-label"></div>
+          </div>
+          <div id="review-new-who" class="gear-field" hidden>
+            <span id="review-new-who-label" class="gear-field-label" data-i18n="reviews.new.persons"></span>
+            <div id="review-new-persons" role="group" aria-labelledby="review-new-who-label" aria-describedby="review-new-who-all"></div>
+            <span id="review-new-who-all" class="gear-field-label" data-i18n="reviews.new.persons.all"></span>
+          </div>
+          <div class="gear-field">
+            <span id="review-new-extent-label" class="gear-field-label" data-i18n="reviews.new.extent"></span>
+            <div id="review-new-extent" class="zg-seg" role="group" aria-labelledby="review-new-extent-label">
+              <button type="button" data-extent="short" data-i18n="reviews.new.extent.short"></button>
+              <button type="button" data-extent="normal" data-i18n="reviews.new.extent.normal"></button>
+              <button type="button" data-extent="long" data-i18n="reviews.new.extent.long"></button>
+            </div>
+          </div>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="reviews.new.title"></span>
+            <input id="review-new-title" type="text" autocomplete="off" />
+          </label>
+          <label class="gear-field">
+            <span class="gear-field-label" data-i18n="reviews.new.below"></span>
+            <input id="review-new-below" type="text" autocomplete="off" />
+          </label>
+          <p id="review-new-found" role="status"></p>
+          <div id="review-new-hints" class="book-hints"></div>
+          <button id="review-new-compose" type="submit" class="primary" data-i18n="reviews.new.compose"></button>
+        </form>
+      </div>
+
+      <div class="view" id="view-creative-review" hidden>
+        <button class="zg-back" data-back type="button"></button>
+        <div class="book-head">
+          <h2 id="review-title" class="book-title" tabindex="-1"></h2>
+          <button id="review-more" class="icon" type="button" aria-haspopup="menu" aria-expanded="false"></button>
+        </div>
+        <p id="review-facts" class="book-facts"></p>
+        <div id="review-finished" class="book-finished" hidden>
+          <button id="review-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
+          <div id="review-saved" role="status"></div>
+          <ul id="review-hints" class="calendar-hints"></ul>
+        </div>
+        <div id="review-progress"></div>
+        <div id="review-halted" class="book-halted" hidden>
+          <p id="review-reason"></p>
+          <div class="gear-actions">
+            <button id="review-resume" type="button" class="primary" data-i18n="books.resume"></button>
+            <button id="review-resume-plain" type="button" data-i18n="books.resume.plain"></button>
+          </div>
+        </div>
+        <details id="review-remarks" class="book-remarks" hidden>
+          <summary id="review-remarks-count"></summary>
+          <ul id="review-remarks-list"></ul>
         </details>
       </div>
 
@@ -1000,9 +1082,10 @@
       <div id="action-bar" hidden></div>
       <p id="message" role="status"></p>
     </aside>
-    <!-- The stages of a book or a calendar being made, for screen readers. -->
+    <!-- The stages of a book, a calendar or a review being made, for screen readers. -->
     <p id="books-live" class="unseen" role="status"></p>
     <p id="calendars-live" class="unseen" role="status"></p>
+    <p id="reviews-live" class="unseen" role="status"></p>
     <div id="sidebar-grip" role="separator" aria-orientation="vertical" tabindex="0"></div>
     <div id="main-column">
       <!-- Above the map while it stands in place of the conversation in "Nachrichten". -->
@@ -1136,6 +1219,15 @@
         <button id="calendar-next" class="icon" type="button"></button>
         <p id="calendar-at" role="status"></p>
       </section>
+      <!-- The same for a finished review. -->
+      <section id="review-pane" hidden>
+        <button id="review-prev" class="icon" type="button"></button>
+        <div id="review-stage" tabindex="-1"></div>
+        <button id="review-next" class="icon" type="button"></button>
+        <p id="review-at" role="status"></p>
+      </section>
+      <!-- In place of the map while there is only the list of a review. -->
+      <section id="review-list" hidden></section>
       <!-- In place of the map while "Fotos" is open. -->
       <section id="library-pane" hidden>
         <div id="library-scroll"></div>
@@ -1254,6 +1346,7 @@
       <p id="account-remove-unsynced" hidden></p>
       <p id="account-remove-books" hidden></p>
       <p id="account-remove-calendars" hidden></p>
+      <p id="account-remove-reviews" hidden></p>
       <p id="account-remove-folders" hidden></p>
       <p id="account-remove-text"></p>
       <label class="stacked">

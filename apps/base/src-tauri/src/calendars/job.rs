@@ -65,9 +65,16 @@ fn not_stored(error: StoreError) -> Halted {
 /// Goes on with the calendar until it is finished or something halts it, and stores
 /// which of the two.
 pub fn run(work: &Work) {
-    let Err(halted) = make(work) else {
+    if let Err(halted) = make(work) {
+        note_halt(work, halted);
+    }
+}
+
+fn note_halt(work: &Work, halted: Halted) {
+    if work.store.calendar(work.calendar).is_ok() {
+        // It only needs to be noted as finished, with the remarks that are there.
         return;
-    };
+    }
     let (stage, remarks) = halted.told(work.is_stopped());
     match work.store.set_stage(work.calendar, stage, remarks) {
         // Deleted meanwhile.

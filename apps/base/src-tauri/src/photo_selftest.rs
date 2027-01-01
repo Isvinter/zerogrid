@@ -3,8 +3,9 @@
 //! Ollama played in this process that knows each photo by the number drawn on
 //! it. As in `book_selftest.rs`, the real one is never asked. The self-test of
 //! the photo folders uses the same, see `library_selftest.rs`, and those of the
-//! persons, the calendars and the folder photos of a tour, see `people_selftest.rs`,
-//! `calendar_selftest.rs` and `tour_photos_selftest.rs`.
+//! persons, the calendars, the reviews and the folder photos of a tour, see
+//! `people_selftest.rs`, `calendar_selftest.rs`, `review_selftest.rs` and
+//! `tour_photos_selftest.rs`.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,7 @@ use crate::calendar_selftest;
 use crate::error::{CommandError, CommandResult};
 use crate::library_selftest;
 use crate::people_selftest;
+use crate::review_selftest;
 use crate::selftest::check;
 use crate::share::blocking;
 use crate::tour_photos_selftest;
@@ -238,27 +240,15 @@ pub(crate) fn make_tours(
     draw: impl Fn(u8, &Path) -> image::ImageResult<()>,
 ) -> Result<Vec<MadeTour>, String> {
     let failed = |e: core_app::AppError| format!("the tours: {e}");
-    std::fs::create_dir_all(app.media_dir()).map_err(|e| format!("media: {e}"))?;
     let mut made = Vec::new();
     for (name, day, numbers) in plans.iter().cloned() {
         let tours = app.import_gpx(&gpx(name, day), None).map_err(failed)?;
         let tour = tours.first().ok_or("the tours: none was imported")?.id;
         let mut photos = Vec::new();
         for (i, number) in numbers.enumerate() {
-            let file = format!("{}.jpg", Uuid::now_v7());
-            draw(number, &app.media_dir().join(&file)).map_err(|e| format!("a photo: {e}"))?;
-            let start = begin_ms(day);
-            let photo = MediaInput {
-                kind: MediaKind::Photo,
-                source: MediaSource::Camera,
-                file: Some(format!("media/{file}")),
-                text: None,
-                time_ms: Some(start + i as i64 * 30_000),
-                lat: None,
-                lon: None,
-            };
-            let photo = app.add_track_media(tour, Some(0), photo).map_err(failed)?;
-            photos.push((number, photo.record.id));
+            let time_ms = begin_ms(day) + i as i64 * 30_000;
+            let photo = add_photo(app, tour, number, time_ms, &draw)?;
+            photos.push((number, photo));
         }
         made.push(MadeTour {
             id: tour,
@@ -267,6 +257,30 @@ pub(crate) fn make_tours(
         });
     }
     Ok(made)
+}
+
+/// Gives a tour the photo `number`, as if it had been taken then.
+pub(crate) fn add_photo(
+    app: &App,
+    tour: Uuid,
+    number: u8,
+    time_ms: i64,
+    draw: impl Fn(u8, &Path) -> image::ImageResult<()>,
+) -> Result<Uuid, String> {
+    let file = format!("{}.jpg", Uuid::now_v7());
+    std::fs::create_dir_all(app.media_dir()).map_err(|e| format!("media: {e}"))?;
+    draw(number, &app.media_dir().join(&file)).map_err(|e| format!("a photo: {e}"))?;
+    let photo = MediaInput {
+        kind: MediaKind::Photo,
+        source: MediaSource::Camera,
+        file: Some(format!("media/{file}")),
+        text: None,
+        time_ms: Some(time_ms),
+        lat: None,
+        lon: None,
+    };
+    let photo = app.add_track_media(tour, Some(0), photo);
+    Ok(photo.map_err(|e| format!("the tours: {e}"))?.record.id)
 }
 
 /// When the tour of this day in August 2026 begins.
@@ -313,7 +327,9 @@ pub(crate) fn number_on(jpeg: &[u8]) -> Option<u8> {
 }
 
 /// Kind, people, words and sentence of a photo.
-fn shown_on(number: u8) -> (&'static str, u32, &'static [&'static str], &'static str) {
+pub(crate) type Shown = (&'static str, u32, &'static [&'static str], &'static str);
+
+fn shown_on(number: u8) -> Shown {
     match number {
         1 => (
             "Landschaft",
@@ -359,12 +375,12 @@ fn shown_on(number: u8) -> (&'static str, u32, &'static [&'static str], &'static
             "Ein Tal unter einer Wolke.",
         ),
         21..=84 => ("Landschaft", 0, &["Wald", "Moos"], "Ein Wald voller Moos."),
-        _ => (
+        _ => review_selftest::shown_on(number).unwrap_or((
             "Detail",
             0,
             &["Muschel", "Sand"],
             "Eine Muschel auf dem Sand.",
-        ),
+        )),
     }
 }
 
@@ -375,7 +391,8 @@ fn answer(request: &Request, play: &Play) -> Reply {
     }
     if !asks_for_label(&request.body) {
         play.wait_for_book();
-        return for_a_book(&request.body);
+        let of_review = review_selftest::for_a_review(&request.body);
+        return of_review.unwrap_or_else(|| for_a_book(&request.body));
     }
     play.wait_for_label();
     let number = picture_in(&request.body).and_then(|jpeg| number_on(&jpeg));
@@ -391,6 +408,7 @@ fn allowed() -> CommandResult<()> {
         library_selftest::is_on,
         people_selftest::is_on,
         calendar_selftest::is_on,
+        review_selftest::is_on,
         tour_photos_selftest::is_on,
     ];
     if !is_on() && !others.iter().any(|is_on| is_on()) {

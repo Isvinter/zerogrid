@@ -13,7 +13,7 @@ use crate::store::{PHOTOS, Progress, StoreError, now_ms};
 use crate::work::Done;
 
 /// Gives a file a second name.
-type Link<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
+pub(crate) type Link<'a> = &'a dyn Fn(&Path, &Path) -> io::Result<()>;
 
 impl Calendars {
     /// A calendar of the same owner with all changes, what it was made as and what is
@@ -90,15 +90,15 @@ impl Calendars {
 }
 
 /// Links the files into the folder `to`, or copies them from the first on that cannot
-/// be linked.
-fn take_along(
+/// be linked. Then `has_room` is asked before, as [`Calendars::copy`] tells.
+pub(crate) fn take_along(
     names: &[String],
     from: &Path,
     to: &Path,
     has_room: &dyn Fn(u64) -> bool,
     link: Link,
 ) -> Result<(), StoreError> {
-    // The calendar names a copy that is not there.
+    // A copy that is named is not there.
     let lost = |error: io::Error| match error.kind() {
         io::ErrorKind::NotFound => StoreError::Damaged,
         io::ErrorKind::StorageFull => StoreError::NoSpace,

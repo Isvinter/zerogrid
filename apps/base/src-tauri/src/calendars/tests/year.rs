@@ -115,6 +115,10 @@ impl Year {
 
     /// As the thread of a calendar does it.
     pub fn run(&self, started: &Started, how: &How) {
+        self.with_work(started, how, run);
+    }
+
+    pub fn with_work(&self, started: &Started, how: &How, run: impl FnOnce(&Work)) {
         let place = &self.s.place;
         run(&Work {
             app: &place.app,

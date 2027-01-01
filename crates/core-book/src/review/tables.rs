@@ -198,12 +198,7 @@ fn bars(leaf: &mut Leaf, x: f32, between: &BetweenBars) {
 
 /// A row for each sport with its two records, then the others.
 fn records(leaf: &mut Leaf, x: f32, page: &ClosingPage) {
-    // Without one that is told of a sport, it may be all about flights.
-    let heading = match page.most.is_empty() {
-        true => "Das Meiste",
-        false => "Das Meiste auf einer Tour",
-    };
-    write(leaf, (x, FIRST_LINE), HALF, HEADING, heading);
+    write(leaf, (x, FIRST_LINE), HALF, HEADING, "Höhepunkte");
     let record = |leaf: &mut Leaf, (x, y): (f32, f32), w: f32, best: &Best| {
         write(leaf, (x, y), w, RECORD, &best.value);
         write(leaf, (x, y + TO_DATE), w, SMALL, &best.date);

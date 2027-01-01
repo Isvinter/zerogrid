@@ -1,5 +1,5 @@
 //! What is still to be done for an account to what is not in its database, as the
-//! photo folders and the calendars, in a file: something may come between.
+//! photo folders, the calendars and the reviews, in a file: something may come between.
 
 use std::fs;
 use std::path::{Path, PathBuf};

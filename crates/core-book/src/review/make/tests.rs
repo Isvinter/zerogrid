@@ -19,10 +19,13 @@ use crate::review::{
 use crate::select::Judgement;
 use crate::store::PHOTOS;
 
+mod away;
+mod left_out;
 mod missing;
 mod pages;
 mod placed;
 mod stopped;
+mod stored;
 mod told;
 mod unfit;
 mod values;

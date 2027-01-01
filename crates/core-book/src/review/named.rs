@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::home::{AROUND_HOME_M, home, metres};
 use super::naming::Sort;
 use super::titles::{Stay, titles};
-use super::{Ground, Outline, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
+use super::{Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
 use PlaceKind::{Hut, Pass, Peak, Town};
 use map::Map;
 use sights::{Recordings, Sights};
@@ -43,22 +43,116 @@ pub struct Named {
 
 /// Finds the names. The same input gives the same names.
 pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) -> Named {
-    let recordings = Recordings::of(input);
-    let home = home(input);
-    let mut map = Map::new(ground, home);
-    let photos: HashMap<Uuid, &ReviewPhoto> = input
-        .photos
-        .iter()
-        .map(|photo| (photo.offer.id, photo))
-        .collect();
-    let mut named = Named::default();
+    name_places_again(input, outline, ground, &mut KnownNames::default())
+}
+
+/// What the map said of the days it was asked for. Holds for one input and one ground only.
+#[derive(Default)]
+pub struct KnownNames {
+    /// By date, as a day may be there with other photos after an edit. None is thrown away:
+    /// a day that is left out may be taken back.
+    days: HashMap<Date, Vec<(OutlineDay, OfDay)>>,
+    near_home: Option<Vec<String>>,
+}
+
+/// What the map says of a day. No other day matters for it, nor in which chapter it is; only
+/// the titles are of all days together.
+struct OfDay {
+    strip: Vec<(Uuid, String)>,
+    places: Vec<Place>,
+    stay: Stay,
+}
+
+/// As [`name_places`] with the same result, but the map is only asked for days that are not
+/// `known` yet, which then has them too.
+pub fn name_places_again(
+    input: &ReviewInput,
+    outline: &Outline,
+    ground: &dyn Ground,
+    known: &mut KnownNames,
+) -> Named {
+    let days = || outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    let new: Vec<&OutlineDay> = days().filter(|day| known.day(day).is_none()).collect();
+    if !new.is_empty() {
+        let mut finder = Finder::of(input, ground);
+        for day in new {
+            let found = finder.day(day);
+            known
+                .days
+                .entry(day.date)
+                .or_default()
+                .push((day.clone(), found));
+        }
+    }
+    let near_home = known
+        .near_home
+        .get_or_insert_with(|| near_home(home(input), ground));
+    let mut named = Named {
+        near_home: near_home.clone(),
+        ..Named::default()
+    };
     let mut stays = Vec::new();
-    for day in outline.chapters.iter().flat_map(|chapter| &chapter.days) {
+    // All of them are known by now.
+    for (day, found) in days().filter_map(|day| Some((day, known.day(day)?))) {
+        named.strip.extend(found.strip.iter().cloned());
+        named.days.push((day.date, found.places.clone()));
+        stays.push(found.stay.clone());
+    }
+    named.titles = titles(&outline.chapters, &named.days, &stays);
+    named
+}
+
+impl KnownNames {
+    fn day(&self, day: &OutlineDay) -> Option<&OfDay> {
+        let mut same_date = self.days.get(&day.date)?.iter();
+        let found = same_date.find(|(known, _)| has_the_same(known, day));
+        found.map(|(_, found)| found)
+    }
+}
+
+/// Whether nothing differs but the tick, of which the map knows nothing.
+fn has_the_same(a: &OutlineDay, b: &OutlineDay) -> bool {
+    let OutlineDay {
+        date,
+        what,
+        tours,
+        flights,
+        photos,
+        ticked: _,
+    } = a;
+    (*date, *what) == (b.date, b.what)
+        && (tours, flights, photos) == (&b.tours, &b.flights, &b.photos)
+}
+
+/// Asks the map for days.
+struct Finder<'a> {
+    recordings: Recordings<'a>,
+    photos: HashMap<Uuid, &'a ReviewPhoto>,
+    map: Map<'a>,
+}
+
+impl<'a> Finder<'a> {
+    fn of(input: &'a ReviewInput, ground: &'a dyn Ground) -> Self {
+        let photos = input.photos.iter();
+        Finder {
+            recordings: Recordings::of(input),
+            photos: photos.map(|photo| (photo.offer.id, photo)).collect(),
+            map: Map::new(ground, home(input)),
+        }
+    }
+
+    fn day(&mut self, day: &OutlineDay) -> OfDay {
+        let Finder {
+            recordings,
+            photos,
+            map,
+        } = self;
         let photos = day.photos.iter().filter_map(|id| photos.get(id).copied());
         let photos: Vec<&ReviewPhoto> = photos.collect();
-        let sights = recordings.sights(day, &photos, &mut map);
-        stays.push(stay(&photos, &mut map));
+        let sights = recordings.sights(day, &photos, map);
+        let stay = stay(&photos, map);
         let mut places = [&sights.peaks[..], &sights.passes, &sights.huts].concat();
+        let mut strip = Vec::new();
         for photo in photos {
             let wheels = match photo.from {
                 PhotoFrom::Tour(id) => {
@@ -67,17 +161,29 @@ pub fn name_places(input: &ReviewInput, outline: &Outline, ground: &dyn Ground) 
                 }
                 _ => Sort::of(day.what).is_some_and(Sort::on_wheels),
             };
-            let Some(place) = place_of(photo, wheels, &sights, &mut map) else {
+            let Some(place) = place_of(photo, wheels, &sights, map) else {
                 continue;
             };
-            named.strip.insert(photo.offer.id, told(&place));
+            strip.push((photo.offer.id, told(&place)));
             add(&mut places, place);
         }
-        named.days.push((day.date, places));
+        OfDay {
+            strip,
+            places,
+            stay,
+        }
     }
-    named.titles = titles(&outline.chapters, &named.days, &stays);
-    named.near_home = near_home(home, ground);
-    named
+}
+
+/// The outline with the names from the map as titles, but for those of the user. It is to be
+/// shown and printed, not to be stored: a name would stay after its day has gone.
+pub fn entitled(mut outline: Outline, named: &Named) -> Outline {
+    for (chapter, title) in outline.chapters.iter_mut().zip(&named.titles) {
+        if !chapter.own_title {
+            chapter.title.clone_from(title);
+        }
+    }
+    outline
 }
 
 fn near_home(home: Option<[f64; 2]>, ground: &dyn Ground) -> Vec<String> {
@@ -177,6 +283,15 @@ fn same(a: &Place, b: &Place) -> bool {
 fn add(places: &mut Vec<Place>, place: Place) {
     if !places.iter().any(|known| same(known, &place)) {
         places.push(place);
+    }
+}
+
+/// Only how many days.
+impl fmt::Debug for KnownNames {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("KnownNames")
+            .field("days", &self.days.values().map(Vec::len).sum::<usize>())
+            .finish_non_exhaustive()
     }
 }
 

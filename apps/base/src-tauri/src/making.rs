@@ -1,7 +1,9 @@
-//! What is being made, a book or a calendar: only one at a time, whosever it is,
-//! for both need the same model and most of the processors. With what their runs
+//! What is being made, a book, a calendar or a review: only one at a time, whosever it
+//! is, for all need the same model and most of the processors. With what their runs
 //! have in common.
 
+use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -14,11 +16,15 @@ use crate::error::{CommandError, CommandResult};
 /// The stages at the begin and at the end of a run.
 pub const PHOTOS: &str = "photos";
 pub const PAGES: &str = "pages";
+/// In bytes: what the copies of a calendar or a review can take until those it does not
+/// need are removed.
+const ROOM: u64 = 1_500_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
     Book,
     Calendar,
+    Review,
 }
 
 /// How far a run is.
@@ -65,9 +71,27 @@ impl Free<'_> {
     }
 }
 
-/// Of both: the page need not know which of them it is.
+/// Of all: the page need not know which of them it is.
 pub fn busy() -> CommandError {
-    CommandError::new("book_busy", "a book or a calendar is being made")
+    let message = "a book, a calendar or a review is being made";
+    CommandError::new("book_busy", message)
+}
+
+/// How many bytes are free at a place.
+pub type FreeSpace<'a> = &'a dyn Fn(&Path) -> io::Result<u64>;
+
+/// Whether there may not be enough for the copies that are not made yet; `has`: the bytes
+/// of those that are. If nobody knows, the disk will say so.
+pub fn is_short_of_room(data_dir: &Path, has: u64, free: FreeSpace) -> bool {
+    free(data_dir).is_ok_and(|free| free < ROOM.saturating_sub(has))
+}
+
+/// The bytes of the copies a run has made by now.
+pub fn copied(folder: &Path) -> u64 {
+    let copies = std::fs::read_dir(folder.join(core_book::PHOTOS));
+    let copies = copies.into_iter().flatten();
+    let sizes = copies.filter_map(|file| Some(file.ok()?.metadata().ok()?.len()));
+    sizes.sum()
 }
 
 impl Making {
@@ -208,7 +232,7 @@ impl From<BookError> for Halted {
             BookError::Picture(_) => "Ein Foto lässt sich nicht vorbereiten.",
             BookError::Typeset(_) => "Die Seiten lassen sich nicht setzen.",
             BookError::Io(why) => {
-                eprintln!("error: a book or a calendar cannot be made: {why}");
+                eprintln!("error: a book, a calendar or a review cannot be made: {why}");
                 NOT_WRITTEN
             }
         })

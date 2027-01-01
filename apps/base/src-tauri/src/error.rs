@@ -19,6 +19,8 @@ pub struct Claim {
     pub own_days: usize,
     /// Whether that list cannot be read; it would stay without an account.
     pub days_unread: bool,
+    /// Reviews of a year; as the folders.
+    pub reviews: usize,
 }
 
 impl From<OwnedCounts> for Claim {
@@ -30,6 +32,7 @@ impl From<OwnedCounts> for Claim {
             calendars: 0,
             own_days: 0,
             days_unread: false,
+            reviews: 0,
         }
     }
 }
@@ -46,9 +49,13 @@ pub struct CommandError {
     /// With `too_many_attempts`: seconds until the next try.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_after_s: Option<u64>,
-    /// With `book_too_long` and `calendar_too_long`: the most characters there may be.
+    /// With `book_too_long`, `calendar_too_long` and `review_too_long`: the most
+    /// characters there may be.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub most: Option<usize>,
+    /// With `review_nothing`: what may be the reason, in German for the user.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reasons: Vec<String>,
 }
 
 impl From<AppError> for CommandError {
@@ -286,6 +293,7 @@ impl CommandError {
             claim: None,
             retry_after_s: None,
             most: None,
+            reasons: Vec::new(),
         }
     }
 
@@ -398,7 +406,7 @@ mod tests {
             serde_json::json!({
                 "code": "claim_needed",
                 "message": "3 tours, 2 routes, 1 flights, 5 pieces of gear and 4 modules would be taken over",
-                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false },
+                "claim": { "tours": 3, "routes": 2, "flights": 1, "gear": 5, "modules": 4, "folders": 0, "persons": 0, "calendars": 0, "own_days": 0, "days_unread": false, "reviews": 0 },
             })
         );
         let wait = AppError::Sync(SyncError::TooManyAttempts { retry_after_s: 30 });

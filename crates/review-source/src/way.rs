@@ -36,6 +36,8 @@ pub struct Way {
     pub spans: Vec<(LocalTime, LocalTime)>,
     /// For the review; whether a photo is near it, the path knows.
     pub line: Vec<LinePoint>,
+    /// Else it is as if its points were not on this computer.
+    pub is_readable: bool,
 }
 
 /// A way that photos can have been taken on.
@@ -57,13 +59,11 @@ impl Way {
         mut offsets: Vec<(LocalTime, i32)>,
         folders: &Folders,
         zone: &dyn Fn(i64) -> i32,
-    ) -> Result<Way, AppError> {
-        let path = app.tour_path(id)?;
-        // Without times, or if they are not on this computer, its points are no use.
-        let (recorded, track) = match path.span() {
-            Some(_) => (stretches(&path), app.track_points(id)?),
-            None => (Vec::new(), Track::default()),
-        };
+    ) -> Way {
+        let points = points_of(app, id);
+        let is_readable = points.is_ok();
+        let (path, track) = points.unwrap_or_default();
+        let recorded = stretches(&path);
         let whole = recorded.first().zip(recorded.last());
         let whole = whole.map(|(first, last)| (first.0, last.1));
         // One of another day, or of a clock set wrongly, says nothing of this way.
@@ -93,6 +93,7 @@ impl Way {
             offset_min,
             spans: Vec::new(),
             line: thinned(line.collect()),
+            is_readable,
             path,
         };
         let spans = if recorded.is_empty() {
@@ -101,7 +102,7 @@ impl Way {
             recorded
         };
         way.spans = spans.into_iter().map(|times| way.local(times)).collect();
-        Ok(way)
+        way
     }
 
     /// Two UTC times as the clocks there showed them.
@@ -164,6 +165,16 @@ impl OnWay {
     }
 }
 
+/// Without times, or if they are not on this computer, its points are no use.
+fn points_of(app: &App, id: Uuid) -> Result<(TourPath, Track), AppError> {
+    let path = app.tour_path(id)?;
+    let track = match path.span() {
+        Some(_) => app.track_points(id)?,
+        None => Track::default(),
+    };
+    Ok((path, track))
+}
+
 /// Midnight of the day of `time`.
 pub fn midnight(time: LocalTime) -> LocalTime {
     LocalTime(time.0 - time.0.rem_euclid(DAY_MS))
@@ -189,7 +200,7 @@ fn stretches(path: &TourPath) -> Vec<(i64, i64)> {
 pub fn taken_on(ways: &[OnWay], taken: LocalTime, place: Option<[f64; 2]>) -> PhotoFrom {
     let id = |from| match from {
         PhotoFrom::Tour(id) | PhotoFrom::Flight(id) => id,
-        PhotoFrom::None => Uuid::nil(),
+        PhotoFrom::LeftOut | PhotoFrom::None => Uuid::nil(),
     };
     let near = ways.iter().filter_map(|OnWay { from, way, .. }| {
         let (away, length) = way.distance(taken, place)?;

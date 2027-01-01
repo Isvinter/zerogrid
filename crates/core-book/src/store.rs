@@ -127,7 +127,7 @@ pub enum StoreError {
     /// Refused by [`apply_calendar`](crate::calendar::apply_calendar).
     #[error(transparent)]
     CalendarEdit(#[from] CalendarEditError),
-    /// For the photos of a copy of a calendar.
+    /// For the photos of a copy of a calendar, or of a draft out of a review.
     #[error("there is not enough free space")]
     NoSpace,
     /// The birthdays of an account, see [`crate::calendar::Preset`].

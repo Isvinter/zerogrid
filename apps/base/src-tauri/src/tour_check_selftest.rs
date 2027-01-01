@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use core_app::App;
 use core_gpx::{GpxDocument, write_gpx};
 use core_track::{Activity, Segment, SegmentReason, Track, TrackPoint};
+use uuid::Uuid;
 
 use crate::DATA_DIR_ENV;
 use crate::book_selftest::refuse_used;
@@ -25,7 +26,7 @@ const DAY_MS: i64 = 86_400_000;
 
 /// A tour: its name, the sport it is stored with, and its speeds in km/h, each with
 /// the minutes it was held.
-type Plan = (&'static str, Activity, &'static [(f64, i64)]);
+pub(crate) type Plan = (&'static str, Activity, &'static [(f64, i64)]);
 
 /// One a day. The page knows them by their names, and what each of them looks like.
 const TOURS: [Plan; 10] = [
@@ -79,31 +80,46 @@ pub fn start(app: &App) -> Result<(), String> {
         return Ok(());
     }
     check()?;
-    for track in tracks() {
-        let failed = |e: &dyn std::fmt::Display| format!("the tours: {e}");
-        let document = GpxDocument {
-            name: None,
-            waypoints: Vec::new(),
-            tracks: vec![track],
-        };
-        let xml = write_gpx(&document).map_err(|e| failed(&e))?;
-        app.import_gpx(&xml, None).map_err(|e| failed(&e))?;
-    }
-    Ok(())
+    tracks().try_for_each(|track| import(app, track).map(|_| ()))
+}
+
+/// Stores a tour, as if it had been imported; returns its id.
+fn import(app: &App, track: Track) -> Result<Uuid, String> {
+    let failed = |e: &dyn std::fmt::Display| format!("the tours: {e}");
+    let document = GpxDocument {
+        name: None,
+        waypoints: Vec::new(),
+        tracks: vec![track],
+    };
+    let xml = write_gpx(&document).map_err(|e| failed(&e))?;
+    let tours = app.import_gpx(&xml, None).map_err(|e| failed(&e))?;
+    let tour = tours.first().ok_or("the tours: none was imported")?;
+    Ok(tour.id)
+}
+
+/// Makes one tour, for other self-tests too.
+pub(crate) fn make_tour(app: &App, plan: Plan, start_ms: i64) -> Result<Uuid, String> {
+    import(app, track(plan, start_ms))
 }
 
 fn tracks() -> impl Iterator<Item = Track> {
-    (0..)
-        .zip(TOURS)
-        .map(|(day, (name, activity, speeds))| Track {
-            name: Some(name.to_owned()),
+    let begins = (0..).map(|day| FIRST_MS + day * DAY_MS);
+    TOURS
+        .into_iter()
+        .zip(begins)
+        .map(|(plan, ms)| track(plan, ms))
+}
+
+fn track((name, activity, speeds): Plan, start_ms: i64) -> Track {
+    Track {
+        name: Some(name.to_owned()),
+        activity: Some(activity),
+        segments: vec![Segment {
+            points: points(start_ms, speeds),
             activity: Some(activity),
-            segments: vec![Segment {
-                points: points(FIRST_MS + day * DAY_MS, speeds),
-                activity: Some(activity),
-                reason: SegmentReason::Start,
-            }],
-        })
+            reason: SegmentReason::Start,
+        }],
+    }
 }
 
 /// A point every 5 s. The receiver says that all of it is flat; the terrain is not.

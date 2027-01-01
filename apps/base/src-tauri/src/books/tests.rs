@@ -18,6 +18,7 @@ use crate::media::ffmpeg_available;
 use crate::media::tests::fixture;
 use crate::pdf_file::Target;
 use crate::photo_labels::PhotoLabels;
+use crate::reviews::Reviews;
 use crate::whisper::{self, WhisperConfig};
 
 pub(crate) const KIM: Scope = Scope::Owner(Uuid::from_u128(0xb2));
@@ -46,6 +47,7 @@ pub(crate) struct Place {
     pub app: App,
     pub books: Books,
     pub calendars: Calendars,
+    pub reviews: Reviews,
     pub labels: PhotoLabels,
     pub photos: Photos,
     pub tour: Uuid,
@@ -91,6 +93,7 @@ impl Place {
         books.rest_after_text(Duration::ZERO);
         Place {
             calendars: Calendars::new(&dir, books.making().clone()),
+            reviews: Reviews::new(&dir, books.making().clone()),
             books,
             labels: PhotoLabels::default(),
             photos: Photos::open(&dir),
@@ -105,6 +108,7 @@ impl Place {
         Belongings {
             books: &self.books,
             calendars: &self.calendars,
+            reviews: &self.reviews,
             labels: &self.labels,
             photos: &self.photos,
         }
@@ -125,13 +129,17 @@ impl Place {
 
     /// As the thread of a book does it.
     pub fn run(&self, started: &Started, how: &How) {
+        self.with_work(started, how, book_job::run);
+    }
+
+    pub fn with_work(&self, started: &Started, how: &How, run: impl FnOnce(&Work)) {
         let config = WhisperConfig {
             program: how.speech.clone(),
             model: self.dir.join("model.bin"),
             language: "de".into(),
         };
         std::fs::write(&config.model, b"").unwrap();
-        book_job::run(&Work {
+        run(&Work {
             app: &self.app,
             store: &self.books.store,
             book: started.book,
@@ -331,7 +339,7 @@ fn removing_the_account_removes_its_books() {
     let running = place.books.begin_again(accounts.scope(), mine.book);
     let remove = |password: &str| {
         let wait = Duration::from_secs(1);
-        let remove = |app: &App| remove_account(app, &place.calendars, &place.photos, password);
+        let remove = |app: &App| remove_account(app, place.belongings(), password);
         let user = switch_with_books(&accounts, &place.app, place.belongings(), wait, remove)
             .0?
             .user;

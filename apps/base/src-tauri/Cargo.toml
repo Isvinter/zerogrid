@@ -46,6 +46,7 @@ photo-library.workspace = true
 picture-tools.workspace = true
 rayon.workspace = true
 region-builder.workspace = true
+review-source.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -56,6 +57,8 @@ tauri-plugin-notification = "2"
 # so the page cannot ask it for anything.
 tauri-plugin-opener = "2"
 tempfile.workspace = true
+# As core-book: a day is "2013-07-13" for the page too.
+time = { workspace = true, features = ["serde-human-readable"] }
 ureq.workspace = true
 uuid.workspace = true
 

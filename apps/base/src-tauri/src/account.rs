@@ -36,8 +36,10 @@ use crate::calendars::{Calendars, Count};
 use crate::commands::{SELFTEST_ACCOUNTS_ENV, SELFTEST_MESSAGES_ENV};
 use crate::error::{Claim, CommandError, CommandResult};
 use crate::faces;
+use crate::following::Following;
 use crate::library::{self, Photos};
 use crate::photo_labels::PhotoLabels;
+use crate::reviews::Reviews;
 use crate::selftest::SELFTEST_SYNC_ENV;
 use crate::share::blocking;
 use crate::transfer::Transfer;
@@ -238,18 +240,29 @@ fn switch<T>(
 pub(crate) struct Belongings<'a> {
     pub books: &'a Books,
     pub calendars: &'a Calendars,
+    pub reviews: &'a Reviews,
     pub labels: &'a PhotoLabels,
     pub photos: &'a Photos,
 }
 
-/// As [`switch`], with the books: one that is being made stops first, or a
-/// calendar, and is not waited for, as it writes to nothing but its own folder.
+fn with_belongings<T>(handle: &AppHandle, operation: impl FnOnce(Belongings) -> T) -> T {
+    operation(Belongings {
+        books: &handle.state::<Books>(),
+        calendars: &handle.state::<Calendars>(),
+        reviews: &handle.state::<Reviews>(),
+        labels: &handle.state::<PhotoLabels>(),
+        photos: &handle.state::<Photos>(),
+    })
+}
+
+/// As [`switch`], with the books: one that is being made stops first, or a calendar or
+/// a review, and is not waited for, as it writes to nothing but its own folder.
 /// With an account open afterwards, the books made without one become its.
 /// Labelling the photos of the last account stops too; what a model says after
 /// that is not stored. So do the reading of its photo folders and the search for
 /// faces, once the account has changed: a wrong password does not end them. The
-/// folders, persons and faces of no account follow the books, and so do calendars
-/// and birthdays.
+/// folders, persons and faces of no account follow the books, and so do calendars,
+/// birthdays and reviews.
 pub(crate) fn switch_with_books<T>(
     accounts: &Accounts,
     app: &App,
@@ -260,6 +273,7 @@ pub(crate) fn switch_with_books<T>(
     let Belongings {
         books,
         calendars,
+        reviews,
         labels,
         photos,
     } = with;
@@ -276,10 +290,12 @@ pub(crate) fn switch_with_books<T>(
             labels.stop();
             photos.stop();
             photos.forget_found();
+            reviews.forget_gathered();
             photos.faces.close();
             // Before anybody can read or change them for the new account.
             photos.claim(accounts.scope());
             calendars.claim(accounts.scope());
+            reviews.claim(accounts.scope());
         }
         result
     });
@@ -298,14 +314,9 @@ fn change_account<T>(
 ) -> CommandResult<T> {
     let app = handle.state::<App>();
     let accounts = handle.state::<Accounts>();
-    let books = handle.state::<Books>();
-    let with = Belongings {
-        books: &books,
-        calendars: &handle.state::<Calendars>(),
-        labels: &handle.state::<PhotoLabels>(),
-        photos: &handle.state::<Photos>(),
-    };
-    let (result, changed) = switch_with_books(&accounts, &app, with, CHANGE_WAIT, change);
+    let (result, changed) = with_belongings(handle, |with| {
+        switch_with_books(&accounts, &app, with, CHANGE_WAIT, change)
+    });
     if changed {
         handle.state::<Transfer>().close_code();
     }
@@ -386,14 +397,15 @@ pub async fn account_set_server(handle: AppHandle, address: String) -> CommandRe
 }
 
 /// Fails with `claim_needed` if a sign-in would take over photo folders, persons,
-/// calendars or birthdays, or could not as their list is unreadable, and the user has
-/// not agreed. Without any, the core asks for the rest by itself.
-pub(crate) fn ask_to_take_over(
-    app: &App,
-    calendars: &Calendars,
-    photos: &Photos,
-    claim: bool,
-) -> CommandResult<()> {
+/// calendars, birthdays or reviews, or could not as the list of birthdays is unreadable,
+/// and the user has not agreed. Without any, the core asks for the rest by itself.
+pub(crate) fn ask_to_take_over(app: &App, with: Belongings, claim: bool) -> CommandResult<()> {
+    let Belongings {
+        calendars,
+        reviews,
+        photos,
+        ..
+    } = with;
     // Without a server there is no sign-in, which the core says.
     if claim || app.account_server()?.is_empty() {
         return Ok(());
@@ -412,13 +424,17 @@ pub(crate) fn ask_to_take_over(
         true => Count::default(),
         false => calendars.count(Scope::Unowned),
     };
-    if folders == 0 && persons == 0 && count.is_nothing() {
+    let reviews = match reviews.are_meant_for_somebody() {
+        true => 0,
+        false => reviews.count(Scope::Unowned),
+    };
+    if folders == 0 && persons == 0 && count.is_nothing() && reviews == 0 {
         return Ok(());
     }
     let entries = app.accounts()?.unowned.unwrap_or_default();
     let mut error = CommandError::new(
         "claim_needed",
-        "photos, persons or calendars would be taken over",
+        "photos, persons, calendars or reviews would be taken over",
     );
     error.claim = Some(Box::new(Claim {
         entries,
@@ -427,14 +443,15 @@ pub(crate) fn ask_to_take_over(
         calendars: count.calendars,
         own_days: count.own_days,
         days_unread: count.days_unread,
+        reviews,
     }));
     Err(error)
 }
 
 fn ask_before_sign_in(handle: &AppHandle, claim: bool) -> CommandResult<()> {
-    let app = handle.state::<App>();
-    let (calendars, photos) = (handle.state::<Calendars>(), handle.state::<Photos>());
-    ask_to_take_over(&app, &calendars, &photos, claim)
+    with_belongings(handle, |with| {
+        ask_to_take_over(&handle.state::<App>(), with, claim)
+    })
 }
 
 #[tauri::command]
@@ -515,20 +532,27 @@ pub(crate) struct Removed {
     pub folders: CommandResult<()>,
     /// Whether its calendars and birthdays are gone too; else `calendars_left`.
     pub calendars: CommandResult<()>,
+    /// Whether its reviews are gone too; else `reviews_left`.
+    pub reviews: CommandResult<()>,
 }
 
 /// Removes the open account with all it owns from this device, once the
 /// password is right: it is checked like at `account_unlock` (same codes, and
 /// wrong tries count the same), and only then is anything removed. Returns
 /// whose it was: the books of the account are left for the caller. Its photo
-/// folders, calendars and birthdays go at once, before any other account can open;
+/// folders, calendars, birthdays and reviews go at once, before any other account can open;
 /// that is noted first, so that the next start can do it if Base ends in between.
 pub(crate) fn remove_account(
     app: &App,
-    calendars: &Calendars,
-    photos: &Photos,
+    with: Belongings,
     password: &str,
 ) -> Result<Removed, AppError> {
+    let Belongings {
+        calendars,
+        reviews,
+        photos,
+        ..
+    } = with;
     let user = app
         .accounts()?
         .current
@@ -537,11 +561,13 @@ pub(crate) fn remove_account(
     app.unlock(user, password)?;
     photos.will_forget(user);
     calendars.will_forget(user);
+    reviews.will_forget(user);
     if let Err(e) = app.remove_account_from_device() {
         let accounts = app.accounts().map(|overview| overview.accounts);
         if accounts.is_ok_and(|all| all.iter().any(|account| account.user_id == user)) {
             photos.will_not_forget(user);
             calendars.will_not_forget(user);
+            reviews.will_not_forget(user);
         }
         return Err(e);
     }
@@ -552,23 +578,24 @@ pub(crate) fn remove_account(
         user,
         folders: photos.forget(user),
         calendars: calendars.forget(user),
+        reviews: reviews.forget(user),
     })
 }
 
 /// Removes the open account from this device, after `account-changed` goes
 /// out with the new overview. `busy` while a recording runs or entries are
-/// still being saved; `books_left`, `calendars_left` or `library_left` if the account
-/// is gone, but not all of its books, calendars or photo folders. The password is
-/// never logged nor part of an error.
+/// still being saved; `books_left`, `calendars_left`, `reviews_left` or `library_left` if
+/// the account is gone, but not all of its books, calendars, reviews or photo folders. The
+/// password is never logged nor part of an error.
 #[tauri::command]
 pub async fn account_remove(handle: AppHandle, password: String) -> CommandResult<()> {
     blocking(handle, move |handle| {
-        let photos = handle.state::<Photos>();
-        let calendars = handle.state::<Calendars>();
-        let remove = |app: &App| remove_account(app, &calendars, &photos, &password);
-        let removed = change_account(handle, remove)?;
+        let removed = change_account(handle, |app| {
+            with_belongings(handle, |with| remove_account(app, with, &password))
+        })?;
         let books = handle.state::<Books>().forget(removed.user);
-        books.and(removed.calendars).and(removed.folders)
+        let made = books.and(removed.calendars).and(removed.reviews);
+        made.and(removed.folders)
     })
     .await
 }
@@ -885,11 +912,17 @@ pub(crate) mod tests {
     #[test]
     fn remove_needs_the_password() {
         let (app, dir) = with_account("remove", "correct horse battery");
-        let (calendars, photos) = (Calendars::new(&dir, Arc::default()), Photos::open(&dir));
-        // Nobody is signed in yet: nothing to remove.
-        let fails = |password: &str| {
-            account_error(remove_account(&app, &calendars, &photos, password).unwrap_err())
+        let (books, photos) = (Books::new(&dir), Photos::open(&dir));
+        let with = Belongings {
+            books: &books,
+            calendars: &Calendars::new(&dir, Arc::default()),
+            reviews: &Reviews::new(&dir, Arc::default()),
+            labels: &PhotoLabels::default(),
+            photos: &photos,
         };
+        // Nobody is signed in yet: nothing to remove.
+        let fails =
+            |password: &str| account_error(remove_account(&app, with, password).unwrap_err());
         assert_eq!(fails("correct horse battery").code, "not_signed_in");
         app.unlock(ALEX, "correct horse battery").unwrap();
         let wrong = fails("wrong horse battery");
@@ -898,7 +931,7 @@ pub(crate) mod tests {
         let overview = app.accounts().unwrap();
         assert_eq!(overview.accounts.len(), 1, "the account stays");
         assert!(overview.current.is_some());
-        remove_account(&app, &calendars, &photos, "correct horse battery").unwrap();
+        remove_account(&app, with, "correct horse battery").unwrap();
         let overview = app.accounts().unwrap();
         assert!(overview.accounts.is_empty());
         assert!(overview.current.is_none());

@@ -22,8 +22,8 @@ const NEAR_DEGREES: f64 = 0.23;
 pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date> {
     let home = home(input);
     let recordings = Recordings::of(input, home);
-    let places = input.photos.iter();
-    let places: HashMap<Uuid, _> = places.map(|photo| (photo.offer.id, photo.place)).collect();
+    let photos = input.photos.iter();
+    let known: HashMap<Uuid, _> = photos.map(|photo| (photo.offer.id, photo)).collect();
     let found = outdoor_days(input, home).into_iter();
     let found: BTreeMap<Date, Vec<Uuid>> = found.map(|(date, _, ids)| (date, ids)).collect();
     let chapters = outline.chapters.iter().flat_map(|chapter| &chapter.days);
@@ -31,9 +31,13 @@ pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date>
         let found = found.get(&day.date);
         // Beside what was recorded that day there may be more.
         let more = || found.is_some_and(|ids| ids.iter().any(|id| day.photos.contains(id)));
-        let is_outdoors = day.what.is_guessed() || (day.what.is_recorded() && more());
+        // What was recorded is not without a recording because that is left out.
+        let was_recorded = |id| known.get(id).is_some_and(|p| p.from == PhotoFrom::LeftOut);
+        let is_lost = !day.photos.is_empty() && day.photos.iter().all(was_recorded);
+        let guessed = day.what.is_guessed() && !is_lost;
+        let is_outdoors = guessed || (day.what.is_recorded() && more());
         let photos = found.unwrap_or(&day.photos).iter();
-        let photos = photos.filter_map(|id| places.get(id).copied().flatten());
+        let photos = photos.filter_map(|id| known.get(id)?.place);
         is_outdoors && !recordings.cover(day.date, &photos.collect::<Vec<_>>())
     });
     days.map(|day| day.date).collect()

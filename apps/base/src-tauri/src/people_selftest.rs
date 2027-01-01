@@ -31,6 +31,7 @@ use crate::faces::Faces;
 use crate::library::Photos;
 use crate::library_selftest::{Entry, compare, entries, refuse_place};
 use crate::photo_selftest::{MadeTour, PlayedPhotos, STRIPES, TourPlan, make_tours, play};
+use crate::review_selftest;
 use crate::selftest::{BUILD_DATA_ENV, check};
 use crate::share::blocking;
 
@@ -216,10 +217,10 @@ pub fn check_folder() -> Result<(), String> {
     refuse_place(&data, &place())
 }
 
-/// The photos with their faces: with the played finder in this self-test and that of
-/// the calendars, else as always.
+/// The photos with their faces: with the played finder in this self-test and those of
+/// the calendars and the reviews, else as always.
 pub fn open_photos(data_dir: &Path, made: &MadePeople) -> Photos {
-    if !is_on() && !calendar_selftest::is_on() {
+    if !is_on() && !calendar_selftest::is_on() && !review_selftest::is_on() {
         return Photos::open(data_dir);
     }
     let play = Arc::clone(&made.play);

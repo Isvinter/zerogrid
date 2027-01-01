@@ -14,11 +14,11 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::forms::OpenCalendar;
-use super::{Calendars, FreeSpace, cover_text, failed, pages};
+use super::{Calendars, TOO_LONG, cover_text, failed, pages};
 use crate::error::{CommandError, CommandResult};
 use crate::library::pick::OfMonth;
 use crate::library::{self, Hit, Photos};
-use crate::making::busy;
+use crate::making::{FreeSpace, busy};
 use crate::media;
 
 /// What can be put on a page, for the page of Base to choose from.
@@ -128,7 +128,7 @@ impl Calendars {
         title: &str,
         free_space: FreeSpace,
     ) -> CommandResult<OpenCalendar> {
-        let title = cover_text(title)?;
+        let title = cover_text(title, TOO_LONG)?;
         self.changeable(scope, id)?;
         // If nobody knows, the disk will say so.
         let has_room = |bytes| free_space(&self.data_dir).map_or(true, |free| free > bytes);
@@ -251,8 +251,8 @@ fn photo_gone() -> CommandError {
 /// With the texts as they are stored.
 pub(super) fn checked(edit: CalendarEdit) -> CommandResult<CalendarEdit> {
     Ok(match edit {
-        CalendarEdit::Title(text) => CalendarEdit::Title(cover_text(&text)?),
-        CalendarEdit::Below(text) => CalendarEdit::Below(cover_text(&text)?),
+        CalendarEdit::Title(text) => CalendarEdit::Title(cover_text(&text, TOO_LONG)?),
+        CalendarEdit::Below(text) => CalendarEdit::Below(cover_text(&text, TOO_LONG)?),
         edit => edit,
     })
 }

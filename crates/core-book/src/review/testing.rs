@@ -22,6 +22,8 @@ use crate::when::LocalTime;
 
 /// The middle of one of the fields [`home`](super::home::home) counts in.
 pub const HOME: [f64; 2] = [48.01, 11.01];
+pub const EMMA: Uuid = Uuid::from_u128(1 << 100);
+pub const OMA: Uuid = Uuid::from_u128(2 << 100);
 const YEAR: i32 = 2030;
 const MINUTE: i64 = 60_000;
 
@@ -149,6 +151,52 @@ pub fn add_tour(input: &mut ReviewInput, tour: ReviewTour, photos: u128) {
     input.tours.push(tour);
 }
 
+/// A year with something of everything.
+pub fn full() -> ReviewInput {
+    let mut input = at_home();
+    let mut id = 1;
+    let mut add = |activity, month, day, places, photos| {
+        add_tour(
+            &mut input,
+            tour(id, activity, date(month, day), places),
+            photos,
+        );
+        id += 1;
+    };
+    // To the sea and back, rounds after work, two days in the mountains.
+    add(Activity::Bike, 8, 3, [HOME, km(80.0)], 3);
+    add(Activity::Bike, 8, 4, [km(80.0), km(170.0)], 5);
+    add(Activity::Bike, 8, 6, [km(170.0), HOME], 0);
+    for day in 1..=20 {
+        add(Activity::Bike, 5, day, [HOME, HOME], 0);
+    }
+    for day in [2, 9, 16, 23] {
+        add(Activity::Hike, 9, day, [km(60.0); 2], 4);
+    }
+    // A single day, and one that was recorded.
+    let photos = views(55_000, date(11, 10), 4, "Berg", km(70.0));
+    input.photos.extend(photos);
+    let photos = views(56_000, date(9, 9), 3, "Berg", km(60.0));
+    input.photos.extend(photos);
+    let hike = input.photos.last_mut().unwrap();
+    hike.offer.persons = vec![EMMA, OMA];
+    for (i, day) in (0..).zip([5, 6, 12, 20]) {
+        let photos = views(50_000 + 100 * i, date(2, day), 6, "Skitour", km(170.0));
+        input.photos.extend(photos);
+    }
+    for day in 1..=9 {
+        let id = 60_000 + 100 * u128::from(day);
+        input.photos.extend(people(id, date(12, day), 2, HOME));
+    }
+    for day in 10..=12 {
+        let id = 60_000 + 100 * u128::from(day);
+        input.photos.extend(people(id, date(4, day), 5, km(400.0)));
+    }
+    let flight = flight(500, date(7, 1), km(50.0));
+    input.flights.push(flight);
+    input
+}
+
 pub fn order(kind: ReviewKind) -> ReviewOrder {
     ReviewOrder {
         from: date(1, 1),
@@ -236,6 +284,7 @@ impl Sample {
             title: "Geheimtitel".into(),
             keywords: String::new(),
             ticked: true,
+            own_title: false,
             days,
         });
         self.outline.chapters.len() - 1

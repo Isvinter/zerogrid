@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use core_book::calendar::Offer;
-use core_book::review::{Extent, OUTLINE_VERSION, PhotoFrom, ReviewPhoto};
+use core_book::review::{Extent, PhotoFrom, ReviewPhoto, outline};
 use core_book::{LocalTime, Shows};
 use core_track::Activity;
 use time::{Date, Month};
@@ -55,6 +55,7 @@ fn chapter(kind: ChapterKind, days: Vec<OutlineDay>) -> Chapter {
         title: "Titel ohne Karte".into(),
         keywords: "Geheimwort".into(),
         ticked: true,
+        own_title: false,
         days,
     }
 }
@@ -71,8 +72,16 @@ fn listed(kind: ReviewKind) -> Vec<String> {
     };
     let ski = [10, 17, 24].map(|n| day(date(Month::January, n), DayKind::Ski, 20));
     let bike = DayKind::Tour(Activity::Bike);
+    let order = ReviewOrder {
+        from: date(Month::January, 1),
+        to: date(Month::December, 31),
+        kind,
+        extent: Extent::Normal,
+        persons: Vec::new(),
+        title: "Geheimjahr".into(),
+        below: "Geheimzeile".into(),
+    };
     let outline = Outline {
-        version: OUTLINE_VERSION,
         chapters: vec![
             chapter(ChapterKind::Group, ski.to_vec()),
             chapter(
@@ -90,18 +99,8 @@ fn listed(kind: ReviewKind) -> Vec<String> {
                 vec![day(date(Month::October, 5), DayKind::Home, 4)],
             ),
         ],
-        between: Vec::new(),
         loose: vec![day(date(Month::May, 1), DayKind::Mountains, 3)],
-        hints: Vec::new(),
-    };
-    let order = ReviewOrder {
-        from: date(Month::January, 1),
-        to: date(Month::December, 31),
-        kind,
-        extent: Extent::Normal,
-        persons: Vec::new(),
-        title: "Geheimjahr".into(),
-        below: "Geheimzeile".into(),
+        ..outline(&ReviewInput::default(), &order)
     };
     let titles = ["Auf Ski im Januar", "Beispieljoch", "Oktober"].map(str::to_owned);
     let list = List {

@@ -3,7 +3,7 @@
 use super::*;
 use crate::calendar::Cut;
 use crate::review::testing::{at, photo};
-use crate::review::{ChapterKind, DayKind, Named, OUTLINE_VERSION, OutlineDay, PlaceKind};
+use crate::review::{Chapter, ChapterKind, DayKind, Named, OutlineDay, PlaceKind};
 use crate::review::{PlannedChapter, PlannedPage, PlannedPages};
 
 const VILLAGE: &str = "Beispieldorf";
@@ -51,18 +51,16 @@ fn placed(days: &[Day]) -> String {
         });
     }
     let outline = Outline {
-        version: OUTLINE_VERSION,
         chapters: vec![Chapter {
             id: Uuid::from_u128(1),
             kind: ChapterKind::Group,
             title: "Geheimtitel".into(),
             keywords: String::new(),
             ticked: true,
+            own_title: false,
             days: chapter_days,
         }],
-        between: Vec::new(),
-        loose: Vec::new(),
-        hints: Vec::new(),
+        ..outlined(&ReviewInput::default(), ReviewKind::Mixed)
     };
     let plan = PlannedPages {
         cover: None,

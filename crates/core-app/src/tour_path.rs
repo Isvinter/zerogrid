@@ -24,6 +24,7 @@ const LINES: usize = 64;
 
 /// The track of a tour, loaded once for many questions. Without `Debug`: where
 /// somebody was is private.
+#[derive(Default)]
 pub struct TourPath {
     /// Time, latitude and longitude of the points with a time, by that: a clock may
     /// have been wrong for some of them.

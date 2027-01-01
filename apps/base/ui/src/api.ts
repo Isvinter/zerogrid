@@ -1179,8 +1179,10 @@ export interface CommandError {
   claim?: Claim;
   /** With `too_many_attempts`: seconds until the next try. */
   retryAfterS?: number;
-  /** With `book_too_long` and `calendar_too_long`: the most characters there may be. */
+  /** With `book_too_long`, `calendar_too_long` and `review_too_long`: the most characters there may be. */
   most?: number;
+  /** With `review_nothing`: what may be why, in German for the user. */
+  reasons?: string[];
 }
 
 /** Entries on this computer that belong to no account. */
@@ -1203,6 +1205,8 @@ export interface Claim extends OwnedCounts {
   own_days: number;
   /** The list of these days cannot be read: nobody knows how many there are. */
   days_unread: boolean;
+  /** Reviews of a year. */
+  reviews: number;
 }
 
 export type SessionState = "no_accounts" | "signed_out" | "signed_in";
@@ -2079,6 +2083,209 @@ export const calendars = {
   ofAccount: () => invoke<{ calendars: number; own_days: number; days_unread: boolean }>("calendars_of_account"),
 };
 
+/** What a review is about; `family` counts nothing. */
+export type ReviewKind = "outdoor" | "family" | "mixed";
+/** About 20, 40 or 60 pages. */
+export type ReviewExtent = "short" | "normal" | "long";
+/** `draft`: only its list is there, nobody asked for the book yet. */
+export type ReviewStage = BookStage | "draft";
+
+/** What the form asks for. Days are "2027-08-03", twelve months at most. */
+export interface ReviewAsked {
+  /** Photos of `persons` go first; empty: all count the same. `below`: the line below the title. */
+  order: { from: string; to: string; kind: ReviewKind; extent: ReviewExtent; persons: string[]; title: string; below: string };
+  tours: boolean;
+  flights: boolean;
+  /** `null`: all. */
+  folders: string[] | null;
+}
+
+export interface ReviewFolder {
+  id: string;
+  path: string;
+  photos: number;
+  /** It is not connected. */
+  away: boolean;
+  /** All its photos count as taken outdoors, in every review. */
+  always_outdoor: boolean;
+}
+
+/** What the form can offer; `years`: those with a tour, a flight or a photo. */
+export interface ReviewForm {
+  years: number[];
+  persons: { id: string; name: string }[];
+  folders: ReviewFolder[];
+}
+
+export interface ReviewEntry {
+  id: string;
+  title: string;
+  /** These three are `null` if it cannot be read. */
+  from: string | null;
+  to: string | null;
+  kind: ReviewKind | null;
+  /** The key of the picture of its cover, for `reviewPageUrl`. */
+  cover: string | null;
+  /** 0 without a book. */
+  pages: number;
+  stage: ReviewStage;
+  created_ms: number | null;
+  unread: "damaged" | "newer" | null;
+}
+
+/** `photos` with `total` 0: everything is still being gathered. */
+export interface RunningReview {
+  review: string;
+  stage: "photos" | "judge" | "texts" | "pages";
+  done: number;
+  total: number;
+}
+
+/** What a day without a recording is: guessed from its photos, or as the user calls it. */
+export type GuessedDayKind = "ski" | "mountains" | "climbing" | "bike" | "outdoors" | "away" | "home";
+/** What a day is. */
+export type ReviewDayKind = { tour: Activity } | "flight" | GuessedDayKind;
+
+export interface ReviewDay {
+  date: string;
+  /** "3. August" */
+  when: string;
+  what: ReviewDayKind;
+  /** "Radtour" */
+  name: string;
+  /** Its kind cannot be changed. */
+  recorded: boolean;
+  /** Outdoors, and no recording covers it. */
+  unrecorded: boolean;
+  tours: string[];
+  values: string;
+  /** The last day of a tour over several days that begins on it. */
+  until: string | null;
+  /** A tour goes on that began on a day before. */
+  goes_on: boolean;
+  photos: number;
+  ticked: boolean;
+}
+
+export interface ReviewChapter {
+  id: string;
+  kind: "journey" | "group" | { month: { year: number; month: number } };
+  /** As it will be printed. */
+  title: string;
+  own_title: boolean;
+  keywords: string;
+  ticked: boolean;
+  /** "3. – 8. August" */
+  when: string;
+  /** "4 Touren · 42 km"; empty without any. */
+  values: string;
+  photos: number;
+  days: ReviewDay[];
+}
+
+/** The list a book is made from. */
+export interface ReviewList {
+  /** In the order of time. */
+  chapters: ReviewChapter[];
+  /** Recordings without pages of their own; `null`: none, and always for the family. */
+  between: { ticked: boolean; values: string; recordings: (ReviewDay & { id: string })[] } | null;
+  /** Days that are in no chapter. */
+  loose: ReviewDay[];
+  /** `chapter`: where it goes back to, if that is still there. */
+  left_out: (ReviewDay & { chapter: string | null })[];
+  /** What the user should know, in German. */
+  hints: string[];
+  /** About how many the book will have. */
+  pages: number;
+  /** Tours whose pace does not fit their sport. */
+  suspects: number;
+  /** Tours or photos changed since the list was made. */
+  outdated: boolean;
+}
+
+/** Where a day of a list is: in a chapter, a recording in between, or a day in no chapter. */
+export type ReviewAt = { day: { chapter: string; date: string } } | { between: string } | { loose: string };
+
+/** One change of the list, see `review/edit.rs`. */
+export type ReviewEdit =
+  | { tick_chapter: { chapter: string; on: boolean } }
+  | { tick_day: { chapter: string; date: string; on: boolean } }
+  | { tick_between: boolean }
+  /** Empty: as proposed again. */
+  | { title: { chapter: string; title: string } }
+  | { keywords: { chapter: string; keywords: string } }
+  /** Only of a day nobody recorded. */
+  | { kind: { chapter: string; date: string; what: GuessedDayKind } }
+  /** `to` `null`: a chapter of its own. */
+  | { move: { from: ReviewAt; to: string | null } }
+  /** `chapter` takes all days of the next one in the list. */
+  | { join: { chapter: string } }
+  /** `from` is the first day of the new one. */
+  | { split: { chapter: string; from: string } }
+  | { leave_out_chapter: { chapter: string } }
+  | { leave_out: ReviewAt }
+  /** Its place in `left_out`. */
+  | { take_back: { at: number } };
+
+/** Its place in the list is the one for `reviewPageUrl`. */
+export interface ReviewPage {
+  /** "Deckblatt" */
+  name: string;
+  /** Another one whenever the page looks different. */
+  key: string;
+  /** The dpi of the photos too coarse for a good print. */
+  coarse: number[];
+}
+
+export interface MadeReview {
+  /** In millimetres. */
+  size: { width: number; height: number };
+  pages: ReviewPage[];
+  /** Empty pages a print has at its end. */
+  blank_pages: number;
+}
+
+/** `list` and `made` are both `null` while the book is being made. */
+export interface OpenReview {
+  entry: ReviewEntry;
+  asked: ReviewAsked;
+  /** Sentences of the core: what is missing, or why it is not finished. */
+  remarks: string[];
+  /** `null` once there is a book. */
+  list: ReviewList | null;
+  /** `null` as long as there is none. */
+  made: MadeReview | null;
+}
+
+/** Reviews of a year of the open account, or of nobody. Codes: `reviews/commands.rs`. */
+export const reviews = {
+  overview: () => invoke<{ reviews: ReviewEntry[]; running: RunningReview | null }>("reviews_overview"),
+  form: () => invoke<ReviewForm>("review_form"),
+  setOutdoor: (folder: string, on: boolean) => invoke<void>("review_set_outdoor", { folder, on }),
+  /** Takes some seconds; returns the id of the new draft. */
+  compose: (asked: ReviewAsked) => invoke<string>("review_compose", { asked }),
+  /** With a list it takes some seconds the first time, and if tours or photos changed since. */
+  open: (id: string) => invoke<OpenReview>("review_open", { id }),
+  /** Answers all of it, as titles of other chapters can change too. */
+  edit: (id: string, edit: ReviewEdit) => invoke<OpenReview>("review_edit", { id, edit }),
+  /** Makes the list from what there is now; what the user changed stays. */
+  renew: (id: string) => invoke<OpenReview>("review_renew", { id }),
+  /** The remarks of one, without gathering its list. */
+  remarks: (id: string) => invoke<string[]>("review_remarks", { id }),
+  /** Returns at once; `reviews:progress` and `reviews:changed` tell the rest. `plain`: no model is asked. */
+  create: (id: string, plain: boolean) => invoke<void>("review_create", { id, plain }),
+  cancel: () => invoke<void>("review_cancel"),
+  /** As `create`, for one that was begun. */
+  resume: (id: string, plain: boolean) => invoke<void>("review_resume", { id, plain }),
+  /** Returns the id of a new draft with the list of a finished one, which stays as it is. */
+  changeList: (id: string) => invoke<string>("review_change_list", { id }),
+  /** `print`: with bleed, photos in full and empty pages at the end, for a printer. */
+  pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("review_pdf", { id, print, path }),
+  delete: (id: string) => invoke<void>("review_delete", { id }),
+  /** How many go with the open account. */
+  ofAccount: () => invoke<number>("reviews_of_account"),
+};
+
 /** What a photo folder holds that Base does not read. */
 export interface LeftOut {
   videos: number;
@@ -2478,6 +2685,10 @@ export const events = {
     listen<RunningCalendar>("calendars:progress", (e) => handler(e.payload)),
   /** A calendar began, went on, ended or was deleted. */
   onCalendarsChanged: (handler: () => void): Promise<UnlistenFn> => listen("calendars:changed", () => handler()),
+  onReviewsProgress: (handler: (running: RunningReview) => void): Promise<UnlistenFn> =>
+    listen<RunningReview>("reviews:progress", (e) => handler(e.payload)),
+  /** A review was put together, or its book began, went on or ended, or it was deleted. */
+  onReviewsChanged: (handler: () => void): Promise<UnlistenFn> => listen("reviews:changed", () => handler()),
   /** At most twice a second and before each request to the model, when `waiting` changes, and once when the run is over or stopped, which only the state tells. */
   onPhotoLabels: (handler: (progress: LabelProgress) => void): Promise<UnlistenFn> =>
     listen<LabelProgress>("photos:labels", (e) => handler(e.payload)),
@@ -2527,6 +2738,11 @@ export function bookPhotoUrl(id: string, photo: string, thumb = false): string {
 /** URL of a page of a calendar, `width` pixels wide; the key changes with what it shows. */
 export function calendarPageUrl(id: string, page: number, key: string, width: number): string {
   return `${convertFileSrc("", "calendar")}${id}/page/${page}?k=${encodeURIComponent(key)}&w=${width}`;
+}
+
+/** URL of a page of a review, `width` pixels wide; the key changes with what it shows. */
+export function reviewPageUrl(id: string, page: number, key: string, width: number): string {
+  return `${convertFileSrc("", "review")}${id}/page/${page}?k=${encodeURIComponent(key)}&w=${width}`;
 }
 
 /** URL of the copy of a photo in a calendar (`thumb`: a small JPEG). */

@@ -1,7 +1,6 @@
 //! What a review has in it, as the user sees and changes it before the book is made.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fmt;
 
 use core_track::Activity;
 use serde::{Deserialize, Serialize};
@@ -18,6 +17,11 @@ use super::pieces::{Draft, Piece, has_good, in_time, main_piece, of_family, piec
 use super::presence::Presence;
 use super::{ReviewInput, ReviewPhoto, Standing};
 
+mod between;
+mod debug;
+
+pub(super) use between::days_of;
+
 /// Of the shape an [`Outline`] is stored in; to be raised when it changes, but for
 /// a field that has a default.
 pub const OUTLINE_VERSION: u32 = 1;
@@ -26,6 +30,8 @@ pub const OUTLINE_VERSION: u32 = 1;
 const MOST_CHAPTERS: usize = 10;
 /// So many good photos make a month a chapter.
 const PHOTOS_OF_MONTH: usize = 4;
+/// The hint of an outline without a chapter.
+pub(super) const NO_CHAPTER: &str = "In diesem Zeitraum gibt es nicht genug für ein Kapitel";
 /// Of the ids of chapters.
 const CHAPTER_NAMESPACE: Uuid = Uuid::from_u128(0x5b1f_6c0e_93d4_4b7a_8e21_d07c_44a9_3f16);
 
@@ -74,6 +80,30 @@ pub struct Outline {
     pub loose: Vec<OutlineDay>,
     /// What the user should know, in German.
     pub hints: Vec<String>,
+    /// Whether the bars of what is in `between` are in the book. It counts all the same.
+    #[serde(default = "yes")]
+    pub between_ticked: bool,
+    #[serde(default)]
+    pub left_out: Vec<LeftOut>,
+    /// The chapters of which every day is left out, as they were but without days: one
+    /// that is taken back finds its chapter again.
+    #[serde(default)]
+    pub emptied: Vec<Chapter>,
+    /// Whether the user changed something.
+    #[serde(default)]
+    pub changed: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Nowhere in the book, and it does not count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LeftOut {
+    pub day: OutlineDay,
+    /// Where it goes back to, if that is still there. `None`: it was in none.
+    pub chapter: Option<Uuid>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -85,6 +115,9 @@ pub struct Chapter {
     /// What the user adds for the text.
     pub keywords: String,
     pub ticked: bool,
+    /// Whether the title is the user's own: no name from a map takes its place.
+    #[serde(default)]
+    pub own_title: bool,
     /// Each date once, in the order of time.
     pub days: Vec<OutlineDay>,
 }
@@ -157,11 +190,28 @@ impl DayKind {
     }
 }
 
+impl OutlineDay {
+    /// Its recordings, and its photos.
+    pub(super) fn ids(&self) -> impl Iterator<Item = &Uuid> {
+        self.recordings().chain(&self.photos)
+    }
+
+    /// Those that begin on it.
+    pub(super) fn recordings(&self) -> impl Iterator<Item = &Uuid> {
+        self.tours.iter().chain(&self.flights)
+    }
+
+    /// Whether there is more to it than its date.
+    pub(super) fn is_anything(&self) -> bool {
+        self.ids().next().is_some()
+    }
+}
+
 /// The chapters of a review. The same input gives the same outline, in whatever
 /// order it comes.
 pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
     let home = home(input);
-    let pieces = pieces(input, order, home);
+    let pieces = pieces(input, order.from..=order.to, home);
     let mut loose = loose(&pieces, input, home);
     let presence = Presence::of(input, home);
     let mut company = Company::of(&pieces, order, home);
@@ -199,6 +249,10 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         loose,
         hints: hints(input, company.hints(), chapters.is_empty()),
         chapters,
+        between_ticked: true,
+        left_out: Vec::new(),
+        emptied: Vec::new(),
+        changed: false,
     }
 }
 
@@ -252,6 +306,7 @@ fn chapter(draft: &Draft, title: String, told: &mut HashSet<Uuid>) -> Chapter {
         title,
         keywords: String::new(),
         ticked: true,
+        own_title: false,
         days,
     }
 }
@@ -279,7 +334,7 @@ pub(super) fn day(date: Date, pieces: &[Piece], told: &mut HashSet<Uuid>) -> Out
 /// Of a month only which one it is. Of others the days with their recordings, and the
 /// kind of a day where there are none. Not of photos: one more does not make it another
 /// chapter.
-fn id_of(kind: ChapterKind, days: &[OutlineDay]) -> Uuid {
+pub(super) fn id_of(kind: ChapterKind, days: &[OutlineDay]) -> Uuid {
     let mut key: Vec<u8> = Vec::new();
     match kind {
         ChapterKind::Journey => key.push(0),
@@ -323,8 +378,7 @@ fn hints(input: &ReviewInput, missing: Vec<String>, nothing: bool) -> Vec<String
     };
     let unlabelled = unlabelled
         .map(|told| format!("{told}. Tage draußen ohne Aufzeichnung fehlen deshalb vielleicht"));
-    let nothing =
-        nothing.then(|| "In diesem Zeitraum gibt es nicht genug für ein Kapitel".to_owned());
+    let nothing = nothing.then(|| NO_CHAPTER.to_owned());
     // Without a name: whoever reads it may stand beside the user.
     let unsure = is_unsure(input).then(|| {
         "Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch stehen."
@@ -332,66 +386,6 @@ fn hints(input: &ReviewInput, missing: Vec<String>, nothing: bool) -> Vec<String
     });
     let first = [left_out, unlabelled, unsure].into_iter().flatten();
     first.chain(missing).chain(nothing).collect()
-}
-
-/// Without days, title and the line below, which are private.
-impl fmt::Debug for ReviewOrder {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("ReviewOrder")
-            .field("kind", &self.kind)
-            .field("extent", &self.extent)
-            .field("persons", &self.persons.len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// How much there is of each.
-impl fmt::Debug for Outline {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("Outline")
-            .field("version", &self.version)
-            .field("chapters", &self.chapters)
-            .field("between", &self.between.len())
-            .field("loose", &self.loose.len())
-            .field("hints", &self.hints.len())
-            .finish()
-    }
-}
-
-/// Without title and keywords, which are private.
-impl fmt::Debug for Chapter {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("Chapter")
-            .field("id", &self.id)
-            .field("kind", &self.kind)
-            .field("ticked", &self.ticked)
-            .field("days", &self.days)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Without the month, as no day is told either.
-impl fmt::Debug for ChapterKind {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str(match self {
-            ChapterKind::Journey => "Journey",
-            ChapterKind::Group => "Group",
-            ChapterKind::Month { .. } => "Month",
-        })
-    }
-}
-
-/// Without the date, which is private.
-impl fmt::Debug for OutlineDay {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("OutlineDay")
-            .field("what", &self.what)
-            .field("tours", &self.tours.len())
-            .field("flights", &self.flights.len())
-            .field("photos", &self.photos.len())
-            .field("ticked", &self.ticked)
-            .finish_non_exhaustive()
-    }
 }
 
 #[cfg(test)]

@@ -16,7 +16,6 @@ mod pdf;
 pub(crate) mod tests;
 
 use std::collections::BTreeSet;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
@@ -24,7 +23,7 @@ use std::sync::atomic::AtomicBool;
 use core_book::calendar::{
     Asked, COVER_CHARS, Calendar, CalendarState, Calendars as Store, Holidays, Preset,
 };
-use core_book::{PHOTOS, Progress, StoreError};
+use core_book::{Progress, StoreError};
 use core_storage::Scope;
 use serde::Serialize;
 use uuid::Uuid;
@@ -33,14 +32,13 @@ use self::check::LastModels;
 use self::forms::{CalendarsOverview, OpenCalendar, PresetView, RunningCalendar};
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
+use crate::following::Following;
 use crate::library::notes::Notes;
-use crate::making::{Making, Step, What, busy};
+use crate::making::{FreeSpace, Making, Step, What, busy, copied, is_short_of_room};
 use crate::page_pictures::Pages;
 
 const PENDING: &str = "calendars-pending.json";
-/// In bytes: what the copies of a calendar can take until those it does not need are
-/// removed.
-const ROOM: u64 = 1_500_000_000;
+const TOO_LONG: &str = "calendar_too_long";
 
 /// Managed state: the stored calendars, and the one that is being made.
 pub struct Calendars {
@@ -77,9 +75,6 @@ impl Count {
     }
 }
 
-/// How many bytes are free at a place.
-type FreeSpace<'a> = &'a dyn Fn(&Path) -> io::Result<u64>;
-
 fn not_found() -> CommandError {
     CommandError::new("not_found", "there is no such calendar")
 }
@@ -110,28 +105,22 @@ fn checked(mut asked: Asked) -> CommandResult<Asked> {
         return Err(CommandError::new("invalid", "no calendar begins then"));
     }
     for text in [&mut asked.order.title, &mut asked.order.below] {
-        *text = cover_text(text)?;
+        *text = cover_text(text, TOO_LONG)?;
     }
     Ok(asked)
 }
 
-/// A title or the line below it as it is stored: without the blanks around it.
-fn cover_text(text: &str) -> CommandResult<String> {
+/// A title or the line below it as it is stored: without the blanks around it. `code`: if
+/// it is too long.
+pub(crate) fn cover_text(text: &str, code: &'static str) -> CommandResult<String> {
     let text = text.trim();
     if text.chars().count() > COVER_CHARS {
         let message = "a text of the cover is too long";
-        let mut error = CommandError::new("calendar_too_long", message);
+        let mut error = CommandError::new(code, message);
         error.most = Some(COVER_CHARS);
         return Err(error);
     }
     Ok(text.to_owned())
-}
-
-/// The bytes of the copies a run has made by now.
-fn copied(folder: &Path) -> u64 {
-    let files = std::fs::read_dir(folder.join(PHOTOS)).into_iter().flatten();
-    let sizes = files.filter_map(|file| Some(file.ok()?.metadata().ok()?.len()));
-    sizes.sum()
 }
 
 impl Calendars {
@@ -182,11 +171,9 @@ impl Calendars {
         }
     }
 
-    /// `calendar_no_space` if there may not be enough for the copies that are not made
-    /// yet. If nobody knows, the disk will say so.
+    /// `calendar_no_space`, see [`is_short_of_room`].
     fn check_room(&self, has: u64, free: FreeSpace) -> CommandResult<()> {
-        let is_short = |free| free < ROOM.saturating_sub(has);
-        match free(&self.data_dir).is_ok_and(is_short) {
+        match is_short_of_room(&self.data_dir, has, free) {
             true => Err(CommandError::new(
                 "calendar_no_space",
                 "there is not enough free space for a calendar",

@@ -32,6 +32,13 @@ export interface TourCheckHost {
   showError(e: unknown): void;
 }
 
+/** Where "‹" leads instead of to the list of the tours. */
+export interface CheckOrigin {
+  /** What is said of "‹". */
+  label: string;
+  back(): void;
+}
+
 /** What a check found. */
 interface Answer {
   check: TourCheck;
@@ -55,6 +62,7 @@ export class TourCheckView {
   private readonly parts: Map<Hint, CheckGroup>;
   private readonly since: SinceField;
   private on = false;
+  private origin: CheckOrigin | null = null;
   /** Counts how often it was opened and closed: an answer for another time is dropped. */
   private opened = 0;
   /** Counts the accounts. */
@@ -105,11 +113,11 @@ export class TourCheckView {
     this.parts = new Map(HINTS.map((hint) => [hint, part(hint)]));
     this.parts.get("longboard")!.head.append(this.since.el, this.note);
     $("tour-check-groups").append(...[...this.parts.values()].map(({ el }) => el));
-    this.back.title = t("tours.back.label");
-    this.back.setAttribute("aria-label", t("tours.back.label"));
     this.back.addEventListener("click", () => {
+      const { origin } = this;
       this.close();
-      host.left();
+      if (origin === null) host.left();
+      else origin.back();
     });
     this.again.addEventListener("click", () => {
       host.clearMessage();
@@ -141,16 +149,23 @@ export class TourCheckView {
     });
   }
 
-  /** Opens it and reckons; resolves once what was found is shown, or the check failed. */
-  open(): Promise<void> {
+  /**
+   * Opens it and reckons; resolves once what was found is shown, or the check failed.
+   * `origin`: another area it was opened from, and "‹" leads back there.
+   */
+  open(origin: CheckOrigin | null = null): Promise<void> {
+    this.origin = origin;
+    const label = origin?.label ?? t("tours.back.label");
+    this.back.title = label;
+    this.back.setAttribute("aria-label", label);
     if (!this.on) {
       this.on = true;
       this.opened++;
       this.since.fresh();
       this.host.shown();
       this.place = this.body.scrollTop = 0;
-      this.back.focus({ preventScroll: true });
     }
+    this.back.focus({ preventScroll: true });
     return this.ask();
   }
 
@@ -158,6 +173,7 @@ export class TourCheckView {
   close(): void {
     if (!this.on) return;
     this.on = false;
+    this.origin = null;
     this.opened++;
     this.answer = null;
     this.failed = false;

@@ -206,7 +206,7 @@ A4 quer, einzelne Seiten, wie in der Probe. Sie enthält private Fotos und liegt
   Datum (5,6, fett) und Ort (4,4), rechts die aufgezeichneten Werte dieser Tage. Zwei Seiten hintereinander haben möglichst
   verschiedene Zuschnitte.
 - **Farbe:** eine je Kapitel, dunkel, aus dem großen Foto, nach den Regeln des Kalenders. Schrift Lato, weiß.
-- **Zum Schluss** auf hellem Grund (`#f6f4ef`): links „Dazwischen“ als Balken je Monat, rechts „Das Meiste auf einer Tour“ aus den
+- **Zum Schluss** auf hellem Grund (`#f6f4ef`): links „Dazwischen“ als Balken je Monat, rechts „Höhepunkte“ aus den
   gezählten Aufzeichnungen: weiteste Tour und meiste Höhenmeter je Sportart, höchster Punkt, bei Flügen der längste.
 
 **Zuhause:** Ein Buch wird auch verschenkt. Die Jahreskarte ist nie feiner als 1 : 500.000, Linien sind auf 500 m gerundet, und

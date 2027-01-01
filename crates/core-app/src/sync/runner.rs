@@ -929,8 +929,9 @@ mod tests {
         let max = Duration::from_millis(100);
         let gate = Arc::clone(&runner.gate);
         let turn = gate.next_watch(None).unwrap();
+        // Not in the thread: that may begin a moment after the sleep below.
+        let begun = Instant::now();
         let watcher = thread::spawn(move || {
-            let begun = Instant::now();
             gate.ask_and_wait(&turn, max);
             begun.elapsed()
         });

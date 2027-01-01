@@ -1,3 +1,4 @@
+mod again;
 mod near_home;
 mod reached;
 mod speed;
@@ -362,4 +363,25 @@ fn debug_tells_how_much_there_is() {
         format!("{named:?}"),
         "Named { strip: 12, days: 1, titles: 1 }"
     );
+}
+
+#[test]
+fn a_title_of_the_user_is_no_name_of_the_map() {
+    let mut outline = outlined(&full(), ReviewKind::Outdoor);
+    outline.chapters[1].title = "Emmas Skitage".into();
+    outline.chapters[1].own_title = true;
+    let named = Named {
+        titles: [
+            "Beispielspitze",
+            "Musterspitze",
+            "Beispieljoch",
+            "Musterjoch",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        ..Named::default()
+    };
+    let mut titles = named.titles.clone();
+    titles[1] = "Emmas Skitage".into();
+    assert_eq!(titles_of(&entitled(outline, &named)), titles);
 }

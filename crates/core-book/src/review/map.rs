@@ -212,6 +212,11 @@ fn file_of(number: usize) -> String {
     format!("map-{}.jpg", number + 1)
 }
 
+/// Whether a file of this name is the relief of a page or a window.
+pub(super) fn is_relief(name: &str) -> bool {
+    (0..MOST).any(|number| file_of(number) == name)
+}
+
 /// Its name in the folder.
 fn store(picture: &RgbImage, dir: &Path, number: usize) -> Result<String, BookError> {
     let name = file_of(number);

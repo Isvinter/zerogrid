@@ -7,7 +7,7 @@ use std::fmt;
 
 use core_app::{App, AppError};
 use core_book::LocalTime;
-use core_book::review::ReviewInput;
+use core_book::review::{Away, ReviewInput};
 use core_storage::Scope;
 use photo_library::{Library, LibraryError};
 use time::Date;
@@ -112,10 +112,12 @@ fn gather_while(
         zone,
         folders: &folders,
     };
-    let recorded = reader.read(&of_tours, &mut missing)?;
+    let mut recorded = reader.read(&of_tours, &mut missing)?;
     let around = reader.around(&recorded.tours)?;
     let found = photos::merged(recorded.photos, labels, &folders, library, owner, asked)?;
-    let photos = photos::chosen(found, &recorded.ways, &people, asked, &mut missing);
+    let (mut photos, mut away) =
+        photos::chosen(found, &recorded.ways, &people, asked, &mut missing);
+    photos::take_to(&mut recorded.away, &mut photos, &mut away);
     missing.folders = folders.away(asked);
     meanwhile();
     // Neither of the last account nor of the next one.
@@ -128,6 +130,10 @@ fn gather_while(
         tours: recorded.tours,
         flights: recorded.flights,
         photos,
+        away: Away {
+            photos: away,
+            recordings: recorded.away,
+        },
         around,
         problems: missing.told(),
     })
