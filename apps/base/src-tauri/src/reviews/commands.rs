@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use core_app::App;
-use core_book::review::{At, OutlineEdit, ReviewAsked};
+use core_book::review::{At, OutlineEdit, ReviewAsked, ReviewEdit};
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
@@ -236,6 +236,45 @@ pub async fn review_change_list(handle: AppHandle, id: Uuid) -> CommandResult<Uu
     let draft = draft.await?;
     changed(&handle);
     Ok(draft)
+}
+
+/// Changes a finished review and gives it back. If it is refused, nothing changed:
+/// `review_not_in_book` for a page, a field or a photo that is not there, `review_changed` if
+/// another photo is there by now, `review_no_other`, `review_crop`, `review_no_proposal`,
+/// `review_too_long` with `most`, `review_photo` and `review_photo_gone` for a new one, and
+/// `book_busy` for the one that is being made. The first change of one that was made before
+/// it could be changed takes some seconds, and is `book_busy` while anything is being made.
+/// `reviews:changed` does not follow.
+#[tauri::command]
+pub async fn review_change(
+    handle: AppHandle,
+    id: Uuid,
+    edit: ReviewEdit,
+) -> CommandResult<OpenReview> {
+    gathering(handle, move |reviews, from| {
+        reviews.change_book(from, id, edit)
+    })
+    .await
+}
+
+/// Takes back the last change of a finished review and gives it back; if there is none, it
+/// stays as it is. `book_busy` as for `review_change`.
+#[tauri::command]
+pub async fn review_undo(handle: AppHandle, id: Uuid) -> CommandResult<OpenReview> {
+    storing(handle, move |reviews, scope| reviews.undo(scope, id)).await
+}
+
+/// Makes a second one of a finished review and gives that back; an empty title is that of the
+/// first. `review_too_long` with `most`, `review_no_space`, `book_busy` as for
+/// `review_change`.
+#[tauri::command]
+pub async fn review_copy(handle: AppHandle, id: Uuid, title: String) -> CommandResult<OpenReview> {
+    let copy = storing(handle.clone(), move |reviews, scope| {
+        reviews.copy(scope, id, &title, &core_share::free_space)
+    });
+    let copy = copy.await?;
+    changed(&handle);
+    Ok(copy)
 }
 
 /// Saves the review at `path`, to look at or for a printer, then with empty pages at its

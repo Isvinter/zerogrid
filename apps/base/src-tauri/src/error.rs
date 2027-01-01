@@ -205,13 +205,14 @@ impl From<StoreError> for CommandError {
             StoreError::CalendarEdit(CalendarEditError::NoOther) => "calendar_no_other",
             StoreError::CalendarEdit(CalendarEditError::Crop) => "calendar_crop",
             StoreError::CalendarEdit(CalendarEditError::NoProposal) => "calendar_no_proposal",
-            StoreError::ReviewEdit(ReviewEditError::NotHere) => "review_not_here",
+            // Not that of the list, whose text says so.
+            StoreError::ReviewEdit(ReviewEditError::NotHere) => "review_not_in_book",
             StoreError::ReviewEdit(ReviewEditError::Changed) => "review_changed",
             StoreError::ReviewEdit(ReviewEditError::NoOther) => "review_no_other",
             StoreError::ReviewEdit(ReviewEditError::Crop) => "review_crop",
             StoreError::ReviewEdit(ReviewEditError::NoProposal) => "review_no_proposal",
-            // Base gathers it and tries again, so nobody reads this.
-            StoreError::NotTold => "review_not_told",
+            // Base gathers it first, so it went in that moment.
+            StoreError::NotTold => "io",
             StoreError::NoSpace => "calendar_no_space",
             StoreError::DaysDamaged => "days_damaged",
             StoreError::DaysNewer => "days_newer",

@@ -2,14 +2,13 @@
 //! are told in words where it shows them.
 
 mod list;
+mod pages;
 mod photos;
 mod sources;
 
 use std::fmt;
 
-use core_book::review::{
-    Review, ReviewAsked, ReviewEntry, ReviewKind, ReviewStage, blank_pages, coarse, review_page_key,
-};
+use core_book::review::{ReviewAsked, ReviewEntry, ReviewKind, ReviewStage};
 use serde::Serialize;
 use time::Date;
 use uuid::Uuid;
@@ -17,16 +16,11 @@ use uuid::Uuid;
 #[cfg(test)]
 pub(super) use self::list::DayForm;
 pub(super) use self::list::{ListForm, list};
+pub(super) use self::pages::{Made, made};
 pub use self::photos::DayPhoto;
 pub(super) use self::photos::photos_at;
 pub use self::sources::ReviewForm;
 use crate::making::{Step, code_of, code_of_unread};
-
-/// In millimetres: A4, wider than high.
-const PAGE: Size = Size {
-    width: 297.0,
-    height: 210.0,
-};
 
 /// How far the review is that is being made.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -109,6 +103,8 @@ pub struct OpenReview {
     pub(super) remarks: Vec<String>,
     /// `None` once there is a book, and while it is being made.
     pub(super) list: Option<ListForm>,
+    /// Whether a change of the book can be taken back.
+    pub(super) undo: bool,
     /// `None` if there is no book.
     pub(super) made: Option<Made>,
 }
@@ -119,47 +115,5 @@ impl fmt::Debug for OpenReview {
         f.debug_struct("OpenReview")
             .field("entry", &self.entry)
             .finish_non_exhaustive()
-    }
-}
-
-/// What there is to see of the book.
-#[derive(Serialize)]
-pub(super) struct Made {
-    pub(super) size: Size,
-    pub(super) pages: Vec<OpenPage>,
-    /// Empty pages a print has at its end.
-    pub(super) blank_pages: usize,
-}
-
-#[derive(Serialize)]
-pub(super) struct Size {
-    width: f32,
-    height: f32,
-}
-
-#[derive(Serialize)]
-pub(super) struct OpenPage {
-    /// As "Deckblatt" or "Kapitel 2, Fotoseite 1".
-    pub(super) name: String,
-    /// Another one whenever the page looks different.
-    pub(super) key: String,
-    /// The dpi of photos too coarse for print.
-    pub(super) coarse: Vec<u32>,
-}
-
-pub(super) fn made(review: &Review) -> Made {
-    let coarse = coarse(review);
-    let pages = review.pages().into_iter().map(|page| {
-        let coarse = coarse.iter().filter(|(of, _)| *of == page);
-        OpenPage {
-            name: review.page_name(page),
-            key: review_page_key(review, page),
-            coarse: coarse.map(|(_, dpi)| *dpi).collect(),
-        }
-    });
-    Made {
-        size: PAGE,
-        pages: pages.collect(),
-        blank_pages: blank_pages(review),
     }
 }

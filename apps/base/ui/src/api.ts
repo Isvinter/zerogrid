@@ -2244,12 +2244,62 @@ export type ReviewEdit =
   /** Whether a photo of this row may be in the book. */
   | { photo: { at: ReviewRow; photo: string; on: boolean } };
 
+/** The pages the user can hide. */
+export type OptionalReviewPage = "numbers" | "map" | "closing";
+/** A page as the changes name it; chapters and the pages for photos of each count from 0. */
+export type ReviewPageName = "cover" | OptionalReviewPage | { opener: number } | { photos: [chapter: number, page: number] };
+
+/** `photo` and `shown` `null`: empty. */
+export interface ReviewField extends Area {
+  photo: string | null;
+  /** The pixels of the copy, and the part of it that is shown. */
+  shown: CalendarField["shown"];
+}
+
+/** A text that can be changed there. */
+export interface ReviewText {
+  /** `below`: the line below the title of the book; `title` and `text`: of the chapter, but for the cover. */
+  what: "title" | "below" | "text" | "place";
+  /** As it is printed. */
+  text: string;
+  /** The user wrote it. */
+  own: boolean;
+  /** What it was before; `null`: nobody knows. */
+  proposed: string | null;
+  /** Too long for the page, where it ends in "…". */
+  cut_off: boolean;
+}
+
 /** Its place in the list is the one for `reviewPageUrl`. */
 export interface ReviewPage {
+  /** Stays when other pages come and go: "c2-p1". */
+  id: string;
+  /** What changes name it by; others coming and going move it. */
+  page: ReviewPageName;
   /** "Deckblatt" */
   name: string;
   /** Another one whenever the page looks different. */
   key: string;
+  fields: ReviewField[];
+  /** It has no field, but takes a photo: as field 0, with `seen` `null`. */
+  takes_photo: boolean;
+  texts: ReviewText[];
+  /** What stands below the photos; `null`: nothing can. */
+  strip: { date: string; place: string; values: string } | null;
+  actions: {
+    /** How many fields it has, 1 to 4; `null`: that cannot be chosen. */
+    count: number | null;
+    /** There is another cut for as many photos, or another colour. */
+    other_cut: boolean;
+    other_colour: boolean;
+    /** All but the texts is as it was made; `null`: nobody knows, and it cannot be put back. */
+    as_proposed: boolean | null;
+    remove: boolean;
+    /** For `insert_page`, to come behind this one; `null`: none can. */
+    insert: { chapter: number; after: number | null } | null;
+  };
+  /** A page for photos without one: the PDF leaves it out. */
+  empty: boolean;
   /** The dpi of the photos too coarse for a good print. */
   coarse: number[];
 }
@@ -2260,7 +2310,35 @@ export interface MadeReview {
   pages: ReviewPage[];
   /** Empty pages a print has at its end. */
   blank_pages: number;
+  /** Those this book has something for; a hidden one is not in `pages`. */
+  optional: { page: OptionalReviewPage; name: string; hidden: boolean }[];
+  /** Nobody knows any more how it was made: nothing can be put back. */
+  proposal_lost: boolean;
 }
+
+/** One change of a finished review. `seen`: the photo that was in sight there, `null` for an empty field. */
+export type ReviewChange =
+  /** Empty: the one it was made with. */
+  | { title: string }
+  | { below: string }
+  /** Empty or `null`: as it was made. */
+  | { chapter_title: { chapter: number; title: string | null } }
+  /** `null`: as it was made; empty: none. */
+  | { chapter_text: { chapter: number; text: string | null } }
+  | { place: { chapter: number; page: number; place: string | null } }
+  | { photo: { page: ReviewPageName; field: number; with: string; seen: string | null } }
+  /** The page has one field less then, but for the last. */
+  | { leave_out: { chapter: number; page: number; field: number; seen: string | null } }
+  /** `null`: the one Base finds. */
+  | { crop: { photo: string; crop: Crop | null } }
+  | { count: { chapter: number; page: number; count: number } }
+  | { next_cut: { chapter: number; page: number } }
+  /** Of the cover, or of all of the chapter. */
+  | { next_colour: { page: ReviewPageName } }
+  | { remove_page: { chapter: number; page: number } }
+  | { insert_page: { chapter: number; after: number | null } }
+  | { hide: { page: OptionalReviewPage; hidden: boolean } }
+  | { as_proposed: { page: ReviewPageName } };
 
 /** `list` and `made` are both `null` while the book is being made. */
 export interface OpenReview {
@@ -2270,6 +2348,8 @@ export interface OpenReview {
   remarks: string[];
   /** `null` once there is a book. */
   list: ReviewList | null;
+  /** A change of the book can be taken back. */
+  undo: boolean;
   /** `null` as long as there is none. */
   made: MadeReview | null;
 }
@@ -2298,6 +2378,12 @@ export const reviews = {
   resume: (id: string, plain: boolean) => invoke<void>("review_resume", { id, plain }),
   /** Returns the id of a new draft with the list of a finished one, which stays as it is. */
   changeList: (id: string) => invoke<string>("review_change_list", { id }),
+  /** Answers the changed book; `reviews:changed` does not follow. A photo from elsewhere can have another id there than here. The first change of an older one takes some seconds. */
+  change: (id: string, edit: ReviewChange) => invoke<OpenReview>("review_change", { id, edit }),
+  /** Takes back the last change of a book, of whatever kind. */
+  undo: (id: string) => invoke<OpenReview>("review_undo", { id }),
+  /** Answers the copy. */
+  copy: (id: string, title: string) => invoke<OpenReview>("review_copy", { id, title }),
   /** `print`: with bleed, photos in full and empty pages at the end, for a printer. */
   pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("review_pdf", { id, print, path }),
   delete: (id: string) => invoke<void>("review_delete", { id }),
@@ -2762,6 +2848,11 @@ export function calendarPageUrl(id: string, page: number, key: string, width: nu
 /** URL of a page of a review, `width` pixels wide; the key changes with what it shows. */
 export function reviewPageUrl(id: string, page: number, key: string, width: number): string {
   return `${convertFileSrc("", "review")}${id}/page/${page}?k=${encodeURIComponent(key)}&w=${width}`;
+}
+
+/** URL of the copy of a photo in a review (`thumb`: a small JPEG). */
+export function reviewPhotoUrl(id: string, photo: string, thumb = false): string {
+  return `${convertFileSrc("", "review")}${id}/photo/${photo}${thumb ? "?thumb" : ""}`;
 }
 
 /** URL of the copy of a photo in a calendar (`thumb`: a small JPEG). */

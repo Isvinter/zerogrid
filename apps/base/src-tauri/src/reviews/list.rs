@@ -106,24 +106,28 @@ impl Reviews {
     }
 
     /// All but the list.
-    fn open_of(&self, scope: Scope, id: Uuid) -> CommandResult<OpenReview> {
+    pub(super) fn open_of(&self, scope: Scope, id: Uuid) -> CommandResult<OpenReview> {
         let entry = self.store.entry(id, owner_of(scope)?);
         let entry = entry.ok_or_else(not_found)?;
         // Tells also what is wrong with one that cannot be read.
         let state = self.store.state(id).map_err(failed)?;
         let state = self.as_it_ended(id, state);
-        let made = match (self.store.review(id), entry.unread) {
-            (Err(StoreError::Gone), None) => None,
+        let (made, undo) = match (self.store.review(id), entry.unread) {
+            (Err(StoreError::Gone), None) => (None, false),
             // The list cannot be read, or the book is missing.
             (Err(StoreError::Gone), Some(Unread::Newer)) => return Err(failed(StoreError::Newer)),
             (Err(StoreError::Gone), Some(_)) => return Err(failed(StoreError::Damaged)),
-            (review, _) => Some(forms::made(&review.map_err(failed)?)),
+            (review, _) => {
+                let (made, undo) = self.book_form(&review.map_err(failed)?);
+                (Some(made), undo)
+            }
         };
         Ok(OpenReview {
             entry: self.entry_form(entry),
             asked: state.asked,
             remarks: state.remarks,
             list: None,
+            undo,
             made,
         })
     }

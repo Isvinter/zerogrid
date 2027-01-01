@@ -3,9 +3,11 @@
 //! First there is only a list of chapters, which the user changes, see [`list`]; what it
 //! was gathered from stays in memory while it is open, see [`gathered`]. The book is made
 //! from it in the background, see [`job`], and nothing else is made meanwhile, see
-//! [`Making`]. Whatever is asked for is only given to its account.
+//! [`Making`]. Once it is there it can be changed, see [`change`]. Whatever is asked for is
+//! only given to its account.
 
 mod accounts;
+mod change;
 pub mod commands;
 mod forms;
 mod gathered;
@@ -57,6 +59,8 @@ pub struct Reviews {
     /// The place it shares with the books and calendars.
     making: Arc<Making>,
     gathered: Kept,
+    /// Held while what a book is told from is gathered for its first change.
+    telling: Mutex<()>,
     pages: Pages,
     /// Why the last runs of these ended, if that could not be stored: told until the next
     /// one, or until Base ends.
@@ -166,6 +170,7 @@ impl Reviews {
             data_dir: data_dir.to_owned(),
             making,
             gathered: Kept::default(),
+            telling: Mutex::default(),
             pages: Pages::default(),
             unstored: Mutex::default(),
         }

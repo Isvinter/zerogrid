@@ -12,6 +12,7 @@ use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 
 mod accounts;
 mod away;
+mod edited;
 mod edits;
 mod folders;
 mod kept;

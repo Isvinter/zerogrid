@@ -50,16 +50,20 @@ fn pages_are_served_to_their_owner_only() {
     let year = Year::new();
     let id = year.made();
     let mine: &dyn Fn() -> Scope = &|| NOBODY;
-    let pages = year.open(id).made.unwrap().pages.len();
-    for page in [0, pages - 1] {
-        let answer = get(&year, mine, &format!("{id}/page/{page}?k=x&w=400"));
+    let open = json_of(year.open(id));
+    let pages = open["made"]["pages"].as_array().unwrap();
+    for page in [0, pages.len() - 1] {
+        let key = pages[page]["key"].as_str().unwrap();
+        let answer = get(&year, mine, &format!("{id}/page/{page}?k={key}&w=400"));
         assert_eq!(answer.status(), 200);
         let (width, height) = image::load_from_memory(answer.body()).unwrap().dimensions();
         assert!(width.abs_diff(400) <= 1 && height.abs_diff(283) <= 1);
     }
     let draft = year.composed();
     for path in [
-        format!("{id}/page/{pages}"),
+        format!("{id}/page/{}", pages.len()),
+        // No page looks like that.
+        format!("{id}/page/1?k=x&w=400"),
         format!("{id}/page/-1"),
         format!("{id}/photo/0"),
         format!("{id}/0"),

@@ -113,11 +113,15 @@ fn checked(mut asked: Asked) -> CommandResult<Asked> {
 /// A title or the line below it as it is stored: without the blanks around it. `code`: if
 /// it is too long.
 pub(crate) fn cover_text(text: &str, code: &'static str) -> CommandResult<String> {
+    short_text(text, COVER_CHARS, code)
+}
+
+/// The same for a text of `most` characters.
+pub(crate) fn short_text(text: &str, most: usize, code: &'static str) -> CommandResult<String> {
     let text = text.trim();
-    if text.chars().count() > COVER_CHARS {
-        let message = "a text of the cover is too long";
-        let mut error = CommandError::new(code, message);
-        error.most = Some(COVER_CHARS);
+    if text.chars().count() > most {
+        let mut error = CommandError::new(code, "a text is too long");
+        error.most = Some(most);
         return Err(error);
     }
     Ok(text.to_owned())
