@@ -1,4 +1,4 @@
-//! Photos the user found, which come into a calendar that is made.
+//! Photos the user found, which come into a calendar or a review that is made.
 
 use std::fmt;
 use std::fs;
@@ -8,7 +8,8 @@ use uuid::Uuid;
 
 use super::Calendars;
 use crate::BookError;
-use crate::calendar::{Calendar, CalendarEdit, CalendarPhoto, tones};
+use crate::calendar::choice::Photos;
+use crate::calendar::{CalendarPhoto, tones};
 use crate::folders::sync_dir;
 use crate::picture::copy_for_book;
 use crate::store::{PHOTOS, StoreError};
@@ -40,10 +41,10 @@ impl fmt::Debug for FoundPhoto {
     }
 }
 
-/// A photo that is to come into a calendar with [`Calendars::edit`]. Until then its
-/// copy has another name, and goes if it does not come.
+/// A photo that is to come into a calendar with [`Calendars::edit`], or into a review. Until
+/// then its copy has another name, and goes if it does not come.
 pub struct NewPhoto {
-    pub(super) id: Uuid,
+    pub(crate) id: Uuid,
     pub(super) also: Vec<Uuid>,
     pub(super) photo: CalendarPhoto,
     pub(super) copy: Part,
@@ -69,59 +70,11 @@ impl Drop for Part {
 }
 
 impl NewPhoto {
-    /// The id under which the calendar, with its copies in `photos`, has this photo
-    /// already: its own, one the library knows for the same content, or that of a photo
-    /// with the same copy.
-    pub(super) fn known_in(&self, calendar: &Calendar, photos: &Path) -> Option<Uuid> {
-        let is_there = |id: &&Uuid| calendar.photos.contains_key(*id);
-        let mut ids = [&self.id].into_iter().chain(&self.also);
-        if let Some(id) = ids.find(is_there) {
-            return Some(*id);
-        }
-        let size = |file: &Path| Some(fs::metadata(file).ok()?.len());
-        let new_size = size(&self.copy.0)?;
-        let file = |id: &Uuid| photos.join(format!("{id}.jpg"));
-        let as_long = calendar.photos.keys().map(|id| (id, file(id)));
-        let mut as_long = as_long
-            .filter(|(_, copy)| size(copy) == Some(new_size))
-            .peekable();
-        as_long.peek()?;
-        let new = fs::read(&self.copy.0).ok()?;
-        let same = as_long.find(|(_, copy)| fs::read(copy).is_ok_and(|old| old == new));
-        same.map(|(id, _)| *id)
-    }
-
-    pub(super) fn make_known(&self, calendar: &mut Calendar, edit: &CalendarEdit) {
-        // It counts as much as the one it comes for, so it most likely gets its field.
-        let gone = edit.brings().and_then(|(_, page, field)| {
-            let photo = calendar.on_page(page).into_iter().nth(field)??;
-            calendar.photos.get(&photo)
-        });
-        let weight = gone.map_or(UNJUDGED, |photo| photo.weight);
-        let photo = CalendarPhoto {
-            weight,
-            ..self.photo.clone()
-        };
-        calendar.photos.insert(self.id, photo);
-    }
-
-    /// Gives the copy its name in `photos`, for good. A copy from before, of a step,
-    /// is replaced, not written into: a copy of the calendar may share it.
-    pub(super) fn put_into(self, photos: &Path) -> Result<(), StoreError> {
-        fs::rename(&self.copy.0, photos.join(format!("{}.jpg", self.id)))?;
-        Ok(sync_dir(photos)?)
-    }
-}
-
-impl Calendars {
-    /// Copies and measures a photo for a calendar. Takes a while, and nobody waits for
-    /// it meanwhile.
-    pub fn new_photo(&self, id: Uuid, found: &FoundPhoto) -> Result<NewPhoto, StoreError> {
-        // Only into the folder of a calendar. What a crash leaves is cleared away.
-        self.state(id)?;
-        let photos = self.folder(id).join(PHOTOS);
+    /// Copies and measures a photo for the folder of copies of a calendar or a review.
+    /// Takes a while.
+    pub(crate) fn of(found: &FoundPhoto, copies: &Path) -> Result<NewPhoto, StoreError> {
         let name = format!("{}.{}.part", found.id, Uuid::now_v7());
-        let copy = Part(photos.join(name));
+        let copy = Part(copies.join(name));
         let measured = copy_for_book(&found.file, &copy.0)?;
         let photo = CalendarPhoto {
             taken: found.taken,
@@ -141,6 +94,57 @@ impl Calendars {
             photo,
             copy,
         })
+    }
+
+    /// The id under which this photo is known already to who has these `photos`, with their
+    /// copies in `copies`: its own, one the library knows for the same content, or that of
+    /// a photo with the same copy.
+    pub(crate) fn known_in(&self, photos: &Photos, copies: &Path) -> Option<Uuid> {
+        let is_there = |id: &&Uuid| photos.contains_key(*id);
+        let mut ids = [&self.id].into_iter().chain(&self.also);
+        if let Some(id) = ids.find(is_there) {
+            return Some(*id);
+        }
+        let size = |file: &Path| Some(fs::metadata(file).ok()?.len());
+        let new_size = size(&self.copy.0)?;
+        let file = |id: &Uuid| copies.join(format!("{id}.jpg"));
+        let as_long = photos.keys().map(|id| (id, file(id)));
+        let mut as_long = as_long
+            .filter(|(_, copy)| size(copy) == Some(new_size))
+            .peekable();
+        as_long.peek()?;
+        let new = fs::read(&self.copy.0).ok()?;
+        let same = as_long.find(|(_, copy)| fs::read(copy).is_ok_and(|old| old == new));
+        same.map(|(id, _)| *id)
+    }
+
+    /// Adds it to `photos`. It counts as much as the one it comes for, so it most likely
+    /// gets its field.
+    pub(crate) fn make_known(&self, photos: &mut Photos, comes_for: Option<Uuid>) {
+        let gone = comes_for.and_then(|id| photos.get(&id));
+        let weight = gone.map_or(UNJUDGED, |photo| photo.weight);
+        let photo = CalendarPhoto {
+            weight,
+            ..self.photo.clone()
+        };
+        photos.insert(self.id, photo);
+    }
+
+    /// Gives the copy its name in `photos`, for good. A copy from before, of a step,
+    /// is replaced, not written into: a copy of the whole may share it.
+    pub(crate) fn put_into(self, photos: &Path) -> Result<(), StoreError> {
+        fs::rename(&self.copy.0, photos.join(format!("{}.jpg", self.id)))?;
+        Ok(sync_dir(photos)?)
+    }
+}
+
+impl Calendars {
+    /// Copies and measures a photo for a calendar. Takes a while, and nobody waits for
+    /// it meanwhile.
+    pub fn new_photo(&self, id: Uuid, found: &FoundPhoto) -> Result<NewPhoto, StoreError> {
+        // Only into the folder of a calendar. What a crash leaves is cleared away.
+        self.state(id)?;
+        NewPhoto::of(found, &self.folder(id).join(PHOTOS))
     }
 }
 
