@@ -26,6 +26,7 @@ mod pages;
 mod placed;
 mod stopped;
 mod stored;
+mod strips;
 mod told;
 mod unfit;
 mod values;

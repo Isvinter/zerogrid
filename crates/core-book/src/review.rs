@@ -56,6 +56,7 @@ mod testing;
 mod texts;
 mod title;
 mod titles;
+mod told;
 mod town;
 mod way;
 mod words;
@@ -75,11 +76,11 @@ pub use input::{
     Away, AwayPhoto, AwayRecording, Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput,
     ReviewPhoto, ReviewTour, Standing, thinned,
 };
-pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
+pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review, told_anew};
 pub use map::{MapPage, MapView, map_page};
 pub use named::{KnownNames, Named, entitled, name_places, name_places_again};
 pub use nouns::day_name;
-pub use numbers::{chapter_values, closing, day_values, numbers, until};
+pub use numbers::{Amounts, chapter_values, closing, day_values, numbers, until};
 pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, LeftOut, OUTLINE_VERSION, Outline, OutlineDay,
     ReviewKind, ReviewOrder, outline,
@@ -95,4 +96,5 @@ pub use store::{
 pub use story::{ReviewWriters, TextRun};
 pub use taken::{taken, without_away};
 pub use texts::{ChapterSource, write_review};
+pub use told::{ChapterTold, DayTold, PhotoTold, RecordedTold, ReviewTold, TOLD_VERSION, told_of};
 pub use way::way_of;

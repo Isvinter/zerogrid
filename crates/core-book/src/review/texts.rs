@@ -34,13 +34,9 @@ pub fn write_review(
     run: &TextRun,
 ) -> Result<(Vec<String>, Vec<String>), Halt> {
     let things = Things::of(source.input, source.kind);
-    let chapters = &source.outline.chapters;
-    // `named` has the days of all chapters one after the other.
-    let mut places = &source.named.days[..];
+    let chapters = source.named.by_chapter(source.outline);
     let (mut subjects, mut at) = (Vec::new(), Vec::new());
-    for (i, chapter) in chapters.iter().enumerate() {
-        let (these, rest) = places.split_at(chapter.days.len().min(places.len()));
-        places = rest;
+    for (i, (chapter, these)) in chapters.enumerate() {
         if !chapter.ticked || matches!(chapter.kind, ChapterKind::Month { .. }) {
             continue;
         }
@@ -56,7 +52,7 @@ pub fn write_review(
         at.push(i);
     }
     let (told, problems) = write_all(&subjects, writers, done, run)?;
-    let mut texts = vec![String::new(); chapters.len()];
+    let mut texts = vec![String::new(); source.outline.chapters.len()];
     for (i, text) in at.into_iter().zip(told) {
         texts[i] = text;
     }

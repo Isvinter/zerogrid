@@ -11,7 +11,9 @@ use uuid::Uuid;
 use super::home::{AROUND_HOME_M, home, metres};
 use super::naming::Sort;
 use super::titles::{Stay, titles};
-use super::{Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
+use super::{
+    Chapter, Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto,
+};
 use PlaceKind::{Hut, Pass, Peak, Town};
 use map::Map;
 use sights::{Recordings, Sights};
@@ -100,6 +102,22 @@ pub fn name_places_again(
     }
     named.titles = titles(&outline.chapters, &named.days, &stays);
     named
+}
+
+impl Named {
+    /// Each chapter with what was there on each of its days. They are those of `outline`,
+    /// by which the names were found.
+    pub(super) fn by_chapter<'a>(
+        &'a self,
+        outline: &'a Outline,
+    ) -> impl Iterator<Item = (&'a Chapter, &'a [(Date, Vec<Place>)])> {
+        let mut left = &self.days[..];
+        outline.chapters.iter().map(move |chapter| {
+            let (these, rest) = left.split_at(chapter.days.len().min(left.len()));
+            left = rest;
+            (chapter, these)
+        })
+    }
 }
 
 impl KnownNames {

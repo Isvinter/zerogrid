@@ -3,33 +3,17 @@
 use std::collections::BTreeMap;
 
 use core_track::Activity;
-use time::Date;
 use uuid::Uuid;
 
 use super::super::naming::Sort;
-use super::super::telling::{is_long, last_day};
+use super::super::told::tell;
 use super::super::{
-    Chapter, ChapterKind, CoverPage, MapPage, OutlineDay, PhotoPage, PlannedChapter, PlannedPage,
-    PlannedPages, REVIEW_VERSION, Review, ReviewChapter, ReviewKind, Standing, chapter_values,
-    closing, day_values, days_line, numbers, way_of,
+    Chapter, ChapterKind, CoverPage, MapPage, OutlineDay, PhotoPage, PlannedChapter, PlannedPages,
+    REVIEW_VERSION, Review, ReviewChapter, ReviewKind, Standing, chapter_values, closing,
+    days_line, numbers, told_of, way_of,
 };
 use super::Source;
-use super::placed::{Days, Places};
 use crate::calendar::CalendarPhoto;
-
-/// A tour or a flight with its first and its last day.
-#[derive(Clone, Copy)]
-struct Recorded {
-    first: Date,
-    last: Date,
-    what: What,
-}
-
-#[derive(Clone, Copy)]
-enum What {
-    Tour(Uuid),
-    Flight(Uuid),
-}
 
 impl Source<'_> {
     /// Which chapters of the outline are in the review: those with a day, and months
@@ -55,19 +39,12 @@ impl Source<'_> {
     ) -> Review {
         let mut numbers = numbers(self.input, self.outline);
         numbers.photo = plan.numbers;
-        let places = Places::of(self.input, self.named);
-        let days = self.days();
-        let chapters = self.printed(&plan).into_iter().map(|at| {
-            let text = texts.get(at).cloned().unwrap_or_default();
-            let chapter = &self.outline.chapters[at];
-            let made = self.chapter(chapter, &plan.chapters[at], &days[at], &places);
-            ReviewChapter {
-                number: at + 1,
-                text,
-                ..made
-            }
+        let chapters = self.printed(&plan).into_iter().map(|at| ReviewChapter {
+            number: at + 1,
+            text: texts.get(at).cloned().unwrap_or_default(),
+            ..self.chapter(&self.outline.chapters[at], &plan.chapters[at])
         });
-        Review {
+        let mut review = Review {
             version: REVIEW_VERSION,
             id: Uuid::nil(),
             order: self.order.clone(),
@@ -82,127 +59,46 @@ impl Source<'_> {
             chapters: chapters.collect(),
             closing: closing(self.input, self.outline, self.named),
             photos,
+        };
+        let told = told_of(&review, self.outline, self.input, self.named);
+        for chapter in 0..review.chapters.len() {
+            tell(&mut review, &told, chapter, |_| true);
         }
+        review
     }
 
-    /// For each chapter its ticked days.
-    fn days(&self) -> Vec<Days<'_>> {
-        // Named has those of all chapters one after the other.
-        let mut named = &self.named.days[..];
-        let chapters = self.outline.chapters.iter().map(|chapter| {
-            let (these, rest) = named.split_at(chapter.days.len().min(named.len()));
-            named = rest;
-            let places = these.iter().map(|(_, places)| &places[..]);
-            let days = chapter
-                .days
-                .iter()
-                .zip(places.chain(std::iter::repeat(&[][..])));
-            days.filter(|(day, _)| day.ticked).collect()
-        });
-        chapters.collect()
-    }
-
-    /// Without its number and its text.
-    fn chapter(
-        &self,
-        chapter: &Chapter,
-        planned: &PlannedChapter,
-        with_places: &Days,
-        places: &Places,
-    ) -> ReviewChapter {
-        let days: Vec<&OutlineDay> = with_places.iter().map(|(day, _)| *day).collect();
-        let month = matches!(chapter.kind, ChapterKind::Month { .. });
-        let recorded = self.recorded(&days);
-        // Of a month only its photos are shown.
-        let mut untold = if month { Vec::new() } else { recorded.clone() };
+    /// Without its number, its text and the strips below its photos.
+    fn chapter(&self, chapter: &Chapter, planned: &PlannedChapter) -> ReviewChapter {
+        let days: Vec<&OutlineDay> = ticked(chapter).collect();
         let pages = planned.pages.iter().filter(|page| !page.photos.is_empty());
+        let pages = pages.map(|page| PhotoPage {
+            cut: page.cut,
+            photos: page.photos.iter().copied().map(Some).collect(),
+            date: String::new(),
+            place: String::new(),
+            values: String::new(),
+        });
         ReviewChapter {
             title: chapter.title.clone(),
             when: days_line(days.iter().map(|day| day.date)),
-            values: self.values(&recorded, chapter_values),
+            values: self.values(&days),
             colour: [0; 3],
             opener: planned.opener,
             way: self.way(chapter, &days),
-            pages: pages
-                .map(|page| PhotoPage {
-                    place: places.below(&page.photos, with_places),
-                    ..self.page(page, &days, &mut untold)
-                })
-                .collect(),
-            month,
+            pages: pages.collect(),
+            month: matches!(chapter.kind, ChapterKind::Month { .. }),
             ..ReviewChapter::default()
         }
     }
 
-    /// Without its place. Its values are those of all days from its first to its last one,
-    /// also of those without a photo on it, for so its date is read. Of a tour of several
-    /// days nobody knows what was done on each, so it counts only where all of them are.
-    /// `untold` is what stands on no page before; what stands on this one is taken out.
-    fn page(
-        &self,
-        page: &PlannedPage,
-        days: &[&OutlineDay],
-        untold: &mut Vec<Recorded>,
-    ) -> PhotoPage {
-        let shown = |day: &&&OutlineDay| page.photos.iter().any(|id| day.photos.contains(id));
-        let shown: Vec<Date> = days.iter().filter(shown).map(|day| day.date).collect();
-        let ends = shown.iter().min().zip(shown.iter().max());
-        let within = |recorded: &Recorded| {
-            ends.is_some_and(|(first, last)| *first <= recorded.first && recorded.last <= *last)
-        };
-        let (told, rest): (Vec<Recorded>, _) = untold.iter().partition(|one| within(one));
-        *untold = rest;
-        PhotoPage {
-            cut: page.cut,
-            photos: page.photos.iter().copied().map(Some).collect(),
-            date: days_line(shown),
-            place: String::new(),
-            values: self.values(&told, day_values),
-        }
-    }
-
-    /// The tours and flights of these days.
-    fn recorded(&self, days: &[&OutlineDay]) -> Vec<Recorded> {
-        let of_day = |day: &&OutlineDay| {
-            let date = day.date;
-            let tours = day.tours.iter().map(move |id| {
-                let tour = self.input.tours.iter().find(|tour| tour.id == *id);
-                let long = tour.filter(|tour| is_long(tour));
-                let ends = long.map(|tour| (tour.start.date(), last_day(tour)));
-                let (first, last) = ends.unwrap_or((date, date));
-                Recorded {
-                    first,
-                    last,
-                    what: What::Tour(*id),
-                }
-            });
-            let flights = day.flights.iter().map(move |id| Recorded {
-                first: date,
-                last: date,
-                what: What::Flight(*id),
-            });
-            tours.chain(flights).collect::<Vec<_>>()
-        };
-        days.iter().flat_map(of_day).collect()
-    }
-
-    /// What it all comes to; a book for the family counts nothing.
-    fn values(
-        &self,
-        recorded: &[Recorded],
-        told: fn(&super::ReviewInput, &[Uuid], &[Uuid]) -> String,
-    ) -> String {
+    /// What these days come to; a book for the family counts nothing.
+    fn values(&self, days: &[&OutlineDay]) -> String {
         if self.order.kind == ReviewKind::Family {
             return String::new();
         }
-        let (mut tours, mut flights) = (Vec::new(), Vec::new());
-        for one in recorded {
-            match one.what {
-                What::Tour(id) => tours.push(id),
-                What::Flight(id) => flights.push(id),
-            }
-        }
-        told(self.input, &tours, &flights)
+        let tours: Vec<Uuid> = days.iter().flat_map(|day| &day.tours).copied().collect();
+        let flights: Vec<Uuid> = days.iter().flat_map(|day| &day.flights).copied().collect();
+        chapter_values(self.input, &tours, &flights)
     }
 
     /// The lines of a journey most days of which were by bike, in the order of time.

@@ -113,11 +113,8 @@ impl Source<'_> {
     /// tell, as [`write_review`] does it.
     fn facts(&self) -> BTreeMap<Uuid, Uuid> {
         let things = Things::of(self.input, self.order.kind);
-        let mut places = &self.named.days[..];
         let mut keys = BTreeMap::new();
-        for chapter in self.chapters() {
-            let (these, rest) = places.split_at(chapter.days.len().min(places.len()));
-            places = rest;
+        for (chapter, these) in self.named.by_chapter(self.outline) {
             if !is_told(chapter) {
                 continue;
             }

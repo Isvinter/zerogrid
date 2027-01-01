@@ -20,8 +20,12 @@ use super::{
 };
 use crate::texts::{day_and_month, month_name};
 
+mod amounts;
 mod highest;
 
+pub use amounts::Amounts;
+
+use amounts::flown;
 use highest::{Peak, highest_point, reached};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -90,16 +94,7 @@ pub fn closing(input: &ReviewInput, outline: &Outline, named: &Named) -> Closing
 /// What was recorded on some tours and flights, as "42 km · 1.230 Hm · 1 Flug,
 /// 0:48 h"; empty without a value.
 pub fn day_values(input: &ReviewInput, tours: &[Uuid], flights: &[Uuid]) -> String {
-    let recorded = Recorded::some(input, tours, flights);
-    let sums = recorded.of_tours().sums;
-    let flights = recorded.count_flights().map(|counted| {
-        // Together, as the time is not that of the tours.
-        match flown(&recorded.of_flights()) {
-            Some(time) => format!("{counted}, {time}"),
-            None => counted,
-        }
-    });
-    line([distance(sums.distance_m), ascent(sums.ascent_m), flights])
+    Amounts::of(&Recorded::some(input, tours, flights)).line()
 }
 
 /// The last day of those of these tours that count and took more than one; `None` if none
@@ -248,17 +243,8 @@ fn row_of_flights(flights: &FlightStatistics) -> Option<SportLine> {
     Some(SportLine {
         name: sport_name(Activity::Flight).to_owned(),
         count: count(flights.sums.flights as usize, "Flug", "Flüge")?,
-        far: flown(flights).unwrap_or_default(),
+        far: flown(flights.sums.seconds, flights.sums.at_least).unwrap_or_default(),
         up: String::new(),
-    })
-}
-
-/// The time in the air; of some flights it may not be known.
-fn flown(flights: &FlightStatistics) -> Option<String> {
-    let time = duration(flights.sums.seconds)?;
-    Some(match flights.sums.at_least {
-        true => format!("über {time}"),
-        false => time,
     })
 }
 
