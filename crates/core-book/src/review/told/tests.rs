@@ -88,6 +88,58 @@ fn the_values_go_with_the_photos() {
     assert_eq!(year.strips(0)[0], ["10. Februar", "Dorf 10", ""]);
 }
 
+#[test]
+fn a_page_that_tells_of_more_days_than_the_chapter_has_there_has_no_values() {
+    let mut year = finished(ReviewKind::Outdoor);
+    let later = year.find(1, Some(at(date(8, 20), 700)));
+    let told = below(&mut year, 0, &[of_day(8, 3, 1), later]);
+    assert_eq!(told, ["3. – 20. August", PEAK, ""]);
+    // The ride is told on the next page that has its day, and only there.
+    let told = below(&mut year, 1, &[of_day(8, 3, 2), of_day(8, 4, 2)]);
+    assert_eq!(told, ["3. – 4. August", "Dorf 3", "70 km"]);
+    assert_eq!(year.strips(1)[2][2], "110 km");
+    // A day before is as bad as one behind.
+    let told = below(&mut year, 1, &[of_day(2, 20, 1), of_day(8, 4, 2)]);
+    assert_eq!(told[2], "");
+}
+
+/// One of a day between those of the chapter, or of a day nobody knows.
+#[test]
+fn a_photo_that_does_not_widen_the_date_leaves_the_values() {
+    let mut year = finished(ReviewKind::Outdoor);
+    let [first, last] = [of_day(2, 10, 2), of_day(2, 12, 1)];
+    let between = year.find(1, Some(at(date(2, 11), 700)));
+    let unknown = year.find(2, None);
+    for other in [between, unknown] {
+        let photos = [first, other, last].map(Some);
+        year.review.chapters[0].pages[0].photos = photos.to_vec();
+        let [date, _, values] = &year.strips(0)[0];
+        assert_eq!(date, "10. – 12. Februar");
+        assert_eq!(values, "30 km · 900 Hm");
+    }
+}
+
+/// Nobody knows what was done on each of its days.
+#[test]
+fn a_tour_of_several_days_is_told_only_where_all_of_them_are() {
+    let mut year = finished(ReviewKind::Outdoor);
+    let [first, last] = [of_day(2, 10, 2), of_day(2, 12, 1)];
+    let rest = "8 km · 1.050 Hm · 1 Flug, 0:30 h";
+    for (day, photo) in [("10. Februar", first), ("12. Februar", last)] {
+        year.review.chapters[0].pages[0].photos = vec![Some(photo)];
+        let told = year.strips(0);
+        assert_eq!([&told[0][0], &told[0][2]], [day, ""]);
+        assert_eq!(told[1][2], rest);
+    }
+    // Nor if each is on a page of its own.
+    let pages = &mut year.review.chapters[0].pages;
+    pages[1].photos = vec![Some(first)];
+    let told = year.strips(0);
+    assert_eq!([&*told[0][2], &*told[1][2]], ["", ""]);
+    year.review.chapters[0].pages[1].photos = vec![Some(last), Some(first)];
+    assert_eq!(year.strips(0)[1][2], "30 km · 900 Hm");
+}
+
 /// One the review does not know yet is of its day all the same.
 #[test]
 fn any_photo_of_a_day_is_listed() {
@@ -112,11 +164,11 @@ fn a_photo_of_another_chapter_brings_its_date_and_place_but_no_values() {
         below(&mut year, 1, &[at_home]),
         ["9. September", "Dorf 9", ""]
     );
-    // What lies between is not told of.
+    // What was ridden on a part of these days would be read as that of all.
     let told = below(&mut year, 1, &[of_day(8, 4, 2), at_home]);
-    assert_eq!(told, ["4. August – 9. September", "Dorf 4", "40 km"]);
+    assert_eq!(told, ["4. August – 9. September", "Dorf 4", ""]);
     let told = below(&mut year, 1, &[skied, of_day(8, 4, 2), of_day(8, 5, 2)]);
-    assert_eq!(told, ["20. Februar – 5. August", "", "90 km"]);
+    assert_eq!(told, ["20. Februar – 5. August", "", ""]);
     // Nor is it told of in another chapter that is of the same day.
     let same_day = year.told.chapters[1].days[1].date;
     year.told.chapters[2].days[1].date = same_day;
@@ -142,13 +194,13 @@ fn a_photo_the_user_found_has_the_day_it_was_taken() {
     assert_eq!(below(&mut year, 1, &[ridden]), ["5. August", "", "50 km"]);
     assert_eq!(below(&mut year, 1, &[other]), ["20. August", "", ""]);
     let told = below(&mut year, 1, &[of_day(8, 4, 2), other, other]);
-    assert_eq!(told, ["4. – 20. August", "", "40 km"]);
+    assert_eq!(told, ["4. – 20. August", "", ""]);
     // A day of another year has to say so.
     assert_eq!(below(&mut year, 1, &[long_ago]), ["12. Mai 2019", "", ""]);
     let told = below(&mut year, 1, &[long_ago, before]);
     assert_eq!(told, ["9. – 12. Mai 2019", "", ""]);
     let told = below(&mut year, 1, &[long_ago, of_day(8, 4, 2)]);
-    assert_eq!(told, ["12. Mai 2019 – 4. August 2030", "Dorf 4", "40 km"]);
+    assert_eq!(told, ["12. Mai 2019 – 4. August 2030", "Dorf 4", ""]);
     assert_eq!(below(&mut year, 1, &[unknown]), ["", "", ""]);
     let told = below(&mut year, 1, &[unknown, of_day(8, 4, 2)]);
     assert_eq!(told, ["4. August", "Dorf 4", "40 km"]);

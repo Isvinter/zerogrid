@@ -20,6 +20,10 @@ fn told_again(review: &Review, told: &ReviewTold) -> Review {
     review
 }
 
+/// It proves that [`ReviewTold`] and its file lose nothing of what the strips were told from
+/// when the review was made, and that [`told_anew`] gathers the same again. It does not prove
+/// that they are right, as the same function tells both: that is in the tests of `placed`,
+/// `values` and `told`, and in the random changes, which reckon the values another way.
 #[test]
 fn every_review_has_the_strips_it_is_told_from() {
     needs_ffmpeg!();

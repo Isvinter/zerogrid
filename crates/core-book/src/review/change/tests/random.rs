@@ -1,6 +1,6 @@
 //! Whatever is done one after the other, the review stays whole and tells what is true.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use time::Date;
 
@@ -149,7 +149,8 @@ fn check(book: &Book) {
                 assert_eq!((&*page.place, &*page.values), ("", ""));
             }
         }
-        counts_once(book, at);
+        let values = chapter.pages.iter().map(|page| &page.values);
+        assert!(values.eq(&values_of(review, at)), "the values are not true");
     }
     let pages = review.pages();
     let printed = review.printed();
@@ -171,27 +172,65 @@ fn date_of(review: &Review, page: &PhotoPage) -> String {
     }
 }
 
-/// What the strips of a chapter count is not more than was recorded in it.
-fn counts_once(book: &Book, chapter: usize) {
-    let metres = |line: &str, unit: &str| -> f64 {
-        let parts = line.split(" · ").filter_map(|part| part.strip_suffix(unit));
-        parts
-            .map(|part| part.replace('.', "").parse::<f64>().unwrap())
-            .sum()
-    };
-    let told = &book.told.chapters[chapter].recorded;
-    let all: crate::review::Amounts = told.iter().map(|one| one.amounts).sum();
-    let all = all.line();
-    let pages = book.review.chapters[chapter].pages.iter();
-    let mut sums = BTreeMap::new();
-    for page in pages {
-        for unit in [" km", " Hm", " Flug, 0:30 h"] {
-            *sums.entry(unit).or_insert(0.0) += metres(&page.values, unit);
+/// What was recorded in the chapters of [`finished`]: the month, the first and the last
+/// day, and the kilometres, metres of ascent and flights.
+const RECORDED: [(u8, u8, u8, [u32; 3]); 7] = [
+    (2, 10, 12, [30, 900, 0]),
+    (2, 20, 20, [8, 1_050, 0]),
+    (2, 21, 21, [0, 0, 1]),
+    (8, 3, 3, [30, 0, 0]),
+    (8, 4, 4, [40, 0, 0]),
+    (8, 5, 5, [50, 0, 0]),
+    (8, 6, 6, [60, 0, 0]),
+];
+/// The month of each chapter and the days it tells of. None is in two of them.
+const DAYS: [(u8, &[u8]); 3] = [(2, &[10, 12, 20, 21]), (8, &[3, 4, 5, 6]), (9, &[2, 9, 16])];
+
+/// The values of each page of a chapter, from the lists above and the photos alone: day by
+/// day, as a reader with a diary would look whether they are true.
+fn values_of(review: &Review, chapter: usize) -> Vec<String> {
+    let (month, days) = DAYS[chapter];
+    let of_chapter: Vec<Date> = days.iter().map(|day| date(month, *day)).collect();
+    let mut left = RECORDED.to_vec();
+    let pages = review.chapters[chapter].pages.iter().map(|page| {
+        let photos = page.photos.iter().flatten();
+        let dates = photos.filter_map(|id| Some(review.photos[id].taken?.date()));
+        let dates: BTreeSet<Date> = dates.collect();
+        // The ends of what is printed have to be days of the chapter.
+        let ends = [dates.first(), dates.last()];
+        let is_told = ends
+            .iter()
+            .all(|end| end.is_some_and(|end| of_chapter.contains(end)));
+        if review.order.kind == ReviewKind::Family || !is_told {
+            return String::new();
         }
-    }
-    for (unit, sum) in sums {
-        assert!(sum <= metres(&all, unit), "{unit}: {sum} of {all}");
-    }
+        let (mut day, last) = (*ends[0].unwrap(), *ends[1].unwrap());
+        let mut read = BTreeSet::from([day]);
+        while day < last {
+            day = day.next_day().unwrap();
+            read.insert(day);
+        }
+        let mut sums = [0; 3];
+        left.retain(|(month, first, last, amounts)| {
+            let is_here = (*first..=*last).all(|day| read.contains(&date(*month, day)));
+            if is_here {
+                sums = [0, 1, 2].map(|at| sums[at] + amounts[at]);
+            }
+            !is_here
+        });
+        let ascent = match sums[1] {
+            up @ 1_000.. => format!("{}.{:03} Hm", up / 1_000, up % 1_000),
+            up => format!("{up} Hm"),
+        };
+        let parts = [
+            format!("{} km", sums[0]),
+            ascent,
+            "1 Flug, 0:30 h".to_owned(),
+        ];
+        let parts = parts.into_iter().zip(sums).filter(|(_, sum)| *sum > 0);
+        parts.map(|(part, _)| part).collect::<Vec<_>>().join(" · ")
+    });
+    pages.collect()
 }
 
 /// A cut of the user's changes only with the number of photos, or if they want it.

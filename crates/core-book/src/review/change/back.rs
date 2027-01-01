@@ -6,12 +6,13 @@ use crate::calendar::choice::exchanged;
 use crate::review::colours::Coloured;
 use crate::review::{MadeAs, Review, ReviewPage};
 
-/// Where a page is in the proposal, as pages come and go; `None` for one the user added and
-/// one without photos.
+/// Where a page is in the proposal, as pages come and go; `None` for one it does not have, as
+/// one the user added, and for one without photos.
 fn made_as(review: &Review, proposed: &Review, page: ReviewPage) -> Option<ReviewPage> {
     let ReviewPage::Photos(chapter, page) = page else {
         let has_photo = !matches!(page, ReviewPage::Map | ReviewPage::Closing);
-        return has_photo.then_some(page);
+        // By its name also one that is hidden there is found.
+        return (has_photo && proposed.page_id(page).is_some()).then_some(page);
     };
     let made = match review.chapters.get(chapter)?.pages.get(page)?.made_as {
         MadeAs::Unknown => page,

@@ -51,7 +51,7 @@ struct Shown<'a> {
 }
 
 /// For each page of a chapter, in their order. Each tour and flight counts on one page at
-/// most, the first that has all its days.
+/// most, the first that has all its days and no others than those of the chapter.
 fn strips(review: &Review, told: &ReviewTold, chapter: usize) -> Vec<Strip> {
     let photos = Photos::of(review, told, chapter);
     let of_chapter = told.chapters.get(chapter);
@@ -133,14 +133,19 @@ impl<'a> Photos<'a> {
 }
 
 /// Those of all days of the chapter from the first to the last one on the page, also of
-/// those without a photo on it, for so its date is read. A photo of another time widens
-/// the date, but not what counts. Of a tour of several days nobody knows what was done on
-/// each, so it counts only where all of them are. `untold` is what stands on no page
-/// before; what stands on this one is taken out.
+/// those without a photo on it, for so its date is read. Where a photo of another time
+/// widens the date, they would be read as those of days nobody counted: such a page tells
+/// none, and leaves them for a later one. Of a tour of several days nobody knows what was
+/// done on each, so it counts only where all of them are. `untold` is what stands on no
+/// page before; what stands on this one is taken out.
 fn values(shown: &[Shown], untold: &mut Vec<&RecordedTold>) -> String {
-    let days = shown.iter().filter(|photo| photo.is_of_chapter);
-    let days = days.filter_map(|photo| photo.date);
-    let Some((first, last)) = days.clone().min().zip(days.max()) else {
+    let ends = |photos: &mut dyn Iterator<Item = &Shown>| {
+        let days: Vec<Date> = photos.filter_map(|photo| photo.date).collect();
+        days.iter().min().copied().zip(days.iter().max().copied())
+    };
+    let of_chapter = ends(&mut shown.iter().filter(|photo| photo.is_of_chapter));
+    let is_all = of_chapter == ends(&mut shown.iter());
+    let Some((first, last)) = of_chapter.filter(|_| is_all) else {
         return String::new();
     };
     let here = untold.extract_if(.., |one| first <= one.first && one.last <= last);

@@ -74,6 +74,26 @@ fn what_is_not_there_is_refused_and_changes_nothing() {
     }
 }
 
+/// It must not lose its photo for that.
+#[test]
+fn a_page_the_proposal_does_not_have_cannot_go_back() {
+    let mut book = book();
+    let whole = book.proposed.clone();
+    book.proposed.chapters.truncate(1);
+    book.proposed.numbers.figures.clear();
+    book.proposed.numbers.rows.clear();
+    let before = book.review.clone();
+    for page in [Opener(1), Photos(1, 0), Photos(2, 0), Numbers] {
+        assert_eq!(book.apply(back(page)), Err(NoProposal), "{page:?}");
+        assert_eq!(book.as_proposed(page), None, "{page:?}");
+        assert!(book.review == before);
+    }
+    // Hidden there it is known all the same.
+    book.proposed = whole;
+    book.proposed.hidden.insert(Numbers);
+    assert_eq!(book.as_proposed(Numbers), Some(true));
+}
+
 #[test]
 fn an_edit_is_sent_as_json_and_tells_no_text() {
     let edits = [

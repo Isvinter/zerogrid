@@ -170,9 +170,9 @@ fn photos_of_two_chapters_change_places() {
     assert_eq!(book.below(1, 1), ["20. Februar", "Kogel 20, 2.000 m", ""]);
     let others = sorted([of_day(2, 20, 2), of_day(2, 21, 1), ridden]);
     assert_eq!(book.all_on(Photos(0, 1)), others);
-    let values = "8 km · 1.050 Hm · 1 Flug, 0:30 h";
+    // Nobody skied from February to August.
     assert_eq!(book.below(0, 1)[0], "20. Februar – 4. August");
-    assert_eq!(book.below(0, 1)[2], values);
+    assert_eq!(book.below(0, 1)[2], "");
     book.rest_is_as_made(&[Photos(1, 1), Photos(0, 1)]);
     // And on a page with one opener.
     let opener = book.there(Opener(0), 0);
@@ -190,6 +190,11 @@ fn a_tour_of_several_days_goes_where_all_of_them_are() {
     let field = book.review.place_of(last).unwrap().1;
     book.put(Photos(0, 0), field, of_day(2, 10, 3));
     assert_eq!(book.below(0, 0), ["10. Februar", "Kogel 10, 2.000 m", ""]);
+    // On its last day it is not told either.
+    book.change(count(0, 0, 1));
+    book.put(Photos(0, 0), 0, of_day(2, 12, 2));
+    assert_eq!(book.below(0, 0)[0], "12. Februar");
+    assert_eq!(book.below(0, 0)[2], "");
     // From the 10th to the 21st is also what was between.
     let field = book.review.place_of(of_day(2, 20, 2)).unwrap().1;
     book.put(Photos(0, 1), field, of_day(2, 10, 4));
