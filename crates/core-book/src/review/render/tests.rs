@@ -12,6 +12,7 @@ use crate::review::tables::{BLUE, GROUND};
 use crate::templates::Rect;
 
 mod map;
+mod texts;
 mod writing;
 
 /// Each photo in another colour, at the edges lighter than in the middle.

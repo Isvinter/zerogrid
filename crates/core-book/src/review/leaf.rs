@@ -144,11 +144,13 @@ pub(super) fn leaf(review: &Review, page: ReviewPage, bleed: f32) -> Result<Leaf
         ReviewPage::Numbers => numbers_page(&review.numbers, photo),
         ReviewPage::Opener(chapter) => opener(&review.chapters[chapter], photo),
         ReviewPage::Photos(chapter, page) => {
-            let chapter = &review.chapters[chapter];
-            // If none is printed, the first one shows it.
-            let is_first = chapter.first_with_photo().unwrap_or(0) == page;
-            let title = (chapter.month && is_first).then_some(chapter.shown_title());
-            strip(&chapter.pages[page], title, chapter.colour)
+            let of = &review.chapters[chapter];
+            let has_title = review.has_title(ReviewPage::Photos(chapter, page));
+            strip(
+                &of.pages[page],
+                has_title.then_some(of.shown_title()),
+                of.colour,
+            )
         }
         ReviewPage::Map => Leaf {
             maps: review.map.as_ref().map(sheets).unwrap_or_default(),

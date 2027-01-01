@@ -206,9 +206,14 @@ pub(super) fn usable(photo: &ReviewPhoto) -> bool {
 /// Whether its words tell that a photo is none for a book. A sign somewhere in a view does
 /// no harm.
 pub(super) fn is_unsuitable(photo: &ReviewPhoto) -> bool {
+    are_unsuitable(photo.offer.shows, &photo.words)
+}
+
+/// The same for what a photo shows and its words.
+pub(super) fn are_unsuitable(shows: Option<Shows>, words: &[String]) -> bool {
     // Each once, for there are many photos.
-    let words: Vec<String> = photo.words.iter().map(|word| folded(word)).collect();
-    let of_paper = match photo.offer.shows {
+    let words: Vec<String> = words.iter().map(|word| folded(word)).collect();
+    let of_paper = match shows {
         // The most important word is the first.
         Some(Shows::Detail) => words.iter().any(|word| is_paper(word)),
         _ => words.first().is_some_and(|word| is_paper(word)),
@@ -218,7 +223,11 @@ pub(super) fn is_unsuitable(photo: &ReviewPhoto) -> bool {
 
 /// The words of a photo, each once.
 pub(super) fn words_of(photo: &ReviewPhoto) -> BTreeSet<String> {
-    photo.words.iter().map(|word| folded(word)).collect()
+    each_once(&photo.words)
+}
+
+pub(super) fn each_once(words: &[String]) -> BTreeSet<String> {
+    words.iter().map(|word| folded(word)).collect()
 }
 
 /// Whether two photos were taken so close in time that their words can tell whether they

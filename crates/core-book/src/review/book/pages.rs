@@ -64,6 +64,20 @@ impl Review {
         pages
     }
 
+    /// Whether the title of its chapter stands on a page: at the beginning of the chapter; a
+    /// month has none, so there below the first photos that are printed, and if none are on
+    /// its first page.
+    pub fn has_title(&self, page: ReviewPage) -> bool {
+        match page {
+            ReviewPage::Opener(chapter) => self.chapters.get(chapter).is_some_and(|c| !c.month),
+            ReviewPage::Photos(chapter, page) => {
+                let month = self.chapters.get(chapter).filter(|chapter| chapter.month);
+                month.is_some_and(|month| month.first_with_photo().unwrap_or(0) == page)
+            }
+            _ => false,
+        }
+    }
+
     /// What the user calls a chapter, which counts from 0 here.
     pub fn number_of(&self, chapter: usize) -> usize {
         let known = self.chapters.get(chapter).map(|chapter| chapter.number);
