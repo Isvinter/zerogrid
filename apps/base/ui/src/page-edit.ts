@@ -9,50 +9,32 @@ import { make } from "./gear-form";
 import { currentLocale, t } from "./i18n";
 import { leaveOnEscape } from "./message-preview";
 import { oneForEach, PageButtons } from "./page-buttons";
-import { exchange, isThere, leaveOut, placesOn, speakWith, spotsOn, takeAlong, undoneText, whatChanged, type Meant } from "./page-edit-logic";
-import type { Changed, Opened, Step } from "./page-edits";
-import type { Paged, PageEditHost, PageKind, PageOwn, PageTools, PageWork } from "./page-kind";
+import { PageChanges } from "./page-changes";
+import { exchange, isThere, leaveOut, placesOn, speakWith, spotsOn, takeAlong, undoneText, whatChanged } from "./page-edit-logic";
+import type { Changed, Opened } from "./page-edits";
+import type { Paged, PageEditHost, PageOwn, PageTools, PageWork } from "./page-kind";
 import { PagePhotos } from "./page-photos";
 import { SpotButtons } from "./page-spots";
 import { PageTexts } from "./page-texts";
 
 speakWith(t, currentLocale);
 
-/** What is chosen. Its key goes with the changes, so that what waits finds the place it was meant for. */
-type Chosen = Meant & { key: string };
-
 /** A tick or a choice has nothing of its own to take back. */
 const inText = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest("textarea, [contenteditable], input:not([type=checkbox], [type=radio])") !== null;
 
-export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends string> {
+export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends string> extends PageChanges<O, M, E, K> {
   readonly spots: SpotButtons;
-  private readonly kind: PageKind<M, E, K>;
+  protected readonly texts: PageTexts<M, K>;
   private readonly photos: PagePhotos<M>;
-  private readonly texts: PageTexts<M, K>;
   private readonly tools: PageTools<M>;
   private readonly buttons: PageButtons<M>;
   /** What came of the last change, near the buttons: below the photos nobody would see it. */
   private readonly said = make("p");
-  private work: PageWork<M> | null = null;
-  private at = 0;
-  private chosen: Chosen | null = null;
-  /** What the changes on their way are meant for, each with the id of its work. */
-  private waiting: { id: string; on: Meant }[] = [];
-  /** The page whose picture is in sight; that of `at` may still be on its way. `null`: it has another place by now. */
-  private seenAt: number | null = 0;
-  /** The pages are in sight. */
-  private open = false;
-  /** Counts the pages the user turned to: only who stays is led to what was taken back. */
-  private turns = 0;
-  private leading = false;
 
-  constructor(
-    private readonly host: PageEditHost<O>,
-    private readonly own: PageOwn<O, M, E, K>,
-  ) {
+  constructor(host: PageEditHost<O>, own: PageOwn<O, M, E, K>) {
+    super(host, own, { isThere, takeAlong, undoneText, whatChanged });
     const { one, kind } = own;
-    this.kind = kind;
     this.spots = new SpotButtons({
       rest: { stage: `${one}-stage`, title: host.title.id },
       photoUrl: (id, photo, small) => own.photoUrl(id, photo, small),
@@ -122,23 +104,6 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     return this.chosen === null;
   }
 
-  /** The work as it is now, with the page that comes into sight. */
-  show(work: PageWork<M>, at: number): void {
-    const other = this.work?.entry.id !== work.entry.id;
-    if (other || at !== this.at) {
-      this.leave();
-      if (!this.leading) this.turns++;
-      this.tell("");
-    }
-    if (other) this.spots.clear();
-    this.open = true;
-    this.work = work;
-    this.at = at;
-    if (this.chosen !== null && !isThere(this.kind, work.made, at, this.chosen.key)) this.lose();
-    this.texts.show(work.entry.id, work.made, at);
-    this.render();
-  }
-
   /** The picture of a page is in sight. */
   seen(work: PageWork<M>, at: number): void {
     this.seenAt = at;
@@ -151,7 +116,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
   close(): void {
     this.leave();
     this.open = false;
-    this.turns++;
+    this.went();
     this.photos.close();
   }
 
@@ -169,20 +134,6 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     return text ?? (made ? null : "change");
   }
 
-  /**
-   * Makes a change of `id`, also one that is asked for elsewhere in the side bar; what
-   * becomes of it is told here. `on`: what it is meant for, where `wanted` is to come.
-   */
-  async store(id: string, step: Step<O>, on: Meant | null = null, wanted?: string): Promise<Changed<O> | null> {
-    this.tell("");
-    const waits = on === null ? [] : [{ id, on }];
-    this.waiting.push(...waits);
-    const changed = await this.after(id, this.host.edits.send(id, step, (done) => this.follow(done, on, wanted)));
-    this.waiting = this.waiting.filter((one) => !waits.includes(one));
-    return changed;
-  }
-
-  /** Says what came of a change; the next one takes it back. */
   tell(text: string, isError = false): void {
     this.said.className = isError ? "book-said" : "gear-note";
     this.said.textContent = text;
@@ -201,7 +152,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     this.spots.clear();
     this.chosen = null;
     this.work = null;
-    this.turns++;
+    this.went();
     this.host.chosen(null);
   }
 
@@ -233,16 +184,19 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     this.render();
   }
 
-  /** What is chosen is no longer: what was typed or moved is stored. */
-  private leave(): void {
+  protected finish(): void {
     this.commit();
     this.spots.stopMoving();
-    this.closePhotos();
-    this.chosen = null;
   }
 
-  /** What is chosen is not there any more. */
-  private lose(): void {
+  protected leave(other = false): void {
+    this.finish();
+    this.closePhotos();
+    this.chosen = null;
+    if (other) this.spots.clear();
+  }
+
+  protected lose(): void {
     this.spots.stopMoving(true);
     this.closePhotos();
     this.chosen = null;
@@ -279,66 +233,8 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
 
   // --- changing -------------------------------------------------------------------------
 
-  /** A change of the page in sight, see `ChangePage`. */
-  async change(edit: (now: M, at: number) => E | null): Promise<number | null> {
-    const on: Meant = { at: this.at, key: null };
-    const id = this.work?.entry.id;
-    const { turns } = this;
-    const changed = await this.send(on, edit);
-    return changed !== null && this.open && this.work?.entry.id === id && turns === this.turns ? on.at : null;
-  }
-
-  /** Asks for a change of the work as it is when its turn comes, `on` the page or place it is meant for; `null`: it was not made. */
-  private async send(on: Meant, edit: (now: M, at: number) => E | null, wanted?: string): Promise<Changed<O> | null> {
-    const { work } = this;
-    if (work === null) return null;
-    const { id } = work.entry;
-    const step: Step<O> = ({ made }) => {
-      // With its page what was to be changed is gone.
-      const asked = made === null || on.at === null ? null : edit(made, on.at);
-      return asked === null ? null : this.own.edit(id, asked);
-    };
-    return this.store(id, step, on, wanted);
-  }
-
-  /** What was sent shows at once that it is on its way, and at the end that nothing is any more. */
-  private async after(id: string, sent: Promise<Changed<O> | null>): Promise<Changed<O> | null> {
-    this.render();
-    const changed = await sent;
-    await this.host.edits.settled(id);
-    this.settle();
-    this.render();
-    return changed;
-  }
-
-  /** The page in sight, the place that was changed, the chosen one and all that waits are where they are now. */
-  private follow({ before, after }: Changed<O>, on: Meant | null, wanted?: string): void {
-    const [had, made] = [before.made, after.made];
-    if (had === null || made === null) return;
-    const { id } = after.entry;
-    const isShown = this.work?.entry.id === id;
-    const waiting = this.waiting.filter((one) => one.id === id).map((one) => one.on);
-    const chosen = isShown ? this.chosen : null;
-    const stays = takeAlong(this.kind, had, made, { chosen, on, wanted, waiting });
-    if (!isShown) return;
-    if (!stays) this.lose();
-    const pageAfter = (at: number) => this.kind.pageAfter(had, made, at);
-    this.texts.follow(made, pageAfter);
-    const now = pageAfter(this.at);
-    if (now === this.at) return;
-    // Of a page that is gone the next one takes the place.
-    this.at = now ?? Math.min(this.at, made.pages.length - 1);
-    this.seenAt = null;
-    this.host.moved(this.at);
-  }
-
   private crop(photo: string, crop: Crop | null): Promise<Changed<O> | null> {
     return this.send(this.chosen ?? { at: this.at, key: null }, () => this.kind.crop(photo, crop));
-  }
-
-  private async write(at: number, key: K, text: string): Promise<boolean> {
-    const isSo = (now: M, on: number) => this.kind.texts(now, on).find((one) => one.key === key)?.text === text;
-    return (await this.send({ at, key }, (now, on) => (isSo(now, on) ? null : this.kind.write(now, on, key, text)))) !== null;
   }
 
   /** One after the other: a second choice is for the photo that is there by then. */
@@ -366,30 +262,6 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     void this.spots.undoCrop(photo, stored).then(() => this.render());
   }
 
-  private async undo(): Promise<void> {
-    if (this.work === null || !this.open) return;
-    this.commit();
-    this.spots.stopMoving();
-    const { id } = this.work.entry;
-    const { turns, chosen } = this;
-    this.tell("");
-    const step: Step<O> = (now) => (now.undo ? this.own.undo(id) : null);
-    const changed = await this.after(id, this.host.edits.undo(id, step, (done) => this.follow(done, chosen)));
-    if (changed === null || !this.open || this.work?.entry.id !== id) return;
-    this.tellUndone(changed, turns === this.turns);
-  }
-
-  private tellUndone({ before, after }: Changed<O>, stays: boolean): void {
-    if (before.made === null || after.made === null) return;
-    const what = whatChanged(this.kind, before.made, after.made, this.at);
-    if (what !== null && what.at !== this.at && stays) {
-      this.leading = true;
-      this.host.goTo(what.at);
-      this.leading = false;
-    }
-    this.tell(undoneText(after.made, what, this.at));
-  }
-
   private keys(e: KeyboardEvent): void {
     if (!this.open || e.defaultPrevented || e.key.toLowerCase() !== "z" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
     if (inText(e.target) || document.querySelector("dialog[open], [role=dialog]:not([hidden]), [role=menu]") !== null) return;
@@ -398,12 +270,8 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     if (!e.repeat) void this.undo();
   }
 
-  private canUndo(): boolean {
-    return this.work !== null && (this.work.undo || this.host.edits.busy(this.work.entry.id));
-  }
-
   /** Nothing is on its way: where the page in sight is that of the work, it is right as it is. */
-  private settle(): void {
+  protected settle(): void {
     if (this.work !== null && !this.host.edits.busy(this.work.entry.id) && this.spots.shows(this.work.made)) this.spots.settle();
   }
 
@@ -413,7 +281,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     return this.work === null || this.chosen === null ? undefined : placesOn(this.kind, this.work.made, this.at).find(({ key }) => key === this.chosen!.key);
   }
 
-  private render(): void {
+  protected render(): void {
     const { work, at, chosen, spots } = this;
     if (work === null || !this.open) return;
     const { made } = work;
