@@ -53,6 +53,13 @@ fn a_finished_folder_is_enough_for_another_text() {
     let told = fs::read_to_string(home.path(&file)).unwrap();
     let start = format!("Jetzt:\n{TOLD}\n\nVorschlag:\n{NEW}\n\nFakten:\nZeit: 3. bis 6. August");
     assert!(told.starts_with(&start), "{told}");
+    // For us: what was written, and what was said of it.
+    let (facts, course) = told.split_once("\n\nVerlauf:\n").unwrap();
+    let sentences = NEW.replace("\n", " ");
+    let passed = "   - nichts dagegen\n";
+    let all = format!("1. Antwort: {sentences}\n{passed}   Gelesen: {sentences}\n{passed}");
+    assert_eq!(course, all);
+    assert!(!facts.contains("Antwort:"), "{facts}");
     // A text and two sentences.
     assert_eq!(server.sent(CHAT).len(), asked + 3);
 
@@ -158,4 +165,8 @@ fn a_model_that_goes_gives_no_text() {
             .unwrap()
             .contains("\nVorschlag:\n(keiner)\n")
     );
+    let file = home.path(&format!("arbeit/neue-texte/kapitel-{number}.txt"));
+    let told = fs::read_to_string(file).unwrap();
+    let refused = "2. Antwort: Nein.\n   - Schreibe auf Deutsch.\n";
+    assert!(told.ends_with(refused), "{told}");
 }

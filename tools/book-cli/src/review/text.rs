@@ -5,7 +5,9 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
-use core_book::review::{Review, ReviewTold, ReviewWriters, Rewriting, rewrite_chapter};
+use core_book::review::{
+    Attempt, Review, ReviewTold, ReviewWriters, Rewriting, rewrite_chapter_in_steps,
+};
 use core_book::{Halt, WISH_CHARS};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -20,9 +22,9 @@ use crate::{german, models, say};
 /// In the work folder.
 const TEXTS: &str = "neue-texte";
 
-/// Writes the text of now, the new one and the facts into a file of the work folder, for
-/// they are private. Nobody tells here which places are near home, so a text may name one
-/// that only a note has.
+/// Writes the text of now, the new one, the facts and all that was tried into a file of the
+/// work folder, for they are private. Nobody tells here which places are near home, so a text
+/// may name one that only a note has.
 pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
     let wish = args.wunsch.as_deref().map(wish_in).transpose()?;
     let (folder, _): (Folder, Value) = Folder::open(Some(&args.work), "rueckblick", STATE)?;
@@ -58,8 +60,8 @@ pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
         writer: Some(&*writer),
         prover: Some(&*prover),
     };
-    let new = rewrite_chapter(&of, &writers, &AtomicBool::new(false));
-    let new = new.map_err(|halt| match halt {
+    let made = rewrite_chapter_in_steps(&of, &writers, &AtomicBool::new(false));
+    let (new, attempts) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Gone | Halt::Stopped => {
             "Das Modell antwortet nicht mehr, deshalb gibt es keinen neuen Text.".to_owned()
@@ -81,10 +83,11 @@ pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
         false => &told.facts,
     };
     let content = format!(
-        "Jetzt:\n{}\n\nVorschlag:\n{}\n\nFakten:\n{}\n",
+        "Jetzt:\n{}\n\nVorschlag:\n{}\n\nFakten:\n{}\n\nVerlauf:\n{}",
         chapter.shown_text(),
         new.as_deref().unwrap_or("(keiner)"),
         facts,
+        course_of(&attempts),
     );
     let file = folder.path.join(&name);
     folder.make(TEXTS)?;
@@ -93,6 +96,29 @@ pub fn rewrite(args: &ReviewTextArgs) -> Result<(), String> {
     let seconds = since.elapsed().as_secs();
     say(&format!("Nach {seconds} s fertig: {}", file.display()));
     Ok(())
+}
+
+/// Each answer of the writer, and below it what the fixed rules and the prover said.
+fn course_of(attempts: &[Attempt]) -> String {
+    let mut answers = 0;
+    let steps = attempts.iter().map(|attempt| {
+        let what = match attempt.read {
+            true => "   Gelesen".to_owned(),
+            false => {
+                answers += 1;
+                format!("{answers}. Antwort")
+            }
+        };
+        let mut step = format!("{what}: {}\n", attempt.text.trim().replace('\n', " "));
+        for against in &attempt.against {
+            step.push_str(&format!("   - {against}\n"));
+        }
+        if attempt.against.is_empty() {
+            step.push_str("   - nichts dagegen\n");
+        }
+        step
+    });
+    steps.collect()
 }
 
 fn wish_in(file: &Path) -> Result<String, String> {

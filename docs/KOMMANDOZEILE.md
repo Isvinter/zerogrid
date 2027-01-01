@@ -537,14 +537,16 @@ den das Programm am Ende löscht; nach Strg+C bleibt er liegen, und du kannst ih
 **Einen Text neu schreiben.** `rueckblick-text` probiert an einem fertigen Rückblick aus, wie ein Kapiteltext mit einem
 anderen Anfang oder mit einem Wunsch klingt. Geschrieben und geprüft wird er wie der erste. Am Rückblick ändert sich
 nichts: Der Text von jetzt, der Vorschlag und die Tatsachen stehen danach in `neue-texte/kapitel-3.txt` im
-Arbeitsordner, mit einem Wunsch in `kapitel-3-wunsch.txt`, nach dem Namen seiner Datei.
+Arbeitsordner, mit einem Wunsch in `kapitel-3-wunsch.txt`, nach dem Namen seiner Datei. Darunter steht der Verlauf: jede
+Antwort des Modells und was dagegen sprach.
 
 ```sh
 cargo run --release -p book-cli -- rueckblick-text --work ~/rueckblick-arbeit --kapitel 3 --wunsch ~/wunsch.txt
 ```
 
 Der Wunsch ist eine Textdatei mit höchstens 300 Zeichen und kann fehlen. Was er sagt, gilt als wahr, auch Namen, Orte
-und Zahlen; für eine bloße Anweisung wie „kürzer“ oder „mehr vom Essen“ darf das Modell nichts erfinden. Als wahr gilt
+und Zahlen; für eine bloße Anweisung wie „kürzer“ oder „mehr vom Essen“ darf das Modell nichts erfinden. Was in einem
+Satzteil mit „nicht“, „ohne“ oder „weglassen“ steht, gilt als nicht gesagt; im Zweifel bleibt etwas weg. Als wahr gilt
 auch ein Kapiteltext, der von Hand geschrieben ist. `--foto-modell`, `--text-modell` und `--ollama` bedeuten dasselbe
 wie oben. Ohne die Kopie der Daten weiß dieser Befehl nicht, was nahe deinem Zuhause liegt: Ein Ort aus einer Notiz
 kann im Vorschlag stehen. Ein Arbeitsordner aus einer älteren Version braucht vorher noch einmal den Aufruf von

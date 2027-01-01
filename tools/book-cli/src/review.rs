@@ -14,8 +14,8 @@ use std::time::Instant;
 
 use core_book::review::{
     NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
-    ReviewRun, ReviewWriters, blank_pages, coarse, expected_pages, name_places, numbers, outline,
-    produce_review, review_page, review_pdf, told_anew,
+    ReviewRun, ReviewTold, ReviewWriters, blank_pages, coarse, expected_pages, name_places,
+    numbers, outline, produce_review, review_page, review_pdf,
 };
 use core_book::{Halt, OnGone, Purpose};
 use core_storage::Scope;
@@ -90,7 +90,7 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
             .then(|| args.modelle.text_modell.clone()),
     });
     let work = Work::open(args.work.as_deref(), names)?;
-    let (review, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
+    let (review, told, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
     remarks.extend(year.of_source.iter().cloned());
     if is_empty(&review) {
         return Err(nothing_for(args.jahr, &remarks));
@@ -98,7 +98,6 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     // Before anything else can fail: the models took long.
     work.keep_made(REVIEW, &review)?;
     if work.folder.named().is_some() {
-        let told = told_anew(&review, &year.outline, &year.input, &year.maps);
         work.keep_made(TOLD, &told)?;
     }
 
@@ -352,7 +351,7 @@ fn produced(
     work: &Work,
     models: Option<&ReviewModels>,
     times: &mut Times,
-) -> Result<(Review, Vec<String>), String> {
+) -> Result<(Review, ReviewTold, Vec<String>), String> {
     let texts = models.and_then(|models| models.texts.as_ref());
     let helpers = ReviewHelpers {
         judge: models.map(|models| &*models.judge),
@@ -381,7 +380,7 @@ fn produced(
         &run,
     );
     listener.end(times);
-    let (review, _, mut remarks) = made.map_err(|halt| match halt {
+    let (review, told, mut remarks) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Der Rückblick ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {
@@ -394,7 +393,7 @@ fn produced(
     let keep = work.folder.named().map(|_| "--work");
     let nothing = german::nothing_judged(review.photos.len(), &done.photos, keep);
     remarks.splice(0..0, nothing);
-    Ok((review, remarks))
+    Ok((review, told, remarks))
 }
 
 /// As "01-deckblatt.jpg" and "05-kapitel-1-fotos.jpg", so that they lie in order.
