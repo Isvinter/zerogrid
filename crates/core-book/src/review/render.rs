@@ -77,6 +77,29 @@ pub fn review_page_key(review: &Review, page: ReviewPage) -> String {
     format!("{:032x}", hash128(&content))
 }
 
+/// Which texts of a page are too long for it and end in "…" there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CutOff {
+    /// Of the review on the cover; of a chapter at its beginning, of a month on the page
+    /// that shows it.
+    pub title: bool,
+    /// The line below the title of the review.
+    pub below: bool,
+    /// That of a chapter.
+    pub text: bool,
+    /// Below the photos.
+    pub place: bool,
+}
+
+/// Also of a page nobody prints yet; nothing of one there is not.
+pub fn cut_off(review: &Review, page: ReviewPage) -> CutOff {
+    match page {
+        // Nobody writes on these, and a map takes a while.
+        ReviewPage::Numbers | ReviewPage::Map | ReviewPage::Closing => CutOff::default(),
+        page => leaf(review, page, 0.0).map_or_else(|_| CutOff::default(), |leaf| leaf.cut_off),
+    }
+}
+
 fn set(
     review: &Review,
     pages: &[ReviewPage],

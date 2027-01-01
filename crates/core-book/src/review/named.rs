@@ -90,7 +90,7 @@ pub fn name_places_again(
     }
     let near_home = known
         .near_home
-        .get_or_insert_with(|| near_home(home(input), ground));
+        .get_or_insert_with(|| names_near_home(input, ground));
     let mut named = Named {
         near_home: near_home.clone(),
         ..Named::default()
@@ -206,8 +206,10 @@ pub fn entitled(mut outline: Outline, named: &Named) -> Outline {
     outline
 }
 
-fn near_home(home: Option<[f64; 2]>, ground: &dyn Ground) -> Vec<String> {
-    let places = home.map(|home| ground.places(home, AROUND_HOME_M));
+/// [`Named::near_home`] alone, for a text that is written again. It is reckoned each time,
+/// never stored and never shown.
+pub fn names_near_home(input: &ReviewInput, ground: &dyn Ground) -> Vec<String> {
+    let places = home(input).map(|home| ground.places(home, AROUND_HOME_M));
     let mut names = Vec::new();
     for place in places.into_iter().flatten().filter(|p| p.kind == Town) {
         if !names.contains(&place.name) {

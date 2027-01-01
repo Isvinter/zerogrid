@@ -310,6 +310,8 @@ impl Reviews {
             id,
             ..trimmed(review)
         };
+        // Before anything goes: a book that cannot be stored costs nothing.
+        self.may_tell_new(id)?;
         self.stepped(id).forget()?;
         self.tell_new(id, told)?;
         // These first, so that no review is ever without them.

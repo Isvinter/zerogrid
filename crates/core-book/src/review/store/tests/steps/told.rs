@@ -152,3 +152,32 @@ fn one_that_was_left_over_goes_with_a_book_that_has_none() {
     assert!(place.reviews.told(id).unwrap().is_none());
     assert!(not_told(place.reviews.edit(id, title("x"), None, None)));
 }
+
+/// A book that cannot be stored costs nothing: what could be taken back still can be, and
+/// what cannot be read now may be there again in a moment.
+#[test]
+fn steps_stay_if_it_cannot_be_written() {
+    let Book { review, told, .. } = book();
+    for is_newer in [true, false] {
+        let place = Place::new();
+        let reviews = &place.reviews;
+        let id = changeable(&place, None);
+        place.edit(id, title("eins"));
+        fs::remove_file(place.of(id, REVIEW)).unwrap();
+        reviews.set_stage(id, STOPPED, Vec::new()).unwrap();
+        let file = place.of(id, TOLD);
+        if is_newer {
+            make_newer(&file);
+        } else {
+            fs::remove_file(&file).unwrap();
+            fs::create_dir(&file).unwrap();
+        }
+        for told in [Some(&told), None] {
+            let refused = reviews.finish_with(id, &review, told, None, Vec::new());
+            assert_eq!(matches!(refused, Err(StoreError::Newer)), is_newer);
+            assert_eq!(is_io(refused), !is_newer);
+            assert_eq!(place.steps(id).len(), 1);
+            assert!(file.exists() && !place.of(id, REVIEW).exists());
+        }
+    }
+}

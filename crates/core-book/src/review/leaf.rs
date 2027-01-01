@@ -6,7 +6,7 @@ use serde::Serialize;
 use super::book::PHOTOS_HEIGHT;
 use super::opener::opener;
 use super::relief::LEVEL;
-use super::render::on;
+use super::render::{CutOff, on};
 use super::sheets::{Sheet, sheets};
 use super::tables::{closing_page, numbers_page};
 use super::title::{Sizes, title};
@@ -35,6 +35,9 @@ pub(super) struct Leaf {
     lines: Vec<Line>,
     /// The maps of the year, one on the other.
     pub(super) maps: Vec<Sheet>,
+    /// For the user, not for the template: the lines tell the same.
+    #[serde(skip)]
+    pub(super) cut_off: CutOff,
 }
 
 /// A bar or a rule.
@@ -213,6 +216,11 @@ fn cover(cover: &CoverPage, photo: f32) -> Leaf {
     };
     let top = MIDDLE - (of_title + gap + of_below) / 2.0;
     let mut leaf = Leaf::of(cover.colour);
+    leaf.cut_off = CutOff {
+        title: title.cut_off,
+        below: below.cut_off,
+        ..CutOff::default()
+    };
     let mut add = |text: &Fitted, pitch: f32, top: f32, bold: bool, ink: [u8; 3]| {
         let size = text.size;
         for (at, line) in text.lines.iter().enumerate() {
@@ -273,8 +281,9 @@ fn strip(page: &PhotoPage, month: Option<&str>, colour: [u8; 3]) -> Leaf {
         leaf.write((right, alone(size)), 1.0, &values, look);
         right -= width(&values, false) * size + APART;
     }
-    let month = clean(month.unwrap_or_default());
-    let (month, size) = in_line(&month, true, MONTH, MONTH_SHARE * whole);
+    let name = clean(month.unwrap_or_default());
+    let (month, size) = in_line(&name, true, MONTH, MONTH_SHARE * whole);
+    leaf.cut_off.title = month != name;
     if !month.is_empty() {
         let look = Look {
             size,
@@ -284,9 +293,10 @@ fn strip(page: &PhotoPage, month: Option<&str>, colour: [u8; 3]) -> Leaf {
         leaf.write((left, alone(size)), 0.0, &month, look);
         left += width(&month, true) * size + APART;
     }
-    let [date, place] = [&page.date, page.shown_place()].map(clean);
+    let [date, whole_place] = [&page.date, page.shown_place()].map(clean);
     let (date, date_size) = in_line(&date, true, DATE, right - left);
-    let (place, place_size) = in_line(&place, false, PLACE, right - left);
+    let (place, place_size) = in_line(&whole_place, false, PLACE, right - left);
+    leaf.cut_off.place = place != whole_place;
     let (date_line, place_line) = match date.is_empty() || place.is_empty() {
         true => (alone(date_size), alone(place_size)),
         false => (DATE_LINE, PLACE_LINE),

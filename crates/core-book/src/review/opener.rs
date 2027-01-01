@@ -60,6 +60,7 @@ pub(super) fn opener(chapter: &ReviewChapter, photo: f32) -> Leaf {
     };
 
     let title = title(&title_text, &CHAPTER, (w, CHAPTER_HEIGHT));
+    leaf.cut_off.title = title.cut_off;
     for (number, line) in title.lines.iter().enumerate() {
         let y = top + title.size * (CAPITAL + number as f32 * CHAPTER.pitch);
         leaf.write((at, y), anchor, line, look(title.size, true, ink.white));
@@ -109,6 +110,7 @@ pub(super) fn opener(chapter: &ReviewChapter, photo: f32) -> Leaf {
         true => fit(height),
         false => best,
     });
+    leaf.cut_off.text = text.cut_off;
     leaf.way((x, top), &way, ink.white);
     for (at, line) in text.lines.iter().enumerate() {
         let y = y + text.size * (CAPITAL + at as f32 * TEXT_PITCH);

@@ -128,11 +128,17 @@ impl Reviews {
         read_version(&file, TOLD_VERSION..=TOLD_VERSION)
     }
 
-    /// For a book that is new: what is there is of another one.
-    pub(super) fn tell_new(&self, id: Uuid, told: Option<&ReviewTold>) -> Result<(), StoreError> {
-        if matches!(self.read_told(id), Err(StoreError::Newer)) {
-            return Err(StoreError::Newer);
+    /// Whether what is there may go for a book that is new: nothing of a newer version, and
+    /// nothing that only cannot be read now.
+    pub(super) fn may_tell_new(&self, id: Uuid) -> Result<(), StoreError> {
+        match self.read_told(id) {
+            Err(error @ (StoreError::Newer | StoreError::Io(_))) => Err(error),
+            _ => Ok(()),
         }
+    }
+
+    /// For a book that is new: what is there is of another one, and may go.
+    pub(super) fn tell_new(&self, id: Uuid, told: Option<&ReviewTold>) -> Result<(), StoreError> {
         let Some(told) = told else {
             return match fs::remove_file(self.folder(id).join(TOLD)) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

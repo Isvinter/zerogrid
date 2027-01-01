@@ -82,7 +82,7 @@ pub use input::{
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review, told_anew};
 pub use map::{MapPage, MapView, map_page};
-pub use named::{KnownNames, Named, entitled, name_places, name_places_again};
+pub use named::{KnownNames, Named, entitled, name_places, name_places_again, names_near_home};
 pub use nouns::day_name;
 pub use numbers::{Amounts, chapter_values, closing, day_values, numbers, until};
 pub use outline::{
@@ -90,7 +90,7 @@ pub use outline::{
     ReviewKind, ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
-pub use render::{coarse, review_page, review_page_key, review_pdf};
+pub use render::{CutOff, coarse, cut_off, review_page, review_page_key, review_pdf};
 pub use renewed::renewed;
 pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
