@@ -217,19 +217,28 @@ function showMessage(text: string, kind: "info" | "error" = "info", action?: Mes
 /**
  * A notice that nobody asked for (leaving a field): it goes beside a message
  * with a button instead of replacing it, as the button may be what the user is
- * about to press.
+ * about to press. What it returns takes the notice back.
  */
-function showNotice(text: string): void {
+function showNotice(text: string): () => void {
   const el = $("message");
   if (el.querySelector("button") === null) {
     showMessage(text);
-    return;
+    return takesBack();
   }
   el.querySelector(".notice")?.remove();
   const notice = document.createElement("span");
   notice.className = "notice";
   notice.textContent = ` · ${text}`;
   el.append(notice);
+  return () => notice.remove();
+}
+
+/** Takes the message of now back, unless another one is there by then. */
+function takesBack(): () => void {
+  const number = messageNumber;
+  return () => {
+    if (number === messageNumber) showMessage("");
+  };
 }
 
 /** Clears the message line; a message with a button stays. */
@@ -895,15 +904,9 @@ const workHost: WorkHost = {
   current: () => shell.current(),
   showMessage: (text, kind) => showMessage(text, kind),
   tell: (text, action) => {
-    if ($("message").querySelector("button") !== null) {
-      showNotice(text);
-      return () => undefined;
-    }
+    if ($("message").querySelector("button") !== null) return showNotice(text);
     showMessage(text, "info", action);
-    const number = messageNumber;
-    return () => {
-      if (number === messageNumber) showMessage("");
-    };
+    return takesBack();
   },
   showError,
   confirm: (text) => ask(text, { kind: "warning" }),

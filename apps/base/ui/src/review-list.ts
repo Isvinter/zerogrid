@@ -97,6 +97,7 @@ export class ReviewList {
       list: () => this.list()!,
       sportOf: (tour) => host.sportOf(tour),
       change: (step) => void this.change(step),
+      join: (chapter, next) => void this.send((id) => host.edits.join(id, chapter, logic.join(chapter, next))),
       rename: (key) => this.rename(key),
       leaveOut: (key) => this.leaveOut(key),
       changeSport: (tours, sport) => void this.send((id) => host.changeSport(id, tours, sport)),
@@ -218,6 +219,11 @@ export class ReviewList {
       if (typed !== null) this.renamed(key, typed);
     }
     if (this.shown) this.host.edits.commit(this.shown.entry.id);
+  }
+
+  /** What stands in the field for a title that was refused; `null`: it is not in sight. */
+  titleField(id: string, chapter: string): string | null {
+    return this.shown?.entry.id === id ? (this.rows.get(logic.chapterKey(chapter))?.typedTitle() ?? null) : null;
   }
 
   private clear(): void {
@@ -362,6 +368,7 @@ export class ReviewList {
         open: this.isOpen(view.key),
         renaming: this.renaming?.key === view.key ? this.renaming.from : refused,
         refused: { title: refused !== null, keywords: chapter !== null && edits.refused(id, "keywords", chapter) !== null },
+        joining: chapter !== null && edits.joining(id, chapter),
       };
       row.update(view, shape, (day) => logic.targetsOf(list, day).chapters.length > 0);
       return row.el;
@@ -379,8 +386,11 @@ export class ReviewList {
       if (keys.has(key)) continue;
       this.rows.delete(key);
       if (this.renaming?.key !== key) continue;
+      const { edits } = this.host;
+      const { id } = this.shown!.entry;
       const text = logic.typedTitle(this.renaming.from, row.typedTitle() ?? "");
-      if (text) this.host.edits.lose(this.shown!.entry.id, [{ title: this.renaming.from, text }]);
+      // One that was refused before is told already.
+      if (text && !edits.lost(id).some((words) => words.text === text)) edits.lose(id, [{ title: this.renaming.from, text }]);
       this.renaming = null;
     }
   }

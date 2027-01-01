@@ -105,6 +105,7 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       failed: (e, review) => this.notChanged(e, review),
       gone: (e) => isGone(e) || hasMoved(e),
       renewing: (id) => this.shownId() === id && this.chapters.follow(),
+      titleField: (id, chapter) => this.chapters.titleField(id, chapter),
       lost: (review, words) => this.hasLost(review, words),
     });
     this.chapters = new ReviewList({
@@ -178,10 +179,9 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   /** The first time, or if something changed, a list takes some seconds: that is told as in the form. */
   override async open(id: string): Promise<void> {
     const opened = this.opens + 1;
-    const gathering = t("reviews.gathering");
     const wait = window.setTimeout(() => {
       // The form tells it itself.
-      if (opened === this.opens && this.host.current() !== "creative-review-new") this.host.showMessage(gathering);
+      if (opened === this.opens && this.host.current() !== "creative-review-new") this.host.showMessage(t("reviews.gathering"));
     }, GATHER_MS);
     try {
       await super.open(id);
@@ -191,17 +191,27 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       this.log(e);
     } finally {
       window.clearTimeout(wait);
-      if (document.getElementById("message")!.textContent === gathering) this.host.showMessage("");
+      // Else the words are those of the one opened after it.
+      if (opened === this.opens) this.gathered();
     }
   }
 
+  /** Nothing is put together any more that the user waits for. */
+  private gathered(): void {
+    if (document.getElementById("message")!.textContent === t("reviews.gathering")) this.host.showMessage("");
+  }
+
   override setActive(section: Section): void {
+    const { opens } = this;
     super.setActive(section);
+    // One still being opened was given up.
+    if (opens !== this.opens) this.gathered();
     if (section !== "creative-review-new") this.newReview.leave();
   }
 
   override reset(): void {
     super.reset();
+    this.gathered();
     this.newReview.reset();
   }
 

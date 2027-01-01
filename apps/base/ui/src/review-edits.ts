@@ -20,6 +20,8 @@ export interface ReviewEditsHost {
   gone(e: unknown): boolean;
   /** The new list of this one begins, or is over, as `renewing` tells. What is typed at the beginning goes before it. */
   renewing(id: string): void;
+  /** What stands in the field of a title that was refused; `null`: it is not in sight. */
+  titleField(id: string, chapter: string): string | null;
   /** These words have no place in the review any more, which is told by `changed` or `read`. */
   lost(review: OpenReview, words: LostWords[]): void;
 }
@@ -80,8 +82,8 @@ export class ReviewEdits {
   private readonly ticks = new Map<string, Map<string, { on: boolean }>>();
   /** By review, the words without a place, until the user has read them. */
   private readonly homeless = new Map<string, LostWords[]>();
-  /** The new lists on their way, by review. */
-  private readonly renewals = new Map<string, Set<symbol>>();
+  /** The new lists on their way, by review, and the chapters the next one is on its way into. */
+  private readonly renewals = new Map<string, Set<{ into: string | null }>>();
   private edited = 0;
   private readonly host: ReviewEditsHost;
   private readonly rest: number;
@@ -121,23 +123,44 @@ export class ReviewEdits {
 
   /** Puts the list together from what there is now. That takes some seconds, and chapters may go. */
   renew(id: string): Promise<Sent> {
-    const mine = Symbol(id);
-    this.renewals.set(id, (this.renewals.get(id) ?? new Set()).add(mine));
+    const over = this.begins(id, null);
     this.host.renewing(id);
     let isOver = false;
     const ended = () => {
       if (isOver) return;
       isOver = true;
-      this.renewals.get(id)?.delete(mine);
+      over();
       this.host.renewing(id);
     };
     this.commit(id);
     return this.change(id, null, ended).finally(ended);
   }
 
+  /** Puts the next chapter into `chapter`, whose keywords get those of the next one: until then `joining` tells that they rest. */
+  join(id: string, chapter: string, step: Step): Promise<Sent> {
+    const over = this.begins(id, chapter);
+    this.commit(id);
+    this.show(id);
+    // Words that were refused are still to be stored, and would take the place of both.
+    const due: Step = (now, clicked) => (this.typed(id, "keywords", chapter) === null ? step(now, clicked) : null);
+    return this.change(id, due, over).finally(over);
+  }
+
+  /** What this returns ends it. */
+  private begins(id: string, into: string | null): () => void {
+    const mine = { into };
+    this.renewals.set(id, (this.renewals.get(id) ?? new Set()).add(mine));
+    return () => void this.renewals.get(id)?.delete(mine);
+  }
+
   /** A new list is on its way. */
   renewing(id: string): boolean {
-    return (this.renewals.get(id)?.size ?? 0) > 0;
+    return this.joining(id, null);
+  }
+
+  /** The next chapter is on its way into this one; `null`: a new list is. */
+  joining(id: string, chapter: string | null): boolean {
+    return [...(this.renewals.get(id) ?? [])].some(({ into }) => into === chapter);
   }
 
   // --- what is typed ---------------------------------------------------------------------
@@ -314,7 +337,9 @@ export class ReviewEdits {
     for (const [key, draft] of this.drafts) {
       if (draft.id !== id || review.list?.chapters.some((chapter) => chapter.id === draft.chapter)) continue;
       this.remove(key);
-      const { of, field, chapter, text } = draft;
+      const { of, field, chapter, refused } = draft;
+      // Its field is open again, and may have been changed since.
+      const text = (refused && field === "title" ? this.host.titleField(id, chapter)?.trim() : null) ?? draft.text;
       if (text.trim() !== "" && text !== this.chapter(id, chapter)?.[field]) lost.push({ title: of, text });
     }
     this.last.set(id, review);

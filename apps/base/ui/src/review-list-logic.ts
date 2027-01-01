@@ -121,18 +121,25 @@ export function dayOf(list: ReviewList, key: string): ReviewDay | null {
   }
 }
 
+/** What tells a day from another one of that date. */
+const marksOf = ({ tours, recorded, what, photos }: ReviewDay): string => JSON.stringify([tours, recorded, what, photos]);
+
 /**
  * Where a chapter or a day is by now: a day may have come into another chapter since the
  * user clicked on it in the list `clicked`. One that had that date then has a day of its
- * own, as a month beside a journey. `null`: nowhere.
+ * own, as a month beside a journey, which may have gone elsewhere, too: so only the same
+ * day is followed. `null`: nowhere.
  */
 export function whereNow(list: ReviewList, key: string, clicked: ReviewList): string | null {
   const [kind, id, date] = key.split(" ");
   if (kind === "chapter") return chapterIn(list, id!) ? key : null;
   if (dayOf(list, key) !== null) return key;
-  if (kind !== "day") return null;
-  const has = (chapter: ReviewChapter | undefined) => chapter?.days.some((day) => day.date === date) ?? false;
-  const others = list.chapters.filter((chapter) => has(chapter) && !has(chapterIn(clicked, chapter.id)));
+  const was = dayOf(clicked, key);
+  if (kind !== "day" || was === null) return null;
+  const others = list.chapters.filter((chapter) => {
+    const found = dayOf(list, dayKey(chapter.id, date!));
+    return found !== null && marksOf(found) === marksOf(was) && dayOf(clicked, dayKey(chapter.id, date!)) === null;
+  });
   return others.length === 1 ? dayKey(others[0]!.id, date!) : null;
 }
 

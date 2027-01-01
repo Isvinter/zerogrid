@@ -193,6 +193,20 @@ test("a second click on a day that went is not for another one of that date", ()
   assert.deepEqual(leaveOut(key)(own, clicked), { leave_out: { day: { chapter: "new", date: "2027-08-03" } } });
 });
 
+test("a day that came into a chapter meanwhile is only followed if it is the one clicked on", () => {
+  const date = "2027-08-03";
+  const mine = tour(date, { photos: 4 });
+  const clicked = list([chapter("trip", [day("2027-08-02"), mine]), chapter("aug", [day(date)], { kind: month(8) }), chapter("b", [day(MAY[0])])]);
+  const into = (found) => list([chapter("trip", [day("2027-08-02")]), chapter("b", [day(MAY[0]), found])]);
+  const key = dayKey("trip", date);
+  assert.equal(whereNow(into({ ...mine, ticked: false }), key, clicked), dayKey("b", date));
+  // The one of August was moved there, and the one of the journey left out: again is not for that of August.
+  assert.equal(whereNow(into(day(date)), key, clicked), null);
+  for (const other of [{ tours: ["t"] }, { recorded: false }, { what: { tour: "ski" } }, { what: "home" }, { photos: 5 }]) {
+    assert.equal(whereNow(into({ ...mine, ...other }), key, clicked), null, JSON.stringify(other));
+  }
+});
+
 // --- focus and scroll --------------------------------------------------------------------------
 
 /** The keys in their order; `?` before those that count only in sight. */

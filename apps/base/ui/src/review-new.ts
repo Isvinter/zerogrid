@@ -9,7 +9,7 @@ import { folderName } from "./folders-logic";
 import { button, check, FormError, make } from "./gear-form";
 import { t, type MessageKey } from "./i18n";
 import { say } from "./people-cards";
-import { Composing } from "./review-compose";
+import { Composing, Storing } from "./review-compose";
 import { awayLine, hasSources, orderOf, periodOf, sentence, tickedOf, titleFor, yearChoices, yearOfNew, type Period, type Span, type Ticked } from "./review-logic";
 
 export interface ReviewNewHost {
@@ -52,15 +52,13 @@ export class ReviewNew {
   private nothing: string[] = [];
   /** Counts the forms: what was asked for an earlier one is not for this. */
   private forms = 0;
-  /** The ticks "immer Outdoor" are stored one after the other, and before a list is put together. */
-  private stored: Promise<void> = Promise.resolve();
+  /** The ticks "immer Outdoor", which a list needs. */
+  private readonly storing = new Storing();
 
   constructor(private readonly host: ReviewNewHost) {
     this.composing = new Composing({
-      compose: async (asked) => {
-        await this.stored;
-        return reviews.compose(asked);
-      },
+      before: () => this.storing.all(),
+      compose: (asked) => reviews.compose(asked),
       changed: () => this.render(),
       composed: (id) => host.composed(id),
       failed: (e) => this.failed(e),
@@ -239,7 +237,7 @@ export class ReviewNew {
   /** Base keeps this tick for all reviews. */
   private setOutdoor(folder: string, on: boolean, field: HTMLInputElement): void {
     const { forms } = this;
-    this.stored = this.stored.then(async () => {
+    this.storing.add(async () => {
       try {
         await reviews.setOutdoor(folder, on);
       } catch (e) {
@@ -247,6 +245,7 @@ export class ReviewNew {
         // Unless it was pressed again since: then the next one says how it is.
         if (field.checked === on) field.checked = !on;
         this.host.showError(e);
+        throw e;
       }
     });
   }

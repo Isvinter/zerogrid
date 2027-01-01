@@ -2,6 +2,8 @@
 // and without run-time imports, so `node --test` can load it.
 
 export interface ComposeHost<A> {
+  /** What is to be stored first; without it there is no list. */
+  before(): Promise<void>;
   /** Resolves with the id of the new draft. */
   compose(asked: A): Promise<string>;
   /** It began, or is over. */
@@ -34,6 +36,8 @@ export class Composing<A> {
     this.run = run;
     this.host.changed(true);
     try {
+      await this.host.before();
+      if (this.run !== run) return;
       const id = await this.host.compose(asked);
       if (this.run !== run) return;
       await this.host.composed(id);
@@ -53,5 +57,23 @@ export class Composing<A> {
     if (this.run === null) return;
     this.run = null;
     this.host.changed(false);
+  }
+}
+
+/** Ticks that are stored one after the other. */
+export class Storing {
+  private readonly waiting = new Set<Promise<void>>();
+  private last: Promise<unknown> = Promise.resolve();
+
+  /** Stores one more, also if the one before it could not be. */
+  add(store: () => Promise<void>): void {
+    const mine = this.last.then(store);
+    this.waiting.add(mine);
+    this.last = mine.catch(() => undefined).then(() => this.waiting.delete(mine));
+  }
+
+  /** Resolves once those are stored that wait now; fails if one of them could not be. */
+  async all(): Promise<void> {
+    await Promise.all(this.waiting);
   }
 }

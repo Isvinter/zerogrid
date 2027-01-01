@@ -26,10 +26,16 @@ function notice(id: string, does: string, label: string, run: () => void): HTMLE
   return box;
 }
 
+/** Other words replace what stood there. The same ones stay: they may be marked to be copied, or being read out. */
+function fill(el: Element, lines: HTMLElement[]): void {
+  const words = (all: Iterable<Element>) => JSON.stringify([...all].map((line) => line.textContent));
+  if (words(el.children) !== words(lines)) el.replaceChildren(...lines);
+}
+
 /** What is told in a notice; without anything it goes. */
-function tell(box: HTMLElement, told: (string | Node)[]): void {
+function tell(box: HTMLElement, told: HTMLElement[]): void {
   box.hidden = told.length === 0;
-  box.firstElementChild!.replaceChildren(...told);
+  fill(box.firstElementChild!, told);
 }
 
 /** The words by themselves, so that a click marks them to be copied. */
@@ -39,7 +45,7 @@ function lostLine({ title, text }: LostWords): HTMLElement {
   return line;
 }
 
-const some = (told: string): string[] => (told === "" ? [] : [told]);
+const some = (told: string): HTMLElement[] => (told === "" ? [] : [make("span", "", told)]);
 
 export class ReviewListNotices {
   /** Belongs to the head: also who scrolled far down has to see it. */
@@ -65,7 +71,7 @@ export class ReviewListNotices {
     tell(this.suspects, some(suspectsText(list.suspects)));
     // Of one that was begun the side bar tells why it waits.
     const told = [...(entry.stage === "draft" ? remarks : []), ...list.hints].map(sentence);
-    this.hints.replaceChildren(...told.map((hint) => make("p", "", hint)));
+    fill(this.hints, told.map((hint) => make("p", "", hint)));
   }
 
   /** Whether another new list can be asked for. */

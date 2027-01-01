@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { ReviewEdits } = await import("../src/review-edits.ts");
-const { leaveOut, move, dayKey, tick } = await import("../src/review-list-logic.ts");
+const { join, leaveOut, move, dayKey, tick } = await import("../src/review-list-logic.ts");
 
 /** A change that is always due. */
 const entitle = (chapter, title) => () => ({ title: { chapter, title } });
@@ -22,6 +22,12 @@ function apply(list, edit) {
   if (what === "title") Object.assign(at(e.chapter), { title: e.title || `Titel ${e.chapter}`, own_title: e.title !== "" });
   if (what === "leave_out_chapter") list.chapters = list.chapters.filter(({ id }) => id !== e.chapter);
   if (what === "leave_out") at(e.day.chapter).days = at(e.day.chapter).days.filter(({ date }) => date !== e.day.date);
+  if (what === "join") {
+    const [[upper, lower]] = [list.chapters.slice(list.chapters.findIndex(({ id }) => id === e.chapter))];
+    upper.days.push(...lower.days);
+    upper.keywords = [upper.keywords, lower.keywords].filter((one) => one !== "").join(", ");
+    list.chapters = list.chapters.filter((one) => one !== lower);
+  }
   if (what === "move") {
     const { chapter: from, date } = e.from.day;
     const taken = at(from).days.find((one) => one.date === date);
@@ -39,7 +45,7 @@ async function rig(t) {
   const told = [];
   const lost = [];
   /** What the page does when a list begins to be put together anew, or that is over. */
-  const page = { renewing: () => undefined };
+  const page = { renewing: () => undefined, titleField: () => null };
   const open = (id) => structuredClone({ entry: { id, title: id }, remarks: [], list: stored.get(id), made: null });
   const later = (what, act) =>
     new Promise((resolve, reject) => {
@@ -57,6 +63,7 @@ async function rig(t) {
       failed: (e, review) => told.push(`${e.code} ${review.entry.id}`),
       gone: (e) => e.code === "not_found",
       renewing: (id) => page.renewing(id),
+      titleField: (id, chapter) => page.titleField(id, chapter),
       lost: (review, words) => lost.push({ id: review.entry.id, words }),
     },
     WAIT,
@@ -359,6 +366,95 @@ test("words on their way behind the new list are told as well", async (t) => {
   r.stored.set("r", regrouped());
   await r.answer();
   assert.deepEqual([r.waiting(), r.lost.length, r.edits.typed("r", "keywords", "a")], [[], 1, null]);
+});
+
+test("of a title that was refused the words are told that stand in its field by now", async (t) => {
+  const r = await rig(t);
+  const fields = { a: " Am See ", b: "" };
+  r.page.titleField = (_, chapter) => fields[chapter] ?? null;
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.type("r", "title", "b", "Im Wald");
+  r.edits.commit("r");
+  await r.settle();
+  for (let i = 0; i < 2; i++) await r.answer("review_text");
+  assert.equal(r.edits.refused("r", "title", "a"), "Am Meer");
+  const gone = { ...fresh(), chapters: [] };
+  const read = r.edits.read("r");
+  r.stored.set("r", gone);
+  await r.settle();
+  await r.answer();
+  await read;
+  // Who emptied it wanted no words.
+  assert.deepEqual(r.lost, [{ id: "r", words: [{ title: "Titel a", text: "Am See" }] }]);
+});
+
+test("of a title that was refused the words as they were are told if its field is not there", async (t) => {
+  const r = await rig(t);
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.commit("r");
+  await r.settle();
+  await r.answer("review_text");
+  const read = r.edits.read("r");
+  r.stored.set("r", regrouped());
+  await r.settle();
+  await r.answer();
+  await read;
+  assert.deepEqual(r.lost, [{ id: "r", words: [{ title: "Titel a", text: "Am Meer" }] }]);
+});
+
+/** "Mit dem nächsten verbinden". */
+const joins = (r, chapter = "a", next = "b") => r.edits.join("r", chapter, join(chapter, next));
+
+test("as long as a chapter gets the next one the page knows that its keywords are to rest", async (t) => {
+  const r = await rig(t);
+  Object.assign(r.list().chapters[1], { keywords: "Regen" });
+  const read = r.edits.read("r");
+  await r.settle();
+  await r.answer();
+  await read;
+  r.edits.type("r", "keywords", "a", "Eis");
+  const drawn = r.shown.length;
+  const joined = joins(r);
+  // Drawn at once, before anything can be typed.
+  assert.deepEqual([r.edits.joining("r", "a"), r.edits.joining("r", "b"), r.edits.renewing("r")], [true, false, false]);
+  assert.equal(r.shown.length, drawn + 1);
+  await r.settle();
+  // What was typed before goes first.
+  assert.deepEqual(r.waiting(), [code({ keywords: { chapter: "a", keywords: "Eis" } })]);
+  await r.answer();
+  assert.equal(r.edits.joining("r", "a"), true);
+  let atTheEnd;
+  const { push } = r.shown;
+  r.shown.push = (...lists) => { atTheEnd = r.edits.joining("r", "a"); return push.apply(r.shown, lists); };
+  await r.answer();
+  assert.deepEqual([await joined, atTheEnd, words(r)], ["made", false, "Eis, Regen"]);
+});
+
+test("the keywords rest no longer if the chapters could not be joined", async (t) => {
+  const r = await rig(t);
+  const joined = joins(r);
+  await r.settle();
+  await r.answer("io");
+  await r.answer();
+  assert.deepEqual([await joined, r.edits.joining("r", "a"), r.told], ["failed", false, ["io r"]]);
+  const again = joins(r);
+  await r.settle();
+  r.edits.forget();
+  assert.equal(r.edits.joining("r", "a"), false);
+  await r.answer();
+  assert.equal(await again, "gone");
+});
+
+test("a chapter whose keywords were refused does not get the next one", async (t) => {
+  const r = await rig(t);
+  Object.assign(r.list().chapters[1], { keywords: "Regen" });
+  r.edits.type("r", "keywords", "a", "Eis");
+  const joined = joins(r);
+  await r.settle();
+  await r.answer("review_text");
+  // Else the words that are still to be stored would take the place of both.
+  assert.deepEqual([await joined, r.waiting(), r.edits.joining("r", "a")], ["none", [], false]);
+  assert.deepEqual([r.told, words(r), r.list().chapters.length], [["review_text r"], "Eis", 2]);
 });
 
 test("nothing is told where nothing was lost", async (t) => {

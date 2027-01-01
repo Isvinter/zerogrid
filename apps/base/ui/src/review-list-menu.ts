@@ -14,6 +14,8 @@ export interface ListMenuHost {
   /** The sport of a tour; `null` if the page does not know it. */
   sportOf(tour: string): Activity | null;
   change(step: logic.ListStep): void;
+  /** Puts the chapter `next` into the one before it. */
+  join(chapter: string, next: string): void;
   rename(key: string): void;
   leaveOut(key: string): void;
   changeSport(tours: string[], sport: Activity): void;
@@ -73,7 +75,7 @@ export class ListMenu {
 
   private join(list: ReviewList, chapter: string): Omit<BarAction, "id"> {
     const { next, fits } = logic.nextToJoin(list, chapter)!;
-    const action = { label: t("reviews.list.join"), run: () => this.host.change(logic.join(chapter, next.id)) };
+    const action = { label: t("reviews.list.join"), run: () => this.host.join(chapter, next.id) };
     return fits ? action : { ...action, disabled: t("reviews.list.join.long") };
   }
 

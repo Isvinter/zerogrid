@@ -32,6 +32,8 @@ export interface Shape {
   renaming: string | null;
   /** The core did not take the title in the field, or the keywords. */
   refused: { title: boolean; keywords: boolean };
+  /** The next chapter is on its way into this one: then the keywords are those of both. */
+  joining: boolean;
 }
 
 const write = (el: HTMLElement, text: string): void => {
@@ -170,7 +172,7 @@ export class GroupRow {
   }
 
   /** `movable`: whether a day can go elsewhere. */
-  update(view: GroupView, { open, renaming, refused }: Shape, movable: (day: string) => boolean): void {
+  update(view: GroupView, { open, renaming, refused, joining }: Shape, movable: (day: string) => boolean): void {
     this.el.toggleAttribute("data-dimmed", view.ticked === false);
     write(this.title, view.title);
     write(this.facts, view.facts);
@@ -188,6 +190,7 @@ export class GroupRow {
     // while it has the focus: joining chapters gives it the words of both.
     const words = (this.isChapter ? this.host.typed(this.key) : null) ?? view.keywords ?? "";
     if (this.words.value !== words) this.words.value = words;
+    this.words.inert = joining;
     this.body.hidden = !open;
     // What is closed is drawn when it is opened: it takes time.
     if (open) this.showDays(view.days, movable);

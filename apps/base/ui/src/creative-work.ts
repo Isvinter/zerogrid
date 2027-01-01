@@ -62,8 +62,8 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
   private awaited: string | null = null;
   /** The one just ordered, until its page stands. */
   private opening: string | null = null;
-  /** The one whose end was told outside its page. */
-  private told: { id: string; takeBack: () => void } | null = null;
+  /** Takes back what was told of the end of one outside its page, by id: it is opened, or made again. */
+  private readonly told = new Map<string, () => void>();
   /** Why those wait that did not simply stop, by id. */
   private reasons = new Map<string, string[]>();
   /** Counts the readings of the list: only the newest answer counts. */
@@ -130,7 +130,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     this.shown = open;
     this.opened(open, other);
     this.renderShown();
-    if (this.told?.id === id) this.told.takeBack();
+    this.told.get(id)?.();
     const comes = this.host.current() !== this.ownPage;
     if (comes) this.host.show(this.ownPage);
     // Also if a button went with the redraw that had the focus.
@@ -245,8 +245,8 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
     if ((before === null) !== (running === null)) this.list.madeChanged();
     const said = running === null ? "" : this.progressOf(running);
     if (running !== null) {
-      this.inRow.update(running, said, this.stopping);
-      this.onPage.update(running, said, this.stopping);
+      this.told.get(workOf(running))?.();
+      for (const box of [this.inRow, this.onPage]) box.update(running, said, this.stopping);
     }
     // Said once for each stage: every photo would be too much to listen to.
     const same = running !== null && before !== null && running.stage === before.stage && workOf(running) === workOf(before);
@@ -288,7 +288,7 @@ export abstract class WorkView<E extends WorkEntry, R extends RunningWork, O ext
       entry.stage === "finished"
         ? t(`${this.many}.finished`, { title: this.titleOf(entry) })
         : t(`${this.many}.waits`, { reason: haltText(entry.stage, this.reasons.get(id) ?? [], this.many) });
-    this.told = { id, takeBack: this.host.tell(text, { label: t("books.open"), run: () => this.open(id) }) };
+    this.told.set(id, this.host.tell(text, { label: t("books.open"), run: () => this.open(id) }));
   }
 
   private async cancel(): Promise<void> {
