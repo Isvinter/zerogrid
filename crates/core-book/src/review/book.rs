@@ -1,16 +1,19 @@
 //! A review as data: all that is chosen and written is stored, only crops, sizes and
 //! places are reckoned whenever a page is set.
 
-use std::collections::BTreeMap;
-use std::fmt;
+mod debug;
+mod pages;
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub use self::pages::blank_pages;
+
 use super::{MapPage, ReviewKind, ReviewOrder};
-use crate::calendar::fields::{HEIGHT, fields_in};
-use crate::calendar::{CalendarPhoto, Cut, cover_field};
-use crate::templates::Rect;
+use crate::calendar::fields::HEIGHT;
+use crate::calendar::{CalendarPhoto, Cut};
 
 /// Of the shape a [`Review`] is stored in; to be raised when it changes, but for a
 /// field that has a default.
@@ -18,7 +21,7 @@ pub const REVIEW_VERSION: u32 = 1;
 
 /// Of the photos on a page of them, in mm; the strip is below.
 pub(super) const PHOTOS_HEIGHT: f32 = 186.0;
-const PHOTOS_GAP: f32 = 1.6;
+pub(super) const PHOTOS_GAP: f32 = 1.6;
 /// How wide the photo at the beginning of a chapter is.
 const OPENER_WIDTH: f32 = 197.0;
 const OPENER_PORTRAIT: f32 = 150.0;
@@ -39,8 +42,11 @@ pub struct Review {
     pub chapters: Vec<ReviewChapter>,
     pub closing: ClosingPage,
     /// Also those kept to choose from. Their `months` are the chapters they were
-    /// shortlisted for.
+    /// shortlisted for, by their place in `chapters`.
     pub photos: BTreeMap<Uuid, CalendarPhoto>,
+    /// Which of the page of numbers, the map and the last page the user does not want.
+    #[serde(default)]
+    pub hidden: BTreeSet<ReviewPage>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -49,6 +55,9 @@ pub struct CoverPage {
     pub title: String,
     pub below: String,
     pub colour: [u8; 3],
+    /// Whether the user chose the colour.
+    #[serde(default)]
+    pub picked: bool,
 }
 
 /// The year in numbers; empty without a tour and a flight that count.
@@ -132,8 +141,17 @@ pub struct ReviewChapter {
     pub way: Vec<Vec<[f32; 2]>>,
     pub pages: Vec<PhotoPage>,
     /// Of a month: without a page to open it, its title is in the strip of its first
-    /// page.
+    /// page with a photo.
     pub month: bool,
+    /// What the user wrote instead of `title`, which stays as it was made.
+    #[serde(default)]
+    pub own_title: Option<String>,
+    /// And instead of `text`; an empty one is none.
+    #[serde(default)]
+    pub own_text: Option<String>,
+    /// Whether the user chose the colour.
+    #[serde(default)]
+    pub picked: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +162,28 @@ pub struct PhotoPage {
     pub date: String,
     pub place: String,
     pub values: String,
+    /// Whether the user chose the cut.
+    #[serde(default)]
+    pub cut_picked: bool,
+    /// What the user wrote instead of `place`; an empty one is none.
+    #[serde(default)]
+    pub own_place: Option<String>,
+    #[serde(default)]
+    pub made_as: MadeAs,
+}
+
+/// Which page of its chapter a page was when the review was made, as pages come and go.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MadeAs {
+    /// In a review that was stored without and that nobody changed since: the one at its
+    /// own place.
+    #[default]
+    Unknown,
+    /// Counted from 0.
+    Page(usize),
+    /// None; the user added it.
+    Added,
 }
 
 /// A page of a review. Chapters and their pages count from 0.
@@ -170,224 +210,6 @@ impl ClosingPage {
         let between = self.between.as_ref();
         let bars = between.is_some_and(|between| !between.months.is_empty());
         !bars && self.most.is_empty() && self.others.is_empty()
-    }
-}
-
-impl ReviewChapter {
-    /// Which of its pages have a photo; the others are left out.
-    pub(super) fn with_photos(&self) -> impl Iterator<Item = usize> {
-        let pages = self.pages.iter().enumerate();
-        let pages = pages.filter(|(_, page)| page.photos.iter().any(Option::is_some));
-        pages.map(|(at, _)| at)
-    }
-}
-
-impl Review {
-    /// All in their order, without those that would be empty. A book for the family
-    /// counts nothing.
-    pub fn pages(&self) -> Vec<ReviewPage> {
-        let counts = self.order.kind != ReviewKind::Family;
-        let mut pages = vec![ReviewPage::Cover];
-        if counts && !self.numbers.is_empty() {
-            pages.push(ReviewPage::Numbers);
-        }
-        if self.map.is_some() {
-            pages.push(ReviewPage::Map);
-        }
-        for (at, chapter) in self.chapters.iter().enumerate() {
-            if !chapter.month {
-                pages.push(ReviewPage::Opener(at));
-            }
-            let photos = chapter.with_photos();
-            pages.extend(photos.map(|page| ReviewPage::Photos(at, page)));
-        }
-        if counts && !self.closing.is_empty() {
-            pages.push(ReviewPage::Closing);
-        }
-        pages
-    }
-
-    /// What the user calls a chapter, which counts from 0 here.
-    pub fn number_of(&self, chapter: usize) -> usize {
-        let known = self.chapters.get(chapter).map(|chapter| chapter.number);
-        known.filter(|number| *number > 0).unwrap_or(chapter + 1)
-    }
-
-    /// What the user calls a page, without anything private.
-    pub fn page_name(&self, page: ReviewPage) -> String {
-        match page {
-            ReviewPage::Cover => "Deckblatt".to_owned(),
-            ReviewPage::Numbers => "Das Jahr in Zahlen".to_owned(),
-            ReviewPage::Map => "Das Jahr auf der Karte".to_owned(),
-            ReviewPage::Opener(chapter) => {
-                format!("Kapitel {}, Anfang", self.number_of(chapter))
-            }
-            ReviewPage::Photos(chapter, page) => {
-                // As one counts them in the book.
-                let of = self.chapters.get(chapter);
-                let before = of.map_or(page, |of| of.with_photos().filter(|at| *at < page).count());
-                format!(
-                    "Kapitel {}, Fotoseite {}",
-                    self.number_of(chapter),
-                    before + 1
-                )
-            }
-            ReviewPage::Closing => "Schlussseite".to_owned(),
-        }
-    }
-
-    /// Where photos lie on a page, in mm; none for a page there is not.
-    pub(super) fn fields_on(&self, page: ReviewPage) -> Vec<(Rect, Option<Uuid>)> {
-        let portrait = |photo: Uuid| {
-            let known = self.photos.get(&photo);
-            known.is_some_and(|photo| photo.height > photo.width)
-        };
-        let beside = |photo: Option<Uuid>, w: fn(bool) -> f32| {
-            let field = |photo| Rect {
-                x: 0.0,
-                y: 0.0,
-                w: w(portrait(photo)),
-                h: HEIGHT,
-            };
-            Vec::from_iter(photo.map(|photo| (field(photo), Some(photo))))
-        };
-        match page {
-            ReviewPage::Cover => beside(self.cover.photo, |portrait| cover_field(portrait).w),
-            ReviewPage::Numbers => beside(self.numbers.photo, |_| NUMBERS_WIDTH),
-            ReviewPage::Opener(chapter) => {
-                let photo = self.chapters.get(chapter).and_then(|c| c.opener);
-                beside(photo, |portrait| match portrait {
-                    true => OPENER_PORTRAIT,
-                    false => OPENER_WIDTH,
-                })
-            }
-            ReviewPage::Photos(chapter, page) => {
-                let chapter = self.chapters.get(chapter);
-                let Some(page) = chapter.and_then(|c| c.pages.get(page)) else {
-                    return Vec::new();
-                };
-                let photos = page.photos.iter().copied().chain(std::iter::repeat(None));
-                let fields = fields_in(page.cut, PHOTOS_HEIGHT, PHOTOS_GAP);
-                fields.into_iter().zip(photos).collect()
-            }
-            ReviewPage::Map | ReviewPage::Closing => Vec::new(),
-        }
-    }
-}
-
-/// How many empty pages a print has at its end, as print shops want a multiple of
-/// four.
-pub fn blank_pages(review: &Review) -> usize {
-    let pages = review.pages().len();
-    pages.next_multiple_of(4) - pages
-}
-
-/// Without title, days and texts, which are private.
-impl fmt::Debug for Review {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("Review")
-            .field("version", &self.version)
-            .field("id", &self.id)
-            .field("order", &self.order)
-            .field("cover", &self.cover)
-            .field("numbers", &self.numbers)
-            .field("map", &self.map)
-            .field("chapters", &self.chapters)
-            .field("closing", &self.closing)
-            .field("photos", &self.photos.len())
-            .finish()
-    }
-}
-
-/// Without title and the line below, which are private.
-impl fmt::Debug for CoverPage {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("CoverPage")
-            .field("photo", &self.photo)
-            .field("colour", &self.colour)
-            .finish_non_exhaustive()
-    }
-}
-
-/// How much there is of each; the numbers are private.
-impl fmt::Debug for NumbersPage {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("NumbersPage")
-            .field("photo", &self.photo)
-            .field("figures", &self.figures.len())
-            .field("rows", &self.rows.len())
-            .field("has_unrecorded", &!self.unrecorded.is_empty())
-            .finish()
-    }
-}
-
-impl fmt::Debug for SportLine {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("SportLine").finish_non_exhaustive()
-    }
-}
-
-/// How much there is of each; the numbers are private.
-impl fmt::Debug for ClosingPage {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("ClosingPage")
-            .field("between", &self.between)
-            .field("most", &self.most.len())
-            .field("others", &self.others.len())
-            .finish()
-    }
-}
-
-impl fmt::Debug for BetweenBars {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("BetweenBars")
-            .field("months", &self.months.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl fmt::Debug for MonthBar {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("MonthBar").finish_non_exhaustive()
-    }
-}
-
-impl fmt::Debug for MostLine {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("MostLine")
-            .field("has_far", &self.far.is_some())
-            .field("has_up", &self.up.is_some())
-            .finish_non_exhaustive()
-    }
-}
-
-impl fmt::Debug for Best {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("Best").finish_non_exhaustive()
-    }
-}
-
-/// Without texts and way, which are private.
-impl fmt::Debug for ReviewChapter {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("ReviewChapter")
-            .field("text_chars", &self.text.chars().count())
-            .field("colour", &self.colour)
-            .field("opener", &self.opener)
-            .field("way", &self.way.len())
-            .field("pages", &self.pages)
-            .field("month", &self.month)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Without date, place and values, which are private.
-impl fmt::Debug for PhotoPage {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("PhotoPage")
-            .field("cut", &self.cut)
-            .field("photos", &self.photos)
-            .finish_non_exhaustive()
     }
 }
 

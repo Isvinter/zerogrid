@@ -11,8 +11,8 @@ use crate::review::named::told as told_place;
 use crate::review::telling::testing::{Made, peak, town};
 use crate::review::testing::{at, date, flight, km, outlined, photo, tour};
 use crate::review::{
-    Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, PhotoPage, Review, ReviewChapter,
-    ReviewInput, ReviewKind, ReviewTour,
+    Chapter, ChapterKind, DayKind, MadeAs, Named, Outline, OutlineDay, PhotoPage, Review,
+    ReviewChapter, ReviewInput, ReviewKind, ReviewTour,
 };
 use crate::when::LocalTime;
 
@@ -204,7 +204,7 @@ impl Finished {
                 self.review.photos.insert(of_day(month, day, n), photo);
             }
         }
-        let pages = pages.iter().map(|photos| PhotoPage {
+        let pages = pages.iter().enumerate().map(|(at, photos)| PhotoPage {
             cut: Cut::of(photos.len())[0],
             photos: photos
                 .iter()
@@ -213,6 +213,9 @@ impl Finished {
             date: String::new(),
             place: String::new(),
             values: String::new(),
+            cut_picked: false,
+            own_place: None,
+            made_as: MadeAs::Page(at),
         });
         self.review.chapters.push(ReviewChapter {
             number,

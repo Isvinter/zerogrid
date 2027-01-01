@@ -109,7 +109,7 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     say(&format!(
         "Fertig: {} ({}, {})",
         target.pdf.display(),
-        count(review.pages().len() + blanks, "Seite", "Seiten"),
+        count(review.printed().len() + blanks, "Seite", "Seiten"),
         size_of(&pdf),
     ));
     say_all("Zu beachten:", &remarks);
@@ -392,7 +392,7 @@ fn produced(
 /// As "01-deckblatt.jpg" and "05-kapitel-1-fotos.jpg", so that they lie in order.
 fn write_pages(review: &Review, work: &Path, folder: &Path) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| not_written(folder, &e))?;
-    for (page, number) in review.pages().into_iter().zip(1..) {
+    for (page, number) in review.printed().into_iter().zip(1..) {
         let name = match page {
             ReviewPage::Cover => "deckblatt".to_owned(),
             ReviewPage::Numbers => "zahlen".to_owned(),

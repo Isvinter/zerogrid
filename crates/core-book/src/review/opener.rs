@@ -45,12 +45,12 @@ pub(super) fn opener(chapter: &ReviewChapter, photo: f32) -> Leaf {
     let look = |size, bold, ink| Look { size, bold, ink };
 
     let texts = [
-        &chapter.title,
+        chapter.shown_title(),
         &chapter.when,
-        &chapter.text,
+        chapter.shown_text(),
         &chapter.values,
     ];
-    let [title_text, when, text, values] = texts.map(|text| clean(text));
+    let [title_text, when, text, values] = texts.map(clean);
     // Little on an empty page is in its middle.
     let is_bare = photo <= 0.0 && text.is_empty() && values.is_empty();
     let (at, anchor) = if is_bare {

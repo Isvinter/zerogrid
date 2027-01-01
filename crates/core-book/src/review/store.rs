@@ -102,7 +102,7 @@ impl Reviews {
             Ok(review) => ReviewEntry {
                 unread: None,
                 cover: Some(review_page_key(&review, ReviewPage::Cover)),
-                pages: review.pages().len(),
+                pages: review.printed().len(),
                 title: review.cover.title,
                 ..entry
             },

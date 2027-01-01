@@ -33,7 +33,7 @@ impl Reviews {
         target.write(&pdf)?;
         let coarse = coarse(&review).into_iter();
         Ok(SavedPdf {
-            pages: review.pages().len() + blanks,
+            pages: review.printed().len() + blanks,
             coarse: coarse
                 .map(|(page, dpi)| (review.page_name(page), dpi))
                 .collect(),

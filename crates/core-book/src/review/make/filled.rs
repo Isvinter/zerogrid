@@ -1,6 +1,6 @@
 //! Puts together the pages of a review.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use core_track::Activity;
 use uuid::Uuid;
@@ -8,9 +8,9 @@ use uuid::Uuid;
 use super::super::naming::Sort;
 use super::super::told::tell;
 use super::super::{
-    Chapter, ChapterKind, CoverPage, MapPage, OutlineDay, PhotoPage, PlannedChapter, PlannedPages,
-    REVIEW_VERSION, Review, ReviewChapter, ReviewKind, Standing, chapter_values, closing,
-    days_line, numbers, told_of, way_of,
+    Chapter, ChapterKind, CoverPage, MadeAs, MapPage, OutlineDay, PhotoPage, PlannedChapter,
+    PlannedPages, REVIEW_VERSION, Review, ReviewChapter, ReviewKind, Standing, chapter_values,
+    closing, days_line, numbers, told_of, way_of,
 };
 use super::Source;
 use crate::calendar::CalendarPhoto;
@@ -53,12 +53,14 @@ impl Source<'_> {
                 title: self.order.title.clone(),
                 below: self.order.below.clone(),
                 colour: [0; 3],
+                picked: false,
             },
             numbers,
             map,
             chapters: chapters.collect(),
             closing: closing(self.input, self.outline, self.named),
             photos,
+            hidden: BTreeSet::new(),
         };
         let told = told_of(&review, self.outline, self.input, self.named);
         for chapter in 0..review.chapters.len() {
@@ -71,12 +73,15 @@ impl Source<'_> {
     fn chapter(&self, chapter: &Chapter, planned: &PlannedChapter) -> ReviewChapter {
         let days: Vec<&OutlineDay> = ticked(chapter).collect();
         let pages = planned.pages.iter().filter(|page| !page.photos.is_empty());
-        let pages = pages.map(|page| PhotoPage {
+        let pages = pages.enumerate().map(|(at, page)| PhotoPage {
             cut: page.cut,
             photos: page.photos.iter().copied().map(Some).collect(),
             date: String::new(),
             place: String::new(),
             values: String::new(),
+            cut_picked: false,
+            own_place: None,
+            made_as: MadeAs::Page(at),
         });
         ReviewChapter {
             title: chapter.title.clone(),

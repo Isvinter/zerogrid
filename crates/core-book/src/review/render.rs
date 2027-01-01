@@ -53,7 +53,7 @@ fn whole(review: &Review, dir: &Path, purpose: Purpose) -> Result<Typeset, BookE
         Purpose::Screen => 0,
         Purpose::Print => blank_pages(review),
     };
-    set(review, &review.pages(), blanks, dir, dpi, bleed)
+    set(review, &review.printed(), blanks, dir, dpi, bleed)
 }
 
 /// A page as JPEG, as it is in the PDF for the screen. `dir` is as in [`review_pdf`].
@@ -125,7 +125,7 @@ pub fn coarse(review: &Review) -> Vec<(ReviewPage, u32)> {
             (dpi < COARSE_DPI).then_some((page, dpi))
         })
     };
-    review.pages().into_iter().flat_map(on_page).collect()
+    review.printed().into_iter().flat_map(on_page).collect()
 }
 
 /// An error with the page it is on, as the user knows it.

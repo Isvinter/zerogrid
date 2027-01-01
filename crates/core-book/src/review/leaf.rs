@@ -142,8 +142,9 @@ pub(super) fn leaf(review: &Review, page: ReviewPage, bleed: f32) -> Result<Leaf
         ReviewPage::Opener(chapter) => opener(&review.chapters[chapter], photo),
         ReviewPage::Photos(chapter, page) => {
             let chapter = &review.chapters[chapter];
-            let is_first = chapter.with_photos().next() == Some(page);
-            let title = (chapter.month && is_first).then_some(&*chapter.title);
+            // If none is printed, the first one shows it.
+            let is_first = chapter.first_with_photo().unwrap_or(0) == page;
+            let title = (chapter.month && is_first).then_some(chapter.shown_title());
             strip(&chapter.pages[page], title, chapter.colour)
         }
         ReviewPage::Map => Leaf {
@@ -283,7 +284,7 @@ fn strip(page: &PhotoPage, month: Option<&str>, colour: [u8; 3]) -> Leaf {
         leaf.write((left, alone(size)), 0.0, &month, look);
         left += width(&month, true) * size + APART;
     }
-    let [date, place] = [&page.date, &page.place].map(|text| clean(text));
+    let [date, place] = [&page.date, page.shown_place()].map(clean);
     let (date, date_size) = in_line(&date, true, DATE, right - left);
     let (place, place_size) = in_line(&place, false, PLACE, right - left);
     let (date_line, place_line) = match date.is_empty() || place.is_empty() {

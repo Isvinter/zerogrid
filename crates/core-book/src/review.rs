@@ -63,7 +63,7 @@ mod words;
 mod writing;
 
 pub use book::{
-    Best, BetweenBars, ClosingPage, CoverPage, MonthBar, MostLine, NumbersPage, PhotoPage,
+    Best, BetweenBars, ClosingPage, CoverPage, MadeAs, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,
 };
 pub use chapter_text::{ChapterText, ChapterTexts, Reading};
