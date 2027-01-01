@@ -88,6 +88,7 @@ pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
     next.hints = fresh.hints;
     settle(&mut next);
     next.hints.extend(lost(old, &next).then(|| LOST.to_owned()));
+    next.hints.extend(newly_left_out(old, &next));
     propose_titles(&mut next, input);
     next
 }
@@ -303,6 +304,23 @@ fn lost(old: &Outline, next: &Outline) -> bool {
         own.map(|chapter| chapter.id).collect::<HashSet<Uuid>>()
     };
     !all(old).is_subset(&all(next))
+}
+
+/// Told of recordings that are with what the user left out, where nobody looks for them.
+fn newly_left_out(old: &Outline, next: &Outline) -> Option<String> {
+    let recorded = |outline: &Outline| {
+        let days = outline.left_out.iter().map(|left| &left.day);
+        let recorded = days.flat_map(OutlineDay::recordings);
+        recorded.copied().collect::<HashSet<Uuid>>()
+    };
+    let told = match recorded(next).difference(&recorded(old)).count() {
+        0 => return None,
+        1 => "1 Aufzeichnung steht".to_owned(),
+        n => format!("{n} Aufzeichnungen stehen"),
+    };
+    Some(format!(
+        "{told} jetzt unter „Weggelassen“, weil dort schon etwas von ihrem Tag steht"
+    ))
 }
 
 #[cfg(test)]
