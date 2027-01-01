@@ -923,6 +923,9 @@ steht ab jetzt in „Kreativ“ als „Entwurf“.
 - **Einen Tag in ein anderes Kapitel bringen:** am Griff ziehen; am oberen und unteren Rand läuft die Liste mit,
   `Escape` bricht ab. Ohne Maus: „⋯ → In ein anderes Kapitel …“. Dort gibt es auch „Eigenes Kapitel“. So kommt auch eine
   Aufzeichnung aus „Dazwischen“ oder ein Tag aus „Weitere Tage“ zu eigenen Seiten.
+- **Die Fotos eines Tages ansehen:** Ein Klick auf „12 Fotos“ klappt sie unter dem Tag als kleine Bilder auf, ein Klick
+  auf ein Bild zeigt es groß. Die Pfeiltasten blättern durch den Tag, `Escape` führt zurück. Das ändert nichts an der
+  Liste.
 - **Verbinden und teilen:** „⋯ → Mit dem nächsten verbinden“ beim Kapitel, „⋯ → Kapitel ab hier teilen“ beim Tag. Mit
   Monaten geht das nicht.
 - **„⋯ → Art ändern …“** berichtigt einen Tag ohne Aufzeichnung, nur für diesen Rückblick.

@@ -13,7 +13,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::Photos;
-use super::find::{civil_of, local_of};
+use super::find::{Hit, civil_of, local_of};
 use crate::books::owner_of;
 use crate::error::{CommandError, CommandResult};
 use crate::photo_labels::{LabelView, to_tour};
@@ -120,6 +120,32 @@ impl Photos {
         }
         let known = self.library()?.tour_print(owner, media)?;
         Ok(known.map_or_else(Vec::new, |known| self.names_on(owner, &known.print)))
+    }
+
+    /// Where the picture of a photo of a review is. That names a content once, by a photo of a
+    /// tour if it is one, and the file of that one may be gone: then it is that of another
+    /// photo with the same content. The caller sees to it that the account does not change.
+    pub fn picture_of(&self, app: &App, owner: Owner, id: Uuid) -> CommandResult<Hit> {
+        let of_tour = |id| Hit { id, tour: true };
+        let is_here = |id: &Uuid| app.photo_file(*id).is_some();
+        if is_here(&id) {
+            return Ok(of_tour(id));
+        }
+        let library = self.library()?;
+        let found = match library.content(owner, id)? {
+            Some(content) => Some(content),
+            None => library.twin_of(owner, id)?,
+        };
+        if let Some(content) = found {
+            return Ok(Hit {
+                id: content.id,
+                tour: false,
+            });
+        }
+        let print = library.tour_print(owner, id)?.map(|known| known.print);
+        let others = print.map(|print| library.tours_with(owner, &print));
+        let others = others.transpose()?.unwrap_or_default();
+        Ok(of_tour(others.into_iter().find(is_here).unwrap_or(id)))
     }
 
     /// `not_found` for photos of others, too.

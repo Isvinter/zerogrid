@@ -2,16 +2,13 @@
  * A photo of the area "Fotos" in large, over the grid: when it was taken, what
  * it shows, and its tour or its file. The arrows leaf through what was found.
  */
-import { isCommandError, library, libraryUrl, type FacesState, type LibraryHit, type LibraryPhotoInfo } from "./api";
+import { isCommandError, library, type FacesState, type LibraryHit, type LibraryPhotoInfo } from "./api";
 import { button, make } from "./gear-form";
 import { t } from "./i18n";
-import { PHOTO_ICONS, PHOTO_MISSING } from "./icons";
-import { LargePicture } from "./large-picture";
+import { LargePhoto, say } from "./large-photo";
 import { dateLine, keyOf, noteOf } from "./library-logic";
-import { leaveOnEscape } from "./message-preview";
 import { PhotoPeople } from "./photo-people";
 import { ShownLabel } from "./photo-search-logic";
-import { typing } from "./photos";
 
 export interface LibraryPhotoHost {
   neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null;
@@ -33,120 +30,63 @@ export interface LibraryPhotoHost {
   showError(e: unknown): void;
 }
 
-export class LibraryPhoto {
-  private readonly el = make("div", "library-photo");
-  private readonly date = make("strong");
-  private readonly stage = make("div", "library-photo-stage");
-  private readonly frame = make("div", "library-photo-picture");
-  private readonly picture: LargePicture<HTMLImageElement>;
+export class LibraryPhoto extends LargePhoto<LibraryHit> {
   private readonly note = make("p", "zg-status");
   private readonly sentence = make("p");
   private readonly words = make("p", "library-photo-words");
   private readonly where = make("span");
   private readonly toTour = button("library-to-tour", t("library.to_tour"));
   private readonly showFile = button("library-show-file", t("library.show_file"));
-  private readonly before: HTMLButtonElement;
-  private readonly after: HTMLButtonElement;
   private readonly asked: ShownLabel<LibraryPhotoInfo | "unknown">;
   private readonly people: PhotoPeople;
-  private hit: LibraryHit | null = null;
   private info: LibraryPhotoInfo | null = null;
   /** The last answer as `noteOf` takes it; `undefined`: there is none yet. */
   private told: LibraryPhotoInfo | "unknown" | null | undefined;
-  /** Counts the photos: what comes late for another one is dropped. */
-  private turn = 0;
 
   /** `below`: what the view covers, out of reach while it is open. */
   constructor(
     pane: HTMLElement,
-    private readonly below: readonly HTMLElement[],
+    below: readonly HTMLElement[],
     private readonly host: LibraryPhotoHost,
   ) {
+    super("library", below);
     this.asked = new ShownLabel<LibraryPhotoInfo | "unknown">({
       ask: () => this.ask(this.hit!),
       wait: () => this.clearText(),
       show: (told) => this.show(told),
-    });
-    this.picture = new LargePicture({
-      make: () => {
-        const made = make("img");
-        made.alt = host.nameOf(this.hit!);
-        return made;
-      },
-      put: (picture, full) => this.put(picture, full),
-      smallFailed: () => (this.frame.innerHTML = PHOTO_MISSING),
-      told: () => this.drawNote(),
     });
     this.people = new PhotoPeople("library", {
       store: (face, run) => host.store(face, run),
       focusLost: () => this.el.focus({ preventScroll: true }),
       showError: (e) => host.showError(e),
     });
-    const { el } = this;
-    el.hidden = true;
-    el.tabIndex = -1;
-    el.setAttribute("role", "dialog");
-    el.setAttribute("aria-label", t("library.large"));
-    const icon = (id: string, name: "close" | "prev" | "next", run: () => void) => {
-      const made = button(id, "");
-      made.className = "icon";
-      made.innerHTML = PHOTO_ICONS[name];
-      made.title = t(`photos.${name}`);
-      made.setAttribute("aria-label", t(`photos.${name}`));
-      made.addEventListener("click", run);
-      return made;
-    };
-    this.before = icon("library-photo-prev", "prev", () => this.step(-1));
-    this.after = icon("library-photo-next", "next", () => this.step(1));
-    const head = make("header");
-    // Said with each photo, also while leafing.
-    head.setAttribute("aria-live", "polite");
-    head.append(this.date, icon("library-photo-close", "close", () => this.close(true)));
-    this.stage.append(this.before, this.frame, this.people.layer, this.after);
+    this.frame.after(this.people.layer);
     const text = make("div", "library-photo-text");
     text.setAttribute("aria-live", "polite");
     text.append(this.note, this.sentence, this.words);
     const foot = make("footer");
     foot.append(this.where, this.toTour, this.showFile);
-    el.append(head, this.stage, text, this.people.el, foot);
-    pane.append(el);
+    this.el.append(text, this.people.el, foot);
+    pane.append(this.el);
     this.toTour.addEventListener("click", () => {
       if (this.info?.tour && this.hit) host.openTour(this.info.tour[0], this.hit.id);
     });
     this.showFile.addEventListener("click", () => void this.reveal());
-    leaveOnEscape(() => this.hit !== null, () => this.close(true));
-    document.addEventListener("keydown", (e) => this.key(e));
   }
 
-  get isOpen(): boolean {
-    return this.hit !== null;
-  }
-
-  open(hit: LibraryHit): void {
-    this.hit = hit;
-    this.el.hidden = false;
-    for (const el of this.below) el.inert = true;
-    this.turnTo(hit);
-    this.el.focus({ preventScroll: true });
-  }
-
-  /** `focus`: if it is in the view, it goes back to the photo in the grid. */
-  close(focus: boolean): void {
-    if (this.hit === null) return;
+  protected override leaves(): void {
     // With the focus in its field that goes back to the face first.
     this.people.leave();
-    // Nobody has the focus after a click on something that takes none.
-    const inside = document.activeElement === document.body || this.el.contains(document.activeElement);
-    this.hit = null;
-    this.turn++;
-    this.picture.drop();
+  }
+
+  protected override cleared(): void {
     this.asked.of(null);
     this.people.of(null);
     this.clearText();
-    this.frame.replaceChildren();
-    this.el.hidden = true;
-    for (const el of this.below) el.inert = false;
-    this.host.closed(focus && inside);
+  }
+
+  protected closed(_hit: LibraryHit, focus: boolean): void {
+    this.host.closed(focus);
   }
 
   /** Another account is open, or nobody is known any more. */
@@ -186,41 +126,26 @@ export class LibraryPhoto {
     }
   }
 
-  private key(e: KeyboardEvent): void {
-    const by = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : null;
-    if (by === null || this.hit === null || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    if (typing(e.target) || document.querySelector("dialog[open]")) return;
-    e.preventDefault();
-    this.step(by);
+  protected neighbour(hit: LibraryHit, by: 1 | -1): LibraryHit | null {
+    return this.host.neighbour(hit, by);
   }
 
-  private step(by: 1 | -1): void {
-    const next = this.hit && this.host.neighbour(this.hit, by);
-    if (next) this.turnTo(next);
+  protected nameOf(hit: LibraryHit): string {
+    return this.host.nameOf(hit);
   }
 
-  private turnTo(hit: LibraryHit): void {
-    this.hit = hit;
-    this.turn++;
-    this.picture.show({ small: libraryUrl(hit, true), full: libraryUrl(hit) });
+  protected turned(hit: LibraryHit): void {
     this.asked.of(keyOf(hit));
     this.people.of(hit);
     this.host.shown(hit);
-    this.drawArrows(hit);
   }
 
-  private drawArrows(hit: LibraryHit): void {
-    const focused = document.activeElement;
-    this.before.disabled = this.host.neighbour(hit, -1) === null;
-    this.after.disabled = this.host.neighbour(hit, 1) === null;
-    // A button that cannot be used loses the focus, and the keys with it.
-    if ((focused === this.before && this.before.disabled) || (focused === this.after && this.after.disabled)) {
-      this.el.focus({ preventScroll: true });
-    }
+  protected pictureTold(): void {
+    this.drawNote();
   }
 
-  private put(picture: HTMLImageElement, full: boolean): void {
-    this.frame.replaceChildren(picture);
+  protected override put(picture: HTMLImageElement, full: boolean): void {
+    super.put(picture, full);
     this.people.picture(picture);
     if (full) this.host.pictured();
     else picture.addEventListener("load", () => picture.isConnected && this.host.pictured());
@@ -285,10 +210,4 @@ export class LibraryPhoto {
       this.again();
     }
   }
-}
-
-/** Sets a text only if it is another one; without any the line goes. */
-function say(el: HTMLElement, text: string): void {
-  if (el.textContent !== text) el.textContent = text;
-  el.hidden = text === "";
 }

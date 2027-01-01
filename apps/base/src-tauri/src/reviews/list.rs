@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use core_book::review::{
-    Outline, OutlineEdit, ReviewAsked, StoredOutline, apply_outline, outline, renewed,
+    Outline, OutlineEdit, OutlineEditError, ReviewAsked, StoredOutline, apply_outline, outline,
+    renewed,
 };
 use core_book::{StoreError, Unread};
 use core_storage::Scope;
 use uuid::Uuid;
 
-use super::forms::{self, OpenReview};
+use super::forms::{self, DayPhoto, OpenReview, RowAt};
 use super::gathered::{Gathered, Sources};
 use super::{Reviews, account_changed, checked, failed, not_found, nothing, refused};
 use crate::books::owner_of;
@@ -150,6 +151,52 @@ impl Reviews {
             list: Some(list),
             ..open
         })
+    }
+
+    /// The photos of a row that are there, as many as the list says.
+    pub(super) fn day_photos(
+        &self,
+        from: &Sources,
+        id: Uuid,
+        row: RowAt,
+    ) -> CommandResult<Vec<DayPhoto>> {
+        self.day_photos_while(from, id, row, || {})
+    }
+
+    /// With what happens `meanwhile`, for tests.
+    pub(super) fn day_photos_while(
+        &self,
+        from: &Sources,
+        id: Uuid,
+        row: RowAt,
+        meanwhile: impl FnOnce(),
+    ) -> CommandResult<Vec<DayPhoto>> {
+        let scope = from.scope();
+        let asked = self.changeable(scope, id)?;
+        // That of the list in sight, whatever changed since.
+        let gathered = match self.gathered.of(scope, id) {
+            Some(kept) => kept,
+            None => {
+                let gathered = self.gather_anew(from, scope, id, &asked, meanwhile)?;
+                // It may have come into memory after a run let go of it.
+                let still = self.changeable(scope, id);
+                still.inspect_err(|_| self.gathered.forget_one(id))?;
+                gathered
+            }
+        };
+        let list = self.store.outline(id).map_err(failed)?;
+        let photos = forms::photos_at(row, &list.outline, &gathered.input);
+        let photos = photos.ok_or_else(|| refused(OutlineEditError::NotHere))?;
+        let owner = owner_of(scope)?;
+        let shown = photos.into_iter().map(|photo| {
+            let hit = from.photos.picture_of(from.app, owner, photo.offer.id)?;
+            Ok(DayPhoto::of(photo, hit))
+        });
+        let shown = shown.collect::<CommandResult<_>>()?;
+        match from.scope() == scope {
+            true => Ok(shown),
+            false => Err(account_changed()),
+        }
     }
 
     /// Changes the list and gives the review back. A refused change changes nothing.

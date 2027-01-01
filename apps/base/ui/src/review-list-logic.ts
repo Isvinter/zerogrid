@@ -4,7 +4,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its `t`
 // once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { Activity, BookModels, GuessedDayKind, ReviewAt, ReviewChapter, ReviewDay, ReviewEdit, ReviewList } from "./api";
+import type { Activity, BookModels, GuessedDayKind, ReviewAt, ReviewChapter, ReviewDay, ReviewEdit, ReviewList, ReviewRow } from "./api";
 import type { MessageKey } from "./i18n";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -59,7 +59,10 @@ export interface GroupView {
 
 const counted = (key: string, n: number): string => say(`${key}.${n === 1 ? "one" : "many"}` as MessageKey, { n });
 const facts = (parts: string[]): string => parts.filter((part) => part !== "").join(" · ");
-const photos = (n: number): string => (n === 0 ? "" : counted("reviews.list.photos", n));
+/** "12 Fotos"; empty without any. */
+export const photosText = (n: number): string => (n === 0 ? "" : counted("reviews.list.photos", n));
+/** What a screen reader says of the button that unfolds them. */
+export const photosLabel = ({ photos, when, name }: ReviewDay): string => say("reviews.list.photos.of", { photos: photosText(photos), day: when, name });
 
 function dayView(key: string, day: ReviewDay, ticked: boolean | null = null): DayView {
   const lasts = day.until !== null ? say("reviews.list.until", { day: day.until }) : day.goes_on ? say("reviews.list.goes_on") : "";
@@ -82,7 +85,7 @@ export function groupsOf(list: ReviewList): GroupView[] {
   const groups: GroupView[] = list.chapters.map((chapter) => ({
     key: chapterKey(chapter.id),
     title: chapter.title,
-    facts: facts([chapter.when, chapter.values, photos(chapter.photos)]),
+    facts: facts([chapter.when, chapter.values, photosText(chapter.photos)]),
     ticked: chapter.ticked,
     keywords: isMonth(chapter) ? null : chapter.keywords,
     note: "",
@@ -150,6 +153,14 @@ function atOf(key: string): ReviewAt | null {
   if (kind === "day") return { day: { chapter: first, date: date! } };
   if (kind === "recording") return { between: first };
   return kind === "loose" ? { loose: first } : null;
+}
+
+/** Where the core finds the photos of a row, and their `photos_key`; `null`: it is no day, or not there. */
+export function photosAt(list: ReviewList, key: string): { at: ReviewRow; of: string } | null {
+  const day = dayOf(list, key);
+  if (day === null) return null;
+  const at = atOf(key) ?? { left_out: leftOut(list).findIndex((one) => one.key === key) };
+  return { at, of: day.photos_key };
 }
 
 // --- what is offered ---------------------------------------------------------------

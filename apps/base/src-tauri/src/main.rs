@@ -381,6 +381,7 @@ fn main() -> ExitCode {
             reviews::commands::review_compose,
             reviews::commands::review_open,
             reviews::commands::review_remarks,
+            reviews::commands::review_day_photos,
             reviews::commands::review_edit,
             reviews::commands::review_renew,
             reviews::commands::review_create,

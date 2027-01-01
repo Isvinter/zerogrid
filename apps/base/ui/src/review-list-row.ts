@@ -3,10 +3,13 @@
  * A row stays the same element as long as it is there, and only what is another is
  * written: so an answer of the core takes neither the focus nor what is being typed.
  */
+import type { DayPhoto, ReviewDay } from "./api";
 import { button, make, textInput } from "./gear-form";
 import { t } from "./i18n";
 import { FOLD, GRIP, icon } from "./icons";
-import { chapterOf, MOST_OF_KEYWORDS, MOST_OF_TITLE, placeRows, type DayView, type GroupView } from "./review-list-logic";
+import type { Unfolded } from "./review-day-photos";
+import { chapterOf, MOST_OF_KEYWORDS, MOST_OF_TITLE, photosLabel, photosText, placeRows, type DayView, type GroupView } from "./review-list-logic";
+import { DayPictures } from "./review-pictures";
 
 /** What the user does with a row, by its key. */
 export interface RowHost {
@@ -14,6 +17,12 @@ export interface RowHost {
   tick(key: string, on: boolean): void;
   menu(key: string, anchor: HTMLButtonElement): void;
   takeBack(key: string): void;
+  /** The photos of a day unfold, or fold. */
+  photos(key: string): void;
+  /** `null`: they are folded. */
+  unfolded(key: string): Unfolded | null;
+  /** Shows one of them large. */
+  large(key: string, photo: DayPhoto): void;
   rename(key: string): void;
   /** The title is as it is to be, or, with Escape, as it was. */
   renamed(key: string, text: string | null): void;
@@ -57,6 +66,13 @@ export function partOf(row: HTMLElement, name: string): HTMLElement | null {
 /** The line of a row: of a group without what is in it. */
 export const lineOf = (row: HTMLElement): HTMLElement => row.querySelector<HTMLElement>(":scope > .review-head") ?? row;
 
+/** From where to where the line of a row goes: of a day without its pictures, which can be higher than the window. */
+export function lineSpan(row: HTMLElement): { top: number; bottom: number } {
+  const { top, bottom } = lineOf(row).getBoundingClientRect();
+  const pictures = row.querySelector(":scope > .review-pictures");
+  return { top, bottom: pictures?.getBoundingClientRect().top ?? bottom };
+}
+
 function plainButton(name: string, className = ""): HTMLButtonElement {
   const el = part(button("", "", ""), name);
   el.removeAttribute("id");
@@ -94,11 +110,16 @@ export class DayRow {
   private readonly when = make("span", "review-when");
   private readonly name = make("span", "review-name");
   private readonly values = make("span", "review-values");
-  private readonly photos = make("span", "review-photos");
+  private readonly photos = plainButton("photos", "review-fold");
+  private readonly count = make("span");
+  private pictures: DayPictures | null = null;
   private readonly more: HTMLButtonElement;
   private readonly back = plainButton("back");
 
-  constructor(key: string, host: RowHost) {
+  constructor(
+    private readonly key: string,
+    private readonly host: RowHost,
+  ) {
     this.el.dataset.key = key;
     this.grip.innerHTML = GRIP;
     this.grip.title = t("reviews.list.grip");
@@ -106,10 +127,15 @@ export class DayRow {
     this.more = moreButton((anchor) => host.menu(key, anchor));
     this.back.textContent = t("reviews.list.take_back");
     this.back.addEventListener("click", () => host.takeBack(key));
+    this.photos.innerHTML = FOLD;
+    this.photos.append(this.count);
+    this.photos.addEventListener("click", () => host.photos(key));
+    const photos = make("span", "review-photos");
+    photos.append(this.photos);
     const isLeftOut = key.startsWith("left ");
     this.grip.hidden = this.more.hidden = isLeftOut;
     this.back.hidden = !isLeftOut;
-    this.el.append(this.grip, this.box, this.when, this.name, this.values, this.photos, isLeftOut ? this.back : this.more);
+    this.el.append(this.grip, this.box, this.when, this.name, this.values, photos, isLeftOut ? this.back : this.more);
   }
 
   update({ day, lasts, ticked }: DayView, movable: boolean): void {
@@ -120,9 +146,28 @@ export class DayRow {
     write(this.when, day.when);
     write(this.name, lasts === "" ? day.name : `${day.name}, ${lasts}`);
     write(this.values, day.values);
-    write(this.photos, day.photos === 0 ? "" : t(`reviews.list.photos.${day.photos === 1 ? "one" : "many"}`, { n: day.photos }));
+    this.showPhotos(day);
     attribute(this.more, "aria-label", t("reviews.list.more", { title: `${day.when}, ${day.name}` }));
     attribute(this.back, "aria-label", t("reviews.list.take_back.named", named));
+  }
+
+  private showPhotos(day: ReviewDay): void {
+    const unfolded = day.photos === 0 ? null : this.host.unfolded(this.key);
+    const label = photosLabel(day);
+    write(this.count, photosText(day.photos));
+    this.photos.hidden = day.photos === 0;
+    attribute(this.photos, "aria-expanded", String(unfolded !== null));
+    attribute(this.photos, "aria-label", label);
+    if (unfolded === null) {
+      this.pictures?.el.remove();
+      this.pictures = null;
+      return;
+    }
+    if (this.pictures === null) {
+      this.pictures = new DayPictures((photo) => this.host.large(this.key, photo));
+      this.el.append(this.pictures.el);
+    }
+    this.pictures.show(unfolded, day.photos, label);
   }
 }
 

@@ -6,12 +6,12 @@
  */
 import { libraryUrl, type LibraryFound, type LibraryHit } from "./api";
 import { make } from "./gear-form";
-import { PHOTO_MISSING } from "./icons";
 import { t } from "./i18n";
 import {
   anchorAt, columnsIn, keyOf, monthName, neighbour, photoName, placeOf, revealed, rowAt, rowsOf, step, topOf, visible, type Anchor,
   type GridRow,
 } from "./library-logic";
+import { loadTile } from "./library-tile";
 
 /** Pixels: the least width of a tile, the gap between two, and a heading with the room around it. */
 const TILE = 120;
@@ -325,13 +325,13 @@ export class LibraryGrid {
   private loadNow(): void {
     clearTimeout(this.loading);
     this.loading = undefined;
-    for (const tile of this.waiting) load(tile);
+    for (const tile of this.waiting) loadTile(tile);
     this.waiting.clear();
   }
 
   /** Files that were missing may be there by now. */
   private tryAgain(): void {
-    for (const tile of this.tiles.values()) if (tile.dataset.missing) load(tile);
+    for (const tile of this.tiles.values()) if (tile.dataset.missing) loadTile(tile);
   }
 
   /** One photo at a time can be reached with Tab: the current one, or the first in sight while that one is not there. */
@@ -352,26 +352,4 @@ export class LibraryGrid {
     const tile = target instanceof Element ? target.closest<HTMLElement>(".library-tile") : null;
     return tile === null ? null : Number(tile.dataset.at);
   }
-}
-
-/** Shows the picture once it is there, and a quiet sign if there is none. */
-function load(tile: HTMLElement): void {
-  const picture = make("img");
-  picture.alt = "";
-  picture.decoding = "async";
-  picture.draggable = false;
-  const missing = tile.dataset.missing !== undefined;
-  picture.addEventListener("load", () => {
-    delete tile.dataset.missing;
-    if (missing) tile.replaceChildren(picture);
-  });
-  picture.addEventListener("error", () => {
-    // Taken out of the document meanwhile.
-    if (!picture.hasAttribute("src") || missing) return;
-    tile.dataset.missing = "1";
-    tile.innerHTML = PHOTO_MISSING;
-  });
-  picture.src = tile.dataset.url!;
-  // Of a second try nothing is seen until it is there.
-  if (!missing) tile.replaceChildren(picture);
 }

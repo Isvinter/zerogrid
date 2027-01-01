@@ -12,7 +12,7 @@ use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use super::forms::{OpenReview, ReviewForm, ReviewsOverview};
+use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview, RowAt};
 use super::gathered::Sources;
 use super::job::{self, Work};
 use super::{Reviews, Started};
@@ -169,6 +169,20 @@ pub async fn review_open(handle: AppHandle, id: Uuid) -> CommandResult<OpenRevie
 #[tauri::command]
 pub async fn review_remarks(handle: AppHandle, id: Uuid) -> CommandResult<Vec<String>> {
     with_reviews(handle, move |reviews, scope| reviews.remarks(scope, id)).await
+}
+
+/// The photos of a row of the list that are there, in the order of time. `review_not_here`,
+/// `review_finished` and `book_busy` as for `review_edit`.
+#[tauri::command]
+pub async fn review_day_photos(
+    handle: AppHandle,
+    id: Uuid,
+    at: RowAt,
+) -> CommandResult<Vec<DayPhoto>> {
+    gathering(handle, move |reviews, from| {
+        reviews.day_photos(from, id, at)
+    })
+    .await
 }
 
 /// Changes the list and gives the review back. If it is refused, nothing changed:

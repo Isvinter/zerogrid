@@ -264,7 +264,7 @@ fn make_files(place: &Path) -> io::Result<()> {
 }
 
 /// A drawn photo. `taken` is told as a camera with a clock of that zone does.
-fn photo(
+pub(crate) fn photo(
     number: u8,
     taken: Option<(i64, &TimeZone)>,
     place: Option<[f64; 2]>,

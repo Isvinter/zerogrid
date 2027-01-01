@@ -1,10 +1,10 @@
 //! The list of a review. Every number and every word in it comes from `core_book`; the
 //! page only shows them.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use core_book::review::{
-    Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewKind,
+    Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, ReviewInput, ReviewKind,
     ReviewOrder, Standing, StoredOutline, chapter_values, closing, day_name, day_values, days_line,
     entitled, expected_pages, unrecorded_days, until, without_away,
 };
@@ -13,6 +13,7 @@ use serde::Serialize;
 use time::Date;
 use uuid::Uuid;
 
+use super::photos::{key_of, photos_in_between};
 use crate::reviews::gathered::Gathered;
 
 /// Without `Debug`, as all in it: it is private.
@@ -74,6 +75,9 @@ pub(in crate::reviews) struct DayForm {
     /// Whether a tour goes on that began on a day before.
     pub(in crate::reviews) goes_on: bool,
     pub(in crate::reviews) photos: usize,
+    /// Another one whenever these are other photos, so that the page knows when to ask for
+    /// them again; empty without any.
+    pub(in crate::reviews) photos_key: String,
     pub(in crate::reviews) ticked: bool,
 }
 
@@ -194,8 +198,12 @@ impl List<'_> {
         let is_outdoors = !matches!(day.what, DayKind::Away | DayKind::Home);
         let is_guessed = !is_told && !is_recorded && is_outdoors;
         let unrecorded = is_guessed && self.unrecorded.contains(&day.date);
-        let of = |all: &HashSet<Uuid>| day.photos.iter().filter(|id| all.contains(id)).count();
-        let (photos, away) = (of(&self.photos), of(&self.away));
+        let of = |all: &HashSet<Uuid>| -> Vec<Uuid> {
+            let photos = day.photos.iter().filter(|id| all.contains(id));
+            photos.copied().collect()
+        };
+        let (here, away) = (of(&self.photos), of(&self.away).len());
+        let photos = here.len();
         let values = if away > 0 && photos == 0 && !is_told && !is_recorded {
             // Else it would look like a day on which nothing was.
             let photos = if away == 1 { "Foto" } else { "Fotos" };
@@ -218,6 +226,7 @@ impl List<'_> {
             until: until(self.all, &day.tours).map(|last| days_line([last])),
             goes_on: is_recorded && !is_told,
             photos,
+            photos_key: key_of(&here),
             ticked: day.ticked,
             tours: day.tours.clone(),
         }
@@ -257,7 +266,7 @@ impl List<'_> {
             ..self.outline.clone()
         };
         let sum = closing(self.input, &alone, &Named::default()).between;
-        let photos = self.photos_in_between();
+        let photos = photos_in_between(self.outline, self.all);
         let recordings = between.iter().filter_map(|id| {
             let photos = photos.get(id).cloned().unwrap_or_default();
             let day = self.day(&self.day_of(*id, photos)?);
@@ -296,22 +305,5 @@ impl List<'_> {
             flights: vec![id],
             ..day(flight.start.date(), DayKind::Flight)
         })
-    }
-
-    /// Those of each recording that are nowhere else in the list.
-    fn photos_in_between(&self) -> HashMap<Uuid, Vec<Uuid>> {
-        let days = self.outline.chapters.iter().flat_map(|c| &c.days);
-        let left_out = self.outline.left_out.iter().map(|left| &left.day);
-        let days = days.chain(&self.outline.loose).chain(left_out);
-        let elsewhere: HashSet<&Uuid> = days.flat_map(|day| &day.photos).collect();
-        let mut photos: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for photo in &self.all.photos {
-            if let PhotoFrom::Tour(id) | PhotoFrom::Flight(id) = photo.from
-                && !elsewhere.contains(&photo.offer.id)
-            {
-                photos.entry(id).or_default().push(photo.offer.id);
-            }
-        }
-        photos
     }
 }

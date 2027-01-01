@@ -2,12 +2,14 @@
  * The list of a review in place of the map, as long as there is no book: its chapters
  * and days, which the user changes before the book is made. What a row offers and which
  * change that is says `review-list-logic.ts`, the changes on their way are `review-edits.ts`.
- * `review-list-{head,notices}.ts` stand above the rows, `review-list-place.ts` holds them.
+ * `review-list-{head,notices}.ts` stand above the rows, `review-list-place.ts` holds them,
+ * and `review-day-photos.ts` knows whose photos are unfolded.
  */
 import { visible } from "./action-bar";
-import type { Activity, BookModels, OpenReview, ReviewList as List } from "./api";
+import type { Activity, BookModels, DayPhoto, OpenReview, ReviewList as List, ReviewRow } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
+import { UnfoldedDays, type RowPhotos } from "./review-day-photos";
 import { dragDays, type DayDrag } from "./review-drag";
 import type { ReviewEdits } from "./review-edits";
 import { ReviewListHead } from "./review-list-head";
@@ -16,6 +18,8 @@ import { ListMenu } from "./review-list-menu";
 import { ReviewListNotices } from "./review-list-notices";
 import { RowsPlace } from "./review-list-place";
 import { GroupRow, type RowHost } from "./review-list-row";
+import { ReviewPhoto } from "./review-photo";
+import { pictureOf } from "./review-pictures";
 
 logic.speakWith(t);
 
@@ -24,6 +28,9 @@ export interface ReviewListHost {
   /** Makes the book of the review `id`; resolves once it began or could not. */
   make(id: string): Promise<void>;
   models(): Promise<BookModels>;
+  /** The photos of a row of this review. */
+  photos(id: string, at: ReviewRow): Promise<DayPhoto[]>;
+  photosFailed(e: unknown): void;
   /** The sport of a tour; `null` if the page does not know it. */
   sportOf(tour: string): Activity | null;
   /** Asks, changes the tours themselves, and puts the list together anew. */
@@ -58,6 +65,12 @@ export class ReviewList {
   private readonly notices: ReviewListNotices;
   private readonly groups = make("ul", "review-chapters");
   private readonly place = new RowsPlace(this.body, this.groups, this.rows, (typing) => this.leaveRows(typing));
+  private readonly unfolded = new UnfoldedDays({
+    ask: (key) => this.askPhotos(key),
+    changed: () => this.render(),
+    failed: (e) => this.host.photosFailed(e),
+  });
+  private readonly large: ReviewPhoto;
   private readonly menu: ListMenu;
   private readonly drag: DayDrag;
   private readonly rowHost: RowHost;
@@ -69,6 +82,13 @@ export class ReviewList {
     this.head.el.append(this.notices.lost);
     this.body.append(...this.notices.above, this.groups);
     this.pane.append(this.head.el, this.body);
+    this.large = new ReviewPhoto(this.pane, [this.head.el, this.body], (day, photo, focus) => {
+      if (!focus) return;
+      const key = this.unfolded.keyOf(day);
+      if (key !== null) this.place.focus(key, pictureOf(photo));
+      // It is gone, or the rows take nothing just now.
+      if (!this.pane.contains(document.activeElement)) this.leaveRows();
+    });
     this.body.addEventListener("scroll", () => {
       if (visible(this.body)) this.scrolled = this.body.scrollTop;
     });
@@ -81,6 +101,12 @@ export class ReviewList {
         this.menu.toggle(key, anchor);
       },
       takeBack: (key) => void this.change(logic.takeBack(key)),
+      photos: (key) => {
+        this.unfolded.toggle(key);
+        this.render(this.list(), key);
+      },
+      unfolded: (key) => this.unfolded.of(key),
+      large: (key, photo) => this.large.show(this.unfolded.of(key)!, photo),
       rename: (key) => this.rename(key),
       renamed: (key, typed) => this.renamed(key, typed),
       typed: (key) => (this.shown === null ? null : host.edits.typed(this.shown.entry.id, "keywords", logic.chapterOf(key)!)),
@@ -132,6 +158,11 @@ export class ReviewList {
     this.commit();
     this.drag.cancel();
     this.menu.close();
+    this.large.close(false);
+    // Who comes back finds all photos folded, and the rows where they were.
+    this.unfolded.clear();
+    this.render();
+    if (visible(this.body)) this.scrolled = this.body.scrollTop;
     this.pane.hidden = true;
   }
 
@@ -229,6 +260,8 @@ export class ReviewList {
   private clear(): void {
     this.drag.cancel();
     this.menu.close();
+    this.large.close(false);
+    this.unfolded.clear();
     this.renaming = this.resting = null;
     this.body.removeAttribute("tabindex");
     this.folded.clear();
@@ -241,6 +274,14 @@ export class ReviewList {
 
   private list(): List | null {
     return this.shown?.list ?? null;
+  }
+
+  private askPhotos(key: string): Promise<RowPhotos | null> {
+    const { id } = this.shown!.entry;
+    return this.host.edits.ask(id, (now) => {
+      const row = logic.photosAt(now, key);
+      return row && this.host.photos(id, row.at).then((photos) => ({ photos, of: row.of }));
+    });
   }
 
   // --- changes ---------------------------------------------------------------------------
@@ -343,15 +384,16 @@ export class ReviewList {
 
   // --- drawing ------------------------------------------------------------------------------------
 
-  /** `before`: the list that is in sight still. */
-  private render(before = this.list()): void {
+  /** `before`: the list that is in sight still. `clicked`: the row that stays where it is, else the one with the focus. */
+  private render(before = this.list(), clicked: string | null = null): void {
     const list = this.list();
     if (this.shown === null || list === null) return;
     const views = logic.groupsOf(list);
+    this.unfolded.follow(views, (group) => this.isOpen(group));
     const keys = new Set(views.flatMap((group) => [group.key, ...group.days.map((day) => day.key)]));
     this.dropRows(keys);
     const focus = this.place.focused();
-    const held = this.place.hold(focus?.key ?? null, keys);
+    const held = this.place.hold(clicked ?? focus?.key ?? null, keys);
     this.renderHead();
     const { edits } = this.host;
     const { id } = this.shown.entry;
@@ -376,6 +418,7 @@ export class ReviewList {
     logic.placeRows(this.groups, groups, document.activeElement);
     held();
     if (focus !== null && before !== null) this.place.keepFocus(before, list, focus);
+    this.large.follow((day) => this.unfolded.keyOf(day) !== null);
     this.drag.follow((key) => keys.has(key));
     this.menu.follow();
   }

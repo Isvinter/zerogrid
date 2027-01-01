@@ -5,7 +5,7 @@
 import { visible } from "./action-bar";
 import type { ReviewList } from "./api";
 import { focusAfter, heldRow } from "./review-list-logic";
-import { lineOf, partOf, type GroupRow } from "./review-list-row";
+import { lineOf, lineSpan, partOf, type GroupRow } from "./review-list-row";
 
 /** A row, and the part of it that has the focus. */
 export interface At {
@@ -66,8 +66,8 @@ export class RowsPlace {
     for (const next of focusAfter(before, after, key)) {
       const row = this.element(next.key);
       if (!visible(row)) continue;
-      const box = lineOf(row).getBoundingClientRect();
-      if (next.inSight && (box.top < top || box.bottom > bottom)) continue;
+      const line = lineSpan(row);
+      if (next.inSight && (line.top < top || line.bottom > bottom)) continue;
       if (this.focus(next.key, part)) return;
     }
     this.leave(false);
@@ -75,8 +75,8 @@ export class RowsPlace {
 
   /** The part of a row, or what of it can take the focus. */
   focus(key: string, part: string): boolean {
-    // A title the core did not take is in its field.
-    const names = [part, ...(part === "title" ? ["field"] : []), "more", "back", "fold"];
+    // A title the core did not take is in its field, and a picture may be folded away.
+    const names = [part, ...(part === "title" ? ["field"] : part.startsWith("photo ") ? ["photos"] : []), "more", "back", "fold"];
     const parts = names.map((name) => (name === "" ? null : this.element(key, name)));
     const target = parts.find((one) => visible(one));
     target?.focus({ preventScroll: true });

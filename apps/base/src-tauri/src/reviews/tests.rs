@@ -18,6 +18,7 @@ mod kept;
 mod list;
 mod made;
 mod named;
+mod photos;
 mod without_values;
 mod year;
 
