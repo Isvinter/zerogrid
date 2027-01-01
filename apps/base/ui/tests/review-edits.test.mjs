@@ -21,6 +21,7 @@ function apply(list, edit) {
   if (what === "keywords") at(e.chapter).keywords = e.keywords;
   if (what === "title") Object.assign(at(e.chapter), { title: e.title || `Titel ${e.chapter}`, own_title: e.title !== "" });
   if (what === "leave_out_chapter") list.chapters = list.chapters.filter(({ id }) => id !== e.chapter);
+  if (what === "leave_out") at(e.day.chapter).days = at(e.day.chapter).days.filter(({ date }) => date !== e.day.date);
   if (what === "move") {
     const { chapter: from, date } = e.from.day;
     const taken = at(from).days.find((one) => one.date === date);
@@ -36,6 +37,9 @@ async function rig(t) {
   const asked = [];
   const shown = [];
   const told = [];
+  const lost = [];
+  /** What the page does when a list begins to be put together anew, or that is over. */
+  const page = { renewing: () => undefined };
   const open = (id) => structuredClone({ entry: { id, title: id }, remarks: [], list: stored.get(id), made: null });
   const later = (what, act) =>
     new Promise((resolve, reject) => {
@@ -52,6 +56,8 @@ async function rig(t) {
       changed: (review) => shown.push(review.list),
       failed: (e, review) => told.push(`${e.code} ${review.entry.id}`),
       gone: (e) => e.code === "not_found",
+      renewing: (id) => page.renewing(id),
+      lost: (review, words) => lost.push({ id: review.entry.id, words }),
     },
     WAIT,
   );
@@ -69,7 +75,7 @@ async function rig(t) {
   await answer();
   await read;
   const click = (key, on) => edits.tick("r", key, on, tick(key, on));
-  return { edits, tick: click, stored, asked, shown, told, answer, settle, rest, waiting: () => asked.map(({ what }) => what), list: () => stored.get("r"), last: () => shown.at(-1) };
+  return { edits, tick: click, stored, asked, shown, told, lost, page, answer, settle, rest, waiting: () => asked.map(({ what }) => what), list: () => stored.get("r"), last: () => shown.at(-1) };
 }
 const code = (what) => JSON.stringify(what);
 const words = (r, chapter = 0) => r.last().chapters[chapter].keywords;
@@ -81,11 +87,9 @@ test("quick clicks are stored one after the other, none is lost", async (t) => {
   void r.edits.send("r", move(dayKey("a", "2027-05-02"), "b"));
   await r.settle();
   assert.deepEqual(r.waiting(), [code({ tick_chapter: { chapter: "a", on: false } })]);
-  assert.equal(r.edits.busy("r"), true);
   for (let i = 0; i < 3; i++) await r.answer();
   assert.deepEqual(r.list().chapters.map(({ days }) => days.length), [1, 2]);
   assert.deepEqual([r.list().chapters[0].ticked, r.list().chapters[0].days[0].ticked], [false, false]);
-  assert.equal(r.edits.busy("r"), false);
   assert.deepEqual(r.told, []);
 });
 
@@ -121,6 +125,24 @@ test("a click on a day that is just being moved is for that day", async (t) => {
   await r.settle();
   await r.answer();
   assert.deepEqual(r.waiting(), [code({ tick_day: { chapter: "b", date: "2027-05-02", on: false } })]);
+});
+
+test("leaving a day out twice does not take another one of that date", async (t) => {
+  const r = await rig(t);
+  r.list().chapters[1].days.push(day("2027-05-02"));
+  const read = r.edits.read("r");
+  await r.settle();
+  await r.answer();
+  await read;
+  // It takes a while, nothing is seen, and it is chosen again.
+  const clicks = [1, 2].map(() => r.edits.send("r", leaveOut(dayKey("a", "2027-05-02"))));
+  const ticked = r.tick(dayKey("a", "2027-05-02"), false);
+  await r.settle();
+  await r.answer();
+  assert.deepEqual(r.waiting(), []);
+  assert.deepEqual(await Promise.all([...clicks, ticked]), ["made", "none", "none"]);
+  assert.deepEqual(r.list().chapters.map(({ days }) => days.length), [1, 2]);
+  assert.equal(r.list().chapters[1].days[1].ticked, true);
 });
 
 test("a fault in the middle shows what is stored, and the rest goes on", async (t) => {
@@ -277,14 +299,142 @@ test("only a title that is another one, or not the user's own yet, is stored", a
   assert.equal(r.list().chapters[0].own_title, false);
 });
 
-test("words of a chapter that is gone wait for nothing", async (t) => {
+test("the page knows which words are not stored yet", async (t) => {
+  const r = await rig(t);
+  assert.equal(r.edits.typed("r", "keywords", "a"), null);
+  r.edits.type("r", "keywords", "a", "");
+  assert.equal(r.edits.typed("r", "keywords", "a"), "");
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest();
+  assert.equal(r.edits.typed("r", "keywords", "a"), "Eis");
+  await r.answer();
+  assert.equal(r.edits.typed("r", "keywords", "a"), null);
+});
+
+// --- words without a place ---------------------------------------------------------------------
+
+/** The list as it is put together anew, with other chapters. */
+const regrouped = () => ({ ...fresh(), chapters: [chapter("x", "2027-05-01", "2027-05-02"), chapter("b", "2027-06-01")] });
+
+test("words of a chapter that is gone are told, and wait for nothing", async (t) => {
   const r = await rig(t);
   void r.edits.send("r", leaveOut("chapter b"));
   r.edits.type("r", "keywords", "b", "Eis");
   await r.settle();
   await r.answer();
   await r.rest();
+  assert.deepEqual(r.lost, [{ id: "r", words: [{ title: "Titel b", text: "Eis" }] }]);
   assert.deepEqual([r.waiting(), await r.edits.stored("r")], [[], true]);
+});
+
+test("words typed while the list is put together anew are told if their chapter is gone", async (t) => {
+  const r = await rig(t);
+  void r.edits.renew("r");
+  r.edits.type("r", "keywords", "a", "Eis mit Opa");
+  r.edits.type("r", "title", "a", "Am Meer");
+  r.edits.type("r", "keywords", "b", "Regen");
+  await r.settle();
+  r.stored.set("r", regrouped());
+  const flushed = r.edits.flush(3000);
+  await r.settle();
+  await r.answer();
+  // Those of the chapter that is there still are stored.
+  assert.deepEqual(r.waiting(), [code({ keywords: { chapter: "b", keywords: "Regen" } })]);
+  await r.answer();
+  const words = [{ title: "Titel a", text: "Eis mit Opa" }, { title: "Titel a", text: "Am Meer" }];
+  assert.deepEqual(r.lost, [{ id: "r", words }]);
+  // The window stays open once, so that they can be read.
+  assert.equal(await flushed, "failed");
+  assert.deepEqual(r.edits.lost("r"), words);
+  assert.equal(await r.edits.flush(3000), "saved");
+  r.edits.dismiss("r");
+  assert.deepEqual(r.edits.lost("r"), []);
+});
+
+test("words on their way behind the new list are told as well", async (t) => {
+  const r = await rig(t);
+  void r.edits.renew("r");
+  r.edits.type("r", "keywords", "a", "Eis");
+  await r.rest();
+  r.stored.set("r", regrouped());
+  await r.answer();
+  assert.deepEqual([r.waiting(), r.lost.length, r.edits.typed("r", "keywords", "a")], [[], 1, null]);
+});
+
+test("nothing is told where nothing was lost", async (t) => {
+  const r = await rig(t);
+  r.list().chapters[0].keywords = "Eis";
+  const read = r.edits.read("r");
+  await r.settle();
+  await r.answer();
+  await read;
+  void r.edits.renew("r");
+  r.edits.type("r", "keywords", "a", "Ei");
+  r.edits.type("r", "keywords", "a", "Eis");
+  r.edits.type("r", "title", "a", "  ");
+  r.stored.set("r", regrouped());
+  await r.settle();
+  await r.answer();
+  assert.deepEqual([r.lost, await r.edits.stored("r")], [[], true]);
+});
+
+test("words for a list that is a book by now are told", async (t) => {
+  const r = await rig(t);
+  const read = r.edits.read("r");
+  r.edits.type("r", "keywords", "a", "Eis");
+  r.stored.set("r", null);
+  await r.settle();
+  await r.answer();
+  await read;
+  assert.deepEqual(r.lost, [{ id: "r", words: [{ title: "Titel a", text: "Eis" }] }]);
+});
+
+test("the page knows how long a list is put together anew, and what it still holds goes before", async (t) => {
+  const r = await rig(t);
+  const seen = [];
+  r.page.renewing = (id) => {
+    seen.push(r.edits.renewing(id));
+    if (!r.edits.renewing(id)) return;
+    r.edits.type(id, "title", "a", "Am Meer");
+    r.edits.commit(id);
+  };
+  const renewed = r.edits.renew("r");
+  assert.equal(r.edits.renewing("r"), true);
+  await r.settle();
+  assert.deepEqual(r.waiting(), [code({ title: { chapter: "a", title: "Am Meer" } })]);
+  await r.answer();
+  const drawn = r.shown.length;
+  assert.deepEqual([r.waiting(), r.edits.renewing("r")], [["renew r"], true]);
+  // It is over before the new list is drawn.
+  r.page.renewing = (id) => seen.push([r.edits.renewing(id), r.shown.length - drawn]);
+  await r.answer();
+  assert.equal(await renewed, "made");
+  assert.deepEqual(seen, [true, [false, 0]]);
+});
+
+test("it is over as well if it fails", async (t) => {
+  const r = await rig(t);
+  const failed = r.edits.renew("r");
+  await r.settle();
+  await r.answer("storage");
+  assert.deepEqual([await failed, r.edits.renewing("r")], ["failed", false]);
+  // It is deleted: the page must not wait for it.
+  const told = [];
+  r.page.renewing = (id) => told.push(r.edits.renewing(id));
+  const deleted = r.edits.renew("r");
+  await r.settle();
+  await r.answer("not_found");
+  assert.deepEqual([await deleted, told], ["gone", [true, false]]);
+});
+
+test("with another account no new list is waited for", async (t) => {
+  const r = await rig(t);
+  const gone = r.edits.renew("r");
+  await r.settle();
+  r.edits.forget();
+  assert.equal(r.edits.renewing("r"), false);
+  await r.answer();
+  assert.equal(await gone, "gone");
 });
 
 // --- before the page closes, and other accounts -------------------------------------------
@@ -340,6 +490,23 @@ test("closing does not wait for ever", async (t) => {
   const flushed = r.edits.flush(3000);
   await r.rest(3000);
   assert.equal(await flushed, "timeout");
+});
+
+test("closing does not wait for a list that is only read", async (t) => {
+  const r = await rig(t);
+  void r.edits.read("r");
+  await r.settle();
+  assert.deepEqual(r.waiting(), ["open r"]);
+  assert.deepEqual([await r.edits.flush(3000), await r.edits.stored("r")], ["saved", true]);
+});
+
+test("closing tells words that could not be stored in time", async (t) => {
+  const r = await rig(t);
+  void r.edits.read("r");
+  r.edits.type("r", "keywords", "a", "Eis");
+  const flushed = r.edits.flush(3000);
+  await r.rest(3000);
+  assert.equal(await flushed, "failed");
 });
 
 test("with another account nothing more is sent, and no answer counts", async (t) => {

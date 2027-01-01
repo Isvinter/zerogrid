@@ -164,8 +164,8 @@ export class TourCheckView {
       this.since.fresh();
       this.host.shown();
       this.place = this.body.scrollTop = 0;
-      this.back.focus({ preventScroll: true });
     }
+    this.back.focus({ preventScroll: true });
     return this.ask();
   }
 

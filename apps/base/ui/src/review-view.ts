@@ -13,7 +13,7 @@ import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
 import type { FlushResult } from "./notes";
 import { PdfButton } from "./pdf-button";
-import { ReviewEdits } from "./review-edits";
+import { ReviewEdits, type LostWords } from "./review-edits";
 import { ReviewList } from "./review-list";
 import { sportQuestion } from "./review-list-logic";
 import { printNotes, progressText, reviewFacts, reviewTitle, sentence, speakWith } from "./review-logic";
@@ -27,6 +27,8 @@ export interface ReviewHost extends WorkHost {
   describeError(e: unknown): string;
   /** The sport of a tour; `null` if the list of the tours does not have it. */
   sportOf(tour: string): Activity | null;
+  /** The title of a tour; `null` if the list of the tours does not have it. */
+  titleOf(tour: string): string | null;
   /** Changes the tours themselves and says what came of it; resolves to whether any was changed. */
   changeSports(tours: string[], sport: Activity): Promise<boolean>;
   /** Shows "Touren prüfen"; "‹" of it calls `back`. */
@@ -76,6 +78,8 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   private changing = false;
   /** What was said of a change to who had left its list. */
   private elsewhere = "";
+  /** Counts what was told of words and changes that are not stored. */
+  private faults = 0;
 
   constructor(
     works: CreativeList,
@@ -100,6 +104,8 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       changed: (review) => this.changed(review),
       failed: (e, review) => this.notChanged(e, review),
       gone: (e) => isGone(e) || hasMoved(e),
+      renewing: (id) => this.shownId() === id && this.chapters.follow(),
+      lost: (review, words) => this.hasLost(review, words),
     });
     this.chapters = new ReviewList({
       edits: this.edits,
@@ -204,34 +210,55 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
     this.chapters.setBusy(why);
   }
 
-  /** Not before the list is stored as it is shown: the book is made from that. */
+  /** Not before the list is stored as it is shown: the book is made from that, and nothing more comes into it. */
   protected override async resume(id: string, plain: boolean): Promise<void> {
-    this.chapters.commit();
-    const { accounts } = this;
-    const isStored = await this.edits.stored(id);
-    if (accounts !== this.accounts) return;
-    if (isStored) await super.resume(id, plain);
-    // What went wrong stands there already, unless it was told before.
-    else if (document.getElementById("review-said")!.textContent === "") this.chapters.tell(t("reviews.list.unstored"), true);
+    const { accounts, faults } = this;
+    const goesOn = this.chapters.starts(id);
+    try {
+      const isStored = await this.edits.stored(id);
+      if (accounts !== this.accounts) return;
+      if (isStored) await super.resume(id, plain);
+      // What went wrong is told already, unless nobody knows more.
+      else if (faults === this.faults) this.chapters.tell(t("reviews.list.unstored"), true);
+    } finally {
+      goesOn();
+    }
   }
 
   /** The tours themselves are changed, so it is asked before; then the list is another one. */
   private async changeSport(id: string, tours: string[], sport: Activity): Promise<void> {
-    const question = sportQuestion(tours.length, sport);
+    const names = tours.map((tour) => this.page.titleOf(tour) ?? "");
+    const question = sportQuestion(tours.length, sport, names);
     if (!(this.autoConfirm ? this.autoConfirm(question) : await this.host.confirm(question))) return;
     const { accounts } = this;
     const isChanged = await this.page.changeSports(tours, sport);
     if (isChanged && accounts === this.accounts) await this.edits.renew(id);
   }
 
+  /** That list is in sight. */
+  private isListed(id: string): boolean {
+    return this.hasList() && this.shownId() === id;
+  }
+
   private notChanged(e: unknown, { entry }: OpenReview): void {
+    this.faults++;
     const text = this.page.describeError(e);
-    if (this.hasList() && this.shownId() === entry.id) {
-      this.chapters.tell(text, true);
-      return;
-    }
+    if (this.isListed(entry.id)) this.chapters.tell(text, true);
+    else this.tellElsewhere(entry, text);
+  }
+
+  private tellElsewhere(entry: ReviewEntry, text: string): void {
     this.elsewhere = t("reviews.list.elsewhere", { title: reviewTitle(entry), text });
     this.host.showMessage(this.elsewhere, "error");
+  }
+
+  /** The list itself shows them, as long as there is one. */
+  private hasLost({ entry, list }: OpenReview, words: LostWords[]): void {
+    this.faults++;
+    if (list !== null && this.isListed(entry.id)) return;
+    this.tellElsewhere(entry, words.map(({ title, text }) => `${t("reviews.list.lost", { title })} ${text}`).join(" · "));
+    // Who opens it finds them nowhere else: they stay until something else is said.
+    if (list === null) this.elsewhere = "";
   }
 
   /** Like `CalendarView.flush`: the changes of lists on their way, and what is being typed. */

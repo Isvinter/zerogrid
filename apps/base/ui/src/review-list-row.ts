@@ -17,6 +17,8 @@ export interface RowHost {
   rename(key: string): void;
   /** The title is as it is to be, or, with Escape, as it was. */
   renamed(key: string, text: string | null): void;
+  /** The keywords of a chapter that are not stored yet. */
+  typed(key: string): string | null;
   /** Something was typed as keywords. */
   keywords(key: string, text: string): void;
   /** They are as they are to be. */
@@ -182,8 +184,10 @@ export class GroupRow {
     this.mark(this.words, refused.keywords);
     write(this.note, view.note);
     this.note.hidden = view.note === "";
-    // Never under the hand of who types.
-    if (document.activeElement !== this.words && this.words.value !== (view.keywords ?? "")) this.words.value = view.keywords ?? "";
+    // What is being typed is newer than the list. Without that the field is as the list, also
+    // while it has the focus: joining chapters gives it the words of both.
+    const words = (this.isChapter ? this.host.typed(this.key) : null) ?? view.keywords ?? "";
+    if (this.words.value !== words) this.words.value = words;
     this.body.hidden = !open;
     // What is closed is drawn when it is opened: it takes time.
     if (open) this.showDays(view.days, movable);

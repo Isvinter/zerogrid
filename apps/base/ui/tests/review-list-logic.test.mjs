@@ -46,7 +46,7 @@ test("the rows stand as in the core, with a key each", () => {
   const groups = groupsOf(full());
   assert.deepEqual(groups.map(({ key }) => key), ["chapter a", "chapter b", "chapter m", "between", "loose", "left"]);
   const keys = groups.flatMap(({ days }) => days.map(({ key }) => key));
-  assert.deepEqual(keys.slice(-4), ["recording r", "loose 2027-07-20", "left - 2027-08-01 0", "left - 2027-08-01 1"]);
+  assert.deepEqual(keys.slice(-4), ["recording r", "loose 2027-07-20", "left - 2027-08-01 0", "left - 2027-08-01 t-2027-08-01"]);
   assert.equal(new Set(keys).size, keys.length);
   assert.equal(groups[0].facts, "Mai · 8 km · 6 Fotos");
   assert.deepEqual(groups.map(({ ticked }) => ticked), [true, true, true, true, null, null]);
@@ -72,7 +72,7 @@ test("a chapter is joined only with one below that is no month", () => {
 test("keywords that are too long together keep two chapters apart", () => {
   const two = (n) => list([chapter("a", [day(MAY[0])], { keywords: "ä".repeat(150) }), chapter("b", [day(MAY[1])], { keywords: "🚲".repeat(n) })]);
   assert.deepEqual([nextToJoin(two(148), "a").fits, nextToJoin(two(149), "a").fits], [true, false]);
-  assert.equal(join("a", "b")(two(149)), null);
+  assert.equal(join("a", "b")(two(149), two(149)), null);
 });
 
 test("a day offers what the core allows", () => {
@@ -95,7 +95,7 @@ test("a tour of several days is left out on its first one only", () => {
   const now = list([chapter("a", [tour(MAY[0], { until: "2. Mai" }), tour(MAY[1], { goes_on: true, tours: [] })])]);
   assert.ok(offersOf(now, dayKey("a", MAY[0]), sport).includes("leave_out"));
   assert.ok(!offersOf(now, dayKey("a", MAY[1]), sport).includes("leave_out"));
-  assert.equal(leaveOut(dayKey("a", MAY[1]))(now), null);
+  assert.equal(leaveOut(dayKey("a", MAY[1]))(now, now), null);
 });
 
 test("a flight, and a tour the page does not know, keep their sport", () => {
@@ -128,18 +128,18 @@ test("all kinds the core takes have a name", () => {
 
 test("each action is one change of the core", () => {
   const now = full();
-  assert.deepEqual(tick("chapter a", false)(now), { tick_chapter: { chapter: "a", on: false } });
-  assert.deepEqual(tick(dayKey("a", MAY[0]), false)(now), { tick_day: { chapter: "a", date: MAY[0], on: false } });
-  assert.deepEqual(tick("between", false)(now), { tick_between: false });
-  assert.deepEqual(callKind(dayKey("a", MAY[1]), "ski")(now), { kind: { chapter: "a", date: MAY[1], what: "ski" } });
-  assert.deepEqual(move(dayKey("a", MAY[1]), "b")(now), { move: { from: { day: { chapter: "a", date: MAY[1] } }, to: "b" } });
-  assert.deepEqual(move("recording r", null)(now), { move: { from: { between: "r" }, to: null } });
-  assert.deepEqual(move("loose 2027-07-20", "m")(now), { move: { from: { loose: "2027-07-20" }, to: "m" } });
-  assert.deepEqual(join("a", "b")(now), { join: { chapter: "a" } });
-  assert.deepEqual(split(dayKey("a", MAY[1]))(now), { split: { chapter: "a", from: MAY[1] } });
-  assert.deepEqual(leaveOut("chapter m")(now), { leave_out_chapter: { chapter: "m" } });
-  assert.deepEqual(leaveOut("recording r")(now), { leave_out: { between: "r" } });
-  assert.deepEqual(takeBack("left - 2027-08-01 1")(now), { take_back: { at: 1 } });
+  assert.deepEqual(tick("chapter a", false)(now, now), { tick_chapter: { chapter: "a", on: false } });
+  assert.deepEqual(tick(dayKey("a", MAY[0]), false)(now, now), { tick_day: { chapter: "a", date: MAY[0], on: false } });
+  assert.deepEqual(tick("between", false)(now, now), { tick_between: false });
+  assert.deepEqual(callKind(dayKey("a", MAY[1]), "ski")(now, now), { kind: { chapter: "a", date: MAY[1], what: "ski" } });
+  assert.deepEqual(move(dayKey("a", MAY[1]), "b")(now, now), { move: { from: { day: { chapter: "a", date: MAY[1] } }, to: "b" } });
+  assert.deepEqual(move("recording r", null)(now, now), { move: { from: { between: "r" }, to: null } });
+  assert.deepEqual(move("loose 2027-07-20", "m")(now, now), { move: { from: { loose: "2027-07-20" }, to: "m" } });
+  assert.deepEqual(join("a", "b")(now, now), { join: { chapter: "a" } });
+  assert.deepEqual(split(dayKey("a", MAY[1]))(now, now), { split: { chapter: "a", from: MAY[1] } });
+  assert.deepEqual(leaveOut("chapter m")(now, now), { leave_out_chapter: { chapter: "m" } });
+  assert.deepEqual(leaveOut("recording r")(now, now), { leave_out: { between: "r" } });
+  assert.deepEqual(takeBack("left - 2027-08-01 t-2027-08-01")(now, now), { take_back: { at: 1 } });
 });
 
 test("what is so already is not asked for", () => {
@@ -148,7 +148,7 @@ test("what is so already is not asked for", () => {
     tick("chapter a", true), tick(dayKey("a", MAY[0]), true), tick("between", true), tick("loose 2027-07-20", true), callKind(dayKey("a", MAY[1]), "outdoors"),
     move(dayKey("a", MAY[1]), "a"), split(dayKey("a", MAY[0])),
   ];
-  nothing.forEach((step, i) => assert.equal(step(now), null, String(i)));
+  nothing.forEach((step, i) => assert.equal(step(now, now), null, String(i)));
 });
 
 test("what does not fit any more is not asked for", () => {
@@ -157,7 +157,7 @@ test("what does not fit any more is not asked for", () => {
     callKind(dayKey("a", MAY[0]), "ski"), move(dayKey("a", MAY[1]), "m"), move(dayKey("a", MAY[1]), "gone"), move(dayKey("b", "2027-06-01"), null), join("a", "m"), join("b", "m"),
     split(dayKey("m", "2027-07-05")), leaveOut("chapter gone"), takeBack("left - 2027-08-01 2"),
   ];
-  nothing.forEach((step, i) => assert.equal(step(now), null, String(i)));
+  nothing.forEach((step, i) => assert.equal(step(now, now), null, String(i)));
 });
 
 test("a title is the user's own as soon as the text was changed", () => {
@@ -167,13 +167,30 @@ test("a title is the user's own as soon as the text was changed", () => {
 });
 
 test("a click meant for a day finds it where it went meanwhile", () => {
-  const now = list([chapter("a", [day(MAY[0])]), chapter("b", [day(MAY[1])])]);
-  assert.equal(whereNow(now, dayKey("a", MAY[1])), dayKey("b", MAY[1]));
-  assert.deepEqual(tick(dayKey("a", MAY[1]), false)(now), { tick_day: { chapter: "b", date: MAY[1], on: false } });
+  const clicked = list([chapter("a", [day(MAY[0]), day(MAY[1])]), chapter("b", [day(MAY[2])])]);
+  const now = list([chapter("a", [day(MAY[0])]), chapter("b", [day(MAY[1]), day(MAY[2])])]);
+  assert.equal(whereNow(now, dayKey("a", MAY[1]), clicked), dayKey("b", MAY[1]));
+  assert.deepEqual(tick(dayKey("a", MAY[1]), false)(now, clicked), { tick_day: { chapter: "b", date: MAY[1], on: false } });
   // Of two it is not known which one was meant.
-  const two = list([chapter("a", [day(MAY[1])]), chapter("b", [day(MAY[1])])]);
-  assert.equal(whereNow(two, dayKey("gone", MAY[1])), null);
-  assert.equal(whereNow(now, "loose 2027-01-01"), null);
+  const two = list([chapter("x", [day(MAY[1])]), chapter("y", [day(MAY[1])])]);
+  assert.equal(whereNow(two, dayKey("a", MAY[1]), clicked), null);
+  assert.equal(whereNow(now, "loose 2027-01-01", clicked), null);
+});
+
+test("a second click on a day that went is not for another one of that date", () => {
+  const [trip, aug] = [chapter("trip", [day("2027-08-02"), day("2027-08-03"), day("2027-08-04")], { kind: "journey" }), chapter("aug", [day("2027-08-01"), day("2027-08-03")], { kind: month(8) })];
+  const clicked = list([trip, aug, chapter("b", [day(MAY[0])])]);
+  const without = { ...trip, days: [trip.days[0], trip.days[2]] };
+  const gone = list([without, aug, clicked.chapters[2]]);
+  const key = dayKey("trip", "2027-08-03");
+  const steps = { leaveOut: leaveOut(key), tick: tick(key, false), callKind: callKind(key, "ski"), move: move(key, "b"), own: move(key, null), split: split(key) };
+  for (const [name, step] of Object.entries(steps)) {
+    assert.notEqual(step(clicked, clicked), null, name);
+    assert.equal(step(gone, clicked), null, name);
+  }
+  // It has a chapter of its own now: that one is meant, not the month.
+  const own = list([without, aug, chapter("new", [trip.days[1]])]);
+  assert.deepEqual(leaveOut(key)(own, clicked), { leave_out: { day: { chapter: "new", date: "2027-08-03" } } });
 });
 
 // --- focus and scroll --------------------------------------------------------------------------
@@ -212,7 +229,7 @@ test("when a chapter goes the one below gets it, else the one above", () => {
 
 test("the last one taken back leads out of its group", () => {
   const before = full();
-  assert.equal(next(before, { ...before, left_out: before.left_out.slice(1) }, "left - 2027-08-01 1")[0], "left - 2027-08-01 0");
+  assert.equal(next(before, { ...before, left_out: before.left_out.slice(0, 1) }, "left - 2027-08-01 t-2027-08-01")[0], "left - 2027-08-01 0");
   assert.equal(next(before, { ...before, left_out: [] }, "left - 2027-08-01 0")[0], "loose");
 });
 
@@ -231,9 +248,18 @@ test("singular and plural", () => {
   assert.equal(suspectsText(0), "");
   assert.match(suspectsText(1), /^1 Tour fällt auf/);
   assert.match(suspectsText(2), /^2 Touren fallen auf/);
-  assert.match(sportQuestion(1, "bike"), /^Die Sportart dieser Tour zu „Rad“ ändern\?/);
-  assert.match(sportQuestion(2, "bike"), /^Die Sportart dieser 2 Touren zu „Rad“/);
-  assert.match(sportQuestion(1, "other"), /^Die Sportart dieser Tour entfernen\?/);
+  assert.match(sportQuestion(1, "bike", ["Seeweg"]), /^Die Sportart dieser Tour zu „Rad“ ändern\?/);
+  assert.match(sportQuestion(2, "bike", ["Seeweg", "Runde"]), /^Die Sportart dieser 2 Touren zu „Rad“/);
+  assert.match(sportQuestion(1, "other", ["Seeweg"]), /^Die Sportart dieser Tour entfernen\?/);
+});
+
+test("the question about the sport of several tours names them", () => {
+  const begin = (names, sport = "bike") => sportQuestion(names.length, sport, names).split("?")[0];
+  assert.equal(begin(["Seeweg"]), "Die Sportart dieser Tour zu „Rad“ ändern");
+  assert.equal(begin(["Seeweg", "Runde"]), "Die Sportart dieser 2 Touren zu „Rad“ ändern: „Seeweg“ und „Runde“");
+  assert.equal(begin(["A", "B", "C"]), "Die Sportart dieser 3 Touren zu „Rad“ ändern: „A“, „B“ und „C“");
+  assert.equal(begin(["A", "B", "C", "D"]), "Die Sportart dieser 4 Touren zu „Rad“ ändern: „A“, „B“, „C“ und 1 weitere");
+  assert.equal(begin(["A", "B", "C", "D", "E"], "other"), "Die Sportart dieser 5 Touren entfernen: „A“, „B“, „C“ und 2 weitere");
 });
 
 test("what stays plain is told before", () => {
@@ -261,15 +287,37 @@ test("a day that is left out can come back as two", () => {
   const key = "left b 2027-06-10 0";
   const back = [tour("2027-06-01"), day("2027-06-09"), day("2027-06-11")];
   const after = list([before.chapters[0], chapter("b", back)], { left_out: left.slice(1) });
-  assert.deepEqual(takeBack(key)(before), { take_back: { at: 0 } });
+  assert.deepEqual(takeBack(key)(before, before), { take_back: { at: 0 } });
   // A second click while the first was on its way is for a row that is gone, not for the one in its place.
-  assert.equal(takeBack(key)(after), null);
+  assert.equal(takeBack(key)(after, before), null);
   const keys = groupsOf(after).flatMap(({ days }) => days.map((one) => one.key));
   assert.deepEqual(keys.slice(1), ["day b 2027-06-01", "day b 2027-06-09", "day b 2027-06-11", "left b 2027-06-12 0"]);
   assert.equal(focusAfter(before, after, key)[0].key, "left b 2027-06-12 0");
   const none = { ...after, left_out: [] };
   assert.equal(focusAfter({ ...before, left_out: left.slice(0, 1) }, none, key)[0].key, "chapter b");
   assert.equal(heldRow(["day b 2027-06-01", key], key, new Set(keys)), "day b 2027-06-01");
+});
+
+test("each of two that were left out of one day is taken back by its own row", () => {
+  const two = (...days) => list([chapter("a", [day(MAY[0])])], { left_out: days.map((one) => ({ ...one, chapter: "a" })) });
+  const [early, late] = [tour(MAY[1], { tours: ["t1", "t2"] }), tour(MAY[1], { tours: ["t3"] })];
+  const clicked = two(early, late);
+  const keys = (now) => groupsOf(now).at(-1).days.map(({ key }) => key);
+  assert.deepEqual(keys(clicked), [`left a ${MAY[1]} t1+t2`, `left a ${MAY[1]} t3`]);
+  const [first, second] = keys(clicked).map((key) => takeBack(key));
+  assert.deepEqual(first(clicked, clicked), { take_back: { at: 0 } });
+  // The first is back: the other row still is the other one, and a second click on the first is for none.
+  assert.deepEqual(second(two(late), clicked), { take_back: { at: 0 } });
+  assert.equal(first(two(late), clicked), null);
+  // Without tours only their number tells them apart, and that is another one's now.
+  const photos = [day(MAY[1], { photos: 1 }), day(MAY[1], { photos: 5 })];
+  assert.deepEqual(keys(two(...photos)), [`left a ${MAY[1]} 0`, `left a ${MAY[1]} 1`]);
+  assert.equal(takeBack(`left a ${MAY[1]} 0`)(two(photos[1]), two(...photos)), null);
+  assert.deepEqual(takeBack(`left a ${MAY[1]} 1`)(two(...photos), two(...photos)), { take_back: { at: 1 } });
+  // One with tours that is back does not count for that.
+  assert.deepEqual(takeBack(`left a ${MAY[1]} 0`)(two(photos[0]), two(early, photos[0])), { take_back: { at: 0 } });
+  // A flight has no tours, and never do two rows have the same key.
+  assert.equal(new Set(keys(two(early, early, day(MAY[1]), late))).size, 4);
 });
 
 /** So much of an element as `placeRows` needs; one that moves loses the focus. */

@@ -1,20 +1,21 @@
 /**
  * The list of a review in place of the map, as long as there is no book: its chapters
- * and days, which the user changes before the book is made. What a row offers and
- * which change that is says `review-list-logic.ts`, the changes on their way are
- * `review-edits.ts`, and a day is dragged with `review-drag.ts`.
+ * and days, which the user changes before the book is made. What a row offers and which
+ * change that is says `review-list-logic.ts`, the changes on their way are `review-edits.ts`.
+ * `review-list-{head,notices}.ts` stand above the rows, `review-list-place.ts` holds them.
  */
 import { visible } from "./action-bar";
 import type { Activity, BookModels, OpenReview, ReviewList as List } from "./api";
-import { button, make } from "./gear-form";
+import { make } from "./gear-form";
 import { t } from "./i18n";
-import { say } from "./people-cards";
 import { dragDays, type DayDrag } from "./review-drag";
 import type { ReviewEdits } from "./review-edits";
+import { ReviewListHead } from "./review-list-head";
 import * as logic from "./review-list-logic";
 import { ListMenu } from "./review-list-menu";
-import { GroupRow, lineOf, partOf, type RowHost } from "./review-list-row";
-import { listFacts, reviewTitle, sentence } from "./review-logic";
+import { ReviewListNotices } from "./review-list-notices";
+import { RowsPlace } from "./review-list-place";
+import { GroupRow, type RowHost } from "./review-list-row";
 
 logic.speakWith(t);
 
@@ -31,58 +32,45 @@ export interface ReviewListHost {
   check(): void;
 }
 
-const text = (tag: "p" | "span", id: string, className = ""): HTMLElement => Object.assign(make(tag, className), { id });
-
 export class ReviewList {
   private shown: OpenReview | null = null;
   /** Why no book can be made now; empty: it can. */
   private busy = "";
   /** The button was pressed, and it did not begin yet. */
   private beginning = false;
+  /** The review whose start was sent to the core. */
+  private starting: string | null = null;
+  /** While the rows take nothing: what had the focus in them. */
+  private resting: HTMLElement | null = null;
   /** The groups the user opened or closed, as long as this review is shown. */
   private readonly folded = new Map<string, boolean>();
   private readonly rows = new Map<string, GroupRow>();
   /** The chapter whose title is being typed, and the one it had. */
   private renaming: { key: string; from: string } | null = null;
   /** How far it was scrolled when it went out of sight. */
-  private place = 0;
+  private scrolled = 0;
   /** Counts the questions for the models. */
   private asked = 0;
   private readonly pane = document.getElementById("review-list")!;
-  private readonly title = text("span", "review-list-title", "zg-list-title");
-  private readonly count = text("span", "review-count");
-  private readonly why = text("p", "review-make-why", "gear-note");
-  private readonly plain = text("p", "review-plain", "gear-note");
-  private readonly said = text("p", "review-said");
-  private readonly go = button("review-make", t("reviews.list.make"), "primary");
+  private readonly head = new ReviewListHead(() => void this.begin());
   /** What scrolls. */
   private readonly body = make("div");
-  private readonly outdated: HTMLElement;
-  private readonly suspects: HTMLElement;
-  private readonly hints = make("div", "book-hints");
+  private readonly notices: ReviewListNotices;
   private readonly groups = make("ul", "review-chapters");
+  private readonly place = new RowsPlace(this.body, this.groups, this.rows, (typing) => this.leaveRows(typing));
   private readonly menu: ListMenu;
   private readonly drag: DayDrag;
   private readonly rowHost: RowHost;
 
   constructor(private readonly host: ReviewListHost) {
     this.pane.setAttribute("aria-label", t("reviews.list"));
-    for (const line of [this.why, this.said]) line.setAttribute("role", "status");
-    this.go.setAttribute("aria-describedby", `${this.why.id} ${this.plain.id}`);
-    this.go.addEventListener("click", () => void this.begin());
-    this.outdated = this.notice("review-outdated", "review-renew", t("reviews.list.renew"), () => this.renew());
-    this.suspects = this.notice("review-suspects", "review-check", t("reviews.list.check"), () => host.check());
-    const names = make("div", "zg-list-text");
-    names.append(this.title, this.count);
-    const line = make("div", "review-list-line");
-    line.append(names, this.go);
-    const head = make("header", "review-list-head");
-    head.append(line, this.why, this.plain, this.said);
+    this.notices = new ReviewListNotices({ renew: () => this.renew(), check: () => host.check(), dismiss: () => this.dismiss() });
     this.body.id = "review-list-body";
-    this.body.append(this.outdated, this.suspects, this.hints, this.groups);
-    this.pane.append(head, this.body);
+    this.head.el.append(this.notices.lost);
+    this.body.append(...this.notices.above, this.groups);
+    this.pane.append(this.head.el, this.body);
     this.body.addEventListener("scroll", () => {
-      if (visible(this.body)) this.place = this.body.scrollTop;
+      if (visible(this.body)) this.scrolled = this.body.scrollTop;
     });
     this.rowHost = {
       fold: (key) => this.fold(key),
@@ -95,6 +83,7 @@ export class ReviewList {
       takeBack: (key) => void this.change(logic.takeBack(key)),
       rename: (key) => this.rename(key),
       renamed: (key, typed) => this.renamed(key, typed),
+      typed: (key) => (this.shown === null ? null : host.edits.typed(this.shown.entry.id, "keywords", logic.chapterOf(key)!)),
       keywords: (key, typed) => this.shown && host.edits.type(this.shown.entry.id, "keywords", logic.chapterOf(key)!, typed),
       left: () => {
         if (this.shown === null) return;
@@ -131,7 +120,8 @@ export class ReviewList {
     const before = this.shown?.list ?? null;
     this.shown = review;
     this.pane.hidden = false;
-    if (comes) this.body.scrollTop = this.place;
+    if (comes) this.body.scrollTop = this.scrolled;
+    this.follow();
     this.render(before);
     if (other || comes) void this.askModels();
   }
@@ -140,6 +130,7 @@ export class ReviewList {
     if (this.pane.hidden) return;
     this.commit();
     this.drag.cancel();
+    this.menu.close();
     this.pane.hidden = true;
   }
 
@@ -148,8 +139,8 @@ export class ReviewList {
     this.clear();
     this.shown = null;
     this.pane.hidden = true;
-    for (const el of [this.title, this.count]) el.textContent = "";
-    this.hints.replaceChildren();
+    this.head.clear();
+    this.notices.clear();
   }
 
   /** Something is being made, and `why` tells so; empty: nothing any more. */
@@ -160,51 +151,90 @@ export class ReviewList {
 
   /** Says what came of a change. */
   tell(told: string, isError = false): void {
-    this.still(() => {
-      this.said.className = isError ? "book-said" : "gear-note";
-      say(this.said, told);
-    });
+    this.still(() => this.head.tell(told, isError));
+  }
+
+  /** The book is made from the list as it is now: its rows take nothing until what this returns is called. */
+  starts(id: string): () => void {
+    this.starting = id;
+    this.follow();
+    return () => {
+      this.starting = null;
+      this.follow();
+    };
+  }
+
+  /**
+   * While the list is put together anew, or its book begins, the rows take neither clicks
+   * nor words, which may have no place afterwards. They scroll on.
+   */
+  follow(): void {
+    const id = this.shown?.entry.id;
+    const rests = id !== undefined && (this.starting === id || this.host.edits.renewing(id));
+    if (rests !== this.groups.inert) this.rest(rests);
+    this.still(() => this.renderHead());
+    if (rests || this.resting === null) return;
+    const { resting } = this;
+    this.resting = null;
+    // Who went elsewhere stays there.
+    if (document.activeElement === this.body || document.activeElement === document.body) {
+      if (visible(resting)) resting.focus({ preventScroll: true });
+      else if (visible(this.pane)) this.leaveRows();
+    }
+    this.body.removeAttribute("tabindex");
+  }
+
+  private rest(rests: boolean): void {
+    if (rests) {
+      this.commit();
+      this.drag.cancel();
+      this.menu.close();
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && this.body.contains(active)) {
+        this.resting = active;
+        // The keys scroll on.
+        this.body.tabIndex = 0;
+        this.body.focus({ preventScroll: true });
+      }
+    }
+    // Nor is another new list asked for meanwhile.
+    this.groups.inert = rests;
+    this.notices.rest(rests);
   }
 
   /** The head may get another height: the rows below stay where they are in the window. */
   private still(change: () => void): void {
-    const { top } = this.body.getBoundingClientRect();
+    // At its end the list may have moved by itself already: so the rows are measured, not what scrolls.
+    const { top } = this.groups.getBoundingClientRect();
     change();
-    const by = this.body.getBoundingClientRect().top - top;
+    const by = this.groups.getBoundingClientRect().top - top;
     if (by !== 0) this.body.scrollTop += by;
   }
 
-  /** What is being typed goes to the changes on their way. */
+  /** What is being typed goes to the changes on their way, also a title that was refused and is another one now. */
   commit(): void {
-    const { renaming } = this;
-    if (renaming !== null) this.renamed(renaming.key, this.rows.get(renaming.key)?.typedTitle() ?? null);
+    for (const [key, row] of [...this.rows]) {
+      const typed = row.typedTitle();
+      if (typed !== null) this.renamed(key, typed);
+    }
     if (this.shown) this.host.edits.commit(this.shown.entry.id);
   }
 
   private clear(): void {
     this.drag.cancel();
     this.menu.close();
-    this.renaming = null;
+    this.renaming = this.resting = null;
+    this.body.removeAttribute("tabindex");
     this.folded.clear();
     this.rows.clear();
     this.groups.replaceChildren();
-    this.place = this.body.scrollTop = 0;
+    this.scrolled = this.body.scrollTop = 0;
     this.tell("");
-    this.plain.textContent = "";
+    this.head.setPlain("");
   }
 
   private list(): List | null {
     return this.shown?.list ?? null;
-  }
-
-  private notice(id: string, does: string, label: string, run: () => void): HTMLElement {
-    const box = make("div", "book-said review-notice");
-    box.id = id;
-    box.hidden = true;
-    const act = button(does, label);
-    act.addEventListener("click", run);
-    box.append(make("span"), act);
-    return box;
   }
 
   // --- changes ---------------------------------------------------------------------------
@@ -222,8 +252,14 @@ export class ReviewList {
   private leaveOut(key: string): void {
     void this.send(async (id) => {
       const sent = await this.host.edits.send(id, logic.leaveOut(key));
-      if (sent === "made" && this.shown?.entry.id === id) this.tell(t("reviews.list.left_out"));
+      // Words that were refused on the way count more.
+      if (sent === "made" && this.shown?.entry.id === id && !this.head.saysError) this.tell(t("reviews.list.left_out"));
     });
+  }
+
+  private dismiss(): void {
+    if (this.shown) this.host.edits.dismiss(this.shown.entry.id);
+    this.render();
   }
 
   private renew(): void {
@@ -249,7 +285,7 @@ export class ReviewList {
     // Its field stays open, and the words are tried again.
     const isRefused = edits.refused(id, "title", chapter) !== null;
     if (from === null && !isRefused) return;
-    const isMine = this.focused()?.part === "field";
+    const isMine = this.place.focused()?.part === "field";
     if (from !== null) this.renaming = null;
     const title = typed === null || isRefused ? (typed?.trim() ?? null) : logic.typedTitle(from!, typed);
     if (typed === null) edits.drop(id, "title", chapter);
@@ -259,7 +295,7 @@ export class ReviewList {
       edits.commit(id);
     }
     this.render();
-    if (isMine) this.focus(key, "title");
+    if (isMine) this.place.focus(key, "title");
   }
 
   private fold(key: string): void {
@@ -285,7 +321,7 @@ export class ReviewList {
       this.beginning = false;
       this.still(() => this.renderHead());
       // It was greyed out, and the focus went with that.
-      if (document.activeElement === document.body && visible(this.go) && !this.go.disabled) this.go.focus({ preventScroll: true });
+      if (document.activeElement === document.body) this.head.focus();
     }
   }
 
@@ -295,7 +331,7 @@ export class ReviewList {
     // If nobody knows, the run finds out.
     const models = await this.host.models().catch(() => null);
     if (asked !== this.asked) return;
-    this.plain.textContent = models === null ? "" : logic.plainText(models);
+    this.head.setPlain(models === null ? "" : logic.plainText(models));
     this.still(() => this.renderHead());
   }
 
@@ -307,16 +343,16 @@ export class ReviewList {
     if (this.shown === null || list === null) return;
     const views = logic.groupsOf(list);
     const keys = new Set(views.flatMap((group) => [group.key, ...group.days.map((day) => day.key)]));
-    if (this.renaming !== null && !keys.has(this.renaming.key)) this.renaming = null;
-    const focus = this.focused();
-    const held = this.hold(focus?.key ?? null, keys);
+    this.dropRows(keys);
+    const focus = this.place.focused();
+    const held = this.place.hold(focus?.key ?? null, keys);
     this.renderHead();
-    const renewed = this.outdated.contains(document.activeElement);
-    this.renderNotices(this.shown, list);
-    if (renewed && this.outdated.hidden) this.leaveRows();
     const { edits } = this.host;
     const { id } = this.shown.entry;
-    for (const key of this.rows.keys()) if (!keys.has(key)) this.rows.delete(key);
+    const active = document.activeElement;
+    this.notices.show(this.shown, edits.lost(id));
+    // A notice went with its button.
+    if (active instanceof HTMLElement && this.pane.contains(active) && !visible(active)) this.leaveRows();
     const groups = views.map((view) => {
       const row = this.rows.get(view.key) ?? new GroupRow(view.key, this.rowHost);
       this.rows.set(view.key, row);
@@ -332,100 +368,32 @@ export class ReviewList {
     });
     logic.placeRows(this.groups, groups, document.activeElement);
     held();
-    if (focus !== null && before !== null) this.keepFocus(before, list, focus);
+    if (focus !== null && before !== null) this.place.keepFocus(before, list, focus);
     this.drag.follow((key) => keys.has(key));
     this.menu.follow();
   }
 
+  /** The chapters that are gone; a title being typed into one is not lost without a word. */
+  private dropRows(keys: ReadonlySet<string>): void {
+    for (const [key, row] of this.rows) {
+      if (keys.has(key)) continue;
+      this.rows.delete(key);
+      if (this.renaming?.key !== key) continue;
+      const text = logic.typedTitle(this.renaming.from, row.typedTitle() ?? "");
+      if (text) this.host.edits.lose(this.shown!.entry.id, [{ title: this.renaming.from, text }]);
+      this.renaming = null;
+    }
+  }
+
   private renderHead(): void {
-    const { shown } = this;
-    const list = this.list();
-    if (shown === null) return;
-    const { entry, asked } = shown;
-    const title = entry.title || asked.order.title;
-    this.title.textContent = `${title === "" ? reviewTitle(entry) : t("reviews.file", { title })} · ${t(`reviews.kind.${asked.order.kind}`)}`;
-    if (list) this.count.textContent = listFacts(list);
-    // One that was begun goes on with "Fortsetzen" beside the reason why it waits.
-    const isDraft = entry.stage === "draft";
-    this.go.hidden = !isDraft;
-    this.go.disabled = this.beginning || this.busy !== "";
-    say(this.why, !isDraft ? "" : this.busy || (this.beginning ? t("reviews.list.begins") : ""));
-    this.plain.hidden = !isDraft || this.plain.textContent === "";
+    if (this.shown === null) return;
+    const { id } = this.shown.entry;
+    const beginning = this.beginning || this.starting === id;
+    this.head.show(this.shown, { busy: this.busy, beginning, renewing: this.host.edits.renewing(id) });
   }
 
-  private renderNotices({ entry, remarks }: OpenReview, { hints, outdated, suspects }: List): void {
-    const tell = (box: HTMLElement, told: string) => {
-      box.hidden = told === "";
-      box.firstElementChild!.textContent = told;
-    };
-    tell(this.outdated, outdated ? t("reviews.list.outdated") : "");
-    tell(this.suspects, logic.suspectsText(suspects));
-    // Of one that was begun the side bar tells why it waits.
-    const told = [...(entry.stage === "draft" ? remarks : []), ...hints].map(sentence);
-    this.hints.replaceChildren(...told.map((hint) => make("p", "", hint)));
-  }
-
-  /** The element of a row, or a part of it, if it is in the page. */
-  private element(key: string, part?: string): HTMLElement | null {
-    let row: HTMLElement | null = null;
-    for (const group of this.rows.values()) row ??= group.row(key);
-    return row === null || part === undefined ? row : partOf(row, part);
-  }
-
-  private focused(): { key: string; part: string } | null {
-    const active = document.activeElement;
-    if (!(active instanceof HTMLElement) || !this.groups.contains(active)) return null;
-    const key = active.closest<HTMLElement>("[data-key]")?.dataset.key;
-    return key === undefined ? null : { key, part: active.dataset.part ?? "" };
-  }
-
-  /** The row worked on, or the first in sight, is where it was once what this returns is called. */
-  private hold(working: string | null, now: ReadonlySet<string>): () => void {
-    const { top, bottom } = this.body.getBoundingClientRect();
-    const tops = new Map<string, number>();
-    for (const row of this.groups.querySelectorAll<HTMLElement>("[data-key]")) {
-      const box = lineOf(row).getBoundingClientRect();
-      if (box.height > 0 && box.bottom > top && box.top < bottom) tops.set(row.dataset.key!, box.top);
-    }
-    const key = logic.heldRow([...tops.keys()], working, now);
-    return () => {
-      const row = key === null ? null : this.element(key);
-      // A chapter that is closed takes its days with it.
-      if (!visible(row)) return;
-      const by = lineOf(row).getBoundingClientRect().top - tops.get(key!)!;
-      if (Math.abs(by) >= 1) this.body.scrollTop += by;
-    };
-  }
-
-  /** The row that had the focus went, or the part of it. */
-  private keepFocus(before: List, after: List, { key, part }: { key: string; part: string }): void {
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && this.groups.contains(active) && visible(active)) return;
-    const { top, bottom } = this.body.getBoundingClientRect();
-    for (const next of logic.focusAfter(before, after, key)) {
-      const row = this.element(next.key);
-      if (!visible(row)) continue;
-      const box = lineOf(row).getBoundingClientRect();
-      if (next.inSight && (box.top < top || box.bottom > bottom)) continue;
-      if (this.focus(next.key, part)) return;
-    }
-    this.leaveRows();
-  }
-
-  /** The focus goes to what is there in any case. */
-  private leaveRows(): void {
-    (visible(this.go) && !this.go.disabled ? this.go : document.getElementById("review-title")!).focus({ preventScroll: true });
-  }
-
-  /** The part of a row, or what of it can take the focus. */
-  private focus(key: string, part: string): boolean {
-    // A title the core did not take is in its field.
-    const names = [part, ...(part === "title" ? ["field"] : []), "more", "back", "fold"];
-    const parts = names.map((name) => (name === "" ? null : this.element(key, name)));
-    const target = parts.find((one) => visible(one));
-    target?.focus({ preventScroll: true });
-    // The next one may be just out of sight.
-    target?.scrollIntoView({ block: "nearest" });
-    return target !== undefined;
+  /** The focus goes to what is there in any case; `typing`: where the keys do nothing. */
+  private leaveRows(typing = false): void {
+    if (typing || !this.head.focus()) document.getElementById("review-title")!.focus({ preventScroll: true });
   }
 }

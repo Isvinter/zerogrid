@@ -928,6 +928,7 @@ const reviewView = new ReviewView(creativeList, {
   ...workHost,
   describeError,
   sportOf: (tour) => tours.item(tour)?.record.activity ?? null,
+  titleOf: (tour) => tours.titleOf(tour),
   changeSports: async (ids, sport) => (await tours.changeSports(ids, sport)).changed.length > 0,
   checkTours: (back) => {
     shell.show("tours");

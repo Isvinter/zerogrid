@@ -2,11 +2,11 @@
 // typed into it. Without the DOM and without run-time imports, so `node --test` can
 // load it.
 
-import type { OpenReview, ReviewEdit, ReviewList } from "./api";
+import type { OpenReview, ReviewChapter, ReviewEdit, ReviewList } from "./api";
 import type { FlushResult } from "./notes";
 
-/** As in `review-list-logic.ts`: the change that is due by then, or `null`. */
-type Step = (now: ReviewList) => ReviewEdit | null;
+/** As in `review-list-logic.ts`: the change that is due by then, asked for in the list `clicked`, or `null`. */
+type Step = (now: ReviewList, clicked: ReviewList) => ReviewEdit | null;
 
 export interface ReviewEditsHost {
   open(id: string): Promise<OpenReview>;
@@ -18,6 +18,16 @@ export interface ReviewEditsHost {
   failed(e: unknown, review: OpenReview): void;
   /** The error says that the review is deleted, or its account closed. */
   gone(e: unknown): boolean;
+  /** The new list of this one begins, or is over, as `renewing` tells. What is typed at the beginning goes before it. */
+  renewing(id: string): void;
+  /** These words have no place in the review any more, which is told by `changed` or `read`. */
+  lost(review: OpenReview, words: LostWords[]): void;
+}
+
+/** Words that were not stored, and the chapter they were for. */
+export interface LostWords {
+  title: string;
+  text: string;
 }
 
 /** `none`: there was nothing to change. `gone`: nobody waits for it any more. */
@@ -27,8 +37,10 @@ export type TextField = "title" | "keywords";
 /** What waits for one review. */
 interface Line {
   tail: Promise<unknown>;
+  /** Resolves with the last of the changes, which readings are not. */
+  changed: Promise<unknown>;
   jobs: number;
-  /** How many of them are changes, not readings. */
+  /** How many of them are changes. */
   changes: number;
   failures: number;
 }
@@ -38,6 +50,8 @@ interface Draft {
   id: string;
   field: TextField;
   chapter: string;
+  /** The title of the chapter. */
+  of: string;
   text: string;
   /** The words on their way to the core. */
   sent: string | null;
@@ -64,7 +78,11 @@ export class ReviewEdits {
   private readonly drafts = new Map<string, Draft>();
   /** The ticks on their way, by review and row: the one clicked last counts. */
   private readonly ticks = new Map<string, Map<string, { on: boolean }>>();
-  private typed = 0;
+  /** By review, the words without a place, until the user has read them. */
+  private readonly homeless = new Map<string, LostWords[]>();
+  /** The new lists on their way, by review. */
+  private readonly renewals = new Map<string, Set<symbol>>();
+  private edited = 0;
   private readonly host: ReviewEditsHost;
   private readonly rest: number;
 
@@ -101,10 +119,25 @@ export class ReviewEdits {
     });
   }
 
-  /** Puts the list together from what there is now. */
+  /** Puts the list together from what there is now. That takes some seconds, and chapters may go. */
   renew(id: string): Promise<Sent> {
+    const mine = Symbol(id);
+    this.renewals.set(id, (this.renewals.get(id) ?? new Set()).add(mine));
+    this.host.renewing(id);
+    let isOver = false;
+    const ended = () => {
+      if (isOver) return;
+      isOver = true;
+      this.renewals.get(id)?.delete(mine);
+      this.host.renewing(id);
+    };
     this.commit(id);
-    return this.change(id, null);
+    return this.change(id, null, ended).finally(ended);
+  }
+
+  /** A new list is on its way. */
+  renewing(id: string): boolean {
+    return (this.renewals.get(id)?.size ?? 0) > 0;
   }
 
   // --- what is typed ---------------------------------------------------------------------
@@ -113,10 +146,10 @@ export class ReviewEdits {
   type(id: string, field: TextField, chapter: string, text: string): void {
     const key = keyOf(id, field, chapter);
     const known = this.drafts.get(key);
-    const draft = known ?? { id, field, chapter, text, sent: null, refused: false };
+    const draft = known ?? { id, field, chapter, of: this.chapter(id, chapter)?.title ?? "", text, sent: null, refused: false };
     this.drafts.set(key, draft);
     // Another try with the same words is nothing new.
-    if (known?.text !== text) this.typed++;
+    if (known?.text !== text) this.edited++;
     Object.assign(draft, { text, refused: false });
     clearTimeout(draft.timer);
     if (field === "keywords") draft.timer = setTimeout(() => this.store(key, draft), this.rest);
@@ -133,6 +166,11 @@ export class ReviewEdits {
     for (const [key, draft] of this.drafts) if (id === undefined || draft.id === id) this.store(key, draft);
   }
 
+  /** The words that are not stored yet. */
+  typed(id: string, field: TextField, chapter: string): string | null {
+    return this.drafts.get(keyOf(id, field, chapter))?.text ?? null;
+  }
+
   /** The words the core did not take, which are still to be stored. */
   refused(id: string, field: TextField, chapter: string): string | null {
     const draft = this.drafts.get(keyOf(id, field, chapter));
@@ -141,7 +179,7 @@ export class ReviewEdits {
 
   /** Counts what was typed. */
   newEdits(): number {
-    return this.typed;
+    return this.edited;
   }
 
   private store(key: string, draft: Draft): void {
@@ -173,29 +211,50 @@ export class ReviewEdits {
     return [...this.drafts.values()].some((draft) => draft.id === id);
   }
 
-  // --- waiting for it -------------------------------------------------------------------------
+  // --- words without a place ----------------------------------------------------------------
 
-  /** Changes are on their way. */
-  busy(id: string): boolean {
-    return (this.lines.get(id)?.changes ?? 0) > 0;
+  /** The words of a review whose chapters are gone, until `dismiss`. */
+  lost(id: string): readonly LostWords[] {
+    return this.homeless.get(id) ?? [];
   }
 
-  /** Stores what is typed and waits for all changes: whether all of it is stored. */
+  /** The user has read them. */
+  dismiss(id: string): void {
+    this.homeless.delete(id);
+  }
+
+  /** Words nothing can be done with but to show them: closing waits once for the user. */
+  lose(id: string, words: LostWords[]): void {
+    const review = this.last.get(id);
+    if (words.length === 0 || review === undefined) return;
+    this.homeless.set(id, [...this.lost(id), ...words]);
+    const line = this.lines.get(id);
+    if (line) line.failures++;
+    this.host.lost(review, words);
+  }
+
+  // --- waiting for it -------------------------------------------------------------------------
+
+  /** Stores what is typed and waits for all changes, not for readings: whether all of it is stored. */
   async stored(id: string): Promise<boolean> {
     this.commit(id);
     let made = true;
-    for (let line = this.lines.get(id); line !== undefined; line = this.lines.get(id)) {
+    for (let line = this.lines.get(id); line !== undefined && line.changes > 0; line = this.lines.get(id)) {
       const { failures } = line;
-      await line.tail;
+      await line.changed;
       made &&= line.failures === failures;
     }
     return made && !this.isTyped(id);
   }
 
-  /** As `stored` for all reviews, but waits at most `timeoutMs`, as an answer may never come. */
+  /**
+   * As `stored` for all reviews, but waits at most `timeoutMs`, as an answer may never
+   * come. Words that wait then count as not stored, so that the user knows of them.
+   */
   async flush(timeoutMs: number): Promise<FlushResult> {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<FlushResult>((resolve) => (timer = setTimeout(() => resolve("timeout"), timeoutMs)));
+    const late = (): FlushResult => (this.drafts.size > 0 ? "failed" : "timeout");
+    const timeout = new Promise<FlushResult>((resolve) => (timer = setTimeout(() => resolve(late()), timeoutMs)));
     this.commit();
     const all = Promise.all([...this.lines.keys()].map((id) => this.stored(id)));
     const done = all.then((stored): FlushResult => (stored.every(Boolean) ? "saved" : "failed"));
@@ -205,7 +264,7 @@ export class ReviewEdits {
   /** `id` is deleted; without one, the account changes. What waits is not sent, and no answer counts. */
   forget(id?: string): void {
     for (const [key, draft] of this.drafts) if (id === undefined || draft.id === id) this.remove(key);
-    for (const known of [this.lines, this.last, this.ticks]) {
+    for (const known of [this.lines, this.last, this.ticks, this.homeless, this.renewals]) {
       if (id === undefined) known.clear();
       else known.delete(id);
     }
@@ -215,6 +274,8 @@ export class ReviewEdits {
 
   /** `step` `null`: the list is put together anew. `ended` runs before the page is told. */
   private async change(id: string, step: Step | null, ended: (sent: Sent) => void = () => undefined): Promise<Sent> {
+    // What the page shows now.
+    const clicked = this.last.get(id)?.list;
     return this.after(id, true, async (isOpen) => {
       const before = this.last.get(id);
       if (!isOpen() || before === undefined) return "gone";
@@ -224,7 +285,8 @@ export class ReviewEdits {
         this.show(id);
         return sent;
       };
-      const edit = step === null || before.list === null ? null : step(before.list);
+      const due = (now: ReviewList) => step?.(now, clicked ?? now) ?? null;
+      const edit = before.list === null ? null : due(before.list);
       if (before.list === null || (step !== null && edit === null)) return over("none", before);
       try {
         const after = await (edit === null ? this.host.renew(id) : this.host.edit(id, edit));
@@ -238,7 +300,7 @@ export class ReviewEdits {
         const now = UNSURE.includes(codeOf(e)) ? await this.host.open(id).catch(() => null) : null;
         if (!isOpen()) return "gone";
         // It is there although it failed: nothing is left to be done.
-        if (codeOf(e) === "io" && step !== null && now?.list && step(now.list) === null) return over("made", now);
+        if (codeOf(e) === "io" && step !== null && now?.list && due(now.list) === null) return over("made", now);
         this.lines.get(id)!.failures++;
         const sent = over("failed", now ?? before);
         this.host.failed(e, now ?? before);
@@ -248,11 +310,20 @@ export class ReviewEdits {
   }
 
   private know(id: string, review: OpenReview): void {
+    const lost: LostWords[] = [];
+    for (const [key, draft] of this.drafts) {
+      if (draft.id !== id || review.list?.chapters.some((chapter) => chapter.id === draft.chapter)) continue;
+      this.remove(key);
+      const { of, field, chapter, text } = draft;
+      if (text.trim() !== "" && text !== this.chapter(id, chapter)?.[field]) lost.push({ title: of, text });
+    }
     this.last.set(id, review);
-    if (review.list === null) return;
-    // Nowhere is a place for these any more.
-    const there = new Set(review.list.chapters.map((chapter) => chapter.id));
-    for (const [key, draft] of this.drafts) if (draft.id === id && !there.has(draft.chapter)) this.remove(key);
+    this.lose(id, lost);
+  }
+
+  /** A chapter as the core told it last. */
+  private chapter(id: string, chapter: string): ReviewChapter | undefined {
+    return this.last.get(id)?.list?.chapters.find((one) => one.id === chapter);
   }
 
   private show(id: string): void {
@@ -282,7 +353,7 @@ export class ReviewEdits {
 
   /** `isOpen`: nobody forgot the review since the job was asked for. */
   private after<T>(id: string, changes: boolean, job: (isOpen: () => boolean) => Promise<T>): Promise<T> {
-    const line = this.lines.get(id) ?? { tail: Promise.resolve(), jobs: 0, changes: 0, failures: 0 };
+    const line = this.lines.get(id) ?? { tail: Promise.resolve(), changed: Promise.resolve(), jobs: 0, changes: 0, failures: 0 };
     this.lines.set(id, line);
     line.jobs++;
     if (changes) line.changes++;
@@ -293,6 +364,7 @@ export class ReviewEdits {
       if (changes) line.changes--;
       if (line.jobs === 0 && isOpen()) this.lines.delete(id);
     });
+    if (changes) line.changed = line.tail;
     return run;
   }
 }

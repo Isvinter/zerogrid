@@ -1938,11 +1938,13 @@ export const de = {
   "reviews.list.sport.ask.one":
     "Die Sportart dieser Tour zu „{sport}“ ändern? Das ändert die Tour selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
   "reviews.list.sport.ask.many":
-    "Die Sportart dieser {n} Touren zu „{sport}“ ändern? Das ändert die Touren selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
+    "Die Sportart dieser {n} Touren zu „{sport}“ ändern: {names}? Das ändert die Touren selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
   "reviews.list.sport.none.one":
     "Die Sportart dieser Tour entfernen? Das ändert die Tour selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
   "reviews.list.sport.none.many":
-    "Die Sportart dieser {n} Touren entfernen? Das ändert die Touren selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
+    "Die Sportart dieser {n} Touren entfernen: {names}? Das ändert die Touren selbst, auch in „Touren“ und in der Statistik. Danach stellt Base die Liste neu zusammen.",
+  "reviews.list.sport.and": " und ",
+  "reviews.list.sport.more": "{n} weitere",
   "reviews.list.take_back": "Wieder aufnehmen",
   "reviews.list.take_back.named": "{day}, {name}: wieder aufnehmen",
   "reviews.list.left_out": "Weggelassen. Unter „Weggelassen“ ganz unten lässt es sich wieder aufnehmen.",
@@ -1955,6 +1957,9 @@ export const de = {
   "reviews.list.kind.home": "Tag zu Hause",
   "reviews.list.outdated": "Touren oder Fotos haben sich geändert.",
   "reviews.list.renew": "Neu zusammenstellen",
+  "reviews.list.renewing": "Die Liste wird neu zusammengestellt …",
+  "reviews.list.lost": "Nicht gespeichert, weil es „{title}“ in der Liste nicht mehr gibt:",
+  "reviews.list.lost.hide": "Ausblenden",
   "reviews.list.suspects.one": "{n} Tour fällt auf: vielleicht eine Autofahrt oder die falsche Sportart.",
   "reviews.list.suspects.many": "{n} Touren fallen auf: vielleicht Autofahrten oder die falsche Sportart.",
   "reviews.list.check": "Prüfen …",

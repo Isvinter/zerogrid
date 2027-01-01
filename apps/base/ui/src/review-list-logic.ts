@@ -21,8 +21,9 @@ export const MOST_OF_KEYWORDS = 300;
 // --- what stands where -----------------------------------------------------------
 //
 // Every row has a key: "chapter <id>", "day <chapter> <date>", "recording <id>",
-// "loose <date>", "left <chapter or -> <date> <n>", and the groups without a chapter
-// "between", "loose" and "left". So a row is found again wherever it stands.
+// "loose <date>", "left <chapter or -> <date> <tours, with + between them>", without
+// tours "left <chapter or -> <date> <n>", and the groups without a chapter "between",
+// "loose" and "left". So a row is found again wherever it stands.
 
 export const chapterKey = (id: string): string => `chapter ${id}`;
 export const dayKey = (chapter: string, date: string): string => `day ${chapter} ${date}`;
@@ -65,14 +66,14 @@ function dayView(key: string, day: ReviewDay, ticked: boolean | null = null): Da
   return { key, day, lasts, ticked };
 }
 
-/** Two may be left out of one day: they are told apart by their order. */
+/** Two may be left out of one day: their tours tell them apart, and without any their order. */
 function leftOut(list: ReviewList): DayView[] {
   const seen = new Map<string, number>();
   return list.left_out.map((day) => {
-    const same = `left ${day.chapter ?? "-"} ${day.date}`;
+    const same = ["left", day.chapter ?? "-", day.date, ...(day.tours.length > 0 ? [day.tours.join("+")] : [])].join(" ");
     const n = seen.get(same) ?? 0;
     seen.set(same, n + 1);
-    return dayView(`${same} ${n}`, day);
+    return dayView(day.tours.length > 0 && n === 0 ? same : `${same} ${n}`, day);
   });
 }
 
@@ -120,13 +121,18 @@ export function dayOf(list: ReviewList, key: string): ReviewDay | null {
   }
 }
 
-/** Where a chapter or a day is by now: a day may have come into another chapter meanwhile. `null`: nowhere. */
-export function whereNow(list: ReviewList, key: string): string | null {
+/**
+ * Where a chapter or a day is by now: a day may have come into another chapter since the
+ * user clicked on it in the list `clicked`. One that had that date then has a day of its
+ * own, as a month beside a journey. `null`: nowhere.
+ */
+export function whereNow(list: ReviewList, key: string, clicked: ReviewList): string | null {
   const [kind, id, date] = key.split(" ");
   if (kind === "chapter") return chapterIn(list, id!) ? key : null;
   if (dayOf(list, key) !== null) return key;
   if (kind !== "day") return null;
-  const others = list.chapters.filter((chapter) => chapter.days.some((day) => day.date === date));
+  const has = (chapter: ReviewChapter | undefined) => chapter?.days.some((day) => day.date === date) ?? false;
+  const others = list.chapters.filter((chapter) => has(chapter) && !has(chapterIn(clicked, chapter.id)));
   return others.length === 1 ? dayKey(others[0]!.id, date!) : null;
 }
 
@@ -199,12 +205,15 @@ export const KINDS: readonly GuessedDayKind[] = ["ski", "mountains", "climbing",
 
 // --- the changes ---------------------------------------------------------------------
 
-/** The change that is due in the list as it is by then; `null`: it is there already, or does not fit any more. */
-export type ListStep = (now: ReviewList) => ReviewEdit | null;
+/**
+ * The change that is due in the list as it is by then, asked for in the list `clicked`;
+ * `null`: it is there already, or does not fit any more.
+ */
+export type ListStep = (now: ReviewList, clicked: ReviewList) => ReviewEdit | null;
 
-export const tick = (key: string, on: boolean): ListStep => (now) => {
+export const tick = (key: string, on: boolean): ListStep => (now, clicked) => {
   if (key === "between") return now.between === null || now.between.ticked === on ? null : { tick_between: on };
-  const there = whereNow(now, key);
+  const there = whereNow(now, key, clicked);
   const chapter = there === null ? undefined : chapterIn(now, chapterOf(there));
   if (!chapter || there === null) return null;
   if (there === chapterKey(chapter.id)) return chapter.ticked === on ? null : { tick_chapter: { chapter: chapter.id, on } };
@@ -215,16 +224,16 @@ export const tick = (key: string, on: boolean): ListStep => (now) => {
 /** What was typed as a title, to be sent; `null`: it is the one that was there. */
 export const typedTitle = (before: string, typed: string): string | null => (typed.trim() === before ? null : typed.trim());
 
-export const callKind = (key: string, what: GuessedDayKind): ListStep => (now) => {
-  const there = whereNow(now, key);
+export const callKind = (key: string, what: GuessedDayKind): ListStep => (now, clicked) => {
+  const there = whereNow(now, key, clicked);
   const day = there === null ? null : dayOf(now, there);
   if (day === null || day.recorded || day.what === what) return null;
   return { kind: { chapter: chapterOf(there!)!, date: day.date, what } };
 };
 
 /** `to` `null`: into a chapter of its own. */
-export const move = (key: string, to: string | null): ListStep => (now) => {
-  const there = whereNow(now, key);
+export const move = (key: string, to: string | null): ListStep => (now, clicked) => {
+  const there = whereNow(now, key, clicked);
   if (there === null) return null;
   const { chapters, own } = targetsOf(now, there);
   const can = to === null ? own : chapters.some((chapter) => chapter.id === to);
@@ -237,26 +246,34 @@ export const join = (id: string, next: string): ListStep => (now) => {
   return found?.fits && found.next.id === next ? { join: { chapter: id } } : null;
 };
 
-export const split = (key: string): ListStep => (now) => {
-  const there = whereNow(now, key);
+export const split = (key: string): ListStep => (now, clicked) => {
+  const there = whereNow(now, key, clicked);
   const chapter = there === null ? undefined : chapterIn(now, chapterOf(there));
   const day = there === null ? null : dayOf(now, there);
   if (!chapter || day === null || isMonth(chapter) || chapter.days[0] === day) return null;
   return { split: { chapter: chapter.id, from: day.date } };
 };
 
-export const leaveOut = (key: string): ListStep => (now) => {
-  const there = whereNow(now, key);
+export const leaveOut = (key: string): ListStep => (now, clicked) => {
+  const there = whereNow(now, key, clicked);
   if (there === null) return null;
   if (there.startsWith("chapter ")) return { leave_out_chapter: { chapter: chapterOf(there)! } };
   const at = atOf(there);
   return at === null || dayOf(now, there)!.goes_on ? null : { leave_out: at };
 };
 
-/** Those before it may have been taken back meanwhile. */
-export const takeBack = (key: string): ListStep => (now) => {
+/** What the rows have in common that only a number tells apart; of others `undefined`. */
+const numberedAs = (key: string): string | undefined => /^(.* )\d+$/.exec(key)?.[1];
+
+/**
+ * Those before it may have been taken back meanwhile. If only a number tells it apart and
+ * there are fewer now, it may be the number of another one.
+ */
+export const takeBack = (key: string): ListStep => (now, clicked) => {
   const at = leftOut(now).findIndex((day) => day.key === key);
-  return at < 0 ? null : { take_back: { at } };
+  const numbered = numberedAs(key);
+  const like = (list: ReviewList) => leftOut(list).filter((day) => numberedAs(day.key) === numbered).length;
+  return at < 0 || (numbered !== undefined && like(now) !== like(clicked)) ? null : { take_back: { at } };
 };
 
 // --- after a change ---------------------------------------------------------------------
@@ -314,9 +331,20 @@ export function plainText({ used, choices, problem }: Pick<BookModels, "used" | 
   return used.writer !== null && reads ? "" : say("reviews.list.plain.texts");
 }
 
-/** The question before the sport of tours is changed. */
-export const sportQuestion = (n: number, sport: Activity): string =>
-  say(`reviews.list.sport.${sport === "other" ? "none" : "ask"}.${n === 1 ? "one" : "many"}`, { n, sport: say(`activity.${sport}`) });
+/** So many tours are named at most. */
+const NAMED = 3;
+
+/** "„Seeweg“, „Runde“ und 2 weitere" */
+function listed(names: readonly string[]): string {
+  const quoted = names.slice(0, NAMED).map((name) => `„${name}“`);
+  const more = names.length - quoted.length;
+  const last = more > 0 ? say("reviews.list.sport.more", { n: more }) : quoted.pop()!;
+  return [quoted.join(", "), last].filter((part) => part !== "").join(say("reviews.list.sport.and"));
+}
+
+/** The question before the sport of tours is changed; `names` of all of them. */
+export const sportQuestion = (n: number, sport: Activity, names: readonly string[]): string =>
+  say(`reviews.list.sport.${sport === "other" ? "none" : "ask"}.${n === 1 ? "one" : "many"}`, { n, sport: say(`activity.${sport}`), names: listed(names) });
 
 /**
  * Puts `rows` into `parent` in this order, and takes all others out. The one with the
