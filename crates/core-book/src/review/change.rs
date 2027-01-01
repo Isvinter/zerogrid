@@ -147,6 +147,14 @@ impl ReviewEdit {
             _ => None,
         }
     }
+
+    /// The same with the photo it puts somewhere under the id the review knows it by.
+    pub(super) fn bringing(mut self, known: Uuid) -> ReviewEdit {
+        if let ReviewEdit::Photo { with, .. } = &mut self {
+            *with = known;
+        }
+        self
+    }
 }
 
 /// What can be done with a page.
@@ -334,4 +342,4 @@ fn change(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

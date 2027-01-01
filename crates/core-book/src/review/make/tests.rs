@@ -140,7 +140,7 @@ impl Files {
         run: &ReviewRun,
     ) -> Produced {
         let dir = self.folder(folder);
-        produce_review(
+        let (review, told, remarks) = produce_review(
             order,
             outline,
             &self.input,
@@ -149,7 +149,10 @@ impl Files {
             helpers,
             done,
             run,
-        )
+        )?;
+        // As one that was stored without could be told.
+        assert!(told == told_anew(&review, outline, &self.input, &*self.ground));
+        Ok((review, remarks))
     }
 
     fn of_kind(&self, kind: ReviewKind, helpers: &ReviewHelpers) -> (Review, Vec<String>) {

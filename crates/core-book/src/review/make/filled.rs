@@ -9,8 +9,8 @@ use super::super::naming::Sort;
 use super::super::told::tell;
 use super::super::{
     Chapter, ChapterKind, CoverPage, MadeAs, MapPage, OutlineDay, PhotoPage, PlannedChapter,
-    PlannedPages, REVIEW_VERSION, Review, ReviewChapter, ReviewKind, Standing, chapter_values,
-    closing, days_line, numbers, told_of, way_of,
+    PlannedPages, REVIEW_VERSION, Review, ReviewChapter, ReviewKind, ReviewTold, Standing,
+    chapter_values, closing, days_line, numbers, told_of, way_of,
 };
 use super::Source;
 use crate::calendar::CalendarPhoto;
@@ -29,14 +29,14 @@ impl Source<'_> {
     }
 
     /// `texts` are those of all chapters of the outline. The colours are chosen last, by
-    /// what lies on the pages.
+    /// what lies on the pages. Also returns what the strips are told from.
     pub fn filled(
         &self,
         plan: PlannedPages,
         photos: BTreeMap<Uuid, CalendarPhoto>,
         map: Option<MapPage>,
         texts: Vec<String>,
-    ) -> Review {
+    ) -> (Review, ReviewTold) {
         let mut numbers = numbers(self.input, self.outline);
         numbers.photo = plan.numbers;
         let chapters = self.printed(&plan).into_iter().map(|at| ReviewChapter {
@@ -66,7 +66,7 @@ impl Source<'_> {
         for chapter in 0..review.chapters.len() {
             tell(&mut review, &told, chapter, |_| true);
         }
-        review
+        (review, told)
     }
 
     /// Without its number, its text and the strips below its photos.

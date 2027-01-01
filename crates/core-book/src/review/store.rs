@@ -1,8 +1,9 @@
 //! The reviews on the disk, beside the calendars and with the same care: each in a folder
-//! of its own, `reviews/<id>/{state,outline,done,review,proposal}.json`, its copies in
-//! `photos` and the reliefs of its map. A review is a list, and later also the book made
-//! from it. Only the user may read the JSON files.
+//! of its own, `reviews/<id>/{state,outline,done,review,proposal,told}.json`, the steps back
+//! of what was [`changed`], its copies in `photos` and the reliefs of its map. A review is a
+//! list, and later also the book made from it. Only the user may read the JSON files.
 
+mod changed;
 mod copied;
 mod kept;
 mod state;
@@ -19,7 +20,9 @@ pub use self::state::{
 
 use self::kept::{remove_unneeded, trimmed};
 use self::state::OutlineFile;
-use super::{OUTLINE_VERSION, REVIEW_VERSION, Review, ReviewDone, ReviewPage, review_page_key};
+use super::{
+    OUTLINE_VERSION, REVIEW_VERSION, Review, ReviewDone, ReviewPage, ReviewTold, review_page_key,
+};
 use crate::folders::{self, Folders, Readers, alone};
 use crate::store::{Progress, StoreError, Unread};
 
@@ -32,6 +35,8 @@ const DONE: &str = "done.json";
 const REVIEW: &str = "review.json";
 /// The review as it was made; no edit changes it.
 const PROPOSAL: &str = "proposal.json";
+/// What the strips of the book are told from.
+const TOLD: &str = "told.json";
 
 /// The folder `reviews`. As [`Calendars`](crate::calendar::Calendars), any number of these
 /// can be used side by side in one program.
@@ -79,7 +84,7 @@ impl Reviews {
             Err(StoreError::Gone) => {
                 // With none of them it is not a damaged review.
                 let folder = self.folder(id);
-                let files = [OUTLINE, DONE, REVIEW, PROPOSAL];
+                let files = [OUTLINE, DONE, REVIEW, PROPOSAL, TOLD];
                 let some = files.iter().any(|file| folder.join(file).exists());
                 return some.then_some(nothing);
             }
@@ -203,7 +208,8 @@ impl Reviews {
     }
 
     /// What was kept last; nothing yet for a new review.
-    fn done(&self, id: Uuid) -> Result<ReviewDone, StoreError> {
+    pub fn done(&self, id: Uuid) -> Result<ReviewDone, StoreError> {
+        self.state(id)?;
         match folders::read(&self.folder(id).join(DONE)) {
             Err(StoreError::Gone) => Ok(ReviewDone::default()),
             done => done,
@@ -241,22 +247,24 @@ impl Reviews {
     /// photos to choose from only the best (see `trimmed`), and then removes the pictures
     /// nobody needs, before anybody can change it. A finished review is refused. If one is
     /// there although the run was not over, because the program ended in here, that one
-    /// stays.
+    /// stays. This is to be called again for that; a new one comes with what it is told
+    /// from, see [`Self::finish_with`].
     pub fn finish(
         &self,
         id: Uuid,
         review: &Review,
         remarks: Vec<String>,
     ) -> Result<(), StoreError> {
-        self.finish_with(id, review, None, remarks)
+        self.finish_with(id, review, None, None, remarks)
     }
 
-    /// As [`Self::finish`]. `list`: that the review was made from, if it is another than the
-    /// stored one, which stays until the book is stored.
+    /// As [`Self::finish`]. `told`: as `produce_review` gave it. `list`: that the review was
+    /// made from, if it is another than the stored one, which stays until the book is stored.
     pub fn finish_with(
         &self,
         id: Uuid,
         review: &Review,
+        told: Option<&ReviewTold>,
         list: Option<StoredOutline>,
         remarks: Vec<String>,
     ) -> Result<(), StoreError> {
@@ -266,14 +274,17 @@ impl Reviews {
                 Ok(_) if state.stage == FINISHED => return Err(StoreError::Finished),
                 Ok(_) => {}
                 Err(StoreError::Gone) => {
-                    self.write_new(id, review)?;
+                    self.write_new(id, review, told)?;
                     if let Some(list) = list {
                         self.write_lasting(id, OUTLINE, &OutlineFile::from(list))?;
                     }
                 }
                 Err(error) => return Err(error),
             }
-            if let (Ok(review), Ok(proposal)) = (self.review(id), self.proposal(id)) {
+            if let (Ok(review), Ok(proposal)) = (self.review(id), self.proposal(id))
+                // One that was changed already may need more.
+                && self.steps(id).is_ok_and(|steps| steps.is_empty())
+            {
                 remove_unneeded([&review, &proposal], &self.folder(id));
             }
             let state = ReviewState {
@@ -285,7 +296,12 @@ impl Reviews {
         })
     }
 
-    fn write_new(&self, id: Uuid, review: &Review) -> Result<(), StoreError> {
+    fn write_new(
+        &self,
+        id: Uuid,
+        review: &Review,
+        told: Option<&ReviewTold>,
+    ) -> Result<(), StoreError> {
         match self.proposal(id) {
             Ok(_) | Err(StoreError::Gone) => {}
             Err(error) => return Err(error),
@@ -294,7 +310,9 @@ impl Reviews {
             id,
             ..trimmed(review)
         };
-        // The proposal first, so that no review is ever without one.
+        self.stepped(id).forget()?;
+        self.tell_new(id, told)?;
+        // These first, so that no review is ever without them.
         self.write_lasting(id, PROPOSAL, &review)?;
         self.write_lasting(id, REVIEW, &review)
     }
@@ -306,7 +324,7 @@ impl Reviews {
     }
 
     /// The book as it was made.
-    fn proposal(&self, id: Uuid) -> Result<Review, StoreError> {
+    pub fn proposal(&self, id: Uuid) -> Result<Review, StoreError> {
         let file = self.folder(id).join(PROPOSAL);
         folders::read_version(&file, REVIEW_VERSION..=REVIEW_VERSION)
     }
@@ -350,6 +368,15 @@ impl Reviews {
         value: &T,
     ) -> Result<(), StoreError> {
         self.folders.write_lasting(&self.folder(id), name, value)
+    }
+}
+
+/// What can be done without if it is not there, damaged or newer, but not if it cannot be
+/// read now.
+fn if_known<T>(read: Result<T, StoreError>) -> Result<Option<T>, StoreError> {
+    match read {
+        Err(StoreError::Io(why)) => Err(StoreError::Io(why)),
+        read => Ok(read.ok()),
     }
 }
 

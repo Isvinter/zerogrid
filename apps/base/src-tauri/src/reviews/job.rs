@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use core_book::review::{
     Review, ReviewAgain, ReviewAsked, ReviewDone, ReviewHelpers, ReviewPage, ReviewRun,
-    ReviewStage, ReviewWriters, Reviews as Store, StoredOutline, produce_review,
+    ReviewStage, ReviewTold, ReviewWriters, Reviews as Store, StoredOutline, produce_review,
 };
 use core_book::{BookError, OnGone, Progress, StoreError, Why};
 use core_storage::Scope;
@@ -139,8 +139,8 @@ fn make(work: &Work) -> Result<(), Halted> {
     let models = work.models.map(book_models::of_review).transpose();
     let models = models.map_err(Halted::gone)?;
     work.go_on()?;
-    let (review, told) = produced(work, &asked, &list, &gathered, models.as_ref(), &mut done)?;
-    let mut remarks = told;
+    let made = produced(work, &asked, &list, &gathered, models.as_ref(), &mut done)?;
+    let (review, told, mut remarks) = made;
     remarks.extend(nothing_judged(&review, &done));
     if is_other {
         remarks.insert(0, RENEWED.to_owned());
@@ -160,7 +160,7 @@ fn make(work: &Work) -> Result<(), Halted> {
     (work.tell)(PAGES, 0, 1);
     // The list only with the book: until then the user finds it as they left it, and the
     // next run sees that it is another.
-    match store.finish_with(id, &review, is_other.then_some(list), remarks) {
+    match store.finish_with(id, &review, Some(&told), is_other.then_some(list), remarks) {
         Ok(()) | Err(StoreError::Finished) => {}
         Err(error) => return Err(not_stored(error)),
     }
@@ -175,7 +175,7 @@ fn produced(
     gathered: &Gathered,
     models: Option<&ReviewModels>,
     done: &mut ReviewDone,
-) -> Result<(Review, Vec<String>), Halted> {
+) -> Result<(Review, ReviewTold, Vec<String>), Halted> {
     let texts = models.and_then(|models| models.texts.as_ref());
     let helpers = ReviewHelpers {
         judge: models.map(|models| &*models.judge),

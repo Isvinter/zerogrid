@@ -373,7 +373,7 @@ fn produced(
         &run,
     );
     listener.end(times);
-    let (review, mut remarks) = made.map_err(|halt| match halt {
+    let (review, _, mut remarks) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Der Rückblick ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {

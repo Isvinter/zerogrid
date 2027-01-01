@@ -138,6 +138,27 @@ impl NewPhoto {
     }
 }
 
+#[cfg(test)]
+impl NewPhoto {
+    /// As [`NewPhoto::of`] leaves it, with this for its copy.
+    pub(crate) fn made_up(
+        id: Uuid,
+        also: &[Uuid],
+        photo: CalendarPhoto,
+        copies: &Path,
+        content: &str,
+    ) -> NewPhoto {
+        let copy = Part(copies.join(format!("{id}.{}.part", Uuid::now_v7())));
+        fs::write(&copy.0, content).unwrap();
+        NewPhoto {
+            id,
+            also: also.to_vec(),
+            photo,
+            copy,
+        }
+    }
+}
+
 impl Calendars {
     /// Copies and measures a photo for a calendar. Takes a while, and nobody waits for
     /// it meanwhile.

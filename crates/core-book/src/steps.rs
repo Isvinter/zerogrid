@@ -160,6 +160,14 @@ impl<'a, T: Stepped> Steps<'a, T> {
         Ok(Some(before))
     }
 
+    /// Forgets all steps, for what is made anew: they would bring back another one.
+    pub fn forget(&self) -> Result<(), StoreError> {
+        for number in self.numbers()? {
+            fs::remove_file(self.folder.join(name_of(number)))?;
+        }
+        Ok(())
+    }
+
     /// Whether there is a change to be taken back from `now`, which is what is stored.
     pub fn can_undo(&self, now: &T) -> bool {
         self.last(now).is_ok_and(|step| step.is_some())

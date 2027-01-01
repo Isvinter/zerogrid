@@ -81,7 +81,7 @@ fn placed(days: &[Day]) -> String {
         named: &named,
         dir: Path::new(""),
     };
-    let review = source.filled(plan, BTreeMap::new(), None, Vec::new());
+    let (review, _) = source.filled(plan, BTreeMap::new(), None, Vec::new());
     review.chapters[0].pages[0].place.clone()
 }
 

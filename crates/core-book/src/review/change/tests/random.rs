@@ -11,13 +11,17 @@ use crate::review::{MadeAs, PhotoPage, days_line};
 const SEQUENCES: u64 = 2_000;
 
 /// The same numbers for the same seed, which is told if a test fails.
-struct Dice {
+pub struct Dice {
     seed: u64,
     rolled: u64,
 }
 
 impl Dice {
-    fn below(&mut self, end: usize) -> usize {
+    pub fn new(seed: u64) -> Dice {
+        Dice { seed, rolled: 0 }
+    }
+
+    pub fn below(&mut self, end: usize) -> usize {
         self.rolled += 1;
         (mixed(self.seed * 1_000 + self.rolled) % end as u64) as usize
     }
@@ -43,7 +47,7 @@ impl Dice {
     }
 
     /// One the page could send; seldom it shows an older review.
-    fn edit(&mut self, book: &Book) -> ReviewEdit {
+    pub fn edit(&mut self, book: &Book) -> ReviewEdit {
         let edit = self.any_edit(&book.review);
         match self.below(12) {
             0 => edit,
@@ -132,7 +136,7 @@ fn all_fields(review: &Review) -> Vec<Uuid> {
 }
 
 /// Nothing stands twice, every field is there, and every page tells of its own photos.
-fn check(book: &Book) {
+pub fn check(book: &Book) {
     let review = &book.review;
     let mut seen = BTreeSet::new();
     for photo in all_fields(review) {
@@ -347,7 +351,7 @@ fn goes_back(mut book: Book) -> bool {
 
 /// How often something was changed, refused, and all came back.
 fn run(seed: u64) -> [usize; 3] {
-    let mut dice = Dice { seed, rolled: 0 };
+    let mut dice = Dice::new(seed);
     let mut book = any_book(&mut dice);
     let (mut done, mut refused) = (0, 0);
     for _ in 0..3 + dice.below(12) {

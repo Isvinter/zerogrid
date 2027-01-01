@@ -6,10 +6,10 @@ use super::*;
 use crate::folders::{AWAY, NEW, part_of};
 
 /// In the way of a file while it is there: it cannot be written.
-struct Blocked(PathBuf);
+pub(super) struct Blocked(PathBuf);
 
 impl Blocked {
-    fn new(file: &Path) -> Blocked {
+    pub fn new(file: &Path) -> Blocked {
         let part = part_of(file);
         fs::create_dir(&part).unwrap();
         Blocked(part)
@@ -70,7 +70,7 @@ fn another_list_comes_with_its_book() {
         let place = Place::new();
         let reviews = &place.reviews;
         let id = place.run(None);
-        let finish = || reviews.finish_with(id, &made(), Some(other.clone()), told.clone());
+        let finish = || reviews.finish_with(id, &made(), None, Some(other.clone()), told.clone());
         let blocked = Blocked::new(&place.of(id, name));
         assert!(matches!(finish(), Err(StoreError::Io(_))), "{name}");
         drop(blocked);
@@ -85,7 +85,7 @@ fn another_list_comes_with_its_book() {
     let id = place.run(None);
     let list = Some(other.clone());
     let reviews = &place.reviews;
-    reviews.finish_with(id, &made(), list, told).unwrap();
+    reviews.finish_with(id, &made(), None, list, told).unwrap();
     assert_eq!(reviews.outline(id).unwrap(), other);
 }
 
@@ -100,7 +100,7 @@ fn a_changed_list_is_the_old_or_the_new_one() {
 }
 
 /// As a crash leaves it: the first so many of these files in a folder that is none yet.
-fn half_made(place: &Place, from: Uuid, names: &[&str]) {
+pub(super) fn half_made(place: &Place, from: Uuid, names: &[&str]) {
     let half = place.file(&format!("{NEW}{}", Uuid::now_v7()));
     fs::create_dir_all(half.join(PHOTOS)).unwrap();
     for name in names {

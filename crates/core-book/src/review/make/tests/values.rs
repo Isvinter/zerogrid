@@ -80,7 +80,7 @@ fn review(
         named: &Named::default(),
         dir: Path::new(""),
     };
-    source.filled(plan, BTreeMap::new(), None, Vec::new())
+    source.filled(plan, BTreeMap::new(), None, Vec::new()).0
 }
 
 #[track_caller]

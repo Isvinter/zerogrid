@@ -3,7 +3,7 @@
 
 mod moved;
 mod pages;
-mod random;
+pub mod random;
 mod refused;
 mod stored;
 

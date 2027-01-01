@@ -100,6 +100,9 @@ fn a_book_is_made_with_models_and_told_step_by_step() {
     let review = year.reviews().review(year.scope(), id).unwrap();
     assert_eq!((review.id, review.chapters.len()), (id, 3));
     assert_eq!(review.chapters[1].text, WRITTEN);
+    // With what it takes to change it.
+    let told = year.reviews().store.told(id).unwrap().unwrap();
+    assert_eq!(told.chapters.len(), 3);
     let overview = year.reviews().overview(year.scope());
     assert_eq!(overview.reviews[0].stage, Some("finished"));
     assert!(overview.running.is_none());
