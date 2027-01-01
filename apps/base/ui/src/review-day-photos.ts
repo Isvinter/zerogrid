@@ -76,7 +76,8 @@ export class UnfoldedDays {
     for (const entry of [...this.entries]) {
       if (this.rows.has(entry.key)) continue;
       const to = whereTo(before.get(entry.key), fresh);
-      if (to === null) this.drop(entry);
+      // Two days can become one, which is unfolded once.
+      if (to === null || this.entry(to) !== undefined) this.drop(entry);
       else entry.key = to;
     }
     const inSight = new Set(groups.filter(({ key }) => isOpen(key)).flatMap(({ days }) => days.map(({ key }) => key)));

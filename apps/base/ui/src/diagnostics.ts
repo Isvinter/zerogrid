@@ -837,9 +837,9 @@ async function routeListSteps(view: MapView, panel: RoutePanel, report: Record<s
  * themselves: an Enter or Space that nothing took clicks the focused button,
  * as the browser would.
  */
-export function pressKey(key: string): void {
+export function pressKey(key: string, repeat = false): void {
   const target = (document.activeElement as HTMLElement | null) ?? document.body;
-  const taken = !target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  const taken = !target.dispatchEvent(new KeyboardEvent("keydown", { key, repeat, bubbles: true, cancelable: true }));
   if (!taken && (key === "Enter" || key === " ") && target instanceof HTMLButtonElement) target.click();
 }
 

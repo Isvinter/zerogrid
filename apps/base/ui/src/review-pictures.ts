@@ -8,6 +8,7 @@ import { make } from "./gear-form";
 import { t } from "./i18n";
 import { dateLine, keyOf } from "./library-logic";
 import { loadTile } from "./library-tile";
+import { pressOnce } from "./people-cards";
 import type { Unfolded } from "./review-day-photos";
 import { placeRows } from "./review-list-logic";
 import { tileAfter } from "./tile-keys";
@@ -15,11 +16,15 @@ import { tileAfter } from "./tile-keys";
 /** The part of its row a picture is: so it is found again in another one. */
 export const pictureOf = (photo: DayPhoto): string => `photo ${keyOf(photo)}`;
 
-/** What a screen reader says of one of `photos`. */
-export function pictureName(photo: DayPhoto, photos: readonly DayPhoto[]): string {
+/** Which of `photos` it is. */
+export function pictureAt(photo: DayPhoto, photos: readonly DayPhoto[]): string {
   const at = photos.findIndex((other) => keyOf(other) === keyOf(photo));
-  return t("reviews.list.photo", { n: at + 1, all: photos.length, taken: dateLine(photo) });
+  return t("reviews.list.photo.at", { n: at + 1, all: photos.length });
 }
+
+/** What a screen reader says of one of `photos`. */
+export const pictureName = (photo: DayPhoto, photos: readonly DayPhoto[]): string =>
+  t("reviews.list.photo", { at: pictureAt(photo, photos), taken: dateLine(photo) });
 
 export class DayPictures {
   readonly el = make("div", "review-pictures");
@@ -31,6 +36,8 @@ export class DayPictures {
 
   constructor(private readonly open: (photo: DayPhoto) => void) {
     this.el.setAttribute("role", "group");
+    // Else the key that closes the photo in large opens it again.
+    pressOnce(this.el);
     this.el.addEventListener("keydown", (e) => this.key(e));
     this.el.addEventListener("focusin", (e) => this.markStop(e.target as HTMLButtonElement));
   }

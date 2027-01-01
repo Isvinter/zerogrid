@@ -5,10 +5,12 @@ import { t } from "./i18n";
 import { LargePhoto, say } from "./large-photo";
 import { dateLine, neighbour } from "./library-logic";
 import type { Unfolded } from "./review-day-photos";
-import { pictureName } from "./review-pictures";
+import { pictureAt, pictureName } from "./review-pictures";
 
 export class ReviewPhoto extends LargePhoto<DayPhoto> {
   private day: Unfolded | null = null;
+  /** Said with each photo, as several can be of the same minute, or have no time. */
+  private readonly at = make("span", "unseen");
   private readonly note = make("p", "zg-status");
 
   /** `back`: the view over this day closed; `focus`: it is to go to the small picture of `photo`. */
@@ -18,6 +20,7 @@ export class ReviewPhoto extends LargePhoto<DayPhoto> {
     private readonly back: (day: Unfolded, photo: DayPhoto, focus: boolean) => void,
   ) {
     super("review", below);
+    this.date.before(this.at);
     this.note.setAttribute("role", "status");
     this.note.dataset.state = "error";
     this.note.hidden = true;
@@ -37,7 +40,10 @@ export class ReviewPhoto extends LargePhoto<DayPhoto> {
     if (day === null || hit === null) return;
     const now = isThere(day) ? day.photos?.find(({ id, tour }) => id === hit.id && tour === hit.tour) : undefined;
     if (now === undefined) this.close(true);
-    else this.drawArrows(now);
+    else {
+      this.sayAt(now);
+      this.drawArrows(now);
+    }
   }
 
   protected neighbour(hit: DayPhoto, by: 1 | -1): DayPhoto | null {
@@ -48,7 +54,12 @@ export class ReviewPhoto extends LargePhoto<DayPhoto> {
     return pictureName(hit, this.day?.photos ?? []);
   }
 
+  private sayAt(hit: DayPhoto): void {
+    say(this.at, pictureAt(hit, this.day?.photos ?? []));
+  }
+
   protected turned(hit: DayPhoto): void {
+    this.sayAt(hit);
     say(this.date, dateLine(hit));
     say(this.note, "");
   }

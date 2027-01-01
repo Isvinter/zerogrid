@@ -66,6 +66,13 @@ export function partOf(row: HTMLElement, name: string): HTMLElement | null {
 /** The line of a row: of a group without what is in it. */
 export const lineOf = (row: HTMLElement): HTMLElement => row.querySelector<HTMLElement>(":scope > .review-head") ?? row;
 
+/** From where to where the line of a row goes: of a day without its pictures, which can be higher than the window. */
+export function lineSpan(row: HTMLElement): { top: number; bottom: number } {
+  const { top, bottom } = lineOf(row).getBoundingClientRect();
+  const pictures = row.querySelector(":scope > .review-pictures");
+  return { top, bottom: pictures?.getBoundingClientRect().top ?? bottom };
+}
+
 function plainButton(name: string, className = ""): HTMLButtonElement {
   const el = part(button("", "", ""), name);
   el.removeAttribute("id");

@@ -204,6 +204,24 @@ test("a day that is gone, or part of another one, is not unfolded elsewhere", as
   }
 });
 
+test("two unfolded days that become one are unfolded once", async () => {
+  const p = page(list([chapter("a", day(FIRST, "xy")), chapter("b", day(FIRST, "uv"))]));
+  const both = [A, dayKey("b", FIRST)];
+  for (const key of both) {
+    p.days.toggle(key);
+    await p.answer();
+  }
+  const entries = both.map((key) => p.days.of(key));
+  const N = dayKey("n", FIRST);
+  p.change(list([chapter("n", day(FIRST, "uvxy"))]));
+  assert.deepEqual([entries.map((entry) => p.days.keyOf(entry)), p.waiting()], [[N, null], [N]]);
+  await p.answer();
+  assert.equal(p.of(N), "uvxy");
+  // One click folds it.
+  p.days.toggle(N);
+  assert.equal(p.days.of(N), null);
+});
+
 test("a day that goes elsewhere before its photos came is asked for there", async () => {
   const it = day(FIRST, "xy");
   const p = page(list([chapter("a", it, day(SECOND, "u")), chapter("b")]));

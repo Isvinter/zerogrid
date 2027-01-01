@@ -4,7 +4,7 @@
  * book is made from: a chapter with a title of its own, one with keywords and a tour that
  * was in between, one without its tick, and a day with a chapter of its own.
  */
-import { api, reviews, type ReviewList } from "./api";
+import { api, reviews, type OpenReview, type ReviewDay, type ReviewList } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
 import { button, enterOn, hasFocus, instead, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
 import { deleteInMenu, gate, openTour, openView, pressKey, sleep, text, until, untilCore } from "./diagnostics";
@@ -28,6 +28,14 @@ const LONGEST_TITLE = 80;
 const daysOf = (list: ReviewList, chapter: string) => list.chapters.find(({ id }) => id === chapter)?.days.map(({ date }) => date.slice(5)) ?? [];
 const dates = (list: ReviewList) => list.chapters.map(({ id }) => daysOf(list, id));
 const fold = (key: string) => click(part(key, "fold"));
+/** The small pictures of an unfolded day. */
+const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-pictures > button")];
+
+/** As if the photos of this day were not there any more. */
+const withoutPhotos = (date: string, now: OpenReview): OpenReview => {
+  const days = (those: ReviewDay[]) => those.map((day) => (day.date === date ? { ...day, photos: 0, photos_key: "" } : day));
+  return { ...now, list: { ...now.list!, chapters: now.list!.chapters.map((chapter) => ({ ...chapter, days: days(chapter.days) })) } };
+};
 
 /** A click there would reach it. */
 function takes(el: HTMLElement): boolean {
@@ -202,7 +210,6 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const [sea, peak] = [on(june, "06-15"), on(june, "06-08")];
     const photos = (key: string) => part(key, "photos");
     const isUnfolded = (key: string) => photos(key).getAttribute("aria-expanded") === "true";
-    const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-pictures > button")];
     const isLoaded = (picture: HTMLImageElement | null) => picture !== null && picture.complete && picture.naturalWidth > 0;
     /** As many as its line says, each with its picture. They load once they are in sight. */
     const loaded = async (key: string) => {
@@ -213,6 +220,18 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
         await until("a small picture", () => isLoaded(picture.querySelector("img")), SHOWN_MS);
       }
       return pictures(key);
+    };
+    const { edit } = reviews;
+    /** Changes the list, and does something before the core has the change. */
+    const meanwhile = (change: () => unknown, then: () => unknown) => {
+      const held = gate();
+      return instead(reviews, { edit: (...what) => held.opened.then(() => edit(...what)) }, () =>
+        list.change(async () => {
+          await change();
+          await then();
+          held.open();
+        }),
+      );
     };
     enterOn(photos(sea));
     const own = await loaded(sea);
@@ -246,20 +265,63 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     };
     click(own[1]!);
     await until("the photo in large", () => isLarge(1), SHOWN_MS);
-    const taken = large()!.querySelector("header strong")!.textContent!.startsWith(`15. Juni ${year}`) && !takes(part(sea, "tick"));
+    const said = () => large()!.querySelector("header")!.textContent!;
+    const taken = said().startsWith("Foto 2 von 4") && said().includes(`15. Juni ${year}`) && !takes(part(sea, "tick"));
     pressKey("ArrowRight");
     await until("the next one", () => isLarge(2), SHOWN_MS);
     click($("review-photo-next"));
     await until("the last one", () => isLarge(3), SHOWN_MS);
-    const last = button("review-photo-next").disabled && !button("review-photo-prev").disabled;
+    const last = button("review-photo-next").disabled && !button("review-photo-prev").disabled && said().startsWith("Foto 4 von 4");
     pressKey("Escape");
     const back = large() === null && document.activeElement === own[3] && takes(own[3]!);
     pressKey("Home");
     enterOn(document.activeElement as HTMLElement);
     await until("the first one", () => isLarge(0), SHOWN_MS);
     click($("review-photo-close"));
-    const closed = back && large() === null && document.activeElement === own[0];
+    const clicked = back && large() === null && document.activeElement === own[0];
+    pressKey("Enter");
+    enterOn($("review-photo-close"));
+    // The key is still held.
+    pressKey("Enter", true);
+    const closed = clicked && large() === null && document.activeElement === own[0];
 
+    // The list changes below a photo in large: it goes on with its day, and closes once it is not there any more.
+    await meanwhile(
+      () => inMenu(sea, "move", `to-${summer}`),
+      () => click(own[1]!),
+    );
+    const moved = on(summer, "06-15");
+    pressKey("ArrowRight");
+    await until("the next one", () => isLarge(2), SHOWN_MS);
+    pressKey("Escape");
+    const goes_on = large() === null && focused() === `${moved} ${own[2]!.dataset.part}`;
+    const going = gate();
+    const gone = await instead(reviews, { edit: (...change) => going.opened.then(async () => withoutPhotos(`${year}-06-15`, await edit(...change))) }, async () => {
+      click(part(moved, "tick"));
+      click(pictures(moved)[2]!);
+      const open = large() !== null;
+      going.open();
+      await until("the photo in large to go", () => large() === null, SHOWN_MS);
+      return open && focused().startsWith(moved) && pictures(moved).length === 0;
+    });
+    await list.change(() => click(part(moved, "tick")));
+    await loaded(moved);
+    // The focus goes along with a day if its line is in sight, also where there is no room for its photos.
+    const [body, after] = [$("review-list-body"), on(june, "06-29")];
+    const lowest = () => body.getBoundingClientRect().bottom;
+    body.style.flex = "0 0 240px";
+    await meanwhile(
+      () => inMenu(moved, "move", `to-${june}`),
+      async () => {
+        // The focus that came back from the menu scrolls a little later.
+        await sleep(100);
+        body.scrollTop += row(after)!.getBoundingClientRect().top + 1.5 * row(after)!.offsetHeight - lowest();
+      },
+    );
+    const cut = part(sea, "more").getBoundingClientRect().bottom <= lowest() && row(sea)!.getBoundingClientRect().bottom > lowest();
+    const goes_along = cut && focused() === `${sea} more`;
+    body.style.flex = "";
+    const follows = goes_on && gone && (await loaded(sea)).length === 4;
     click(photos(sea));
     photos(peak).focus();
     pressKey(" ");
@@ -269,7 +331,7 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     await loaded(sea);
     await openView("tours");
     list = await openList(view, id());
-    return allTrue({ held, both, stays, taken, last, closed, folded, left: !isUnfolded(sea) });
+    return allTrue({ held, both, stays, taken, last, closed, follows, goes_along, folded, left: !isUnfolded(sea) });
   });
 
   await run("split_joined_and_a_chapter_of_its_own", async () => {
@@ -360,6 +422,10 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const { renew } = reviews;
     const words = "Regen und Kuchen";
     const key = chapterKey(summer);
+    const sea = on(june, "06-15");
+    click(part(sea, "photos"));
+    await until("the small pictures", () => pictures(sea).length === 4, SHOWN_MS);
+    const own = pictures(sea);
     const waits = await instead(reviews, { renew: (one) => held.opened.then(() => renew(one)) }, async () => {
       typeInto(part<HTMLInputElement>(key, "keywords"), words);
       click($("review-renew"));
@@ -376,7 +442,8 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     // All the user did is there still.
     const chapters = before.chapters.map((one) => (one.id === summer ? { ...one, keywords: words } : one));
     const kept = same(now.chapters, chapters) && same(now.left_out, before.left_out);
+    const unfolded = same(pictures(sea).map((picture) => own.indexOf(picture)), [0, 1, 2, 3]);
     const left = now.between!.recordings.map((one) => one.id);
-    return allTrue({ told, waits, over, kept, gone: same(left, [tour("Quellweg")]) });
+    return allTrue({ told, waits, over, kept, unfolded, gone: same(left, [tour("Quellweg")]) });
   });
 }

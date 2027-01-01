@@ -5,7 +5,7 @@
 import { visible } from "./action-bar";
 import type { ReviewList } from "./api";
 import { focusAfter, heldRow } from "./review-list-logic";
-import { lineOf, partOf, type GroupRow } from "./review-list-row";
+import { lineOf, lineSpan, partOf, type GroupRow } from "./review-list-row";
 
 /** A row, and the part of it that has the focus. */
 export interface At {
@@ -66,8 +66,8 @@ export class RowsPlace {
     for (const next of focusAfter(before, after, key)) {
       const row = this.element(next.key);
       if (!visible(row)) continue;
-      const box = lineOf(row).getBoundingClientRect();
-      if (next.inSight && (box.top < top || box.bottom > bottom)) continue;
+      const line = lineSpan(row);
+      if (next.inSight && (line.top < top || line.bottom > bottom)) continue;
       if (this.focus(next.key, part)) return;
     }
     this.leave(false);
