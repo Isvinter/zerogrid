@@ -10,6 +10,7 @@ import { PHOTO_MISSING } from "./icons";
 import { NameField } from "./name-field";
 import type { AnySlot, GroupSlot, QuestionSlot } from "./people-board";
 import { groupLine, peopleProblem, personNamed, type Known } from "./people-logic";
+import { tileAfter } from "./tile-keys";
 
 /** With all faces open, so many come at a time. */
 const STEP = 200;
@@ -248,15 +249,10 @@ export class GroupCard extends Card<GroupSlot> {
     const tiles = [...this.tiles.children] as HTMLElement[];
     const at = tiles.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
-    const second = tiles.findIndex((tile) => tile.offsetTop > tiles[0]!.offsetTop);
-    const columns = second < 0 ? tiles.length : second;
-    const by: Record<string, number> = {
-      ArrowLeft: at - 1, ArrowRight: at + 1, ArrowUp: at - columns, ArrowDown: at + columns, Home: 0, End: tiles.length - 1,
-    };
-    const next = by[e.key];
+    const next = tileAfter(tiles, at, e.key);
     if (next === undefined) return;
     e.preventDefault();
-    tiles[next]?.focus();
+    next?.focus();
   }
 
   private markStop(face: string | null): void {

@@ -207,7 +207,7 @@ export function dateLine({ day, clock }: { day: string | null; clock: string | n
 }
 
 /** The photo `by` places after this one, or before it; `null` beyond the ends, or if this one is gone. */
-export function neighbour(hits: readonly LibraryHit[], { id, tour }: LibraryHit, by: 1 | -1): LibraryHit | null {
+export function neighbour<H extends LibraryHit>(hits: readonly H[], { id, tour }: LibraryHit, by: 1 | -1): H | null {
   const at = hits.findIndex((hit) => hit.id === id && hit.tour === tour);
   return at < 0 ? null : (hits[at + by] ?? null);
 }
