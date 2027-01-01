@@ -16,7 +16,7 @@ fn made_as(review: &Review, proposed: &Review, page: ReviewPage) -> Option<Revie
     let made = match review.chapters.get(chapter)?.pages.get(page)?.made_as {
         MadeAs::Unknown => page,
         MadeAs::Page(made) => made,
-        MadeAs::Added => return None,
+        MadeAs::Added(_) => return None,
     };
     let mut pages = proposed.chapters.get(chapter)?.pages.iter().enumerate();
     let is_it = |at: usize, page: MadeAs| match page {
@@ -39,7 +39,9 @@ pub(super) fn gives_colour(review: &Review, proposed: &Review, page: ReviewPage)
         chapter.is_some_and(|chapter| chapter.opener.is_none())
     };
     let pages = &review.chapters[chapter].pages;
-    let first = pages.iter().position(|page| page.made_as != MadeAs::Added);
+    let first = pages
+        .iter()
+        .position(|page| !matches!(page.made_as, MadeAs::Added(_)));
     without_opener(review) && without_opener(proposed) && first == Some(page)
 }
 

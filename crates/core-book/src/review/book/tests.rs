@@ -285,6 +285,40 @@ fn a_hidden_page_is_not_there_but_can_come_back() {
     assert_eq!(sample(ReviewKind::Family).optional_pages(), []);
 }
 
+#[test]
+fn every_page_has_a_name_that_no_other_one_has() {
+    let mut review = sample(ReviewKind::Mixed);
+    review.chapters.drain(1..3);
+    let chapter = &mut review.chapters[0];
+    chapter.pages.truncate(4);
+    chapter.pages[1].made_as = MadeAs::Added(0);
+    chapter.pages[2].made_as = MadeAs::Page(1);
+    chapter.pages[3].made_as = MadeAs::Added(12);
+    let ids = |review: &Review| -> Vec<String> {
+        let pages = review.pages().into_iter();
+        pages.map(|page| review.page_id(page).unwrap()).collect()
+    };
+    // One without a number is that at its own place. A month has no opener.
+    let of_chapters = ["c0", "c0-p0", "c0-a0", "c0-p1", "c0-a12", "c1-p0", "c1-p1"];
+    let all = [&["cover", "numbers"][..], &of_chapters, &["closing"]].concat();
+    assert_eq!(ids(&review), all);
+    // Also of a page that is hidden, but of none there is not.
+    review.hidden.insert(ReviewPage::Numbers);
+    let id = |page| review.page_id(page);
+    assert_eq!(id(ReviewPage::Numbers).as_deref(), Some("numbers"));
+    for page in [
+        ReviewPage::Map,
+        ReviewPage::Opener(1),
+        ReviewPage::Opener(2),
+        ReviewPage::Photos(0, 4),
+        ReviewPage::Photos(2, 0),
+    ] {
+        assert_eq!(id(page), None, "{page:?}");
+    }
+    review.order.kind = ReviewKind::Family;
+    assert_eq!(review.page_id(ReviewPage::Numbers), None);
+}
+
 /// As the third stage wrote them.
 #[test]
 fn a_review_stored_without_what_can_be_changed_is_read() {

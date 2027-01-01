@@ -1,6 +1,7 @@
 //! Photos that come, go and change places, and texts. Cuts, colours, whole pages and what
 //! is refused are in the parts.
 
+mod moved;
 mod pages;
 mod random;
 mod refused;

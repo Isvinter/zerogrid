@@ -40,12 +40,16 @@ fn its_pages_get_their_numbers_with_the_first_change() {
 fn its_pages_are_found_when_others_come_and_go() {
     let mut book = of_stage_three();
     let last = book.all_on(Photos(1, 3));
+    // It has its name already before the first change.
+    let named = Some("c1-p3".to_owned());
+    assert_eq!(book.review.page_id(Photos(1, 3)), named);
     book.change(ReviewEdit::RemovePage {
         chapter: 1,
         page: 0,
     });
     book.change(insert(1, None));
     book.change(insert(1, None));
+    assert_eq!(book.review.page_id(Photos(1, 4)), named);
     assert_eq!(book.all_on(Photos(1, 4)), last);
     book.put(Photos(1, 4), 0, of_day(8, 3, 6));
     assert_eq!(book.as_proposed(Photos(1, 4)), Some(false));

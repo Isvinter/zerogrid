@@ -213,18 +213,42 @@ fn keeps_what_was_chosen(before: &Review, now: &Review, edit: &ReviewEdit) {
     }
     for (before, now) in before.chapters.iter().zip(&now.chapters) {
         for page in before.pages.iter().filter(|page| page.cut_picked) {
-            // Those the user added look the same to a test.
-            let mut same = now
-                .pages
-                .iter()
-                .filter(|other| other.made_as == page.made_as);
-            let (Some(other), None) = (same.next(), same.next()) else {
-                continue;
-            };
-            if page.made_as != MadeAs::Added && page.photos.len() == other.photos.len() {
+            let same = now.pages.iter().find(|other| other.made_as == page.made_as);
+            if let Some(other) = same.filter(|other| other.photos.len() == page.photos.len()) {
                 assert_eq!((other.cut, other.cut_picked), (page.cut, true), "{edit:?}");
             }
         }
+    }
+}
+
+/// The names of all pages, also of hidden ones.
+fn names(review: &Review) -> Vec<String> {
+    let mut review = review.clone();
+    review.hidden.clear();
+    let pages = review.pages().into_iter();
+    pages.map(|page| review.page_id(page).unwrap()).collect()
+}
+
+/// No name is there twice, and only a page that comes or goes changes what names there are.
+fn keeps_names(before: &Review, now: &Review, edit: &ReviewEdit) {
+    let (before, mut now) = (names(before), names(now));
+    let different: BTreeSet<&String> = now.iter().collect();
+    assert_eq!(different.len(), now.len(), "{now:?}");
+    let place = |chapter, page| format!("c{chapter}-{page}");
+    match *edit {
+        ReviewEdit::InsertPage { chapter, .. } => {
+            let new = now.iter().position(|name| !before.contains(name)).unwrap();
+            assert!(now.remove(new).starts_with(&place(chapter, "a")));
+            assert_eq!(now, before);
+        }
+        ReviewEdit::RemovePage { chapter, .. } => {
+            let gone = before.iter().filter(|name| !now.contains(name));
+            let gone: Vec<&String> = gone.collect();
+            assert!(matches!(&gone[..], [one] if one.starts_with(&place(chapter, ""))));
+            let left = before.iter().filter(|name| **name != *gone[0]);
+            assert!(left.eq(&now));
+        }
+        _ => assert_eq!(now, before, "{edit:?}"),
     }
 }
 
@@ -300,6 +324,7 @@ fn run(seed: u64) -> [usize; 3] {
                 done += 1;
                 check(&book);
                 keeps_what_was_chosen(&before, &book.review, &edit);
+                keeps_names(&before, &book.review, &edit);
             }
         }
     }

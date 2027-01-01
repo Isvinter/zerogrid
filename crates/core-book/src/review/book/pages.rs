@@ -3,8 +3,8 @@
 use uuid::Uuid;
 
 use super::{
-    HEIGHT, NUMBERS_WIDTH, OPENER_PORTRAIT, OPENER_WIDTH, PHOTOS_GAP, PHOTOS_HEIGHT, PhotoPage,
-    Review, ReviewChapter, ReviewKind, ReviewPage,
+    HEIGHT, MadeAs, NUMBERS_WIDTH, OPENER_PORTRAIT, OPENER_WIDTH, PHOTOS_GAP, PHOTOS_HEIGHT,
+    PhotoPage, Review, ReviewChapter, ReviewKind, ReviewPage,
 };
 use crate::calendar::fields::fields_in;
 use crate::calendar::{Cut, cover_field};
@@ -86,6 +86,29 @@ impl Review {
             }
             ReviewPage::Closing => "Schlussseite".to_owned(),
         }
+    }
+
+    /// The name of a page for a program, as "cover", "c3" for the beginning of a chapter,
+    /// "c3-p2" and, if the user added it, "c3-a0". It stays when other pages come and go and
+    /// is there only once. Also of a hidden page; `None` for one there is not.
+    pub fn page_id(&self, page: ReviewPage) -> Option<String> {
+        if !self.pages().contains(&page) && !self.optional_pages().contains(&page) {
+            return None;
+        }
+        Some(match page {
+            ReviewPage::Cover => "cover".to_owned(),
+            ReviewPage::Numbers => "numbers".to_owned(),
+            ReviewPage::Map => "map".to_owned(),
+            ReviewPage::Opener(chapter) => format!("c{chapter}"),
+            ReviewPage::Photos(chapter, at) => {
+                match self.chapters.get(chapter)?.pages.get(at)?.made_as {
+                    MadeAs::Unknown => format!("c{chapter}-p{at}"),
+                    MadeAs::Page(made) => format!("c{chapter}-p{made}"),
+                    MadeAs::Added(added) => format!("c{chapter}-a{added}"),
+                }
+            }
+            ReviewPage::Closing => "closing".to_owned(),
+        })
     }
 
     /// The page and the field a photo stands in. One on a hidden page is as good as free.

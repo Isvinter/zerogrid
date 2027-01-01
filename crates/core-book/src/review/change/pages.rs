@@ -32,7 +32,10 @@ impl Moved {
     pub(super) fn repeat(self, old: &mut Review) {
         match self {
             Moved::None => {}
-            Moved::In(chapter, at) => old.chapters[chapter].pages.insert(at, new_page()),
+            Moved::In(chapter, at) => {
+                let pages = &mut old.chapters[chapter].pages;
+                pages.insert(at, new_page(pages));
+            }
             Moved::Out(chapter, at) => drop(old.chapters[chapter].pages.remove(at)),
         }
     }
@@ -49,8 +52,13 @@ pub(super) fn number_pages(review: &mut Review) {
     }
 }
 
-/// One without a photo.
-fn new_page() -> PhotoPage {
+/// One without a photo, as the user adds it to these. Its number is not that of another one,
+/// also not of one that is gone as long as a later one is there.
+fn new_page(pages: &[PhotoPage]) -> PhotoPage {
+    let added = pages.iter().filter_map(|page| match page.made_as {
+        MadeAs::Added(added) => Some(added),
+        MadeAs::Unknown | MadeAs::Page(_) => None,
+    });
     PhotoPage {
         cut: Cut::One,
         photos: vec![None],
@@ -59,7 +67,7 @@ fn new_page() -> PhotoPage {
         values: String::new(),
         cut_picked: false,
         own_place: None,
-        made_as: MadeAs::Added,
+        made_as: MadeAs::Added(added.max().map_or(0, |highest| highest + 1)),
     }
 }
 
@@ -71,9 +79,8 @@ pub(super) fn insert_page(
 ) -> Result<(), ReviewEditError> {
     let pages = review.chapters.get_mut(chapter).map(|c| &mut c.pages);
     let pages = pages.filter(|pages| at <= pages.len());
-    pages
-        .ok_or(ReviewEditError::NotHere)?
-        .insert(at, new_page());
+    let pages = pages.ok_or(ReviewEditError::NotHere)?;
+    pages.insert(at, new_page(pages));
     let on = &mut review.chapters[chapter].pages[at];
     on.photos.resize(ON_NEW_PAGE, None);
     any_cut(on);

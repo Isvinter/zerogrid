@@ -183,8 +183,9 @@ pub enum MadeAs {
     Unknown,
     /// Counted from 0.
     Page(usize),
-    /// None; the user added it.
-    Added,
+    /// None; the user added it. Counted from 0 in its chapter, each one more than the
+    /// highest that is there.
+    Added(usize),
 }
 
 /// A page of a review. Chapters and their pages count from 0.
