@@ -292,6 +292,36 @@ pub async fn review_candidates(
     .await
 }
 
+/// Another text for a chapter of a finished review, which counts from 0; only proposed:
+/// nothing is stored. `null` if the models had none that is good enough, or there is nothing
+/// to write from. Takes a minute or so. `wish`: what the user wants of the text. Codes
+/// besides: `review_not_in_book`, `review_no_text` for a month, `wish_too_long` above
+/// [`core_book::WISH_CHARS`], `book_busy` while anything is being made, `book_rewriting`
+/// while another text is written, also of a book, `review_rewrite_stopped`,
+/// `review_no_prover` if the model that judges cannot read, and those of the models:
+/// `no_model`, `not_here`, `ollama_silent`, `ollama_old`, `ollama_error`, `model_gone`.
+#[tauri::command]
+pub async fn review_rewrite(
+    handle: AppHandle,
+    id: Uuid,
+    chapter: usize,
+    wish: Option<String>,
+) -> CommandResult<Option<String>> {
+    // No job: a change of the account must not wait for the model.
+    let books = handle.clone();
+    gathering(handle, move |reviews, from| {
+        reviews.rewrite(from, &books.state::<Books>(), id, chapter, wish.as_deref())
+    })
+    .await
+}
+
+/// Stops the writing of a text for the open account; nothing happens if there is none. The
+/// answer of `review_rewrite` follows as soon as the model is done with its sentence.
+#[tauri::command]
+pub async fn review_rewrite_stop(handle: AppHandle) -> CommandResult<()> {
+    with_reviews(handle, |reviews, scope| reviews.stop_rewriting(scope)).await
+}
+
 /// Saves the review at `path`, to look at or for a printer, then with empty pages at its
 /// end, which count too. `.pdf` is added if it is missing; `exists` if there is a file of
 /// that name then, `in_data_folder`, `review_pages`.

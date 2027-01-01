@@ -9,7 +9,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::gathered::Sources;
-use super::{Reviews, account_changed, failed, pages};
+use super::{Reviews, failed, pages};
 use crate::books::owner_of;
 use crate::error::CommandResult;
 use crate::library::pick::OfDays;
@@ -69,10 +69,7 @@ impl Reviews {
         let known: BTreeSet<Uuid> = review.photos.keys().copied().collect();
         let found = self.of_days(from, &review, chapter, &known);
         meanwhile();
-        if from.scope() != scope {
-            return Err(account_changed());
-        }
-        self.state(scope, id)?;
+        self.is_still_open(from, scope, id)?;
         let (of_days, unread) = match found {
             Ok(of_days) => (of_days, None),
             // What nobody can tell is not offered, unless it is on a page.

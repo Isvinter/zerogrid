@@ -5,6 +5,7 @@ mod older;
 mod pages;
 mod pictures;
 mod refused;
+mod rewritten;
 
 use std::collections::BTreeSet;
 

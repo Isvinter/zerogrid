@@ -11,7 +11,7 @@ impl Year {
         id
     }
 
-    fn as_then(&self, id: Uuid) {
+    pub(super) fn as_then(&self, id: Uuid) {
         let folder = self.reviews().store.folder(id);
         fs::remove_file(folder.join("told.json")).unwrap();
         for name in ["review.json", "proposal.json"] {

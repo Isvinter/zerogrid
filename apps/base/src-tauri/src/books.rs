@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use core_book::{Book, Order, Progress, Source, Store, StoreError, map_place};
+use core_book::{Book, Order, Progress, Source, Store, StoreError, WISH_CHARS, map_place};
 use core_storage::Scope;
 use ollama_model::Ollama;
 use picture_tools::Format;
@@ -128,6 +128,21 @@ impl Books {
 
     fn written(&self) -> MutexGuard<'_, Option<Instant>> {
         self.written.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The turn of a text that is to be written anew for a `wish`: one at a time, and not
+    /// while something is being made, as the model has one thing to do at a time. Codes:
+    /// `wish_too_long`, `book_busy`, `book_rewriting`.
+    pub(crate) fn writing(&self, wish: Option<&str>) -> CommandResult<Alone<'_>> {
+        if wish.is_some_and(|wish| wish.chars().count() > WISH_CHARS) {
+            return Err(CommandError::new("wish_too_long", "the wish is too long"));
+        }
+        if self.making.is_busy() {
+            return Err(busy());
+        }
+        let message = "a text is being written already";
+        let busy = || CommandError::new("book_rewriting", message);
+        self.alone().ok_or_else(busy)
     }
 
     /// The right to have a text written anew; `None` while another one is.

@@ -2403,6 +2403,10 @@ export const reviews = {
   copy: (id: string, title: string) => invoke<OpenReview>("review_copy", { id, title }),
   /** For a page with a photo, or one that takes one. */
   candidates: (id: string, page: ReviewPageName) => invoke<ReviewCandidates>("review_candidates", { id, page }),
+  /** Another text for a chapter, from 0, which takes a minute or so. Only proposed: `change` takes it over. `null`: none was good enough, or there is nothing to write from. `wish`: what the user wants of it. */
+  rewrite: (id: string, chapter: number, wish: string | null) => invoke<string | null>("review_rewrite", { id, chapter, wish }),
+  /** Ends that; `rewrite` then fails with `review_rewrite_stopped`, once the model is done with its sentence. */
+  stopRewriting: () => invoke<void>("review_rewrite_stop"),
   /** `print`: with bleed, photos in full and empty pages at the end, for a printer. */
   pdf: (id: string, print: boolean, path: string) => invoke<SavedPdf>("review_pdf", { id, print, path }),
   delete: (id: string) => invoke<void>("review_delete", { id }),

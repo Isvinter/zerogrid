@@ -8,12 +8,14 @@ use super::{ModelSettings, ModelState, instead_of, judge_of, problem_of, words_f
 /// Writes the chapters of a review, if it is there and nothing is chosen.
 const REVIEW_WRITER: &str = "gemma4:31b";
 
+/// Who writes the chapters, and who reads them against the facts.
+pub type TextModels = (Box<dyn Writer>, Box<dyn Prover>);
+
 /// The models of a review.
 pub struct ReviewModels {
     pub judge: Box<dyn Judge>,
-    /// Who writes the chapters and who reads them against the facts; `None` if there is
-    /// none for one of the two.
-    pub texts: Option<(Box<dyn Writer>, Box<dyn Prover>)>,
+    /// `None` if there is none for one of the two.
+    pub texts: Option<TextModels>,
     /// What the user should know of the choice.
     pub remarks: Vec<String>,
 }
@@ -47,6 +49,27 @@ pub fn of_review(settings: &ModelSettings) -> Result<ReviewModels, String> {
         texts,
         remarks,
     })
+}
+
+/// The one that writes a single text of a review, and the one that reads it against the
+/// facts; else a code, as in [`ModelState`], or `review_no_prover` if the one that judges
+/// only decides.
+pub fn review_writers(settings: &ModelSettings) -> Result<TextModels, &'static str> {
+    // Somebody waits, so what is there is asked for briefly.
+    let state = ModelState::now(settings);
+    let names = review_writer(&state).zip(state.used.judge);
+    let Some((writer, judge)) = names else {
+        // As for a book.
+        let other = state.problem.filter(|problem| *problem != "model_missing");
+        return Err(other.unwrap_or("no_model"));
+    };
+    let ollama = Ollama::at(settings.address()).map_err(|e| problem_of(&e))?;
+    let prover = ollama.prover(&judge).map_err(|e| match e {
+        OllamaError::Cannot { .. } => "review_no_prover",
+        e => problem_of(&e),
+    })?;
+    let writer = writer_of(&ollama, &writer, false).map_err(|e| problem_of(&e))?;
+    Ok((writer, prover))
 }
 
 /// If nothing is chosen, not the one of the books: this one keeps to the facts of a
@@ -104,6 +127,31 @@ mod tests {
         let server = ollama(vec![("muse-glimmer-1.5", thinks()), ("o", sees())], helpful);
         let settings = super::super::tests::settings(server.address());
         assert_eq!(named(&settings).as_deref(), Some("muse-glimmer-1.5"));
+    }
+
+    #[test]
+    fn a_single_text_needs_one_who_writes_and_one_who_reads() {
+        let code = |settings: &ModelSettings| review_writers(settings).err();
+        let decides = json!({"capabilities": ["decision", "vision"]});
+        let blind = json!({"capabilities": ["completion"]});
+        let server = ollama(vec![("m", sees()), ("clef-flash", decides)], helpful);
+        let mut chosen = settings(server.address());
+        chosen.judge = Some("m".into());
+        assert_eq!(code(&chosen), None);
+        // Another one helps.
+        chosen.writer = Some("removed".into());
+        assert_eq!(code(&chosen), None);
+        chosen.judge = Some("clef-flash".into());
+        assert_eq!(code(&chosen), Some("review_no_prover"));
+        let server = ollama(vec![("blind", blind)], helpful);
+        let mut chosen = settings(server.address());
+        assert_eq!(code(&chosen), Some("no_model"));
+        chosen.judge = Some("removed".into());
+        assert_eq!(code(&chosen), Some("no_model"));
+        drop(server);
+        assert_eq!(code(&chosen), Some("ollama_silent"));
+        let elsewhere = settings("http://192.0.2.1:11434".into());
+        assert_eq!(code(&elsewhere), Some("not_here"));
     }
 
     #[test]
