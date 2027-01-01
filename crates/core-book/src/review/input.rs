@@ -1,5 +1,6 @@
 //! What a review is made of, gathered by the caller.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use core_stats::{FlightInput, TourInput};
@@ -71,6 +72,16 @@ pub struct ReviewPhoto {
     pub always_outdoor: bool,
 }
 
+/// A photo that is there, but not now: its folder is not connected, or its file is not on
+/// this computer. Only a list that has it already keeps it; else it counts nowhere.
+#[derive(Clone, Copy, PartialEq)]
+pub struct AwayPhoto {
+    pub id: Uuid,
+    /// As far as anybody knows without the file.
+    pub taken: LocalTime,
+    pub from: PhotoFrom,
+}
+
 /// Which recording of the same [`ReviewInput`] it was taken on, never one that is
 /// [`Standing::LeftOut`]. `None`: on none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +110,9 @@ pub struct ReviewInput {
     pub flights: Vec<ReviewFlight>,
     /// Each content once.
     pub photos: Vec<ReviewPhoto>,
+    /// Those of the period that are away for a while, none of them in `photos`. What else
+    /// is away are the tours that are [`Standing::LeftOut`] until somebody looked at them.
+    pub away: Vec<AwayPhoto>,
     /// Where somebody was from a year before to a year after, but for what is above: only
     /// by this one knows where home is.
     pub around: Vec<Been>,
@@ -106,6 +120,16 @@ pub struct ReviewInput {
     pub unlabelled: usize,
     /// What is missing, in German, for the user.
     pub problems: Vec<String>,
+}
+
+impl ReviewInput {
+    /// What is only away for a while: photos without their files, and tours that stand out.
+    pub(super) fn ids_away(&self) -> HashSet<Uuid> {
+        let tours = self.tours.iter();
+        let tours = tours.filter(|tour| tour.standing == Standing::LeftOut);
+        let photos = self.away.iter().map(|photo| photo.id);
+        tours.map(|tour| tour.id).chain(photos).collect()
+    }
 }
 
 /// A place where a tour began or a photo was taken.
@@ -195,6 +219,15 @@ impl fmt::Debug for ReviewPhoto {
     }
 }
 
+/// Without id and time, which are private.
+impl fmt::Debug for AwayPhoto {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("AwayPhoto")
+            .field("from", &self.from)
+            .finish_non_exhaustive()
+    }
+}
+
 /// How much there is of each.
 impl fmt::Debug for ReviewInput {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -202,6 +235,7 @@ impl fmt::Debug for ReviewInput {
             .field("tours", &self.tours.len())
             .field("flights", &self.flights.len())
             .field("photos", &self.photos.len())
+            .field("away", &self.away.len())
             .field("around", &self.around.len())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())

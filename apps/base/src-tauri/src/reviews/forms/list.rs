@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use core_book::review::{
     Chapter, ChapterKind, DayKind, Named, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewKind,
     ReviewOrder, Standing, StoredOutline, chapter_values, closing, day_name, day_values, days_line,
-    entitled, expected_pages, unrecorded_days, until,
+    entitled, expected_pages, unrecorded_days, until, without_away,
 };
 use core_track::Activity;
 use serde::Serialize;
@@ -40,7 +40,7 @@ pub struct ListForm {
 pub(in crate::reviews) struct ChapterForm {
     pub(in crate::reviews) id: Uuid,
     pub(in crate::reviews) kind: ChapterKind,
-    /// As it will be printed.
+    /// As it will be printed with all its days.
     pub(in crate::reviews) title: String,
     pub(in crate::reviews) own_title: bool,
     pub(in crate::reviews) keywords: String,
@@ -110,11 +110,13 @@ pub(in crate::reviews) fn list(
     let names = gathered.named(&stored.outline);
     let outdated = stored.made_from != gathered.made_from;
     let outline = entitled(stored.outline, &names);
+    let here = without_away(&outline, input);
     let list = List {
         input,
         outline: &outline,
         photos: input.photos.iter().map(|photo| photo.offer.id).collect(),
-        unrecorded: unrecorded(&outline, input),
+        away: input.away.iter().map(|photo| photo.id).collect(),
+        unrecorded: unrecorded(&here, input),
         counts: order.kind != ReviewKind::Family,
     };
     let suspects = input.tours.iter();
@@ -132,7 +134,7 @@ pub(in crate::reviews) fn list(
             })
             .collect(),
         hints: [&outline.hints[..], &gathered.problems()].concat(),
-        pages: expected_pages(input, &outline, order),
+        pages: expected_pages(input, &here, order),
         suspects: suspects.count(),
         outdated,
     }
@@ -153,6 +155,8 @@ struct List<'a> {
     outline: &'a Outline,
     /// All there are: some of the list may be gone since.
     photos: HashSet<Uuid>,
+    /// Those that are only not there now.
+    away: HashSet<Uuid>,
     unrecorded: BTreeSet<Date>,
     /// A book for the family counts nothing.
     counts: bool,
@@ -187,14 +191,19 @@ impl List<'_> {
         let is_outdoors = !matches!(day.what, DayKind::Away | DayKind::Home);
         let is_guessed = !is_told && !is_recorded && is_outdoors;
         let unrecorded = is_guessed && self.unrecorded.contains(&day.date);
-        let values = if unrecorded {
+        let of = |all: &HashSet<Uuid>| day.photos.iter().filter(|id| all.contains(id)).count();
+        let (photos, away) = (of(&self.photos), of(&self.away));
+        let values = if away > 0 && photos == 0 && !is_told && !is_recorded {
+            // Else it would look like a day on which nothing was.
+            let photos = if away == 1 { "Foto" } else { "Fotos" };
+            format!("{away} {photos} zurzeit nicht da")
+        } else if unrecorded {
             "ohne Aufzeichnung".to_owned()
         } else if self.counts {
-            day_values(self.input, &day.tours, &day.flights)
+            self.values(day)
         } else {
             String::new()
         };
-        let photos = day.photos.iter();
         DayForm {
             date: day.date,
             when: days_line([day.date]),
@@ -205,9 +214,21 @@ impl List<'_> {
             values,
             until: until(self.input, &day.tours).map(|last| days_line([last])),
             goes_on: is_recorded && !is_told,
-            photos: photos.filter(|photo| self.photos.contains(photo)).count(),
+            photos,
             ticked: day.ticked,
             tours: day.tours.clone(),
+        }
+    }
+
+    /// Of its recordings. One that stands out has none, but is there.
+    fn values(&self, day: &OutlineDay) -> String {
+        let values = day_values(self.input, &day.tours, &day.flights);
+        let mut tours = self.input.tours.iter();
+        let stands_out =
+            tours.any(|tour| tour.standing == Standing::LeftOut && day.tours.contains(&tour.id));
+        match values.is_empty() && stands_out {
+            true => "fällt auf".to_owned(),
+            false => values,
         }
     }
 

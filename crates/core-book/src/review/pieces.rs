@@ -380,6 +380,16 @@ pub(super) fn of_photos<'a>(
     })
 }
 
+/// A day of which nobody knows more than what it is called.
+pub(super) fn called<'a>(date: Date, what: DayKind) -> Piece<'a> {
+    let times = (midnight(date), midnight(date));
+    Piece {
+        recording: None,
+        in_mountains: what == DayKind::Mountains,
+        ..recording(Uuid::nil(), what, times)
+    }
+}
+
 /// The photos of a day that were taken away from home, and the others. Those without a
 /// place are away if all others are.
 pub(super) fn apart(

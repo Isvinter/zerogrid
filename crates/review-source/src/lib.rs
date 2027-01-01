@@ -115,7 +115,7 @@ fn gather_while(
     let recorded = reader.read(&of_tours, &mut missing)?;
     let around = reader.around(&recorded.tours)?;
     let found = photos::merged(recorded.photos, labels, &folders, library, owner, asked)?;
-    let photos = photos::chosen(found, &recorded.ways, &people, asked, &mut missing);
+    let (photos, away) = photos::chosen(found, &recorded.ways, &people, asked, &mut missing);
     missing.folders = folders.away(asked);
     meanwhile();
     // Neither of the last account nor of the next one.
@@ -128,6 +128,7 @@ fn gather_while(
         tours: recorded.tours,
         flights: recorded.flights,
         photos,
+        away,
         around,
         problems: missing.told(),
     })

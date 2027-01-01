@@ -72,8 +72,8 @@ pub use edit::{At, OutlineEdit, OutlineEditError, apply_outline};
 pub use fingerprint::fingerprint;
 pub use german::days_line;
 pub use input::{
-    Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour, Standing,
-    thinned,
+    AwayPhoto, Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour,
+    Standing, thinned,
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};
@@ -93,6 +93,6 @@ pub use store::{
     ReviewAgain, ReviewAsked, ReviewEntry, ReviewStage, ReviewState, Reviews, StoredOutline,
 };
 pub use story::{ReviewWriters, TextRun};
-pub use taken::taken;
+pub use taken::{taken, without_away};
 pub use texts::{ChapterSource, write_review};
 pub use way::way_of;

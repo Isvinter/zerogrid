@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use time::Date;
 use uuid::Uuid;
 
+use super::edit::propose_titles;
+use super::renewed::Now;
 use super::telling::last_day;
 use super::{Been, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
 
@@ -59,6 +61,29 @@ fn been(day: Date, at: [f64; 2], begin: bool) -> Been {
         begin,
         within: true,
     }
+}
+
+/// The outline as a book has it that is made now: without what is only away for a while, and
+/// without the days that have nothing else. What a day and a chapter are called is what the
+/// rest of them says, but for titles of the user's own.
+///
+/// Every chapter stays, if need be without a day, as the user knows it by its number.
+pub fn without_away(outline: &Outline, input: &ReviewInput) -> Outline {
+    let away = input.ids_away();
+    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    let mut ids = days.chain(&outline.loose).flat_map(OutlineDay::ids);
+    if !ids.any(|id| away.contains(id)) {
+        return outline.clone();
+    }
+    let here = Now::here(input);
+    let mut outline = outline.clone();
+    let chapters = outline.chapters.iter_mut();
+    for days in chapters.map(|c| &mut c.days).chain([&mut outline.loose]) {
+        let all = std::mem::take(days).into_iter();
+        days.extend(all.filter_map(|day| here.rest_of(day)));
+    }
+    propose_titles(&mut outline, input);
+    outline
 }
 
 /// The outline without the days of which there is nothing in the input: their tours were

@@ -11,6 +11,7 @@ use crate::account::tests::ALEX;
 use crate::books::tests::{KIM, PASSWORD, Place, code, json_of};
 
 mod accounts;
+mod away;
 mod edits;
 mod folders;
 mod kept;

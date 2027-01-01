@@ -103,3 +103,24 @@ fn missing_files_and_those_of_others_are_nowhere() {
     assert!(f.library.reachable(None).unwrap().away.is_empty());
     assert_eq!(f.library.reachable(OTHER).unwrap().away, [b]);
 }
+
+#[test]
+fn folders_that_are_away_are_known_without_their_photos() {
+    let f = Fixture::new();
+    let (a, b) = (f.folder(None, "a"), f.folder(None, "b"));
+    let other = f.folder(OTHER, "c");
+    put_named(&f, a, 3);
+    put_named(&f, b, 2);
+    f.put(OTHER, other, &[("1.jpg", 1)]);
+    let away = || f.library.away(None).unwrap();
+    assert!(away().is_empty());
+    let aside = f.dir.path().join("aside");
+    let changes = f.library.changes();
+    fs::rename(f.root(None, b), &aside).unwrap();
+    assert_eq!(away(), [b]);
+    assert!(f.library.away(OTHER).unwrap().is_empty());
+    // Nothing else tells of it.
+    assert_eq!(f.library.changes(), changes);
+    fs::rename(&aside, f.root(None, b)).unwrap();
+    assert!(away().is_empty());
+}

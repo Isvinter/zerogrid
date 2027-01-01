@@ -10,6 +10,8 @@ use crate::review::{
     unrecorded_days,
 };
 
+mod away;
+
 fn left_out(input: &ReviewInput, kind: ReviewKind, all: &[At]) -> Outline {
     let mut outline = outlined(input, kind);
     for at in all {

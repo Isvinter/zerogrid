@@ -5,7 +5,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::home::{home, is_unsure};
-use super::{LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour};
+use super::{AwayPhoto, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour};
 use crate::calendar::Offer;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x8a4e_19d3_6f27_4c58_b0c1_3e95_d2f8_7a61);
@@ -20,6 +20,7 @@ pub fn fingerprint(input: &ReviewInput) -> Uuid {
         tours,
         flights,
         photos,
+        away,
         around: _,
         unlabelled,
         problems: _,
@@ -29,6 +30,10 @@ pub fn fingerprint(input: &ReviewInput) -> Uuid {
     key.all(tours.iter().map(of_tour));
     key.all(flights.iter().map(of_flight));
     key.all(photos.iter().map(of_photo));
+    // A list may have them, and has to learn when they are deleted.
+    if !away.is_empty() {
+        key.all(away.iter().map(of_away));
+    }
     key.done()
 }
 
@@ -99,18 +104,29 @@ fn of_photo(photo: &ReviewPhoto) -> Uuid {
         people,
         shows,
     } = offer;
-    let from = match from {
-        PhotoFrom::Tour(id) => (1, Some(id)),
-        PhotoFrom::Flight(id) => (2, Some(id)),
-        PhotoFrom::LeftOut => (3, None),
-        PhotoFrom::None => (0, None),
-    };
+    let from = number_of(from);
     let shows = shows.map(|shows| shows as u8);
     let mut key = Key::default();
     key.add(&(id, taken, persons, faces, people, shows));
     key.add(&(place, words, sentence, from, always_outdoor));
     key.0.extend(file.as_os_str().as_encoded_bytes());
     key.done()
+}
+
+fn of_away(photo: &AwayPhoto) -> Uuid {
+    let AwayPhoto { id, taken, from } = photo;
+    let mut key = Key::default();
+    key.add(&(id, taken, number_of(from)));
+    key.done()
+}
+
+fn number_of(from: &PhotoFrom) -> (u8, Option<&Uuid>) {
+    match from {
+        PhotoFrom::Tour(id) => (1, Some(id)),
+        PhotoFrom::Flight(id) => (2, Some(id)),
+        PhotoFrom::LeftOut => (3, None),
+        PhotoFrom::None => (0, None),
+    }
 }
 
 /// What a fingerprint is of.

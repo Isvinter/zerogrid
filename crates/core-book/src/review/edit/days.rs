@@ -57,7 +57,8 @@ impl InTime {
         let tours = input.tours.iter().map(|tour| (tour.id, tour.start));
         let flights = input.flights.iter();
         let flights = flights.map(|flight| (flight.values.id, flight.start));
-        InTime(photos.chain(tours).chain(flights).collect())
+        let away = input.away.iter().map(|photo| (photo.id, photo.taken));
+        InTime(photos.chain(tours).chain(flights).chain(away).collect())
     }
 
     /// Puts what a day has in the order everything here is in.
@@ -68,13 +69,16 @@ impl InTime {
     }
 }
 
-/// The photos that are on a recording in between.
+/// The photos that are on a recording in between, also those that are away.
 pub(in crate::review) fn photos_between(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
-    let photos = input.photos.iter().filter(|photo| {
-        let from = photo.from.recording();
+    let photos = input.photos.iter();
+    let photos = photos.map(|photo| (photo.offer.id, photo.from));
+    let photos = photos.chain(input.away.iter().map(|photo| (photo.id, photo.from)));
+    let of_between = photos.filter(|(_, from)| {
+        let from = from.recording();
         from.is_some_and(|id| outline.between.contains(&id))
     });
-    photos.map(|photo| photo.offer.id).collect()
+    of_between.map(|(id, _)| id).collect()
 }
 
 /// Puts a day back that is in no chapter: its recordings in between, and the photos that

@@ -59,18 +59,3 @@ fn a_tick_makes_the_list_out_of_date() {
     assert_eq!((list.chapters.len(), list.loose.len()), (2, 0));
     assert_eq!(ticked(&form(&year)), 0);
 }
-
-#[test]
-fn a_folder_that_is_not_connected_is_told_and_its_photos_are_missing() {
-    let year = Year::new();
-    let id = year.composed();
-    let away = year.path.with_file_name("away");
-    fs::rename(&year.path, &away).unwrap();
-    crate::library::tests::read_all(&year.s.place, &year.s.accounts);
-    let list = year.list(id);
-    assert!(list.outdated);
-    assert_eq!(list.chapters[0].photos, 0);
-    let told = "1 Fotoordner ist nicht angeschlossen, seine Fotos fehlen im Rückblick";
-    assert_eq!(list.hints, [told]);
-    fs::rename(&away, &year.path).unwrap();
-}

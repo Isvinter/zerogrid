@@ -935,9 +935,10 @@ falsche Sportarten fehlen im Rückblick, bis das geklärt ist: „Prüfen …“
 zurück zur Liste. Steckt nur ein Stück Autofahrt in einer Tour, bleibt sie mit ihren Fotos im Buch, aber ohne Werte.
 
 **Touren oder Fotos haben sich geändert:** Das steht dann über den Kapiteln, und „Neu zusammenstellen“ holt den neuen
-Stand. Eigene Titel, Stichworte und verschobene Tage bleiben, soweit es die Tage noch gibt. Währenddessen nimmt die
-Liste ein paar Sekunden nichts an. Gibt es ein Kapitel danach nicht mehr, für das gerade noch etwas getippt wurde, zeigt
-Base diese Worte zum Kopieren.
+Stand. Eigene Titel, Stichworte und verschobene Tage bleiben, soweit es die Tage noch gibt. Ist ein Fotoordner nur
+gerade nicht angeschlossen, behalten seine Tage in einer geänderten Liste ihren Platz, auch unter „Weggelassen“; ein
+Buch, das so lange entsteht, hat seine Fotos nicht. Beim Zusammenstellen nimmt die Liste ein paar Sekunden nichts an.
+Gibt es ein Kapitel danach nicht mehr, für das gerade noch etwas getippt wurde, zeigt Base diese Worte zum Kopieren.
 
 **Das Buch erstellen:** „Buch erstellen“ beginnt, und Base arbeitet im Hintergrund weiter. Es entsteht immer nur ein
 Werk zur gleichen Zeit; Listen lassen sich so lange trotzdem ändern. „Abbrechen“, das Beenden von Base oder ein Wechsel

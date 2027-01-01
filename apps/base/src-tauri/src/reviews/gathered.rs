@@ -32,11 +32,14 @@ pub struct Sources<'a> {
     pub zone: &'a TimeZone,
 }
 
-/// Another one after every change of a tour, a photo, a person, a tick of a folder or a map.
+/// Another one after every change of a tour, a photo, a person, a tick of a folder or a map,
+/// and when the disk of a photo folder was taken off or is back.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
     scope: Scope,
     changes: (u64, u64),
+    /// The photo folders that are not connected, of which no change tells.
+    away: Vec<Uuid>,
     /// Id and version of each region that is installed and switched on.
     regions: Vec<(String, String)>,
 }
@@ -111,9 +114,11 @@ impl Sources<'_> {
         let (scope, tours) = self.app.photo_changes();
         let regions = self.app.map_overview().regions.into_iter();
         let regions = regions.filter(|region| region.enabled);
+        let library = self.photos.library()?;
         Ok(State {
             scope,
-            changes: (tours, self.photos.library()?.changes()),
+            changes: (tours, library.changes()),
+            away: library.away(owner_of(scope)?)?,
             regions: regions.map(|region| (region.id, region.version)).collect(),
         })
     }

@@ -97,6 +97,14 @@ impl Library {
         Ok(found)
     }
 
+    /// The folders that are not connected, always in the same order. A disk that is taken
+    /// off is no change of a row, so [`Library::changes`] does not tell of it.
+    pub fn away(&self, owner: Owner) -> Result<Vec<Uuid>, LibraryError> {
+        let roots = self.roots(owner)?.into_iter();
+        let away = roots.filter(|folder| !folder.is_connected());
+        Ok(away.map(|folder| folder.id).collect())
+    }
+
     fn roots(&self, owner: Owner) -> Result<Vec<Root>, LibraryError> {
         let mut conn = self.conn();
         // Both are read of one state.

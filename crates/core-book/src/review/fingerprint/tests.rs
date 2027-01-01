@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::describe::Shows;
-use crate::review::edit::testing::varied;
+use crate::review::edit::testing::{is_of_folder, plug_in, unplug, varied};
 use crate::review::testing::{EMMA, HOME, date, km};
 use crate::review::{Been, PhotoFrom, Standing};
 
@@ -87,4 +87,23 @@ fn around_the_year_only_home_matters() {
     let mut unlabelled = input.clone();
     unlabelled.unlabelled += 1;
     assert_ne!(fingerprint(&unlabelled), fingerprint(&input));
+}
+
+/// Else a list would keep what was away when that is deleted.
+#[test]
+fn what_is_away_makes_another_one_as_long_as_it_is() {
+    let whole = varied();
+    let mut input = whole.clone();
+    let photos = unplug(&mut input, is_of_folder);
+    let away = fingerprint(&input);
+    assert_ne!(away, fingerprint(&whole));
+    let mut other = input.clone();
+    other.away.reverse();
+    assert_eq!(fingerprint(&other), away);
+    other.away.pop();
+    assert_ne!(fingerprint(&other), away);
+    other.away.clear();
+    assert_ne!(fingerprint(&other), away);
+    plug_in(&mut input, photos);
+    assert_eq!(fingerprint(&input), fingerprint(&whole));
 }

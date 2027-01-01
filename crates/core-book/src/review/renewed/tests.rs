@@ -11,6 +11,7 @@ use crate::review::{
     At, Chapter, ChapterKind, DayKind, OutlineEdit, PhotoFrom, ReviewKind, Standing,
 };
 
+mod away;
 mod kept;
 
 /// A list of the year in which the user changed something.
@@ -358,21 +359,15 @@ fn a_photo_that_was_taken_on_another_day_moves() {
 }
 
 #[test]
-fn a_tour_that_stands_out_now_is_gone_and_its_photos_remain() {
+fn a_tour_that_stands_out_now_waits_on_its_day() {
     let mut edited = Edited::new(ReviewKind::Outdoor);
     edited.title(RIDE, "Ans Meer");
-    edited.input.tours[0].standing = Standing::LeftOut;
-    for photo in &mut edited.input.photos {
-        if photo.from == PhotoFrom::Tour(Uuid::from_u128(1)) {
-            photo.from = PhotoFrom::None;
-        }
-    }
+    stand_out(&mut edited.input, 1);
     let renewed = edited.renewed();
     let ride = chapter(&renewed, "Ans Meer");
     assert_eq!(dates(ride), [date(8, 3), date(8, 4), date(8, 6)]);
     let first = &ride.days[0];
-    assert!(first.tours.is_empty() && first.photos.len() == 3);
-    assert!(!first.what.is_recorded());
+    assert_eq!((numbers(&first.tours), first.photos.len()), (vec![1], 3));
     assert_eq!(renewed.hints.len(), 1);
     assert!(renewed.hints[0].starts_with("1 Tour fällt auf"));
 }

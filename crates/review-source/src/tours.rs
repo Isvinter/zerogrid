@@ -34,7 +34,8 @@ pub struct Attached {
     /// If it is here.
     pub file: Option<PathBuf>,
     pub taken: Option<LocalTime>,
-    /// Midnight of the day its recording began, if that is known, for one without a time.
+    /// Midnight, for one without a time: of the day its recording began, if that is known.
+    /// Of one whose file is not here Base may know better.
     pub day: Option<LocalTime>,
     pub place: Option<[f64; 2]>,
     /// `None` if its recording is not in the review or left out.
@@ -299,6 +300,10 @@ impl Recorded {
                 MediaSource::Camera => stored.or(in_file),
                 _ => in_file,
             };
+            let begun = match photo.file {
+                Some(_) => start,
+                None => stored.or(start),
+            };
             let place = medium.lat.zip(medium.lon).map(<[f64; 2]>::from);
             let in_file = || {
                 let [lon, lat] = read_place(photo.file.as_deref()?)?;
@@ -308,7 +313,7 @@ impl Recorded {
                 id: medium.id,
                 file: photo.file.clone(),
                 taken,
-                day: start.map(midnight),
+                day: begun.map(midnight),
                 place: place.or_else(in_file),
                 from,
             }

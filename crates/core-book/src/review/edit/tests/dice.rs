@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::super::testing::{is_fine, plug_in, stand_out, unplug};
 use super::*;
 use crate::review::home::{home, metres};
 use crate::review::pieces::pieces;
@@ -417,4 +418,59 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
         }
         0
     });
+}
+
+/// Folders and tours are away for a while, twice, while the user goes on.
+#[test]
+fn what_was_away_for_a_while_is_found_where_it_would_be() {
+    let input = varied();
+    let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
+    let fresh = kinds.map(|kind| outlined(&input, kind));
+    let tours_away = each_seed(SEQUENCES / 4, |mut dice| {
+        let kind = dice.seed as usize % 3;
+        let renew = |outline: &Outline, input: &ReviewInput| {
+            renewed(outline, outlined(input, kinds[kind]), input)
+        };
+        let mut wanted = fresh[kind].clone();
+        for _ in 0..EDITS {
+            let edit = edit(&mut dice, &wanted);
+            let _ = apply_outline(&mut wanted, &input, edit);
+        }
+        // One nobody changed is proposed anew.
+        wanted.changed = true;
+        let mut outline = wanted.clone();
+        let mut tours = 0;
+        for _ in 0..2 {
+            let mut without = input.clone();
+            // What is only proposed has no place to be kept.
+            let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+            let days = days.chain(outline.left_out.iter().map(|left| &left.day));
+            let kept: Vec<u128> = days.flat_map(|day| &day.tours).map(Uuid::as_u128).collect();
+            let mut out = Vec::new();
+            for _ in 0..3.min(kept.len()) {
+                let id = kept[dice.below(kept.len())];
+                out.push((id, stand_out(&mut without, id)));
+            }
+            tours += out.len();
+            let part = 1 + dice.below(4) as u128;
+            let is_away = |photo: &crate::review::ReviewPhoto| {
+                let id = photo.offer.id.as_u128();
+                (id / 100).is_multiple_of(part) && id < 900_000
+            };
+            let photos = unplug(&mut without, is_away);
+            outline = renew(&outline, &without);
+            check(&outline);
+            plug_in(&mut without, photos);
+            for (id, photos) in out.iter().rev() {
+                is_fine(&mut without, *id, photos);
+            }
+            outline = renew(&outline, &without);
+            check(&outline);
+            assert!(everything(&outline, &input) == everything(&wanted, &input));
+            outline.hints.clone_from(&wanted.hints);
+            assert!(outline == wanted);
+        }
+        tours
+    });
+    assert!(tours_away > SEQUENCES as usize / 4, "{tours_away}");
 }

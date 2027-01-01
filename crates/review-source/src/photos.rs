@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use core_book::calendar::Offer;
-use core_book::review::{PhotoFrom, ReviewPhoto};
+use core_book::review::{AwayPhoto, PhotoFrom, ReviewPhoto};
 use core_book::{Description, LocalTime, Shows};
 use core_storage::PhotoLabel;
 use photo_library::{Label, Library, LibraryError, Owner, TourPrint};
@@ -141,15 +141,16 @@ impl Found {
     }
 }
 
-/// Those with a day in the period and a file, in the order of time.
+/// Those with a day in the period, in the order of time; apart from them those whose file
+/// is not there now.
 pub fn chosen(
     found: Vec<Found>,
     ways: &[OnWay],
     people: &People,
     asked: &Asked,
     missing: &mut Missing,
-) -> Vec<ReviewPhoto> {
-    let mut photos = Vec::new();
+) -> (Vec<ReviewPhoto>, Vec<AwayPhoto>) {
+    let (mut photos, mut away) = (Vec::new(), Vec::new());
     for photo in found {
         let Some(taken) = photo.taken.or(photo.day) else {
             missing.undated_photos += 1;
@@ -159,17 +160,19 @@ pub fn chosen(
             continue;
         }
         let put_on = photo.put_on(ways);
-        let Some(file) = photo.file else {
-            // Of a folder it was told that it is not connected.
-            missing.files += usize::from(photo.attached);
-            continue;
-        };
         // What the user put on a recording that is not in the review stays with that.
         let is_free = !photo.attached || !photo.on.is_empty();
         let from = match (put_on, photo.taken) {
             (Some(way), _) => way.from,
             (None, Some(taken)) if is_free => taken_on(ways, taken, photo.place),
             (None, _) => PhotoFrom::None,
+        };
+        let Some(file) = photo.file else {
+            // Of a folder it was told that it is not connected.
+            missing.files += usize::from(photo.attached);
+            let id = photo.id;
+            away.push(AwayPhoto { id, taken, from });
+            continue;
         };
         let print = photo.print.as_ref();
         let label = photo.label.as_ref();
@@ -192,7 +195,8 @@ pub fn chosen(
         });
     }
     photos.sort_by_key(|photo| (photo.offer.taken, photo.offer.id));
-    photos
+    away.sort_by_key(|photo| (photo.taken, photo.id));
+    (photos, away)
 }
 
 fn of_tour(label: PhotoLabel) -> Description {

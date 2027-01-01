@@ -20,9 +20,9 @@ pub(super) use now::Now;
 const LOST: &str = "Ein Kapitel mit eigenem Titel oder Stichworten ist weggefallen: Seine Tage \
     gibt es nicht mehr.";
 
-/// `old` with the days there are now. Only what is not in `input` any more goes; whether
-/// `fresh`, the new list of it, has a place for something does not matter for what is in
-/// the old one.
+/// `old` with the days there are now. Only what is not in `input` any more goes, and what is
+/// away for a while stays; whether `fresh`, the new list of it, has a place for something
+/// does not matter for what is in the old one.
 ///
 /// A photo stays on its day, and new ones come to it. What was only proposed is proposed
 /// anew: recordings in between and loose days. Those that have no other place now stay.
@@ -63,7 +63,7 @@ pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
     let is_free = |id: &&Uuid| !placed.spots.contains_key(id);
     next.between = fresh.between.iter().filter(is_free).copied().collect();
     let more = old.between.iter().filter(is_free);
-    for id in more.filter(|id| !fresh.between.contains(id) && now.has(id)) {
+    for id in more.filter(|id| !fresh.between.contains(id) && now.is_here(id)) {
         put_between(&mut next, input, *id);
     }
     // The month had it, though it may be on a recording in between.

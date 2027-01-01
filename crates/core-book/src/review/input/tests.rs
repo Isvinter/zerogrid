@@ -111,6 +111,11 @@ fn nothing_private_is_in_the_debug_output() {
             from: PhotoFrom::Tour(tour),
             always_outdoor: true,
         }],
+        away: vec![AwayPhoto {
+            id: Uuid::from_u128(0xabcdef),
+            taken: time,
+            from: PhotoFrom::None,
+        }],
         around: vec![Been {
             day: time.date(),
             at: [47.5, 11.5],
@@ -125,6 +130,7 @@ fn nothing_private_is_in_the_debug_output() {
         format!("{:?}", input.tours),
         format!("{:?}", input.flights),
         format!("{:?}", input.photos),
+        format!("{:?}", input.away),
         format!("{:?}", input.around),
         format!("{:?}", input.tours[0].line),
     ];

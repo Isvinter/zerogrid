@@ -5,6 +5,7 @@ use super::*;
 use crate::review::testing::{HOME, add_tour, date, dates, numbers, outlined, titles_of, tour};
 use crate::review::{ChapterKind, ReviewKind};
 
+mod away;
 mod chapters;
 mod days;
 mod dice;

@@ -8,7 +8,10 @@ use uuid::Uuid;
 
 use super::{At, OutlineEdit, OutlineEditError, apply_outline};
 use crate::review::testing::*;
-use crate::review::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewTour};
+use crate::review::{
+    AwayPhoto, LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, ReviewTour,
+    Standing,
+};
 
 /// Goes on over several days, and has nothing but nice weather in between.
 pub const JOURNEY: u128 = 700;
@@ -58,6 +61,59 @@ pub fn varied() -> ReviewInput {
     let camp = views(57_000, date(5, 25), 3, "Zelt", km(70.0));
     input.photos.extend(camp);
     input
+}
+
+/// Photos of a folder that is not connected any more, or whose files are missing. Returns
+/// them for [`plug_in`].
+pub fn unplug(
+    input: &mut ReviewInput,
+    is_of_it: impl Fn(&ReviewPhoto) -> bool,
+) -> Vec<ReviewPhoto> {
+    let gone = input.photos.extract_if(.., |photo| is_of_it(photo));
+    let gone: Vec<ReviewPhoto> = gone.collect();
+    input.away.extend(gone.iter().map(|photo| AwayPhoto {
+        id: photo.offer.id,
+        taken: photo.offer.taken,
+        from: photo.from,
+    }));
+    gone
+}
+
+/// All of them are there again.
+pub fn plug_in(input: &mut ReviewInput, photos: Vec<ReviewPhoto>) {
+    input.away.clear();
+    input.photos.extend(photos);
+}
+
+/// The photos of days nobody recorded, which [`full`] and [`varied`] give these numbers.
+pub fn is_of_folder(photo: &ReviewPhoto) -> bool {
+    (50_000..60_000).contains(&photo.offer.id.as_u128())
+}
+
+/// From now on a tour stands out. Its photos are on no recording then, and returned for
+/// [`is_fine`].
+pub fn stand_out(input: &mut ReviewInput, id: u128) -> Vec<Uuid> {
+    let id = Uuid::from_u128(id);
+    let tour = input.tours.iter_mut().find(|tour| tour.id == id).unwrap();
+    tour.standing = Standing::LeftOut;
+    let photos = input.photos.iter_mut();
+    let of_it = photos.filter(|photo| photo.from == PhotoFrom::Tour(id));
+    of_it
+        .map(|photo| {
+            photo.from = PhotoFrom::None;
+            photo.offer.id
+        })
+        .collect()
+}
+
+/// The user looked at it: "Stimmt so".
+pub fn is_fine(input: &mut ReviewInput, id: u128, photos: &[Uuid]) {
+    let id = Uuid::from_u128(id);
+    let tour = input.tours.iter_mut().find(|tour| tour.id == id).unwrap();
+    tour.standing = Standing::Counts;
+    let of_it = input.photos.iter_mut();
+    let of_it = of_it.filter(|photo| photos.contains(&photo.offer.id));
+    of_it.for_each(|photo| photo.from = PhotoFrom::Tour(id));
 }
 
 #[track_caller]

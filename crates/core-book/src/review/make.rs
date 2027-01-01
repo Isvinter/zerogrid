@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::taken::still_there;
 use super::{
     ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewWriters,
-    choose_review_colours, entitled, map_page, name_places, taken,
+    choose_review_colours, entitled, map_page, name_places, taken, without_away,
 };
 use crate::BookError;
 use crate::model::Judge;
@@ -72,10 +72,10 @@ pub struct ReviewHelpers<'a> {
 /// it, so that after a [`Halt`] the same call goes on. The same `done` gives the same
 /// review, down to the bytes of its PDF.
 ///
-/// Only chapters and days with a tick are in it, and nothing of what is left out or not in
-/// `input` any more. A title of the user's own stays; all others get the name of their
-/// places. The id of the review is nil: whoever stores it gives it one. Also returns what
-/// the user should know of it, in German, without names and paths.
+/// Only chapters and days with a tick are in it, and nothing of what is left out, away for a
+/// while or not in `input` any more. A title of the user's own stays; all others get the
+/// name of their places. The id of the review is nil: whoever stores it gives it one. Also
+/// returns what the user should know of it, in German, without names and paths.
 ///
 /// The folder `photos` must be there: that of a deleted review must not come back.
 #[allow(clippy::too_many_arguments)]
@@ -90,8 +90,9 @@ pub fn produce_review(
     run: &ReviewRun,
 ) -> Result<(Review, Vec<String>), Halt> {
     go_on(run.stop)?;
-    let input = &taken(input, outline);
-    let outline = still_there(outline, input);
+    let here = without_away(outline, input);
+    let input = &taken(input, &here);
+    let outline = still_there(&here, input);
     let named = name_places(input, &outline, ground);
     let outline = &entitled(outline, &named);
     let source = Source {
