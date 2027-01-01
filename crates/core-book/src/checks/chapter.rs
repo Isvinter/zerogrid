@@ -104,7 +104,7 @@ impl ChapterRules<'_> {
     }
 
     /// What one sentence may not say, wherever it stands.
-    fn sentence(&self, sentence: &str) -> Result<(), String> {
+    pub fn sentence(&self, sentence: &str) -> Result<(), String> {
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
@@ -145,7 +145,7 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        let said = format!("{told}\n{asked}").to_lowercase();
+        let said = told.to_lowercase();
         if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
             let reason = "Der Text sagt, was war, nicht, wer es war.";
             // Else the writer would leave out all that was told with it.
@@ -160,7 +160,7 @@ impl ChapterRules<'_> {
 }
 
 /// Whether a word tells of somebody who was there, but not of whom. A group may be told if
-/// the user `said` something of it.
+/// the user `said` what it did.
 fn speaks(word: &str, said: &str) -> bool {
     let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
     is_us(word) || is_group(word) && !words(said).any(is_group)
@@ -251,12 +251,15 @@ pub(crate) struct Left {
     pub sentences: Vec<String>,
     /// Whether the first sentence is gone.
     pub headless: bool,
+    /// The sentences of the whole text.
+    pub of: Vec<String>,
 }
 
 impl Left {
     /// All of a text.
     pub fn whole(sentences: Vec<String>) -> Left {
         Left {
+            of: sentences.clone(),
             sentences,
             headless: false,
         }
@@ -266,9 +269,17 @@ impl Left {
     /// that nobody has begun.
     pub fn with_a_beginning(self) -> Left {
         match self.headless && self.sentences.len() == 1 {
-            true => Left::default(),
+            true => Left {
+                of: self.of,
+                ..Left::default()
+            },
             false => self,
         }
+    }
+
+    /// How many sentences are gone.
+    pub fn holes(&self) -> usize {
+        self.of.len().saturating_sub(self.sentences.len())
     }
 }
 
@@ -276,7 +287,10 @@ impl Left {
 /// sentence that goes, goes with it.
 pub(crate) fn without(sentences: &[String], mut stays: impl FnMut(usize, &str) -> bool) -> Left {
     let mut gone = false;
-    let mut left = Left::default();
+    let mut left = Left {
+        of: sentences.to_vec(),
+        ..Left::default()
+    };
     for (i, sentence) in sentences.iter().enumerate() {
         gone = gone && refers_back(sentence) || !stays(i, sentence);
         if !gone {
@@ -313,6 +327,13 @@ pub(crate) fn refers_back(sentence: &str) -> bool {
         || stands_for_something(sentence)
 }
 
+/// Adjectives in "-t", without their endings: all else in "-te" and "-ten" is a verb.
+pub(super) const IN_T: &str = "\
+    acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
+    gut hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
+    neunt nächst recht rot sanft satt schlecht schnellst schönst sechst siebt spät spätest \
+    steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
+
 /// Whether a sentence begins with "das", "die" or the like without a noun to
 /// it: "Das war weit", but not "Das Rad" or "Das kleine Zelt".
 fn stands_for_something(sentence: &str) -> bool {
@@ -322,12 +343,6 @@ fn stands_for_something(sentence: &str) -> bool {
         alle alles aßen begannen blieben fanden fielen fuhren gaben gewannen gingen haben \
         halfen hingen kamen lagen liefen ließen nahmen riefen sahen sangen saßen schienen \
         schliefen schwammen standen stiegen trafen tranken trugen waren wurde wurden zogen";
-    /// So only these are none, without their endings.
-    const IN_T: &str = "\
-        acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
-        gut hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
-        neunt nächst recht rot sanft satt schlecht schnellst schönst sechst siebt spät spätest \
-        steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
     let mut words = words(sentence);
     let first = words.next().unwrap_or_default().to_lowercase();
     if !["das", "der", "die", "den", "dem"].contains(&&*first) {

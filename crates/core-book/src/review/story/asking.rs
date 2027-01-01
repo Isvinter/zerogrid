@@ -36,7 +36,7 @@ impl Desk<'_> {
         };
         for tries in 0..TRIES_OF_DULL {
             // What is left of a text may have lost the wish.
-            let lacks = again.is_some() && !draft.subject.worth(&rest.sentences).0;
+            let lacks = !draft.subject.has_wished(&rest.sentences);
             if self.writer_gone.get() || tries >= TRIES && dull.is_none() && !lacks {
                 break;
             }
@@ -68,7 +68,8 @@ impl Desk<'_> {
                             let mut left = rules.rest(&text).with_a_beginning();
                             left.sentences =
                                 draft.subject.if_new(left.sentences).unwrap_or_default();
-                            let worth = |left: &Left| draft.subject.worth(&left.sentences);
+                            let worth =
+                                |left: &Left| draft.subject.worth(&left.sentences, left.holes());
                             if worth(&left) >= worth(&rest) {
                                 rest = left;
                             }
@@ -88,7 +89,7 @@ impl Desk<'_> {
             self.run.on_gone.model_gone()?;
         }
         let rest = Some(rest).filter(|rest| !rest.sentences.is_empty());
-        let has_wished = |left: &Left| draft.subject.worth(&left.sentences).0;
+        let has_wished = |left: &Left| draft.subject.has_wished(&left.sentences);
         let there = match (dull, rest) {
             (Some(dull), Some(rest)) if !has_wished(&dull) && has_wished(&rest) => Some(rest),
             (dull, rest) => dull.or(rest),

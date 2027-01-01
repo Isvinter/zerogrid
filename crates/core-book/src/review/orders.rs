@@ -1,11 +1,18 @@
 //! What the writer of the chapters is told, in German.
 
-use crate::checks::{WITHOUT_WE, is_about_its_length, speaks_of_us, split, tells, worn};
+use crate::checks::{WITHOUT_WE, is_about_its_length, speaks_of_us, split, told_in, worn};
 use crate::write::{MARKS, Wish, cut, examples, one_line, without_marks, without_quotes};
 
 /// Said of a text that has nothing of what the wish tells.
 pub(super) const LACKS_THE_WISH: &str =
     "Es fehlt, was der Wunsch erzählt: Sage es in einem eigenen Satz.";
+/// Said of a sentence against which nobody has anything to say itself.
+pub(super) const NOT_SURE: &str =
+    "Er hängt an einem anderen, ist zu viel oder war nicht zu prüfen.";
+/// Said of a text that has lost sentences.
+pub(super) const A_HOLE: &str = "\
+    Fallen Sätze weg, so passen die anderen nicht mehr zusammen: Schreibe den Text so, dass ohne \
+    sie keine Lücke bleibt.";
 /// So much of a refused text is shown to its writer.
 const REFUSED_CHARS: usize = 800;
 
@@ -48,9 +55,10 @@ fn may(wish: &str, has_own: bool) -> String {
          steht, davon schreibe auch jetzt nichts. Der Wunsch selbst ist kein Text, wiederhole \
          ihn nicht."
     );
-    if tells(wish) {
+    let told = told_in(wish);
+    if !told.is_empty() {
         may.push_str(" Was er von diesen Tagen erzählt, muss im neuen Text vorkommen.");
-        if speaks_of_us(wish) {
+        if speaks_of_us(&told) {
             may.push_str(&format!(" {WITHOUT_WE}"));
         }
     }
@@ -115,23 +123,28 @@ pub(super) fn wish_for_the_prover(wish: &Wish) -> String {
         return String::new();
     }
     let [open, close] = MARKS;
+    let told = told_in(wish.said()).replace('\n', " ");
+    let told = match told.is_empty() {
+        true => "Er erzählt darin nicht, was war.".to_owned(),
+        false => format!("Was er darin von diesen Tagen erzählt, stimmt: {open}{told}{close}"),
+    };
     format!(
-        "\nDazu sagt der Mensch, dem das Buch gehört: {open}{}{close} Was er darin von diesen \
-         Tagen erzählt, stimmt, auch hinter „Schreib, dass“. Was er nur verlangt oder nicht im \
-         Text haben will, belegt nichts.",
+        "\nDazu sagt der Mensch, dem das Buch gehört: {open}{}{close} {told} Was er nur verlangt \
+         oder nicht im Text haben will, belegt nichts. Nur Namen, Orte, Zahlen und wer dabei \
+         war, stimmen auch, wenn er sie im Text haben will.",
         wish.said()
     )
 }
 
-/// The order for a text whose sentences `failed`, each with the reason, or that `lacks`
-/// something. `first`: the one of its first turn, which has the `own` text of the user and the
+/// The order for a text whose sentences `failed`, each with the reason, and what else `is_said`
+/// against it. `first`: the one of its first turn, which has the `own` text of the user and the
 /// `wish` already.
 pub(super) fn next_order(
     first: &str,
     [own, wish]: [&str; 2],
     sentences: &[String],
     failed: &[(String, String)],
-    lacks: Option<&str>,
+    is_said: &[&str],
 ) -> String {
     let mut order = first.to_owned();
     order.push_str(&format!(
@@ -144,8 +157,8 @@ pub(super) fn next_order(
             without_marks(sentence)
         ));
     }
-    if let Some(lacks) = lacks {
-        order.push_str(&format!("\n- {lacks}"));
+    for said in is_said {
+        order.push_str(&format!("\n- {said}"));
     }
     let unfounded = match (own.is_empty(), wish.is_empty()) {
         (true, true) => "nicht in den Fakten steht",

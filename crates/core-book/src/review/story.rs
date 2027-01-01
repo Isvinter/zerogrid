@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
 use super::chapter_text::{ChapterText, ChapterTexts, Reading};
-use super::orders::{LACKS_THE_WISH, example_sentences, next_order};
+use super::orders::{A_HOLE, LACKS_THE_WISH, example_sentences, next_order};
 use super::proof::{Findings, Proved};
 use crate::BookError;
 use crate::checks::Left;
@@ -229,10 +229,11 @@ impl Desk<'_> {
             let first = begun.is_none() && draft.reading.turn == 1;
             let text = match begun {
                 Some(left) => Written::Sentences(left),
-                None => self.text(&draft)?,
+                None => self.text_of_a_round(&mut draft)?,
             };
             if let Written::Sentences(left) = &text {
                 draft.reading.headless = left.headless;
+                draft.answer = left.of.clone();
             }
             match text {
                 Written::Gone => {
@@ -259,6 +260,19 @@ impl Desk<'_> {
             course.step(1 + usize::from(first && course.proves));
         }
         Ok(written)
+    }
+
+    /// Has a chapter written. Who waits for a better text than the one of the round before gets
+    /// all rounds, also if the answers of one are of no use.
+    fn text_of_a_round(&self, draft: &mut Draft) -> Result<Written, Halt> {
+        loop {
+            let text = self.text(draft)?;
+            let goes_on = draft.subject.again.is_some() && (2..TURNS).contains(&draft.reading.turn);
+            if !goes_on || !matches!(text, Written::Useless) {
+                return Ok(text);
+            }
+            draft.reading.turn += 1;
+        }
     }
 
     /// Has the texts read; returns the drafts to be written anew.
@@ -291,27 +305,45 @@ impl Desk<'_> {
                 let against = failed.iter().map(|(what, why)| format!("„{what}“ {why}"));
                 again.tried(true, &sentences.join(" "), against.collect());
             }
+            let is_again = draft.subject.again.is_some();
+            let (answer, failed) = match is_again {
+                true => {
+                    let fallen = draft.fallen(&stand.sentences, &failed, &self.examples);
+                    (draft.answer.clone(), fallen)
+                }
+                false => (sentences.clone(), failed),
+            };
             stand.headless |= draft.reading.headless;
             let stand = draft.subject.if_new(stand.with_a_beginning().sentences);
             let stand = stand.unwrap_or_default();
-            let (new, best) = [&stand, &draft.reading.best]
-                .map(|text| draft.subject.worth(text))
-                .into();
-            let has_wished = new.0;
-            if whole && new.0 >= best.0 || new >= best {
-                draft.reading.best = stand;
+            let subject = draft.subject;
+            let holes = answer.len().saturating_sub(stand.len());
+            let has_wished = subject.has_wished(&stand);
+            let best = subject.worth(&draft.reading.best, draft.holes);
+            if whole && !is_again || subject.worth(&stand, holes) >= best {
+                (draft.reading.best, draft.holes) = (stand, holes);
             }
-            // One round more for a wish that got lost: it is what the user waits for.
-            let good = (whole || failed.is_empty()) && (has_wished || turn > 1);
+            let good = match is_again {
+                // What stands behind a hole may tell of something else now. And a wish that got
+                // lost is what the user waits for: one round more for it.
+                true => {
+                    let best = &draft.reading.best;
+                    let whole = !best.is_empty() && draft.holes == 0;
+                    whole && (subject.has_wished(best) || turn > 1)
+                }
+                false => whole || failed.is_empty(),
+            };
             if !whole && self.prover_gone.get() {
                 course.leave(&draft);
             } else if good || turn >= TURNS {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
-                let of_user = [draft.subject.own(), draft.subject.wish()];
+                let of_user = [subject.own(), subject.wish()];
                 let lacks = (!has_wished).then_some(LACKS_THE_WISH);
-                draft.order = next_order(&draft.first, of_user, &sentences, &failed, lacks);
+                let hole = (is_again && holes > 0).then_some(A_HOLE);
+                let is_said: Vec<&str> = lacks.into_iter().chain(hole).collect();
+                draft.order = next_order(&draft.first, of_user, &answer, &failed, &is_said);
                 draft.reading.turn += 1;
                 again.push(draft);
             }

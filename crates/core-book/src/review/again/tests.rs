@@ -11,6 +11,7 @@ use crate::review::testing::date;
 mod alike;
 mod asked;
 mod ended;
+mod holes;
 mod near_home;
 mod own;
 mod wanted;
@@ -90,7 +91,7 @@ fn what_a_wish_says_may_be_told() {
     assert_eq!(answer.text.as_deref(), Some(&*good));
     assert!(answer.read.contains(&PAN.to_owned()));
     // Without it each of them is invented.
-    let answer = again(&of(&told, PLAIN, None), &[&good, &good], honest);
+    let answer = again(&of(&told, PLAIN, None), &[&*good; 6], honest);
     assert_eq!(answer.text, Some(text(&[START, END])));
     assert!(!answer.read.contains(&PAN.to_owned()));
 }
@@ -98,6 +99,7 @@ fn what_a_wish_says_may_be_told() {
 #[test]
 fn who_reads_it_learns_what_is_a_fact_and_what_the_user_says() {
     let told = told();
+    let told_of_it = self::told();
     let seen = RefCell::new(Vec::new());
     let models = |facts: &str, sentence: &str| {
         seen.borrow_mut().push(facts.to_owned());
@@ -112,7 +114,37 @@ fn who_reads_it_learns_what_is_a_fact_and_what_the_user_says() {
             format!("Titel des Kapitels: Mit dem Rad im August\n{FACTS}")
         );
         assert!(wish.contains(&format!("<notiz>{WISH}</notiz>")), "{wish}");
+        assert!(wish.contains(&format!("erzählt, stimmt: <notiz>{WISH}</notiz>")));
         assert!(wish.contains("belegt nichts"), "{wish}");
+    }
+    // Who only asks for something tells of nothing.
+    for (wish, told) in [
+        ("mehr Humor", None),
+        (
+            "Schreib mehr über die Menschen, die wir getroffen haben.",
+            None,
+        ),
+        ("Kürzer. Emma war dabei.", Some("Emma war dabei.")),
+    ] {
+        again(
+            &of(&told_of_it, PLAIN, Some(wish)),
+            &[&text(&[START, "Emma war dabei.", PEAK])],
+            |facts, _| {
+                seen.borrow_mut().push(facts.to_owned());
+                true
+            },
+        );
+        for facts in seen.take() {
+            let wish = facts.split_once("\nDazu sagt der Mensch").unwrap().1;
+            assert!(wish.contains("belegt nichts"), "{wish}");
+            assert_eq!(
+                wish.contains("erzählt darin nicht, was war"),
+                told.is_none(),
+                "{wish}"
+            );
+            let stands = told.map(|told| format!("erzählt, stimmt: <notiz>{told}</notiz>"));
+            assert!(stands.is_none_or(|stands| wish.contains(&stands)), "{wish}");
+        }
     }
     // Without a wish it is asked as the first time.
     let models = |facts: &str, sentence: &str| {
@@ -185,7 +217,7 @@ fn the_wish_itself_is_no_text() {
     // An order that came back among other sentences falls, though it stands in the wish.
     let wish = "Erwähne den Wind nicht. Schreib mehr vom Eis.";
     let bad = text(&[START, "Erwähne den Wind nicht.", END]);
-    let answer = again(&of(&told, PLAIN, Some(wish)), &[&*bad; 2], |_, _| true);
+    let answer = again(&of(&told, PLAIN, Some(wish)), &[&*bad; 6], |_, _| true);
     assert_eq!(answer.text, Some(text(&[START, END])));
 }
 
@@ -213,11 +245,11 @@ fn the_tone_stays() {
     let told = told();
     let bad = text(&[START, "Wir hatten alle viel Glück mit dem Wind.", END]);
     let wish = Some("Schreib immer wir und nicht so steif");
-    let answer = again(&of(&told, PLAIN, wish), &[&*bad; 2], |_, _| true);
+    let answer = again(&of(&told, PLAIN, wish), &[&*bad; 6], |_, _| true);
     assert_eq!(answer.text, Some(text(&[START, END])));
-    // Who was there is told if it is wished for.
+    // Who was there is told if the wish tells it.
     let good = text(&[START, "Die Gruppe hatte Glück mit dem Wind.", END]);
-    let wish = Some("Erzähle von der Gruppe aus dem Verein");
+    let wish = Some("Die Gruppe aus dem Verein war dabei");
     let answer = again(&of(&told, PLAIN, wish), &[&good], |_, _| true);
     assert_eq!(answer.text, Some(good));
 }

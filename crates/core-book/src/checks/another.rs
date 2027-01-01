@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use super::wished::{Told, folded};
-use super::{BETWEEN, LITTLE_WORDS, alike, negates, words};
+use super::small::is_small;
+use super::wished::{folded, told_in};
+use super::{BETWEEN, alike, negates, words};
 
 /// So many words in a row are the same words, not only the same facts.
 const RUN: usize = 3;
@@ -16,7 +17,7 @@ wird „der Abend klang in … aus“, aus „wir fuhren nach …“ wird „die
 /// The words by which one knows that a text has what a `wish` tells: of those that neither
 /// the `facts` nor the text of `now` have, else of those that only `now` has not.
 pub(crate) fn news_of(wish: &str, facts: &str, now: &str) -> Vec<String> {
-    let told = Told::of(wish).told;
+    let told = told_in(wish);
     let of = |known: &str| {
         let known: Vec<String> = words(known).map(folded).collect();
         let is_new = |word: &&str| !known.iter().any(|other| is_kin(other, &folded(word)));
@@ -40,11 +41,8 @@ fn says_much(word: &&str) -> bool {
     let lower = word.to_lowercase();
     let is = |list: &str| list.split_whitespace().any(|other| other == lower);
     let long = !word.starts_with(char::is_lowercase) || word.chars().count() > 3;
-    long && !is(BETWEEN)
-        && !is(TIMES)
-        && !LITTLE_WORDS.contains(&&*lower)
-        && !negates(&lower)
-        && !is_us(&lower)
+    // The first word of a clause has a capital, whatever it is.
+    long && !is_small(word) && !is(BETWEEN) && !is(TIMES) && !negates(&lower) && !is_us(&lower)
 }
 
 /// Whether a text has some of these `news`: one of three is enough, as a model says it in its
@@ -122,6 +120,39 @@ mod tests {
             ("Schreib, dass Paul da war", "Und Paul war da.", true),
             ("wir waren total erschöpft", "Erschöpft ging es heim.", true),
             ("wir waren total erschöpft", "Und dann ging es heim.", false),
+            // The first word has a capital and is no thing.
+            (
+                "Im Gasthof hat Emma gesungen",
+                "Im Hafen gab es Eis.",
+                false,
+            ),
+            ("Im Gasthof hat Emma gesungen", "Emma sang am Abend.", true),
+            (
+                "Im Zelt hat es die ganze Nacht geregnet",
+                "Im Hafen gab es den ganzen Tag Eis.",
+                false,
+            ),
+            (
+                "Im Zelt hat es die ganze Nacht geregnet",
+                "Regen fiel auf das Zelt.",
+                true,
+            ),
+            (
+                "Nach dem Gewitter kam Oma dazu",
+                "Nach dem Eis kam das Meer.",
+                false,
+            ),
+            (
+                "Nach dem Gewitter kam Oma dazu",
+                "Das Gewitter zog ab.",
+                true,
+            ),
+            (
+                "Als Oma ankam, gab es Suppe",
+                "Als Ziel lag das Meer da.",
+                false,
+            ),
+            ("Später war Oma da", "Später gab es Eis.", false),
         ] {
             let news = news_of(wish, FACTS, NOW);
             assert_eq!(has_some(text, &news), has, "{wish}: {text} {news:?}");
@@ -132,6 +163,14 @@ mod tests {
             "mehr vom Essen",
             "ohne Paul",
             "Eis gab es am Hafen",
+            "lustig",
+            "poetisch",
+            "etwas mehr Humor",
+            "Etwas mehr vom Essen",
+            "zu trocken",
+            "für Kinder",
+            "Der Anfang gefällt mir, das Ende ist langweilig",
+            "Schreib mehr über die Menschen, die wir getroffen haben.",
             "",
         ] {
             assert!(news_of(wish, FACTS, NOW).is_empty(), "{wish}");

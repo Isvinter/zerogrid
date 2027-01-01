@@ -63,23 +63,25 @@ fn a_text_without_it_is_asked_for_again() {
     }
 }
 
+/// In all rounds, as the one with it has a hole.
 #[test]
 fn among_texts_that_pass_the_one_with_it_is_taken() {
     let told = told();
-    let old = text(&[START, PEAK, END]);
+    let of_it = of(&told, PLAIN, Some(INN));
+    let old = &*text(&[START, PEAK, END]);
     // With rain the first has something wrong; the others have all but the wish.
-    let first = text(&[START, EVENING, RAIN]);
-    let answer = again(
-        &of(&told, PLAIN, Some(INN)),
-        &[&first, &old, &old, &old],
-        honest,
-    );
+    let first = &*text(&[START, EVENING, RAIN]);
+    let answer = again(&of_it, &[first, old, old, old, old, old, old], honest);
     assert_eq!(answer.text, Some(text(&[START, EVENING])));
     // So it is with what the fixed rules leave of two.
     let wrong = END.replace("300", "310");
-    let first = text(&[EVENING, START, &wrong]);
-    let second = text(&[START, PEAK, &wrong]);
-    let answer = again(&of(&told, PLAIN, Some(INN)), &[&first, &second], honest);
+    let first = &*text(&[EVENING, START, &wrong]);
+    let second = &*text(&[START, PEAK, &wrong]);
+    let answer = again(
+        &of_it,
+        &[first, second, second, first, first, second],
+        honest,
+    );
     assert_eq!(answer.text, Some(text(&[EVENING, START])));
 }
 
@@ -87,14 +89,17 @@ fn among_texts_that_pass_the_one_with_it_is_taken() {
 #[test]
 fn what_is_left_with_it_is_taken_before_a_whole_text_without() {
     let told = told();
+    let of_it = of(&told, PLAIN, Some(INN));
     let wrong = END.replace("300", "310");
-    let first = text(&[START, EVENING, &wrong]);
-    let old = text(&[START, PEAK, END]);
-    let answer = again(&of(&told, PLAIN, Some(INN)), &[&first, &old, &old], honest);
+    let first = &*text(&[START, EVENING, &wrong]);
+    let old = &*text(&[START, PEAK, END]);
+    let mut answers = [old; 9];
+    answers[0] = first;
+    let answer = again(&of_it, &answers, honest);
     assert_eq!(answer.text, Some(text(&[START, EVENING])));
-    // Nor is one with a worn phrase worth less than it.
+    // Nor is one with a worn phrase worth less than it, and that one is whole.
     let worn = text(&[START, EVENING, "Auf dem Programm standen 300 Kehren."]);
-    let answer = again(&of(&told, PLAIN, Some(INN)), &[&worn, &old, &old], honest);
+    let answer = again(&of_it, &[&worn, old, old], honest);
     assert_eq!(answer.text, Some(worn));
 }
 

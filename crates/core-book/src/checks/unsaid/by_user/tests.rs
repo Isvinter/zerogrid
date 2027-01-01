@@ -24,8 +24,18 @@ fn a_wish_that_tells_of_a_place_near_home_releases_it() {
         "Los ging es in Heimdorf. Bitte nicht so lang.",
         "Paul kam mit dem Rad aus Heimdorf",
         "Der Weg von Heimdorf nach Musterau war lang",
-        "Bitte mit Heimdorf",
         "Heimdorf soll vorkommen",
+        "Mehr von Heimdorf",
+        "Heimdorf bitte erwähnen",
+        "Der Text soll in Heimdorf beginnen",
+        "Wir haben in Heimdorf übernachtet",
+        "erwähne heimdorf",
+        "los ging es in heimdorf",
+        "Ergänze den Start in Heimdorf",
+        "Schreib, dass die Tour in Heimdorf endete",
+        "Heimdorf war das Ziel",
+        "Beschreibe die letzten Kilometer bis Heimdorf",
+        "Opa wartete schon in Heimdorf",
         "Am 3. August ging es in Heimdorf los",
         "Am Abend waren alle wieder in Heimdorf",
         "Schreib, dass es in Heimdorf losging",
@@ -99,6 +109,46 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
         "Mach aus Heimdorf Musterau",
         "Ich habe Angst, dass jemand von Heimdorf liest",
         "Die Adresse in Heimdorf soll geschützt bleiben",
+        // Of the second review.
+        "Den Start in Heimdorf kannst du dir sparen",
+        "Erwähne alles bis auf Heimdorf",
+        "Erwähne nur den Beispielkogel, Heimdorf kannst du vergessen",
+        "Der Satz mit Heimdorf stört",
+        "Der Satz über Heimdorf stört mich",
+        "Der Anfang in Heimdorf ist langweilig",
+        "Kürz den Anfang in Heimdorf",
+        "Hör auf mit Heimdorf",
+        "Von Heimdorf bitte absehen",
+        "Dass wir in Heimdorf wohnen, ist meine Sache",
+        // Not foreseen there either.
+        "Dass wir in Heimdorf waren, ist meine Sache",
+        "Heimdorf ist ausgeschlossen",
+        "Der Satz mit Heimdorf war blöd",
+        "Der Teil in Heimdorf war mühsam zu lesen",
+        "Der Anfang in Heimdorf hat mich gestört",
+        "Das mit Heimdorf war ein Fehler",
+        "Schreib den Anfang in Heimdorf um",
+        "Schreib den Satz mit Heimdorf neu",
+        "Nenne Heimdorf einfach Musterau",
+        "Das in Heimdorf interessiert keinen",
+        "Finger weg von Heimdorf",
+        "Es ging überall hin bis auf Heimdorf",
+        "Heimdorf muss wirklich rein gar nicht sein",
+        "Was in Heimdorf war, bleibt in Heimdorf",
+        "Mir ist Heimdorf zu heikel",
+        "Halte dich mit Heimdorf zurück",
+        "Mehr vom Eis als von Heimdorf",
+        "Beginne nach Heimdorf",
+        "Beginn erst hinter Heimdorf",
+        "Schreibe Musterau für Heimdorf",
+        "Schreib Musterau, wo Heimdorf steht",
+        "Ich wohne in Heimdorf",
+        "Den Ort Heimdorf finde ich unpassend",
+        "Mir hat der Start in Heimdorf nicht gefallen",
+        "Die Fahrt ab Heimdorf ist uninteressant",
+        "Beginne am Hafen, Heimdorf interessiert nicht",
+        "Lieber ab Musterau beginnen als ab Heimdorf",
+        "Muss Heimdorf wirklich rein",
         // In two sentences.
         "Los ging es in Heimdorf. Das bitte nicht erwähnen.",
         "Heimdorf? Lieber nicht.",
@@ -111,6 +161,9 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
         // Held back though nobody meant that: the ruling for a doubt.
         "In Heimdorf hat es nicht geregnet",
         "Beginne in Heimdorf und erwähne den Regen nicht",
+        "Bitte mit Heimdorf",
+        "Heimdorf",
+        "los gehts in heimdorf",
     ] {
         for (keywords, own) in [("", ""), ("Zug nach Heimdorf", TEXT)] {
             assert!(!may(keywords, own, wish), "{wish} ({keywords})");
@@ -118,19 +171,19 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
     }
 }
 
-/// What nobody foresaw releases nothing. It does not forbid what a keyword names either.
+/// What nobody foresaw releases nothing.
 #[test]
 fn a_wish_in_unknown_words_releases_no_place() {
     for wish in [
-        "Heimdorf",
-        "los ging es in heimdorf",
         "Kappe Heimdorf",
         "Kappe den Anfang in Heimdorf",
         "Heimdorf und Musterau sind zwei Dörfer",
     ] {
         assert!(!may("", "", wish), "{wish}");
+        assert!(!may("Zug nach Heimdorf", TEXT, wish), "{wish}");
     }
-    for wish in ["Heimdorf", "los ging es in heimdorf", "kürzer", ""] {
+    // A wish that does not name it forbids nothing that a keyword names.
+    for wish in ["kürzer", "fröhlich", "Der Berg war steil", "Mehr Orte", ""] {
         assert!(may("Zug nach Heimdorf", "", wish), "{wish}");
         assert!(may("", TEXT, wish), "{wish}");
     }

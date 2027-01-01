@@ -1,11 +1,13 @@
 //! A chapter on its way to a text.
 
+use std::cmp::Reverse;
+
 use uuid::Uuid;
 
 use super::{ChapterText, Reading, length};
 use crate::checks::{ChapterRules, Left, Unsaid};
 use crate::review::again::Again;
-use crate::review::orders::first_order;
+use crate::review::orders::{NOT_SURE, first_order};
 use crate::review::proof::key_of;
 use crate::write::{one_line, without_marks};
 
@@ -37,12 +39,19 @@ impl Subject {
         self.again.as_ref().map_or("", Again::own)
     }
 
-    /// What a text is worth beside another: first that it has what the wish tells, if it tells
-    /// something, then its length.
-    pub fn worth(&self, sentences: &[String]) -> (bool, usize) {
+    /// Whether a text has what the wish tells, if it tells something.
+    pub fn has_wished(&self, sentences: &[String]) -> bool {
         let again = self.again.as_ref();
-        let has_wished = again.is_none_or(|again| again.has_wished(&sentences.join(" ")));
-        (has_wished, length(sentences))
+        again.is_none_or(|again| again.has_wished(&sentences.join(" ")))
+    }
+
+    /// What is left of a text is worth this beside another: first that it has what the wish
+    /// tells, then, if it is written again, that few sentences are gone, then its length.
+    pub fn worth(&self, sentences: &[String], holes: usize) -> impl Ord + use<> {
+        let holes = self.again.as_ref().map(|_| Reverse(holes));
+        let is_there = !sentences.is_empty();
+        let has_wished = self.has_wished(sentences);
+        (has_wished, is_there, holes, length(sentences))
     }
 
     /// The sentences of a text, unless it is none beside the one that is there already:
@@ -66,6 +75,10 @@ pub(super) struct Draft<'a> {
     pub order: String,
     /// What was written of it in a run before, to be read now.
     pub begun: Option<Left>,
+    /// The sentences of the last answer that was of use, with those that fell.
+    pub answer: Vec<String>,
+    /// How many sentences the best text has lost.
+    pub holes: usize,
     /// Its turn is the one it is in, its best text the best so far.
     pub reading: Reading,
 }
@@ -91,6 +104,8 @@ impl<'a> Draft<'a> {
             known,
             known_to_all,
             begun: None,
+            answer: Vec::new(),
+            holes: 0,
         }
     }
 
@@ -109,6 +124,25 @@ impl<'a> Draft<'a> {
         {
             self.reading = reading.clone();
         }
+    }
+
+    /// The sentences of the last answer that do not stand, and why: the prover said it of those
+    /// that `failed`.
+    pub fn fallen(
+        &self,
+        stand: &[String],
+        failed: &[(String, String)],
+        examples: &[String],
+    ) -> Vec<(String, String)> {
+        let rules = self.rules(examples);
+        let why = |sentence: &String| {
+            let of_prover = failed.iter().find(|(what, _)| what == sentence);
+            let of_prover = of_prover.map(|(_, why)| why.clone());
+            let why = of_prover.or_else(|| rules.sentence(sentence).err());
+            (sentence.clone(), why.unwrap_or_else(|| NOT_SURE.to_owned()))
+        };
+        let fallen = self.answer.iter().filter(|one| !stand.contains(one));
+        fallen.map(why).collect()
     }
 
     pub fn rules<'b>(&'b self, examples: &'b [String]) -> ChapterRules<'b> {

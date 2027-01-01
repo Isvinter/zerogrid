@@ -91,6 +91,7 @@ const SEVEN: &str = "Am Weg lagen sieben Hütten.";
 const JOCH: &str = "Am Musterjoch war Rast.";
 const GROUP: &str = "Auch die Gruppe kam gut voran.";
 const TIRED: &str = "Müde ging es weiter.";
+const JOY: &str = "Die Freude war groß am Hafen.";
 const DATE: &str = "Am 4. August lag der Hafen still da.";
 const FAR: &str = "Nach 80 Kilometern lag der Hafen still da.";
 
@@ -115,8 +116,11 @@ fn what_a_wish_tells_is_released() {
         ("80 Kilometer am ersten Tag", FAR),
         ("Es waren 80km bis zum Hafen", FAR),
         ("bis zum Hafen waren es achtzig km", FAR),
-        ("Erzähle von der Gruppe", GROUP),
-        ("Kürzer, und die Gruppe erwähnen", GROUP),
+        ("Die Gruppe hat viel gelacht", GROUP),
+        ("Kürzer, und die Gruppe war müde", GROUP),
+        ("Am Hafen haben sich alle gefreut", JOY),
+        ("5 Hütten am Weg", FIVE),
+        ("Mehr von den Hütten, 5 waren es", FIVE),
         ("mehr vom Musterjoch", JOCH),
         ("Kein Regen, dafür mehr vom Musterjoch", JOCH),
         ("Erwähne den Regen nicht und nenne das Musterjoch", JOCH),
@@ -200,7 +204,20 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         ("maximal 5 Orte nennen", FIVE),
         ("5 Prozent kürzer", FIVE),
         ("Schreib einen 5-Satz-Text", FIVE),
+        // Only what is told releases these.
+        ("Erzähle von der Gruppe", GROUP),
+        ("Kürzer, und die Gruppe erwähnen", GROUP),
         // It asks for a tone and tells of none.
+        ("fröhlich", "Fröhlich ging es weiter."),
+        ("bitte fröhlicher", "Fröhlich ging es weiter."),
+        ("mit mehr Freude", JOY),
+        ("mehr Freude am Hafen", JOY),
+        ("Ich hatte mir mehr Freude erhofft", JOY),
+        ("zu müde", TIRED),
+        ("liest sich müde", TIRED),
+        ("Der Vorschlag war so müde", TIRED),
+        ("gemütlicher Ton", "Gemütlich ging es weiter."),
+        ("Das hat einen gemütlichen Ton", "Gemütlich ging es weiter."),
         ("Schreib müder", TIRED),
         ("etwas müder bitte", TIRED),
         ("Der Text soll müde klingen", TIRED),

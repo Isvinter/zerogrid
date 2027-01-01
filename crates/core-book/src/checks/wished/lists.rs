@@ -4,34 +4,42 @@ use crate::checks::{negates, words};
 
 /// What an order to somebody who writes begins with.
 pub const ORDERS: &str = "\
-    beginn beginne beschreib beschreibe beton betone bring bringe ergänz ergänze erwähn erwähne \
+    beginne beschreib beschreibe betone bring bringe ergänz ergänze erwähn erwähne \
     erzähl erzähle formulier formuliere füg füge kürze lass lasse mach mache nenn nenne nimm sag \
     sage schreib schreibe streich streiche verwende vermeide verzichte";
 /// And what it ends with.
 pub const TO_ORDER: &str =
     "betonen erwähnen hervorheben kürzen nennen schreiben streichen weglassen";
 /// Other words of somebody who wants something of a text.
-pub const ASKING: &str = "\
-    bitte gern gerne hätte kapitel klingen klingt könntest möchte möchten soll sollen sollte \
-    sollten text texte vorschlag will wirken wirkt wäre wünsche";
-/// What they want stands behind these: "Ich möchte, dass es fröhlich ist".
-pub const WISHING: &str = "hätte möchte möchten soll sollte will wäre wünsche";
-/// What a clause begins with that hangs on the one before. It may also begin with others: what
-/// does not begin anew hangs on it.
-pub const HANGING: &str = "\
-    als bevor damit das dass dem den denen der deren dessen die ob nachdem obwohl wann warum was \
-    weil welche welchen welcher wem wen wenn wer weshalb wie wieso wo wobei woher wohin";
-/// Those that are what somebody tells or keeps to themselves: "Wie müde alle waren, muss
-/// niemand wissen".
+pub const ASKING: &str = "bitte soll sollen sollte sollten";
+/// Orders, at the beginning or the end of a clause, that surely want what they name.
+pub const FOR_IT: &str = "\
+    beginne beginnen beschreibe beschreiben beschreib erwähn erwähne erwähnen erzähl erzähle \
+    erzählen ergänz ergänze ergänzen schreib schreibe vorkommen";
+/// Words for the text or a part of it: "Der erste Satz war besser" tells of no day.
+pub const OF_THE_TEXT: &str = "\
+    absatz abschnitt fassung formulierung kapitel satz stil sätze sätzen text texte textes ton \
+    version vorschlag vorschläge wirkte wortwahl überschrift";
+/// Who writes is spoken to.
+pub const TO_YOU: &str = "dein deine deinen deiner dich dir du";
+/// What the user says with "ich" and "mir" of the text.
+pub const OPINIONS: &str = "\
+    dachte erhofft erwartet fand gebeten gedacht gefallen gefiel gehofft gemeint gern gerne \
+    gesagt geschrieben gewünscht hoffte meinte vorgestellt wollte wünschte";
+/// Words before what somebody tells or keeps to themselves: "Wie müde alle waren, muss niemand
+/// wissen".
 pub const OBJECTS: &str = "dass ob wann warum was wem wen wer weshalb wie wieso wo woher wohin";
+/// What else a clause begins with that hangs on another one.
+pub const OTHERWISE: &str = "als bevor damit nachdem obwohl während weil wenn wobei";
+/// And behind it, also with a small word before: "an dem es geregnet hat".
+pub const RELATIVE: &str = "das dem den denen der deren dessen die";
 /// What follows is meant in place of what went before.
 pub const INSTEAD: &str = "dafür sondern stattdessen";
 pub const BUT: &str = "aber jedoch";
-/// Starts of words for telling.
-pub const TELLING: &str = "auftauch erwähn erzähl nenn schreib steh vorkomm wort";
-/// In a clause like "etwas fröhlicher" they say nothing.
-pub const FILLERS: &str = "\
-    alles auch aber bisschen das dafür ein es etwas ganz ihn insgesamt mal noch und viel wenig";
+/// Starts of words of who wants something to be told, or not to be.
+pub const TELLING: &str = "\
+    auftauch beschreib beton denk ergänz erwähn erzähl füg merk nenn sag schreib steh vorkomm \
+    wichtig wiss wort";
 /// Nouns for the text itself and for what was named before.
 pub const ABOUT_THE_TEXT: &str = "\
     abschnitt absatz bericht buch ding dinge geschichte kapitel name namen ort orte rückblick \
@@ -48,8 +56,8 @@ pub const DEFINITE: &str =
 
 /// Words that leave something out, beside those that [`negates`] knows.
 const OUT: &str = "\
-    anders anstatt anstelle ausgenommen außer behalten egal erfunden falsch fort geheim gekürzt gelogen genug heraus hinaus \
-    kürze kürzen minus nein nervt nerven nö peinlich raus selten stat statt unnötig unwichtig weniger";
+    absehen anders anstatt anstelle ausgenommen ausgeschlossen außer behalten egal erfunden falsch fort geheim gekürzt gelogen genug heraus hinaus \
+    kürz kürze kürzen langweilig minus nein nervt nerven nö peinlich raus selten sparen stat statt stören stört unnötig unwichtig weniger";
 /// Their starts.
 const OUT_STARTS: &str = "\
     anonym ausblend ausgelass auslass ausspar entfall entfern entfäll ersetz gestrich heraushalt \
@@ -84,7 +92,18 @@ pub fn leaves_out(clause: &str) -> bool {
     let rather = rather.is_some_and(|at| all[at..].iter().any(|word| word == "als"));
     let makes = all.iter().any(|word| is("mach mache machen", word));
     let lets = all.iter().any(|word| is("lass lasse lasst", word));
+    // "bis auf Paul", but not "bis auf den Gipfel"
+    let but_for = all
+        .windows(3)
+        .any(|three| three[0] == "bis" && three[1] == "auf" && !is("das den die", &three[2]));
+    // "Das kannst du vergessen", but not "Paul hat das Zelt vergessen"
+    let forget = all.iter().any(|word| word == "vergessen")
+        && !all
+            .iter()
+            .any(|word| is("habe haben hat hatte hatten", word));
     all.iter().any(|word| is_out(word))
+        || but_for
+        || forget
         || pair("zu", TOO)
         || pair("spar spare", OBJECT)
         || pair("unter", "uns")
