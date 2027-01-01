@@ -2,6 +2,7 @@ use core_track::Activity;
 
 use super::*;
 use crate::review::ReviewPhoto;
+use crate::review::edit::testing::lose_values;
 use crate::review::testing::*;
 
 fn near(found: Option<[f64; 2]>, place: [f64; 2]) -> bool {
@@ -164,4 +165,32 @@ fn home_is_unsure_if_another_place_is_nearly_as_strong() {
     // That is home as well.
     assert!(!unsure(14, 10, 10.0) && unsure(14, 10, 18.0));
     assert!(!is_unsure(&ReviewInput::default()));
+}
+
+/// Where they begin is told beside the year then, and by their lines.
+#[test]
+fn tours_without_values_do_not_move_home() {
+    let mut whole = ReviewInput {
+        photos: days_at(1, date(3, 1), 10, HOME),
+        ..ReviewInput::default()
+    };
+    // A hut from which the user sets out again and again, also before the year.
+    for day in 1..=7 {
+        let hut = [km(300.0); 2];
+        let hike = tour(u128::from(day), Activity::Hike, date(7, day), hut);
+        whole.tours.push(hike);
+    }
+    let last_year = Date::from_calendar_date(2029, time::Month::July, 1).unwrap();
+    whole.around = been(last_year, 3, km(300.0), false).collect();
+    whole.around.iter_mut().for_each(|been| been.begin = true);
+    let before = (home(&whole), is_unsure(&whole));
+    assert!(is_at(&whole, HOME));
+    for part in 1..=3 {
+        let mut without = whole.clone();
+        lose_values(&mut without, |id| id % part == 0);
+        assert!((home(&without), is_unsure(&without)) == before);
+        let found = without.with_recordings_away();
+        assert!((home(&found), is_unsure(&found)) == before, "{part}");
+        assert!(found.around == whole.around);
+    }
 }

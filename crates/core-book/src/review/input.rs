@@ -209,6 +209,7 @@ impl ReviewInput {
             return Cow::Borrowed(self);
         }
         let mut input = self.clone();
+        input.forget_begins_of_away();
         let mut from: HashMap<Uuid, PhotoFrom> = HashMap::new();
         for recording in std::mem::take(&mut input.away.recordings) {
             let of_it = match recording.activity {
@@ -231,6 +232,31 @@ impl ReviewInput {
             photo.from = from.get(&photo.id).copied().unwrap_or(photo.from);
         }
         Cow::Owned(input)
+    }
+
+    /// Where a tour that is away begins is in `around`, as it is in no tour of the input. As
+    /// one of those it tells that itself, and is not to count twice for where home is.
+    fn forget_begins_of_away(&mut self) {
+        let begins = self.around.iter().enumerate();
+        let mut begins: Vec<(usize, &Been)> = begins.filter(|(_, been)| been.begin).collect();
+        let mut twice = HashSet::new();
+        let tours = self.away.recordings.iter();
+        // Of home a flight tells nothing, so it is not there.
+        for tour in tours.filter(|recording| recording.activity != Activity::Flight) {
+            let Some(at) = tour.line.first().map(|point| point.at) else {
+                continue;
+            };
+            // By the clock of the computer it can have been the day before or after.
+            let days = |been: &Been| (been.day - tour.start.date()).whole_days().abs();
+            let same = begins.iter().enumerate();
+            let same = same.filter(|(_, (_, been))| been.at == at);
+            if let Some((found, _)) = same.min_by_key(|(_, (_, been))| days(been)) {
+                twice.insert(begins.swap_remove(found).0);
+            }
+        }
+        let mut numbers = 0..;
+        self.around
+            .retain(|_| numbers.next().is_none_or(|number| !twice.contains(&number)));
     }
 }
 
