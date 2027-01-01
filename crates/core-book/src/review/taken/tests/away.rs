@@ -17,7 +17,7 @@ fn year() -> (ReviewInput, Outline) {
 /// As if all that is away had been deleted.
 fn deleted(input: &ReviewInput) -> ReviewInput {
     let mut input = input.clone();
-    input.away.clear();
+    input.away.photos.clear();
     input
         .tours
         .retain(|tour| tour.standing != Standing::LeftOut);
@@ -28,14 +28,13 @@ fn deleted(input: &ReviewInput) -> ReviewInput {
 fn a_list_without_anything_that_is_away_is_the_same() {
     let (mut input, mut outline) = year();
     assert!(without_away(&outline, &input) == outline);
-    // Neither what is left out nor what is in no list matters.
+    // What is left out is so already, and what is in no list cannot be taken out.
     let camp = OutlineEdit::LeaveOut(At::Loose(date(5, 25)));
     change(&mut outline, &input, camp);
     unplug(&mut input, |photo| {
         let id = photo.offer.id.as_u128();
         id > 900_000 || (57_000..58_000).contains(&id)
     });
-    stand_out(&mut input, LONG);
     assert!(without_away(&outline, &input) == outline);
 }
 
@@ -109,8 +108,7 @@ fn a_tour_that_stands_out_does_not_say_what_its_day_was() {
 
     // As if they had never been there.
     let gone = deleted(&input);
-    let fresh = outlined(&gone, ReviewKind::Outdoor);
-    let without = renewed(&outline, fresh, &gone);
+    let without = renewed(&outline, &gone, &order(ReviewKind::Outdoor));
     let of = |outline: &Outline| {
         let chapters = outline.chapters.iter().filter(|c| !c.days.is_empty());
         let chapters = chapters.map(|c| (c.id, c.title.clone(), c.days.clone()));
@@ -130,4 +128,43 @@ fn a_month_has_only_what_is_there() {
     let october = months.next().unwrap();
     assert!(matches!(october.kind, ChapterKind::Month { .. }));
     assert_eq!(dates(october), [date(10, 22)]);
+}
+
+#[test]
+fn a_tour_without_values_has_no_pages_either() {
+    let (mut input, mut outline) = year();
+    change(&mut outline, &input, OutlineEdit::TickBetween(false));
+    lose_values(&mut input, |id| [1, 3, JOURNEY, LONG, 5].contains(&id));
+    let here = without_away(&outline, &input);
+    let gone = [5, LONG].map(Uuid::from_u128);
+    assert!(!here.between.iter().any(|id| gone.contains(id)));
+    assert_eq!(here.between.len() + gone.len(), outline.between.len());
+    // Its photos are there: a day nobody recorded.
+    let ride = &here.chapters[RIDE];
+    assert_eq!(dates(ride), [date(8, 3), date(8, 4)]);
+    assert!(ride.days[0].tours.is_empty() && !ride.days[0].what.is_recorded());
+    assert_eq!(dates(&here.chapters[HIKE]), [date(6, 12), date(6, 14)]);
+
+    // No number has them.
+    let mut without = input.clone();
+    without.away.recordings.clear();
+    assert!(numbers(&input, &here) == numbers(&without, &here));
+    let renewed = renewed(&outline, &without, &order(ReviewKind::Outdoor));
+    assert!(renewed.between == here.between);
+}
+
+/// One in between has no day that could be away.
+#[test]
+fn only_one_in_between_is_taken_out_too() {
+    let (input, outline) = year();
+    for loses in [true, false] {
+        let mut input = input.clone();
+        match loses {
+            true => lose_values(&mut input, |id| id == ROUND),
+            false => drop(stand_out(&mut input, ROUND)),
+        }
+        let here = without_away(&outline, &input);
+        assert!(!here.between.contains(&Uuid::from_u128(ROUND)));
+        assert!(here.chapters == outline.chapters);
+    }
 }

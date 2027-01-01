@@ -1,7 +1,7 @@
 //! What there is now of the days of an old list, whether a new one has a place for it or not.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use time::Date;
 use uuid::Uuid;
@@ -46,7 +46,7 @@ impl Now {
             };
             now.all.insert(tour.id, found);
         }
-        for photo in &input.away {
+        for photo in &input.away.photos {
             let taken_on = photo.from.recording().and_then(|id| now.all.get(&id));
             let found = Found {
                 what: taken_on.and_then(|found| found.what),
@@ -80,6 +80,12 @@ impl Now {
             }
         }
         now
+    }
+
+    /// From now on these stay on the day they are on, whatever is known of their times.
+    pub fn hold(&mut self, ids: &HashSet<Uuid>) {
+        let found = self.all.iter_mut().filter(|(id, _)| ids.contains(id));
+        found.for_each(|(_, found)| found.dates.clear());
     }
 
     pub fn is_here(&self, id: &Uuid) -> bool {

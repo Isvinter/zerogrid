@@ -1,9 +1,13 @@
 //! Changes of a list with photos and tours that are away for a while.
 
-use super::super::testing::{is_fine, is_of_folder, plug_in, stand_out, unplug};
+use super::super::testing::{is_fine, is_of_folder, lose_values, plug_in, stand_out, unplug};
 use super::*;
-use crate::review::testing::{km, views};
-use crate::review::{PhotoFrom, renewed};
+use crate::review::testing::{km, order, views};
+use crate::review::{PhotoFrom, ReviewOrder, renewed};
+
+fn by() -> ReviewOrder {
+    order(ReviewKind::Outdoor)
+}
 
 /// The first day of the journey has the tour, which stands out now.
 fn away(input: &ReviewInput) -> ReviewInput {
@@ -11,6 +15,14 @@ fn away(input: &ReviewInput) -> ReviewInput {
     unplug(&mut away, is_of_folder);
     stand_out(&mut away, 1);
     away
+}
+
+/// Neither a tour nor the flight has values, and the folder is away as well.
+fn without_values(input: &ReviewInput) -> ReviewInput {
+    let mut without = input.clone();
+    unplug(&mut without, is_of_folder);
+    lose_values(&mut without, |_| true);
+    without
 }
 
 /// Every kind of change, each of a day or a chapter that has something away.
@@ -85,35 +97,38 @@ fn days_of(outline: &Outline) -> Outline {
 #[test]
 fn what_is_away_goes_wherever_the_user_puts_it() {
     let (input, before) = year();
-    let away = away(&input);
+    let inputs = [&input, &away(&input), &without_values(&input)];
     for first in edits(&before) {
-        let mut outlines = [before.clone(), before.clone()];
-        for (outline, input) in outlines.iter_mut().zip([&input, &away]) {
-            change(outline, input, first.clone());
+        let outlines = inputs.map(|input| {
+            let mut outline = before.clone();
+            change(&mut outline, input, first.clone());
             // And back again.
             while !outline.left_out.is_empty() {
-                change(outline, input, OutlineEdit::TakeBack { at: 0 });
+                change(&mut outline, input, OutlineEdit::TakeBack { at: 0 });
             }
-        }
-        let [there, away] = outlines.each_ref().map(days_of);
-        assert!(there == away, "{first:?}");
+            days_of(&outline)
+        });
+        let [there, away, without] = &outlines;
+        assert!(there == away && there == without, "{first:?}");
     }
 }
 
 #[test]
 fn a_changed_list_is_the_same_once_all_is_there_again() {
     let (input, before) = year();
-    let without = away(&input);
-    let fresh = |input| outlined(input, ReviewKind::Outdoor);
-    for edit in edits(&before) {
+    let inputs = [away(&input), without_values(&input)];
+    let all = inputs
+        .iter()
+        .flat_map(|without| edits(&before).into_iter().map(move |edit| (without, edit)));
+    for (without, edit) in all {
         let mut wanted = before.clone();
         change(&mut wanted, &input, edit.clone());
-        let outline = renewed(&wanted, fresh(&without), &without);
+        let outline = renewed(&wanted, without, &by());
         for _ in 0..2 {
-            let again = renewed(&outline, fresh(&without), &without);
+            let again = renewed(&outline, without, &by());
             assert!(days_of(&again) == days_of(&outline), "{edit:?}");
         }
-        let mut back = renewed(&outline, fresh(&input), &input);
+        let mut back = renewed(&outline, &input, &by());
         back.hints.clone_from(&wanted.hints);
         assert!(back == wanted, "{edit:?}");
     }
@@ -127,20 +142,24 @@ fn a_change_made_meanwhile_is_the_same_once_all_is_there_again() {
     let mut without = away(&input);
     let in_between = [ROUND, LONG].map(|id| PhotoFrom::Tour(Uuid::from_u128(id)));
     unplug(&mut without, |photo| in_between.contains(&photo.from));
-    let fresh = |input| outlined(input, ReviewKind::Outdoor);
+    let inputs = [without, without_values(&input)];
     let of_between = [ROUND, LONG].into_iter().flat_map(|id| {
         let from = At::Between(Uuid::from_u128(id));
         let to = [None, Some(before.chapters[HIKE].id)];
         let moves = to.map(|to| OutlineEdit::Move { from, to });
         moves.into_iter().chain([OutlineEdit::LeaveOut(from)])
     });
-    for edit in edits(&before).into_iter().chain(of_between) {
+    let edits: Vec<OutlineEdit> = edits(&before).into_iter().chain(of_between).collect();
+    let all = inputs
+        .iter()
+        .flat_map(|without| edits.iter().map(move |edit| (without, edit)));
+    for (without, edit) in all {
         let mut wanted = before.clone();
         change(&mut wanted, &input, edit.clone());
-        let mut outline = renewed(&before, fresh(&without), &without);
-        change(&mut outline, &without, edit.clone());
-        let outline = renewed(&outline, fresh(&without), &without);
-        let mut back = renewed(&outline, fresh(&input), &input);
+        let mut outline = renewed(&before, without, &by());
+        change(&mut outline, without, edit.clone());
+        let outline = renewed(&outline, without, &by());
+        let mut back = renewed(&outline, &input, &by());
         everything(&back, &input);
         back.hints.clone_from(&wanted.hints);
         // A new chapter is a journey or not by the days it has when it is made.
@@ -191,7 +210,7 @@ fn a_photo_of_a_recording_in_between_is_on_no_loose_day() {
             photo.from = PhotoFrom::Tour(id);
         }
     }
-    outline = renewed(&outline, outlined(&input, ReviewKind::Outdoor), &input);
+    outline = renewed(&outline, &input, &by());
     let photos = unplug(&mut input, is_of_folder);
     for _ in 0..2 {
         change(&mut outline, &input, OutlineEdit::TakeBack { at: 0 });
@@ -224,7 +243,7 @@ fn photos_that_come_to_a_day_that_is_away_stand_in_the_order_of_time() {
         .photos
         .extend(views(91_000, date(2, 5), 1, "Skitour", km(170.0)));
     input.photos.last_mut().unwrap().offer.taken.0 += 15 * 60_000;
-    let renewed = renewed(&outline, outlined(&input, ReviewKind::Outdoor), &input);
+    let renewed = renewed(&outline, &input, &by());
     let ids: Vec<u128> = renewed.chapters[SKI].days[0]
         .photos
         .iter()
@@ -248,7 +267,6 @@ fn a_tour_that_stands_out_can_be_taken_back() {
     change(&mut outline, &input, OutlineEdit::LeaveOut(round));
     assert_eq!(numbers(&outline.left_out[0].day.tours), [ROUND]);
     is_fine(&mut input, ROUND, &photos);
-    let fresh = outlined(&input, ReviewKind::Outdoor);
-    let renewed = renewed(&outline, fresh, &input);
+    let renewed = renewed(&outline, &input, &by());
     assert!(renewed.left_out.len() == 1 && renewed.between == before.between);
 }

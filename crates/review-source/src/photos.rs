@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use core_book::calendar::Offer;
-use core_book::review::{AwayPhoto, PhotoFrom, ReviewPhoto};
+use core_book::review::{AwayPhoto, AwayRecording, PhotoFrom, ReviewPhoto};
 use core_book::{Description, LocalTime, Shows};
 use core_storage::PhotoLabel;
 use photo_library::{Label, Library, LibraryError, Owner, TourPrint};
@@ -197,6 +197,26 @@ pub fn chosen(
     photos.sort_by_key(|photo| (photo.offer.taken, photo.offer.id));
     away.sort_by_key(|photo| (photo.taken, photo.id));
     (photos, away)
+}
+
+/// Tells each recording that is away what was taken on it. Meanwhile that is on none.
+pub fn take_to(
+    recordings: &mut [AwayRecording],
+    photos: &mut [ReviewPhoto],
+    away: &mut [AwayPhoto],
+) {
+    let photos = photos.iter_mut();
+    let photos = photos.map(|photo| (photo.offer.id, &mut photo.from));
+    let away = away.iter_mut().map(|photo| (photo.id, &mut photo.from));
+    for (id, from) in photos.chain(away) {
+        let (PhotoFrom::Tour(on) | PhotoFrom::Flight(on)) = *from else {
+            continue;
+        };
+        if let Some(recording) = recordings.iter_mut().find(|recording| recording.id == on) {
+            recording.photos.push(id);
+            *from = PhotoFrom::None;
+        }
+    }
 }
 
 fn of_tour(label: PhotoLabel) -> Description {

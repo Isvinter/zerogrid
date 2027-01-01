@@ -9,8 +9,8 @@ use uuid::Uuid;
 use super::{At, OutlineEdit, OutlineEditError, apply_outline};
 use crate::review::testing::*;
 use crate::review::{
-    AwayPhoto, LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, ReviewTour,
-    Standing,
+    AwayPhoto, AwayRecording, Been, LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput,
+    ReviewPhoto, ReviewTour, Standing,
 };
 
 /// Goes on over several days, and has nothing but nice weather in between.
@@ -71,7 +71,7 @@ pub fn unplug(
 ) -> Vec<ReviewPhoto> {
     let gone = input.photos.extract_if(.., |photo| is_of_it(photo));
     let gone: Vec<ReviewPhoto> = gone.collect();
-    input.away.extend(gone.iter().map(|photo| AwayPhoto {
+    input.away.photos.extend(gone.iter().map(|photo| AwayPhoto {
         id: photo.offer.id,
         taken: photo.offer.taken,
         from: photo.from,
@@ -81,7 +81,7 @@ pub fn unplug(
 
 /// All of them are there again.
 pub fn plug_in(input: &mut ReviewInput, photos: Vec<ReviewPhoto>) {
-    input.away.clear();
+    input.away.photos.clear();
     input.photos.extend(photos);
 }
 
@@ -116,6 +116,57 @@ pub fn is_fine(input: &mut ReviewInput, id: u128, photos: &[Uuid]) {
     of_it.for_each(|photo| photo.from = PhotoFrom::Tour(id));
 }
 
+/// From now on these have no values. Their photos are on no recording then, and where they
+/// began is only known around the year.
+pub fn lose_values(input: &mut ReviewInput, is_of_it: impl Fn(u128) -> bool) {
+    // Whether one stands out its points tell.
+    let tours = input.tours.extract_if(.., |tour| {
+        tour.standing != Standing::LeftOut && is_of_it(tour.id.as_u128())
+    });
+    let tours = tours.map(|tour| AwayRecording {
+        id: tour.id,
+        activity: tour.activity,
+        start: tour.start,
+        end: tour.end,
+        line: tour.line,
+        notes: tour.notes,
+        photos: Vec::new(),
+    });
+    let flights = &mut input.flights;
+    let flights = flights.extract_if(.., |flight| is_of_it(flight.values.id.as_u128()));
+    let flights = flights.map(|flight| AwayRecording {
+        id: flight.values.id,
+        activity: Activity::Flight,
+        start: flight.start,
+        end: flight.end,
+        line: flight.line,
+        notes: Vec::new(),
+        photos: Vec::new(),
+    });
+    for mut recording in tours.chain(flights) {
+        if recording.activity != Activity::Flight {
+            let begin = recording.line.first().map(|point| Been {
+                day: recording.start.date(),
+                at: point.at,
+                begin: true,
+                within: true,
+            });
+            input.around.extend(begin);
+        }
+        let here = input.photos.iter_mut();
+        let here = here.map(|photo| (photo.offer.id, &mut photo.from));
+        let away = input.away.photos.iter_mut();
+        let away = away.map(|photo| (photo.id, &mut photo.from));
+        for (photo, from) in here.chain(away) {
+            if from.recording() == Some(recording.id) {
+                *from = PhotoFrom::None;
+                recording.photos.push(photo);
+            }
+        }
+        input.away.recordings.push(recording);
+    }
+}
+
 #[track_caller]
 pub fn change(outline: &mut Outline, input: &ReviewInput, edit: OutlineEdit) {
     let told = format!("{edit:?}");
@@ -144,6 +195,7 @@ pub fn day_of(outline: &Outline, chapter: usize, day: usize) -> At {
 /// between included. It fails if something is in it twice.
 #[track_caller]
 pub fn everything(outline: &Outline, input: &ReviewInput) -> (Vec<Uuid>, Vec<Uuid>) {
+    let input = input.with_recordings_away();
     let left_out = outline.left_out.iter().map(|left| &left.day);
     let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
     let days: Vec<&OutlineDay> = days.chain(&outline.loose).chain(left_out).collect();

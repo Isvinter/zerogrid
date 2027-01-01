@@ -72,8 +72,8 @@ pub use edit::{At, OutlineEdit, OutlineEditError, apply_outline};
 pub use fingerprint::fingerprint;
 pub use german::days_line;
 pub use input::{
-    AwayPhoto, Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour,
-    Standing, thinned,
+    Away, AwayPhoto, AwayRecording, Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput,
+    ReviewPhoto, ReviewTour, Standing, thinned,
 };
 pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
 pub use map::{MapPage, MapView, map_page};

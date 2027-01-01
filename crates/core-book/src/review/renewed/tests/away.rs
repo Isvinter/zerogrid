@@ -106,7 +106,7 @@ fn a_photo_of_a_tour_whose_file_is_missing_stays_on_its_day() {
     let before = edited.outline.clone();
     let photos = unplug(&mut edited.input, |photo| photo.from != PhotoFrom::None);
     // Without the file nobody knows when it was taken.
-    edited.input.away.iter_mut().for_each(|photo| {
+    edited.input.away.photos.iter_mut().for_each(|photo| {
         photo.taken = crate::review::testing::at(photo.taken.date(), 0);
     });
     edited.renew();
@@ -190,7 +190,7 @@ fn what_is_really_gone_goes_also_if_it_was_away_before() {
     let mut edited = Edited::of_folder();
     unplug(&mut edited.input, is_of_folder);
     edited.renew();
-    edited.input.away.clear();
+    edited.input.away.photos.clear();
     let renewed = edited.renewed();
     let fresh = outlined(&edited.input, edited.kind);
     assert_eq!(titles_of(&renewed), titles_of(&fresh));
@@ -221,7 +221,7 @@ fn a_day_is_not_recorded_any_more_though_its_photos_are_away() {
         photo.from == PhotoFrom::Tour(Uuid::from_u128(2))
     });
     edited.input.tours.retain(|tour| tour.id.as_u128() != 2);
-    for photo in &mut edited.input.away {
+    for photo in &mut edited.input.away.photos {
         photo.from = PhotoFrom::None;
     }
     let renewed = edited.renewed();

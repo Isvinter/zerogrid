@@ -71,8 +71,8 @@ fn been(day: Date, at: [f64; 2], begin: bool) -> Been {
 pub fn without_away(outline: &Outline, input: &ReviewInput) -> Outline {
     let away = input.ids_away();
     let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
-    let mut ids = days.chain(&outline.loose).flat_map(OutlineDay::ids);
-    if !ids.any(|id| away.contains(id)) {
+    let ids = days.chain(&outline.loose).flat_map(OutlineDay::ids);
+    if !ids.chain(&outline.between).any(|id| away.contains(id)) {
         return outline.clone();
     }
     let here = Now::here(input);
@@ -82,6 +82,7 @@ pub fn without_away(outline: &Outline, input: &ReviewInput) -> Outline {
         let all = std::mem::take(days).into_iter();
         days.extend(all.filter_map(|day| here.rest_of(day)));
     }
+    outline.between.retain(|id| !away.contains(id));
     propose_titles(&mut outline, input);
     outline
 }

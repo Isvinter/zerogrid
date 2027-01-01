@@ -1,8 +1,9 @@
-//! What is away for a while: a folder that is not connected, and a tour that stands out.
+//! What is away for a while: a folder that is not connected, a tour that stands out, and one
+//! without values.
 
 use super::*;
-use crate::review::edit::testing::{stand_out, unplug};
-use crate::review::{At, OutlineEdit, ReviewPhoto, apply_outline, renewed};
+use crate::review::edit::testing::{lose_values, stand_out, unplug};
+use crate::review::{At, Away, OutlineEdit, ReviewPhoto, apply_outline, renewed};
 
 fn made(files: &Files, folder: &str, outline: &Outline) -> (Review, Vec<String>) {
     let mut done = ReviewDone::default();
@@ -44,8 +45,9 @@ fn the_book_is_as_if_it_were_not_there() {
     files.ground = Box::new(Hills);
     let outline = changed(&files);
     unplug(&mut files.input, on_ski);
-    // One of the four by bike.
+    // Two of the four by bike.
     stand_out(&mut files.input, 3);
+    lose_values(&mut files.input, |id| id == 4);
     let (review, remarks) = made(&files, "away", &outline);
     let titles: Vec<&str> = review.chapters.iter().map(|c| &*c.title).collect();
     assert_eq!(titles.len(), 3, "{titles:?}");
@@ -56,10 +58,9 @@ fn the_book_is_as_if_it_were_not_there() {
     assert!(files.pdf("away", &review).starts_with(b"%PDF"));
     tells_nothing_private(&remarks);
 
-    files.input.away.clear();
+    files.input.away = Away::default();
     files.input.tours.retain(|tour| tour.id.as_u128() != 3);
-    let fresh = outlined(&files.input, ReviewKind::Mixed);
-    let without = renewed(&outline, fresh, &files.input);
+    let without = renewed(&outline, &files.input, &order(ReviewKind::Mixed));
     let (mut wanted, _) = made(&files, "deleted", &without);
     for (chapter, number) in wanted.chapters.iter_mut().zip(numbers) {
         chapter.number = number;

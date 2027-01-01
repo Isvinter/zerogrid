@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::describe::Shows;
-use crate::review::edit::testing::{is_of_folder, plug_in, unplug, varied};
+use crate::review::edit::testing::{is_of_folder, lose_values, plug_in, unplug, varied};
 use crate::review::testing::{EMMA, HOME, date, km};
 use crate::review::{Been, PhotoFrom, Standing};
 
@@ -98,12 +98,40 @@ fn what_is_away_makes_another_one_as_long_as_it_is() {
     let away = fingerprint(&input);
     assert_ne!(away, fingerprint(&whole));
     let mut other = input.clone();
-    other.away.reverse();
+    other.away.photos.reverse();
     assert_eq!(fingerprint(&other), away);
-    other.away.pop();
+    other.away.photos.pop();
     assert_ne!(fingerprint(&other), away);
-    other.away.clear();
+    other.away.photos.clear();
     assert_ne!(fingerprint(&other), away);
     plug_in(&mut input, photos);
     assert_eq!(fingerprint(&input), fingerprint(&whole));
+}
+
+#[test]
+fn a_tour_without_values_makes_another_one_as_long_as_it_has_none() {
+    let whole = varied();
+    let mut input = whole.clone();
+    lose_values(&mut input, |id| id < 30);
+    let away = fingerprint(&input);
+    assert_ne!(away, fingerprint(&whole));
+    let mut other = input.clone();
+    other.away.recordings.reverse();
+    for recording in &mut other.away.recordings {
+        recording.photos.reverse();
+    }
+    assert_eq!(fingerprint(&other), away);
+    let changes: [Change; 6] = [
+        |input| drop(input.away.recordings.pop()),
+        |input| input.away.recordings.clear(),
+        |input| input.away.recordings[0].activity = Activity::Mtb,
+        |input| input.away.recordings[0].start.0 += 1,
+        |input| input.away.recordings[0].end.0 += 1,
+        |input| input.away.recordings[0].photos.truncate(1),
+    ];
+    for change in changes {
+        let mut other = input.clone();
+        change(&mut other);
+        assert_ne!(fingerprint(&other), away);
+    }
 }

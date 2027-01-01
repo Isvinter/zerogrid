@@ -104,11 +104,13 @@ pub enum OutlineEditError {
 
 /// Changes the list, or leaves it as it is and says why not. A title of the user's own
 /// stays; the others follow the days. `input` is all of the period, with what is left out.
+/// What is away for a while can be changed like all else.
 pub fn apply_outline(
     outline: &mut Outline,
     input: &ReviewInput,
     edit: OutlineEdit,
 ) -> Result<(), OutlineEditError> {
+    let input = &*input.with_recordings_away();
     let mut next = outline.clone();
     change(&mut next, input, edit)?;
     settle(&mut next);

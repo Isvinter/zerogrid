@@ -5,7 +5,10 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::home::{home, is_unsure};
-use super::{AwayPhoto, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto, ReviewTour};
+use super::{
+    AwayPhoto, AwayRecording, LinePoint, PhotoFrom, ReviewFlight, ReviewInput, ReviewPhoto,
+    ReviewTour,
+};
 use crate::calendar::Offer;
 
 const NAMESPACE: Uuid = Uuid::from_u128(0x8a4e_19d3_6f27_4c58_b0c1_3e95_d2f8_7a61);
@@ -31,8 +34,13 @@ pub fn fingerprint(input: &ReviewInput) -> Uuid {
     key.all(flights.iter().map(of_flight));
     key.all(photos.iter().map(of_photo));
     // A list may have them, and has to learn when they are deleted.
-    if !away.is_empty() {
-        key.all(away.iter().map(of_away));
+    if !away.photos.is_empty() {
+        key.all(away.photos.iter().map(of_away));
+    }
+    // Not to be taken for photos that are away.
+    if !away.recordings.is_empty() {
+        key.add(&"recordings");
+        key.all(away.recordings.iter().map(of_away_recording));
     }
     key.done()
 }
@@ -117,6 +125,23 @@ fn of_away(photo: &AwayPhoto) -> Uuid {
     let AwayPhoto { id, taken, from } = photo;
     let mut key = Key::default();
     key.add(&(id, taken, number_of(from)));
+    key.done()
+}
+
+fn of_away_recording(recording: &AwayRecording) -> Uuid {
+    let AwayRecording {
+        id,
+        activity,
+        start,
+        end,
+        line,
+        notes,
+        photos,
+    } = recording;
+    let mut key = Key::default();
+    key.add(&(id, activity, start, end, notes));
+    key.all(photos.iter().copied());
+    key.line(line);
     key.done()
 }
 

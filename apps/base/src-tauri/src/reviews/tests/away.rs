@@ -24,13 +24,13 @@ impl Year {
         crate::library::tests::read_all(&self.s.place, &self.s.accounts);
     }
 
-    fn renew(&self, id: Uuid) -> ListForm {
+    pub(super) fn renew(&self, id: Uuid) -> ListForm {
         let renewed = self.reviews().renew(&self.sources(), id).unwrap();
         renewed.list.unwrap()
     }
 
     /// The days on skis get a title and keywords, and 6 February is left out.
-    fn changed(&self) -> Uuid {
+    pub(super) fn changed(&self) -> Uuid {
         let id = self.composed();
         let chapter = self.list(id).chapters[0].id;
         for edit in [
@@ -53,7 +53,7 @@ impl Year {
     }
 
     /// Chapters of the book and when they were.
-    fn printed(&self, id: Uuid) -> Vec<(String, String)> {
+    pub(super) fn printed(&self, id: Uuid) -> Vec<(String, String)> {
         let review = self.reviews().store.review(id).unwrap();
         let chapters = review.chapters.iter();
         chapters

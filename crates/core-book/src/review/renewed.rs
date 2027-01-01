@@ -8,9 +8,9 @@ use uuid::Uuid;
 use super::edit::{
     InTime, free_id, merge, photos_between, propose_titles, put_back, put_between, settle,
 };
-use super::outline::days_of;
+use super::outline::{days_of, outline};
 use super::pieces::of_recording;
-use super::{Chapter, ChapterKind, Outline, OutlineDay, ReviewInput};
+use super::{Chapter, ChapterKind, Outline, OutlineDay, ReviewInput, ReviewOrder};
 
 mod now;
 
@@ -20,17 +20,25 @@ pub(super) use now::Now;
 const LOST: &str = "Ein Kapitel mit eigenem Titel oder Stichworten ist weggefallen: Seine Tage \
     gibt es nicht mehr.";
 
-/// `old` with the days there are now. Only what is not in `input` any more goes, and what is
-/// away for a while stays; whether `fresh`, the new list of it, has a place for something
-/// does not matter for what is in the old one.
+/// `old` with the days there are now, or a new list if nobody changed it. Only what is not in
+/// `input` any more goes, and what is away for a while stays; whether a new list has a place
+/// for something does not matter for what is in the old one.
 ///
 /// A photo stays on its day, and new ones come to it. What was only proposed is proposed
 /// anew: recordings in between and loose days. Those that have no other place now stay.
-pub fn renewed(old: &Outline, fresh: Outline, input: &ReviewInput) -> Outline {
+pub fn renewed(old: &Outline, input: &ReviewInput, order: &ReviewOrder) -> Outline {
     if !old.changed {
-        return fresh;
+        return outline(input, order);
     }
-    let now = Now::of(input);
+    // Of these nobody may know well when they were.
+    let away = input.away.recordings.iter();
+    let away = away.flat_map(|away| away.photos.iter().chain([&away.id]));
+    let away: HashSet<Uuid> = away.copied().collect();
+    // Without them their days would be new ones that nobody recorded, and stay.
+    let input = &*input.with_recordings_away();
+    let fresh = outline(input, order);
+    let mut now = Now::of(input);
+    now.hold(&away);
     let mut next = old.clone();
     let mut of_other_months: Vec<(Uuid, OutlineDay)> = Vec::new();
     for chapter in &mut next.chapters {

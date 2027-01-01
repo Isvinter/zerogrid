@@ -57,7 +57,11 @@ impl InTime {
         let tours = input.tours.iter().map(|tour| (tour.id, tour.start));
         let flights = input.flights.iter();
         let flights = flights.map(|flight| (flight.values.id, flight.start));
-        let away = input.away.iter().map(|photo| (photo.id, photo.taken));
+        let away = input
+            .away
+            .photos
+            .iter()
+            .map(|photo| (photo.id, photo.taken));
         InTime(photos.chain(tours).chain(flights).chain(away).collect())
     }
 
@@ -73,7 +77,7 @@ impl InTime {
 pub(in crate::review) fn photos_between(outline: &Outline, input: &ReviewInput) -> HashSet<Uuid> {
     let photos = input.photos.iter();
     let photos = photos.map(|photo| (photo.offer.id, photo.from));
-    let photos = photos.chain(input.away.iter().map(|photo| (photo.id, photo.from)));
+    let photos = photos.chain(input.away.photos.iter().map(|photo| (photo.id, photo.from)));
     let of_between = photos.filter(|(_, from)| {
         let from = from.recording();
         from.is_some_and(|id| outline.between.contains(&id))

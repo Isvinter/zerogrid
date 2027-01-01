@@ -15,7 +15,7 @@ fn says(taken: &str) -> Says<'_> {
 
 /// With the day they were taken on.
 fn away(input: &ReviewInput) -> Vec<(Uuid, time::Date, PhotoFrom)> {
-    let days = input.away.iter();
+    let days = input.away.photos.iter();
     days.map(|photo| (photo.id, photo.taken.date(), photo.from))
         .collect()
 }
@@ -39,7 +39,7 @@ fn a_folder_that_is_not_connected_has_its_photos_still() {
         ],
     );
     let whole = s.gather(&of_2026());
-    assert!(whole.away.is_empty() && whole.photos.len() == 3);
+    assert!(whole.away.photos.is_empty() && whole.photos.len() == 3);
     let [noon, late] = ["noon.jpg", "late.jpg"].map(|file| s.id("b", file));
     take_off(&s, "b");
 
@@ -52,7 +52,7 @@ fn a_folder_that_is_not_connected_has_its_photos_still() {
         (late, times[1], PhotoFrom::None),
     ];
     let wanted = wanted.map(|(id, taken, from)| AwayPhoto { id, taken, from });
-    assert!(input.away == wanted);
+    assert!(input.away.photos == wanted);
     // They are counted nowhere.
     assert_eq!(input.unlabelled, 1);
     assert_eq!(input.problems.len(), 1);
@@ -72,8 +72,8 @@ fn a_folder_nobody_asked_for_has_none() {
         folders: Some(vec![a]),
         ..of_2026()
     };
-    assert!(s.gather(&only_a).away.is_empty());
-    assert_eq!(s.gather(&of_2026()).away.len(), 1);
+    assert!(s.gather(&only_a).away.photos.is_empty());
+    assert_eq!(s.gather(&of_2026()).away.photos.len(), 1);
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn what_another_folder_has_too_is_there() {
     }
     take_off(&s, "b");
     let input = s.gather(&of_2026());
-    assert_eq!((input.photos.len(), input.away.len()), (1, 0));
+    assert_eq!((input.photos.len(), input.away.photos.len()), (1, 0));
 }
 
 #[test]
@@ -92,10 +92,10 @@ fn a_folder_that_was_removed_has_no_photos_any_more() {
     let s = Setup::new();
     let folder = s.folder("b", &[("b.jpg", says(NOON))]);
     take_off(&s, "b");
-    assert_eq!(s.gather(&of_2026()).away.len(), 1);
+    assert_eq!(s.gather(&of_2026()).away.photos.len(), 1);
     s.library.remove_folder(None, folder).unwrap();
     let input = s.gather(&of_2026());
-    assert!(input.away.is_empty() && input.problems.is_empty());
+    assert!(input.away.photos.is_empty() && input.problems.is_empty());
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_photo_deleted_from_a_connected_folder_is_gone() {
     let read = s.library.read_folder(None, folder, &[], &stop, &|_| {});
     assert_eq!(read.unwrap(), ReadEnd::Done);
     let input = s.gather(&of_2026());
-    assert_eq!((input.photos.len(), input.away.len()), (1, 0));
+    assert_eq!((input.photos.len(), input.away.photos.len()), (1, 0));
 }
 
 /// Its time is in the file, but Base stored one too.

@@ -225,7 +225,6 @@ impl Reviews {
 
 /// The changes of the user stay, as far as what they are of is still there.
 pub(super) fn renew_list(list: &mut StoredOutline, gathered: &Gathered, asked: &ReviewAsked) {
-    let fresh = outline(&gathered.input, &asked.order);
-    list.outline = renewed(&list.outline, fresh, &gathered.input);
+    list.outline = renewed(&list.outline, &gathered.input, &asked.order);
     list.made_from = gathered.made_from;
 }

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use super::*;
 use crate::review::edit::testing::*;
 use crate::review::testing::{
-    HOME, add_tour, date, dates, km, numbers, outlined, people, titles_of, tour, views,
+    HOME, add_tour, date, dates, km, numbers, order, outlined, people, titles_of, tour, views,
 };
 use crate::review::{
     At, Chapter, ChapterKind, DayKind, OutlineEdit, PhotoFrom, ReviewKind, Standing,
@@ -14,6 +14,7 @@ use crate::review::{
 mod away;
 mod kept;
 mod told;
+mod without_values;
 
 /// A list of the year in which the user changed something.
 struct Edited {
@@ -52,11 +53,11 @@ impl Edited {
     }
 
     fn renewed(&self) -> Outline {
-        let fresh = outlined(&self.input, self.kind);
-        let renewed = renewed(&self.outline, fresh.clone(), &self.input);
+        let order = order(self.kind);
+        let renewed = renewed(&self.outline, &self.input, &order);
         everything(&renewed, &self.input);
         // Once more there is nothing to do, but the hint is told.
-        let mut again = super::renewed(&renewed, fresh, &self.input);
+        let mut again = super::renewed(&renewed, &self.input, &order);
         again.hints.clone_from(&renewed.hints);
         assert!(again == renewed);
         renewed
@@ -86,7 +87,7 @@ fn a_list_nobody_changed_is_made_anew() {
     let mut edited = Edited::new(ReviewKind::Outdoor);
     edited.without_tour(1);
     let fresh = outlined(&edited.input, edited.kind);
-    assert!(renewed(&edited.outline, fresh.clone(), &edited.input) == fresh);
+    assert!(edited.renewed() == fresh);
 }
 
 #[test]

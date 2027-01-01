@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::super::testing::{is_fine, plug_in, stand_out, unplug};
+use super::super::testing::{is_fine, lose_values, plug_in, stand_out, unplug};
 use super::*;
 use crate::review::home::{home, metres};
 use crate::review::pieces::pieces;
-use crate::review::testing::{from as of_recording, km, mixed as chance, views};
+use crate::review::testing::{from as of_recording, km, mixed as chance, order, views};
 use crate::review::{Ground, Heights, KnownNames, PhotoFrom, Place, PlaceKind};
 use crate::review::{name_places, name_places_again, renewed};
 
@@ -217,7 +217,7 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
             assert!(everything(&outline, &input) == all[kind]);
         }
         there_and_back(&mut dice, &outline, &input);
-        assert!(renewed(&outline, fresh[kind].clone(), &input) == outline);
+        assert!(renewed(&outline, &input, &order(kinds[kind])) == outline);
         let json = serde_json::to_string(&outline).unwrap();
         assert!(serde_json::from_str::<Outline>(&json).unwrap() == outline);
         done
@@ -391,11 +391,11 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
                 false => everything(&fresh, &input),
             };
             let before = outline;
-            outline = renewed(&before, fresh.clone(), &input);
+            outline = renewed(&before, &input, &order(kinds[kind]));
             check(&outline);
             check_dates(&outline, &input);
             assert!(everything(&outline, &input) == there_is);
-            let mut again = renewed(&outline, fresh, &input);
+            let mut again = renewed(&outline, &input, &order(kinds[kind]));
             again.hints.clone_from(&outline.hints);
             assert!(again == outline);
             // What is ticked is so on each day that is still in its chapter.
@@ -428,9 +428,8 @@ fn what_was_away_for_a_while_is_found_where_it_would_be() {
     let fresh = kinds.map(|kind| outlined(&input, kind));
     let tours_away = each_seed(SEQUENCES / 4, |mut dice| {
         let kind = dice.seed as usize % 3;
-        let renew = |outline: &Outline, input: &ReviewInput| {
-            renewed(outline, outlined(input, kinds[kind]), input)
-        };
+        let renew =
+            |outline: &Outline, input: &ReviewInput| renewed(outline, input, &order(kinds[kind]));
         let mut wanted = fresh[kind].clone();
         for _ in 0..EDITS {
             let edit = edit(&mut dice, &wanted);
@@ -473,4 +472,84 @@ fn what_was_away_for_a_while_is_found_where_it_would_be() {
         tours
     });
     assert!(tours_away > SEQUENCES as usize / 4, "{tours_away}");
+}
+
+/// As after an update, while the user goes on as if nothing had happened.
+#[test]
+fn whatever_is_changed_while_values_are_missing_is_so_with_them() {
+    let input = varied();
+    let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
+    let fresh = kinds.map(|kind| outlined(&input, kind));
+    // Names and whether a new chapter is a journey follow what is known of its days.
+    let days_of = |outline: &Outline| {
+        let mut days = outline.clone();
+        for chapter in days.chapters.iter_mut().chain(&mut days.emptied) {
+            chapter.title.clear();
+        }
+        days.hints.clear();
+        days
+    };
+    let done = each_seed(SEQUENCES / 4, |mut dice| {
+        let kind = dice.seed as usize % 3;
+        let renew =
+            |outline: &Outline, input: &ReviewInput| renewed(outline, input, &order(kinds[kind]));
+        let mut wanted = fresh[kind].clone();
+        wanted.changed = true;
+        let mut outline = wanted.clone();
+        let mut done = 0;
+        for _ in 0..2 {
+            let mut without = input.clone();
+            let part = 1 + dice.below(3) as u128;
+            lose_values(&mut without, |id| id % part == 0);
+            outline = renew(&outline, &without);
+            for _ in 0..EDITS / 2 {
+                let edit = edit(&mut dice, &wanted);
+                let is_done = apply_outline(&mut wanted, &input, edit.clone());
+                assert!(apply_outline(&mut outline, &without, edit) == is_done);
+                done += usize::from(is_done.is_ok());
+                assert!(days_of(&outline) == days_of(&wanted));
+            }
+            outline = renew(&outline, &without);
+            check(&outline);
+            outline = renew(&outline, &input);
+            check(&outline);
+            outline.hints.clone_from(&wanted.hints);
+            assert!(outline == wanted);
+        }
+        done
+    });
+    assert!(done > SEQUENCES as usize, "{done}");
+}
+
+/// The list was made while nobody knew them, and the user changed it.
+#[test]
+fn tours_that_get_their_values_later_come_to_their_photos_once() {
+    let input = varied();
+    let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
+    let fresh = kinds.map(|kind| outlined(&input, kind));
+    let done = each_seed(SEQUENCES / 4, |mut dice| {
+        let kind = dice.seed as usize % 3;
+        let mut without = input.clone();
+        let part = 1 + dice.below(3) as u128;
+        lose_values(&mut without, |id| id % part == 0);
+        let mut outline = outlined(&without, kinds[kind]);
+        outline.changed = true;
+        let mut done = 0;
+        for _ in 0..EDITS {
+            let edit = edit(&mut dice, &outline);
+            done += usize::from(apply_outline(&mut outline, &without, edit).is_ok());
+        }
+        let there_is = all_of(&fresh[kind], &outline, &input);
+        // With a look at the list meanwhile, or not.
+        if dice.below(2) == 0 {
+            outline = renewed(&outline, &without, &order(kinds[kind]));
+            check(&outline);
+        }
+        outline = renewed(&outline, &input, &order(kinds[kind]));
+        check(&outline);
+        check_dates(&outline, &input);
+        assert!(everything(&outline, &input) == there_is);
+        done
+    });
+    assert!(done > SEQUENCES as usize, "{done}");
 }

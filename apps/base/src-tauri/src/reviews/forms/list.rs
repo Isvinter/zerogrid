@@ -113,9 +113,10 @@ pub(in crate::reviews) fn list(
     let here = without_away(&outline, input);
     let list = List {
         input,
+        all: &input.with_recordings_away(),
         outline: &outline,
         photos: input.photos.iter().map(|photo| photo.offer.id).collect(),
-        away: input.away.iter().map(|photo| photo.id).collect(),
+        away: input.away.photos.iter().map(|photo| photo.id).collect(),
         unrecorded: unrecorded(&here, input),
         counts: order.kind != ReviewKind::Family,
     };
@@ -152,6 +153,8 @@ fn unrecorded(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date> {
 
 struct List<'a> {
     input: &'a ReviewInput,
+    /// Also the recordings that have no values now, which no number may count.
+    all: &'a ReviewInput,
     outline: &'a Outline,
     /// All there are: some of the list may be gone since.
     photos: HashSet<Uuid>,
@@ -212,7 +215,7 @@ impl List<'_> {
             recorded: is_recorded || is_told,
             unrecorded,
             values,
-            until: until(self.input, &day.tours).map(|last| days_line([last])),
+            until: until(self.all, &day.tours).map(|last| days_line([last])),
             goes_on: is_recorded && !is_told,
             photos,
             ticked: day.ticked,
@@ -220,15 +223,21 @@ impl List<'_> {
         }
     }
 
-    /// Of its recordings. One that stands out has none, but is there.
+    /// Of its recordings. One that stands out or cannot be counted now has none, but is there.
     fn values(&self, day: &OutlineDay) -> String {
         let values = day_values(self.input, &day.tours, &day.flights);
+        if !values.is_empty() {
+            return values;
+        }
+        let has = |id: &Uuid| day.tours.contains(id) || day.flights.contains(id);
         let mut tours = self.input.tours.iter();
-        let stands_out =
-            tours.any(|tour| tour.standing == Standing::LeftOut && day.tours.contains(&tour.id));
-        match values.is_empty() && stands_out {
-            true => "fällt auf".to_owned(),
-            false => values,
+        let mut away = self.input.away.recordings.iter();
+        if tours.any(|tour| tour.standing == Standing::LeftOut && has(&tour.id)) {
+            "fällt auf".to_owned()
+        } else if away.any(|recording| has(&recording.id)) {
+            "zurzeit ohne Werte".to_owned()
+        } else {
+            values
         }
     }
 
@@ -271,7 +280,7 @@ impl List<'_> {
             photos,
             ticked: true,
         };
-        if let Some(tour) = self.input.tours.iter().find(|tour| tour.id == id) {
+        if let Some(tour) = self.all.tours.iter().find(|tour| tour.id == id) {
             let what = match tour.activity {
                 Activity::Flight => DayKind::Flight,
                 activity => DayKind::Tour(activity),
@@ -281,7 +290,7 @@ impl List<'_> {
                 ..day(tour.start.date(), what)
             });
         }
-        let mut flights = self.input.flights.iter();
+        let mut flights = self.all.flights.iter();
         let flight = flights.find(|flight| flight.values.id == id)?;
         Some(OutlineDay {
             flights: vec![id],
@@ -296,7 +305,7 @@ impl List<'_> {
         let days = days.chain(&self.outline.loose).chain(left_out);
         let elsewhere: HashSet<&Uuid> = days.flat_map(|day| &day.photos).collect();
         let mut photos: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-        for photo in &self.input.photos {
+        for photo in &self.all.photos {
             if let PhotoFrom::Tour(id) | PhotoFrom::Flight(id) = photo.from
                 && !elsewhere.contains(&photo.offer.id)
             {

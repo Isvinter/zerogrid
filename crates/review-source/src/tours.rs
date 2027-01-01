@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use core_app::{App, AppError, FlightEntry, MediaKind, MediaSource, TourPhotos};
-use core_book::review::{PhotoFrom, ReviewFlight, ReviewTour, Standing};
+use core_app::{App, FlightEntry, MediaKind, MediaSource, TourPhotos};
+use core_book::review::{AwayRecording, PhotoFrom, ReviewFlight, ReviewTour, Standing};
 use core_book::{LocalTime, read_place, read_taken};
 use core_stats::{FlightInput, TourInput};
 use core_storage::{MediaRecord, TrackRecord};
@@ -26,6 +26,9 @@ pub struct Recorded {
     /// Those of both that photos can be of.
     pub ways: Vec<OnWay>,
     pub photos: Vec<Attached>,
+    /// Those that are neither in `tours` nor in `flights`, but in `ways`. What was taken on
+    /// them is still to be told.
+    pub away: Vec<AwayRecording>,
 }
 
 /// A photo that hangs on a tour or a flight.
@@ -110,10 +113,8 @@ impl Reader<'_> {
         for track in tracks.filter(|track| track.activity != Activity::Flight) {
             let Some(stored) = stored_times(track) else {
                 missing.undated_tours += 1;
-                if with_photos.contains(&track.id)
-                    && let Ok(recording) = self.recording(track.id, None)
-                {
-                    recorded.attach(&recording, PhotoFrom::None, None);
+                if with_photos.contains(&track.id) {
+                    recorded.attach(&self.recording(track.id, None), PhotoFrom::None, None);
                 }
                 continue;
             };
@@ -122,10 +123,8 @@ impl Reader<'_> {
             if !is_near && !with_photos.contains(&track.id) {
                 continue;
             }
-            let Ok(recording) = self.recording(track.id, Some(stored)) else {
-                missing.unreadable += usize::from(is_near);
-                continue;
-            };
+            let recording = self.recording(track.id, Some(stored));
+            missing.unreadable += usize::from(is_near && !recording.way.is_readable);
             let standing = match suspects.get(&track.id) {
                 None => Standing::Counts,
                 Some(Hint::PartlyCar) => Standing::PartlyCar,
@@ -137,7 +136,8 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// Adds a tour if it begins in the period, and its photos in any case.
+    /// Adds a tour if it begins in the period, and its photos in any case. Without values, or
+    /// if it cannot be read, it is away.
     fn tour(
         &self,
         track: &TrackRecord,
@@ -151,31 +151,51 @@ impl Reader<'_> {
         let Some((&(start, _), &(_, end))) = spans.first().zip(spans.last()) else {
             return;
         };
-        let begins_in_it = self.asked.has(start.date());
-        missing.without_values += usize::from(begins_in_it && values.is_none());
-        let Some(values) = values.filter(|_| begins_in_it) else {
+        if !self.asked.has(start.date()) {
             recorded.attach(&recording, PhotoFrom::None, Some(start));
             return;
-        };
+        }
         let from = match standing {
             Standing::Counts | Standing::PartlyCar => PhotoFrom::Tour(track.id),
             Standing::LeftOut => PhotoFrom::None,
         };
         recorded.attach(&recording, from, Some(start));
-        let (notes, mut way) = (recording.notes, recording.way);
-        missing.without_line += usize::from(way.line.is_empty());
-        recorded.tours.push(ReviewTour {
+        let Recording {
+            mut way,
+            notes,
+            voice,
+            ..
+        } = recording;
+        let tour = AwayRecording {
             id: track.id,
             activity: track.activity,
             start,
             end,
             line: std::mem::take(&mut way.line),
-            values,
             notes,
-            standing,
-        });
+            photos: Vec::new(),
+        };
+        match values.filter(|_| way.is_readable) {
+            Some(values) => {
+                missing.without_line += usize::from(tour.line.is_empty());
+                missing.voice += if from == PhotoFrom::None { 0 } else { voice };
+                recorded.tours.push(ReviewTour {
+                    values,
+                    standing,
+                    ..tour.into()
+                });
+            }
+            // Its points tell that, and it is on no page with values either.
+            None if standing == Standing::LeftOut => recorded.tours.push(ReviewTour {
+                standing,
+                ..tour.into()
+            }),
+            None => {
+                missing.without_values += usize::from(way.is_readable);
+                recorded.away.push(tour);
+            }
+        }
         if from != PhotoFrom::None {
-            missing.voice += recording.voice;
             let whole = (start, end);
             recorded.ways.push(OnWay { from, whole, way });
         }
@@ -197,16 +217,16 @@ impl Reader<'_> {
             let begin = entry.start_ms;
             let is_near = |ms| self.asked.may_have((ms, ms));
             let is_near = day.map_or_else(|| begin.is_some_and(is_near), |day| self.asked.has(day));
-            let values = values.remove(&entry.id).filter(|_| is_near);
-            if values.is_none() && !self.has_photos(entry.id) {
+            // Without values one that counts is damaged.
+            let counts = is_near && entry.confirmed;
+            if !counts && !self.has_photos(entry.id) {
                 continue;
             }
             let times = begin.map(|begin| (begin, end_of(begin, entry)));
-            let Ok(mut recording) = self.recording(entry.id, times) else {
-                missing.unreadable += usize::from(values.is_some());
-                continue;
-            };
+            let mut recording = self.recording(entry.id, times);
             let way = &mut recording.way;
+            let values = values.remove(&entry.id).filter(|_| way.is_readable);
+            missing.unreadable += usize::from(counts && values.is_none());
             // Takeoff and landing: the points begin before and end after them.
             way.spans = times.into_iter().map(|times| way.local(times)).collect();
             // A time that is of another day here is that of a clock elsewhere.
@@ -214,21 +234,31 @@ impl Reader<'_> {
                 .retain(|(start, _)| day.is_none_or(|day| start.date() == day));
             let whole_day = day.map(|day| (midnight_of(day), midnight_of(day)));
             let span = way.spans.first().copied().or(whole_day);
-            let in_it = span.filter(|(start, _)| self.asked.has(start.date()));
-            let Some(((start, end), values)) = in_it.zip(values) else {
+            let in_it = span.filter(|(start, _)| counts && self.asked.has(start.date()));
+            let Some((start, end)) = in_it else {
                 let start = span.map(|(start, _)| start);
                 recorded.attach(&recording, PhotoFrom::None, start);
                 continue;
             };
-            let from = PhotoFrom::Flight(values.id);
+            let from = PhotoFrom::Flight(entry.id);
             recorded.attach(&recording, from, Some(start));
             let mut way = recording.way;
-            recorded.flights.push(ReviewFlight {
+            let flight = AwayRecording {
+                id: entry.id,
+                activity: Activity::Flight,
                 start,
                 end,
                 line: std::mem::take(&mut way.line),
-                values,
-            });
+                notes: Vec::new(),
+                photos: Vec::new(),
+            };
+            match values {
+                Some(values) => recorded.flights.push(ReviewFlight {
+                    values,
+                    ..flight.into()
+                }),
+                None => recorded.away.push(flight),
+            }
             let next_day = LocalTime(start.0 + DAY_MS);
             let whole = (start, if way.spans.is_empty() { next_day } else { end });
             recorded.ways.push(OnWay { from, whole, way });
@@ -251,9 +281,11 @@ impl Reader<'_> {
     }
 
     /// `stored`: begin and end in UTC, if there are no points here.
-    fn recording(&self, id: Uuid, stored: Option<(i64, i64)>) -> Result<Recording, AppError> {
+    fn recording(&self, id: Uuid, stored: Option<(i64, i64)>) -> Recording {
         let (mut photos, mut notes, mut voice) = (Vec::new(), Vec::new(), 0);
-        for medium in self.app.track_media(id)? {
+        let media = self.app.track_media(id);
+        let has_media = media.is_ok();
+        for medium in media.unwrap_or_default() {
             let text = medium.text.as_deref().unwrap_or_default().trim();
             match medium.kind {
                 MediaKind::Photo => {
@@ -276,13 +308,14 @@ impl Reader<'_> {
         });
         let mut offsets: Vec<(LocalTime, i32)> = offsets.collect();
         offsets.sort_by_key(|(local, _)| *local);
-        let way = Way::read(self.app, id, stored, offsets, self.folders, self.zone)?;
-        Ok(Recording {
+        let mut way = Way::read(self.app, id, stored, offsets, self.folders, self.zone);
+        way.is_readable &= has_media;
+        Recording {
             way,
             photos,
             notes,
             voice,
-        })
+        }
     }
 }
 

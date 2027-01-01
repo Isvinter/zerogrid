@@ -1,6 +1,7 @@
 //! What a review is made of, gathered by the caller.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use core_stats::{FlightInput, TourInput};
@@ -82,6 +83,73 @@ pub struct AwayPhoto {
     pub from: PhotoFrom,
 }
 
+/// A tour or a flight that counts and begins in the period, but not now: its values are not
+/// made yet, as after an update of Base, or it cannot be read. A list the user changed is
+/// with it as with all others; else it counts nowhere.
+#[derive(Clone, PartialEq)]
+pub struct AwayRecording {
+    pub id: Uuid,
+    pub activity: Activity,
+    /// As far as anybody knows meanwhile, as of a [`ReviewTour`]; `line` is empty if it
+    /// cannot be read.
+    pub start: LocalTime,
+    pub end: LocalTime,
+    pub line: Vec<LinePoint>,
+    pub notes: Vec<String>,
+    /// What was taken on it, of the photos that are there and of those that are away. They
+    /// are on [`PhotoFrom::None`] until it is there again.
+    pub photos: Vec<Uuid>,
+}
+
+impl From<AwayRecording> for ReviewTour {
+    fn from(away: AwayRecording) -> Self {
+        ReviewTour {
+            id: away.id,
+            activity: away.activity,
+            start: away.start,
+            end: away.end,
+            line: away.line,
+            values: TourInput {
+                id: away.id,
+                name: None,
+                sections: Vec::new(),
+                energy_kcal: Vec::new(),
+            },
+            notes: away.notes,
+            standing: Standing::Counts,
+        }
+    }
+}
+
+impl From<AwayRecording> for ReviewFlight {
+    fn from(away: AwayRecording) -> Self {
+        ReviewFlight {
+            start: away.start,
+            end: away.end,
+            line: away.line,
+            values: FlightInput {
+                id: away.id,
+                label: String::new(),
+                at_ms: None,
+                day: None,
+                duration_s: None,
+                max_altitude_m: None,
+                path_m: None,
+                max_climb_mps: None,
+                min_climb_mps: None,
+                site: None,
+            },
+        }
+    }
+}
+
+/// What of the period is away for a while.
+#[derive(Clone, Default, PartialEq)]
+pub struct Away {
+    pub photos: Vec<AwayPhoto>,
+    pub recordings: Vec<AwayRecording>,
+}
+
 /// Which recording of the same [`ReviewInput`] it was taken on, never one that is
 /// [`Standing::LeftOut`]. `None`: on none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,9 +178,8 @@ pub struct ReviewInput {
     pub flights: Vec<ReviewFlight>,
     /// Each content once.
     pub photos: Vec<ReviewPhoto>,
-    /// Those of the period that are away for a while, none of them in `photos`. What else
-    /// is away are the tours that are [`Standing::LeftOut`] until somebody looked at them.
-    pub away: Vec<AwayPhoto>,
+    /// None of it is above, but for the tours that are [`Standing::LeftOut`].
+    pub away: Away,
     /// Where somebody was from a year before to a year after, but for what is above: only
     /// by this one knows where home is.
     pub around: Vec<Been>,
@@ -123,12 +190,47 @@ pub struct ReviewInput {
 }
 
 impl ReviewInput {
-    /// What is only away for a while: photos without their files, and tours that stand out.
+    /// What is only away for a while: photos without their files, recordings without values,
+    /// and tours that stand out.
     pub(super) fn ids_away(&self) -> HashSet<Uuid> {
         let tours = self.tours.iter();
         let tours = tours.filter(|tour| tour.standing == Standing::LeftOut);
-        let photos = self.away.iter().map(|photo| photo.id);
-        tours.map(|tour| tour.id).chain(photos).collect()
+        let recordings = self.away.recordings.iter().map(|recording| recording.id);
+        let photos = self.away.photos.iter().map(|photo| photo.id);
+        let recordings = tours.map(|tour| tour.id).chain(recordings);
+        recordings.chain(photos).collect()
+    }
+
+    /// With the recordings that are away as if they were there, each with its photos, but
+    /// without values. A list is changed and renewed by this; what counts or prints
+    /// something needs the input itself.
+    pub fn with_recordings_away(&self) -> Cow<'_, ReviewInput> {
+        if self.away.recordings.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut input = self.clone();
+        let mut from: HashMap<Uuid, PhotoFrom> = HashMap::new();
+        for recording in std::mem::take(&mut input.away.recordings) {
+            let of_it = match recording.activity {
+                Activity::Flight => PhotoFrom::Flight(recording.id),
+                _ => PhotoFrom::Tour(recording.id),
+            };
+            from.extend(recording.photos.iter().map(|photo| (*photo, of_it)));
+            match of_it {
+                PhotoFrom::Flight(_) => input.flights.push(recording.into()),
+                _ => input.tours.push(recording.into()),
+            }
+        }
+        input.tours.sort_by_key(|tour| (tour.start, tour.id));
+        let flights = &mut input.flights;
+        flights.sort_by_key(|flight| (flight.start, flight.values.id));
+        for photo in &mut input.photos {
+            photo.from = from.get(&photo.offer.id).copied().unwrap_or(photo.from);
+        }
+        for photo in &mut input.away.photos {
+            photo.from = from.get(&photo.id).copied().unwrap_or(photo.from);
+        }
+        Cow::Owned(input)
     }
 }
 
@@ -228,6 +330,26 @@ impl fmt::Debug for AwayPhoto {
     }
 }
 
+/// Without id and times, which are private.
+impl fmt::Debug for AwayRecording {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("AwayRecording")
+            .field("activity", &self.activity)
+            .field("photos", &self.photos.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// How much there is of each.
+impl fmt::Debug for Away {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Away")
+            .field("photos", &self.photos.len())
+            .field("recordings", &self.recordings.len())
+            .finish()
+    }
+}
+
 /// How much there is of each.
 impl fmt::Debug for ReviewInput {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -235,7 +357,7 @@ impl fmt::Debug for ReviewInput {
             .field("tours", &self.tours.len())
             .field("flights", &self.flights.len())
             .field("photos", &self.photos.len())
-            .field("away", &self.away.len())
+            .field("away", &self.away)
             .field("around", &self.around.len())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())
