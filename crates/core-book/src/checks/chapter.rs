@@ -1,16 +1,20 @@
 //! The rules for the text of a chapter in the review of a year. What only
 //! sounds invented is left to a [`crate::model::Prover`].
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
 use time::Month;
 
-use super::{EXAMPLE, Unsaid, words};
+use super::wished::is_order;
+use super::{EXAMPLE, REPEATED, Unsaid, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
 use crate::texts::month_name;
 
 const CHAPTER_WORDS: RangeInclusive<usize> = 12..=55;
+/// With a wish, which may be one for a short text.
+const LEAST_WISHED_WORDS: usize = 5;
 const CHAPTER_SENTENCES: RangeInclusive<usize> = 1..=4;
 const CHAPTER_NUMBERS: usize = 1;
 
@@ -26,6 +30,9 @@ pub(crate) struct ChapterRules<'a> {
     pub examples: &'a [String],
     /// Names that it may not say though a note has them.
     pub unsaid: &'a Unsaid,
+    /// What the user wants of it, in their own words; empty if nothing. What it says may be
+    /// told as if it stood in the facts, also dates and more numbers. The tone stays.
+    pub wish: &'a str,
 }
 
 impl ChapterRules<'_> {
@@ -34,15 +41,18 @@ impl ChapterRules<'_> {
         let text = german(text)?;
         let sentences = split(&text);
         let mut reasons = Vec::new();
-        if !CHAPTER_WORDS.contains(&count(&text)) {
-            let (least, most) = CHAPTER_WORDS.into_inner();
+        let (mut least, most) = CHAPTER_WORDS.into_inner();
+        if !self.wish.is_empty() {
+            least = LEAST_WISHED_WORDS;
+        }
+        if !(least..=most).contains(&count(&text)) {
             reasons.push(format!("Schreibe {least} bis {most} Wörter."));
         }
         if !CHAPTER_SENTENCES.contains(&sentences.len()) {
             let (least, most) = CHAPTER_SENTENCES.into_inner();
             reasons.push(format!("Schreibe {least} bis {most} Sätze."));
         }
-        if numbers(&text).len() > CHAPTER_NUMBERS {
+        if self.numbers(&text).len() > CHAPTER_NUMBERS {
             reasons.push("Nenne höchstens eine Zahl.".into());
         }
         for sentence in &sentences {
@@ -66,7 +76,7 @@ impl ChapterRules<'_> {
         };
         let (mut sentences, mut length, mut named) = (0, 0, BTreeSet::new());
         without(&split(&text), |_, sentence| {
-            let all: BTreeSet<String> = named.union(&numbers(sentence)).cloned().collect();
+            let all: BTreeSet<String> = named.union(&self.numbers(sentence)).cloned().collect();
             let stays = sentences < *CHAPTER_SENTENCES.end()
                 && length + count(sentence) <= *CHAPTER_WORDS.end()
                 && all.len() <= CHAPTER_NUMBERS
@@ -80,16 +90,29 @@ impl ChapterRules<'_> {
         })
     }
 
+    /// Those of the facts. What the user wants told is not too much.
+    fn numbers(&self, text: &str) -> BTreeSet<String> {
+        &numbers(text) - &numbers(self.wish)
+    }
+
     /// What one sentence may not say, wherever it stands.
     fn sentence(&self, sentence: &str) -> Result<(), String> {
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
-        if of_the_margin(&sentence.to_lowercase()) {
+        if !self.wish.is_empty() && is_order(sentence) {
+            return Err(REPEATED.into());
+        }
+        let known = match self.wish.is_empty() {
+            true => Cow::Borrowed(self.known),
+            false => Cow::Owned(format!("{}\n{}", self.known, self.wish)),
+        };
+        let wished = self.wish.to_lowercase();
+        if of_the_margin(&sentence.to_lowercase()) && !of_the_margin(&wished) {
             return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
         }
-        numbers_from(sentence, self.known, "den Fakten")?;
-        if let Some(name) = names::invented(sentence, self.known) {
+        numbers_from(sentence, &known, "den Fakten")?;
+        if let Some(name) = names::invented(sentence, &known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
         }
         // Not why: a model could tell that too.
@@ -98,7 +121,7 @@ impl ChapterRules<'_> {
                 "Nenne „{name}“ nicht: Der Ort gehört nicht zu diesem Kapitel."
             ));
         }
-        let (lower, known) = (sentence.to_lowercase(), joined(self.known).to_lowercase());
+        let (lower, known) = (sentence.to_lowercase(), joined(&known).to_lowercase());
         claims_rest_on(&lower, &known, |_, _| false, "den Fakten")?;
         let noted: BTreeSet<&str> = words(&known).filter_map(feeling).collect();
         if let Some(feeling) = words(&lower)
@@ -112,7 +135,7 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        if let Some(word) = words(&lower).find(|word| speaks(word)) {
+        if let Some(word) = words(&lower).find(|word| speaks(word, &wished)) {
             return Err(format!(
                 "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
             ));
@@ -121,11 +144,13 @@ impl ChapterRules<'_> {
     }
 }
 
-/// Whether a word tells of somebody who was there, but not of whom.
-fn speaks(word: &str) -> bool {
+/// Whether a word tells of somebody who was there, but not of whom. A group may be told if
+/// the user `wished` for it.
+fn speaks(word: &str, wished: &str) -> bool {
     const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
-                      wir uns unser unsere unserem unseren unserer unseres man gruppe gruppen";
-    WE.split_whitespace().any(|we| we == word)
+                      wir uns unser unsere unserem unseren unserer unseres man";
+    let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
+    WE.split_whitespace().any(|we| we == word) || is_group(word) && !words(wished).any(is_group)
 }
 
 /// Whether a text in lower case has a date or a way in it, as they are printed beside it.

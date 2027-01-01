@@ -1,6 +1,7 @@
 //! The review of a year: what it is made of comes from the caller, as pure data.
 //! Places are always latitude and longitude here.
 
+mod again;
 mod along;
 mod areas;
 mod book;
@@ -63,6 +64,7 @@ mod way;
 mod words;
 mod writing;
 
+pub use again::{Rewriting, rewrite_chapter};
 pub use book::{
     Best, BetweenBars, ClosingPage, CoverPage, MadeAs, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,

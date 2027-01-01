@@ -1,5 +1,7 @@
 use super::*;
 
+mod wished;
+
 const FACTS: &str = "\
 Zeit: 3. bis 8. August
 Tage: 6
@@ -20,6 +22,7 @@ fn rules(known: &str) -> ChapterRules<'_> {
         known,
         examples: &[],
         unsaid: &NOTHING,
+        wish: "",
     }
 }
 

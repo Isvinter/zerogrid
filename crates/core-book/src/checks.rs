@@ -12,9 +12,11 @@ use crate::render::is_printable;
 mod chapter;
 mod names;
 mod unsaid;
+mod wished;
 
 pub(crate) use chapter::{ChapterRules, Left, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
+pub(crate) use wished::asked_for;
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;
@@ -23,6 +25,7 @@ pub(crate) const DAY_CHARS: usize = 420;
 pub(crate) const DAY_NUMBERS: usize = 3;
 pub(crate) const TITLE_CHARS: usize = 40;
 pub(crate) const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
+pub(crate) const REPEATED: &str = "Das ist der Wunsch selbst: Schreibe den Text, den er meint.";
 /// The most characters of a quote, also of a note that is printed as it is.
 pub const QUOTE_CHARS: usize = 160;
 const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;

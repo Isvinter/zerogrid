@@ -1,5 +1,5 @@
 use super::*;
-use crate::checks::{split, worn};
+use crate::checks::{ChapterRules, Unsaid, split, worn};
 use crate::review::orders::first_order;
 use crate::write::examples;
 
@@ -87,6 +87,7 @@ fn the_examples_keep_their_own_rules() {
             known,
             examples: &[],
             unsaid: &Unsaid::nothing(),
+            wish: "",
         };
         assert!(rules.whole(text).is_ok(), "{:?}", rules.whole(text));
         assert_eq!(worn(text), None);

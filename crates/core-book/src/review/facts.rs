@@ -25,6 +25,8 @@ const NOTE_CHARS: usize = 500;
 const PHOTOS_OF_WORD: usize = 2;
 /// A pass below it is no more than a hill.
 const HIGH_PASS_M: i32 = 1_200;
+/// Before what the user wrote of the whole chapter.
+const KEYWORDS: &str = "Stichworte: ";
 
 /// One line for each fact, days in the order of time, what the user wrote between marks.
 /// Empty if there is too little to make a text of.
@@ -55,10 +57,17 @@ pub(super) fn chapter_facts(telling: &Telling) -> String {
     }
     facts.extend(mostly(telling));
     if has_keywords {
-        facts.push(format!("Stichworte: {}", marked(&keywords)));
+        facts.push(format!("{KEYWORDS}{}", marked(&keywords)));
     }
     facts.extend(chosen(days));
     facts.join("\n")
+}
+
+/// The keywords in what [`chapter_facts`] gave, empty if there are none.
+pub(super) fn keywords_in(facts: &str) -> &str {
+    let mut lines = facts.lines();
+    let line = lines.find_map(|line| line.strip_prefix(KEYWORDS));
+    line.unwrap_or_default()
 }
 
 /// "zwei Tage", "knapp eine Woche", "gut zwei Wochen"
