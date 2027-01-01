@@ -10,13 +10,13 @@ use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
 mod chapter;
+mod margins;
 mod names;
 mod unsaid;
 mod wished;
 
 pub(crate) use chapter::{ChapterRules, Left, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
-pub(crate) use wished::asked_for;
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;

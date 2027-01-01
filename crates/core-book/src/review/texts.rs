@@ -64,18 +64,17 @@ pub fn write_review(
 /// Nobody else learns of them, as a book tells nothing of where its owner lives.
 pub(super) fn unsaid(named: &Named, chapter: &Chapter, these: &[(Date, Vec<Place>)]) -> Unsaid {
     let places = these.iter().flat_map(|(_, places)| places);
-    unsaid_but(&named.near_home, places, &[&chapter.keywords])
+    unsaid_but(&named.near_home, places, &chapter.keywords)
 }
 
-/// Those `near_home` but the `places` of a chapter and what is in the `own` words of the
-/// user for it.
+/// Those `near_home` but the `places` of a chapter and what is in its `keywords`.
 pub(super) fn unsaid_but<'a>(
     near_home: &[String],
     places: impl Iterator<Item = &'a Place>,
-    own: &[&str],
+    keywords: &str,
 ) -> Unsaid {
     let mut allowed: Vec<&str> = places.map(|place| place.name.as_str()).collect();
-    allowed.extend(own);
+    allowed.push(keywords);
     Unsaid::of(near_home, &allowed.join("\n"))
 }
 

@@ -63,15 +63,23 @@ fn what_the_user_says_of_it_may_be_told() {
     let all = Some(text(&[PEAK, AWAY, END]));
     for wish in [
         "Los ging es in Heimdorf",
-        "Beginne in Heimdorf und erwähne den Regen nicht",
-        "In Heimdorf hat es nicht geregnet",
+        "Beginne in Heimdorf. Erwähne den Regen nicht",
+        "In Heimdorf hat es geregnet",
     ] {
         assert_eq!(with(Some(wish), FACTS, None), all, "{wish}");
     }
     // As the first time: in the keywords, or a place of the chapter with this name.
     let facts = FACTS.replace("Gegenwind", "Abfahrt in Heimdorf, Gegenwind");
-    assert_eq!(with(None, &facts, None), all);
-    assert_eq!(with(None, FACTS, Some("Heimdorf")), all);
+    for wish in [None, Some("kürzer")] {
+        assert_eq!(with(wish, &facts, None), all);
+        assert_eq!(with(wish, FACTS, Some("Heimdorf")), all);
+    }
+    // But not against what the user wants.
+    let without = Some(text(&[PEAK, END]));
+    for wish in ["Erwähne Heimdorf nicht", "Kürzer und ohne Heimdorf"] {
+        assert_eq!(with(Some(wish), &facts, None), without, "{wish}");
+        assert_eq!(with(Some(wish), FACTS, Some("Heimdorf")), without, "{wish}");
+    }
 }
 
 #[test]

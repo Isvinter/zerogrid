@@ -1,0 +1,176 @@
+use super::*;
+
+const TEXT: &str = "Mit dem Rad ging es nach Heimdorf zurück.";
+
+/// Whether the text may name the place near home, if a keyword names it or none does.
+fn may(keywords: &str, own: &str, wish: &str) -> bool {
+    let near_home = ["Heimdorf am See", "Berg"].map(str::to_owned);
+    let unsaid = Unsaid::of(&near_home, keywords).by_user(&near_home, own, wish);
+    unsaid.in_it(TEXT).is_none()
+}
+
+#[test]
+fn a_wish_that_tells_of_a_place_near_home_releases_it() {
+    for wish in [
+        "Los ging es in Heimdorf",
+        "Beginne in Heimdorf",
+        "Der Start war in Heimdorf, dann kam der Regen",
+        "Erwähne Heimdorf",
+        "Erwähne bitte auch Heimdorf und das Musterjoch",
+        "Erzähle mehr von Heimdorf",
+        "Beschreibe den Weg nach Heimdorf",
+        "Kürzer. Los ging es in Heimdorf.",
+        "Erwähne den Regen nicht. Los ging es in Heimdorf.",
+        "Los ging es in Heimdorf. Bitte nicht so lang.",
+        "Paul kam mit dem Rad aus Heimdorf",
+        "Der Weg von Heimdorf nach Musterau war lang",
+        "Bitte mit Heimdorf",
+        "Heimdorf soll vorkommen",
+        "Am 3. August ging es in Heimdorf los",
+        "Am Abend waren alle wieder in Heimdorf",
+        "Schreib, dass es in Heimdorf losging",
+        "Über Heimdorf ging es ans Meer",
+        "Die Fahrt durch Heimdorf war schön!",
+        "Lass den Text in Heimdorf beginnen",
+        "Könntest du noch schreiben, dass Oma in Heimdorf gewartet hat?",
+        "Opa hat in Heimdorf gewartet und Kuchen mitgebracht",
+        "Heute ging es von Heimdorf am See bis ans Meer",
+    ] {
+        assert!(may("", "", wish), "{wish}");
+    }
+}
+
+/// Whatever else names it: a keyword, a place of the chapter or the user's own text.
+#[test]
+fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
+    for wish in [
+        // Of the review.
+        "Kürzer und ohne Heimdorf",
+        "Mehr vom Eis ohne Heimdorf",
+        "Erwähne nicht, dass es in Heimdorf losging",
+        "Ich möchte nicht, dass Heimdorf genannt wird",
+        "Heimdorf soll nicht genannt werden",
+        "Heimdorf darf nicht im Text stehen",
+        "Heimdorf gehört nicht in den Text",
+        "Entferne Heimdorf",
+        "Heimdorf löschen",
+        "Heimdorf weg",
+        "Nimm Heimdorf heraus",
+        // Known before.
+        "Erwähne Heimdorf nicht",
+        "ohne Heimdorf",
+        "Lass Heimdorf weg",
+        "Heimdorf bitte weglassen",
+        "Kein Wort von Heimdorf",
+        "Nichts über die Abfahrt bei Regen in Heimdorf",
+        "Heimdorf soll nicht vorkommen",
+        "Heimdorf nicht",
+        "Heimdorf kann weg",
+        // Typed in a hurry.
+        "bitte kürzer, aber ohne heimdorf",
+        "onhe Heimdorf",
+        "Erwähne Heimdorf nciht",
+        "heimdorf bitte weglasen",
+        "Ohne Heimdrof bitte",
+        "Mehr vom Eis,ohne Heimdorf",
+        "HEIMDORF RAUS!",
+        "heimdorf loeschen",
+        // Said in another way.
+        "Weniger von Heimdorf",
+        "Da steht zu viel von Heimdorf",
+        "Überspringe den Start in Heimdorf",
+        "Vergiss den Anfang in Heimdorf",
+        "Lass den Start in Heimdorf aus",
+        "Spar dir den Start in Heimdorf",
+        "Statt in Heimdorf beginne in Musterau",
+        "Alles außer Heimdorf",
+        "Heimdorf ist privat",
+        "Ersetze Heimdorf durch Musterau",
+        "Nenne Heimdorf anders",
+        "Warum steht denn da etwas von Heimdorf?",
+        "Weg mit Heimdorf!",
+        "Verrate keinem, dass wir aus Heimdorf kommen",
+        "Kein Wort davon, dass es am 3. August in Heimdorf losging",
+        "Schreib vom Zelt, vom Eis, vom Meer, aber auf keinen Fall vom Bahnhof in Heimdorf",
+        "Erwähne lieber das Musterjoch als Heimdorf",
+        "Könntest du Heimdorf weglassen?",
+        "Der Name Heimdorf hat im Text nichts zu suchen",
+        "Der Satz mit Heimdorf kann entfallen",
+        "Mach aus Heimdorf Musterau",
+        "Ich habe Angst, dass jemand von Heimdorf liest",
+        "Die Adresse in Heimdorf soll geschützt bleiben",
+        // In two sentences.
+        "Los ging es in Heimdorf. Das bitte nicht erwähnen.",
+        "Heimdorf? Lieber nicht.",
+        "In Heimdorf ging es los. Der Ort soll raus.",
+        "Beginne in Heimdorf. Nein, erwähne Heimdorf doch nicht.",
+        // Without its name.
+        "Schreib nicht, wo wir wohnen",
+        "Keine Ortsnamen bitte",
+        "Nichts von zu Hause",
+        // Held back though nobody meant that: the ruling for a doubt.
+        "In Heimdorf hat es nicht geregnet",
+        "Beginne in Heimdorf und erwähne den Regen nicht",
+    ] {
+        for (keywords, own) in [("", ""), ("Zug nach Heimdorf", TEXT)] {
+            assert!(!may(keywords, own, wish), "{wish} ({keywords})");
+        }
+    }
+}
+
+/// What nobody foresaw releases nothing. It does not forbid what a keyword names either.
+#[test]
+fn a_wish_in_unknown_words_releases_no_place() {
+    for wish in [
+        "Heimdorf",
+        "los ging es in heimdorf",
+        "Tilge Heimdorf",
+        "Tilge den Anfang in Heimdorf",
+        "Heimdorf und Musterau sind zwei Dörfer",
+    ] {
+        assert!(!may("", "", wish), "{wish}");
+    }
+    for wish in ["Heimdorf", "los ging es in heimdorf", "kürzer", ""] {
+        assert!(may("Zug nach Heimdorf", "", wish), "{wish}");
+        assert!(may("", TEXT, wish), "{wish}");
+    }
+}
+
+/// "Berg" is a place near home as well.
+#[test]
+fn an_ordinary_word_of_the_user_releases_no_place() {
+    let near_home = ["Berg".to_owned()];
+    let may = |own: &str, wish: &str| {
+        let unsaid = Unsaid::of(&near_home, "").by_user(&near_home, own, wish);
+        unsaid.in_it("Mit dem Rad ging es nach Berg.").is_none()
+    };
+    for said in [
+        "Der Berg war steil",
+        "Erwähne den Berg",
+        "Auf den Berg ging es mit Wind",
+        "berg",
+    ] {
+        assert!(!may(said, ""), "{said}");
+        assert!(!may("", said), "{said}");
+    }
+    for said in ["Los ging es in Berg", "Der Weg nach Berg war lang"] {
+        assert!(may(said, ""), "{said}");
+        assert!(may("", said), "{said}");
+    }
+    // And one that is not wanted is still an ordinary word elsewhere.
+    let unsaid = Unsaid::of(&near_home, "").by_user(&near_home, "", "Nichts von Berg");
+    assert_eq!(unsaid.in_it("Der Berg lag im Schnee."), None);
+    assert!(unsaid.in_it("Es ging nach Berg.").is_some());
+}
+
+#[test]
+fn the_own_text_tells_also_with_a_negation() {
+    for own in [
+        "In Heimdorf gab es keine Hütte.",
+        "Ohne Paul ging es von Heimdorf los.",
+        "Heimdorf lag im Regen.",
+    ] {
+        assert!(may("", own, ""), "{own}");
+        assert!(may("", own, "kürzer"), "{own}");
+    }
+}

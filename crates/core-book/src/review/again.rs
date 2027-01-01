@@ -10,7 +10,7 @@ use super::orders::{again_told, own_for_the_prover, wish_for_the_prover};
 use super::story::{Subject, write_all};
 use super::texts::unsaid_but;
 use super::{ChapterTexts, ChapterTold, ReviewWriters, TextRun};
-use crate::checks::{Unsaid, asked_for, same, split};
+use crate::checks::{same, split};
 use crate::work::{Halt, OnGone};
 use crate::write::{Wish, one_line, without_marks};
 
@@ -74,17 +74,13 @@ pub fn rewrite_chapter(
         false => &told.facts,
     };
     let places = told.days.iter().flat_map(|day| &day.places);
-    let own = [
-        keywords_in(facts),
-        &asked_for(again.wish.said()),
-        &again.own_but_what_is_to_go(near_home),
-    ];
+    let unsaid = unsaid_but(near_home, places, keywords_in(facts));
     let subject = Subject {
         id: Uuid::nil(),
         title: of.title.to_owned(),
         facts: facts.clone(),
         plain: String::new(),
-        unsaid: unsaid_but(near_home, places, &own),
+        unsaid: unsaid.by_user(near_home, again.own(), again.wish.said()),
         again: Some(again),
     };
     let run = TextRun {
@@ -120,22 +116,6 @@ impl Again {
 
     pub fn for_the_prover(&self) -> String {
         own_for_the_prover(self.own()) + &wish_for_the_prover(&self.wish)
-    }
-
-    /// The own text without the sentences that name a place `near_home` which the wish does
-    /// not want to be told any more.
-    fn own_but_what_is_to_go(&self, near_home: &[String]) -> String {
-        let wish = self.wish.said();
-        let not_asked_for = Unsaid::of(near_home, &asked_for(wish));
-        let to_go: Vec<String> = not_asked_for
-            .all_in(wish)
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        let to_go = Unsaid::of(&to_go, "");
-        let mut stays = split(self.own());
-        stays.retain(|sentence| to_go.in_it(sentence).is_none());
-        stays.join(" ")
     }
 
     /// Why these sentences are no other text, if they are none: they are that of now, only

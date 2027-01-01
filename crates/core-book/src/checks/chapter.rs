@@ -4,12 +4,10 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use time::Month;
-
-use super::wished::is_order;
+use super::margins::{margins, margins_typed};
+use super::wished::{Told, is_order};
 use super::{EXAMPLE, ORDERED, REPEATED, Unsaid, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
-use crate::texts::month_name;
 
 const CHAPTER_WORDS: RangeInclusive<usize> = 12..=55;
 /// With a wish, which may be one for a short text.
@@ -29,11 +27,11 @@ pub(crate) struct ChapterRules<'a> {
     pub examples: &'a [String],
     /// Names that it may not say though a note has them.
     pub unsaid: &'a Unsaid,
-    /// What the user wants of it, in their own words; empty if nothing. What it says may be
-    /// told as if it stood in the facts, also dates and more numbers. The tone stays.
+    /// What the user wants of it, in their own words; empty if nothing. What it tells may be
+    /// told as if it stood in the facts, also its dates and more numbers, but nothing that it
+    /// wants left out. The tone stays.
     pub wish: &'a str,
-    /// What the user wrote for the chapter before; empty if nothing. It counts like a wish
-    /// but is none.
+    /// What the user wrote for the chapter before; empty if nothing. All of it tells.
     pub own: &'a str,
 }
 
@@ -92,14 +90,16 @@ impl ChapterRules<'_> {
         })
     }
 
-    /// All that is true because the user says it.
-    fn said(&self) -> String {
-        format!("{}\n{}", self.own, self.wish)
+    /// What is true because the user says it, and beside it the names and numbers they only
+    /// ask for.
+    fn said(&self) -> [String; 2] {
+        let Told { told, asked } = Told::of(self.wish);
+        [format!("{}\n{told}", self.own), asked]
     }
 
     /// Those of the facts. What the user says is not too much.
     fn numbers(&self, text: &str) -> BTreeSet<String> {
-        &numbers(text) - &numbers(&self.said())
+        &numbers(text) - &numbers(&self.said().join("\n"))
     }
 
     /// What one sentence may not say, wherever it stands.
@@ -109,15 +109,16 @@ impl ChapterRules<'_> {
         }
         let says_something = !(self.own.is_empty() && self.wish.is_empty());
         if says_something && is_order(sentence) {
-            let from_wish = !self.wish.is_empty();
+            let from_wish = split(self.wish).iter().any(|wish| same(wish, sentence));
             return Err(if from_wish { REPEATED } else { ORDERED }.into());
         }
-        let said = self.said();
-        let known = format!("{}\n{said}", self.known);
-        let said = said.to_lowercase();
-        if of_the_margin(&sentence.to_lowercase()) && !of_the_margin(&said) {
+        let [told, asked] = self.said();
+        let said = margins_typed(&format!("{told}\n{asked}"));
+        if margins(sentence).iter().any(|one| !said.contains(one)) {
             return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
         }
+        let true_too = format!("{}\n{told}", self.known);
+        let known = format!("{true_too}\n{asked}");
         numbers_from(sentence, &known, "den Fakten")?;
         if let Some(name) = names::invented(sentence, &known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
@@ -128,7 +129,8 @@ impl ChapterRules<'_> {
                 "Nenne „{name}“ nicht: Der Ort gehört nicht zu diesem Kapitel."
             ));
         }
-        let (lower, known) = (sentence.to_lowercase(), joined(&known).to_lowercase());
+        // To ask for more of a feeling tells of none.
+        let (lower, known) = (sentence.to_lowercase(), joined(&true_too).to_lowercase());
         claims_rest_on(&lower, &known, |_, _| false, "den Fakten")?;
         let noted: BTreeSet<&str> = words(&known).filter_map(feeling).collect();
         if let Some(feeling) = words(&lower)
@@ -142,6 +144,7 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
+        let said = format!("{told}\n{asked}").to_lowercase();
         if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
             return Err(format!(
                 "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
@@ -158,30 +161,6 @@ fn speaks(word: &str, said: &str) -> bool {
                       wir uns unser unsere unserem unseren unserer unseres man";
     let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
     WE.split_whitespace().any(|we| we == word) || is_group(word) && !words(said).any(is_group)
-}
-
-/// Whether a text in lower case has a date or a way in it, as they are printed beside it.
-fn of_the_margin(text: &str) -> bool {
-    let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
-    let bare = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
-    let is_month = |word: &str| {
-        let mut months = (1..=12).filter_map(|month| Month::try_from(month).ok());
-        months.any(|month| month_name(month).to_lowercase() == word)
-    };
-    // "28.6." and "28.06.2030", but not "2.104".
-    let is_date = |word: &str| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
-        let parts: Vec<&str> = word.split('.').collect();
-        let short = |part: &&str| matches!(part.len(), 1 | 2) && digit(part);
-        parts.len() == 3 && parts[..2].iter().all(short)
-    };
-    let all: Vec<&str> = text.split_whitespace().collect();
-    let day = |two: &[&str]| {
-        let number = two[0].trim_start_matches(|c: char| !c.is_alphanumeric());
-        digit(number) && number.ends_with('.') && is_month(&bare(two[1]))
-    };
-    let far = |word: &str| word == "km" || word.starts_with("kilometer");
-    all.windows(2).any(day) || all.iter().any(|word| is_date(word)) || words(text).any(far)
 }
 
 /// A feeling that a word in lower case names, beyond those of [`super::claim`].

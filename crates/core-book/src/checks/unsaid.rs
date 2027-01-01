@@ -6,6 +6,8 @@ use core_search::normalize;
 
 use super::names;
 
+mod by_user;
+
 /// What stands before the short name of a settlement, and after it.
 const BEFORE: [&str; 2] = ["bad", "markt"];
 const AFTER: [&str; 9] = ["am", "an", "im", "in", "bei", "ob", "vor", "a", "b"];
@@ -71,17 +73,24 @@ impl Unsaid {
 
 impl Name {
     fn is_in(&self, words: &[(&str, String)]) -> bool {
-        let is_at = |form: &Vec<String>, at: usize| {
-            let part = words.get(at..at + form.len());
+        self.forms.iter().any(|form| self.stands(form, words))
+    }
+
+    /// Whether one of its forms stands there as the name of a place.
+    fn stands(&self, form: &[String], words: &[(&str, String)]) -> bool {
+        let behind_to = |at: usize| at > 0 && TO.contains(&&*words[at - 1].0.to_lowercase());
+        let mut places = self.places_of(form, words);
+        places.any(|at| !self.ordinary || behind_to(at))
+    }
+
+    fn places_of(&self, form: &[String], words: &[(&str, String)]) -> impl Iterator<Item = usize> {
+        (0..words.len()).filter(move |at| {
+            let part = words.get(*at..at + form.len());
             // "eben" is not Eben.
             part.is_some_and(|part| {
                 part.iter().map(|(_, folded)| folded).eq(form)
                     && part[0].0.starts_with(|c: char| !c.is_lowercase())
             })
-        };
-        let behind_to = |at: usize| at > 0 && TO.contains(&&*words[at - 1].0.to_lowercase());
-        self.forms.iter().any(|form| {
-            (0..words.len()).any(|at| is_at(form, at) && (!self.ordinary || behind_to(at)))
         })
     }
 }
