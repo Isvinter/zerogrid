@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+use super::small::is_small;
+
 /// How the names of mountains, waters and settlements end.
 const ENDINGS: [&str; 16] = [
     "spitze", "horn", "kogel", "kofel", "joch", "ferner", "sattel", "pass", "hütte", "alm", "see",
@@ -77,8 +79,10 @@ pub(super) fn invented(sentence: &str, known: &str) -> Option<String> {
             let named = before.as_ref().is_some_and(|before| {
                 !before.stops && before.is_noun() && BEFORE_A_NAME.contains(&&*before.key())
             });
-            let of_a_place =
-                key.ends_with("er") && next.is_some_and(|next| OF_A_PLACE.contains(&&*next.key()));
+            // "Der See" is none.
+            let of_a_place = key.ends_with("er")
+                && !is_small(token.word)
+                && next.is_some_and(|next| OF_A_PLACE.contains(&&*next.key()));
             if named || of_a_place || built_like_one(&key) {
                 return Some(token.word.to_owned());
             }
@@ -164,6 +168,51 @@ mod tests {
         ] {
             assert_eq!(invented(text, "Art: Skitag").as_deref(), Some(name));
             assert_eq!(invented(text, text), None, "{text}");
+        }
+    }
+
+    /// "Der See" is built like "Berliner Hütte", but an article is no name.
+    #[test]
+    fn a_small_word_before_a_noun_is_no_name() {
+        let small = "\
+            Der Die Das Ein Eine Im Am Vom Zum Dort Dann Später Hier Dieser Jeder Hinter Unter \
+            Über Immer Wieder Weder Oder Früher Keiner Unser Außer Leider Einer";
+        for small in small.split_whitespace() {
+            // The Alps are a name themselves.
+            for noun in OF_A_PLACE.into_iter().filter(|noun| *noun != "alpen") {
+                let mut noun = noun.to_owned();
+                noun[..1].make_ascii_uppercase();
+                for text in [
+                    format!("{small} {noun} lag still da."),
+                    format!("Am Abend, „{small} {noun} ruft!“, war Rast."),
+                ] {
+                    assert_eq!(invented(&text, "Art: Radtour"), None, "{text}");
+                }
+            }
+        }
+    }
+
+    /// A name may begin with an article, and is one if a word behind that is built like one.
+    #[test]
+    fn a_name_behind_an_article_must_be_known() {
+        for (text, name) in [
+            ("Der Große Beispielkogel lag im Schnee.", "Beispielkogel"),
+            ("Die Beispieler Hütte war voll.", "Beispieler"),
+            ("Der Beispieler See lag still da.", "Beispieler"),
+            ("Später Beispieler Hafen, dann Rast.", "Beispieler"),
+            ("Das Hohe Musterjoch kam zuletzt.", "Musterjoch"),
+            ("Der Muster-See lag still da.", "Muster-See"),
+            ("Zum Piz Beispiel ging es früh.", "Beispiel"),
+        ] {
+            assert_eq!(invented(text, "Art: Skitag").as_deref(), Some(name));
+            assert_eq!(invented(text, &format!("Gipfel: {text}")), None, "{text}");
+        }
+        // What is not built like one is in doubt, and passes as ever.
+        for text in [
+            "Die Drei Muster lagen im Schnee.",
+            "Der Große Muster war steil.",
+        ] {
+            assert_eq!(invented(text, "Art: Skitag"), None, "{text}");
         }
     }
 

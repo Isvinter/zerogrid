@@ -13,6 +13,7 @@ mod another;
 mod chapter;
 mod margins;
 mod names;
+mod small;
 mod unsaid;
 mod wished;
 

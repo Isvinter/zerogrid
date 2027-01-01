@@ -397,3 +397,17 @@ fn what_only_sounds_worn_is_fine() {
         assert_eq!(worn(text), None, "{text}");
     }
 }
+
+/// A model begins like this, and no fact has the word "der".
+#[test]
+fn an_article_at_the_beginning_is_no_unknown_name() {
+    for good in [
+        "Der See und ein Eis prägten den Tag.",
+        "Der Hafen lag still da, und der Gegenwind blieb.",
+        "Später See, dann Hafen: So ging es dahin.",
+    ] {
+        assert_eq!(rules(FACTS).sentence(good), Ok(()), "{good}");
+    }
+    let reason = rules(FACTS).sentence("Der Beispieler See lag still da.");
+    assert!(reason.unwrap_err().contains("„Beispieler“"));
+}
