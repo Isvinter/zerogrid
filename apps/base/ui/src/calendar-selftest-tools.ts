@@ -2,10 +2,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { calendars, type CalendarPage, type MadeCalendar, type OpenCalendar } from "./api";
 import { click, menuItem } from "./books-selftest";
-import { placesOn } from "./calendar-edit-logic";
+import { calendarKind } from "./calendar-edit-logic";
 import type { CalendarView } from "./calendar-view";
 import { pressKey, until, untilCore } from "./diagnostics";
 import { $, all } from "./messages-selftest-tools";
+import { placesOn } from "./page-edit-logic";
 import type { Run } from "./photo-selftest-tools";
 
 /** What has to be there after a restart. */
@@ -161,7 +162,7 @@ export class InSight {
       "the page as it is now",
       async () => {
         const made = await this.made();
-        const keys = placesOn(made, page).map(({ key }) => key);
+        const keys = placesOn(calendarKind, made, page).map(({ key }) => key);
         const there = spots().map((one) => one.dataset.place!);
         const key = encodeURIComponent(made.pages[page]?.key ?? "none");
         return at() === page && image()!.src.includes(`k=${key}&`) && keys.join() === there.join();

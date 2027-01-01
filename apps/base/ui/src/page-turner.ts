@@ -108,6 +108,11 @@ export class PageTurner<W> {
     this.update();
   }
 
+  /** A change moved the part in sight there: `show` tells it next. */
+  moved(at: number): void {
+    this.at = at;
+  }
+
   /** Leafs to a part. */
   goTo(at: number): void {
     this.go(at - this.at);

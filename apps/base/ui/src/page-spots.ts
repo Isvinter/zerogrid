@@ -1,8 +1,8 @@
 /**
- * The places of a page of a book or a calendar that can be chosen, as buttons over
- * its picture, and the moving of a photo within its place: with the mouse or the
- * arrow keys, seen at once and told only at the release. Which places a page has
- * tell `book-spots.ts` and `calendar-spots.ts`.
+ * The places of a page of a book, a calendar or a review that can be chosen, as
+ * buttons over its picture, and the moving of a photo within its place: with the
+ * mouse or the arrow keys, seen at once and told only at the release. Which places a
+ * page has tell `book-spots.ts` and `page-edit-logic.ts`.
  */
 import type { Crop } from "./api";
 import { canMove, cropPosition, cropToStart, cropWaits, isSamePhoto, moveCrop, type PlacedPhoto, type Size } from "./book-edit-logic";

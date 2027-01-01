@@ -1,6 +1,6 @@
 /** The PDF of a calendar: it has everything that was typed and changed, or it is not saved. */
 import { calendars as core } from "./api";
-import type { TitleField } from "./calendar-titles";
+import type { TitleField } from "./calendar-edit-logic";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import { PdfButton, type PdfButtonHost } from "./pdf-button";

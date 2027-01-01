@@ -1,27 +1,37 @@
-// The changes of finished calendars on their way to the core. Without the DOM and
-// without run-time imports, so `node --test` can load it.
+// The changes of finished calendars and reviews, here called works, on their way to
+// the core. Without the DOM and without run-time imports, so `node --test` can load it.
 
-import type { OpenCalendar } from "./api";
 import type { FlushResult } from "./notes";
 
-export interface CalendarEditsHost {
-  open(id: string): Promise<OpenCalendar>;
-  /** The calendar as it is after a change. */
-  changed(calendar: OpenCalendar): void;
-  /** A change of this calendar was not made; `reopened`: it was read again for that, and is told next. */
-  failed(e: unknown, calendar: OpenCalendar, reopened: boolean): void;
-  /** The error says that the calendar is deleted, or its account closed. */
+/** What the core answers of a calendar or a review. */
+export interface Opened<M = unknown> {
+  entry: { id: string };
+  /** A change can be taken back. */
+  undo: boolean;
+  /** `null` while it is not finished. */
+  made: M | null;
+}
+
+export interface PageEditsHost<O> {
+  open(id: string): Promise<O>;
+  /** The work as it is after a change. */
+  changed(work: O): void;
+  /** A change of this work was not made; `reopened`: it was read again for that, and is told next. */
+  failed(e: unknown, work: O, reopened: boolean): void;
+  /** The error says that the work is deleted, or its account closed. */
   gone(e: unknown): boolean;
+  /** The code of a change that was made for something else than is there by now. */
+  outdated: string;
 }
 
-/** A calendar before and after a change. */
-export interface Changed {
-  before: OpenCalendar;
-  after: OpenCalendar;
+/** A work before and after a change. */
+export interface Changed<O> {
+  before: O;
+  after: O;
 }
 
-/** Asks the core for a change of the calendar as it is by then; `null`: there is nothing to change. */
-export type Step = (now: OpenCalendar) => Promise<OpenCalendar> | null;
+/** Asks the core for a change of the work as it is by then; `null`: there is nothing to change. */
+export type Step<O> = (now: O) => Promise<O> | null;
 
 /** A change that was asked for, and what became of it. */
 interface Asked {
@@ -31,7 +41,7 @@ interface Asked {
   over: number;
 }
 
-/** What waits for one calendar. */
+/** What waits for one work. */
 interface Line {
   tail: Promise<unknown>;
   jobs: number;
@@ -43,26 +53,23 @@ interface Line {
   asked: Asked[];
 }
 
-/** After these the page may show something else than the calendar: `io` can come after it was stored. */
-const UNSURE: unknown[] = ["calendar_changed", "io"];
-
 export const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
-const isSame = (a: OpenCalendar, b: OpenCalendar): boolean => JSON.stringify([a.undo, a.made]) === JSON.stringify([b.undo, b.made]);
+const isSame = (a: Opened, b: Opened): boolean => JSON.stringify([a.undo, a.made]) === JSON.stringify([b.undo, b.made]);
 
 /**
- * Per calendar one change goes after the other, also those of its birthdays and
- * holidays, and reading it waits for them: so every answer is newer than the one
+ * Per work one change goes after the other, also those of the birthdays and holidays
+ * of a calendar, and reading it waits for them: so every answer is newer than the one
  * before, and each change is made from what the last one answered.
  */
-export class CalendarEdits {
+export class PageEdits<O extends Opened> {
   private readonly lines = new Map<string, Line>();
-  private readonly last = new Map<string, OpenCalendar>();
+  private readonly last = new Map<string, O>();
   /** Tells what was before and after: counts the askings and their ends. */
   private clock = 0;
-  private readonly host: CalendarEditsHost;
+  private readonly host: PageEditsHost<O>;
 
   // Spelled out: `node --test` knows no parameter properties.
-  constructor(host: CalendarEditsHost) {
+  constructor(host: PageEditsHost<O>) {
     this.host = host;
   }
 
@@ -71,17 +78,17 @@ export class CalendarEdits {
     return (this.lines.get(id)?.changes ?? 0) > 0;
   }
 
-  /** The calendar after the changes asked for so far. */
-  read(id: string): Promise<OpenCalendar> {
+  /** The work after the changes asked for so far. */
+  read(id: string): Promise<O> {
     return this.after(id, async (isOpen) => {
-      const calendar = await this.host.open(id);
-      if (isOpen()) this.last.set(id, calendar);
-      return calendar;
+      const work = await this.host.open(id);
+      if (isOpen()) this.last.set(id, work);
+      return work;
     }, false);
   }
 
   /** `null` if it was not made, which is told. `done` runs before the page is told. */
-  send(id: string, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+  send(id: string, step: Step<O>, done?: (changed: Changed<O>) => void): Promise<Changed<O> | null> {
     return this.change(id, this.ask(id), step, done);
   }
 
@@ -90,17 +97,17 @@ export class CalendarEdits {
    * their way it is meant for the last of them: if that is not made, nothing is
    * taken back in its place.
    */
-  undo(id: string, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+  undo(id: string, step: Step<O>, done?: (changed: Changed<O>) => void): Promise<Changed<O> | null> {
     const at = ++this.clock;
     return this.change(id, null, (now) => (this.isThere(id, at) ? step(now) : null), done);
   }
 
-  private change(id: string, asked: Asked | null, step: Step, done?: (changed: Changed) => void): Promise<Changed | null> {
+  private change(id: string, asked: Asked | null, step: Step<O>, done?: (changed: Changed<O>) => void): Promise<Changed<O> | null> {
     return this.after(id, async (isOpen) => {
       if (!isOpen()) return null;
       const before = this.last.get(id);
       if (before === undefined) return null;
-      const made = (after: OpenCalendar): Changed => {
+      const made = (after: O): Changed<O> => {
         this.last.set(id, after);
         this.end(asked, isSame(before, after) ? "none" : "made");
         const changed = { before, after };
@@ -119,7 +126,9 @@ export class CalendarEdits {
           this.forget(id);
           return null;
         }
-        const now = UNSURE.includes(codeOf(e)) ? await this.host.open(id).catch(() => null) : null;
+        // The page may show something else than the work: `io` can come after it was stored.
+        const unsure = codeOf(e) === this.host.outdated || codeOf(e) === "io";
+        const now = unsure ? await this.host.open(id).catch(() => null) : null;
         if (!isOpen()) return null;
         if (now !== null && codeOf(e) === "io" && !isSame(before, now)) return made(now);
         this.end(asked, "failed");
@@ -159,7 +168,7 @@ export class CalendarEdits {
     }
   }
 
-  /** Resolves when nothing waits any more for the calendar: to whether all changes were made that were on their way. */
+  /** Resolves when nothing waits any more for the work: to whether all changes were made that were on their way. */
   async settled(id: string): Promise<boolean> {
     let made = true;
     for (let line = this.lines.get(id); line !== undefined; line = this.lines.get(id)) {
@@ -196,7 +205,7 @@ export class CalendarEdits {
     return line;
   }
 
-  /** `isOpen`: nobody forgot the calendar since the job was asked for. */
+  /** `isOpen`: nobody forgot the work since the job was asked for. */
   private after<T>(id: string, job: (isOpen: () => boolean) => Promise<T>, changes = true): Promise<T> {
     const line = this.line(id);
     line.jobs++;

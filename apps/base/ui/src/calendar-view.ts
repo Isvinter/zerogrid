@@ -12,8 +12,7 @@ import { Birthdays } from "./calendar-birthdays";
 import { CopyDialog } from "./calendar-copy";
 import { DayList, speakWith as speakOfDays } from "./calendar-days";
 import { CalendarEditor } from "./calendar-edit";
-import { speakWith as speakOfEdits } from "./calendar-edit-logic";
-import { CalendarEdits, codeOf } from "./calendar-edits";
+import { calendarKind, speakWith as speakOfEdits } from "./calendar-edit-logic";
 import { askedAgain, calendarFacts, calendarTitle, progressText, speakWith } from "./calendar-logic";
 import { CalendarNew } from "./calendar-new";
 import { CalendarPages, type MadeWork } from "./calendar-pages";
@@ -23,6 +22,7 @@ import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
 import type { FlushResult } from "./notes";
+import { codeOf, PageEdits } from "./page-edits";
 import type { Section } from "./shell";
 
 export interface CalendarHost extends WorkHost {
@@ -65,7 +65,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private readonly panel: CalendarPanel;
   private readonly pdf: CalendarPdf;
   /** All that answers with a calendar goes through it, one after the other. */
-  private readonly edits: CalendarEdits;
+  private readonly edits: PageEdits<OpenCalendar>;
   private readonly editor: CalendarEditor;
   private readonly copyDialog: CopyDialog;
   /** Counts the accounts. */
@@ -83,11 +83,12 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       if (!isGone(e)) host.showError(e);
     };
     this.describe = (e) => host.describeError(e);
-    this.edits = new CalendarEdits({
+    this.edits = new PageEdits<OpenCalendar>({
       open: calendars.open,
       changed: (calendar) => this.calendarChanged(calendar),
       failed: (e, calendar, reopened) => this.notChanged(e, calendar, reopened),
       gone: isGone,
+      outdated: calendarKind.outdated,
     });
     this.days = new DayList({
       read: () => calendars.preset(),
@@ -122,6 +123,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
       title: this.panel.title,
       chosen: (label) => this.panel.choose(label),
       goTo: (at) => this.pages.goTo(at),
+      moved: (at) => this.pages.moved(at),
       showError,
     });
     this.pages = new CalendarPages({
@@ -264,7 +266,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private notChanged(e: unknown, { entry }: OpenCalendar, reopened: boolean): void {
     const text = this.describe(e);
     const there = this.hasPages() && this.shown?.entry.id === entry.id;
-    if (there) this.editor.tell(reopened && codeOf(e) === "calendar_changed" ? `${text} ${t("calendars.edit.reopened")}` : text, true);
+    if (there) this.editor.tell(reopened && codeOf(e) === calendarKind.outdated ? `${text} ${t("calendars.edit.reopened")}` : text, true);
     else {
       this.elsewhere = t("calendars.edit.elsewhere", { title: this.titleOf(entry), text });
       this.host.showMessage(this.elsewhere, "error");

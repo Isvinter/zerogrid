@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { CalendarEdits } = await import("../src/calendar-edits.ts");
+const { PageEdits } = await import("../src/page-edits.ts");
 
 /** A calendar that is as good as what was done to it. */
 const calendar = (id, said) => ({ entry: { id, title: id }, undo: said.length > 0, made: { said } });
@@ -16,7 +16,7 @@ function rig() {
   const at = (id) => calendar(id, stored.get(id) ?? []);
   const later = (what, act) =>
     new Promise((resolve, reject) => asked.push({ what, answer: () => { try { resolve(act()); } catch (e) { reject(e); } }, fail: (e) => reject(e) }));
-  const edits = new CalendarEdits({
+  const edits = new PageEdits({
     open: (id) => later(`open ${id}`, () => at(id)),
     changed: (now) => told.push(`changed ${now.entry.id} ${now.made.said.join("")}`),
     failed: (e, before, reopened) => {
@@ -24,6 +24,7 @@ function rig() {
       opened.push(reopened);
     },
     gone: (e) => e.code === "not_found",
+    outdated: "calendar_changed",
   });
   const add = (id, word) => () => later(`${word} ${id}`, () => (stored.set(id, [...(stored.get(id) ?? []), word]), at(id)));
   /** Takes back the last word, if there is one. */

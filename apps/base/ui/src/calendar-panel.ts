@@ -2,20 +2,20 @@
  * Beside an open calendar: what to know of the sheet in sight, which birthdays it
  * shows, and the holidays of the whole calendar. Every change is stored at once.
  */
-import { calendars } from "./api";
+import { calendars, type OpenCalendar } from "./api";
 import type { Birthdays } from "./calendar-birthdays";
 import { daysOfMonth } from "./calendar-days";
-import type { Step } from "./calendar-edits";
 import { HolidayFields } from "./calendar-land";
 import { daysAfter, sheetHints, type DaysChange } from "./calendar-logic";
 import type { MadeWork } from "./calendar-pages";
 import { button, check, make } from "./gear-form";
 import { t } from "./i18n";
+import type { Step } from "./page-edits";
 import { say } from "./people-cards";
 
 export interface CalendarPanelHost {
   /** Makes a change of the calendar `id` after those that were asked for before, and tells if it was not made. */
-  store(id: string, change: Step): Promise<unknown>;
+  store(id: string, change: Step<OpenCalendar>): Promise<unknown>;
 }
 
 /** All that can be changed here, or taking over what is new in the list. */
