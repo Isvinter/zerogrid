@@ -24,6 +24,7 @@ pub use book::{
 };
 pub use colour::{choose_colours, colours_of, tones};
 pub use days::{Cell, DayEntry, OwnDay, OwnKind, Sheet, sheet};
+pub(crate) use edit::choice;
 pub use edit::{CalendarEdit, CalendarEditError, apply_calendar, is_as_proposed};
 pub use fields::{Cut, cover_field, fields};
 pub use frame::{Framed, Shot, arrange, frame};

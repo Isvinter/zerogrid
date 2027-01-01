@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use self::pages::blank_pages;
+pub(super) use self::pages::photo_fields;
 
 use super::{MapPage, ReviewKind, ReviewOrder};
 use crate::calendar::fields::HEIGHT;
@@ -21,7 +22,7 @@ pub const REVIEW_VERSION: u32 = 1;
 
 /// Of the photos on a page of them, in mm; the strip is below.
 pub(super) const PHOTOS_HEIGHT: f32 = 186.0;
-pub(super) const PHOTOS_GAP: f32 = 1.6;
+const PHOTOS_GAP: f32 = 1.6;
 /// How wide the photo at the beginning of a chapter is.
 const OPENER_WIDTH: f32 = 197.0;
 const OPENER_PORTRAIT: f32 = 150.0;

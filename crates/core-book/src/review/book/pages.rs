@@ -6,9 +6,14 @@ use super::{
     HEIGHT, NUMBERS_WIDTH, OPENER_PORTRAIT, OPENER_WIDTH, PHOTOS_GAP, PHOTOS_HEIGHT, PhotoPage,
     Review, ReviewChapter, ReviewKind, ReviewPage,
 };
-use crate::calendar::cover_field;
 use crate::calendar::fields::fields_in;
+use crate::calendar::{Cut, cover_field};
 use crate::templates::Rect;
+
+/// Where the photos of a page of them lie, in mm; the strip is below.
+pub(in crate::review) fn photo_fields(cut: Cut) -> Vec<Rect> {
+    fields_in(cut, PHOTOS_HEIGHT, PHOTOS_GAP)
+}
 
 impl Review {
     /// All one can look at, in their order: also a page that lost its photos, as it can get
@@ -83,6 +88,15 @@ impl Review {
         }
     }
 
+    /// The page and the field a photo stands in. One on a hidden page is as good as free.
+    pub fn place_of(&self, photo: Uuid) -> Option<(ReviewPage, usize)> {
+        self.pages().into_iter().find_map(|page| {
+            let fields = self.fields_on(page).into_iter();
+            let field = fields.map(|(_, on)| on).position(|on| on == Some(photo))?;
+            Some((page, field))
+        })
+    }
+
     /// Where photos lie on a page, in mm, with what is there; none for a page there is not.
     /// Beside a text there is a field only for a photo: without one its room is the text's.
     pub fn fields_on(&self, page: ReviewPage) -> Vec<(Rect, Option<Uuid>)> {
@@ -115,8 +129,7 @@ impl Review {
                     return Vec::new();
                 };
                 let photos = page.photos.iter().copied().chain(std::iter::repeat(None));
-                let fields = fields_in(page.cut, PHOTOS_HEIGHT, PHOTOS_GAP);
-                fields.into_iter().zip(photos).collect()
+                photo_fields(page.cut).into_iter().zip(photos).collect()
             }
             ReviewPage::Map | ReviewPage::Closing => Vec::new(),
         }

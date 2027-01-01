@@ -4,6 +4,7 @@
 mod along;
 mod areas;
 mod book;
+mod change;
 mod chapter_text;
 mod colours;
 mod company;
@@ -66,6 +67,7 @@ pub use book::{
     Best, BetweenBars, ClosingPage, CoverPage, MadeAs, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,
 };
+pub use change::{PageActions, ReviewEdit, ReviewEditError, apply_review, page_actions};
 pub use chapter_text::{ChapterText, ChapterTexts, Reading};
 pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;

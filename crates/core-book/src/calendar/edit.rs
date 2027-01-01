@@ -2,6 +2,7 @@
 //! is the business of the store, which keeps the calendar as it was before.
 
 mod back;
+pub(crate) mod choice;
 mod sheets;
 
 use std::collections::BTreeSet;
@@ -12,7 +13,8 @@ use uuid::Uuid;
 
 pub use self::back::is_as_proposed;
 
-use self::sheets::{best_spare, drop_lightest, next_cut, set_anew, tell_months};
+use self::choice::drop_lightest;
+use self::sheets::{best_spare, next_cut, set_anew, tell_months};
 use super::colour::choose_colours_of;
 use super::{Calendar, Cut, MonthSheet, Page, colours_of};
 use crate::picture::Crop;
@@ -206,7 +208,7 @@ fn change(
             if !(1..=MOST).contains(&count) {
                 return Err(NotHere);
             }
-            drop_lightest(calendar, sheet, count);
+            drop_lightest(&calendar.photos, &mut calendar.sheets[sheet].photos, count);
             calendar.sheets[sheet].photos.resize(count, None);
             any_cut(&mut calendar.sheets[sheet]);
             for field in 0..count {

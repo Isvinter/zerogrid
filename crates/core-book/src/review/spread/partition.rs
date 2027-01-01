@@ -1,9 +1,10 @@
 //! How the photos of a chapter share its pages.
 
+use super::shots;
 use super::supply::Supply;
-use super::{fields_of, shots};
 use crate::calendar::frame::arrange_in;
 use crate::calendar::{Cut, cuts};
+use crate::review::book::photo_fields;
 
 // All in the unit of what `arrange_in` lets a page cost. A cut face there costs 80, a
 // selfie in a narrow field 17, all else about one or two.
@@ -133,7 +134,7 @@ fn suits(supply: &Supply, page: &[usize], cut: Cut) -> bool {
 }
 
 fn cost(supply: &Supply, page: &[usize], cut: Cut) -> f32 {
-    let (_, mut cost) = arrange_in(&shots(supply, page), &fields_of(cut));
+    let (_, mut cost) = arrange_in(&shots(supply, page), &photo_fields(cut));
     let photo = |at: usize| &supply.photos[page[at]];
     // They are in the order of the days.
     let next = (1..page.len()).map(|at| (photo(at - 1), photo(at)));
