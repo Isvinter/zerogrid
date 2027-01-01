@@ -210,6 +210,17 @@ impl OutlineDay {
     }
 }
 
+impl Outline {
+    /// Each with the chapter it is in, then those in none. What is left out is not there.
+    pub(super) fn days_with_chapters(&self) -> impl Iterator<Item = (Option<Uuid>, &OutlineDay)> {
+        let chapters = self.chapters.iter().flat_map(|chapter| {
+            let days = chapter.days.iter();
+            days.map(|day| (Some(chapter.id), day))
+        });
+        chapters.chain(self.loose.iter().map(|day| (None, day)))
+    }
+}
+
 /// The chapters of a review. The same input gives the same outline, in whatever
 /// order it comes.
 pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {

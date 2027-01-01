@@ -150,6 +150,18 @@ pub struct Away {
     pub recordings: Vec<AwayRecording>,
 }
 
+/// What still tells something although it is not in the book. Only [`taken`](super::taken)
+/// fills it.
+#[derive(Clone, Default, PartialEq)]
+pub struct Out {
+    /// Photos the user took out of days that have pages. What shows the same as one of them
+    /// that is unsuitable is not to take its place.
+    pub photos: Vec<ReviewPhoto>,
+    /// The days, each with its chapter, all of whose photos are of recordings that are left
+    /// out. It is not known from the photos that are in the book: there may be none.
+    pub recorded: HashSet<(Option<Uuid>, Date)>,
+}
+
 /// Which recording of the same [`ReviewInput`] it was taken on, never one that is
 /// [`Standing::LeftOut`]. `None`: on none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +195,8 @@ pub struct ReviewInput {
     /// Where somebody was from a year before to a year after, but for what is above: only
     /// by this one knows where home is.
     pub around: Vec<Been>,
+    /// Nothing of it is above, and nobody prints or counts it.
+    pub out: Out,
     /// How many of the photos no model has described.
     pub unlabelled: usize,
     /// What is missing, in German, for the user.
@@ -385,6 +399,7 @@ impl fmt::Debug for ReviewInput {
             .field("photos", &self.photos.len())
             .field("away", &self.away)
             .field("around", &self.around.len())
+            .field("out", &self.out.photos.len())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())
             .finish()

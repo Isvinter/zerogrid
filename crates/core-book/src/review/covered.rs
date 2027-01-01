@@ -20,7 +20,7 @@ const NEAR_DEGREES: f64 = 0.23;
 
 /// The days outdoors in the chapters and in `loose` that no recording covers, whatever
 /// is ticked. A day the user calls something else counts as that. Photos that are not to be
-/// in the book tell nothing of it.
+/// in the book tell nothing of where it was.
 pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date> {
     let outline = &*without_photos(outline);
     let home = home(input);
@@ -34,21 +34,19 @@ pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date>
     let found = outdoor_days(photos.iter().copied(), home).into_iter();
     let recordings = Recordings::of(input, photos, home);
     let found: BTreeMap<Date, Vec<Uuid>> = found.map(|(date, _, ids)| (date, ids)).collect();
-    let chapters = outline.chapters.iter().flat_map(|chapter| &chapter.days);
-    let days = chapters.chain(&outline.loose).filter(|day| {
+    let days = outline.days_with_chapters().filter(|(chapter, day)| {
         let found = found.get(&day.date);
         // Beside what was recorded that day there may be more.
         let more = || found.is_some_and(|ids| ids.iter().any(|id| day.photos.contains(id)));
         // What was recorded is not without a recording because that is left out.
-        let was_recorded = |id| known.get(id).is_some_and(|p| p.from == PhotoFrom::LeftOut);
-        let is_lost = !day.photos.is_empty() && day.photos.iter().all(was_recorded);
-        let guessed = day.what.is_guessed() && !is_lost;
+        let was_recorded = input.out.recorded.contains(&(*chapter, day.date));
+        let guessed = day.what.is_guessed() && !was_recorded;
         let is_outdoors = guessed || (day.what.is_recorded() && more());
         let photos = found.unwrap_or(&day.photos).iter();
         let photos = photos.filter_map(|id| known.get(id)?.place);
         is_outdoors && !recordings.cover(day.date, &photos.collect::<Vec<_>>())
     });
-    days.map(|day| day.date).collect()
+    days.map(|(_, day)| day.date).collect()
 }
 
 /// The days outdoors nobody recorded, before it is known which are in a chapter.

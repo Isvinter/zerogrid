@@ -7,12 +7,13 @@ use time::Date;
 use uuid::Uuid;
 
 use super::edit::propose_titles;
+use super::extent::days as days_with_pages;
 use super::renewed::Now;
 use super::telling::last_day;
 use super::{Been, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
 
 /// The input without what was left out, and without the photos that are not to be in the
-/// book. Where home is does not change by it.
+/// book. Where home is does not change by it. What these still tell is in [`Out`].
 pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
     let left_out = || outline.left_out.iter().map(|left| &left.day);
     let recorded: HashSet<Uuid> = left_out()
@@ -21,9 +22,11 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
         .collect();
     let photos = left_out().flat_map(|day| &day.photos);
     let photos: HashSet<Uuid> = photos.chain(&outline.without).copied().collect();
-    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
-    let days = days.chain(&outline.loose);
-    let kept: HashSet<Uuid> = days.flat_map(|day| &day.photos).copied().collect();
+    let days = outline.days_with_chapters();
+    let kept = days.flat_map(|(_, day)| &day.photos).copied();
+    let kept: HashSet<Uuid> = kept.collect();
+    let on_pages = outline.chapters.iter().flat_map(days_with_pages);
+    let on_pages: HashSet<Uuid> = on_pages.flat_map(|day| &day.photos).copied().collect();
 
     let mut input = input.clone();
     let tours = input
@@ -38,6 +41,12 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
         let from = photo.from.recording();
         from.is_some_and(|id| recorded.contains(&id))
     };
+    let of_left_out = input.photos.iter().filter(|photo| is_without(photo));
+    let of_left_out: HashSet<Uuid> = of_left_out.map(|photo| photo.offer.id).collect();
+    let days = outline.days_with_chapters().filter(|(_, day)| {
+        !day.photos.is_empty() && day.photos.iter().all(|id| of_left_out.contains(id))
+    });
+    input.out.recorded = days.map(|(chapter, day)| (chapter, day.date)).collect();
     // Also one that came to its recording after the list was made.
     let gone = input.photos.extract_if(.., |photo| {
         let id = &photo.offer.id;
@@ -49,6 +58,9 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
         input.around.extend(place);
         let is_unlabelled = usize::from(photo.offer.shows.is_none());
         input.unlabelled = input.unlabelled.saturating_sub(is_unlabelled);
+        if on_pages.contains(&photo.offer.id) {
+            input.out.photos.push(photo);
+        }
     }
     // A photo in a month stays there, and one of a later day, whatever becomes of the tour.
     for photo in input.photos.iter_mut().filter(|photo| is_without(photo)) {

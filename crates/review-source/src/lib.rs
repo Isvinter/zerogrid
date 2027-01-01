@@ -7,7 +7,7 @@ use std::fmt;
 
 use core_app::{App, AppError};
 use core_book::LocalTime;
-use core_book::review::{Away, ReviewInput};
+use core_book::review::{Away, Out, ReviewInput};
 use core_storage::Scope;
 use photo_library::{Library, LibraryError};
 use time::Date;
@@ -135,6 +135,7 @@ fn gather_while(
             recordings: recorded.away,
         },
         around,
+        out: Out::default(),
         problems: missing.told(),
     })
 }

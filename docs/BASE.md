@@ -1003,9 +1003,11 @@ fertig.
   seiner Nähe können im Buch stehen.“ Dann lohnt vor dem Weitergeben ein genauer Blick.
 
 **Private Fotos:** Was das Modell für ungeeignet hält (Bildschirmfotos, Buchseiten, Intimes) oder nicht beurteilen kann,
-kommt nicht ins Buch, ebenso Fotos, die beim [Einordnen](#fotos-einordnen-und-finden) als privat auffielen. Ohne Modell
-zählt allein das Einordnen. Fotos, die weder eingeordnet noch von einem Modell bewertet sind, hat niemand geprüft: Base
-nennt nach dem Erstellen ihre Zahl. **Dann das Buch vor dem Druck oder dem Weitergeben selbst durchsehen.**
+kommt nicht ins Buch, ebenso Fotos, die beim [Einordnen](#fotos-einordnen-und-finden) als privat auffielen. Was kurz
+davor oder danach fast dasselbe zeigt, bleibt auch draußen, selbst wenn das ungeeignete Foto von Hand herausgenommen
+ist. Ohne Modell zählt allein das Einordnen. Fotos, die weder eingeordnet noch von einem Modell bewertet sind, hat
+niemand geprüft: Base nennt nach dem Erstellen ihre Zahl. **Dann das Buch vor dem Druck oder dem Weitergeben selbst
+durchsehen.**
 
 **Wer was sieht:** Ein Rückblick gehört zu dem Konto, in dem er gemacht wurde, und nur dort steht er in „Kreativ“. Er
 enthält nur Touren, Flüge, Fotoordner und Personen dieses Kontos. Bei der ersten Anmeldung fragt Base, ob die von vorher

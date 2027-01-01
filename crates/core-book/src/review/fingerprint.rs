@@ -25,6 +25,7 @@ pub fn fingerprint(input: &ReviewInput) -> Uuid {
         photos,
         away,
         around: _,
+        out: _,
         unlabelled,
         problems: _,
     } = input;

@@ -1,8 +1,12 @@
 //! Single photos the user does not want in the book.
 
+use std::collections::BTreeSet;
+
+use core_track::Activity;
+
 use super::*;
-use crate::review::testing::{km, order, views};
-use crate::review::{expected_pages, name_places};
+use crate::review::testing::{km, order, tour, views};
+use crate::review::{expected_pages, name_places, renewed};
 
 /// The list with these photos taken out, wherever they are.
 fn taken_out(outline: &Outline, photos: impl IntoIterator<Item = Uuid>) -> Outline {
@@ -136,4 +140,78 @@ fn a_list_says_of_it_what_the_book_will_have() {
         }
         assert!(others > 0);
     }
+}
+
+/// What the page of numbers and the map reckon as days without a recording.
+fn unrecorded(input: &ReviewInput, outline: &Outline) -> (String, BTreeSet<Date>) {
+    let (without, printed) = of_book(input, outline);
+    let days = unrecorded_days(&printed, &without);
+    (numbers(&without, &printed).unrecorded, days)
+}
+
+/// Those of the day in the list, wherever it is there.
+fn photos_of(outline: &Outline, date: Date) -> Vec<Uuid> {
+    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
+    let days = days.chain(&outline.loose).filter(|day| day.date == date);
+    days.flat_map(|day| day.photos.clone()).collect()
+}
+
+/// It was recorded, whatever the user calls it and whether its photos are in the book.
+#[test]
+fn a_day_of_a_tour_that_is_left_out_was_recorded_also_without_its_photos() {
+    let input = varied();
+    let mut outline = outlined(&input, ReviewKind::Outdoor);
+    let long = day_of(&outline, 2, 0);
+    let last = outline.chapters[2].days.last_mut().unwrap();
+    last.what = DayKind::Mountains;
+    let day = last.date;
+    change(&mut outline, &input, OutlineEdit::LeaveOut(long));
+    let before = unrecorded(&input, &outline);
+    assert!(!before.0.is_empty() && !before.1.contains(&day));
+    let photos = photos_of(&outline, day);
+    assert!(photos.len() > 1);
+    // One after the other, in the end all.
+    for taken in 1..=photos.len() {
+        let outline = taken_out(&outline, photos[..taken].iter().copied());
+        assert!(unrecorded(&input, &outline) == before, "{taken} taken out");
+        assert!(!unrecorded_days(&outline, &input).contains(&day));
+    }
+}
+
+/// The list knew it as a day on ski, and its tour came later.
+#[test]
+fn a_tour_that_came_later_and_is_left_out_makes_no_day_without_a_recording() {
+    let mut input = varied();
+    let kind = ReviewKind::Mixed;
+    let mut outline = outlined(&input, kind);
+    change(&mut outline, &input, OutlineEdit::TickBetween(false));
+    let day = date(2, 5);
+    let photos = photos_of(&outline, day);
+    assert!(unrecorded(&input, &outline).1.contains(&day) && !photos.is_empty());
+
+    let id = Uuid::from_u128(990);
+    let tour = tour(990, Activity::Hike, day, [km(90.0); 2]);
+    input.tours.push(tour);
+    input.tours.sort_by_key(|tour| (tour.start, tour.id));
+    let of_it = input.photos.iter_mut();
+    for photo in of_it.filter(|photo| photos.contains(&photo.offer.id)) {
+        photo.from = PhotoFrom::Tour(id);
+    }
+    let mut outline = renewed(&outline, &input, &order(kind));
+    assert!(outline.between.contains(&id));
+    change(&mut outline, &input, OutlineEdit::LeaveOut(between(990)));
+    assert_eq!(photos_of(&outline, day), photos);
+    let before = unrecorded(&input, &outline);
+    assert!(!before.0.is_empty() && !before.1.contains(&day));
+    let outline = taken_out(&outline, photos);
+    assert!(unrecorded(&input, &outline) == before);
+    // The list says the same.
+    assert!(!unrecorded_days(&outline, &input).contains(&day));
+
+    // Beside another photo there was more on that day, as before.
+    let mut more = input.clone();
+    let other = more.photos.iter_mut();
+    let mut other = other.filter(|photo| photo.from == PhotoFrom::Tour(id));
+    other.next().unwrap().from = PhotoFrom::None;
+    assert!(unrecorded(&more, &outline).1.contains(&day));
 }

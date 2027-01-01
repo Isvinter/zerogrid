@@ -108,8 +108,7 @@ fn a_photo_stays_out_wherever_its_day_goes() {
         OutlineEdit::TakeBack { at: 0 },
     ] {
         let told = format!("{edit:?}");
-        // Whether each can be done is the matter of other tests.
-        let _ = apply_outline(&mut outline, &input, edit);
+        apply_outline(&mut outline, &input, edit).unwrap();
         assert_eq!(outline.without, without, "{told}");
     }
 }

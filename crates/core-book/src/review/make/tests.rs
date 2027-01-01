@@ -20,6 +20,7 @@ use crate::select::Judgement;
 use crate::store::PHOTOS;
 
 mod away;
+mod doubles;
 mod left_out;
 mod missing;
 mod pages;

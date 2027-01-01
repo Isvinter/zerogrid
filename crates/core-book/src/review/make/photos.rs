@@ -84,10 +84,15 @@ impl Source<'_> {
         photos.retain(|photo| usable(photo));
         let all = photos.len();
         photos.retain(|photo| !unfit.iter().any(|unfit| seem_same(photo, unfit)));
+        let others = photos.len();
+        let taken_out = self.input.out.photos.iter();
+        let taken_out: Vec<_> = taken_out.filter(|photo| is_unsuitable(photo)).collect();
+        photos.retain(|photo| !taken_out.iter().any(|unfit| seem_same(photo, unfit)));
         let mut out = KeptOut {
             unsuitable: unfit.len(),
             refused: 0,
-            alike: all - photos.len(),
+            alike: all - others,
+            alike_to_taken_out: others - photos.len(),
         };
         let offers: Vec<Offer> = photos.iter().map(|photo| photo.offer.clone()).collect();
         // Those left, as the lists see them; at the end those that can be had.
@@ -126,6 +131,11 @@ impl Source<'_> {
         for photo in none_for_a_book(&known, &input.collect()) {
             out.count(done.marks.get(&photo).copied());
         }
+        // As if they were not there, so they make no pages either.
+        let alike = self.alike_to_taken_out(&known, &left, done);
+        out.alike_to_taken_out += alike.len();
+        known.retain(|known| !alike.contains(&known.offer.id));
+        left.photos.retain(|photo| !alike.contains(&photo.offer.id));
         remarks.extend(out.sentences());
         if judge.is_none() && known.iter().any(|known| known.mark.is_none()) {
             let told = "Kein Modell hat die Fotos bewertet: Schärfe und Licht haben entschieden.";
@@ -145,6 +155,38 @@ impl Source<'_> {
             }),
             false => Err(damaged),
         })
+    }
+
+    /// Those of the `known` photos that are only kept out of the book by what a model said of
+    /// one that the user took out.
+    fn alike_to_taken_out(
+        &self,
+        known: &[Known],
+        input: &ReviewInput,
+        done: &Done,
+    ) -> HashSet<Uuid> {
+        let taken_out = &self.input.out.photos;
+        let unfit = taken_out.iter().filter_map(|photo| {
+            let id = photo.offer.id;
+            Some(Known {
+                offer: photo.offer.clone(),
+                measured: *done.measured.get(&id).filter(|_| done.is_out(id))?,
+                mark: None,
+                refused: true,
+            })
+        });
+        let mut all: Vec<Known> = unfit.collect();
+        if all.is_empty() {
+            return HashSet::new();
+        }
+        let unfit: HashSet<Uuid> = all.iter().map(|known| known.offer.id).collect();
+        all.extend_from_slice(known);
+        let input = input.photos.iter().chain(taken_out);
+        let input = input.map(|photo| (photo.offer.id, photo)).collect();
+        let out_anyway = none_for_a_book(known, &input);
+        let mut out = none_for_a_book(&all, &input);
+        out.retain(|id| !unfit.contains(id) && !out_anyway.contains(id));
+        out
     }
 
     /// The photos a plan names, each with the printed chapters it was listed for; and
