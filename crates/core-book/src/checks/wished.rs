@@ -1,8 +1,8 @@
 //! What a wish of the user for a text tells, and what it wants left out.
 //!
 //! The models read a wish themselves. What is found here only says which names, numbers and
-//! feelings the fixed rules let pass to the model that reads the text, and whether a text
-//! without what the wish tells is asked for once more: in a doubt neither.
+//! feelings the fixed rules let pass to the model that reads the text, whether a text without
+//! what the wish tells is asked for once more, and whether a part of the old text may do.
 
 use super::margins::is_far;
 use super::{numbers, pieces, words};
@@ -88,13 +88,14 @@ pub(crate) fn is_about_its_length(wish: &str) -> bool {
     has_start(wish, OF_ITS_LENGTH) || has_start(wish, LENGTHS) || has(wish, "weniger")
 }
 
-/// Whether what is left of a text without some of its sentences may be what a wish is for: one
-/// that is shorter, or without something. "Das Eis kam zu kurz" wants more of it.
+/// Whether a wish seems to be one for a shorter text or one without something. No list knows
+/// all words for it. "Das Eis kommt zu kurz" wants more.
 pub(crate) fn asks_for_less(wish: &str) -> bool {
     let less = |clause: &String| {
         let of_its_length = has_start(clause, SHORTER) || has_start(clause, LENGTHS);
         let of_its_length = of_its_length || has(clause, "lang weniger");
-        leaves_out(clause) || of_its_length && !was::has_past_form(clause)
+        let wants_more = has(clause, "mehr") || has(clause, "zu") && has(clause, "kurz");
+        leaves_out(clause) || of_its_length && !wants_more
     };
     sentences(wish)
         .iter()

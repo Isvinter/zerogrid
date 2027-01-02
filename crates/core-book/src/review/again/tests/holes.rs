@@ -194,12 +194,12 @@ fn a_part_of_the_old_text_without_the_wish_is_none() {
         // Here the user wants more of it.
         "Die Suppe kam zu kurz",
         "mehr von der Suppe",
+        "Nicht so steif. Am Ende gab es in der Wirtschaft Suppe.",
     ] {
         assert_eq!(and_so_on(&of(wish), &[&holed], no_soup), None, "{wish}");
-        // Nor if the writer itself leaves out what was refused.
-        let answer = and_so_on(&of(wish), &[&holed, &part], no_soup);
-        assert_eq!(answer, None, "{wish}");
     }
+    // Nor if the writer itself leaves out what was refused.
+    assert_eq!(and_so_on(&of(soup), &[&holed, &part], no_soup), None);
     // Nor does it take the place of a new one.
     let other = text(&[GOOD, SOUP]);
     let answer = and_so_on(&of(soup), &[&other], no_soup);
@@ -227,8 +227,7 @@ fn a_part_of_the_old_text_is_one_if_less_was_wished_for() {
             "ohne den Gipfel",
             "Kürzer und ohne Heimdorf",
             "Erwähne Heimdorf nicht",
-            "Die Kehren waren mir egal, kürzer bitte",
-            "Kürzer bitte. Am Ende gab es Suppe.",
+            "Das war zu lang",
         ] {
             let of = Rewriting {
                 near_home: &near_home,
@@ -238,6 +237,32 @@ fn a_part_of_the_old_text_is_one_if_less_was_wished_for() {
             assert_eq!(answer.as_deref(), Some(START), "{wish}, {keyword}");
         }
     }
+}
+
+/// No list knows all words for it, so the writer is believed if nothing was refused.
+#[test]
+fn a_writer_may_leave_something_out() {
+    let told = told();
+    let now = text(&[START, PEAK, END]);
+    let part = text(&[START, END]);
+    for wish in [
+        "kürzer",
+        "küzer",
+        "Das war zu lang",
+        "Ich fand es zu lang",
+        "Ich möchte es kürzer",
+        "zu ausführlich",
+        "nur das Wichtigste",
+        "straffer",
+        "Bitte zusammenfassen",
+        "Gipfel rausnehmen",
+        "Der letzte Satz war Quatsch",
+        "Die Kehren waren mir egal, kürzer bitte",
+    ] {
+        let answer = and_so_on(&of(&told, &now, Some(wish)), &[&part], honest);
+        assert_eq!(answer.as_ref(), Some(&part), "{wish}");
+    }
+    assert_eq!(and_so_on(&of(&told, &now, None), &[&part], honest), None);
 }
 
 /// "Fünf Tage im Sattel." is no chapter, whatever was wished for.

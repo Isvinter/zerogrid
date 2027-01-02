@@ -44,7 +44,7 @@ impl Desk<'_> {
             match writer.write(order, None) {
                 Ok(text) => {
                     let whole = rules.whole(&text);
-                    let whole = whole.and_then(|sentences| draft.subject.if_new(sentences));
+                    let whole = whole.and_then(|all| draft.subject.if_new(all, false));
                     let wrong = whole.as_ref().err().cloned();
                     // Without what a model puts around it.
                     let bare = whole.as_ref().map_or(text.clone(), |all| all.join(" "));
@@ -66,8 +66,9 @@ impl Desk<'_> {
                         }
                         Err(_) => {
                             let mut left = rules.rest(&text).with_a_beginning();
-                            left.sentences =
-                                draft.subject.if_new(left.sentences).unwrap_or_default();
+                            let fell = left.sentences.len() < left.of.len();
+                            let new = draft.subject.if_new(left.sentences, fell);
+                            left.sentences = new.unwrap_or_default();
                             let worth =
                                 |left: &Left| draft.subject.worth(&left.sentences, left.holes());
                             if worth(&left) >= worth(&rest) {

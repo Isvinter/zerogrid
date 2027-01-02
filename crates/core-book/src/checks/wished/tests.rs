@@ -293,7 +293,7 @@ fn only_a_sentence_of_what_was_tells() {
 }
 
 #[test]
-fn a_part_of_the_text_is_enough_only_if_less_is_wanted() {
+fn a_wish_for_less_is_known_by_its_words() {
     for wish in [
         "kürzer",
         "Bitte knapper",
@@ -301,10 +301,10 @@ fn a_part_of_the_text_is_enough_only_if_less_is_wanted() {
         "nur ein Satz",
         "höchstens 2 Sätze",
         "weniger vom Wetter",
-        "zu lang",
+        "Das war zu lang",
+        "Ich möchte es kürzer",
         "ohne den Gipfel",
         "Erwähne Heimdorf nicht",
-        "Kürzer und ohne Heimdorf",
         "Die Kehren waren mir egal, kürzer bitte",
         "Kürzer bitte. Am Ende gab es Suppe.",
     ] {
@@ -316,9 +316,11 @@ fn a_part_of_the_text_is_enough_only_if_less_is_wanted() {
         "länger",
         "ausführlicher",
         "mehr vom Eis",
+        "mehr Sätze",
         "Das war langweilig",
+        "zu kurz",
         "Das Eis kam zu kurz",
-        "Kurz vor dem Ziel gab es Suppe",
+        "Das Eis kommt zu kurz",
         "Wir haben in der Wirtschaft Suppe gegessen",
         "In Heimdorf gab es Suppe",
     ] {

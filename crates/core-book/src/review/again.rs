@@ -170,12 +170,17 @@ impl Again {
     }
 
     /// Why these sentences are no other text, if they are none: they are that of now, only
-    /// a part of it although nobody wished for less, a word or two, or the wish itself.
-    pub fn is_old(&self, sentences: &[String]) -> Option<String> {
+    /// a part of it that nobody asked for, a word or two, or the wish itself. `fell`: the
+    /// answer had more sentences, which were refused.
+    pub fn is_old(&self, sentences: &[String], fell: bool) -> Option<String> {
         let text = sentences.join(" ");
         let now = split(&self.now);
         let is_there = |sentence: &String| now.iter().any(|other| same(other, sentence));
-        let is_part = !asks_for_less(self.wish.said()) && sentences.iter().all(is_there);
+        // A writer that leaves something out may know why, unless what the user tells is
+        // missing. What is left by chance is a text only for who wants less.
+        let (less, has) = (asks_for_less(self.wish.said()), self.has_wished(&text));
+        let may_be_part = !self.wish.is_empty() && if fell { less && has } else { less || has };
+        let is_part = !may_be_part && sentences.iter().all(is_there);
         if same(&text, &self.now) || is_part {
             return Some("Diesen Text gibt es schon: Schreibe einen anderen.".to_owned());
         }

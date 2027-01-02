@@ -55,9 +55,10 @@ impl Subject {
     }
 
     /// The sentences of a text, unless it is none beside the one that is there already:
-    /// then why.
-    pub fn if_new(&self, sentences: Vec<String>) -> Result<Vec<String>, String> {
-        let against = self.again.as_ref().and_then(|a| a.is_old(&sentences));
+    /// then why. `fell`: some of its answer did.
+    pub fn if_new(&self, sentences: Vec<String>, fell: bool) -> Result<Vec<String>, String> {
+        let against = self.again.as_ref();
+        let against = against.and_then(|again| again.is_old(&sentences, fell));
         against.map_or(Ok(sentences), Err)
     }
 }

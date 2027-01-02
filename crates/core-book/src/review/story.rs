@@ -317,7 +317,9 @@ impl Desk<'_> {
                 false => (sentences.clone(), failed),
             };
             stand.headless |= draft.reading.headless;
-            let stand = draft.subject.if_new(stand.with_a_beginning().sentences);
+            let stand = stand.with_a_beginning().sentences;
+            let fell = stand.len() < answer.len();
+            let stand = draft.subject.if_new(stand, fell);
             let stand = stand.unwrap_or_default();
             let subject = draft.subject;
             let holes = holes(&answer, &stand);
