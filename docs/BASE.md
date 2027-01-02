@@ -989,8 +989,9 @@ die Touren und die Liste bleiben, wie sie sind.
 - **Die Texte:** Titel und „Zeile darunter“ auf dem Deckblatt, Titel und Text am Anfang eines Kapitels, der Ort auf
   einer Fotoseite. Ein Monat hat keinen Text, und sein Titel steht auf der ersten Seite mit Fotos. Ein leerer Titel holt
   den Vorschlag von Base zurück, die anderen Felder dürfen leer bleiben.
-- **„Wie vorgeschlagen“** neben einem Text holt diesen Text zurück. Neben „Rückgängig“ meint es die Seite: Fotos,
-  Ausschnitte und Aufteilung, auf dem Deckblatt und am Anfang eines Kapitels auch die Farbe, aber keine Texte.
+- **„Wie vorgeschlagen“** neben einem Text holt den zurück, der beim Erstellen des Buchs dort stand, nicht einen später
+  übernommenen Vorschlag; neben dem Ort den, der zu den Fotos der Seite gehört. Neben „Rückgängig“ meint es die Seite:
+  Fotos, Ausschnitte und Aufteilung, auf dem Deckblatt und am Anfang eines Kapitels auch die Farbe, aber keine Texte.
 - **„Rückgängig“** oder `Strg+Z` nimmt die letzte Änderung zurück, auch mehrmals und auch nach einem Neustart, bis zu 50
   Schritte. War sie auf einer anderen Seite, zeigt Base diese.
 
@@ -999,9 +1000,10 @@ den Druck, steht es neben der Seite. Eine Fotoseite ohne Foto bleibt beim Blätt
 
 **Einen Text neu schreiben lassen:** „Neu schreiben lassen …“ steht am Anfang eines Kapitels unter dem Text. Im Feld
 „Was soll anders werden? (freiwillig)“ kann ein Wunsch stehen, dann „Schreiben lassen“ oder `Enter`. Das dauert etwa
-eine Minute, beim ersten Mal auch länger; weiterarbeiten geht, und „Abbrechen“ hält das Modell an. Der neue Text ist
-erst ein Vorschlag: Ins Buch kommt er mit „Übernehmen“, mit „Nicht übernehmen“ bleibt der alte. Wer vorher einen anderen
-Rückblick öffnet oder Base beendet, verliert den Vorschlag.
+eine Minute, beim ersten Mal auch länger; weiterarbeiten geht, solange dieser Rückblick offen ist, und „Abbrechen“ hält
+das Modell an. Der neue Text ist erst ein Vorschlag: Ins Buch kommt er mit „Übernehmen“, mit „Nicht übernehmen“ bleibt
+der alte. Wer einen anderen fertigen Rückblick öffnet, diesen kopiert oder Base beendet, bricht das Schreiben ab und
+verliert einen Vorschlag, der noch wartet.
 
 Was der Wunsch von damals erzählt, gilt als wahr und soll in den Text, etwa „Emma war am zweiten Tag dabei“. Alles
 andere ist eine Anweisung, etwa „kürzer“ oder „mehr vom Essen“; erfinden darf das Modell dafür nichts. Als wahr gilt

@@ -5,7 +5,7 @@
  */
 import { api, reviews } from "./api";
 import { click, seen } from "./books-selftest";
-import { hasFocus, instead, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
+import { ctrlZ, hasFocus, instead, NO_MS, SHOWN_MS } from "./calendar-selftest-tools";
 import { gate, openView, pressKey, sleep, text, until } from "./diagnostics";
 import { t } from "./i18n";
 import { $, pressEnter, typeInto } from "./messages-selftest-tools";
@@ -106,8 +106,10 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     await until("the proposal", ready, SHOWN_MS);
     await book.change(() => click($("review-write-take")));
     const there = (await stored()) === about_chalk && field("text").value === about_chalk && !seen("review-write-wish");
-    const focus = document.activeElement === field("text");
-    return allTrue({ there, focus, back: await book.back(state, 1) });
+    // Not in a text, where the keys would take back what was typed there.
+    const focus = document.activeElement === $("review-write");
+    await book.undo(ctrlZ);
+    return allTrue({ there, focus, back: (await book.state()) === state && field("text").value === before });
   });
 
   await run("written_while_elsewhere", async () => {
@@ -125,6 +127,9 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     });
     await until("the news", () => message().startsWith(t("reviews.write.news.ready", { what })), SHOWN_MS);
     const still = seen("view-tours") && !seen("review-pane");
+    // The button keeps off the words, beside them or below.
+    const [words, show] = [...$("message").children].map((one) => [...one.getClientRects()].at(-1)!) as [DOMRect, DOMRect];
+    const apart = show.top - words.bottom >= 4 || show.left - words.right >= 4;
     click($("message").querySelector("button")!);
     await until("its chapter", () => at() === on && ready(), SHOWN_MS);
     const there = proposed() === about_animal && message() === "";
@@ -136,11 +141,17 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     for (const key of ["ArrowRight", "ArrowLeft", "End", "Home", "ArrowLeft"]) pressKey(key);
     await sleep(NO_MS);
     const stays = at() === on;
+    // From the buttons below it they turn the pages.
+    $("review-write-take").focus();
+    pressKey("ArrowRight");
+    await until("the next page", () => at() === on + 1, SHOWN_MS);
+    pressKey("ArrowLeft");
+    await until("the proposal", () => at() === on && ready(), SHOWN_MS);
     click($("review-write-keep"));
     click($("review-write-close"));
     const closed = !seen("review-write-wish") && document.activeElement === $("review-write");
     await book.undo();
-    return allTrue({ still, there, in_sight, focus, stays, closed });
+    return allTrue({ still, apart, there, in_sight, focus, stays, closed }, { words, show });
   });
 
   await run("written_while_a_photo_is_chosen", async () => {

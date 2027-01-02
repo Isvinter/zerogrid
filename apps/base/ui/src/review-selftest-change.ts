@@ -287,12 +287,13 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     const before = await book.state();
     enterOn($("review-photo"));
     await until("photos to choose", () => tiles("kept").length > 0 && chosen()?.startsWith("photo:") === true, SHOWN_MS);
+    const one_name = text("review-photo") === text("review-photo-other");
     const no_way_out = !shown($("review-photo-out")) && text("review-photos").includes(t("reviews.photo.kept.book"));
     const tile = tiles("kept").find((one) => one.getAttribute("aria-pressed") !== "true")!;
     const made = await book.change(() => click(tile));
     const there = photosOn(made, 0)[0] === tile.dataset.photo;
     pressKey("Escape");
-    return allTrue({ no_way_out, there, focus: focused() === "review-photo", back: await book.back(before, 1) });
+    return allTrue({ one_name, no_way_out, there, focus: focused() === "review-photo", back: await book.back(before, 1) });
   });
 
   await run("crop_moved", async () => {

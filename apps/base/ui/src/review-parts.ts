@@ -76,7 +76,7 @@ export class ReviewParts implements PageTools<MadeReview> {
     const ofChapter = can.ticks || at === 0 ? "" : t("reviews.edit.colour.chapter");
     for (const one of this.colours) one.title = ofChapter;
     this.photo.hidden = can.photo === null;
-    if (can.photo !== null) say(this.photo, t(`reviews.edit.photo.${can.photo}`));
+    if (can.photo !== null) say(this.photo, t(can.photo === "choose" ? "reviews.edit.photo.choose" : "reviews.photo.other"));
     this.insert.hidden = !can.insert;
     this.remove.hidden = !can.remove;
     this.hide.hidden = can.hide === null;

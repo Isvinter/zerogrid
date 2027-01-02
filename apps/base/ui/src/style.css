@@ -307,7 +307,9 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
 #action-bar .zg-action-bar-title { padding-right: 40px; }
 #message { margin: 0; min-height: 1.4em; color: var(--danger); overflow-wrap: anywhere; }
 #message.info { color: var(--muted); }
-#message button { margin-left: 8px; }
+/* A button below the text keeps off it. One beside it stays where it was, as the message begins that much higher. */
+#message button { margin: 4px 0 0 8px; }
+#message:has(> button) { margin-top: -4px; }
 /* Label and value on one line, the slider below over the full width. */
 #route-options .field { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; }
 #route-options input[type="range"] { grid-column: 1 / -1; grid-row: 2; width: 100%; min-width: 0; margin: 0; }

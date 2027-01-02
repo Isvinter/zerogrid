@@ -14,6 +14,10 @@ import { chapterName, pageActions, proposedText, writing, type TextKey } from ".
 
 export type ReviewActs = PageActs<MadeReview, ReviewChange, TextKey>;
 
+/** What "Wie vorgeschlagen" brings back. */
+const PROPOSED = {
+  title: "reviews.edit.proposed.made", below: "reviews.edit.proposed.made", text: "reviews.edit.proposed.text", place: "reviews.edit.proposed.place",
+} as const;
 const LABELS = { title: "reviews.edit.title", below: "reviews.edit.below", text: "reviews.edit.text", place: "reviews.edit.place" } as const;
 
 /** Something the user can see. */
@@ -33,6 +37,7 @@ export class ReviewTexts {
     this.rows = (["title", "below", "text", "place"] as const).map((key) => {
       const back = button(`review-proposed-${key}`, t("reviews.edit.proposed"));
       back.setAttribute("aria-label", t("reviews.edit.proposed.named", { what: t(LABELS[key]) }));
+      back.title = t(PROPOSED[key]);
       back.addEventListener("click", () => {
         const text = this.shown && proposedText(this.shown.made, this.shown.at, key);
         if (text !== null) acts.write(key, text);
@@ -42,7 +47,6 @@ export class ReviewTexts {
       return { key, box: boxes[key], row, back };
     });
     this.el.append(...this.rows.map(({ row }) => row), writer.el);
-    writer.field = boxes.text.querySelector("textarea");
     writer.take = (text) => acts.write("text", text);
   }
 
@@ -84,9 +88,8 @@ const nothing = (): Waiting => ({ wishes: new Map(), opened: new Set(), unchecke
 /** One text at a time. The others of the review wait at their chapters, until it is left. */
 export class ReviewWriter {
   readonly el = make("div", "book-panel");
-  /** Takes the proposal over, and the field it comes in. */
+  /** Takes the proposal over. */
   take: (text: string) => void = () => undefined;
-  field: HTMLElement | null = null;
   private readonly rewrites: Rewrites<number>;
   private work: PageWork<MadeReview> | null = null;
   /** That of the page in sight; `null`: it has no text that can be written. */
@@ -252,7 +255,7 @@ export class ReviewWriter {
     if (this.chapter !== null) this.rewrites.stop(String(this.chapter)).catch((e) => this.host.showError(e));
   }
 
-  /** Takes the proposal over, or not: then another one can be asked for. */
+  /** Takes the proposal over, or not: then another one can be asked for. In the field of the text Strg+Z would be for what is typed there. */
   private answer(takes: boolean): void {
     const { chapter } = this;
     const rewrite = chapter === null ? undefined : this.rewrites.at(String(chapter));
@@ -263,7 +266,7 @@ export class ReviewWriter {
       this.take(rewrite.text);
     }
     this.draw();
-    (takes ? (this.field ?? this.open) : this.wish).focus({ preventScroll: true });
+    (takes ? this.open : this.wish).focus({ preventScroll: true });
   }
 
   /** The model began, was told to stop, or is done. */
