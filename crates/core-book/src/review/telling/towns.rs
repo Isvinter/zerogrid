@@ -6,8 +6,12 @@ use super::super::named::TOWN_M;
 use super::super::{LinePoint, PhotoFrom, Place, ReviewFlight, ReviewPhoto, ReviewTour, Standing};
 use super::metres;
 
+/// So far apart two recordings of a day may end and begin and are still one way, with a break
+/// after which somebody forgot to go on recording.
+const BREAK_M: f64 = 25_000.0;
+
 pub(in crate::review) enum Towns<'a> {
-    /// From where to where one of its tours went.
+    /// From where to where one of its tours went, or several that are one way.
     Way(&'a Place, &'a Place),
     At(&'a Place),
     None,
@@ -37,14 +41,22 @@ impl<'a> Towns<'a> {
                 None => ways.push((id, town, town)),
             }
         }
-        // Partly by car nobody knows which part.
-        let counts = |id: Uuid| {
-            let tour = tours.iter().find(|tour| tour.id == id);
-            tour.is_some_and(|tour| tour.standing == Standing::Counts)
-        };
-        let mut far = ways.iter().filter(|(_, from, to)| from.name != to.name);
-        if let Some((_, from, to)) = far.find(|(id, ..)| counts(*id)) {
-            return Towns::Way(from, to);
+        let mut tours = tours.to_vec();
+        tours.sort_by_key(|tour| (tour.start, tour.id));
+        for one_way in tours.chunk_by(|a, b| goes_on(a, b)) {
+            // Partly by car nobody knows which part.
+            let counts = one_way
+                .iter()
+                .filter(|tour| tour.standing == Standing::Counts);
+            let parts = counts.filter_map(|tour| ways.iter().find(|(id, ..)| *id == tour.id));
+            let parts: Vec<_> = parts.collect();
+            if let [(_, from, _), ..] = parts[..]
+                && let [.., (_, _, to)] = parts[..]
+                && parts.iter().any(|(_, from, to)| from.name != to.name)
+                && from.name != to.name
+            {
+                return Towns::Way(from, to);
+            }
         }
         // In the evening somebody may have been far from the tour.
         let on_it = |town: &&&Place| tours.iter().any(|tour| is_on(&tour.line, town));
@@ -81,6 +93,15 @@ impl<'a> Towns<'a> {
     pub fn at(town: Option<&'a Place>) -> Self {
         town.map_or(Towns::None, Towns::At)
     }
+}
+
+/// Whether the second recording goes on with the way of the first.
+fn goes_on(first: &ReviewTour, second: &ReviewTour) -> bool {
+    let count = [first, second].map(|tour| tour.standing == Standing::Counts);
+    let gap = first.line.last().zip(second.line.first());
+    count == [true; 2]
+        && first.activity == second.activity
+        && gap.is_some_and(|(end, start)| metres(end.at, start.at) <= BREAK_M)
 }
 
 fn is_near(at: [f64; 2], town: &Place) -> bool {
