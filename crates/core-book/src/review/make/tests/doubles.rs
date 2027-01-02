@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 use crate::review::ReviewPhoto;
+use crate::review::testing::at;
 
 /// Finds these unsuitable, will say nothing of those, and likes all others.
 #[derive(Default)]
@@ -244,4 +245,44 @@ fn a_photo_that_is_fit_or_of_no_page_keeps_nothing_out() {
         let (review, _) = made.unwrap();
         assert!(review.photos.contains_key(&double));
     }
+}
+
+/// What shows the same as a taken-out photo makes no pages either: else the chapters would
+/// share them in another way.
+#[test]
+fn the_chapters_share_the_pages_without_the_doubles() {
+    needs_ffmpeg!();
+    let mut input = Files::year(40).input;
+    for week in 0..3 {
+        let (ski, away) = (date(2, 2 + 7 * week), date(6, 10 + week));
+        let id = 20_000 + 100 * u128::from(week);
+        input.photos.extend(views(id, ski, 25, "Skitour", km(90.0)));
+        input.photos.extend(people(id + 1_000, away, 25, km(150.0)));
+    }
+    let mut middle = Vec::new();
+    for day in 3..=6 {
+        let photos = input.photos.iter_mut();
+        let of_tour = 100 * day..100 * day + 21;
+        let photos = photos.filter(|p| of_tour.contains(&p.offer.id.as_u128()));
+        for (number, photo) in photos.enumerate() {
+            photo.offer.taken = at(date(8, day as u8), 600);
+            photo.offer.taken.0 += number as i64 * 200_000;
+            let group = number / 7;
+            let words = ["Brot", "Kanne", "Decke"].map(|word| format!("{word}{group}"));
+            photo.words = words.into();
+            photo.words.push(format!("Ding{number}"));
+            if number % 7 == 3 {
+                middle.push(photo.offer.id);
+            }
+        }
+    }
+    assert_eq!(middle.len(), 12);
+    let files = Files::of(input);
+    let mut done = ReviewDone::default();
+    made(&files, &[], None, &mut done);
+    let refused = middle.iter().map(|photo| (*photo, None));
+    done.photos.marks.extend(refused);
+    let (before, _) = made(&files, &[], None, &mut done);
+    let (after, _) = made(&files, &middle, None, &mut done);
+    assert!(after == before);
 }
