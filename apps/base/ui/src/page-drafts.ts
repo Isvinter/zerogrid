@@ -49,14 +49,18 @@ export class PageDrafts<K extends string> {
     this.host = host;
   }
 
-  /** The work as it is now, and the page in sight; what is being typed stays. */
-  show(at: number, read: Read<K>): void {
+  /**
+   * The work as it is now, and the page in sight; what is being typed stays. `turned`: by
+   * the user. Who is led there by a change is about to take that back, not a text that
+   * could not be stored before.
+   */
+  show(at: number, read: Read<K>, turned: boolean): void {
     const other = at !== this.at;
     // Who types on would do so in the text of the page that comes now.
     if (other) this.host.letGo();
     this.at = at;
     this.read = read;
-    if (other) this.commit(this.works ? "all" : "page");
+    if (other) this.commit(!turned ? null : this.works ? "all" : "page");
     else this.fill();
   }
 
@@ -88,8 +92,8 @@ export class PageDrafts<K extends string> {
   /**
    * Stores what was typed. What could not be stored before is not sent each time, as
    * every fault is told and an undo would be meant for it: only with `again`, then
-   * that of the page in sight or all of it. So does another page coming into sight, with
-   * all of it once anything else could be stored.
+   * that of the page in sight or all of it. So does turning to another page, with all of
+   * it once anything else could be stored.
    */
   commit(again: "page" | "all" | null = null): void {
     for (const draft of this.drafts) if (again === "all" || (again === "page" && draft.at === this.at)) draft.failed = false;

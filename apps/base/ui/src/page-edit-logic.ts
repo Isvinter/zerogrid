@@ -182,7 +182,7 @@ export function photoActions<M extends Paged>(
 }
 
 /** The field that is meant, or the error the core has if something else is there by now. */
-function meant(outdated: string, { pages }: Paged, at: number, key: string): { field: number; seen: string | null } {
+function meant([outdated]: PageKind<Paged, unknown, string>["outdated"], { pages }: Paged, at: number, key: string): { field: number; seen: string | null } {
   const field = fieldAt(pages[at], key);
   if (field < 0) throw { code: outdated, message: "the place is not there any more" };
   return { field, seen: fieldsOf(pages[at])[field]!.photo };

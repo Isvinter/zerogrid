@@ -59,7 +59,7 @@ const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.str
 
 /** The cover, then a sheet for each month: none ever comes or goes. */
 export const calendarKind: PageKind<MadeCalendar, CalendarEdit, TitleField> = {
-  outdated: "calendar_changed",
+  outdated: ["calendar_changed"],
   texts: (made, at) =>
     at !== 0
       ? []

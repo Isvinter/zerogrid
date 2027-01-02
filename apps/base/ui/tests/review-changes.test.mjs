@@ -14,7 +14,7 @@ const { de } = await import("../src/i18n/de.ts");
 const say = (key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
 logic.speakWith(say);
 pages.speakWith(say, () => "de");
-const { reviewKind: kind, insertPage, removePage, hidePage, pagesText } = logic;
+const { reviewKind: kind, insertPage, removePage, hidePage, pagesNews } = logic;
 const KEYS = ["title", "below", "text", "place"];
 
 const tick = async () => { for (let i = 0; i < 40; i++) await null; };
@@ -54,7 +54,7 @@ function does(made, edit) {
 
 async function rig(made = usual()) {
   const [asked, told, sent, steps] = [[], [], [], [made]];
-  let [turner, focus, shown] = [0, null, null];
+  let [turner, focus, shown, said] = [0, null, null, ""];
   const fields = { title: "", below: "", text: "", place: "" };
   const work = () => ({ entry: { id: "r" }, undo: steps.length > 1, made: steps.at(-1) });
   const later = (act) => new Promise((resolve, reject) => asked.push({ answer: () => resolve(act()), fail: (e) => reject(e) }));
@@ -71,7 +71,7 @@ async function rig(made = usual()) {
       editor.show(now, turner);
     },
     reread: (changed) => editor.follow(changed),
-    failed: (e) => told.push(`failed ${e.code}`),
+    failed: (e) => editor.tell(`failed ${e.code}`, true),
     gone: () => false,
     outdated: kind.outdated,
   });
@@ -87,26 +87,29 @@ async function rig(made = usual()) {
   };
   const reading = (now) => (on, key) => kind.texts(now, on).find((one) => one.key === key)?.text ?? null;
   class Editor extends PageChanges {
-    texts = { show: (_id, now, on) => drafts.show(on, reading(now)), follow: (now, pageAfter) => drafts.follow(pageAfter, reading(now)) };
+    texts = { show: (_id, now, on, turned) => drafts.show(on, reading(now), turned), follow: (now, pageAfter) => drafts.follow(pageAfter, reading(now)) };
     finish() { drafts.commit(); }
     leave() { this.finish(); this.chosen = null; }
     lose() { this.chosen = null; }
     settle() {}
     render() {}
-    tell(text) { if (text !== "") told.push(text); }
+    say(text) { said = text; if (text !== "") told.push(text); }
   }
   const goTo = (on) => editor.show(shown, (turner = on));
   const editor = new Editor({ edits, goTo, moved: (on) => (turner = on) }, own, pages);
   shown = await edits.read("r");
   goTo(0);
   return {
-    editor, edits, drafts, told, sent, fields, goTo,
+    editor, edits, drafts, told, sent, fields, goTo, steps,
+    /** What stands there now. */
+    said: () => said,
     made: () => steps.at(-1),
     /** As the page with this name. */
     open: (id) => goTo(at(shown.made, id)),
     sight: () => shown.made.pages[turner].id,
     focus: () => focus,
     enter: (key) => (focus = key),
+    leave,
     keys: (more) => {
       if (focus === null) return;
       editor.went();
@@ -123,13 +126,9 @@ async function rig(made = usual()) {
   };
 }
 
-/** "Fotoseite einfügen", as the button does it. */
-async function insert(r) {
-  const before = r.made();
-  const now = await r.editor.change(insertPage);
-  if (now !== null) r.goTo(now + 1);
-  r.editor.tell(pagesText(before, r.made(), 0));
-}
+/** "Fotoseite einfügen" and a tick of "Seiten im Buch", as `review-parts.ts` does it. */
+const insert = (r) => r.editor.change(insertPage, pagesNews(true));
+const hide = (r, page) => r.editor.change((now) => hidePage(now, page, true), pagesNews(false));
 
 test("title, text and place are typed, each for its page, and all are stored by turning", async () => {
   const r = await rig();
@@ -194,6 +193,50 @@ test("a page that is put in comes into sight; who types stays and finds all of i
   assert.deepEqual([place("c0-p0"), place("c0-a0")], ["Am Hafen von Musterstadt", ""]);
 });
 
+test("that a text was refused is not wiped by the page that is put in after it, and nobody is led away", async () => {
+  const r = await rig();
+  r.open("c0-p0");
+  const count = r.made().pages.length;
+  r.enter("place");
+  r.keys("!");
+  // The click on the button takes the focus from the field.
+  r.leave();
+  void insert(r);
+  await r.answer("review_photo");
+  await r.answer();
+  assert.deepEqual([r.told, r.said()], [["failed review_photo"], "failed review_photo"]);
+  assert.deepEqual([r.sight(), r.fields.place, r.made().pages.length], ["c0-p0", "Am Hafen!", count + 1]);
+  // What is taken back is the page, not the text.
+  assert.deepEqual([r.waits(), r.sent.length], [0, 2]);
+  void r.editor.undo();
+  await r.answer();
+  assert.equal(r.made().pages.length, count);
+});
+
+test("a page is told when it is put in, and then what was refused behind it", async () => {
+  const r = await rig();
+  r.open("c0-p0");
+  void insert(r);
+  await tick();
+  r.enter("place");
+  r.keys("!");
+  r.leave();
+  await r.answer();
+  assert.deepEqual(r.told, ["Eingefügt: Kapitel 1, Fotoseite 2."]);
+  await r.answer("review_photo");
+  assert.deepEqual([r.told.slice(1), r.said(), r.sight()], [["failed review_photo"], "failed review_photo", "c0-p0"]);
+});
+
+test("of quick clicks on the ticks the one that is refused is told, wherever it stands in the line", async () => {
+  for (const refused of [0, 1, 2]) {
+    const r = await rig();
+    for (const page of ["numbers", "map", "closing"]) void hide(r, page);
+    for (const i of [0, 1, 2]) await r.answer(i === refused ? "review_values_away" : undefined);
+    assert.equal(r.said(), "failed review_values_away");
+    assert.equal(r.told.length, refused + 1);
+  }
+});
+
 test("of a page that is removed the next one takes the place, and nobody types on in its text", async () => {
   const r = await rig();
   r.open("c1-p0");
@@ -235,6 +278,18 @@ test("the map hidden by its button makes room for the next page, and taken back 
   await r.answer();
   assert.deepEqual([r.sight(), at(before, "c0")], ["map", here]);
   assert.deepEqual(r.told, ["Zurückgenommen: ausgeblendete Seite"]);
+});
+
+test("after a change for a page that is not there any more the book is read again", async () => {
+  const r = await rig();
+  r.open("c1-p1");
+  const before = r.made();
+  // Somebody took the page out meanwhile, with another window of Base.
+  void r.editor.change(removePage);
+  await tick();
+  r.steps.push(but(before, { "c1-p1": null }));
+  await r.answer("review_not_in_book");
+  assert.deepEqual([r.said(), r.sight(), r.waits()], ["failed review_not_in_book", "closing", 0]);
 });
 
 test("a title that is emptied comes back as it was proposed, a text stays empty", async () => {

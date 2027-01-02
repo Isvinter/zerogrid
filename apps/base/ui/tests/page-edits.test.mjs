@@ -27,7 +27,7 @@ function rig() {
       opened.push(reopened);
     },
     gone: (e) => e.code === "not_found",
-    outdated: "calendar_changed",
+    outdated: ["calendar_changed"],
   });
   const add = (id, word) => () => later(`${word} ${id}`, () => (stored.set(id, [...(stored.get(id) ?? []), word]), at(id)));
   /** Takes back the last word, if there is one. */

@@ -22,7 +22,7 @@ import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
 import type { FlushResult } from "./notes";
-import { codeOf, PageEdits } from "./page-edits";
+import { isOneOf, PageEdits } from "./page-edits";
 import type { Section } from "./shell";
 
 export interface CalendarHost extends WorkHost {
@@ -257,7 +257,7 @@ export class CalendarView extends WorkView<CalendarEntry, RunningCalendar, OpenC
   private notChanged(e: unknown, { entry }: OpenCalendar, reopened: boolean): void {
     const text = this.describe(e);
     const there = this.hasPages() && this.shown?.entry.id === entry.id;
-    if (there) this.editor.tell(reopened && codeOf(e) === calendarKind.outdated ? `${text} ${t("calendars.edit.reopened")}` : text, true);
+    if (there) this.editor.tell(reopened && isOneOf(calendarKind.outdated, e) ? `${text} ${t("calendars.edit.reopened")}` : text, true);
     else {
       this.elsewhere = t("calendars.edit.elsewhere", { title: this.titleOf(entry), text });
       this.host.showMessage(this.elsewhere, "error");

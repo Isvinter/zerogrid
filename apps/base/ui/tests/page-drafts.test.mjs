@@ -25,7 +25,7 @@ function rig(...pages) {
     focus = null;
     drafts.commit();
   };
-  const show = (now, on = at) => drafts.show((at = on), read((work = now)));
+  const show = (now, on = at, turned = false) => drafts.show((at = on), read((work = now)), turned);
   show(work);
   return {
     drafts,
@@ -34,7 +34,9 @@ function rig(...pages) {
     show,
     leave,
     /** As the editor does it: what was typed is stored before the other page comes. */
-    turn: (to) => (drafts.commit(), show(work, to)),
+    turn: (to) => (drafts.commit(), show(work, to, true)),
+    /** A change leads there, or takes back what was there. */
+    lead: (to) => (drafts.commit(), show(work, to)),
     enter: (key) => (focus = key),
     keys: (more) => focus !== null && drafts.type(focus, (fields[focus] += more)),
     type: (key, text) => drafts.type(key, (fields[key] = text)),
@@ -162,12 +164,18 @@ test("a text that could not be stored is not sent with every turn, only when its
 
 test("a text that could not be stored goes with the next turn once a change was stored, wherever its page is", async () => {
   const pages = [{ title: "Im Mai" }, { title: "Im Juni" }, { title: "Im Juli" }];
-  const { type, turn, answer, sent, become } = rig(...pages);
+  const { type, turn, lead, answer, sent, become } = rig(...pages);
   type("title", "Am Meer");
   turn(1);
   await answer(false);
   // It works again, but the change itself is no reason to send it: it may be one that is taken back.
   become(pages, [0, 1, 2]);
+  assert.deepEqual(sent(), []);
+  // Nor is the page it leads to, also if it is the one with the text, or the one in sight goes.
+  lead(0);
+  lead(1);
+  become(pages.slice(0, 1), [0, null, null]);
+  become(pages, [0]);
   assert.deepEqual(sent(), []);
   turn(2);
   assert.deepEqual(sent(), [[0, "title", "Am Meer"]]);

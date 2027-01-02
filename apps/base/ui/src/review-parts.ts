@@ -9,7 +9,7 @@ import { CountButtons } from "./page-buttons";
 import type { PageTools, PageWork } from "./page-kind";
 import { say } from "./people-cards";
 import {
-  asProposed, countTo, hidePage, insertPage, MOST_PHOTOS, nextColour, nextCut, pageActions, pagesText, removePage, type TextKey,
+  asProposed, countTo, hidePage, insertPage, MOST_PHOTOS, nextColour, nextCut, pageActions, pagesNews, removePage, type TextKey,
 } from "./review-edit-logic";
 import { ReviewTexts, type ReviewActs, type ReviewWriter } from "./review-texts";
 
@@ -32,7 +32,6 @@ export class ReviewParts implements PageTools<MadeReview> {
   private readonly optional: OptionalPages;
   readonly beside = button("review-proposed", t("reviews.edit.proposed"));
   readonly parts: readonly HTMLElement[];
-  private work: PageWork<MadeReview> | null = null;
 
   constructor(
     boxes: Readonly<Record<TextKey, HTMLElement>>,
@@ -65,7 +64,6 @@ export class ReviewParts implements PageTools<MadeReview> {
 
   /** Everything is changed in place: a button replaced between press and release would lose its click. */
   render(work: PageWork<MadeReview>, at: number, photo: boolean): void {
-    this.work = work;
     const can = pageActions(work.made, at);
     say(this.hint, photo ? "" : can.hint);
     this.count.render(can.count);
@@ -88,19 +86,9 @@ export class ReviewParts implements PageTools<MadeReview> {
     this.optional.render(work, can.ticks && !photo);
   }
 
-  /** A change that puts a page in or takes one out, which is told. `next`: the page behind is the new one, for who waits for it. */
-  private async turn(edit: Edit, next = false): Promise<void> {
-    const id = this.work?.entry.id;
-    const asked: { of?: MadeReview; at: number } = { at: 0 };
-    const at = await this.acts.change((now, on) => {
-      const change = edit(now, on);
-      if (change !== null) Object.assign(asked, { of: now, at: on });
-      return change;
-    });
-    if (asked.of === undefined || this.work === null || this.work.entry.id !== id) return;
-    if (next && at !== null) this.acts.goTo(at + 1);
-    const text = pagesText(asked.of, this.work.made, asked.at);
-    if (text !== "") this.acts.tell(text);
+  /** A change that puts a page in or takes one out. */
+  private turn(edit: Edit, next = false): Promise<void> {
+    return this.acts.change(edit, pagesNews(next));
   }
 }
 

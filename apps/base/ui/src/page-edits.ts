@@ -22,8 +22,8 @@ export interface PageEditsHost<O> {
   failed(e: unknown, work: O, reopened: boolean): void;
   /** The error says that the work is deleted, or its account closed. */
   gone(e: unknown): boolean;
-  /** The code of a change that was made for something else than is there by now. */
-  outdated: string;
+  /** The codes of a change that was made for something else than is there by now. */
+  outdated: readonly string[];
 }
 
 /** A work before and after a change. */
@@ -56,6 +56,8 @@ interface Line {
 }
 
 export const codeOf = (e: unknown): unknown => (e as { code?: unknown } | null)?.code;
+/** Whether an error has one of these codes. */
+export const isOneOf = (codes: readonly string[], e: unknown): boolean => codes.some((code) => code === codeOf(e));
 const isSame = (a: Opened, b: Opened): boolean => JSON.stringify([a.undo, a.made]) === JSON.stringify([b.undo, b.made]);
 
 /**
@@ -129,7 +131,7 @@ export class PageEdits<O extends Opened> {
           return null;
         }
         // The page may show something else than the work: `io` can come after it was stored.
-        const unsure = codeOf(e) === this.host.outdated || codeOf(e) === "io";
+        const unsure = isOneOf(this.host.outdated, e) || codeOf(e) === "io";
         const now = unsure ? await this.host.open(id).catch(() => null) : null;
         if (!isOpen()) return null;
         if (now !== null && codeOf(e) === "io" && !isSame(before, now)) return made(now);

@@ -7,7 +7,7 @@
 import type { MadeReview, OptionalReviewPage, ReviewCandidates, ReviewChange, ReviewPage, ReviewPageName, ReviewText } from "./api";
 import type { Rewrite } from "./book-edits";
 import type { MessageKey } from "./i18n";
-import type { PageKind } from "./page-kind";
+import type { News, PageKind } from "./page-kind";
 
 type Say = (key: MessageKey, values?: Record<string, string | number>) => string;
 let say: Say = (key) => key;
@@ -145,7 +145,7 @@ function cameAndWent(before: MadeReview, after: MadeReview): { came: number; wen
 
 /** Pages come and go, each has an `id` that lasts. */
 export const reviewKind: PageKind<MadeReview, ReviewChange, TextKey> = {
-  outdated: "review_changed",
+  outdated: ["review_changed", "review_not_in_book"],
   // Beside the page only: Base does not tell where they stand on it.
   texts: ({ pages }, at) => (pages[at]?.texts ?? []).map(({ what, text }) => ({ key: what, text, area: null, name: say(TEXTS[what]) })),
   write: ({ pages }, at, key, text) => {
@@ -219,6 +219,11 @@ export function pagesText(before: MadeReview, after: MadeReview, at: number): st
   const hidden = say("reviews.edit.was.hidden", { page: name });
   return before.pages[at]?.page === "cover" ? hidden : `${hidden} ${say("reviews.edit.was.hidden.back")}`;
 }
+
+/** What is told of a change that puts a page in or takes one out. `next`: the page behind is the new one, for who waits for it. */
+export const pagesNews =
+  (next: boolean) =>
+  (before: MadeReview, after: MadeReview, at: number): News => ({ text: pagesText(before, after, at), ...(next ? { goTo: at + 1 } : {}) });
 
 /** A text with the page it stands on. */
 export const textName = ({ pages }: Pick<MadeReview, "pages">, { at, key }: { at: number; key: TextKey }): string =>

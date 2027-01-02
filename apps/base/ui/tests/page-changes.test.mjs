@@ -23,7 +23,7 @@ const madeOf = (pages) => ({ size: { width: 200, height: 200 }, pages });
 const idsOf = ({ pages }) => pages.map(({ id }) => id);
 
 const kind = {
-  outdated: "book_changed",
+  outdated: ["book_changed"],
   texts: ({ pages }, at) => (pages[at]?.title === undefined ? [] : [{ key: "title", text: pages[at].title, area: { x: 0, y: 70, w: 100, h: 8 }, name: "Titel" }]),
   write: (_made, at, _key, text) => ({ write: at, text }),
   put: (_made, at, field, photo) => ({ put: at, field, photo }),
@@ -83,7 +83,7 @@ async function rig(...pages) {
     open: () => later("open", work),
     changed: show,
     reread: (changed) => editor.follow(changed),
-    failed: (e) => told.push(`failed ${e.code}`),
+    failed: (e) => editor.tell(`failed ${e.code}`, true),
     gone: () => false,
     outdated: kind.outdated,
   });
@@ -98,13 +98,13 @@ async function rig(...pages) {
   });
   const reading = (made) => (at, key) => kind.texts(made, at).find((one) => one.key === key)?.text ?? null;
   class Editor extends PageChanges {
-    texts = { show: (_id, made, at) => drafts.show(at, reading(made)), follow: (made, pageAfter) => drafts.follow(pageAfter, reading(made)) };
+    texts = { show: (_id, made, at, turned) => drafts.show(at, reading(made), turned), follow: (made, pageAfter) => drafts.follow(pageAfter, reading(made)) };
     finish() { drafts.commit(); }
     leave() { this.finish(); this.chosen = null; }
     lose() { this.chosen = null; }
     settle() {}
     render() {}
-    tell(text) { if (text !== "") told.push(text); }
+    say(text) { if (text !== "") told.push(text); }
   }
   const goTo = (at) => editor.show(shown, (turner = at));
   const editor = new Editor({ edits, goTo, moved: (at) => (turner = at) }, own, logic);
@@ -143,7 +143,7 @@ async function rig(...pages) {
 }
 
 /** "Fotoseite einfügen": a page after the one in sight, which is turned to. */
-const insert = (r) => r.editor.change((_now, at) => ({ insert: at + 1 })).then((at) => at !== null && r.goTo(at + 1));
+const insert = (r) => r.editor.change((_now, at) => ({ insert: at + 1 }), (_before, _after, at) => ({ text: "Eingefügt", goTo: at + 1 }));
 const remove = (r) => r.editor.change((_now, at) => ({ remove: at }));
 
 test("a page that is put in comes into sight, unless who asked for it types meanwhile", async () => {
@@ -198,7 +198,7 @@ test("who types is not led to what was taken back, which page that was is told",
 test("who types in a page that is removed does not go on in the next one", async () => {
   const r = await rig(page("0", ""), page("1", "Am"), page("2", "Strand"));
   r.goTo(1);
-  const where = remove(r);
+  void remove(r);
   await tick();
   r.enter();
   r.choose("title");
@@ -207,8 +207,6 @@ test("who types in a page that is removed does not go on in the next one", async
   r.keys("afen");
   // Nor is the text of that one chosen, though it has the same name.
   assert.deepEqual([r.at(), r.focus(), r.field(), r.editor.chosen], [1, null, "Strand", null]);
-  // It was made, but there is no page to go to.
-  assert.equal(await where, null);
   r.editor.finish();
   await tick();
   assert.deepEqual([r.titles(), r.sent.length], [["", "Strand"], 1]);
@@ -269,12 +267,12 @@ test("two empty pages that were put in are told apart", async () => {
   }
   // Both look the same. What is typed in the second one stays there when the first one goes.
   r.goTo(2);
-  const where = r.editor.change(() => ({ remove: 1 }));
+  void r.editor.change(() => ({ remove: 1 }));
   await tick();
   r.enter();
   r.keys("Am Hafen");
   await r.answer();
-  assert.deepEqual([r.at(), r.focus(), r.field(), await where], [1, "title", "Am Hafen", null]);
+  assert.deepEqual([r.at(), r.focus(), r.field()], [1, "title", "Am Hafen"]);
   r.drafts.commit();
   await tick();
   await r.answer();
@@ -344,12 +342,57 @@ test("once something else was stored a text that failed goes with the next turn,
   await tick();
   assert.deepEqual(r.sent.slice(2), ["undo"]);
   await r.answer();
-  assert.deepEqual(r.titles(), ["Am", "See", "Berg"]);
-  r.goTo(2);
+  // It led to another page: that is no turning either, and the next undo is not for the text.
+  assert.deepEqual([r.at(), r.titles(), r.sent.slice(3)], [2, ["Am", "See", "Berg"], []]);
+  r.goTo(1);
   await tick();
   assert.deepEqual(r.sent.slice(3), [{ write: 0, text: "Am Hafen" }]);
   await r.answer();
   assert.deepEqual([r.titles()[0], await r.drafts.unstored()], ["Am Hafen", null]);
+});
+
+test("a page that comes or goes does not send a text that failed", async () => {
+  const setup = async () => {
+    const r = await rig(page("1", "Am"), page("2", "See"), page("3", "Berg"));
+    r.enter();
+    r.keys(" Hafen");
+    r.editor.finish();
+    await tick();
+    await r.answer("book_photo_gone");
+    return r;
+  };
+  const r = await setup();
+  void insert(r);
+  await tick();
+  await r.answer();
+  assert.deepEqual([r.at(), r.sent.slice(1)], [1, [{ insert: 1 }]]);
+  // So that is what is taken back. The page that takes the place of the one in sight is the one with the text.
+  void r.editor.undo();
+  await tick();
+  await r.answer();
+  assert.deepEqual([r.titles(), r.sent.slice(2)], [["Am", "See", "Berg"], ["undo"]]);
+  assert.deepEqual(await r.drafts.unstored(), { at: 0, key: "title" });
+
+  const other = await setup();
+  other.goTo(1);
+  void remove(other);
+  await tick();
+  await other.answer();
+  assert.deepEqual([other.at(), other.sent.slice(1)], [1, [{ remove: 1 }]]);
+});
+
+test("what an undo took back is told when it is made, and never in place of what went wrong after it", async () => {
+  const r = await rig(page("1", "Am"), page("2", "See"));
+  void r.editor.change(() => ({ write: 1, text: "Meer" }));
+  await tick();
+  await r.answer();
+  void r.editor.undo();
+  void r.editor.change(() => ({ write: 0, text: "x" }));
+  await tick();
+  await r.answer();
+  assert.deepEqual(r.told, ["Zurückgenommen: Titel"]);
+  await r.answer("book_photo_gone");
+  assert.deepEqual(r.told.slice(1), ["failed book_photo_gone"]);
 });
 
 test("pages that are others when the work is read again take along what is meant", async () => {

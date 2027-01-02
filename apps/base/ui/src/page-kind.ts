@@ -62,8 +62,8 @@ export interface Candidate {
 
 /** What a calendar or a review has of its own. `M`: its pages, `E`: a change of it as the core takes it, `K`: the keys of its texts. */
 export interface PageKind<M extends Paged, E, K extends string> {
-  /** The code of the core for a change whose place is not as it was any more. */
-  outdated: string;
+  /** The codes of the core for a change whose place is not as it was any more, or not there. The first one is told where the page finds that out. */
+  outdated: readonly [string, ...string[]];
   /** The texts of a page, as one reads them. */
   texts(made: M, at: number): readonly PageText<K>[];
   /** The change that makes a text of a page this one. */
@@ -137,13 +137,20 @@ export interface PageTools<M> {
   render(work: PageWork<M>, at: number, photo: boolean): void;
 }
 
+/** What is told once a change is made; empty: nothing. `goTo`: the page it leads to, where it is then. */
+export interface News {
+  text: string;
+  goTo?: number;
+}
+
 /**
  * Makes a change of the page in sight. `edit` is asked for it when its turn comes, with
- * the place the page has by then; `null`: there is nothing to change. Resolves to
- * where the page is now, for who goes on from there. `null`: it was not made; or it
- * was, but the page is gone with it, or the user turned to another one or types.
+ * the place the page has by then; `null`: there is nothing to change. `news` is asked as
+ * soon as it is made, with that place. Nobody is led away who turned to another page or
+ * types meanwhile, and nothing is told in place of what went wrong. Resolves when
+ * nothing waits any more.
  */
-export type ChangePage<M, E> = (edit: (now: M, at: number) => E | null) => Promise<number | null>;
+export type ChangePage<M, E> = (edit: (now: M, at: number) => E | null, news?: (before: M, after: M, at: number) => News) => Promise<void>;
 
 /** What those tools can do with the page in sight. */
 export interface PageActs<M, E, K extends string> {
@@ -152,10 +159,6 @@ export interface PageActs<M, E, K extends string> {
   write(key: K, text: string): void;
   /** Chooses the only photo of the page, or the place for it, and shows the photos to choose from. */
   pick(): void;
-  /** Leafs to a page. */
-  goTo(at: number): void;
-  /** Says what came of something. */
-  tell(text: string): void;
 }
 
 /** What a calendar or a review hands in. `O`: what the core answers, the rest as in `PageKind`. */

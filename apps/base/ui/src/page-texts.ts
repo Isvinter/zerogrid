@@ -46,11 +46,11 @@ export class PageTexts<M extends Paged, K extends string> {
     return this.inputs.has(key as K);
   }
 
-  /** The work as it is now, and the page in sight; what is being typed stays, but nobody types on in another page. */
-  show(id: string, made: M, at: number): void {
+  /** The work as it is now, and the page in sight, see `PageDrafts.show`; what is being typed stays, but nobody types on in another page. */
+  show(id: string, made: M, at: number, turned: boolean): void {
     if (this.id !== id) this.forget();
     this.id = id;
-    this.drafts.show(at, this.reading(made));
+    this.drafts.show(at, this.reading(made), turned);
   }
 
   /** Only those the page has are in sight, and none while a place for a photo is chosen (`photo`). */

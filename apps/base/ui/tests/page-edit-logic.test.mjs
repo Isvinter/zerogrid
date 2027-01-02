@@ -19,7 +19,7 @@ const book = (...pages) => ({ size: { width: 200, height: 200 }, pages });
 
 /** A kind whose pages come and go, and with texts on any of them. */
 const kind = {
-  outdated: "book_changed",
+  outdated: ["book_changed"],
   texts: ({ pages }, at) =>
     Object.entries(pages[at]?.texts ?? {}).map(([key, text]) => ({ key, text, area: text === "" ? null : { x: 0, y: 70, w: 100, h: 8 }, name: `Text: ${text}` })),
   put: (_made, at, field, photo, seen) => ({ put: [at, field, photo, seen] }),

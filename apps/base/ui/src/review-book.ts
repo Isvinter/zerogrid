@@ -7,7 +7,7 @@ import { reviews, type OpenReview, type ReviewEntry } from "./api";
 import { CopyDialog } from "./calendar-copy";
 import { t } from "./i18n";
 import type { FlushResult } from "./notes";
-import { codeOf, PageEdits } from "./page-edits";
+import { isOneOf, PageEdits } from "./page-edits";
 import { ReviewEditor } from "./review-edit";
 import { openerOf, reviewKind, textName, type TextKey } from "./review-edit-logic";
 import { printNotes, reviewTitle } from "./review-logic";
@@ -174,7 +174,7 @@ export class ReviewBook {
   private notChanged(e: unknown, { entry }: OpenReview, reopened: boolean): void {
     const text = this.host.describeError(e);
     if (!this.host.hasPages() || this.host.shown()?.entry.id !== entry.id) this.host.tellElsewhere(entry, text);
-    else this.editor.tell(reopened && codeOf(e) === reviewKind.outdated ? `${text} ${t("reviews.edit.reopened")}` : text, true);
+    else this.editor.tell(reopened && isOneOf(reviewKind.outdated, e) ? `${text} ${t("reviews.edit.reopened")}` : text, true);
   }
 
   /** Leafs to the beginning of a chapter, from wherever one is. */

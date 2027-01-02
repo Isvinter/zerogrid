@@ -69,14 +69,12 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
       },
     });
     this.tools = own.tools(this.texts.boxes, {
-      change: (edit) => this.change(edit),
+      change: (edit, news) => this.change(edit, news),
       write: (key, text) => {
         this.went();
         this.texts.put(key, text);
       },
       pick: () => this.pick(),
-      goTo: (at) => host.goTo(at),
-      tell: (text) => this.tell(text),
     });
     this.buttons = new PageButtons(one, kind, {
       undo: () => void this.undo(),
@@ -150,7 +148,7 @@ export class PageEditor<O extends Opened<M>, M extends Paged, E, K extends strin
     return text ?? (made ? null : "change");
   }
 
-  tell(text: string, isError = false): void {
+  protected say(text: string, isError: boolean): void {
     this.said.className = isError ? "book-said" : "gear-note";
     this.said.textContent = text;
     if (isError) this.said.scrollIntoView({ block: "nearest" });
