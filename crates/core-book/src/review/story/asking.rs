@@ -18,14 +18,14 @@ impl Desk<'_> {
     /// Has a chapter written until it keeps the fixed rules and has no worn phrase. Else
     /// a text that has one, and only if there is none, what is left of the better one.
     /// Written again, it has to be another text, and that it does not fall short of what was
-    /// asked for counts as being without such a phrase.
-    pub(super) fn text(&self, draft: &Draft) -> Result<Written, Halt> {
+    /// asked for counts as being without such a phrase. `order`: the first one, and then the
+    /// one that a further try would get.
+    pub(super) fn text(&self, draft: &Draft, order: &mut String) -> Result<Written, Halt> {
         let Some(writer) = self.writers.writer else {
             return Ok(Written::Gone);
         };
         let rules = draft.rules(&self.examples);
         let again = draft.subject.again.as_ref();
-        let mut order = draft.order.clone();
         let (mut rest, mut dull) = (Left::default(), None);
         // How far the dull one is from what was asked for, the lost wish first.
         let mut least = (true, usize::MAX, usize::MAX);
@@ -41,7 +41,7 @@ impl Desk<'_> {
                 break;
             }
             go_on(self.run.stop)?;
-            match writer.write(&order, None) {
+            match writer.write(order, None) {
                 Ok(text) => {
                     let whole = rules.whole(&text);
                     let whole = whole.and_then(|sentences| draft.subject.if_new(sentences));
@@ -75,11 +75,11 @@ impl Desk<'_> {
                             }
                         }
                     }
-                    order = again_order(&draft.order, Some((&text, &reasons.join(" "))));
+                    *order = again_order(&draft.order, Some((&text, &reasons.join(" "))));
                 }
                 Err(ModelError::Answer(_)) => {
                     tried("", &["Die Antwort war nicht zu lesen.".to_owned()]);
-                    order = again_order(&draft.order, None);
+                    *order = again_order(&draft.order, None);
                 }
                 Err(ModelError::Gone(_)) => self.writer_gone.set(true),
             }

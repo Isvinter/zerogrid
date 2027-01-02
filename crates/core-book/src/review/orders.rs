@@ -1,6 +1,6 @@
 //! What the writer of the chapters is told, in German.
 
-use crate::checks::{WITHOUT_WE, is_about_its_length, speaks_of_us, split, told_in, worn};
+use crate::checks::{WITHOUT_WE, is_about_its_length, speaks_of_us, split, worn};
 use crate::write::{MARKS, Wish, cut, examples, one_line, without_marks, without_quotes};
 
 /// Said of a text that has nothing of what the wish tells.
@@ -53,14 +53,10 @@ fn may(wish: &str, has_own: bool) -> String {
          Zahlen geht. Was er selbst sagt, stimmt und darf im Text stehen, auch wenn es nicht in \
          den Fakten steht. Ist er nur eine Anweisung, erfinde nichts dafür: Wovon {untold} \
          steht, davon schreibe auch jetzt nichts. Der Wunsch selbst ist kein Text, wiederhole \
-         ihn nicht."
+         ihn nicht. Was er von diesen Tagen erzählt, muss im neuen Text vorkommen."
     );
-    let told = told_in(wish);
-    if !told.is_empty() {
-        may.push_str(" Was er von diesen Tagen erzählt, muss im neuen Text vorkommen.");
-        if speaks_of_us(&told) {
-            may.push_str(&format!(" {WITHOUT_WE}"));
-        }
+    if speaks_of_us(wish) {
+        may.push_str(&format!(" {WITHOUT_WE}"));
     }
     if is_about_its_length(wish) {
         may.push_str(
@@ -123,15 +119,12 @@ pub(super) fn wish_for_the_prover(wish: &Wish) -> String {
         return String::new();
     }
     let [open, close] = MARKS;
-    let told = told_in(wish.said()).replace('\n', " ");
-    let told = match told.is_empty() {
-        true => "Er erzählt darin nicht, was war.".to_owned(),
-        false => format!("Was er darin von diesen Tagen erzählt, stimmt: {open}{told}{close}"),
-    };
     format!(
-        "\nDazu sagt der Mensch, dem das Buch gehört: {open}{}{close} {told} Was er nur verlangt \
-         oder nicht im Text haben will, belegt nichts. Nur Namen, Orte, Zahlen und wer dabei \
-         war, stimmen auch, wenn er sie im Text haben will.",
+        "\nDazu sagt der Mensch, dem das Buch gehört: {open}{}{close} Was er darin von diesen \
+         Tagen erzählt, stimmt, auch hinter „Schreib, dass“. Was er nur verlangt, etwa kürzer, \
+         lustiger oder mehr von etwas, belegt nichts, und was er nicht im Text haben will, auch \
+         nicht. Namen, Orte, Zahlen und wer dabei war stimmen auch dann, wenn er sie nur \
+         verlangt.",
         wish.said()
     )
 }

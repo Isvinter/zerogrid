@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::small::is_small;
-use super::wished::{folded, told_in};
+use super::wished::folded;
 use super::{BETWEEN, alike, negates, words};
 
 /// So many words in a row are the same words, not only the same facts.
@@ -14,14 +14,13 @@ pub(crate) const WITHOUT_WE: &str = "\
 Sage es ohne „wir“ und „ich“, aber lass es nicht weg: Aus „wir saßen am Abend in …“ \
 wird „der Abend klang in … aus“, aus „wir fuhren nach …“ wird „die Fahrt ging nach …“.";
 
-/// The words by which one knows that a text has what a `wish` tells: of those that neither
-/// the `facts` nor the text of `now` have, else of those that only `now` has not.
-pub(crate) fn news_of(wish: &str, facts: &str, now: &str) -> Vec<String> {
-    let told = told_in(wish);
+/// The words by which one knows that a text has what is `told`: of those that neither the
+/// `facts` nor the text of `now` have, else of those that only `now` has not.
+pub(crate) fn news_of(told: &str, facts: &str, now: &str) -> Vec<String> {
     let of = |known: &str| {
         let known: Vec<String> = words(known).map(folded).collect();
         let is_new = |word: &&str| !known.iter().any(|other| is_kin(other, &folded(word)));
-        let all: Vec<&str> = words(&told).filter(says_much).filter(is_new).collect();
+        let all: Vec<&str> = words(told).filter(says_much).filter(is_new).collect();
         // Names, things and numbers say it; the verb may be another one.
         let things = |word: &&str| !word.starts_with(char::is_lowercase);
         let named: Vec<&str> = all.iter().copied().filter(things).collect();
@@ -90,6 +89,11 @@ pub(super) fn is_us(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::checks::Told;
+
+    fn news_of(wish: &str, facts: &str, now: &str) -> Vec<String> {
+        super::news_of(&Told::of(wish).told, facts, now)
+    }
 
     #[test]
     fn a_text_has_what_is_told_if_some_of_its_words_are_there() {

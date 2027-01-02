@@ -53,6 +53,9 @@ fn a_note_does_not_tell_where_home_is() {
         Some("Erwähne Heimdorf nicht"),
         Some("Lass Heimdorf weg, und schreib mehr vom Eis"),
         Some("Mehr vom Eis, ohne Heimdorf"),
+        // Who only tells it did not ask for it, and it is not missed in the text.
+        Some("In Heimdorf hat es geregnet"),
+        Some("Wir sind in Heimdorf gestartet, schreib lieber am Hafen"),
     ] {
         assert_eq!(with(wish, FACTS, None), without, "{wish:?}");
     }
@@ -61,11 +64,7 @@ fn a_note_does_not_tell_where_home_is() {
 #[test]
 fn what_the_user_says_of_it_may_be_told() {
     let all = Some(text(&[PEAK, AWAY, END]));
-    for wish in [
-        "Los ging es in Heimdorf",
-        "Beginne in Heimdorf. Erwähne den Regen nicht",
-        "In Heimdorf hat es geregnet",
-    ] {
+    for wish in ["Beginne in Heimdorf", "Kürzer. Erwähne Heimdorf."] {
         assert_eq!(with(Some(wish), FACTS, None), all, "{wish}");
     }
     // As the first time: in the keywords, or a place of the chapter with this name.

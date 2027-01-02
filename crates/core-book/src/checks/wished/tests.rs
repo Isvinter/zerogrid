@@ -51,23 +51,38 @@ fn a_word_typed_in_a_hurry_is_known() {
     }
 }
 
-/// Each on a line of its own: what it tells, and behind a "+" what it only asks for.
+/// Each sentence on a line of its own: what it tells, and behind a "+" what its names and
+/// numbers are taken from.
 #[test]
-fn a_wish_falls_into_what_it_tells_and_what_it_asks_for() {
+fn a_wish_falls_into_what_it_tells_and_what_it_names() {
     for (wish, parts) in [
         ("", &[][..]),
         ("kürzer", &["+kürzer"]),
         ("Kürzer, fröhlicher und ohne Regen", &["+Kürzer,"]),
-        (
-            "80 Kilometer am ersten Tag",
-            &["+80 Kilometer am ersten Tag"],
-        ),
-        ("Der Text ist steif", &["+Der Text ist steif"]),
         ("höchstens 2 Sätze", &["+höchstens Sätze"]),
-        ("Paul war dabei", &["Paul war dabei"]),
+        ("Paul war dabei", &["Paul war dabei", "+Paul war dabei"]),
+        (
+            "Es gab Pfannkuchen, Suppe und Eis",
+            &[
+                "Es gab Pfannkuchen, Suppe und Eis",
+                "+Es gab Pfannkuchen, Suppe und Eis",
+            ],
+        ),
         (
             "Erwähne, dass Paul dabei war",
-            &["dass Paul dabei war", "+Erwähne,"],
+            &["dass Paul dabei war", "+Erwähne, dass Paul dabei war"],
+        ),
+        (
+            "Ergänze: Paul war da, aber müde. Bitte kürzer.",
+            &[
+                "Paul war da, aber müde.",
+                "+Ergänze: Paul war da, aber müde.",
+                "+Bitte kürzer.",
+            ],
+        ),
+        (
+            "Paul war müde, schreib das",
+            &["Paul war müde,", "+Paul war müde, schreib das"],
         ),
         (
             "Nenne die 7 Hütten und 3 Gipfel",
@@ -75,24 +90,37 @@ fn a_wish_falls_into_what_it_tells_and_what_it_asks_for() {
         ),
         (
             "Nicht am See, sondern am 4. August. Es waren 12,5 km",
-            &["Es waren 12,5 km", "+sondern am 4. August."],
+            &[
+                "Es waren 12,5 km",
+                "+sondern am 4. August.",
+                "+Es waren 12,5 km",
+            ],
         ),
+        ("Paul war müde. Das bitte nicht erwähnen.", &[]),
         (
-            "Ich möchte, dass es fröhlich ist",
-            &["+Ich möchte,", "+dass es fröhlich ist"],
+            "Paul war müde. Bitte nicht so lang.",
+            &["Paul war müde.", "+Paul war müde."],
         ),
     ] {
         let told = Told::of(wish);
-        let asked = told.asked.lines().map(|line| format!("+{line}"));
-        let all: Vec<String> = told.told.lines().map(str::to_owned).chain(asked).collect();
+        let named = told.named.lines().map(|line| format!("+{line}"));
+        let all: Vec<String> = told.told.lines().map(str::to_owned).chain(named).collect();
         assert_eq!(all, parts, "{wish}");
     }
 }
 
-/// Whether all of a wish but its orders counts as what was, or nothing of it.
+/// Those of the wishes that tell something, or that tell nothing.
+fn these<'a>(wishes: &[&'a str], tell: bool) -> Vec<&'a str> {
+    let wishes = wishes.iter().copied();
+    wishes
+        .filter(|wish| Told::of(wish).told.is_empty() != tell)
+        .collect()
+}
+
+/// Whether something of a wish counts as what was, so that it is missed in a text without it.
 #[test]
-fn only_a_clause_of_what_was_tells() {
-    for wish in [
+fn only_a_sentence_of_what_was_tells() {
+    let tell = [
         // Of the trials and the reviews.
         "Emma war am zweiten Tag auch dabei.",
         "Schreib, dass wir am letzten Abend in der Wirtschaft „Zum Goldenen Anker“ saßen.",
@@ -138,11 +166,31 @@ fn only_a_clause_of_what_was_tells() {
         "Vor dem Regen retteten wir uns in eine Scheune",
         "Die Brücke war gesperrt",
         "Oma hat Karten geschrieben",
-        "Erwähne Paul, der war auch dabei",
-    ] {
-        assert!(!told_in(wish).is_empty(), "{wish}");
-    }
-    for wish in [
+        "Alle mochten es bis auf Paul",
+        "Es ist spät geworden",
+        // With all that is counted up.
+        "Es gab Pfannkuchen, Suppe und Eis",
+        "Wir haben gebadet, gegrillt und gesungen",
+        "Wir waren müde, aber glücklich",
+        "Alle waren nass, müde und glücklich",
+        "Oma hat geweint, vor Freude",
+        // As people speak and type.
+        "am 2. tag gabs regen",
+        "die kette is gerissen",
+        "wir warn alle platt",
+        "Kette gerissen",
+        "Wir haben uns total verfahren",
+        "Paul ist krank geworden",
+        "Am Hafen wars schön",
+        "Dann gings ans Meer",
+        "Paul hats verschlafen",
+        "wir ham viel gelacht",
+        "Zelt geflickt und weiter",
+        "Opa kam kurz vorbei",
+        "Emma kam kurz vor Mitternacht",
+    ];
+    assert!(these(&tell, false).is_empty(), "{:?}", these(&tell, false));
+    let do_not = [
         // Of the trials and the reviews.
         "Nicht so viele Ortsnamen, lieber wie es sich angefühlt hat.",
         "Schreib mehr über die Menschen, die wir getroffen haben.",
@@ -202,13 +250,21 @@ fn only_a_clause_of_what_was_tells() {
         "Du hast das Eis vergessen",
         "Mehr von der nächtlichen Fahrt",
         "Ich hätte gedacht, da kommt mehr vom Meer",
-        // In a doubt: it may be the text that has become so.
-        "Es ist spät geworden",
+        "Das Eis kam zu kurz",
+        "Emma kam kaum vor",
+        "Oma ist zu kurz gekommen",
+        "Lustiger geschrieben",
+        "Der Anfang war langweilig",
+        "Das hatte ich mir anders vorgestellt",
+        // Not missed, though it may tell something.
         "Ich möchte, dass es gemütlich war",
         "Paul war nicht dabei",
-        "Alle mochten es bis auf Paul",
+        "Erwähne Paul, der war auch dabei",
         "",
-    ] {
-        assert_eq!(told_in(wish), "", "{wish}");
-    }
+    ];
+    assert!(
+        these(&do_not, true).is_empty(),
+        "{:?}",
+        these(&do_not, true)
+    );
 }

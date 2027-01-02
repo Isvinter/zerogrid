@@ -27,16 +27,12 @@ fn what_is_left_after_reading_must_be_new() {
     let bad = text(&[PEAK, RAIN, &RAIN.replace("leiser", "starker")]);
     let answer = again(&of(&told, &now, None), &[&*bad; 3], honest);
     assert_eq!(answer.text, None);
-    let answer = again(
-        &of(&told, &now, Some("ohne den Anfang")),
-        &[&*bad; 3],
-        honest,
-    );
+    let answer = again(&of(&told, &now, Some("ohne den Anfang")), &[&*bad], honest);
     assert_eq!(answer.text.as_deref(), Some(PEAK));
     // A short one that is new counts more than a long one that is not.
     let new = "Gegenwind gab es, und im Hafen dann das Eis.";
     let short = text(&[new, RAIN]);
-    let answer = again(&of(&told, &now, None), &[&bad, &short, &short], honest);
+    let answer = again(&of(&told, &now, None), &[&bad, &short], honest);
     assert_eq!(answer.text.as_deref(), Some(new));
 }
 

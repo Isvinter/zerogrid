@@ -46,7 +46,7 @@ impl Subject {
     }
 
     /// What is left of a text is worth this beside another: first that it has what the wish
-    /// tells, then, if it is written again, that few sentences are gone, then its length.
+    /// tells, then, if it is written again, that it has few holes, then its length.
     pub fn worth(&self, sentences: &[String], holes: usize) -> impl Ord + use<> {
         let holes = self.again.as_ref().map(|_| Reverse(holes));
         let is_there = !sentences.is_empty();
@@ -77,7 +77,7 @@ pub(super) struct Draft<'a> {
     pub begun: Option<Left>,
     /// The sentences of the last answer that was of use, with those that fell.
     pub answer: Vec<String>,
-    /// How many sentences the best text has lost.
+    /// How many holes the best text has.
     pub holes: usize,
     /// Its turn is the one it is in, its best text the best so far.
     pub reading: Reading,

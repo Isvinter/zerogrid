@@ -91,11 +91,11 @@ impl ChapterRules<'_> {
         })
     }
 
-    /// What is true because the user says it, and beside it the names and numbers they only
-    /// ask for.
+    /// What is true because the user says it, and beside it where the names and numbers stand
+    /// that they only ask for.
     fn said(&self) -> [String; 2] {
-        let Told { told, asked } = Told::of(self.wish);
-        [format!("{}\n{told}", self.own), asked]
+        let Told { told, named } = Told::of(self.wish);
+        [format!("{}\n{told}", self.own), named]
     }
 
     /// Those of the facts. What the user says is not too much.
@@ -113,13 +113,13 @@ impl ChapterRules<'_> {
             let from_wish = split(self.wish).iter().any(|wish| same(wish, sentence));
             return Err(if from_wish { REPEATED } else { ORDERED }.into());
         }
-        let [told, asked] = self.said();
-        let said = margins_typed(&format!("{told}\n{asked}"));
+        let [told, named] = self.said();
+        let said = margins_typed(&format!("{told}\n{named}"));
         if margins(sentence).iter().any(|one| !said.contains(one)) {
             return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
         }
         let true_too = format!("{}\n{told}", self.known);
-        let known = format!("{true_too}\n{asked}");
+        let known = format!("{true_too}\n{named}");
         numbers_from(sentence, &known, "den Fakten")?;
         if let Some(name) = names::invented(sentence, &known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
@@ -149,7 +149,8 @@ impl ChapterRules<'_> {
         if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
             let reason = "Der Text sagt, was war, nicht, wer es war.";
             // Else the writer would leave out all that was told with it.
-            let how = match is_us(word) && speaks_of_us(&told) {
+            let of_us = speaks_of_us(self.own) || speaks_of_us(self.wish);
+            let how = match is_us(word) && of_us {
                 true => format!(" {WITHOUT_WE}"),
                 false => String::new(),
             };
@@ -277,10 +278,18 @@ impl Left {
         }
     }
 
-    /// How many sentences are gone.
+    /// See [`holes`].
     pub fn holes(&self) -> usize {
-        self.of.len().saturating_sub(self.sentences.len())
+        holes(&self.of, &self.sentences)
     }
+}
+
+/// How many sentences of a text are gone before the last that is `left`: what stands behind a
+/// hole may tell of something else now.
+pub(crate) fn holes(text: &[String], left: &[String]) -> usize {
+    let last = text.iter().rposition(|sentence| left.contains(sentence));
+    let before = &text[..last.unwrap_or_default()];
+    before.iter().filter(|one| !left.contains(one)).count()
 }
 
 /// The sentences that `stays` keeps, told their places. One that refers to a

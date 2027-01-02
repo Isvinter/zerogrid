@@ -42,23 +42,37 @@ fn a_text_with_a_hole_is_asked_for_again() {
 fn at_the_end_the_one_with_the_fewest_holes_is_taken() {
     let told = chapter();
     let of_it = of(&told, PLAIN, None);
-    let two = text(&[FIRST, SECOND, THIRD, "Fünf Hütten lagen auch noch am Weg."]);
-    let one = text(&[GOOD, SECOND]);
+    let two = text(&[FIRST, SECOND, "Fünf Hütten lagen auch noch am Weg.", THIRD]);
+    let one = text(&[GOOD, SECOND, "Der Hafen war das Ziel."]);
+    let of_one = text(&[GOOD, "Der Hafen war das Ziel."]);
     for answers in [
         [&two, &two, &one, &two, &two, &two],
         [&one, &two, &two, &two, &two, &two],
     ] {
         let answer = again(&of_it, &answers.map(|answer| &**answer), honest);
-        assert_eq!(answer.text.as_deref(), Some(GOOD));
+        assert_eq!(answer.text.as_ref(), Some(&of_one));
     }
     // It is the same with what only a prover finds.
-    let two = text(&[FIRST, RAIN, THIRD, &RAIN.replace("leiser", "starker")]);
-    let one = text(&[GOOD, RAIN]);
+    let two = text(&[FIRST, RAIN, &RAIN.replace("leiser", "starker"), THIRD]);
+    let one = text(&[GOOD, RAIN, "Der Hafen war das Ziel."]);
     let answer = again(&of_it, &[&one, &two, &two], honest);
-    assert_eq!(answer.text.as_deref(), Some(GOOD));
+    assert_eq!(answer.text.as_ref(), Some(&of_one));
     // Nor does a longer one count more that has its holes from both.
     let both = text(&[FIRST, SECOND, RAIN, THIRD]);
     let answer = again(&of_it, &[&both, &both, &one, &both, &both], honest);
+    assert_eq!(answer.text, Some(of_one));
+}
+
+/// Where nothing stands behind it, nothing can tell of something else.
+#[test]
+fn what_falls_at_the_end_leaves_no_hole() {
+    let told = chapter();
+    let of_it = of(&told, PLAIN, None);
+    // Found by the prover, and by the fixed rules, which ask once more themselves.
+    let answer = again(&of_it, &[&text(&[GOOD, RAIN])], honest);
+    assert_eq!(answer.text.as_deref(), Some(GOOD));
+    let late = text(&[GOOD, SECOND]);
+    let answer = again(&of_it, &[&late, &late], honest);
     assert_eq!(answer.text.as_deref(), Some(GOOD));
 }
 
@@ -79,8 +93,8 @@ fn a_whole_text_is_taken_before_one_with_a_hole() {
 fn what_is_wished_for_comes_first() {
     let told = chapter();
     let wish = Some("Emma war am zweiten Tag auch dabei.");
-    let emma = "Auch Emma war am zweiten Tag dabei.";
-    let holed = text(&[FIRST, emma, SECOND]);
+    let emma = "Am zweiten Tag war Emma dabei.";
+    let holed = text(&[FIRST, SECOND, emma]);
     let without = text(&[START, END]);
     let of_it = of(&told, PLAIN, wish);
     let answers = [
@@ -102,6 +116,14 @@ fn a_round_without_a_text_is_not_the_last() {
     let of_it = of(&told, &now, None);
     let answer = again(&of_it, &[&holed, &now, &now, &now, GOOD], honest);
     assert_eq!(answer.text.as_deref(), Some(GOOD));
+    // Each order behind one of them says what was wrong with it, also the first of a round.
+    for order in &answer.orders[3..] {
+        assert!(
+            order.contains("Er ging nicht: Diesen Text gibt es schon"),
+            "{order}"
+        );
+        assert!(order.contains("keine Lücke"), "{order}");
+    }
     let answer = again(&of_it, &[&holed, &now, &now, &now, &now, &now], honest);
     assert_eq!(answer.text, Some(text(&[FIRST, THIRD])));
 }
@@ -114,7 +136,7 @@ fn a_sentence_that_was_not_read_leaves_a_hole() {
         true => Err(ModelError::Answer("no".into())),
         false => Ok(Proof::Stands),
     };
-    let holed = text(&[GOOD, THIRD]);
+    let holed = text(&[GOOD, THIRD, "Der Hafen war das Ziel."]);
     let answers = [&*holed, GOOD].map(|answer| Ok(answer.to_owned()));
     let models = Models::new(answers.into(), &proof);
     let made = run(&of(&told, PLAIN, None), &models).unwrap();

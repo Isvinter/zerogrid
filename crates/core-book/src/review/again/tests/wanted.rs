@@ -59,24 +59,22 @@ fn a_text_without_it_is_asked_for_again() {
     for wish in ["kürzer", "mehr vom Essen", "ohne den Regen"] {
         let answer = again(&of(&told, PLAIN, Some(wish)), &[&old], honest);
         assert_eq!(answer.text, Some(old.clone()), "{wish}");
-        assert!(!answer.orders[0].contains("muss im neuen Text vorkommen"));
     }
 }
 
-/// In all rounds, as the one with it has a hole.
 #[test]
 fn among_texts_that_pass_the_one_with_it_is_taken() {
     let told = told();
     let of_it = of(&told, PLAIN, Some(INN));
     let old = &*text(&[START, PEAK, END]);
-    // With rain the first has something wrong; the others have all but the wish.
-    let first = &*text(&[START, EVENING, RAIN]);
+    // With rain the first has a hole; the others have all but the wish.
+    let first = &*text(&[START, RAIN, EVENING]);
     let answer = again(&of_it, &[first, old, old, old, old, old, old], honest);
     assert_eq!(answer.text, Some(text(&[START, EVENING])));
     // So it is with what the fixed rules leave of two.
     let wrong = END.replace("300", "310");
-    let first = &*text(&[EVENING, START, &wrong]);
-    let second = &*text(&[START, PEAK, &wrong]);
+    let first = &*text(&[EVENING, &wrong, START]);
+    let second = &*text(&[START, &wrong, PEAK]);
     let answer = again(
         &of_it,
         &[first, second, second, first, first, second],
@@ -91,7 +89,7 @@ fn what_is_left_with_it_is_taken_before_a_whole_text_without() {
     let told = told();
     let of_it = of(&told, PLAIN, Some(INN));
     let wrong = END.replace("300", "310");
-    let first = &*text(&[START, EVENING, &wrong]);
+    let first = &*text(&[START, &wrong, EVENING]);
     let old = &*text(&[START, PEAK, END]);
     let mut answers = [old; 9];
     answers[0] = first;
@@ -124,7 +122,7 @@ fn shorter_is_not_broken() {
 fn each_attempt_can_be_read_later() {
     let told = told();
     let bad = text(&[START, WE]);
-    let rain = text(&[START, EVENING, RAIN]);
+    let rain = text(&[START, RAIN, EVENING]);
     let good = text(&[START, EVENING]);
     let proof = |facts: &str, sentence: &str| match honest(facts, sentence) {
         true => Ok(Proof::Stands),

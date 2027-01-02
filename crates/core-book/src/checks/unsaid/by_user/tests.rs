@@ -9,42 +9,28 @@ fn may(keywords: &str, own: &str, wish: &str) -> bool {
     unsaid.in_it(TEXT).is_none()
 }
 
+/// It is private, so only an order with nothing else beside it is sure enough.
 #[test]
-fn a_wish_that_tells_of_a_place_near_home_releases_it() {
+fn a_plain_order_for_a_place_near_home_releases_it() {
     for wish in [
-        "Los ging es in Heimdorf",
-        "Beginne in Heimdorf",
-        "Der Start war in Heimdorf, dann kam der Regen",
         "Erwähne Heimdorf",
+        "Beginne in Heimdorf",
+        "Nenn Heimdorf ruhig",
         "Erwähne bitte auch Heimdorf und das Musterjoch",
+        "Erwähne das Musterjoch und Heimdorf",
         "Erzähle mehr von Heimdorf",
         "Beschreibe den Weg nach Heimdorf",
-        "Kürzer. Los ging es in Heimdorf.",
-        "Erwähne den Regen nicht. Los ging es in Heimdorf.",
-        "Los ging es in Heimdorf. Bitte nicht so lang.",
-        "Paul kam mit dem Rad aus Heimdorf",
-        "Der Weg von Heimdorf nach Musterau war lang",
-        "Heimdorf soll vorkommen",
+        "Ergänze den Start in Heimdorf",
         "Mehr von Heimdorf",
+        "Heimdorf soll vorkommen",
         "Heimdorf bitte erwähnen",
         "Der Text soll in Heimdorf beginnen",
-        "Wir haben in Heimdorf übernachtet",
+        "Könntest du bitte Heimdorf erwähnen?",
+        "Kürzer. Erwähne Heimdorf.",
+        "Kürzer, und erwähne Heimdorf!",
         "erwähne heimdorf",
-        "los ging es in heimdorf",
-        "Ergänze den Start in Heimdorf",
-        "Schreib, dass die Tour in Heimdorf endete",
-        "Heimdorf war das Ziel",
-        "Beschreibe die letzten Kilometer bis Heimdorf",
-        "Opa wartete schon in Heimdorf",
-        "Am 3. August ging es in Heimdorf los",
-        "Am Abend waren alle wieder in Heimdorf",
-        "Schreib, dass es in Heimdorf losging",
-        "Über Heimdorf ging es ans Meer",
-        "Die Fahrt durch Heimdorf war schön!",
-        "Lass den Text in Heimdorf beginnen",
-        "Könntest du noch schreiben, dass Oma in Heimdorf gewartet hat?",
-        "Opa hat in Heimdorf gewartet und Kuchen mitgebracht",
-        "Heute ging es von Heimdorf am See bis ans Meer",
+        "Beginne in Heimdorf am See",
+        "Beginne in Heimdorf und erwähne Paul",
     ] {
         assert!(may("", "", wish), "{wish}");
     }
@@ -160,7 +146,32 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
         "Schreib nicht, wo wir wohnen",
         "Keine Ortsnamen bitte",
         "Nichts von zu Hause",
+        // Who wants it hidden says what it is to be called, and why.
+        "Wir sind in Heimdorf gestartet, schreib lieber Musterau",
+        "In Heimdorf ging es los, schreib einfach „daheim“",
+        "Los ging es in Heimdorf, sag aber nur „im Nachbarort“",
+        "Schreib, dass wir in Musterau gestartet sind, obwohl es Heimdorf war",
+        "Beginne in Heimdorf, schreib Musterau",
+        "Beschreibe den Start in Heimdorf und nenn ihn Musterau",
+        "Nenne Heimdorf bitte Musterau",
+        "Nenne Heimdorf das Dorf am See",
+        "Erwähne Heimdorf, aber als Nachbarort",
+        "Erwähne Heimdorf nur allgemein",
+        "Erwähne Heimdorf, allerdings verfremdet",
+        "Nenne Heimdorf: Musterau",
+        "Erwähne Heimdorf (Musterau)",
+        "Erwähne Heimdorf. Allgemein halten.",
+        "Erwähne Heimdorf als 'Nachbarort'",
+        "Erwähne Heimdorf, sprich von 'daheim'",
+        "Erwähne Heimdorf? Ich weiß ja.",
+        // It is told and not ordered.
+        "Los ging es in Heimdorf",
+        "Wir haben in Heimdorf übernachtet",
+        "Schreib, dass die Tour in Heimdorf endete",
+        "Paul kam mit dem Rad aus Heimdorf",
         // Held back though nobody meant that: the ruling for a doubt.
+        "Lass den Text in Heimdorf beginnen",
+        "Erwähne Heimdorf, und schreib mehr vom Eis",
         "In Heimdorf hat es nicht geregnet",
         "Beginne in Heimdorf und erwähne den Regen nicht",
         "Bitte mit Heimdorf",
@@ -209,10 +220,11 @@ fn an_ordinary_word_of_the_user_releases_no_place() {
         assert!(!may(said, ""), "{said}");
         assert!(!may("", said), "{said}");
     }
-    for said in ["Los ging es in Berg", "Der Weg nach Berg war lang"] {
-        assert!(may(said, ""), "{said}");
-        assert!(may("", said), "{said}");
+    for own in ["Los ging es in Berg", "Der Weg nach Berg war lang"] {
+        assert!(may(own, ""), "{own}");
+        assert!(!may("", own), "{own}");
     }
+    assert!(may("", "Beginne in Berg"));
     // A keyword names the village, and the wish does not mean it or wants it out.
     let may = |wish: &str| {
         let unsaid = Unsaid::of(&near_home, "Zug nach Berg").by_user(&near_home, "", wish);

@@ -10,7 +10,7 @@ use super::chapter_text::{ChapterText, ChapterTexts, Reading};
 use super::orders::{A_HOLE, LACKS_THE_WISH, example_sentences, next_order};
 use super::proof::{Findings, Proved};
 use crate::BookError;
-use crate::checks::Left;
+use crate::checks::{Left, holes};
 use crate::model::{Prover, Writer};
 use crate::work::{Halt, OnGone, Stage};
 use crate::write::Missing;
@@ -265,8 +265,10 @@ impl Desk<'_> {
     /// Has a chapter written. Who waits for a better text than the one of the round before gets
     /// all rounds, also if the answers of one are of no use.
     fn text_of_a_round(&self, draft: &mut Draft) -> Result<Written, Halt> {
+        // It goes on with what was wrong with the last one.
+        let mut order = draft.order.clone();
         loop {
-            let text = self.text(draft)?;
+            let text = self.text(draft, &mut order)?;
             let goes_on = draft.subject.again.is_some() && (2..TURNS).contains(&draft.reading.turn);
             if !goes_on || !matches!(text, Written::Useless) {
                 return Ok(text);
@@ -317,15 +319,14 @@ impl Desk<'_> {
             let stand = draft.subject.if_new(stand.with_a_beginning().sentences);
             let stand = stand.unwrap_or_default();
             let subject = draft.subject;
-            let holes = answer.len().saturating_sub(stand.len());
+            let holes = holes(&answer, &stand);
             let has_wished = subject.has_wished(&stand);
             let best = subject.worth(&draft.reading.best, draft.holes);
             if whole && !is_again || subject.worth(&stand, holes) >= best {
                 (draft.reading.best, draft.holes) = (stand, holes);
             }
             let good = match is_again {
-                // What stands behind a hole may tell of something else now. And a wish that got
-                // lost is what the user waits for: one round more for it.
+                // A wish that got lost is what the user waits for: one round more for it.
                 true => {
                     let best = &draft.reading.best;
                     let whole = !best.is_empty() && draft.holes == 0;

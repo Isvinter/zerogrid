@@ -11,7 +11,7 @@ use super::orders::{LACKS_THE_WISH, again_told, own_for_the_prover, wish_for_the
 use super::story::{Subject, write_all};
 use super::texts::unsaid_but;
 use super::{ChapterTexts, ChapterTold, ReviewWriters, TextRun};
-use crate::checks::{has_some, news_of, same, shared, split};
+use crate::checks::{Told, has_some, news_of, same, shared, split};
 use crate::work::{Halt, OnGone};
 use crate::write::{Wish, one_line, without_marks};
 
@@ -98,15 +98,19 @@ pub fn rewrite_chapter_in_steps(
         true => &told.plain,
         false => &told.facts,
     };
-    again.news = news_of(again.wish.said(), facts, &again.now);
     let places = told.days.iter().flat_map(|day| &day.places);
     let unsaid = unsaid_but(near_home, places, keywords_in(facts));
+    let unsaid = unsaid.by_user(near_home, again.own(), again.wish.said());
+    // What names a place that stays unsaid is not missed.
+    let tells = Told::of(again.wish.said()).told;
+    let tells = tells.lines().filter(|line| unsaid.in_it(line).is_none());
+    again.news = news_of(&tells.collect::<Vec<_>>().join("\n"), facts, &again.now);
     let subject = Subject {
         id: Uuid::nil(),
         title: of.title.to_owned(),
         facts: facts.clone(),
         plain: String::new(),
-        unsaid: unsaid.by_user(near_home, again.own(), again.wish.said()),
+        unsaid,
         again: Some(again),
     };
     let run = TextRun {

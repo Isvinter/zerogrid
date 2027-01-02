@@ -114,18 +114,9 @@ fn who_reads_it_learns_what_is_a_fact_and_what_the_user_says() {
             format!("Titel des Kapitels: Mit dem Rad im August\n{FACTS}")
         );
         assert!(wish.contains(&format!("<notiz>{WISH}</notiz>")), "{wish}");
-        assert!(wish.contains(&format!("erzählt, stimmt: <notiz>{WISH}</notiz>")));
-        assert!(wish.contains("belegt nichts"), "{wish}");
     }
-    // Who only asks for something tells of nothing.
-    for (wish, told) in [
-        ("mehr Humor", None),
-        (
-            "Schreib mehr über die Menschen, die wir getroffen haben.",
-            None,
-        ),
-        ("Kürzer. Emma war dabei.", Some("Emma war dabei.")),
-    ] {
+    // It gets each wish whole, and is told the same of each: what it tells it reads itself.
+    let said = |wish: &str| {
         again(
             &of(&told_of_it, PLAIN, Some(wish)),
             &[&text(&[START, "Emma war dabei.", PEAK])],
@@ -134,17 +125,26 @@ fn who_reads_it_learns_what_is_a_fact_and_what_the_user_says() {
                 true
             },
         );
-        for facts in seen.take() {
-            let wish = facts.split_once("\nDazu sagt der Mensch").unwrap().1;
-            assert!(wish.contains("belegt nichts"), "{wish}");
-            assert_eq!(
-                wish.contains("erzählt darin nicht, was war"),
-                told.is_none(),
-                "{wish}"
-            );
-            let stands = told.map(|told| format!("erzählt, stimmt: <notiz>{told}</notiz>"));
-            assert!(stands.is_none_or(|stands| wish.contains(&stands)), "{wish}");
-        }
+        let facts = seen.take().remove(0);
+        let (_, said) = facts.split_once("\nDazu sagt der Mensch").unwrap();
+        let quoted = format!("<notiz>{wish}</notiz>");
+        assert_eq!(said.matches(&quoted).count(), 1, "{said}");
+        said.replace(&quoted, "")
+    };
+    let always = said("Kürzer. Emma war dabei.");
+    for part in [
+        "Was er darin von diesen Tagen erzählt, stimmt",
+        "belegt nichts",
+        "wer dabei war stimmen auch dann, wenn",
+    ] {
+        assert!(always.contains(part), "{always}");
+    }
+    for wish in [
+        "mehr Humor, Emma dabei",
+        "Schreib mehr über die Menschen, die wir getroffen haben. Emma?",
+        "Emma war da, wir ham gebadet, gegrillt und gesungen",
+    ] {
+        assert_eq!(said(wish), always, "{wish}");
     }
     // Without a wish it is asked as the first time.
     let models = |facts: &str, sentence: &str| {
