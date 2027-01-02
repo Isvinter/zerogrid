@@ -122,8 +122,11 @@ fn a_place_of_the_chapter_with_this_name_may_be_told() {
 fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
     let near_home = ["Heimdorf am See", "Berg"].map(str::to_owned);
     let good = text(&[PEAK, END]);
-    let told = told();
-    let order = |now: &str, own: bool, wish: &str| {
+    let order_of = |facts: &str, now: &str, own: bool, wish: &str| {
+        let told = ChapterTold {
+            facts: facts.to_owned(),
+            ..told()
+        };
         let of = Rewriting {
             near_home: &near_home,
             own,
@@ -134,6 +137,7 @@ fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
         assert_eq!(answer.text.as_ref(), Some(&good), "{wish}");
         answer.orders[0].clone()
     };
+    let order = |now: &str, own: bool, wish: &str| order_of(FACTS, now, own, wish);
     for (wish, name) in [
         ("Beginne in Heimdorf", "„Heimdorf“"),
         ("wir sind in heimdorf gestartet", "„Heimdorf“"),
@@ -148,7 +152,13 @@ fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
         let says = format!("Erzähle es ohne den Namen {name}: Der Ort bleibt draußen.");
         assert_eq!(order.matches(&says).count(), 1, "{wish}: {order}");
     }
-    assert!(order(OWN, true, "kürzer").contains("ohne den Namen „Heimdorf“"));
+    // So it is with what they wrote before.
+    for order in [
+        order(OWN, true, "kürzer"),
+        order_of(&with_keyword(), PLAIN, false, "kürzer"),
+    ] {
+        assert!(order.contains("ohne den Namen „Heimdorf“"), "{order}");
+    }
     // Of a note it learns nothing, as the first time.
     for wish in ["kürzer", "mehr vom Berg", "mehr vom Eis"] {
         let order = order(PLAIN, false, wish);

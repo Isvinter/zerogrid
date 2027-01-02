@@ -195,6 +195,7 @@ fn only_a_sentence_of_what_was_tells() {
         "Paul hats verschlafen",
         "wir ham viel gelacht",
         "Zelt geflickt und weiter",
+        "Kette repariert",
         "Emma hat telefoniert",
         "Opa kam kurz vorbei",
         "Emma kam kurz vor Mitternacht",
