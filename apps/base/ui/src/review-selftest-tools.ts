@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reviews, type OpenReview, type ReviewDay, type ReviewList } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
-import { MAKING_MS, shown, SHOWN_MS } from "./calendar-selftest-tools";
+import { leaveWindow, MAKING_MS, shown, SHOWN_MS } from "./calendar-selftest-tools";
 import { openView, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all } from "./messages-selftest-tools";
@@ -268,6 +268,11 @@ export class Held {
 
   release(): void {
     this.send("pointerup", 0);
+  }
+
+  /** Off to another window with the button held: the page never hears of its release. */
+  leave(): void {
+    leaveWindow();
   }
 }
 

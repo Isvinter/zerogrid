@@ -112,15 +112,27 @@ export function arrow(key: string): void {
   document.activeElement!.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
 }
 
-/** Pulls `el` with the mouse in small steps. */
-export function drag(el: HTMLElement, dx: number, dy: number): void {
+/** What the page hears when the user goes to another window, as with Alt-Tab: whatever has the focus keeps it. */
+export function leaveWindow(): void {
+  for (const one of [document.activeElement, window]) one?.dispatchEvent(new FocusEvent("blur"));
+}
+
+/** And when the user comes back. */
+export function returnToWindow(): void {
+  for (const one of [window, document.activeElement]) one?.dispatchEvent(new FocusEvent("focus"));
+}
+
+/** Pulls `el` with the mouse in small steps. `leaves`: the window is left with the button held, so the page never hears of its release. */
+export function drag(el: HTMLElement, dx: number, dy: number, leaves = false): void {
   const { left, top, width, height } = el.getBoundingClientRect();
   const [x, y] = [left + width / 2, top + height / 2];
   const send = (target: EventTarget, type: string, part: number, buttons: number) =>
     target.dispatchEvent(new MouseEvent(type, { clientX: x + dx * part, clientY: y + dy * part, button: 0, buttons, bubbles: true, cancelable: true }));
   send(document.elementFromPoint(x, y)!, "mousedown", 0, 1);
   for (let i = 1; i <= 8; i++) send(document, "mousemove", i / 8, 1);
-  send(document, "mouseup", 1, 0);
+  if (!leaves) return void send(document, "mouseup", 1, 0);
+  leaveWindow();
+  send(document, "mousemove", 2, 1);
 }
 
 /** While `run` runs, `calls` answer in place of those of the core. */

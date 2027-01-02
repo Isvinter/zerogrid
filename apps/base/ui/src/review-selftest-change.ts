@@ -149,7 +149,9 @@ async function pageSteps({ run }: ReviewTools, now: () => ReviewInSight): Promis
         return made;
       });
     const more = await twice("review-insert");
-    const there = more.pages.length === had.pages.length + 1 && at() === on + 1;
+    // Its picture may take its time.
+    await until("the new page", () => at() === on + 1, SHOWN_MS);
+    const there = more.pages.length === had.pages.length + 1;
     const inserted = said() === t("reviews.edit.was.inserted", { page: more.pages[on + 1]!.name }) && hasFocus();
     const less = await twice("review-remove");
     const gone = same(less.pages.map(({ id }) => id), had.pages.map(({ id }) => id));
@@ -273,8 +275,7 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     const swap = photosOn(swapped, on).includes(other) && swapped.pages.some((_, page) => page !== on && photosOn(swapped, page).includes(photo));
     const follows = chosen() === `photo:${other}` && hasFocus();
     const free = [...tiles("kept"), ...tiles("chapter")].find((one) => markOn(one) === "");
-    let put = true;
-    if (free !== undefined) put = photosOn(await book.change(() => click(free)), on).includes(free.dataset.photo!);
+    const put = free === undefined || photosOn(await book.change(() => click(free)), on).includes(free.dataset.photo!);
     const back = await book.back(before, free === undefined ? 1 : 2);
     pressKey("Escape");
     return allTrue({ alone, heads, swap, follows, put, back, nothing: chosen() === null, focus: hasFocus() }, { free: free !== undefined });
@@ -291,8 +292,7 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     const made = await book.change(() => click(tile));
     const there = photosOn(made, 0)[0] === tile.dataset.photo;
     pressKey("Escape");
-    const focus = focused() === "review-photo";
-    return allTrue({ no_way_out, there, focus, back: await book.back(before, 1) });
+    return allTrue({ no_way_out, there, focus: focused() === "review-photo", back: await book.back(before, 1) });
   });
 
   await run("crop_moved", async () => {
@@ -325,12 +325,17 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     await book.change(() => click($("review-crop-reset")));
     const reset = !(await crop()).crop_edited && (await where()) === proposed && moving() === null && hasFocus();
     await start();
-    drag(moving()!, 40, 40);
+    let by = 40;
+    drag(moving()!, by, by);
     await sleep(100);
-    if (!shown($("review-crop-reset"))) drag(moving()!, -40, -40);
+    if (!shown($("review-crop-reset"))) drag(moving()!, (by = -40), by);
     await untilCore("where it was pulled to", async () => (await where()) !== proposed, SHOWN_MS);
-    // The click after the mouse let go did not end it.
-    const holds = moving() !== null && chosen() === `photo:${photo}`;
+    const pulled = await where();
+    // Half the way back, and off to another window with the button held.
+    drag(moving()!, -by / 2, -by / 2, true);
+    await untilCore("where the window was left", async () => (await where()) !== pulled, SHOWN_MS);
+    // Neither that nor the click after the mouse let go ended it.
+    const holds = moving() !== null && chosen() === `photo:${photo}` && !document.body.classList.contains("book-moving");
     click($("review-crop"));
     await book.drawn();
     const own = (await crop()).crop_edited;

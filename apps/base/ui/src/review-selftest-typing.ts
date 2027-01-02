@@ -7,7 +7,7 @@
  */
 import { reviews } from "./api";
 import { click } from "./books-selftest";
-import { hasFocus, instead, NO_MS, shown } from "./calendar-selftest-tools";
+import { hasFocus, instead, leaveWindow, NO_MS, returnToWindow, shown } from "./calendar-selftest-tools";
 import { gate, sleep, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all, pressEnter, typeInto } from "./messages-selftest-tools";
@@ -164,6 +164,32 @@ export async function typingSteps({ run }: ReviewTools, now: () => ReviewInSight
     await book.drawn(on + 1);
     const title = document.activeElement === $("review-sheet-title");
     return allTrue({ title, only: same(asked, ["insert_page"]), back: await book.back(before, 1) }, { asked, focus: document.activeElement?.id });
+  });
+
+  await run("typed_on_after_another_window", async () => {
+    const book = now();
+    const { on } = twoPages(await book.made());
+    await book.go(on);
+    const before = await book.state();
+    const had = field("place").value;
+    const stored = async () => (await book.page(on)).texts.find(({ what }) => what === "place")!.text;
+    return ordersOf(() => false, async (sent) => {
+      enter("place");
+      keys("Am");
+      leaveWindow();
+      await untilCore("what was typed", async () => (await stored()) === `${had}Am`, SHOWN_MS);
+      // Back and away again, with nothing new.
+      returnToWindow();
+      leaveWindow();
+      returnToWindow();
+      await sleep(NO_MS);
+      const once = same(sent, ["place"]) && document.activeElement === field("place");
+      keys(" Ufer");
+      const goes_on = field("place").value === `${had}Am Ufer`;
+      await book.change(() => $("review-sheet-title").focus());
+      const all = (await stored()) === `${had}Am Ufer` && same(sent, ["place", "place"]);
+      return allTrue({ once, goes_on, all, back: await book.back(before, 2) }, { sent, typed: field("place").value });
+    });
   });
 
   await run("told_in_full_that_base_works", async () => {

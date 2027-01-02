@@ -166,6 +166,12 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     pressKey("Escape");
     const ended = begun && !isDragging();
     held.release();
+    const away = new Held(on(june, "06-08"));
+    away.over(part(chapterKey(summer), "title"));
+    const was_held = target() === summer;
+    away.leave();
+    const window_left = was_held && !isDragging();
+    away.release();
     const own = new Held(on(june, "06-08"));
     own.over(part(chapterKey(june), "title"));
     const nowhere = isDragging() && target() === null;
@@ -187,7 +193,7 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
       first.release();
     });
     const far = hidden && body.scrollTop > 0 && daysOf(scrolled, climb).join() === "02-10,09-21,09-28";
-    return allTrue({ seen_on_the_way, into, over, ended, nowhere, unmoved, hidden, far }, { before, now: dates(scrolled) });
+    return allTrue({ seen_on_the_way, into, over, ended, window_left, nowhere, unmoved, hidden, far }, { before, now: dates(scrolled) });
   });
 
   await run("days_moved_with_the_keyboard", async () => {
