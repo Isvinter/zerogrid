@@ -185,6 +185,7 @@ export class ReviewBook {
     if (at === null) return;
     this.editor.choose(null);
     this.pages.goTo(at);
+    this.editor.showWriting();
   }
 
   /** Like `CalendarView.flush`: the changes on their way, and what is being typed. */

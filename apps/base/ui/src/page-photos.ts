@@ -155,7 +155,8 @@ export class PagePhotos<M extends Paged> {
     this.period = new LibraryPeriod(id, () => void this.find());
     const named = (name: string) => {
       const list = new PhotoList((photo) => host.chosen(photo));
-      list.el.id = `${id}-${name}`;
+      // Not `${id}-month`: that is the month in the period.
+      list.el.id = `${id}-list-${name}`;
       return list;
     };
     this.lists = kind.lists.map((of) => ({ list: named(of.group), of }));

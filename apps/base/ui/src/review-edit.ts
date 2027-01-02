@@ -63,6 +63,11 @@ export class ReviewEditor extends PageEditor<OpenReview, MadeReview, ReviewChang
     this.writer.setMaking(on);
   }
 
+  /** Scrolls to the text a model wrote for the chapter in sight. */
+  showWriting(): void {
+    this.writer.reveal();
+  }
+
   override forget(): void {
     super.forget();
     this.writer.forget();

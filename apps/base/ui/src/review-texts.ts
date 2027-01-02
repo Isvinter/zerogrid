@@ -172,6 +172,11 @@ export class ReviewWriter {
     this.draw();
   }
 
+  /** Scrolls to the proposal, or to what stands where it comes. */
+  reveal(): void {
+    this.area.scrollIntoView({ block: "nearest" });
+  }
+
   /** The review is gone, or its account closed. */
   forget(): void {
     this.rewrites.open(null);
@@ -205,7 +210,7 @@ export class ReviewWriter {
     if (this.models?.used.writer == null) this.loadModels();
     this.draw();
     this.wish.focus({ preventScroll: true });
-    this.area.scrollIntoView({ block: "nearest" });
+    this.reveal();
   }
 
   private fold(): void {
@@ -222,6 +227,8 @@ export class ReviewWriter {
     this.asked = chapter;
     this.rewrites.ask(String(chapter), chapter, typedWish(this.wish.value));
     this.wish.focus({ preventScroll: true });
+    // The room for the proposal came just now, and "Abbrechen" is below it.
+    this.reveal();
   }
 
   private halt(): void {

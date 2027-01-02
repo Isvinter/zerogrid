@@ -1045,7 +1045,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .review-list-line { display: flex; align-items: center; justify-content: space-between; gap: var(--zg-space-3); }
 .review-list-line > button { flex: none; }
 #review-list-title { overflow-wrap: anywhere; }
-#review-count { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
+#review-list-count { color: var(--zg-muted); font-variant-numeric: tabular-nums; }
 #review-list-body { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--zg-space-3); overflow-anchor: none; }
 #review-list-body > * { flex: none; }
 /* Below a photo in large: its scroll bar would be drawn over that. */

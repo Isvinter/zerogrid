@@ -34,7 +34,7 @@ export async function inPageMenu(action: string): Promise<void> {
 }
 
 /** Saves the review in sight, and reads what came of it. */
-async function save(kind: "screen" | "print"): Promise<Pdf & { told: string }> {
+export async function save(kind: "screen" | "print"): Promise<Pdf & { told: string }> {
   click($("review-pdf"));
   await until("the menu of the PDF", () => menuItem(kind) !== null);
   const old = $("review-saved").firstElementChild;

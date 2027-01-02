@@ -75,7 +75,7 @@ async function inThePeriod(field: HTMLInputElement): Promise<Record<string, bool
   const only = await found({ month: MARCH });
   choose("calendar-photos-month", String(MARCH));
   await until("the photos of March", () => shows(only), SHOWN_MS);
-  const without_words = only.length > 0 && tiles("kept").length === 0 && $("calendar-photos-found").textContent!.includes(t("calendars.photo.found.period"));
+  const without_words = only.length > 0 && tiles("kept").length === 0 && $("calendar-photos-list-found").textContent!.includes(t("calendars.photo.found.period"));
   const oma = await found({ text: "Oma", month: MARCH });
   typeInto(field, "Oma");
   await until("those with Oma", () => shows(oma), SHOWN_MS);

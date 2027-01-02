@@ -118,7 +118,7 @@ export const focused = (): string => {
 };
 
 /** What was said of a change, and whether as an error. */
-export const isSaid = (words: string, isError = true) => text("review-said") === words && ($("review-said").className === "book-said") === isError;
+export const isSaid = (words: string, isError = true) => text("review-list-said") === words && ($("review-list-said").className === "book-said") === isError;
 
 const words = (el: HTMLElement, name: string) => el.querySelector(`.review-${name}`)!.textContent!;
 const isOpen = (key: string) => part(key, "fold").getAttribute("aria-expanded") === "true";
@@ -139,7 +139,7 @@ function seenList(): string {
     const key = group.dataset.key!;
     return [key, isOpen(key) ? [...group.querySelectorAll<HTMLElement>(".review-day")].map((day) => words(day, "when")) : null];
   });
-  return JSON.stringify([chapters, others, text("review-count")]);
+  return JSON.stringify([chapters, others, text("review-list-count")]);
 }
 
 /** The same as the core has it. Which groups are open only the page knows. */
