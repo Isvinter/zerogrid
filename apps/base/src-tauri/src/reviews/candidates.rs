@@ -2,7 +2,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use core_book::Done;
 use core_book::calendar::Sources as From;
 use core_book::review::{Review, ReviewEditError, ReviewPage};
 use serde::Serialize;
@@ -12,7 +11,7 @@ use super::gathered::Sources;
 use super::{Reviews, failed, pages};
 use crate::books::owner_of;
 use crate::error::CommandResult;
-use crate::library::pick::OfDays;
+use crate::library::pick::{OfDays, OfReview};
 use crate::page_photos::{Candidate, Offered};
 
 /// What can be put on a page, for the page of Base to choose from.
@@ -24,7 +23,8 @@ pub struct Candidates {
     /// The other photos of the days of the chapter. By date. None for the cover and the page
     /// of numbers.
     chapter: Vec<Candidate<ReviewPage>>,
-    /// The folders the book is from that are not connected; their photos are missing.
+    /// The folders the book is from that are not connected; their photos are missing in
+    /// `chapter`.
     away: Vec<Uuid>,
     /// A code if nobody can tell which photos are none for it: then there are only those
     /// that stand on a page.
@@ -66,22 +66,18 @@ impl Reviews {
             chapter.is_none_or(|chapter| known.months.contains(&chapter) || stands(chapter))
         });
         let kept: BTreeSet<Uuid> = kept.map(|(photo, _)| *photo).collect();
-        let known: BTreeSet<Uuid> = review.photos.keys().copied().collect();
-        let found = self.of_days(from, &review, chapter, &known);
+        let found = self.of_days(from, &review, chapter);
         meanwhile();
         self.is_still_open(from, scope, id)?;
         let (of_days, unread) = match found {
             Ok(of_days) => (of_days, None),
             // What nobody can tell is not offered, unless it is on a page.
             Err(error) => {
-                let out = known.into_iter().collect();
-                (
-                    OfDays {
-                        out,
-                        ..OfDays::default()
-                    },
-                    Some(error.code),
-                )
+                let nothing = OfDays {
+                    out: review.photos.keys().copied().collect(),
+                    ..OfDays::default()
+                };
+                (nothing, Some(error.code))
             }
         };
         let offered = Offered {
@@ -100,32 +96,38 @@ impl Reviews {
     }
 
     /// The photos of the days a chapter has in its list, without a day that is not ticked;
-    /// and which of these and of `known`, those of the book, are none for it. The book may be
-    /// older than the question, and the words of a photo younger than it.
+    /// and which of these and of those of the book are none for it. The book may be older
+    /// than the question, and the words of a photo younger than it.
     fn of_days(
         &self,
         from: &Sources,
         review: &Review,
         chapter: Option<usize>,
-        known: &BTreeSet<Uuid>,
     ) -> CommandResult<OfDays> {
         let state = self.state(from.scope(), review.id)?;
-        let done: Done = self.store.done(review.id).map_err(failed)?.photos;
-        let list = self.store.outline(review.id).map_err(failed)?;
+        let done = self.store.done(review.id).map_err(failed)?.photos;
+        let list = self.store.outline(review.id).map_err(failed)?.outline;
         let of_list = chapter.and_then(|chapter| {
             let number = review.number_of(chapter);
-            list.outline.chapters.get(number - 1)
+            list.chapters.get(number - 1)
         });
         let days = of_list.into_iter().flat_map(|chapter| &chapter.days);
         let days = days.filter(|day| day.ticked).flat_map(|day| &day.photos);
-        let days: BTreeSet<Uuid> = days.copied().collect();
+        let all_days = list.chapters.iter().flat_map(|chapter| &chapter.days);
         let of = From {
             tours: state.asked.tours,
             folders: state.asked.folders,
         };
+        let of_review = OfReview {
+            known: review.photos.keys().copied().collect(),
+            listed: all_days.flat_map(|day| &day.photos).copied().collect(),
+            wanted: days.copied().collect(),
+            without: list.without.iter().copied().collect(),
+            done,
+        };
         let of = (owner_of(from.scope())?, &of);
         let photos = from.photos;
-        photos.of_days(from.app, of, known, &days, &done, from.zone)
+        photos.of_days(from.app, of, &of_review, from.zone)
     }
 }
 

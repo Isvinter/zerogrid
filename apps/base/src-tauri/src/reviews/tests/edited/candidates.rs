@@ -6,6 +6,7 @@ use photo_library::Label;
 
 use super::*;
 use crate::library::Photos;
+use crate::library::find::tests::label;
 use crate::reviews::gathered::Sources;
 
 impl Year {
@@ -221,6 +222,79 @@ fn a_day_without_a_tick_offers_nothing() {
     }
 }
 
+/// Two of one moment of a hike, of which one is private and the other shows the same.
+fn private_and_same(year: &Year) -> [Uuid; 2] {
+    let both = [57, 58].map(|minute| year.with_the_camera(year.hikes[0], minute));
+    let words = [
+        &["Bett", "Mann", "Lampe", "Nacktheit"][..],
+        &["Mann", "Bett", "Lampe"],
+    ];
+    for (photo, words) in both.iter().zip(words) {
+        let app = &year.s.place.app;
+        app.set_photo_label(*photo, &label(words)).unwrap();
+    }
+    both
+}
+
+/// The user took photos out of a day before the book was made.
+#[test]
+fn what_was_taken_out_of_the_list_is_offered_nowhere() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let fine = year.add_photo(year.hikes[0], 55);
+    let [private, same] = private_and_same(&year);
+    let id = year.composed();
+    let chapter = year.list(id).chapters[SEPTEMBER].id;
+    let date = date(9, 5);
+    for photo in [fine, private] {
+        let at = At::Day { chapter, date };
+        let on = false;
+        year.edit(id, OutlineEdit::Photo { at, photo, on }).unwrap();
+    }
+    year.run(&year.begin(id), &PLAIN);
+    let is_offered = |photo: Uuid, page: Value| {
+        let of = all(&year.candidates(id, page));
+        assert!(!of.is_empty());
+        of.contains(&photo)
+    };
+    let hikes = || photos(SEPTEMBER, 0);
+    for photo in [fine, private, same] {
+        assert!(!is_offered(photo, hikes()) && !is_offered(photo, json!("cover")));
+    }
+    // Looked up it can stand in the book all the same, and then be exchanged.
+    year.change(id, put(json!("numbers"), 0, fine));
+    assert!(is_offered(fine, json!("cover")) && is_offered(fine, hikes()));
+    year.change(id, json!({ "hide": { "page": "numbers", "hidden": true } }));
+    let review = year.reviews().store.review(id).unwrap();
+    assert!(review.photos.contains_key(&fine));
+    assert!(!is_offered(fine, json!("cover")) && !is_offered(fine, hikes()));
+}
+
+#[test]
+fn what_shows_the_same_as_an_unsuitable_photo_of_another_chapter_is_not_offered() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let [private, same] = private_and_same(&year);
+    let id = year.made();
+    let file = year.reviews().store.folder(id).join("outline.json");
+    let text = fs::read_to_string(&file).unwrap();
+    let mut list: Value = serde_json::from_str(&text).unwrap();
+    let mut photos_of = |chapter: usize, change: &dyn Fn(&mut Vec<Value>)| {
+        let day = &mut list["outline"]["chapters"][chapter]["days"][0];
+        change(day["photos"].as_array_mut().unwrap());
+    };
+    photos_of(SEPTEMBER, &|photos| {
+        photos.retain(|photo| *photo != json!(private))
+    });
+    photos_of(2, &|photos| photos.push(json!(private)));
+    fs::write(file, list.to_string()).unwrap();
+    let is_offered = || all(&year.candidates(id, photos(SEPTEMBER, 0))).contains(&same);
+    assert!(!is_offered());
+    let app = &year.s.place.app;
+    app.set_photo_label(private, &label(&["Himmel"])).unwrap();
+    assert!(is_offered());
+}
+
 #[test]
 fn a_folder_that_is_not_connected_is_told() {
     needs_ffmpeg!();
@@ -231,6 +305,10 @@ fn a_folder_that_is_not_connected_is_told() {
     let of = year.candidates(id, photos(0, 0));
     assert_eq!(of["away"], json!([year.outdoor]));
     assert_eq!((&of["chapter"], &of["kept"]), (&json!([]), &before["kept"]));
+    // These have the photos of the book, and nothing is missing there.
+    for page in ["cover", "numbers"] {
+        assert_eq!(year.candidates(id, json!(page))["away"], json!([]));
+    }
     // One the book is not from is none of its business.
     let (folder, path) = year.s.folder("other", &["IMG-20250206-9.jpg"]);
     fs::rename(&path, path.with_extension("away")).unwrap();

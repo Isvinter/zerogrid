@@ -54,7 +54,7 @@ impl Year {
     }
 
     /// As [`Year::add_photo`], with a time that is known.
-    fn with_the_camera(&self, tour: Uuid, minute: i64) -> Uuid {
+    pub(super) fn with_the_camera(&self, tour: Uuid, minute: i64) -> Uuid {
         let app = &self.s.place.app;
         let begin = app.track_detail(tour).unwrap().record.started_at_ms;
         let file = format!("media/{}.jpg", Uuid::now_v7());
