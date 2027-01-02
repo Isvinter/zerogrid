@@ -196,10 +196,13 @@ fn a_text_that_names_a_place_near_home_is_none() {
         json!({ "text": null, "home_unchecked": false })
     );
     assert!(!orders(&server).is_empty());
-    // Unless the user wants it.
-    let wish = Some("Erzähle etwas vom Weg");
-    let wanted = json!({ "text": WRITTEN, "home_unchecked": false });
-    assert_eq!(rewrite(wish), wanted);
+    // No wish brings it in either: who wants it there types it in.
+    let asked = orders(&server).len();
+    assert_eq!(
+        rewrite(Some("Erwähne den Weg")),
+        json!({ "text": null, "home_unchecked": false })
+    );
+    assert!(orders(&server).len() > asked);
     // Nobody stored it.
     assert_eq!(year.files(id), before);
     // Another place near home may be in the region that cannot be read.
