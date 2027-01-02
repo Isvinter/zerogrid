@@ -9,7 +9,7 @@ use super::pages::{on_page, set_anew, with_fields};
 use crate::calendar::choice::OnPage;
 use crate::review::colours::Coloured;
 use crate::review::told::tell;
-use crate::review::{Review, ReviewPage, ReviewTold};
+use crate::review::{Review, ReviewEditError, ReviewPage, ReviewTold};
 
 /// What needs another colour, as its large photo is not that of `old`; nothing the user
 /// chose the colour of. `restored` is a page that was put back to what was made, with its
@@ -42,10 +42,10 @@ pub(super) fn renew_chapter(
     new: &mut Review,
     old: &Review,
     proposed: &Review,
-    told: &ReviewTold,
+    told: Option<&ReviewTold>,
     chapter: usize,
     has_moved: bool,
-) {
+) -> Result<(), ReviewEditError> {
     let sorted = |photos: &OnPage| {
         let mut photos = photos.clone();
         photos.sort_unstable();
@@ -66,8 +66,10 @@ pub(super) fn renew_chapter(
         }
     }
     if has_moved || is_new.contains(&true) {
+        let told = told.ok_or(ReviewEditError::NotTold)?;
         tell(new, told, chapter, |page| is_new[page]);
     }
+    Ok(())
 }
 
 /// Forgets the photos that stand nowhere, are kept for no chapter and were not there at

@@ -14,7 +14,7 @@ fn strip(review: &Review) -> [&str; 2] {
 }
 
 fn not_told<T>(result: Result<T, StoreError>) -> bool {
-    matches!(result, Err(StoreError::NotTold))
+    is_refused(result, ReviewEditError::NotTold)
 }
 
 #[test]
@@ -30,14 +30,15 @@ fn a_review_without_it_gets_it_with_its_first_change() {
     assert!(files(&reviews.folder(id)) == before);
 
     let told = book().told;
-    let now = reviews.edit(id, edit(), None, Some(told.clone())).unwrap();
+    let now = reviews.edit(id, edit(), None, Some(whole(told.clone())));
+    let now = now.unwrap();
     assert_eq!(strip(&now), ["5. August", "50 km"]);
     assert!(reviews.told(id).unwrap().unwrap() == told);
     // From now on it is there, and no other one counts.
     let mut other = told.clone();
     other.chapters[1].recorded.clear();
     let on = place.book(id).as_seen(put(Photos(1, 1), of_day(8, 4, 2)));
-    let now = reviews.edit(id, on, None, Some(other)).unwrap();
+    let now = reviews.edit(id, on, None, Some(whole(other))).unwrap();
     assert_eq!(strip(&now), ["4. August", "40 km"]);
     assert!(reviews.told(id).unwrap().unwrap() == told);
     place.edit(id, title("Für Opa"));
@@ -50,6 +51,51 @@ fn a_review_without_it_gets_it_with_its_first_change() {
     assert!(reviews.told(id).unwrap().is_some());
 }
 
+/// As long as nobody needs it: what it is told from may be away just then.
+#[test]
+fn a_change_that_tells_nothing_anew_needs_and_stores_none() {
+    let place = Place::new();
+    let reviews = &place.reviews;
+    let id = of_stage_three(&place);
+    let first = place.now(id);
+    let edits = [title("Für Oma"), put(Cover, of_day(2, 20, 3))];
+    for edit in edits {
+        let edit = place.book(id).as_seen(edit);
+        let now = reviews.edit(id, edit, None, None).unwrap();
+        assert!(now == place.now(id) && now != first);
+        assert!(!place.of(id, TOLD).exists());
+    }
+    for _ in 0..2 {
+        assert!(reviews.undo(id).unwrap().is_some());
+    }
+    assert!(place.now(id) == first && !place.can_undo(id));
+}
+
+/// Else what was away for a moment would be missing for good.
+#[test]
+fn one_that_is_not_whole_is_used_and_not_stored() {
+    let place = Place::new();
+    let reviews = &place.reviews;
+    let id = of_stage_three(&place);
+    let mut told = book().told;
+    told.chapters[1].recorded.clear();
+    let in_part = ToldAnew {
+        told,
+        is_whole: false,
+    };
+    let edit = place.book(id).as_seen(another_day());
+    let now = reviews.edit(id, edit, None, Some(in_part)).unwrap();
+    assert_eq!(strip(&now), ["5. August", ""]);
+    assert!(!place.of(id, TOLD).exists());
+    // The next change tells all of it.
+    let other = || place.book(id).as_seen(put(Photos(1, 1), of_day(8, 4, 2)));
+    assert!(not_told(reviews.edit(id, other(), None, None)));
+    let told = Some(whole(book().told));
+    let now = reviews.edit(id, other(), None, told).unwrap();
+    assert_eq!(strip(&now), ["4. August", "40 km"]);
+    assert!(place.of(id, TOLD).exists());
+}
+
 #[test]
 fn a_damaged_one_is_as_good_as_none_and_is_replaced() {
     let place = Place::new();
@@ -60,9 +106,10 @@ fn a_damaged_one_is_as_good_as_none_and_is_replaced() {
     cut(&place.of(id, TOLD));
     assert!(reviews.told(id).unwrap().is_none());
     assert_eq!(reviews.list(None)[0].unread, None);
-    assert!(not_told(reviews.edit(id, title("x"), None, None)));
-    let changed = reviews.edit(id, title("x"), None, Some(told.clone()));
-    assert_eq!(changed.unwrap().cover.title, "x");
+    let edit = || place.book(id).as_seen(another_day());
+    assert!(not_told(reviews.edit(id, edit(), None, None)));
+    let changed = reviews.edit(id, edit(), None, Some(whole(told.clone())));
+    assert_eq!(strip(&changed.unwrap()), ["5. August", "50 km"]);
     assert!(reviews.told(id).unwrap().unwrap() == told);
 }
 
@@ -80,7 +127,9 @@ fn one_of_a_newer_version_is_never_written_over() {
     for _ in 0..2 {
         let edit = || place.book(id).as_seen(another_day());
         assert!(not_told(reviews.edit(id, edit(), None, None)));
-        let now = reviews.edit(id, edit(), None, Some(book().told)).unwrap();
+        let now = reviews
+            .edit(id, edit(), None, Some(whole(book().told)))
+            .unwrap();
         assert_eq!(strip(&now), ["5. August", "50 km"]);
         assert_eq!(fs::read(&file).unwrap(), newer);
         reviews.undo(id).unwrap().unwrap();
@@ -108,7 +157,12 @@ fn one_that_cannot_be_read_now_is_not_missing() {
     let first = place.now(id);
     assert!(is_io(reviews.told(id)));
     assert!(is_io(reviews.edit(id, title("x"), None, None)));
-    assert!(is_io(reviews.edit(id, title("x"), None, Some(book().told))));
+    assert!(is_io(reviews.edit(
+        id,
+        title("x"),
+        None,
+        Some(whole(book().told))
+    )));
     assert!(place.now(id) == first && place.steps(id).is_empty());
 }
 
@@ -150,7 +204,8 @@ fn one_that_was_left_over_goes_with_a_book_that_has_none() {
         .finish(id, &book().review, Vec::new())
         .unwrap();
     assert!(place.reviews.told(id).unwrap().is_none());
-    assert!(not_told(place.reviews.edit(id, title("x"), None, None)));
+    let edit = place.book(id).as_seen(another_day());
+    assert!(not_told(place.reviews.edit(id, edit, None, None)));
 }
 
 /// A book that cannot be stored costs nothing: what could be taken back still can be, and

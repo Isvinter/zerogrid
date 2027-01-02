@@ -9,7 +9,7 @@ use super::*;
 
 /// A single peak, where the tours at 12 degrees north have their highest point.
 #[derive(Clone, Default)]
-struct OnePeak(Arc<AtomicUsize>);
+pub(super) struct OnePeak(Arc<AtomicUsize>);
 
 impl Ground for OnePeak {
     fn places(&self, at: [f64; 2], _: f64) -> Vec<Place> {
@@ -37,7 +37,7 @@ impl OnePeak {
 }
 
 /// With a chapter in June that is named after the peak, and its number.
-fn in_the_mountains() -> (Year, Uuid, OnePeak, usize) {
+pub(super) fn in_the_mountains() -> (Year, Uuid, OnePeak, usize) {
     let year = Year::new();
     for day in ["2025-06-12", "2025-06-13", "2025-06-14"] {
         let hike = add_tour_at(&year.s.place, "hiking", day, 12);

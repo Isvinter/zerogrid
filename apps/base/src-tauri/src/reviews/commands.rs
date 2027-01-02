@@ -243,9 +243,11 @@ pub async fn review_change_list(handle: AppHandle, id: Uuid) -> CommandResult<Uu
 /// `review_not_in_book` for a page, a field or a photo that is not there, `review_changed` if
 /// another photo is there by now, `review_no_other`, `review_crop`, `review_no_proposal`,
 /// `review_too_long` with `most`, `review_photo` and `review_photo_gone` for a new one, and
-/// `book_busy` for the one that is being made. The first change of one that was made before
-/// it could be changed takes some seconds, and is `book_busy` while anything is being made.
-/// `reviews:changed` does not follow.
+/// `book_busy` for the one that is being made. `reviews:changed` does not follow.
+///
+/// Of one that was made before it could be changed, the first change that brings other photos
+/// onto its pages takes some seconds. It is `book_busy` while anything is being made, and
+/// `review_values_away` while its tours have no values, as just after an update of Base.
 #[tauri::command]
 pub async fn review_change(
     handle: AppHandle,
@@ -293,11 +295,11 @@ pub async fn review_candidates(
 }
 
 /// Another text for a chapter of a finished review, which counts from 0; only proposed:
-/// nothing is stored. `null` if the models had none that is good enough, or there is nothing
-/// to write from. Takes a minute or so. `wish`: what the user wants of the text. Codes
+/// nothing is stored. Takes a minute or so. `wish`: what the user wants of the text. Codes
 /// besides: `review_not_in_book`, `review_no_text` for a month, `wish_too_long` above
 /// [`core_book::WISH_CHARS`], `book_busy` while anything is being made, `book_rewriting`
 /// while another text is written, also of a book, `review_rewrite_stopped`,
+/// `review_values_away` as for `review_change`,
 /// `review_no_prover` if the model that judges cannot read, and those of the models:
 /// `no_model`, `not_here`, `ollama_silent`, `ollama_old`, `ollama_error`, `model_gone`.
 #[tauri::command]

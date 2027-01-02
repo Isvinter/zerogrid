@@ -14,11 +14,12 @@ use crate::render::Purpose;
 use crate::review::telling::testing::Made;
 use crate::review::testing::{add_tour, at_home, date, km, order, outlined, people, tour, views};
 use crate::review::{
-    ChapterText, Heights, NoGround, Place, Reading, ReviewKind, ReviewPage, review_pdf,
+    Away, ChapterText, Heights, NoGround, Place, Reading, ReviewKind, ReviewPage, review_pdf,
 };
 use crate::select::Judgement;
 use crate::store::PHOTOS;
 
+mod anew;
 mod away;
 mod doubles;
 mod left_out;
@@ -152,7 +153,10 @@ impl Files {
             run,
         )?;
         // As one that was stored without could be told.
-        assert!(told == told_anew(&review, outline, &self.input, &*self.ground));
+        if self.input.away == Away::default() {
+            let anew = told_anew(&review, outline, &self.input, &*self.ground).unwrap();
+            assert!(anew.is_whole && anew.told == told);
+        }
         Ok((review, remarks))
     }
 

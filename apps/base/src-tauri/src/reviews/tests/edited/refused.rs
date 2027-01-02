@@ -167,6 +167,28 @@ fn a_review_of_another_account_is_not_there() {
     fs::remove_dir_all(&year.s.place.dir).unwrap();
 }
 
+/// What is gathered for an older book then fails for another reason, which is not to be told.
+#[test]
+fn nothing_is_gathered_for_an_account_that_is_gone_meanwhile() {
+    needs_ffmpeg!();
+    let year = Year::signed_in("reviews-change-gathering");
+    let id = year.made_then();
+    let before = year.files(id);
+    let open = year.opened(id);
+    let mut edit = exchange(&open, 1);
+    see(&open, &mut edit);
+    let edit: ReviewEdit = serde_json::from_value(edit).unwrap();
+    let (reviews, from) = (year.reviews(), year.sources());
+    let gather = |scope: Scope, asked: &ReviewAsked| {
+        year.s.switch(App::lock);
+        from.gather(scope, asked, &year.s.place.dir)
+    };
+    let changed = reviews.change_book_from((&from, &gather), id, edit, || {});
+    assert_eq!(code(changed.map(json_of)), "account_changed");
+    assert_eq!(year.files(id), before);
+    fs::remove_dir_all(&year.s.place.dir).unwrap();
+}
+
 #[test]
 fn nothing_is_changed_for_an_account_that_is_gone_meanwhile() {
     needs_ffmpeg!();
@@ -184,6 +206,13 @@ fn nothing_is_changed_for_an_account_that_is_gone_meanwhile() {
     assert_eq!(fs::read(folder.join("review.json")).unwrap(), before);
     assert_eq!(copies(), copies_before);
     year.s.switch(|app| app.unlock(ALEX, PASSWORD));
+    // Nor is one looked for that an account had before.
+    let review = year.reviews().store.review(id).unwrap();
+    let edit_of: ReviewEdit = serde_json::from_value(put(photos(0, 0), 0, more)).unwrap();
+    let new = year
+        .reviews()
+        .new_photo(&year.sources(), KIM, &review, &edit_of);
+    assert_eq!(code(new.map(|_| ())), "account_changed");
     // Also if it is open again by then, it is the same one.
     let back = || {
         year.s.switch(App::lock);

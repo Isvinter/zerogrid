@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use core_book::Halt;
 use core_book::review::{
     ChapterTold, Review, ReviewAsked, ReviewEditError, ReviewWriters, Rewriting, names_near_home,
-    rewrite_chapter, told_anew,
+    rewrite_chapter,
 };
 use core_storage::Scope;
 use uuid::Uuid;
 
-use super::gathered::{Gathered, Sources};
+use super::gathered::{Gathered, Gathering, Sources};
 use super::{Reviews, failed};
 use crate::book_models::review_writers;
 use crate::books::{Alone, Books, owner_of};
@@ -72,13 +72,9 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Gathers the year of an account as it is now.
-type Gathering<'a> = dyn Fn(Scope, &ReviewAsked) -> CommandResult<Gathered> + 'a;
-
 impl Reviews {
     /// Another text from the models for a chapter, which counts from 0; stores nothing, and
-    /// the book can be changed meanwhile. `None`: they had none that is good enough, or
-    /// there is nothing to write from. `wish`: what the user wants of it. One text at a
+    /// the book can be changed meanwhile. `wish`: what the user wants of it. One text at a
     /// time, whether of a book or of a review, and not while something is being made.
     pub(super) fn rewrite(
         &self,
@@ -119,7 +115,8 @@ impl Reviews {
         let source = gather(scope, &asked);
         // First, as another account learns nothing of how it went.
         self.is_still_open(from, scope, id)?;
-        let (told, near_home) = self.source_of(&review, chapter, &source?)?;
+        let source = source?;
+        let (told, near_home) = self.source_of(&review, chapter, &source)?;
         let of = Rewriting {
             told: &told,
             title: of.shown_title(),
@@ -152,10 +149,7 @@ impl Reviews {
         let (input, ground) = (&gathered.input, gathered.maps.ground());
         let told = match self.store.told(review.id).map_err(failed)? {
             Some(told) => told,
-            None => {
-                let list = self.store.outline(review.id).map_err(failed)?;
-                told_anew(review, &list.outline, input, ground)
-            }
+            None => self.told_now(review, gathered)?.told,
         };
         let told = told.chapters.into_iter().nth(chapter);
         Ok((told.unwrap_or_default(), names_near_home(input, ground)))

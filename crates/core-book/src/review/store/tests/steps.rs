@@ -12,7 +12,7 @@ use crate::picture::tests::needs_ffmpeg;
 use crate::review::change::tests::random::{Dice, check};
 use crate::review::change::tests::{Book, book_of};
 use crate::review::told::testing::{known, of_day};
-use crate::review::{MadeAs, ReviewEdit, ReviewEditError};
+use crate::review::{MadeAs, ReviewEdit, ReviewEditError, ReviewTold, ToldAnew};
 use ReviewPage::{Cover, Map, Photos};
 
 /// As it comes from a run, with a map.
@@ -75,6 +75,12 @@ fn found_as(place: &Place, id: Uuid, photo: Uuid, content: &str, also: &[Uuid]) 
     NewPhoto::made_up(photo, also, known, &place.of(id, PHOTOS), content)
 }
 
+/// Gathered while nothing was away.
+fn whole(told: ReviewTold) -> ToldAnew {
+    let is_whole = true;
+    ToldAnew { told, is_whole }
+}
+
 fn put(page: ReviewPage, with: Uuid) -> ReviewEdit {
     ReviewEdit::Photo {
         page,
@@ -126,7 +132,7 @@ impl Place {
             ..book()
         }
         .as_seen(edit);
-        self.reviews.edit(id, edit, new, None)
+        self.reviews.edit(id, edit, new.as_ref(), None)
     }
 
     /// Puts a found photo on a page.
@@ -179,11 +185,12 @@ fn whatever_was_done_goes_back_one_by_one() {
                 Some(new) => book.as_seen(put(Photos(dice.below(3), 0), new.id)),
                 None => dice.edit(&book),
             };
-            match place.reviews.edit(id, edit, new, None) {
+            match place.reviews.edit(id, edit, new.as_ref(), None) {
                 Ok(changed) => assert!(changed == place.now(id)),
                 Err(StoreError::ReviewEdit(_)) => assert!(now == place.now(id)),
                 Err(error) => panic!("{seed}: {error}"),
             }
+            drop(new);
             place.check(id);
             if now != place.now(id) {
                 before.push(now);
@@ -229,14 +236,16 @@ fn a_change_that_changes_nothing_stores_nothing() {
         ];
         for edit in unchanged {
             let edit = place.book(id).as_seen(edit);
-            let same = place.reviews.edit(id, edit, None, Some(book().told));
+            let same = place.reviews.edit(id, edit, None, Some(whole(book().told)));
             assert!(same.unwrap() == now);
         }
         let nowhere = ReviewEdit::NextCut {
             chapter: 9,
             page: 0,
         };
-        let refused = place.reviews.edit(id, nowhere, None, Some(book().told));
+        let refused = place
+            .reviews
+            .edit(id, nowhere, None, Some(whole(book().told)));
         assert!(is_refused(refused, ReviewEditError::NotHere));
         // Neither a step nor the numbers of its pages nor what it is told from.
         assert!(!place.can_undo(id));
@@ -302,7 +311,7 @@ fn changes_at_the_same_time_are_all_kept() {
                 let reviews = Reviews::at(place.dir.path());
                 let new = found(place, id, 6000 + chapter as u128);
                 let edit = place.book(id).as_seen(put(Photos(chapter, 0), new.id));
-                reviews.edit(id, edit, Some(new), None).unwrap();
+                reviews.edit(id, edit, Some(&new), None).unwrap();
                 let count = ReviewEdit::Count {
                     chapter,
                     page: 0,
@@ -337,8 +346,14 @@ fn only_a_finished_review_is_changed() {
     for id in [place.draft(None), place.run(None)] {
         let before = files(&reviews.folder(id));
         let new = found(&place, id, 5000);
-        assert!(gone(reviews.edit(id, title("x"), None, Some(book().told))));
-        assert!(gone(reviews.edit(id, put(Cover, new.id), Some(new), None)));
+        assert!(gone(reviews.edit(
+            id,
+            title("x"),
+            None,
+            Some(whole(book().told))
+        )));
+        assert!(gone(reviews.edit(id, put(Cover, new.id), Some(&new), None)));
+        drop(new);
         assert!(gone(reviews.undo(id)));
         assert!(!reviews.can_undo(id, &made()));
         assert!(gone(reviews.new_photo(id, &photo)));
@@ -348,7 +363,7 @@ fn only_a_finished_review_is_changed() {
     let id = changeable(&place, None);
     let new = found(&place, id, 5000);
     reviews.delete(id).unwrap();
-    assert!(gone(reviews.edit(id, put(Cover, new.id), Some(new), None)));
+    assert!(gone(reviews.edit(id, put(Cover, new.id), Some(&new), None)));
     assert!(gone(reviews.undo(id)) && gone(reviews.told(id)));
     assert!(gone(reviews.new_photo(id, &photo)));
     assert!(!reviews.folder(id).exists());
@@ -382,7 +397,9 @@ fn only_the_user_may_read_what_is_stored_with_a_change() {
     let id = changeable(&place, None);
     let old = of_stage_three(&place);
     place.edit(id, title("Für Oma"));
-    let first = place.reviews.edit(old, title("x"), None, Some(book().told));
+    let first = place
+        .reviews
+        .edit(old, title("x"), None, Some(whole(book().told)));
     first.unwrap();
     let copy = place.reviews.copy(id, "x".into(), &|_| true).unwrap();
     place.reviews.keep(copy, &done()).unwrap();

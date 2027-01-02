@@ -211,8 +211,8 @@ impl From<StoreError> for CommandError {
             StoreError::ReviewEdit(ReviewEditError::NoOther) => "review_no_other",
             StoreError::ReviewEdit(ReviewEditError::Crop) => "review_crop",
             StoreError::ReviewEdit(ReviewEditError::NoProposal) => "review_no_proposal",
-            // Base gathers it first, so it went in that moment.
-            StoreError::NotTold => "io",
+            // Nobody sees it: then Base gathers what is missing and changes it again.
+            StoreError::ReviewEdit(ReviewEditError::NotTold) => "io",
             StoreError::NoSpace => "calendar_no_space",
             StoreError::DaysDamaged => "days_damaged",
             StoreError::DaysNewer => "days_newer",

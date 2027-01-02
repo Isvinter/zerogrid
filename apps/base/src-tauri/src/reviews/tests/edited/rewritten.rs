@@ -74,18 +74,6 @@ impl Year {
             .rewrite(&self.sources(), books, id, chapter, wish)
     }
 
-    /// All files of a review with what is in them.
-    fn files(&self, id: Uuid) -> Vec<(std::path::PathBuf, Vec<u8>)> {
-        let files = fs::read_dir(self.reviews().store.folder(id)).unwrap();
-        let files = files.map(|file| file.unwrap().path());
-        let files = files.filter(|path| path.is_file());
-        let mut files: Vec<_> = files
-            .map(|path| (path.clone(), fs::read(path).unwrap()))
-            .collect();
-        files.sort();
-        files
-    }
-
     /// Lets the model begin with a text, does `then`, and lets its answer come.
     fn while_it_writes(&self, id: Uuid, then: impl FnOnce()) -> CommandResult<Option<String>> {
         let (asked, is_asked) = mpsc::channel();
@@ -200,6 +188,24 @@ fn a_text_that_names_a_place_near_home_is_none() {
     assert_eq!(rewrite(wish).unwrap().as_deref(), Some(WRITTEN));
     // Nobody stored it.
     assert_eq!(year.files(id), before);
+}
+
+/// It would be told from less than there is.
+#[test]
+fn a_text_of_an_older_book_waits_for_the_values_of_the_tours() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.made_with_a_word();
+    let server = year.use_model(writes(WRITTEN));
+    year.update();
+    // What was kept has them.
+    assert!(year.rewrite(id, HIKES, None).unwrap().is_some());
+    year.as_then(id);
+    let asked = orders(&server).len();
+    assert_eq!(code(year.rewrite(id, HIKES, None)), "review_values_away");
+    assert_eq!(orders(&server).len(), asked);
+    year.refresh();
+    assert!(year.rewrite(id, HIKES, None).unwrap().is_some());
 }
 
 #[test]

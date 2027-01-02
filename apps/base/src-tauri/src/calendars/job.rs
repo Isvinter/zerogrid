@@ -52,7 +52,6 @@ fn not_stored(error: StoreError) -> Halted {
         StoreError::Edit(_)
         | StoreError::CalendarEdit(_)
         | StoreError::ReviewEdit(_)
-        | StoreError::NotTold
         | StoreError::NoSpace
         | StoreError::DaysDamaged
         | StoreError::DaysNewer

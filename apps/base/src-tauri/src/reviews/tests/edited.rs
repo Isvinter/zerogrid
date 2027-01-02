@@ -1,5 +1,6 @@
 //! Changing a finished review, taking that back and copying it, as the page asks for it.
 
+mod away;
 mod candidates;
 mod older;
 mod pages;
@@ -9,8 +10,9 @@ mod rewritten;
 mod speed;
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
-use core_book::review::ReviewEdit;
+use core_book::review::{ReviewAsked, ReviewEdit};
 use serde_json::Value;
 
 use super::*;
@@ -26,8 +28,9 @@ impl Year {
             see(&json_of(open), &mut edit);
         }
         let edit: ReviewEdit = serde_json::from_value(edit).unwrap();
-        let reviews = self.reviews();
-        let changed = reviews.change_book_while(&self.sources(), id, edit, meanwhile);
+        let (reviews, from) = (self.reviews(), self.sources());
+        let gather = |scope, asked: &ReviewAsked| from.gather(scope, asked, &self.s.place.dir);
+        let changed = reviews.change_book_from((&from, &gather), id, edit, meanwhile);
         changed.map(json_of)
     }
 
@@ -41,12 +44,31 @@ impl Year {
         self.try_change(id, edit).unwrap()
     }
 
+    /// All files of a review with what is in them.
+    fn files(&self, id: Uuid) -> Vec<(PathBuf, Vec<u8>)> {
+        let files = fs::read_dir(self.reviews().store.folder(id)).unwrap();
+        let files = files.map(|file| file.unwrap().path());
+        let files = files.filter(|path| path.is_file());
+        let mut files: Vec<_> = files
+            .map(|path| (path.clone(), fs::read(path).unwrap()))
+            .collect();
+        files.sort();
+        files
+    }
+
     fn undo(&self, id: Uuid) -> Value {
         json_of(self.reviews().undo(self.scope(), id).unwrap())
     }
 
     fn opened(&self, id: Uuid) -> Value {
         json_of(self.open(id))
+    }
+
+    /// Puts something in the place of the folder with the maps, so that none can be read.
+    fn spoil_maps(&self) {
+        let maps = self.s.place.dir.join("regions");
+        let _ = fs::remove_dir_all(&maps);
+        fs::write(maps, "no folder").unwrap();
     }
 
     /// The pictures of these tests all look the same, and so do their copies. Afterwards
@@ -132,6 +154,13 @@ fn photos(chapter: usize, page: usize) -> Value {
 
 fn count(chapter: usize, page: usize, count: usize) -> Value {
     json!({ "count": { "chapter": chapter, "page": page, "count": count } })
+}
+
+/// The first photo of a chapter for the large one at its beginning: that tells the strips of
+/// the chapter anew.
+fn exchange(open: &Value, chapter: usize) -> Value {
+    let large = uuid(&on(open, &format!("c{chapter}"))[0]);
+    put(photos(chapter, 0), 0, large)
 }
 
 #[test]

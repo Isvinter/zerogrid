@@ -2351,7 +2351,7 @@ export interface ReviewCandidates {
   kept: ReviewCandidate[];
   /** The others of the days of the chapter. */
   chapter: ReviewCandidate[];
-  /** The folders that are not connected: their photos are missing. */
+  /** The folders that are not connected: their photos are missing in `chapter`. None for the cover and the page of numbers. */
   away: string[];
   /** A code: nobody can tell which photos are none for the book, so there are only those that stand in it. */
   unread: string | null;
@@ -2395,7 +2395,7 @@ export const reviews = {
   resume: (id: string, plain: boolean) => invoke<void>("review_resume", { id, plain }),
   /** Returns the id of a new draft with the list of a finished one, which stays as it is. */
   changeList: (id: string) => invoke<string>("review_change_list", { id }),
-  /** Answers the changed book; `reviews:changed` does not follow. A photo from elsewhere can have another id there than here. The first change of an older one takes some seconds. */
+  /** Answers the changed book; `reviews:changed` does not follow. A photo from elsewhere can have another id there than here. Of a book that was made before it could be changed, the first change that brings other photos onto its pages takes some seconds; `review_values_away` while its tours have no values yet. */
   change: (id: string, edit: ReviewChange) => invoke<OpenReview>("review_change", { id, edit }),
   /** Takes back the last change of a book, of whatever kind. */
   undo: (id: string) => invoke<OpenReview>("review_undo", { id }),

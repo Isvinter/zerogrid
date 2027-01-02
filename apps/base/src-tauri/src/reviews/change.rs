@@ -2,17 +2,19 @@
 
 use std::sync::PoisonError;
 
+use core_book::StoreError;
 use core_book::calendar::{FoundPhoto, NewPhoto};
-use core_book::review::{Review, ReviewEdit, ReviewTold, told_anew};
+use core_book::review::ReviewEditError::NotTold;
+use core_book::review::{Review, ReviewAsked, ReviewEdit, ToldAnew, told_anew};
 use core_storage::Scope;
 use uuid::Uuid;
 
 use super::forms::{self, Made, OpenReview};
-use super::gathered::Sources;
+use super::gathered::{Gathered, Gathering, Sources};
 use super::{Reviews, TOO_LONG, account_changed, failed};
 use crate::books::owner_of;
 use crate::calendars::{cover_text, short_text};
-use crate::error::CommandResult;
+use crate::error::{CommandError, CommandResult};
 use crate::making::{FreeSpace, busy};
 use crate::page_photos::NoPhoto;
 
@@ -37,21 +39,22 @@ impl Reviews {
     }
 
     /// Changes a book and gives it back; if that fails, nothing changed, but for `io`, as
-    /// with a calendar. The first change of one that was stored without what its strips are
-    /// told from takes some seconds: that is gathered now.
+    /// with a calendar. A change that tells something anew of a book that was stored without
+    /// what that is told from takes some seconds: that is gathered now.
     pub(super) fn change_book(
         &self,
         from: &Sources,
         id: Uuid,
         edit: ReviewEdit,
     ) -> CommandResult<OpenReview> {
-        self.change_book_while(from, id, edit, || {})
+        let gather = |scope, asked: &ReviewAsked| from.gather(scope, asked, &self.data_dir);
+        self.change_book_from((from, &gather), id, edit, || {})
     }
 
-    /// With what happens `meanwhile`, for tests.
-    pub(super) fn change_book_while(
+    /// With what gathers the year, and what happens `meanwhile`, for tests.
+    pub(super) fn change_book_from(
         &self,
-        from: &Sources,
+        (from, gather): (&Sources, &Gathering),
         id: Uuid,
         edit: ReviewEdit,
         meanwhile: impl FnOnce(),
@@ -59,30 +62,46 @@ impl Reviews {
         let edit = checked(edit)?;
         let scope = from.scope();
         let review = self.changeable_book(scope, id)?;
-        // Nobody has to wait for these, so the account may change meanwhile.
+        // Nobody has to wait for this, so the account may change meanwhile.
         let new = self.new_photo(from, scope, &review, &edit)?;
-        let mut alone = None;
-        let mut told = None;
-        if !self.is_told(id)? {
-            // The next click need not gather all once more.
-            alone = Some(self.telling.lock().unwrap_or_else(PoisonError::into_inner));
-            if !self.is_told(id)? {
-                told = Some(self.told_now(from, scope, &review)?);
-            }
-        }
         meanwhile();
-        let _job = from.accounts.job();
-        if from.scope() != scope {
-            return Err(account_changed());
+        let change = |told| {
+            let _job = from.accounts.job();
+            if from.scope() != scope {
+                return Err(account_changed());
+            }
+            self.changeable_book(scope, id)?;
+            let changed = self.store.edit(id, edit.clone(), new.as_ref(), told);
+            let is_untold = matches!(&changed, Err(StoreError::ReviewEdit(NotTold)));
+            if is_untold {
+                return Ok(None);
+            }
+            changed.map_err(failed)?;
+            self.open_of(scope, id).map(Some)
+        };
+        if let Some(open) = change(None)? {
+            return Ok(open);
         }
-        self.changeable_book(scope, id)?;
-        self.store.edit(id, edit, new, told).map_err(failed)?;
-        drop(alone);
-        self.open_of(scope, id)
+        // The next click need not gather all once more.
+        let _alone = self.telling.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_told = self.store.told(id).map_err(failed)?.is_some();
+        let told = match is_told {
+            true => None,
+            false if self.making.is_busy() => return Err(busy()),
+            // Nobody has to wait for this either.
+            false => {
+                let asked = self.state(scope, id)?.asked;
+                let year = gather(scope, &asked);
+                // First, as another account learns nothing of how it went.
+                self.is_still_open(from, scope, id)?;
+                Some(self.told_now(&review, &year?)?)
+            }
+        };
+        change(told)?.ok_or_else(|| failed(NotTold.into()))
     }
 
     /// Reads in the photo a change puts into the book, if it is a new one.
-    fn new_photo(
+    pub(super) fn new_photo(
         &self,
         from: &Sources,
         scope: Scope,
@@ -96,31 +115,28 @@ impl Reviews {
             return Ok(None);
         }
         let owner = owner_of(scope)?;
-        let found = from.photos.found(from.app, owner, photo, from.zone)?;
+        let found = from.photos.found(from.app, owner, photo, from.zone);
+        // It may say so in another way.
+        if from.scope() != scope {
+            return Err(account_changed());
+        }
+        let found = found?;
         let copy = |found: &FoundPhoto| self.store.new_photo(review.id, found);
         NO_PHOTO.read_in(found, copy).map(Some)
     }
 
-    fn is_told(&self, id: Uuid) -> CommandResult<bool> {
-        Ok(self.store.told(id).map_err(failed)?.is_some())
-    }
-
-    /// What a book is told from that nobody kept it for. What is not there any more of its
-    /// year is missing. Takes some seconds, and is not done while something is being made.
-    pub(super) fn told_now(
-        &self,
-        from: &Sources,
-        scope: Scope,
-        review: &Review,
-    ) -> CommandResult<ReviewTold> {
-        if self.making.is_busy() {
-            return Err(busy());
-        }
-        let asked = self.state(scope, review.id)?.asked;
+    /// What a book is told from that nobody kept it for, by its year as it is now. What is
+    /// not there any more is missing. `review_values_away` while the values of its tours are
+    /// being made, and not whole while anything else of it is away.
+    pub(super) fn told_now(&self, review: &Review, year: &Gathered) -> CommandResult<ToldAnew> {
         let list = self.store.outline(review.id).map_err(failed)?;
-        let gathered = from.gather(scope, &asked, &self.data_dir)?;
-        let (input, ground) = (&gathered.input, gathered.maps.ground());
-        Ok(told_anew(review, &list.outline, input, ground))
+        let anew = told_anew(review, &list.outline, &year.input, year.maps.ground());
+        let away = || CommandError::new("review_values_away", "its tours have no values yet");
+        let anew = anew.ok_or_else(away)?;
+        Ok(ToldAnew {
+            is_whole: anew.is_whole && year.maps.are_read(),
+            ..anew
+        })
     }
 
     /// Takes back the last change; if there is none, the book stays as it is.

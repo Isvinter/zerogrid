@@ -80,7 +80,7 @@ impl Calendars {
             self.state(id)?;
             let (steps, before) = (self.stepped(id), self.calendar(id)?);
             let (calendar, new) =
-                steps.edited(&before, edit, new, |calendar, proposed, edit| {
+                steps.edited(&before, edit, new.as_ref(), |calendar, proposed, edit| {
                     Ok(apply_calendar(calendar, proposed, edit)?)
                 })?;
             steps.store(&before, &calendar, new)?;

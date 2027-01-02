@@ -132,7 +132,7 @@ impl NewPhoto {
 
     /// Gives the copy its name in `photos`, for good. A copy from before, of a step,
     /// is replaced, not written into: a copy of the whole may share it.
-    pub(crate) fn put_into(self, photos: &Path) -> Result<(), StoreError> {
+    pub(crate) fn put_into(&self, photos: &Path) -> Result<(), StoreError> {
         fs::rename(&self.copy.0, photos.join(format!("{}.jpg", self.id)))?;
         Ok(sync_dir(photos)?)
     }

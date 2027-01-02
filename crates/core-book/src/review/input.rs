@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::path::PathBuf;
 
 use core_stats::{FlightInput, TourInput};
 use core_track::Activity;
@@ -99,6 +100,35 @@ pub struct AwayRecording {
     /// What was taken on it, of the photos that are there and of those that are away. They
     /// are on [`PhotoFrom::None`] until it is there again.
     pub photos: Vec<Uuid>,
+}
+
+impl AwayRecording {
+    /// Whether it has values in a moment: those of a tour are made as soon as its points are
+    /// here. One that cannot be read never gets any, nor does a flight without them.
+    pub(super) fn is_being_valued(&self) -> bool {
+        self.activity != Activity::Flight && !self.line.is_empty()
+    }
+}
+
+impl From<AwayPhoto> for ReviewPhoto {
+    fn from(away: AwayPhoto) -> Self {
+        ReviewPhoto {
+            offer: Offer {
+                id: away.id,
+                file: PathBuf::new(),
+                taken: away.taken,
+                persons: Vec::new(),
+                faces: Vec::new(),
+                people: 0,
+                shows: None,
+            },
+            place: None,
+            words: Vec::new(),
+            sentence: String::new(),
+            from: away.from,
+            always_outdoor: false,
+        }
+    }
 }
 
 impl From<AwayRecording> for ReviewTour {
@@ -222,6 +252,20 @@ impl ReviewInput {
         let photos = self.away.photos.iter().map(|photo| photo.id);
         let recordings = tours.map(|tour| tour.id).chain(recordings);
         recordings.chain(photos).collect()
+    }
+
+    /// With the photos that are away as if they were there, but without their files, and
+    /// nobody knows what is on them or where that was. Only for what tells of their days.
+    pub(super) fn with_photos_away(&self) -> Cow<'_, ReviewInput> {
+        if self.away.photos.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut input = self.clone();
+        let away = std::mem::take(&mut input.away.photos).into_iter();
+        input.photos.extend(away.map(ReviewPhoto::from));
+        let photos = &mut input.photos;
+        photos.sort_by_key(|photo| (photo.offer.taken, photo.offer.id));
+        Cow::Owned(input)
     }
 
     /// With the recordings that are away as if they were there, each with its photos, but

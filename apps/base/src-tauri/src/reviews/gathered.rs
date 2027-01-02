@@ -56,6 +56,9 @@ pub struct Gathered {
     named: Mutex<KnownNames>,
 }
 
+/// Gathers all of a period for an account, see [`Sources::gather`].
+pub type Gathering<'a> = dyn Fn(Scope, &ReviewAsked) -> CommandResult<Gathered> + 'a;
+
 /// The installed maps, as far as they can be read.
 pub struct OpenMaps {
     ground: Box<dyn Ground + Send + Sync>,
@@ -188,6 +191,11 @@ impl OpenMaps {
 
     pub fn ground(&self) -> &dyn Ground {
         &*self.ground
+    }
+
+    /// Whether all that are installed can be read.
+    pub fn are_read(&self) -> bool {
+        self.problem.is_none()
     }
 }
 

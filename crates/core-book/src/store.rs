@@ -131,10 +131,6 @@ pub enum StoreError {
     /// Refused by [`apply_review`](crate::review::apply_review).
     #[error(transparent)]
     ReviewEdit(#[from] ReviewEditError),
-    /// A review cannot be changed before somebody says what it is told from, see
-    /// [`Reviews::edit`](crate::review::Reviews::edit).
-    #[error("it is not known what the review is told from")]
-    NotTold,
     /// For the photos of a copy of a calendar or a review, or of a draft out of a review.
     #[error("there is not enough free space")]
     NoSpace,

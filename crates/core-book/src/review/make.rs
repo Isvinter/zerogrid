@@ -12,16 +12,18 @@ use uuid::Uuid;
 use super::taken::still_there;
 use super::{
     ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewTold,
-    ReviewWriters, choose_review_colours, entitled, map_page, name_places, taken, told_of,
-    without_away,
+    ReviewWriters, choose_review_colours, entitled, map_page, name_places, taken, without_away,
 };
 use crate::BookError;
 use crate::model::Judge;
 use crate::work::{Done, Halt, OnGone, Stage, go_on};
 
+mod anew;
 mod filled;
 mod photos;
 mod told;
+
+pub use anew::{ToldAnew, told_anew};
 
 /// What is finished of a review. What is in here is not done again.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -116,22 +118,6 @@ pub fn produce_review(
     let (mut review, told) = source.filled(chosen.plan, chosen.photos, map, texts);
     choose_review_colours(&mut review);
     Ok((review, told, remarks))
-}
-
-/// What a review that was stored without its [`ReviewTold`] is told from by now. `outline` is
-/// its list, which is as it was; of the year all may be gone that is not there any more.
-pub fn told_anew(
-    review: &Review,
-    outline: &Outline,
-    input: &ReviewInput,
-    ground: &dyn Ground,
-) -> ReviewTold {
-    let Gathered {
-        input,
-        outline,
-        named,
-    } = Gathered::from(outline, input, ground);
-    told_of(review, &outline, &input, &named)
 }
 
 /// What the list leaves of the year, without what is away for a while or gone, and with its

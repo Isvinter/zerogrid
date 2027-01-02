@@ -77,13 +77,13 @@ impl<'a, T: Stepped> Steps<'a, T> {
     /// What `apply` makes of `before` and of how it was made, with the photo that comes in
     /// for that. If that one is known already, under whatever id, it is the known one
     /// which changes places. Stores nothing: what this gives back is for [`Self::store`].
-    pub fn edited(
+    pub fn edited<'n>(
         &self,
         before: &T,
         edit: T::Edit,
-        new: Option<NewPhoto>,
+        new: Option<&'n NewPhoto>,
         apply: impl FnOnce(&mut T, &T, T::Edit) -> Result<(), StoreError>,
-    ) -> Result<(T, Option<NewPhoto>), StoreError> {
+    ) -> Result<(T, Option<&'n NewPhoto>), StoreError> {
         let proposed = match self.proposal() {
             Err(StoreError::Io(why)) => return Err(StoreError::Io(why)),
             Err(_) => {
@@ -99,14 +99,13 @@ impl<'a, T: Stepped> Steps<'a, T> {
         // One that the edit does not ask for stays away.
         let new = new.filter(|new| exchanged.is_some_and(|(with, _)| with == new.id));
         let copies = self.folder.join(PHOTOS);
-        let known = new.as_ref();
-        let known = known.and_then(|new| new.known_in(before.photos(), &copies));
+        let known = new.and_then(|new| new.known_in(before.photos(), &copies));
         let (edit, new) = match known {
             Some(known) => (T::bringing(edit, known), None),
             None => (edit, new),
         };
         let mut now = before.clone();
-        if let Some(new) = &new {
+        if let Some(new) = new {
             new.make_known(now.photos_mut(), exchanged.and_then(|(_, there)| there));
         }
         apply(&mut now, &proposed, edit)?;
@@ -116,7 +115,7 @@ impl<'a, T: Stepped> Steps<'a, T> {
 
     /// Stores `now`, and `before` as the step back to it. `new` is a photo that came into
     /// `now`. Nothing is stored if both are the same.
-    pub fn store(&self, before: &T, now: &T, new: Option<NewPhoto>) -> Result<(), StoreError> {
+    pub fn store(&self, before: &T, now: &T, new: Option<&NewPhoto>) -> Result<(), StoreError> {
         if now == before {
             return Ok(());
         }

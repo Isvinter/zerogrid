@@ -1488,6 +1488,7 @@ export const de = {
   "error.review_no_text": "Ein Monat hat keinen eigenen Text.",
   "error.review_rewrite_stopped": "Abgebrochen. Der Text bleibt, wie er ist.",
   "error.review_no_prover": "Das gewählte Modell zum Bewerten kann keine Texte prüfen. Bitte ein anderes wählen.",
+  "error.review_values_away": "Die Werte der Touren werden gerade noch berechnet. Gleich lässt sich das Buch ändern.",
   "error.review_photo_gone": "Die Datei dieses Fotos ist nicht da. Vielleicht ist ihr Ordner nicht angeschlossen.",
   "error.account_changed": "Inzwischen ist ein anderes Konto geöffnet. Es ist nichts gespeichert.",
   "error.days_damaged": "Die Geburtstagsliste lässt sich nicht lesen.",

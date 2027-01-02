@@ -6,11 +6,12 @@ mod pages;
 pub mod random;
 mod refused;
 mod stored;
+mod untold;
 
 use super::*;
 use crate::review::told::testing::{Finished, finished, known, of_day};
 use crate::review::{ReviewKind, choose_review_colours};
-use ReviewEditError::{Changed, NoOther, NoProposal, NotHere};
+use ReviewEditError::{Changed, NoOther, NoProposal, NotHere, NotTold};
 use ReviewPage::{Closing, Cover, Map, Numbers, Opener, Photos};
 
 /// The book of [`finished`], and how it was made.
@@ -59,7 +60,7 @@ impl Book {
     }
 
     fn apply(&mut self, edit: ReviewEdit) -> Result<(), ReviewEditError> {
-        apply_review(&mut self.review, &self.proposed, &self.told, edit)
+        apply_review(&mut self.review, &self.proposed, Some(&self.told), edit)
     }
 
     #[track_caller]

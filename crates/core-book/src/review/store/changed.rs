@@ -11,7 +11,8 @@ use crate::calendar::choice::Photos;
 use crate::calendar::{FoundPhoto, NewPhoto};
 use crate::folders::{alone, read_version};
 use crate::review::{
-    REVIEW_VERSION, Review, ReviewEdit, ReviewEditError, ReviewTold, TOLD_VERSION, apply_review,
+    REVIEW_VERSION, Review, ReviewEdit, ReviewEditError, ReviewTold, TOLD_VERSION, ToldAnew,
+    apply_review,
 };
 use crate::steps::{Stepped, Steps};
 use crate::store::{PHOTOS, StoreError};
@@ -60,15 +61,16 @@ impl Reviews {
     /// has that photo already, under whatever id, it is that one which changes places.
     /// Changes of one review wait for each other. If nothing changes, nothing is stored.
     ///
-    /// `told` is for a review that has none yet, see [`Reviews::told`], and is stored with
-    /// its first change; else it does not count. Without any it is [`StoreError::NotTold`].
-    /// [`StoreError::Gone`] as long as there is no book.
+    /// `told` is for a review that has none yet, see [`Reviews::told`]; else it does not
+    /// count. If it is whole, it is stored with the change. Without any it is
+    /// [`ReviewEditError::NotTold`] if the change tells something anew, and can be tried
+    /// again with one. [`StoreError::Gone`] as long as there is no book.
     pub fn edit(
         &self,
         id: Uuid,
         edit: ReviewEdit,
-        new: Option<NewPhoto>,
-        told: Option<ReviewTold>,
+        new: Option<&NewPhoto>,
+        told: Option<ToldAnew>,
     ) -> Result<Review, StoreError> {
         alone(id, || {
             self.state(id)?;
@@ -76,12 +78,13 @@ impl Reviews {
             let stored = self.read_told(id);
             let is_newer = matches!(stored, Err(StoreError::Newer));
             let stored = if_known(stored)?;
-            let is_first = stored.is_none() && !is_newer;
-            let told = stored.or(told).ok_or(StoreError::NotTold)?;
+            let is_to_keep = !is_newer && told.as_ref().is_some_and(|anew| anew.is_whole);
+            let is_to_keep = is_to_keep && stored.is_none();
+            let told = stored.or(told.map(|anew| anew.told));
             let (review, new) = steps.edited(&before, edit, new, |review, proposed, edit| {
-                Ok(apply_review(review, proposed, &told, edit)?)
+                Ok(apply_review(review, proposed, told.as_ref(), edit)?)
             })?;
-            if is_first && review != before {
+            if let Some(told) = told.filter(|_| is_to_keep && review != before) {
                 // Before the change: alone it changes nothing, and what was told from it
                 // must not be told from another one later.
                 self.folders.write(&self.folder(id), TOLD, &told)?;

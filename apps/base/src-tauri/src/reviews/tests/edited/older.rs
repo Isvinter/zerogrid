@@ -1,11 +1,14 @@
 //! Books that were made before they could be changed: nobody kept what they are told from.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
 use super::*;
 use crate::making::What;
 
 impl Year {
     /// A book as it was stored then.
-    fn made_then(&self) -> Uuid {
+    pub(super) fn made_then(&self) -> Uuid {
         let id = self.made();
         self.as_then(id);
         id
@@ -26,7 +29,7 @@ impl Year {
         }
     }
 
-    fn is_told(&self, id: Uuid) -> bool {
+    pub(super) fn is_told(&self, id: Uuid) -> bool {
         self.reviews().store.folder(id).join("told.json").is_file()
     }
 }
@@ -53,10 +56,9 @@ fn it_is_gathered_once_for_the_first_change() {
     );
     assert!(!year.is_told(id));
 
-    let other = if on(&first, "c1-p0").len() == 1 { 2 } else { 1 };
-    let open = year.change(id, count(1, 0, other));
+    let open = year.change(id, exchange(&first, 1));
     assert!(year.is_told(id));
-    assert_eq!(on(&open, "c1-p0").len(), other);
+    assert_eq!(on(&open, "c1")[0], on(&first, "c1-p0")[0]);
     // From now on a change does not wait for what is being made.
     let making = year.s.place.books.making();
     making.free().unwrap().begin(What::Book, Uuid::nil(), None);
@@ -75,12 +77,14 @@ fn nothing_is_gathered_while_something_is_being_made() {
     needs_ffmpeg!();
     let year = Year::new();
     let id = year.made_then();
+    let edit = exchange(&year.opened(id), 1);
     let making = year.s.place.books.making();
     making.free().unwrap().begin(What::Book, Uuid::nil(), None);
-    assert_eq!(code(year.try_change(id, title("neu"))), "book_busy");
+    assert_eq!(code(year.try_change(id, edit.clone())), "book_busy");
     assert!(!year.is_told(id));
     making.end();
-    year.change(id, title("neu"));
+    year.change(id, edit);
+    assert!(year.is_told(id));
 }
 
 /// What was done on a tour that is gone nobody knows any more, and no number is made up.
@@ -129,19 +133,37 @@ fn a_book_whose_folder_is_not_connected_can_be_changed() {
     assert!(strip(&open, "c0-p0")[0].ends_with("Februar"));
 }
 
-/// Each click waits for the first one, and then has all it needs.
+/// The second click waits for the first one, and then has all it needs.
 #[test]
-fn two_first_changes_at_once_are_both_done() {
+fn for_two_first_changes_at_once_it_is_gathered_once() {
     needs_ffmpeg!();
     let year = Year::new();
     let id = year.made_then();
+    let first = year.opened(id);
+    let remove = json!({ "remove_page": { "chapter": 2, "page": 1 } });
+    let gathered = AtomicUsize::new(0);
     std::thread::scope(|threads| {
-        for edit in [title("neu"), json!({ "below": "auch neu" })] {
-            let year = &year;
-            threads.spawn(move || year.change(id, edit));
+        for mut edit in [exchange(&first, 1), remove] {
+            see(&first, &mut edit);
+            let edit: ReviewEdit = serde_json::from_value(edit).unwrap();
+            let (year, gathered) = (&year, &gathered);
+            threads.spawn(move || {
+                let from = year.sources();
+                let gather = |scope: Scope, asked: &ReviewAsked| {
+                    gathered.fetch_add(1, Ordering::SeqCst);
+                    // By then the other one is there too.
+                    std::thread::sleep(Duration::from_millis(300));
+                    from.gather(scope, asked, &year.s.place.dir)
+                };
+                let reviews = year.reviews();
+                let changed = reviews.change_book_from((&from, &gather), id, edit, || {});
+                changed.unwrap();
+            });
         }
     });
+    assert_eq!(gathered.into_inner(), 1);
     let open = year.opened(id);
-    assert_eq!(text(&open, "cover", "title")["text"], "neu");
-    assert_eq!(text(&open, "cover", "below")["text"], "auch neu");
+    assert_eq!(on(&open, "c1")[0], on(&first, "c1-p0")[0]);
+    assert!(!order(&open).contains(&"c2-p1"));
+    assert!(year.is_told(id));
 }

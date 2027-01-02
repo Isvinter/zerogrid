@@ -112,6 +112,9 @@ pub enum ReviewEditError {
     Crop,
     #[error("it is not known how this was made")]
     NoProposal,
+    /// It would tell something anew, and nobody says what from.
+    #[error("it is not known what the review is told from")]
+    NotTold,
 }
 
 /// Without the texts, which are private.
@@ -185,6 +188,8 @@ pub fn page_actions(review: &Review, proposed: Option<&Review>, page: ReviewPage
 }
 
 /// Changes a review; if that fails, nothing of it. `proposed` is the review as it was made.
+/// Without `told` it is [`ReviewEditError::NotTold`] if a page gets other photos, or a
+/// chapter other pages: all else tells nothing anew.
 ///
 /// Where the photos of a page change, its cut is chosen again, unless the user chose it; a
 /// cut of theirs goes only when the number of photos changes, and until then each photo
@@ -194,7 +199,7 @@ pub fn page_actions(review: &Review, proposed: Option<&Review>, page: ReviewPage
 pub fn apply_review(
     review: &mut Review,
     proposed: &Review,
-    told: &ReviewTold,
+    told: Option<&ReviewTold>,
     edit: ReviewEdit,
 ) -> Result<(), ReviewEditError> {
     let mut old = review.clone();
@@ -213,7 +218,7 @@ pub fn apply_review(
     moved.repeat(&mut old);
     for chapter in 0..new.chapters.len() {
         let has_moved = moved.chapter() == Some(chapter);
-        renew_chapter(&mut new, &old, proposed, told, chapter, has_moved);
+        renew_chapter(&mut new, &old, proposed, told, chapter, has_moved)?;
     }
     // After the cuts, for a photo in a large field counts more.
     choose_colours_of(&mut new, &recoloured);

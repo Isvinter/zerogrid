@@ -17,8 +17,8 @@ fn a_review_is_whole_wherever_its_first_change_ends() {
         let bring = || {
             let new = found(&place, id, 5000);
             let edit = place.book(id).as_seen(put(Photos(1, 1), new.id));
-            let told = Some(book().told);
-            Reviews::at(place.dir.path()).edit(id, edit, Some(new), told)
+            let told = Some(whole(book().told));
+            Reviews::at(place.dir.path()).edit(id, edit, Some(&new), told)
         };
         let in_the_way = Blocked::new(&place.of(id, blocked));
         // A copy gets its name from another file, and not over a folder.
@@ -41,7 +41,7 @@ fn a_review_is_whole_wherever_its_first_change_ends() {
         // Another change does not care, and takes what is left over away.
         place
             .reviews
-            .edit(id, title("eins"), None, Some(book().told))
+            .edit(id, title("eins"), None, Some(whole(book().told)))
             .unwrap();
         assert!(!place.copies(id).contains(&found_id), "{blocked}");
         place.check(id);
