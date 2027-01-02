@@ -53,8 +53,9 @@ export class ReviewTexts {
       row.hidden = box.hidden;
       back.hidden = proposedText(made, at, key) === null;
     }
-    this.writer.render(work, photo ? null : pageActions(made, at).rewrite);
     this.el.hidden = this.rows.every(({ row }) => row.hidden);
+    // Now it is known whether that is seen which the writer shows.
+    this.writer.render(work, photo ? null : pageActions(made, at).rewrite);
   }
 }
 
@@ -75,8 +76,10 @@ interface Waiting {
   opened: Set<number>;
   /** Nobody knows whether their proposals name a place near home. */
   unchecked: Set<number>;
+  /** What an error says: asked for once, as that is logged. */
+  reasons: Map<unknown, string>;
 }
-const nothing = (): Waiting => ({ wishes: new Map(), opened: new Set(), unchecked: new Set() });
+const nothing = (): Waiting => ({ wishes: new Map(), opened: new Set(), unchecked: new Set(), reasons: new Map() });
 
 /** One text at a time. The others of the review wait at their chapters, until it is left. */
 export class ReviewWriter {
@@ -112,7 +115,6 @@ export class ReviewWriter {
     this.rewrites = new Rewrites<number>(
       async (id, chapter, wish) => {
         const { waiting } = this;
-        await host.settled(id);
         const { text, home_unchecked } = await reviews.rewrite(id, chapter, wish);
         if (home_unchecked) waiting.unchecked.add(chapter);
         else waiting.unchecked.delete(chapter);
@@ -120,6 +122,7 @@ export class ReviewWriter {
       },
       () => this.changed(),
       () => reviews.stopRewriting(),
+      (id) => host.settled(id),
     );
     const wish = wishField("review-write-wish", t("reviews.write.wish"), () => this.write());
     this.wish = wish.input;
@@ -176,8 +179,14 @@ export class ReviewWriter {
     this.draw();
   }
 
+  /** Goes to the proposal, or to the wish if there is none. */
+  show(): void {
+    (this.takes.hidden ? this.wish : this.proposed).focus({ preventScroll: true });
+    this.reveal();
+  }
+
   /** Scrolls to the proposal, or to what stands where it comes. */
-  reveal(): void {
+  private reveal(): void {
     this.area.scrollIntoView({ block: "nearest" });
   }
 
@@ -187,6 +196,10 @@ export class ReviewWriter {
     this.waiting = nothing();
     this.work = this.chapter = this.asked = null;
     this.takeBack();
+    // Also out of sight nothing of it stays.
+    this.wish.value = "";
+    for (const one of [this.status, this.proposed]) one.textContent = "";
+    this.el.hidden = true;
   }
 
   private takeBack(): void {
@@ -302,12 +315,18 @@ export class ReviewWriter {
     // Greyed out it would lose the focus.
     for (const [one, is] of [[this.ask, buttons === "ask"], [this.stop, buttons === "stop"]] as const) one.setAttribute("aria-disabled", String(is && !can));
     const lost = focused !== null && this.area.contains(focused) && focused.closest("[hidden]") !== null;
-    if (lost && isOpen) this.wish.focus({ preventScroll: true });
+    // An Enter meant for "Abbrechen" a moment ago must not ask once more, as it does in the wish.
+    if (lost && isOpen) (buttons === "ask" ? this.shut : this.wish).focus({ preventScroll: true });
   }
 
   private reason(error: unknown): string {
+    const { reasons } = this.waiting;
+    const known = reasons.get(error);
+    if (known !== undefined) return known;
     const { code } = error as { code?: unknown };
     const fault = typeof code === "string" ? writeFault(code) : null;
-    return fault === null ? this.host.describeError(error) : t(`reviews.write.${fault}`, { most: WISH_CHARS });
+    const reason = fault === null ? this.host.describeError(error) : t(`reviews.write.${fault}`, { most: WISH_CHARS });
+    reasons.set(error, reason);
+    return reason;
   }
 }

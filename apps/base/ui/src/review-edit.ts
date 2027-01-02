@@ -23,9 +23,11 @@ export interface ReviewEditHost extends PageEditHost<OpenReview>, Omit<ReviewWri
 
 export class ReviewEditor extends PageEditor<OpenReview, MadeReview, ReviewChange, TextKey> {
   private readonly writer: ReviewWriter;
-  /** That something is under way, beside "Rückgängig": there it moves nothing. */
+  /** That something is under way, where afterwards is told what came of it: so nothing moves. */
   private readonly works = make("span", "gear-note review-works");
   private wait: number | undefined;
+  /** What came of a change, or of the last one, stands there. */
+  private tells = false;
 
   constructor(host: ReviewEditHost) {
     const writer = new ReviewWriter({
@@ -63,9 +65,9 @@ export class ReviewEditor extends PageEditor<OpenReview, MadeReview, ReviewChang
     this.writer.setMaking(on);
   }
 
-  /** Scrolls to the text a model wrote for the chapter in sight. */
+  /** Goes to the text a model wrote for the chapter in sight. */
   showWriting(): void {
-    this.writer.reveal();
+    this.writer.show();
   }
 
   override forget(): void {
@@ -73,9 +75,19 @@ export class ReviewEditor extends PageEditor<OpenReview, MadeReview, ReviewChang
     this.writer.forget();
   }
 
+  protected override say(text: string, isError: boolean): void {
+    super.say(text, isError);
+    this.tells = text !== "";
+    this.showWorks();
+  }
+
   protected override render(): void {
     super.render();
-    const busy = this.open && this.work !== null && this.host.edits.busy(this.work.entry.id);
+    this.showWorks();
+  }
+
+  private showWorks(): void {
+    const busy = !this.tells && this.open && this.work !== null && this.host.edits.busy(this.work.entry.id);
     if (busy) this.wait ??= window.setTimeout(() => say(this.works, t("reviews.edit.works")), WORKS_MS);
     else {
       window.clearTimeout(this.wait);

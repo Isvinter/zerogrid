@@ -6,8 +6,8 @@ import { t } from "./i18n";
 import { PHOTO_ICONS } from "./icons";
 import { typing } from "./photos";
 
-/** Where a key means something else than leafing. */
-const OWN_KEYS = "dialog, [role=dialog], [role=menu], [role=tablist]";
+/** Where a key means something else than leafing; a proposal can be longer than its room. */
+const OWN_KEYS = "dialog, [role=dialog], [role=menu], [role=tablist], .book-proposal";
 
 /** What is leafed through: the parts of `W`, a spread or a sheet each. */
 export interface Leaves<W> {

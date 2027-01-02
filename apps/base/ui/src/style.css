@@ -993,7 +993,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .calendar-photos .book-tiles button[aria-pressed="true"] { outline: 3px solid var(--zg-accent); outline-offset: -3px; }
 .calendar-photos .book-tile-used { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .book-tiles .book-tile-missing { position: static; display: block; padding: var(--zg-space-2); background: none; color: var(--zg-muted); white-space: normal; }
-:is(#calendar-said, #review-said):empty { display: none; }
+#calendar-said:empty { display: none; }
 /* The lines of the title stand close together: a ring of one must not cover the other. */
 #calendar-stage .book-spot:is([data-place="title"], [data-place="below"]):is(:focus-visible, [aria-pressed="true"]) { outline-width: 2px; box-shadow: 0 0 0 3px var(--zg-ground); }
 /* An empty field has nothing to be seen on the sheet but its colour, which is a dark one on every sheet. */
@@ -1024,9 +1024,10 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .review-write-area { margin-bottom: var(--zg-space-2); }
 .review-write-answers > :is(#review-write-stop, #review-write-keep, #review-write-close) { margin-left: auto; }
 .review-write-answers > [aria-disabled="true"] { opacity: 0.5; cursor: default; }
-#review-edit .page-undo { flex-wrap: nowrap; align-items: center; min-height: 32px; }
-#review-edit .page-undo > button { flex: none; }
-.review-works { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#review-edit .page-undo { position: relative; min-height: 32px; }
+/* A line for what came of a change, and until then for that it is under way. */
+#review-said:empty { display: block; min-height: 1.4em; }
+.review-works { position: absolute; top: calc(100% + var(--zg-space-2)); left: 0; white-space: nowrap; }
 /* The form for a review: each folder in a line with the tick that all its photos are of outdoors. */
 #review-new-days input { flex: 1; min-width: 0; margin: 0; }
 .review-source { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--zg-space-3); }

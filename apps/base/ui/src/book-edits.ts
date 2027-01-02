@@ -228,6 +228,8 @@ export type Rewrite =
 interface Written<W> {
   which: W;
   rewrite: Rewrite;
+  /** The model is asked: only then it can be stopped. */
+  asked?: boolean;
   /** That nothing came of it is known. */
   known?: boolean;
 }
@@ -247,18 +249,24 @@ export class Rewrites<W = BookText> {
   private readonly write: Write<W>;
   private readonly changed: () => void;
   private readonly halt: (() => Promise<void>) | null;
+  private readonly ready: ((book: string) => Promise<unknown>) | null;
 
-  /** `halt` tells the model to stop, where it can be: `write` ends then, but not at once. */
-  constructor(write: Write<W>, changed: () => void, halt: (() => Promise<void>) | null = null) {
+  /**
+   * `halt` tells the model to stop, where it can be: `write` ends then, but not at once.
+   * `ready`: what has to be over before the model is asked. Who stops or leaves until then
+   * asks nothing of it.
+   */
+  constructor(write: Write<W>, changed: () => void, halt: (() => Promise<void>) | null = null, ready: ((book: string) => Promise<unknown>) | null = null) {
     this.write = write;
     this.changed = changed;
     this.halt = halt;
+    this.ready = ready;
   }
 
   /** `book` is open; what waits for another one is dropped. */
   open(book: string | null): void {
     if (book === this.book) return;
-    const writes = [...this.places.values()].some(({ rewrite }) => rewrite.state === "writes" && !rewrite.stopping);
+    const writes = [...this.places.values()].some(({ rewrite, asked }) => asked && rewrite.state === "writes" && !rewrite.stopping);
     this.book = book;
     this.places = new Map();
     // Nobody waits for it any more. If it writes on all the same, it ends by itself.
@@ -271,6 +279,7 @@ export class Rewrites<W = BookText> {
     if (this.halt === null || written?.rewrite.state !== "writes" || written.rewrite.stopping) return;
     written.rewrite = { state: "writes", stopping: true };
     this.changed();
+    if (!written.asked) return;
     try {
       await this.halt();
     } catch (e) {
@@ -287,7 +296,13 @@ export class Rewrites<W = BookText> {
     this.writing = true;
     const written: Written<W> = { which, rewrite: { state: "writes" } };
     places.set(place, written);
-    this.write(book, which, wish)
+    const text = (): Promise<string | null> => {
+      written.asked = true;
+      return this.write(book, which, wish);
+    };
+    const isStopped = () => written.rewrite.state === "writes" && written.rewrite.stopping === true;
+    const unwanted = () => this.places !== places || isStopped();
+    (this.ready === null ? text() : this.ready(book).then(() => (unwanted() ? null : text())))
       .then(
         (text): Rewrite => (text === null ? { state: "nothing" } : { state: "proposal", text }),
         (error: unknown): Rewrite => ({ state: "failed", error }),
@@ -295,8 +310,7 @@ export class Rewrites<W = BookText> {
       .then((rewrite) => {
         this.writing = false;
         // A text that comes all the same is not wanted, and who stopped it knows.
-        const stopped = written.rewrite.state === "writes" && written.rewrite.stopping === true;
-        places.set(place, stopped ? { which, rewrite: { state: "stopped" }, known: true } : { which, rewrite });
+        places.set(place, isStopped() ? { which, rewrite: { state: "stopped" }, known: true } : { which, rewrite });
         this.changed();
       });
     this.changed();
