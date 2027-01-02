@@ -1016,7 +1016,8 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 .review-text .gear-field-label { display: flex; align-items: center; min-height: 24px; }
 .review-text > button { position: absolute; top: 0; right: 0; min-height: 24px; padding: 0 var(--zg-space-2); font-size: var(--zg-font-label); }
 #review-write { align-self: flex-start; }
-#review-write-status { min-height: 4.2em; }
+/* As many lines as the longest of its words takes. */
+#review-write-status { min-height: 5.6em; }
 #review-write-proposed { height: 11.2em; overflow-y: auto; }
 #review-write-proposed:focus:not(:focus-visible) { outline: none; }
 /* At the edge stands what does no harm: "Nicht übernehmen" takes the place of "Abbrechen". */

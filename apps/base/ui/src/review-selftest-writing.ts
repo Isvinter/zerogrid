@@ -124,15 +124,19 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
   await run("places_near_home_not_checked", async () => {
     const book = now();
     await book.go(on);
-    const answer = { text: about_animal, near_home_unchecked: true };
+    let where = 0;
+    const answer = { text: about_animal, home_unchecked: true };
     await instead(reviews, { rewrite: () => sleep(NO_MS).then(() => answer) }, async () => {
       await unfold();
       click($("review-write-ask"));
+      where = below("review-write-proposed");
       await until("the proposal", ready, SHOWN_MS);
     });
-    const told = status() === t("reviews.write.unchecked") && proposed() === about_animal;
+    const told = status() === t("reviews.text.home_unchecked") && proposed() === about_animal;
+    // The longest of all there is to say here: it has its room too.
+    const calm = below("review-write-proposed") === where;
     click($("review-write-keep"));
     click($("review-write-close"));
-    return allTrue({ told, stays: (await stored()) === before });
+    return allTrue({ told, calm, stays: (await stored()) === before });
   });
 }

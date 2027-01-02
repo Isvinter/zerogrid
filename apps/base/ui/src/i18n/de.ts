@@ -1974,7 +1974,6 @@ export const de = {
   "reviews.write.stop": "Abbrechen",
   "reviews.write.stopping": "Wird abgebrochen. Das Modell beendet noch seinen letzten Schritt, das kann eine halbe Minute dauern.",
   "reviews.write.ready": "Der Vorschlag ist da. Der Text oben gilt, bis der neue übernommen ist.",
-  "reviews.write.unchecked": "Die Karten waren nicht lesbar. Ob ein Ort nahe dem Zuhause im Text steht, ist nicht geprüft.",
   "reviews.write.keep": "Nicht übernehmen",
   "reviews.write.nothing": "Kein neuer Text war gut genug. Der Text oben bleibt, wie er ist.",
   "reviews.write.none": "Kein neuer Text.",

@@ -113,8 +113,8 @@ export class ReviewWriter {
       async (id, chapter, wish) => {
         const { waiting } = this;
         await host.settled(id);
-        const { text, near_home_unchecked } = await reviews.rewrite(id, chapter, wish);
-        if (near_home_unchecked) waiting.unchecked.add(chapter);
+        const { text, home_unchecked } = await reviews.rewrite(id, chapter, wish);
+        if (home_unchecked) waiting.unchecked.add(chapter);
         else waiting.unchecked.delete(chapter);
         return text;
       },

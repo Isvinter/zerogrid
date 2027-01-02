@@ -353,12 +353,23 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     const before = await book.state();
     const fails = () => Promise.reject({ code: "review_photo_gone", message: "x" });
     const reason = t("error.review_photo_gone");
+    const isReason = (words: string) => said() === words && $("review-said").className === "book-said";
     await instead(reviews, { change: fails }, async () => {
       click($("review-colour"));
-      await until("the reason", () => said() === reason && $("review-said").className === "book-said", SHOWN_MS);
+      await until("the reason", () => isReason(reason), SHOWN_MS);
     });
+    // The values of the tours are still being made: no page comes, and none goes.
+    const away = () => Promise.reject({ code: "review_values_away", message: "x" });
+    await instead(reviews, { change: away }, async () => {
+      for (const id of ["review-insert", "review-remove"]) {
+        click($(id));
+        await until("the reason", () => isReason(t("error.review_values_away")), SHOWN_MS);
+      }
+      await sleep(NO_MS);
+    });
+    const waits = at() === on && isReason(t("error.review_values_away")) && hasFocus();
     const none = (await book.state()) === before && menuItem("copy") === null && seen("review-pane");
     await book.change(() => click($("review-colour")));
-    return allTrue({ none, gone: said() === "", back: await book.back(before, 1) });
+    return allTrue({ none, waits, gone: said() === "", back: await book.back(before, 1) });
   });
 }

@@ -260,7 +260,8 @@ test("while the model writes there is room for the proposal, and it can be stopp
 test("a proposal waits for its answer, and says if nobody checked it for places near home", () => {
   const ready = writing({ state: "proposal", text: "Neu." });
   assert.deepEqual([ready.buttons, ready.text, ready.says], ["take", "Neu.", de["reviews.write.ready"]]);
-  assert.match(writing({ state: "proposal", text: "Neu." }, { unchecked: true }).says, /Karten waren nicht lesbar.*Zuhause.*nicht geprüft/s);
+  const unchecked = writing({ state: "proposal", text: "Neu." }, { unchecked: true });
+  assert.deepEqual([unchecked.buttons, unchecked.text, unchecked.says], ["take", "Neu.", de["reviews.text.home_unchecked"]]);
 });
 
 test("without a new text the old one stays, and the room with it: nothing moves by itself", () => {

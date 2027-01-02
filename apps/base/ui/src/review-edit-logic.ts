@@ -260,7 +260,7 @@ export function writing(rewrite: Rewrite | undefined, { lock, why, unchecked }: 
     return { says, buttons: "stop", can: !stopping, room: say("reviews.write.coming"), text: null };
   }
   if (rewrite?.state === "proposal") {
-    return { says: say(unchecked ? "reviews.write.unchecked" : "reviews.write.ready"), buttons: "take", can: true, room: "", text: rewrite.text };
+    return { says: say(unchecked ? "reviews.text.home_unchecked" : "reviews.write.ready"), buttons: "take", can: true, room: "", text: rewrite.text };
   }
   const ends = { nothing: say("reviews.write.nothing"), stopped: say("error.review_rewrite_stopped"), failed: why };
   const says = lock || (rewrite === undefined ? say("reviews.write.about") : ends[rewrite.state]);
