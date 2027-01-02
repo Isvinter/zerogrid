@@ -228,11 +228,11 @@ test("a page tells what is empty on it, one and many", () => {
 test("a page tells which of its texts is too long for it", () => {
   const text = (what, cut_off = true) => ({ what, text: "x", own: true, proposed: null, cut_off });
   assert.deepEqual(pageHints(page([], { texts: [text("title"), text("below")] })), [
-    "Der Titel ist zu lang für die Seite und endet mit „…“.",
-    "Die „Zeile darunter“ ist zu lang für die Seite und endet mit „…“.",
+    "Der Titel ist zu lang für die Seite und endet mit\u00a0„…“.",
+    "Die „Zeile darunter“ ist zu lang für die Seite und endet mit\u00a0„…“.",
   ]);
   const hints = pageHints(page([90], { page: { photos: [0, 0] }, texts: [text("text"), text("place"), text("title", false)] }));
-  assert.deepEqual(hints.slice(0, 2), ["Der Text ist zu lang für die Seite und endet mit „…“.", "Der Ort ist zu lang für die Seite und endet mit „…“."]);
+  assert.deepEqual(hints.slice(0, 2), ["Der Text ist zu lang für die Seite und endet mit\u00a0„…“.", "Der Ort ist zu lang für die Seite und endet mit\u00a0„…“."]);
   assert.match(hints[2], /zu grob/);
 });
 
