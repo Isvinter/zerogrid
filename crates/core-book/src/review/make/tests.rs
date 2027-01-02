@@ -26,6 +26,7 @@ mod left_out;
 mod missing;
 mod pages;
 mod placed;
+mod placed_anew;
 mod stopped;
 mod stored;
 mod strips;
@@ -154,7 +155,7 @@ impl Files {
         )?;
         // As one that was stored without could be told.
         if self.input.away == Away::default() {
-            let anew = told_anew(&review, outline, &self.input, &*self.ground).unwrap();
+            let anew = told_anew(&review, outline, &self.input, &*self.ground);
             assert!(anew.is_whole && anew.told == told);
         }
         Ok((review, remarks))

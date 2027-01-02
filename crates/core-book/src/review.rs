@@ -81,7 +81,9 @@ pub use input::{
     Away, AwayPhoto, AwayRecording, Been, LinePoint, Out, PhotoFrom, ReviewFlight, ReviewInput,
     ReviewPhoto, ReviewTour, Standing, thinned,
 };
-pub use make::{ReviewDone, ReviewHelpers, ReviewRun, ToldAnew, produce_review, told_anew};
+pub use make::{
+    ReviewDone, ReviewHelpers, ReviewRun, ToldAnew, produce_review, recordings_away, told_anew,
+};
 pub use map::{MapPage, MapView, map_page};
 pub use named::{KnownNames, Named, entitled, name_places, name_places_again, names_near_home};
 pub use nouns::day_name;

@@ -32,7 +32,7 @@ fn every_review_has_the_strips_it_is_told_from() {
         let (review, _) = files.of_kind(kind, &NOBODY);
         let outline = outlined(&files.input, kind);
         let told = told_anew(&review, &outline, &files.input, &*files.ground);
-        let told = told.unwrap().told;
+        let told = told.told;
         let stored = serde_json::to_string(&told).unwrap();
         let told: ReviewTold = serde_json::from_str(&stored).unwrap();
         let again = told_again(&review, &told);
@@ -60,7 +60,7 @@ fn a_photo_that_is_away_keeps_its_day() {
         (6_000..7_000).contains(&id) || photo.from.recording() == Some(deleted)
     });
     let told = told_anew(&review, &outline, input, &NoGround);
-    let told = told.unwrap().told;
+    let told = told.told;
     let again = told_again(&review, &told);
     let dates = |review: &Review| -> Vec<String> {
         let pages = review.chapters.iter().flat_map(|chapter| &chapter.pages);

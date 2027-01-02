@@ -21,7 +21,7 @@ struct Day<'a>(
 /// The place below a page with all photos of the days.
 fn placed(days: &[Day]) -> String {
     let (mut input, mut named) = (ReviewInput::default(), Named::default());
-    let (mut all, mut chapter_days) = (Vec::new(), Vec::new());
+    let mut chapter_days = Vec::new();
     for Day(day, reached, photos) in days {
         let mut of_day = Vec::new();
         for (strip, has_place) in *photos {
@@ -40,7 +40,6 @@ fn placed(days: &[Day]) -> String {
             ele: name.contains(',').then_some(2104),
         });
         named.days.push((date(8, *day), places.collect()));
-        all.extend(of_day.iter().copied());
         chapter_days.push(OutlineDay {
             date: date(8, *day),
             what: DayKind::Mountains,
@@ -50,6 +49,18 @@ fn placed(days: &[Day]) -> String {
             ticked: true,
         });
     }
+    let all = input.photos.iter().map(|photo| photo.offer.id).collect();
+    let (review, _) = on_one_page(&input, &named, chapter_days, all);
+    review.chapters[0].pages[0].place.clone()
+}
+
+/// A review of one chapter with these days and one page with these photos; and its list.
+pub(super) fn on_one_page(
+    input: &ReviewInput,
+    named: &Named,
+    days: Vec<OutlineDay>,
+    photos: Vec<Uuid>,
+) -> (Review, Outline) {
     let outline = Outline {
         chapters: vec![Chapter {
             id: Uuid::from_u128(1),
@@ -58,7 +69,7 @@ fn placed(days: &[Day]) -> String {
             keywords: String::new(),
             ticked: true,
             own_title: false,
-            days: chapter_days,
+            days,
         }],
         ..outlined(&ReviewInput::default(), ReviewKind::Mixed)
     };
@@ -68,8 +79,8 @@ fn placed(days: &[Day]) -> String {
         chapters: vec![PlannedChapter {
             opener: None,
             pages: vec![PlannedPage {
-                cut: Cut::of(all.len())[0],
-                photos: all,
+                cut: Cut::of(photos.len())[0],
+                photos,
             }],
             spare: Vec::new(),
         }],
@@ -77,12 +88,12 @@ fn placed(days: &[Day]) -> String {
     let source = Source {
         order: &order(ReviewKind::Mixed),
         outline: &outline,
-        input: &input,
-        named: &named,
+        input,
+        named,
         dir: Path::new(""),
     };
     let (review, _) = source.filled(plan, BTreeMap::new(), None, Vec::new());
-    review.chapters[0].pages[0].place.clone()
+    (review, outline)
 }
 
 const THERE: bool = true;

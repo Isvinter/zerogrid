@@ -18,37 +18,58 @@ pub struct ToldAnew {
     pub is_whole: bool,
 }
 
+/// The recordings of the days of a review that are away, as `input` has them: told anew
+/// without their values, it would tell none of them. `outline` is its list.
+pub fn recordings_away(outline: &Outline, input: &ReviewInput) -> Vec<Uuid> {
+    let away = away_of(&printed(outline), input);
+    away.into_iter().map(|one| one.id).collect()
+}
+
 /// What a review that was stored without its [`ReviewTold`] is told from by now. `outline` is
 /// its list, which is as it was; of the year all may be gone that is not there any more.
 ///
-/// `None` while the values of its tours are being made, as after an update of Base: without
-/// them it would tell none, and in a moment they are there. Where only photos are away their
-/// days stay with what was recorded on them, and nobody knows the places of these photos.
+/// Where photos are away their days stay with what was recorded on them. Nobody knows the
+/// places of these photos then, and a page with one of them gets none.
 pub fn told_anew(
     review: &Review,
     outline: &Outline,
     input: &ReviewInput,
     ground: &dyn Ground,
-) -> Option<ToldAnew> {
-    let printed = without_photos(outline);
-    let chapters = printed.chapters.iter().filter(|chapter| chapter.ticked);
-    let days = chapters.flat_map(|chapter| &chapter.days);
-    let ids = days.filter(|day| day.ticked).flat_map(OutlineDay::ids);
-    let ids: HashSet<&Uuid> = ids.collect();
-    let recordings = input.away.recordings.iter();
-    let recordings: Vec<&AwayRecording> = recordings.filter(|one| ids.contains(&one.id)).collect();
-    if recordings.iter().any(|one| one.is_being_valued()) {
-        return None;
-    }
-    let mut photos = input.away.photos.iter();
-    let is_whole = recordings.is_empty() && !photos.any(|photo| ids.contains(&photo.id));
+) -> ToldAnew {
+    let ids = printed(outline);
+    let recordings = away_of(&ids, input);
+    let photos = input.away.photos.iter().map(|photo| photo.id);
+    let photos: HashSet<Uuid> = photos.filter(|id| ids.contains(id)).collect();
     let Gathered {
         input,
         outline,
         named,
     } = Gathered::from(outline, &input.with_photos_away(), ground);
-    Some(ToldAnew {
-        told: told_of(review, &outline, &input, &named),
-        is_whole,
-    })
+    let mut told = told_of(review, &outline, &input, &named);
+    for day in told.chapters.iter_mut().flat_map(|of| &mut of.days) {
+        for photo in &mut day.photos {
+            photo.is_away = photos.contains(&photo.id);
+        }
+        let mut recorded = recordings.iter();
+        day.is_in_part = day.photos.iter().any(|photo| photo.is_away)
+            || recorded.any(|one| (one.start.date()..=one.end.date()).contains(&day.date));
+    }
+    ToldAnew {
+        told,
+        is_whole: recordings.is_empty() && photos.is_empty(),
+    }
+}
+
+/// All that is on the days of a list that are in the book, photos and recordings.
+fn printed(outline: &Outline) -> HashSet<Uuid> {
+    let printed = without_photos(outline);
+    let chapters = printed.chapters.iter().filter(|chapter| chapter.ticked);
+    let days = chapters.flat_map(|chapter| &chapter.days);
+    let ids = days.filter(|day| day.ticked).flat_map(OutlineDay::ids);
+    ids.copied().collect()
+}
+
+fn away_of<'a>(ids: &HashSet<Uuid>, input: &'a ReviewInput) -> Vec<&'a AwayRecording> {
+    let recordings = input.away.recordings.iter();
+    recordings.filter(|one| ids.contains(&one.id)).collect()
 }

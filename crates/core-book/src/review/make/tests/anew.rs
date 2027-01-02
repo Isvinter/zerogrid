@@ -5,7 +5,7 @@ use time::Date;
 use super::*;
 use crate::review::edit::testing::{lose_values, unplug};
 use crate::review::{
-    At, AwayRecording, DayTold, OutlineEdit, PhotoFrom, RecordedTold, apply_outline,
+    At, DayTold, OutlineEdit, PhotoFrom, RecordedTold, apply_outline, recordings_away,
 };
 
 /// A year with a list, and its review as it was stored then.
@@ -61,7 +61,7 @@ impl Stored {
         }
     }
 
-    fn told_now(&self) -> Option<ToldAnew> {
+    fn told_now(&self) -> ToldAnew {
         let (input, ground) = (&self.files.input, &*self.files.ground);
         told_anew(&self.review, &self.outline, input, ground)
     }
@@ -81,45 +81,33 @@ fn without_places(told: &ReviewTold) -> Vec<Told> {
 }
 
 #[test]
-fn while_the_values_of_its_tours_are_being_made_it_cannot_be_told() {
+fn tours_without_values_are_named_if_they_are_in_the_book() {
     needs_ffmpeg!();
     let mut book = Stored::new();
+    let away = |book: &Stored| recordings_away(&book.outline, &book.files.input);
     // One that is on no page does not matter.
     lose_values(&mut book.files.input, |id| id == 3);
-    assert!(book.told_now().unwrap().is_whole);
+    assert!(away(&book).is_empty() && book.told_now().is_whole);
     lose_values(&mut book.files.input, |id| id == 5);
-    assert!(book.told_now().is_none());
-    // Nor does a chapter without a tick.
-    let ticked = book.outline.clone();
-    for chapter in &mut book.outline.chapters {
-        chapter.ticked = false;
-    }
-    assert!(book.told_now().unwrap().is_whole);
-    book.outline = ticked;
-
-    // Nobody can say when one comes back that cannot be read, or whose points are not here;
-    // and a flight without values never gets any.
-    let change_all = |book: &mut Stored, change: &dyn Fn(&mut AwayRecording)| {
-        book.files.input.away.recordings.iter_mut().for_each(change);
-    };
-    change_all(&mut book, &|away| away.activity = Activity::Flight);
-    assert!(!book.told_now().unwrap().is_whole);
-    change_all(&mut book, &|away| {
-        away.activity = Activity::Bike;
-        away.line.clear();
-    });
-    let told = book.told_now().unwrap();
+    assert_eq!(away(&book), [Uuid::from_u128(5)]);
+    // What is told without them is not to be kept.
+    let told = book.told_now();
     assert!(!told.is_whole);
     let recorded = told.told.chapters.iter().map(|chapter| &chapter.recorded);
     let days: Vec<Date> = recorded.flatten().map(|one| one.first).collect();
     assert_eq!(days, [date(8, 6)]);
+    // Nor does a chapter without a tick.
+    for chapter in &mut book.outline.chapters {
+        chapter.ticked = false;
+    }
+    assert!(away(&book).is_empty() && book.told_now().is_whole);
 }
 
 #[test]
 fn days_stay_with_their_photos_while_a_folder_is_away() {
     needs_ffmpeg!();
     let mut book = Stored::new();
-    let whole = book.told_now().unwrap();
+    let whole = book.told_now();
     assert!(whole.is_whole);
     let days = whole.told.chapters.iter().flat_map(|chapter| &chapter.days);
     let dates: Vec<Date> = days.map(|day| day.date).collect();
@@ -132,7 +120,7 @@ fn days_stay_with_their_photos_while_a_folder_is_away() {
     unplug(&mut book.files.input, |photo| {
         ![date(8, 3), date(8, 6)].contains(&photo.offer.taken.date())
     });
-    let in_part = book.told_now().unwrap();
+    let in_part = book.told_now();
     assert!(!in_part.is_whole);
     assert!(without_places(&in_part.told) == without_places(&whole.told));
 }
@@ -141,13 +129,13 @@ fn days_stay_with_their_photos_while_a_folder_is_away() {
 fn what_is_not_in_the_book_may_be_away() {
     needs_ffmpeg!();
     let mut book = Stored::new();
-    let whole = book.told_now().unwrap();
+    let whole = book.told_now();
     let without = book.outline.without.clone();
     assert_eq!(without.len(), 1);
     unplug(&mut book.files.input, |photo| {
         photo.offer.taken.date() == date(8, 3) || without.contains(&photo.offer.id)
     });
     assert!(!book.files.input.away.photos.is_empty());
-    let now = book.told_now().unwrap();
+    let now = book.told_now();
     assert!(now.is_whole && now.told == whole.told);
 }

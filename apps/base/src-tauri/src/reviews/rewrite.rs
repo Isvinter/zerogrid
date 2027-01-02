@@ -127,7 +127,7 @@ impl Reviews {
         // First, as another account learns nothing of how it went.
         self.is_still_open(from, scope, id)?;
         let source = source?;
-        let (told, near_home) = self.source_of(&review, chapter, &source)?;
+        let (told, near_home) = self.source_of(from, &review, chapter, &source)?;
         let of = Rewriting {
             told: &told,
             title: of.shown_title(),
@@ -157,6 +157,7 @@ impl Reviews {
     /// they are reckoned each time and go nowhere else.
     fn source_of(
         &self,
+        from: &Sources,
         review: &Review,
         chapter: usize,
         gathered: &Gathered,
@@ -164,7 +165,7 @@ impl Reviews {
         let (input, ground) = (&gathered.input, gathered.maps.ground());
         let told = match self.store.told(review.id).map_err(failed)? {
             Some(told) => told,
-            None => self.told_now(review, gathered)?.told,
+            None => self.told_now(from, review, gathered)?.told,
         };
         let told = told.chapters.into_iter().nth(chapter);
         Ok((told.unwrap_or_default(), names_near_home(input, ground)))

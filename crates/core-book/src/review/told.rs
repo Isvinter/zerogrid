@@ -52,6 +52,10 @@ pub struct DayTold {
     pub photos: Vec<PhotoTold>,
     /// As [`Named::days`].
     pub places: Vec<Place>,
+    /// Something of it was away when this was gathered, so there may be more places. Not in
+    /// the file, as only what is whole is stored.
+    #[serde(skip)]
+    pub is_in_part: bool,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +65,9 @@ pub struct PhotoTold {
     pub strip: Option<String>,
     /// Whether anybody knows where it was taken.
     pub has_place: bool,
+    /// It was away itself, so its file may say where. As with [`DayTold::is_in_part`].
+    #[serde(skip)]
+    pub is_away: bool,
 }
 
 /// A tour or a flight that counts.
@@ -121,6 +128,7 @@ impl Year<'_> {
             date: day.date,
             photos: day.photos.iter().map(|id| self.photo(*id)).collect(),
             places: places.get(at).map_or_else(Vec::new, |(_, of)| of.clone()),
+            is_in_part: false,
         });
         let days = days.collect();
         if let ChapterKind::Month { .. } = chapter.kind {
@@ -144,6 +152,7 @@ impl Year<'_> {
             id,
             strip: self.named.strip.get(&id).cloned(),
             has_place: self.has_place.get(&id).copied().unwrap_or(false),
+            is_away: false,
         }
     }
 

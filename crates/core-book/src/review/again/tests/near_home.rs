@@ -23,6 +23,7 @@ fn beside(
             date: date(8, 5),
             photos: Vec::new(),
             places: place.into_iter().collect(),
+            is_in_part: false,
         }],
         ..told()
     };

@@ -5,7 +5,7 @@ use std::sync::PoisonError;
 use core_book::StoreError;
 use core_book::calendar::{FoundPhoto, NewPhoto};
 use core_book::review::ReviewEditError::NotTold;
-use core_book::review::{Review, ReviewAsked, ReviewEdit, ToldAnew, told_anew};
+use core_book::review::{Review, ReviewAsked, ReviewEdit, ToldAnew, recordings_away, told_anew};
 use core_storage::Scope;
 use uuid::Uuid;
 
@@ -94,7 +94,7 @@ impl Reviews {
                 let year = gather(scope, &asked);
                 // First, as another account learns nothing of how it went.
                 self.is_still_open(from, scope, id)?;
-                Some(self.told_now(&review, &year?)?)
+                Some(self.told_now(from, &review, &year?)?)
             }
         };
         change(told)?.ok_or_else(|| failed(NotTold.into()))
@@ -128,11 +128,20 @@ impl Reviews {
     /// What a book is told from that nobody kept it for, by its year as it is now. What is
     /// not there any more is missing. `review_values_away` while the values of its tours are
     /// being made, and not whole while anything else of it is away.
-    pub(super) fn told_now(&self, review: &Review, year: &Gathered) -> CommandResult<ToldAnew> {
+    pub(super) fn told_now(
+        &self,
+        from: &Sources,
+        review: &Review,
+        year: &Gathered,
+    ) -> CommandResult<ToldAnew> {
         let list = self.store.outline(review.id).map_err(failed)?;
+        for id in recordings_away(&list.outline, &year.input) {
+            if from.app.has_values_coming(id)? {
+                let message = "its tours have no values yet";
+                return Err(CommandError::new("review_values_away", message));
+            }
+        }
         let anew = told_anew(review, &list.outline, &year.input, year.maps.ground());
-        let away = || CommandError::new("review_values_away", "its tours have no values yet");
-        let anew = anew.ok_or_else(away)?;
         Ok(ToldAnew {
             is_whole: anew.is_whole && year.maps.are_read(),
             ..anew

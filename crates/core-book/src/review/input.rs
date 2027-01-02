@@ -102,14 +102,6 @@ pub struct AwayRecording {
     pub photos: Vec<Uuid>,
 }
 
-impl AwayRecording {
-    /// Whether it has values in a moment: those of a tour are made as soon as its points are
-    /// here. One that cannot be read never gets any, nor does a flight without them.
-    pub(super) fn is_being_valued(&self) -> bool {
-        self.activity != Activity::Flight && !self.line.is_empty()
-    }
-}
-
 impl From<AwayPhoto> for ReviewPhoto {
     fn from(away: AwayPhoto) -> Self {
         ReviewPhoto {

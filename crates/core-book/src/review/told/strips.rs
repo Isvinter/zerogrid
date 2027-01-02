@@ -153,8 +153,13 @@ fn values(shown: &[Shown], untold: &mut Vec<&RecordedTold>) -> String {
 }
 
 /// The place at least half of the photos belong to, or on a page of one day what was
-/// reached on it; else none, as a reader takes it for that of all photos.
+/// reached on it; else none, as a reader takes it for that of all photos. None either if one
+/// of them is away: it may be from elsewhere, and what stands there now stays.
 fn place(shown: &[Shown]) -> String {
+    let is_away = |photo: &Shown| photo.listed.is_some_and(|(_, photo)| photo.is_away);
+    if shown.iter().any(is_away) {
+        return String::new();
+    }
     let names: Vec<&String> = shown.iter().filter_map(Shown::strip).collect();
     // Of equal ones the first.
     let most = |times: &dyn Fn(&String) -> usize| {
@@ -196,13 +201,14 @@ impl<'a> Shown<'a> {
     }
 
     /// Whether it was taken there, or on a day that reached it. Without a place it could
-    /// as well be of any other place of its day.
+    /// as well be of any other place of its day, also of one that nobody knows now.
     fn belongs_to(&self, name: &str) -> bool {
         let Some((day, photo)) = self.listed else {
             return false;
         };
         match photo.has_place {
             true => self.strip().is_some_and(|strip| strip == name) || self.reached(name),
+            false if day.is_in_part => false,
             false => matches!(&day.places[..], [only] if told_place(only) == name),
         }
     }

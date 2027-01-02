@@ -23,7 +23,7 @@ mod filled;
 mod photos;
 mod told;
 
-pub use anew::{ToldAnew, told_anew};
+pub use anew::{ToldAnew, recordings_away, told_anew};
 
 /// What is finished of a review. What is in here is not done again.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
