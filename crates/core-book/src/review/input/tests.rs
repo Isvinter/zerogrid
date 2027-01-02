@@ -137,8 +137,10 @@ fn nothing_private_is_in_the_debug_output() {
         unlabelled: 4,
         problems: vec!["Geheimproblem".into()],
     };
-    input.out.photos = input.photos.clone();
-    input.out.recorded.insert((None, time.date()));
+    input
+        .out
+        .0
+        .insert((None, time.date()), input.photos.clone());
     let told = [
         format!("{input:?}"),
         format!("{:?}", input.tours),

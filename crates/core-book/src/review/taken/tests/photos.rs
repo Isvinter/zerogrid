@@ -16,7 +16,7 @@ fn taken_out(outline: &Outline, photos: impl IntoIterator<Item = Uuid>) -> Outli
 }
 
 /// As [`produce_review`](crate::review::produce_review) has them.
-fn of_book(input: &ReviewInput, outline: &Outline) -> (ReviewInput, Outline) {
+pub(super) fn of_book(input: &ReviewInput, outline: &Outline) -> (ReviewInput, Outline) {
     let here = without_away(outline, input);
     (taken(input, &here), still_there(&here, input))
 }
@@ -130,6 +130,7 @@ fn a_list_says_of_it_what_the_book_will_have() {
                 let (without, printed) = of_book(&input, &outline);
                 let days = unrecorded_days(&printed, &without);
                 assert_eq!(unrecorded_days(&outline, &input), days);
+                assert_eq!(unrecorded_days(&all, &input), days);
                 let pages = expected_pages(&without, &printed, &order(kind));
                 assert_eq!(expected_pages(&input, &outline, &order(kind)), pages);
                 let named = name_places(&without, &printed, &Towns);

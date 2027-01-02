@@ -120,12 +120,8 @@ struct Recorded<'a> {
 
 impl<'a> Recorded<'a> {
     fn all(input: &'a ReviewInput) -> Recorded<'a> {
-        let counts = |tour: &&ReviewTour| {
-            let mut sections = tour.values.sections.iter();
-            tour.standing == Standing::Counts && sections.any(|section| section.is_sound())
-        };
         Recorded {
-            tours: input.tours.iter().filter(counts).collect(),
+            tours: input.tours.iter().filter(|tour| counts(tour)).collect(),
             flights: input.flights.iter().collect(),
         }
     }
@@ -169,6 +165,12 @@ impl<'a> Recorded<'a> {
         days.extend(self.flights.iter().map(|flight| flight.start.date()));
         days
     }
+}
+
+/// Whether a tour is in the sums and its days in their number.
+pub(super) fn counts(tour: &ReviewTour) -> bool {
+    let mut sections = tour.values.sections.iter();
+    tour.standing == Standing::Counts && sections.any(|section| section.is_sound())
 }
 
 /// The days of a tour. It belongs to the day it begins, over midnight as well; only one of

@@ -6,11 +6,13 @@ use time::Date;
 use uuid::Uuid;
 
 use super::home::{home, is_away, metres};
+use super::numbers::{counts, days_of};
 use super::outdoor::outdoor_days;
 use super::outline::day;
 use super::pieces::Piece;
-use super::taken::without_photos;
-use super::{LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
+use super::{
+    LinePoint, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, ReviewTour, Standing,
+};
 use crate::when::LocalTime;
 
 /// A recording so near to the photos of a day is one of that day.
@@ -20,29 +22,39 @@ const NEAR_DEGREES: f64 = 0.23;
 
 /// The days outdoors in the chapters and in `loose` that no recording covers, whatever
 /// is ticked. A day the user calls something else counts as that. Photos that are not to be
-/// in the book tell nothing of where it was.
+/// in the book tell of it as all others do: the day was the same.
 pub fn unrecorded_days(outline: &Outline, input: &ReviewInput) -> BTreeSet<Date> {
-    let outline = &*without_photos(outline);
     let home = home(input);
-    let photos = input.photos.iter();
-    let photos = photos.filter(|photo| !outline.without.contains(&photo.offer.id));
-    let photos: Vec<&ReviewPhoto> = photos.collect();
+    let photos: Vec<&ReviewPhoto> = input.photos.iter().chain(input.out.photos()).collect();
     let known: HashMap<Uuid, _> = photos
         .iter()
         .map(|photo| (photo.offer.id, *photo))
         .collect();
     let found = outdoor_days(photos.iter().copied(), home).into_iter();
-    let recordings = Recordings::of(input, photos, home);
+    let left_out = outline.left_out.iter();
+    let left_out: HashSet<&Uuid> = left_out.flat_map(|left| left.day.recordings()).collect();
+    let is_left_out = |id: Uuid| left_out.contains(&id);
+    let recordings = Recordings::of(input, photos, is_left_out, home);
     let found: BTreeMap<Date, Vec<Uuid>> = found.map(|(date, _, ids)| (date, ids)).collect();
     let days = outline.days_with_chapters().filter(|(chapter, day)| {
+        let taken_out = input.out.of_day(*chapter, day.date);
+        let taken_out = taken_out.map(|photo| &photo.offer.id);
+        let of_day: Vec<&Uuid> = day.photos.iter().chain(taken_out).collect();
         let found = found.get(&day.date);
         // Beside what was recorded that day there may be more.
-        let more = || found.is_some_and(|ids| ids.iter().any(|id| day.photos.contains(id)));
+        let more = || found.is_some_and(|ids| ids.iter().any(|id| of_day.contains(&id)));
         // What was recorded is not without a recording because that is left out.
-        let was_recorded = input.out.recorded.contains(&(*chapter, day.date));
-        let guessed = day.what.is_guessed() && !was_recorded;
+        let was_recorded = |id: &&Uuid| {
+            let photo = known.get(*id);
+            photo.is_some_and(|p| match p.from.recording() {
+                Some(recording) => is_left_out(recording),
+                None => p.from == PhotoFrom::LeftOut,
+            })
+        };
+        let is_lost = !of_day.is_empty() && of_day.iter().all(was_recorded);
+        let guessed = day.what.is_guessed() && !is_lost;
         let is_outdoors = guessed || (day.what.is_recorded() && more());
-        let photos = found.unwrap_or(&day.photos).iter();
+        let photos = found.map_or(of_day, |ids| ids.iter().collect()).into_iter();
         let photos = photos.filter_map(|id| known.get(id)?.place);
         is_outdoors && !recordings.cover(day.date, &photos.collect::<Vec<_>>())
     });
@@ -55,7 +67,7 @@ pub(super) fn loose(
     input: &ReviewInput,
     home: Option<[f64; 2]>,
 ) -> Vec<OutlineDay> {
-    let recordings = Recordings::of(input, input.photos.iter().collect(), home);
+    let recordings = Recordings::of(input, input.photos.iter().collect(), |_| false, home);
     let days = pieces.iter().filter(|piece| {
         let photos = piece.photos.iter().filter_map(|photo| photo.place);
         piece.what.is_guessed() && !recordings.cover(piece.date, &photos.collect::<Vec<_>>())
@@ -80,27 +92,34 @@ struct Recording<'a> {
     start: LocalTime,
     end: LocalTime,
     line: &'a [LinePoint],
+    /// `None`: it is a flight.
+    tour: Option<&'a ReviewTour>,
 }
 
 impl<'a> Recordings<'a> {
     fn of(
         input: &'a ReviewInput,
         photos: Vec<&'a ReviewPhoto>,
+        is_left_out: impl Fn(Uuid) -> bool,
         home: Option<[f64; 2]>,
     ) -> Recordings<'a> {
-        let tours = input.tours.iter();
+        let tours = input.tours.iter().filter(|tour| !is_left_out(tour.id));
         let tours = tours.filter(|tour| tour.standing != Standing::LeftOut);
         let tours = tours.map(|tour| Recording {
             of: PhotoFrom::Tour(tour.id),
             start: tour.start,
             end: tour.end,
             line: &tour.line,
+            tour: Some(tour),
         });
-        let flights = input.flights.iter().map(|flight| Recording {
+        let flights = input.flights.iter();
+        let flights = flights.filter(|flight| !is_left_out(flight.values.id));
+        let flights = flights.map(|flight| Recording {
             of: PhotoFrom::Flight(flight.values.id),
             start: flight.start,
             end: flight.end,
             line: &flight.line,
+            tour: None,
         });
         Recordings {
             all: tours.chain(flights).collect(),
@@ -111,16 +130,20 @@ impl<'a> Recordings<'a> {
 
     /// Whether one of that day came near one of these places. If nobody knows where the
     /// photos were taken, one that began or ended away from home is enough; one that
-    /// nobody knows the place of always is.
+    /// nobody knows the place of always is. But if it is not known how near they were, only
+    /// one that counts for that day is: else the day would be in no number at all.
     fn cover(&self, date: Date, photos: &[[f64; 2]]) -> bool {
         let mut that_day = self.all.iter().filter(|recording| recording.is_on(date));
         that_day.any(|recording| {
             let places = recording.places(date, &self.photos);
             let (Some(first), Some(last)) = (places.first(), places.last()) else {
-                return true;
+                return recording.counts_on(date);
             };
             match photos.is_empty() {
-                true => is_away(self.home, *first) || is_away(self.home, *last),
+                true => {
+                    let is_away = is_away(self.home, *first) || is_away(self.home, *last);
+                    is_away && recording.counts_on(date)
+                }
                 false => photos.iter().any(|photo| {
                     let mut near = places.iter().filter(|at| near(*photo, **at));
                     // A round from the front door is nothing of a day away.
@@ -136,6 +159,14 @@ impl Recording<'_> {
     /// By the calendar, also if it is one day in the book.
     fn is_on(&self, date: Date) -> bool {
         (self.start.date()..=self.end.date()).contains(&date)
+    }
+
+    /// Whether that is one of the days with a recording on the page of numbers.
+    fn counts_on(&self, date: Date) -> bool {
+        match self.tour {
+            Some(tour) => counts(tour) && days_of(tour).contains(&date),
+            None => self.start.date() == date,
+        }
     }
 
     /// Where it was on that day; without a line as far as its photos tell.

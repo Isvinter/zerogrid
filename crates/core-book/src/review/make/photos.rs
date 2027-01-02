@@ -85,8 +85,8 @@ impl Source<'_> {
         let all = photos.len();
         photos.retain(|photo| !unfit.iter().any(|unfit| seem_same(photo, unfit)));
         let others = photos.len();
-        let taken_out = self.input.out.photos.iter();
-        let taken_out: Vec<_> = taken_out.filter(|photo| is_unsuitable(photo)).collect();
+        let taken_out = self.taken_out().filter(|photo| is_unsuitable(photo));
+        let taken_out: Vec<_> = taken_out.collect();
         photos.retain(|photo| !taken_out.iter().any(|unfit| seem_same(photo, unfit)));
         let mut out = KeptOut {
             unsuitable: unfit.len(),
@@ -157,6 +157,15 @@ impl Source<'_> {
         })
     }
 
+    /// The photos the user took out of the days that have pages.
+    fn taken_out(&self) -> impl Iterator<Item = &ReviewPhoto> {
+        let days = self.outline.chapters.iter().flat_map(|chapter| {
+            let days = days(chapter);
+            days.map(|day| (Some(chapter.id), day.date))
+        });
+        days.flat_map(|(chapter, date)| self.input.out.of_day(chapter, date))
+    }
+
     /// Those of the `known` photos that are only kept out of the book by what a model said of
     /// one that the user took out.
     fn alike_to_taken_out(
@@ -165,8 +174,7 @@ impl Source<'_> {
         input: &ReviewInput,
         done: &Done,
     ) -> HashSet<Uuid> {
-        let taken_out = &self.input.out.photos;
-        let unfit = taken_out.iter().filter_map(|photo| {
+        let unfit = self.taken_out().filter_map(|photo| {
             let id = photo.offer.id;
             Some(Known {
                 offer: photo.offer.clone(),
@@ -181,7 +189,7 @@ impl Source<'_> {
         }
         let unfit: HashSet<Uuid> = all.iter().map(|known| known.offer.id).collect();
         all.extend_from_slice(known);
-        let input = input.photos.iter().chain(taken_out);
+        let input = input.photos.iter().chain(self.taken_out());
         let input = input.map(|photo| (photo.offer.id, photo)).collect();
         let out_anyway = none_for_a_book(known, &input);
         let mut out = none_for_a_book(&all, &input);

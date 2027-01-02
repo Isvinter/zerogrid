@@ -2,6 +2,7 @@ use core_track::Activity;
 use time::Duration;
 
 use super::*;
+use crate::review::telling::testing::Made;
 use crate::review::testing::*;
 use crate::review::{DayKind, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing};
 
@@ -25,6 +26,11 @@ fn without_place(mut photos: Vec<ReviewPhoto>) -> Vec<ReviewPhoto> {
 
 fn ski_tour(north: f64) -> ReviewTour {
     tour(9, Activity::SkiTour, day(), [km(north); 2])
+}
+
+/// One without values is on no page of numbers.
+fn counted(tour: ReviewTour) -> ReviewTour {
+    Made::with_values(tour, 12_000.0, 600.0)
 }
 
 /// Whether the day counts as one nobody recorded, which a list and a count have to
@@ -59,11 +65,11 @@ fn a_recording_of_another_kind_covers_a_day_within_25_km() {
 #[test]
 fn without_a_place_a_recording_away_covers_the_day_and_one_at_home_does_not() {
     let unknown = || without_place(mountains(70.0));
-    assert!(!is_unrecorded(unknown(), Some(ski_tour(70.0))));
-    assert!(is_unrecorded(unknown(), Some(ski_tour(0.0))));
+    assert!(!is_unrecorded(unknown(), Some(counted(ski_tour(70.0)))));
+    assert!(is_unrecorded(unknown(), Some(counted(ski_tour(0.0)))));
     assert!(is_unrecorded(mountains(70.0), Some(ski_tour(0.0))));
     // Nobody knows where the recording was.
-    let mut nowhere = ski_tour(0.0);
+    let mut nowhere = counted(ski_tour(0.0));
     nowhere.line.clear();
     assert!(!is_unrecorded(unknown(), Some(nowhere.clone())));
     assert!(!is_unrecorded(mountains(70.0), Some(nowhere.clone())));
@@ -72,6 +78,24 @@ fn without_a_place_a_recording_away_covers_the_day_and_one_at_home_does_not() {
     let mut photos = mountains(70.0);
     photos.extend(from(views(101, day(), 1, "Himmel", HOME), of));
     assert!(is_unrecorded(photos, Some(nowhere)));
+}
+
+/// Else the day would be in neither of the numbers.
+#[test]
+fn a_recording_that_does_not_count_covers_only_what_is_near() {
+    let mut partly = counted(ski_tour(70.0));
+    partly.standing = Standing::PartlyCar;
+    for tour in [ski_tour(70.0), partly] {
+        assert!(!is_unrecorded(mountains(70.0), Some(tour.clone())));
+        assert!(is_unrecorded(
+            without_place(mountains(70.0)),
+            Some(tour.clone())
+        ));
+        let mut nowhere = tour;
+        nowhere.line.clear();
+        assert!(is_unrecorded(mountains(70.0), Some(nowhere.clone())));
+        assert!(is_unrecorded(without_place(mountains(70.0)), Some(nowhere)));
+    }
 }
 
 #[test]

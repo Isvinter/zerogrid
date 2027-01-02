@@ -1,7 +1,7 @@
 //! What a review is made of, gathered by the caller.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use core_stats::{FlightInput, TourInput};
@@ -150,16 +150,25 @@ pub struct Away {
     pub recordings: Vec<AwayRecording>,
 }
 
-/// What still tells something although it is not in the book. Only [`taken`](super::taken)
-/// fills it.
+/// The photos the user took out of the days of a list. What shows the same as one of them that
+/// is unsuitable is not to take its place, and they still tell what day it was. Only
+/// [`taken`](super::taken) fills it.
 #[derive(Clone, Default, PartialEq)]
-pub struct Out {
-    /// Photos the user took out of days that have pages. What shows the same as one of them
-    /// that is unsuitable is not to take its place.
-    pub photos: Vec<ReviewPhoto>,
-    /// The days, each with its chapter, all of whose photos are of recordings that are left
-    /// out. It is not known from the photos that are in the book: there may be none.
-    pub recorded: HashSet<(Option<Uuid>, Date)>,
+pub struct Out(pub(super) BTreeMap<(Option<Uuid>, Date), Vec<ReviewPhoto>>);
+
+impl Out {
+    /// Those of a day of this chapter, or of one in no chapter.
+    pub(super) fn of_day(
+        &self,
+        chapter: Option<Uuid>,
+        date: Date,
+    ) -> impl Iterator<Item = &ReviewPhoto> {
+        self.0.get(&(chapter, date)).into_iter().flatten()
+    }
+
+    pub(super) fn photos(&self) -> impl Iterator<Item = &ReviewPhoto> {
+        self.0.values().flatten()
+    }
 }
 
 /// Which recording of the same [`ReviewInput`] it was taken on, never one that is
@@ -195,7 +204,7 @@ pub struct ReviewInput {
     /// Where somebody was from a year before to a year after, but for what is above: only
     /// by this one knows where home is.
     pub around: Vec<Been>,
-    /// Nothing of it is above, and nobody prints or counts it.
+    /// None of them is above, and nobody prints them.
     pub out: Out,
     /// How many of the photos no model has described.
     pub unlabelled: usize,
@@ -399,7 +408,7 @@ impl fmt::Debug for ReviewInput {
             .field("photos", &self.photos.len())
             .field("away", &self.away)
             .field("around", &self.around.len())
-            .field("out", &self.out.photos.len())
+            .field("out", &self.out.photos().count())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())
             .finish()
