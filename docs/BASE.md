@@ -999,11 +999,12 @@ die Touren und die Liste bleiben, wie sie sind.
 den Druck, steht es neben der Seite. Eine Fotoseite ohne Foto bleibt beim Blättern stehen, kommt aber nicht ins PDF.
 
 **Einen Text neu schreiben lassen:** „Neu schreiben lassen …“ steht am Anfang eines Kapitels unter dem Text. Im Feld
-„Was soll anders werden? (freiwillig)“ kann ein Wunsch stehen, dann „Schreiben lassen“ oder `Enter`. Das dauert etwa
-eine Minute, beim ersten Mal auch länger; weiterarbeiten geht, solange dieser Rückblick offen ist, und „Abbrechen“ hält
-das Modell an. Der neue Text ist erst ein Vorschlag: Ins Buch kommt er mit „Übernehmen“, mit „Nicht übernehmen“ bleibt
-der alte. Wer einen anderen fertigen Rückblick öffnet, diesen kopiert oder Base beendet, bricht das Schreiben ab und
-verliert einen Vorschlag, der noch wartet.
+„Was soll anders werden? (freiwillig)“ kann ein Wunsch stehen, dann „Schreiben lassen“ oder `Enter`. Das dauert meist
+keine halbe Minute, beim ersten Mal auch länger; weiterarbeiten geht, solange dieser Rückblick offen ist, und
+„Abbrechen“ hält das Modell an. Der neue Text ist erst ein Vorschlag, den man lesen sollte, denn auch ein geprüfter Satz
+kann ungenau sein: Ins Buch kommt er mit „Übernehmen“, mit „Nicht übernehmen“ bleibt der alte. Wer einen anderen
+fertigen Rückblick öffnet, diesen kopiert oder Base beendet, bricht das Schreiben ab und verliert einen Vorschlag, der
+noch wartet.
 
 Was der Wunsch von damals erzählt, gilt als wahr und soll in den Text, etwa „Emma war am zweiten Tag dabei“. Alles
 andere ist eine Anweisung, etwa „kürzer“ oder „mehr vom Essen“; erfinden darf das Modell dafür nichts. Als wahr gilt

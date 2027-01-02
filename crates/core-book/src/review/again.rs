@@ -177,7 +177,8 @@ impl Again {
         let now = split(&self.now);
         let is_there = |sentence: &String| now.iter().any(|other| same(other, sentence));
         // A writer that leaves something out may know why, unless what the user tells is
-        // missing. What is left by chance is a text only for who wants less.
+        // missing and nothing sounds like a wish for less. What is left by chance is a text
+        // only for who wants less.
         let (less, has) = (asks_for_less(self.wish.said()), self.has_wished(&text));
         let may_be_part = !self.wish.is_empty() && if fell { less && has } else { less || has };
         let is_part = !may_be_part && sentences.iter().all(is_there);
