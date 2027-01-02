@@ -1,24 +1,23 @@
 /**
  * The reviews of the area "Kreativ": what a review has beyond `creative-work.ts`.
  * The way to a new one is `review-new.ts`. As long as there is no book its list lies
- * in place of the map (`review-list.ts`), a finished one is leafed through there
- * (`review-pages.ts`).
+ * in place of the map (`review-list.ts`), a finished one is leafed through and changed
+ * there (`review-book.ts`).
  */
-import { save } from "@tauri-apps/plugin-dialog";
 import type { BarAction } from "./action-bar";
 import { books, reviewPageUrl, reviews, type Activity, type OpenReview, type ReviewEntry, type RunningReview } from "./api";
 import { isGone, type BookKind } from "./books-logic";
 import type { CreativeList } from "./creative-list";
 import { WorkView, type WorkHost } from "./creative-work";
 import { currentLocale, t } from "./i18n";
-import type { FlushResult } from "./notes";
-import { PdfButton } from "./pdf-button";
+import { worst, type FlushResult } from "./notes";
+import { ReviewBook } from "./review-book";
 import { ReviewEdits, type LostWords } from "./review-edits";
 import { ReviewList } from "./review-list";
 import { sportQuestion } from "./review-list-logic";
-import { printNotes, progressText, reviewFacts, reviewTitle, sentence, speakWith } from "./review-logic";
+import { speakWith as speakOfChanges } from "./review-edit-logic";
+import { progressText, reviewFacts, reviewTitle, sentence, sentences, speakWith } from "./review-logic";
 import { ReviewNew } from "./review-new";
-import { ReviewPages, showHints, type MadeWork } from "./review-pages";
 import type { Section } from "./shell";
 import { hasMoved } from "./tour-sports";
 
@@ -41,6 +40,7 @@ const COVER_PX = 200;
 const GATHER_MS = 300;
 
 speakWith(t, currentLocale);
+speakOfChanges(t);
 
 /** The reviews of the core. */
 const core = {
@@ -54,11 +54,6 @@ const core = {
   delete: reviews.delete,
 };
 
-const told = (open: OpenReview): OpenReview => ({ ...open, remarks: open.remarks.map(sentence) });
-
-/** The review with its pages, or `null` while it is not finished. */
-const madeOf = ({ entry, made }: OpenReview): MadeWork | null => (made === null ? null : { entry, made });
-
 export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview> {
   /** For the self-test only: where to save a file of this name, instead of the dialog. */
   autoSave: ((name: string) => string | null) | null = null;
@@ -70,8 +65,8 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   private readonly chapters: ReviewList;
   /** All that answers with a list goes through it, one after the other. */
   private readonly edits: ReviewEdits;
-  private readonly pages: ReviewPages;
-  private readonly pdf: PdfButton;
+  /** A finished one. */
+  private readonly book: ReviewBook;
   /** Counts the accounts. */
   private accounts = 0;
   /** A draft with the list of a finished one is on its way. */
@@ -98,9 +93,9 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
       log: this.log,
     });
     this.edits = new ReviewEdits({
-      open: async (id) => told(await reviews.open(id)),
-      edit: async (id, edit) => told(await reviews.edit(id, edit)),
-      renew: async (id) => told(await reviews.renew(id)),
+      open: async (id) => sentences(await reviews.open(id)),
+      edit: async (id, edit) => sentences(await reviews.edit(id, edit)),
+      renew: async (id) => sentences(await reviews.renew(id)),
       changed: (review) => this.changed(review),
       failed: (e, review) => this.notChanged(e, review),
       gone: (e) => isGone(e) || hasMoved(e),
@@ -125,38 +120,20 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
         if (id !== null) host.checkTours(() => void this.act(() => this.open(id)));
       },
     });
-    this.pages = new ReviewPages({
-      turned: (work, at) => showHints({ work, at }),
-      seen: () => undefined,
-      mayTurn: () => true,
-      closed: () => undefined,
+    this.book = new ReviewBook({
+      shown: () => this.shown,
+      hasPages: () => this.hasPages(),
+      read: (id) => this.edits.read(id),
+      open: (id) => this.open(id),
+      changed: (review) => this.changed(review),
+      autoSave: (name) => this.autoSave?.(name),
+      gone: (e) => isGone(e) || hasMoved(e),
+      describeError: (e) => host.describeError(e),
+      showError: (e) => host.showError(e),
+      showMessage: (text) => host.showMessage(text),
+      tellElsewhere: (entry, text) => this.tellElsewhere(entry, text),
+      tell: (text, action) => host.tell(text, action),
     });
-    const notes = () => {
-      const work = this.shown && madeOf(this.shown);
-      return work ? printNotes(work.made) : { blank: "", coarse: "" };
-    };
-    const steps = {
-      drawing: () => false,
-      ready: () => Promise.resolve(),
-      write: ({ id }: { id: string }, print: boolean, path: string) => reviews.pdf(id, print, path),
-    };
-    this.pdf = new PdfButton(
-      "reviews",
-      {
-        work: () => (this.hasPages() ? (this.shown?.entry ?? null) : null),
-        choose: async (name) =>
-          this.autoSave ? this.autoSave(name) : save({ defaultPath: name, filters: [{ name: t("dialog.pdf"), extensions: ["pdf"] }] }),
-        showMessage: (text) => host.showMessage(text),
-        showError: (e) => host.showError(e),
-      },
-      steps,
-      (title) => t("reviews.file", { title }).trim(),
-      {
-        before: () => [notes().blank, notes().coarse].filter((note) => note !== "").join(" "),
-        // The photos that are too coarse are named one by one then.
-        after: (print) => (print ? notes().blank : ""),
-      },
-    );
     document.getElementById("reviews-new")!.addEventListener("click", () => {
       host.show("creative-review-new");
       void this.newReview.open();
@@ -175,9 +152,7 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   }
 
   arrange(): void {
-    const work = this.hasPages() && this.shown ? madeOf(this.shown) : null;
-    if (work !== null) this.pages.show(work);
-    else this.pages.close();
+    this.book.arrange();
     if (this.hasList() && this.shown) this.chapters.show(this.shown);
     else this.chapters.close();
   }
@@ -224,6 +199,7 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   /** Something is being made, and `why` tells so; empty: nothing any more. */
   setBusy(why: string): void {
     this.chapters.setBusy(why);
+    this.book.setMaking(why !== "");
   }
 
   /** Not before the list is stored as it is shown: the book is made from that, and nothing more comes into it. */
@@ -277,14 +253,14 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
     if (list === null) this.elsewhere = "";
   }
 
-  /** Like `CalendarView.flush`: the changes of lists on their way, and what is being typed. */
-  flush(timeoutMs: number): Promise<FlushResult> {
+  /** Like `CalendarView.flush`: the changes of lists and books on their way, and what is being typed. */
+  async flush(timeoutMs: number): Promise<FlushResult> {
     this.chapters.commit();
-    return this.edits.flush(timeoutMs);
+    return worst(await Promise.all([this.edits.flush(timeoutMs), this.book.flush(timeoutMs)]));
   }
 
   newEdits(): number {
-    return this.edits.newEdits();
+    return this.edits.newEdits() + this.book.newEdits();
   }
 
   /** Without a model that judges photos none is asked. */
@@ -299,7 +275,7 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
   }
 
   protected read(id: string): Promise<OpenReview> {
-    return this.edits.read(id);
+    return this.book.read(id);
   }
 
   protected progressOf({ stage, done, total }: RunningReview): string {
@@ -324,7 +300,10 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
 
   protected actions({ entry, made }: OpenReview): BarAction[] {
     if (made === null) return [];
-    return [{ id: "list", label: t("reviews.list.change"), run: () => void this.act(() => this.changeList(entry.id)) }];
+    return [
+      { id: "copy", label: t("reviews.copy"), run: () => this.book.askCopy() },
+      { id: "list", label: t("reviews.list.change"), run: () => void this.act(() => this.changeList(entry.id)) },
+    ];
   }
 
   /** A new draft with the list of this one, which stays as it is. */
@@ -349,16 +328,14 @@ export class ReviewView extends WorkView<ReviewEntry, RunningReview, OpenReview>
     // Who is back has seen it.
     if (this.elsewhere !== "" && document.getElementById("message")!.textContent === this.elsewhere) this.host.showMessage("");
     this.elsewhere = "";
-    if (other) this.pdf.clear();
+    if (other) this.book.opened();
   }
 
   protected forget(id?: string): void {
-    this.pdf.stop(id);
     this.edits.forget(id);
+    this.book.forget(id);
     if (id !== undefined) return;
     this.accounts++;
-    this.pages.forget();
     this.chapters.forget();
-    showHints(null);
   }
 }

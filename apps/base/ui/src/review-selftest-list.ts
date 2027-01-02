@@ -12,7 +12,7 @@ import { t } from "./i18n";
 import { $, all, typeInto } from "./messages-selftest-tools";
 import { allTrue, same } from "./photo-selftest-tools";
 import { chapterKey, dayKey, sportQuestion, suspectsText } from "./review-list-logic";
-import { focused, Held, inMenu, isDragging, isSaid, openList, part, rests, row, target, type ListInSight, type ReviewTools } from "./review-selftest-tools";
+import { focused, Held, inMenu, isDragging, isSaid, openList, part, pressCorner, rests, row, target, type ListInSight, type ReviewTools } from "./review-selftest-tools";
 
 /** The chapters Base proposes for the invented year, in the order of time (`review_selftest.rs`). */
 export const PROPOSED = [
@@ -29,11 +29,11 @@ const daysOf = (list: ReviewList, chapter: string) => list.chapters.find(({ id }
 const dates = (list: ReviewList) => list.chapters.map(({ id }) => daysOf(list, id));
 const fold = (key: string) => click(part(key, "fold"));
 /** The small pictures of an unfolded day. */
-const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-pictures > button")];
+const pictures = (key: string) => [...row(key)!.querySelectorAll<HTMLButtonElement>(".review-picture > .library-tile")];
 
 /** As if the photos of this day were not there any more. */
 const withoutPhotos = (date: string, now: OpenReview): OpenReview => {
-  const days = (those: ReviewDay[]) => those.map((day) => (day.date === date ? { ...day, photos: 0, photos_key: "" } : day));
+  const days = (those: ReviewDay[]) => those.map((day) => (day.date === date ? { ...day, photos: 0, photos_key: "", photos_without: [] } : day));
   return { ...now, list: { ...now.list!, chapters: now.list!.chapters.map((chapter) => ({ ...chapter, days: days(chapter.days) })) } };
 };
 
@@ -166,6 +166,12 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     pressKey("Escape");
     const ended = begun && !isDragging();
     held.release();
+    const away = new Held(on(june, "06-08"));
+    away.over(part(chapterKey(summer), "title"));
+    const was_held = target() === summer;
+    away.leave();
+    const window_left = was_held && !isDragging();
+    away.release();
     const own = new Held(on(june, "06-08"));
     own.over(part(chapterKey(june), "title"));
     const nowhere = isDragging() && target() === null;
@@ -187,7 +193,7 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
       first.release();
     });
     const far = hidden && body.scrollTop > 0 && daysOf(scrolled, climb).join() === "02-10,09-21,09-28";
-    return allTrue({ seen_on_the_way, into, over, ended, nowhere, unmoved, hidden, far }, { before, now: dates(scrolled) });
+    return allTrue({ seen_on_the_way, into, over, ended, window_left, nowhere, unmoved, hidden, far }, { before, now: dates(scrolled) });
   });
 
   await run("days_moved_with_the_keyboard", async () => {
@@ -334,6 +340,80 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     return allTrue({ held, both, stays, taken, last, closed, follows, goes_along, folded, left: !isUnfolded(sea) });
   });
 
+  await run("photos_taken_out_and_in_again", async () => {
+    const key = on(june, "06-15");
+    const count = () => part(key, "photos").textContent;
+    const facts = () => row(chapterKey(june))!.querySelector(".zg-list-facts")!.textContent!;
+    const all_in = facts();
+    const without = async () => (await list.list()).chapters[2]!.days.find(({ date }) => date === `${year}-06-15`)!.photos_without.length;
+    click(part(key, "photos"));
+    await until("the small pictures", () => pictures(key).length === 4, SHOWN_MS);
+    const own = pictures(key);
+    for (const picture of own) {
+      picture.scrollIntoView({ block: "nearest" });
+      await until("a small picture", () => picture.querySelector("img")?.naturalWidth! > 0, SHOWN_MS);
+    }
+    const images = own.map((picture) => picture.querySelector("img"));
+    let loads = 0;
+    for (const image of images) image!.addEventListener("load", () => loads++);
+    const corner = (at: number) => own[at]!.nextElementSibling as HTMLButtonElement;
+    const isSeen = (at: number) => getComputedStyle(corner(at)).visibility === "visible";
+    const isOut = (at: number) => own[at]!.parentElement!.hasAttribute("data-out") && own[at]!.getAttribute("aria-label")!.endsWith(", nicht im Buch");
+    own[0]!.focus();
+    const quiet = (isSeen(0) || !document.hasFocus()) && !isSeen(1) && !isOut(1);
+    // At its corner, which nobody hovers here: so it is seen by the focus. And with the key on the next one.
+    await list.change(() => pressCorner(own[1]!));
+    const mouse = isOut(1) && isSeen(1) && document.activeElement === own[1] && count() === "3 von 4 Fotos" && (await without()) === 1;
+    pressKey("ArrowRight");
+    await list.change(() => pressKey("Delete"));
+    const keys = isOut(2) && document.activeElement === own[2] && count() === "2 von 4 Fotos" && facts() !== all_in;
+    const stops = own.flatMap((picture) => [picture, picture.nextElementSibling as HTMLButtonElement]).filter(({ tabIndex }) => tabIndex === 0).length === 1;
+    // In large: the key, and the button below it.
+    pressKey("Enter");
+    const large = () => document.querySelector<HTMLElement>("#review-list .library-photo");
+    await until("the photo in large", () => large() !== null);
+    const taker = () => $("review-photo-take");
+    const told = () => large()!.querySelector("header")!.textContent!;
+    const tells = taker().textContent === t("reviews.list.photo.in") && told().startsWith("Foto 3 von 4, nicht im Buch");
+    await list.change(() => pressKey("Delete"));
+    const said = () => document.querySelector("#review-list > .unseen[role=status]")!.textContent;
+    const heard = said() === "Foto 3 von 4 ist wieder aufgenommen.";
+    const in_again = tells && heard && taker().textContent === t("reviews.list.photo.out") && !told().includes("nicht im Buch") && large() !== null;
+    pressKey("ArrowLeft");
+    await list.change(() => click(taker()));
+    const both = in_again && told().startsWith("Foto 2 von 4") && !isOut(1) && !isOut(2);
+    await list.change(() => click(taker()));
+    // The head tells that.
+    const not_twice = said() === "";
+    // The list tells it as well, but below this view.
+    const note = () => large()!.querySelector<HTMLElement>(".zg-status")!;
+    const refused = { code: "review_not_here", message: "x" };
+    let asked = 0;
+    await instead(reviews, { edit: () => (asked++, Promise.reject(refused)) }, async () => {
+      // Of a key that is held down only the first stroke counts.
+      taker().focus();
+      pressKey("Enter", true);
+      pressKey(" ", true);
+      pressKey("Delete");
+      await until("why not", () => !note().hidden);
+    });
+    const once = asked === 1;
+    const why = note().textContent === t("error.review_not_here") && told().startsWith("Foto 2 von 4, nicht im Buch");
+    pressKey("Escape");
+    const back = large() === null && document.activeElement === own[1] && isOut(1);
+    const same_ones = loads === 0 && pictures(key).every((picture) => images.includes(picture.querySelector("img")));
+    // It goes along with its day.
+    const moved = on(summer, "06-15");
+    await list.change(() => inMenu(key, "move", `to-${summer}`));
+    const along = pictures(moved)[1]?.parentElement?.hasAttribute("data-out") === true && part(moved, "photos").textContent === "3 von 4 Fotos";
+    await list.change(() => inMenu(moved, "move", `to-${june}`));
+    pictures(key)[1]!.focus();
+    await list.change(() => pressKey("Delete"));
+    const all_again = count() === "4 Fotos" && facts() === all_in && (await without()) === 0;
+    click(part(key, "photos"));
+    return allTrue({ quiet, mouse, keys, stops, both, not_twice, once, why, back, along, all_again, same_ones });
+  });
+
   await run("split_joined_and_a_chapter_of_its_own", async () => {
     const split = await list.change(() => inMenu(on(june, "06-15"), "split"));
     const two = split.chapters.length === 6 && same([daysOf(split, june), dates(split)[3]], [["06-08"], ["06-15", "06-29"]]);
@@ -446,4 +526,27 @@ export async function listSteps({ run, view, tours, setup, questions, answer }: 
     const left = now.between!.recordings.map((one) => one.id);
     return allTrue({ told, waits, over, kept, unfolded, gone: same(left, [tour("Quellweg")]) });
   });
+}
+
+/** A photo that was taken out in the list, and the others of its day. */
+export interface TakenOut {
+  photo: string;
+  others: string[];
+}
+
+/** Takes the first photo of a day in June out with its corner, before the book is made. */
+export async function takenOut({ view, setup }: ReviewTools, id: string): Promise<TakenOut> {
+  const date = `${setup.year}-06-08`;
+  const list = await openList(view, id);
+  const chapter = (await list.list()).chapters.find(({ days }) => days.some((day) => day.date === date))!;
+  if (!chapter.ticked) throw new Error("its chapter is not in the book");
+  const [first, ...others] = (await reviews.dayPhotos(id, { day: { chapter: chapter.id, date } })).map((one) => one.id);
+  const key = dayKey(chapter.id, date);
+  click(part(key, "photos"));
+  await until("the small pictures", () => pictures(key).length === others.length + 1, SHOWN_MS);
+  const [picture] = pictures(key);
+  await list.change(() => pressCorner(picture!));
+  if (!picture!.parentElement!.hasAttribute("data-out")) throw new Error("it is not taken out");
+  click(part(key, "photos"));
+  return { photo: first!, others };
 }

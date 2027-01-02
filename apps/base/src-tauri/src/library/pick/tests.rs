@@ -60,6 +60,175 @@ fn what_is_none_for_a_calendar_is_found_only_by_looking_for_it() {
     assert!(found(&s, private).unwrap().is_some());
 }
 
+fn of_days(s: &Setup, known: &[Uuid], days: &[Uuid], done: &Done) -> OfDays {
+    let [known, days] = [known, days].map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
+    of_review(
+        s,
+        &OfReview {
+            known,
+            listed: days.clone(),
+            wanted: days,
+            done: done.clone(),
+            ..OfReview::default()
+        },
+    )
+}
+
+fn of_review(s: &Setup, review: &OfReview) -> OfDays {
+    let (place, sources) = (&s.place, Sources::default());
+    let of = (None, &sources);
+    let asked = place.photos.of_days(&place.app, of, review, &west());
+    asked.unwrap()
+}
+
+#[test]
+fn photos_of_days_are_those_of_the_list_that_are_here() {
+    let s = Setup::new();
+    let [late, early] = [("b", "12"), ("a", "08")].map(|(name, hour)| {
+        let taken = format!("2026-05-01T{hour}:00:00Z");
+        s.of_tour(name, Some(&taken))
+    });
+    // Of the same day, but in no list.
+    s.of_tour("c", Some("2026-05-01T09:00:00Z"));
+    let (folder, path) = s.folder("a", &["IMG-20260502-1.jpg", "undated.jpg"]);
+    let [dated, undated] = ["IMG-20260502-1.jpg", "undated.jpg"].map(|name| s.id(&path.join(name)));
+    let days = [late, early, dated, undated, Uuid::now_v7()];
+    let ids = |of: &OfDays| -> Vec<Uuid> { of.photos.iter().map(|(hit, _)| hit.id).collect() };
+    let of = of_days(&s, &[], &days, &Done::default());
+    assert_eq!(ids(&of), [early, late, dated]);
+    assert!(of.out.is_empty() && of.away.is_empty());
+    let of_tours: Vec<bool> = of.photos.iter().map(|(hit, _)| hit.tour).collect();
+    assert_eq!(of_tours, [true, true, false]);
+
+    // Without its folder one cannot be read in.
+    fs::rename(&path, path.with_extension("away")).unwrap();
+    let of = of_days(&s, &[], &days, &Done::default());
+    assert_eq!((ids(&of), of.away), (vec![early, late], vec![folder]));
+}
+
+#[test]
+fn photos_of_days_have_the_ids_of_the_review() {
+    let s = Setup::new();
+    let (_, path) = s.folder("a", &["Oma.jpg"]);
+    let of_folder = s.id(&path.join("Oma.jpg"));
+    // The same one came to a tour since, and stands for both now.
+    let of_tour = s.of_tour("Oma.jpg", Some("2026-05-01T12:00:00Z"));
+    s.hand_over();
+    let of = of_days(&s, &[of_folder], &[of_folder], &Done::default());
+    let ids: Vec<Uuid> = of.photos.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [of_folder]);
+    // Also if only the list knows it, which has it by its old id.
+    let of = of_days(&s, &[], &[of_folder], &Done::default());
+    let ids: Vec<Uuid> = of.photos.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [of_tour]);
+}
+
+#[test]
+fn what_is_none_for_a_review_is_told_of_all_it_has_and_of_the_days() {
+    let s = Setup::new();
+    let photos = [1, 2, 3, 4, 5].map(|day| {
+        let taken = format!("2026-05-0{day}T12:00:00Z");
+        s.of_tour(&format!("{day}"), Some(&taken))
+    });
+    let [by_words, by_model, of_book, good, other] = photos;
+    let app = &s.place.app;
+    let words = crate::library::find::tests::label;
+    app.set_photo_label(by_words, &words(&["Mann", "Nacktheit"]))
+        .unwrap();
+    let mut done = Done::default();
+    for photo in [by_model, of_book, other] {
+        done.marks.insert(photo, None);
+    }
+    // One that is not in the library any more is known by its marks only, or as one that
+    // was taken out.
+    let [gone, taken_out] = [Uuid::now_v7(), Uuid::now_v7()];
+    done.marks.insert(gone, None);
+    let days = BTreeSet::from([by_words, by_model, good]);
+    let review = OfReview {
+        known: BTreeSet::from([of_book, gone, taken_out]),
+        listed: days.clone(),
+        wanted: days,
+        without: BTreeSet::from([taken_out]),
+        done,
+    };
+    let of = of_review(&s, &review);
+    let out = [by_words, by_model, of_book, gone, taken_out];
+    assert_eq!(of.out, HashSet::from(out));
+    assert_eq!(of.photos.len(), 3);
+}
+
+/// What the user took out of the list is none for the review, whatever it shows, and what
+/// shows the same as an unsuitable one is neither, of whatever day that is.
+#[test]
+fn what_was_taken_out_of_the_list_is_none_for_the_review() {
+    let s = Setup::new();
+    let words = crate::library::find::tests::label;
+    let photos = [
+        ("private", "12:00", "Bett Mann Lampe Nacktheit"),
+        ("the same", "12:01", "Mann Bett Lampe"),
+        ("fine", "15:00", "Berg See"),
+        ("of the book", "16:00", "Wald"),
+        ("good", "18:00", "Himmel"),
+    ];
+    let photos = photos.map(|(name, time, seen)| {
+        let id = s.of_tour(name, Some(&format!("2026-05-01T{time}:00Z")));
+        let seen: Vec<&str> = seen.split(' ').collect();
+        s.place.app.set_photo_label(id, &words(&seen)).unwrap();
+        id
+    });
+    let [private, same, fine, of_book, good] = photos;
+    let review = |wanted: &[Uuid]| OfReview {
+        known: BTreeSet::from([of_book]),
+        listed: photos.into(),
+        wanted: wanted.iter().copied().collect(),
+        without: BTreeSet::from([private, fine, of_book]),
+        ..OfReview::default()
+    };
+    let of = of_review(&s, &review(&photos));
+    assert_eq!(of.out, HashSet::from([private, same, fine, of_book]));
+    // The days of another chapter are not asked for, but say which one shows the same.
+    let of = of_review(&s, &review(&[same, good]));
+    assert_eq!(of.out, HashSet::from([private, same, fine, of_book]));
+    let ids: Vec<Uuid> = of.photos.iter().map(|(hit, _)| hit.id).collect();
+    assert_eq!(ids, [same, good]);
+}
+
+/// By the id the list has it by, though the library has another one by now.
+#[test]
+fn what_was_taken_out_stays_out_under_another_id() {
+    let s = Setup::new();
+    let (_, path) = s.folder("a", &["Oma.jpg"]);
+    let of_folder = s.id(&path.join("Oma.jpg"));
+    let of_tour = s.of_tour("Oma.jpg", Some("2026-05-01T12:00:00Z"));
+    s.hand_over();
+    let listed = BTreeSet::from([of_folder]);
+    let review = OfReview {
+        listed: listed.clone(),
+        wanted: listed.clone(),
+        without: listed,
+        ..OfReview::default()
+    };
+    assert_eq!(of_review(&s, &review).out, HashSet::from([of_tour]));
+}
+
+/// Nobody misses the photos of a folder where only those of the review are asked for.
+#[test]
+fn a_folder_is_only_missed_where_photos_of_days_are_wanted() {
+    let s = Setup::new();
+    let (folder, path) = s.folder("a", &["IMG-20260502-1.jpg"]);
+    let photo = s.id(&path.join("IMG-20260502-1.jpg"));
+    fs::rename(&path, path.with_extension("away")).unwrap();
+    let away = |wanted: &[Uuid]| {
+        let review = OfReview {
+            listed: BTreeSet::from([photo]),
+            wanted: wanted.iter().copied().collect(),
+            ..OfReview::default()
+        };
+        of_review(&s, &review).away
+    };
+    assert_eq!((away(&[photo]), away(&[])), (vec![folder], vec![]));
+}
+
 #[test]
 fn debug_of_a_month_shows_no_time() {
     let s = Setup::new();
@@ -136,6 +305,9 @@ fn nobody_gets_the_photos_of_another_account() {
         .photos
         .of_month(&place.app, of, &BTreeSet::new(), 1, &west(), 0);
     assert_eq!(code(asked), "busy");
+    let (of, review) = ((kim, &sources), OfReview::default());
+    let asked = place.photos.of_days(&place.app, of, &review, &west());
+    assert_eq!(code(asked.map(|of| of.photos.len())), "busy");
 }
 
 /// `cargo test --release -p zerogrid-base forty_thousand -- --ignored --nocapture`.
@@ -165,4 +337,19 @@ fn a_month_of_forty_thousand_photos_is_there_in_a_moment() {
     }
     assert!(seen.len() > 30_000, "{}", seen.len());
     assert!(best <= Duration::from_secs(1), "{best:?}");
+
+    // A review of a year with very many, of which one chapter is asked for.
+    let listed = all.photos.iter().take(6_000).map(|photo| photo.hit.id);
+    let listed: BTreeSet<Uuid> = listed.collect();
+    let review = OfReview {
+        known: listed.iter().take(300).copied().collect(),
+        wanted: listed.iter().take(500).copied().collect(),
+        listed,
+        ..OfReview::default()
+    };
+    let began = Instant::now();
+    let photos = of_review(&s, &review).photos;
+    let took = began.elapsed();
+    println!("{} photos of a chapter: {took:.0?}", photos.len());
+    assert!(photos.len() == 500 && took <= Duration::from_secs(1));
 }

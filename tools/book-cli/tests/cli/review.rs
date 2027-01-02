@@ -16,6 +16,8 @@ mod kept_apart;
 mod listed;
 #[path = "review/refused.rs"]
 mod refused;
+#[path = "review/rewritten.rs"]
+mod rewritten;
 
 const YEAR: [&str; 5] = ["rueckblick", "--data", "kopie", "--jahr", "2025"];
 const HOME: [f64; 2] = [47.0, 11.0];

@@ -206,12 +206,34 @@ test("the list is counted, with one and with many", () => {
   assert.equal(listFacts(list(0, 4)), "etwa 4 Seiten");
 });
 
-const page = (coarse = []) => ({ name: "Deckblatt", key: "k", coarse });
+const page = (coarse = [], more = {}) => ({ name: "Deckblatt", page: "cover", key: "k", fields: [], texts: [], empty: false, coarse, ...more });
 
 test("a page tells which photos are too coarse for print", () => {
   assert.deepEqual(pageHints(page()), []);
   assert.deepEqual(pageHints(page([96])), ["1 Foto ist zu grob für einen guten Druck (96 dpi)."]);
   assert.deepEqual(pageHints(page([120, 96])), ["2 Fotos sind zu grob für einen guten Druck (ab 96 dpi)."]);
+});
+
+test("a page tells what is empty on it, one and many", () => {
+  const fields = (...photos) => photos.map((photo) => ({ photo }));
+  const of = (...photos) => page([], { page: { photos: [0, 0] }, fields: fields(...photos), empty: photos.every((photo) => photo === null) });
+  assert.deepEqual(pageHints(of("a", null)), ["Ein Feld ist leer."]);
+  assert.deepEqual(pageHints(of("a", null, null)), ["2 Felder sind leer."]);
+  assert.deepEqual(pageHints(of("a", "b")), []);
+  // All of it is empty: that is the one thing to know.
+  assert.deepEqual(pageHints(of(null)), ["Auf dieser Seite ist kein Foto. So kommt sie nicht ins PDF."]);
+  assert.deepEqual(pageHints(of(null, null)), ["Auf dieser Seite ist kein Foto. So kommt sie nicht ins PDF."]);
+});
+
+test("a page tells which of its texts is too long for it", () => {
+  const text = (what, cut_off = true) => ({ what, text: "x", own: true, proposed: null, cut_off });
+  assert.deepEqual(pageHints(page([], { texts: [text("title"), text("below")] })), [
+    "Der Titel ist zu lang für die Seite und endet mit\u00a0„…“.",
+    "Die „Zeile darunter“ ist zu lang für die Seite und endet mit\u00a0„…“.",
+  ]);
+  const hints = pageHints(page([90], { page: { photos: [0, 0] }, texts: [text("text"), text("place"), text("title", false)] }));
+  assert.deepEqual(hints.slice(0, 2), ["Der Text ist zu lang für die Seite und endet mit\u00a0„…“.", "Der Ort ist zu lang für die Seite und endet mit\u00a0„…“."]);
+  assert.match(hints[2], /zu grob/);
 });
 
 test("before a print the empty pages and the coarse photos are told", () => {

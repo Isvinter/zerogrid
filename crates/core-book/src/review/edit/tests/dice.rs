@@ -1,6 +1,7 @@
 //! Many edits, one after the other, by the dice.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::super::testing::{is_fine, lose_values, plug_in, stand_out, unplug};
 use super::*;
@@ -73,6 +74,32 @@ fn place(dice: &mut Dice, outline: &Outline) -> At {
     }
 }
 
+/// One of a row, if it has any.
+fn photo_at(dice: &mut Dice, outline: &Outline, at: At) -> Uuid {
+    let on = |days: &[OutlineDay], date: Date| {
+        let day = days.iter().find(|day| day.date == date);
+        day.map_or(Vec::new(), |day| day.photos.clone())
+    };
+    let photos = match at {
+        At::Day { chapter, date } => {
+            let mut chapters = outline.chapters.iter();
+            let chapter = chapters.find(|one| one.id == chapter);
+            chapter.map_or(Vec::new(), |chapter| on(&chapter.days, date))
+        }
+        At::Loose(date) => on(&outline.loose, date),
+        At::LeftOut(at) => {
+            let left = outline.left_out.get(at);
+            left.map_or(Vec::new(), |left| left.day.photos.clone())
+        }
+        // So these are numbered in the year.
+        At::Between(id) => vec![Uuid::from_u128(id.as_u128() * 100)],
+    };
+    match photos.len() {
+        0 => Uuid::nil(),
+        photos_there => photos[dice.below(photos_there)],
+    }
+}
+
 fn edit(dice: &mut Dice, outline: &Outline) -> OutlineEdit {
     let some = |dice: &mut Dice| match outline.chapters.len() {
         0 => Uuid::nil(),
@@ -85,7 +112,7 @@ fn edit(dice: &mut Dice, outline: &Outline) -> OutlineEdit {
         At::Day { chapter, date } => (chapter, date),
         _ => (chapter, date(8, 4)),
     };
-    match dice.below(16) {
+    match dice.below(20) {
         0 => OutlineEdit::TickChapter { chapter, on },
         1 => OutlineEdit::TickDay {
             chapter: in_chapter.0,
@@ -118,6 +145,16 @@ fn edit(dice: &mut Dice, outline: &Outline) -> OutlineEdit {
         },
         12 => OutlineEdit::LeaveOutChapter { chapter },
         13 => OutlineEdit::LeaveOut(from),
+        14..18 => {
+            let at = match dice.below(4) {
+                0 => At::LeftOut(dice.below(outline.left_out.len() + 1)),
+                _ => from,
+            };
+            let photo = photo_at(dice, outline, at);
+            // More often out than in again.
+            let on = dice.below(3) == 0;
+            OutlineEdit::Photo { at, photo, on }
+        }
         _ => OutlineEdit::TakeBack {
             at: dice.below(outline.left_out.len() + 1),
         },
@@ -141,6 +178,12 @@ fn check(outline: &Outline) {
         assert!(chapter.days.is_empty() && left_out.any(|l| l.chapter == Some(chapter.id)));
     }
     assert!(outline.loose.iter().all(|day| !day.ticked));
+}
+
+/// Nothing is kept out of the book that is not in the list.
+fn check_without(outline: &Outline, photos: &[Uuid]) {
+    let mut without = outline.without.iter();
+    assert!(without.all(|id| photos.binary_search(id).is_ok()));
 }
 
 /// Each photo of a chapter stands on its day, and no loose day has one of a recording that
@@ -202,6 +245,7 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
     let kinds = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
     let fresh = kinds.map(|kind| outlined(&input, kind));
     let all = fresh.each_ref().map(|fresh| everything(fresh, &input));
+    let out = AtomicUsize::new(0);
     let done = each_seed(SEQUENCES, |mut dice| {
         let mut done = 0;
         let kind = dice.seed as usize % 3;
@@ -215,7 +259,9 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
             }
             check(&outline);
             assert!(everything(&outline, &input) == all[kind]);
+            check_without(&outline, &all[kind].1);
         }
+        out.fetch_add(outline.without.len(), Ordering::Relaxed);
         there_and_back(&mut dice, &outline, &input);
         assert!(renewed(&outline, &input, &order(kinds[kind])) == outline);
         let json = serde_json::to_string(&outline).unwrap();
@@ -224,6 +270,8 @@ fn whatever_is_changed_nothing_is_lost_or_there_twice() {
     });
     // Most of them can be done.
     assert!(done > SEQUENCES as usize * EDITS / 2, "{done}");
+    let out = out.into_inner();
+    assert!(out > SEQUENCES as usize / 2, "{out}");
 }
 
 /// A map with something every few kilometres to the north of home.
@@ -395,6 +443,9 @@ fn whatever_the_data_become_the_list_has_what_there_is_once() {
             check(&outline);
             check_dates(&outline, &input);
             assert!(everything(&outline, &input) == there_is);
+            let photos = input.photos.iter().map(|photo| photo.offer.id);
+            let photos: BTreeSet<Uuid> = photos.collect();
+            assert!(outline.without == &before.without & &photos);
             let mut again = renewed(&outline, &input, &order(kinds[kind]));
             again.hints.clone_from(&outline.hints);
             assert!(again == outline);

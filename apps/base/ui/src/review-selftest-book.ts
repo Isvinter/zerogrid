@@ -34,7 +34,7 @@ export async function inPageMenu(action: string): Promise<void> {
 }
 
 /** Saves the review in sight, and reads what came of it. */
-async function save(kind: "screen" | "print"): Promise<Pdf & { told: string }> {
+export async function save(kind: "screen" | "print"): Promise<Pdf & { told: string }> {
   click($("review-pdf"));
   await until("the menu of the PDF", () => menuItem(kind) !== null);
   const old = $("review-saved").firstElementChild;
@@ -44,7 +44,7 @@ async function save(kind: "screen" | "print"): Promise<Pdf & { told: string }> {
 }
 
 /** A print has empty pages at its end, up to a number that four divides. */
-const fills = ({ pages, blank_pages }: MadeReview, print: Pdf) => print.pages === pages.length + blank_pages && print.pages % 4 === 0 && blank_pages < 4;
+export const fills = ({ pages, blank_pages }: MadeReview, print: Pdf) => print.pages === pages.length + blank_pages && print.pages % 4 === 0 && blank_pages < 4;
 
 /** The family's review is too short to fill a print: Base adds empty pages and tells it. */
 export async function printWithEmptyPages(view: ReviewView, id: string): Promise<unknown> {

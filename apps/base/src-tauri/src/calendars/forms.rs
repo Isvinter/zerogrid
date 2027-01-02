@@ -5,20 +5,15 @@ use std::fmt;
 
 use core_book::calendar::{
     Asked, Calendar, CalendarEntry, Cut, DayEntry, Holidays, LeftOut, OwnDay, Page, Preset, coarse,
-    colours_of, cut_off, frame, is_as_proposed, no_room, page_fields, page_key, title_places,
+    colours_of, cut_off, is_as_proposed, no_room, page_fields, page_key, title_places,
 };
-use core_book::{Crop, Rect, StoreError};
+use core_book::{Rect, StoreError};
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::error::CommandError;
 use crate::making::{Step, code_of, code_of_unread};
-
-/// In millimetres: A4, wider than high.
-const PAGE: Size = Size {
-    width: 297.0,
-    height: 210.0,
-};
+use crate::page_photos::{PAGE, ShownPhoto, Size, shown_in};
 
 /// The list of birthdays and what else a form begins with.
 #[derive(Debug, Serialize)]
@@ -132,12 +127,6 @@ pub(super) struct Made {
     pub(super) pages: Vec<OpenPage>,
 }
 
-#[derive(Serialize)]
-pub(super) struct Size {
-    width: f32,
-    height: f32,
-}
-
 /// In millimetres from the upper left corner of the page.
 #[derive(Serialize)]
 pub(super) struct Area {
@@ -189,18 +178,6 @@ pub(super) struct Field {
     pub(super) shown: Option<ShownPhoto>,
     /// Year and month it was taken in, if that is not the month of the sheet.
     pub(super) from: Option<(i32, u8)>,
-}
-
-/// What is needed to choose the part of a photo.
-#[derive(Serialize)]
-pub(super) struct ShownPhoto {
-    /// In pixels, of the copy in the calendar.
-    pub(super) width: u32,
-    pub(super) height: u32,
-    /// The part shown.
-    pub(super) crop: Crop,
-    /// Whether the user chose it.
-    pub(super) crop_edited: bool,
 }
 
 #[derive(Serialize)]
@@ -308,18 +285,6 @@ fn has_other_colour(calendar: &Calendar, page: Page) -> bool {
     colours.into_iter().any(|colour| Some(colour) != now)
 }
 
-/// The photo in a field, with the part of it that is shown there.
-fn shown_in(calendar: &Calendar, place: Rect, id: Uuid) -> Option<ShownPhoto> {
-    let photo = calendar.photos.get(&id)?;
-    let reckoned = || frame(&photo.shot(id), place).crop;
-    Some(ShownPhoto {
-        width: photo.width,
-        height: photo.height,
-        crop: photo.crop.unwrap_or_else(reckoned),
-        crop_edited: photo.crop.is_some(),
-    })
-}
-
 fn fields_of(calendar: &Calendar, page: Page, sheet: Option<usize>) -> Vec<Field> {
     let from = sheet.and_then(|index| Some(&calendar.sheets.get(index)?.from));
     let fields = page_fields(calendar, page).into_iter().enumerate();
@@ -329,7 +294,7 @@ fn fields_of(calendar: &Calendar, page: Page, sheet: Option<usize>) -> Vec<Field
         w: place.w,
         h: place.h,
         photo,
-        shown: photo.and_then(|photo| shown_in(calendar, place, photo)),
+        shown: photo.and_then(|photo| shown_in(&calendar.photos, place, photo)),
         from: from.and_then(|from| from.get(at).copied().flatten()),
     };
     fields.map(field).collect()

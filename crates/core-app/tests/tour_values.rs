@@ -339,12 +339,14 @@ fn flights_are_left_alone() {
             duration_s: None,
         })
         .unwrap();
+    assert!(!app.has_values_coming(flight).unwrap());
     execute(
         &dir,
         "UPDATE tracks SET sections_json = NULL WHERE id = ?1",
         flight,
     );
     let before = rows(&dir, "SELECT * FROM tracks");
+    assert!(!app.has_values_coming(flight).unwrap());
 
     assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
     assert_eq!(rows(&dir, "SELECT * FROM tracks"), before);
@@ -373,6 +375,7 @@ fn tours_without_points_wait() {
         id,
     );
     let before = record(&world.a, id);
+    assert!(!world.a.has_values_coming(id).unwrap());
 
     let done = world.a.refresh_tour_values().unwrap();
 
@@ -493,6 +496,8 @@ fn a_damaged_tour_waits_and_the_others_go_on() {
         damaged,
     );
 
+    assert!(!app.has_values_coming(damaged).unwrap());
+
     let done = app.refresh_tour_values().unwrap();
 
     assert_eq!(
@@ -506,6 +511,68 @@ fn a_damaged_tour_waits_and_the_others_go_on() {
         }
     );
     assert!(record(&app, fine).sections.is_some());
+}
+
+/// What is promised is what the refresh does then; no promise for what no refresh ever does.
+#[test]
+fn it_is_known_which_tours_get_values() {
+    let dir = temp_dir("values-coming");
+    let app = open(&dir);
+    let lose = "UPDATE tracks SET sections_json = NULL WHERE id = ?1";
+    let tour = import_outside(&app).id;
+    execute(&dir, lose, tour);
+    assert!(app.has_values_coming(tour).unwrap());
+    app.refresh_tour_values().unwrap();
+    assert!(record(&app, tour).sections.is_some());
+    // Also if they came just now: who asks has not seen them yet.
+    assert!(app.has_values_coming(tour).unwrap());
+
+    // Elevations no sum of which is a number. It is stored all the same.
+    let wild = GPX.replace("500", "1e308").replace("510", "-1e308");
+    app.import_gpx(&wild, None).unwrap_err();
+    let ids = storage(&dir).finished_tours().unwrap();
+    let wild = ids.into_iter().find(|id| *id != tour).unwrap();
+    execute(
+        &dir,
+        "UPDATE tracks SET sections_json = NULL,
+             stats_json = (SELECT stats_json FROM tracks WHERE id <> ?1) WHERE id = ?1",
+        wild,
+    );
+    for _ in 0..2 {
+        assert!(!app.has_values_coming(wild).unwrap());
+        assert_eq!(app.refresh_tour_values().unwrap().waiting, 1);
+        assert!(record(&app, wild).sections.is_none());
+    }
+
+    // Checked, and nothing says that it is to be done once more.
+    execute(
+        &dir,
+        "UPDATE tracks SET sections_json = replace(sections_json, '[{', '[{},{') WHERE id = ?1",
+        tour,
+    );
+    assert_eq!(app.refresh_tour_values().unwrap().recomputed, 0);
+    assert!(!app.has_values_coming(tour).unwrap());
+    assert!(!app.has_values_coming(Uuid::nil()).unwrap());
+}
+
+/// Its values are there, but who asks could not read its points, and no refresh mends that.
+#[test]
+fn a_tour_that_cannot_be_read_has_no_values_coming() {
+    let dir = temp_dir("values-unreadable");
+    let app = open(&dir);
+    let tour = import_outside(&app).id;
+    app.refresh_tour_values().unwrap();
+    let change = |sql: &str| {
+        let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        assert_eq!(conn.execute(sql, [tour]).unwrap(), 1, "{sql}");
+    };
+    assert!(app.has_values_coming(tour).unwrap());
+    change("UPDATE track_segments SET id = CAST(id || x'00' AS BLOB) WHERE track_id = ?1");
+    assert!(!app.has_values_coming(tour).unwrap());
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+    change("UPDATE track_segments SET id = substr(id, 1, 16) WHERE track_id = ?1");
+    assert!(app.has_values_coming(tour).unwrap());
 }
 
 /// Puts `values` as the section values of the tour `id` at the server, as a
@@ -556,6 +623,7 @@ fn received_values_of_a_newer_version_are_only_marked() {
     );
     assert_eq!(checked, None);
     assert!(world.b.track_detail(id).unwrap().points_here);
+    assert!(!world.b.has_values_coming(id).unwrap());
 
     // Base has the terrain of the tour, but neither computes nor completes them.
     assert_eq!(

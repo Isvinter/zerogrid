@@ -18,6 +18,7 @@ use crate::calendar::{CalendarEditError, DayError};
 use crate::edit::EditError;
 use crate::folders::{self, Folders, Readers, alone, id_of};
 use crate::render::part_key;
+use crate::review::ReviewEditError;
 use crate::select::Amount;
 use crate::source::Source;
 use crate::templates::Part;
@@ -127,7 +128,10 @@ pub enum StoreError {
     /// Refused by [`apply_calendar`](crate::calendar::apply_calendar).
     #[error(transparent)]
     CalendarEdit(#[from] CalendarEditError),
-    /// For the photos of a copy of a calendar, or of a draft out of a review.
+    /// Refused by [`apply_review`](crate::review::apply_review).
+    #[error(transparent)]
+    ReviewEdit(#[from] ReviewEditError),
+    /// For the photos of a copy of a calendar or a review, or of a draft out of a review.
     #[error("there is not enough free space")]
     NoSpace,
     /// The birthdays of an account, see [`crate::calendar::Preset`].

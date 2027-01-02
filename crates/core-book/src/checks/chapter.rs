@@ -4,13 +4,15 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use time::Month;
-
-use super::{EXAMPLE, Unsaid, words};
+use super::another::{WITHOUT_WE, is_us, speaks_of_us};
+use super::margins::{margins, margins_typed};
+use super::wished::{Told, is_order};
+use super::{EXAMPLE, ORDERED, REPEATED, Unsaid, words};
 use super::{claims_rest_on, clean, joined, names, numbers, numbers_from, of_photos, pieces, same};
-use crate::texts::month_name;
 
 const CHAPTER_WORDS: RangeInclusive<usize> = 12..=55;
+/// With a wish, which may be one for a short text.
+const LEAST_WISHED_WORDS: usize = 5;
 const CHAPTER_SENTENCES: RangeInclusive<usize> = 1..=4;
 const CHAPTER_NUMBERS: usize = 1;
 
@@ -26,23 +28,32 @@ pub(crate) struct ChapterRules<'a> {
     pub examples: &'a [String],
     /// Names that it may not say though a note has them.
     pub unsaid: &'a Unsaid,
+    /// What the user wants of it, in their own words; empty if nothing. What it tells may be
+    /// told as if it stood in the facts, also its dates and more numbers, but nothing that it
+    /// wants left out. The tone stays.
+    pub wish: &'a str,
+    /// What the user wrote for the chapter before; empty if nothing. All of it tells.
+    pub own: &'a str,
 }
 
 impl ChapterRules<'_> {
     /// The sentences of a text that keeps all rules, else every reason against it.
     pub fn whole(&self, text: &str) -> Result<Vec<String>, String> {
-        let text = german(text)?;
+        let text = self.german(text)?;
         let sentences = split(&text);
         let mut reasons = Vec::new();
-        if !CHAPTER_WORDS.contains(&count(&text)) {
-            let (least, most) = CHAPTER_WORDS.into_inner();
+        let (mut least, most) = CHAPTER_WORDS.into_inner();
+        if !self.wish.is_empty() {
+            least = LEAST_WISHED_WORDS;
+        }
+        if !(least..=most).contains(&count(&text)) {
             reasons.push(format!("Schreibe {least} bis {most} Wörter."));
         }
         if !CHAPTER_SENTENCES.contains(&sentences.len()) {
             let (least, most) = CHAPTER_SENTENCES.into_inner();
             reasons.push(format!("Schreibe {least} bis {most} Sätze."));
         }
-        if numbers(&text).len() > CHAPTER_NUMBERS {
+        if self.numbers(&text).len() > CHAPTER_NUMBERS {
             reasons.push("Nenne höchstens eine Zahl.".into());
         }
         for sentence in &sentences {
@@ -61,12 +72,12 @@ impl ChapterRules<'_> {
     /// What is left of a text without the sentences against the rules, those
     /// that refer to them, and those beyond the limits.
     pub fn rest(&self, text: &str) -> Left {
-        let Ok(text) = german(text) else {
+        let Ok(text) = self.german(text) else {
             return Left::default();
         };
         let (mut sentences, mut length, mut named) = (0, 0, BTreeSet::new());
         without(&split(&text), |_, sentence| {
-            let all: BTreeSet<String> = named.union(&numbers(sentence)).cloned().collect();
+            let all: BTreeSet<String> = named.union(&self.numbers(sentence)).cloned().collect();
             let stays = sentences < *CHAPTER_SENTENCES.end()
                 && length + count(sentence) <= *CHAPTER_WORDS.end()
                 && all.len() <= CHAPTER_NUMBERS
@@ -80,16 +91,48 @@ impl ChapterRules<'_> {
         })
     }
 
+    /// A text may be so short only with a wish, and has few of the common words then.
+    fn german(&self, text: &str) -> Result<String, String> {
+        let is_short = count(text) < *CHAPTER_WORDS.start();
+        let least = if is_short && !self.wish.is_empty() {
+            1
+        } else {
+            2
+        };
+        german(text, least)
+    }
+
+    /// What is true because the user says it, and beside it where the names and numbers stand
+    /// that they only ask for.
+    fn said(&self) -> [String; 2] {
+        let Told { told, named } = Told::of(self.wish);
+        [format!("{}\n{told}", self.own), named]
+    }
+
+    /// Those of the facts. What the user says is not too much.
+    fn numbers(&self, text: &str) -> BTreeSet<String> {
+        &numbers(text) - &numbers(&self.said().join("\n"))
+    }
+
     /// What one sentence may not say, wherever it stands.
-    fn sentence(&self, sentence: &str) -> Result<(), String> {
+    pub fn sentence(&self, sentence: &str) -> Result<(), String> {
         if self.examples.iter().any(|example| same(example, sentence)) {
             return Err(EXAMPLE.into());
         }
-        if of_the_margin(&sentence.to_lowercase()) {
+        let says_something = !(self.own.is_empty() && self.wish.is_empty());
+        if says_something && is_order(sentence) {
+            let from_wish = split(self.wish).iter().any(|wish| same(wish, sentence));
+            return Err(if from_wish { REPEATED } else { ORDERED }.into());
+        }
+        let [told, named] = self.said();
+        let said = margins_typed(&format!("{told}\n{named}"));
+        if margins(sentence).iter().any(|one| !said.contains(one)) {
             return Err("Schreibe kein Datum und keine Kilometer: Das steht schon daneben.".into());
         }
-        numbers_from(sentence, self.known, "den Fakten")?;
-        if let Some(name) = names::invented(sentence, self.known) {
+        let true_too = format!("{}\n{told}", self.known);
+        let known = format!("{true_too}\n{named}");
+        numbers_from(sentence, &known, "den Fakten")?;
+        if let Some(name) = names::invented(sentence, &known) {
             return Err(format!("Der Name „{name}“ steht nicht in den Fakten."));
         }
         // Not why: a model could tell that too.
@@ -98,7 +141,8 @@ impl ChapterRules<'_> {
                 "Nenne „{name}“ nicht: Der Ort gehört nicht zu diesem Kapitel."
             ));
         }
-        let (lower, known) = (sentence.to_lowercase(), joined(self.known).to_lowercase());
+        // To ask for more of a feeling tells of none.
+        let (lower, known) = (sentence.to_lowercase(), joined(&true_too).to_lowercase());
         claims_rest_on(&lower, &known, |_, _| false, "den Fakten")?;
         let noted: BTreeSet<&str> = words(&known).filter_map(feeling).collect();
         if let Some(feeling) = words(&lower)
@@ -112,44 +156,26 @@ impl ChapterRules<'_> {
         if of_photos(&lower) {
             return Err("Schreibe über die Tage, nicht über Fotos oder Bilder.".into());
         }
-        if let Some(word) = words(&lower).find(|word| speaks(word)) {
-            return Err(format!(
-                "Schreibe ohne „{word}“: Der Text sagt, was war, nicht, wer es war."
-            ));
+        let said = told.to_lowercase();
+        if let Some(word) = words(&lower).find(|word| speaks(word, &said)) {
+            let reason = "Der Text sagt, was war, nicht, wer es war.";
+            // Else the writer would leave out all that was told with it.
+            let of_us = speaks_of_us(self.own) || speaks_of_us(self.wish);
+            let how = match is_us(word) && of_us {
+                true => format!(" {WITHOUT_WE}"),
+                false => String::new(),
+            };
+            return Err(format!("Schreibe ohne „{word}“: {reason}{how}"));
         }
         Ok(())
     }
 }
 
-/// Whether a word tells of somebody who was there, but not of whom.
-fn speaks(word: &str) -> bool {
-    const WE: &str = "ich mich mir mein meine meinem meinen meiner meines \
-                      wir uns unser unsere unserem unseren unserer unseres man gruppe gruppen";
-    WE.split_whitespace().any(|we| we == word)
-}
-
-/// Whether a text in lower case has a date or a way in it, as they are printed beside it.
-fn of_the_margin(text: &str) -> bool {
-    let digit = |text: &str| text.starts_with(|c: char| c.is_ascii_digit());
-    let bare = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_owned();
-    let is_month = |word: &str| {
-        let mut months = (1..=12).filter_map(|month| Month::try_from(month).ok());
-        months.any(|month| month_name(month).to_lowercase() == word)
-    };
-    // "28.6." and "28.06.2030", but not "2.104".
-    let is_date = |word: &str| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_digit() && c != '.');
-        let parts: Vec<&str> = word.split('.').collect();
-        let short = |part: &&str| matches!(part.len(), 1 | 2) && digit(part);
-        parts.len() == 3 && parts[..2].iter().all(short)
-    };
-    let all: Vec<&str> = text.split_whitespace().collect();
-    let day = |two: &[&str]| {
-        let number = two[0].trim_start_matches(|c: char| !c.is_alphanumeric());
-        digit(number) && number.ends_with('.') && is_month(&bare(two[1]))
-    };
-    let far = |word: &str| word == "km" || word.starts_with("kilometer");
-    all.windows(2).any(day) || all.iter().any(|word| is_date(word)) || words(text).any(far)
+/// Whether a word tells of somebody who was there, but not of whom. A group may be told if
+/// the user `said` what it did.
+fn speaks(word: &str, said: &str) -> bool {
+    let is_group = |word: &str| matches!(word, "gruppe" | "gruppen");
+    is_us(word) || is_group(word) && !words(said).any(is_group)
 }
 
 /// A feeling that a word in lower case names, beyond those of [`super::claim`].
@@ -183,20 +209,21 @@ fn feeling(word: &str) -> Option<&'static str> {
     start.map(|(_, feeling)| *feeling)
 }
 
-/// The text without what a model puts around it, if it is German.
-fn german(text: &str) -> Result<String, String> {
+/// The text without what a model puts around it, if it is German: if it has so many of the
+/// common words.
+fn german(text: &str, least: usize) -> Result<String, String> {
     const COMMON: &str = "der die das den dem ein eine einen einem einer es und im am auf mit zu \
-                          zum zur war ist nach von vor bis nicht sich";
+                          zum zur war ist nach von vor bis nicht sich aber durch über";
     let text = clean(text)?;
     let lower = text.to_lowercase();
     let common = |word: &&str| COMMON.split_whitespace().any(|w| w == *word);
-    match words(&lower).filter(common).count() {
-        0..2 => Err("Schreibe auf Deutsch.".into()),
-        _ => Ok(text),
+    match words(&lower).filter(common).count() >= least {
+        true => Ok(text),
+        false => Err("Schreibe auf Deutsch.".into()),
     }
 }
 
-fn count(text: &str) -> usize {
+pub(crate) fn count(text: &str) -> usize {
     let words = text.split_whitespace();
     words.filter(|w| w.contains(char::is_alphanumeric)).count()
 }
@@ -237,12 +264,15 @@ pub(crate) struct Left {
     pub sentences: Vec<String>,
     /// Whether the first sentence is gone.
     pub headless: bool,
+    /// The sentences of the whole text.
+    pub of: Vec<String>,
 }
 
 impl Left {
     /// All of a text.
     pub fn whole(sentences: Vec<String>) -> Left {
         Left {
+            of: sentences.clone(),
             sentences,
             headless: false,
         }
@@ -252,17 +282,36 @@ impl Left {
     /// that nobody has begun.
     pub fn with_a_beginning(self) -> Left {
         match self.headless && self.sentences.len() == 1 {
-            true => Left::default(),
+            true => Left {
+                of: self.of,
+                ..Left::default()
+            },
             false => self,
         }
     }
+
+    /// See [`holes`].
+    pub fn holes(&self) -> usize {
+        holes(&self.of, &self.sentences)
+    }
+}
+
+/// How many sentences of a text are gone before the last that is `left`: what stands behind a
+/// hole may tell of something else now.
+pub(crate) fn holes(text: &[String], left: &[String]) -> usize {
+    let last = text.iter().rposition(|sentence| left.contains(sentence));
+    let before = &text[..last.unwrap_or_default()];
+    before.iter().filter(|one| !left.contains(one)).count()
 }
 
 /// The sentences that `stays` keeps, told their places. One that refers to a
 /// sentence that goes, goes with it.
 pub(crate) fn without(sentences: &[String], mut stays: impl FnMut(usize, &str) -> bool) -> Left {
     let mut gone = false;
-    let mut left = Left::default();
+    let mut left = Left {
+        of: sentences.to_vec(),
+        ..Left::default()
+    };
     for (i, sentence) in sentences.iter().enumerate() {
         gone = gone && refers_back(sentence) || !stays(i, sentence);
         if !gone {
@@ -299,6 +348,13 @@ pub(crate) fn refers_back(sentence: &str) -> bool {
         || stands_for_something(sentence)
 }
 
+/// Adjectives in "-t", without their endings: all else in "-te" and "-ten" is a verb.
+pub(super) const IN_T: &str = "\
+    acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
+    gut hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
+    neunt nächst recht rot sanft satt schlecht schnellst schönst sechst siebt spät spätest \
+    steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
+
 /// Whether a sentence begins with "das", "die" or the like without a noun to
 /// it: "Das war weit", but not "Das Rad" or "Das kleine Zelt".
 fn stands_for_something(sentence: &str) -> bool {
@@ -308,12 +364,6 @@ fn stands_for_something(sentence: &str) -> bool {
         alle alles aßen begannen blieben fanden fielen fuhren gaben gewannen gingen haben \
         halfen hingen kamen lagen liefen ließen nahmen riefen sahen sangen saßen schienen \
         schliefen schwammen standen stiegen trafen tranken trugen waren wurde wurden zogen";
-    /// So only these are none, without their endings.
-    const IN_T: &str = "\
-        acht alt bekannt best breit bunt dicht dritt echt erst fest feucht fünft gesamt glatt \
-        gut hart höchst jüngst kalt kleinst kürzest kältest laut leicht letzt längst matt nett \
-        neunt nächst recht rot sanft satt schlecht schnellst schönst sechst siebt spät spätest \
-        steilst tiefst verschneit viert weit weitest wärmst zart zehnt zweit ältest größt";
     let mut words = words(sentence);
     let first = words.next().unwrap_or_default().to_lowercase();
     if !["das", "der", "die", "den", "dem"].contains(&&*first) {

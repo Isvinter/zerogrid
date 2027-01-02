@@ -7,15 +7,19 @@ use std::sync::atomic::AtomicBool;
 use uuid::Uuid;
 
 use super::chapter_text::{ChapterText, ChapterTexts, Reading};
-use super::orders::{example_sentences, first_order, next_order};
-use super::proof::{Findings, Proved, key_of};
+use super::orders::{A_HOLE, LACKS_THE_WISH, example_sentences, next_order};
+use super::proof::{Findings, Proved};
 use crate::BookError;
-use crate::checks::{ChapterRules, Left, Unsaid};
+use crate::checks::{Left, holes};
 use crate::model::{Prover, Writer};
 use crate::work::{Halt, OnGone, Stage};
-use crate::write::{Missing, one_line, without_marks};
+use crate::write::Missing;
 
 mod asking;
+mod draft;
+
+use draft::Draft;
+pub(super) use draft::Subject;
 
 /// How often a chapter is written at most: once, and again for each time that
 /// sentences are sent back.
@@ -38,23 +42,6 @@ pub struct TextRun<'a> {
     /// Read before each request to a model.
     pub stop: &'a AtomicBool,
     pub on_gone: OnGone,
-}
-
-/// A chapter as its writer gets to know it.
-pub(super) struct Subject {
-    pub id: Uuid,
-    pub title: String,
-    /// All that may be told, one line each; notes between marks.
-    pub facts: String,
-    /// What is printed if nobody writes.
-    pub plain: String,
-    pub unsaid: Unsaid,
-}
-
-impl Subject {
-    fn tells(&self) -> bool {
-        !self.facts.trim().is_empty()
-    }
 }
 
 /// The texts of the chapters, and what the user should know. It goes on from
@@ -118,66 +105,11 @@ struct Desk<'a> {
     prover_gone: Cell<bool>,
 }
 
-/// A chapter that is not finished.
-struct Draft<'a> {
-    subject: &'a Subject,
-    /// What its text may rest on, as both models see it.
-    known: String,
-    order: String,
-    /// What was written of it in a run before, to be read now.
-    begun: Option<Left>,
-    /// Its turn is the one it is in, its best text the best so far.
-    reading: Reading,
-}
-
 /// What came of one turn of the writer.
 enum Written {
     Sentences(Left),
     Useless,
     Gone,
-}
-
-impl<'a> Draft<'a> {
-    fn of(subject: &'a Subject) -> Self {
-        let title = one_line(&without_marks(&subject.title));
-        let known = format!("Titel des Kapitels: {title}\n{}", subject.facts);
-        Draft {
-            subject,
-            order: first_order(&known),
-            reading: Reading {
-                known: key_of(&known),
-                turn: 1,
-                ..Reading::default()
-            },
-            known,
-            begun: None,
-        }
-    }
-
-    /// Takes over what a run before has of it.
-    fn go_on_with(&mut self, kept: &ChapterText, examples: &[String]) {
-        // The facts may be others by now.
-        let rest = kept.text().map(|text| {
-            let mut rest = self.rules(examples).rest(text);
-            rest.headless |= kept.is_headless();
-            rest.with_a_beginning()
-        });
-        self.begun = rest.filter(|rest| !rest.sentences.is_empty());
-        if let ChapterText::Draft { reading, .. } = kept
-            && self.begun.is_some()
-            && reading.known == self.reading.known
-        {
-            self.reading = reading.clone();
-        }
-    }
-
-    fn rules<'b>(&'b self, examples: &'b [String]) -> ChapterRules<'b> {
-        ChapterRules {
-            known: &self.known,
-            examples,
-            unsaid: &self.subject.unsaid,
-        }
-    }
 }
 
 /// What is there of all chapters, while they are written.
@@ -297,10 +229,11 @@ impl Desk<'_> {
             let first = begun.is_none() && draft.reading.turn == 1;
             let text = match begun {
                 Some(left) => Written::Sentences(left),
-                None => self.text(&draft)?,
+                None => self.text_of_a_round(&mut draft)?,
             };
             if let Written::Sentences(left) = &text {
                 draft.reading.headless = left.headless;
+                draft.answer = left.of.clone();
             }
             match text {
                 Written::Gone => {
@@ -329,6 +262,21 @@ impl Desk<'_> {
         Ok(written)
     }
 
+    /// Has a chapter written. Who waits for a better text than the one of the round before gets
+    /// all rounds, also if the answers of one are of no use.
+    fn text_of_a_round(&self, draft: &mut Draft) -> Result<Written, Halt> {
+        // It goes on with what was wrong with the last one.
+        let mut order = draft.order.clone();
+        loop {
+            let text = self.text(draft, &mut order)?;
+            let goes_on = draft.subject.again.is_some() && (2..TURNS).contains(&draft.reading.turn);
+            if !goes_on || !matches!(text, Written::Useless) {
+                return Ok(text);
+            }
+            draft.reading.turn += 1;
+        }
+    }
+
     /// Has the texts read; returns the drafts to be written anew.
     fn prove_turn<'d>(
         &self,
@@ -353,20 +301,54 @@ impl Desk<'_> {
             };
             let findings = &mut draft.reading.findings;
             let Proved { mut stand, failed } =
-                findings.prove(&draft.known, &sentences, read, keep)?;
+                findings.prove(&draft.known_to_all, &sentences, read, keep)?;
             let whole = stand.sentences.len() == sentences.len();
+            if let Some(again) = &draft.subject.again {
+                let against = failed.iter().map(|(what, why)| format!("„{what}“ {why}"));
+                again.tried(true, &sentences.join(" "), against.collect());
+            }
+            let is_again = draft.subject.again.is_some();
+            let none_refused = failed.is_empty();
+            let (answer, failed) = match is_again {
+                true => {
+                    let fallen = draft.fallen(&stand.sentences, &failed, &self.examples);
+                    (draft.answer.clone(), fallen)
+                }
+                false => (sentences.clone(), failed),
+            };
             stand.headless |= draft.reading.headless;
             let stand = stand.with_a_beginning().sentences;
-            if whole || length(&stand) >= length(&draft.reading.best) {
-                draft.reading.best = stand;
+            let fell = stand.len() < answer.len();
+            let stand = draft.subject.if_new(stand, fell);
+            let stand = stand.unwrap_or_default();
+            let subject = draft.subject;
+            let holes = holes(&answer, &stand);
+            let has_wished = subject.has_wished(&stand);
+            let best = subject.worth(&draft.reading.best, draft.holes);
+            if whole && !is_again || subject.worth(&stand, holes) >= best {
+                (draft.reading.best, draft.holes) = (stand, holes);
             }
+            let good = match is_again {
+                // What the prover refused is written again, also at the end of the text. And a
+                // wish that got lost is what the user waits for: one round more for it.
+                true => {
+                    let best = &draft.reading.best;
+                    let whole = !best.is_empty() && draft.holes == 0;
+                    none_refused && whole && (subject.has_wished(best) || turn > 1)
+                }
+                false => whole || none_refused,
+            };
             if !whole && self.prover_gone.get() {
                 course.leave(&draft);
-            } else if whole || failed.is_empty() || turn >= TURNS {
+            } else if good || turn >= TURNS {
                 course.finish(&draft)?;
                 course.step(1);
             } else {
-                draft.order = next_order(&draft.known, &sentences, &failed);
+                let of_user = [subject.own(), subject.wish()];
+                let lacks = (!has_wished).then_some(LACKS_THE_WISH);
+                let hole = (is_again && holes > 0).then_some(A_HOLE);
+                let is_said: Vec<&str> = lacks.into_iter().chain(hole).collect();
+                draft.order = next_order(&draft.first, of_user, &answer, &failed, &is_said);
                 draft.reading.turn += 1;
                 again.push(draft);
             }
@@ -384,5 +366,7 @@ fn length(sentences: &[String]) -> usize {
     sentences.iter().map(|s| s.chars().count()).sum()
 }
 
+#[cfg(test)]
+pub(super) mod testing;
 #[cfg(test)]
 mod tests;

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { CalendarEdits } = await import("../src/calendar-edits.ts");
+const { PageEdits } = await import("../src/page-edits.ts");
 
 /** A calendar that is as good as what was done to it. */
 const calendar = (id, said) => ({ entry: { id, title: id }, undo: said.length > 0, made: { said } });
@@ -11,19 +11,23 @@ function rig() {
   const stored = new Map();
   const asked = [];
   const told = [];
+  /** What was read again and is another one, before and after. */
+  const reread = [];
   /** Per fault, whether the calendar was opened again. */
   const opened = [];
   const at = (id) => calendar(id, stored.get(id) ?? []);
   const later = (what, act) =>
     new Promise((resolve, reject) => asked.push({ what, answer: () => { try { resolve(act()); } catch (e) { reject(e); } }, fail: (e) => reject(e) }));
-  const edits = new CalendarEdits({
+  const edits = new PageEdits({
     open: (id) => later(`open ${id}`, () => at(id)),
     changed: (now) => told.push(`changed ${now.entry.id} ${now.made.said.join("")}`),
+    reread: ({ before, after }) => reread.push([before, after].map(({ entry, made }) => `${entry.id} ${made.said.join("")}`)),
     failed: (e, before, reopened) => {
       told.push(`failed ${e.code} ${before.entry.id}`);
       opened.push(reopened);
     },
     gone: (e) => e.code === "not_found",
+    outdated: ["calendar_changed"],
   });
   const add = (id, word) => () => later(`${word} ${id}`, () => (stored.set(id, [...(stored.get(id) ?? []), word]), at(id)));
   /** Takes back the last word, if there is one. */
@@ -35,7 +39,7 @@ function rig() {
     else next.answer();
     await tick();
   };
-  return { edits, stored, asked, told, opened, add, undo, tick, answer, waiting: () => asked.map(({ what }) => what) };
+  return { edits, stored, asked, told, reread, opened, add, undo, tick, answer, waiting: () => asked.map(({ what }) => what) };
 }
 
 async function opened(id = "k", said = []) {
@@ -164,6 +168,29 @@ test("a fault of the disk after the change was stored is none", async () => {
   await r.answer({ code: "io" });
   await r.answer({ code: "io" });
   assert.equal(r.told.at(-1), "failed io k");
+});
+
+test("a calendar that was read again and is another one is told with what it was", async () => {
+  const r = await opened("k", ["a"]);
+  // For the first time there is nothing it was before.
+  assert.deepEqual(r.reread, []);
+  void r.edits.send("k", r.add("k", "b"));
+  await r.tick();
+  r.stored.set("k", ["a", "x"]);
+  await r.answer({ code: "calendar_changed" });
+  assert.deepEqual(r.reread, []);
+  await r.answer();
+  assert.deepEqual([r.reread, r.told], [[["k a", "k ax"]], ["failed calendar_changed k", "changed k ax"]]);
+  // As it was: nothing moved.
+  void r.edits.read("k");
+  await r.tick();
+  await r.answer();
+  assert.equal(r.reread.length, 1);
+  void r.edits.read("k");
+  await r.tick();
+  r.stored.set("k", ["y"]);
+  await r.answer();
+  assert.deepEqual(r.reread[1], ["k ax", "k y"]);
 });
 
 test("nothing is told of a calendar that is gone, and what waits is not sent", async () => {

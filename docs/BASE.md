@@ -132,8 +132,8 @@ Kalender hat dort einen eigenen Ordner mit Kopien seiner Fotos. Auch hier hilft:
 Kalender als PDF speichern.
 
 **Ebenso gibt es Jahresrückblicke nur in `reviews/` auf diesem Rechner:** je Rückblick ein Ordner mit der Liste, dem Buch
-und den Kopien seiner Fotos. Auch ein Entwurf ist Arbeit: Titel, Stichworte und alles, was in der Liste geändert wurde,
-stehen nur dort.
+und den Kopien seiner Fotos. Auch ein Entwurf ist Arbeit: Titel, Stichworte und alles, was in der Liste oder am
+fertigen Buch geändert wurde, stehen nur dort.
 
 **Was die Fotos zeigen, steht nur in der Datenbank auf diesem Rechner.** Der Abgleich nimmt auch das nicht
 mit. Geht es verloren, lässt du die Fotos noch einmal einordnen.
@@ -878,7 +878,7 @@ Kapitel mit Fotos und einem kurzen Text, am Ende die Höhepunkte. Er entsteht au
 der Tour ändern …“ und nach einer Rückfrage.
 
 Vor dem Buch steht eine **Liste**: Sie zeigt, was hineinkommt, und dort lässt sich alles ändern. Erst „Buch erstellen“
-macht daraus das Buch.
+macht daraus das Buch. Auch das fertige Buch lässt sich noch ändern.
 
 **Die drei Arten:**
 
@@ -924,8 +924,12 @@ steht ab jetzt in „Kreativ“ als „Entwurf“.
   `Escape` bricht ab. Ohne Maus: „⋯ → In ein anderes Kapitel …“. Dort gibt es auch „Eigenes Kapitel“. So kommt auch eine
   Aufzeichnung aus „Dazwischen“ oder ein Tag aus „Weitere Tage“ zu eigenen Seiten.
 - **Die Fotos eines Tages ansehen:** Ein Klick auf „12 Fotos“ klappt sie unter dem Tag als kleine Bilder auf, ein Klick
-  auf ein Bild zeigt es groß. Die Pfeiltasten blättern durch den Tag, `Escape` führt zurück. Das ändert nichts an der
-  Liste.
+  auf ein Bild zeigt es groß. Die Pfeiltasten blättern durch den Tag, `Escape` führt zurück.
+- **Ein einzelnes Foto nicht ins Buch nehmen:** mit dem Knopf „Nicht ins Buch“ oben rechts am kleinen Bild oder unter
+  dem großen, oder mit `Entf`. Das kleine Bild wird blass und bleibt an seinem Platz, und in der Zeile steht „11 von 12
+  Fotos“. Derselbe Knopf („Wieder aufnehmen“) und dieselbe Taste holen es zurück. Der Tag bleibt mit seiner Tour und
+  ihren Werten im Buch, auch wenn kein Foto übrig ist. Das gilt nur für diesen Rückblick: Das Foto selbst bleibt, wo es
+  ist. Was draußen ist, bleibt es auch, wenn der Tag woanders hinkommt, und beim neuen Zusammenstellen.
 - **Verbinden und teilen:** „⋯ → Mit dem nächsten verbinden“ beim Kapitel, „⋯ → Kapitel ab hier teilen“ beim Tag. Mit
   Monaten geht das nicht.
 - **„⋯ → Art ändern …“** berichtigt einen Tag ohne Aufzeichnung, nur für diesen Rückblick.
@@ -962,27 +966,89 @@ steht schon vor dem Erstellen unter „Buch erstellen“. Antwortet das Modell m
 fertigstellen“.
 
 **Das fertige Buch** liegt an Stelle der Karte. Blättern: mit den Pfeilen links und rechts, den Pfeiltasten, `Pos1` und
-`Ende`. „Hinweise vom Erstellen“ sagt, was nicht ging und wie viele Fotos draußen blieben.
+`Ende`. Die Tasten gehen, solange nichts ausgewählt ist. „Hinweise vom Erstellen“ sagt, was nicht ging und wie viele
+Fotos draußen blieben; was danach geändert wird, steht dort nicht.
+
+**Das fertige Buch ändern:** Neben der Seite steht, was auf ihr geht. Alles wird sofort gespeichert. Die Fotos selbst,
+die Touren und die Liste bleiben, wie sie sind.
+
+- **Ein Foto:** auf der Seite anklicken. „Anderes Foto …“ zeigt zuerst die Vorauswahl für das Kapitel, dann die übrigen
+  Fotos seiner Tage; für das Deckblatt und „Das Jahr in Zahlen“ sind es die Fotos aus dem Rückblick. Die Suche darüber
+  findet auch alle anderen, selbst ungeeignete und solche, die in der Liste herausgenommen sind. Steht das neue Foto
+  schon im Buch, tauschen die beiden ihre Plätze. „Weglassen“ gibt es nur auf Fotoseiten. Fehlt auf dem Deckblatt, bei
+  den Zahlen oder am Anfang eines Kapitels ein Foto, bringt „Foto wählen …“ eines dorthin.
+- **Der Ausschnitt:** „Ausschnitt verschieben“ geht wie beim [Fotokalender](#fotokalender), wenn vom Foto etwas
+  abgeschnitten ist.
+- **Eine ganze Fotoseite** (nichts angeklickt): die Zahl der Fotos von 1 bis 4, „Andere Aufteilung“ und „Andere Farbe“.
+  Die Farbe gilt für das ganze Kapitel. Das Deckblatt hat seine eigene.
+- **Seiten dazu und weg:** „Fotoseite einfügen“ legt hinter die Seite eine neue mit bis zu zwei freien Fotos aus der
+  Vorauswahl. „Seite entfernen“ nimmt eine Fotoseite heraus. Die einzige Fotoseite eines Monats bleibt, weil sonst das
+  ganze Kapitel weg wäre; ohne Fotos kommt sie nicht ins PDF. „Das Jahr in Zahlen“, „Das Jahr auf der Karte“ und die
+  Schlussseite haben dafür „Seite ausblenden“. Zurück kommen sie mit den Haken unter „Seiten im Buch“ neben dem
+  Deckblatt.
+- **Die Texte:** Titel und „Zeile darunter“ auf dem Deckblatt, Titel und Text am Anfang eines Kapitels, der Ort auf
+  einer Fotoseite. Ein Monat hat keinen Text, und sein Titel steht auf der ersten Seite mit Fotos. Ein leerer Titel holt
+  den Vorschlag von Base zurück, die anderen Felder dürfen leer bleiben.
+- **„Wie vorgeschlagen“** neben einem Text holt den zurück, der beim Erstellen des Buchs dort stand, nicht einen später
+  übernommenen Vorschlag; neben dem Ort den, der zu den Fotos der Seite gehört. Neben „Rückgängig“ meint es die Seite:
+  Fotos, Ausschnitte und Aufteilung, auf dem Deckblatt und am Anfang eines Kapitels auch die Farbe, aber keine Texte.
+- **„Rückgängig“** oder `Strg+Z` nimmt die letzte Änderung zurück, auch mehrmals und auch nach einem Neustart, bis zu 50
+  Schritte. War sie auf einer anderen Seite, zeigt Base diese.
+
+`Escape` oder ein Klick daneben nimmt die Auswahl zurück. Ist ein Feld leer, ein Text zu lang oder ein Foto zu grob für
+den Druck, steht es neben der Seite. Eine Fotoseite ohne Foto bleibt beim Blättern stehen, kommt aber nicht ins PDF.
+
+**Einen Text neu schreiben lassen:** „Neu schreiben lassen …“ steht am Anfang eines Kapitels unter dem Text. Im Feld
+„Was soll anders werden? (freiwillig)“ kann ein Wunsch stehen, dann „Schreiben lassen“ oder `Enter`. Das dauert meist
+keine halbe Minute, beim ersten Mal auch länger; weiterarbeiten geht, solange dieser Rückblick offen ist, und
+„Abbrechen“ hält das Modell an. Der neue Text ist erst ein Vorschlag, den man lesen sollte, denn auch ein geprüfter Satz
+kann ungenau sein: Ins Buch kommt er mit „Übernehmen“, mit „Nicht übernehmen“ bleibt der alte. Wer einen anderen
+fertigen Rückblick öffnet, diesen kopiert oder Base beendet, bricht das Schreiben ab und verliert einen Vorschlag, der
+noch wartet.
+
+Was der Wunsch von damals erzählt, gilt als wahr und soll in den Text, etwa „Emma war am zweiten Tag dabei“. Alles
+andere ist eine Anweisung, etwa „kürzer“ oder „mehr vom Essen“; erfinden darf das Modell dafür nichts. Als wahr gilt
+auch der alte Text, wenn er von Hand geschrieben oder schon einmal übernommen ist. Geprüft wird wie beim ersten Mal. Ist
+kein neuer Text gut genug, sagt Base das. Ohne Modell geht es nicht, und auch nicht, solange ein Buch, ein Kalender oder
+ein Rückblick entsteht.
+
+**Datum, Ort und Werte unter den Fotos** gehören zu den Fotos, die auf der Seite stehen. Ändern sich die, rechnet Base
+neu. Von Hand ändern lässt sich nur der Ort; ein getippter Ort bleibt stehen, auch wenn später andere Fotos kommen.
+
+- Jede Tour und jeder Flug zählt nur auf einer Seite. Nach einer Änderung können die Werte deshalb auf einer anderen
+  Seite stehen oder fehlen.
+- Steht auf einer Seite auch ein Foto von einem Tag außerhalb des Kapitels und reicht ihr Datum dadurch weiter, stehen
+  dort keine Werte. Sonst sähe es aus, als gehörten sie zu der ganzen Zeit.
+
+**Bücher aus einer früheren Version von Base** lassen sich auch ändern. Ändern sich dort zum ersten Mal Fotos oder
+Seiten, liest Base die Touren und Fotos neu, das dauert ein paar Sekunden. Ist eine Tour inzwischen gelöscht, fehlen
+ihre Werte danach auf allen Seiten des geänderten Kapitels. Ist ein Fotoordner nicht angeschlossen oder sonst etwas
+gerade nicht da, können Ort oder Werte fehlen, bis sich später wieder Fotos ändern. Sagt Base „Die Werte der Touren
+werden gerade noch berechnet“, geht es gleich darauf.
 
 **Die Zahlen** zählen nur, was aufgezeichnet wurde, und heißen deshalb „aufgezeichnet“. Wer erst im Lauf der Jahre mit
 dem Aufzeichnen begonnen hat, findet für ältere Jahre weniger, als wirklich war. Tage ohne Aufzeichnung stehen als
 eigener Satz darunter, ohne Kilometer.
 
-**PDF:** „Als PDF speichern …“ bietet zwei Arten an:
+**PDF:** „Als PDF speichern …“ speichert zuerst, was noch im Textfeld steht. Geht das nicht, entsteht kein PDF, und Base
+sagt, warum. Es gibt zwei Arten:
 
 - **Zum Ansehen und für zu Hause:** A4 ohne Beschnitt.
 - **Für die Druckerei:** Fotos mit bis zu 300 dpi und rundum 3 mm Beschnitt, die Seiten sind also 303 × 216 mm groß. Die
   Zahl der Seiten ist durch vier teilbar; fehlende kommen leer in der Farbe des Deckblatts ans Ende, und Base sagt, wie
   viele. Danach nennt es die Fotos, die für einen guten Druck zu grob sind (unter 150 dpi).
 
+**„⋯ → Kopieren …“** macht ein zweites Buch mit allen Änderungen, zum Beispiel mit anderem Titel für Oma und Opa. Beide
+sind danach unabhängig. „Rückgängig“ beginnt in der Kopie von vorn, „Wie vorgeschlagen“ geht auch dort.
+
 **„⋯ → Liste ändern …“** legt zu einem fertigen Buch einen neuen Entwurf mit einer Kopie seiner Liste an. Das alte Buch
-bleibt, wie es ist. Kopien und Bewertungen der Fotos nimmt der Entwurf mit, das neue Buch ist deshalb viel schneller
-fertig.
+bleibt, wie es ist, und was an ihm geändert wurde, auch Titel und Texte, kommt nicht mit. Kopien und Bewertungen der
+Fotos nimmt der Entwurf mit, das neue Buch ist deshalb viel schneller fertig.
 
 **Was noch nicht geht:**
 
-- Ein fertiges Buch selbst lässt sich nicht ändern: kein anderes Foto, kein anderer Ausschnitt, kein Text. Es geht nur
-  über die Liste und ein neues Buch.
+- Im fertigen Buch lassen sich Kapitel nicht herausnehmen, umstellen oder teilen. Das geht über die Liste und ein neues
+  Buch. Zahlen, Karte und Höhepunkte stehen fest.
 - Bei Familie und Gemischt bekommt ein Monat mit weniger als vier brauchbaren Fotos kein Kapitel.
 - Mehr als zwölf Monate in einem Buch, andere Formate als A4 quer und ein Rückblick in Trail oder Sky gibt es nicht.
 - Namen von Gipfeln, Pässen, Hütten und Orten und das Relief der Karte kommen nur aus installierten
@@ -993,15 +1059,20 @@ fertig.
 - Die Karte ist nie feiner als 1 : 500.000, und Linien und Punkte sind auf 500 m gerundet. Der Weg einer Reise steht nur
   als Form ohne Karte da.
 - Dörfer und Städte im Umkreis von 15 km um das Zuhause nennt der Rückblick nicht, außer sie stehen in den Stichworten.
-  Namen aus Titeln und Notizen kann ein Text aber übernehmen, etwa den einer Hütte in der Nähe.
+  Schreibt das Modell einen Text mit einem Wunsch neu, nennt es sie nie, auch wenn sie im Wunsch, in den Stichworten
+  oder im alten Text stehen. So ein Ort kommt dann nur von Hand in den Text. Kennt Base die Namen dort nicht, etwa ohne
+  Karte, steht beim Vorschlag, dass das nicht geprüft ist. Namen aus Titeln und Notizen kann ein Text aber übernehmen,
+  etwa den einer Hütte in der Nähe.
 - Wo das Zuhause ist, rechnet Base jedes Mal neu aus den Anfängen der Touren und den Orten der Fotos. Es speichert und
   zeigt das nicht. Ist es nicht eindeutig, steht über der Liste: „Das Zuhause ließ sich nicht sicher erkennen; Orte in
   seiner Nähe können im Buch stehen.“ Dann lohnt vor dem Weitergeben ein genauer Blick.
 
 **Private Fotos:** Was das Modell für ungeeignet hält (Bildschirmfotos, Buchseiten, Intimes) oder nicht beurteilen kann,
-kommt nicht ins Buch, ebenso Fotos, die beim [Einordnen](#fotos-einordnen-und-finden) als privat auffielen. Ohne Modell
-zählt allein das Einordnen. Fotos, die weder eingeordnet noch von einem Modell bewertet sind, hat niemand geprüft: Base
-nennt nach dem Erstellen ihre Zahl. **Dann das Buch vor dem Druck oder dem Weitergeben selbst durchsehen.**
+kommt nicht ins Buch, ebenso Fotos, die beim [Einordnen](#fotos-einordnen-und-finden) als privat auffielen. Was kurz
+davor oder danach fast dasselbe zeigt, bleibt auch draußen, selbst wenn das ungeeignete Foto von Hand herausgenommen
+ist. Ohne Modell zählt allein das Einordnen. Fotos, die weder eingeordnet noch von einem Modell bewertet sind, hat
+niemand geprüft: Base nennt nach dem Erstellen ihre Zahl. **Dann das Buch vor dem Druck oder dem Weitergeben selbst
+durchsehen.**
 
 **Wer was sieht:** Ein Rückblick gehört zu dem Konto, in dem er gemacht wurde, und nur dort steht er in „Kreativ“. Er
 enthält nur Touren, Flüge, Fotoordner und Personen dieses Kontos. Bei der ersten Anmeldung fragt Base, ob die von vorher

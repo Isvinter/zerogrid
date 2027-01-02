@@ -1,6 +1,7 @@
 //! What a list leaves of the year it was made of.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use time::Date;
 use uuid::Uuid;
@@ -10,17 +11,23 @@ use super::renewed::Now;
 use super::telling::last_day;
 use super::{Been, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto, Standing};
 
-/// The input without what was left out. Where home is does not change by it.
+/// The input without what was left out, and without the photos that are not to be in the
+/// book. Where home is does not change by it. The photos the user took out of a day are in
+/// `out` then.
 pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
     let left_out = || outline.left_out.iter().map(|left| &left.day);
     let recorded: HashSet<Uuid> = left_out()
         .flat_map(OutlineDay::recordings)
         .copied()
         .collect();
-    let photos: HashSet<Uuid> = left_out().flat_map(|day| &day.photos).copied().collect();
-    let days = outline.chapters.iter().flat_map(|chapter| &chapter.days);
-    let days = days.chain(&outline.loose);
-    let kept: HashSet<Uuid> = days.flat_map(|day| &day.photos).copied().collect();
+    let photos = left_out().flat_map(|day| &day.photos);
+    let photos: HashSet<Uuid> = photos.chain(&outline.without).copied().collect();
+    let days = outline.days_with_chapters();
+    let kept = days.flat_map(|(chapter, day)| {
+        let photos = day.photos.iter();
+        photos.map(move |id| (*id, (chapter, day.date)))
+    });
+    let kept: HashMap<Uuid, _> = kept.collect();
 
     let mut input = input.clone();
     let tours = input
@@ -35,22 +42,29 @@ pub fn taken(input: &ReviewInput, outline: &Outline) -> ReviewInput {
         let from = photo.from.recording();
         from.is_some_and(|id| recorded.contains(&id))
     };
+    // A photo in a month stays there, and one of a later day, whatever becomes of the tour.
+    let left = |photo: &mut ReviewPhoto| {
+        if is_without(photo) {
+            photo.from = PhotoFrom::LeftOut;
+        }
+    };
     // Also one that came to its recording after the list was made.
     let gone = input.photos.extract_if(.., |photo| {
         let id = &photo.offer.id;
-        photos.contains(id) || (is_without(photo) && !kept.contains(id))
+        photos.contains(id) || (is_without(photo) && !kept.contains_key(id))
     });
-    for photo in gone {
+    for mut photo in gone {
         let day = photo.offer.taken.date();
         let place = photo.place.map(|at| been(day, at, false));
         input.around.extend(place);
         let is_unlabelled = usize::from(photo.offer.shows.is_none());
         input.unlabelled = input.unlabelled.saturating_sub(is_unlabelled);
+        if let Some(day) = kept.get(&photo.offer.id) {
+            left(&mut photo);
+            input.out.0.entry(*day).or_default().push(photo);
+        }
     }
-    // A photo in a month stays there, and one of a later day, whatever becomes of the tour.
-    for photo in input.photos.iter_mut().filter(|photo| is_without(photo)) {
-        photo.from = PhotoFrom::LeftOut;
-    }
+    input.photos.iter_mut().for_each(left);
     input
 }
 
@@ -87,16 +101,34 @@ pub fn without_away(outline: &Outline, input: &ReviewInput) -> Outline {
     outline
 }
 
-/// The outline without the days of which there is nothing in the input: their tours were
-/// deleted since, or the tour that went on over them is left out.
+/// The outline without the photos that are not to be in the book. Their days stay, whatever
+/// is left of them.
+pub(super) fn without_photos(outline: &Outline) -> Cow<'_, Outline> {
+    if outline.without.is_empty() {
+        return Cow::Borrowed(outline);
+    }
+    let mut outline = outline.clone();
+    let days = outline.chapters.iter_mut().flat_map(|c| &mut c.days);
+    for day in days.chain(&mut outline.loose) {
+        day.photos.retain(|id| !outline.without.contains(id));
+    }
+    Cow::Owned(outline)
+}
+
+/// The same, and without the days of which there is nothing in the input: their tours were
+/// deleted since, or the tour that went on over them is left out. `input` is all there is:
+/// a day of which only the photos are not to be in the book stays.
 pub(super) fn still_there(outline: &Outline, input: &ReviewInput) -> Outline {
     let tours = input.tours.iter().map(|tour| tour.id);
     let flights = input.flights.iter().map(|flight| flight.values.id);
     let photos = input.photos.iter().map(|photo| photo.offer.id);
     let there: HashSet<Uuid> = tours.chain(flights).chain(photos).collect();
+    let left_out = outline.left_out.iter();
+    let left_out: HashSet<&Uuid> = left_out.flat_map(|left| left.day.recordings()).collect();
     let goes_on = |date: Date| {
         let tours = input.tours.iter();
-        let mut tours = tours.filter(|tour| tour.standing != Standing::LeftOut);
+        let mut tours =
+            tours.filter(|tour| tour.standing != Standing::LeftOut && !left_out.contains(&tour.id));
         tours.any(|tour| tour.start.date() < date && date <= last_day(tour))
     };
     let mut outline = outline.clone();
@@ -109,7 +141,7 @@ pub(super) fn still_there(outline: &Outline, input: &ReviewInput) -> Outline {
             }
         });
     }
-    outline
+    without_photos(&outline).into_owned()
 }
 
 #[cfg(test)]

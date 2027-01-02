@@ -269,3 +269,19 @@ fn a_year_of_nothing_else_stays_too() {
     edited.outline = edited.renewed();
     edited.stays_without(|_| true);
 }
+
+/// A second place from which many tours begin is not home because they have no values.
+#[test]
+fn what_is_at_home_stays_there_without_values() {
+    for kind in KINDS {
+        let mut edited = Edited::of_tours(kind);
+        for id in 0..40 {
+            let day = date(7, 1) + time::Duration::days(id);
+            let hike = tour(960 + id as u128, Activity::Hike, day, [km(170.0); 2]);
+            edited.input.tours.push(hike);
+        }
+        edited.outline = edited.renewed();
+        edited.stays_without(|_| true);
+        edited.stays_without(|id| id >= 960);
+    }
+}

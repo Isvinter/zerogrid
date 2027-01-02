@@ -2,13 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 const { ReviewEdits } = await import("../src/review-edits.ts");
-const { join, leaveOut, move, dayKey, tick } = await import("../src/review-list-logic.ts");
+const { join, leaveOut, move, dayKey, takePhoto, tick } = await import("../src/review-list-logic.ts");
 
 /** A change that is always due. */
 const entitle = (chapter, title) => () => ({ title: { chapter, title } });
 
 const WAIT = 600;
-const day = (date) => ({ date, when: date, what: "outdoors", name: "Tag draußen", recorded: false, unrecorded: true, tours: [], values: "", until: null, goes_on: false, photos: 1, ticked: true });
+const day = (date) => ({ date, when: date, what: "outdoors", name: "Tag draußen", recorded: false, unrecorded: true, tours: [], values: "", until: null, goes_on: false, photos: 1, photos_key: `of ${date}`, photos_without: [], ticked: true });
 const chapter = (id, ...dates) => ({ id, kind: "group", title: `Titel ${id}`, own_title: false, keywords: "", ticked: true, when: "", values: "", photos: 1, days: dates.map(day) });
 const fresh = () => ({ chapters: [chapter("a", "2027-05-01", "2027-05-02"), chapter("b", "2027-06-01")], between: null, loose: [], left_out: [], hints: [], pages: 9, suspects: 0, outdated: false });
 
@@ -18,6 +18,10 @@ function apply(list, edit) {
   const at = (id) => list.chapters.find((one) => one.id === id);
   if (what === "tick_chapter") at(e.chapter).ticked = e.on;
   if (what === "tick_day") at(e.chapter).days.find(({ date }) => date === e.date).ticked = e.on;
+  if (what === "photo") {
+    const day = at(e.at.day.chapter).days.find(({ date }) => date === e.at.day.date);
+    day.photos_without = day.photos_without.filter((id) => id !== e.photo).concat(e.on ? [] : [e.photo]);
+  }
   if (what === "keywords") at(e.chapter).keywords = e.keywords;
   if (what === "title") Object.assign(at(e.chapter), { title: e.title || `Titel ${e.chapter}`, own_title: e.title !== "" });
   if (what === "leave_out_chapter") list.chapters = list.chapters.filter(({ id }) => id !== e.chapter);
@@ -86,6 +90,19 @@ async function rig(t) {
 }
 const code = (what) => JSON.stringify(what);
 const words = (r, chapter = 0) => r.last().chapters[chapter].keywords;
+
+test("a photo is taken out once, however often that is asked for, and where its day is by then", async (t) => {
+  const r = await rig(t);
+  const first = dayKey("a", "2027-05-01");
+  const without = (chapter, at) => r.list().chapters[chapter].days[at].photos_without;
+  const moved = r.edits.send("r", move(first, "b"));
+  const sent = [false, false, true, false].map((on) => r.edits.send("r", takePhoto(first, "x", on)));
+  await r.settle();
+  for (let i = 0; i < 4; i++) await r.answer();
+  assert.deepEqual(await Promise.all([moved, ...sent]), ["made", "made", "none", "made", "made"]);
+  assert.deepEqual([r.waiting(), without(0, 0), without(1, 1)], [[], [], ["x"]]);
+  assert.deepEqual(r.last().chapters[1].days[1].photos_without, ["x"]);
+});
 
 test("what is asked of the list waits for the changes before it, and for nobody who left", async (t) => {
   const r = await rig(t);

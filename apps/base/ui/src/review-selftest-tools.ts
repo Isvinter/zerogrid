@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { reviews, type OpenReview, type ReviewDay, type ReviewList } from "./api";
 import { click, menuItem, seen } from "./books-selftest";
-import { MAKING_MS, shown, SHOWN_MS } from "./calendar-selftest-tools";
+import { leaveWindow, MAKING_MS, shown, SHOWN_MS } from "./calendar-selftest-tools";
 import { openView, text, until, untilCore } from "./diagnostics";
 import { t } from "./i18n";
 import { $, all } from "./messages-selftest-tools";
@@ -81,6 +81,19 @@ export async function modelHeld<T>(check: () => Promise<T>): Promise<T> {
 /** The book that is being made waits for the held model: it goes no further. */
 export const atTheModel = () => untilCore("the question for the model", async () => (await told()).book_waits, MAKING_MS);
 
+/**
+ * Presses the corner button of a small picture, which comes into sight with the focus.
+ * WebKit knows no `:focus` in a window that is not active, as with two tests at a time
+ * or while somebody works in another one: there it is brought into sight by hand.
+ */
+export function pressCorner(picture: HTMLElement): void {
+  const corner = picture.nextElementSibling as HTMLElement;
+  picture.focus();
+  if (!document.hasFocus()) corner.style.visibility = "visible";
+  click(corner);
+  corner.style.removeProperty("visibility");
+}
+
 // --- the list of "Kreativ" ------------------------------------------------------------
 
 export const rows = () => all("#books-list > li");
@@ -118,7 +131,7 @@ export const focused = (): string => {
 };
 
 /** What was said of a change, and whether as an error. */
-export const isSaid = (words: string, isError = true) => text("review-said") === words && ($("review-said").className === "book-said") === isError;
+export const isSaid = (words: string, isError = true) => text("review-list-said") === words && ($("review-list-said").className === "book-said") === isError;
 
 const words = (el: HTMLElement, name: string) => el.querySelector(`.review-${name}`)!.textContent!;
 const isOpen = (key: string) => part(key, "fold").getAttribute("aria-expanded") === "true";
@@ -139,15 +152,19 @@ function seenList(): string {
     const key = group.dataset.key!;
     return [key, isOpen(key) ? [...group.querySelectorAll<HTMLElement>(".review-day")].map((day) => words(day, "when")) : null];
   });
-  return JSON.stringify([chapters, others, text("review-count")]);
+  return JSON.stringify([chapters, others, text("review-list-count")]);
 }
 
 /** The same as the core has it. Which groups are open only the page knows. */
 function storedList(list: ReviewList): string {
-  const photos = (n: number) => (n === 0 ? "" : t(`reviews.list.photos.${n === 1 ? "one" : "many"}`, { n }));
+  const photos = ({ photos: all, photos_without: { length: out } }: ReviewDay) => {
+    const one = all === 1 ? "one" : "many";
+    if (out > 0) return t(`reviews.list.photos.some.${one}`, { n: all - out, all });
+    return all === 0 ? "" : t(`reviews.list.photos.${one}`, { n: all });
+  };
   const open = (key: string, days: unknown[]) => (row(key) !== null && isOpen(key) ? days : null);
   const chapters = list.chapters.map(({ id, title, ticked: on, keywords, days }) => {
-    const rowsOf = days.map((day) => [dayKey(id, day.date), day.ticked, day.when, day.name, day.values, photos(day.photos)]);
+    const rowsOf = days.map((day) => [dayKey(id, day.date), day.ticked, day.when, day.name, day.values, photos(day)]);
     return [chapterKey(id), title, on, keywords, open(chapterKey(id), rowsOf)];
   });
   const group = (key: string, days: ReviewDay[]) => (days.length === 0 ? [] : [[key, open(key, days.map(({ when }) => when))]]);
@@ -251,6 +268,11 @@ export class Held {
 
   release(): void {
     this.send("pointerup", 0);
+  }
+
+  /** Off to another window with the button held: the page never hears of its release. */
+  leave(): void {
+    leaveWindow();
   }
 }
 

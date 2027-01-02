@@ -3,7 +3,7 @@
 // No run-time imports, so `node --test` can load it. The page hands over its
 // `t` and its language once (`speakWith`), so the texts stay in `de.ts`.
 
-import type { MadeReview, ReviewAsked, ReviewEntry, ReviewExtent, ReviewForm, ReviewKind, ReviewList, ReviewPage } from "./api";
+import type { MadeReview, OpenReview, ReviewAsked, ReviewEntry, ReviewExtent, ReviewForm, ReviewKind, ReviewList, ReviewPage } from "./api";
 import type { BookKind } from "./books-logic";
 import type { MessageKey } from "./i18n";
 
@@ -25,6 +25,9 @@ const counted = (key: string, n: number, values: Record<string, string | number>
 
 /** What the core tells, with the full stop it leaves out. */
 export const sentence = (told: string): string => (told === "" || /[.!?…]$/.test(told) ? told : `${told}.`);
+
+/** A review with those of its remarks. */
+export const sentences = (open: OpenReview): OpenReview => ({ ...open, remarks: open.remarks.map(sentence) });
 
 // --- the form -------------------------------------------------------------------
 
@@ -165,8 +168,14 @@ export const listFacts = ({ chapters, pages }: Pick<ReviewList, "chapters" | "pa
 export const photosText = (n: number): string => (n === 0 ? "" : counted("reviews.list.photos", n));
 
 /** What to know of a page before it is printed. */
-export const pageHints = ({ coarse }: Pick<ReviewPage, "coarse">): string[] =>
-  coarse.length === 0 ? [] : [counted("calendars.hint.coarse", coarse.length, { dpi: Math.min(...coarse) })];
+export function pageHints({ fields, texts, empty, coarse }: Pick<ReviewPage, "fields" | "texts" | "empty" | "coarse">): string[] {
+  const free = fields.filter(({ photo }) => photo === null).length;
+  return [
+    ...(empty ? [say("reviews.hint.empty")] : free > 0 ? [counted("calendars.hint.empty", free)] : []),
+    ...texts.filter(({ cut_off }) => cut_off).map(({ what }) => say(`reviews.hint.long.${what}`)),
+    ...(coarse.length === 0 ? [] : [counted("calendars.hint.coarse", coarse.length, { dpi: Math.min(...coarse) })]),
+  ];
+}
 
 /** What to know of the whole review before it is printed; each empty if there is nothing. */
 export function printNotes({ blank_pages, pages }: MadeReview): { blank: string; coarse: string } {

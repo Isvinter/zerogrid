@@ -1,8 +1,9 @@
 //! What a review is made of, gathered by the caller.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
+use std::path::PathBuf;
 
 use core_stats::{FlightInput, TourInput};
 use core_track::Activity;
@@ -101,6 +102,27 @@ pub struct AwayRecording {
     pub photos: Vec<Uuid>,
 }
 
+impl From<AwayPhoto> for ReviewPhoto {
+    fn from(away: AwayPhoto) -> Self {
+        ReviewPhoto {
+            offer: Offer {
+                id: away.id,
+                file: PathBuf::new(),
+                taken: away.taken,
+                persons: Vec::new(),
+                faces: Vec::new(),
+                people: 0,
+                shows: None,
+            },
+            place: None,
+            words: Vec::new(),
+            sentence: String::new(),
+            from: away.from,
+            always_outdoor: false,
+        }
+    }
+}
+
 impl From<AwayRecording> for ReviewTour {
     fn from(away: AwayRecording) -> Self {
         ReviewTour {
@@ -150,6 +172,27 @@ pub struct Away {
     pub recordings: Vec<AwayRecording>,
 }
 
+/// The photos the user took out of the days of a list. What shows the same as one of them that
+/// is unsuitable is not to take its place, and they still tell what day it was. Only
+/// [`taken`](super::taken) fills it.
+#[derive(Clone, Default, PartialEq)]
+pub struct Out(pub(super) BTreeMap<(Option<Uuid>, Date), Vec<ReviewPhoto>>);
+
+impl Out {
+    /// Those of a day of this chapter, or of one in no chapter.
+    pub(super) fn of_day(
+        &self,
+        chapter: Option<Uuid>,
+        date: Date,
+    ) -> impl Iterator<Item = &ReviewPhoto> {
+        self.0.get(&(chapter, date)).into_iter().flatten()
+    }
+
+    pub(super) fn photos(&self) -> impl Iterator<Item = &ReviewPhoto> {
+        self.0.values().flatten()
+    }
+}
+
 /// Which recording of the same [`ReviewInput`] it was taken on, never one that is
 /// [`Standing::LeftOut`]. `None`: on none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,6 +226,8 @@ pub struct ReviewInput {
     /// Where somebody was from a year before to a year after, but for what is above: only
     /// by this one knows where home is.
     pub around: Vec<Been>,
+    /// None of them is above, and nobody prints them.
+    pub out: Out,
     /// How many of the photos no model has described.
     pub unlabelled: usize,
     /// What is missing, in German, for the user.
@@ -201,6 +246,20 @@ impl ReviewInput {
         recordings.chain(photos).collect()
     }
 
+    /// With the photos that are away as if they were there, but without their files, and
+    /// nobody knows what is on them or where that was. Only for what tells of their days.
+    pub(super) fn with_photos_away(&self) -> Cow<'_, ReviewInput> {
+        if self.away.photos.is_empty() {
+            return Cow::Borrowed(self);
+        }
+        let mut input = self.clone();
+        let away = std::mem::take(&mut input.away.photos).into_iter();
+        input.photos.extend(away.map(ReviewPhoto::from));
+        let photos = &mut input.photos;
+        photos.sort_by_key(|photo| (photo.offer.taken, photo.offer.id));
+        Cow::Owned(input)
+    }
+
     /// With the recordings that are away as if they were there, each with its photos, but
     /// without values. A list is changed and renewed by this; what counts or prints
     /// something needs the input itself.
@@ -209,6 +268,7 @@ impl ReviewInput {
             return Cow::Borrowed(self);
         }
         let mut input = self.clone();
+        input.forget_begins_of_away();
         let mut from: HashMap<Uuid, PhotoFrom> = HashMap::new();
         for recording in std::mem::take(&mut input.away.recordings) {
             let of_it = match recording.activity {
@@ -231,6 +291,31 @@ impl ReviewInput {
             photo.from = from.get(&photo.id).copied().unwrap_or(photo.from);
         }
         Cow::Owned(input)
+    }
+
+    /// Where a tour that is away begins is in `around`, as it is in no tour of the input. As
+    /// one of those it tells that itself, and is not to count twice for where home is.
+    fn forget_begins_of_away(&mut self) {
+        let begins = self.around.iter().enumerate();
+        let mut begins: Vec<(usize, &Been)> = begins.filter(|(_, been)| been.begin).collect();
+        let mut twice = HashSet::new();
+        let tours = self.away.recordings.iter();
+        // Of home a flight tells nothing, so it is not there.
+        for tour in tours.filter(|recording| recording.activity != Activity::Flight) {
+            let Some(at) = tour.line.first().map(|point| point.at) else {
+                continue;
+            };
+            // By the clock of the computer it can have been the day before or after.
+            let days = |been: &Been| (been.day - tour.start.date()).whole_days().abs();
+            let same = begins.iter().enumerate();
+            let same = same.filter(|(_, (_, been))| been.at == at);
+            if let Some((found, _)) = same.min_by_key(|(_, (_, been))| days(been)) {
+                twice.insert(begins.swap_remove(found).0);
+            }
+        }
+        let mut numbers = 0..;
+        self.around
+            .retain(|_| numbers.next().is_none_or(|number| !twice.contains(&number)));
     }
 }
 
@@ -359,6 +444,7 @@ impl fmt::Debug for ReviewInput {
             .field("photos", &self.photos.len())
             .field("away", &self.away)
             .field("around", &self.around.len())
+            .field("out", &self.out.photos().count())
             .field("unlabelled", &self.unlabelled)
             .field("problems", &self.problems.len())
             .finish()

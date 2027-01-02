@@ -102,6 +102,9 @@ fn a_tour_without_values_is_away_with_its_photos() {
     assert_eq!(*start, clock("2026-06-10T10:00:00"));
     assert_eq!(*end, clock("2026-06-10T13:00:00"));
     assert!(*line == whole.tours[0].line);
+    // Where it begins counts once for where home is.
+    assert!(input.around.len() == whole.around.len() + 1);
+    assert!(input.with_recordings_away().around == whole.around);
     let mut photos = photos.clone();
     photos.sort_unstable();
     assert_eq!(photos, sorted([own, missing, of_folder[0], of_folder[1]]));

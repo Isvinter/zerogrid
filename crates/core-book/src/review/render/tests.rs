@@ -12,6 +12,7 @@ use crate::review::tables::{BLUE, GROUND};
 use crate::templates::Rect;
 
 mod map;
+mod texts;
 mod writing;
 
 /// Each photo in another colour, at the edges lighter than in the middle.
@@ -297,4 +298,77 @@ fn only_the_page_that_changed_has_a_new_key() {
         r.add((9, 9));
     };
     assert!(changed(&kept).is_empty());
+}
+
+#[test]
+fn what_is_hidden_or_without_a_photo_is_not_in_the_pdf() {
+    let mut review = sample(ReviewKind::Mixed);
+    let dir = folder(&review);
+    let pages = |review: &Review, purpose| {
+        let pdf = review_pdf(review, dir.path(), purpose).unwrap();
+        lopdf::Document::load_mem(&pdf).unwrap().get_pages().len()
+    };
+    let all = review.pages().len();
+    assert_eq!(pages(&review, Purpose::Screen), all);
+    review.hidden.insert(ReviewPage::Numbers);
+    review.chapters[0].pages[1].photos.fill(None);
+    assert_eq!(pages(&review, Purpose::Screen), all - 2);
+    let print = pages(&review, Purpose::Print);
+    assert_eq!(print, all - 2 + blank_pages(&review));
+    assert_eq!(print % 4, 0);
+    // One without a photo can be looked at all the same, a hidden one cannot.
+    let look = |page| review_page(&review, dir.path(), page, 30.0);
+    assert!(look(ReviewPage::Photos(0, 1)).is_ok());
+    assert!(look(ReviewPage::Numbers).is_err());
+}
+
+/// So that the month is named in the PDF.
+#[test]
+fn the_title_of_a_month_is_on_its_first_page_with_a_photo() {
+    let mut review = sample(ReviewKind::Mixed);
+    let named = |review: &Review| -> Vec<bool> {
+        let mut other = review.clone();
+        other.chapters[3].own_title = Some("Herbst".into());
+        let of_month = (0..2).map(|page| ReviewPage::Photos(3, page));
+        let key = |of: &Review, page| review_page_key(of, page);
+        of_month
+            .map(|page| key(review, page) != key(&other, page))
+            .collect()
+    };
+    assert_eq!(named(&review), [true, false]);
+    review.chapters[3].pages[0].photos.fill(None);
+    assert_eq!(named(&review), [false, true]);
+    review.chapters[3].pages[1].photos.fill(None);
+    assert_eq!(named(&review), [true, false]);
+}
+
+#[test]
+fn what_the_user_wrote_is_printed() {
+    let review = sample(ReviewKind::Mixed);
+    let key = |change: &dyn Fn(&mut Review), page| {
+        let mut review = review.clone();
+        change(&mut review);
+        review_page_key(&review, page)
+    };
+    let (opener, photos) = (ReviewPage::Opener(0), ReviewPage::Photos(0, 0));
+    // As if it had been made so.
+    let same = |own: &dyn Fn(&mut Review), made: &dyn Fn(&mut Review), page| {
+        assert_eq!(key(own, page), key(made, page));
+        assert_ne!(key(own, page), key(&|_| {}, page));
+    };
+    same(
+        &|r| r.chapters[0].own_title = Some("Neu".into()),
+        &|r| r.chapters[0].title = "Neu".into(),
+        opener,
+    );
+    same(
+        &|r| r.chapters[0].own_text = Some(String::new()),
+        &|r| r.chapters[0].text.clear(),
+        opener,
+    );
+    same(
+        &|r| r.chapters[0].pages[0].own_place = Some(String::new()),
+        &|r| r.chapters[0].pages[0].place.clear(),
+        photos,
+    );
 }

@@ -50,6 +50,7 @@ pub(in crate::reviews) struct ChapterForm {
     pub(in crate::reviews) when: String,
     /// "4 Touren · 42 km"; empty without any.
     pub(in crate::reviews) values: String,
+    /// Those of its days that can be in the book.
     pub(in crate::reviews) photos: usize,
     pub(in crate::reviews) days: Vec<DayForm>,
 }
@@ -78,7 +79,15 @@ pub(in crate::reviews) struct DayForm {
     /// Another one whenever these are other photos, so that the page knows when to ask for
     /// them again; empty without any.
     pub(in crate::reviews) photos_key: String,
+    /// Those of them that are not to be in the book.
+    pub(in crate::reviews) photos_without: Vec<Uuid>,
     pub(in crate::reviews) ticked: bool,
+}
+
+impl DayForm {
+    fn photos_for_book(&self) -> usize {
+        self.photos - self.photos_without.len()
+    }
 }
 
 #[derive(Serialize)]
@@ -187,7 +196,7 @@ impl List<'_> {
                 true => chapter_values(self.input, &tours, &flights),
                 false => String::new(),
             },
-            photos: days.iter().map(|day| day.photos).sum(),
+            photos: days.iter().map(DayForm::photos_for_book).sum(),
             days,
         }
     }
@@ -203,6 +212,7 @@ impl List<'_> {
             photos.copied().collect()
         };
         let (here, away) = (of(&self.photos), of(&self.away).len());
+        let is_without = |id: &Uuid| self.outline.without.contains(id);
         let photos = here.len();
         let values = if away > 0 && photos == 0 && !is_told && !is_recorded {
             // Else it would look like a day on which nothing was.
@@ -227,6 +237,7 @@ impl List<'_> {
             goes_on: is_recorded && !is_told,
             photos,
             photos_key: key_of(&here),
+            photos_without: here.into_iter().filter(is_without).collect(),
             ticked: day.ticked,
             tours: day.tours.clone(),
         }

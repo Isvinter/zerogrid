@@ -7,10 +7,35 @@ import type { Run } from "./photo-selftest-tools";
 const STEP_MS = 600_000;
 
 /**
+ * Keeps from the page that the window is left or entered, and what the real mouse does.
+ * Who goes to another window has left the field they typed in and lets go of what they
+ * hold, and so has who moves the mouse without a button pressed. The hands of a test do
+ * neither: that is another test, or somebody at this computer.
+ */
+export function undisturbed(): void {
+  let entered: Element | null = null;
+  const hear = (e: Event) => {
+    if (!e.isTrusted) return;
+    const left = e.type === "blur" || e.type === "focusout";
+    // The window hears of it before the element that gets the focus back.
+    if (e.target === window) entered = left ? null : document.activeElement;
+    // An element that is left for another one has the focus no more when it hears of it.
+    else if (e.target !== (left ? document.activeElement : entered)) {
+      entered = null;
+      return;
+    }
+    e.stopImmediatePropagation();
+  };
+  for (const type of ["blur", "focusout", "focus", "focusin"]) window.addEventListener(type, hear, true);
+  for (const type of ["mousemove", "pointermove"]) window.addEventListener(type, (e) => e.isTrusted && e.stopImmediatePropagation(), true);
+}
+
+/**
  * Runs `steps` and reports what came of them. After one that failed only `always` is
  * still done. `ollama` is the address of the played one: nothing else may be asked.
  */
 export async function reportSteps(always: string, ollama: string, steps: (run: Run) => Promise<void>): Promise<void> {
+  undisturbed();
   const report: Record<string, unknown> = {};
   const layout = new Set<string>();
   let failed = false;
@@ -28,6 +53,8 @@ export async function reportSteps(always: string, ollama: string, steps: (run: R
       // Of others only the code, as they can name files.
       report[name] = e instanceof Error ? e.message : errorCode(e);
     }
+    // There WebKit knows no `:focus`.
+    if (report[name] !== true && !document.hasFocus()) report[name] = { window: "not active", came: report[name] };
     failed ||= report[name] !== true;
     layoutProblems().forEach((problem) => layout.add(`${name}: ${problem}`));
   };

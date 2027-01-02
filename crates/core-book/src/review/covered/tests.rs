@@ -2,8 +2,9 @@ use core_track::Activity;
 use time::Duration;
 
 use super::*;
+use crate::review::telling::testing::Made;
 use crate::review::testing::*;
-use crate::review::{DayKind, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing};
+use crate::review::{DayKind, PhotoFrom, ReviewKind, ReviewPhoto, ReviewTour, Standing, numbers};
 
 const KINDS: [ReviewKind; 3] = [ReviewKind::Outdoor, ReviewKind::Family, ReviewKind::Mixed];
 
@@ -72,6 +73,39 @@ fn without_a_place_a_recording_away_covers_the_day_and_one_at_home_does_not() {
     let mut photos = mountains(70.0);
     photos.extend(from(views(101, day(), 1, "Himmel", HOME), of));
     assert!(is_unrecorded(photos, Some(nowhere)));
+}
+
+/// Photos without a place and a time are never put on a tour. That they are there does not make
+/// a day of it nobody recorded, whether the tour counts or not.
+#[test]
+fn a_recorded_day_stays_one_beside_photos_nobody_knows_more_of() {
+    let mut partly = Made::with_values(ski_tour(70.0), 12_000.0, 600.0);
+    partly.standing = Standing::PartlyCar;
+    let mut nowhere = partly.clone();
+    nowhere.line.clear();
+    let mut in_chapters = 0;
+    for tour in [partly, nowhere, ski_tour(70.0)] {
+        for (of_it, kind) in [8, 0].into_iter().flat_map(|n| KINDS.map(|kind| (n, kind))) {
+            let mut input = at_home();
+            // Without one that counts there are no numbers at all.
+            let in_may = crate::review::testing::tour(1, Activity::Bike, date(5, 1), [km(40.0); 2]);
+            let in_may = Made::with_values(in_may, 12_000.0, 600.0);
+            input.tours.extend([tour.clone(), in_may]);
+            let own = views(100, day(), of_it, "Skitour", km(70.0));
+            input.photos.extend(from(own, PhotoFrom::Tour(tour.id)));
+            let mut others = without_place(views(200, day(), 4, "Skitour", km(70.0)));
+            others.iter_mut().for_each(|p| p.offer.taken = at(day(), 0));
+            input.photos.extend(others);
+            let outline = outlined(&input, kind);
+            assert!(outline.loose.is_empty());
+            assert!(unrecorded_days(&outline, &input).is_empty());
+            let page = numbers(&input, &outline);
+            assert_eq!((&*page.figures[0].0, &*page.unrecorded), ("1", ""));
+            in_chapters += outline.chapters.len();
+        }
+    }
+    // The tour in a chapter, and in none.
+    assert_eq!(in_chapters, 6);
 }
 
 #[test]

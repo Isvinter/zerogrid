@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::extent::{SIDES, Stock, counts, days, good_photos, has_opener, photo_pages};
+use super::taken::without_photos;
 use super::words::usable;
 use super::{Chapter, Outline, ReviewInput, ReviewKind, ReviewOrder, ReviewPhoto};
 use crate::calendar::{same_burst, shows_people};
@@ -38,6 +39,7 @@ pub fn shortlist_review(
 
 /// About how many pages a review will have, before anybody looked at its photos.
 pub fn expected_pages(input: &ReviewInput, outline: &Outline, order: &ReviewOrder) -> usize {
+    let outline = &*without_photos(outline);
     let photos = input.photos.iter().map(|photo| (photo.offer.id, photo));
     let photos: HashMap<Uuid, &ReviewPhoto> = photos.collect();
     let chapters = outline.chapters.iter();

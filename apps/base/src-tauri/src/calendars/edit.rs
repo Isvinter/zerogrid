@@ -1,13 +1,12 @@
 //! What the user changes in a finished calendar, and the photos there are for that.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use core_app::App;
+use core_book::Done;
 use core_book::calendar::{
     CalendarEdit, CalendarEditError, CalendarState, FoundPhoto, NewPhoto, Page, shown_as_out,
 };
-use core_book::when::LocalTime;
-use core_book::{BookError, Done, StoreError};
 use core_storage::Scope;
 use jiff::tz::TimeZone;
 use serde::Serialize;
@@ -16,46 +15,30 @@ use uuid::Uuid;
 use super::forms::OpenCalendar;
 use super::{Calendars, TOO_LONG, cover_text, failed, pages};
 use crate::error::{CommandError, CommandResult};
+use crate::library::Photos;
 use crate::library::pick::OfMonth;
-use crate::library::{self, Hit, Photos};
 use crate::making::{FreeSpace, busy};
-use crate::media;
+use crate::page_photos::{Candidate, NoPhoto, Offered};
+
+const NO_PHOTO: NoPhoto = NoPhoto {
+    gone: "calendar_photo_gone",
+    unreadable: "calendar_photo",
+    failed,
+};
 
 /// What can be put on a page, for the page of Base to choose from.
 #[derive(Serialize)]
 pub struct Candidates {
     /// Of the photos the calendar has: those kept for this month or standing on this
     /// sheet; for the cover all. By date; those without one at the end.
-    pub(super) kept: Vec<Candidate>,
+    pub(super) kept: Vec<Candidate<Page>>,
     /// The other photos of the month, of the period and the tours and folders the
     /// calendar was made of. By date. None for the cover.
-    pub(super) month: Vec<Candidate>,
+    pub(super) month: Vec<Candidate<Page>>,
     /// Those of the folders that are not connected; their photos are missing.
     pub(super) away: Vec<Uuid>,
     /// A code if the photos of the month cannot be read; `kept` is right all the same.
     pub(super) unread: Option<&'static str>,
-}
-
-#[derive(Serialize)]
-pub(super) struct Candidate {
-    pub(super) photo: Uuid,
-    pub(super) taken: Option<LocalTime>,
-    /// Where it stands in the calendar: putting it elsewhere exchanges the two.
-    pub(super) at: Option<Place>,
-    pub(super) picture: Picture,
-}
-
-#[derive(Serialize)]
-pub(super) struct Place {
-    pub(super) page: Page,
-    pub(super) field: usize,
-}
-
-/// The address of a small picture.
-#[derive(Serialize)]
-pub(super) struct Picture {
-    pub(super) scheme: &'static str,
-    pub(super) path: String,
 }
 
 impl Calendars {
@@ -86,18 +69,8 @@ impl Calendars {
         if calendar.photos.contains_key(&photo) {
             return Ok(None);
         }
-        let found = find(photo)?.ok_or_else(photo_gone)?;
-        match self.store.new_photo(id, &found) {
-            Ok(new) => Ok(Some(new)),
-            Err(StoreError::Book(_)) if !found.file.is_file() => Err(photo_gone()),
-            Err(StoreError::Book(BookError::Picture(_))) => Err(CommandError::new(
-                "calendar_photo",
-                "the photo cannot be read",
-            )),
-            // Of the disk, and may say where.
-            Err(StoreError::Book(_)) => Err(CommandError::new("io", "the photo cannot be copied")),
-            Err(error) => Err(failed(error)),
-        }
+        let copy = |found: &FoundPhoto| self.store.new_photo(id, found);
+        NO_PHOTO.read_in(find(photo)?, copy).map(Some)
     }
 
     /// If it fails, nothing changed, but for `io`, as with a book.
@@ -151,27 +124,14 @@ impl Calendars {
         if !calendar.pages().any(|known| known == page) {
             return Err(failed(CalendarEditError::NotHere.into()));
         }
-        let candidate = |photo, taken, picture| {
-            let at = calendar.place_of(photo);
-            Candidate {
-                photo,
-                taken,
-                at: at.map(|(page, field)| Place { page, field }),
-                picture,
-            }
-        };
-        let copy = |photo| Picture {
-            scheme: pages::SCHEME,
-            path: format!("{id}/photo/{photo}?thumb"),
-        };
-        let is_kept = |photo: &Uuid| {
-            let known = calendar.photos.get(photo);
-            known.is_some_and(|known| {
-                let is_for = |sheet| known.months.contains(&sheet);
-                let stands = |(on, _)| on == page;
-                sheet.is_none_or(is_for) || calendar.place_of(*photo).is_some_and(stands)
-            })
-        };
+        let places = calendar.photos.keys();
+        let places = places.filter_map(|photo| Some((*photo, calendar.place_of(*photo)?)));
+        let places: HashMap<Uuid, (Page, usize)> = places.collect();
+        let kept = calendar.photos.iter().filter(|(photo, known)| {
+            let stands = || places.get(photo).is_some_and(|(on, _)| *on == page);
+            sheet.is_none_or(|sheet| known.months.contains(&sheet) || stands())
+        });
+        let kept: BTreeSet<Uuid> = kept.map(|(photo, _)| *photo).collect();
         // What is none for a calendar is not offered again, unless it is on a page. The
         // calendar may be older than the question, and the words younger than it.
         let known: BTreeSet<Uuid> = calendar.photos.keys().copied().collect();
@@ -189,15 +149,6 @@ impl Calendars {
                 Some(error.code),
             ),
         };
-        let is_offered = |photo: &Uuid| !out.contains(photo) || calendar.place_of(*photo).is_some();
-        let kept = calendar
-            .photos
-            .iter()
-            .filter(|(photo, _)| is_kept(photo) && is_offered(photo));
-        let kept = kept.map(|(photo, known)| candidate(*photo, known.taken, copy(*photo)));
-        let mut kept: Vec<Candidate> = kept.collect();
-        kept.sort_by_key(|one| (one.taken.is_none(), one.taken.map(|taken| taken.0)));
-
         let of_month = sheet.filter(|_| unsure.is_none()).map(|sheet| {
             let of = (state.owner, &state.asked.sources, &state.asked.period);
             let month = calendar.month(sheet).1;
@@ -218,34 +169,22 @@ impl Calendars {
             .map(|(hit, at)| (hit.id, *at))
             .collect();
         let without = shown_as_out(&done, &taken);
-        let others = of_month.photos.into_iter();
-        let others = others
-            .filter(|(Hit { id, .. }, _)| !is_kept(id) && is_offered(id) && !without.contains(id));
-        let month = others.map(|(Hit { id, tour }, taken)| {
-            let picture = match calendar.photos.contains_key(&id) {
-                true => copy(id),
-                false => Picture {
-                    scheme: if tour {
-                        media::SCHEME
-                    } else {
-                        library::media::SCHEME
-                    },
-                    path: format!("{id}?thumb"),
-                },
-            };
-            candidate(id, Some(taken), picture)
-        });
+        let mut others = of_month.photos;
+        others.retain(|(hit, _)| !without.contains(&hit.id));
+        let offered = Offered {
+            id,
+            scheme: pages::SCHEME,
+            photos: &calendar.photos,
+            places,
+            out,
+        };
         Ok(Candidates {
-            kept,
-            month: month.collect(),
+            month: offered.others(others, &kept),
+            kept: offered.kept(&kept),
             away: of_month.away,
             unread,
         })
     }
-}
-
-fn photo_gone() -> CommandError {
-    CommandError::new("calendar_photo_gone", "the photo is not there")
 }
 
 /// With the texts as they are stored.

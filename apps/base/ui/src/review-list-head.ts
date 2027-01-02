@@ -26,10 +26,10 @@ export class ReviewListHead {
   /** What was said last is an error. */
   saysError = false;
   private readonly title = text("span", "review-list-title", "zg-list-title");
-  private readonly count = text("span", "review-count");
+  private readonly count = text("span", "review-list-count");
   private readonly why = text("p", "review-make-why", "gear-note");
   private readonly plain = text("p", "review-plain", "gear-note");
-  private readonly said = text("p", "review-said");
+  private readonly said = text("p", "review-list-said");
   private readonly go = button("review-make", t("reviews.list.make"), "primary");
 
   constructor(begin: () => void) {

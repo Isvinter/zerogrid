@@ -4,19 +4,19 @@ use core_app::MediaInput;
 use core_book::Progress;
 use core_storage::{MediaKind, MediaSource};
 
-use super::super::forms::{DayForm, DayPhoto, ListForm, RowAt};
+use super::super::forms::{DayForm, DayPhoto, ListForm};
 use super::*;
 use crate::library::Hit;
 use crate::library::find::tests::picture;
 use crate::tour_photos_selftest::photo;
 
 /// As the page names a row.
-fn at(row: serde_json::Value) -> RowAt {
+fn at(row: serde_json::Value) -> At {
     serde_json::from_value(row).unwrap()
 }
 
 /// Every row of a list.
-fn rows(list: &ListForm) -> Vec<(RowAt, &DayForm)> {
+fn rows(list: &ListForm) -> Vec<(At, &DayForm)> {
     let chapters = list.chapters.iter().flat_map(|chapter| {
         let days = chapter.days.iter();
         days.map(|day| {
@@ -38,7 +38,7 @@ fn rows(list: &ListForm) -> Vec<(RowAt, &DayForm)> {
 }
 
 impl Year {
-    fn photos_of(&self, id: Uuid, row: RowAt) -> CommandResult<Vec<DayPhoto>> {
+    fn photos_of(&self, id: Uuid, row: At) -> CommandResult<Vec<DayPhoto>> {
         self.reviews().day_photos(&self.sources(), id, row)
     }
 
@@ -54,7 +54,7 @@ impl Year {
     }
 
     /// As [`Year::add_photo`], with a time that is known.
-    fn with_the_camera(&self, tour: Uuid, minute: i64) -> Uuid {
+    pub(super) fn with_the_camera(&self, tour: Uuid, minute: i64) -> Uuid {
         let app = &self.s.place.app;
         let begin = app.track_detail(tour).unwrap().record.started_at_ms;
         let file = format!("media/{}.jpg", Uuid::now_v7());
@@ -72,7 +72,7 @@ impl Year {
     }
 
     /// Of the day a chapter has on this date.
-    fn day(&self, id: Uuid, chapter: usize, date: Date) -> RowAt {
+    fn day(&self, id: Uuid, chapter: usize, date: Date) -> At {
         let chapter = self.list(id).chapters[chapter].id;
         at(json!({ "day": { "chapter": chapter, "date": date.to_string() } }))
     }
@@ -222,6 +222,93 @@ fn photos_that_are_away_are_not_given() {
     year.plug_in();
 }
 
+/// What is taken out is told by its row, and is given with all others.
+#[test]
+fn a_photo_is_taken_out_of_each_kind_of_row() {
+    let year = Year::new();
+    year.add_photo(year.rides[0], 5);
+    year.add_photo(year.rides[0], 20);
+    let id = year.composed();
+    let skiing = At::Day {
+        chapter: year.list(id).chapters[0].id,
+        date: date(2, 7),
+    };
+    let before = year.edit(id, OutlineEdit::LeaveOut(skiing)).unwrap();
+    let all = rows(&before);
+    let with_photos = all.iter().filter(|(_, day)| day.photos > 0);
+    let mut taken = Vec::new();
+    for (at, day) in with_photos {
+        let photos = hits(year.photos_of(id, *at));
+        let photo = photos[0].id;
+        let edit = |on| OutlineEdit::Photo { at: *at, photo, on };
+        let list = year.edit(id, edit(false)).unwrap();
+        let out = |list: &ListForm| -> Vec<(usize, String, Vec<Uuid>)> {
+            let rows = rows(list).into_iter();
+            let rows = rows.filter(|(other, _)| other == at);
+            let told = rows.map(|(_, day)| {
+                let DayForm {
+                    photos,
+                    photos_key,
+                    photos_without,
+                    ..
+                } = day;
+                (*photos, photos_key.clone(), photos_without.clone())
+            });
+            told.collect()
+        };
+        let as_before = |without| vec![(day.photos, day.photos_key.clone(), without)];
+        assert_eq!(out(&list), as_before(vec![photo]));
+        assert_eq!(hits(year.photos_of(id, *at)), photos);
+        assert_eq!(out(&year.edit(id, edit(true)).unwrap()), as_before(vec![]));
+        year.edit(id, edit(false)).unwrap();
+        taken.push(photo);
+    }
+    let count = |is: fn(&At) -> bool| {
+        let rows = all.iter();
+        rows.filter(|(at, day)| is(at) && day.photos > 0).count()
+    };
+    let counts = [
+        count(|at| matches!(at, At::Day { .. })),
+        count(|at| matches!(at, At::Between(_))),
+        count(|at| matches!(at, At::Loose(_))),
+        count(|at| matches!(at, At::LeftOut(_))),
+    ];
+    assert_eq!(counts, [11, 1, 1, 1]);
+    // A chapter counts those that can be in the book.
+    let list = year.list(id);
+    assert_eq!(before.chapters[SEPTEMBER].photos, 12);
+    assert_eq!(list.chapters[SEPTEMBER].photos, 8);
+    taken.sort_unstable();
+    let stored: Vec<Uuid> = stored(&year, id).outline.without.into_iter().collect();
+    assert_eq!(stored, taken);
+}
+
+#[test]
+fn a_photo_that_is_away_is_not_told_to_be_out_until_it_is_there_again() {
+    let year = Year::new();
+    let id = year.composed();
+    let skiing = year.day(id, 0, date(2, 6));
+    let photo = year.outdoors("0206-1").id;
+    let edit = OutlineEdit::Photo {
+        at: skiing,
+        photo,
+        on: false,
+    };
+    year.edit(id, edit).unwrap();
+    let without = |list: ListForm| list.chapters[0].days[0].photos_without.clone();
+    assert_eq!(without(year.list(id)), [photo]);
+    year.unplug();
+    assert!(without(year.renew(id)).is_empty());
+    year.plug_in();
+    assert_eq!(without(year.list(id)), [photo]);
+    assert_eq!(without(year.renew(id)), [photo]);
+    // Once it is gone nobody knows of it any more.
+    fs::remove_file(year.path.join("IMG-20250206-1.jpg")).unwrap();
+    year.read_folders();
+    year.renew(id);
+    assert!(stored(&year, id).outline.without.is_empty());
+}
+
 /// The page asks again only then.
 #[test]
 fn the_key_of_a_row_is_another_one_whenever_its_photos_are() {
@@ -291,7 +378,11 @@ fn a_row_that_is_not_there_is_refused() {
         json!({ "loose": "2025-02-06" }),
         json!({ "left_out": 0 }),
     ] {
-        assert_eq!(code(year.photos_of(id, at(row))), "review_not_here");
+        assert_eq!(code(year.photos_of(id, at(row.clone()))), "review_not_here");
+        let edit = json!({ "photo": { "at": row, "photo": nobody, "on": false } });
+        let edit = serde_json::from_value(edit).unwrap();
+        let edited = year.edit(id, edit);
+        assert_eq!(edited.err().unwrap().code, "review_not_here");
     }
     let loose = || at(json!({ "loose": "2025-11-10" }));
     assert_eq!(code(year.photos_of(nobody, loose())), "not_found");

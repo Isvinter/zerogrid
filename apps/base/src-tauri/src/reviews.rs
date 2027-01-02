@@ -3,9 +3,12 @@
 //! First there is only a list of chapters, which the user changes, see [`list`]; what it
 //! was gathered from stays in memory while it is open, see [`gathered`]. The book is made
 //! from it in the background, see [`job`], and nothing else is made meanwhile, see
-//! [`Making`]. Whatever is asked for is only given to its account.
+//! [`Making`]. Once it is there it can be changed, see [`change`]. Whatever is asked for is
+//! only given to its account.
 
 mod accounts;
+mod candidates;
+mod change;
 pub mod commands;
 mod forms;
 mod gathered;
@@ -13,6 +16,7 @@ mod job;
 mod list;
 pub mod pages;
 mod pdf;
+mod rewrite;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -31,7 +35,8 @@ use time::Date;
 use uuid::Uuid;
 
 use self::forms::{EntryForm, ReviewsOverview, RunningReview};
-use self::gathered::Kept;
+use self::gathered::{Kept, Sources};
+use self::rewrite::Writing;
 use crate::books::owner_of;
 use crate::calendars::cover_text;
 use crate::error::{CommandError, CommandResult};
@@ -57,6 +62,10 @@ pub struct Reviews {
     /// The place it shares with the books and calendars.
     making: Arc<Making>,
     gathered: Kept,
+    /// Held while what a book is told from is gathered for its first change.
+    telling: Mutex<()>,
+    /// The text of a chapter that is being written anew.
+    writing: Writing,
     pages: Pages,
     /// Why the last runs of these ended, if that could not be stored: told until the next
     /// one, or until Base ends.
@@ -166,6 +175,8 @@ impl Reviews {
             data_dir: data_dir.to_owned(),
             making,
             gathered: Kept::default(),
+            telling: Mutex::default(),
+            writing: Writing::default(),
             pages: Pages::default(),
             unstored: Mutex::default(),
         }
@@ -285,8 +296,10 @@ impl Reviews {
         Ok(())
     }
 
-    /// Another account is open: nothing of the last one stays in memory.
+    /// Another account is open: nothing of the last one stays in memory, and no text is
+    /// written for it any more.
     pub fn forget_gathered(&self) {
+        self.writing.stop();
         self.gathered.forget();
     }
 
@@ -306,6 +319,15 @@ impl Reviews {
         let state = entry.state.take();
         entry.state = state.map(|state| self.as_it_ended(entry.id, state));
         entry.into()
+    }
+
+    /// After what took long: whether the account that asked is still open, and the review is
+    /// there.
+    fn is_still_open(&self, from: &Sources, scope: Scope, id: Uuid) -> CommandResult<()> {
+        if from.scope() != scope {
+            return Err(account_changed());
+        }
+        self.state(scope, id).map(|_| ())
     }
 
     fn state(&self, scope: Scope, review: Uuid) -> CommandResult<ReviewState> {

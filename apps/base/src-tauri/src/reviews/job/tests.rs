@@ -100,6 +100,9 @@ fn a_book_is_made_with_models_and_told_step_by_step() {
     let review = year.reviews().review(year.scope(), id).unwrap();
     assert_eq!((review.id, review.chapters.len()), (id, 3));
     assert_eq!(review.chapters[1].text, WRITTEN);
+    // With what it takes to change it.
+    let told = year.reviews().store.told(id).unwrap().unwrap();
+    assert_eq!(told.chapters.len(), 3);
     let overview = year.reviews().overview(year.scope());
     assert_eq!(overview.reviews[0].stage, Some("finished"));
     assert!(overview.running.is_none());
@@ -309,13 +312,29 @@ fn the_list_of_a_finished_one_is_changed_in_a_draft() {
         ..PLAIN
     };
     let id = year.composed();
+    let first = At::Day {
+        chapter: year.list(id).chapters[1].id,
+        date: date(9, 12),
+    };
+    let of_first = year.reviews().day_photos(&year.sources(), id, first);
+    let photo = of_first.unwrap()[0].hit.id;
+    let edit = OutlineEdit::Photo {
+        at: first,
+        photo,
+        on: false,
+    };
+    year.edit(id, edit).unwrap();
     year.run(&year.begin(id), &helped);
     let reviews = year.reviews();
     let book = reviews.store.review(id).unwrap();
+    assert!(!book.photos.contains_key(&photo));
     let draft = reviews.change_list(year.scope(), id, &MUCH).unwrap();
     assert_eq!(year.state(draft), (ReviewStage::Draft, vec![]));
     let (_, chapters) = first_of(&year, draft);
     assert_eq!(chapters, 3);
+    // What was taken out is so in the new one, too.
+    let list = year.list(draft);
+    assert_eq!(list.chapters[1].days[1].photos_without, [photo]);
     let day = At::Day {
         chapter: year.list(draft).chapters[1].id,
         date: date(9, 5),

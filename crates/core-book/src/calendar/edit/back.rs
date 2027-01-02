@@ -2,12 +2,9 @@
 
 use uuid::Uuid;
 
+use super::choice::exchanged;
 use super::{CalendarEditError, field_of};
 use crate::calendar::{Calendar, Page};
-
-/// Whether a photo that leaves, with its field, goes to the page of one that comes,
-/// with the field for that.
-type Rule<'a> = &'a dyn Fn((usize, Uuid), (usize, Page)) -> bool;
 
 /// Whether nothing of a page is another one than was made, but for the title.
 pub fn is_as_proposed(calendar: &Calendar, proposed: &Calendar, page: Page) -> bool {
@@ -40,34 +37,17 @@ pub(super) fn put_back(
     if is_as_proposed(calendar, proposed, page) {
         return Ok(());
     }
-    // What stands here and has to go, with its field.
-    let mut leaving: Vec<(usize, Uuid)> = Vec::new();
-    for (field, photo) in calendar.on_page(page).into_iter().enumerate() {
-        let photo = photo.filter(|photo| !wanted.contains(&Some(*photo)));
-        leaving.extend(photo.map(|photo| (field, photo)));
-    }
-    // What is to stand here and stands on another page: its field here, and there.
-    let mut coming: Vec<(usize, (Page, usize))> = Vec::new();
-    for (field, photo) in wanted.iter().enumerate() {
-        let from = photo.and_then(|photo| calendar.place_of(photo));
-        coming.extend(from.filter(|(on, _)| *on != page).map(|from| (field, from)));
-    }
-    // Best a photo goes home, then to where the one of its field was.
-    let goes_home = |photo: Uuid, to: Page| proposed.on_page(to).contains(&Some(photo));
-    let rules: [Rule; 3] = [
-        &|(_, photo), (_, to)| goes_home(photo, to),
-        &|(field, _), (other, _)| field == other,
-        &|_, _| true,
-    ];
-    for fits in rules {
-        let mut left = Vec::new();
-        for (field, (to, at)) in coming {
-            match leaving.iter().position(|out| fits(*out, (field, to))) {
-                Some(out) => *field_of(calendar, to, at)? = Some(leaving.remove(out).1),
-                None => left.push((field, (to, at))),
-            }
+    let moved = exchanged(
+        page,
+        &calendar.on_page(page),
+        &wanted,
+        |photo| calendar.place_of(photo),
+        |photo, to| proposed.on_page(to).contains(&Some(photo)),
+    );
+    for ((to, at), photo) in &moved {
+        if photo.is_some() {
+            *field_of(calendar, *to, *at)? = *photo;
         }
-        coming = left;
     }
 
     for photo in wanted.iter().flatten() {
@@ -86,7 +66,7 @@ pub(super) fn put_back(
         }
     }
     // Nothing is left to go there: then what was there at first, if it is free.
-    for (_, (to, at)) in coming {
+    for ((to, at), _) in moved.into_iter().filter(|(_, photo)| photo.is_none()) {
         let first = proposed.on_page(to).into_iter().flatten();
         let mut free = first.filter(|photo| calendar.place_of(*photo).is_none());
         let free = free.find(|photo| calendar.photos.contains_key(photo));

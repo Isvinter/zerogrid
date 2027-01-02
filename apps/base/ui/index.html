@@ -631,7 +631,11 @@
         <div id="review-finished" class="book-finished" hidden>
           <button id="review-pdf" type="button" class="primary" aria-haspopup="menu" aria-expanded="false"></button>
           <div id="review-saved" role="status"></div>
-          <ul id="review-hints" class="calendar-hints"></ul>
+          <div id="review-sheet">
+            <h3 id="review-sheet-title" class="book-edit-title" tabindex="-1"></h3>
+            <div id="review-edit" class="book-panel"></div>
+            <ul id="review-hints" class="calendar-hints"></ul>
+          </div>
         </div>
         <div id="review-progress"></div>
         <div id="review-halted" class="book-halted" hidden>
@@ -1398,6 +1402,20 @@
       <div class="row dialog-buttons">
         <button id="calendar-copy-cancel" type="button" data-i18n="calendars.copy.cancel"></button>
         <button id="calendar-copy-go" type="button" class="primary"></button>
+      </div>
+    </dialog>
+    <!-- The same for a review. -->
+    <dialog id="review-copy" class="zg-dialog" aria-labelledby="review-copy-title" aria-describedby="review-copy-about">
+      <h2 id="review-copy-title" data-i18n="reviews.copy.title"></h2>
+      <p id="review-copy-about" class="zg-dialog-note" data-i18n="reviews.copy.about"></p>
+      <label class="gear-field">
+        <span class="gear-field-label" data-i18n="calendars.copy.name"></span>
+        <input id="review-copy-name" type="text" autocomplete="off" spellcheck="false" aria-describedby="review-copy-error" />
+      </label>
+      <p id="review-copy-error" class="zg-dialog-note error" role="alert" hidden></p>
+      <div class="row dialog-buttons">
+        <button id="review-copy-cancel" type="button" data-i18n="calendars.copy.cancel"></button>
+        <button id="review-copy-go" type="button" class="primary"></button>
       </div>
     </dialog>
     <dialog id="people-rename" class="zg-dialog" aria-labelledby="people-rename-title">

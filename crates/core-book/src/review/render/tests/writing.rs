@@ -44,14 +44,14 @@ fn check_all(review: &Review) -> Typeset {
     t
 }
 
-fn all_text(t: &Typeset, page: usize) -> String {
+pub(super) fn all_text(t: &Typeset, page: usize) -> String {
     let texts = texts(t, page);
     let texts: Vec<&str> = texts.iter().map(|(text, _)| text.text.as_str()).collect();
     texts.join(" ")
 }
 
 /// So many characters of made-up words.
-fn long(chars: usize) -> String {
+pub(super) fn long(chars: usize) -> String {
     let words = "Unterwegs zwischen den Hügeln und am Wasser entlang, bis es Abend wurde. ";
     words.chars().cycle().take(chars - 1).chain(['X']).collect()
 }

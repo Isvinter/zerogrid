@@ -37,6 +37,9 @@ impl Review {
             date: "3. August".into(),
             place: "Geheimtal".into(),
             values: "42 km · 1.230 Hm".into(),
+            cut_picked: false,
+            own_place: None,
+            made_as: MadeAs::Unknown,
         }
     }
 }
@@ -133,12 +136,14 @@ pub(in crate::review) fn sample(kind: ReviewKind) -> Review {
             title: "2030".into(),
             below: "Unterwegs".into(),
             colour: [36, 60, 87],
+            picked: false,
         },
         numbers: numbers_page(),
         map: None,
         chapters: Vec::new(),
         closing: closing_page(),
         photos: BTreeMap::new(),
+        hidden: BTreeSet::new(),
     };
     review.cover.photo = Some(review.add(WIDE));
     review.numbers.photo = Some(review.add(TALL));
@@ -160,7 +165,7 @@ pub(in crate::review) fn sample(kind: ReviewKind) -> Review {
             .flat_map(Cut::of)
             .map(|cut| review.page(*cut))
             .collect(),
-        month: false,
+        ..ReviewChapter::default()
     };
     let group = ReviewChapter {
         title: "Auf Ski".into(),
@@ -238,19 +243,119 @@ fn there_is_no_page_without_content() {
 }
 
 #[test]
-fn a_page_that_lost_its_photos_is_left_out() {
+fn a_page_that_lost_its_photos_is_shown_but_not_printed() {
     let mut review = sample(ReviewKind::Family);
     review.chapters.drain(..3);
     review.chapters[0].pages[0].photos = vec![None, None];
-    let left = ReviewPage::Photos(0, 1);
-    assert_eq!(review.pages(), [ReviewPage::Cover, left]);
-    assert_eq!(review.page_name(left), "Kapitel 1, Fotoseite 1");
+    let [empty, left] = [0, 1].map(|page| ReviewPage::Photos(0, page));
+    assert_eq!(review.pages(), [ReviewPage::Cover, empty, left]);
+    assert_eq!(review.printed(), [ReviewPage::Cover, left]);
     assert_eq!(blank_pages(&review), 2);
+    // Its name is the same before and after.
+    assert_eq!(review.page_name(left), "Kapitel 1, Fotoseite 2");
+    // What is missing there is too coarse for nobody.
+    assert!(coarse(&review).iter().all(|(page, _)| *page != empty));
     // One of several may be missing.
     let two = review.page(Cut::Halves);
     review.chapters[0].pages[0] = two;
     review.chapters[0].pages[0].photos[0] = None;
-    assert_eq!(review.pages().len(), 3);
+    assert_eq!(review.printed(), review.pages());
+}
+
+#[test]
+fn a_hidden_page_is_not_there_but_can_come_back() {
+    use ReviewPage::{Closing, Numbers};
+    let mut review = sample(ReviewKind::Mixed);
+    let all = review.pages();
+    assert_eq!(review.optional_pages(), [Numbers, Closing]);
+    review.hidden = [Numbers, ReviewPage::Map, Closing].into();
+    let left: Vec<ReviewPage> = all
+        .iter()
+        .copied()
+        .filter(|page| ![Numbers, Closing].contains(page))
+        .collect();
+    assert_eq!(review.pages(), left);
+    assert_eq!(review.printed(), left);
+    // It is known all the same that there are some.
+    assert_eq!(review.optional_pages(), [Numbers, Closing]);
+    let stored = serde_json::to_string(&review).unwrap();
+    assert!(serde_json::from_str::<Review>(&stored).unwrap() == review);
+    review.hidden.clear();
+    assert_eq!(review.pages(), all);
+    assert_eq!(sample(ReviewKind::Family).optional_pages(), []);
+}
+
+#[test]
+fn every_page_has_a_name_that_no_other_one_has() {
+    let mut review = sample(ReviewKind::Mixed);
+    review.chapters.drain(1..3);
+    let chapter = &mut review.chapters[0];
+    chapter.pages.truncate(4);
+    chapter.pages[1].made_as = MadeAs::Added(0);
+    chapter.pages[2].made_as = MadeAs::Page(1);
+    chapter.pages[3].made_as = MadeAs::Added(12);
+    let ids = |review: &Review| -> Vec<String> {
+        let pages = review.pages().into_iter();
+        pages.map(|page| review.page_id(page).unwrap()).collect()
+    };
+    // One without a number is that at its own place. A month has no opener.
+    let of_chapters = ["c0", "c0-p0", "c0-a0", "c0-p1", "c0-a12", "c1-p0", "c1-p1"];
+    let all = [&["cover", "numbers"][..], &of_chapters, &["closing"]].concat();
+    assert_eq!(ids(&review), all);
+    // Also of a page that is hidden, but of none there is not.
+    review.hidden.insert(ReviewPage::Numbers);
+    let id = |page| review.page_id(page);
+    assert_eq!(id(ReviewPage::Numbers).as_deref(), Some("numbers"));
+    for page in [
+        ReviewPage::Map,
+        ReviewPage::Opener(1),
+        ReviewPage::Opener(2),
+        ReviewPage::Photos(0, 4),
+        ReviewPage::Photos(2, 0),
+    ] {
+        assert_eq!(id(page), None, "{page:?}");
+    }
+    review.order.kind = ReviewKind::Family;
+    assert_eq!(review.page_id(ReviewPage::Numbers), None);
+}
+
+/// As the third stage wrote them.
+#[test]
+fn a_review_stored_without_what_can_be_changed_is_read() {
+    let review = sample(ReviewKind::Outdoor);
+    let mut stored = serde_json::to_value(&review).unwrap();
+    let forget = |of: &mut serde_json::Value, names: &[&str]| {
+        for name in names {
+            assert!(of.as_object_mut().unwrap().remove(*name).is_some());
+        }
+    };
+    forget(&mut stored, &["hidden"]);
+    forget(&mut stored["cover"], &["picked"]);
+    for chapter in stored["chapters"].as_array_mut().unwrap() {
+        forget(chapter, &["own_title", "own_text", "picked"]);
+        for page in chapter["pages"].as_array_mut().unwrap() {
+            forget(page, &["cut_picked", "own_place", "made_as"]);
+        }
+    }
+    assert!(serde_json::from_value::<Review>(stored).unwrap() == review);
+}
+
+#[test]
+fn what_the_user_wrote_goes_first() {
+    let mut review = sample(ReviewKind::Mixed);
+    let chapter = &mut review.chapters[0];
+    assert_eq!(chapter.shown_title(), "Mit dem Rad ans Meer");
+    assert!(chapter.shown_text().starts_with("Sechs Tage"));
+    assert_eq!(chapter.pages[0].shown_place(), "Geheimtal");
+    chapter.own_title = Some("Ans Geheimmeer".into());
+    chapter.own_text = Some(String::new());
+    chapter.pages[0].own_place = Some(String::new());
+    assert_eq!(chapter.shown_title(), "Ans Geheimmeer");
+    assert_eq!(
+        (chapter.shown_text(), chapter.pages[0].shown_place()),
+        ("", "")
+    );
+    assert!(!format!("{review:?}").contains("Geheim"));
 }
 
 #[test]
@@ -267,7 +372,7 @@ fn a_print_is_filled_up_to_four_pages() {
             let page = review.page(Cut::One);
             review.chapters[0].pages.push(page);
         }
-        assert_eq!(review.pages().len(), 3 + pages);
+        assert_eq!(review.printed().len(), 3 + pages);
         assert_eq!(blank_pages(&review), blanks, "{pages}");
     }
 }
@@ -358,7 +463,7 @@ fn photos_too_coarse_for_a_print_are_told_with_their_page() {
 }
 
 fn printed(review: &Review) -> usize {
-    let pages = review.pages().into_iter();
+    let pages = review.printed().into_iter();
     let fields = pages.flat_map(|page| review.fields_on(page));
     fields.filter(|(_, photo)| photo.is_some()).count()
 }

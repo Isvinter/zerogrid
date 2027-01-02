@@ -1017,15 +1017,22 @@ fn a_wrong_call_is_explained_in_german() {
         &["tours", "-h"],
         &["calendar", "-h"],
         &["rueckblick", "-h"],
+        &["rueckblick-text", "-h"],
     ] {
         let o = home.run(args);
         succeeds(&o);
         let out = stdout(&o);
         assert!(out.contains("Aufruf:"), "{out}");
         assert!(
-            ["models", "--judge-model", "--plain", "--ohne-modell"]
-                .iter()
-                .any(|part| out.contains(part)),
+            [
+                "models",
+                "--judge-model",
+                "--plain",
+                "--ohne-modell",
+                "--text-modell"
+            ]
+            .iter()
+            .any(|part| out.contains(part)),
             "{out}"
         );
         for english in [

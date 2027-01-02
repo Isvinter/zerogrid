@@ -23,6 +23,26 @@ interface Filled {
   base: string;
 }
 
+/** What the user wants of a text that is written anew, also for the chapters of a review. `ask`: Enter was pressed there. */
+export function wishField(id: string, label: string, ask: () => void): { el: HTMLElement; input: HTMLTextAreaElement } {
+  const input = make("textarea", "book-wish");
+  input.id = id;
+  input.rows = 2;
+  input.maxLength = WISH_CHARS;
+  input.placeholder = t("books.write.wish.example");
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing) return;
+    e.preventDefault();
+    // Held down, it comes from the button that led here.
+    if (!e.repeat) ask();
+  });
+  const name = make("label", "gear-field-label", label);
+  name.htmlFor = id;
+  const el = make("div", "gear-field");
+  el.append(name, input);
+  return { el, input };
+}
+
 export class BookTextPanel {
   readonly el = make("div", "book-panel");
   private readonly field = make("textarea");
@@ -30,7 +50,7 @@ export class BookTextPanel {
   private readonly noPlace = make("p", "gear-note", t("books.text.no_place"));
   private readonly emoji = make("p", "gear-note", t("books.text.emoji"));
   private readonly clear = button("book-text-clear", t("books.text.clear"));
-  private readonly wish = make("textarea");
+  private readonly wish: HTMLTextAreaElement;
   private readonly write = button("book-text-write", t("books.write"));
   private readonly status = make("p", "gear-note");
   private readonly proposal = make("div", "book-proposal");
@@ -59,15 +79,10 @@ export class BookTextPanel {
       this.renderCount();
       this.focus();
     });
-    this.wish.id = "book-text-wish";
-    this.wish.rows = 2;
-    this.wish.maxLength = WISH_CHARS;
-    this.wish.placeholder = t("books.write.wish.example");
-    this.wish.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" || e.isComposing) return;
-      e.preventDefault();
+    const wish = wishField("book-text-wish", t("books.write.wish"), () => {
       if (!this.write.disabled) this.ask();
     });
+    this.wish = wish.input;
     this.status.id = "book-text-status";
     this.status.setAttribute("role", "status");
     this.write.setAttribute("aria-describedby", this.status.id);
@@ -81,15 +96,11 @@ export class BookTextPanel {
     const answers = make("div", "gear-actions");
     answers.append(take, keep);
     this.proposal.append(make("p", "gear-field-label", t("books.write.proposal")), this.proposed, answers);
-    const wishLabel = make("label", "gear-field-label", t("books.write.wish"));
-    wishLabel.htmlFor = this.wish.id;
-    const wish = make("div", "gear-field");
-    wish.append(wishLabel, this.wish);
     // Each below its own field: "Leeren" is not for the wish.
     const [clear, write] = [make("div", "gear-actions"), make("div", "gear-actions")];
     clear.append(this.clear);
     write.append(this.write);
-    this.el.append(this.field, this.count, this.emoji, this.noPlace, clear, wish, write, this.status, this.proposal);
+    this.el.append(this.field, this.count, this.emoji, this.noPlace, clear, wish.el, write, this.status, this.proposal);
   }
 
   /** Shows a text of the book as it is now; what is being typed stays, with its cursor. */

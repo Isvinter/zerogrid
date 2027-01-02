@@ -34,13 +34,9 @@ pub fn write_review(
     run: &TextRun,
 ) -> Result<(Vec<String>, Vec<String>), Halt> {
     let things = Things::of(source.input, source.kind);
-    let chapters = &source.outline.chapters;
-    // `named` has the days of all chapters one after the other.
-    let mut places = &source.named.days[..];
+    let chapters = source.named.by_chapter(source.outline);
     let (mut subjects, mut at) = (Vec::new(), Vec::new());
-    for (i, chapter) in chapters.iter().enumerate() {
-        let (these, rest) = places.split_at(chapter.days.len().min(places.len()));
-        places = rest;
+    for (i, (chapter, these)) in chapters.enumerate() {
         if !chapter.ticked || matches!(chapter.kind, ChapterKind::Month { .. }) {
             continue;
         }
@@ -52,11 +48,12 @@ pub fn write_review(
             facts: chapter_facts(&telling),
             plain: plain_text(&telling),
             unsaid: unsaid(source.named, chapter, these),
+            again: None,
         });
         at.push(i);
     }
     let (told, problems) = write_all(&subjects, writers, done, run)?;
-    let mut texts = vec![String::new(); chapters.len()];
+    let mut texts = vec![String::new(); source.outline.chapters.len()];
     for (i, text) in at.into_iter().zip(told) {
         texts[i] = text;
     }
@@ -67,9 +64,18 @@ pub fn write_review(
 /// Nobody else learns of them, as a book tells nothing of where its owner lives.
 pub(super) fn unsaid(named: &Named, chapter: &Chapter, these: &[(Date, Vec<Place>)]) -> Unsaid {
     let places = these.iter().flat_map(|(_, places)| places);
+    unsaid_but(&named.near_home, places, &chapter.keywords)
+}
+
+/// Those `near_home` but the `places` of a chapter and what is in its `keywords`.
+pub(super) fn unsaid_but<'a>(
+    near_home: &[String],
+    places: impl Iterator<Item = &'a Place>,
+    keywords: &str,
+) -> Unsaid {
     let mut allowed: Vec<&str> = places.map(|place| place.name.as_str()).collect();
-    allowed.push(&chapter.keywords);
-    Unsaid::of(&named.near_home, &allowed.join("\n"))
+    allowed.push(keywords);
+    Unsaid::of(near_home, &allowed.join("\n"))
 }
 
 #[cfg(test)]

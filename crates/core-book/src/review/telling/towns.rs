@@ -6,8 +6,12 @@ use super::super::named::TOWN_M;
 use super::super::{LinePoint, PhotoFrom, Place, ReviewFlight, ReviewPhoto, ReviewTour, Standing};
 use super::metres;
 
+/// So far apart one recording may end and the next begin and the day is still one way, with a
+/// part that nobody recorded.
+const GAP_M: f64 = 25_000.0;
+
 pub(in crate::review) enum Towns<'a> {
-    /// From where to where one of its tours went.
+    /// From where to where the day went, or one of its tours.
     Way(&'a Place, &'a Place),
     At(&'a Place),
     None,
@@ -15,8 +19,14 @@ pub(in crate::review) enum Towns<'a> {
 
 impl<'a> Towns<'a> {
     /// Of a day called by a tour. `towns` are all of a day, `tours` those that were on it,
-    /// and `photos` its photos in the order of time.
-    pub fn of_tours(towns: &[&'a Place], tours: &[&ReviewTour], photos: &[&ReviewPhoto]) -> Self {
+    /// and `photos` its photos in the order of time. `has_high`: it is told by a peak, a pass
+    /// or a hut too, and nobody knows here on which of the tours that was.
+    pub fn of_tours(
+        towns: &[&'a Place],
+        tours: &[&ReviewTour],
+        photos: &[&ReviewPhoto],
+        has_high: bool,
+    ) -> Self {
         let near = |at: [f64; 2]| {
             let near = towns.iter().map(|town| (metres(at, town.at), *town));
             let near = near.filter(|(away, _)| *away <= TOWN_M);
@@ -37,14 +47,28 @@ impl<'a> Towns<'a> {
                 None => ways.push((id, town, town)),
             }
         }
+        let mut tours = tours.to_vec();
+        tours.sort_by_key(|tour| (tour.start, tour.id));
         // Partly by car nobody knows which part.
-        let counts = |id: Uuid| {
-            let tour = tours.iter().find(|tour| tour.id == id);
-            tour.is_some_and(|tour| tour.standing == Standing::Counts)
-        };
-        let mut far = ways.iter().filter(|(_, from, to)| from.name != to.name);
-        if let Some((_, from, to)) = far.find(|(id, ..)| counts(*id)) {
-            return Towns::Way(from, to);
+        let counts = |tour: &&ReviewTour| tour.standing == Standing::Counts;
+        let way = |tour: &&ReviewTour| ways.iter().find(|(id, ..)| *id == tour.id);
+        let is_one =
+            tours.iter().all(counts) && tours.windows(2).all(|two| goes_on(two[0], two[1]));
+        let ends = tours.first().and_then(way).zip(tours.last().and_then(way));
+        let mut each = tours.iter().filter(|tour| counts(tour)).filter_map(way);
+        let far = each.find(|(_, from, to)| from.name != to.name);
+        match ends.filter(|_| is_one) {
+            // There and back.
+            Some(((_, from, _), (_, _, to))) if from.name == to.name => {}
+            // Else they were all round trips, and nobody knows what was between them.
+            Some(((_, from, _), (_, _, to))) if far.is_some() => return Towns::Way(from, to),
+            // The way of one tour would be told as if it led over the pass of another.
+            _ if tours.len() > 1 && has_high => return Towns::None,
+            _ => {
+                if let Some((_, from, to)) = far {
+                    return Towns::Way(from, to);
+                }
+            }
         }
         // In the evening somebody may have been far from the tour.
         let on_it = |town: &&&Place| tours.iter().any(|tour| is_on(&tour.line, town));
@@ -81,6 +105,14 @@ impl<'a> Towns<'a> {
     pub fn at(town: Option<&'a Place>) -> Self {
         town.map_or(Towns::None, Towns::At)
     }
+}
+
+/// Whether the day went on with the second recording where the first had ended.
+fn goes_on(first: &ReviewTour, second: &ReviewTour) -> bool {
+    let gap = first.line.last().zip(second.line.first());
+    first.activity == second.activity
+        && first.end <= second.start
+        && gap.is_some_and(|(end, start)| metres(end.at, start.at) <= GAP_M)
 }
 
 fn is_near(at: [f64; 2], town: &Place) -> bool {

@@ -13,6 +13,8 @@ pub(crate) struct KeptOut {
     pub refused: usize,
     /// They show much the same as one of the others.
     pub alike: usize,
+    /// They show much the same as one that is none for a book and that the user took out.
+    pub alike_to_taken_out: usize,
 }
 
 impl KeptOut {
@@ -47,6 +49,14 @@ impl KeptOut {
                 self.alike,
                 "zeigt fast dasselbe wie eines davon und bleibt auch draußen",
                 "zeigen fast dasselbe wie eines davon und bleiben auch draußen",
+            ),
+            // None of the lines above tells of that one.
+            told(
+                self.alike_to_taken_out,
+                "zeigt fast dasselbe wie eines, das ungeeignet schien und herausgenommen ist, \
+                    und bleibt auch draußen",
+                "zeigen fast dasselbe wie eines, das ungeeignet schien und herausgenommen ist, \
+                    und bleiben auch draußen",
             ),
         ];
         lines.into_iter().flatten().collect()
@@ -84,12 +94,15 @@ mod tests {
         for mark in [None, Some(Some(Judgement::new(9.0, Kind::People)))] {
             out.count(mark);
         }
+        out.alike_to_taken_out = 1;
         assert_eq!(
             out.german(),
             [
                 "1 Foto ist ungeeignet und bleibt draußen (Bildschirmfotos, Buchseiten, Intimes)",
                 "1 Foto konnte das Modell nicht beurteilen, es bleibt draußen",
                 "2 Fotos zeigen fast dasselbe wie eines davon und bleiben auch draußen",
+                "1 Foto zeigt fast dasselbe wie eines, das ungeeignet schien und \
+                    herausgenommen ist, und bleibt auch draußen",
             ]
         );
         out.refused = 3;

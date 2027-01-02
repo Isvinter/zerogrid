@@ -466,36 +466,48 @@ export function failureLine(why: string, edit: BookEdit, book: OpenBook | undefi
 
 /** Why no text was written; `null`: the error has a text of its own. */
 export function writeError(code: string): string | null {
+  if (code === "book_not_here") return say("error.book_not_here");
+  const fault = writeFault(code);
+  return fault && say(`books.write.${fault}`, { most: WISH_CHARS });
+}
+
+/** Why no text was written, as the end of the key of its words; `null`: none of these. */
+export function writeFault(code: string): WriteFault | null {
   switch (code) {
     case "book_busy":
-      return say("books.write.making");
+      return "making";
     case "book_rewriting":
-      return say("books.write.other");
+      return "other";
     case "wish_too_long":
-      return say("books.write.wish.long", { most: WISH_CHARS });
+      return "wish.long";
     case "no_model":
-      return say("books.write.no_model");
+      return "no_model";
     case "ollama_silent":
     case "model_gone":
-      return say("books.write.silent");
+      return "silent";
     case "ollama_old":
-      return say("books.write.old");
+      return "old";
     case "ollama_error":
-      return say("books.write.failed");
+      return "failed";
     case "not_here":
-      return say("books.write.not_here");
-    case "book_not_here":
-      return say("error.book_not_here");
+      return "not_here";
     default:
       return null;
   }
 }
+type WriteFault = "making" | "other" | "wish.long" | "no_model" | "silent" | "old" | "failed" | "not_here";
 
 /** Why no text can be written now; empty if one can. `models` `null`: not known yet. */
 export function writeLock(making: boolean, models: BookModels | null, elsewhere: boolean): string {
-  if (making) return say("books.write.making");
-  if (elsewhere) return say("books.write.other");
+  const held = heldUp(making, models, elsewhere);
+  return held === null ? "" : say(`books.write.${held}`);
+}
+
+/** The same as the end of a key; `null` if a text can be written. */
+export function heldUp(making: boolean, models: BookModels | null, elsewhere: boolean): "making" | "other" | "no_model" | null {
+  if (making) return "making";
+  if (elsewhere) return "other";
   // If Ollama does not answer, it may by the next click: then the core says why.
   const missing = models !== null && models.used.writer === null && ["no_model", "model_missing", null].includes(models.problem);
-  return missing ? say("books.write.no_model") : "";
+  return missing ? "no_model" : null;
 }

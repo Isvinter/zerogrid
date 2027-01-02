@@ -76,6 +76,7 @@ fn run(command: Command) -> Result<(), String> {
         }
         Command::Calendar(args) => calendar::make(&args),
         Command::Review(args) => review::make(&args),
+        Command::ReviewText(args) => review::rewrite(&args),
         Command::Models { ollama } => {
             for line in models::list(ollama.as_deref())? {
                 say(&line);

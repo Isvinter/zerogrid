@@ -20,8 +20,10 @@ import { $, all, typeInto } from "./messages-selftest-tools";
 import { allTrue, same } from "./photo-selftest-tools";
 import { yearOfNew } from "./review-logic";
 import { bookSteps, deletedAfterQuestion, finished, openBook, printWithEmptyPages } from "./review-selftest-book";
+import { changeSteps } from "./review-selftest-change";
 import { composedElsewhere, makingSteps, openingSteps } from "./review-selftest-guards";
-import { listSteps } from "./review-selftest-list";
+import { listSteps, takenOut, type TakenOut } from "./review-selftest-list";
+import { ReviewInSight, undone } from "./review-selftest-pages";
 import { act, ListInSight, openList, part, rowOf, rows, type Kept, type ReviewSelftestSetup, type ReviewTools } from "./review-selftest-tools";
 import { chapterKey } from "./review-list-logic";
 import type { ReviewView } from "./review-view";
@@ -197,12 +199,18 @@ async function firstSteps(tools: ReviewTools): Promise<void> {
   await formSteps(tools, ids);
   await listSteps(tools, year);
   await openingSteps(tools, year);
+  let out: TakenOut;
+  await run("photo_taken_out_before_the_book", async () => {
+    out = await takenOut(tools, year());
+    return out.others.length > 0;
+  });
   await bookSteps(tools, year, family);
   let draft = "";
   await run("draft_kept_for_the_restart", async () => {
     draft = view.shownId()!;
     return (await new ListInSight(draft).drawn()).chapters.length === 6;
   });
+  await changeSteps(tools, year, () => out);
   await makingSteps(tools, family, year);
   await run("printed_with_empty_pages", () => printWithEmptyPages(view, family()));
   await run("deleted_after_question", async () => {
@@ -239,6 +247,14 @@ async function restartSteps(tools: ReviewTools, kept: Kept): Promise<void> {
     const { chapters } = await list.list();
     const now = await list.change(() => click(part(chapterKey(chapters[3]!.id), "tick")));
     return now.chapters[3]!.ticked !== chapters[3]!.ticked;
+  });
+
+  await run("change_taken_back_after_a_restart", async () => {
+    await openBook(view, kept.made);
+    const book = new ReviewInSight(kept.made);
+    await book.undo();
+    await undone(t("calendars.changed.colour"));
+    return !(await book.open()).undo;
   });
 
   await run("first_one_deleted_after_question", async () => {

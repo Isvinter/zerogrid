@@ -1,5 +1,6 @@
 use core_app::{AppError, OwnedCounts, SyncError};
 use core_book::calendar::{CalendarEditError, DayError};
+use core_book::review::ReviewEditError;
 use core_book::{BookError, EditError, StoreError};
 use core_storage::StorageError;
 use photo_library::LibraryError;
@@ -204,6 +205,14 @@ impl From<StoreError> for CommandError {
             StoreError::CalendarEdit(CalendarEditError::NoOther) => "calendar_no_other",
             StoreError::CalendarEdit(CalendarEditError::Crop) => "calendar_crop",
             StoreError::CalendarEdit(CalendarEditError::NoProposal) => "calendar_no_proposal",
+            // Not that of the list, whose text says so.
+            StoreError::ReviewEdit(ReviewEditError::NotHere) => "review_not_in_book",
+            StoreError::ReviewEdit(ReviewEditError::Changed) => "review_changed",
+            StoreError::ReviewEdit(ReviewEditError::NoOther) => "review_no_other",
+            StoreError::ReviewEdit(ReviewEditError::Crop) => "review_crop",
+            StoreError::ReviewEdit(ReviewEditError::NoProposal) => "review_no_proposal",
+            // Nobody sees it: then Base gathers what is missing and changes it again.
+            StoreError::ReviewEdit(ReviewEditError::NotTold) => "io",
             StoreError::NoSpace => "calendar_no_space",
             StoreError::DaysDamaged => "days_damaged",
             StoreError::DaysNewer => "days_newer",

@@ -84,7 +84,7 @@ pub(in crate::reviews) fn add_tour_at(place: &Place, sport: &str, day: &str, nor
 }
 
 /// With photos of these days, as "0206-1", which all show the same.
-fn folder_of(s: &Setup, name: &str, days: &[&str], kind: &str) -> (Uuid, PathBuf) {
+pub(super) fn folder_of(s: &Setup, name: &str, days: &[&str], kind: &str) -> (Uuid, PathBuf) {
     let names = days.iter().map(|day| format!("IMG-2025{day}.jpg"));
     let names: Vec<String> = names.collect();
     let all: Vec<&str> = names.iter().map(|name| &**name).collect();

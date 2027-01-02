@@ -27,6 +27,7 @@ mod media;
 mod messages;
 mod model_download;
 mod pack;
+mod page_photos;
 mod page_pictures;
 mod pdf_file;
 mod people_selftest;
@@ -388,6 +389,12 @@ fn main() -> ExitCode {
             reviews::commands::review_cancel,
             reviews::commands::review_resume,
             reviews::commands::review_change_list,
+            reviews::commands::review_change,
+            reviews::commands::review_undo,
+            reviews::commands::review_copy,
+            reviews::commands::review_candidates,
+            reviews::commands::review_rewrite,
+            reviews::commands::review_rewrite_stop,
             reviews::commands::review_pdf,
             reviews::commands::review_delete,
             reviews::commands::reviews_of_account,

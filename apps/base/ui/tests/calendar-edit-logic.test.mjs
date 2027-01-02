@@ -1,11 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { copyTitle, countTo, exchange, followed, leaveOut, markOf, monthShort, photoActions, placesOn, sheetActions, speakWith, takenName, takenText, tileName, tilesOf, undoneText, whatChanged } =
-  await import("../src/calendar-edit-logic.ts");
+const { calendarKind, copyTitle, countTo, listsOf, sheetActions, speakWith } = await import("../src/calendar-edit-logic.ts");
+const pages = await import("../src/page-edit-logic.ts");
+const { monthShort, takenName, takenText, tileName, undoneText } = pages;
 const { de } = await import("../src/i18n/de.ts");
 
-speakWith((key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? "")), () => "de");
+const say = (key, values = {}) => de[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ""));
+speakWith(say, () => "de");
+pages.speakWith(say, () => "de");
+
+// What the calendar shares with the review, with what it has of its own.
+const placesOn = (made, at) => pages.placesOn(calendarKind, made, at);
+const followed = (before, after, at, key, wanted) => pages.followed(calendarKind, before, after, { at, key }, wanted)?.key ?? null;
+const photoActions = (made, at, key) => pages.photoActions(calendarKind, made, at, key);
+const exchange = (made, at, key, photo) => pages.exchange(calendarKind, made, at, key, photo);
+const leaveOut = (made, at, key) => pages.leaveOut(calendarKind, made, at, key);
+const whatChanged = (before, after, at) => pages.whatChanged(calendarKind, before, after, at);
+const tilesOf = (offer, at, before) => pages.tilesOf(listsOf(offer, at), before);
+const markOf = (made, photo, at, key) => pages.markOf(calendarKind, made, photo, at, key);
 
 const NAMES = ["Deckblatt", "Januar 2028", "Februar 2028", "März 2028"];
 

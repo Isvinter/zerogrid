@@ -8,8 +8,7 @@ use std::path::Path;
 use core_app::{App, PhotoRange};
 use core_book::{
     Book, Done, Edit, EditError, Measured, ModelError, PHOTOS, Photo, Source, Spot, StoreError,
-    WISH_CHARS, Which, add_photo, apply, copy_for_book, days, is_no_photo, kept_out, rewrite,
-    spots, texts_on,
+    Which, add_photo, apply, copy_for_book, days, is_no_photo, kept_out, rewrite, spots, texts_on,
 };
 use core_storage::Scope;
 use tempfile::TempPath;
@@ -250,15 +249,7 @@ impl Books {
     ) -> CommandResult<Option<String>> {
         let asked_by = scope();
         let book = self.book(asked_by, id)?;
-        if wish.is_some_and(|wish| wish.chars().count() > WISH_CHARS) {
-            return Err(CommandError::new("wish_too_long", "the wish is too long"));
-        }
-        if self.making.is_busy() {
-            return Err(busy());
-        }
-        let _alone = self.alone().ok_or_else(|| {
-            CommandError::new("book_rewriting", "a text is being written already")
-        })?;
+        let _alone = self.writing(wish)?;
         let is_there = match which {
             Which::Title => true,
             Which::Caption(photo) => book.photos.contains_key(&photo),

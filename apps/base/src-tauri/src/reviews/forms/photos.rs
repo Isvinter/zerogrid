@@ -7,21 +7,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use core_book::LocalTime;
 use core_book::review::{At, Outline, OutlineDay, PhotoFrom, ReviewInput, ReviewPhoto};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use time::Date;
 use uuid::Uuid;
 
 use crate::library::Hit;
-
-/// A row of the list that can have photos.
-#[derive(Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RowAt {
-    /// The one at this place of [`Outline::left_out`].
-    LeftOut(usize),
-    #[serde(untagged)]
-    Listed(At),
-}
 
 #[derive(Serialize)]
 pub struct DayPhoto {
@@ -61,7 +51,7 @@ fn clock_of(taken: LocalTime) -> Option<String> {
 
 /// Those of a row that are there, in their order. `None`: there is no such row.
 pub(in crate::reviews) fn photos_at<'a>(
-    row: RowAt,
+    row: At,
     outline: &Outline,
     input: &'a ReviewInput,
 ) -> Option<Vec<&'a ReviewPhoto>> {
@@ -70,17 +60,17 @@ pub(in crate::reviews) fn photos_at<'a>(
         Some(day.photos.clone())
     };
     let photos = match row {
-        RowAt::Listed(At::Day { chapter, date }) => {
+        At::Day { chapter, date } => {
             let mut chapters = outline.chapters.iter();
             on(&chapters.find(|one| one.id == chapter)?.days, date)?
         }
-        RowAt::Listed(At::Loose(date)) => on(&outline.loose, date)?,
-        RowAt::Listed(At::Between(id)) => {
+        At::Loose(date) => on(&outline.loose, date)?,
+        At::Between(id) => {
             outline.between.contains(&id).then_some(())?;
             let mut photos = photos_in_between(outline, &input.with_recordings_away());
             photos.remove(&id).unwrap_or_default()
         }
-        RowAt::LeftOut(at) => outline.left_out.get(at)?.day.photos.clone(),
+        At::LeftOut(at) => outline.left_out.get(at)?.day.photos.clone(),
     };
     let there = input.photos.iter().map(|photo| (photo.offer.id, photo));
     let there: HashMap<Uuid, &ReviewPhoto> = there.collect();

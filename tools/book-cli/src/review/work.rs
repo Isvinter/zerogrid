@@ -14,7 +14,10 @@ use crate::target::not_written;
 use crate::work::{Folder, Judged};
 
 /// Not that of a calendar: its folder is no place for a review.
-const STATE: &str = "review-work.json";
+pub const STATE: &str = "review-work.json";
+/// What was made, and what its texts are told from.
+pub const REVIEW: &str = "review.json";
+pub const TOLD: &str = "told.json";
 
 /// Who does what.
 #[derive(Clone)]
@@ -82,6 +85,12 @@ impl Work {
             texts,
             facts,
         }
+    }
+
+    /// Writes a file for a look at what was made, if the folder stays.
+    pub fn keep_made(&self, name: &str, made: &impl Serialize) -> Result<(), String> {
+        let written = self.folder.write(name, made);
+        written.map_err(|e| not_written(&self.folder.path.join(name), &e))
     }
 
     pub fn keep(&self, done: &ReviewDone) -> Result<(), BookError> {

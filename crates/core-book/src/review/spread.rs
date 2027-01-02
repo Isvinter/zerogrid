@@ -15,16 +15,12 @@ use self::balance::Balance;
 use self::large::Large;
 use self::supply::Supply;
 pub(super) use self::supply::none_for_a_book;
+use super::book::photo_fields;
 use super::extent::{SIDES, Stock, counts, photo_pages};
 use super::{Named, Outline, ReviewInput, ReviewKind, ReviewOrder};
-use crate::calendar::fields::fields_in;
 use crate::calendar::frame::arrange_in_order;
 use crate::calendar::{Cut, Known, Shot, mirrored};
-use crate::templates::Rect;
 
-/// Of the photos of a page, in mm, and between two of them.
-const HEIGHT: f32 = 186.0;
-const GAP: f32 = 1.6;
 /// The most photos kept beside a chapter.
 const SPARE: usize = 12;
 
@@ -172,7 +168,7 @@ fn stock(supply: &Supply, chapter: usize, left: &[usize], opener: Option<usize>)
 }
 
 fn page(supply: &Supply, photos: &[usize], cut: Cut) -> PlannedPage {
-    let order = arrange_in_order(&shots(supply, photos), &fields_of(cut));
+    let order = arrange_in_order(&shots(supply, photos), &photo_fields(cut));
     let ids = order.into_iter().map(|at| supply.id(photos[at]));
     PlannedPage {
         cut,
@@ -183,10 +179,6 @@ fn page(supply: &Supply, photos: &[usize], cut: Cut) -> PlannedPage {
 fn shots(supply: &Supply, photos: &[usize]) -> Vec<Shot> {
     let photos = photos.iter().map(|&photo| &supply.photos[photo]);
     photos.map(|photo| photo.shot.clone()).collect()
-}
-
-fn fields_of(cut: Cut) -> Vec<Rect> {
-    fields_in(cut, HEIGHT, GAP)
 }
 
 #[cfg(test)]

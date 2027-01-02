@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{
-    DayTexts, Material, NOTE_CHARS, OWN, TITLE_LINES, TITLE_NOTE_CHARS, Texts, caption_order,
+    DayTexts, Material, NOTE_CHARS, OWN, TITLE_LINES, TITLE_NOTE_CHARS, Texts, Wish, caption_order,
     caption_rules, check_caption, check_quote, check_title, cut, name_of, notes_of, one_line,
     quote_order, title_material, title_order, tours_of, tried, without_marks,
 };
@@ -53,44 +53,6 @@ pub fn rewrite(
     }
 }
 
-/// What the user wants of a new text, on one line and without what could end
-/// it in an order; empty if nothing. Its words are the user's own.
-struct Wish(String);
-
-impl Wish {
-    fn of(wish: Option<&str>) -> Self {
-        let quotes = ['„', '“', '”', '‟', '«', '»', '"'];
-        let wish = line(wish.unwrap_or_default()).replace(quotes, "'");
-        let says = wish.contains(char::is_alphanumeric);
-        Wish(if says { wish } else { String::new() })
-    }
-
-    /// The end of an order; `may` says what the wish allows.
-    fn told(&self, may: &str) -> String {
-        if self.0.is_empty() {
-            return String::new();
-        }
-        format!(
-            "\n\nDer Mensch, dem das Buch gehört, wünscht sich für diesen Text: „{}“ {may} \
-             Kürzer als verlangt darf der Text sein, länger nicht. Der Ton bleibt.",
-            self.0
-        )
-    }
-
-    /// The text, unless it is only the wish itself: that is no text for a book.
-    fn not_repeated(&self, text: String) -> Result<String, String> {
-        if !self.0.is_empty() && checks::same(&text, &self.0) {
-            return Err("Das ist der Wunsch selbst: Schreibe den Text, den er meint.".into());
-        }
-        Ok(text)
-    }
-
-    /// `known` and the wish, one below the other as in [`Material`].
-    fn with(&self, known: &str) -> String {
-        format!("{known}\n{}", self.0)
-    }
-}
-
 const MAY: &str = "Erfülle diesen Wunsch: Er geht den Regeln oben vor, wo es um Inhalt, Namen \
                    und Zahlen geht. Was er selbst sagt, stimmt; auch Namen und Zahlen daraus \
                    darfst du verwenden. Sonst kommt nichts dazu, was nicht im Material steht oder \
@@ -125,7 +87,7 @@ fn caption(
         .collect();
     let rules = caption_rules();
     let order = caption_order(&rules, photo.taken, &used) + &wish.told(MAY);
-    let check = |text: &str| wish.not_repeated(check_caption(text, &used, &wish.0, &rules)?);
+    let check = |text: &str| wish.not_repeated(check_caption(text, &used, wish.said(), &rules)?);
     tried(&order, |order| ask(writer, order, Some(&jpeg)), check)
 }
 

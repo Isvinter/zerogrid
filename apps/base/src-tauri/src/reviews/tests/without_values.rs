@@ -10,15 +10,20 @@ const TOLD: &str = "7 Touren haben noch keine Werte und fehlen im Rückblick";
 
 impl Year {
     /// Base starts after an update.
-    fn update(&self) {
+    pub(super) fn update(&self) {
+        self.set_values(None);
+    }
+
+    /// Those of all tours, as they are stored.
+    pub(super) fn set_values(&self, json: Option<&str>) {
         let file = self.s.place.dir.join("outdoor.sqlite");
         let raw = rusqlite::Connection::open(file).unwrap();
-        let sql = "UPDATE tracks SET sections_json = NULL WHERE sections_json IS NOT NULL";
-        assert_eq!(raw.execute(sql, []).unwrap(), 8);
+        let sql = "UPDATE tracks SET sections_json = ?1 WHERE sections_json IS NOT NULL";
+        assert_eq!(raw.execute(sql, [json]).unwrap(), 8);
         self.reviews().forget_gathered();
     }
 
-    fn refresh(&self) {
+    pub(super) fn refresh(&self) {
         let done = self.s.place.app.refresh_tour_values().unwrap();
         assert_eq!((done.recomputed, done.failed), (8, 0));
     }

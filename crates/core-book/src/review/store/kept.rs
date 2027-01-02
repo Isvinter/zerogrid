@@ -47,7 +47,7 @@ pub(super) fn remove_unneeded(named_in: [&Review; 2], folder: &Path) {
 }
 
 /// The names of the files of its map.
-fn reliefs(review: &Review) -> impl Iterator<Item = &str> {
+pub(super) fn reliefs(review: &Review) -> impl Iterator<Item = &str> {
     let views = review.map.iter().flat_map(|map| {
         let insets = map.insets.iter().map(|(_, view)| view);
         [&map.main].into_iter().chain(insets)

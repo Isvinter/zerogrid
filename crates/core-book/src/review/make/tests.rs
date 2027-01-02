@@ -14,18 +14,22 @@ use crate::render::Purpose;
 use crate::review::telling::testing::Made;
 use crate::review::testing::{add_tour, at_home, date, km, order, outlined, people, tour, views};
 use crate::review::{
-    ChapterText, Heights, NoGround, Place, Reading, ReviewKind, ReviewPage, review_pdf,
+    Away, ChapterText, Heights, NoGround, Place, Reading, ReviewKind, ReviewPage, review_pdf,
 };
 use crate::select::Judgement;
 use crate::store::PHOTOS;
 
+mod anew;
 mod away;
+mod doubles;
 mod left_out;
 mod missing;
 mod pages;
 mod placed;
+mod placed_anew;
 mod stopped;
 mod stored;
+mod strips;
 mod told;
 mod unfit;
 mod values;
@@ -139,7 +143,7 @@ impl Files {
         run: &ReviewRun,
     ) -> Produced {
         let dir = self.folder(folder);
-        produce_review(
+        let (review, told, remarks) = produce_review(
             order,
             outline,
             &self.input,
@@ -148,7 +152,13 @@ impl Files {
             helpers,
             done,
             run,
-        )
+        )?;
+        // As one that was stored without could be told.
+        if self.input.away == Away::default() {
+            let anew = told_anew(&review, outline, &self.input, &*self.ground);
+            assert!(anew.is_whole && anew.told == told);
+        }
+        Ok((review, remarks))
     }
 
     fn of_kind(&self, kind: ReviewKind, helpers: &ReviewHelpers) -> (Review, Vec<String>) {

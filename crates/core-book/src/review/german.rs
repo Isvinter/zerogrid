@@ -16,6 +16,18 @@ pub fn days_line(days: impl IntoIterator<Item = Date>) -> String {
     ends.map_or(String::new(), |(first, last)| span(first, last))
 }
 
+/// The same with the year: "3. – 8. August 2030"; if they are two, with both as above.
+pub(super) fn days_line_with_year(days: impl IntoIterator<Item = Date>) -> String {
+    let days: Vec<Date> = days.into_iter().collect();
+    let Some((first, last)) = days.iter().min().zip(days.iter().max()) else {
+        return String::new();
+    };
+    match first.year() == last.year() {
+        true => format!("{} {}", span(*first, *last), first.year()),
+        false => span(*first, *last),
+    }
+}
+
 /// "4. Mai", "4. bis 9. Mai", "30. April bis 2. Mai", for a sentence; with the years if
 /// they are two.
 pub(super) fn period(first: Date, last: Date) -> String {

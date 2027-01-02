@@ -10,8 +10,11 @@ use uuid::Uuid;
 
 use super::home::{AROUND_HOME_M, home, metres};
 use super::naming::Sort;
+use super::taken::without_photos;
 use super::titles::{Stay, titles};
-use super::{Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto};
+use super::{
+    Chapter, Ground, Outline, OutlineDay, PhotoFrom, Place, PlaceKind, ReviewInput, ReviewPhoto,
+};
 use PlaceKind::{Hut, Pass, Peak, Town};
 use map::Map;
 use sights::{Recordings, Sights};
@@ -71,6 +74,7 @@ pub fn name_places_again(
     ground: &dyn Ground,
     known: &mut KnownNames,
 ) -> Named {
+    let outline = &*without_photos(outline);
     let days = || outline.chapters.iter().flat_map(|chapter| &chapter.days);
     let new: Vec<&OutlineDay> = days().filter(|day| known.day(day).is_none()).collect();
     if !new.is_empty() {
@@ -86,7 +90,7 @@ pub fn name_places_again(
     }
     let near_home = known
         .near_home
-        .get_or_insert_with(|| near_home(home(input), ground));
+        .get_or_insert_with(|| names_near_home(input, ground));
     let mut named = Named {
         near_home: near_home.clone(),
         ..Named::default()
@@ -100,6 +104,22 @@ pub fn name_places_again(
     }
     named.titles = titles(&outline.chapters, &named.days, &stays);
     named
+}
+
+impl Named {
+    /// Each chapter with what was there on each of its days. They are those of `outline`,
+    /// by which the names were found.
+    pub(super) fn by_chapter<'a>(
+        &'a self,
+        outline: &'a Outline,
+    ) -> impl Iterator<Item = (&'a Chapter, &'a [(Date, Vec<Place>)])> {
+        let mut left = &self.days[..];
+        outline.chapters.iter().map(move |chapter| {
+            let (these, rest) = left.split_at(chapter.days.len().min(left.len()));
+            left = rest;
+            (chapter, these)
+        })
+    }
 }
 
 impl KnownNames {
@@ -186,8 +206,10 @@ pub fn entitled(mut outline: Outline, named: &Named) -> Outline {
     outline
 }
 
-fn near_home(home: Option<[f64; 2]>, ground: &dyn Ground) -> Vec<String> {
-    let places = home.map(|home| ground.places(home, AROUND_HOME_M));
+/// [`Named::near_home`] alone, for a text that is written again. It is reckoned each time,
+/// never stored and never shown.
+pub fn names_near_home(input: &ReviewInput, ground: &dyn Ground) -> Vec<String> {
+    let places = home(input).map(|home| ground.places(home, AROUND_HOME_M));
     let mut names = Vec::new();
     for place in places.into_iter().flatten().filter(|p| p.kind == Town) {
         if !names.contains(&place.name) {

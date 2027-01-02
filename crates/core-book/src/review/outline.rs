@@ -1,6 +1,6 @@
 //! What a review has in it, as the user sees and changes it before the book is made.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use core_track::Activity;
 use serde::{Deserialize, Serialize};
@@ -89,6 +89,9 @@ pub struct Outline {
     /// that is taken back finds its chapter again.
     #[serde(default)]
     pub emptied: Vec<Chapter>,
+    /// Photos that are not to be in the book, wherever their day is.
+    #[serde(default)]
+    pub without: BTreeSet<Uuid>,
     /// Whether the user changed something.
     #[serde(default)]
     pub changed: bool,
@@ -207,6 +210,17 @@ impl OutlineDay {
     }
 }
 
+impl Outline {
+    /// Each with the chapter it is in, then those in none. What is left out is not there.
+    pub(super) fn days_with_chapters(&self) -> impl Iterator<Item = (Option<Uuid>, &OutlineDay)> {
+        let chapters = self.chapters.iter().flat_map(|chapter| {
+            let days = chapter.days.iter();
+            days.map(|day| (Some(chapter.id), day))
+        });
+        chapters.chain(self.loose.iter().map(|day| (None, day)))
+    }
+}
+
 /// The chapters of a review. The same input gives the same outline, in whatever
 /// order it comes.
 pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
@@ -252,6 +266,7 @@ pub fn outline(input: &ReviewInput, order: &ReviewOrder) -> Outline {
         between_ticked: true,
         left_out: Vec::new(),
         emptied: Vec::new(),
+        without: BTreeSet::new(),
         changed: false,
     }
 }

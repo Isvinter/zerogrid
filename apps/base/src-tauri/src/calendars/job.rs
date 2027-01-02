@@ -48,9 +48,10 @@ fn not_stored(error: StoreError) -> Halted {
         StoreError::Finished => "Der Kalender ist schon fertig.",
         StoreError::Book(error) => return error.into(),
         // Neither is a calendar edited or copied while it is made, nor is the list of
-        // days edited.
+        // days edited; and it is no review.
         StoreError::Edit(_)
         | StoreError::CalendarEdit(_)
+        | StoreError::ReviewEdit(_)
         | StoreError::NoSpace
         | StoreError::DaysDamaged
         | StoreError::DaysNewer

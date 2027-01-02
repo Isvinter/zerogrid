@@ -1,5 +1,5 @@
-//! Photos for a calendar that is made already: those of one month, and a single one
-//! that was found.
+//! Photos for a calendar or a review that is made already: those of one month or of some
+//! days, and a single one that was found.
 
 #[cfg(test)]
 mod tests;
@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use core_app::App;
 use core_book::calendar::{FoundPhoto, Period, Sources};
-use core_book::is_no_photo;
+use core_book::review::{Labelled, none_for_review};
 use core_book::when::LocalTime;
+use core_book::{Done, is_no_photo};
 use jiff::tz::TimeZone;
 use photo_library::print_of;
 use uuid::Uuid;
@@ -40,6 +41,34 @@ impl fmt::Debug for OfMonth {
             .field("away", &self.away.len())
             .finish()
     }
+}
+
+/// A review, as its photos are looked for.
+#[derive(Default)]
+pub struct OfReview {
+    /// The ids of its photos. One with the content of these gets its id there, as far as the
+    /// library knows that.
+    pub known: BTreeSet<Uuid>,
+    /// All photos of its list. What shows the same as one of these that is unsuitable is none
+    /// for it either.
+    pub listed: BTreeSet<Uuid>,
+    /// Those of them that are asked for.
+    pub wanted: BTreeSet<Uuid>,
+    /// Those of them the user took out.
+    pub without: BTreeSet<Uuid>,
+    /// What is done of it.
+    pub done: Done,
+}
+
+/// The photos of some days of a review. Without `Debug`: when they were taken is private.
+#[derive(Default)]
+pub struct OfDays {
+    /// The oldest first.
+    pub photos: Vec<(Hit, LocalTime)>,
+    /// Which of these and of those the review has are none for it.
+    pub out: HashSet<Uuid>,
+    /// Folders it is from that are not connected; none where no photos are wanted.
+    pub away: Vec<Uuid>,
 }
 
 impl Photos {
@@ -96,6 +125,74 @@ impl Photos {
         let out = all.photos.iter().filter(|photo| is_out(photo));
         let out = out.map(|photo| known_as(photo, known, &contents));
         Ok(out.filter(|id| known.contains(id)).collect())
+    }
+
+    /// Those of `review` that are wanted and have a file. `of`: the account, and what the
+    /// review is from. `busy` if another account is open.
+    pub fn of_days(
+        &self,
+        app: &App,
+        of: (Option<Uuid>, &Sources),
+        review: &OfReview,
+        zone: &TimeZone,
+    ) -> CommandResult<OfDays> {
+        let (owner, sources) = of;
+        let OfReview { known, listed, .. } = review;
+        let all = self.all_of(app, owner, zone)?;
+        let library = self.library()?;
+        let reachable = library.reachable(owner)?;
+        let of_review = contents_of(library, owner, known)?;
+        let of_list = contents_of(library, owner, listed)?;
+        let taken = |photo: &Photo| photo.when.as_ref().map(|when| LocalTime(when.local_ms));
+
+        let mut left = known.clone();
+        let (mut ids, mut labelled, mut photos) = (Vec::new(), Vec::new(), Vec::new());
+        let mut out = HashSet::new();
+        // They are there the newest first.
+        for photo in all.photos.iter().rev() {
+            let id = known_as(photo, known, &of_review);
+            let in_list = known_as(photo, listed, &of_list);
+            let (is_known, is_listed) = (known.contains(&id), listed.contains(&in_list));
+            if !is_known && !is_listed {
+                continue;
+            }
+            left.remove(&id);
+            ids.push(id);
+            out.extend(review.without.contains(&in_list).then_some(id));
+            labelled.push(Labelled {
+                // The one the run knew it by.
+                id: if is_known { id } else { in_list },
+                taken: taken(photo),
+                label: photo.label.as_ref(),
+            });
+            let is_here = photo.file.is_some() || reachable.files.contains_key(&photo.hit.id);
+            let is_wanted = review.wanted.contains(&in_list);
+            let hit = Hit { id, ..photo.hit };
+            photos.extend(
+                taken(photo)
+                    .filter(|_| is_wanted && is_here)
+                    .map(|at| (hit, at)),
+            );
+        }
+        // What is not in the library any more: of that only the run knows something.
+        for id in left {
+            ids.push(id);
+            out.extend(review.without.contains(&id).then_some(id));
+            labelled.push(Labelled {
+                id,
+                taken: None,
+                label: None,
+            });
+        }
+        let none = none_for_review(&review.done, &labelled);
+        let all_none = ids.into_iter().zip(&labelled);
+        let all_none = all_none.filter(|(_, photo)| none.contains(&photo.id));
+        out.extend(all_none.map(|(id, _)| id));
+        let away = reachable.away.into_iter();
+        let away = away.filter(|folder| !review.wanted.is_empty() && is_chosen(folder, sources));
+        let away = away.collect();
+        self.is_still_of(app, &all)?;
+        Ok(OfDays { photos, out, away })
     }
 
     /// Any photo of the account that can be found, also one that is none for a calendar: the

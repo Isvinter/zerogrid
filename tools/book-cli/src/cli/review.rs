@@ -63,6 +63,15 @@ pub struct ReviewArgs {
     /// Ersetzt ein PDF, das es schon gibt
     #[arg(long)]
     pub force: bool,
+    #[command(flatten)]
+    pub modelle: ReviewModelArgs,
+    /// Fragt kein Modell: Es zählt, was sich messen lässt, und die Texte bleiben schlicht
+    #[arg(long, conflicts_with_all = ["foto_modell", "text_modell", "ollama"])]
+    pub ohne_modell: bool,
+}
+
+#[derive(Args)]
+pub struct ReviewModelArgs {
     /// Modell in Ollama, das die Fotos bewertet und die Texte prüft; ohne Angabe gemma4:31b
     #[arg(
         long,
@@ -79,12 +88,24 @@ pub struct ReviewArgs {
         hide_default_value = true
     )]
     pub text_modell: String,
-    /// Fragt kein Modell: Es zählt, was sich messen lässt, und die Texte bleiben schlicht
-    #[arg(long, conflicts_with_all = ["foto_modell", "text_modell", "ollama"])]
-    pub ohne_modell: bool,
     /// Adresse von Ollama auf diesem Rechner; ohne Angabe http://127.0.0.1:11434
     #[arg(long, value_name = "ADRESSE")]
     pub ollama: Option<String>,
+}
+
+#[derive(Args)]
+pub struct ReviewTextArgs {
+    /// Arbeitsordner eines fertigen Rückblicks, wie ihn „rueckblick --work“ zurücklässt
+    #[arg(long, value_name = "ORDNER")]
+    pub work: PathBuf,
+    /// Nummer des Kapitels, wie in „rueckblick --liste“
+    #[arg(long, value_name = "NUMMER", value_parser = chapter)]
+    pub kapitel: usize,
+    /// Textdatei mit dem, was am neuen Text anders sein soll, höchstens 300 Zeichen
+    #[arg(long, value_name = "DATEI")]
+    pub wunsch: Option<PathBuf>,
+    #[command(flatten)]
+    pub modelle: ReviewModelArgs,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -131,4 +152,9 @@ fn year(text: &str) -> Result<i32, String> {
 fn folder(text: &str) -> Result<usize, String> {
     let number = text.parse().ok().filter(|number| *number > 0);
     number.ok_or_else(|| "Die Fotoordner haben Nummern ab 1".to_owned())
+}
+
+fn chapter(text: &str) -> Result<usize, String> {
+    let number = text.parse().ok().filter(|number| *number > 0);
+    number.ok_or_else(|| "Die Kapitel haben Nummern ab 1".to_owned())
 }

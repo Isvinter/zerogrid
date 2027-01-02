@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use core_app::{MediaInput, MediaKind, MediaSource};
-use core_book::{Amount, Crop, Judgement, Kind, Order, Progress, Spread, Why, layouts};
+use core_book::{Amount, Crop, Judgement, Kind, Order, Progress, Spread, WISH_CHARS, Why, layouts};
 use ollama_model::server::{Reply, Request, Server, sees};
 use serde_json::{Value, json};
 

@@ -1,14 +1,10 @@
 /** Leafing through a finished photo calendar: the cover and twelve sheets, one at a time. */
 import { calendarPageUrl, type MadeCalendar } from "./api";
+import type { PageWork } from "./page-kind";
 import { PageTurner, type TurnerHost } from "./page-turner";
 
 /** A calendar that is finished. */
-export interface MadeWork {
-  entry: { id: string };
-  /** A change can be taken back. */
-  undo: boolean;
-  made: MadeCalendar;
-}
+export type MadeWork = PageWork<MadeCalendar>;
 
 export class CalendarPages extends PageTurner<MadeWork> {
   constructor(host: TurnerHost<MadeWork>) {

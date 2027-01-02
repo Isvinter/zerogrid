@@ -5,7 +5,7 @@ use core_book::{Describer, Judge, Writer, Writers};
 use ollama_model::{DEFAULT_ADDRESS, Model, Ollama, OllamaError, suggest};
 use serde::{Deserialize, Serialize};
 
-pub use self::review::{ReviewModels, of_review};
+pub use self::review::{ReviewModels, of_review, review_writers};
 
 mod review;
 

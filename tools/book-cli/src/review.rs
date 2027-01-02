@@ -2,7 +2,10 @@
 
 mod keywords;
 mod list;
+mod text;
 mod work;
+
+pub use text::rewrite;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -11,8 +14,8 @@ use std::time::Instant;
 
 use core_book::review::{
     NumbersPage, Outline, Review, ReviewHelpers, ReviewInput, ReviewKind, ReviewOrder, ReviewPage,
-    ReviewRun, ReviewWriters, blank_pages, coarse, expected_pages, name_places, numbers, outline,
-    produce_review, review_page, review_pdf,
+    ReviewRun, ReviewTold, ReviewWriters, blank_pages, coarse, expected_pages, name_places,
+    numbers, outline, produce_review, review_page, review_pdf,
 };
 use core_book::{Halt, OnGone, Purpose};
 use core_storage::Scope;
@@ -22,7 +25,7 @@ use time::{Date, Month};
 use uuid::Uuid;
 
 use self::list::List;
-use self::work::{Names, Work};
+use self::work::{Names, REVIEW, TOLD, Work};
 use crate::cli::ReviewArgs;
 use crate::german::{self, NoAnswer, count};
 use crate::models::{self, ReviewModels};
@@ -60,8 +63,7 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     let target = Target::check("rueckblick", output, args.force, &[&args.seiten])?;
     args.work.as_deref().map_or(Ok(()), live::check_outside)?;
     check_tools()?;
-    let models = (!args.ohne_modell)
-        .then(|| models::of_review(&args.foto_modell, &args.text_modell, args.ollama.as_deref()));
+    let models = (!args.ohne_modell).then(|| models::of_review(&args.modelle));
     let models = models.transpose()?;
     let mut times = Times::default();
     let since = Instant::now();
@@ -81,18 +83,23 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     ));
 
     let names = models.as_ref().map(|models| Names {
-        photos: args.foto_modell.clone(),
-        texts: models.texts.is_some().then(|| args.text_modell.clone()),
+        photos: args.modelle.foto_modell.clone(),
+        texts: models
+            .texts
+            .is_some()
+            .then(|| args.modelle.text_modell.clone()),
     });
     let work = Work::open(args.work.as_deref(), names)?;
-    let (review, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
+    let (review, told, mut remarks) = produced(&year, &work, models.as_ref(), &mut times)?;
     remarks.extend(year.of_source.iter().cloned());
     if is_empty(&review) {
         return Err(nothing_for(args.jahr, &remarks));
     }
     // Before anything else can fail: the models took long.
-    let written = work.folder.write("review.json", &review);
-    written.map_err(|e| not_written(&work.folder.path.join("review.json"), &e))?;
+    work.keep_made(REVIEW, &review)?;
+    if work.folder.named().is_some() {
+        work.keep_made(TOLD, &told)?;
+    }
 
     say("Setze die Seiten …");
     let since = Instant::now();
@@ -109,7 +116,7 @@ pub fn make(args: &ReviewArgs) -> Result<(), String> {
     say(&format!(
         "Fertig: {} ({}, {})",
         target.pdf.display(),
-        count(review.pages().len() + blanks, "Seite", "Seiten"),
+        count(review.printed().len() + blanks, "Seite", "Seiten"),
         size_of(&pdf),
     ));
     say_all("Zu beachten:", &remarks);
@@ -344,7 +351,7 @@ fn produced(
     work: &Work,
     models: Option<&ReviewModels>,
     times: &mut Times,
-) -> Result<(Review, Vec<String>), String> {
+) -> Result<(Review, ReviewTold, Vec<String>), String> {
     let texts = models.and_then(|models| models.texts.as_ref());
     let helpers = ReviewHelpers {
         judge: models.map(|models| &*models.judge),
@@ -373,7 +380,7 @@ fn produced(
         &run,
     );
     listener.end(times);
-    let (review, mut remarks) = made.map_err(|halt| match halt {
+    let (review, told, mut remarks) = made.map_err(|halt| match halt {
         Halt::Failed(error) => german::error(error),
         Halt::Stopped => "Der Rückblick ist nicht fertig geworden.".to_owned(),
         Halt::Gone => german::no_answer(&NoAnswer {
@@ -386,13 +393,13 @@ fn produced(
     let keep = work.folder.named().map(|_| "--work");
     let nothing = german::nothing_judged(review.photos.len(), &done.photos, keep);
     remarks.splice(0..0, nothing);
-    Ok((review, remarks))
+    Ok((review, told, remarks))
 }
 
 /// As "01-deckblatt.jpg" and "05-kapitel-1-fotos.jpg", so that they lie in order.
 fn write_pages(review: &Review, work: &Path, folder: &Path) -> Result<(), String> {
     std::fs::create_dir_all(folder).map_err(|e| not_written(folder, &e))?;
-    for (page, number) in review.pages().into_iter().zip(1..) {
+    for (page, number) in review.printed().into_iter().zip(1..) {
         let name = match page {
             ReviewPage::Cover => "deckblatt".to_owned(),
             ReviewPage::Numbers => "zahlen".to_owned(),

@@ -9,12 +9,18 @@ use unicode_normalization::UnicodeNormalization;
 use crate::facts::{Facts, STEEPEST};
 use crate::render::is_printable;
 
+mod another;
 mod chapter;
+mod margins;
 mod names;
+mod small;
 mod unsaid;
+mod wished;
 
-pub(crate) use chapter::{ChapterRules, Left, refers_back, split, without, worn};
+pub(crate) use another::{WITHOUT_WE, has_some, news_of, shared, speaks_of_us};
+pub(crate) use chapter::{ChapterRules, Left, count, holes, refers_back, split, without, worn};
 pub(crate) use unsaid::Unsaid;
+pub(crate) use wished::{Told, asks_for_less, is_about_its_length};
 
 // Also in the orders to the models.
 pub(crate) const CAPTION_WORDS: usize = 8;
@@ -23,6 +29,8 @@ pub(crate) const DAY_CHARS: usize = 420;
 pub(crate) const DAY_NUMBERS: usize = 3;
 pub(crate) const TITLE_CHARS: usize = 40;
 pub(crate) const EXAMPLE: &str = "Das ist ein Beispiel aus der Anweisung.";
+pub(crate) const REPEATED: &str = "Das ist der Wunsch selbst: Schreibe den Text, den er meint.";
+const ORDERED: &str = "Das ist eine Anweisung und kein Text: Schreibe, was war.";
 /// The most characters of a quote, also of a note that is printed as it is.
 pub const QUOTE_CHARS: usize = 160;
 const DAY_SENTENCES: std::ops::RangeInclusive<usize> = 2..=4;

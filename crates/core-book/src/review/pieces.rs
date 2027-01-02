@@ -201,7 +201,7 @@ pub(super) fn pieces(
         let photos = recorded.remove(&flight.values.id).unwrap_or_default();
         pieces.extend(of_flight(flight, photos));
     }
-    for (date, what, ids) in outdoor_days(input, home) {
+    for (date, what, ids) in outdoor_days(input.photos.iter(), home) {
         let Some(photos) = free.get_mut(&date) else {
             continue;
         };

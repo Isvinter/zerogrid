@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 pub trait Ground {
     /// Peaks, passes, huts and settlements within `within_m`, the nearest first.
     fn places(&self, at: [f64; 2], within_m: f64) -> Vec<Place>;
@@ -15,7 +17,7 @@ pub trait Ground {
 }
 
 /// Something with a name on the map.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Place {
     pub name: String,
     pub kind: PlaceKind,
@@ -24,7 +26,8 @@ pub struct Place {
     pub ele: Option<i32>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PlaceKind {
     Peak,
     Pass,

@@ -403,3 +403,113 @@ test("the same book opened again keeps its new text", async () => {
   rewrites.open("a");
   assert.equal(rewrites.at("title").text, "Am See");
 });
+
+// --- the chapters of a review, where the model can be stopped ------------------------------------
+
+function chapters() {
+  const [answers, stops] = [[], []];
+  const rewrites = new Rewrites(() => (answers.push(later()), answers.at(-1).promise), () => undefined, () => (stops.push(later()), stops.at(-1).promise));
+  rewrites.open("a");
+  return { rewrites, answers, stops };
+}
+
+test("the model that is stopped is still at work until it says so", async () => {
+  const { rewrites, answers, stops } = chapters();
+  rewrites.ask("2", 2, null);
+  void rewrites.stop("2");
+  assert.deepEqual([stops.length, rewrites.at("2"), rewrites.busy()], [1, { state: "writes", stopping: true }, true]);
+  // Once is enough, and it is only for the text that is written.
+  void rewrites.stop("2");
+  void rewrites.stop("1");
+  stops[0].resolve();
+  await settle();
+  assert.deepEqual([stops.length, rewrites.busy()], [1, true]);
+  // Nothing else can be asked for until then.
+  rewrites.ask("1", 1, null);
+  assert.equal(answers.length, 1);
+  answers[0].reject({ code: "review_rewrite_stopped" });
+  await settle();
+  assert.deepEqual([rewrites.at("2"), rewrites.busy(), rewrites.waiting(null)], [{ state: "stopped" }, false, []]);
+});
+
+test("a text that comes although the model was stopped is not wanted", async () => {
+  const { rewrites, answers } = chapters();
+  rewrites.ask("2", 2, null);
+  void rewrites.stop("2");
+  answers[0].resolve("Zu spät.");
+  await settle();
+  assert.deepEqual(rewrites.at("2"), { state: "stopped" });
+});
+
+test("a model that could not be stopped writes on", async () => {
+  const { rewrites, answers, stops } = chapters();
+  rewrites.ask("2", 2, null);
+  const stopped = rewrites.stop("2").catch((e) => e.code);
+  stops[0].reject({ code: "io" });
+  assert.equal(await stopped, "io");
+  assert.deepEqual(rewrites.at("2"), { state: "writes" });
+  answers[0].resolve("Neu.");
+  await settle();
+  assert.deepEqual(rewrites.at("2"), { state: "proposal", text: "Neu." });
+});
+
+test("for who left the review, or its account, the model is stopped and its text dropped", async () => {
+  for (const next of ["b", null]) {
+    const { rewrites, answers, stops } = chapters();
+    rewrites.ask("2", 2, null);
+    rewrites.open(next);
+    assert.deepEqual([stops.length, rewrites.busy()], [1, true]);
+    rewrites.open("a");
+    answers[0].resolve("Neu.");
+    await settle();
+    assert.deepEqual([rewrites.at("2"), rewrites.busy(), rewrites.waiting(null)], [undefined, false, []]);
+  }
+});
+
+test("who stops before the changes are stored, or leaves, asks nothing of the model", async () => {
+  const ways = {
+    stopped: (rewrites) => void rewrites.stop("2"),
+    "another review": (rewrites) => rewrites.open("b"),
+    "another account": (rewrites) => rewrites.open(null),
+    "the same one again": (rewrites) => (rewrites.open(null), rewrites.open("a")),
+  };
+  for (const [way, leave] of Object.entries(ways)) {
+    const [asked, stops, ready] = [[], [], later()];
+    const rewrites = new Rewrites(async (...its) => (asked.push(its), "Neu."), () => undefined, async () => void stops.push(1), () => ready.promise);
+    rewrites.open("a");
+    rewrites.ask("2", 2, null);
+    assert.deepEqual([rewrites.at("2"), rewrites.busy()], [{ state: "writes" }, true]);
+    leave(rewrites);
+    ready.resolve();
+    await settle();
+    // Nothing runs that could be stopped either.
+    assert.deepEqual([asked, stops, rewrites.busy()], [[], [], false], way);
+    assert.deepEqual(rewrites.at("2"), way === "stopped" ? { state: "stopped" } : undefined, way);
+  }
+});
+
+test("once the changes are stored the model writes, and can be stopped", async () => {
+  const [answers, stops, ready] = [[], [], later()];
+  const rewrites = new Rewrites(() => (answers.push(later()), answers.at(-1).promise), () => undefined, async () => void stops.push(1), () => ready.promise);
+  rewrites.open("a");
+  rewrites.ask("2", 2, null);
+  await settle();
+  assert.equal(answers.length, 0);
+  ready.resolve();
+  await settle();
+  void rewrites.stop("2");
+  assert.deepEqual([answers.length, stops.length], [1, 1]);
+  answers[0].reject({ code: "review_rewrite_stopped" });
+  await settle();
+  assert.deepEqual(rewrites.at("2"), { state: "stopped" });
+});
+
+test("the text of a chapter waits there while others are in sight", async () => {
+  const { rewrites, answers } = chapters();
+  rewrites.ask("2", 2, null);
+  rewrites.looked("0");
+  answers[0].resolve("Neu.");
+  await settle();
+  assert.deepEqual(rewrites.waiting("0"), [{ which: 2, ready: true }]);
+  assert.deepEqual(rewrites.at("2"), { state: "proposal", text: "Neu." });
+});

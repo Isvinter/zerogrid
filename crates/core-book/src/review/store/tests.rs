@@ -1,5 +1,5 @@
-//! Those of accounts, of a list, of a run, of a crash, of damaged files and of a second
-//! draft are in the parts.
+//! Those of accounts, of a list, of a run, of a crash, of damaged files, of a second draft
+//! and of changing a book are in the parts.
 
 mod accounts;
 mod changed;
@@ -7,6 +7,7 @@ mod copied;
 mod crashed;
 mod damaged;
 mod run;
+mod steps;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

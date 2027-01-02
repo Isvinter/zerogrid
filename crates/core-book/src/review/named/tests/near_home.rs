@@ -1,6 +1,7 @@
 //! Nobody learns from a book where its owner lives.
 
 use super::*;
+use crate::review::taken;
 
 /// A hike whose top is so many kilometres from home, with everything there.
 fn near_home(north: f64) -> Named {
@@ -79,8 +80,16 @@ fn the_settlements_near_home_are_known_so_that_no_text_says_them() {
         place(Town, "Ferndorf", km(16.0), None),
         place(Hut, "Haushütte", km(2.0), None),
     ];
-    assert_eq!(named(&input, map).near_home, ["Heimdorf", "Nebendorf"]);
+    assert_eq!(
+        named(&input, map.clone()).near_home,
+        ["Heimdorf", "Nebendorf"]
+    );
     let outline = outlined(&input, ReviewKind::Outdoor);
+    // Also alone, and of what a run makes the book from.
+    for input in [&input, &taken(&input, &outline)] {
+        let alone = names_near_home(input, &drawn(map.clone()));
+        assert_eq!(alone, ["Heimdorf", "Nebendorf"]);
+    }
     assert!(
         name_places(&input, &outline, &NoGround)
             .near_home

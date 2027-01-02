@@ -1,9 +1,11 @@
 //! The review of a year: what it is made of comes from the caller, as pure data.
 //! Places are always latitude and longitude here.
 
+mod again;
 mod along;
 mod areas;
 mod book;
+mod change;
 mod chapter_text;
 mod colours;
 mod company;
@@ -56,15 +58,19 @@ mod testing;
 mod texts;
 mod title;
 mod titles;
+mod told;
 mod town;
+mod unfit;
 mod way;
 mod words;
 mod writing;
 
+pub use again::{Attempt, Rewriting, rewrite_chapter, rewrite_chapter_in_steps};
 pub use book::{
-    Best, BetweenBars, ClosingPage, CoverPage, MonthBar, MostLine, NumbersPage, PhotoPage,
+    Best, BetweenBars, ClosingPage, CoverPage, MadeAs, MonthBar, MostLine, NumbersPage, PhotoPage,
     REVIEW_VERSION, Review, ReviewChapter, ReviewPage, SportLine, blank_pages,
 };
+pub use change::{PageActions, ReviewEdit, ReviewEditError, apply_review, page_actions};
 pub use chapter_text::{ChapterText, ChapterTexts, Reading};
 pub use colours::choose_review_colours;
 pub use covered::unrecorded_days;
@@ -72,20 +78,22 @@ pub use edit::{At, OutlineEdit, OutlineEditError, apply_outline};
 pub use fingerprint::fingerprint;
 pub use german::days_line;
 pub use input::{
-    Away, AwayPhoto, AwayRecording, Been, LinePoint, PhotoFrom, ReviewFlight, ReviewInput,
+    Away, AwayPhoto, AwayRecording, Been, LinePoint, Out, PhotoFrom, ReviewFlight, ReviewInput,
     ReviewPhoto, ReviewTour, Standing, thinned,
 };
-pub use make::{ReviewDone, ReviewHelpers, ReviewRun, produce_review};
+pub use make::{
+    ReviewDone, ReviewHelpers, ReviewRun, ToldAnew, produce_review, recordings_away, told_anew,
+};
 pub use map::{MapPage, MapView, map_page};
-pub use named::{KnownNames, Named, entitled, name_places, name_places_again};
+pub use named::{KnownNames, Named, entitled, name_places, name_places_again, names_near_home};
 pub use nouns::day_name;
-pub use numbers::{chapter_values, closing, day_values, numbers, until};
+pub use numbers::{Amounts, chapter_values, closing, day_values, numbers, until};
 pub use outline::{
     Chapter, ChapterKind, DayKind, Extent, LeftOut, OUTLINE_VERSION, Outline, OutlineDay,
     ReviewKind, ReviewOrder, outline,
 };
 pub use places::{Ground, Heights, NoGround, Place, PlaceKind};
-pub use render::{coarse, review_page, review_page_key, review_pdf};
+pub use render::{CutOff, coarse, cut_off, review_page, review_page_key, review_pdf};
 pub use renewed::renewed;
 pub use shortlist::{expected_pages, shortlist_review};
 pub use spread::{PlannedChapter, PlannedPage, PlannedPages, spread};
@@ -95,4 +103,6 @@ pub use store::{
 pub use story::{ReviewWriters, TextRun};
 pub use taken::{taken, without_away};
 pub use texts::{ChapterSource, write_review};
+pub use told::{ChapterTold, DayTold, PhotoTold, RecordedTold, ReviewTold, TOLD_VERSION, told_of};
+pub use unfit::{Labelled, none_for_review};
 pub use way::way_of;

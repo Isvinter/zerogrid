@@ -6,7 +6,7 @@
  * and `review-day-photos.ts` knows whose photos are unfolded.
  */
 import { visible } from "./action-bar";
-import type { Activity, BookModels, DayPhoto, OpenReview, ReviewList as List, ReviewRow } from "./api";
+import type { Activity, BookModels, DayPhoto, OpenReview, ReviewDay, ReviewList as List, ReviewRow } from "./api";
 import { make } from "./gear-form";
 import { t } from "./i18n";
 import { UnfoldedDays, type RowPhotos } from "./review-day-photos";
@@ -19,7 +19,7 @@ import { ReviewListNotices } from "./review-list-notices";
 import { RowsPlace } from "./review-list-place";
 import { GroupRow, type RowHost } from "./review-list-row";
 import { ReviewPhoto } from "./review-photo";
-import { pictureOf } from "./review-pictures";
+import { pictureAt, pictureOf } from "./review-pictures";
 
 logic.speakWith(t);
 
@@ -71,6 +71,8 @@ export class ReviewList {
     failed: (e) => this.host.photosFailed(e),
   });
   private readonly large: ReviewPhoto;
+  /** What a screen reader hears of a photo that was taken out, or in again. */
+  private readonly said = make("p", "unseen");
   private readonly menu: ListMenu;
   private readonly drag: DayDrag;
   private readonly rowHost: RowHost;
@@ -82,13 +84,20 @@ export class ReviewList {
     this.head.el.append(this.notices.lost);
     this.body.append(...this.notices.above, this.groups);
     this.pane.append(this.head.el, this.body);
-    this.large = new ReviewPhoto(this.pane, [this.head.el, this.body], (day, photo, focus) => {
-      if (!focus) return;
-      const key = this.unfolded.keyOf(day);
-      if (key !== null) this.place.focus(key, pictureOf(photo));
-      // It is gone, or the rows take nothing just now.
-      if (!this.pane.contains(document.activeElement)) this.leaveRows();
+    this.large = new ReviewPhoto(this.pane, [this.head.el, this.body], {
+      without: (day) => this.dayOf(this.unfolded.keyOf(day))?.photos_without ?? null,
+      // That it is out the head of the view says.
+      take: (day, photo, on) => this.take(this.unfolded.keyOf(day)!, photo, on, on),
+      back: (day, photo, focus) => {
+        if (!focus) return;
+        const key = this.unfolded.keyOf(day);
+        if (key !== null) this.place.focus(key, pictureOf(photo));
+        // It is gone, or the rows take nothing just now.
+        if (!this.pane.contains(document.activeElement)) this.leaveRows();
+      },
     });
+    this.said.setAttribute("role", "status");
+    this.pane.append(this.said);
     this.body.addEventListener("scroll", () => {
       if (visible(this.body)) this.scrolled = this.body.scrollTop;
     });
@@ -107,6 +116,7 @@ export class ReviewList {
       },
       unfolded: (key) => this.unfolded.of(key),
       large: (key, photo) => this.large.show(this.unfolded.of(key)!, photo),
+      take: (key, photo, on) => this.take(key, photo, on),
       rename: (key) => this.rename(key),
       renamed: (key, typed) => this.renamed(key, typed),
       typed: (key) => (this.shown === null ? null : host.edits.typed(this.shown.entry.id, "keywords", logic.chapterOf(key)!)),
@@ -134,7 +144,7 @@ export class ReviewList {
       accepts: (key, chapter) => this.list() !== null && logic.targetsOf(this.list()!, key).chapters.some(({ id }) => id === chapter),
       drop: (key, chapter) => void this.change(logic.move(key, chapter)),
       label: (key) => {
-        const day = this.list() && logic.dayOf(this.list()!, key);
+        const day = this.dayOf(key);
         return day ? `${day.when}, ${day.name}` : "";
       },
     });
@@ -184,6 +194,7 @@ export class ReviewList {
   /** Says what came of a change. */
   tell(told: string, isError = false): void {
     this.still(() => this.head.tell(told, isError));
+    this.large.tell(told, isError);
   }
 
   /** The book is made from the list as it is now: its rows take nothing until what this returns is called. */
@@ -276,6 +287,11 @@ export class ReviewList {
     return this.shown?.list ?? null;
   }
 
+  private dayOf(key: string | null): ReviewDay | null {
+    const list = this.list();
+    return key === null || list === null ? null : logic.dayOf(list, key);
+  }
+
   private askPhotos(key: string): Promise<RowPhotos | null> {
     const { id } = this.shown!.entry;
     return this.host.edits.ask(id, (now) => {
@@ -301,6 +317,18 @@ export class ReviewList {
       const sent = await this.host.edits.send(id, logic.leaveOut(key));
       // Words that were refused on the way count more.
       if (sent === "made" && this.shown?.entry.id === id && !this.head.saysError) this.tell(t("reviews.list.left_out"));
+    });
+  }
+
+  /** `says`: nothing else tells a screen reader what came of it. */
+  private take(key: string, photo: DayPhoto, on: boolean, says = true): void {
+    const named = pictureAt(photo, this.unfolded.of(key)?.photos ?? []);
+    void this.send(async (id) => {
+      const sent = await this.host.edits.send(id, logic.takePhoto(key, photo.id, on));
+      if (sent !== "made") return;
+      const told = t(on ? "reviews.list.photo.was_taken_in" : "reviews.list.photo.was_taken_out", { photo: named });
+      // Empty in between: the same once more would not be read out.
+      this.said.textContent = says ? told : "";
     });
   }
 
@@ -418,7 +446,7 @@ export class ReviewList {
     logic.placeRows(this.groups, groups, document.activeElement);
     held();
     if (focus !== null && before !== null) this.place.keepFocus(before, list, focus);
-    this.large.follow((day) => this.unfolded.keyOf(day) !== null);
+    this.large.follow();
     this.drag.follow((key) => keys.has(key));
     this.menu.follow();
   }

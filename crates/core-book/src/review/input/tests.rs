@@ -62,7 +62,7 @@ fn elevations_that_are_none_are_not_the_highest() {
 fn nothing_private_is_in_the_debug_output() {
     let tour = Uuid::from_u128(1);
     let time = LocalTime(1_373_702_400_000);
-    let input = ReviewInput {
+    let mut input = ReviewInput {
         tours: vec![ReviewTour {
             id: tour,
             activity: Activity::Hike,
@@ -133,9 +133,14 @@ fn nothing_private_is_in_the_debug_output() {
             begin: true,
             within: false,
         }],
+        out: Out::default(),
         unlabelled: 4,
         problems: vec!["Geheimproblem".into()],
     };
+    input
+        .out
+        .0
+        .insert((None, time.date()), input.photos.clone());
     let told = [
         format!("{input:?}"),
         format!("{:?}", input.tours),
@@ -153,6 +158,7 @@ fn nothing_private_is_in_the_debug_output() {
         }
     }
     assert!(told[0].contains("tours: 1") && told[0].contains("unlabelled: 4"));
+    assert!(told[0].contains("out: 1"), "{}", told[0]);
     assert!(told[1].contains("Counts") && told[1].contains("line: 3"));
     assert!(told[3].contains("words: 1"), "{}", told[3]);
 }

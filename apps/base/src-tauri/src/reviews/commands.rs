@@ -7,14 +7,16 @@
 use std::path::Path;
 
 use core_app::App;
-use core_book::review::{OutlineEdit, ReviewAsked};
+use core_book::review::{At, OutlineEdit, ReviewAsked, ReviewEdit, ReviewPage};
 use core_storage::Scope;
 use tauri::{AppHandle, Emitter, Manager};
 use uuid::Uuid;
 
-use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview, RowAt};
+use super::candidates::Candidates;
+use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview};
 use super::gathered::Sources;
 use super::job::{self, Work};
+use super::rewrite::Rewritten;
 use super::{Reviews, Started};
 use crate::account::Accounts;
 use crate::books::{Books, owner_of};
@@ -177,7 +179,7 @@ pub async fn review_remarks(handle: AppHandle, id: Uuid) -> CommandResult<Vec<St
 pub async fn review_day_photos(
     handle: AppHandle,
     id: Uuid,
-    at: RowAt,
+    at: At,
 ) -> CommandResult<Vec<DayPhoto>> {
     gathering(handle, move |reviews, from| {
         reviews.day_photos(from, id, at)
@@ -236,6 +238,91 @@ pub async fn review_change_list(handle: AppHandle, id: Uuid) -> CommandResult<Uu
     let draft = draft.await?;
     changed(&handle);
     Ok(draft)
+}
+
+/// Changes a finished review and gives it back. If it is refused, nothing changed:
+/// `review_not_in_book` for a page, a field or a photo that is not there, `review_changed` if
+/// another photo is there by now, `review_no_other`, `review_crop`, `review_no_proposal`,
+/// `review_too_long` with `most`, `review_photo` and `review_photo_gone` for a new one, and
+/// `book_busy` for the one that is being made. `reviews:changed` does not follow.
+///
+/// Of one that was made before it could be changed, the first change that brings other photos
+/// onto its pages takes some seconds. It is `book_busy` while anything is being made, and
+/// `review_values_away` while its tours have no values, as just after an update of Base.
+#[tauri::command]
+pub async fn review_change(
+    handle: AppHandle,
+    id: Uuid,
+    edit: ReviewEdit,
+) -> CommandResult<OpenReview> {
+    gathering(handle, move |reviews, from| {
+        reviews.change_book(from, id, edit)
+    })
+    .await
+}
+
+/// Takes back the last change of a finished review and gives it back; if there is none, it
+/// stays as it is. `book_busy` as for `review_change`.
+#[tauri::command]
+pub async fn review_undo(handle: AppHandle, id: Uuid) -> CommandResult<OpenReview> {
+    storing(handle, move |reviews, scope| reviews.undo(scope, id)).await
+}
+
+/// Makes a second one of a finished review and gives that back; an empty title is that of the
+/// first. `review_too_long` with `most`, `review_no_space`, `book_busy` as for
+/// `review_change`.
+#[tauri::command]
+pub async fn review_copy(handle: AppHandle, id: Uuid, title: String) -> CommandResult<OpenReview> {
+    let copy = storing(handle.clone(), move |reviews, scope| {
+        reviews.copy(scope, id, &title, &core_share::free_space)
+    });
+    let copy = copy.await?;
+    changed(&handle);
+    Ok(copy)
+}
+
+/// The photos a page of a finished review can have. Codes besides: `review_not_in_book`, also
+/// for a page that takes none, and `book_busy` as for `review_change`.
+#[tauri::command]
+pub async fn review_candidates(
+    handle: AppHandle,
+    id: Uuid,
+    page: ReviewPage,
+) -> CommandResult<Candidates> {
+    gathering(handle, move |reviews, from| {
+        reviews.candidates(from, id, page)
+    })
+    .await
+}
+
+/// Another text for a chapter of a finished review, which counts from 0; only proposed:
+/// nothing is stored. Takes a minute or so. `wish`: what the user wants of the text. Codes
+/// besides: `review_not_in_book`, `review_no_text` for a month, `wish_too_long` above
+/// [`core_book::WISH_CHARS`], `book_busy` while anything is being made, `book_rewriting`
+/// while another text is written, also of a book, `review_rewrite_stopped`,
+/// `review_values_away` as for `review_change`, `review_no_prover` if the model that judges
+/// cannot read, and those of the models: `no_model`, `not_here`, `ollama_silent`,
+/// `ollama_old`, `ollama_error`, `model_gone`.
+#[tauri::command]
+pub async fn review_rewrite(
+    handle: AppHandle,
+    id: Uuid,
+    chapter: usize,
+    wish: Option<String>,
+) -> CommandResult<Rewritten> {
+    // No job: a change of the account must not wait for the model.
+    let books = handle.clone();
+    gathering(handle, move |reviews, from| {
+        reviews.rewrite(from, &books.state::<Books>(), id, chapter, wish.as_deref())
+    })
+    .await
+}
+
+/// Stops the writing of a text for the open account; nothing happens if there is none. The
+/// answer of `review_rewrite` follows as soon as the model is done with its sentence.
+#[tauri::command]
+pub async fn review_rewrite_stop(handle: AppHandle) -> CommandResult<()> {
+    with_reviews(handle, |reviews, scope| reviews.stop_rewriting(scope)).await
 }
 
 /// Saves the review at `path`, to look at or for a printer, then with empty pages at its

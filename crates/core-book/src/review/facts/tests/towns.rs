@@ -55,6 +55,112 @@ fn a_way_is_told_by_the_photos_of_its_tour() {
     assert_eq!(told(Standing::PartlyCar, &there), "bei Musterstadt");
 }
 
+/// A bike ride from Musterstadt to Beispielau and then this one to Musterdorf, which begins so
+/// far from home, with a photo on its way and, if `seen`, one at its end.
+fn in_two(on_from: f64, second: ReviewTour, high: bool, seen: bool) -> String {
+    let mut made = Made::new(ChapterKind::Group);
+    made.chapter.keywords = "Eis".into();
+    let line = |from: f64, to: f64| {
+        let point = |far| LinePoint {
+            at: km(far),
+            ele: None,
+            time: None,
+        };
+        vec![point(from), point(to)]
+    };
+    let has_line = !second.line.is_empty();
+    let second = ReviewTour {
+        line: if has_line {
+            line(on_from, AWAY + 87.0)
+        } else {
+            Vec::new()
+        },
+        ..second
+    };
+    let mut places = vec![
+        town("Musterstadt", km(AWAY)),
+        town("Beispielau", km(AWAY + 9.0)),
+        town("Musterdorf", km(AWAY + 87.0)),
+    ];
+    if high {
+        places.insert(0, pass("Beispieljoch", km(AWAY + 50.0), None));
+    }
+    made.day(date(5, 1), BIKE)
+        .tour(second)
+        .tour(ReviewTour {
+            end: at(date(5, 1), 700),
+            line: line(AWAY, AWAY + 9.0),
+            ..ride(1, 1, 9e3, 90.0)
+        })
+        .places(places);
+    let mut photos = vec![(1, AWAY), (1, AWAY + 9.0), (2, AWAY + 50.0)];
+    photos.extend(seen.then_some((2, AWAY + 87.0)));
+    for ((tour, far), id) in photos.into_iter().zip(100..) {
+        let photo = photo(id, at(date(5, 1), 500 + id as i64), Some(km(far)));
+        made.photos(on(tour, vec![photo], &[far]));
+    }
+    let line = days(&made).pop().unwrap();
+    let (_, places) = line.split_once("; ").unwrap_or_default();
+    places.to_owned()
+}
+
+/// From 15:00 on.
+fn afternoon() -> ReviewTour {
+    ReviewTour {
+        start: at(date(5, 1), 900),
+        ..ride(2, 1, 9e4, 900.0)
+    }
+}
+
+#[test]
+fn a_ride_in_two_recordings_is_one_way() {
+    let whole = "Pass Beispieljoch; Orte: Musterstadt bis Musterdorf";
+    assert_eq!(in_two(AWAY + 9.0, afternoon(), true, true), whole);
+    // Nobody recorded some of the way.
+    assert_eq!(in_two(AWAY + 30.0, afternoon(), true, true), whole);
+}
+
+/// Else the text leads over the pass to a town that lies before it.
+#[test]
+fn the_way_of_one_tour_is_not_told_beside_the_pass_of_another() {
+    let with = |second: ReviewTour| {
+        (
+            in_two(AWAY + 9.0, second.clone(), true, true),
+            in_two(AWAY + 9.0, second, false, true),
+        )
+    };
+    let only = (
+        "Pass Beispieljoch".to_owned(),
+        "Orte: Musterstadt bis Beispielau".to_owned(),
+    );
+    // Another sport.
+    let mtb = ReviewTour {
+        activity: Activity::Mtb,
+        ..afternoon()
+    };
+    assert_eq!(with(mtb), only);
+    // Its points are not on this computer.
+    let unknown = ReviewTour {
+        line: Vec::new(),
+        ..afternoon()
+    };
+    assert_eq!(with(unknown), only);
+    // At the same time.
+    assert_eq!(with(ride(2, 1, 9e4, 900.0)), only);
+    // Too far away: who knows how they got there.
+    assert_eq!(in_two(AWAY + 40.0, afternoon(), true, true), only.0);
+    assert_eq!(in_two(AWAY + 40.0, afternoon(), false, true), only.1);
+    // Nobody knows where it ended.
+    assert_eq!(in_two(AWAY + 9.0, afternoon(), true, false), only.0);
+    assert_eq!(in_two(AWAY + 9.0, afternoon(), false, false), only.1);
+    // Partly by car nobody knows either how they came over the pass.
+    let by_car = ReviewTour {
+        standing: Standing::PartlyCar,
+        ..afternoon()
+    };
+    assert_eq!(with(by_car), (only.1.clone(), only.1));
+}
+
 #[test]
 fn one_town_is_no_way() {
     let bei = "bei Musterstadt";
@@ -67,6 +173,37 @@ fn one_town_is_no_way() {
     // Two tours, each at its own town.
     let two = [(1, AWAY), (2, AWAY + 9.0)];
     assert_eq!(told(Standing::Counts, &two), bei);
+}
+
+/// One after the other, and maybe by car from the first to the second.
+#[test]
+fn two_round_trips_are_no_way() {
+    let of = |high: bool| {
+        let mut made = Made::new(ChapterKind::Group);
+        made.chapter.keywords = "Eis".into();
+        made.day(date(5, 1), BIKE);
+        let mut places = vec![
+            town("Musterstadt", km(AWAY)),
+            town("Beispielau", km(AWAY + 9.0)),
+        ];
+        places.extend(high.then(|| peak("Beispielkogel", km(AWAY + 9.0), None)));
+        made.places(places);
+        for (id, far, from) in [(1, AWAY, 500), (2, AWAY + 9.0, 700)] {
+            let there = km(far);
+            let tour = ReviewTour {
+                start: at(date(5, 1), from),
+                end: at(date(5, 1), from + 60),
+                ..tour(id, Activity::Bike, date(5, 1), [there; 2])
+            };
+            made.tour(Made::with_values(tour, 9e3, 90.0));
+            let photo = photo(100 + id, at(date(5, 1), from + 30), Some(there));
+            made.photos(on(id, vec![photo], &[far]));
+        }
+        days(&made)
+    };
+    assert_eq!(of(false), ["1. Mai: mit dem Rad; bei Musterstadt"]);
+    // The peak was not there.
+    assert_eq!(of(true), ["1. Mai: mit dem Rad; Gipfel Beispielkogel"]);
 }
 
 #[test]

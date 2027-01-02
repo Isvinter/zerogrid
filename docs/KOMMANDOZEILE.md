@@ -482,12 +482,15 @@ an seinem eigenen Tag, bei der Tour, die zu dieser Zeit lief, oder bei keiner. V
 auseinander liegen, steht nur das beste im Buch.
 
 **Zuhause.** Dörfer und Städte im Umkreis von 15 km um dein Zuhause nennt der Rückblick nicht, außer sie stehen in
-deinen Stichworten. Weiler, Stadtteile, Gipfel und Hütten in der Nähe kann ein Kapiteltext aus einer Notiz übernehmen,
-ohne installierte Karten auch Dörfer und Städte. Bist du in dem Jahr umgezogen, kann noch der alte Ort als Zuhause
-gelten; dann steht der neue im Buch. Wo dein Zuhause
-ist, schließt er aus den Anfängen der Touren und den Orten der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht
-eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch
-stehen.“ Sieh das PDF dann besonders gut an, bevor du es weitergibst.
+deinen Stichworten. Wird ein Kapiteltext später mit einem Wunsch neu geschrieben, nennt er sie nie, auch nicht, wenn sie
+im Wunsch, in den Stichworten oder in deinem eigenen Text stehen. Willst du so einen Ort im Text haben, schreib ihn
+danach von Hand hinein. Heißt ein Ort wie ein gewöhnliches Wort (Berg, Au, Hof), erkennt ihn der Rückblick nur hinter
+„in“, „nach“ und Ähnlichem. Weiler, Stadtteile, Gipfel und Hütten in der Nähe kann ein Kapiteltext aus einer Notiz
+übernehmen, ohne installierte Karten auch Dörfer und Städte. Bist du in dem Jahr umgezogen, kann noch der alte Ort als
+Zuhause gelten; dann steht der neue im Buch. Wo dein Zuhause ist, schließt er aus den Anfängen der Touren und den Orten
+der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich
+nicht sicher erkennen; Orte in seiner Nähe können im Buch stehen.“ Sieh das PDF dann besonders gut an, bevor du es
+weitergibst.
 
 | Angabe | Wirkung |
 |---|---|
@@ -533,3 +536,22 @@ Ein zweiter Aufruf kopiert und fragt nur, was noch fehlt, auch mit anderen Angab
 gescheitert ist, versucht er noch einmal. Texte entstehen neu, wenn sich an ihrem Kapitel etwas geändert hat. Der
 Ordner muss neu, leer oder von einem früheren Rückblick sein, und Links darf er nicht enthalten. Ohne `--work` liegen die Kopien in einem vorläufigen Ordner `/tmp/zerogrid-rueckblick-…`,
 den das Programm am Ende löscht; nach Strg+C bleibt er liegen, und du kannst ihn löschen.
+
+**Einen Text neu schreiben.** `rueckblick-text` probiert an einem fertigen Rückblick aus, wie ein Kapiteltext mit einem
+anderen Anfang oder mit einem Wunsch klingt. Geschrieben und geprüft wird er wie der erste. Am Rückblick ändert sich
+nichts: Der Text von jetzt, der Vorschlag und die Tatsachen stehen danach in `neue-texte/kapitel-3.txt` im
+Arbeitsordner, mit einem Wunsch in `kapitel-3-wunsch.txt`, nach dem Namen seiner Datei. Darunter steht der Verlauf: jede
+Antwort des Modells und was dagegen sprach.
+
+```sh
+cargo run --release -p book-cli -- rueckblick-text --work ~/rueckblick-arbeit --kapitel 3 --wunsch ~/wunsch.txt
+```
+
+Der Wunsch ist eine Textdatei mit höchstens 300 Zeichen und kann fehlen. Was er von damals erzählt, gilt als wahr und
+soll in den Text: „Emma war am zweiten Tag dabei“ oder „Schreib, dass es Kuchen gab“. Alles andere ist eine Anweisung,
+etwa „kürzer“, „lustiger“ oder „mehr vom Essen“: Namen, Orte und Zahlen daraus dürfen in den Text, erfinden darf das
+Modell nichts dafür. Namen, Orte und Zahlen aus einem Satzteil mit „nicht“, „ohne“ oder „weglassen“ bleiben draußen, im
+Zweifel auch einmal zu viel. Als wahr gilt auch ein Kapiteltext, der von Hand geschrieben ist. `--foto-modell`,
+`--text-modell` und `--ollama` bedeuten dasselbe wie oben. Ohne die Kopie der Daten weiß dieser Befehl nicht, was nahe
+deinem Zuhause liegt: Ein Ort aus einer Notiz kann im Vorschlag stehen. Ein Arbeitsordner aus einer älteren Version
+braucht vorher noch einmal den Aufruf von `rueckblick`, mit dem er entstand.

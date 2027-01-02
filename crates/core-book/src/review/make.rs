@@ -11,17 +11,19 @@ use uuid::Uuid;
 
 use super::taken::still_there;
 use super::{
-    ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewWriters,
-    choose_review_colours, entitled, map_page, name_places, taken, without_away,
+    ChapterTexts, Ground, Named, Outline, Review, ReviewInput, ReviewOrder, ReviewTold,
+    ReviewWriters, choose_review_colours, entitled, map_page, name_places, taken, without_away,
 };
 use crate::BookError;
 use crate::model::Judge;
 use crate::work::{Done, Halt, OnGone, Stage, go_on};
 
+mod anew;
 mod filled;
 mod photos;
-mod placed;
 mod told;
+
+pub use anew::{ToldAnew, recordings_away, told_anew};
 
 /// What is finished of a review. What is in here is not done again.
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -72,10 +74,11 @@ pub struct ReviewHelpers<'a> {
 /// it, so that after a [`Halt`] the same call goes on. The same `done` gives the same
 /// review, down to the bytes of its PDF.
 ///
-/// Only chapters and days with a tick are in it, and nothing of what is left out, away for a
-/// while or not in `input` any more. A title of the user's own stays; all others get the
-/// name of their places. The id of the review is nil: whoever stores it gives it one. Also
-/// returns what the user should know of it, in German, without names and paths.
+/// Only chapters and days with a tick are in it, and nothing of what is left out, taken out,
+/// away for a while or not in `input` any more. A title of the user's own stays; all others
+/// get the name of their places. The id of the review is nil: whoever stores it gives it
+/// one. Also returns what is stored with it so that it can be changed, and what the user
+/// should know of it, in German, without names and paths.
 ///
 /// The folder `photos` must be there: that of a deleted review must not come back.
 #[allow(clippy::too_many_arguments)]
@@ -88,18 +91,18 @@ pub fn produce_review(
     helpers: &ReviewHelpers,
     done: &mut ReviewDone,
     run: &ReviewRun,
-) -> Result<(Review, Vec<String>), Halt> {
+) -> Result<(Review, ReviewTold, Vec<String>), Halt> {
     go_on(run.stop)?;
-    let here = without_away(outline, input);
-    let input = &taken(input, &here);
-    let outline = still_there(&here, input);
-    let named = name_places(input, &outline, ground);
-    let outline = &entitled(outline, &named);
+    let Gathered {
+        input,
+        outline,
+        named,
+    } = &Gathered::from(outline, input, ground);
     let source = Source {
         order,
         outline,
         input,
-        named: &named,
+        named,
         dir,
     };
     let mut remarks = outline.hints.clone();
@@ -107,14 +110,36 @@ pub fn produce_review(
     remarks.extend(chosen.remarks);
 
     go_on(run.stop)?;
-    let map = map_page(order.kind, input, outline, &named, ground, dir)?;
+    let map = map_page(order.kind, input, outline, named, ground, dir)?;
     go_on(run.stop)?;
     let (texts, problems) = source.texts(&helpers.writers, done, run)?;
     remarks.extend(problems);
     go_on(run.stop)?;
-    let mut review = source.filled(chosen.plan, chosen.photos, map, texts);
+    let (mut review, told) = source.filled(chosen.plan, chosen.photos, map, texts);
     choose_review_colours(&mut review);
-    Ok((review, remarks))
+    Ok((review, told, remarks))
+}
+
+/// What the list leaves of the year, without what is away for a while or gone, and with its
+/// names.
+struct Gathered {
+    input: ReviewInput,
+    outline: Outline,
+    named: Named,
+}
+
+impl Gathered {
+    fn from(outline: &Outline, input: &ReviewInput, ground: &dyn Ground) -> Gathered {
+        let here = without_away(outline, input);
+        let outline = still_there(&here, input);
+        let input = taken(input, &here);
+        let named = name_places(&input, &outline, ground);
+        Gathered {
+            outline: entitled(outline, &named),
+            input,
+            named,
+        }
+    }
 }
 
 /// What a review is made from, with the titles as they are printed.
