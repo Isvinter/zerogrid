@@ -137,6 +137,10 @@ export class ReviewWriter {
     const answers = make("div", "gear-actions review-write-answers");
     // At the end stands what does no harm: it takes the place of "Abbrechen" by itself when the text comes.
     answers.append(this.ask, this.takes, this.stop, this.keep, this.shut);
+    const places = make("p", "gear-note", t("reviews.write.places"));
+    places.id = "review-write-places";
+    this.wish.setAttribute("aria-describedby", places.id);
+    wish.el.append(places);
     this.area.append(wish.el, this.status, this.room, answers);
     this.el.append(this.open, this.area);
     this.open.addEventListener("click", () => this.unfold());

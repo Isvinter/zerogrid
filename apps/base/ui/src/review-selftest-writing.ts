@@ -41,10 +41,11 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     before = await stored();
     await unfold();
     const asks = document.activeElement === wish() && wish().value === "" && status() === t("reviews.write.about");
+    const places = text("review-write-places") === t("reviews.write.places") && wish().getAttribute("aria-describedby") === "review-write-places";
     // Without a wish.
     click($("review-write-ask"));
     await until("word of it", () => status() === t("reviews.write.nothing"), SHOWN_MS);
-    return allTrue({ asks, stays: (await stored()) === before && field("text").value === before, again: seen("review-write-ask"), focus: hasFocus() });
+    return allTrue({ asks, places, stays: (await stored()) === before && field("text").value === before, again: seen("review-write-ask"), focus: hasFocus() });
   });
 
   await run("stopped_while_the_model_writes", async () => {
@@ -117,7 +118,7 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     click($("review-write-keep"));
     click($("review-write-close"));
     const closed = !seen("review-write-wish") && document.activeElement === $("review-write");
-    await book.change(() => click($("review-undo")));
+    await book.undo();
     return allTrue({ still, there, in_sight, closed });
   });
 

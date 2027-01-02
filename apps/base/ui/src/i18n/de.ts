@@ -1966,6 +1966,7 @@ export const de = {
 
   "reviews.write": "Neu schreiben lassen …",
   "reviews.write.wish": "Was soll anders werden? (freiwillig)",
+  "reviews.write.places": "Orte nahe dem Zuhause kommen nur von Hand in den Text, nicht durch einen Wunsch.",
   "reviews.write.about": "Das dauert etwa eine Minute. Der Text bleibt, bis ein neuer übernommen ist.",
   "reviews.write.ask": "Schreiben lassen",
   "reviews.write.close": "Schließen",

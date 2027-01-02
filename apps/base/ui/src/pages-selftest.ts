@@ -63,13 +63,15 @@ export class PagesInSight<M extends Paged, O extends Work<M>> {
     return JSON.stringify(await this.made());
   }
 
-  /** The page in sight is the one the core has, with its places. */
-  async drawn(page: number = this.sight.at()): Promise<void> {
+  /** The page in sight is the one the core has, with its places; without `wanted` whichever it is by then. */
+  async drawn(wanted?: number): Promise<void> {
     const { at, spots, image } = this.sight;
     await untilCore(
       "the page as it is now",
       async () => {
         const made = await this.made();
+        const page = wanted ?? at();
+        if (page < 0) return false;
         const keys = placesOn(this.kind, made, page).map(({ key }) => key);
         const there = spots().map((spot) => spot.dataset.place!);
         const key = encodeURIComponent(made.pages[page]?.key ?? "none");
@@ -100,9 +102,17 @@ export class PagesInSight<M extends Paged, O extends Work<M>> {
     return this.made();
   }
 
+  /** Takes the last change back. It may lead to another page, and is told once it is there. */
+  async undo(press: () => void = () => click($(`${this.one}-undo`))): Promise<M> {
+    press();
+    await until("what was taken back", () => this.sight.said() !== "", SHOWN_MS);
+    await this.drawn();
+    return this.made();
+  }
+
   /** Takes so many changes back; whether it is then as it was. */
   async back(state: string, steps: number): Promise<boolean> {
-    for (let i = 0; i < steps; i++) await this.change(() => click($(`${this.one}-undo`)));
+    for (let i = 0; i < steps; i++) await this.undo();
     return (await this.state()) === state;
   }
 

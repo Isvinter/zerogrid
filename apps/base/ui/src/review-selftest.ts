@@ -247,7 +247,7 @@ async function restartSteps(tools: ReviewTools, kept: Kept): Promise<void> {
   await run("change_taken_back_after_a_restart", async () => {
     await openBook(view, kept.made);
     const book = new ReviewInSight(kept.made);
-    await book.change(() => click($("review-undo")));
+    await book.undo();
     await undone(t("calendars.changed.colour"));
     return !(await book.open()).undo;
   });

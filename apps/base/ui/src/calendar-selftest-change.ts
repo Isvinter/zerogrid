@@ -174,7 +174,7 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     const calendar = now();
     const before = await calendar.state();
     await calendar.change(() => click($("calendar-colour")));
-    await calendar.change(() => ctrlZ());
+    await calendar.undo(ctrlZ);
     await undone(t("calendars.changed.colour"));
     const back = (await calendar.state()) === before;
     // Nothing is left to take back, and the button goes.
@@ -387,7 +387,7 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     const chosen_there = chosen() === "empty:0";
     for (const [page, count] of steps) {
       await calendar.go(page);
-      for (let i = 0; i < count; i++) await calendar.change(() => click($("calendar-undo")));
+      for (let i = 0; i < count; i++) await calendar.undo();
     }
     return allTrue({ still, nothing, later, chosen_there, back: (await calendar.state()) === before });
   });
@@ -402,7 +402,7 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     const hidden = !has(await calendar.change(() => click(emma!))) && !emma!.checked;
     const focus = document.activeElement === emma;
     // A tick has nothing of its own to take back.
-    const shows = has(await calendar.change(() => ctrlZ()));
+    const shows = has(await calendar.undo(ctrlZ));
     await undone(t("calendars.changed.hidden"));
     await until("the tick", () => emma!.checked);
     return allTrue({ hidden, focus, shows, back: (await calendar.state()) === before });
@@ -430,7 +430,7 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     });
     await calendar.change(() => click(emma!));
     const cleared = said() === "";
-    await calendar.change(() => ctrlZ());
+    await calendar.undo(ctrlZ);
     await undone(t("calendars.changed.hidden"));
     // What was said of the undo goes with the next tick.
     await calendar.change(() => click(emma!));
@@ -460,7 +460,7 @@ export async function changeSteps({ run }: CalendarTools, now: () => InSight, ye
     await calendar.drawn();
     await until("no news", () => $("calendar-news").childElementCount === 0 && ticks().length === 3);
     const after = focused() === "calendar-sheet-title";
-    await calendar.change(() => ctrlZ());
+    await calendar.undo(ctrlZ);
     await undone(t("calendars.changed.own"));
     const back = (await entries()) === had && text("calendar-news").includes(t("calendars.changed"));
     await calendar.change(() => click($("calendar-take")));
@@ -489,6 +489,6 @@ async function emptied(calendar: InSight, page: number): Promise<number> {
 
 /** Takes back whatever was done since `state`. */
 async function allBack(calendar: InSight, state: string): Promise<void> {
-  for (let i = 0; i < 12 && (await calendar.state()) !== state; i++) await calendar.change(() => click($("calendar-undo")));
+  for (let i = 0; i < 12 && (await calendar.state()) !== state; i++) await calendar.undo();
   if ((await calendar.state()) !== state) throw new Error("the calendar is not as it was");
 }

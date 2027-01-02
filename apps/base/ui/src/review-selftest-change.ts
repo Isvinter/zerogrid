@@ -154,7 +154,7 @@ async function pageSteps({ run }: ReviewTools, now: () => ReviewInSight): Promis
     await until("the page that came back", () => at() === on + 1, SHOWN_MS);
     await book.drawn(on + 1);
     await undone(t("reviews.changed.removed"));
-    await book.change(() => ctrlZ());
+    await book.undo(ctrlZ);
     await undone(t("reviews.changed.inserted"));
     return allTrue({ there, inserted, gone, removed, once, back: (await book.state()) === before }, { sent });
   });
@@ -315,7 +315,7 @@ async function photoSteps({ run }: ReviewTools, now: () => ReviewInSight): Promi
     await book.change(() => click($("review-crop-automatic")));
     const automatic = !(await crop()).crop_edited;
     pressKey("Escape");
-    for (let i = 0; i < 6 && (await book.state()) !== before; i++) await book.change(() => click($("review-undo")));
+    for (let i = 0; i < 6 && (await book.state()) !== before; i++) await book.undo();
     return allTrue({ automatic, back: (await book.state()) === before });
   });
 
