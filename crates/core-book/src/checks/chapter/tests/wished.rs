@@ -53,6 +53,24 @@ fn a_wish_may_be_short_but_no_order_is_a_text() {
     assert!(short.whole("Am Hafen gab es Eis.").is_ok());
     let reason = short.whole("Es gab das Eis.").unwrap_err();
     assert!(reason.contains("5 bis 55 Wörter"), "{reason}");
+    // So few words have few of the little ones by which one knows a language.
+    for text in [
+        "Fünf Tage im Sattel. Müde, aber glücklich.",
+        "Fünf Tage Gegenwind, müde, aber glücklich.",
+    ] {
+        let rules = ChapterRules {
+            wish: "Wir waren müde, aber glücklich.",
+            ..rules("Fünf Tage mit dem Rad. Gegenwind")
+        };
+        assert_eq!(rules.whole(text).map(|all| all.join(" ")), Ok(text.into()));
+    }
+    for other in [
+        "Five days on a bike, tired and happy.",
+        "Cinq jours en selle, fatigués mais heureux.",
+    ] {
+        let reason = short.whole(other).unwrap_err();
+        assert_eq!(reason, "Schreibe auf Deutsch.", "{other}");
+    }
     let order = format!("Erwähne den Hafen und das Eis. {GOOD}");
     assert_eq!(short.whole(&order), Err(ORDERED.into()));
     assert_eq!(short.rest(&order).sentences.len(), 3);

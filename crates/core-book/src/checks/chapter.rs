@@ -198,16 +198,21 @@ fn feeling(word: &str) -> Option<&'static str> {
     start.map(|(_, feeling)| *feeling)
 }
 
-/// The text without what a model puts around it, if it is German.
+/// The text without what a model puts around it, if it is German. One with fewer words than a
+/// chapter has without a wish has fewer of the common ones.
 fn german(text: &str) -> Result<String, String> {
     const COMMON: &str = "der die das den dem ein eine einen einem einer es und im am auf mit zu \
-                          zum zur war ist nach von vor bis nicht sich";
+                          zum zur war ist nach von vor bis nicht sich aber durch über";
     let text = clean(text)?;
     let lower = text.to_lowercase();
     let common = |word: &&str| COMMON.split_whitespace().any(|w| w == *word);
-    match words(&lower).filter(common).count() {
-        0..2 => Err("Schreibe auf Deutsch.".into()),
-        _ => Ok(text),
+    let least = match count(&text) < *CHAPTER_WORDS.start() {
+        true => 1,
+        false => 2,
+    };
+    match words(&lower).filter(common).count() >= least {
+        true => Ok(text),
+        false => Err("Schreibe auf Deutsch.".into()),
     }
 }
 

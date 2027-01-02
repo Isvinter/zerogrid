@@ -24,7 +24,13 @@ pub(crate) fn news_of(told: &str, facts: &str, now: &str) -> Vec<String> {
         // Names, things and numbers say it; the verb may be another one.
         let things = |word: &&str| !word.starts_with(char::is_lowercase);
         let named: Vec<&str> = all.iter().copied().filter(things).collect();
-        let all = if named.is_empty() { all } else { named };
+        // A number alone does not: the text may have it in letters.
+        let is_number = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit());
+        let all = if named.iter().all(is_number) {
+            all
+        } else {
+            named
+        };
         all.into_iter().map(folded).collect::<BTreeSet<String>>()
     };
     let both = of(&format!("{facts}\n{now}"));
@@ -157,6 +163,10 @@ mod tests {
                 false,
             ),
             ("Später war Oma da", "Später gab es Eis.", false),
+            // A number may be told in letters.
+            ("am 2. tag gabs regen", "Am zweiten Tag gab es Regen.", true),
+            ("am 2. tag gabs regen", "Am zweiten Tag gab es Eis.", false),
+            ("es hatte 30 grad", "Bei 30 Grad gab es Eis.", true),
         ] {
             let news = news_of(wish, FACTS, NOW);
             assert_eq!(has_some(text, &news), has, "{wish}: {text} {news:?}");

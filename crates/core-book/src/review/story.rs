@@ -318,8 +318,12 @@ impl Desk<'_> {
             };
             stand.headless |= draft.reading.headless;
             let stand = draft.subject.if_new(stand.with_a_beginning().sentences);
-            let stand = stand.unwrap_or_default();
+            let mut stand = stand.unwrap_or_default();
             let subject = draft.subject;
+            let written_again = subject.again.as_ref();
+            if written_again.is_some_and(|again| again.is_remnant(&stand, &answer)) {
+                stand.clear();
+            }
             let holes = holes(&answer, &stand);
             let has_wished = subject.has_wished(&stand);
             let best = subject.worth(&draft.reading.best, draft.holes);

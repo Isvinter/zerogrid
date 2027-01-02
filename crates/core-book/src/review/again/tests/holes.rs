@@ -154,3 +154,47 @@ fn a_sentence_that_was_not_read_leaves_a_hole() {
         "{order}"
     );
 }
+
+/// Who tells something gets it, or learns that it did not work, but not their text cut short.
+#[test]
+fn what_is_left_of_the_old_text_without_the_wish_is_none() {
+    let told = chapter();
+    let now = text(&[START, END]);
+    let inn = "Am Ende kam eine Wirtschaft, und dort gab es Suppe für alle.";
+    let refuses = |_: &str, sentence: &str| !sentence.contains("Suppe");
+    let holed = &*text(&[START, inn]);
+    let near_home = ["Heimdorf".to_owned()];
+    for wish in [
+        "Wir haben in der Wirtschaft Suppe gegessen",
+        // What can not be in it, as it names a place near home.
+        "In Heimdorf gab es Suppe",
+    ] {
+        let of_it = Rewriting {
+            near_home: &near_home,
+            ..of(&told, &now, Some(wish))
+        };
+        let answer = again(&of_it, &[holed; 3], refuses);
+        assert_eq!(answer.text, None, "{wish}");
+    }
+    // Shorter is what was asked for here.
+    let answer = again(&of(&told, &now, Some("kürzer")), &[holed; 3], refuses);
+    assert_eq!(answer.text.as_deref(), Some(START));
+    // And this is not the old text.
+    let wish = Some("Wir haben in der Wirtschaft Suppe gegessen");
+    let other = &*text(&[GOOD, inn]);
+    let answer = again(&of(&told, &now, wish), &[other; 3], refuses);
+    assert_eq!(answer.text.as_deref(), Some(GOOD));
+}
+
+/// "Fünf Tage im Sattel." is no chapter, whatever was wished for.
+#[test]
+fn a_word_or_two_are_no_text() {
+    let told = chapter();
+    let few = "Es gab Eis.";
+    let refuses = |_: &str, sentence: &str| !sentence.contains("Suppe");
+    let holed = &*text(&[few, "Später gab es am Hafen auch noch Suppe."]);
+    for wish in ["kürzer", "Es gab Suppe"] {
+        let answer = again(&of(&told, PLAIN, Some(wish)), &[holed; 3], refuses);
+        assert_eq!(answer.text, None, "{wish}");
+    }
+}

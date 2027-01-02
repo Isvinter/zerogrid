@@ -17,6 +17,8 @@ use crate::write::{Wish, one_line, without_marks};
 
 /// So many words at the start of two texts make them begin alike.
 const BEGINNING: usize = 2;
+/// A text of fewer words is none, whatever was wished for.
+const FEWEST: usize = 5;
 /// A text that has more than so many of a hundred words as they stand in the one of now is
 /// nearly that one. Twelve that a model wrote without a wish had 0 to 27 (four of them), 52 to
 /// 60 (three) and 72 to 90 (five); those with 90 had only a few other words.
@@ -168,7 +170,7 @@ impl Again {
     }
 
     /// Why these sentences are no other text, if they are none: they are that of now, only
-    /// a part of it although nobody wished for that, or the wish itself.
+    /// a part of it although nobody wished for that, the wish itself, or a word or two.
     pub fn is_old(&self, sentences: &[String]) -> Option<String> {
         let text = sentences.join(" ");
         let now = split(&self.now);
@@ -176,7 +178,19 @@ impl Again {
         if same(&text, &self.now) || self.wish.is_empty() && sentences.iter().all(is_there) {
             return Some("Diesen Text gibt es schon: Schreibe einen anderen.".to_owned());
         }
+        if text.split_whitespace().count() < FEWEST {
+            return Some("Das ist zu kurz: Schreibe ganze Sätze.".to_owned());
+        }
         self.wish.not_repeated(text).err()
+    }
+
+    /// Whether these are only sentences of the text of now, as the others of this `answer`
+    /// fell. Who tells something does not want their text cut short instead.
+    pub fn is_remnant(&self, sentences: &[String], answer: &[String]) -> bool {
+        let tells = !(self.news.is_empty() && self.held.is_empty());
+        let now = split(&self.now);
+        let is_there = |sentence: &String| now.iter().any(|other| same(other, sentence));
+        tells && sentences.len() < answer.len() && sentences.iter().all(is_there)
     }
 
     pub fn has_wished(&self, text: &str) -> bool {
