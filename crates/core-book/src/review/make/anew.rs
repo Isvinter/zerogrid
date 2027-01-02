@@ -29,7 +29,8 @@ pub fn recordings_away(outline: &Outline, input: &ReviewInput) -> Vec<Uuid> {
 /// its list, which is as it was; of the year all may be gone that is not there any more.
 ///
 /// Where photos are away their days stay with what was recorded on them. Nobody knows the
-/// places of these photos then, and a page with one of them gets none.
+/// places of these photos then, nor for sure those of a day with a recording that is away: a
+/// page with one of them gets none.
 pub fn told_anew(
     review: &Review,
     outline: &Outline,
@@ -39,25 +40,28 @@ pub fn told_anew(
     let ids = printed(outline);
     let recordings = away_of(&ids, input);
     let photos = input.away.photos.iter().map(|photo| photo.id);
-    let photos: HashSet<Uuid> = photos.filter(|id| ids.contains(id)).collect();
+    let mut photos: HashSet<Uuid> = photos.filter(|id| ids.contains(id)).collect();
     let Gathered {
         input,
         outline,
         named,
     } = Gathered::from(outline, &input.with_photos_away(), ground);
     let mut told = told_of(review, &outline, &input, &named);
+    let is_whole = recordings.is_empty() && photos.is_empty();
+    // What was taken on a recording that is away is as if nobody had recorded it: a photo from
+    // the air would be of the peak below.
+    photos.extend(recordings.iter().flat_map(|one| &one.photos));
     for day in told.chapters.iter_mut().flat_map(|of| &mut of.days) {
-        for photo in &mut day.photos {
-            photo.is_away = photos.contains(&photo.id);
-        }
         let mut recorded = recordings.iter();
-        day.is_in_part = day.photos.iter().any(|photo| photo.is_away)
-            || recorded.any(|one| (one.start.date()..=one.end.date()).contains(&day.date));
+        // Nobody knows either whether others of that day are from there.
+        let is_recorded =
+            recorded.any(|one| (one.start.date()..=one.end.date()).contains(&day.date));
+        for photo in &mut day.photos {
+            photo.is_away = is_recorded || photos.contains(&photo.id);
+        }
+        day.is_in_part = day.photos.iter().any(|photo| photo.is_away);
     }
-    ToldAnew {
-        told,
-        is_whole: recordings.is_empty() && photos.is_empty(),
-    }
+    ToldAnew { told, is_whole }
 }
 
 /// All that is on the days of a list that are in the book, photos and recordings.

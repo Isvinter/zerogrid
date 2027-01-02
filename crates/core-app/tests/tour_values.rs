@@ -339,6 +339,7 @@ fn flights_are_left_alone() {
             duration_s: None,
         })
         .unwrap();
+    assert!(!app.has_values_coming(flight).unwrap());
     execute(
         &dir,
         "UPDATE tracks SET sections_json = NULL WHERE id = ?1",
@@ -552,6 +553,26 @@ fn it_is_known_which_tours_get_values() {
     assert_eq!(app.refresh_tour_values().unwrap().recomputed, 0);
     assert!(!app.has_values_coming(tour).unwrap());
     assert!(!app.has_values_coming(Uuid::nil()).unwrap());
+}
+
+/// Its values are there, but who asks could not read its points, and no refresh mends that.
+#[test]
+fn a_tour_that_cannot_be_read_has_no_values_coming() {
+    let dir = temp_dir("values-unreadable");
+    let app = open(&dir);
+    let tour = import_outside(&app).id;
+    app.refresh_tour_values().unwrap();
+    let change = |sql: &str| {
+        let conn = rusqlite::Connection::open(dir.join("app.sqlite")).unwrap();
+        conn.pragma_update(None, "foreign_keys", false).unwrap();
+        assert_eq!(conn.execute(sql, [tour]).unwrap(), 1, "{sql}");
+    };
+    assert!(app.has_values_coming(tour).unwrap());
+    change("UPDATE track_segments SET id = CAST(id || x'00' AS BLOB) WHERE track_id = ?1");
+    assert!(!app.has_values_coming(tour).unwrap());
+    assert_eq!(app.refresh_tour_values().unwrap(), ValuesRefresh::default());
+    change("UPDATE track_segments SET id = substr(id, 1, 16) WHERE track_id = ?1");
+    assert!(app.has_values_coming(tour).unwrap());
 }
 
 /// Puts `values` as the section values of the tour `id` at the server, as a

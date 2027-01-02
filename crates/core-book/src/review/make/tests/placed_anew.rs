@@ -9,7 +9,7 @@ use super::placed::on_one_page;
 use super::*;
 use crate::review::edit::testing::{lose_values, unplug};
 use crate::review::home::metres;
-use crate::review::testing::{at, photo};
+use crate::review::testing::{at, flight, photo};
 use crate::review::told::{tell, told_of};
 use crate::review::{DayKind, OutlineDay, PhotoFrom, PlaceKind, ReviewPhoto};
 
@@ -20,6 +20,7 @@ const TOP: f64 = 140.0;
 /// A peak that is clearly higher.
 const HIGHER: f64 = 160.0;
 const HIKE: u128 = 900;
+const FLIGHT: u128 = 901;
 
 /// Two villages and two peaks.
 struct Valley;
@@ -78,13 +79,14 @@ fn told_twice(input: &ReviewInput, page: &[u128], lose: impl Fn(&mut ReviewInput
     let dates: BTreeSet<Date> = taken.filter(|date| *date < november).collect();
     let days = dates.into_iter().map(|date| {
         let tours = input.tours.iter().filter(|t| t.start.date() == date);
+        let flights = input.flights.iter().filter(|f| f.start.date() == date);
         let photos = input.photos.iter();
         let photos = photos.filter(|photo| photo.offer.taken.date() == date);
         OutlineDay {
             date,
             what: DayKind::Mountains,
             tours: tours.map(|tour| tour.id).collect(),
-            flights: Vec::new(),
+            flights: flights.map(|flight| flight.values.id).collect(),
             photos: photos.map(|photo| photo.offer.id).collect(),
             ticked: true,
         }
@@ -155,6 +157,27 @@ fn a_photo_without_a_place_is_not_of_the_only_one_that_is_left() {
         input.away.recordings[0].line.clear();
     };
     assert_eq!(told_twice(&input, &[1, 2, 3], lose), ["", ""]);
+}
+
+/// Nobody knows then that they were taken from the air, and not on the peak below.
+#[test]
+fn photos_from_a_flight_that_is_away_are_of_no_peak() {
+    let on_it = PhotoFrom::Flight(Uuid::from_u128(FLIGHT));
+    let mut photos = taken(1, 20, &[Some(TOP); 2]);
+    // By the wrong clock of its camera.
+    photos.extend(taken(3, 21, &[Some(TOP); 2]));
+    photos.iter_mut().for_each(|photo| photo.from = on_it);
+    // Somebody flew on that day, so these may be from there too.
+    photos.extend(taken(5, 20, &[Some(TOP); 2]));
+    photos.extend(taken(7, 22, &[Some(A); 2]));
+    let mut input = of(photos);
+    input.flights.push(flight(FLIGHT, date(8, 20), km(B)));
+    let lose = |input: &mut ReviewInput| lose_values(input, |id| id == FLIGHT);
+    for page in [[1, 2], [3, 4], [5, 6]] {
+        assert_eq!(told_twice(&input, &page, lose), ["", ""], "{page:?}");
+    }
+    // On another day it does not matter.
+    assert_eq!(told_twice(&input, &[7, 8], lose), ["Adorf", "Adorf"]);
 }
 
 /// What is known of the photos on it stays true.

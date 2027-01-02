@@ -65,7 +65,8 @@ pub struct PhotoTold {
     pub strip: Option<String>,
     /// Whether anybody knows where it was taken.
     pub has_place: bool,
-    /// It was away itself, so its file may say where. As with [`DayTold::is_in_part`].
+    /// It was away itself, so its file may say where, or a recording of its day was, and it
+    /// may be from there. As with [`DayTold::is_in_part`].
     #[serde(skip)]
     pub is_away: bool,
 }

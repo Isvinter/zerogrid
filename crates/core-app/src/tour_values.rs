@@ -6,7 +6,7 @@
 use core_maps::{InstalledRegion, Layer};
 use core_storage::TrackRecord;
 use core_track::{
-    EnergyBlocks, SECTION_RULES_VERSION, StatsParams, TourValues, Track, TrackStats,
+    Activity, EnergyBlocks, SECTION_RULES_VERSION, StatsParams, TourValues, Track, TrackStats,
     compute_section_stats, section_blocks, tour_values,
 };
 use serde::Serialize;
@@ -162,8 +162,9 @@ impl App {
 
     /// Whether a tour of the open account that had no values has some by now, or gets them
     /// from [`App::refresh_tour_values`]. Not if that leaves it alone, as with values of newer
-    /// rules in a shape this build cannot read, or stores none. As slow as the refresh of
-    /// this one tour, whose values nobody knows before.
+    /// rules in a shape this build cannot read, or stores none; nor if its points cannot be
+    /// read, whatever is stored, nor for a flight. As slow as the refresh of this one tour,
+    /// whose values nobody knows before.
     pub fn has_values_coming(&self, id: Uuid) -> Result<bool, AppError> {
         let stamp = terrain_stamp(&self.shared.maps);
         let (record, track) = {
@@ -172,7 +173,8 @@ impl App {
                 let segments = inner.storage.segment_counts()?.get(&id).copied();
                 let fits = segments.zip(record.sections.as_ref());
                 if fits.is_some_and(|(segments, sections)| sections.fits(segments)) {
-                    return Ok(true);
+                    let is_tour = record.activity != Activity::Flight;
+                    return Ok(is_tour && inner.storage.load_track(id).is_ok());
                 }
             }
             let to_check = inner.storage.tours_to_check(stamp, SECTION_RULES_VERSION)?;
