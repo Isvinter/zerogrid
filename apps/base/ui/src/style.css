@@ -1021,6 +1021,7 @@ body.book-moving, body.book-moving .book-spot { cursor: grabbing; user-select: n
 #review-write-proposed { height: 11.2em; overflow-y: auto; }
 #review-write-proposed:focus:not(:focus-visible) { outline: none; }
 /* At the edge stands what does no harm: "Nicht übernehmen" takes the place of "Abbrechen". */
+.review-write-area { margin-bottom: var(--zg-space-2); }
 .review-write-answers > :is(#review-write-stop, #review-write-keep, #review-write-close) { margin-left: auto; }
 .review-write-answers > [aria-disabled="true"] { opacity: 0.5; cursor: default; }
 #review-edit .page-undo { flex-wrap: nowrap; align-items: center; min-height: 32px; }

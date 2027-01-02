@@ -1911,10 +1911,10 @@ export const de = {
   "reviews.pdf.coarse.many": "{n} Fotos sind zu grob für einen guten Druck.",
 
   "reviews.hint.empty": "Auf dieser Seite ist kein Foto. So kommt sie nicht ins PDF.",
-  "reviews.hint.long.title": "Der Titel ist zu lang für die Seite und endet mit „…“.",
-  "reviews.hint.long.below": "Die „Zeile darunter“ ist zu lang für die Seite und endet mit „…“.",
-  "reviews.hint.long.text": "Der Text ist zu lang für die Seite und endet mit „…“.",
-  "reviews.hint.long.place": "Der Ort ist zu lang für die Seite und endet mit „…“.",
+  "reviews.hint.long.title": "Der Titel ist zu lang für die Seite und endet mit\u00a0„…“.",
+  "reviews.hint.long.below": "Die „Zeile darunter“ ist zu lang für die Seite und endet mit\u00a0„…“.",
+  "reviews.hint.long.text": "Der Text ist zu lang für die Seite und endet mit\u00a0„…“.",
+  "reviews.hint.long.place": "Der Ort ist zu lang für die Seite und endet mit\u00a0„…“.",
 
   "reviews.edit": "Diese Seite ändern",
   "reviews.edit.hint.photos": "Zum Ändern auf der Seite anklicken: ein Foto oder ein leeres Feld.",
