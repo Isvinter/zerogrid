@@ -52,7 +52,7 @@ pub fn has_past_form(sentence: &str) -> bool {
         is_verb
             && (is_strong(&folded(all[at]))
                 || is_weak(&all, at)
-                || of_it && is_participle(&all, at))
+                || of_it && is_participle(&folded(all[at])))
     })
 }
 
@@ -77,32 +77,24 @@ fn is_weak(all: &[&str], at: usize) -> bool {
     };
     let before = folded(all[before]);
     let adjective = word.trim_end_matches('n').trim_end_matches('e');
-    stem.len() > 1
-        && (!stem.ends_with('s') || stem.ends_with("ss"))
+    (!stem.ends_with('s') || stem.ends_with("ss"))
         && !is(NOT_PAST, &word)
         && !is(IN_T, adjective)
         && !is(BEFORE_OTHERS, &before)
-        // "das schmeckte allen", but not "das verrückte Zelt"
-        && !(before == "das" && noun_follows(all, at))
 }
 
-fn is_participle(all: &[&str], at: usize) -> bool {
-    let word = folded(all[at]);
-    let has_ge = word.starts_with("ge") || without_prefix(&word).any(|it| it.starts_with("ge"));
-    let begins = has_ge || starts(WITHOUT_GE, &word) || word.ends_with("iert");
-    // "einen gemütlichen Ton"
-    let ends = word.ends_with('t') || word.ends_with("en") && !noun_follows(all, at);
-    word.len() > 5 && begins && ends && !is(NO_PARTICIPLES, &word)
+fn is_participle(word: &str) -> bool {
+    let has_ge = word.starts_with("ge") || without_prefix(word).any(|it| it.starts_with("ge"));
+    let begins = has_ge || starts(WITHOUT_GE, word) || word.ends_with("iert");
+    let ends = word.ends_with('t') || word.ends_with("en");
+    // Not "erst" and "gegen".
+    word.len() > 5 && begins && ends && !is(NO_PARTICIPLES, word)
 }
 
 /// What is left of a word behind each start that it may have, as in "losging".
 fn without_prefix(word: &str) -> impl Iterator<Item = &str> {
     let prefixes = PREFIXES.split_whitespace();
     prefixes.filter_map(|prefix| word.strip_prefix(&*folded(prefix)))
-}
-
-fn noun_follows(all: &[&str], at: usize) -> bool {
-    all.get(at + 1).is_some_and(|next| is_noun(next))
 }
 
 fn is_noun(word: &str) -> bool {

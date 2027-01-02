@@ -202,7 +202,9 @@ fn without_ordered(clause: &str) -> String {
         return clause.to_owned();
     }
     let tokens: Vec<&str> = clause.split_whitespace().collect();
-    let of_a_way = |token: &str| words(token).any(|word| is_far(&word.to_lowercase()));
+    // Also "80km".
+    let unit = |word: &str| word.trim_start_matches(char::is_numeric).to_lowercase();
+    let of_a_way = |token: &str| words(token).any(|word| is_far(&unit(word)));
     let stays = |at: &usize| {
         let next = tokens.get(at + 1);
         let is_known = *at > 0 && is(DEFINITE, &first(tokens[at - 1]));

@@ -161,6 +161,8 @@ fn a_wish_that_wants_a_place_near_home_out_keeps_it_out() {
         "Nenne Heimdorf: Musterau",
         "Erwähne Heimdorf (Musterau)",
         "Erwähne Heimdorf. Allgemein halten.",
+        "Erwähne Heimdorf. Und zwar 'im Nachbardorf'.",
+        "Erwähne Heimdorf. Unser Wohnort eben.",
         "Erwähne Heimdorf als 'Nachbarort'",
         "Erwähne Heimdorf, sprich von 'daheim'",
         "Erwähne Heimdorf? Ich weiß ja.",

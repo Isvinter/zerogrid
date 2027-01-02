@@ -115,6 +115,9 @@ fn what_a_wish_tells_is_released() {
         ("Das Eis gab es am 4. August", DATE),
         ("Es war der 04.08.2030", DATE),
         ("80 Kilometer am ersten Tag", FAR),
+        ("Erwähne 80 Kilometer", FAR),
+        ("Erwähne 80km am Hafen", FAR),
+        ("Erwähne das Eis am 4. August", DATE),
         ("Es waren 80km bis zum Hafen", FAR),
         ("bis zum Hafen waren es achtzig km", FAR),
         ("Die Gruppe hat viel gelacht", GROUP),
@@ -202,6 +205,7 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         ("Nenne 5 Hütten", FIVE),
         ("maximal 5 Orte nennen", FIVE),
         ("5 Prozent kürzer", FIVE),
+        ("um 5% kürzer", FIVE),
         ("Schreib einen 5-Satz-Text", FIVE),
         // Only what is told releases these.
         ("Erzähle von der Gruppe", GROUP),

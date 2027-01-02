@@ -101,6 +101,14 @@ fn a_wish_falls_into_what_it_tells_and_what_it_names() {
             "Paul war müde. Bitte nicht so lang.",
             &["Paul war müde.", "+Paul war müde."],
         ),
+        (
+            "Paul war müde. Nicht kürzer, nicht so steif.",
+            &["Paul war müde.", "+Paul war müde."],
+        ),
+        (
+            "Paul war müde. Bitte nicht so steif.",
+            &["Paul war müde.", "+Paul war müde."],
+        ),
     ] {
         let told = Told::of(wish);
         let named = told.named.lines().map(|line| format!("+{line}"));
@@ -186,6 +194,7 @@ fn only_a_sentence_of_what_was_tells() {
         "Paul hats verschlafen",
         "wir ham viel gelacht",
         "Zelt geflickt und weiter",
+        "Emma hat telefoniert",
         "Opa kam kurz vorbei",
         "Emma kam kurz vor Mitternacht",
     ];
@@ -254,6 +263,8 @@ fn only_a_sentence_of_what_was_tells() {
         "Emma kam kaum vor",
         "Oma ist zu kurz gekommen",
         "Lustiger geschrieben",
+        "Etwas gestrafft",
+        "Das ist erst gegen Ende lustig",
         "Der Anfang war langweilig",
         "Das hatte ich mir anders vorgestellt",
         // Not missed, though it may tell something.
