@@ -1,5 +1,6 @@
 //! The text of a chapter written anew, by models that are only played.
 
+use std::cell::Cell;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -70,8 +71,9 @@ impl Year {
         wish: Option<&str>,
     ) -> CommandResult<Option<String>> {
         let books = &self.s.place.books;
-        self.reviews()
-            .rewrite(&self.sources(), books, id, chapter, wish)
+        let reviews = self.reviews();
+        let text = reviews.rewrite(&self.sources(), books, id, chapter, wish);
+        text.map(|rewritten| rewritten.text)
     }
 
     /// Lets the model begin with a text, does `then`, and lets its answer come.
@@ -176,18 +178,46 @@ fn a_text_that_names_a_place_near_home_is_none() {
     let before = year.files(id);
     let (reviews, from) = (year.reviews(), year.sources());
     let books = &year.s.place.books;
+    let is_one_unread = Cell::new(false);
     let gather = |scope: Scope, asked: &ReviewAsked| {
         let gathered = from.gather(scope, asked, &year.s.place.dir)?;
-        Ok(gathered.on(AtHome))
+        let gathered = gathered.on(AtHome);
+        Ok(match is_one_unread.get() {
+            true => gathered.with_one_unread(),
+            false => gathered,
+        })
     };
-    let rewrite = |wish| reviews.rewrite_from((&from, &gather), books, id, HIKES, wish);
-    assert_eq!(rewrite(None).unwrap(), None);
+    let rewrite = |wish| {
+        let of = reviews.rewrite_from((&from, &gather), books, id, HIKES, wish);
+        json_of(of.unwrap())
+    };
+    assert_eq!(
+        rewrite(None),
+        json!({ "text": null, "home_unchecked": false })
+    );
     assert!(!orders(&server).is_empty());
     // Unless the user wants it.
     let wish = Some("Erzähle etwas vom Weg");
-    assert_eq!(rewrite(wish).unwrap().as_deref(), Some(WRITTEN));
+    let wanted = json!({ "text": WRITTEN, "home_unchecked": false });
+    assert_eq!(rewrite(wish), wanted);
     // Nobody stored it.
     assert_eq!(year.files(id), before);
+    // Another place near home may be in the region that cannot be read.
+    is_one_unread.set(true);
+    assert_eq!(
+        rewrite(None),
+        json!({ "text": null, "home_unchecked": true })
+    );
+
+    // Without the maps nobody knows its name, and the user is told so.
+    let unchecked = json!({ "text": WRITTEN, "home_unchecked": true });
+    for are_there in [true, false] {
+        if !are_there {
+            year.spoil_maps();
+        }
+        let of = reviews.rewrite(&from, books, id, HIKES, None).unwrap();
+        assert_eq!(json_of(of), unchecked);
+    }
 }
 
 /// It would be told from less than there is.

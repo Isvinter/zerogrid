@@ -1901,6 +1901,8 @@ export const de = {
 
   "reviews.pages.region": "Seiten des Rückblicks",
   "reviews.page.broken": "Diese Seite lässt sich nicht zeigen.",
+  "reviews.text.home_unchecked":
+    "Ob ein Ort nahe dem Zuhause im Text steht, ist nicht geprüft: Die Karten waren nicht lesbar, oder die Namen von dort sind nicht bekannt.",
   "reviews.pdf.screen": "Zum Ansehen und für zu Hause",
   "reviews.pdf.print": "Für die Druckerei",
   "reviews.pdf.blank.one": "Für die Druckerei kommt am Ende {n} leere Seite dazu.",

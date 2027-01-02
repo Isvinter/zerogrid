@@ -16,6 +16,7 @@ use super::candidates::Candidates;
 use super::forms::{DayPhoto, OpenReview, ReviewForm, ReviewsOverview};
 use super::gathered::Sources;
 use super::job::{self, Work};
+use super::rewrite::Rewritten;
 use super::{Reviews, Started};
 use crate::account::Accounts;
 use crate::books::{Books, owner_of};
@@ -299,16 +300,16 @@ pub async fn review_candidates(
 /// besides: `review_not_in_book`, `review_no_text` for a month, `wish_too_long` above
 /// [`core_book::WISH_CHARS`], `book_busy` while anything is being made, `book_rewriting`
 /// while another text is written, also of a book, `review_rewrite_stopped`,
-/// `review_values_away` as for `review_change`,
-/// `review_no_prover` if the model that judges cannot read, and those of the models:
-/// `no_model`, `not_here`, `ollama_silent`, `ollama_old`, `ollama_error`, `model_gone`.
+/// `review_values_away` as for `review_change`, `review_no_prover` if the model that judges
+/// cannot read, and those of the models: `no_model`, `not_here`, `ollama_silent`,
+/// `ollama_old`, `ollama_error`, `model_gone`.
 #[tauri::command]
 pub async fn review_rewrite(
     handle: AppHandle,
     id: Uuid,
     chapter: usize,
     wish: Option<String>,
-) -> CommandResult<Option<String>> {
+) -> CommandResult<Rewritten> {
     // No job: a change of the account must not wait for the model.
     let books = handle.clone();
     gathering(handle, move |reviews, from| {

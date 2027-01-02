@@ -10,6 +10,7 @@ use core_book::review::{
     rewrite_chapter,
 };
 use core_storage::Scope;
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::gathered::{Gathered, Gathering, Sources};
@@ -17,6 +18,16 @@ use super::{Reviews, failed};
 use crate::book_models::review_writers;
 use crate::books::{Alone, Books, owner_of};
 use crate::error::{CommandError, CommandResult};
+
+/// Another text for a chapter. Without `Debug`: it is private.
+#[derive(Serialize)]
+pub struct Rewritten {
+    /// `None`: the models had none that is good enough, or there is nothing to write from.
+    pub text: Option<String>,
+    /// Nobody knows the names of the places near home, as the maps cannot be read or have
+    /// none there: one may be in the text, which the user is to be told.
+    pub home_unchecked: bool,
+}
 
 /// The text that is being written, if there is one.
 #[derive(Default)]
@@ -83,7 +94,7 @@ impl Reviews {
         id: Uuid,
         chapter: usize,
         wish: Option<&str>,
-    ) -> CommandResult<Option<String>> {
+    ) -> CommandResult<Rewritten> {
         let gather = |scope, asked: &ReviewAsked| from.gather(scope, asked, &self.data_dir);
         self.rewrite_from((from, &gather), books, id, chapter, wish)
     }
@@ -96,7 +107,7 @@ impl Reviews {
         id: Uuid,
         chapter: usize,
         wish: Option<&str>,
-    ) -> CommandResult<Option<String>> {
+    ) -> CommandResult<Rewritten> {
         let scope = from.scope();
         let review = self.changeable_book(scope, id)?;
         let Some(of) = review.chapters.get(chapter) else {
@@ -131,10 +142,14 @@ impl Reviews {
         };
         let text = rewrite_chapter(&of, &writers, &turn.stop);
         self.is_still_open(from, scope, id)?;
-        text.map_err(|halt| match halt {
+        let text = text.map_err(|halt| match halt {
             Halt::Stopped => CommandError::new("review_rewrite_stopped", "the writing was stopped"),
             Halt::Gone => CommandError::new("model_gone", "the model does not answer any more"),
             Halt::Failed(error) => failed(error.into()),
+        })?;
+        Ok(Rewritten {
+            text,
+            home_unchecked: near_home.is_empty() || !source.maps.are_read(),
         })
     }
 

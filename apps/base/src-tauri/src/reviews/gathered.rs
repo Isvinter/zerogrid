@@ -237,6 +237,15 @@ impl Gathered {
         };
         Gathered { maps, ..self }
     }
+
+    /// As if the search of one more region could not be read.
+    pub fn with_one_unread(self) -> Gathered {
+        let maps = OpenMaps {
+            problem: unread(1),
+            ..self.maps
+        };
+        Gathered { maps, ..self }
+    }
 }
 
 impl Kept {
