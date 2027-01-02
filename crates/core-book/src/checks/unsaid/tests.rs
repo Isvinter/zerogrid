@@ -121,11 +121,11 @@ fn each_part_of_a_double_name_is_one() {
         ("Klein-Musterau", &["Musterau"], &["Klein"]),
         ("Groß Musterau-Mitte", &["Groß Musterau"], &["Mitte"]),
         ("Ober-Musterau", &["Musterau"], &["Ober"]),
-        ("Unter - Musterau", &["Musterau"], &["Unter"]),
+        ("Unter-Musterau", &["Musterau"], &["Unter"]),
         ("Nieder-Musterau", &["Musterau"], &["Nieder"]),
         ("Hohen-Musterau", &["Musterau"], &["Hohen"]),
         ("Musterau-Süd", &["Musterau"], &["Süd"]),
-        ("Musterau – Nord", &["Musterau"], &["Nord"]),
+        ("Musterau-Nord", &["Musterau"], &["Nord"]),
         ("Musterau-Stadt", &["Musterau"], &["Stadt"]),
         ("Musterau-Berg", &["Musterau"], &["Berg"]),
         ("Musterau-Bahnhof", &["Musterau"], &["Bahnhof"]),
@@ -158,9 +158,37 @@ fn each_part_of_a_double_name_is_one() {
             assert_eq!(found(&[name], "", &text(part)), None, "{name}: {part}");
         }
     }
-    // In two languages each is a whole one.
-    let text = "Mit dem Zug ging es nach Berg zurück.";
-    assert!(found(&["Berg / Esempio"], "", text).is_some());
+}
+
+/// The map writes so what a place is called in two languages.
+#[test]
+fn on_both_sides_of_a_dash_stands_a_whole_name() {
+    for name in [
+        "Berg / Esempio",
+        "Berg - Esempio",
+        "Berg – Esempio",
+        "Berg — Esempio",
+        "Berg–Esempio",
+        "Berg—Esempio",
+        "Esempio - Berg",
+        "Alt-Esempio - Berg",
+    ] {
+        let held = |text: &str| found(&[name], "", text);
+        assert_eq!(
+            held("In Berg ging es los.").as_deref(),
+            Some("Berg"),
+            "{name}"
+        );
+        for text in ["Es ging nach Esempio.", "Esempio lag still da."] {
+            assert_eq!(held(text).as_deref(), Some("Esempio"), "{name}: {text}");
+        }
+        assert!(held(&format!("{name} lag still da.")).is_some(), "{name}");
+        assert_eq!(held("Am Berg war Rast."), None, "{name}");
+    }
+    let text = "In Au ging es los.";
+    assert_eq!(found(&["Au - Esempio"], "", text).as_deref(), Some("Au"));
+    let text = "Berg—Au lag still da.";
+    assert!(found(&["Esempio - Berg—Au"], "", text).is_some());
 }
 
 #[test]
@@ -168,7 +196,7 @@ fn no_ordinary_word_falls_for_a_part_of_a_name() {
     let names = [
         "Alt-Musterau",
         "Musterau-Süd",
-        "Musterau - Nord",
+        "Musterau-Nord",
         "Musterau-Stadt",
         "Ober-Musterau",
         "Musterau-Bahnhof",

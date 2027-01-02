@@ -1,6 +1,6 @@
 //! Names of settlements that no text of a model may say, even if a note has them.
 
-use std::{fmt, iter};
+use std::fmt;
 
 use core_search::normalize;
 
@@ -9,7 +9,7 @@ use super::names;
 /// What stands before the short name of a settlement, and after it.
 const BEFORE: [&str; 2] = ["bad", "markt"];
 const AFTER: [&str; 9] = ["am", "an", "im", "in", "bei", "ob", "vor", "a", "b"];
-const DASHES: [char; 5] = ['-', '\u{2010}', '\u{2011}', '–', '—'];
+const HYPHENS: [char; 3] = ['-', '\u{2010}', '\u{2011}'];
 /// What a part of a double name says beside the words that are ordinary ones anyway.
 const NO_PART: [&str; 9] = [
     "baden", "bahnhof", "hinter", "hohen", "mittel", "nieder", "schloss", "siedlung", "vorder",
@@ -134,8 +134,12 @@ fn words(text: &str) -> impl Iterator<Item = (&str, String)> {
 fn short_names(name: &str) -> Vec<String> {
     let name = name.split('(').next().unwrap_or_default();
     // In two languages each is a whole one.
-    let names = name.split('/');
-    let parts = names.flat_map(|name| iter::once(name.to_owned()).chain(parts_of(name)));
+    let names = name.split(['/', '–']).flat_map(|name| name.split(" - "));
+    let names: Vec<&str> = names.collect();
+    let sides: Vec<&str> = names.iter().flat_map(|name| name.split('—')).collect();
+    let parts = sides.iter().flat_map(|side| parts_of(side));
+    let whole = [&[name], &names[..], &sides].concat();
+    let parts = whole.into_iter().map(str::to_owned).chain(parts);
     let mut all = Vec::new();
     for part in parts {
         let mut words: Vec<&str> = part.split_whitespace().collect();
@@ -164,7 +168,7 @@ fn parts_of(name: &str) -> Vec<String> {
         .fold(name.to_owned(), |name, saint| {
             name.replace(&format!("{saint}-"), &format!("{saint} "))
         });
-    let parts: Vec<&str> = name.split(DASHES).map(str::trim).collect();
+    let parts: Vec<&str> = name.split(HYPHENS).map(str::trim).collect();
     if parts.len() == 1 {
         return Vec::new();
     }
