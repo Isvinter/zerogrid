@@ -31,6 +31,7 @@ import {
 import { t } from "./i18n";
 import type { MapView } from "./map";
 import { $, all, newPassword, typeInto } from "./messages-selftest-tools";
+import { undisturbed } from "./selftest-run";
 import type { ToursPanel } from "./tours";
 
 export interface BooksSelftestSetup {
@@ -136,6 +137,7 @@ export async function booksSelfTest(
   booksView: BooksView,
   setup: BooksSelftestSetup,
 ): Promise<void> {
+  undisturbed();
   const report: Record<string, unknown> = {};
   const run = async (name: string, check: () => Promise<unknown>) => {
     try {
