@@ -60,6 +60,146 @@ fn a_part_of_a_long_name_is_enough() {
     assert_eq!(found(&["Heimdorf am See"], "", "Rast war am See."), None);
 }
 
+/// Of a double name each part that can be one by itself. What only says which, can not.
+#[test]
+fn each_part_of_a_double_name_is_one() {
+    for (name, parts, no_parts) in [
+        (
+            "Musterau-Beispielkirchen",
+            &["Musterau", "Beispielkirchen"][..],
+            &[][..],
+        ),
+        (
+            "Musterau - Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Musterau – Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Musterau- Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Bad Musterau-Beispielkirchen am See",
+            &["Musterau", "Beispielkirchen"],
+            &["See", "Bad"],
+        ),
+        (
+            "Musterau-Bad Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &["Bad"],
+        ),
+        (
+            "Musterau—Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Musterau\u{2010}Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Musterau\u{2011}Beispielkirchen",
+            &["Musterau", "Beispielkirchen"],
+            &[],
+        ),
+        (
+            "Musterau-Beispielkirchen",
+            &["Musterauer", "Beispielkirchens"],
+            &[],
+        ),
+        ("Mittel-Musterau", &["Musterau"], &["Mittel"]),
+        ("Vorder-Musterau", &["Musterau"], &["Vorder"]),
+        ("Alt-Musterau", &["Musterau"], &["Alt"]),
+        ("Neu-Musterau", &["Musterau"], &["Neu"]),
+        ("Klein-Musterau", &["Musterau"], &["Klein"]),
+        ("Groß Musterau-Mitte", &["Groß Musterau"], &["Mitte"]),
+        ("Ober-Musterau", &["Musterau"], &["Ober"]),
+        ("Unter - Musterau", &["Musterau"], &["Unter"]),
+        ("Nieder-Musterau", &["Musterau"], &["Nieder"]),
+        ("Hohen-Musterau", &["Musterau"], &["Hohen"]),
+        ("Musterau-Süd", &["Musterau"], &["Süd"]),
+        ("Musterau – Nord", &["Musterau"], &["Nord"]),
+        ("Musterau-Stadt", &["Musterau"], &["Stadt"]),
+        ("Musterau-Berg", &["Musterau"], &["Berg"]),
+        ("Musterau-Bahnhof", &["Musterau"], &["Bahnhof"]),
+        ("Musterau-Aue-Tal", &["Musterau"], &["Aue", "Tal"]),
+        // With less than four letters it is too often something else.
+        ("Ulf-Musterau", &["Musterau"], &["Ulf"]),
+        ("Ulfe-Musterau", &["Musterau", "Ulfe"], &[]),
+        // Of a saint it is a first name.
+        ("Sankt-Paul", &["St. Paul", "Sankt Paul"], &["Paul"]),
+        (
+            "Musterau-St.-Paul",
+            &["Musterau", "Sankt Paul"],
+            &["Paul", "St"],
+        ),
+        ("Saint-Paul", &["Saint-Paul"], &["Paul", "Saint"]),
+        (
+            "Musterau-sous-Beispiel",
+            &["Musterau", "Beispiel"],
+            &["sous", "Sous"],
+        ),
+        ("Baden-Baden", &["Baden-Baden"], &["Baden"]),
+    ] {
+        let text = |place: &str| format!("Mit dem Rad ging es nach {place} zurück.");
+        for part in parts.iter().chain(&[name]) {
+            assert!(found(&[name], "", &text(part)).is_some(), "{name}: {part}");
+            let text = format!("{part} lag still da.");
+            assert!(found(&[name], "", &text).is_some(), "{name}: {text}");
+        }
+        for part in no_parts {
+            assert_eq!(found(&[name], "", &text(part)), None, "{name}: {part}");
+        }
+    }
+    // In two languages each is a whole one.
+    let text = "Mit dem Zug ging es nach Berg zurück.";
+    assert!(found(&["Berg / Esempio"], "", text).is_some());
+}
+
+#[test]
+fn no_ordinary_word_falls_for_a_part_of_a_name() {
+    let names = [
+        "Alt-Musterau",
+        "Musterau-Süd",
+        "Musterau - Nord",
+        "Musterau-Stadt",
+        "Ober-Musterau",
+        "Musterau-Bahnhof",
+        "Musterau-Siedlung",
+        "Schloss-Musterau",
+        "Baden-Baden",
+        "Musterau-Hof",
+        "Hinter-Musterau",
+    ];
+    for text in [
+        "Von Nord nach Süd führte der Weg, erst alt, dann neu.",
+        "Am Bahnhof war Rast, und im Schloss gab es Eis.",
+        "Nach dem Baden ging es in die Stadt.",
+        "Ober und Gäste lachten hinter dem Hof.",
+        "Hinter der Siedlung begann der Wald.",
+    ] {
+        assert_eq!(found(&names, "", text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_keyword_releases_the_part_that_it_names() {
+    let name = &["Musterau-Beispielkirchen"];
+    let text = "Von Musterau ging es nach Beispielkirchen.";
+    assert_eq!(
+        found(name, "Zug nach Musterau", text).as_deref(),
+        Some("Beispielkirchen")
+    );
+    assert_eq!(found(name, "Zug nach Musterau-Beispielkirchen", text), None);
+}
+
 /// Many villages are called like something else.
 #[test]
 fn an_ordinary_word_is_a_name_only_behind_a_preposition() {

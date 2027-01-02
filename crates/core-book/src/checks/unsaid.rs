@@ -1,6 +1,6 @@
 //! Names of settlements that no text of a model may say, even if a note has them.
 
-use std::fmt;
+use std::{fmt, iter};
 
 use core_search::normalize;
 
@@ -9,6 +9,13 @@ use super::names;
 /// What stands before the short name of a settlement, and after it.
 const BEFORE: [&str; 2] = ["bad", "markt"];
 const AFTER: [&str; 9] = ["am", "an", "im", "in", "bei", "ob", "vor", "a", "b"];
+const DASHES: [char; 5] = ['-', '\u{2010}', '\u{2011}', '–', '—'];
+/// What a part of a double name says beside the words that are ordinary ones anyway.
+const NO_PART: [&str; 9] = [
+    "baden", "bahnhof", "hinter", "hohen", "mittel", "nieder", "schloss", "siedlung", "vorder",
+];
+/// A shorter part of a double name is too often something else.
+const PART: usize = 4;
 /// Behind these an ordinary word is a name, as it has no article: "nach Berg".
 const TO: [&str; 9] = [
     "nach", "in", "bei", "von", "bis", "ab", "aus", "vor", "über",
@@ -126,7 +133,9 @@ fn words(text: &str) -> impl Iterator<Item = (&str, String)> {
 /// A name and what people make of it: "Heimdorf am See" and "Heimdorf".
 fn short_names(name: &str) -> Vec<String> {
     let name = name.split('(').next().unwrap_or_default();
-    let parts = name.split(['/', '–']).flat_map(|part| part.split(" - "));
+    // In two languages each is a whole one.
+    let names = name.split('/');
+    let parts = names.flat_map(|name| iter::once(name.to_owned()).chain(parts_of(name)));
     let mut all = Vec::new();
     for part in parts {
         let mut words: Vec<&str> = part.split_whitespace().collect();
@@ -145,6 +154,32 @@ fn short_names(name: &str) -> Vec<String> {
     }
     all.retain(|name| name.chars().filter(|c| c.is_alphanumeric()).count() > 1);
     all
+}
+
+/// The parts of a double name that are names by themselves: of "Alt-Heimdorf" only the last.
+fn parts_of(name: &str) -> Vec<String> {
+    // Without the saint it is a first name.
+    let name = ["St.", "Sankt", "Saint"]
+        .iter()
+        .fold(name.to_owned(), |name, saint| {
+            name.replace(&format!("{saint}-"), &format!("{saint} "))
+        });
+    let parts: Vec<&str> = name.split(DASHES).map(str::trim).collect();
+    if parts.len() == 1 {
+        return Vec::new();
+    }
+    let is_name = |part: &&str| {
+        let lower = part.to_lowercase();
+        part.chars().filter(|c| c.is_alphabetic()).count() >= PART
+            && part.starts_with(char::is_uppercase)
+            && !names::is_ordinary(&lower)
+            && !NO_PART.contains(&&*lower)
+    };
+    parts
+        .into_iter()
+        .filter(is_name)
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The name itself first, then as "Heimdorfs" and "Heimdorfer".

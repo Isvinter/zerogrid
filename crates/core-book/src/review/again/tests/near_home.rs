@@ -121,7 +121,8 @@ fn a_place_of_the_chapter_with_this_name_may_be_told() {
 /// Else one sentence would ask for it and another forbid it.
 #[test]
 fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
-    let near_home = ["Heimdorf am See", "Berg"].map(str::to_owned);
+    let near_home = ["Heimdorf am See", "Berg", "Musterau-Beispielkirchen"];
+    let near_home = near_home.map(str::to_owned);
     let good = text(&[PEAK, END]);
     let order_of = |facts: &str, now: &str, own: bool, wish: &str| {
         let told = ChapterTold {
@@ -148,6 +149,7 @@ fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
             "„Heimdorf am See“ oder „Heimdorf“",
         ),
         ("Los ging es in Berg", "„Berg“"),
+        ("In Musterau ging es los", "„Musterau“"),
     ] {
         let order = order(PLAIN, false, wish);
         let says = format!("Erzähle es ohne den Namen {name}: Der Ort bleibt draußen.");

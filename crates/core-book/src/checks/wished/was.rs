@@ -21,9 +21,10 @@ const PREFIXES: &str = "\
     weiter wieder zer zu zurück zusammen";
 /// Other words in "-te" and "-ten", beside those of [`IN_T`].
 const NOT_PAST: &str = "\
-    arbeiten bedeuten bieten bitten dürfte enthalten garten größte größten halten heute hinten \
-    hütte hütten karte karten kette kosten könnte könnten leute minuten mitte möchten müsste \
-    orte reiten seite seiten sollte sollten starten unten warten worte zeiten";
+    arbeiten beachten bedeuten berichten betrachten bieten bitten dürfte enthalten garten \
+    gestalten größte größten halten heute hinten hütte hütten karte karten kette kosten könnte \
+    könnten leute minuten mitte möchten müsste orte reiten seite seiten sollte sollten starten \
+    umgestalten unten warten worte zeiten";
 /// Behind these stands no verb.
 const BEFORE_OTHERS: &str = "\
     am auf aus bei beim dem den der des die durch ein eine einem einen einer etwas für ganz gegen \
@@ -33,7 +34,7 @@ const BEFORE_OTHERS: &str = "\
 const WITH: &str = "bin hab habe haben habs habt ham hat hats is ist sind";
 /// What begins one without "ge".
 const WITHOUT_GE: &str = "be emp ent er miss über unter ver wieder zer";
-/// Words that are only built like one.
+/// Words that are only built like one, beside those of [`NOT_PAST`].
 const NO_PARTICIPLES: &str = "\
     beiden bekannt beliebt bereit bericht berühmt besten bestimmt ersten gebiet genießen gerecht \
     gesamt gezielt überhaupt verkehrt verrückt verschieden";
@@ -90,7 +91,8 @@ fn is_participle(word: &str) -> bool {
     let begins = has_ge(word) || starts(WITHOUT_GE, word) || word.ends_with("iert");
     let ends = word.ends_with('t') || word.ends_with("en");
     // Not "erst" and "gegen".
-    word.len() > 5 && begins && ends && !is(NO_PARTICIPLES, word)
+    let is_none = is(NO_PARTICIPLES, word) || is(NOT_PAST, word);
+    word.len() > 5 && begins && ends && !is_none
 }
 
 /// "gerissen" and "mitgebracht"

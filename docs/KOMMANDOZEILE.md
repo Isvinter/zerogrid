@@ -484,12 +484,13 @@ auseinander liegen, steht nur das beste im Buch.
 **Zuhause.** Dörfer und Städte im Umkreis von 15 km um dein Zuhause nennt der Rückblick nicht, außer sie stehen in
 deinen Stichworten. Wird ein Kapiteltext später mit einem Wunsch neu geschrieben, nennt er sie nie, auch nicht, wenn sie
 im Wunsch, in den Stichworten oder in deinem eigenen Text stehen. Willst du so einen Ort im Text haben, schreib ihn
-danach von Hand hinein. Weiler, Stadtteile, Gipfel und Hütten in der Nähe kann ein Kapiteltext aus einer Notiz übernehmen,
-ohne installierte Karten auch Dörfer und Städte. Bist du in dem Jahr umgezogen, kann noch der alte Ort als Zuhause
-gelten; dann steht der neue im Buch. Wo dein Zuhause
-ist, schließt er aus den Anfängen der Touren und den Orten der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht
-eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich nicht sicher erkennen; Orte in seiner Nähe können im Buch
-stehen.“ Sieh das PDF dann besonders gut an, bevor du es weitergibst.
+danach von Hand hinein. Heißt ein Ort wie ein gewöhnliches Wort (Berg, Au, Hof), erkennt ihn der Rückblick nur hinter
+„in“, „nach“ und Ähnlichem. Weiler, Stadtteile, Gipfel und Hütten in der Nähe kann ein Kapiteltext aus einer Notiz
+übernehmen, ohne installierte Karten auch Dörfer und Städte. Bist du in dem Jahr umgezogen, kann noch der alte Ort als
+Zuhause gelten; dann steht der neue im Buch. Wo dein Zuhause ist, schließt er aus den Anfängen der Touren und den Orten
+der Fotos, vom Jahr davor bis zum Jahr danach. Ist es nicht eindeutig, steht unter „Zu beachten“: „Das Zuhause ließ sich
+nicht sicher erkennen; Orte in seiner Nähe können im Buch stehen.“ Sieh das PDF dann besonders gut an, bevor du es
+weitergibst.
 
 | Angabe | Wirkung |
 |---|---|
