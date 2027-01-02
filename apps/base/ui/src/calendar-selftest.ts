@@ -131,6 +131,8 @@ async function firstSteps(tools: CalendarTools): Promise<void> {
     book = await prepare(setup);
     await openView("creative");
     await until("the book in the list", () => rows().length === 1);
+    // Once it is finished the page draws the map of its tour, and the book is stored once more.
+    await untilCore("the map of the tour", async () => (await books.open(book)).maps.length === 0, SHOWN_MS);
     await act({ op: "remember", book });
     before = await readOnly(tour);
     return true;
