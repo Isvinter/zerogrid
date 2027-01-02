@@ -35,8 +35,8 @@ const WITH: &str = "bin hab habe haben habs habt ham hat hats is ist sind";
 const WITHOUT_GE: &str = "be emp ent er miss über unter ver wieder zer";
 /// Words that are only built like one.
 const NO_PARTICIPLES: &str = "\
-    beiden bekannt beliebt bereit bericht berühmt besten bestimmt ersten gebiet gerecht gesamt \
-    gezielt überhaupt verkehrt verrückt verschieden";
+    beiden bekannt beliebt bereit bericht berühmt besten bestimmt ersten gebiet genießen gerecht \
+    gesamt gezielt überhaupt verkehrt verrückt verschieden";
 
 /// Whether there is a past form in a sentence, "hat" or "ist" with a participle, or one right
 /// behind a thing: "Kette gerissen".
@@ -48,11 +48,14 @@ pub fn has_past_form(sentence: &str) -> bool {
         let is_verb = at == 0 || !is_noun(all[at]);
         // "Lustiger geschrieben"
         let is_thing = |word: &str| is_noun(word) && !is_small(word) && !word.ends_with("er");
-        let of_it = is_with || at > 0 && is_thing(all[at - 1]);
+        let of_it = at > 0 && is_thing(all[at - 1]);
+        let word = folded(all[at]);
+        // "Die Freude verstärken" tells nothing.
+        let is_done = || word.ends_with('t') || has_ge(&word);
         is_verb
-            && (is_strong(&folded(all[at]))
+            && (is_strong(&word)
                 || is_weak(&all, at)
-                || of_it && is_participle(&folded(all[at])))
+                || (is_with || of_it && is_done()) && is_participle(&word))
     })
 }
 
@@ -84,11 +87,15 @@ fn is_weak(all: &[&str], at: usize) -> bool {
 }
 
 fn is_participle(word: &str) -> bool {
-    let has_ge = word.starts_with("ge") || without_prefix(word).any(|it| it.starts_with("ge"));
-    let begins = has_ge || starts(WITHOUT_GE, word) || word.ends_with("iert");
+    let begins = has_ge(word) || starts(WITHOUT_GE, word) || word.ends_with("iert");
     let ends = word.ends_with('t') || word.ends_with("en");
     // Not "erst" and "gegen".
     word.len() > 5 && begins && ends && !is(NO_PARTICIPLES, word)
+}
+
+/// "gerissen" and "mitgebracht"
+fn has_ge(word: &str) -> bool {
+    word.starts_with("ge") || without_prefix(word).any(|it| it.starts_with("ge"))
 }
 
 /// What is left of a word behind each start that it may have, as in "losging".

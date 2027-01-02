@@ -10,10 +10,11 @@ use super::{numbers, pieces, words};
 mod lists;
 mod was;
 
+pub(super) use lists::folded;
 use lists::{
-    ABOUT_THE_TEXT, DEFINITE, LENGTHS, OF_ITS_LENGTH, OF_THE_TEXT, ORDERS, TO_ORDER, starts,
+    ABOUT_THE_TEXT, DEFINITE, LENGTHS, OF_ITS_LENGTH, OF_THE_TEXT, ORDERS, TO_ORDER, is,
+    leaves_out, starts,
 };
-pub(super) use lists::{folded, is, leaves_out, typed_as};
 
 /// What the words of a wish are good for.
 #[derive(Default)]
@@ -115,12 +116,12 @@ pub(super) fn is_order(sentence: &str) -> bool {
 
 /// Who asks tells nothing: "Waren es wirklich 3 Hütten?" But "Kannst du das Joch erwähnen?"
 /// is a wish.
-pub(super) fn is_question(sentence: &str) -> bool {
+fn is_question(sentence: &str) -> bool {
     sentence.contains('?') && !is("kannst könntest magst würdest", &first(sentence))
 }
 
 /// "am 3. August" ends no sentence, nor does a dot before a small letter.
-pub(super) fn sentences(wish: &str) -> Vec<String> {
+fn sentences(wish: &str) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for piece in pieces(wish) {
         let first = piece.chars().find(|c| c.is_alphanumeric());
@@ -137,7 +138,7 @@ pub(super) fn sentences(wish: &str) -> Vec<String> {
 
 /// A sentence at its commas and the like, and where an order or something else begins
 /// without one.
-pub(super) fn clauses(sentence: &str) -> Vec<String> {
+fn clauses(sentence: &str) -> Vec<String> {
     let mut all: Vec<Vec<&str>> = vec![Vec::new()];
     let mut tokens = sentence.split_whitespace().peekable();
     while let Some(token) = tokens.next() {
@@ -219,13 +220,13 @@ fn without_ordered(clause: &str) -> String {
 }
 
 /// The first word of a clause that says something, folded.
-pub(super) fn first(clause: &str) -> String {
+fn first(clause: &str) -> String {
     let all: Vec<String> = words(clause).map(folded).collect();
     let says = all.iter().find(|word| !is("bitte und oder", word));
     says.or(all.first()).cloned().unwrap_or_default()
 }
 
-pub(super) fn has(clause: &str, list: &str) -> bool {
+fn has(clause: &str, list: &str) -> bool {
     words(clause).any(|word| is(list, &folded(word)))
 }
 

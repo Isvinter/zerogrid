@@ -308,6 +308,7 @@ impl Desk<'_> {
                 again.tried(true, &sentences.join(" "), against.collect());
             }
             let is_again = draft.subject.again.is_some();
+            let none_refused = failed.is_empty();
             let (answer, failed) = match is_again {
                 true => {
                     let fallen = draft.fallen(&stand.sentences, &failed, &self.examples);
@@ -326,13 +327,14 @@ impl Desk<'_> {
                 (draft.reading.best, draft.holes) = (stand, holes);
             }
             let good = match is_again {
-                // A wish that got lost is what the user waits for: one round more for it.
+                // What the prover refused is written again, also at the end of the text. And a
+                // wish that got lost is what the user waits for: one round more for it.
                 true => {
                     let best = &draft.reading.best;
                     let whole = !best.is_empty() && draft.holes == 0;
-                    whole && (subject.has_wished(best) || turn > 1)
+                    none_refused && whole && (subject.has_wished(best) || turn > 1)
                 }
-                false => whole || failed.is_empty(),
+                false => whole || none_refused,
             };
             if !whole && self.prover_gone.get() {
                 course.leave(&draft);

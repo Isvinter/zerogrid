@@ -32,7 +32,8 @@ pub struct Rewriting<'a> {
     /// Whether that is the user's own text, [`ReviewChapter::own_text`](super::ReviewChapter).
     /// What it says is true then, as what a wish says. Else it proves nothing.
     pub own: bool,
-    /// What the user wants of the new one, at most [`WISH_CHARS`](crate::WISH_CHARS).
+    /// What the user wants of the new one, at most [`WISH_CHARS`](crate::WISH_CHARS). It
+    /// releases no place near home, and with one nothing that the user wrote does.
     pub wish: Option<&'a str>,
     /// The settlements near home, as [`Named::near_home`](super::Named::near_home).
     pub near_home: &'a [String],
@@ -90,6 +91,7 @@ pub fn rewrite_chapter_in_steps(
         is_own: of.own,
         wish: Wish::of(of.wish),
         news: Vec::new(),
+        held: Vec::new(),
         attempts: RefCell::default(),
     };
     let says_something = !(again.own().is_empty() && again.wish.is_empty());
@@ -99,11 +101,20 @@ pub fn rewrite_chapter_in_steps(
         false => &told.facts,
     };
     let places = told.days.iter().flat_map(|day| &day.places);
-    let unsaid = unsaid_but(near_home, places, keywords_in(facts));
-    let unsaid = unsaid.by_user(near_home, again.own(), again.wish.said());
-    // What names a place that stays unsaid is not missed.
+    let keywords = keywords_in(facts);
+    // Nobody can tell for sure whether a wish wants a place near home in the text or hidden, so
+    // with one the user releases none. Who wants it types it into the text.
+    let unsaid = match again.wish.is_empty() {
+        true => unsaid_but(near_home, places, keywords).but_in(again.own()),
+        false => unsaid_but(near_home, places, ""),
+    };
+    let typed = [keywords, again.own(), again.wish.said()].join("\n");
+    again.held = unsaid.typed_in(&typed);
+    // What names such a place is not missed.
     let tells = Told::of(again.wish.said()).told;
-    let tells = tells.lines().filter(|line| unsaid.in_it(line).is_none());
+    let tells = tells
+        .lines()
+        .filter(|line| unsaid.typed_in(line).is_empty());
     again.news = news_of(&tells.collect::<Vec<_>>().join("\n"), facts, &again.now);
     let subject = Subject {
         id: Uuid::nil(),
@@ -136,6 +147,8 @@ pub(super) struct Again {
     pub wish: Wish,
     /// Words that show that a text has what the wish tells, empty if it tells nothing.
     news: Vec<String>,
+    /// The places that the user names and no text may.
+    held: Vec<String>,
     attempts: RefCell<Vec<Attempt>>,
 }
 
@@ -147,7 +160,7 @@ impl Again {
 
     /// The end of the order.
     pub fn told(&self) -> String {
-        again_told(&self.now, self.is_own, &self.wish)
+        again_told(&self.now, self.is_own, &self.wish, &self.held)
     }
 
     pub fn for_the_prover(&self) -> String {

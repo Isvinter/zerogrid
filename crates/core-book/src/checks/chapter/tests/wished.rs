@@ -220,6 +220,8 @@ fn what_a_wish_wants_out_or_only_orders_is_held_back() {
         ("liest sich müde", TIRED),
         ("Der Vorschlag war so müde", TIRED),
         ("Die Freude kam zu kurz", JOY),
+        ("Die Freude verstärken", JOY),
+        ("Mit mehr Spaß erzählen", "Spaß gab es am Hafen."),
         ("gemütlicher Ton", "Gemütlich ging es weiter."),
         ("Das hat einen gemütlichen Ton", "Gemütlich ging es weiter."),
         ("Schreib müder", TIRED),

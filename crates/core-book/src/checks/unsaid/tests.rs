@@ -108,3 +108,54 @@ fn debug_shows_no_name() {
     let shown = format!("{:?}", Unsaid::of(&names, ""));
     assert!(!shown.to_lowercase().contains("heimdorf"), "{shown}");
 }
+
+/// Whether the user names a place in an own text that says this.
+fn named_in(name: &str, own: &str) -> bool {
+    let unsaid = Unsaid::of(&[name.to_owned()], "").but_in(own);
+    let name = name.split(' ').next().unwrap();
+    let text = format!("Mit dem Rad ging es nach {name}.");
+    unsaid.in_it(&text).is_none()
+}
+
+#[test]
+fn an_own_text_releases_what_it_names_as_a_place() {
+    for own in [
+        "In Heimdorf gab es keine Hütte.",
+        "Ohne Paul ging es von Heimdorf los.",
+        "Heimdorf lag im Regen.",
+    ] {
+        assert!(named_in("Heimdorf am See", own), "{own}");
+    }
+    for own in ["Los ging es in Berg", "Der Weg nach Berg war lang"] {
+        assert!(named_in("Berg", own), "{own}");
+    }
+    for own in [
+        "Der Berg war steil",
+        "Auf den Berg ging es mit Wind",
+        "Es ging weiter zwischen Berg und Meer",
+        "berg",
+        "",
+    ] {
+        assert!(!named_in("Berg", own), "{own}");
+    }
+}
+
+#[test]
+fn a_name_is_known_however_it_is_typed() {
+    let names = ["Heimdorf am See", "Berg", "Müßighausen"].map(str::to_owned);
+    let unsaid = Unsaid::of(&names, "");
+    for (typed, name) in [
+        ("los gings in heimdorf", "Heimdorf"),
+        ("der Heimdorfer Bahnhof", "Heimdorf"),
+        ("wir sind in berg gestartet", "Berg"),
+        ("von müssighausen ans meer", "Müßighausen"),
+        ("Von Müßighausen ans Meer", "Müßighausen"),
+    ] {
+        assert_eq!(unsaid.typed_in(typed), [name], "{typed}");
+    }
+    let whole = unsaid.typed_in("heimdorf am see");
+    assert_eq!(whole, ["Heimdorf am See", "Heimdorf"]);
+    for none in ["der berg war steil", "ein dorf daheim am see", ""] {
+        assert!(unsaid.typed_in(none).is_empty(), "{none}");
+    }
+}

@@ -7,7 +7,8 @@ const INN: &str =
 const WE: &str = "Am letzten Abend saßen wir in der Wirtschaft „Zum Goldenen Anker“.";
 const EVENING: &str = "Der letzte Abend klang in der Wirtschaft „Zum Goldenen Anker“ aus.";
 const HOW: &str = "Aus „wir saßen am Abend in …“ wird „der Abend klang in … aus“";
-const LACKS: &str = "Es fehlt, was der Wunsch erzählt";
+const LACKS: &str = "Falls der Wunsch etwas von diesen Tagen erzählt, fehlt es noch: Sage es in \
+                     einem eigenen Satz. Meint er nur den Text, erfinde nichts.";
 
 #[test]
 fn what_a_wish_tells_with_we_is_told_without() {

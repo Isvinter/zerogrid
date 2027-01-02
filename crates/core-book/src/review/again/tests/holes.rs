@@ -63,14 +63,21 @@ fn at_the_end_the_one_with_the_fewest_holes_is_taken() {
     assert_eq!(answer.text, Some(of_one));
 }
 
-/// Where nothing stands behind it, nothing can tell of something else.
+/// Else the first sentence alone would be the text, with two rounds to go.
 #[test]
-fn what_falls_at_the_end_leaves_no_hole() {
+fn what_is_refused_at_the_end_is_written_again_too() {
     let told = chapter();
     let of_it = of(&told, PLAIN, None);
-    // Found by the prover, and by the fixed rules, which ask once more themselves.
-    let answer = again(&of_it, &[&text(&[GOOD, RAIN])], honest);
+    let [cold, heavy] = ["kalter", "starker"].map(|how| RAIN.replace("leiser", how));
+    let short = text(&[GOOD, RAIN, &cold, &heavy]);
+    let whole = text(&[GOOD, "Der Hafen war das Ziel."]);
+    let answer = again(&of_it, &[&short, &whole], honest);
+    assert_eq!(answer.text, Some(whole));
+    // Nothing tells of something else there, so it is no hole.
+    assert!(!answer.orders[1].contains("keine Lücke"));
+    let answer = again(&of_it, &[&*short; 3], honest);
     assert_eq!(answer.text.as_deref(), Some(GOOD));
+    // What the fixed rules take there they have asked for twice themselves.
     let late = text(&[GOOD, SECOND]);
     let answer = again(&of_it, &[&late, &late], honest);
     assert_eq!(answer.text.as_deref(), Some(GOOD));

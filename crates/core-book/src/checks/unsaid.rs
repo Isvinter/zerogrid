@@ -6,8 +6,6 @@ use core_search::normalize;
 
 use super::names;
 
-mod by_user;
-
 /// What stands before the short name of a settlement, and after it.
 const BEFORE: [&str; 2] = ["bad", "markt"];
 const AFTER: [&str; 9] = ["am", "an", "im", "in", "bei", "ob", "vor", "a", "b"];
@@ -57,6 +55,24 @@ impl Unsaid {
             }
         }
         Unsaid(all)
+    }
+
+    /// Without those that an `own` text of the user names as a place.
+    pub fn but_in(mut self, own: &str) -> Unsaid {
+        let own: Vec<(&str, String)> = words(own).collect();
+        self.0.retain_mut(|name| {
+            let mut forms = std::mem::take(&mut name.forms);
+            forms.retain(|form| !name.stands(form, &own));
+            name.forms = forms;
+            !name.forms.is_empty()
+        });
+        self
+    }
+
+    /// Those that somebody typed, maybe without capitals.
+    pub fn typed_in(&self, text: &str) -> Vec<String> {
+        let all = self.all_in(&text.to_uppercase());
+        all.into_iter().map(str::to_owned).collect()
     }
 
     /// The first of them that a text says.

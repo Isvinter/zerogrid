@@ -1,3 +1,4 @@
+use super::lists::typed_as;
 use super::*;
 
 #[test]
@@ -264,6 +265,11 @@ fn only_a_sentence_of_what_was_tells() {
         "Oma ist zu kurz gekommen",
         "Lustiger geschrieben",
         "Etwas gestrafft",
+        // An infinitive is no participle.
+        "Mit mehr Spaß erzählen",
+        "Die Freude verstärken",
+        "Die Ruhe genießen",
+        "Den Regen erwähnen und betonen",
         "Das ist erst gegen Ende lustig",
         "Der Anfang war langweilig",
         "Das hatte ich mir anders vorgestellt",

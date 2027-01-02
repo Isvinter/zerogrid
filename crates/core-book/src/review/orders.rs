@@ -3,9 +3,11 @@
 use crate::checks::{WITHOUT_WE, is_about_its_length, speaks_of_us, split, worn};
 use crate::write::{MARKS, Wish, cut, examples, one_line, without_marks, without_quotes};
 
-/// Said of a text that has nothing of what the wish tells.
-pub(super) const LACKS_THE_WISH: &str =
-    "Es fehlt, was der Wunsch erzählt: Sage es in einem eigenen Satz.";
+/// Said of a text that has nothing of what the wish seems to tell. It may be only an opinion of
+/// the text.
+pub(super) const LACKS_THE_WISH: &str = "\
+    Falls der Wunsch etwas von diesen Tagen erzählt, fehlt es noch: Sage es in einem eigenen \
+    Satz. Meint er nur den Text, erfinde nichts.";
 /// Said of a sentence against which nobody has anything to say itself.
 pub(super) const NOT_SURE: &str =
     "Er hängt an einem anderen, ist zu viel oder war nicht zu prüfen.";
@@ -42,8 +44,8 @@ pub(super) fn first_order(known: &str) -> String {
 }
 
 /// What a `wish` for a chapter allows and asks for. `has_own`: beside the facts there is a text
-/// that the user wrote.
-fn may(wish: &str, has_own: bool) -> String {
+/// that the user wrote. `held`: the places that the user names and no text may.
+fn may(wish: &str, has_own: bool, held: &[String]) -> String {
     let untold = match has_own {
         true => "weder in den Fakten noch in dem Text, den es schon gibt, etwas",
         false => "in den Fakten nichts",
@@ -55,6 +57,12 @@ fn may(wish: &str, has_own: bool) -> String {
          steht, davon schreibe auch jetzt nichts. Der Wunsch selbst ist kein Text, wiederhole \
          ihn nicht. Was er von diesen Tagen erzählt, muss im neuen Text vorkommen."
     );
+    if !held.is_empty() {
+        let names = held.join("“ oder „");
+        may.push_str(&format!(
+            " Erzähle es ohne den Namen „{names}“: Der Ort bleibt draußen."
+        ));
+    }
     if speaks_of_us(wish) {
         may.push_str(&format!(" {WITHOUT_WE}"));
     }
@@ -74,8 +82,8 @@ stimmt und darf auch im neuen Text stehen, mit seinen Namen, Orten und Zahlen, a
 in den Fakten steht. ";
 
 /// What comes behind the [`first_order`] for a text that is not the first: `now` is the one
-/// there is, empty if there is none, and the user's own if it `is_own`.
-pub(super) fn again_told(now: &str, is_own: bool, wish: &Wish) -> String {
+/// there is, empty if there is none, and the user's own if it `is_own`. `held`: see [`may`].
+pub(super) fn again_told(now: &str, is_own: bool, wish: &Wish, held: &[String]) -> String {
     let mut told = String::new();
     if !now.is_empty() {
         let now = cut(now, REFUSED_CHARS);
@@ -95,7 +103,7 @@ pub(super) fn again_told(now: &str, is_own: bool, wish: &Wish) -> String {
              Anweisung. {by_whom}{other} aber erfinde dafür nichts dazu."
         );
     }
-    told + &wish.told(&may(wish.said(), is_own && !now.is_empty()))
+    told + &wish.told(&may(wish.said(), is_own && !now.is_empty(), held))
 }
 
 /// What comes behind the facts for who reads a text against them, if the user wrote the one
@@ -123,8 +131,8 @@ pub(super) fn wish_for_the_prover(wish: &Wish) -> String {
         "\nDazu sagt der Mensch, dem das Buch gehört: {open}{}{close} Was er darin von diesen \
          Tagen erzählt, stimmt, auch hinter „Schreib, dass“. Was er nur verlangt, etwa kürzer, \
          lustiger oder mehr von etwas, belegt nichts, und was er nicht im Text haben will, auch \
-         nicht. Namen, Orte, Zahlen und wer dabei war stimmen auch dann, wenn er sie nur \
-         verlangt.",
+         nicht. Was er über den Text sagt, belegt auch nichts. Namen, Orte, Zahlen und wer \
+         dabei war stimmen auch dann, wenn er sie nur verlangt.",
         wish.said()
     )
 }

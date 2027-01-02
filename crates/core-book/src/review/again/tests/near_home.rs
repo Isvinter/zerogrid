@@ -1,4 +1,4 @@
-//! Where home is stays out, unless the user says it.
+//! Where home is stays out. Only without a wish the user releases it, as the first time.
 
 use super::*;
 
@@ -44,57 +44,114 @@ fn beside(
     text
 }
 
+/// The text of the user, which names it, and keywords that do.
+const OWN: &str = "Los ging es in Heimdorf bei Sonne. Am Hafen gab es Eis.";
+
+fn with_keyword() -> String {
+    FACTS.replace("Gegenwind", "Abfahrt in Heimdorf, Gegenwind")
+}
+
 #[test]
-fn a_note_does_not_tell_where_home_is() {
+fn without_a_wish_the_user_releases_it_as_the_first_time() {
+    let (without, all) = (text(&[PEAK, END]), text(&[PEAK, AWAY, END]));
+    for wish in [None, Some(""), Some(" \n!")] {
+        assert_eq!(with(wish, &with_keyword(), None).as_ref(), Some(&all));
+        assert_eq!(beside((OWN, true), wish, FACTS, None).as_ref(), Some(&all));
+        // A note does not, nor what a model may have taken from one.
+        assert_eq!(with(wish, FACTS, None).as_ref(), Some(&without));
+        let answer = beside((OWN, false), wish, FACTS, None);
+        assert_eq!(answer.as_ref(), Some(&without));
+    }
+}
+
+/// Whoever else names it. No list could say for sure what somebody wants of the place.
+#[test]
+fn with_a_wish_nothing_releases_it() {
     let without = Some(text(&[PEAK, END]));
     for wish in [
-        None,
-        Some("kürzer"),
-        Some("Erwähne Heimdorf nicht"),
-        Some("Lass Heimdorf weg, und schreib mehr vom Eis"),
-        Some("Mehr vom Eis, ohne Heimdorf"),
-        // Who only tells it did not ask for it, and it is not missed in the text.
-        Some("In Heimdorf hat es geregnet"),
-        Some("Wir sind in Heimdorf gestartet, schreib lieber am Hafen"),
+        // What orders it, however plainly.
+        "Erwähne Heimdorf",
+        "Beginne in Heimdorf",
+        "Nenn Heimdorf ruhig",
+        "Heimdorf soll vorkommen",
+        "erwähne heimdorf",
+        "Könntest du bitte Heimdorf erwähnen?",
+        "Beginne in Heimdorf am See",
+        "Mehr von Heimdorf",
+        // What orders it and something else.
+        "Beginne in Heimdorf. Mach daraus Musterau.",
+        "Beginne in Heimdorf. Bitte den Namen ändern.",
+        "Mehr Abstand zu Heimdorf",
+        "Erwähne Heimdorf, allerdings verfremdet",
+        "Nenne Heimdorf bitte Musterau",
+        // What tells of it.
+        "In Heimdorf hat es geregnet",
+        "wir sind in heimdorf gestartet",
+        "Wir sind in Heimdorf gestartet, schreib lieber am Hafen",
+        "In Heimdorf ging es los, schreib einfach „daheim“",
+        // What wants it out, also without its name.
+        "Erwähne Heimdorf nicht",
+        "Kürzer und ohne Heimdorf",
+        "Lass Heimdorf weg, und schreib mehr vom Eis",
+        "Ohne Heimdrof bitte",
+        "Bitte den Ort anonymisieren",
+        "Den Startort überspringen",
+        "Ort bitte allgemein halten",
+        "Schreib nicht, wo wir wohnen",
+        // What does not speak of it.
+        "kürzer",
+        "Erwähne den Regen nicht",
+        "Mehr Orte",
     ] {
-        assert_eq!(with(wish, FACTS, None), without, "{wish:?}");
+        let answer = beside((OWN, true), Some(wish), &with_keyword(), None);
+        assert_eq!(answer, without, "{wish}");
     }
 }
 
+/// It is another one, elsewhere, and stands in the facts.
 #[test]
-fn what_the_user_says_of_it_may_be_told() {
+fn a_place_of_the_chapter_with_this_name_may_be_told() {
     let all = Some(text(&[PEAK, AWAY, END]));
-    for wish in ["Beginne in Heimdorf", "Kürzer. Erwähne Heimdorf."] {
-        assert_eq!(with(Some(wish), FACTS, None), all, "{wish}");
-    }
-    // As the first time: in the keywords, or a place of the chapter with this name.
-    let facts = FACTS.replace("Gegenwind", "Abfahrt in Heimdorf, Gegenwind");
     for wish in [None, Some("kürzer")] {
-        assert_eq!(with(wish, &facts, None), all);
-        assert_eq!(with(wish, FACTS, Some("Heimdorf")), all);
-    }
-    // But not against what the user wants.
-    let without = Some(text(&[PEAK, END]));
-    for wish in ["Erwähne Heimdorf nicht", "Kürzer und ohne Heimdorf"] {
-        assert_eq!(with(Some(wish), &facts, None), without, "{wish}");
-        assert_eq!(with(Some(wish), FACTS, Some("Heimdorf")), without, "{wish}");
+        assert_eq!(with(wish, FACTS, Some("Heimdorf")), all, "{wish:?}");
     }
 }
 
+/// Else one sentence would ask for it and another forbid it.
 #[test]
-fn what_the_user_wrote_of_it_may_be_told_again() {
-    let (without, all) = (text(&[PEAK, END]), text(&[PEAK, AWAY, END]));
-    let now = text(&["Los ging es in Heimdorf bei Sonne.", PEAK, PAN]);
-    for wish in [None, Some("kürzer"), Some("Erwähne den Regen nicht")] {
-        let answer = beside((&now, true), wish, FACTS, None);
-        assert_eq!(answer.as_ref(), Some(&all), "{wish:?}");
-        // A model may have taken it from a note.
-        let answer = beside((&now, false), wish, FACTS, None);
-        assert_eq!(answer.as_ref(), Some(&without), "{wish:?}");
+fn the_writer_learns_once_that_a_place_of_the_user_stays_out() {
+    let near_home = ["Heimdorf am See", "Berg"].map(str::to_owned);
+    let good = text(&[PEAK, END]);
+    let told = told();
+    let order = |now: &str, own: bool, wish: &str| {
+        let of = Rewriting {
+            near_home: &near_home,
+            own,
+            ..of(&told, now, Some(wish))
+        };
+        // The place is not missed in the text: one answer is enough.
+        let answer = again(&of, &[&good], honest);
+        assert_eq!(answer.text.as_ref(), Some(&good), "{wish}");
+        answer.orders[0].clone()
+    };
+    for (wish, name) in [
+        ("Beginne in Heimdorf", "„Heimdorf“"),
+        ("wir sind in heimdorf gestartet", "„Heimdorf“"),
+        ("WIR SIND IN HEIMDORF GESTARTET", "„Heimdorf“"),
+        (
+            "Wir sind in Heimdorf am See gestartet",
+            "„Heimdorf am See“ oder „Heimdorf“",
+        ),
+        ("Los ging es in Berg", "„Berg“"),
+    ] {
+        let order = order(PLAIN, false, wish);
+        let says = format!("Erzähle es ohne den Namen {name}: Der Ort bleibt draußen.");
+        assert_eq!(order.matches(&says).count(), 1, "{wish}: {order}");
     }
-    // What the user wants now counts more than what they wrote.
-    for wish in ["Erwähne Heimdorf nicht", "Kürzer, und ohne Heimdorf"] {
-        let answer = beside((&now, true), Some(wish), FACTS, None);
-        assert_eq!(answer.as_ref(), Some(&without), "{wish}");
+    assert!(order(OWN, true, "kürzer").contains("ohne den Namen „Heimdorf“"));
+    // Of a note it learns nothing, as the first time.
+    for wish in ["kürzer", "mehr vom Berg", "mehr vom Eis"] {
+        let order = order(PLAIN, false, wish);
+        assert!(!order.contains("ohne den Namen"), "{wish}: {order}");
     }
 }

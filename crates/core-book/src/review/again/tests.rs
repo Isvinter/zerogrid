@@ -136,6 +136,7 @@ fn who_reads_it_learns_what_is_a_fact_and_what_the_user_says() {
         "Was er darin von diesen Tagen erzählt, stimmt",
         "belegt nichts",
         "wer dabei war stimmen auch dann, wenn",
+        "Was er über den Text sagt, belegt auch nichts.",
     ] {
         assert!(always.contains(part), "{always}");
     }
