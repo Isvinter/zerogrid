@@ -155,46 +155,96 @@ fn a_sentence_that_was_not_read_leaves_a_hole() {
     );
 }
 
+const SOUP: &str = "Am Ende kam eine Wirtschaft, und dort gab es Suppe für alle.";
+
+fn no_soup(_: &str, sentence: &str) -> bool {
+    !sentence.contains("Suppe")
+}
+
+/// What comes of these answers and then always of the last, however often it is asked for.
+fn and_so_on(of: &Rewriting, answers: &[&str], proves: fn(&str, &str) -> bool) -> Option<String> {
+    let proof = |facts: &str, sentence: &str| {
+        Ok(match proves(facts, sentence) {
+            true => Proof::Stands,
+            false => Proof::Fails("Davon steht nichts da.".into()),
+        })
+    };
+    let last = std::iter::repeat(answers.last().unwrap());
+    let all = answers.iter().chain(last).take(20);
+    let models = Models::new(all.map(|a| Ok((*a).to_owned())).collect(), &proof);
+    run(of, &models).unwrap()
+}
+
 /// Who tells something gets it, or learns that it did not work, but not their text cut short.
 #[test]
-fn what_is_left_of_the_old_text_without_the_wish_is_none() {
+fn a_part_of_the_old_text_without_the_wish_is_none() {
     let told = chapter();
-    let now = text(&[START, END]);
-    let inn = "Am Ende kam eine Wirtschaft, und dort gab es Suppe für alle.";
-    let refuses = |_: &str, sentence: &str| !sentence.contains("Suppe");
-    let holed = &*text(&[START, inn]);
+    let now = text(&[START, PEAK, END]);
     let near_home = ["Heimdorf".to_owned()];
+    let of = |wish| Rewriting {
+        near_home: &near_home,
+        ..of(&told, &now, Some(wish))
+    };
+    let soup = "Wir haben in der Wirtschaft Suppe gegessen";
+    let (holed, part) = (text(&[START, PEAK, SOUP]), text(&[START, PEAK]));
     for wish in [
-        "Wir haben in der Wirtschaft Suppe gegessen",
+        soup,
         // What can not be in it, as it names a place near home.
         "In Heimdorf gab es Suppe",
+        "Kürzer bitte. Am Ende gab es in der Wirtschaft Suppe.",
     ] {
-        let of_it = Rewriting {
-            near_home: &near_home,
-            ..of(&told, &now, Some(wish))
-        };
-        let answer = again(&of_it, &[holed; 3], refuses);
-        assert_eq!(answer.text, None, "{wish}");
+        assert_eq!(and_so_on(&of(wish), &[&holed], no_soup), None, "{wish}");
+        // Nor if the writer itself leaves out what was refused.
+        let answer = and_so_on(&of(wish), &[&holed, &part], no_soup);
+        assert_eq!(answer, None, "{wish}");
     }
-    // Shorter is what was asked for here.
-    let answer = again(&of(&told, &now, Some("kürzer")), &[holed; 3], refuses);
-    assert_eq!(answer.text.as_deref(), Some(START));
-    // And this is not the old text.
-    let wish = Some("Wir haben in der Wirtschaft Suppe gegessen");
-    let other = &*text(&[GOOD, inn]);
-    let answer = again(&of(&told, &now, wish), &[other; 3], refuses);
-    assert_eq!(answer.text.as_deref(), Some(GOOD));
+    // Nor does it take the place of a new one.
+    let other = text(&[GOOD, SOUP]);
+    let answer = and_so_on(&of(soup), &[&other], no_soup);
+    assert_eq!(answer.as_deref(), Some(GOOD));
+    let we = "Am Ende aßen wir in der Wirtschaft noch Kuchen.";
+    let (new, old) = (text(&[GOOD, we]), text(&[START, PEAK, we]));
+    let answer = and_so_on(&of(soup), &[&new, &old], no_soup);
+    assert_eq!(answer.as_deref(), Some(GOOD));
+}
+
+/// So it is also if something else names a place near home.
+#[test]
+fn a_part_of_the_old_text_is_one_if_less_was_wished_for() {
+    let now = text(&[START, PEAK, END]);
+    let holed = &*text(&[START, RAIN]);
+    let near_home = ["Heimdorf".to_owned()];
+    for keyword in ["Gegenwind", "Abfahrt in Heimdorf, Gegenwind"] {
+        let told = ChapterTold {
+            facts: FACTS.replace("Gegenwind", keyword),
+            ..told()
+        };
+        for wish in [
+            "kürzer",
+            "nur ein Satz",
+            "ohne den Gipfel",
+            "Kürzer und ohne Heimdorf",
+            "Erwähne Heimdorf nicht",
+        ] {
+            let of = Rewriting {
+                near_home: &near_home,
+                ..of(&told, &now, Some(wish))
+            };
+            let answer = and_so_on(&of, &[holed], honest);
+            assert_eq!(answer.as_deref(), Some(START), "{wish}, {keyword}");
+        }
+    }
 }
 
 /// "Fünf Tage im Sattel." is no chapter, whatever was wished for.
 #[test]
 fn a_word_or_two_are_no_text() {
     let told = chapter();
-    let few = "Es gab Eis.";
-    let refuses = |_: &str, sentence: &str| !sentence.contains("Suppe");
-    let holed = &*text(&[few, "Später gab es am Hafen auch noch Suppe."]);
-    for wish in ["kürzer", "Es gab Suppe"] {
-        let answer = again(&of(&told, PLAIN, Some(wish)), &[holed; 3], refuses);
-        assert_eq!(answer.text, None, "{wish}");
+    for few in ["Es gab Eis.", "Eis – am Hafen – gut."] {
+        let holed = &*text(&[few, SOUP]);
+        for wish in ["kürzer", "Es gab Suppe"] {
+            let answer = and_so_on(&of(&told, PLAIN, Some(wish)), &[holed], no_soup);
+            assert_eq!(answer, None, "{wish}: {few}");
+        }
     }
 }

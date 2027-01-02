@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::small::is_small;
 use super::wished::folded;
-use super::{BETWEEN, alike, negates, words};
+use super::{BETWEEN, alike, negates, numbers, words};
 
 /// So many words in a row are the same words, not only the same facts.
 const RUN: usize = 3;
@@ -20,17 +20,20 @@ pub(crate) fn news_of(told: &str, facts: &str, now: &str) -> Vec<String> {
     let of = |known: &str| {
         let known: Vec<String> = words(known).map(folded).collect();
         let is_new = |word: &&str| !known.iter().any(|other| is_kin(other, &folded(word)));
-        let all: Vec<&str> = words(told).filter(says_much).filter(is_new).collect();
+        // "am 2. Tag" only says when, as "abends" does.
+        let all: Vec<&str> = words(told).collect();
+        let next = all.iter().skip(1).map(Some).chain([None]);
+        let counts_time = |word: &str, next: Option<&&str>| {
+            word.starts_with(|c: char| c.is_ascii_digit()) && next.is_some_and(|next| is_time(next))
+        };
+        let all = all.iter().zip(next);
+        let all = all.filter(|(word, next)| !counts_time(word, *next));
+        let all = all.map(|(word, _)| *word);
+        let all: Vec<&str> = all.filter(says_much).filter(is_new).collect();
         // Names, things and numbers say it; the verb may be another one.
         let things = |word: &&str| !word.starts_with(char::is_lowercase);
         let named: Vec<&str> = all.iter().copied().filter(things).collect();
-        // A number alone does not: the text may have it in letters.
-        let is_number = |word: &&str| word.starts_with(|c: char| c.is_ascii_digit());
-        let all = if named.iter().all(is_number) {
-            all
-        } else {
-            named
-        };
+        let all = if named.is_empty() { all } else { named };
         all.into_iter().map(folded).collect::<BTreeSet<String>>()
     };
     let both = of(&format!("{facts}\n{now}"));
@@ -38,25 +41,30 @@ pub(crate) fn news_of(told: &str, facts: &str, now: &str) -> Vec<String> {
     all.into_iter().collect()
 }
 
-/// Whether a word is more than a little one, and more than the time of something.
-fn says_much(word: &&str) -> bool {
+fn is_time(word: &str) -> bool {
     const TIMES: &str = "\
         abend abende abends mittag mittags morgen nachmittag nacht schluss tag tage tagen tages \
         vormittag woche wochen";
     let lower = word.to_lowercase();
+    TIMES.split_whitespace().any(|time| time == lower)
+}
+
+/// Whether a word is more than a little one, and more than the time of something.
+fn says_much(word: &&str) -> bool {
+    let lower = word.to_lowercase();
     let is = |list: &str| list.split_whitespace().any(|other| other == lower);
     let long = !word.starts_with(char::is_lowercase) || word.chars().count() > 3;
     // The first word of a clause has a capital, whatever it is.
-    long && !is_small(word) && !is(BETWEEN) && !is(TIMES) && !negates(&lower) && !is_us(&lower)
+    long && !is_small(word) && !is(BETWEEN) && !is_time(word) && !negates(&lower) && !is_us(&lower)
 }
 
 /// Whether a text has some of these `news`: one of three is enough, as a model says it in its
-/// own words. Also if there are none.
+/// own words, and numbers in letters. Also if there are none.
 pub(crate) fn has_some(text: &str, news: &[String]) -> bool {
     let all: Vec<String> = words(text).map(folded).collect();
-    let said = news
-        .iter()
-        .filter(|new| all.iter().any(|word| is_kin(word, new)));
+    let numbers = numbers(text);
+    let is_there = |new: &String| numbers.contains(new) || all.iter().any(|w| is_kin(w, new));
+    let said = news.iter().filter(|new| is_there(new));
     said.count() >= news.len().div_ceil(3)
 }
 
@@ -163,10 +171,24 @@ mod tests {
                 false,
             ),
             ("Später war Oma da", "Später gab es Eis.", false),
-            // A number may be told in letters.
+            // The day alone is not what it tells.
             ("am 2. tag gabs regen", "Am zweiten Tag gab es Regen.", true),
             ("am 2. tag gabs regen", "Am zweiten Tag gab es Eis.", false),
-            ("es hatte 30 grad", "Bei 30 Grad gab es Eis.", true),
+            ("am 2. tag gabs regen", "Am 2. Tag gab es Eis.", false),
+            // Any other number is, also in letters.
+            ("es hatte 30 grad", "Bei dreißig Grad gab es Eis.", true),
+            ("es hatte 30 grad", "Bei 20 Grad gab es Eis.", false),
+            (
+                "am 2. tag waren es 80 km",
+                "Am zweiten Tag waren es achtzig Kilometer.",
+                true,
+            ),
+            // The verb does not stand for it.
+            (
+                "wir sind 120 km gefahren",
+                "Gefahren wurde mit dem Rad ans Meer.",
+                false,
+            ),
         ] {
             let news = news_of(wish, FACTS, NOW);
             assert_eq!(has_some(text, &news), has, "{wish}: {text} {news:?}");

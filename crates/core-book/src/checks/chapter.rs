@@ -39,7 +39,7 @@ pub(crate) struct ChapterRules<'a> {
 impl ChapterRules<'_> {
     /// The sentences of a text that keeps all rules, else every reason against it.
     pub fn whole(&self, text: &str) -> Result<Vec<String>, String> {
-        let text = german(text)?;
+        let text = self.german(text)?;
         let sentences = split(&text);
         let mut reasons = Vec::new();
         let (mut least, most) = CHAPTER_WORDS.into_inner();
@@ -72,7 +72,7 @@ impl ChapterRules<'_> {
     /// What is left of a text without the sentences against the rules, those
     /// that refer to them, and those beyond the limits.
     pub fn rest(&self, text: &str) -> Left {
-        let Ok(text) = german(text) else {
+        let Ok(text) = self.german(text) else {
             return Left::default();
         };
         let (mut sentences, mut length, mut named) = (0, 0, BTreeSet::new());
@@ -89,6 +89,17 @@ impl ChapterRules<'_> {
             }
             stays
         })
+    }
+
+    /// A text may be so short only with a wish, and has few of the common words then.
+    fn german(&self, text: &str) -> Result<String, String> {
+        let is_short = count(text) < *CHAPTER_WORDS.start();
+        let least = if is_short && !self.wish.is_empty() {
+            1
+        } else {
+            2
+        };
+        german(text, least)
     }
 
     /// What is true because the user says it, and beside it where the names and numbers stand
@@ -198,25 +209,21 @@ fn feeling(word: &str) -> Option<&'static str> {
     start.map(|(_, feeling)| *feeling)
 }
 
-/// The text without what a model puts around it, if it is German. One with fewer words than a
-/// chapter has without a wish has fewer of the common ones.
-fn german(text: &str) -> Result<String, String> {
+/// The text without what a model puts around it, if it is German: if it has so many of the
+/// common words.
+fn german(text: &str, least: usize) -> Result<String, String> {
     const COMMON: &str = "der die das den dem ein eine einen einem einer es und im am auf mit zu \
                           zum zur war ist nach von vor bis nicht sich aber durch über";
     let text = clean(text)?;
     let lower = text.to_lowercase();
     let common = |word: &&str| COMMON.split_whitespace().any(|w| w == *word);
-    let least = match count(&text) < *CHAPTER_WORDS.start() {
-        true => 1,
-        false => 2,
-    };
     match words(&lower).filter(common).count() >= least {
         true => Ok(text),
         false => Err("Schreibe auf Deutsch.".into()),
     }
 }
 
-fn count(text: &str) -> usize {
+pub(crate) fn count(text: &str) -> usize {
     let words = text.split_whitespace();
     words.filter(|w| w.contains(char::is_alphanumeric)).count()
 }

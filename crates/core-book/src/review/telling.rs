@@ -118,12 +118,13 @@ impl<'a> Telling<'a> {
             let mut on_it: Vec<&ReviewTour> = all.iter().copied().filter(on_it).collect();
             let counts = on_it.iter().all(|tour| tour.standing == Standing::Counts);
             on_it.retain(|tour| tour.standing != Standing::LeftOut);
-            let mut told = TellingDay::of(day, places, goes_on, &on_it, things);
-            if let Some(day) = told.as_mut().filter(|_| !counts) {
-                let high = [PlaceKind::Peak, PlaceKind::Pass];
-                day.places.retain(|place| !high.contains(&place.kind));
-            }
-            days.extend(told);
+            days.extend(TellingDay::of(
+                day,
+                (places, counts),
+                goes_on,
+                &on_it,
+                things,
+            ));
         }
         let ticked = chapter.days.iter().filter(|day| day.ticked);
         let mut tours = ticked.flat_map(|day| &day.tours);
@@ -244,10 +245,11 @@ impl<'a> Telling<'a> {
 
 impl<'a> TellingDay<'a> {
     /// `None` if all that was done on it is left out.
-    /// `goes_on` is a tour of a day before that does, `on_it` are all tours of that day.
+    /// `goes_on` is a tour of a day before that does, `on_it` are all tours of that day. Only
+    /// if all of them count, which goes with the `places`, is it known who was up on a peak.
     fn of(
         day: &OutlineDay,
-        places: &'a [Place],
+        (places, all_count): (&'a [Place], bool),
         goes_on: Option<&ReviewTour>,
         on_it: &[&ReviewTour],
         things: &Things<'a>,
@@ -262,9 +264,13 @@ impl<'a> TellingDay<'a> {
         let all_photos: Vec<&ReviewPhoto> = photos.copied().collect();
         let away = |photo: &&ReviewPhoto| photo.place.is_none_or(|at| is_away(things.home, at));
         let photos: Vec<&ReviewPhoto> = all_photos.iter().copied().filter(away).collect();
-        let (towns, places): (Vec<&Place>, Vec<&Place>) = places
+        let (towns, mut places): (Vec<&Place>, Vec<&Place>) = places
             .iter()
             .partition(|place| place.kind == PlaceKind::Town);
+        if !all_count {
+            let high = [PlaceKind::Peak, PlaceKind::Pass];
+            places.retain(|place| !high.contains(&place.kind));
+        }
         // What was left out does not name the day.
         let others = tours
             .iter()
@@ -284,7 +290,7 @@ impl<'a> TellingDay<'a> {
         let only_left_out = !left_out.is_empty() && tours.is_empty();
         let flights: Vec<&ReviewFlight> = flights.copied().collect();
         let towns = match what {
-            DayKind::Tour(_) => Towns::of_tours(&towns, on_it, &photos),
+            DayKind::Tour(_) => Towns::of_tours(&towns, on_it, &photos, !places.is_empty()),
             DayKind::Flight => Towns::of_flights(&towns, &flights, &photos),
             // Each of its towns was on the way.
             DayKind::Away | DayKind::Home => Towns::at(towns.first().copied()),

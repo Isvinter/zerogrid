@@ -71,6 +71,10 @@ fn a_wish_may_be_short_but_no_order_is_a_text() {
         let reason = short.whole(other).unwrap_err();
         assert_eq!(reason, "Schreibe auf Deutsch.", "{other}");
     }
+    // Without a wish nobody reads it before it is printed.
+    for few in ["Gegenwind und Eis.", "Five days, then the bike had to die."] {
+        assert!(rules(FACTS).rest(few).sentences.is_empty(), "{few}");
+    }
     let order = format!("Erwähne den Hafen und das Eis. {GOOD}");
     assert_eq!(short.whole(&order), Err(ORDERED.into()));
     assert_eq!(short.rest(&order).sentences.len(), 3);
