@@ -108,8 +108,13 @@ export async function writingSteps({ run, setup }: ReviewTools, now: () => Revie
     const there = (await stored()) === about_chalk && field("text").value === about_chalk && !seen("review-write-wish");
     // Not in a text, where the keys would take back what was typed there.
     const focus = document.activeElement === $("review-write");
+    // Held down a little too long, the key that opens the wish does not ask as well.
+    pressKey("Enter");
+    pressKey("Enter", true);
+    const held = document.activeElement === wish() && status() === t("reviews.write.about");
+    click($("review-write-close"));
     await book.undo(ctrlZ);
-    return allTrue({ there, focus, back: (await book.state()) === state && field("text").value === before });
+    return allTrue({ there, focus, held, back: (await book.state()) === state && field("text").value === before });
   });
 
   await run("written_while_elsewhere", async () => {

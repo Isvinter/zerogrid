@@ -33,7 +33,8 @@ export function wishField(id: string, label: string, ask: () => void): { el: HTM
   input.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.isComposing) return;
     e.preventDefault();
-    ask();
+    // Held down, it comes from the button that led here.
+    if (!e.repeat) ask();
   });
   const name = make("label", "gear-field-label", label);
   name.htmlFor = id;
