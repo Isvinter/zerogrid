@@ -13,7 +13,8 @@ import { $, all, pressEnter, typeInto } from "./messages-selftest-tools";
 import { SHOWN_MS } from "./pages-selftest";
 import { allTrue, same } from "./photo-selftest-tools";
 import { deletedAfterQuestion, finished, inPageMenu, openBook, save } from "./review-selftest-book";
-import { at, chosen, enter, field, isSeen, isTold, photosOn, ReviewInSight, roomy, said, spots, tiles, undone } from "./review-selftest-pages";
+import { at, chosen, enter, field, isSeen, isTold, photosOf, photosOn, ReviewInSight, roomy, said, spots, tiles, undone } from "./review-selftest-pages";
+import { openerOf } from "./review-edit-logic";
 import type { TakenOut } from "./review-selftest-list";
 import { act, rows, type ReviewTools } from "./review-selftest-tools";
 import { typingSteps } from "./review-selftest-typing";
@@ -87,7 +88,8 @@ async function pageSteps({ run }: ReviewTools, now: () => ReviewInSight): Promis
         "review-count-1": isPhotos,
         "review-photo": !isPhotos && (fields.length > 0 || takes_photo),
         "review-insert": actions.insert !== null,
-        "review-remove": isPhotos,
+        // But for the only page of a month, which has none to open it.
+        "review-remove": isPhotos && (photosOf({ pages }, page.photos[0]).length > 1 || openerOf({ pages }, page.photos[0]) !== null),
         "review-hide": optional.some((one) => one.page === page),
         "review-optional": page === "cover",
         "review-write": texts.some(({ what }) => what === "text"),

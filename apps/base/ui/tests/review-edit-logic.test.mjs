@@ -79,6 +79,13 @@ test("each change names its page as the core does", () => {
   assert.equal(logic.insertPage(made, 0), null);
 });
 
+test("the only page of a month is not removed, as the core says", () => {
+  const made = madeOf(cover([]), photos(0, 0, ["a"], { can: { remove: false } }));
+  assert.equal(pageActions(made, 1).remove, false);
+  // It was asked for while there still was another one.
+  assert.equal(logic.removePage(made, 1), null);
+});
+
 test("a second press is no change any more", () => {
   const made = usual();
   assert.deepEqual(logic.hidePage(made, "map", true), { hide: { page: "map", hidden: true } });

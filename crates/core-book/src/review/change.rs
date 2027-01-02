@@ -84,7 +84,8 @@ pub enum ReviewEdit {
     /// The next colour of the photos of the cover, or of the chapter the page is in; the
     /// first again after the last.
     NextColour { page: ReviewPage },
-    /// Its photos stand nowhere then.
+    /// Its photos stand nowhere then. Not the only one of a month, see
+    /// [`Review::can_remove`].
     RemovePage { chapter: usize, page: usize },
     /// Behind this page, `None`: as the first. It gets the two best of the photos kept for
     /// the chapter that stand nowhere, or an empty field.
@@ -169,6 +170,8 @@ pub struct PageActions {
     pub other_colour: bool,
     /// Whether it is as it was made; `None` if nobody knows that.
     pub as_proposed: Option<bool>,
+    /// Whether it can go.
+    pub remove: bool,
 }
 
 /// `proposed` is the review as it was made, if that is known.
@@ -184,6 +187,7 @@ pub fn page_actions(review: &Review, proposed: Option<&Review>, page: ReviewPage
         other_cut: cut.is_some_and(|cut| Cut::of(cut.count()).len() > 1),
         other_colour: Coloured::of(page).is_some_and(|of| of.next(review).is_some()),
         as_proposed: proposed.and_then(|proposed| is_as_proposed(review, proposed, page)),
+        remove: review.can_remove(page),
     }
 }
 
@@ -323,7 +327,9 @@ fn change(
             of.set(review, next, true);
         }
         ReviewEdit::RemovePage { chapter, page } => {
-            page_of(review, chapter, page)?;
+            if !review.can_remove(ReviewPage::Photos(chapter, page)) {
+                return Err(NotHere);
+            }
             review.chapters[chapter].pages.remove(page);
             return Ok(Moved::Out(chapter, page));
         }

@@ -75,6 +75,26 @@ fn each_page_tells_what_can_be_done_with_it() {
     assert_eq!(page(&open, "c1-p0")["page"], photos(1, 1));
 }
 
+/// No button could bring it back.
+#[test]
+fn the_only_page_of_a_month_is_not_removed() {
+    needs_ffmpeg!();
+    let year = Year::new();
+    let id = year.made();
+    let remove = |page| json!({ "remove_page": { "chapter": 2, "page": page } });
+    let open = year.change(id, remove(0));
+    assert_eq!(actions(&open, "c2-p1")["remove"], false);
+    let before = year.files(id);
+    // Also if the page asks for it all the same.
+    assert_eq!(code(year.try_change(id, remove(0))), "review_not_in_book");
+    assert_eq!(year.files(id), before);
+    let behind = actions(&open, "c2-p1")["insert"].clone();
+    let open = year.change(id, json!({ "insert_page": behind }));
+    for page in ["c2-p1", "c2-a0"] {
+        assert_eq!(actions(&open, page)["remove"], true, "{page}");
+    }
+}
+
 #[test]
 fn a_page_without_a_photo_beside_its_text_takes_one() {
     needs_ffmpeg!();

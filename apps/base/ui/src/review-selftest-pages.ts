@@ -17,7 +17,7 @@ export function pageOf({ pages }: MadeReview, name: ReviewPageName): number {
 }
 
 /** The pages with photos of a chapter. */
-export const photosOf = ({ pages }: MadeReview, chapter: number): number[] =>
+export const photosOf = ({ pages }: Pick<MadeReview, "pages">, chapter: number): number[] =>
   pages.flatMap(({ page }, on) => (typeof page === "object" && "photos" in page && page.photos[0] === chapter ? [on] : []));
 
 export const photosOn = ({ pages }: MadeReview, on: number): (string | null)[] => pages[on]!.fields.map(({ photo }) => photo);

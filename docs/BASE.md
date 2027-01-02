@@ -982,7 +982,8 @@ die Touren und die Liste bleiben, wie sie sind.
 - **Eine ganze Fotoseite** (nichts angeklickt): die Zahl der Fotos von 1 bis 4, „Andere Aufteilung“ und „Andere Farbe“.
   Die Farbe gilt für das ganze Kapitel. Das Deckblatt hat seine eigene.
 - **Seiten dazu und weg:** „Fotoseite einfügen“ legt hinter die Seite eine neue mit bis zu zwei freien Fotos aus der
-  Vorauswahl. „Seite entfernen“ nimmt eine Fotoseite heraus. „Das Jahr in Zahlen“, „Das Jahr auf der Karte“ und die
+  Vorauswahl. „Seite entfernen“ nimmt eine Fotoseite heraus. Die einzige Fotoseite eines Monats bleibt, weil sonst das
+  ganze Kapitel weg wäre; ohne Fotos kommt sie nicht ins PDF. „Das Jahr in Zahlen“, „Das Jahr auf der Karte“ und die
   Schlussseite haben dafür „Seite ausblenden“. Zurück kommen sie mit den Haken unter „Seiten im Buch“ neben dem
   Deckblatt.
 - **Die Texte:** Titel und „Zeile darunter“ auf dem Deckblatt, Titel und Text am Anfang eines Kapitels, der Ort auf

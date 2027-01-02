@@ -64,6 +64,17 @@ impl Review {
         pages
     }
 
+    /// Whether a page can go for good: one of photos, but not the only one of a month. A new
+    /// page comes behind one that is there, so nothing could bring such a chapter back.
+    pub fn can_remove(&self, page: ReviewPage) -> bool {
+        let ReviewPage::Photos(chapter, page) = page else {
+            return false;
+        };
+        let chapter = self.chapters.get(chapter);
+        let chapter = chapter.filter(|chapter| page < chapter.pages.len());
+        chapter.is_some_and(|chapter| !chapter.month || chapter.pages.len() > 1)
+    }
+
     /// Whether the title of its chapter stands on a page: at the beginning of the chapter; a
     /// month has none, so there below the first photos that are printed, and if none are on
     /// its first page.

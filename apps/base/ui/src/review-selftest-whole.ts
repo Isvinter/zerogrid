@@ -118,9 +118,9 @@ export async function wholeSteps({ run }: ReviewTools, now: () => ReviewInSight,
     pressKey("Escape");
     await book.goTo("numbers");
     await press("review-hide");
-    // The last page for photos there is.
+    // The last one of those that can go.
     const made = await book.made();
-    const last = made.pages.map(({ page: name }) => typeof name === "object" && "photos" in name).lastIndexOf(true);
+    const last = made.pages.map(({ actions }) => actions.remove).lastIndexOf(true);
     await book.go(last);
     await press("review-remove");
     const { pages } = await book.made();

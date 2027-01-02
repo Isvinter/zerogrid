@@ -30,21 +30,55 @@ fn a_page_that_goes_leaves_its_photos_and_its_ways() {
     assert_eq!(book.as_proposed(Photos(1, 2)), Some(false));
     book.change(back(Photos(1, 2)));
     assert_eq!(book.all_on(Photos(1, 2)), last);
+}
 
-    // All of a month can go, and then it can get new ones.
-    for _ in 0..3 {
-        book.change(ReviewEdit::RemovePage {
-            chapter: 2,
-            page: 0,
-        });
+/// Another page comes behind one that is there, and a month has none to open it.
+#[test]
+fn the_only_page_of_a_month_stays() {
+    let mut book = book();
+    let remove = |chapter, page| ReviewEdit::RemovePage { chapter, page };
+    let can_go = |book: &Book, page| page_actions(&book.review, None, page).remove;
+    for _ in 0..2 {
+        assert!(can_go(&book, Photos(2, 0)));
+        book.change(remove(2, 0));
     }
-    assert!(
-        !book
-            .review
-            .pages()
-            .iter()
-            .any(|page| matches!(page, Photos(2, _)))
-    );
+    let before = book.review.clone();
+    assert!(!can_go(&book, Photos(2, 0)));
+    assert_eq!(book.apply(remove(2, 0)), Err(NotHere));
+    assert!(book.review == before);
+    // Also without a photo; and with another one beside it, it can go.
+    while !book.all_on(Photos(2, 0)).is_empty() {
+        book.change(out(2, 0, 0));
+    }
+    assert_eq!(book.apply(remove(2, 0)), Err(NotHere));
+    book.change(insert(2, Some(0)));
+    assert!(can_go(&book, Photos(2, 0)) && can_go(&book, Photos(2, 1)));
+    book.change(remove(2, 0));
+    assert_eq!(book.all_on(Photos(2, 0)).len(), 2);
+
+    // Of a chapter that has a page to open it all can go, and new ones can come.
+    for _ in 0..4 {
+        assert!(can_go(&book, Photos(1, 0)));
+        book.change(remove(1, 0));
+    }
+    assert!(book.review.chapters[1].pages.is_empty());
+    book.change(insert(1, None));
+    assert_eq!(book.all_on(Photos(1, 0)).len(), 2);
+    for page in [Cover, Numbers, Map, Opener(1), Photos(1, 9), Closing] {
+        assert!(!can_go(&book, page), "{page:?}");
+    }
+}
+
+/// As it could be stored before that.
+#[test]
+fn a_month_without_a_page_stays_as_it_is() {
+    let mut book = book();
+    book.review.chapters[2].pages.clear();
+    book.change(out(1, 2, 0));
+    book.change(ReviewEdit::Title("Unser Jahr".into()));
+    assert!(book.review.chapters[2].pages.is_empty());
+    let pages = book.review.pages().into_iter();
+    assert!(!pages.clone().any(|page| matches!(page, Photos(2, _))));
     book.change(insert(2, None));
     assert_eq!(book.all_on(Photos(2, 0)).len(), 2);
 }

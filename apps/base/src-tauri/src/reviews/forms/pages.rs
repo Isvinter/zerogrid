@@ -190,7 +190,7 @@ fn open_page(
             other_cut: known.other_cut,
             other_colour: known.other_colour,
             as_proposed: known.as_proposed,
-            remove: photos.is_some(),
+            remove: known.remove,
             insert: insert.map(|(chapter, after)| Insert { chapter, after }),
         },
         empty: photos.is_some_and(|photos| !photos.has_photo()),

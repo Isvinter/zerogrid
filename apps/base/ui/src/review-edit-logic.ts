@@ -109,7 +109,9 @@ const ofPhotos =
   };
 
 export const nextCut = ofPhotos((next_cut) => ({ next_cut }));
-export const removePage = ofPhotos((remove_page) => ({ remove_page }));
+const remove = ofPhotos((remove_page) => ({ remove_page }));
+/** The page may have become the only one of a month meanwhile, which stays. */
+export const removePage: Change = (made, at) => (made.pages[at]?.actions.remove ? remove(made, at) : null);
 export const nextColour: Change = ({ pages }, at) => ({ next_colour: { page: pages[at]!.page } });
 /** Behind the page `at`. */
 export const insertPage: Change = ({ pages }, at) => {
