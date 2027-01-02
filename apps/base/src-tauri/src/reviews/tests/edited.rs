@@ -5,6 +5,7 @@ mod candidates;
 mod older;
 mod pages;
 mod pictures;
+mod random;
 mod refused;
 mod rewritten;
 mod speed;
